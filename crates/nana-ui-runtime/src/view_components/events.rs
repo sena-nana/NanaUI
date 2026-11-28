@@ -323,6 +323,16 @@ pub struct NumberChanged {
     pub value: f64,
 }
 
+/// The value a drag across a [`crate::NumberInput`] shows while it lasts:
+/// a preview, not a commit. The drag ends with one [`NumberChanged`] when
+/// it moved the value, or with this event carrying the value it started
+/// from when Escape or a lost pointer cancelled it. Its start and end are
+/// [`crate::ScrubDragging`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct NumberScrubbing {
+    pub value: f64,
+}
+
 /// Every value the range shows, including a drag or keyboard step in flight.
 /// Observe this for live previews.
 #[derive(Debug, Clone, Copy, PartialEq)]

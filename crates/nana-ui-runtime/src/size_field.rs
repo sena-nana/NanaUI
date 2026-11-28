@@ -39,6 +39,14 @@ pub struct SizeFieldChanged {
     pub value: [f64; 2],
 }
 
+/// The pair a drag across either side shows while it lasts: a preview. The
+/// drag ends with one [`SizeFieldChanged`], or with this event carrying the
+/// pair it started from when it was cancelled.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SizeFieldScrubbing {
+    pub value: [f64; 2],
+}
+
 /// Emitted when Enter confirms either side of a [`SizeField`].
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SizeFieldSubmitted {
@@ -247,6 +255,17 @@ impl AppContext {
                             cx.reassemble();
                         }
                     })?;
+                    self.observe(
+                        input,
+                        field,
+                        move |field, event: &crate::NumberScrubbing, cx| {
+                            if !field.disabled {
+                                let mut value = field.value;
+                                value[axis] = event.value;
+                                cx.emit(SizeFieldScrubbing { value });
+                            }
+                        },
+                    )?;
                     self.observe(
                         input,
                         field,

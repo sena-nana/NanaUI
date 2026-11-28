@@ -384,6 +384,26 @@ impl AppContext {
                         })
                 });
                 let hit = dock_handle.or(split_handle).or(workspace_handle).or(target);
+                // A press that may become a drag across a numeric field
+                // settles the focus and the caret on its release.
+                if *button == 0
+                    && !activation_click
+                    && let Some(target) = hit
+                    && self
+                        .behavior(target)
+                        .and_then(|b| b.pointer_ops)
+                        .is_some_and(|p| p.presses_before_focus)
+                    && self.press_pointer_hook(
+                        *pointer_id,
+                        target,
+                        *x,
+                        *y,
+                        modifiers.shift,
+                        *button,
+                    )?
+                {
+                    return Ok(CONSUMED);
+                }
                 let focus_target = hit.and_then(|id| nearest_focusable(self, id));
                 let unfocused =
                     focus_target.filter(|id| self.world().focused(document) != Some(*id));
@@ -792,6 +812,7 @@ impl AppContext {
             && !modifiers.control
             && !modifiers.meta
             && (self.cancel_internal_drag_on_escape(document)?
+                || self.cancel_number_scrub_on_escape(document)?
                 || self
                     .capabilities
                     .reorder_list

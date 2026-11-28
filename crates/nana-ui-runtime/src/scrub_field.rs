@@ -467,8 +467,11 @@ impl AppContext {
             None => {
                 let label = self.create_detached_component(document, Text::new(""))?;
                 let value = self.create_detached_component(document, Text::new(""))?;
-                let input =
-                    self.create_detached_component(document, NumberInput::continuous(0.0))?;
+                let input = self.create_detached_component(
+                    document,
+                    // the field itself is what drags
+                    NumberInput::continuous(0.0).scrub(false),
+                )?;
                 self.observe(input, field, |field, event: &NumberChanged, cx| {
                     let value = field.settle(event.value);
                     if field.editing && (value != field.value || field.mixed) {

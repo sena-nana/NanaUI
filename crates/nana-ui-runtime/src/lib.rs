@@ -23,7 +23,9 @@ mod charts;
 mod chip;
 mod color_field;
 mod size_field;
-pub use size_field::{SizeField, SizeFieldChanged, SizeFieldSubmitted, SizePreset};
+pub use size_field::{
+    SizeField, SizeFieldChanged, SizeFieldScrubbing, SizeFieldSubmitted, SizePreset,
+};
 mod command_palette;
 pub mod component_descriptors;
 mod component_registry;
@@ -563,10 +565,10 @@ pub use view_components::{
     ComponentView, Dialog, DialogCloseRequested, DialogToggled, Divider, DragDropEvent,
     DragSourceEvent, FileDropEvent, FocusWithinChanged, HostedTextarea, IconButton,
     IconButtonTooltip, IconGlyph, IconVisual, List, ListItem, ListItemRole, ListItemSlots,
-    ListItemVisual, NumberChanged, NumberInput, OverlayChanged, OverlayClosing, OverlayHost,
-    PointerDragPhase, PointerDragged, PointerHoverChanged, PointerMoved, RANGE_MAXIMUM_SLOT,
-    RANGE_MINIMUM_SLOT, RANGE_THUMB_TEXT_SLOT, RangeAdjustment, RangeChanged, RangeDragState,
-    RangeDragging, RangeField, RangeGeometry, RangeInput, RangeMarker, RangeVisual,
+    ListItemVisual, NumberChanged, NumberInput, NumberScrubbing, OverlayChanged, OverlayClosing,
+    OverlayHost, PointerDragPhase, PointerDragged, PointerHoverChanged, PointerMoved,
+    RANGE_MAXIMUM_SLOT, RANGE_MINIMUM_SLOT, RANGE_THUMB_TEXT_SLOT, RangeAdjustment, RangeChanged,
+    RangeDragState, RangeDragging, RangeField, RangeGeometry, RangeInput, RangeMarker, RangeVisual,
     RowToolsPresence, RowToolsRest, ScrollAnchor, ScrollAxes, ScrollChanged, ScrollLaidOut,
     ScrollView, ScrollViewportChanged, ScrollbarDragState, ScrollbarVisual, SecondaryPress,
     SizeChanged, Stack, Switch, SwitchVisual, Table, TableCell, TableCellFocused, TableRow, Text,

@@ -304,6 +304,10 @@ impl ComponentView for TextInput {
 /// value instead of inventing one. Stepping and arrow keys start from the
 /// draft when it parses, so a typed number is stepped rather than discarded;
 /// a half-typed draft that does not parse steps from `value` instead.
+///
+/// Dragging sideways across an unfocused field changes its value, as the
+/// number fields of professional tools do: see [`Self::scrub`]. A press
+/// that does not move focuses the field with its text selected, as before.
 #[derive(Debug, Clone, PartialEq)]
 pub struct NumberInput {
     pub state: TextInputState,
@@ -320,7 +324,19 @@ pub struct NumberInput {
     pub disabled: bool,
     pub read_only: bool,
     pub invalid: bool,
+    /// Drag sideways to change the value (on by default). An unfocused field
+    /// drags from anywhere but its steppers; a focused one from its unit,
+    /// so a drag across its text still selects. Ctrl (Cmd) drags finer,
+    /// Shift coarser. The drag previews with [`NumberScrubbing`] and commits
+    /// once with [`NumberChanged`] on release; Escape reverts it.
+    pub scrub: bool,
+    /// Value change per pixel dragged. `None`: one step per pixel, slowed
+    /// so a bounded range of fewer than [`SCRUB_SPAN_PX`] steps still takes
+    /// that many pixels end to end.
+    pub drag_rate: Option<f64>,
     pub style: NodeStyle,
+    /// A press held on the field that may become a drag.
+    pub(crate) scrub_drag: Option<NumberScrub>,
     pub(crate) value: f64,
     /// The number the application asked for, before the field's rules
     /// applied. Each builder call normalizes it again against the rules so
@@ -348,7 +364,10 @@ impl NumberInput {
             disabled: false,
             read_only: false,
             invalid: false,
+            scrub: true,
+            drag_rate: None,
             style: text_field_style(false),
+            scrub_drag: None,
             value,
             requested,
             continuous: false,
@@ -446,6 +465,18 @@ impl NumberInput {
         self
     }
 
+    /// Turn dragging to change the value on or off; see [`Self::scrub`].
+    pub fn scrub(mut self, scrub: bool) -> Self {
+        self.scrub = scrub;
+        self
+    }
+
+    /// The value change per pixel dragged; see [`Self::drag_rate`].
+    pub fn drag_rate(mut self, per_pixel: f64) -> Self {
+        self.drag_rate = Some(per_pixel);
+        self
+    }
+
     pub fn style(mut self, style: NodeStyle) -> Self {
         self.style = style;
         self.style_override = true;
@@ -463,7 +494,129 @@ impl NumberInput {
 
     /// Publish a value from the application. Values are clamped to bounds;
     /// discrete fields also snap them to their precision and step grid.
+    ///
+    /// A drag in progress is the field's own: the value it shows stays until
+    /// the drag ends, so an application echoing its stored value back does
+    /// not pull the field away under the pointer.
     pub fn assign(&mut self, value: f64) -> bool {
+        if self.scrubbing() {
+            self.requested = value;
+            return false;
+        }
+        self.show(value)
+    }
+
+    /// Whether a drag across the field is under way.
+    pub fn scrubbing(&self) -> bool {
+        self.scrub_drag.is_some_and(|drag| drag.moved)
+    }
+
+    /// Whether the field takes a drag at all.
+    pub(crate) fn accepts_scrub(&self) -> bool {
+        self.scrub && self.accepts_input()
+    }
+
+    /// The value change per pixel dragged, before modifiers.
+    pub(crate) fn scrub_rate(&self) -> f64 {
+        if let Some(rate) = self
+            .drag_rate
+            .filter(|rate| rate.is_finite() && *rate > 0.0)
+        {
+            return rate;
+        }
+        let step = self.spec.effective_step();
+        match (self.spec.minimum, self.spec.maximum) {
+            (Some(minimum), Some(maximum))
+                if minimum.is_finite() && maximum.is_finite() && maximum > minimum =>
+            {
+                step.min((maximum - minimum) / SCRUB_SPAN_PX)
+            }
+            _ => step,
+        }
+    }
+
+    /// Where a drag that has reached `raw` puts the field: as a commit would
+    /// put it, and a continuous field also onto its step grid, so a drag
+    /// shows 1.05 rather than 1.0466….
+    pub(crate) fn scrub_value(&self, raw: f64) -> f64 {
+        if !self.continuous {
+            return self.normalize(raw);
+        }
+        let step = self.spec.effective_step();
+        let origin = self
+            .spec
+            .minimum
+            .filter(|minimum| minimum.is_finite())
+            .unwrap_or(0.0);
+        let snapped = origin + ((raw - origin) / step).round() * step;
+        self.spec.clamp((snapped * 1e9).round() / 1e9)
+    }
+
+    /// Hold a press at node-local `x` that may become a drag.
+    pub(crate) fn hold_scrub(&mut self, x: f32) {
+        self.scrub_drag = Some(NumberScrub {
+            origin: x,
+            last: x,
+            raw: self.value,
+            start: self.value,
+            moved: false,
+        });
+    }
+
+    /// Follow the held press to node-local `x`, `factor` times the field's
+    /// rate. `None` when no press is held; else whether this move started
+    /// the drag, and the value it now shows when that changed.
+    pub(crate) fn drag_scrub(&mut self, x: f32, factor: f64) -> Option<(bool, Option<f64>)> {
+        let mut drag = self.scrub_drag?;
+        let started = !drag.moved;
+        if started {
+            if (x - drag.origin).abs() < SCRUB_SLOP {
+                return Some((false, None));
+            }
+            drag.moved = true;
+            // the slop is not lost: the drag measures from the press
+            drag.last = drag.origin;
+        }
+        drag.raw = self
+            .spec
+            .clamp(drag.raw + f64::from(x - drag.last) * self.scrub_rate() * factor);
+        drag.last = x;
+        self.scrub_drag = Some(drag);
+        let value = self.scrub_value(drag.raw);
+        let shown = (value != self.value).then(|| {
+            self.show(value);
+            value
+        });
+        Some((started, shown))
+    }
+
+    /// Let go of the held press. A drag puts the value it started from back,
+    /// so the caller commits the value it reached as one edit.
+    pub(crate) fn end_scrub(&mut self) -> Option<ScrubEnd> {
+        let drag = self.scrub_drag.take()?;
+        if !drag.moved {
+            return Some(ScrubEnd::Click);
+        }
+        let value = self.value;
+        self.show(drag.start);
+        Some(ScrubEnd::Moved {
+            start: drag.start,
+            value,
+        })
+    }
+
+    /// Drop the held press; a drag goes back to where it started, which is
+    /// returned.
+    pub(crate) fn cancel_scrub(&mut self) -> Option<f64> {
+        let drag = self.scrub_drag.take()?;
+        drag.moved.then(|| {
+            self.show(drag.start);
+            drag.start
+        })
+    }
+
+    /// [`Self::assign`] even during a drag: the drag's own preview.
+    pub(crate) fn show(&mut self, value: f64) -> bool {
         self.requested = value;
         let next = self.normalize(value);
         let text = if self.continuous {
@@ -612,6 +765,34 @@ impl NumberInput {
     }
 }
 
+/// A bounded range of fewer steps than this is dragged end to end over this
+/// many pixels; see [`NumberInput::drag_rate`].
+pub const SCRUB_SPAN_PX: f64 = 150.0;
+
+/// A press that moves less than this is a click, px.
+const SCRUB_SLOP: f32 = nana_ui_core::space::XXS;
+
+/// How a press held on a [`NumberInput`] ended.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum ScrubEnd {
+    /// It never moved: the field takes the focus.
+    Click,
+    /// A drag from `start` that reached `value`.
+    Moved { start: f64, value: f64 },
+}
+
+/// A press held on a [`NumberInput`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct NumberScrub {
+    pub(crate) origin: f32,
+    pub(crate) last: f32,
+    /// The unsnapped value the drag has reached.
+    pub(crate) raw: f64,
+    /// The committed value before the press.
+    pub(crate) start: f64,
+    pub(crate) moved: bool,
+}
+
 const TEXT_INPUT_EMPTY_POINTER_OPS: crate::framework::PointerOps =
     crate::framework::PointerOps::EMPTY;
 
@@ -632,7 +813,18 @@ static NUMBER_INPUT_POINTER_OPS: crate::framework::PointerOps = crate::framework
         }
     }),
     select_on_focus_entry: Some(AppContext::select_focused_number_on_entry),
+    presses_before_focus: true,
+    cursor_at: Some(AppContext::number_scrub_cursor_at),
     ..TEXT_INPUT_EMPTY_POINTER_OPS
+};
+
+static NUMBER_SCRUB_POINTER: crate::NodePointerHooks<NumberInput> = crate::NodePointerHooks {
+    moved: AppContext::number_scrub_moved,
+    left: AppContext::number_scrub_left,
+    pressed: AppContext::number_scrub_pressed,
+    released: AppContext::number_scrub_released,
+    // the wheel scrolls the page the field sits in
+    wheel: |_, _, _| Ok(false),
 };
 
 static NUMBER_INPUT_A11Y: crate::framework::A11yBehavior = crate::framework::A11yBehavior {
@@ -654,10 +846,21 @@ static NUMBER_INPUT_FOCUS: crate::framework::FocusBehavior = crate::framework::F
 impl ComponentView for NumberInput {
     const TYPE_ID: Option<&'static str> = Some(crate::component_descriptors::NUMBER_INPUT.type_id);
 
+    /// A press held on the field, and what a drag shows, are the field's own.
+    fn reconcile(&mut self, mut next: Self) {
+        next.scrub_drag = self.scrub_drag.filter(|_| next.accepts_scrub());
+        if next.scrubbing() {
+            next.value = self.value;
+            next.state = self.state.clone();
+        }
+        *self = next;
+    }
+
     const BEHAVIOR: crate::TypeBehavior<Self> = crate::TypeBehavior {
         capabilities: Some(install_number_input_capabilities),
         editable: Some(&crate::framework::Editable::<Self>::EDITOR_HOOKS),
         pointer_ops: Some(&NUMBER_INPUT_POINTER_OPS),
+        pointer: Some(&NUMBER_SCRUB_POINTER),
         a11y: Some(&NUMBER_INPUT_A11Y),
         focus: Some(&NUMBER_INPUT_FOCUS),
         ..crate::TypeBehavior::NONE
@@ -718,6 +921,9 @@ impl ComponentView for NumberInput {
             self.style_override,
             node_theme,
         );
+        if self.scrubbing() {
+            effective_style.background = Some(nana_ui_core::SemanticColorRole::Hover);
+        }
         project_text_field(
             id,
             world,

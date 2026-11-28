@@ -1219,7 +1219,8 @@ fn a_number_input_spinner_shows_the_default_cursor() {
             .unwrap();
         services.cursor()
     };
-    assert_eq!(at(1, 8.0, 16.0, &mut services), CursorIcon::Text);
+    // unfocused, the field drags sideways from its text
+    assert_eq!(at(1, 8.0, 16.0, &mut services), CursorIcon::EwResize);
     assert_eq!(
         at(
             2,
@@ -1229,7 +1230,25 @@ fn a_number_input_spinner_shows_the_default_cursor() {
         ),
         CursorIcon::Default
     );
-    assert_eq!(at(3, 8.0, 16.0, &mut services), CursorIcon::Text);
+    assert_eq!(at(3, 8.0, 16.0, &mut services), CursorIcon::EwResize);
+    // focused, its text is for typing
+    assert!(context.focus_node(doc, input).unwrap());
+    let mut at = |sequence, x, y, services: &mut HeadlessHostServices| {
+        context
+            .route_input(
+                &event(
+                    source,
+                    generation,
+                    sequence,
+                    pointer(PointerPhase::Move, x, y),
+                ),
+                services,
+                None,
+            )
+            .unwrap();
+        services.cursor()
+    };
+    assert_eq!(at(4, 9.0, 16.0, &mut services), CursorIcon::Text);
 }
 
 /// The IME is told about the focused editor as state: its purpose, where

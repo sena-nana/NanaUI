@@ -805,3 +805,211 @@ fn write_number_field(
     }
     true
 }
+
+/// Ctrl (Cmd) drags a numeric field this much finer, Shift this much coarser.
+const SCRUB_FINE: f64 = 0.1;
+const SCRUB_COARSE: f64 = 10.0;
+/// A drag from a focused field's unit may start this far left of its text, px.
+const UNIT_REACH: f32 = nana_ui_core::space::SM;
+
+impl AppContext {
+    /// Whether a layout point is on a numeric field's unit: from just left of
+    /// the unit's text to the field's end, steppers aside.
+    pub(super) fn on_number_unit(&self, id: StableNodeId, x: f32, y: f32) -> bool {
+        let Some(unit) = self
+            .world
+            .text_input_geometry(id)
+            .and_then(|geometry| geometry.suffix.as_ref().map(|suffix| suffix.text.bounds))
+        else {
+            return false;
+        };
+        let Some(field) = self.world.component_layout_box(id) else {
+            return false;
+        };
+        x >= unit.x - UNIT_REACH
+            && x <= field.x + field.width
+            && y >= field.y
+            && y <= field.y + field.height
+            && !self.on_number_stepper(id, x, y)
+    }
+
+    /// A primary press on a numeric field: held as a possible drag unless
+    /// it lands on a stepper, or on a focused field's text (which selects).
+    pub(crate) fn number_scrub_pressed(
+        &mut self,
+        entity: Entity<NumberInput>,
+        pointer: crate::NodePointer,
+    ) -> Result<bool, FrameworkError> {
+        let id = entity.stable_id();
+        if pointer.button != 0
+            || self.node_composing(id)
+            || !self.read(entity, NumberInput::accepts_scrub)?
+        {
+            return Ok(false);
+        }
+        let Some(field) = self.world.component_layout_box(id) else {
+            return Ok(false);
+        };
+        let (x, y) = (pointer.x + field.x, pointer.y + field.y);
+        if self.on_number_stepper(id, x, y) {
+            return Ok(false);
+        }
+        let document = self.document_of_node(id)?;
+        if self.world.focused(document) == Some(id) {
+            if !self.on_number_unit(id, x, y) {
+                return Ok(false);
+            }
+            // the typed number is where the drag starts
+            self.commit_number_input(entity)?;
+        }
+        self.update_component(entity, |input, _| input.hold_scrub(pointer.x))?;
+        Ok(true)
+    }
+
+    /// The held press moved: past the slop it drags, Ctrl (Cmd) finer and
+    /// Shift coarser as the keys are held now.
+    pub(crate) fn number_scrub_moved(
+        &mut self,
+        entity: Entity<NumberInput>,
+        pointer: crate::NodePointer,
+    ) -> Result<bool, FrameworkError> {
+        if !pointer.captured {
+            return Ok(false);
+        }
+        let factor = if pointer.modifiers.control || pointer.modifiers.meta {
+            SCRUB_FINE
+        } else if pointer.modifiers.shift {
+            SCRUB_COARSE
+        } else {
+            1.0
+        };
+        self.update_component(entity, |input, view| {
+            let Some((started, shown)) = input.drag_scrub(pointer.x, factor) else {
+                return false;
+            };
+            if started && input.scrubbing() {
+                view.emit(crate::ScrubDragging { dragging: true });
+            }
+            if let Some(value) = shown {
+                view.emit(crate::NumberScrubbing { value });
+            }
+            true
+        })
+    }
+
+    /// The held press let go: a drag commits the value it reached as one
+    /// edit; a press that never moved focuses the field with its text
+    /// selected, as a press on a field without dragging always did.
+    pub(crate) fn number_scrub_released(
+        &mut self,
+        entity: Entity<NumberInput>,
+        _: crate::NodePointer,
+    ) -> Result<bool, FrameworkError> {
+        let Some(end) = self.update_component(entity, |input, _| input.end_scrub())? else {
+            return Ok(false);
+        };
+        let id = entity.stable_id();
+        let document = self.document_of_node(id)?;
+        match end {
+            crate::view_components::ScrubEnd::Moved { start, value } => {
+                if value != start {
+                    self.write_number(entity, TextEditOrigin::Structural, |input| {
+                        input.assign(value)
+                    })?;
+                }
+                self.update(entity, |_, cx| {
+                    cx.emit(crate::ScrubDragging { dragging: false });
+                })?;
+            }
+            crate::view_components::ScrubEnd::Click => {
+                if self.world.focused(document) != Some(id)
+                    && self.world.focus_policy(id).allows_pointer()
+                {
+                    self.focus_node_in_place(document, id)?;
+                    self.select_focused_number_on_entry(document, id, None)?;
+                }
+            }
+        }
+        Ok(true)
+    }
+
+    /// The held press was cancelled (capture lost, window blurred): a drag
+    /// goes back to where it started.
+    pub(crate) fn number_scrub_left(
+        &mut self,
+        entity: Entity<NumberInput>,
+    ) -> Result<(), FrameworkError> {
+        self.revert_number_scrub(entity)?;
+        Ok(())
+    }
+
+    /// Put a drag back where it started. Returns whether one was under way.
+    fn revert_number_scrub(&mut self, entity: Entity<NumberInput>) -> Result<bool, FrameworkError> {
+        self.update_component(entity, |input, view| {
+            let Some(start) = input.cancel_scrub() else {
+                return false;
+            };
+            view.emit(crate::NumberScrubbing { value: start });
+            view.emit(crate::ScrubDragging { dragging: false });
+            true
+        })
+    }
+
+    /// Escape during a drag across a numeric field puts it back and ends it.
+    pub(super) fn cancel_number_scrub_on_escape(
+        &mut self,
+        document: DocumentId,
+    ) -> Result<bool, FrameworkError> {
+        let pointers: Vec<u64> = self
+            .input
+            .hook_buttons
+            .keys()
+            .filter(|(doc, _)| *doc == document)
+            .map(|(_, pointer)| *pointer)
+            .collect();
+        for pointer in pointers {
+            let Some(owner) = self.world.pointer_capture(document, pointer) else {
+                continue;
+            };
+            let Some(entity) = self.view_entity::<NumberInput>(owner) else {
+                continue;
+            };
+            if !self.read(entity, NumberInput::scrubbing)? {
+                continue;
+            }
+            self.revert_number_scrub(entity)?;
+            self.cancel_pointer_hook(document, pointer)?;
+            return Ok(true);
+        }
+        Ok(false)
+    }
+
+    /// The cursor over a numeric field that drags: a sideways arrow wherever
+    /// a press would drag, and throughout a drag.
+    pub(crate) fn number_scrub_cursor_at(
+        &self,
+        node: StableNodeId,
+        x: f32,
+        y: f32,
+    ) -> Option<nana_ui_input::CursorIcon> {
+        let entity = self.view_entity::<NumberInput>(node)?;
+        let (accepts, held) = self
+            .read(entity, |input| {
+                (input.accepts_scrub(), input.scrub_drag.is_some())
+            })
+            .ok()?;
+        if !accepts {
+            return None;
+        }
+        if held {
+            return Some(nana_ui_input::CursorIcon::EwResize);
+        }
+        let (x, y) = self.world.pointer_layout_position(node, x, y)?;
+        if self.on_number_stepper(node, x, y) {
+            return None;
+        }
+        let document = self.world.document_of(node)?;
+        let drags = self.world.focused(document) != Some(node) || self.on_number_unit(node, x, y);
+        drags.then_some(nana_ui_input::CursorIcon::EwResize)
+    }
+}

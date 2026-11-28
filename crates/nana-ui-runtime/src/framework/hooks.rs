@@ -553,6 +553,10 @@ pub(crate) struct PointerOps {
     pub(crate) skips_press_pointer: bool,
     pub(crate) skip_on_activation_click: bool,
     pub(crate) releases_pointer_on_press: bool,
+    /// The node's pointer hooks hear a primary press before it moves the
+    /// focus or the caret, and taking it leaves both alone: a press that
+    /// may yet become a drag (a numeric field's scrub) decides on release.
+    pub(crate) presses_before_focus: bool,
     pub(crate) corner_press: Option<fn(&mut AppContext, u64, StableNodeId, f32, f32) -> Handled>,
     pub(crate) prepare_context_menu:
         Option<fn(&mut AppContext, StableNodeId, f32, f32) -> Result<(), FrameworkError>>,
@@ -595,6 +599,7 @@ impl PointerOps {
         skips_press_pointer: false,
         skip_on_activation_click: false,
         releases_pointer_on_press: false,
+        presses_before_focus: false,
         corner_press: None,
         prepare_context_menu: None,
         select_on_focus_entry: None,
