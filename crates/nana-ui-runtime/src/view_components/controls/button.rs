@@ -47,6 +47,9 @@ pub struct Button {
     /// `keyboard` set. See [`AccessibilityState::has_popup`].
     pub has_popup: bool,
     pub style: NodeStyle,
+    /// Take every colour from [`Self::style`] as written instead of from
+    /// [`Self::kind`]. Off by default; see [`Button::colors_from_style`].
+    pub colors_from_style: bool,
     pub(crate) style_override: bool,
     /// A [`Self::tool`]: its glyph is an icon tool's, drawn at the medium
     /// step, so the thin strokes keep the label's ink.
@@ -160,6 +163,7 @@ impl Button {
             invalid: false,
             has_popup: false,
             style: BUTTON_DEFAULT_STYLE.clone(),
+            colors_from_style: false,
             style_override: false,
             tool_glyph: false,
         }
@@ -267,6 +271,22 @@ impl Button {
     /// "设置" on different rows. Empty keeps [`Self::label`].
     pub fn accessible_name(mut self, name: impl Into<String>) -> Self {
         self.accessible_name = name.into();
+        self
+    }
+
+    /// Paint this button with the colours in its own [`Self::style`] instead
+    /// of the ones [`Self::kind`] picks.
+    ///
+    /// By default `kind` fills the untouched colour slots (foreground,
+    /// background, border, hovered and pressed fills) from the installed
+    /// button recipe so every button follows the theme. Individual slots
+    /// mutated directly on [`Self::style`] away from [`Button::new`]'s
+    /// defaults are preserved automatically; enable this switch when a slot
+    /// must keep a value that happens to coincide with the default (for
+    /// example `background: None` on a [`ButtonKind::Primary`](nana_ui_core::ButtonKind::Primary)
+    /// button) or when [`Self::style`] owns every colour verbatim.
+    pub fn colors_from_style(mut self) -> Self {
+        self.colors_from_style = true;
         self
     }
 
@@ -444,17 +464,42 @@ impl ComponentView for Button {
             }
         }
         let recipe = world.node_theme(id).recipes().button();
-        if !self.style_override {
-            // These five slots used to be five inline `match self.kind` tables
-            // right here, which made this function the design authority on what
-            // a primary button looks like. The variant is still the selector;
-            // the answer now comes from the installed theme.
+        if !self.style_override && !self.colors_from_style {
+            // These five slots come from the installed theme's button recipe
+            // unless the caller explicitly mutated a slot on `self.style` away
+            // from `BUTTON_DEFAULT_STYLE` (or set a mix override for that slot).
+            let defaults = &*BUTTON_DEFAULT_STYLE;
             let variant = recipe.variant(self.kind);
-            effective_style.foreground = Some(variant.foreground);
-            effective_style.background = variant.background;
-            effective_style.border = variant.border;
-            effective_style.interaction.hovered.background = Some(variant.hovered_background);
-            effective_style.interaction.pressed.background = Some(variant.pressed_background);
+            if effective_style.foreground == defaults.foreground
+                && effective_style.interaction.base.foreground.is_none()
+                && effective_style.interaction.base.foreground_mix.is_none()
+            {
+                effective_style.foreground = Some(variant.foreground);
+            }
+            if effective_style.background == defaults.background
+                && effective_style.interaction.base.background.is_none()
+                && effective_style.interaction.base.background_mix.is_none()
+            {
+                effective_style.background = variant.background;
+            }
+            if effective_style.border == defaults.border
+                && effective_style.interaction.base.border.is_none()
+                && effective_style.interaction.base.border_mix.is_none()
+            {
+                effective_style.border = variant.border;
+            }
+            if effective_style.interaction.hovered.background
+                == defaults.interaction.hovered.background
+                && effective_style.interaction.hovered.background_mix.is_none()
+            {
+                effective_style.interaction.hovered.background = Some(variant.hovered_background);
+            }
+            if effective_style.interaction.pressed.background
+                == defaults.interaction.pressed.background
+                && effective_style.interaction.pressed.background_mix.is_none()
+            {
+                effective_style.interaction.pressed.background = Some(variant.pressed_background);
+            }
         }
         if self.invalid {
             // Invalid is an *overlay* state, not an exclusive one: the variant

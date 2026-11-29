@@ -7132,6 +7132,97 @@ fn an_icon_button_opts_into_its_own_colors_without_touching_its_siblings() {
     assert_eq!(own.interaction.hovered.background, Some(Role::AccentStrong));
 }
 
+#[test]
+fn a_button_opts_into_its_own_colors_without_touching_its_siblings() {
+    use nana_ui_core::SemanticColorRole as Role;
+    let mut context = AppContext::new();
+    let document = DocumentId::new(1).unwrap();
+    let plain = context
+        .create_component(
+            document,
+            crate::Button::new("Plain").kind(nana_ui_core::ButtonKind::Primary),
+        )
+        .unwrap();
+    let mut own = crate::Button::new("Own")
+        .kind(nana_ui_core::ButtonKind::Primary)
+        .colors_from_style();
+    own.style.background = None;
+    own.style.foreground = Some(Role::AccentText);
+    own.style.interaction.hovered.background = None;
+    own.style.interaction.pressed.background = None;
+    let own = context.create_component(document, own).unwrap();
+    let primary_variant = context
+        .world()
+        .node_theme(plain.stable_id())
+        .recipes()
+        .button()
+        .variant(nana_ui_core::ButtonKind::Primary);
+    let style_of = |id| context.world().extract_nodes(&[id])[0].source_style.clone();
+    let plain = style_of(plain.stable_id());
+    assert_eq!(plain.background, primary_variant.background);
+    assert_eq!(plain.foreground, Some(primary_variant.foreground));
+    assert_eq!(
+        plain.interaction.hovered.background,
+        Some(primary_variant.hovered_background)
+    );
+    let own = style_of(own.stable_id());
+    assert_eq!(own.background, None);
+    assert_eq!(own.foreground, Some(Role::AccentText));
+    assert_eq!(own.interaction.hovered.background, None);
+    assert_eq!(own.interaction.pressed.background, None);
+}
+
+#[test]
+fn a_buttons_direct_style_color_mutations_are_not_overwritten_by_kind() {
+    use nana_ui_core::SemanticColorRole as Role;
+    let mut context = AppContext::new();
+    let document = DocumentId::new(1).unwrap();
+
+    // Case A: Ghost overlay with cleared hover/press and custom foreground.
+    let mut ghost = crate::Button::new("").kind(nana_ui_core::ButtonKind::Ghost);
+    ghost.style.interaction.hovered.background = None;
+    ghost.style.interaction.pressed.background = None;
+    ghost.style.foreground = Some(Role::Warning);
+    let ghost = context.create_component(document, ghost).unwrap();
+
+    // Case B: Primary partial override keeps untouched recipe foreground & background.
+    let mut primary = crate::Button::new("Save").kind(nana_ui_core::ButtonKind::Primary);
+    primary.style.interaction.hovered.background = Some(Role::SelectedHover);
+    let primary = context.create_component(document, primary).unwrap();
+
+    // Case C: Mix override prevents recipe from writing solid hovered background.
+    let mix = nana_ui_core::SemanticColorMix::alpha(Role::Accent, 0.08);
+    let mut mix_btn = crate::Button::new("").kind(nana_ui_core::ButtonKind::Ghost);
+    mix_btn.style.interaction.hovered.background = None;
+    mix_btn.style.interaction.hovered.background_mix = Some(mix);
+    let mix_btn = context.create_component(document, mix_btn).unwrap();
+
+    let style_of = |id| context.world().extract_nodes(&[id])[0].source_style.clone();
+
+    let ghost = style_of(ghost.stable_id());
+    assert_eq!(ghost.interaction.hovered.background, None);
+    assert_eq!(ghost.interaction.pressed.background, None);
+    assert_eq!(ghost.foreground, Some(Role::Warning));
+
+    let primary_variant = context
+        .world()
+        .node_theme(primary.stable_id())
+        .recipes()
+        .button()
+        .variant(nana_ui_core::ButtonKind::Primary);
+    let primary = style_of(primary.stable_id());
+    assert_eq!(
+        primary.interaction.hovered.background,
+        Some(Role::SelectedHover)
+    );
+    assert_eq!(primary.background, primary_variant.background);
+    assert_eq!(primary.foreground, Some(primary_variant.foreground));
+
+    let mix_btn = style_of(mix_btn.stable_id());
+    assert_eq!(mix_btn.interaction.hovered.background, None);
+    assert_eq!(mix_btn.interaction.hovered.background_mix, Some(mix));
+}
+
 /// `icon_size` draws the glyph at the size it names and leaves the button's
 /// square alone; without it the glyph is the control size's type step.
 #[test]
