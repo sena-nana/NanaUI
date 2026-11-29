@@ -389,7 +389,7 @@ Linux portal 返回 URI 数组。可保留路径中的换行。zenity fallback �
 | 平台 | 执行方式 |
 | --- | --- |
 | macOS | `/usr/bin/open -R` 选中文件；普通目录用 `open` 打开。带扩展名的目录（`.app` 等包）也用 `-R` 选中，避免被 `open` 启动或交给应用 |
-| Windows | `explorer.exe /select,"<path>"` 选中文件，`explorer.exe "<path>"` 打开目录；参数原样传给 explorer，路径先转成绝对路径，经公共 `normalize_path` 安全规范化。普通路径使用反斜杠；必须保留扩展语义的路径不强行去前缀。explorer 成功也返回 1，不看退出码 |
+| Windows | 先调用 `AllowSetForegroundWindow(ASFW_ANY)` 向外壳进程移交前台激活权限；随后在 STA COM 上下文中以 `ShellExecuteW`（`open`、`SW_SHOWNORMAL`）打开目录，以 `SHOpenFolderAndSelectItems` 选中文件；若外壳移交失败，再退回 `explorer.exe /select,"<path>"` 或 `explorer.exe "<path>"`（原样传参，忽略退出码 1）。路径先转成绝对路径并经公共 `normalize_path` 安全规范化，普通路径使用反斜杠，需保留扩展语义的路径不强行去前缀 |
 | Linux | 工作线程上调用 `org.freedesktop.FileManager1` 的 `ShowItems`（文件）/ `ShowFolders`（目录）；没有服务应答时退回 `xdg-open` 打开目录（文件则打开其父目录）。这一步的失败不回传 |
 | 其它 | `RevealError::Unavailable` |
 

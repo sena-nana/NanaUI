@@ -34,7 +34,7 @@ impl std::error::Error for RevealError {}
 /// | Platform | How |
 /// | --- | --- |
 /// | macOS | `open -R` selects a file (or a bundle-like folder); `open` opens a folder |
-/// | Windows | `explorer.exe /select,` selects a file; `explorer.exe` opens a folder |
+/// | Windows | `AllowSetForegroundWindow(ASFW_ANY)`, then `SHOpenFolderAndSelectItems` selects a file or `ShellExecuteW` opens a folder, falling back to `explorer.exe` |
 /// | Linux | `org.freedesktop.FileManager1` `ShowItems` / `ShowFolders`, falling back to `xdg-open` on the folder |
 ///
 /// Does not block on the file manager. On Linux the D-Bus call and its
@@ -159,9 +159,104 @@ fn spawn(command: &RevealCommand) -> Result<(), RevealError> {
     Ok(())
 }
 
-#[cfg(any(target_os = "macos", target_os = "windows"))]
+#[cfg(target_os = "macos")]
 fn launch(path: &Path, target: Target) -> Result<(), RevealError> {
     spawn(&reveal_command(path, target))
+}
+
+#[cfg(target_os = "windows")]
+fn launch(path: &Path, target: Target) -> Result<(), RevealError> {
+    use windows::Win32::UI::WindowsAndMessaging::{ASFW_ANY, AllowSetForegroundWindow};
+
+    let absolute = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+    let display = explorer_path(&absolute);
+    // Let the already-running Explorer shell take foreground activation when it
+    // opens or reuses a window instead of leaving it behind our window.
+    let _ = unsafe { AllowSetForegroundWindow(ASFW_ANY) };
+    if reveal_via_shell(&display, target) {
+        return Ok(());
+    }
+    spawn(&reveal_command(path, target))
+}
+
+#[cfg(target_os = "windows")]
+fn reveal_via_shell(display: &str, target: Target) -> bool {
+    use windows::Win32::System::Com::{
+        COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx, CoUninitialize,
+    };
+    use windows::Win32::UI::Shell::Common::ITEMIDLIST;
+    use windows::Win32::UI::Shell::{
+        ILCreateFromPathW, ILFree, SHOpenFolderAndSelectItems, ShellExecuteW,
+    };
+    use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+    use windows::core::{PCWSTR, w};
+
+    struct ComApartmentGuard {
+        uninitialize: bool,
+    }
+
+    impl ComApartmentGuard {
+        fn enter() -> Self {
+            // SAFETY: thread-local COM apartment init; only uninitialize when
+            // `CoInitializeEx` succeeded (`S_OK` / `S_FALSE`), never on
+            // `RPC_E_CHANGED_MODE`.
+            let hr =
+                unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) };
+            Self {
+                uninitialize: hr.is_ok(),
+            }
+        }
+    }
+
+    impl Drop for ComApartmentGuard {
+        fn drop(&mut self) {
+            if self.uninitialize {
+                // SAFETY: matches a successful `CoInitializeEx` on this thread.
+                unsafe { CoUninitialize() };
+            }
+        }
+    }
+
+    struct PidlGuard(*mut ITEMIDLIST);
+
+    impl Drop for PidlGuard {
+        fn drop(&mut self) {
+            if !self.0.is_null() {
+                // SAFETY: `self.0` was returned by `ILCreateFromPathW`.
+                unsafe { ILFree(Some(self.0.cast_const())) };
+            }
+        }
+    }
+
+    let _com = ComApartmentGuard::enter();
+    let wide_path = crate::win32::wide(display);
+    match target {
+        Target::Folder => {
+            // SAFETY: `wide_path` is NUL-terminated and stays alive for the call.
+            let result = unsafe {
+                ShellExecuteW(
+                    None,
+                    w!("open"),
+                    PCWSTR(wide_path.as_ptr()),
+                    None,
+                    None,
+                    SW_SHOWNORMAL,
+                )
+            };
+            result.0 as isize > 32
+        }
+        Target::File => {
+            // SAFETY: `wide_path` is NUL-terminated; `pidl` is freed by `PidlGuard`.
+            let pidl = unsafe { ILCreateFromPathW(PCWSTR(wide_path.as_ptr())) };
+            if pidl.is_null() {
+                return false;
+            }
+            let pidl = PidlGuard(pidl);
+            // SAFETY: passing `None` (`cidl == 0`) opens the parent folder and
+            // selects the item identified by `pidl`.
+            unsafe { SHOpenFolderAndSelectItems(pidl.0.cast_const(), None, 0) }.is_ok()
+        }
+    }
 }
 
 #[cfg(target_os = "linux")]

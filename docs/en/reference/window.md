@@ -390,7 +390,7 @@ The Linux portal returns a URI array and can keep newlines in paths. The zenity 
 | Platform | Execution |
 | --- | --- |
 | macOS | `/usr/bin/open -R` selects files; ordinary directories are opened with `open`. Directories with an extension (packages such as `.app`) are also selected with `-R`, so `open` does not launch them or hand them to an application |
-| Windows | `explorer.exe /select,"<path>"` selects files, `explorer.exe "<path>"` opens directories; arguments are passed to explorer verbatim, and the path is first made absolute and safely normalized through the public `normalize_path`. Ordinary paths use backslashes; paths that must keep extended semantics are not forced to drop the prefix. explorer also returns 1 on success, so the exit code is ignored |
+| Windows | Calls `AllowSetForegroundWindow(ASFW_ANY)` to grant foreground activation to the Shell process, then opens directories with `ShellExecuteW` (`open`, `SW_SHOWNORMAL`) and selects files with `SHOpenFolderAndSelectItems` inside an STA COM scope; if the Shell handoff fails, falls back to `explorer.exe /select,"<path>"` or `explorer.exe "<path>"` (verbatim arguments, ignoring exit code 1). Paths are first made absolute and safely normalized through the public `normalize_path`, using backslashes for ordinary paths while keeping extended semantics where required |
 | Linux | Calls `ShowItems` (files) / `ShowFolders` (directories) on `org.freedesktop.FileManager1` on a worker thread; if no service answers, falls back to `xdg-open` to open the directory (for a file, its parent directory). Failures of this step are not reported back |
 | Others | `RevealError::Unavailable` |
 
