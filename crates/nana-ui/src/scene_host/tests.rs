@@ -1430,3 +1430,45 @@ fn input_region_snapshot_drives_forward_passthrough_and_resize_single_authority(
     assert_eq!(scaled.rects[1].x, 30.0);
     assert_eq!(scaled.rects[1].width, 240.0);
 }
+
+#[test]
+fn surface_alpha_encoding_uses_linear_for_opaque_clear_and_gamma_for_translucent() {
+    let mut viewport = crate::ScenePaintViewport {
+        logical_size: [100.0, 100.0],
+        physical_size: [100, 100],
+        scale_factor: 1.0,
+        scene_origin: [0.0, 0.0],
+        target_origin: [0.0, 0.0],
+        clear_color: [0.1, 0.2, 0.3, 1.0],
+        clear: true,
+    };
+    let srgb = crate::ScenePresentationProfile::sdr(crate::GpuTextureFormat::BGRA8_UNORM_SRGB);
+    assert_eq!(
+        super::present::surface_alpha_encoding(true, &viewport, srgb),
+        crate::AlphaEncoding::Linear
+    );
+    assert_eq!(
+        super::present::surface_alpha_encoding(false, &viewport, srgb),
+        crate::AlphaEncoding::Linear
+    );
+    viewport.clear_color[3] = 0.0;
+    assert_eq!(
+        super::present::surface_alpha_encoding(false, &viewport, srgb),
+        crate::AlphaEncoding::Gamma
+    );
+    viewport.clear_color[3] = 1.0;
+    viewport.clear = false;
+    assert_eq!(
+        super::present::surface_alpha_encoding(false, &viewport, srgb),
+        crate::AlphaEncoding::Gamma
+    );
+    viewport.clear = true;
+    let linear_profile = crate::ScenePresentationProfile::new(
+        crate::GpuTextureFormat::RGBA16_FLOAT,
+        crate::ScenePresentationColorSpace::ExtendedSrgbLinear,
+    );
+    assert_eq!(
+        super::present::surface_alpha_encoding(false, &viewport, linear_profile),
+        crate::AlphaEncoding::Gamma
+    );
+}

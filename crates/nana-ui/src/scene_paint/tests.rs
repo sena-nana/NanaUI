@@ -16206,6 +16206,94 @@ fn host_texture_falls_back_to_dest_blit_when_required() {
 }
 
 #[test]
+fn host_texture_with_opaque_clear_routes_direct_and_matches_gamma_retained_pixels() {
+    let (device, queue) = test_device();
+    let format = wgpu::TextureFormat::Rgba8Unorm;
+    let (scene, registry, _texture, _overlay_fill) =
+        runtime_button_over_host_texture_scene(&device, &queue, format);
+
+    let mut group = translucent_parent(900, &[901], 8.0, 8.0, 24.0, 24.0, 0.5);
+    Arc::make_mut(&mut group.source_style.layout).border_radius = Some(4.0);
+    let mut overlay_scene = scene.clone();
+    overlay_scene.apply_delta(
+        [
+            group,
+            colored_quad_child(901, 900, 2.0, 2.0, 20.0, 20.0, [0.9, 0.4, 0.1, 1.0]),
+        ],
+        [],
+    );
+
+    let viewport = ScenePaintViewport {
+        logical_size: [64.0, 64.0],
+        physical_size: [64, 64],
+        scale_factor: 1.0,
+        scene_origin: [0.0, 0.0],
+        target_origin: [0.0, 0.0],
+        clear_color: [0.05, 0.1, 0.15, 1.0],
+        clear: true,
+    };
+
+    let mut direct_painter = SceneWgpuPainter::for_test(format);
+    let (direct_tex, direct_view) = test_copy_target(&device, format, 64, 64);
+    let mut direct_enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+        label: Some("linear-opaque-clear-direct"),
+    });
+    direct_painter
+        .paint_encoder_with_options(
+            &overlay_scene,
+            &mut direct_enc,
+            &direct_view,
+            viewport,
+            super::ScenePaintOptions {
+                alpha: AlphaEncoding::Linear,
+                ..Default::default()
+            },
+            Some(&registry),
+            None,
+        )
+        .unwrap();
+    let direct_counts = direct_painter.core.last_dest_pass_counts.unwrap();
+    assert_eq!(direct_counts.blit, 0);
+    let direct_pixels = readback_rgba(&device, &queue, direct_enc, &direct_tex, 64, 64);
+
+    let mut gamma_painter = SceneWgpuPainter::for_test(format);
+    let (gamma_tex, gamma_view) = test_copy_target(&device, format, 64, 64);
+    let mut gamma_enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+        label: Some("gamma-opaque-clear-retained"),
+    });
+    gamma_painter
+        .paint_encoder_with_options(
+            &overlay_scene,
+            &mut gamma_enc,
+            &gamma_view,
+            viewport,
+            super::ScenePaintOptions {
+                alpha: AlphaEncoding::Gamma,
+                ..Default::default()
+            },
+            Some(&registry),
+            None,
+        )
+        .unwrap();
+    let gamma_counts = gamma_painter.core.last_dest_pass_counts.unwrap();
+    assert_eq!(gamma_counts.blit, 1);
+    let gamma_pixels = readback_rgba(&device, &queue, gamma_enc, &gamma_tex, 64, 64);
+
+    for y in 0..64u32 {
+        for x in 0..64u32 {
+            let a = pixel(&direct_pixels, 64, x, y);
+            let b = pixel(&gamma_pixels, 64, x, y);
+            for c in 0..4 {
+                assert!(
+                    a[c].abs_diff(b[c]) <= 1,
+                    "pixel channel {c} mismatch at ({x}, {y}): linear={a:?} gamma={b:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn streaming_ui_switches_to_direct_msaa_resolve_and_re_retains_when_idle() {
     let (device, queue) = test_device();
     let format = wgpu::TextureFormat::Rgba8Unorm;

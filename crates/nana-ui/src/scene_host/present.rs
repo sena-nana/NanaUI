@@ -468,11 +468,7 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
             state.can_share_window(self.graphics.gpu(), &geometry, profile, viewport, opaque);
         }
         let target_id = crate::RenderTargetId(id.0);
-        let alpha = if opaque {
-            crate::AlphaEncoding::Linear
-        } else {
-            crate::AlphaEncoding::Gamma
-        };
+        let alpha = surface_alpha_encoding(opaque, &viewport, profile);
         let text_aa = opaque
             .then(crate::scene_paint::SubpixelOrder::system)
             .flatten();
@@ -1078,6 +1074,31 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
         painter.set_material_waker(Arc::clone(wake));
         self.note_startup_painter();
         self.painter = Some(painter);
+    }
+}
+
+/// Selects [`AlphaEncoding`] for a window paint pass.
+///
+/// An opaque surface or a cleared sRGB surface with opaque `clear_color` keeps
+/// destination alpha at `1.0`, where `Linear` and `Gamma` alpha encoding are
+/// identical, unlocking zero-blit `Direct` routing without compositor dark
+/// fringes.
+pub(super) fn surface_alpha_encoding(
+    opaque: bool,
+    viewport: &crate::ScenePaintViewport,
+    profile: crate::ScenePresentationProfile,
+) -> crate::AlphaEncoding {
+    if opaque
+        || (viewport.clear
+            && viewport.clear_color[3] >= 1.0 - 1.0e-5
+            && matches!(
+                profile.color_space,
+                crate::ScenePresentationColorSpace::Srgb
+            ))
+    {
+        crate::AlphaEncoding::Linear
+    } else {
+        crate::AlphaEncoding::Gamma
     }
 }
 
