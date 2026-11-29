@@ -505,8 +505,8 @@ fn projected_entry_window_rect(
         let origin = world.layout_origin(id).unwrap_or_default();
         let own = project_transformed_box(
             LayoutBox {
-                x: entry.layout.x - origin[0],
-                y: entry.layout.y - origin[1],
+                x: entry.layout.x + origin[0],
+                y: entry.layout.y + origin[1],
                 ..entry.layout
             },
             xf,
@@ -1507,5 +1507,110 @@ mod tests {
         assert_eq!(snap.classify(32.0, 24.0), NativeHitTestClass::Client);
         // Stage interior is Client.
         assert_eq!(snap.classify(400.0, 300.0), NativeHitTestClass::Client);
+    }
+
+    #[test]
+    fn compositor_transform_overlay_preserves_title_bar_drag_and_controls_region() {
+        use std::time::Duration;
+
+        let mut world = UiWorld::new();
+        let d = doc();
+        let (root, title_layer, bar, controls) = (nid(1), nid(2), nid(3), nid(4));
+        let mut q = MutationQueue::new();
+
+        add_box(
+            &mut q,
+            d,
+            root,
+            None,
+            rect_box(0.0, 0.0, 800.0, 600.0),
+            false,
+            NodeStyle::default(),
+        );
+        add_box(
+            &mut q,
+            d,
+            title_layer,
+            Some(root),
+            rect_box(0.0, 0.0, 800.0, 48.0),
+            false,
+            NodeStyle::default(),
+        );
+        let mut bar_style = NodeStyle::default();
+        Arc::make_mut(&mut bar_style.layout).hit_test = Some(HitTestBehavior::Drag);
+        add_box(
+            &mut q,
+            d,
+            bar,
+            Some(title_layer),
+            rect_box(12.0, 12.0, 776.0, 36.0),
+            true,
+            bar_style,
+        );
+        let mut controls_style = NodeStyle::default();
+        Arc::make_mut(&mut controls_style.layout).hit_test = Some(HitTestBehavior::Client);
+        add_box(
+            &mut q,
+            d,
+            controls,
+            Some(bar),
+            rect_box(680.0, 12.0, 108.0, 36.0),
+            true,
+            controls_style,
+        );
+        world.commit(q).unwrap();
+
+        let mut builder = WindowInteractionRegionBuilder::default();
+        let cfg = WindowInteractionRegionConfig {
+            logical_size: (800.0, 600.0),
+            scale_factor: 1.0,
+            background: InputRegionBackground::OpaqueClient,
+            resize_border_thickness: 8.0,
+        };
+
+        // Case A: settled identity compositor transform overlay (like FormShell Chrome after reveal).
+        let mut anim_q = MutationQueue::new();
+        anim_q
+            .node(title_layer, Duration::ZERO)
+            .transition()
+            .transform(PaintTransform::IDENTITY)
+            .duration(Duration::from_millis(100))
+            .start();
+        world.commit(anim_q).unwrap();
+        world.advance_animations(Duration::from_millis(100));
+        sync_world(&mut world, d);
+        assert!(world.has_compositor_transform_overlay_for(d));
+
+        let snap = builder
+            .update(&world, d, cfg)
+            .expect("snapshot with identity compositor overlay");
+        assert_eq!(snap.classify(300.0, 30.0), NativeHitTestClass::Drag);
+        assert_eq!(snap.classify(720.0, 24.0), NativeHitTestClass::Client);
+
+        // Case B: compositor transform translating the title layer down by 10px.
+        let shifted = PaintTransform {
+            f: 10.0,
+            ..PaintTransform::IDENTITY
+        };
+        let mut shift_q = MutationQueue::new();
+        shift_q
+            .node(title_layer, Duration::from_millis(100))
+            .transition()
+            .transform(shifted)
+            .duration(Duration::from_millis(100))
+            .start();
+        world.commit(shift_q).unwrap();
+        world.advance_animations(Duration::from_millis(200));
+        sync_world(&mut world, d);
+
+        let snap_shifted = builder
+            .update(&world, d, cfg)
+            .expect("snapshot with translated compositor overlay");
+        assert_ne!(snap_shifted.classify(300.0, 16.0), NativeHitTestClass::Drag);
+        assert_eq!(snap_shifted.classify(300.0, 50.0), NativeHitTestClass::Drag);
+        assert_eq!(
+            snap_shifted.classify(720.0, 50.0),
+            NativeHitTestClass::Client
+        );
     }
 }

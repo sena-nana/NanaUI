@@ -164,6 +164,8 @@ impl LiveFrameResize {
 pub struct LiveFrameMove {
     origin_x: f64,
     origin_y: f64,
+    #[cfg(target_os = "windows")]
+    width: f64,
     mouse_x: f64,
     mouse_y: f64,
 }
@@ -275,6 +277,98 @@ impl LiveFrameMove {
     }
 }
 
+/// Keep the dragged window's top band within at least one overlapping display work
+/// area (`[left, top, right, bottom]`), preventing host-managed moves from
+/// pushing the title bar completely above the screen edge.
+#[cfg_attr(not(any(test, target_os = "windows")), allow(dead_code))]
+fn clamp_live_move_y(x: f64, y: f64, width: f64, work_areas: &[[f64; 4]]) -> f64 {
+    const MIN_VISIBLE_TOP_BAND: f64 = 36.0;
+    if work_areas.is_empty() {
+        return y;
+    }
+    let width = width.max(1.0);
+    let overlap_for =
+        |area: &[f64; 4]| -> f64 { ((x + width).min(area[2]) - x.max(area[0])).max(0.0) };
+    let max_y_for = |top: f64, bottom: f64| -> f64 { (bottom - MIN_VISIBLE_TOP_BAND).max(top) };
+
+    let overlapping: Vec<&[f64; 4]> = work_areas
+        .iter()
+        .filter(|area| overlap_for(area) > 0.0)
+        .collect();
+    let candidates: &[&[f64; 4]];
+    let all_refs: Vec<&[f64; 4]>;
+    if overlapping.is_empty() {
+        all_refs = work_areas.iter().collect();
+        candidates = &all_refs;
+    } else {
+        if overlapping
+            .iter()
+            .any(|&&[_, top, _, bottom]| y >= top && y <= max_y_for(top, bottom))
+        {
+            return y;
+        }
+        candidates = &overlapping;
+    }
+
+    let best = candidates
+        .iter()
+        .copied()
+        .min_by(|a, b| {
+            let dist_a = (a[1] - y).max(y - max_y_for(a[1], a[3])).max(0.0);
+            let dist_b = (b[1] - y).max(y - max_y_for(b[1], b[3])).max(0.0);
+            dist_a
+                .total_cmp(&dist_b)
+                .then_with(|| overlap_for(b).total_cmp(&overlap_for(a)))
+        })
+        .expect("work_areas non-empty");
+    y.clamp(best[1], max_y_for(best[1], best[3]))
+}
+
+#[cfg(target_os = "windows")]
+fn monitor_work_areas() -> Vec<[f64; 4]> {
+    use windows_sys::Win32::Foundation::{LPARAM, RECT};
+    use windows_sys::Win32::Graphics::Gdi::{
+        EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITORINFO,
+    };
+    use windows_sys::core::BOOL;
+
+    unsafe extern "system" fn collect_monitor(
+        monitor: HMONITOR,
+        _hdc: HDC,
+        _clip: *mut RECT,
+        data: LPARAM,
+    ) -> BOOL {
+        let mut info = MONITORINFO {
+            cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+            ..unsafe { std::mem::zeroed() }
+        };
+        if unsafe { GetMonitorInfoW(monitor, &mut info) } != 0 {
+            // SAFETY: `data` points to `Vec<[f64; 4]>` owned by `monitor_work_areas` for the call duration.
+            let out = unsafe { &mut *(data as *mut Vec<[f64; 4]>) };
+            let r = info.rcWork;
+            out.push([
+                f64::from(r.left),
+                f64::from(r.top),
+                f64::from(r.right),
+                f64::from(r.bottom),
+            ]);
+        }
+        1
+    }
+
+    let mut areas = Vec::new();
+    // SAFETY: `EnumDisplayMonitors` invokes `collect_monitor` synchronously before returning.
+    unsafe {
+        EnumDisplayMonitors(
+            std::ptr::null_mut(),
+            std::ptr::null(),
+            Some(collect_monitor),
+            std::ptr::from_mut(&mut areas) as LPARAM,
+        );
+    }
+    areas
+}
+
 #[cfg(target_os = "windows")]
 impl LiveFrameMove {
     fn window_rect_and_cursor(
@@ -313,15 +407,18 @@ impl LiveFrameMove {
     pub fn begin_at<W: HasWindowHandle + ?Sized>(window: &W, grab: FrameGrab) -> Option<Self> {
         let (rect, mouse) =
             Self::window_rect_and_cursor(crate::chrome::win32_movable_hwnd(window)?)?;
+        let width = f64::from(rect.right - rect.left);
         let (left, top) = grab.origin(
-            f64::from(rect.right - rect.left),
+            width,
             f64::from(rect.bottom - rect.top),
             f64::from(mouse.x),
             f64::from(mouse.y),
         );
+        let top = clamp_live_move_y(left, top, width, &monitor_work_areas());
         let live = Self {
             origin_x: left.round(),
             origin_y: top.round(),
+            width,
             mouse_x: f64::from(mouse.x),
             mouse_y: f64::from(mouse.y),
         };
@@ -335,6 +432,7 @@ impl LiveFrameMove {
         Some(Self {
             origin_x: f64::from(rect.left),
             origin_y: f64::from(rect.top),
+            width: f64::from(rect.right - rect.left),
             mouse_x: f64::from(mouse.x),
             mouse_y: f64::from(mouse.y),
         })
@@ -347,11 +445,10 @@ impl LiveFrameMove {
         if unsafe { windows_sys::Win32::UI::WindowsAndMessaging::GetCursorPos(&mut mouse) } == 0 {
             return false;
         }
-        self.set_origin(
-            window,
-            self.origin_x + (f64::from(mouse.x) - self.mouse_x),
-            self.origin_y + (f64::from(mouse.y) - self.mouse_y),
-        )
+        let next_x = self.origin_x + (f64::from(mouse.x) - self.mouse_x);
+        let raw_y = self.origin_y + (f64::from(mouse.y) - self.mouse_y);
+        let next_y = clamp_live_move_y(next_x, raw_y, self.width, &monitor_work_areas());
+        self.set_origin(window, next_x, next_y)
     }
 
     /// Puts the window back where the gesture started.
@@ -445,7 +542,7 @@ fn live_frame_after_delta(
 
 #[cfg(test)]
 mod tests {
-    use super::{FrameResizeEdge, live_frame_after_delta};
+    use super::{FrameResizeEdge, clamp_live_move_y, live_frame_after_delta};
 
     #[cfg(any(target_os = "macos", target_os = "windows"))]
     #[test]
@@ -523,5 +620,26 @@ mod tests {
             live_frame_after_delta(start, 2_000.0, 0.0, FrameResizeEdge::East, min, true),
             [100.0, 200.0, 2_400.0, 300.0]
         );
+    }
+
+    #[test]
+    fn clamp_live_move_y_prevents_dragging_title_bar_above_or_below_work_areas() {
+        let single = [[0.0, 0.0, 1920.0, 1040.0]];
+        assert_eq!(clamp_live_move_y(100.0, -48.0, 1280.0, &single), 0.0);
+        assert_eq!(clamp_live_move_y(100.0, 120.0, 1280.0, &single), 120.0);
+        assert_eq!(clamp_live_move_y(100.0, 1030.0, 1280.0, &single), 1004.0);
+
+        let top_taskbar = [[0.0, 40.0, 1920.0, 1080.0]];
+        assert_eq!(clamp_live_move_y(100.0, 0.0, 1280.0, &top_taskbar), 40.0);
+
+        // Vertically stacked monitors: allow moving into upper display, clamp at its top.
+        let stacked = [[0.0, -1080.0, 1920.0, 0.0], [0.0, 0.0, 1920.0, 1040.0]];
+        assert_eq!(clamp_live_move_y(100.0, -48.0, 1280.0, &stacked), -48.0);
+        assert_eq!(clamp_live_move_y(100.0, -1120.0, 1280.0, &stacked), -1080.0);
+
+        // Horizontally staggered monitors: window wholly on second monitor uses its work-area top.
+        let staggered = [[0.0, 0.0, 1920.0, 1040.0], [1920.0, 200.0, 3840.0, 1280.0]];
+        assert_eq!(clamp_live_move_y(2100.0, 100.0, 1280.0, &staggered), 200.0);
+        assert_eq!(clamp_live_move_y(1700.0, 100.0, 800.0, &staggered), 100.0);
     }
 }

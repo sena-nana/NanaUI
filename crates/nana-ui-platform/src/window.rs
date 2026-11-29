@@ -228,12 +228,38 @@ pub struct DisplayBounds {
     pub size: (f64, f64),
 }
 
+const MIN_VISIBLE_TOP_BAND: f64 = 36.0;
+
 impl DisplayBounds {
     fn intersects(&self, position: (f64, f64), size: (f64, f64)) -> bool {
         position.0 < self.position.0 + self.size.0
             && position.0 + size.0 > self.position.0
             && position.1 < self.position.1 + self.size.1
             && position.1 + size.1 > self.position.1
+    }
+
+    fn horizontal_overlap(&self, x: f64, width: f64) -> f64 {
+        ((x + width).min(self.position.0 + self.size.0) - x.max(self.position.0)).max(0.0)
+    }
+
+    fn top_band_y_bounds(&self, height: f64) -> (f64, f64) {
+        let band = height.clamp(1.0, MIN_VISIBLE_TOP_BAND);
+        let min_y = self.position.1;
+        let max_y = self.position.1 + (self.size.1 - band).max(0.0);
+        (min_y, max_y)
+    }
+
+    fn has_reachable_top_band(&self, position: (f64, f64), size: (f64, f64)) -> bool {
+        let min_x = size.0.clamp(1.0, MIN_VISIBLE_TOP_BAND);
+        let (min_y, max_y) = self.top_band_y_bounds(size.1);
+        self.horizontal_overlap(position.0, size.0) >= min_x
+            && position.1 >= min_y
+            && position.1 <= max_y
+    }
+
+    fn vertical_distance_to_top_band(&self, y: f64, height: f64) -> f64 {
+        let (min_y, max_y) = self.top_band_y_bounds(height);
+        (min_y - y).max(y - max_y).max(0.0)
     }
 
     fn distance_squared(&self, position: (f64, f64), size: (f64, f64)) -> f64 {
@@ -256,23 +282,54 @@ impl DisplayBounds {
     }
 }
 
-/// Keeps a restored window position on-screen.
+/// Keeps a restored window position on-screen with its top title band reachable.
 ///
 /// Positions persisted from a previous session can point at a display that has
-/// since been disconnected. The position passes through unchanged while the
-/// window frame overlaps any display; otherwise it is clamped fully into the
-/// display nearest to the requested frame. An empty display list also passes
-/// the position through.
+/// since been disconnected, or leave the top chrome pushed above the work area.
+/// Intentional side overhangs stay put as long as a display holds the top
+/// title band; otherwise an intersecting frame is nudged back until its top
+/// edge and minimum horizontal grab band sit inside the best-overlapping display,
+/// and a completely off-screen frame is clamped into the nearest display. An empty
+/// display list also passes the position through.
 pub fn clamp_position_to_displays(
     position: (f64, f64),
     size: (f64, f64),
     displays: &[DisplayBounds],
 ) -> (f64, f64) {
-    if displays
-        .iter()
-        .any(|display| display.intersects(position, size))
+    if displays.is_empty()
+        || displays
+            .iter()
+            .any(|display| display.has_reachable_top_band(position, size))
     {
         return position;
+    }
+    if let Some(display) = displays
+        .iter()
+        .filter(|display| display.intersects(position, size))
+        .max_by(|a, b| {
+            a.horizontal_overlap(position.0, size.0)
+                .total_cmp(&b.horizontal_overlap(position.0, size.0))
+                .then_with(|| {
+                    b.vertical_distance_to_top_band(position.1, size.1)
+                        .total_cmp(&a.vertical_distance_to_top_band(position.1, size.1))
+                })
+        })
+    {
+        let (min_y, max_y) = display.top_band_y_bounds(size.1);
+        let y = position.1.clamp(min_y, max_y);
+        let min_x = size.0.clamp(1.0, MIN_VISIBLE_TOP_BAND);
+        let x = if display.horizontal_overlap(position.0, size.0) >= min_x {
+            position.0
+        } else {
+            let lo = display.position.0 + min_x - size.0;
+            let hi = display.position.0 + display.size.0 - min_x;
+            if lo <= hi {
+                position.0.clamp(lo, hi)
+            } else {
+                display.position.0
+            }
+        };
+        return (x, y);
     }
     let Some(nearest) = displays.iter().min_by(|a, b| {
         a.distance_squared(position, size)
@@ -1487,6 +1544,79 @@ mod tests {
         assert_eq!(
             clamp_position_to_displays((5000.0, 5000.0), (888.0, 586.0), &[]),
             (5000.0, 5000.0)
+        );
+    }
+
+    #[test]
+    fn clamp_position_keeps_top_band_reachable_while_allowing_side_overhangs() {
+        let single = [DisplayBounds {
+            position: (0.0, 0.0),
+            size: (1920.0, 1040.0),
+        }];
+        // Title bar dragged above top edge is clamped back onto the display top.
+        assert_eq!(
+            clamp_position_to_displays((100.0, -48.0), (1280.0, 800.0), &single),
+            (100.0, 0.0)
+        );
+        // Pushed below the bottom leaves the top band unreachable; lift just enough.
+        assert_eq!(
+            clamp_position_to_displays((100.0, 1030.0), (1280.0, 800.0), &single),
+            (100.0, 1004.0)
+        );
+        // Intentional partial right overhang keeps x untouched while top band is reachable.
+        assert_eq!(
+            clamp_position_to_displays((1500.0, 100.0), (800.0, 600.0), &single),
+            (1500.0, 100.0)
+        );
+
+        // Top taskbar work area begins at y=40.
+        let top_taskbar = [DisplayBounds {
+            position: (0.0, 40.0),
+            size: (1920.0, 1000.0),
+        }];
+        assert_eq!(
+            clamp_position_to_displays((100.0, 0.0), (1280.0, 800.0), &top_taskbar),
+            (100.0, 40.0)
+        );
+
+        // Vertically stacked displays: y=-48 belongs to the upper monitor; y=-1120 clamps to its top.
+        let stacked = [
+            DisplayBounds {
+                position: (0.0, -1080.0),
+                size: (1920.0, 1080.0),
+            },
+            DisplayBounds {
+                position: (0.0, 0.0),
+                size: (1920.0, 1040.0),
+            },
+        ];
+        assert_eq!(
+            clamp_position_to_displays((100.0, -48.0), (1280.0, 800.0), &stacked),
+            (100.0, -48.0)
+        );
+        assert_eq!(
+            clamp_position_to_displays((100.0, -1120.0), (1280.0, 800.0), &stacked),
+            (100.0, -1080.0)
+        );
+
+        // Horizontally staggered displays.
+        let staggered = [
+            DisplayBounds {
+                position: (0.0, 0.0),
+                size: (1920.0, 1080.0),
+            },
+            DisplayBounds {
+                position: (1920.0, 200.0),
+                size: (1920.0, 1080.0),
+            },
+        ];
+        assert_eq!(
+            clamp_position_to_displays((2100.0, 100.0), (1280.0, 800.0), &staggered),
+            (2100.0, 200.0)
+        );
+        assert_eq!(
+            clamp_position_to_displays((1700.0, 100.0), (800.0, 600.0), &staggered),
+            (1700.0, 100.0)
         );
     }
     #[test]
