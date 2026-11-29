@@ -92,14 +92,26 @@ impl SceneDraw<'_> {
 }
 /// Whether two draws are the same transform for rebasing purposes.
 ///
-/// Bitwise equality is the fast path. A chain recomputed after an epoch bump
-/// can still miss it by a fraction of a pixel at window scale; treating that
-/// as a real move feeds it through [`inverse`] and the visibility audit then
-/// aborts on the amplified bound. A few hundredths of a pixel is not a move a
-/// cull can act on. A degree of rotation, or a pixel of translation, still is.
+/// Bitwise equality is the fast path. Pure translations have unit determinant,
+/// so they never amplify rounding error through [`inverse`], and smooth
+/// scrolling routinely produces real sub-pixel offsets smaller than `0.05` px
+/// that must stay in sync with `VisibilityIndex::translate_subtree`; for pure
+/// translations, only exact equality counts as the same transform.
+///
+/// For non-translation transforms (rotations, scales, projective matrices), a
+/// chain recomputed after an epoch bump can miss bitwise equality by a
+/// fraction of a pixel at window scale; treating that as a real move feeds it
+/// through [`inverse`] and the visibility audit then aborts on the amplified
+/// bound. A few hundredths of a pixel is not a move a cull can act on. A
+/// degree of rotation, or a pixel of translation, still is.
 pub(super) fn same_drawn_transform(current: AffineTransform, base: AffineTransform) -> bool {
     if current == base {
         return true;
+    }
+    let is_pure_translation =
+        |t: AffineTransform| t.0[..4] == [1.0, 0.0, 0.0, 1.0] && t.1 == [0.0, 0.0];
+    if is_pure_translation(current) && is_pure_translation(base) {
+        return false;
     }
     let close = |a: f32, b: f32, tol: f32| a.is_finite() && b.is_finite() && (a - b).abs() <= tol;
     current

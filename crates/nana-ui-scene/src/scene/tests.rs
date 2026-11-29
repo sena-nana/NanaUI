@@ -11614,6 +11614,71 @@ fn a_colour_change_tolerates_a_few_ulps_of_base_transform_drift() {
     );
 }
 
+#[test]
+fn subpixel_scroll_return_near_build_offset_keeps_visibility_audit_in_sync() {
+    let mut scroller = node(2, Some(1), &[3]);
+    scroller.layout = LayoutBox {
+        x: 0.0,
+        y: 0.0,
+        width: 400.0,
+        height: 400.0,
+    };
+    scroller.source_style = NodeStyle {
+        layout: Arc::new(nana_ui_core::LayoutStyle {
+            overflow_y: nana_ui_core::OverflowSpec::Scroll,
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let mut child = node(3, Some(2), &[]);
+    child.layout = LayoutBox {
+        x: 204.0,
+        y: 63.0,
+        width: 22.0,
+        height: 22.0,
+    };
+    child.source_style = NodeStyle {
+        layout: Arc::new(nana_ui_core::LayoutStyle {
+            paint_colors: nana_ui_core::PaintColorSlots {
+                background: Some(nana_ui_core::PaintColor::srgb([1.0, 0.0, 0.0, 1.0])),
+                ..Default::default()
+            }
+            .into(),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+
+    let mut scene = UiScene::new();
+    scene.apply_delta([node(1, None, &[2]), scroller.clone(), child], []);
+
+    scroller.scroll_offset.y = 164.30768;
+    scene.apply_delta([scroller.clone()], []);
+    let _ = scene.visible_operations(SceneRect {
+        x: 0.0,
+        y: 0.0,
+        width: 800.0,
+        height: 600.0,
+    });
+
+    scroller.scroll_offset.y = 0.03119;
+    scene.apply_delta([scroller], []);
+    assert!(
+        scene.has_visibility_index(),
+        "scroll fast path must keep and translate the retained visibility index"
+    );
+    let child_prim = scene
+        .primitives()
+        .find(|primitive| primitive.node == id(3))
+        .expect("child primitive")
+        .id;
+    let ty = scene.draw_primitive(child_prim).expect("draw").transform.0[5];
+    assert!(
+        (ty - (-0.03119)).abs() < 1e-5,
+        "expected sub-pixel scroll translation -0.03119, got {ty}"
+    );
+}
+
 // ---------------------------------------------------------------------------
 // Issue #217: custom paint
 // ---------------------------------------------------------------------------
