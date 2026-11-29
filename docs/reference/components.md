@@ -157,7 +157,7 @@ inactive overlay 与关闭菜单属于结构性隐藏。`ComputedStyle::box_visi
 
 - `kbd(key)`、`kbd_glyph(icon)`、`chord("Ctrl+B")`、`chord_with(keys, draw_key)`：键帽和组合键，键帽由 `KeycapPainter` 画（表面、边框、强边框色的底边，随明暗模式），高度和底边取自已安装主题的 `ThemeMetrics::keycap`。
 - `tag(text)` / `tag_frame()`：不可交互的标签；要能选、能关的用 `Chip`。
-- `callout(icon, tone, text)`：按 `StatusTone` 着色的提示条；`.quiet()` 是没有底色、不带水平内边距的一行说明，`.trailing(view)` 放行尾动作。见 [callout](https://github.com/sena-nana/NanaUI/blob/main/docs/components/callout.md)。
+- `callout(icon, tone, text)`：按 `StatusTone` 着色的提示条；`.quiet()` 是没有底色、不带水平内边距的一行说明，`.trailing(view)` 放行尾动作（文本换行或动作过宽时折到最后一行），`.actions(view)` 在正文下方放独立动作行。见 [callout](https://github.com/sena-nana/NanaUI/blob/main/docs/components/callout.md)。
 - `heading_row(title, tools)` + `heading_tools(tools)`：标题行。标题先让出宽度，工具保持宽度；`.lead(view)` 放标题前的图标。紧凑工具（`IconButton::tool`，目标 `COMPACT_TARGET`）默认按 `heading_overhang()` 上下悬出、不撑高标题行，`.inline()` 留在行内；标题在滚动区顶部时滚动区写 `ScrollView::heading_room()`。见 [heading_row](https://github.com/sena-nana/NanaUI/blob/main/docs/components/heading-row.md)。
 - `scroll_foot_fade(height, surface)`：放在滚动区底边上的渐隐，不接收输入；滚动区用了 `ScrollView::gutter` 时写 `.clear_of(gutter)` 让出滚动条车道。见 [scroll_foot_fade](https://github.com/sena-nana/NanaUI/blob/main/docs/components/scroll-foot-fade.md)。背后不是实色时用 `ScrollView::edge_fade`。
 - `settings_group(title, rows)` + `group_row(view).visible(cond)`：标题在上、卡片在下，行间是缩进 `CONTENT_INSET` 的细线，隐藏的行带走它的分隔线。卡片和 `group_row` 都不加左右内边距：行用 `group_row_on_line(view)`（即 `group_row(content_line(view))`）放到内容线上，已带内边距的行直接 `group_row`。见 [settings_group](https://github.com/sena-nana/NanaUI/blob/main/docs/components/settings-group.md)。

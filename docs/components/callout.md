@@ -20,13 +20,15 @@ callout(Icon::AlertTriangle, StatusTone::Warning, "模型还没有优化，首�
 | 写法 | 外观 | 用在 |
 | --- | --- | --- |
 | `callout(..)` | 浅色调底色，自带内边距，正文字号 | 需要注意但不打断操作：配置不完整、功能受限 |
-| `callout(..).quiet()` | 没有底色，不带水平内边距，字小一号、偏淡，和图标居中 | 已在内容线上的块里的一行说明 |
+| `callout(..).quiet()` | 没有底色，不带水平内边距，字小一号、偏淡，图标对齐首行文字 | 已在内容线上的块里的一行说明 |
 
 `.quiet()` 不带水平内边距，因为它放进的块已经有内容线（见[版式与组合](https://github.com/sena-nana/NanaUI/blob/main/docs/guide/composition.md#内容线)）。把它放在没有内边距的容器里，它会贴边。
 
-## 行尾动作
+## 行尾动作与底部动作
 
-`.trailing(view)` 在行尾放一个跳转链接或按钮：行尾不收缩，文字先换行。一行提示配较高的按钮时，写 `.css(css! { align-items: center; })` 让它们居中。
+`.trailing(view)` 在行尾放一个跳转链接或按钮：单行文字放得下时并排留在行尾；文字折行或行尾动作过宽时，自动折到正文下方最后一行并右对齐。一行提示配较高的按钮时，写 `.css(css! { align-items: center; })` 让它们居中。
+
+`.actions(view)` 在正文下方放一行铺满宽度的操作按钮（例如警告块的修复动作），随提示条文字为空时一并隐藏。
 
 ## 在状态层级里的位置
 
@@ -38,8 +40,9 @@ callout(Icon::AlertTriangle, StatusTone::Warning, "模型还没有优化，首�
 | --- | --- |
 | `callout(icon, tone, text)` | 提示条 |
 | `Callout::quiet()` | 无底色的一行说明 |
-| `Callout::trailing(view)` | 行尾动作 |
-| `.class` / `.css` / `.visible` | 作用在提示条的行上 |
+| `Callout::trailing(view)` | 行尾动作（空间不足时折到最后一行） |
+| `Callout::actions(view)` | 正文下方的独立动作行 |
+| `.class` / `.css` / `.visible` | 作用在提示条的容器上 |
 
 ## 参见
 

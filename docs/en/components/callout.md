@@ -20,13 +20,15 @@ callout(Icon::AlertTriangle, StatusTone::Warning, "The model is not optimized ye
 | Form | Appearance | Use for |
 | --- | --- | --- |
 | `callout(..)` | Light tone background, its own padding, body text size | Needs attention but does not interrupt work: incomplete configuration, limited functionality |
-| `callout(..).quiet()` | No background, no horizontal padding, text one size smaller and muted, centered with the icon | A line of explanation inside a block already on the content line |
+| `callout(..).quiet()` | No background, no horizontal padding, text one size smaller and muted, icon aligned to the first line | A line of explanation inside a block already on the content line |
 
 `.quiet()` has no horizontal padding because the block it goes into already has a content line (see [Layout and composition](https://github.com/sena-nana/NanaUI/blob/main/docs/guide/composition.md#内容线)). Put it in a container without padding and it hugs the edge.
 
-## Trailing action
+## Trailing action and bottom actions
 
-`.trailing(view)` puts a link or button at the end of the row: the trailing item does not shrink, and the text wraps first. When a one-line notice is paired with a taller button, write `.css(css! { align-items: center; })` to center them.
+`.trailing(view)` puts a link or button at the end of the row: it stays inline when it fits beside single-line text, and wraps onto the last line (trailing-aligned) when the text wraps or the trailing view is too wide. When a one-line notice is paired with a taller button, write `.css(css! { align-items: center; })` to center them.
+
+`.actions(view)` places a full-width action row beneath the text (for example, repair buttons on a warning block), hidden together with the callout while `text` is empty.
 
 ## Place in the status hierarchy
 
@@ -38,8 +40,9 @@ Inline explanation (`.quiet()`) → notice strip (`callout`) → notification (`
 | --- | --- |
 | `callout(icon, tone, text)` | Notice strip |
 | `Callout::quiet()` | One line of explanation without a background |
-| `Callout::trailing(view)` | Trailing action |
-| `.class` / `.css` / `.visible` | Apply to the notice strip's row |
+| `Callout::trailing(view)` | Trailing action (wraps onto the last line when space is tight) |
+| `Callout::actions(view)` | Full-width action row below the text |
+| `.class` / `.css` / `.visible` | Apply to the notice strip's container |
 
 ## See also
 

@@ -211,9 +211,12 @@ pub fn tag(text: impl Into<String>) -> AnyView {
 /// A note marked by `tone`: `icon` in the tone's colour, then `text`,
 /// wrapping within the row. In a box tinted by the tone unless
 /// [`Callout::quiet`]; hidden while `text` is empty. `.class`, `.css` and
-/// `.visible` style its row as they style an element, e.g.
+/// `.visible` style its container as they style an element, e.g.
 /// `.css(css! { align-items: center; })` to centre a one-line note on a
 /// taller trailing button (it aligns to the top for notes that wrap).
+/// Optional [`Callout::trailing`] stays at the end of the line while it fits
+/// beside single-line text and wraps onto the last line otherwise;
+/// [`Callout::actions`] places a full-width action row beneath the text.
 pub fn callout(icon: Icon, tone: StatusTone, text: impl IntoProp<String>) -> Callout {
     Callout {
         icon,
@@ -221,6 +224,7 @@ pub fn callout(icon: Icon, tone: StatusTone, text: impl IntoProp<String>) -> Cal
         text: text.into_source(),
         quiet: false,
         trailing: None,
+        actions: None,
         container: ContainerStyle::default(),
     }
 }
@@ -232,6 +236,7 @@ pub struct Callout {
     text: PropSource<String>,
     quiet: bool,
     trailing: Option<AnyView>,
+    actions: Option<AnyView>,
     container: ContainerStyle,
 }
 
@@ -242,17 +247,28 @@ impl Callout {
         &mut self.container
     }
 
-    /// No tint and no inset of its own, its text small and muted, centred on
-    /// its glyph: a one-line note inside a block that already owns the inset.
+    /// No tint and no inset of its own, its text small and muted, the icon
+    /// centred on the text's first line: a note inside a block that already
+    /// owns the inset.
     pub fn quiet(mut self) -> Self {
         self.quiet = true;
         self
     }
 
     /// `view` at the end of the line: a link to where the note is put right,
-    /// or its buttons. It keeps its width; the text wraps first.
+    /// or its buttons. It keeps its width while it fits beside single-line
+    /// text and wraps onto the last line (trailing-aligned) when the text
+    /// wraps or the trailing view is too wide.
     pub fn trailing(mut self, view: impl IntoView) -> Self {
         self.trailing = Some(view.into_any());
+        self
+    }
+
+    /// Action controls placed on a full-width row beneath the text (such as
+    /// repair buttons on a warning block). Hidden together with the callout
+    /// while `text` is empty.
+    pub fn actions(mut self, view: impl IntoView) -> Self {
+        self.actions = Some(view.into_any());
         self
     }
 }
@@ -265,33 +281,38 @@ impl IntoView for Callout {
             text,
             quiet,
             trailing,
+            actions,
             mut container,
         } = self;
         let role = tone_role(tone);
         let text = super::reactive::computed(move || text.get());
-        let frame = if quiet {
-            Stack::row(0.0)
-                .width(LengthSpec::Fill)
-                .gap_step(SpacingStep::Sm)
-                // The block around it owns the inset across.
-                .padding_xy(0.0, nana_ui_core::space::XS)
-                .align(AlignSpec::Center)
+        let gap_step = if quiet {
+            SpacingStep::Sm
         } else {
-            Stack::row(0.0)
-                .width(LengthSpec::Fill)
-                .gap_step(SpacingStep::Md)
-                .padding_step(SpacingStep::Xl, SpacingStep::Md)
-                .align(AlignSpec::Start)
-                .radius(RadiusTier::Sm)
-                .surface_mix(SemanticColorMix::alpha(
-                    role,
-                    nana_ui_core::OpacityTokens::DARK.notice_tint,
-                ))
+            SpacingStep::Md
         };
         let mut glyph = IconGlyph::new(icon).role(role).decorative();
-        if !quiet {
+        if quiet {
+            // Half of what the text's line box is taller than the glyph, above
+            // it, so the icon stays aligned to the first line even when the
+            // text wraps across multiple lines.
+            let layout = Arc::make_mut(&mut glyph.style.layout);
+            layout.flex_shrink = Some(0.0);
+            layout.theme.margin_top = Some(
+                nana_ui_core::ThemeExpr::from(nana_ui_core::ThemeToken::Line(
+                    nana_ui_core::LineRole::Line,
+                ))
+                .plus(
+                    nana_ui_core::ThemeExpr::from(nana_ui_core::ThemeToken::Type(TypeRole::Meta))
+                        .scaled(-1.0),
+                )
+                .scaled(0.5),
+            );
+        } else {
             glyph = glyph
                 .size_theme(nana_ui_core::ThemeToken::Line(nana_ui_core::LineRole::Line).into());
+            let layout = Arc::make_mut(&mut glyph.style.layout);
+            layout.flex_shrink = Some(0.0);
         }
         let copy = if quiet {
             Text::new("")
@@ -300,27 +321,82 @@ impl IntoView for Callout {
         } else {
             Text::new("").role(TypeRole::Body)
         };
+        let lead = widget(
+            Stack::row(0.0)
+                .gap_step(gap_step)
+                .grow(1.0)
+                .shrink(1.0)
+                .align(AlignSpec::Start)
+                .with_layout(|l| l.min_width = Some(LengthSpec::Px(0.0))),
+        )
+        .children((
+            widget(glyph),
+            widget(
+                Stack::column(0.0)
+                    .width(LengthSpec::Shrink)
+                    .grow(1.0)
+                    .shrink(1.0)
+                    .with_layout(|l| l.min_width = Some(LengthSpec::Px(0.0))),
+            )
+            .children(widget(copy).value(text)),
+        ));
+        let trailing = trailing.map(|trailing| {
+            widget(
+                Stack::row(0.0)
+                    .align(AlignSpec::Center)
+                    .shrink(0.0)
+                    .with_layout(|l| {
+                        l.flex_wrap = nana_ui_core::FlexWrap::Wrap;
+                        l.max_width = Some(LengthSpec::Percent(100.0));
+                        l.margin_left = Some(LengthSpec::Auto);
+                    }),
+            )
+            .children(trailing)
+        });
         // A `.visible` given to the callout joins its own rule rather than
         // racing it for the same field.
         let shown = container.take_visible();
-        let frame = widget(frame)
-            .visible(move || !text.with(String::is_empty) && shown.iter().all(PropSource::get));
-        container
-            .apply(frame)
-            .children((
-                widget(glyph),
-                widget(
-                    Stack::column(0.0)
-                        .grow(1.0)
-                        .shrink(1.0)
-                        .with_layout(|l| l.min_width = Some(LengthSpec::Px(0.0))),
-                )
-                .children(widget(copy).value(text)),
-                trailing.map(|trailing| {
-                    widget(Stack::row(0.0).align(AlignSpec::Center).shrink(0.0)).children(trailing)
-                }),
-            ))
-            .build(vb)
+        let visible = move || !text.with(String::is_empty) && shown.iter().all(PropSource::get);
+        let row_base = Stack::row(0.0)
+            .width(LengthSpec::Fill)
+            .gap_step(gap_step)
+            .align(if quiet {
+                AlignSpec::Center
+            } else {
+                AlignSpec::Start
+            })
+            .with_layout(|l| l.flex_wrap = nana_ui_core::FlexWrap::Wrap);
+        let apply_chrome = |stack: Stack| {
+            if quiet {
+                // The block around it owns the inset across.
+                stack.padding_xy(0.0, nana_ui_core::space::XS)
+            } else {
+                stack
+                    .padding_step(SpacingStep::Xl, SpacingStep::Md)
+                    .radius(RadiusTier::Sm)
+                    .surface_mix(SemanticColorMix::alpha(
+                        role,
+                        nana_ui_core::OpacityTokens::DARK.notice_tint,
+                    ))
+            }
+        };
+        if let Some(actions) = actions {
+            let frame = apply_chrome(
+                Stack::column(0.0)
+                    .width(LengthSpec::Fill)
+                    .gap_step(SpacingStep::Sm),
+            );
+            container
+                .apply(widget(frame).visible(visible))
+                .children((widget(row_base).children((lead, trailing)), actions))
+                .build(vb)
+        } else {
+            let frame = apply_chrome(row_base);
+            container
+                .apply(widget(frame).visible(visible))
+                .children((lead, trailing))
+                .build(vb)
+        }
     }
 }
 

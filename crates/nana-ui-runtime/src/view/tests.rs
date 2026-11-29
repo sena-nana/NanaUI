@@ -3825,10 +3825,190 @@ fn a_callout_follows_its_text_and_keeps_its_trailing_view() {
     cx.flush_reactive().unwrap();
     assert!(!style(&cx, quiet).layout.hidden);
     let parts = children(&cx, quiet);
-    assert_eq!(parts.len(), 3, "glyph, text and the trailing view");
-    let copy = children(&cx, parts[1])[0];
+    assert_eq!(parts.len(), 2, "lead (glyph + text) and the trailing view");
+    let lead_parts = children(&cx, parts[0]);
+    assert_eq!(lead_parts.len(), 2, "glyph and text wrapper");
+    let copy = children(&cx, lead_parts[1])[0];
     assert_eq!(text_of(&cx, Entity::from_stable_id(copy)), "面捕已暂停");
-    assert_eq!(style(&cx, parts[2]).layout.flex_shrink, Some(0.0));
+    assert_eq!(style(&cx, parts[1]).layout.flex_shrink, Some(0.0));
+    assert_eq!(
+        style(&cx, parts[1]).layout.margin_left,
+        Some(LengthSpec::Auto)
+    );
+}
+
+/// A callout keeps a short trailing button inline, wraps the trailing button
+/// onto the last line when text wraps or the localized trailing button is too
+/// wide, keeps a quiet multi-line icon aligned with the first line, and lays
+/// out `.actions(...)` underneath without leaving an empty gap when hidden.
+#[test]
+fn a_callout_wraps_trailing_when_needed_and_places_actions_below() {
+    let (mut cx, document, parent) = setup();
+    let actions_shown = std::cell::Cell::new(None);
+    let callout_text = std::cell::Cell::new(None);
+    let view = cx
+        .mount_view(parent, || {
+            let show_actions = signal(true);
+            let action_note = signal(String::from("需要安装组件"));
+            actions_shown.set(Some(show_actions));
+            callout_text.set(Some(action_note));
+            column().width(LengthSpec::Fill).gap(8.0).children((
+                callout(
+                    nana_ui_core::Icon::Add,
+                    nana_ui_core::StatusTone::Warning,
+                    "未开启",
+                )
+                .quiet()
+                .trailing(button("打开")),
+                callout(
+                    nana_ui_core::Icon::Add,
+                    nana_ui_core::StatusTone::Warning,
+                    "現在の環境では複数の出力先が同時に有効になっているため、設定を確認して不要な項目を整理してください",
+                )
+                .quiet()
+                .trailing(button("開く")),
+                callout(
+                    nana_ui_core::Icon::Add,
+                    nana_ui_core::StatusTone::Warning,
+                    "確認が必要です",
+                )
+                .quiet()
+                .trailing(button("NDI Runtime を今すぐダウンロードして確認する")),
+                callout(
+                    nana_ui_core::Icon::Add,
+                    nana_ui_core::StatusTone::Warning,
+                    action_note,
+                )
+                .quiet()
+                .actions(
+                    row()
+                        .width(LengthSpec::Fill)
+                        .gap(8.0)
+                        .visible(show_actions)
+                        .children((button("安装"), button("再确认"))),
+                ),
+            ))
+        })
+        .unwrap();
+    let mut policy = nana_text::font::FallbackPolicy::empty();
+    policy.set_generic(nana_text::font::GenericFamily::SansSerif, ["Noto Sans SC"]);
+    let mut fonts = nana_text::font::FontSystem::with_policy(policy);
+    fonts
+        .register_file(
+            concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../nana-ui-core/assets/fonts/NotoSansSC-Variable.ttf"
+            ),
+            &nana_text::font::FaceDescriptor::default(),
+        )
+        .expect("the bundled UI face registers");
+    let mut shaper = crate::NanaTextEngineShaper::new(std::sync::Arc::new(std::sync::Mutex::new(
+        nana_text::NativeTextEngine::new(fonts),
+    )));
+    let mut lay_out_with_text = |cx: &mut AppContext| {
+        for _ in 0..3 {
+            cx.flush_reactive().unwrap();
+            let work = cx.take_system_work();
+            cx.resolve_styles(&work.style).unwrap();
+            cx.shape_text(&work.text, &mut shaper).unwrap();
+            cx.layout_document(document, LayoutViewport::new(328.0, 600.0))
+                .unwrap();
+        }
+    };
+    lay_out_with_text(&mut cx);
+    let [inline, wrapped_copy, wrapped_btn, with_actions] = children(&cx, view.roots()[0])[..]
+    else {
+        panic!("four callouts");
+    };
+    let box_of = |cx: &AppContext, id| cx.world().layout_box(id).unwrap();
+
+    // 1. Short text + short trailing button stays on one line.
+    let [inline_lead, inline_trail] = children(&cx, inline)[..] else {
+        panic!("inline lead + trailing");
+    };
+    let inline_text = children(&cx, children(&cx, inline_lead)[1])[0];
+    let inline_text_box = box_of(&cx, inline_text);
+    let inline_trail_box = box_of(&cx, inline_trail);
+    assert!(
+        inline_trail_box.y < inline_text_box.y + inline_text_box.height,
+        "short trailing stays inline: text={inline_text_box:?}, trail={inline_trail_box:?}"
+    );
+    assert!(
+        inline_trail_box.x >= inline_text_box.x + inline_text_box.width - 0.5,
+        "short trailing sits to the right of text: text={inline_text_box:?}, trail={inline_trail_box:?}"
+    );
+
+    // 2. Long wrapping text + trailing wraps trailing onto the last line and
+    //    keeps the quiet icon aligned to the first line.
+    let [wrap_lead, wrap_trail] = children(&cx, wrapped_copy)[..] else {
+        panic!("wrapped_copy lead + trailing");
+    };
+    let [wrap_glyph, wrap_text_col] = children(&cx, wrap_lead)[..] else {
+        panic!("wrapped_copy glyph + text");
+    };
+    let wrap_text = children(&cx, wrap_text_col)[0];
+    let wrap_glyph_box = box_of(&cx, wrap_glyph);
+    let wrap_text_box = box_of(&cx, wrap_text);
+    let wrap_trail_box = box_of(&cx, wrap_trail);
+    assert!(
+        wrap_text_box.width > 240.0,
+        "wrapped callout keeps full text width: {wrap_text_box:?}"
+    );
+    assert!(
+        wrap_trail_box.y >= wrap_text_box.y + wrap_text_box.height - 0.5,
+        "trailing wraps onto the line below long text: text={wrap_text_box:?}, trail={wrap_trail_box:?}"
+    );
+    assert!(
+        wrap_glyph_box.y < wrap_text_box.y + 12.0,
+        "quiet icon stays near the first line: glyph={wrap_glyph_box:?}, text={wrap_text_box:?}"
+    );
+
+    // 3. Short text + wide localized trailing button wraps trailing below text
+    //    without squishing the text.
+    let [wide_lead, wide_trail] = children(&cx, wrapped_btn)[..] else {
+        panic!("wrapped_btn lead + trailing");
+    };
+    let wide_text = children(&cx, children(&cx, wide_lead)[1])[0];
+    let wide_text_box = box_of(&cx, wide_text);
+    let wide_trail_box = box_of(&cx, wide_trail);
+    assert!(
+        wide_text_box.width > 240.0,
+        "text keeps width instead of squeezing: {wide_text_box:?}"
+    );
+    assert!(
+        wide_trail_box.y >= wide_text_box.y + wide_text_box.height - 0.5,
+        "wide trailing wraps below text: text={wide_text_box:?}, trail={wide_trail_box:?}"
+    );
+
+    // 4. `.actions(...)` sits below the text, adds no gap when hidden, and hides
+    //    together with the callout when text is cleared.
+    let [act_row, act_bar] = children(&cx, with_actions)[..] else {
+        panic!("actions callout header + actions");
+    };
+    let act_row_box = box_of(&cx, act_row);
+    let act_bar_box = box_of(&cx, act_bar);
+    let full_box = box_of(&cx, with_actions);
+    assert!(
+        act_bar_box.y >= act_row_box.y + act_row_box.height - 0.5,
+        "actions sit below callout row: row={act_row_box:?}, actions={act_bar_box:?}"
+    );
+    assert!(full_box.height > act_row_box.height + 10.0);
+
+    actions_shown.get().unwrap().set(false);
+    lay_out_with_text(&mut cx);
+    let collapsed_box = box_of(&cx, with_actions);
+    let collapsed_row_box = box_of(&cx, act_row);
+    assert!(
+        (collapsed_box.height - (collapsed_row_box.height + 8.0)).abs() < 1.0,
+        "hiding actions leaves no empty gap: card={collapsed_box:?}, row={collapsed_row_box:?}"
+    );
+
+    callout_text.get().unwrap().set(String::new());
+    cx.flush_reactive().unwrap();
+    assert!(
+        cx.world().node_style(with_actions).unwrap().layout.hidden,
+        "empty text hides callout together with its actions"
+    );
 }
 
 /// A heading line gives up its title's width before its tools'; the foot
