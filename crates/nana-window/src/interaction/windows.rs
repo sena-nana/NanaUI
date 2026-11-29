@@ -27,7 +27,7 @@ impl std::fmt::Debug for Win32InteractionHookState {
 }
 
 impl Win32InteractionHookState {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             inner: Arc::new(SharedHookState {
                 snapshot: std::sync::Mutex::new(None),
@@ -36,6 +36,23 @@ impl Win32InteractionHookState {
                 scale_milli: std::sync::atomic::AtomicU32::new(1000),
             }),
         }
+    }
+
+    pub(crate) fn set_snapshot(&self, snapshot: Arc<InputRegionSnapshot>) {
+        if let Ok(mut guard) = self.inner.snapshot.lock() {
+            *guard = Some(snapshot);
+        }
+    }
+
+    pub(crate) fn set_mode(&self, mode: MousePassthroughMode) {
+        let mode_code = match mode {
+            MousePassthroughMode::Off => 0,
+            MousePassthroughMode::Passthrough => 1,
+            MousePassthroughMode::Forward => 2,
+        };
+        self.inner
+            .mode
+            .store(mode_code, std::sync::atomic::Ordering::Relaxed);
     }
 
     pub(crate) fn snapshot(&self) -> Option<Arc<InputRegionSnapshot>> {
@@ -116,17 +133,8 @@ impl BackendState {
         let Some(hook) = self.ensure_hook(window) else {
             return InputRegionOutcome::Unsupported;
         };
-        if let Ok(mut guard) = hook.inner.snapshot.lock() {
-            *guard = Some(Arc::clone(snapshot));
-        }
-        let mode_code = match mode {
-            MousePassthroughMode::Off => 0,
-            MousePassthroughMode::Passthrough => 1,
-            MousePassthroughMode::Forward => 2,
-        };
-        hook.inner
-            .mode
-            .store(mode_code, std::sync::atomic::Ordering::Relaxed);
+        hook.set_snapshot(Arc::clone(snapshot));
+        hook.set_mode(mode);
         let scale_milli = if scale_factor.is_finite() && scale_factor > 0.0 {
             (scale_factor * 1000.0).round().clamp(250.0, 16000.0) as u32
         } else {
@@ -145,9 +153,9 @@ impl BackendState {
             MousePassthroughMode::Passthrough => {
                 InputRegionOutcome::WholeWindow { passthrough: true }
             }
-            // Forward on transparent DComp HWNDs still uses OS WS_EX_TRANSPARENT toggling
+            // Forward on transparent DComp HWNDs uses OS WS_EX_TRANSPARENT toggling
             // (unified with InputRegionSnapshot::classify) for cross-process passthrough,
-            // while WM_NCHITTEST enforces HTCLIENT/HTCAPTION/HT* whenever active.
+            // while WM_NCHITTEST keeps interactive/drag/resize/forward holes in HTCLIENT.
             MousePassthroughMode::Forward => InputRegionOutcome::ForwardFallback { rect_count },
             MousePassthroughMode::Off => InputRegionOutcome::NativeApplied { rect_count },
         }
@@ -172,7 +180,11 @@ pub(super) fn probe_capabilities<W: HasWindowHandle + HasDisplayHandle + ?Sized>
         // Windows has no native cross-process input shape: `Forward` uses the
         // host's `WS_EX_TRANSPARENT` toggling (`ForwardFallback`).
         input_region: false,
-        non_client_chrome: has_hwnd,
+        // Drag and resize stay on `HTCLIENT` in `WM_NCHITTEST` so transparent
+        // `StripFrameStyles` windows (which lack `WS_THICKFRAME`) and
+        // `host_managed_drag` / `LiveFrameResize` keep working without entering
+        // a Win32 modal size-move loop.
+        non_client_chrome: false,
         passthrough_forward: has_hwnd,
     }
 }

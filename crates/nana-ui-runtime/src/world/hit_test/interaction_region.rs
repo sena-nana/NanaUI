@@ -231,7 +231,7 @@ impl RegionBox {
 struct Candidate {
     rect: RegionBox,
     class: NativeHitTestClass,
-    is_full_root: bool,
+    beats_resize_border: bool,
 }
 
 fn build_snapshot(
@@ -273,8 +273,8 @@ fn build_snapshot(
         collect_front_to_back_nodes(index, &mut ordered_nodes);
     }
 
-    let mut front_controls = Vec::new();
-    let mut drag_and_back = Vec::new();
+    let mut above_resize = Vec::new();
+    let mut below_resize = Vec::new();
     let mut source_rect_count = 0usize;
 
     // Open triggered menus (Popover / ActionMenu / HoverCard) sit above the page.
@@ -296,7 +296,7 @@ fn build_snapshot(
                 && let Some(clipped) = bounds.intersect(viewport)
             {
                 source_rect_count += 1;
-                front_controls.push((clipped, NativeHitTestClass::Client));
+                above_resize.push((clipped, NativeHitTestClass::Client));
             }
         }
     }
@@ -312,27 +312,28 @@ fn build_snapshot(
                 continue;
             };
             source_rect_count += 1;
-            if candidate.is_full_root || candidate.class == NativeHitTestClass::Drag {
-                drag_and_back.push((candidate.rect, candidate.class));
-            } else if candidate.class == NativeHitTestClass::PassThrough {
-                // A hole carves what is behind it in both passes: the client
-                // controls, and the drag regions in their own z-order (never a
-                // drag region in front of it, nor the window's resize edges).
-                front_controls.push((candidate.rect, candidate.class));
-                drag_and_back.push((candidate.rect, candidate.class));
+            if candidate.class == NativeHitTestClass::PassThrough {
+                // A hole carves what is behind it in both passes: controls
+                // above the resize ring, and ordinary content / drag regions
+                // below it (never anything in front of it, nor the resize ring).
+                above_resize.push((candidate.rect, candidate.class));
+                below_resize.push((candidate.rect, candidate.class));
+            } else if candidate.beats_resize_border {
+                above_resize.push((candidate.rect, candidate.class));
             } else {
-                front_controls.push((candidate.rect, candidate.class));
+                below_resize.push((candidate.rect, candidate.class));
             }
         }
     }
 
-    // Client controls win over resize edges and drag regions wherever they
-    // show; holes only carve them in the first pass, so a hole never reaches
-    // past them into a drag region painted in front of it.
-    let clients = resolve_front_to_back(&front_controls);
+    // Explicit `Client` / `Resize` controls, triggered overlays, and controls
+    // inside `Drag` regions win over the window's resize ring; holes only carve
+    // them in the first pass, so a hole never reaches past them into content or
+    // drag regions in front of it.
+    let above = resolve_front_to_back(&above_resize);
     let mut pipeline: Vec<(RegionBox, NativeHitTestClass)> =
-        Vec::with_capacity(clients.len() + drag_and_back.len() + 10);
-    pipeline.extend(clients.iter().map(|rect| {
+        Vec::with_capacity(above.len() + below_resize.len() + 10);
+    pipeline.extend(above.iter().map(|rect| {
         (
             RegionBox {
                 x0: rect.x,
@@ -347,7 +348,7 @@ fn build_snapshot(
         append_resize_border_strips(viewport, config.resize_border_thickness, &mut pipeline);
         source_rect_count += 8;
     }
-    pipeline.extend(drag_and_back);
+    pipeline.extend(below_resize);
     if config.background == InputRegionBackground::OpaqueClient {
         pipeline.push((viewport, NativeHitTestClass::Client));
     }
@@ -417,6 +418,22 @@ fn collect_front_to_back_nodes(index: &HitIndex, out: &mut Vec<StableNodeId>) {
     }
 }
 
+fn has_drag_ancestor(world: &UiWorld, index: &HitIndex, id: StableNodeId) -> bool {
+    let mut current = index.entries.get(&id).and_then(|entry| entry.parent);
+    while let Some(ancestor_id) = current {
+        match world.hit_test_behavior(ancestor_id) {
+            HitTestBehavior::Drag => return true,
+            HitTestBehavior::PassThrough => return false,
+            HitTestBehavior::Auto | HitTestBehavior::Client | HitTestBehavior::Resize(_) => {}
+        }
+        current = index
+            .entries
+            .get(&ancestor_id)
+            .and_then(|entry| entry.parent);
+    }
+    false
+}
+
 fn classify_node(
     world: &UiWorld,
     document: DocumentId,
@@ -456,17 +473,16 @@ fn classify_node(
 
     let rect =
         projected_entry_window_rect(world, document, index, id, compositor_motion, viewport)?;
-    let is_full_root = behavior == HitTestBehavior::Auto
+    let beats_resize_border = matches!(
+        behavior,
+        HitTestBehavior::Client | HitTestBehavior::Resize(_)
+    ) || (behavior == HitTestBehavior::Auto
         && class == NativeHitTestClass::Client
-        && indexed.parent.is_none()
-        && rect.x0 <= 0.5
-        && rect.y0 <= 0.5
-        && rect.x1 >= viewport.x1 - 0.5
-        && rect.y1 >= viewport.y1 - 0.5;
+        && has_drag_ancestor(world, index, id));
     Some(Candidate {
         rect,
         class,
-        is_full_root,
+        beats_resize_border,
     })
 }
 
@@ -1342,15 +1358,154 @@ mod tests {
         // Title bar window control buttons on the right -> Client.
         assert_eq!(snap.classify(385.0, 16.0), NativeHitTestClass::Client);
 
-        // Disabling drag switches background to Client.
+        // Disabling drag switches background to Client (explicit controls beat resize;
+        // ordinary bar background yields its outermost resize ring).
         cx.update_component(bar, |b, _| b.drag_enabled = false)
             .unwrap();
         cx.layout_document(d, LayoutViewport::new(400.0, 200.0))
             .unwrap();
         cx.world_mut().rebuild_hit_test(d);
         let snap2 = builder
-            .update(cx.world(), d, forward_cfg(400.0, 200.0, 0.0))
+            .update(cx.world(), d, forward_cfg(400.0, 200.0, 8.0))
             .unwrap();
-        assert_eq!(snap2.classify(100.0, 16.0), NativeHitTestClass::Client);
+        assert_eq!(
+            snap2.classify(100.0, 2.0),
+            NativeHitTestClass::Resize(WindowResizeEdge::North)
+        );
+        assert_eq!(snap2.classify(100.0, 20.0), NativeHitTestClass::Client);
+    }
+
+    #[test]
+    fn full_viewport_auto_children_and_hittable_titlebar_wrapper_preserve_resize_and_drag() {
+        let mut world = UiWorld::new();
+        let d = doc();
+        let (root, preview_host, stage_frame, title_layer, bar, bar_btn, controls) =
+            (nid(1), nid(2), nid(3), nid(4), nid(5), nid(6), nid(7));
+        let mut q = MutationQueue::new();
+
+        add_box(
+            &mut q,
+            d,
+            root,
+            None,
+            rect_box(0.0, 0.0, 800.0, 600.0),
+            false,
+            NodeStyle::default(),
+        );
+        add_box(
+            &mut q,
+            d,
+            preview_host,
+            Some(root),
+            rect_box(0.0, 0.0, 800.0, 600.0),
+            true,
+            NodeStyle::default(),
+        );
+        add_box(
+            &mut q,
+            d,
+            stage_frame,
+            Some(preview_host),
+            rect_box(0.0, 0.0, 800.0, 600.0),
+            true,
+            NodeStyle::default(),
+        );
+
+        add_box(
+            &mut q,
+            d,
+            title_layer,
+            Some(root),
+            rect_box(0.0, 0.0, 800.0, 44.0),
+            true,
+            NodeStyle::default(),
+        );
+        let mut bar_style = NodeStyle::default();
+        Arc::make_mut(&mut bar_style.layout).hit_test = Some(HitTestBehavior::Drag);
+        add_box(
+            &mut q,
+            d,
+            bar,
+            Some(title_layer),
+            rect_box(8.0, 8.0, 784.0, 36.0),
+            true,
+            bar_style,
+        );
+        add_box(
+            &mut q,
+            d,
+            bar_btn,
+            Some(bar),
+            rect_box(20.0, 12.0, 32.0, 24.0),
+            true,
+            NodeStyle::default(),
+        );
+        let mut controls_style = NodeStyle::default();
+        Arc::make_mut(&mut controls_style.layout).hit_test = Some(HitTestBehavior::Client);
+        add_box(
+            &mut q,
+            d,
+            controls,
+            Some(bar),
+            rect_box(700.0, 4.0, 96.0, 32.0),
+            true,
+            controls_style,
+        );
+
+        world.commit(q).unwrap();
+        sync_world(&mut world, d);
+
+        let mut builder = WindowInteractionRegionBuilder::default();
+        let cfg = WindowInteractionRegionConfig {
+            logical_size: (800.0, 600.0),
+            scale_factor: 1.0,
+            background: InputRegionBackground::OpaqueClient,
+            resize_border_thickness: 8.0,
+        };
+        let snap = builder.update(&world, d, cfg).expect("initial snapshot");
+
+        // All 4 edges & corners within 8px classify as Resize(edge), except over
+        // explicit Client controls inside the title bar.
+        assert_eq!(
+            snap.classify(2.0, 2.0),
+            NativeHitTestClass::Resize(WindowResizeEdge::NorthWest)
+        );
+        assert_eq!(
+            snap.classify(200.0, 2.0),
+            NativeHitTestClass::Resize(WindowResizeEdge::North)
+        );
+        assert_eq!(
+            snap.classify(798.0, 2.0),
+            NativeHitTestClass::Resize(WindowResizeEdge::NorthEast)
+        );
+        assert_eq!(
+            snap.classify(2.0, 300.0),
+            NativeHitTestClass::Resize(WindowResizeEdge::West)
+        );
+        assert_eq!(
+            snap.classify(798.0, 300.0),
+            NativeHitTestClass::Resize(WindowResizeEdge::East)
+        );
+        assert_eq!(
+            snap.classify(2.0, 598.0),
+            NativeHitTestClass::Resize(WindowResizeEdge::SouthWest)
+        );
+        assert_eq!(
+            snap.classify(400.0, 598.0),
+            NativeHitTestClass::Resize(WindowResizeEdge::South)
+        );
+        assert_eq!(
+            snap.classify(798.0, 598.0),
+            NativeHitTestClass::Resize(WindowResizeEdge::SouthEast)
+        );
+
+        // Explicit Client controls inside the Drag bar beat Resize(North).
+        assert_eq!(snap.classify(740.0, 6.0), NativeHitTestClass::Client);
+        // Drag bar blank stretch below the resize ring is Drag, not occluded by hittable `title_layer`.
+        assert_eq!(snap.classify(300.0, 24.0), NativeHitTestClass::Drag);
+        // Hittable Auto button inside Drag bar stays Client.
+        assert_eq!(snap.classify(32.0, 24.0), NativeHitTestClass::Client);
+        // Stage interior is Client.
+        assert_eq!(snap.classify(400.0, 300.0), NativeHitTestClass::Client);
     }
 }

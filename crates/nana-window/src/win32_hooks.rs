@@ -19,10 +19,9 @@ use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM}
 use windows_sys::Win32::Graphics::Gdi::{InvalidateRect, ScreenToClient};
 use windows_sys::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    GWL_EXSTYLE, GWL_STYLE, GetClientRect, GetWindowLongPtrW, HTBOTTOM, HTBOTTOMLEFT,
-    HTBOTTOMRIGHT, HTCAPTION, HTCLIENT, HTLEFT, HTRIGHT, HTTOP, HTTOPLEFT, HTTOPRIGHT,
-    HTTRANSPARENT, HWND_TOPMOST, KillTimer, MINMAXINFO, PostMessageW, SPI_SETWORKAREA, STYLESTRUCT,
-    SW_HIDE, SWP_NOZORDER, SetCursor, SetTimer, ShowWindow, WINDOWPLACEMENT, WINDOWPOS, WM_CLOSE,
+    GWL_EXSTYLE, GWL_STYLE, GetClientRect, GetWindowLongPtrW, HTCLIENT, HTTRANSPARENT,
+    HWND_TOPMOST, KillTimer, MINMAXINFO, PostMessageW, SPI_SETWORKAREA, STYLESTRUCT, SW_HIDE,
+    SWP_NOZORDER, SetCursor, SetTimer, ShowWindow, WINDOWPLACEMENT, WINDOWPOS, WM_CLOSE,
     WM_COMMAND, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_ENTERSIZEMOVE, WM_EXITSIZEMOVE,
     WM_GETMINMAXINFO, WM_MOUSEACTIVATE, WM_MOVE, WM_NCDESTROY, WM_NCHITTEST, WM_POINTERDOWN,
     WM_POINTERLEAVE, WM_POINTERUP, WM_POINTERUPDATE, WM_SETCURSOR, WM_SETTINGCHANGE, WM_SIZE,
@@ -539,23 +538,19 @@ fn win32_nchittest(
             nana_diagnostics::metric!(
                 nana_diagnostics::framework::window::INTERACTION_HIT_TEST_DRAG
             );
-            Some(HTCAPTION as LRESULT)
+            // Keep Drag on `HTCLIENT` so the host preserves `host_managed_drag`
+            // (`LiveFrameMove`), fullscreen guards, `AppTitleBar`'s 4px drag
+            // threshold / double-click maximize, and queued native drag fallback.
+            Some(HTCLIENT as LRESULT)
         }
-        nana_ui_platform::NativeHitTestClass::Resize(edge) => {
+        nana_ui_platform::NativeHitTestClass::Resize(_edge) => {
             nana_diagnostics::metric!(
                 nana_diagnostics::framework::window::INTERACTION_HIT_TEST_RESIZE
             );
-            let code = match edge {
-                nana_ui_platform::WindowResizeEdge::West => HTLEFT,
-                nana_ui_platform::WindowResizeEdge::East => HTRIGHT,
-                nana_ui_platform::WindowResizeEdge::North => HTTOP,
-                nana_ui_platform::WindowResizeEdge::South => HTBOTTOM,
-                nana_ui_platform::WindowResizeEdge::NorthWest => HTTOPLEFT,
-                nana_ui_platform::WindowResizeEdge::NorthEast => HTTOPRIGHT,
-                nana_ui_platform::WindowResizeEdge::SouthWest => HTBOTTOMLEFT,
-                nana_ui_platform::WindowResizeEdge::SouthEast => HTBOTTOMRIGHT,
-            };
-            Some(code as LRESULT)
+            // Keep Resize on `HTCLIENT`: `StripFrameStyles` transparent windows
+            // strip `WS_THICKFRAME` (so `DefWindowProcW` ignores `WM_NCLBUTTONDOWN(HT*)`),
+            // and client-chrome windows use non-blocking `LiveFrameResize`.
+            Some(HTCLIENT as LRESULT)
         }
         nana_ui_platform::NativeHitTestClass::PassThrough => {
             nana_diagnostics::metric!(
@@ -623,6 +618,117 @@ mod tests {
 
         drop(hooks);
         // SAFETY: the fixture's own window, on its creating thread.
+        unsafe { DestroyWindow(hwnd) };
+    }
+
+    #[test]
+    fn nchittest_routes_resize_and_drag_to_htclient_on_frameless_hwnd() {
+        use nana_ui_platform::{
+            InputRegionRect, InputRegionSnapshot, MousePassthroughMode, NativeHitTestClass,
+            WindowResizeEdge,
+        };
+        use std::sync::Arc;
+        use windows_sys::Win32::Graphics::Gdi::ClientToScreen;
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            GWL_STYLE, GetWindowLongPtrW, HTCLIENT, HTTRANSPARENT, SWP_FRAMECHANGED,
+            SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SetWindowLongPtrW, SetWindowPos,
+            WM_NCHITTEST, WS_CAPTION, WS_SYSMENU, WS_THICKFRAME,
+        };
+
+        let _serial = crate::test_serial_lock();
+        let hwnd = unsafe {
+            CreateWindowExW(
+                0,
+                crate::win32::wide("STATIC").as_ptr(),
+                ptr::null(),
+                WS_OVERLAPPEDWINDOW,
+                0,
+                0,
+                200,
+                120,
+                ptr::null_mut(),
+                ptr::null_mut(),
+                ptr::null_mut(),
+                ptr::null(),
+            )
+        };
+        assert!(!hwnd.is_null());
+        let hooks = Win32WindowHooks::install_or_get(hwnd).expect("hook the fixture window");
+        let frameless_mask = (WS_CAPTION | WS_THICKFRAME | WS_SYSMENU) as isize;
+        hooks.style_mask.set(frameless_mask);
+        unsafe {
+            let current = GetWindowLongPtrW(hwnd, GWL_STYLE);
+            SetWindowLongPtrW(hwnd, GWL_STYLE, current & !frameless_mask);
+            SetWindowPos(
+                hwnd,
+                ptr::null_mut(),
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
+            );
+        }
+
+        let state = crate::interaction::Win32InteractionHookState::new();
+        state.set_snapshot(Arc::new(InputRegionSnapshot {
+            revision: 1,
+            rects: vec![
+                InputRegionRect {
+                    x: 0.0,
+                    y: 0.0,
+                    width: 8.0,
+                    height: 120.0,
+                    class: NativeHitTestClass::Resize(WindowResizeEdge::West),
+                },
+                InputRegionRect {
+                    x: 8.0,
+                    y: 0.0,
+                    width: 192.0,
+                    height: 36.0,
+                    class: NativeHitTestClass::Drag,
+                },
+                InputRegionRect {
+                    x: 20.0,
+                    y: 40.0,
+                    width: 100.0,
+                    height: 40.0,
+                    class: NativeHitTestClass::Client,
+                },
+            ],
+            logical_size: (200.0, 120.0),
+            scale_factor: 1.0,
+            capped: false,
+            source_rect_count: 3,
+        }));
+        *hooks.interaction.borrow_mut() = Some(state.clone());
+
+        let send_hit = |cx: i32, cy: i32| -> isize {
+            let mut pt = super::POINT { x: cx, y: cy };
+            unsafe {
+                assert_ne!(ClientToScreen(hwnd, &mut pt), 0);
+                let lparam = (((pt.y as u32) & 0xffff) << 16 | ((pt.x as u32) & 0xffff)) as isize;
+                SendMessageW(hwnd, WM_NCHITTEST, 0, lparam)
+            }
+        };
+
+        state.set_mode(MousePassthroughMode::Off);
+        assert_eq!(send_hit(2, 60), HTCLIENT as isize);
+        assert_eq!(send_hit(50, 16), HTCLIENT as isize);
+        assert_eq!(send_hit(60, 60), HTCLIENT as isize);
+        assert_eq!(send_hit(150, 90), HTTRANSPARENT as isize);
+
+        state.set_mode(MousePassthroughMode::Forward);
+        assert_eq!(send_hit(2, 60), HTCLIENT as isize);
+        assert_eq!(send_hit(50, 16), HTCLIENT as isize);
+        assert_eq!(send_hit(60, 60), HTCLIENT as isize);
+        assert_eq!(send_hit(150, 90), HTCLIENT as isize);
+
+        state.set_mode(MousePassthroughMode::Passthrough);
+        assert_eq!(send_hit(60, 60), HTTRANSPARENT as isize);
+
+        *hooks.interaction.borrow_mut() = None;
+        drop(hooks);
         unsafe { DestroyWindow(hwnd) };
     }
 }

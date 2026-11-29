@@ -285,7 +285,7 @@ impl AppTitleBar {
         layout.hit_test = Some(if self.drag_enabled {
             nana_ui_core::HitTestBehavior::Drag
         } else {
-            nana_ui_core::HitTestBehavior::Client
+            nana_ui_core::HitTestBehavior::Auto
         });
         crate::theme_intent::font(layout, nana_ui_core::TypeRole::Body);
         crate::theme_intent::weight(layout, nana_ui_core::TextWeight::Semibold);
@@ -317,7 +317,7 @@ impl AppTitleBar {
         let slot_hit_test = if self.drag_enabled {
             nana_ui_core::HitTestBehavior::Drag
         } else {
-            nana_ui_core::HitTestBehavior::Client
+            nana_ui_core::HitTestBehavior::Auto
         };
         let mut saw_columns = false;
         for child in children {

@@ -2950,7 +2950,11 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
                 self.set_size_limits(id, None, Some(size));
             }
             Control::Resizable(value) => {
+                if let Some(host) = self.window_contexts.get_mut(&id) {
+                    host.settings.resizable = value;
+                }
                 self.mutate_native_style(id, |window| window.set_resizable(value));
+                self.sync_input_region(id);
             }
             Control::Level(level) => self.set_window_level(event_loop, id, level),
             Control::ContentProtected(protected) => {

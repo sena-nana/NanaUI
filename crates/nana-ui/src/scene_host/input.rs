@@ -196,6 +196,10 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
                 && let Some((x, y)) = drag_press_pos
                 && !self.frame_move_active(id)
                 && !self.frame_resize_active(id)
+                && !self
+                    .chrome
+                    .get(&id)
+                    .is_some_and(|session| session.drag.is_pressed())
                 && self.window_contexts.get(&id).is_some_and(|host| {
                     let snap = host.interaction_regions.snapshot();
                     snap.revision > 0

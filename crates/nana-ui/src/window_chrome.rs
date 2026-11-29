@@ -161,6 +161,12 @@ pub struct TitleBarDragTracker {
 }
 
 impl TitleBarDragTracker {
+    /// Whether the tracker is currently holding an active title-bar press.
+    #[cfg(feature = "hosted")]
+    pub(crate) fn is_pressed(&self) -> bool {
+        self.pressed
+    }
+
     /// Configure an outer safe-zone drag margin (logical px) around any
     /// mounted drag-enabled [`AppTitleBar`]. Presses inside that margin that
     /// do not land on interactive controls or native window controls still
