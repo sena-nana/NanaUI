@@ -394,6 +394,7 @@ const_props! {
     crate::HintPlacement => Option<crate::HintPlacement>, |v| Some(v);
     Option<crate::HintPlacement> => Option<crate::HintPlacement>, |v| v;
     crate::LayoutBox => crate::LayoutBox, |v| v;
+    (f32, f32) => (f32, f32), |v| v;
     nana_ui_core::ButtonKind => nana_ui_core::ButtonKind, |v| v;
     crate::ListItemRole => crate::ListItemRole, |v| v;
     crate::RangeSpanOrientation => crate::RangeSpanOrientation, |v| v;

@@ -7,7 +7,8 @@ use std::time::Instant;
 
 use nana_ui_core::{
     AlignSpec, CursorSpec, ElevationRole, JustifySpec, LengthSpec, MotionRole, OverflowSpec,
-    PaintTransform, PositionSpec, RadiusTier, SemanticColorRole, SpacingStep, WindowResizeEdge,
+    PaintTransform, PointerEventsSpec, PositionSpec, RadiusTier, SemanticColorRole, SpacingStep,
+    WindowResizeEdge,
 };
 use nana_ui_input::KeyState;
 
@@ -42,6 +43,39 @@ impl From<ResizeCorner> for WindowResizeEdge {
         match corner {
             ResizeCorner::BottomLeft => Self::SouthWest,
             ResizeCorner::BottomRight => Self::SouthEast,
+        }
+    }
+}
+
+/// Edge insets (in logical pixels) offsetting resize handles inward from the
+/// outer shell bounds.
+///
+/// Useful on non-rectangular chromeless panes (for example a pane whose main
+/// body starts below a raised top tab) so edge and corner handles align to the
+/// true body silhouette while transparent cutouts remain pass-through.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct ResizeHandleInsets {
+    pub top: f32,
+    pub right: f32,
+    pub bottom: f32,
+    pub left: f32,
+}
+
+impl ResizeHandleInsets {
+    pub const ZERO: Self = Self {
+        top: 0.0,
+        right: 0.0,
+        bottom: 0.0,
+        left: 0.0,
+    };
+
+    pub fn new(top: f32, right: f32, bottom: f32, left: f32) -> Self {
+        let clamp = |v: f32| if v.is_finite() { v.max(0.0) } else { 0.0 };
+        Self {
+            top: clamp(top),
+            right: clamp(right),
+            bottom: clamp(bottom),
+            left: clamp(left),
         }
     }
 }
@@ -386,13 +420,18 @@ struct FloatingDragSurface {
 }
 
 impl FloatingDragSurface {
-    fn new(label: impl Into<Arc<str>>) -> Self {
+    fn new(label: impl Into<Arc<str>>, fill_width: bool) -> Self {
         let mut style = NodeStyle::default();
         let layout = Arc::make_mut(&mut style.layout);
-        layout.width = Some(LengthSpec::Fill);
+        if fill_width {
+            layout.width = Some(LengthSpec::Fill);
+            layout.justify_content = JustifySpec::SpaceBetween;
+        } else {
+            layout.flex_shrink = Some(0.0);
+            layout.pointer_events = Some(PointerEventsSpec::Auto);
+        }
         layout.direction = Some(crate::FlexDirection::Row);
         layout.align_items = AlignSpec::Center;
-        layout.justify_content = JustifySpec::SpaceBetween;
         Self {
             label: label.into(),
             style,
@@ -453,58 +492,66 @@ struct FloatingResizeHandle {
 }
 
 impl FloatingResizeHandle {
-    fn new(edge: WindowResizeEdge, strip_thickness: f32, corner_extent: f32) -> Self {
+    fn new(
+        edge: WindowResizeEdge,
+        strip_thickness: f32,
+        corner_extent: f32,
+        insets: ResizeHandleInsets,
+        show_hover_fill: bool,
+    ) -> Self {
         let mut style = NodeStyle::default();
-        style.interaction.hovered.background = Some(SemanticColorRole::Hover);
+        if show_hover_fill {
+            style.interaction.hovered.background = Some(SemanticColorRole::Hover);
+        }
         let layout = Arc::make_mut(&mut style.layout);
         layout.position = PositionSpec::Absolute;
         layout.cursor = Some(edge_cursor(edge));
         match edge {
             WindowResizeEdge::North => {
-                layout.offset_top = Some(LengthSpec::Px(f32::default()));
-                layout.offset_left = Some(LengthSpec::Px(corner_extent));
-                layout.offset_right = Some(LengthSpec::Px(corner_extent));
+                layout.offset_top = Some(LengthSpec::Px(insets.top));
+                layout.offset_left = Some(LengthSpec::Px(insets.left + corner_extent));
+                layout.offset_right = Some(LengthSpec::Px(insets.right + corner_extent));
                 layout.height = Some(LengthSpec::Px(strip_thickness));
             }
             WindowResizeEdge::South => {
-                layout.offset_bottom = Some(LengthSpec::Px(f32::default()));
-                layout.offset_left = Some(LengthSpec::Px(corner_extent));
-                layout.offset_right = Some(LengthSpec::Px(corner_extent));
+                layout.offset_bottom = Some(LengthSpec::Px(insets.bottom));
+                layout.offset_left = Some(LengthSpec::Px(insets.left + corner_extent));
+                layout.offset_right = Some(LengthSpec::Px(insets.right + corner_extent));
                 layout.height = Some(LengthSpec::Px(strip_thickness));
             }
             WindowResizeEdge::West => {
-                layout.offset_left = Some(LengthSpec::Px(f32::default()));
-                layout.offset_top = Some(LengthSpec::Px(corner_extent));
-                layout.offset_bottom = Some(LengthSpec::Px(corner_extent));
+                layout.offset_left = Some(LengthSpec::Px(insets.left));
+                layout.offset_top = Some(LengthSpec::Px(insets.top + corner_extent));
+                layout.offset_bottom = Some(LengthSpec::Px(insets.bottom + corner_extent));
                 layout.width = Some(LengthSpec::Px(strip_thickness));
             }
             WindowResizeEdge::East => {
-                layout.offset_right = Some(LengthSpec::Px(f32::default()));
-                layout.offset_top = Some(LengthSpec::Px(corner_extent));
-                layout.offset_bottom = Some(LengthSpec::Px(corner_extent));
+                layout.offset_right = Some(LengthSpec::Px(insets.right));
+                layout.offset_top = Some(LengthSpec::Px(insets.top + corner_extent));
+                layout.offset_bottom = Some(LengthSpec::Px(insets.bottom + corner_extent));
                 layout.width = Some(LengthSpec::Px(strip_thickness));
             }
             WindowResizeEdge::NorthWest => {
-                layout.offset_top = Some(LengthSpec::Px(f32::default()));
-                layout.offset_left = Some(LengthSpec::Px(f32::default()));
+                layout.offset_top = Some(LengthSpec::Px(insets.top));
+                layout.offset_left = Some(LengthSpec::Px(insets.left));
                 layout.width = Some(LengthSpec::Px(corner_extent));
                 layout.height = Some(LengthSpec::Px(corner_extent));
             }
             WindowResizeEdge::NorthEast => {
-                layout.offset_top = Some(LengthSpec::Px(f32::default()));
-                layout.offset_right = Some(LengthSpec::Px(f32::default()));
+                layout.offset_top = Some(LengthSpec::Px(insets.top));
+                layout.offset_right = Some(LengthSpec::Px(insets.right));
                 layout.width = Some(LengthSpec::Px(corner_extent));
                 layout.height = Some(LengthSpec::Px(corner_extent));
             }
             WindowResizeEdge::SouthWest => {
-                layout.offset_bottom = Some(LengthSpec::Px(f32::default()));
-                layout.offset_left = Some(LengthSpec::Px(f32::default()));
+                layout.offset_bottom = Some(LengthSpec::Px(insets.bottom));
+                layout.offset_left = Some(LengthSpec::Px(insets.left));
                 layout.width = Some(LengthSpec::Px(corner_extent));
                 layout.height = Some(LengthSpec::Px(corner_extent));
             }
             WindowResizeEdge::SouthEast => {
-                layout.offset_bottom = Some(LengthSpec::Px(f32::default()));
-                layout.offset_right = Some(LengthSpec::Px(f32::default()));
+                layout.offset_bottom = Some(LengthSpec::Px(insets.bottom));
+                layout.offset_right = Some(LengthSpec::Px(insets.right));
                 layout.width = Some(LengthSpec::Px(corner_extent));
                 layout.height = Some(LengthSpec::Px(corner_extent));
             }
@@ -587,6 +634,8 @@ fn publish_rect(
 #[allow(clippy::too_many_arguments)]
 fn build_resize_handles(
     edges: ResizeEdges,
+    insets: ResizeHandleInsets,
+    show_hover_fill: bool,
     rect: Signal<FloatingPaneRect>,
     default_rect: FloatingPaneRect,
     bounds: Arc<Mutex<BoundsSource>>,
@@ -646,6 +695,8 @@ fn build_resize_handles(
             edge,
             strip_thickness,
             corner_extent,
+            insets,
+            show_hover_fill,
         ))
         .node_ref(handle_ref)
         .on(move |drag: &PointerDragged| match drag.phase {
@@ -695,6 +746,8 @@ pub struct FloatingResizeHandles {
     max_size: Option<(f32, f32)>,
     aspect_ratio: Option<f32>,
     edges: ResizeEdges,
+    insets: ResizeHandleInsets,
+    show_hover_fill: bool,
     keyboard_step: f32,
     on_change: Option<RectChangeCallback>,
 }
@@ -716,6 +769,8 @@ pub fn floating_resize_handles(rect: Signal<FloatingPaneRect>) -> FloatingResize
         max_size: None,
         aspect_ratio: None,
         edges: ResizeEdges::All,
+        insets: ResizeHandleInsets::ZERO,
+        show_hover_fill: false,
         keyboard_step,
         on_change: None,
     }
@@ -762,6 +817,20 @@ impl FloatingResizeHandles {
         self
     }
 
+    /// Offset resize handles inward from the shell edges `(top, right, bottom,
+    /// left)` so handles align with a non-rectangular body silhouette.
+    pub fn resize_handle_insets(mut self, top: f32, right: f32, bottom: f32, left: f32) -> Self {
+        self.insets = ResizeHandleInsets::new(top, right, bottom, left);
+        self
+    }
+
+    /// Toggle whether hovering a handle paints a hover wash (`false` by default
+    /// for standalone chromeless handles).
+    pub fn show_hover_fill(mut self, show: bool) -> Self {
+        self.show_hover_fill = show;
+        self
+    }
+
     pub fn keyboard_resize_step(mut self, step: f32) -> Self {
         if step.is_finite() && step > 0.0 {
             self.keyboard_step = step;
@@ -780,6 +849,8 @@ impl IntoView for FloatingResizeHandles {
         let bounds = Arc::new(Mutex::new(self.bounds));
         let handles = build_resize_handles(
             self.edges,
+            self.insets,
+            self.show_hover_fill,
             self.rect,
             self.default_rect,
             bounds,
@@ -804,11 +875,13 @@ pub struct FloatingPane {
     draggable: bool,
     resizable: bool,
     resize_edges: ResizeEdges,
+    resize_handle_insets: ResizeHandleInsets,
     chromeless: bool,
     painter: Option<NodePainter>,
     drag_preview_transform: bool,
     keyboard_step: f32,
     header: Option<AnyView>,
+    header_trailing: Option<AnyView>,
     content: AnyView,
     on_change: Option<RectChangeCallback>,
 }
@@ -832,11 +905,13 @@ pub fn floating_pane<V: IntoView>(rect: Signal<FloatingPaneRect>, content: V) ->
         draggable: true,
         resizable: true,
         resize_edges: ResizeEdges::BottomCorners,
+        resize_handle_insets: ResizeHandleInsets::ZERO,
         chromeless: false,
         painter: None,
         drag_preview_transform: false,
         keyboard_step,
         header: None,
+        header_trailing: None,
         content: content.into_any(),
         on_change: None,
     }
@@ -898,8 +973,17 @@ impl FloatingPane {
         self
     }
 
-    /// Omit the default rectangular surface, border, shadow, and `overflow:
-    /// hidden` clip so custom-painted silhouettes render unclipped.
+    /// Offset resize handles inward from the shell edges `(top, right, bottom,
+    /// left)` so handles align with a non-rectangular body silhouette while
+    /// keeping transparent cutouts pass-through.
+    pub fn resize_handle_insets(mut self, top: f32, right: f32, bottom: f32, left: f32) -> Self {
+        self.resize_handle_insets = ResizeHandleInsets::new(top, right, bottom, left);
+        self
+    }
+
+    /// Omit the default rectangular surface, border, shadow, resize-handle
+    /// hover wash, and `overflow: hidden` clip so custom-painted silhouettes
+    /// render unclipped.
     pub fn chromeless(mut self, chromeless: bool) -> Self {
         self.chromeless = chromeless;
         self
@@ -933,6 +1017,24 @@ impl FloatingPane {
         self
     }
 
+    /// Trailing header controls paired with a shrink-wrapped leading drag
+    /// handle in a `PointerEventsSpec::None` split header row, leaving the
+    /// transparent space between them pass-through to content behind the pane.
+    pub fn header_trailing<V: IntoView>(mut self, trailing: V) -> Self {
+        self.header_trailing = Some(trailing.into_any());
+        self
+    }
+
+    /// Convenience setter for a split pass-through header: `drag_handle`
+    /// receives drag-move and double-click reset, `trailing` stays interactive
+    /// at the trailing edge, and the gap between them passes pointer events
+    /// through.
+    pub fn header_parts<D: IntoView, T: IntoView>(mut self, drag_handle: D, trailing: T) -> Self {
+        self.header = Some(drag_handle.into_any());
+        self.header_trailing = Some(trailing.into_any());
+        self
+    }
+
     pub fn on_change(mut self, handler: impl FnMut(FloatingPaneRect) + Send + 'static) -> Self {
         self.on_change = Some(Arc::new(Mutex::new(Box::new(handler))));
         self
@@ -954,7 +1056,8 @@ impl IntoView for FloatingPane {
         let mut children: Vec<AnyView> = Vec::new();
 
         // Drag / double-click-reset header bar (when draggable or header supplied).
-        if self.draggable || self.header.is_some() {
+        if self.draggable || self.header.is_some() || self.header_trailing.is_some() {
+            let split_header = self.header_trailing.is_some();
             let drag_origin: Arc<Mutex<Option<FloatingPaneRect>>> = Arc::new(Mutex::new(None));
             let drag_last: Arc<Mutex<Option<FloatingPaneRect>>> = Arc::new(Mutex::new(None));
             let last_click: Arc<Mutex<Option<Instant>>> = Arc::new(Mutex::new(None));
@@ -965,23 +1068,26 @@ impl IntoView for FloatingPane {
             let bounds_reset = Arc::clone(&bounds);
             let bounds_drag = Arc::clone(&bounds);
 
-            let mut handle =
-                widget(FloatingDragSurface::new("Move floating pane")).on(move |_: &Activate| {
-                    let now = Instant::now();
-                    let is_double = {
-                        let mut guard = last_click.lock().unwrap();
-                        let double = guard.is_some_and(|prev| {
-                            now.saturating_duration_since(prev) <= double_click_window
-                        });
-                        *guard = if double { None } else { Some(now) };
-                        double
-                    };
-                    if is_double {
-                        let area = super::untrack(|| bounds_reset.lock().unwrap().resolve());
-                        let clamped = default_rect.clamp_to_bounds(area, min_size, max_size);
-                        publish_rect(rect, &reset_cb, clamped);
-                    }
-                });
+            let mut handle = widget(FloatingDragSurface::new(
+                "Move floating pane",
+                !split_header,
+            ))
+            .on(move |_: &Activate| {
+                let now = Instant::now();
+                let is_double = {
+                    let mut guard = last_click.lock().unwrap();
+                    let double = guard.is_some_and(|prev| {
+                        now.saturating_duration_since(prev) <= double_click_window
+                    });
+                    *guard = if double { None } else { Some(now) };
+                    double
+                };
+                if is_double {
+                    let area = super::untrack(|| bounds_reset.lock().unwrap().resolve());
+                    let clamped = default_rect.clamp_to_bounds(area, min_size, max_size);
+                    publish_rect(rect, &reset_cb, clamped);
+                }
+            });
 
             if self.draggable {
                 handle = handle.on(move |drag: &PointerDragged| match drag.phase {
@@ -1033,7 +1139,29 @@ impl IntoView for FloatingPane {
             } else {
                 handle.into_any()
             };
-            children.push(handle_view);
+            if let Some(trailing) = self.header_trailing {
+                let trailing_wrap = widget(Stack::row(f32::default()).with_layout(|l| {
+                    l.align_items = AlignSpec::Center;
+                    l.flex_shrink = Some(0.0);
+                    l.pointer_events = Some(PointerEventsSpec::Auto);
+                }))
+                .children(trailing)
+                .into_any();
+                let split_row = widget(
+                    Stack::row(f32::default())
+                        .width(LengthSpec::Fill)
+                        .justify(JustifySpec::SpaceBetween)
+                        .align(AlignSpec::Center)
+                        .with_layout(|l| {
+                            l.pointer_events = Some(PointerEventsSpec::None);
+                        }),
+                )
+                .children((handle_view, trailing_wrap))
+                .into_any();
+                children.push(split_row);
+            } else {
+                children.push(handle_view);
+            }
         }
 
         // Main content area.
@@ -1059,6 +1187,8 @@ impl IntoView for FloatingPane {
         if self.resizable {
             children.extend(build_resize_handles(
                 self.resize_edges,
+                self.resize_handle_insets,
+                !chromeless,
                 rect,
                 default_rect,
                 bounds,
@@ -1275,5 +1405,81 @@ mod tests {
         let home = KeyInput::named("Home", "Home", KeyState::Pressed, InputModifiers::default());
         assert!(cx.dispatch_focused_key(document, &home));
         assert_eq!(rect.get_untracked(), default_rect);
+    }
+
+    #[test]
+    fn chromeless_split_header_and_inset_handles_pass_through_cutout_without_hover_wash() {
+        let document = DocumentId::new(1).unwrap();
+        let mut cx = AppContext::new();
+        let rect = signal(FloatingPaneRect::new(100.0, 80.0, 320.0, 240.0));
+        let stage_ref = node_ref();
+        let tab_ref = node_ref();
+        let trailing_ref = node_ref();
+        let s_ref = stage_ref;
+        let t_ref = tab_ref;
+        let r_ref = trailing_ref;
+
+        let view = cx
+            .mount_view_root(document, move || {
+                let stage = widget(Stack::fill_column(0.0).hittable()).node_ref(s_ref);
+                let drag_tab = widget(Stack::row(0.0).with_layout(|l| {
+                    l.width = Some(LengthSpec::Px(90.0));
+                    l.height = Some(LengthSpec::Px(28.0));
+                }))
+                .node_ref(t_ref);
+                let trailing_btn = widget(Stack::row(0.0).hittable().with_layout(|l| {
+                    l.width = Some(LengthSpec::Px(32.0));
+                    l.height = Some(LengthSpec::Px(24.0));
+                }))
+                .node_ref(r_ref);
+                let pane = floating_pane(rect, text("Body"))
+                    .viewport((800.0, 600.0))
+                    .resize_edges(ResizeEdges::All)
+                    .resize_handle_insets(28.0, 0.0, 0.0, 0.0)
+                    .chromeless(true)
+                    .header_parts(drag_tab, trailing_btn);
+                widget(Stack::fill_column(0.0))
+                    .children((stage, pane))
+                    .into_any()
+            })
+            .unwrap();
+        cx.flush_reactive().unwrap();
+        cx.layout_document(document, LayoutViewport::new(800.0, 600.0))
+            .unwrap();
+        cx.rebuild_hit_test(document);
+
+        let stage_id = stage_ref.get_untracked().unwrap();
+        let trailing_id = trailing_ref.get_untracked().unwrap();
+        let root_children = cx.world().node(view.roots()[0]).unwrap().children.clone();
+        let pane_shell = root_children[1];
+        let pane_children = cx.world().node(pane_shell).unwrap().children.clone();
+        // Split header + content + 8 resize handles.
+        assert_eq!(pane_children.len(), 10);
+
+        // 1. Chromeless resize handles have no hover background wash.
+        for &handle_id in &pane_children[2..] {
+            let style = cx.world().node_style(handle_id).unwrap();
+            assert_eq!(style.interaction.hovered.background, None);
+        }
+
+        // 2. Leading drag tab is hittable (hits FloatingDragSurface).
+        let split_header = pane_children[0];
+        let drag_surface = cx.world().node(split_header).unwrap().children[0];
+        assert_eq!(cx.pointer_target(document, 130.0, 94.0), Some(drag_surface));
+
+        // 3. Empty middle gap between leading drag tab (x=100..190) and trailing control (x=388..420)
+        //    AND above the inset North resize strip (y=80..108) passes straight through to stage!
+        assert_eq!(cx.pointer_target(document, 280.0, 82.0), Some(stage_id));
+        assert_eq!(cx.pointer_target(document, 280.0, 94.0), Some(stage_id));
+
+        // 4. Trailing shoulder control stays interactive.
+        assert_eq!(cx.pointer_target(document, 404.0, 94.0), Some(trailing_id));
+
+        // 5. Inset North resize strip sits at y = 80 + 28 = 108..114 and intercepts there.
+        let north_handle = pane_children[2];
+        assert_eq!(
+            cx.pointer_target(document, 260.0, 110.0),
+            Some(north_handle)
+        );
     }
 }
