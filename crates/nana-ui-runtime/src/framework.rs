@@ -614,6 +614,7 @@ struct HoverCardLifecycle {
     show_at: Option<Duration>,
     close_at: Option<Duration>,
     open: bool,
+    hover_opened: bool,
 }
 
 impl ComponentLifecycle {
@@ -3412,6 +3413,28 @@ impl AppContext {
         None
     }
 
+    /// Nearest hover-tracked menu surface ancestor (`HoverCard`, or a `Popover`
+    /// with hover-intent enabled): trigger, gap bridge, and open surface all
+    /// resolve to the same root.
+    fn enclosing_hover_surface(&self, id: StableNodeId) -> Option<StableNodeId> {
+        let mut current = Some(id);
+        while let Some(id) = current {
+            if self
+                .world
+                .widget_visual_as::<crate::MenuSurfaceVisual>(id)
+                .is_some_and(|v| {
+                    v.kind == crate::MenuSurfaceKind::HoverCard
+                        || (v.kind == crate::MenuSurfaceKind::Popover
+                            && v.overlay.is_some_and(|o| o.hover_bridge))
+                })
+            {
+                return Some(id);
+            }
+            current = self.world.parent_id(id);
+        }
+        None
+    }
+
     fn enclosing_sidebar_section(&self, id: StableNodeId) -> Option<Entity<SidebarSection>> {
         let mut current = Some(id);
         while let Some(id) = current {
@@ -3793,11 +3816,12 @@ impl AppContext {
             if let Some(target) = target {
                 self.enter_tooltip(target, now)?;
             }
-            // Hover cards track the pointer across their whole subtree: the
-            // trigger and the open card content resolve to the same card, so
-            // moving between them never closes it.
-            let previous_card = previous.and_then(|id| self.enclosing_hover_card(id));
-            let next_card = target.and_then(|id| self.enclosing_hover_card(id));
+            // Hover-tracked surfaces (HoverCard & hover-intent Popover) track
+            // the pointer across their whole subtree: trigger, gap bridge, and
+            // open content resolve to the same root, so moving between them
+            // never closes it.
+            let previous_card = previous.and_then(|id| self.enclosing_hover_surface(id));
+            let next_card = target.and_then(|id| self.enclosing_hover_surface(id));
             match (previous_card, next_card) {
                 (Some(card), Some(same)) if card == same => {
                     if let Some(lifecycle) = self.component_lifecycle.hover_cards.get_mut(&card) {

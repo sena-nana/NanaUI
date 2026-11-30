@@ -549,7 +549,7 @@ emit_unit_enum!(JustifySpec, "JustifySpec", { Start, Center, End, SpaceBetween, 
 emit_unit_enum!(OverflowSpec, "OverflowSpec", { Visible, Hidden, Auto, Scroll });
 emit_unit_enum!(PointerEventsSpec, "PointerEventsSpec", { Auto, None });
 emit_unit_enum!(WindowResizeEdge, "WindowResizeEdge", { North, South, East, West, NorthEast, NorthWest, SouthEast, SouthWest });
-emit_unit_enum!(SystemCursor, "SystemCursor", { Default, Pointer, Text, Move, Grab, Grabbing, NotAllowed, Crosshair, EwResize, NsResize, Help, Wait, Progress, ZoomIn, ZoomOut, None });
+emit_unit_enum!(SystemCursor, "SystemCursor", { Default, Pointer, Text, Move, Grab, Grabbing, NotAllowed, Crosshair, EwResize, NsResize, NeswResize, NwseResize, Help, Wait, Progress, ZoomIn, ZoomOut, None });
 emit_unit_enum!(UserSelectSpec, "UserSelectSpec", { Auto, Text, All, Contain, None });
 emit_unit_enum!(WhiteSpaceSpec, "WhiteSpaceSpec", { Normal, Nowrap, Pre, PreWrap, PreLine });
 emit_unit_enum!(TextAlignSpec, "TextAlignSpec", { Start, Center, End, Left, Right, Justify });
@@ -1084,6 +1084,8 @@ impl EmitRust for CursorSpec {
             Self::Crosshair => emit_path(root, "CursorSpec::Crosshair", out),
             Self::EwResize => emit_path(root, "CursorSpec::EwResize", out),
             Self::NsResize => emit_path(root, "CursorSpec::NsResize", out),
+            Self::NeswResize => emit_path(root, "CursorSpec::NeswResize", out),
+            Self::NwseResize => emit_path(root, "CursorSpec::NwseResize", out),
             Self::Help => emit_path(root, "CursorSpec::Help", out),
             Self::Wait => emit_path(root, "CursorSpec::Wait", out),
             Self::Progress => emit_path(root, "CursorSpec::Progress", out),

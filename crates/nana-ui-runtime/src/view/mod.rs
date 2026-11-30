@@ -84,7 +84,10 @@ pub use each_virtual::{
     virtual_list_ref,
 };
 pub use error::{ErrorBoundary, error_boundary, report_error};
-pub use floating_pane::{FloatingPane, FloatingPaneRect, ResizeCorner, floating_pane};
+pub use floating_pane::{
+    FloatingPane, FloatingPaneRect, FloatingResizeHandles, ResizeCorner, ResizeEdges,
+    floating_pane, floating_resize_handles,
+};
 pub use hold_pad::{HoldPad, PressChange, hold_pad};
 #[doc(hidden)]
 pub use hot::{__hot_register, __hot_text};

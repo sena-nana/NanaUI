@@ -506,7 +506,12 @@ pub(super) fn frame_resize_edge_for(
     x: f32,
     y: f32,
 ) -> Option<WindowResizeEdge> {
-    if settings.system_caption || !settings.resizable || geometry.maximized || fullscreen {
+    if settings.system_caption
+        || !settings.resizable
+        || !settings.auto_resize_border
+        || geometry.maximized
+        || fullscreen
+    {
         return None;
     }
     window_resize_edge(geometry.logical_size, x, y, RESIZE_HANDLE_SIZE)

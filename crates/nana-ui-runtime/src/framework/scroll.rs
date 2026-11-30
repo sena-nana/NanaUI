@@ -25,8 +25,10 @@ impl AppContext {
             view.follow_end = enabled;
             if enabled {
                 // An explicit return-to-latest command supersedes a deferred
-                // reading anchor, even if no subsequent layout is necessary.
+                // reading anchor or pending offset, even if no subsequent
+                // layout is necessary.
                 view.pending_anchor = None;
+                view.pending_offset = None;
             }
         })?;
         if enabled {
@@ -70,9 +72,33 @@ impl AppContext {
             return Err(FrameworkError::InvalidInput);
         }
         self.stop_scroll_motion(scroll.id);
-        self.update_scroll_view_visual(scroll, |view, _| view.pending_anchor = Some(anchor))?;
+        self.update_scroll_view_visual(scroll, |view, _| {
+            view.pending_anchor = Some(anchor);
+            view.pending_offset = None;
+        })?;
         // Anchor restoration depends on measured geometry. Include this
         // container in the next scoped layout even when its style is unchanged.
+        self.world.mark_layout(scroll.id);
+        Ok(())
+    }
+
+    /// Restore `offset` once `scroll` has measured content after layout,
+    /// clamping to its laid-out range. Parallels [`Self::restore_scroll_anchor`]
+    /// so dynamic or virtualized lists do not reclamp a restored offset to zero
+    /// before their content is laid out.
+    pub fn restore_scroll_offset(
+        &mut self,
+        scroll: Entity<ScrollView>,
+        offset: ScrollOffset,
+    ) -> Result<(), FrameworkError> {
+        if !offset.x.is_finite() || !offset.y.is_finite() {
+            return Err(FrameworkError::InvalidComponentValue(scroll.id));
+        }
+        self.stop_scroll_motion(scroll.id);
+        self.update_scroll_view_visual(scroll, |view, _| {
+            view.pending_offset = Some(offset);
+            view.pending_anchor = None;
+        })?;
         self.world.mark_layout(scroll.id);
         Ok(())
     }
@@ -92,10 +118,11 @@ impl AppContext {
         &mut self,
         scroll: Entity<ScrollView>,
     ) -> Result<bool, FrameworkError> {
-        let (follow, anchor, dragging) = self.read(scroll, |view| {
+        let (follow, anchor, pending_offset, dragging) = self.read(scroll, |view| {
             (
                 view.follow_end,
                 view.pending_anchor,
+                view.pending_offset,
                 view.dragging.is_some(),
             )
         })?;
@@ -121,6 +148,24 @@ impl AppContext {
             }
             return Ok(false);
         }
+        if let Some(target) = pending_offset {
+            if self.world.scroll_metrics(scroll.id).is_none() {
+                return Ok(false);
+            }
+            let wants_scroll = target.x > 0.0 || target.y > 0.0;
+            let content_ready = self.world.node(scroll.id).is_some_and(|node| {
+                node.children.iter().any(|&child| {
+                    self.world
+                        .component_layout_box(child)
+                        .is_some_and(|b| b.width > 0.0 || b.height > 0.0)
+                })
+            });
+            if wants_scroll && !content_ready {
+                return Ok(false);
+            }
+            self.update_scroll_view_visual(scroll, |view, _| view.pending_offset = None)?;
+            return self.apply_scroll_to(scroll, target);
+        }
         if follow && let Some(metrics) = self.world.scroll_metrics(scroll.id) {
             return self.scroll_to(
                 scroll,
@@ -134,6 +179,9 @@ impl AppContext {
     }
 
     fn emit_user_scroll(&mut self, scroll: Entity<ScrollView>) -> Result<(), FrameworkError> {
+        if self.read(scroll, |view| view.pending_offset.is_some())? {
+            self.update_scroll_view_visual(scroll, |view, _| view.pending_offset = None)?;
+        }
         // A user scroll reveals auto-hiding bars even without subscribers.
         let _ = self.hold_scrollbars(scroll.id)?;
         if !self.has_scroll_listener::<crate::UserScroll>(scroll.id) {
@@ -183,6 +231,9 @@ impl AppContext {
             return Err(FrameworkError::InvalidComponentValue(entity.id));
         }
         self.read(entity, |_| ())?;
+        if self.read(entity, |view| view.pending_offset.is_some())? {
+            self.update_scroll_view_visual(entity, |view, _| view.pending_offset = None)?;
+        }
         self.stop_scroll_motion(entity.id);
         self.apply_scroll_to(entity, offset)
     }
@@ -1083,5 +1134,76 @@ impl AppContext {
     /// that can scroll. Auto-hiding bars count while they fade.
     pub fn scrollbars_visible(&self, scroll: Entity<ScrollView>) -> bool {
         self.world.scrollbar_bars(scroll.stable_id()).is_some()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{LayoutViewport, LengthSpec, Stack};
+
+    #[test]
+    fn initial_and_restored_scroll_offset_wait_for_content_and_clamp_on_layout() {
+        let doc = DocumentId::new(1).unwrap();
+        let mut cx = AppContext::new();
+        let scroll = cx
+            .create_component(
+                doc,
+                ScrollView::new(ScrollAxes::Vertical)
+                    .initial_offset(ScrollOffset { x: 0.0, y: 180.0 })
+                    .with_layout(|l| {
+                        l.width = Some(LengthSpec::Px(240.0));
+                        l.height = Some(LengthSpec::Px(100.0));
+                    }),
+            )
+            .unwrap();
+
+        // Pass 1: empty container (no content mounted yet) must NOT consume and lose `pending_offset`.
+        cx.layout_document(doc, LayoutViewport::new(300.0, 200.0))
+            .unwrap();
+        assert_eq!(
+            cx.world().scroll_offset(scroll.id).unwrap_or_default().y,
+            0.0
+        );
+
+        // Pass 2: dynamic content mounts (height 400 -> max_offset 300). Pending offset restores to 180.
+        let body = cx
+            .create_component(
+                doc,
+                Stack::column(0.0).with_layout(|l| {
+                    l.width = Some(LengthSpec::Px(240.0));
+                    l.height = Some(LengthSpec::Px(400.0));
+                }),
+            )
+            .unwrap();
+        cx.append_child(scroll, body).unwrap();
+        cx.layout_document(doc, LayoutViewport::new(300.0, 200.0))
+            .unwrap();
+        assert_eq!(
+            cx.world().scroll_offset(scroll.id),
+            Some(ScrollOffset { x: 0.0, y: 180.0 })
+        );
+
+        // Programmatic `restore_scroll_offset` clamps to max_offset (300) on next layout.
+        cx.restore_scroll_offset(scroll, ScrollOffset { x: 0.0, y: 900.0 })
+            .unwrap();
+        cx.layout_document(doc, LayoutViewport::new(300.0, 200.0))
+            .unwrap();
+        assert_eq!(
+            cx.world().scroll_offset(scroll.id),
+            Some(ScrollOffset { x: 0.0, y: 300.0 })
+        );
+
+        // Explicit `scroll_to` cancels any queued `restore_scroll_offset`.
+        cx.restore_scroll_offset(scroll, ScrollOffset { x: 0.0, y: 50.0 })
+            .unwrap();
+        cx.scroll_to(scroll, ScrollOffset { x: 0.0, y: 120.0 })
+            .unwrap();
+        cx.layout_document(doc, LayoutViewport::new(300.0, 200.0))
+            .unwrap();
+        assert_eq!(
+            cx.world().scroll_offset(scroll.id),
+            Some(ScrollOffset { x: 0.0, y: 120.0 })
+        );
     }
 }

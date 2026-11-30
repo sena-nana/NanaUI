@@ -1881,23 +1881,45 @@ impl AppContext {
                 .is_some_and(|interaction| interaction.focusable)
     }
 
-    /// Pointer entered a hover-card subtree: dismiss any other open card and
+    /// Pointer entered a hover-tracked surface subtree (`HoverCard` or
+    /// hover-intent `Popover`): dismiss any other open hover-opened surface and
     /// schedule the delayed open.
     pub(super) fn enter_hover_card(
         &mut self,
         target: StableNodeId,
         now: Duration,
     ) -> Result<(), FrameworkError> {
-        let delay = self
+        let (delay, suppressed, already_open) = if let Ok(delay) = self
             .read(Entity::<crate::HoverCard>::from_stable_id(target), |card| {
-                card.open_delay_ms
-            })
-            .unwrap_or_default();
+                (card.open_delay_ms, false, card.open)
+            }) {
+            delay
+        } else if let Ok(info) = self.read(
+            Entity::<crate::Popover>::from_stable_id(target),
+            |popover| {
+                (
+                    popover.hover_open_delay,
+                    popover.hover_suppressed,
+                    popover.open,
+                )
+            },
+        ) {
+            let Some(delay) = info.0 else {
+                return Ok(());
+            };
+            (
+                delay.as_millis().min(u128::from(u64::MAX)) as u64,
+                info.1,
+                info.2,
+            )
+        } else {
+            return Ok(());
+        };
         let others = self
             .component_lifecycle
             .hover_cards
             .iter()
-            .filter(|(id, lifecycle)| lifecycle.open && **id != target)
+            .filter(|(id, lifecycle)| lifecycle.open && lifecycle.hover_opened && **id != target)
             .map(|(id, _)| *id)
             .collect::<Vec<_>>();
         for id in others {
@@ -1909,10 +1931,16 @@ impl AppContext {
                 close(self, id)?;
             }
         }
-        let Some(lifecycle) = self.component_lifecycle.hover_cards.get_mut(&target) else {
-            return Ok(());
-        };
+        let lifecycle = self
+            .component_lifecycle
+            .hover_cards
+            .entry(target)
+            .or_default();
         lifecycle.close_at = None;
+        if already_open || suppressed {
+            lifecycle.show_at = None;
+            return Ok(());
+        }
         if delay == 0 {
             lifecycle.show_at = None;
             if let Some(open) = self
@@ -1928,23 +1956,36 @@ impl AppContext {
         Ok(())
     }
 
-    /// Pointer left the hover-card subtree: cancel a pending open and start
-    /// the grace close for an open card.
+    /// Pointer left a hover-tracked surface subtree: cancel a pending open and
+    /// start the grace close for a hover-opened surface.
     pub(super) fn leave_hover_card(
         &mut self,
         target: StableNodeId,
         now: Duration,
     ) -> Result<(), FrameworkError> {
-        let close_delay = self
+        let (close_delay, is_popover) = if let Ok(delay) = self
             .read(Entity::<crate::HoverCard>::from_stable_id(target), |card| {
                 card.close_delay_ms
-            })
-            .unwrap_or_default();
+            }) {
+            (delay, false)
+        } else if let Ok(delay) = self.read(
+            Entity::<crate::Popover>::from_stable_id(target),
+            |popover| {
+                popover
+                    .hover_close_delay
+                    .as_millis()
+                    .min(u128::from(u64::MAX)) as u64
+            },
+        ) {
+            (delay, true)
+        } else {
+            return Ok(());
+        };
         let Some(lifecycle) = self.component_lifecycle.hover_cards.get_mut(&target) else {
             return Ok(());
         };
         lifecycle.show_at = None;
-        if !lifecycle.open {
+        if !lifecycle.open || (is_popover && !lifecycle.hover_opened) {
             return Ok(());
         }
         lifecycle.close_at = now.checked_add(Duration::from_millis(close_delay));
@@ -1968,6 +2009,7 @@ impl AppContext {
         )?;
         if let Some(lifecycle) = self.component_lifecycle.hover_cards.get_mut(&target) {
             lifecycle.open = true;
+            lifecycle.hover_opened = true;
             lifecycle.show_at = None;
         }
         Ok(true)
@@ -1993,6 +2035,81 @@ impl AppContext {
         )?;
         if let Some(lifecycle) = self.component_lifecycle.hover_cards.get_mut(&target) {
             lifecycle.open = false;
+            lifecycle.hover_opened = false;
+            lifecycle.show_at = None;
+            lifecycle.close_at = None;
+        }
+        Ok(true)
+    }
+
+    pub(crate) fn open_hover_popover(
+        &mut self,
+        target: StableNodeId,
+    ) -> Result<bool, FrameworkError> {
+        let entity = Entity::<crate::Popover>::from_stable_id(target);
+        let Ok((enabled, suppressed, open)) = self.read(entity, |popover| {
+            (
+                popover.hover_open_delay.is_some(),
+                popover.hover_suppressed,
+                popover.open,
+            )
+        }) else {
+            return Ok(false);
+        };
+        if !enabled || suppressed || open {
+            if let Some(lifecycle) = self.component_lifecycle.hover_cards.get_mut(&target) {
+                lifecycle.show_at = None;
+            }
+            return Ok(false);
+        }
+        self.update_component(entity, |popover, cx| {
+            popover.open = true;
+            cx.emit(crate::PopoverToggled { open: true });
+        })?;
+        let lifecycle = self
+            .component_lifecycle
+            .hover_cards
+            .entry(target)
+            .or_default();
+        lifecycle.open = true;
+        lifecycle.hover_opened = true;
+        lifecycle.show_at = None;
+        lifecycle.close_at = None;
+        Ok(true)
+    }
+
+    pub(crate) fn close_hover_popover(
+        &mut self,
+        target: StableNodeId,
+    ) -> Result<bool, FrameworkError> {
+        if !self
+            .component_lifecycle
+            .hover_cards
+            .get(&target)
+            .is_some_and(|lifecycle| lifecycle.open && lifecycle.hover_opened)
+        {
+            if let Some(lifecycle) = self.component_lifecycle.hover_cards.get_mut(&target) {
+                lifecycle.close_at = None;
+            }
+            return Ok(false);
+        }
+        let entity = Entity::<crate::Popover>::from_stable_id(target);
+        if !self.read(entity, |popover| popover.open).unwrap_or(false) {
+            if let Some(lifecycle) = self.component_lifecycle.hover_cards.get_mut(&target) {
+                lifecycle.open = false;
+                lifecycle.hover_opened = false;
+                lifecycle.close_at = None;
+            }
+            return Ok(false);
+        }
+        self.update_component(entity, |popover, cx| {
+            popover.open = false;
+            cx.emit(crate::PopoverToggled { open: false });
+            cx.emit(crate::PopoverClosed);
+        })?;
+        if let Some(lifecycle) = self.component_lifecycle.hover_cards.get_mut(&target) {
+            lifecycle.open = false;
+            lifecycle.hover_opened = false;
             lifecycle.show_at = None;
             lifecycle.close_at = None;
         }

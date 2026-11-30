@@ -815,6 +815,12 @@ pub struct WindowDescriptor {
     /// without a custom title bar should set this so Windows still has a close
     /// button.
     pub system_caption: bool,
+    /// When true (the default), frameless resizable windows automatically add
+    /// outer viewport resize border strips to their native input region. Set to
+    /// `false` for non-rectangular frameless windows that provide explicit
+    /// `HitTestBehavior::Resize` handles on their own silhouette so transparent
+    /// cutouts remain pass-through.
+    pub auto_resize_border: bool,
     /// Move this window through NanaUI's pointer-driven frame move instead of
     /// entering the platform's nested native move loop. This keeps the host
     /// event loop running while the window follows the pointer, at the cost
@@ -925,6 +931,7 @@ impl WindowDescriptor {
             modal: false,
             parent: None,
             system_caption: false,
+            auto_resize_border: true,
             host_managed_drag: false,
             icon: None,
             surface: WindowSurfacePreference::Auto,
@@ -951,6 +958,13 @@ impl WindowDescriptor {
 
     pub fn system_caption(mut self, enabled: bool) -> Self {
         self.system_caption = enabled;
+        self
+    }
+
+    /// Enable or disable automatic outer viewport resize border strips on
+    /// frameless resizable windows (default `true`).
+    pub const fn auto_resize_border(mut self, enabled: bool) -> Self {
+        self.auto_resize_border = enabled;
         self
     }
 

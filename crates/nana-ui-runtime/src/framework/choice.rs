@@ -752,14 +752,21 @@ impl AppContext {
     }
 
     pub fn toggle_popover(&mut self, entity: Entity<Popover>) -> Result<bool, FrameworkError> {
-        self.update_component(entity, |popover, cx| {
+        let open = self.update_component(entity, |popover, cx| {
             popover.open = !popover.open;
             cx.emit(PopoverToggled { open: popover.open });
             if !popover.open {
                 cx.emit(PopoverClosed);
             }
-            true
-        })
+            popover.open
+        })?;
+        if let Some(lifecycle) = self.component_lifecycle.hover_cards.get_mut(&entity.id) {
+            lifecycle.open = open;
+            lifecycle.hover_opened = false;
+            lifecycle.show_at = None;
+            lifecycle.close_at = None;
+        }
+        Ok(true)
     }
 
     /// A press released on a popover: its trigger toggles it; the open
@@ -835,7 +842,23 @@ impl AppContext {
     }
 
     pub(crate) fn settle_popover(&mut self, entity: Entity<Popover>) -> Result<(), FrameworkError> {
-        let open = self.read(entity, |popover| popover.open)?;
+        let (open, hover_suppressed, hover_enabled) = self.read(entity, |popover| {
+            (
+                popover.open,
+                popover.hover_suppressed,
+                popover.hover_open_delay.is_some(),
+            )
+        })?;
+        if let Some(lifecycle) = self.component_lifecycle.hover_cards.get_mut(&entity.id) {
+            lifecycle.open = open;
+            if !open || !hover_enabled {
+                lifecycle.hover_opened = false;
+                lifecycle.close_at = None;
+            }
+            if hover_suppressed || !hover_enabled {
+                lifecycle.show_at = None;
+            }
+        }
         self.return_focus_to_popover_trigger(entity.stable_id(), open)
     }
 

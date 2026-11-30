@@ -901,6 +901,10 @@ pub struct TriggeredMenuOverlay {
     /// Visual mounting scope of the hanging popup surface and its items
     /// while the trigger stays in-flow.
     pub overlay_mount: nana_ui_core::OverlayMount,
+    /// When true, the hit-test tree includes an invisible bridge strip spanning
+    /// the gap between the trigger and the open hanging surface so hover-opened
+    /// menus survive pointer traversal across the gap.
+    pub hover_bridge: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -2065,7 +2069,7 @@ impl InheritedStyle {
 /// custom cursor gets its own.
 pub(crate) fn shared_cursor(spec: &nana_ui_core::CursorSpec) -> Arc<nana_ui_core::CursorSpec> {
     use nana_ui_core::{CursorSpec, SystemCursor as S};
-    const KEYWORDS: [S; 16] = [
+    const KEYWORDS: [S; 18] = [
         S::Default,
         S::Pointer,
         S::Text,
@@ -2076,6 +2080,8 @@ pub(crate) fn shared_cursor(spec: &nana_ui_core::CursorSpec) -> Arc<nana_ui_core
         S::Crosshair,
         S::EwResize,
         S::NsResize,
+        S::NeswResize,
+        S::NwseResize,
         S::Help,
         S::Wait,
         S::Progress,
@@ -2083,7 +2089,7 @@ pub(crate) fn shared_cursor(spec: &nana_ui_core::CursorSpec) -> Arc<nana_ui_core
         S::ZoomOut,
         S::None,
     ];
-    static INTERNED: LazyLock<[Arc<CursorSpec>; 16]> =
+    static INTERNED: LazyLock<[Arc<CursorSpec>; 18]> =
         LazyLock::new(|| KEYWORDS.map(|cursor| Arc::new(CursorSpec::from(cursor))));
     match spec.as_system() {
         Some(system) => INTERNED

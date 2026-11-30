@@ -1613,4 +1613,72 @@ mod tests {
             NativeHitTestClass::Client
         );
     }
+
+    #[test]
+    fn disabling_auto_resize_border_keeps_transparent_cutout_passthrough_while_honoring_explicit_resize_strips()
+     {
+        let mut world = UiWorld::new();
+        let d = doc();
+        let (root, body, top_edge) = (nid(1), nid(2), nid(3));
+
+        let mut q = MutationQueue::new();
+        add_box(
+            &mut q,
+            d,
+            root,
+            None,
+            rect_box(0.0, 0.0, 400.0, 300.0),
+            false,
+            NodeStyle::default(),
+        );
+        // Sculpted body starts 30px down on the right shoulder; y=0..30 on right is transparent cutout.
+        add_box(
+            &mut q,
+            d,
+            body,
+            Some(root),
+            rect_box(0.0, 30.0, 400.0, 270.0),
+            true,
+            NodeStyle::default(),
+        );
+        let mut edge_style = NodeStyle::default();
+        Arc::make_mut(&mut edge_style.layout).hit_test =
+            Some(HitTestBehavior::Resize(WindowResizeEdge::North));
+        add_box(
+            &mut q,
+            d,
+            top_edge,
+            Some(root),
+            rect_box(160.0, 30.0, 240.0, 6.0),
+            true,
+            edge_style,
+        );
+        world.commit(q).unwrap();
+        sync_world(&mut world, d);
+
+        let mut builder = WindowInteractionRegionBuilder::default();
+        let snap = builder
+            .update(
+                &world,
+                d,
+                WindowInteractionRegionConfig {
+                    logical_size: (400.0, 300.0),
+                    scale_factor: 1.0,
+                    background: InputRegionBackground::TransparentForward,
+                    resize_border_thickness: 0.0,
+                },
+            )
+            .expect("snapshot with auto_resize_border disabled");
+
+        // Transparent right-shoulder cutout stays PassThrough (no floating North/NorthEast ring at y=2).
+        assert_eq!(snap.classify(350.0, 2.0), NativeHitTestClass::PassThrough);
+        assert_eq!(snap.classify(398.0, 2.0), NativeHitTestClass::PassThrough);
+        // Explicit sculpted North resize strip at y=32 works.
+        assert_eq!(
+            snap.classify(280.0, 32.0),
+            NativeHitTestClass::Resize(WindowResizeEdge::North)
+        );
+        // Body remains Client.
+        assert_eq!(snap.classify(200.0, 150.0), NativeHitTestClass::Client);
+    }
 }

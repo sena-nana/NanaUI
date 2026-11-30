@@ -35,6 +35,10 @@ pub enum CursorIcon {
     EwResize,
     /// A vertical resize handle (a bar between rows).
     NsResize,
+    /// A diagonal northeast-southwest resize handle (`nesw-resize`).
+    NeswResize,
+    /// A diagonal northwest-southeast resize handle (`nwse-resize`).
+    NwseResize,
     /// `cursor: none`.
     Hidden,
     /// Custom raster or vector cursor with explicit hotspot and fallback.

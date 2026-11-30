@@ -1,22 +1,24 @@
-//! Draggable, viewport-clamped, proportional dual-corner resizable floating
-//! panel with double-click reset ([`FloatingPane`]).
+//! Draggable, viewport-clamped, resizable floating panel with double-click
+//! reset, accessible keyboard resize, and optional compositor-transform drag
+//! preview ([`FloatingPane`], [`FloatingResizeHandles`]).
 
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use nana_ui_core::{
-    AlignSpec, ElevationRole, JustifySpec, LengthSpec, MotionRole, OverflowSpec, PositionSpec,
-    RadiusTier, SemanticColorRole, SpacingStep,
+    AlignSpec, CursorSpec, ElevationRole, JustifySpec, LengthSpec, MotionRole, OverflowSpec,
+    PaintTransform, PositionSpec, RadiusTier, SemanticColorRole, SpacingStep, WindowResizeEdge,
 };
+use nana_ui_input::KeyState;
 
 use super::controls::StyledComponent;
-use super::node::{AnyView, IntoView, ViewBuilder, widget};
+use super::node::{AnyView, IntoView, NodeRef, ViewBuilder, node_ref, widget};
 use super::prop::{FieldWrite, IntoProp, PropSource};
-use super::reactive::Signal;
+use super::reactive::{Signal, on_mount, signal};
 use crate::{
-    AccessibilityRole, AccessibilityState, Activate, ComponentView, InteractionState,
-    MutationQueue, NodeKind, NodeStyle, PointerDragPhase, PointerDragged, StableNodeId, Stack,
-    UiWorld,
+    AccessibilityRole, AccessibilityState, Activate, ComponentView, Entity, InteractionState,
+    LayoutBox, MutationQueue, NodeKind, NodePainter, NodeStyle, PointerDragPhase, PointerDragged,
+    StableNodeId, Stack, UiWorld,
 };
 
 /// Logical position and size of a [`FloatingPane`] inside its viewport.
@@ -35,11 +37,89 @@ pub enum ResizeCorner {
     BottomRight,
 }
 
+impl From<ResizeCorner> for WindowResizeEdge {
+    fn from(corner: ResizeCorner) -> Self {
+        match corner {
+            ResizeCorner::BottomLeft => Self::SouthWest,
+            ResizeCorner::BottomRight => Self::SouthEast,
+        }
+    }
+}
+
+/// Which resize edges and corners a [`FloatingPane`] or [`FloatingResizeHandles`]
+/// exposes.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub enum ResizeEdges {
+    /// Bottom-left and bottom-right corner grips only (legacy default).
+    #[default]
+    BottomCorners,
+    /// All four edges and all four corners.
+    All,
+}
+
+impl ResizeEdges {
+    fn list(self) -> &'static [WindowResizeEdge] {
+        match self {
+            Self::BottomCorners => &[WindowResizeEdge::SouthWest, WindowResizeEdge::SouthEast],
+            Self::All => &[
+                WindowResizeEdge::North,
+                WindowResizeEdge::South,
+                WindowResizeEdge::West,
+                WindowResizeEdge::East,
+                WindowResizeEdge::NorthWest,
+                WindowResizeEdge::NorthEast,
+                WindowResizeEdge::SouthWest,
+                WindowResizeEdge::SouthEast,
+            ],
+        }
+    }
+}
+
+fn viewport_safe_area(viewport: (f32, f32), margin: f32) -> LayoutBox {
+    let margin = margin.max(f32::default());
+    LayoutBox {
+        x: margin,
+        y: margin,
+        width: (viewport.0 - margin * 2.0).max(f32::default()),
+        height: (viewport.1 - margin * 2.0).max(f32::default()),
+    }
+}
+
 impl FloatingPaneRect {
     pub const fn new(x: f32, y: f32, width: f32, height: f32) -> Self {
         Self {
             x,
             y,
+            width,
+            height,
+        }
+    }
+
+    /// Clamp size and position so the pane stays inside `bounds` and within
+    /// `min_size`..=`max_size`.
+    pub fn clamp_to_bounds(
+        self,
+        bounds: LayoutBox,
+        min_size: (f32, f32),
+        max_size: Option<(f32, f32)>,
+    ) -> Self {
+        let min_w = min_size.0.max(1.0);
+        let min_h = min_size.1.max(1.0);
+        let bounds_max_w = bounds.width.max(min_w);
+        let bounds_max_h = bounds.height.max(min_h);
+        let max_w = max_size
+            .map(|(w, _)| w.max(min_w).min(bounds_max_w))
+            .unwrap_or(bounds_max_w);
+        let max_h = max_size
+            .map(|(_, h)| h.max(min_h).min(bounds_max_h))
+            .unwrap_or(bounds_max_h);
+        let width = self.width.clamp(min_w, max_w);
+        let height = self.height.clamp(min_h, max_h);
+        let max_x = (bounds.x + bounds.width - width).max(bounds.x);
+        let max_y = (bounds.y + bounds.height - height).max(bounds.y);
+        Self {
+            x: self.x.clamp(bounds.x, max_x),
+            y: self.y.clamp(bounds.y, max_y),
             width,
             height,
         }
@@ -53,19 +133,24 @@ impl FloatingPaneRect {
         min_size: (f32, f32),
         margin: f32,
     ) -> Self {
-        let margin = margin.max(f32::default());
-        let max_w = (viewport.0 - margin * 2.0).max(min_size.0.max(1.0));
-        let max_h = (viewport.1 - margin * 2.0).max(min_size.1.max(1.0));
-        let width = self.width.clamp(min_size.0.max(1.0), max_w);
-        let height = self.height.clamp(min_size.1.max(1.0), max_h);
-        let max_x = (viewport.0 - margin - width).max(margin);
-        let max_y = (viewport.1 - margin - height).max(margin);
+        self.clamp_to_bounds(viewport_safe_area(viewport, margin), min_size, None)
+    }
+
+    /// Translate by `(dx, dy)` and clamp inside `bounds`.
+    pub fn dragged_in_bounds(
+        self,
+        dx: f32,
+        dy: f32,
+        bounds: LayoutBox,
+        min_size: (f32, f32),
+        max_size: Option<(f32, f32)>,
+    ) -> Self {
         Self {
-            x: self.x.clamp(margin, max_x),
-            y: self.y.clamp(margin, max_y),
-            width,
-            height,
+            x: self.x + dx,
+            y: self.y + dy,
+            ..self
         }
+        .clamp_to_bounds(bounds, min_size, max_size)
     }
 
     /// Translate by `(dx, dy)` and clamp inside `viewport`.
@@ -77,12 +162,108 @@ impl FloatingPaneRect {
         min_size: (f32, f32),
         margin: f32,
     ) -> Self {
+        self.dragged_in_bounds(dx, dy, viewport_safe_area(viewport, margin), min_size, None)
+    }
+
+    /// Resize from any of the eight edges or corners by `(dx, dy)` while
+    /// anchoring the opposite edge(s), optionally locking `width / height ==
+    /// aspect` and clamping inside `bounds` and `min_size`..=`max_size`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn resized_edge(
+        self,
+        edge: WindowResizeEdge,
+        dx: f32,
+        dy: f32,
+        aspect: Option<f32>,
+        bounds: LayoutBox,
+        min_size: (f32, f32),
+        max_size: Option<(f32, f32)>,
+    ) -> Self {
+        let min_w = min_size.0.max(1.0);
+        let min_h = min_size.1.max(1.0);
+        let bounds_right = bounds.x + bounds.width;
+        let bounds_bottom = bounds.y + bounds.height;
+        let right = self.x + self.width;
+        let bottom = self.y + self.height;
+
+        let moves_west = matches!(
+            edge,
+            WindowResizeEdge::West | WindowResizeEdge::NorthWest | WindowResizeEdge::SouthWest
+        );
+        let moves_east = matches!(
+            edge,
+            WindowResizeEdge::East | WindowResizeEdge::NorthEast | WindowResizeEdge::SouthEast
+        );
+        let moves_north = matches!(
+            edge,
+            WindowResizeEdge::North | WindowResizeEdge::NorthWest | WindowResizeEdge::NorthEast
+        );
+        let moves_south = matches!(
+            edge,
+            WindowResizeEdge::South | WindowResizeEdge::SouthWest | WindowResizeEdge::SouthEast
+        );
+
+        let avail_w = if moves_west {
+            (right - bounds.x).max(min_w)
+        } else {
+            (bounds_right - self.x).max(min_w)
+        };
+        let avail_h = if moves_north {
+            (bottom - bounds.y).max(min_h)
+        } else {
+            (bounds_bottom - self.y).max(min_h)
+        };
+        let max_w = max_size
+            .map(|(w, _)| w.max(min_w).min(avail_w))
+            .unwrap_or(avail_w);
+        let max_h = max_size
+            .map(|(_, h)| h.max(min_h).min(avail_h))
+            .unwrap_or(avail_h);
+
+        let raw_w = if moves_east {
+            self.width + dx
+        } else if moves_west {
+            self.width - dx
+        } else {
+            self.width
+        };
+        let raw_h = if moves_south {
+            self.height + dy
+        } else if moves_north {
+            self.height - dy
+        } else {
+            self.height
+        };
+
+        let (width, height) = if let Some(ratio) = aspect.filter(|r| r.is_finite() && *r > 0.0) {
+            let eff_min_w = min_w.max(min_h * ratio);
+            let eff_max_w = max_w.min(max_h * ratio).max(eff_min_w);
+            let candidate_w = match (moves_west || moves_east, moves_north || moves_south) {
+                (true, false) => raw_w,
+                (false, true) => raw_h * ratio,
+                _ => {
+                    if dx.abs() >= dy.abs() {
+                        raw_w
+                    } else {
+                        raw_h * ratio
+                    }
+                }
+            };
+            let w = candidate_w.clamp(eff_min_w, eff_max_w);
+            (w, (w / ratio).clamp(min_h, max_h))
+        } else {
+            (raw_w.clamp(min_w, max_w), raw_h.clamp(min_h, max_h))
+        };
+
+        let x = if moves_west { right - width } else { self.x };
+        let y = if moves_north { bottom - height } else { self.y };
         Self {
-            x: self.x + dx,
-            y: self.y + dy,
-            ..self
+            x,
+            y,
+            width,
+            height,
         }
-        .clamp_to_viewport(viewport, min_size, margin)
+        .clamp_to_bounds(bounds, min_size, max_size)
     }
 
     /// Resize from `corner` by `(dx, dy)` while anchoring the opposite corner,
@@ -99,46 +280,49 @@ impl FloatingPaneRect {
         min_size: (f32, f32),
         margin: f32,
     ) -> Self {
-        let margin = margin.max(f32::default());
-        let min_w = min_size.0.max(1.0);
-        let min_h = min_size.1.max(1.0);
-        let right = self.x + self.width;
-        let max_h = (viewport.1 - margin - self.y).max(min_h);
-        let max_w = match corner {
-            ResizeCorner::BottomRight => (viewport.0 - margin - self.x).max(min_w),
-            ResizeCorner::BottomLeft => (right - margin).max(min_w),
-        };
-        let raw_w = match corner {
-            ResizeCorner::BottomRight => self.width + dx,
-            ResizeCorner::BottomLeft => self.width - dx,
-        };
-        let raw_h = self.height + dy;
+        self.resized_edge(
+            corner.into(),
+            dx,
+            dy,
+            aspect,
+            viewport_safe_area(viewport, margin),
+            min_size,
+            None,
+        )
+    }
+}
 
-        let (width, height) = if let Some(ratio) = aspect.filter(|r| r.is_finite() && *r > 0.0) {
-            let eff_min_w = min_w.max(min_h * ratio);
-            let eff_max_w = max_w.min(max_h * ratio).max(eff_min_w);
-            let candidate_w = if dx.abs() >= dy.abs() {
-                raw_w
-            } else {
-                raw_h * ratio
-            };
-            let w = candidate_w.clamp(eff_min_w, eff_max_w);
-            (w, (w / ratio).clamp(min_h, max_h))
-        } else {
-            (raw_w.clamp(min_w, max_w), raw_h.clamp(min_h, max_h))
-        };
+fn edge_cursor(edge: WindowResizeEdge) -> CursorSpec {
+    match edge {
+        WindowResizeEdge::East | WindowResizeEdge::West => CursorSpec::EwResize,
+        WindowResizeEdge::North | WindowResizeEdge::South => CursorSpec::NsResize,
+        WindowResizeEdge::NorthEast | WindowResizeEdge::SouthWest => CursorSpec::NeswResize,
+        WindowResizeEdge::NorthWest | WindowResizeEdge::SouthEast => CursorSpec::NwseResize,
+    }
+}
 
-        let x = match corner {
-            ResizeCorner::BottomRight => self.x,
-            ResizeCorner::BottomLeft => right - width,
-        };
-        Self {
-            x,
-            y: self.y,
-            width,
-            height,
-        }
-        .clamp_to_viewport(viewport, min_size, margin)
+fn edge_label(edge: WindowResizeEdge) -> &'static str {
+    match edge {
+        WindowResizeEdge::North => "Resize north edge",
+        WindowResizeEdge::South => "Resize south edge",
+        WindowResizeEdge::East => "Resize east edge",
+        WindowResizeEdge::West => "Resize west edge",
+        WindowResizeEdge::NorthEast => "Resize northeast corner",
+        WindowResizeEdge::NorthWest => "Resize northwest corner",
+        WindowResizeEdge::SouthEast => "Resize southeast corner",
+        WindowResizeEdge::SouthWest => "Resize southwest corner",
+    }
+}
+
+fn keyboard_delta_for_edge(edge: WindowResizeEdge, key: &str, step: f32) -> Option<(f32, f32)> {
+    let allow_x = !matches!(edge, WindowResizeEdge::North | WindowResizeEdge::South);
+    let allow_y = !matches!(edge, WindowResizeEdge::East | WindowResizeEdge::West);
+    match key {
+        "ArrowLeft" if allow_x => Some((-step, 0.0)),
+        "ArrowRight" if allow_x => Some((step, 0.0)),
+        "ArrowUp" if allow_y => Some((0.0, -step)),
+        "ArrowDown" if allow_y => Some((0.0, step)),
+        _ => None,
     }
 }
 
@@ -162,6 +346,36 @@ impl FieldWrite<Stack, FloatingPaneRect> for FloatingPaneRectWrite {
             || layout.offset_top != Some(LengthSpec::Px(rect.y))
             || layout.width != Some(LengthSpec::Px(rect.width))
             || layout.height != Some(LengthSpec::Px(rect.height))
+    }
+}
+
+struct FloatingDragPreviewWrite;
+
+impl FieldWrite<Stack, Option<(f32, f32)>> for FloatingDragPreviewWrite {
+    const FIELD: &'static str = "FloatingPane.drag_preview";
+
+    fn write(target: &mut Stack, offset: Option<(f32, f32)>) {
+        let layout = Arc::make_mut(&mut target.node_style_mut().layout);
+        layout.transforms.transform = offset.map(|(dx, dy)| PaintTransform {
+            a: 1.0,
+            b: 0.0,
+            c: 0.0,
+            d: 1.0,
+            e: dx,
+            f: dy,
+        });
+    }
+
+    fn differs(target: &Stack, offset: &Option<(f32, f32)>) -> bool {
+        let desired = offset.map(|(dx, dy)| PaintTransform {
+            a: 1.0,
+            b: 0.0,
+            c: 0.0,
+            d: 1.0,
+            e: dx,
+            f: dy,
+        });
+        target.node_style().layout.transforms.transform != desired
     }
 }
 
@@ -231,32 +445,397 @@ impl ComponentView for FloatingDragSurface {
     }
 }
 
-/// Draggable, viewport-clamped, dual-corner resizable floating panel.
+#[derive(Debug, Clone, PartialEq)]
+struct FloatingResizeHandle {
+    edge: WindowResizeEdge,
+    label: Arc<str>,
+    style: NodeStyle,
+}
+
+impl FloatingResizeHandle {
+    fn new(edge: WindowResizeEdge, strip_thickness: f32, corner_extent: f32) -> Self {
+        let mut style = NodeStyle::default();
+        style.interaction.hovered.background = Some(SemanticColorRole::Hover);
+        let layout = Arc::make_mut(&mut style.layout);
+        layout.position = PositionSpec::Absolute;
+        layout.cursor = Some(edge_cursor(edge));
+        match edge {
+            WindowResizeEdge::North => {
+                layout.offset_top = Some(LengthSpec::Px(f32::default()));
+                layout.offset_left = Some(LengthSpec::Px(corner_extent));
+                layout.offset_right = Some(LengthSpec::Px(corner_extent));
+                layout.height = Some(LengthSpec::Px(strip_thickness));
+            }
+            WindowResizeEdge::South => {
+                layout.offset_bottom = Some(LengthSpec::Px(f32::default()));
+                layout.offset_left = Some(LengthSpec::Px(corner_extent));
+                layout.offset_right = Some(LengthSpec::Px(corner_extent));
+                layout.height = Some(LengthSpec::Px(strip_thickness));
+            }
+            WindowResizeEdge::West => {
+                layout.offset_left = Some(LengthSpec::Px(f32::default()));
+                layout.offset_top = Some(LengthSpec::Px(corner_extent));
+                layout.offset_bottom = Some(LengthSpec::Px(corner_extent));
+                layout.width = Some(LengthSpec::Px(strip_thickness));
+            }
+            WindowResizeEdge::East => {
+                layout.offset_right = Some(LengthSpec::Px(f32::default()));
+                layout.offset_top = Some(LengthSpec::Px(corner_extent));
+                layout.offset_bottom = Some(LengthSpec::Px(corner_extent));
+                layout.width = Some(LengthSpec::Px(strip_thickness));
+            }
+            WindowResizeEdge::NorthWest => {
+                layout.offset_top = Some(LengthSpec::Px(f32::default()));
+                layout.offset_left = Some(LengthSpec::Px(f32::default()));
+                layout.width = Some(LengthSpec::Px(corner_extent));
+                layout.height = Some(LengthSpec::Px(corner_extent));
+            }
+            WindowResizeEdge::NorthEast => {
+                layout.offset_top = Some(LengthSpec::Px(f32::default()));
+                layout.offset_right = Some(LengthSpec::Px(f32::default()));
+                layout.width = Some(LengthSpec::Px(corner_extent));
+                layout.height = Some(LengthSpec::Px(corner_extent));
+            }
+            WindowResizeEdge::SouthWest => {
+                layout.offset_bottom = Some(LengthSpec::Px(f32::default()));
+                layout.offset_left = Some(LengthSpec::Px(f32::default()));
+                layout.width = Some(LengthSpec::Px(corner_extent));
+                layout.height = Some(LengthSpec::Px(corner_extent));
+            }
+            WindowResizeEdge::SouthEast => {
+                layout.offset_bottom = Some(LengthSpec::Px(f32::default()));
+                layout.offset_right = Some(LengthSpec::Px(f32::default()));
+                layout.width = Some(LengthSpec::Px(corner_extent));
+                layout.height = Some(LengthSpec::Px(corner_extent));
+            }
+        }
+        Self {
+            edge,
+            label: Arc::from(edge_label(edge)),
+            style,
+        }
+    }
+}
+
+impl ComponentView for FloatingResizeHandle {
+    const TYPE_ID: Option<&'static str> = None;
+
+    fn share_layouts(
+        &mut self,
+        share: &mut dyn FnMut(&mut std::sync::Arc<nana_ui_core::LayoutStyle>),
+    ) {
+        share(&mut self.style.layout);
+    }
+
+    fn node_kind(&self) -> NodeKind {
+        NodeKind::Element {
+            tag: "floating-pane-resize-handle".into(),
+        }
+    }
+
+    fn project(&self, id: StableNodeId, world: &UiWorld, mutations: &mut MutationQueue) {
+        crate::view_components::project_common(
+            id,
+            world,
+            mutations,
+            &self.style,
+            InteractionState {
+                pointer_events: true,
+                focusable: true,
+            },
+            AccessibilityState {
+                role: AccessibilityRole::Generic,
+                label: Some(Arc::clone(&self.label)),
+                ..AccessibilityState::default()
+            },
+        );
+    }
+}
+
+enum BoundsSource {
+    Viewport {
+        viewport: PropSource<(f32, f32)>,
+        margin: f32,
+    },
+    SafeArea(PropSource<LayoutBox>),
+}
+
+impl BoundsSource {
+    fn resolve(&mut self) -> LayoutBox {
+        match self {
+            Self::Viewport { viewport, margin } => viewport_safe_area(viewport.get(), *margin),
+            Self::SafeArea(area) => area.get(),
+        }
+    }
+}
+
+type RectChangeCallback = Arc<Mutex<Box<dyn FnMut(FloatingPaneRect) + Send + 'static>>>;
+
+fn publish_rect(
+    rect: Signal<FloatingPaneRect>,
+    cb: &Option<RectChangeCallback>,
+    next: FloatingPaneRect,
+) {
+    rect.set(next);
+    if let Some(cb) = cb
+        && let Ok(mut f) = cb.lock()
+    {
+        f(next);
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_resize_handles(
+    edges: ResizeEdges,
+    rect: Signal<FloatingPaneRect>,
+    default_rect: FloatingPaneRect,
+    bounds: Arc<Mutex<BoundsSource>>,
+    min_size: (f32, f32),
+    max_size: Option<(f32, f32)>,
+    aspect_ratio: Option<f32>,
+    keyboard_step: f32,
+    on_change: Option<RectChangeCallback>,
+) -> Vec<AnyView> {
+    let strip_thickness = nana_ui_core::SpacingTokens::DEFAULT.resolve(SpacingStep::Sm);
+    let corner_extent = nana_ui_core::SpacingTokens::DEFAULT.resolve(SpacingStep::Lg);
+    let fine_step = nana_ui_core::SpacingTokens::DEFAULT.resolve(SpacingStep::Xs);
+
+    let mut handles = Vec::with_capacity(edges.list().len());
+    for &edge in edges.list() {
+        let resize_origin: Arc<Mutex<Option<FloatingPaneRect>>> = Arc::new(Mutex::new(None));
+        let resize_cb = on_change.clone();
+        let bounds_drag = Arc::clone(&bounds);
+
+        let handle_ref: NodeRef = node_ref();
+        let key_bounds = Arc::clone(&bounds);
+        let key_cb = on_change.clone();
+        on_mount(move |cx| {
+            let Some(id) = handle_ref.get_untracked() else {
+                return;
+            };
+            let entity = Entity::<FloatingResizeHandle>::from_stable_id(id);
+            let _ = cx.on_key(entity, move |key| {
+                if key.state != KeyState::Pressed {
+                    return false;
+                }
+                let logical = key.logical.0.as_ref();
+                if logical == "Home" {
+                    let area = super::untrack(|| key_bounds.lock().unwrap().resolve());
+                    let next = default_rect.clamp_to_bounds(area, min_size, max_size);
+                    publish_rect(rect, &key_cb, next);
+                    return true;
+                }
+                let step = if key.modifiers.shift {
+                    fine_step.min(keyboard_step)
+                } else {
+                    keyboard_step
+                };
+                let Some((dx, dy)) = keyboard_delta_for_edge(edge, logical, step) else {
+                    return false;
+                };
+                let area = super::untrack(|| key_bounds.lock().unwrap().resolve());
+                let current = rect.get_untracked();
+                let next =
+                    current.resized_edge(edge, dx, dy, aspect_ratio, area, min_size, max_size);
+                publish_rect(rect, &key_cb, next);
+                true
+            });
+        });
+
+        let handle_view = widget(FloatingResizeHandle::new(
+            edge,
+            strip_thickness,
+            corner_extent,
+        ))
+        .node_ref(handle_ref)
+        .on(move |drag: &PointerDragged| match drag.phase {
+            PointerDragPhase::Started => {
+                *resize_origin.lock().unwrap() = Some(rect.get_untracked());
+            }
+            PointerDragPhase::Moved => {
+                if let Some(start) = *resize_origin.lock().unwrap() {
+                    let area = super::untrack(|| bounds_drag.lock().unwrap().resolve());
+                    let next = start.resized_edge(
+                        edge,
+                        drag.dx,
+                        drag.dy,
+                        aspect_ratio,
+                        area,
+                        min_size,
+                        max_size,
+                    );
+                    publish_rect(rect, &resize_cb, next);
+                }
+            }
+            PointerDragPhase::Ended => {
+                *resize_origin.lock().unwrap() = None;
+            }
+            PointerDragPhase::Cancelled => {
+                if let Some(start) = resize_origin.lock().unwrap().take() {
+                    publish_rect(rect, &resize_cb, start);
+                }
+            }
+        })
+        .into_any();
+        handles.push(handle_view);
+    }
+    handles
+}
+
+/// Standalone composable resize handles for custom-chrome floating panes.
+///
+/// Mount as children of a `PositionSpec::Relative` or `PositionSpec::Absolute`
+/// floating shell to attach pointer and keyboard resize handles along the
+/// configured [`ResizeEdges`].
+pub struct FloatingResizeHandles {
+    rect: Signal<FloatingPaneRect>,
+    default_rect: FloatingPaneRect,
+    bounds: BoundsSource,
+    min_size: (f32, f32),
+    max_size: Option<(f32, f32)>,
+    aspect_ratio: Option<f32>,
+    edges: ResizeEdges,
+    keyboard_step: f32,
+    on_change: Option<RectChangeCallback>,
+}
+
+/// Create standalone [`FloatingResizeHandles`] driving `rect`.
+pub fn floating_resize_handles(rect: Signal<FloatingPaneRect>) -> FloatingResizeHandles {
+    let initial = rect.get_untracked();
+    let default_min = nana_ui_core::SpacingTokens::DEFAULT.resolve(SpacingStep::Page) * 4.0;
+    let margin = nana_ui_core::SpacingTokens::DEFAULT.resolve(SpacingStep::Sm);
+    let keyboard_step = nana_ui_core::SpacingTokens::DEFAULT.resolve(SpacingStep::Xxxl);
+    FloatingResizeHandles {
+        rect,
+        default_rect: initial,
+        bounds: BoundsSource::Viewport {
+            viewport: PropSource::Const((initial.x + initial.width, initial.y + initial.height)),
+            margin,
+        },
+        min_size: (default_min, default_min),
+        max_size: None,
+        aspect_ratio: None,
+        edges: ResizeEdges::All,
+        keyboard_step,
+        on_change: None,
+    }
+}
+
+impl FloatingResizeHandles {
+    pub fn default_rect(mut self, rect: FloatingPaneRect) -> Self {
+        self.default_rect = rect;
+        self
+    }
+
+    pub fn viewport(mut self, viewport: impl IntoProp<(f32, f32)>) -> Self {
+        let margin = nana_ui_core::SpacingTokens::DEFAULT.resolve(SpacingStep::Sm);
+        self.bounds = BoundsSource::Viewport {
+            viewport: viewport.into_source(),
+            margin,
+        };
+        self
+    }
+
+    /// Asymmetric safe-area bounds used to clamp resizes.
+    pub fn safe_area(mut self, bounds: impl IntoProp<LayoutBox>) -> Self {
+        self.bounds = BoundsSource::SafeArea(bounds.into_source());
+        self
+    }
+
+    pub fn min_size(mut self, width: f32, height: f32) -> Self {
+        self.min_size = (width.max(1.0), height.max(1.0));
+        self
+    }
+
+    pub fn max_size(mut self, width: f32, height: f32) -> Self {
+        self.max_size = Some((width.max(1.0), height.max(1.0)));
+        self
+    }
+
+    pub fn aspect_ratio(mut self, ratio: Option<f32>) -> Self {
+        self.aspect_ratio = ratio.filter(|r| r.is_finite() && *r > 0.0);
+        self
+    }
+
+    pub fn edges(mut self, edges: ResizeEdges) -> Self {
+        self.edges = edges;
+        self
+    }
+
+    pub fn keyboard_resize_step(mut self, step: f32) -> Self {
+        if step.is_finite() && step > 0.0 {
+            self.keyboard_step = step;
+        }
+        self
+    }
+
+    pub fn on_change(mut self, handler: impl FnMut(FloatingPaneRect) + Send + 'static) -> Self {
+        self.on_change = Some(Arc::new(Mutex::new(Box::new(handler))));
+        self
+    }
+}
+
+impl IntoView for FloatingResizeHandles {
+    fn build(self, vb: &mut ViewBuilder<'_, '_, '_>) {
+        let bounds = Arc::new(Mutex::new(self.bounds));
+        let handles = build_resize_handles(
+            self.edges,
+            self.rect,
+            self.default_rect,
+            bounds,
+            self.min_size,
+            self.max_size,
+            self.aspect_ratio,
+            self.keyboard_step,
+            self.on_change,
+        );
+        handles.build(vb);
+    }
+}
+
+/// Draggable, viewport-clamped, resizable floating panel.
 pub struct FloatingPane {
     rect: Signal<FloatingPaneRect>,
     default_rect: FloatingPaneRect,
-    viewport: PropSource<(f32, f32)>,
+    bounds: BoundsSource,
     min_size: (f32, f32),
+    max_size: Option<(f32, f32)>,
     aspect_ratio: Option<f32>,
     draggable: bool,
     resizable: bool,
+    resize_edges: ResizeEdges,
+    chromeless: bool,
+    painter: Option<NodePainter>,
+    drag_preview_transform: bool,
+    keyboard_step: f32,
     header: Option<AnyView>,
     content: AnyView,
-    on_change: Option<Arc<Mutex<Box<dyn FnMut(FloatingPaneRect) + Send + 'static>>>>,
+    on_change: Option<RectChangeCallback>,
 }
 
 /// Create a [`FloatingPane`] driven by `rect` containing `content`.
 pub fn floating_pane<V: IntoView>(rect: Signal<FloatingPaneRect>, content: V) -> FloatingPane {
     let initial = rect.get_untracked();
     let default_min = nana_ui_core::SpacingTokens::DEFAULT.resolve(SpacingStep::Page) * 4.0;
+    let margin = nana_ui_core::SpacingTokens::DEFAULT.resolve(SpacingStep::Sm);
+    let keyboard_step = nana_ui_core::SpacingTokens::DEFAULT.resolve(SpacingStep::Xxxl);
     FloatingPane {
         rect,
         default_rect: initial,
-        viewport: PropSource::Const((initial.x + initial.width, initial.y + initial.height)),
+        bounds: BoundsSource::Viewport {
+            viewport: PropSource::Const((initial.x + initial.width, initial.y + initial.height)),
+            margin,
+        },
         min_size: (default_min, default_min),
+        max_size: None,
         aspect_ratio: None,
         draggable: true,
         resizable: true,
+        resize_edges: ResizeEdges::BottomCorners,
+        chromeless: false,
+        painter: None,
+        drag_preview_transform: false,
+        keyboard_step,
         header: None,
         content: content.into_any(),
         on_change: None,
@@ -264,7 +843,8 @@ pub fn floating_pane<V: IntoView>(rect: Signal<FloatingPaneRect>, content: V) ->
 }
 
 impl FloatingPane {
-    /// Default geometry restored when the header is double-clicked.
+    /// Default geometry restored when the header is double-clicked or `Home` is
+    /// pressed on a focused resize handle.
     pub fn default_rect(mut self, rect: FloatingPaneRect) -> Self {
         self.default_rect = rect;
         self
@@ -272,12 +852,27 @@ impl FloatingPane {
 
     /// Enclosing viewport `(width, height)` used to clamp drags and resizes.
     pub fn viewport(mut self, viewport: impl IntoProp<(f32, f32)>) -> Self {
-        self.viewport = viewport.into_source();
+        let margin = nana_ui_core::SpacingTokens::DEFAULT.resolve(SpacingStep::Sm);
+        self.bounds = BoundsSource::Viewport {
+            viewport: viewport.into_source(),
+            margin,
+        };
+        self
+    }
+
+    /// Explicit asymmetric safe-area rectangle used to clamp drags and resizes.
+    pub fn safe_area(mut self, bounds: impl IntoProp<LayoutBox>) -> Self {
+        self.bounds = BoundsSource::SafeArea(bounds.into_source());
         self
     }
 
     pub fn min_size(mut self, width: f32, height: f32) -> Self {
         self.min_size = (width.max(1.0), height.max(1.0));
+        self
+    }
+
+    pub fn max_size(mut self, width: f32, height: f32) -> Self {
+        self.max_size = Some((width.max(1.0), height.max(1.0)));
         self
     }
 
@@ -297,6 +892,42 @@ impl FloatingPane {
         self
     }
 
+    /// Choose which resize edges and corners are active when `resizable(true)`.
+    pub fn resize_edges(mut self, edges: ResizeEdges) -> Self {
+        self.resize_edges = edges;
+        self
+    }
+
+    /// Omit the default rectangular surface, border, shadow, and `overflow:
+    /// hidden` clip so custom-painted silhouettes render unclipped.
+    pub fn chromeless(mut self, chromeless: bool) -> Self {
+        self.chromeless = chromeless;
+        self
+    }
+
+    /// Attach a custom [`NodePainter`] to the pane's outer shell.
+    pub fn painter(mut self, painter: impl Into<NodePainter>) -> Self {
+        self.painter = Some(painter.into());
+        self
+    }
+
+    /// When true, dragging moves the pane via a compositor `PaintTransform`
+    /// preview and commits the clamped [`FloatingPaneRect`] once on release,
+    /// avoiding per-frame layout work during drag-move.
+    pub fn drag_preview_transform(mut self, enabled: bool) -> Self {
+        self.drag_preview_transform = enabled;
+        self
+    }
+
+    /// Logical-pixel increment applied when resizing with arrow keys on a
+    /// focused resize handle (holding `Shift` applies a finer step).
+    pub fn keyboard_resize_step(mut self, step: f32) -> Self {
+        if step.is_finite() && step > 0.0 {
+            self.keyboard_step = step;
+        }
+        self
+    }
+
     pub fn header<V: IntoView>(mut self, header: V) -> Self {
         self.header = Some(header.into_any());
         self
@@ -308,41 +939,31 @@ impl FloatingPane {
     }
 }
 
-fn publish_rect(
-    rect: Signal<FloatingPaneRect>,
-    cb: &Option<Arc<Mutex<Box<dyn FnMut(FloatingPaneRect) + Send + 'static>>>>,
-    next: FloatingPaneRect,
-) {
-    rect.set(next);
-    if let Some(cb) = cb
-        && let Ok(mut f) = cb.lock()
-    {
-        f(next);
-    }
-}
-
 impl IntoView for FloatingPane {
     fn build(self, vb: &mut ViewBuilder<'_, '_, '_>) {
         let rect = self.rect;
         let default_rect = self.default_rect;
-        let viewport = Arc::new(Mutex::new(self.viewport));
+        let bounds = Arc::new(Mutex::new(self.bounds));
         let min_size = self.min_size;
+        let max_size = self.max_size;
         let aspect_ratio = self.aspect_ratio;
         let on_change = self.on_change;
-        let margin = nana_ui_core::SpacingTokens::DEFAULT.resolve(SpacingStep::Sm);
+        let drag_preview_transform = self.drag_preview_transform;
+        let drag_preview: Signal<Option<(f32, f32)>> = signal(None);
 
         let mut children: Vec<AnyView> = Vec::new();
 
         // Drag / double-click-reset header bar (when draggable or header supplied).
         if self.draggable || self.header.is_some() {
             let drag_origin: Arc<Mutex<Option<FloatingPaneRect>>> = Arc::new(Mutex::new(None));
+            let drag_last: Arc<Mutex<Option<FloatingPaneRect>>> = Arc::new(Mutex::new(None));
             let last_click: Arc<Mutex<Option<Instant>>> = Arc::new(Mutex::new(None));
             let double_click_window =
                 nana_ui_core::MotionTokens::DEFAULT.duration(MotionRole::SidebarCollapse) * 2;
             let drag_cb = on_change.clone();
             let reset_cb = on_change.clone();
-            let vp_reset = Arc::clone(&viewport);
-            let vp_drag = Arc::clone(&viewport);
+            let bounds_reset = Arc::clone(&bounds);
+            let bounds_drag = Arc::clone(&bounds);
 
             let mut handle =
                 widget(FloatingDragSurface::new("Move floating pane")).on(move |_: &Activate| {
@@ -356,8 +977,8 @@ impl IntoView for FloatingPane {
                         double
                     };
                     if is_double {
-                        let vp = super::untrack(|| vp_reset.lock().unwrap().get());
-                        let clamped = default_rect.clamp_to_viewport(vp, min_size, margin);
+                        let area = super::untrack(|| bounds_reset.lock().unwrap().resolve());
+                        let clamped = default_rect.clamp_to_bounds(area, min_size, max_size);
                         publish_rect(rect, &reset_cb, clamped);
                     }
                 });
@@ -365,20 +986,42 @@ impl IntoView for FloatingPane {
             if self.draggable {
                 handle = handle.on(move |drag: &PointerDragged| match drag.phase {
                     PointerDragPhase::Started => {
-                        *drag_origin.lock().unwrap() = Some(rect.get_untracked());
+                        let start = rect.get_untracked();
+                        *drag_origin.lock().unwrap() = Some(start);
+                        *drag_last.lock().unwrap() = Some(start);
+                        if drag_preview_transform {
+                            drag_preview.set(Some((0.0, 0.0)));
+                        }
                     }
                     PointerDragPhase::Moved => {
                         if let Some(start) = *drag_origin.lock().unwrap() {
-                            let vp = super::untrack(|| vp_drag.lock().unwrap().get());
-                            let next = start.dragged(drag.dx, drag.dy, vp, min_size, margin);
-                            publish_rect(rect, &drag_cb, next);
+                            let area = super::untrack(|| bounds_drag.lock().unwrap().resolve());
+                            let next =
+                                start.dragged_in_bounds(drag.dx, drag.dy, area, min_size, max_size);
+                            if drag_preview_transform {
+                                *drag_last.lock().unwrap() = Some(next);
+                                drag_preview.set(Some((next.x - start.x, next.y - start.y)));
+                            } else {
+                                publish_rect(rect, &drag_cb, next);
+                            }
                         }
                     }
                     PointerDragPhase::Ended => {
                         *drag_origin.lock().unwrap() = None;
+                        let final_rect = drag_last.lock().unwrap().take();
+                        if drag_preview_transform {
+                            drag_preview.set(None);
+                            if let Some(next) = final_rect {
+                                publish_rect(rect, &drag_cb, next);
+                            }
+                        }
                     }
                     PointerDragPhase::Cancelled => {
-                        if let Some(start) = drag_origin.lock().unwrap().take() {
+                        *drag_last.lock().unwrap() = None;
+                        if drag_preview_transform {
+                            drag_preview.set(None);
+                            *drag_origin.lock().unwrap() = None;
+                        } else if let Some(start) = drag_origin.lock().unwrap().take() {
                             publish_rect(rect, &drag_cb, start);
                         }
                     }
@@ -394,6 +1037,7 @@ impl IntoView for FloatingPane {
         }
 
         // Main content area.
+        let chromeless = self.chromeless;
         children.push(
             widget(
                 Stack::column(f32::default())
@@ -401,95 +1045,70 @@ impl IntoView for FloatingPane {
                     .with_layout(|l| {
                         l.flex_grow = Some(1.0);
                         l.min_height = Some(LengthSpec::Px(f32::default()));
-                        l.overflow_x = OverflowSpec::Hidden;
-                        l.overflow_y = OverflowSpec::Hidden;
+                        if !chromeless {
+                            l.overflow_x = OverflowSpec::Hidden;
+                            l.overflow_y = OverflowSpec::Hidden;
+                        }
                     }),
             )
             .children(self.content)
             .into_any(),
         );
 
-        // Dual bottom-corner resize handles (bottom-left and bottom-right).
+        // Resize handles.
         if self.resizable {
-            let grip_extent = nana_ui_core::SpacingTokens::DEFAULT.resolve(SpacingStep::Lg);
-            for corner in [ResizeCorner::BottomLeft, ResizeCorner::BottomRight] {
-                let resize_origin: Arc<Mutex<Option<FloatingPaneRect>>> =
-                    Arc::new(Mutex::new(None));
-                let resize_cb = on_change.clone();
-                let vp_resize = Arc::clone(&viewport);
-                let mut grip = Stack::row(f32::default()).with_layout(|l| {
-                    l.position = PositionSpec::Absolute;
-                    l.offset_bottom = Some(LengthSpec::Px(f32::default()));
-                    l.width = Some(LengthSpec::Px(grip_extent));
-                    l.height = Some(LengthSpec::Px(grip_extent));
-                    match corner {
-                        ResizeCorner::BottomLeft => {
-                            l.offset_left = Some(LengthSpec::Px(f32::default()));
-                        }
-                        ResizeCorner::BottomRight => {
-                            l.offset_right = Some(LengthSpec::Px(f32::default()));
-                        }
-                    }
-                });
-                grip.node_style_mut().interaction.hovered.background =
-                    Some(SemanticColorRole::Hover);
-                let grip_view = widget(grip)
-                    .on(move |drag: &PointerDragged| match drag.phase {
-                        PointerDragPhase::Started => {
-                            *resize_origin.lock().unwrap() = Some(rect.get_untracked());
-                        }
-                        PointerDragPhase::Moved => {
-                            if let Some(start) = *resize_origin.lock().unwrap() {
-                                let vp = super::untrack(|| vp_resize.lock().unwrap().get());
-                                let next = start.resized_corner(
-                                    corner,
-                                    drag.dx,
-                                    drag.dy,
-                                    aspect_ratio,
-                                    vp,
-                                    min_size,
-                                    margin,
-                                );
-                                publish_rect(rect, &resize_cb, next);
-                            }
-                        }
-                        PointerDragPhase::Ended => {
-                            *resize_origin.lock().unwrap() = None;
-                        }
-                        PointerDragPhase::Cancelled => {
-                            if let Some(start) = resize_origin.lock().unwrap().take() {
-                                publish_rect(rect, &resize_cb, start);
-                            }
-                        }
-                    })
-                    .into_any();
-                children.push(grip_view);
-            }
+            children.extend(build_resize_handles(
+                self.resize_edges,
+                rect,
+                default_rect,
+                bounds,
+                min_size,
+                max_size,
+                aspect_ratio,
+                self.keyboard_step,
+                on_change,
+            ));
         }
 
-        let mut shell = Stack::column(f32::default())
-            .radius(RadiusTier::Md)
-            .surface(SemanticColorRole::Surface)
-            .border(SemanticColorRole::BorderSoft, nana_ui_core::HAIRLINE)
-            .with_layout(|l| {
+        let mut shell = if chromeless {
+            Stack::column(f32::default()).with_layout(|l| {
                 l.position = PositionSpec::Absolute;
-                l.overflow_x = OverflowSpec::Hidden;
-                l.overflow_y = OverflowSpec::Hidden;
-                l.paint.elevation = Some(ElevationRole::Overlay);
-            });
+            })
+        } else {
+            Stack::column(f32::default())
+                .radius(RadiusTier::Md)
+                .surface(SemanticColorRole::Surface)
+                .border(SemanticColorRole::BorderSoft, nana_ui_core::HAIRLINE)
+                .with_layout(|l| {
+                    l.position = PositionSpec::Absolute;
+                    l.overflow_x = OverflowSpec::Hidden;
+                    l.overflow_y = OverflowSpec::Hidden;
+                    l.paint.elevation = Some(ElevationRole::Overlay);
+                })
+        };
+        if let Some(painter) = self.painter {
+            shell.node_style_mut().painter = Some(painter);
+        }
         let initial = rect.get_untracked();
         FloatingPaneRectWrite::write(&mut shell, initial);
 
-        widget(shell)
+        let mut shell_el = widget(shell)
             .prop::<FloatingPaneRect, FloatingPaneRectWrite>(move || rect.get())
-            .children(children)
-            .build(vb);
+            .children(children);
+        if drag_preview_transform {
+            shell_el = shell_el
+                .prop::<Option<(f32, f32)>, FloatingDragPreviewWrite>(move || drag_preview.get());
+        }
+        shell_el.build(vb);
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::view::text;
+    use crate::{AppContext, DocumentId, LayoutViewport};
+    use nana_ui_input::{InputModifiers, KeyInput};
 
     #[test]
     fn floating_pane_drag_and_dual_corner_proportional_resize_clamp_to_viewport() {
@@ -530,5 +1149,131 @@ mod tests {
         assert!((bl.x + bl.width - 300.0).abs() < 0.01);
         assert!((bl.width - 260.0).abs() < 0.01);
         assert!((bl.height - 130.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn eight_way_resize_respects_asymmetric_safe_area_and_max_size() {
+        let safe = LayoutBox {
+            x: 16.0,
+            y: 48.0,
+            width: 760.0,
+            height: 500.0,
+        };
+        let min = (160.0, 120.0);
+        let max = Some((480.0, 360.0));
+        let start = FloatingPaneRect::new(200.0, 160.0, 240.0, 180.0);
+
+        // North edge anchors bottom (340.0) and clamps to safe.y (48.0).
+        let north = start.resized_edge(WindowResizeEdge::North, 0.0, -200.0, None, safe, min, max);
+        assert_eq!(north.y, 48.0);
+        assert_eq!(north.y + north.height, 340.0);
+        assert_eq!(north.width, 240.0);
+
+        // West edge anchors right (440.0) and clamps width to max_size.0 (480 -> limited by 440-16=424).
+        let west = start.resized_edge(WindowResizeEdge::West, -300.0, 0.0, None, safe, min, max);
+        assert_eq!(west.x, 16.0);
+        assert_eq!(west.x + west.width, 440.0);
+
+        // NorthEast corner anchors bottom-left (200, 340) and clamps to max_size.
+        let ne = start.resized_edge(
+            WindowResizeEdge::NorthEast,
+            400.0,
+            -300.0,
+            None,
+            safe,
+            min,
+            max,
+        );
+        assert_eq!(ne.x, 200.0);
+        assert_eq!(ne.width, 480.0);
+        assert_eq!(ne.y + ne.height, 340.0);
+        assert_eq!(ne.y, 48.0);
+
+        // SouthEast respects max_size on both axes.
+        let se = start.resized_edge(
+            WindowResizeEdge::SouthEast,
+            400.0,
+            400.0,
+            None,
+            safe,
+            min,
+            max,
+        );
+        assert_eq!((se.x, se.y), (200.0, 160.0));
+        assert_eq!((se.width, se.height), (480.0, 360.0));
+    }
+
+    #[test]
+    fn floating_pane_all_edges_mounts_diagonal_cursors_and_supports_keyboard_resize() {
+        let document = DocumentId::new(1).unwrap();
+        let mut cx = AppContext::new();
+        let rect = signal(FloatingPaneRect::new(120.0, 100.0, 300.0, 220.0));
+        let default_rect = rect.get_untracked();
+        let safe = LayoutBox {
+            x: 12.0,
+            y: 40.0,
+            width: 900.0,
+            height: 600.0,
+        };
+        let view = cx
+            .mount_view_root(document, move || {
+                floating_pane(rect, text("Body"))
+                    .default_rect(default_rect)
+                    .safe_area(safe)
+                    .min_size(180.0, 140.0)
+                    .max_size(640.0, 480.0)
+                    .resize_edges(ResizeEdges::All)
+                    .chromeless(true)
+                    .drag_preview_transform(true)
+                    .into_any()
+            })
+            .unwrap();
+        cx.flush_reactive().unwrap();
+        cx.layout_document(document, LayoutViewport::new(960.0, 720.0))
+            .unwrap();
+
+        let shell_id = view.roots()[0];
+        let shell_children = cx.world().node(shell_id).unwrap().children.clone();
+        // Header + content + 8 resize handles.
+        assert_eq!(shell_children.len(), 10);
+
+        // Chromeless shell has no clipping overflow and no default border/background.
+        let shell_style = cx.world().node_style(shell_id).unwrap();
+        assert_eq!(shell_style.background, None);
+        assert_eq!(shell_style.layout.overflow_x, OverflowSpec::Visible);
+
+        // Verify diagonal and axial resize cursors are projected on handles.
+        let cursors: Vec<Option<CursorSpec>> = shell_children[2..]
+            .iter()
+            .map(|&id| cx.world().node_style(id).unwrap().layout.cursor.clone())
+            .collect();
+        assert!(cursors.contains(&Some(CursorSpec::NsResize)));
+        assert!(cursors.contains(&Some(CursorSpec::EwResize)));
+        assert!(cursors.contains(&Some(CursorSpec::NwseResize)));
+        assert!(cursors.contains(&Some(CursorSpec::NeswResize)));
+
+        // Focus the SouthEast handle (last handle) and resize via keyboard arrows + Shift + Home.
+        let se_handle = *shell_children.last().unwrap();
+        assert!(cx.world().interaction(se_handle).unwrap().focusable);
+        cx.focus_node(document, se_handle).unwrap();
+
+        let right = KeyInput::named(
+            "ArrowRight",
+            "ArrowRight",
+            KeyState::Pressed,
+            InputModifiers::default(),
+        );
+        assert!(cx.dispatch_focused_key(document, &right));
+        assert_eq!(rect.get_untracked().width, 316.0);
+
+        let mut shift = InputModifiers::default();
+        shift.shift = true;
+        let down_fine = KeyInput::named("ArrowDown", "ArrowDown", KeyState::Pressed, shift);
+        assert!(cx.dispatch_focused_key(document, &down_fine));
+        assert_eq!(rect.get_untracked().height, 224.0);
+
+        let home = KeyInput::named("Home", "Home", KeyState::Pressed, InputModifiers::default());
+        assert!(cx.dispatch_focused_key(document, &home));
+        assert_eq!(rect.get_untracked(), default_rect);
     }
 }

@@ -103,6 +103,9 @@ There is no "use an arbitrary node as the anchor" path; the anchor is the trigge
 | `.gap` | — | Collapses to 0 when below 0 |
 | `.padding` | — | Collapses to 0 when below 0 |
 | `.overlay_mount` | `OverlayMount` | Visual mount scope of the overlay: `NearestModal` by default (root on a normal page, nearest enclosing modal inside a dialog); `TopLayer` above all modals; `Inline` inheriting ancestor effects |
+| `.hover_open_delay` | `Option<Duration>` | Optional hover-intent dwell (`None` by default, click-only); when `Some(delay)`, hovering for `delay` opens the surface with `HoverCard`-style gap bridging while preserving click-toggle, Escape, and outside-click dismissal |
+| `.hover_close_delay` | `Duration` | Grace period after the pointer leaves both trigger and surface before a hover-opened popover closes |
+| `.hover_suppressed` | `bool` | Temporarily suppresses hover-intent opening (e.g. during drags or fast pointer sweeps) without disabling click activation; bindable in views via `.hover_suppressed(..)` |
 
 ## Events
 

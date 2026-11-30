@@ -47,7 +47,7 @@ WindowShadow 与 UiScene 的 `DropShadow` 是两条 authority：前者由 Window
 
 按指针显现 chrome 的应用用 `WindowCommand::SetNativeWindowControlsVisible { id, visible, duration }` 让原生窗口按钮随 chrome 淡入淡出：macOS 以 `duration` 渐变红黄绿透明度。隐藏在渐变结束后移出绘制与命中。中途收到显示则从当前值接管。宿主记住隐藏状态。全屏切换等改写原生样式后重新隐藏。Windows / Linux 的按钮是 `AppTitleBar` 控件。命令为空操作。由应用随标题栏一起显隐。淡出只改透明度。占位布局保持不动。`show_window_controls(false)` 才会隐藏占位并让出左侧空间。
 
-自绘 chrome 可拖窗口客户区最外 8px 缩放（四边与四角）。系统 caption、最大化、全屏、`resizable: false` 交给平台边框或禁用。不叠第二套命中。
+自绘 chrome 可拖窗口客户区最外 8px 缩放（四边与四角）。系统 caption、最大化、全屏、`resizable: false` 交给平台边框或禁用。不叠第二套命中。非矩形无边框窗口若在文档里用 `HitTestBehavior::Resize(WindowResizeEdge)` 自行沿实际轮廓布置缩放热区，可设 `WindowDescriptor::auto_resize_border(false)`（默认 `true`）关闭外圈自动矩形缩放条，保持透明裁切区 `PassThrough`。
 
 没有自绘标题栏的窗口设 `WindowDescriptor::system_caption(true)`。避免 Windows 无框窗口失去关闭按钮。
 

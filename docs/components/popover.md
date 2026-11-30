@@ -103,6 +103,9 @@ Popover::new().trigger_icon(Icon::Add, "更多").trigger_style(round)
 | `.gap` | — | 小于 0 时收成 0 |
 | `.padding` | — | 小于 0 时收成 0 |
 | `.overlay_mount` | `OverlayMount` | 浮层视觉挂载范围：默认 `NearestModal`（页面中挂到根顶层，模态框内挂到最近模态框并避开内部效果）；`TopLayer` 跨出所有模态框；`Inline` 留在祖先链中继承效果 |
+| `.hover_open_delay` | `Option<Duration>` | 可选悬停意图延迟（默认 `None`，仅点击打开）；设为 `Some(delay)` 时悬停到达延迟自动打开，并沿用 `HoverCard` 跨缝隙悬停保活，同时保留点击切换与 Escape / 点外面关闭 |
+| `.hover_close_delay` | `Duration` | 悬停打开后，指针离开触发器与面板表面的关闭容差时长 |
+| `.hover_suppressed` | `bool` | 暂时抑制悬停自动打开（例如拖拽或快速甩鼠期间），不影响点击打开；视图层可用 `.hover_suppressed(..)` 绑定 |
 
 ## 事件
 

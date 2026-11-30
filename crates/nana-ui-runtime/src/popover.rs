@@ -108,6 +108,15 @@ pub struct Popover {
     /// (defaults to [`nana_ui_core::OverlayMount::NearestModal`]). The in-flow
     /// trigger always remains in its ancestor chain.
     pub overlay_mount: nana_ui_core::OverlayMount,
+    /// Optional hover-intent dwell before opening on pointer hover (`None`
+    /// keeps click-only behavior). Click-to-toggle remains active in both modes.
+    pub hover_open_delay: Option<std::time::Duration>,
+    /// Grace delay after the pointer leaves both trigger and hanging surface
+    /// before a hover-opened popover closes.
+    pub hover_close_delay: std::time::Duration,
+    /// Temporarily suppress hover-intent opening (for example during an active
+    /// drag or fast pointer flick) without disabling click activation.
+    pub hover_suppressed: bool,
 }
 
 impl Popover {
@@ -134,6 +143,11 @@ impl Popover {
             trigger_kind: None,
             trigger_labelled: false,
             overlay_mount: nana_ui_core::OverlayMount::NearestModal,
+            hover_open_delay: None,
+            hover_close_delay: std::time::Duration::from_millis(
+                crate::hover_card::DEFAULT_CLOSE_DELAY_MS,
+            ),
+            hover_suppressed: false,
         }
     }
 
@@ -271,6 +285,26 @@ impl Popover {
         self.overlay_mount = mount;
         self
     }
+
+    /// Enable hybrid hover-intent opening after `delay` (`None` restores
+    /// click-only behavior). Click-to-toggle remains active either way.
+    pub fn hover_open_delay(mut self, delay: Option<std::time::Duration>) -> Self {
+        self.hover_open_delay = delay;
+        self
+    }
+
+    /// Grace period after leaving trigger and surface before a hover-opened
+    /// popover closes.
+    pub fn hover_close_delay(mut self, delay: std::time::Duration) -> Self {
+        self.hover_close_delay = delay;
+        self
+    }
+
+    /// Suppress hover-intent opening while keeping click-to-toggle available.
+    pub fn hover_suppressed(mut self, suppressed: bool) -> Self {
+        self.hover_suppressed = suppressed;
+        self
+    }
 }
 
 impl Default for Popover {
@@ -286,9 +320,19 @@ pub(crate) static POPOVER_CAPABILITIES: crate::framework::PopoverCapabilities =
         dismiss_outside: AppContext::dismiss_popovers_outside,
     };
 
+static POPOVER_OVERLAY: crate::framework::OverlayBehavior = crate::framework::OverlayBehavior {
+    open_hover_card: Some(AppContext::open_hover_popover),
+    close_hover_card: Some(AppContext::close_hover_popover),
+    ..crate::framework::OverlayBehavior::EMPTY
+};
+
 fn install_popover_capabilities(caps: &mut crate::framework::Capabilities) {
     caps.popover = Some(&POPOVER_CAPABILITIES);
     caps.add_open_menu_navigator(|cx, doc, key, _| cx.navigate_open_action_menu(doc, key));
+    caps.add_frame_ticker(|cx, _| {
+        cx.sweep_hover_cards();
+        Vec::new()
+    });
 }
 
 impl crate::ComponentView for Popover {
@@ -299,6 +343,7 @@ impl crate::ComponentView for Popover {
         activation: Some(crate::AppContext::toggle_popover),
         activate_at: Some(crate::AppContext::activate_popover_at),
         lifecycle: Some(crate::AppContext::settle_popover),
+        overlay: Some(&POPOVER_OVERLAY),
         ..crate::TypeBehavior::NONE
     };
 
@@ -358,6 +403,7 @@ impl crate::ComponentView for Popover {
             },
             false,
             self.overlay_mount,
+            self.hover_open_delay.is_some(),
         );
     }
 }
@@ -550,6 +596,7 @@ impl crate::ComponentView for ActionMenu {
             },
             self.disabled,
             self.popover.overlay_mount,
+            false,
         );
     }
 }
@@ -585,6 +632,7 @@ pub(crate) fn project_menu_surface(
     tool: TriggerTool,
     disabled: bool,
     overlay_mount: nana_ui_core::OverlayMount,
+    hover_bridge: bool,
 ) {
     let open = world.project_menu_presence(id, open && !disabled, mutations);
     // A child that draws the trigger only counts while it is one.
@@ -629,6 +677,7 @@ pub(crate) fn project_menu_surface(
                 trigger_icon_size: trigger_icon_size.filter(|_| trigger_icon.is_some()),
                 trigger_label_gap: labelled_gap,
                 overlay_mount,
+                hover_bridge,
             }),
             query: None,
             rows: Arc::from([]),
@@ -2637,6 +2686,7 @@ mod tests {
                         trigger_icon_size: size,
                         trigger_label_gap: None,
                         overlay_mount: nana_ui_core::OverlayMount::NearestModal,
+                        hover_bridge: false,
                     }),
                     query: None,
                     rows: Arc::from([]),
@@ -3200,5 +3250,107 @@ mod tests {
         assert_eq!(layout.paint.border_radii, Some([LengthSpec::Px(6.0); 4]));
         // An empty overlay is the base.
         assert_eq!(base.clone().overlaid(&NodeStyle::default()), base);
+    }
+
+    #[test]
+    fn popover_hover_intent_opens_bridges_gap_closes_on_leave_and_respects_suppression_and_click() {
+        use std::time::Duration;
+        let doc = crate::DocumentId::new(1).unwrap();
+        let mut cx = AppContext::new();
+        let trigger_label = cx
+            .create_detached_component(doc, crate::Text::new("Tools"))
+            .unwrap();
+        let popover = cx
+            .create_component(
+                doc,
+                Popover::new()
+                    .trigger("Tools")
+                    .trigger_content(trigger_label.stable_id())
+                    .placement(PopoverPlacement::Top)
+                    .alignment(PopoverAlignment::End)
+                    .hover_open_delay(Some(Duration::from_millis(250)))
+                    .hover_close_delay(Duration::from_millis(220)),
+            )
+            .unwrap();
+        let item = cx
+            .create_component(doc, crate::Button::new("Scene"))
+            .unwrap();
+        cx.append_child(popover, trigger_label).unwrap();
+        cx.append_child(popover, item).unwrap();
+        // Position trigger near the bottom-right so `Placement::Top` hangs cleanly above it.
+        cx.update_component(popover, |p, _| {
+            let mut style = NodeStyle::default();
+            let layout = style.layout_mut();
+            layout.position = PositionSpec::Absolute;
+            layout.offset_right = Some(LengthSpec::Px(40.0));
+            layout.offset_bottom = Some(LengthSpec::Px(40.0));
+            p.trigger_style = Some(style);
+        })
+        .unwrap();
+        cx.layout_document(doc, crate::LayoutViewport::new(800.0, 600.0))
+            .unwrap();
+
+        // 1. Hover opens after 250ms dwell, not before.
+        cx.set_pointer_hover_at(doc, 1, Some(popover.stable_id()), Duration::from_millis(0))
+            .unwrap();
+        cx.advance_animations(Duration::from_millis(200));
+        assert!(!cx.read(popover, |p| p.open).unwrap());
+        cx.advance_animations(Duration::from_millis(250));
+        assert!(cx.read(popover, |p| p.open).unwrap());
+
+        // 2. Moving pointer across the gap between trigger and surface keeps it open.
+        cx.layout_document(doc, crate::LayoutViewport::new(800.0, 600.0))
+            .unwrap();
+        cx.rebuild_hit_test(doc);
+        let trig = cx
+            .world()
+            .canonical_layout_box(popover.stable_id())
+            .unwrap();
+        let content = cx.world().canonical_layout_box(item.stable_id()).unwrap();
+        let gap_x = trig.x + trig.width * 0.5;
+        let gap_y = (content.y + content.height + trig.y) * 0.5;
+        let gap_hit = cx.pointer_target(doc, gap_x, gap_y);
+        cx.set_pointer_hover_at(doc, 1, gap_hit, Duration::from_millis(300))
+            .unwrap();
+        cx.advance_animations(Duration::from_millis(600));
+        assert!(
+            cx.read(popover, |p| p.open).unwrap(),
+            "hover popover must stay open while crossing gap ({gap_x},{gap_y}) hit={gap_hit:?}"
+        );
+
+        // 3. Leaving both trigger and surface closes after 220ms grace.
+        cx.set_pointer_hover_at(doc, 1, None, Duration::from_millis(650))
+            .unwrap();
+        cx.advance_animations(Duration::from_millis(800));
+        assert!(cx.read(popover, |p| p.open).unwrap());
+        cx.advance_animations(Duration::from_millis(870));
+        assert!(!cx.read(popover, |p| p.open).unwrap());
+
+        // 4. Suppression blocks hover-open, while click-toggle still opens and stays open on leave.
+        cx.update_component(popover, |p, _| p.hover_suppressed = true)
+            .unwrap();
+        cx.set_pointer_hover_at(
+            doc,
+            1,
+            Some(popover.stable_id()),
+            Duration::from_millis(900),
+        )
+        .unwrap();
+        cx.advance_animations(Duration::from_millis(1300));
+        assert!(!cx.read(popover, |p| p.open).unwrap());
+
+        cx.toggle_popover(popover).unwrap();
+        assert!(cx.read(popover, |p| p.open).unwrap());
+        cx.set_pointer_hover_at(doc, 1, None, Duration::from_millis(1350))
+            .unwrap();
+        cx.advance_animations(Duration::from_millis(1700));
+        assert!(
+            cx.read(popover, |p| p.open).unwrap(),
+            "click-opened popover must not auto-close on pointer leave"
+        );
+
+        // 5. Escape dismisses the open popover cleanly.
+        assert!(cx.dismiss_popovers_on_escape().unwrap());
+        assert!(!cx.read(popover, |p| p.open).unwrap());
     }
 }

@@ -356,6 +356,8 @@ fn cursor_icon_for(spec: &CursorSpec) -> CursorIcon {
         CursorSpec::Crosshair => CursorIcon::Crosshair,
         CursorSpec::EwResize => CursorIcon::EwResize,
         CursorSpec::NsResize => CursorIcon::NsResize,
+        CursorSpec::NeswResize => CursorIcon::NeswResize,
+        CursorSpec::NwseResize => CursorIcon::NwseResize,
         CursorSpec::Help => CursorIcon::Help,
         CursorSpec::Wait => CursorIcon::Wait,
         CursorSpec::Progress => CursorIcon::Progress,

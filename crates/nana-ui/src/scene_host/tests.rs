@@ -995,6 +995,9 @@ fn client_frame_resize_hits_edges_unless_caption_or_maximized() {
     settings.system_caption = true;
     assert!(frame_resize_edge_for(&settings, &geometry, false, 2.0, 300.0).is_none());
     settings.system_caption = false;
+    settings.auto_resize_border = false;
+    assert!(frame_resize_edge_for(&settings, &geometry, false, 2.0, 300.0).is_none());
+    settings.auto_resize_border = true;
     settings.resizable = false;
     assert!(frame_resize_edge_for(&settings, &geometry, false, 2.0, 300.0).is_none());
     settings.resizable = true;

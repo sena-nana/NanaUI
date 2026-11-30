@@ -393,6 +393,7 @@ const_props! {
     nana_ui_core::ValidationIntent => nana_ui_core::ValidationIntent, |v| v;
     crate::HintPlacement => Option<crate::HintPlacement>, |v| Some(v);
     Option<crate::HintPlacement> => Option<crate::HintPlacement>, |v| v;
+    crate::LayoutBox => crate::LayoutBox, |v| v;
     nana_ui_core::ButtonKind => nana_ui_core::ButtonKind, |v| v;
     crate::ListItemRole => crate::ListItemRole, |v| v;
     crate::RangeSpanOrientation => crate::RangeSpanOrientation, |v| v;

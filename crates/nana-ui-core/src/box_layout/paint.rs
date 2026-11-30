@@ -319,6 +319,10 @@ pub enum SystemCursor {
     EwResize,
     /// Vertical resize (`ns-resize`).
     NsResize,
+    /// Diagonal northeast-southwest resize (`nesw-resize`).
+    NeswResize,
+    /// Diagonal northwest-southeast resize (`nwse-resize`).
+    NwseResize,
     Help,
     Wait,
     Progress,
@@ -811,6 +815,10 @@ pub enum CursorSpec {
     EwResize,
     /// Vertical resize (`ns-resize`).
     NsResize,
+    /// Diagonal northeast-southwest resize (`nesw-resize`).
+    NeswResize,
+    /// Diagonal northwest-southeast resize (`nwse-resize`).
+    NwseResize,
     Help,
     Wait,
     Progress,
@@ -833,6 +841,8 @@ impl From<SystemCursor> for CursorSpec {
             SystemCursor::Crosshair => Self::Crosshair,
             SystemCursor::EwResize => Self::EwResize,
             SystemCursor::NsResize => Self::NsResize,
+            SystemCursor::NeswResize => Self::NeswResize,
+            SystemCursor::NwseResize => Self::NwseResize,
             SystemCursor::Help => Self::Help,
             SystemCursor::Wait => Self::Wait,
             SystemCursor::Progress => Self::Progress,
@@ -856,6 +866,8 @@ impl CursorSpec {
             Self::Crosshair => SystemCursor::Crosshair,
             Self::EwResize => SystemCursor::EwResize,
             Self::NsResize => SystemCursor::NsResize,
+            Self::NeswResize => SystemCursor::NeswResize,
+            Self::NwseResize => SystemCursor::NwseResize,
             Self::Help => SystemCursor::Help,
             Self::Wait => SystemCursor::Wait,
             Self::Progress => SystemCursor::Progress,

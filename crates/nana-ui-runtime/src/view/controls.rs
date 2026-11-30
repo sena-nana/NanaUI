@@ -1275,6 +1275,13 @@ pub mod fields {
         pub struct trigger;
     }
 
+    /// [`crate::Popover`] fields.
+    #[allow(non_camel_case_types)]
+    pub mod popover {
+        /// Whether hover-intent opening is temporarily suppressed.
+        pub struct hover_suppressed;
+    }
+
     /// [`crate::ActionMenu`] fields (not a template tag: its items are its
     /// children).
     #[allow(non_camel_case_types)]
@@ -1503,6 +1510,25 @@ impl<K> El<HoverCard, K> {
     #[track_caller]
     pub fn trigger(self, value: impl IntoProp<Arc<str>>) -> Self {
         self.prop::<Arc<str>, fields::hover_card::trigger>(value)
+    }
+}
+
+impl FieldWrite<crate::Popover, bool> for fields::popover::hover_suppressed {
+    const FIELD: &'static str = "Popover.hover_suppressed";
+
+    fn write(target: &mut crate::Popover, value: bool) {
+        target.hover_suppressed = value;
+    }
+
+    fn differs(target: &crate::Popover, value: &bool) -> bool {
+        target.hover_suppressed != *value
+    }
+}
+
+impl<K> El<crate::Popover, K> {
+    #[track_caller]
+    pub fn hover_suppressed(self, value: impl IntoProp<bool>) -> Self {
+        self.prop::<bool, fields::popover::hover_suppressed>(value)
     }
 }
 

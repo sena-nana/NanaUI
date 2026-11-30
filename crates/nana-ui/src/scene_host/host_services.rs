@@ -219,6 +219,8 @@ pub(super) fn system_cursor_icon(cursor: nana_ui_core::SystemCursor) -> CursorIc
         SystemCursor::Crosshair => CursorIcon::Crosshair,
         SystemCursor::EwResize => CursorIcon::EwResize,
         SystemCursor::NsResize => CursorIcon::NsResize,
+        SystemCursor::NeswResize => CursorIcon::NeswResize,
+        SystemCursor::NwseResize => CursorIcon::NwseResize,
         SystemCursor::Help => CursorIcon::Help,
         SystemCursor::Wait => CursorIcon::Wait,
         SystemCursor::Progress => CursorIcon::Progress,
@@ -246,6 +248,8 @@ pub(super) fn native_cursor(cursor: &nana_ui_platform::CursorIcon) -> (NativeCur
         Runtime::ZoomOut => (NativeCursor::System(CursorIcon::ZoomOut), true),
         Runtime::EwResize => (NativeCursor::System(CursorIcon::EwResize), true),
         Runtime::NsResize => (NativeCursor::System(CursorIcon::NsResize), true),
+        Runtime::NeswResize => (NativeCursor::System(CursorIcon::NeswResize), true),
+        Runtime::NwseResize => (NativeCursor::System(CursorIcon::NwseResize), true),
         Runtime::Hidden => (NativeCursor::System(CursorIcon::Default), false),
         Runtime::Custom(spec) => {
             if spec.fallback() == nana_ui_core::SystemCursor::None && !spec.is_valid() {
@@ -690,6 +694,22 @@ mod tests {
         assert_eq!(
             native_cursor(&nana_ui_platform::CursorIcon::EwResize),
             (NativeCursor::System(CursorIcon::EwResize), true)
+        );
+        assert_eq!(
+            native_cursor(&nana_ui_platform::CursorIcon::NeswResize),
+            (NativeCursor::System(CursorIcon::NeswResize), true)
+        );
+        assert_eq!(
+            native_cursor(&nana_ui_platform::CursorIcon::NwseResize),
+            (NativeCursor::System(CursorIcon::NwseResize), true)
+        );
+        assert_eq!(
+            system_cursor_icon(nana_ui_core::SystemCursor::NeswResize),
+            CursorIcon::NeswResize
+        );
+        assert_eq!(
+            system_cursor_icon(nana_ui_core::SystemCursor::NwseResize),
+            CursorIcon::NwseResize
         );
     }
 }

@@ -30,6 +30,7 @@ pub struct ScrollView {
     /// Follow the vertical end whenever layout publishes new scroll geometry.
     pub follow_end: bool,
     pub(crate) pending_anchor: Option<ScrollAnchor>,
+    pub(crate) pending_offset: Option<ScrollOffset>,
     pub axes: ScrollAxes,
     pub label: Option<Arc<str>>,
     /// This view's own scrollbar visibility. `None` follows the installed
@@ -66,10 +67,21 @@ impl ScrollView {
         self
     }
 
+    /// Restore `offset` once this scroll view has measured content after
+    /// layout, clamping to the laid-out scroll range. Cleared after it is
+    /// applied or superseded by user scrolling.
+    pub fn initial_offset(mut self, offset: ScrollOffset) -> Self {
+        if offset.x.is_finite() && offset.y.is_finite() {
+            self.pending_offset = Some(offset);
+        }
+        self
+    }
+
     pub fn new(axes: ScrollAxes) -> Self {
         Self {
             follow_end: false,
             pending_anchor: None,
+            pending_offset: None,
             axes,
             label: None,
             scrollbars: None,
@@ -562,6 +574,7 @@ impl ComponentView for ScrollView {
         next.held = self.held;
         next.dragging = self.dragging;
         next.pending_anchor = self.pending_anchor;
+        next.pending_offset = self.pending_offset;
         *self = next;
     }
 

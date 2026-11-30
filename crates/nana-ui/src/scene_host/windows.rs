@@ -497,6 +497,7 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
         };
         let resize_border_thickness = if !host.settings.system_caption
             && host.settings.resizable
+            && host.settings.auto_resize_border
             && !host.geometry.maximized
             && !fullscreen
         {

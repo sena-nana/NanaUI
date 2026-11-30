@@ -325,6 +325,7 @@ impl ComponentView for HoverCard {
                 trigger_content: None,
                 trigger_label_gap: None,
                 overlay_mount: self.overlay_mount,
+                hover_bridge: true,
             }),
             query: None,
             rows: Arc::from([]),

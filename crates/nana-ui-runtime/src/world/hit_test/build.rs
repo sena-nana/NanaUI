@@ -89,15 +89,26 @@ impl UiWorld {
         self.motion_layout(id, &self.effective_layout_style(id))
     }
 
-    /// Gap between a HoverCard trigger and its overlay; that strip is outside the subtree.
+    /// Gap between a hover-tracked trigger (`HoverCard` or hover-intent `Popover`)
+    /// and its overlay; that strip is outside the subtree.
     fn overlay_connector_hit(&self, id: StableNodeId) -> Option<LayoutBox> {
         let parent = self.parent_id(id)?;
         let visual = self.widget_visual_as::<crate::MenuSurfaceVisual>(parent)?;
-        if visual.kind != crate::MenuSurfaceKind::HoverCard || !visual.open {
+        if !visual.open {
             return None;
         }
         let overlay = visual.overlay?;
-        if self.record(parent).hierarchy.children.first().copied() != Some(id) {
+        if visual.kind != crate::MenuSurfaceKind::HoverCard && !overlay.hover_bridge {
+            return None;
+        }
+        let first_overlay_child = self
+            .record(parent)
+            .hierarchy
+            .children
+            .iter()
+            .copied()
+            .find(|&child| Some(child) != overlay.trigger_content);
+        if first_overlay_child != Some(id) {
             return None;
         }
         // The card is viewport-fixed; the trigger is wherever the
