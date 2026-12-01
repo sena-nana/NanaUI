@@ -117,6 +117,10 @@ pub struct Popover {
     /// Temporarily suppress hover-intent opening (for example during an active
     /// drag or fast pointer flick) without disabling click activation.
     pub hover_suppressed: bool,
+    /// Whether activating the trigger toggles `open` (default `true`). When
+    /// `false`, activating emits [`crate::Activate`] on the trigger and closes any
+    /// currently open hover-intent surface instead of toggling it open on click.
+    pub toggle_on_activate: bool,
 }
 
 impl Popover {
@@ -148,6 +152,7 @@ impl Popover {
                 crate::hover_card::DEFAULT_CLOSE_DELAY_MS,
             ),
             hover_suppressed: false,
+            toggle_on_activate: true,
         }
     }
 
@@ -305,6 +310,14 @@ impl Popover {
         self.hover_suppressed = suppressed;
         self
     }
+
+    /// Whether activating the trigger toggles `open` (default `true`). Set to
+    /// `false` for hover-submenu triggers whose click runs a primary action and
+    /// closes any open hover menu instead of toggling the submenu.
+    pub fn toggle_on_activate(mut self, toggle: bool) -> Self {
+        self.toggle_on_activate = toggle;
+        self
+    }
 }
 
 impl Default for Popover {
@@ -340,7 +353,7 @@ impl crate::ComponentView for Popover {
 
     const BEHAVIOR: crate::TypeBehavior<Self> = crate::TypeBehavior {
         capabilities: Some(install_popover_capabilities),
-        activation: Some(crate::AppContext::toggle_popover),
+        activation: Some(crate::AppContext::activate_popover),
         activate_at: Some(crate::AppContext::activate_popover_at),
         lifecycle: Some(crate::AppContext::settle_popover),
         overlay: Some(&POPOVER_OVERLAY),
@@ -3455,5 +3468,156 @@ mod tests {
         assert!(!cx.world().motion_blocks_input(popover.stable_id()));
         assert!(!cx.world().motion_blocks_input(trigger_label.stable_id()));
         assert!(cx.world().motion_blocks_input(item.stable_id()));
+    }
+
+    #[test]
+    fn popover_hover_submenu_toggle_on_activate_false_emits_activate_and_closes_without_rearming()
+    {
+        use std::sync::{
+            Arc,
+            atomic::{AtomicUsize, Ordering},
+        };
+        use std::time::Duration;
+
+        let doc = crate::DocumentId::new(3).unwrap();
+        let mut cx = AppContext::new();
+        let row = cx
+            .create_component(
+                doc,
+                crate::Stack::row(12.0)
+                    .with_layout(|l| {
+                        l.position = PositionSpec::Absolute;
+                        l.offset_left = Some(LengthSpec::Px(40.0));
+                        l.offset_bottom = Some(LengthSpec::Px(40.0));
+                    }),
+            )
+            .unwrap();
+        let clicks = Arc::new(AtomicUsize::new(0));
+        let clicks_cb = Arc::clone(&clicks);
+        let p1 = cx
+            .create_detached_component(
+                doc,
+                Popover::new()
+                    .trigger("Model")
+                    .placement(PopoverPlacement::Top)
+                    .hover_open_delay(Some(Duration::from_millis(250)))
+                    .hover_close_delay(Duration::from_millis(220))
+                    .toggle_on_activate(false),
+            )
+            .unwrap();
+        cx.on(p1, move |_, _: &crate::Activate, _| {
+            clicks_cb.fetch_add(1, Ordering::Relaxed);
+        });
+        let p1_item = cx
+            .create_detached_component(doc, crate::Button::new("Widget"))
+            .unwrap();
+        cx.append_child(p1, p1_item).unwrap();
+
+        let p2 = cx
+            .create_detached_component(
+                doc,
+                Popover::new()
+                    .trigger("Keys")
+                    .placement(PopoverPlacement::Top)
+                    .hover_open_delay(Some(Duration::from_millis(250)))
+                    .hover_close_delay(Duration::from_millis(220))
+                    .toggle_on_activate(false),
+            )
+            .unwrap();
+        let p2_item = cx
+            .create_detached_component(doc, crate::Button::new("Trigger"))
+            .unwrap();
+        cx.append_child(p2, p2_item).unwrap();
+
+        cx.append_child(row, p1).unwrap();
+        cx.append_child(row, p2).unwrap();
+        cx.layout_document(doc, crate::LayoutViewport::new(800.0, 600.0))
+            .unwrap();
+        cx.rebuild_hit_test(doc);
+
+        let b1 = cx.world().canonical_layout_box(p1.stable_id()).unwrap();
+        let b2 = cx.world().canonical_layout_box(p2.stable_id()).unwrap();
+        let mut input = crate::HeadlessInput::bind(&mut cx, doc);
+        let mut t = Duration::ZERO;
+
+        // 1. Hover p1 -> opens after 250ms.
+        input
+            .pointer(
+                &mut cx,
+                nana_ui_input::PointerPhase::Move,
+                b1.x + b1.width * 0.5,
+                b1.y + b1.height * 0.5,
+            )
+            .unwrap();
+        t += Duration::from_millis(260);
+        input.set_now(t);
+        cx.advance_animations(t);
+        assert!(cx.read(p1, |p| p.open).unwrap());
+
+        // 2. Click p1 trigger -> closes p1, fires Activate, and does NOT re-arm 260ms later.
+        t += Duration::from_millis(20);
+        input.set_now(t);
+        input
+            .pointer(
+                &mut cx,
+                nana_ui_input::PointerPhase::Down,
+                b1.x + b1.width * 0.5,
+                b1.y + b1.height * 0.5,
+            )
+            .unwrap();
+        t += Duration::from_millis(20);
+        input.set_now(t);
+        input
+            .pointer(
+                &mut cx,
+                nana_ui_input::PointerPhase::Up,
+                b1.x + b1.width * 0.5,
+                b1.y + b1.height * 0.5,
+            )
+            .unwrap();
+        assert_eq!(clicks.load(Ordering::Relaxed), 1);
+        assert!(!cx.read(p1, |p| p.open).unwrap());
+
+        t += Duration::from_millis(280);
+        input.set_now(t);
+        cx.advance_animations(t);
+        assert!(
+            !cx.read(p1, |p| p.open).unwrap(),
+            "clicking toggle_on_activate(false) hover submenu must not immediately re-open while pointer stays"
+        );
+
+        // 3. Re-enter via p2 after letting p1 open again -> hovering p2 closes p1 and opens p2.
+        t += Duration::from_millis(300);
+        input.set_now(t);
+        cx.advance_animations(t);
+        input
+            .pointer(
+                &mut cx,
+                nana_ui_input::PointerPhase::Move,
+                b2.x + b2.width * 0.5,
+                b2.y + b2.height * 0.5,
+            )
+            .unwrap();
+        t += Duration::from_millis(260);
+        input.set_now(t);
+        cx.advance_animations(t);
+        assert!(cx.read(p2, |p| p.open).unwrap());
+
+        input
+            .pointer(
+                &mut cx,
+                nana_ui_input::PointerPhase::Move,
+                b1.x + b1.width * 0.5,
+                b1.y + b1.height * 0.5,
+            )
+            .unwrap();
+        assert!(
+            !cx.read(p2, |p| p.open).unwrap(),
+            "entering another hover-enabled Popover must immediately close prior hover-opened one"
+        );
+        t += Duration::from_millis(260);
+        input.set_now(t);
+        cx.advance_animations(t);
+        assert!(cx.read(p1, |p| p.open).unwrap());
     }
 }

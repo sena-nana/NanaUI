@@ -769,7 +769,30 @@ impl AppContext {
         Ok(true)
     }
 
-    /// A press released on a popover: its trigger toggles it; the open
+    /// Activating a trigger either toggles `open` (default) or closes an open
+    /// hover submenu and fires `Activate` on the trigger when `toggle_on_activate` is `false`.
+    pub(crate) fn activate_popover(&mut self, entity: Entity<Popover>) -> Result<bool, FrameworkError> {
+        let (toggle, open) = self.read(entity, |p| (p.toggle_on_activate, p.open))?;
+        if toggle {
+            return self.toggle_popover(entity);
+        }
+        if open {
+            self.update_component(entity, |popover, cx| {
+                popover.open = false;
+                cx.emit(PopoverToggled { open: false });
+                cx.emit(PopoverClosed);
+            })?;
+        }
+        if let Some(lifecycle) = self.component_lifecycle.hover_cards.get_mut(&entity.id) {
+            lifecycle.open = false;
+            lifecycle.hover_opened = false;
+            lifecycle.show_at = None;
+            lifecycle.close_at = None;
+        }
+        self.activate_component(entity, |_| false)
+    }
+
+    /// A press released on a popover: its trigger activates or toggles it; the open
     /// surface around its items, which takes the pointer above the page so
     /// the press does not fall through, does nothing.
     pub(crate) fn activate_popover_at(
@@ -781,7 +804,7 @@ impl AppContext {
         if self.world.hanging_surface_contains(entity.id, x, y) {
             return Ok(false);
         }
-        self.toggle_popover(entity)
+        self.activate_popover(entity)
     }
 
     /// [`Self::activate_popover_at`] for an [`ActionMenu`].
@@ -849,24 +872,26 @@ impl AppContext {
                 popover.hover_open_delay.is_some(),
             )
         })?;
-        if let Some(lifecycle) = self.component_lifecycle.hover_cards.get_mut(&entity.id) {
-            lifecycle.open = open;
-            if !open || !hover_enabled {
-                lifecycle.hover_opened = false;
-                lifecycle.close_at = None;
-            }
-            if hover_suppressed || !hover_enabled {
-                lifecycle.show_at = None;
-            }
+        let lifecycle = self
+            .component_lifecycle
+            .hover_cards
+            .entry(entity.id)
+            .or_default();
+        let suppression_cleared = lifecycle.hover_suppressed && !hover_suppressed;
+        lifecycle.hover_suppressed = hover_suppressed;
+        lifecycle.open = open;
+        if !open || !hover_enabled {
+            lifecycle.hover_opened = false;
+            lifecycle.close_at = None;
+        }
+        if hover_suppressed || !hover_enabled {
+            lifecycle.show_at = None;
         }
         if !open
             && hover_enabled
+            && suppression_cleared
             && !hover_suppressed
-            && self
-                .component_lifecycle
-                .hover_cards
-                .get(&entity.id)
-                .is_none_or(|lifecycle| lifecycle.show_at.is_none())
+            && lifecycle.show_at.is_none()
             && let Some(doc) = self.world.document_of(entity.id)
         {
             let hovered = self.world.pointer_hover_targets(doc).any(|hover| {

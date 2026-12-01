@@ -615,6 +615,7 @@ struct HoverCardLifecycle {
     close_at: Option<Duration>,
     open: bool,
     hover_opened: bool,
+    hover_suppressed: bool,
 }
 
 impl ComponentLifecycle {
