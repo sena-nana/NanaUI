@@ -121,6 +121,9 @@ pub struct Popover {
     /// `false`, activating emits [`crate::Activate`] on the trigger and closes any
     /// currently open hover-intent surface instead of toggling it open on click.
     pub toggle_on_activate: bool,
+    /// Omit the outer popup card fill, border, and shadow so child items can
+    /// float as independent capsules directly over the scene.
+    pub bare_surface: bool,
 }
 
 impl Popover {
@@ -153,6 +156,7 @@ impl Popover {
             ),
             hover_suppressed: false,
             toggle_on_activate: true,
+            bare_surface: false,
         }
     }
 
@@ -318,6 +322,13 @@ impl Popover {
         self.toggle_on_activate = toggle;
         self
     }
+
+    /// Omit the outer popup card fill, border, and shadow so child items can
+    /// float as independent capsules directly over the scene.
+    pub fn bare_surface(mut self, bare: bool) -> Self {
+        self.bare_surface = bare;
+        self
+    }
 }
 
 impl Default for Popover {
@@ -417,6 +428,7 @@ impl crate::ComponentView for Popover {
             false,
             self.overlay_mount,
             self.hover_open_delay.is_some(),
+            self.bare_surface,
         );
     }
 }
@@ -610,6 +622,7 @@ impl crate::ComponentView for ActionMenu {
             self.disabled,
             self.popover.overlay_mount,
             false,
+            false,
         );
     }
 }
@@ -646,6 +659,7 @@ pub(crate) fn project_menu_surface(
     disabled: bool,
     overlay_mount: nana_ui_core::OverlayMount,
     hover_bridge: bool,
+    bare_surface: bool,
 ) {
     let open = world.project_menu_presence(id, open && !disabled, mutations);
     // A child that draws the trigger only counts while it is one.
@@ -691,6 +705,7 @@ pub(crate) fn project_menu_surface(
                 trigger_label_gap: labelled_gap,
                 overlay_mount,
                 hover_bridge,
+                bare_surface,
             }),
             query: None,
             rows: Arc::from([]),
@@ -1529,7 +1544,8 @@ impl MenuSurfaceVisual {
                 }),
             );
         }
-        if geometry.surface.height > 1.0 && geometry.surface.width > 1.0 {
+        let paint_outer_surface = !self.overlay.is_some_and(|overlay| overlay.bare_surface);
+        if paint_outer_surface && geometry.surface.height > 1.0 && geometry.surface.width > 1.0 {
             let surface_radius = theme
                 .recipes()
                 .menu()
@@ -2700,6 +2716,7 @@ mod tests {
                         trigger_label_gap: None,
                         overlay_mount: nana_ui_core::OverlayMount::NearestModal,
                         hover_bridge: false,
+                        bare_surface: false,
                     }),
                     query: None,
                     rows: Arc::from([]),
@@ -3619,5 +3636,73 @@ mod tests {
         input.set_now(t);
         cx.advance_animations(t);
         assert!(cx.read(p1, |p| p.open).unwrap());
+    }
+
+    #[test]
+    fn popover_bare_surface_omits_outer_quad_while_keeping_items_and_hover_bridge() {
+        let doc = crate::DocumentId::new(4).unwrap();
+        let mut cx = AppContext::new();
+        let root = cx
+            .create_component(doc, crate::Stack::fill_column(0.0))
+            .unwrap();
+        let mut tstyle = NodeStyle::default();
+        tstyle.layout_mut().position = PositionSpec::Absolute;
+        tstyle.layout_mut().offset_left = Some(LengthSpec::Px(40.0));
+        tstyle.layout_mut().offset_top = Some(LengthSpec::Px(500.0));
+        let pop = cx
+            .create_detached_component(
+                doc,
+                Popover::new()
+                    .trigger("Model")
+                    .placement(PopoverPlacement::Top)
+                    .padding(0.0)
+                    .bare_surface(true)
+                    .trigger_style(tstyle)
+                    .hover_open_delay(Some(std::time::Duration::from_millis(250)))
+                    .open(true),
+            )
+            .unwrap();
+        let item = cx
+            .create_detached_component(doc, crate::Button::new("Widget"))
+            .unwrap();
+        cx.append_child(pop, item).unwrap();
+        cx.append_child(root, pop).unwrap();
+        cx.layout_document(doc, crate::LayoutViewport::new(800.0, 600.0))
+            .unwrap();
+        cx.rebuild_hit_test(doc);
+
+        let visual = cx
+            .world()
+            .widget_visual_as::<MenuSurfaceVisual>(pop.stable_id())
+            .expect("popover MenuSurfaceVisual");
+        let theme = cx.world().node_theme(pop.stable_id());
+        let bounds = cx.world().layout_box(pop.stable_id()).unwrap();
+        let style = cx.world().computed_style(pop.stable_id()).unwrap();
+        let source_style = cx.world().node_style(pop.stable_id()).unwrap();
+        let output = visual.paint(&crate::WidgetPaintCtx {
+            id: pop.stable_id(),
+            world: cx.world(),
+            bounds,
+            content: bounds,
+            style: &style,
+            source_style: &source_style,
+            style_model: theme.style_model(),
+            theme,
+            chrome_radii: nana_ui_core::ChromeRadii::default(),
+        });
+        assert!(
+            !output
+                .ops
+                .iter()
+                .any(|op| op.slot == crate::TRIGGERED_OVERLAY_SURFACE_SLOT),
+            "bare_surface Popover must omit outer TRIGGERED_OVERLAY_SURFACE_SLOT quad: {:?}",
+            output.ops
+        );
+        let item_box = cx.world().canonical_layout_box(item.stable_id()).unwrap();
+        assert!(item_box.width > 1.0 && item_box.height > 1.0);
+        assert!(
+            item_box.y + item_box.height <= bounds.y,
+            "child item must still be anchored above trigger: item={item_box:?} trigger={bounds:?}"
+        );
     }
 }

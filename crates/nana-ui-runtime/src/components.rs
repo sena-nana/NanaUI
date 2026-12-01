@@ -905,6 +905,9 @@ pub struct TriggeredMenuOverlay {
     /// the gap between the trigger and the open hanging surface so hover-opened
     /// menus survive pointer traversal across the gap.
     pub hover_bridge: bool,
+    /// Omit the outer popup card fill, border, and shadow so children can float
+    /// directly over the canvas (e.g. standalone pill-capsule lists).
+    pub bare_surface: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
