@@ -413,6 +413,13 @@ impl FieldWrite<Stack, Option<(f32, f32)>> for FloatingDragPreviewWrite {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DragSurfaceSizing {
+    FullBar,
+    ShrinkWrap,
+    FlexFill,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 struct FloatingDragSurface {
     label: Arc<str>,
@@ -420,15 +427,23 @@ struct FloatingDragSurface {
 }
 
 impl FloatingDragSurface {
-    fn new(label: impl Into<Arc<str>>, fill_width: bool) -> Self {
+    fn new(label: impl Into<Arc<str>>, sizing: DragSurfaceSizing) -> Self {
         let mut style = NodeStyle::default();
         let layout = Arc::make_mut(&mut style.layout);
-        if fill_width {
-            layout.width = Some(LengthSpec::Fill);
-            layout.justify_content = JustifySpec::SpaceBetween;
-        } else {
-            layout.flex_shrink = Some(0.0);
-            layout.pointer_events = Some(PointerEventsSpec::Auto);
+        match sizing {
+            DragSurfaceSizing::FullBar => {
+                layout.width = Some(LengthSpec::Fill);
+                layout.justify_content = JustifySpec::SpaceBetween;
+            }
+            DragSurfaceSizing::ShrinkWrap => {
+                layout.flex_shrink = Some(0.0);
+                layout.pointer_events = Some(PointerEventsSpec::Auto);
+            }
+            DragSurfaceSizing::FlexFill => {
+                layout.flex_grow = Some(1.0);
+                layout.min_width = Some(LengthSpec::Px(f32::default()));
+                layout.pointer_events = Some(PointerEventsSpec::Auto);
+            }
         }
         layout.direction = Some(crate::FlexDirection::Row);
         layout.align_items = AlignSpec::Center;
@@ -882,6 +897,7 @@ pub struct FloatingPane {
     keyboard_step: f32,
     header: Option<AnyView>,
     header_trailing: Option<AnyView>,
+    header_fill_drag: bool,
     content: AnyView,
     on_change: Option<RectChangeCallback>,
 }
@@ -912,6 +928,7 @@ pub fn floating_pane<V: IntoView>(rect: Signal<FloatingPaneRect>, content: V) ->
         keyboard_step,
         header: None,
         header_trailing: None,
+        header_fill_drag: false,
         content: content.into_any(),
         on_change: None,
     }
@@ -1028,10 +1045,18 @@ impl FloatingPane {
     /// Convenience setter for a split pass-through header: `drag_handle`
     /// receives drag-move and double-click reset, `trailing` stays interactive
     /// at the trailing edge, and the gap between them passes pointer events
-    /// through.
+    /// through (unless [`Self::header_fill_drag`] is enabled).
     pub fn header_parts<D: IntoView, T: IntoView>(mut self, drag_handle: D, trailing: T) -> Self {
         self.header = Some(drag_handle.into_any());
         self.header_trailing = Some(trailing.into_any());
+        self
+    }
+
+    /// When `true` on a split header (`header_trailing` / `header_parts`),
+    /// expand the leading drag surface across the middle gap up to the
+    /// trailing controls while keeping `trailing` outside the drag surface.
+    pub fn header_fill_drag(mut self, fill: bool) -> Self {
+        self.header_fill_drag = fill;
         self
     }
 
@@ -1068,26 +1093,30 @@ impl IntoView for FloatingPane {
             let bounds_reset = Arc::clone(&bounds);
             let bounds_drag = Arc::clone(&bounds);
 
-            let mut handle = widget(FloatingDragSurface::new(
-                "Move floating pane",
-                !split_header,
-            ))
-            .on(move |_: &Activate| {
-                let now = Instant::now();
-                let is_double = {
-                    let mut guard = last_click.lock().unwrap();
-                    let double = guard.is_some_and(|prev| {
-                        now.saturating_duration_since(prev) <= double_click_window
-                    });
-                    *guard = if double { None } else { Some(now) };
-                    double
-                };
-                if is_double {
-                    let area = super::untrack(|| bounds_reset.lock().unwrap().resolve());
-                    let clamped = default_rect.clamp_to_bounds(area, min_size, max_size);
-                    publish_rect(rect, &reset_cb, clamped);
-                }
-            });
+            let drag_sizing = if !split_header {
+                DragSurfaceSizing::FullBar
+            } else if self.header_fill_drag {
+                DragSurfaceSizing::FlexFill
+            } else {
+                DragSurfaceSizing::ShrinkWrap
+            };
+            let mut handle = widget(FloatingDragSurface::new("Move floating pane", drag_sizing))
+                .on(move |_: &Activate| {
+                    let now = Instant::now();
+                    let is_double = {
+                        let mut guard = last_click.lock().unwrap();
+                        let double = guard.is_some_and(|prev| {
+                            now.saturating_duration_since(prev) <= double_click_window
+                        });
+                        *guard = if double { None } else { Some(now) };
+                        double
+                    };
+                    if is_double {
+                        let area = super::untrack(|| bounds_reset.lock().unwrap().resolve());
+                        let clamped = default_rect.clamp_to_bounds(area, min_size, max_size);
+                        publish_rect(rect, &reset_cb, clamped);
+                    }
+                });
 
             if self.draggable {
                 handle = handle.on(move |drag: &PointerDragged| match drag.phase {
@@ -1481,5 +1510,62 @@ mod tests {
             cx.pointer_target(document, 260.0, 110.0),
             Some(north_handle)
         );
+    }
+
+    #[test]
+    fn header_fill_drag_routes_middle_gap_to_drag_surface_while_keeping_trailing_outside() {
+        let document = DocumentId::new(1).unwrap();
+        let mut cx = AppContext::new();
+        let rect = signal(FloatingPaneRect::new(100.0, 80.0, 320.0, 240.0));
+        let stage_ref = node_ref();
+        let trailing_ref = node_ref();
+        let s_ref = stage_ref;
+        let r_ref = trailing_ref;
+
+        let view = cx
+            .mount_view_root(document, move || {
+                let stage = widget(Stack::fill_column(0.0).hittable()).node_ref(s_ref);
+                let drag_tab = widget(Stack::row(0.0).with_layout(|l| {
+                    l.width = Some(LengthSpec::Px(90.0));
+                    l.height = Some(LengthSpec::Px(28.0));
+                }));
+                let trailing_btn = widget(Stack::row(0.0).hittable().with_layout(|l| {
+                    l.width = Some(LengthSpec::Px(32.0));
+                    l.height = Some(LengthSpec::Px(24.0));
+                }))
+                .node_ref(r_ref);
+                let pane = floating_pane(rect, text("Body"))
+                    .viewport((800.0, 600.0))
+                    .resize_edges(ResizeEdges::All)
+                    .resize_handle_insets(28.0, 0.0, 0.0, 0.0)
+                    .chromeless(true)
+                    .header_parts(drag_tab, trailing_btn)
+                    .header_fill_drag(true);
+                widget(Stack::fill_column(0.0))
+                    .children((stage, pane))
+                    .into_any()
+            })
+            .unwrap();
+        cx.flush_reactive().unwrap();
+        cx.layout_document(document, LayoutViewport::new(800.0, 600.0))
+            .unwrap();
+        cx.rebuild_hit_test(document);
+
+        let trailing_id = trailing_ref.get_untracked().unwrap();
+        let root_children = cx.world().node(view.roots()[0]).unwrap().children.clone();
+        let pane_shell = root_children[1];
+        let split_header = cx.world().node(pane_shell).unwrap().children[0];
+        let split_children = cx.world().node(split_header).unwrap().children.clone();
+        let drag_surface = split_children[0];
+        let trailing_wrap = split_children[1];
+
+        // Leading tab and middle gap (x=100..388) both hit FloatingDragSurface.
+        assert_eq!(cx.pointer_target(document, 130.0, 94.0), Some(drag_surface));
+        assert_eq!(cx.pointer_target(document, 280.0, 94.0), Some(drag_surface));
+
+        // Trailing button stays independently hittable and lives outside FloatingDragSurface.
+        assert_eq!(cx.pointer_target(document, 404.0, 94.0), Some(trailing_id));
+        assert_ne!(drag_surface, trailing_wrap);
+        assert_eq!(cx.world().parent_id(trailing_id), Some(trailing_wrap));
     }
 }
