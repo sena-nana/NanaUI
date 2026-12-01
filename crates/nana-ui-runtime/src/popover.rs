@@ -3353,4 +3353,107 @@ mod tests {
         assert!(cx.dismiss_popovers_on_escape().unwrap());
         assert!(!cx.read(popover, |p| p.open).unwrap());
     }
+
+    #[test]
+    fn popover_hover_rearms_after_suppression_clears_and_bridges_non_hittable_toolbar_child() {
+        use std::time::Duration;
+        let doc = crate::DocumentId::new(2).unwrap();
+        let mut cx = AppContext::new();
+        let trigger_label = cx
+            .create_detached_component(doc, crate::Text::new("Tools"))
+            .unwrap();
+        let popover = cx
+            .create_component(
+                doc,
+                Popover::new()
+                    .trigger("Tools")
+                    .trigger_content(trigger_label.stable_id())
+                    .placement(PopoverPlacement::Top)
+                    .alignment(PopoverAlignment::End)
+                    .hover_open_delay(Some(Duration::from_millis(250)))
+                    .hover_close_delay(Duration::from_millis(220))
+                    .hover_suppressed(true),
+            )
+            .unwrap();
+        // `Toolbar::new().chrome(false)` mirrors `MainDock`: it has `interaction.pointer_events = false`,
+        // yet it is the first overlay child so `overlay_connector_hit` must still attach the hover bridge.
+        let toolbar = cx
+            .create_component(doc, crate::Toolbar::new().chrome(false))
+            .unwrap();
+        let item = cx
+            .create_component(doc, crate::Button::new("Scene"))
+            .unwrap();
+        cx.append_child(popover, trigger_label).unwrap();
+        cx.append_child(popover, toolbar).unwrap();
+        cx.append_child(toolbar, item).unwrap();
+        cx.update_component(popover, |p, _| {
+            let mut style = NodeStyle::default();
+            let layout = style.layout_mut();
+            layout.position = PositionSpec::Absolute;
+            layout.offset_right = Some(LengthSpec::Px(40.0));
+            layout.offset_bottom = Some(LengthSpec::Px(40.0));
+            p.trigger_style = Some(style);
+        })
+        .unwrap();
+        cx.layout_document(doc, crate::LayoutViewport::new(800.0, 600.0))
+            .unwrap();
+
+        // 1. Pointer arrives while `hover_suppressed` is still true -> stays closed after 250ms.
+        cx.set_pointer_hover_at(
+            doc,
+            1,
+            Some(popover.stable_id()),
+            Duration::from_millis(0),
+        )
+        .unwrap();
+        cx.advance_animations(Duration::from_millis(260));
+        assert!(!cx.read(popover, |p| p.open).unwrap());
+
+        // 2. Suppression clears while pointer stays stationary on trigger -> `settle_popover`
+        //    re-arms hover-open timer at current clock (260ms), opening after +250ms (510ms).
+        cx.update_component(popover, |p, _| p.hover_suppressed = false)
+            .unwrap();
+        cx.advance_animations(Duration::from_millis(480));
+        assert!(!cx.read(popover, |p| p.open).unwrap());
+        cx.advance_animations(Duration::from_millis(520));
+        assert!(
+            cx.read(popover, |p| p.open).unwrap(),
+            "hover-intent popover must open once suppression clears even without moving pointer"
+        );
+
+        // 3. Moving into the gap between trigger and non-hittable `Toolbar` child keeps it open.
+        cx.layout_document(doc, crate::LayoutViewport::new(800.0, 600.0))
+            .unwrap();
+        cx.rebuild_hit_test(doc);
+        let trig = cx
+            .world()
+            .canonical_layout_box(popover.stable_id())
+            .unwrap();
+        let bar_box = cx.world().canonical_layout_box(toolbar.stable_id()).unwrap();
+        let gap_x = trig.x + trig.width * 0.5;
+        let gap_y = (bar_box.y + bar_box.height + trig.y) * 0.5;
+        let gap_hit = cx.pointer_target(doc, gap_x, gap_y);
+        assert!(
+            gap_hit.is_some(),
+            "gap between trigger and Toolbar must still resolve a hover bridge hit ({gap_x},{gap_y})"
+        );
+        cx.set_pointer_hover_at(doc, 1, gap_hit, Duration::from_millis(550))
+            .unwrap();
+        cx.advance_animations(Duration::from_millis(900));
+        assert!(
+            cx.read(popover, |p| p.open).unwrap(),
+            "hover bridge must keep Toolbar popover open across gap"
+        );
+
+        // 4. Leaving closes the popover; while the exit animation runs (`surface_closing`),
+        //    the in-flow trigger remains interactive while exiting overlay items block input.
+        cx.set_pointer_hover_at(doc, 1, None, Duration::from_millis(920))
+            .unwrap();
+        cx.advance_animations(Duration::from_millis(1160));
+        assert!(!cx.read(popover, |p| p.open).unwrap());
+        assert!(cx.world().surface_closing(popover.stable_id()));
+        assert!(!cx.world().motion_blocks_input(popover.stable_id()));
+        assert!(!cx.world().motion_blocks_input(trigger_label.stable_id()));
+        assert!(cx.world().motion_blocks_input(item.stable_id()));
+    }
 }

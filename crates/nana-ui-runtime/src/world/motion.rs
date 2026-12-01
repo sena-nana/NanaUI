@@ -597,11 +597,28 @@ impl UiWorld {
             return false;
         }
         let mut current = Some(id);
-        while let Some(id) = current {
-            if self.surface_closing(id) || self.inline_box_omitted(id) {
+        let mut prev: Option<StableNodeId> = None;
+        while let Some(node) = current {
+            if self.inline_box_omitted(node) {
                 return true;
             }
-            current = self.parent_id(id);
+            if self.surface_closing(node) {
+                let trigger_kept = self
+                    .widget_visual_as::<crate::MenuSurfaceVisual>(node)
+                    .filter(|visual| visual.has_trigger())
+                    .is_some_and(|visual| {
+                        prev.is_none()
+                            || visual
+                                .overlay
+                                .and_then(|overlay| overlay.trigger_content)
+                                == prev
+                    });
+                if !trigger_kept {
+                    return true;
+                }
+            }
+            prev = Some(node);
+            current = self.parent_id(node);
         }
         false
     }

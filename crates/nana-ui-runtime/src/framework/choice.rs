@@ -859,6 +859,23 @@ impl AppContext {
                 lifecycle.show_at = None;
             }
         }
+        if !open
+            && hover_enabled
+            && !hover_suppressed
+            && self
+                .component_lifecycle
+                .hover_cards
+                .get(&entity.id)
+                .is_none_or(|lifecycle| lifecycle.show_at.is_none())
+            && let Some(doc) = self.world.document_of(entity.id)
+        {
+            let hovered = self.world.pointer_hover_targets(doc).any(|hover| {
+                self.enclosing_hover_surface(hover) == Some(entity.id)
+            });
+            if hovered {
+                self.enter_hover_card(entity.id, self.component_lifecycle.now)?;
+            }
+        }
         self.return_focus_to_popover_trigger(entity.stable_id(), open)
     }
 

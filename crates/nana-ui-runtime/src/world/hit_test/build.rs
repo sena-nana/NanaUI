@@ -89,28 +89,83 @@ impl UiWorld {
         self.motion_layout(id, &self.effective_layout_style(id))
     }
 
-    /// Gap between a hover-tracked trigger (`HoverCard` or hover-intent `Popover`)
-    /// and its overlay; that strip is outside the subtree.
-    fn overlay_connector_hit(&self, id: StableNodeId) -> Option<LayoutBox> {
-        let parent = self.parent_id(id)?;
-        let visual = self.widget_visual_as::<crate::MenuSurfaceVisual>(parent)?;
-        if !visual.open {
-            return None;
-        }
-        let overlay = visual.overlay?;
-        if visual.kind != crate::MenuSurfaceKind::HoverCard && !overlay.hover_bridge {
-            return None;
-        }
-        let first_overlay_child = self
-            .record(parent)
+    fn first_hittable_overlay_descendant(
+        &self,
+        owner: StableNodeId,
+        trigger_content: Option<StableNodeId>,
+    ) -> Option<StableNodeId> {
+        let mut stack: Vec<StableNodeId> = self
+            .record(owner)
             .hierarchy
             .children
             .iter()
             .copied()
-            .find(|&child| Some(child) != overlay.trigger_content);
-        if first_overlay_child != Some(id) {
-            return None;
+            .filter(|&child| Some(child) != trigger_content)
+            .rev()
+            .collect();
+        while let Some(desc) = stack.pop() {
+            let record = self.record(desc);
+            if record.mount != crate::MountState::Mounted || self.is_inert(desc) {
+                continue;
+            }
+            let computed = record.resolved.0.as_ref();
+            if !computed.box_visible {
+                continue;
+            }
+            if computed.visible
+                && record.interaction.pointer_events
+                && self.used_pointer_events(desc).hittable()
+                && computed.pointer_events.hittable()
+            {
+                return Some(desc);
+            }
+            stack.extend(record.hierarchy.children.iter().copied().rev());
         }
+        None
+    }
+
+    /// Gap between a hover-tracked trigger (`HoverCard` or hover-intent `Popover`)
+    /// and its overlay; that strip is outside the subtree.
+    fn overlay_connector_hit(&self, id: StableNodeId) -> Option<LayoutBox> {
+        if let Some(visual) = self.widget_visual_as::<crate::MenuSurfaceVisual>(id)
+            && visual.open
+            && !self.surface_closing(id)
+            && let Some(overlay) = visual.overlay
+            && (visual.kind == crate::MenuSurfaceKind::HoverCard || overlay.hover_bridge)
+            && self
+                .first_hittable_overlay_descendant(id, overlay.trigger_content)
+                .is_none()
+        {
+            let trigger = self.component_layout_box(id)?;
+            return overlay_connector_box(
+                self.project_input_bounds(id, trigger).unwrap_or(trigger),
+                crate::popover::overlay_surface_from_items(self, id, Some(&overlay)),
+            );
+        }
+
+        let mut child = id;
+        let owner = loop {
+            let parent = self.parent_id(child)?;
+            if let Some(visual) = self.widget_visual_as::<crate::MenuSurfaceVisual>(parent) {
+                if !visual.open || self.surface_closing(parent) {
+                    return None;
+                }
+                let overlay = visual.overlay?;
+                if (visual.kind != crate::MenuSurfaceKind::HoverCard && !overlay.hover_bridge)
+                    || Some(child) == overlay.trigger_content
+                {
+                    return None;
+                }
+                if self.first_hittable_overlay_descendant(parent, overlay.trigger_content)
+                    != Some(id)
+                {
+                    return None;
+                }
+                break (parent, overlay);
+            }
+            child = parent;
+        };
+        let (parent, overlay) = owner;
         // The card is viewport-fixed; the trigger is wherever the
         // scroll offsets above it put its layout box.
         let trigger = self.component_layout_box(parent)?;

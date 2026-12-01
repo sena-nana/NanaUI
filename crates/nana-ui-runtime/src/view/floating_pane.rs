@@ -430,6 +430,7 @@ impl FloatingDragSurface {
     fn new(label: impl Into<Arc<str>>, sizing: DragSurfaceSizing) -> Self {
         let mut style = NodeStyle::default();
         let layout = Arc::make_mut(&mut style.layout);
+        layout.pointer_events = Some(PointerEventsSpec::Auto);
         match sizing {
             DragSurfaceSizing::FullBar => {
                 layout.width = Some(LengthSpec::Fill);
@@ -437,12 +438,10 @@ impl FloatingDragSurface {
             }
             DragSurfaceSizing::ShrinkWrap => {
                 layout.flex_shrink = Some(0.0);
-                layout.pointer_events = Some(PointerEventsSpec::Auto);
             }
             DragSurfaceSizing::FlexFill => {
                 layout.flex_grow = Some(1.0);
                 layout.min_width = Some(LengthSpec::Px(f32::default()));
-                layout.pointer_events = Some(PointerEventsSpec::Auto);
             }
         }
         layout.direction = Some(crate::FlexDirection::Row);
@@ -520,6 +519,8 @@ impl FloatingResizeHandle {
         }
         let layout = Arc::make_mut(&mut style.layout);
         layout.position = PositionSpec::Absolute;
+        layout.pointer_events = Some(PointerEventsSpec::Auto);
+        layout.z_index = Some(1);
         layout.cursor = Some(edge_cursor(edge));
         match edge {
             WindowResizeEdge::North => {
@@ -1202,6 +1203,7 @@ impl IntoView for FloatingPane {
                     .with_layout(|l| {
                         l.flex_grow = Some(1.0);
                         l.min_height = Some(LengthSpec::Px(f32::default()));
+                        l.pointer_events = Some(PointerEventsSpec::Auto);
                         if !chromeless {
                             l.overflow_x = OverflowSpec::Hidden;
                             l.overflow_y = OverflowSpec::Hidden;
@@ -1567,5 +1569,145 @@ mod tests {
         assert_eq!(cx.pointer_target(document, 404.0, 94.0), Some(trailing_id));
         assert_ne!(drag_surface, trailing_wrap);
         assert_eq!(cx.world().parent_id(trailing_id), Some(trailing_wrap));
+    }
+
+    #[test]
+    fn floating_pane_under_pointer_events_none_layer_drags_and_resizes_all_edges() {
+        use crate::HeadlessInput;
+        use nana_ui_input::PointerPhase;
+
+        let document = DocumentId::new(1).unwrap();
+        let mut cx = AppContext::new();
+        let initial = FloatingPaneRect::new(400.0, 200.0, 340.0, 280.0);
+        let rect = signal(initial);
+        let stage_ref = node_ref();
+        let s_ref = stage_ref;
+
+        let view = cx
+            .mount_view_root(document, move || {
+                let stage = widget(Stack::fill_column(0.0).hittable()).node_ref(s_ref);
+                let drag_tab = widget(Stack::row(0.0).with_layout(|l| {
+                    l.width = Some(LengthSpec::Px(110.0));
+                    l.height = Some(LengthSpec::Px(30.0));
+                }));
+                let trailing_btn = widget(Stack::row(0.0).hittable().with_layout(|l| {
+                    l.width = Some(LengthSpec::Px(32.0));
+                    l.height = Some(LengthSpec::Px(24.0));
+                }));
+                let pane = floating_pane(rect, text("Body"))
+                    .default_rect(initial)
+                    .viewport((1280.0, 800.0))
+                    .min_size(220.0, 180.0)
+                    .max_size(900.0, 640.0)
+                    .resize_edges(ResizeEdges::All)
+                    .resize_handle_insets(30.0, 0.0, 0.0, 0.0)
+                    .chromeless(true)
+                    .drag_preview_transform(true)
+                    .header_parts(drag_tab, trailing_btn)
+                    .header_fill_drag(true);
+                let host_layer = widget(Stack::column(0.0).with_layout(|l| {
+                    l.set_absolute_fill();
+                    l.pointer_events = Some(PointerEventsSpec::None);
+                }))
+                .children(pane);
+                widget(Stack::fill_column(0.0))
+                    .children((stage, host_layer))
+                    .into_any()
+            })
+            .unwrap();
+        cx.flush_reactive().unwrap();
+        cx.layout_document(document, LayoutViewport::new(1280.0, 800.0))
+            .unwrap();
+        cx.rebuild_hit_test(document);
+
+        let stage_id = stage_ref.get_untracked().unwrap();
+        let root_children = cx.world().node(view.roots()[0]).unwrap().children.clone();
+        let host_layer_id = root_children[1];
+        let pane_shell = cx.world().node(host_layer_id).unwrap().children[0];
+        let pane_children = cx.world().node(pane_shell).unwrap().children.clone();
+        assert_eq!(pane_children.len(), 10);
+
+        // Verify all 8 resize handles are hittable under the `PointerEventsSpec::None` wrapper layer.
+        let r = rect.get_untracked();
+        let probes = [
+            ("N", r.x + r.width * 0.5, r.y + 32.0),
+            ("S", r.x + r.width * 0.5, r.y + r.height - 2.0),
+            ("W", r.x + 2.0, r.y + r.height * 0.5),
+            ("E", r.x + r.width - 2.0, r.y + r.height * 0.5),
+            ("NW", r.x + 4.0, r.y + 34.0),
+            ("NE", r.x + r.width - 4.0, r.y + 34.0),
+            ("SW", r.x + 4.0, r.y + r.height - 4.0),
+            ("SE", r.x + r.width - 4.0, r.y + r.height - 4.0),
+        ];
+        for (name, px, py) in probes {
+            let hit = cx.pointer_target(document, px, py);
+            assert!(
+                hit.is_some() && hit != Some(stage_id),
+                "resize handle {name} at ({px},{py}) must be hittable under None layer (hit={hit:?})"
+            );
+        }
+
+        let mut input = HeadlessInput::bind(&mut cx, document);
+
+        // 1. Real drag-move via middle header gap.
+        let drag_x = r.x + 150.0;
+        let drag_y = r.y + 15.0;
+        input
+            .pointer(&mut cx, PointerPhase::Down, drag_x, drag_y)
+            .unwrap();
+        input
+            .pointer(&mut cx, PointerPhase::Move, drag_x - 80.0, drag_y - 40.0)
+            .unwrap();
+        input
+            .pointer(&mut cx, PointerPhase::Up, drag_x - 80.0, drag_y - 40.0)
+            .unwrap();
+        cx.flush_reactive().unwrap();
+        cx.layout_document(document, LayoutViewport::new(1280.0, 800.0))
+            .unwrap();
+        cx.rebuild_hit_test(document);
+        let moved = rect.get_untracked();
+        assert!((moved.x - 320.0).abs() < 0.5, "moved={moved:?}");
+        assert!((moved.y - 160.0).abs() < 0.5, "moved={moved:?}");
+
+        // Helper for dragging a point `(x0, y0)` by `(dx, dy)` using real `HeadlessInput`.
+        let mut drag_edge = |x0: f32, y0: f32, dx: f32, dy: f32| {
+            input.pointer(&mut cx, PointerPhase::Down, x0, y0).unwrap();
+            input
+                .pointer(&mut cx, PointerPhase::Move, x0 + dx * 0.5, y0 + dy * 0.5)
+                .unwrap();
+            input
+                .pointer(&mut cx, PointerPhase::Move, x0 + dx, y0 + dy)
+                .unwrap();
+            input
+                .pointer(&mut cx, PointerPhase::Up, x0 + dx, y0 + dy)
+                .unwrap();
+            cx.flush_reactive().unwrap();
+            cx.layout_document(document, LayoutViewport::new(1280.0, 800.0))
+                .unwrap();
+            cx.rebuild_hit_test(document);
+            rect.get_untracked()
+        };
+
+        // 2. Real West resize drag.
+        let r_w = drag_edge(moved.x + 2.0, moved.y + moved.height * 0.5, -60.0, 0.0);
+        assert!((r_w.width - 400.0).abs() < 0.5, "west resize={r_w:?}");
+        assert!((r_w.x - 260.0).abs() < 0.5, "west resize={r_w:?}");
+
+        // 3. Real East resize drag.
+        let r_e = drag_edge(r_w.x + r_w.width - 2.0, r_w.y + r_w.height * 0.5, 50.0, 0.0);
+        assert!((r_e.width - 450.0).abs() < 0.5, "east resize={r_e:?}");
+
+        // 4. Real North resize drag (at top inset = 30.0).
+        let r_n = drag_edge(r_e.x + r_e.width * 0.5, r_e.y + 32.0, 0.0, -30.0);
+        assert!((r_n.height - 310.0).abs() < 0.5, "north resize={r_n:?}");
+        assert!((r_n.y - 130.0).abs() < 0.5, "north resize={r_n:?}");
+
+        // 5. Real South + SouthEast resize drags.
+        let r_s = drag_edge(r_n.x + r_n.width * 0.5, r_n.y + r_n.height - 2.0, 0.0, 40.0);
+        assert!((r_s.height - 350.0).abs() < 0.5, "south resize={r_s:?}");
+
+        let r_se = drag_edge(r_s.x + r_s.width - 4.0, r_s.y + r_s.height - 4.0, 30.0, 20.0);
+        assert!((r_se.width - 480.0).abs() < 0.5, "se resize={r_se:?}");
+        assert!((r_se.height - 370.0).abs() < 0.5, "se resize={r_se:?}");
     }
 }
