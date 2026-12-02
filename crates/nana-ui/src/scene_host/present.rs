@@ -281,7 +281,7 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
             Ok(SurfaceFrame::Retry) => {
                 drop(recording);
                 self.defer_output_trace(id, crate::output::OutputTraceDeferral::SurfaceAcquire);
-                self.request_redraw(id);
+                self.request_redraw_urgent(id);
                 return;
             }
             Ok(SurfaceFrame::Skipped) => {

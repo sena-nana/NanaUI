@@ -224,6 +224,10 @@ impl HostedGpuSurface {
         self.profile
     }
 
+    pub(crate) fn present_mode(&self) -> crate::SurfacePresentMode {
+        crate::SurfacePresentMode::from_wgpu(self.configuration.present_mode)
+    }
+
     pub(crate) fn surface_info(
         &self,
         generation: nana_gpu::DeviceGeneration,

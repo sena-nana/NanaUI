@@ -217,6 +217,8 @@ impl WindowSessionBuilder {
             level: self.level,
             requested_level: self.requested_level,
             presented: std::cell::Cell::new(false),
+            last_presented_at: std::cell::Cell::new(None),
+            deferred_redraw_at: std::cell::Cell::new(None),
             mode: None,
             pending_fullscreen,
             native_controls_visible: true,

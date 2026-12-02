@@ -294,6 +294,7 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
         if self.next_wakeup().is_some_and(|deadline| now >= deadline) {
             self.wake(event_loop, now);
         }
+        self.flush_deferred_redraws(now);
         let frame_deadline = self.schedule_presentations(event_loop, now);
         // Last: routing and the frames above recorded what the IME should
         // show (a frame moves the caret it anchors to).
@@ -323,6 +324,7 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
             self.host_work_deadline,
             self.passthrough_forward_wakeup(),
             self.surface_handoff_wakeup(),
+            self.deferred_redraw_wakeup(),
             startup_latch,
         ]
         .into_iter()
@@ -724,6 +726,76 @@ pub(super) fn presentation_display_interval(max_rate: Option<NonZeroU32>) -> Dur
     Duration::from_secs(1) / hz.get()
 }
 
+const REDRAW_PACE_JITTER_MARGIN: Duration = Duration::from_micros(500);
+
+/// Minimum spacing between un-paced `request_redraw` presents for a surface.
+/// VSync swapchains without an explicit `max_frame_rate` cap rely on swapchain
+/// backpressure; non-VSync modes (`Mailbox`/`Immediate`/`AutoNoVsync`) are
+/// paced to the monitor refresh rate (or `max_frame_rate`, whichever is lower)
+/// so bursty inputs/dirty ticks never spin past display refresh.
+pub(super) fn min_present_interval(
+    present_mode: crate::SurfacePresentMode,
+    refresh_rate_millihertz: Option<u32>,
+    max_frame_rate: Option<NonZeroU32>,
+) -> Option<Duration> {
+    let vsync = matches!(
+        present_mode,
+        crate::SurfacePresentMode::Fifo
+            | crate::SurfacePresentMode::FifoRelaxed
+            | crate::SurfacePresentMode::AutoVsync
+    );
+    let effective_mhz = match (vsync, max_frame_rate) {
+        (true, None) => return None,
+        (true, Some(cap)) => cap.get().saturating_mul(1_000).max(1_000),
+        (false, Some(cap)) => {
+            let monitor_mhz = refresh_rate_millihertz.unwrap_or(60_000).clamp(24_000, 480_000);
+            monitor_mhz.min(cap.get().saturating_mul(1_000).max(1_000))
+        }
+        (false, None) => refresh_rate_millihertz.unwrap_or(60_000).clamp(24_000, 480_000),
+    };
+    let period_ns = 1_000_000_000_000_u64 / u64::from(effective_mhz.max(1));
+    let period = Duration::from_nanos(period_ns.max(1));
+    Some(
+        period
+            .saturating_sub(REDRAW_PACE_JITTER_MARGIN)
+            .max(Duration::from_millis(1)),
+    )
+}
+
+/// Returns `Some(earliest_deadline)` when a non-urgent redraw should wait
+/// before requesting another present after `last_presented_at`.
+pub(super) fn redraw_pace_deadline(
+    last_presented_at: Option<Instant>,
+    min_interval: Option<Duration>,
+    now: Instant,
+) -> Option<Instant> {
+    let (Some(last), Some(interval)) = (last_presented_at, min_interval) else {
+        return None;
+    };
+    let earliest = last + interval;
+    (now < earliest).then_some(earliest)
+}
+
+impl<Program: crate::RuntimeProgram> super::WindowManager<Program> {
+    fn flush_deferred_redraws(&self, now: Instant) {
+        for (&id, host) in &self.window_contexts {
+            if host.deferred_redraw_at.get().is_some_and(|due| now >= due) {
+                host.deferred_redraw_at.set(None);
+                if self.can_present(id) {
+                    host.surface.window().request_redraw();
+                }
+            }
+        }
+    }
+
+    fn deferred_redraw_wakeup(&self) -> Option<Instant> {
+        self.window_contexts
+            .values()
+            .filter_map(|host| host.deferred_redraw_at.get())
+            .min()
+    }
+}
+
 /// A continuous cadence held to `max_rate`. A one-shot deadline is the
 /// program's own and is served when due.
 pub(super) fn cap_frame_demand(demand: FrameDemand, max_rate: Option<NonZeroU32>) -> FrameDemand {
@@ -1095,6 +1167,70 @@ mod tests {
             super::window_present_demand(FrameDemand::OnDemand, true, false, rate(30)),
             FrameDemand::OnDemand,
             "a hidden window's compositor still drives no ticks"
+        );
+    }
+
+    #[test]
+    fn non_vsync_modes_pace_to_monitor_or_max_frame_rate_while_vsync_only_paces_when_capped() {
+        assert_eq!(
+            super::min_present_interval(crate::SurfacePresentMode::Fifo, Some(60_000), None),
+            None
+        );
+        assert_eq!(
+            super::min_present_interval(crate::SurfacePresentMode::AutoVsync, Some(144_000), None),
+            None
+        );
+
+        let mailbox_60 = super::min_present_interval(
+            crate::SurfacePresentMode::Mailbox,
+            Some(60_000),
+            None,
+        )
+        .expect("mailbox 60 Hz should pace");
+        assert!(mailbox_60 >= Duration::from_millis(15) && mailbox_60 <= Duration::from_millis(17));
+
+        let mailbox_144 = super::min_present_interval(
+            crate::SurfacePresentMode::Immediate,
+            Some(144_000),
+            None,
+        )
+        .expect("immediate 144 Hz should pace");
+        assert!(mailbox_144 >= Duration::from_millis(6) && mailbox_144 <= Duration::from_millis(7));
+
+        let capped_mailbox = super::min_present_interval(
+            crate::SurfacePresentMode::Mailbox,
+            Some(144_000),
+            rate(30),
+        )
+        .expect("capped mailbox should honor 30 Hz cap");
+        assert!(capped_mailbox >= Duration::from_millis(32));
+
+        let capped_vsync = super::min_present_interval(
+            crate::SurfacePresentMode::Fifo,
+            Some(144_000),
+            rate(30),
+        )
+        .expect("capped fifo should pace to 30 Hz");
+        assert!(capped_vsync >= Duration::from_millis(32));
+    }
+
+    #[test]
+    fn redraw_pace_deadline_defers_only_inside_min_interval() {
+        let now = Instant::now();
+        let interval = Some(Duration::from_millis(16));
+        assert_eq!(super::redraw_pace_deadline(None, interval, now), None);
+        assert_eq!(super::redraw_pace_deadline(Some(now), None, now), None);
+
+        let just_presented = now - Duration::from_millis(2);
+        assert_eq!(
+            super::redraw_pace_deadline(Some(just_presented), interval, now),
+            Some(just_presented + Duration::from_millis(16))
+        );
+
+        let settled = now - Duration::from_millis(20);
+        assert_eq!(
+            super::redraw_pace_deadline(Some(settled), interval, now),
+            None
         );
     }
 

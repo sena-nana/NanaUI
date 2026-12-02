@@ -59,6 +59,7 @@ pub struct WindowInteractionRegionConfig {
 struct RegionCacheKey {
     document: DocumentId,
     region_epoch: u64,
+    presentation_revision: u64,
     logical_size_bits: [u32; 2],
     scale_milli: u32,
     background: u8,
@@ -66,7 +67,12 @@ struct RegionCacheKey {
 }
 
 impl RegionCacheKey {
-    fn new(document: DocumentId, region_epoch: u64, config: WindowInteractionRegionConfig) -> Self {
+    fn new(
+        document: DocumentId,
+        region_epoch: u64,
+        presentation_revision: u64,
+        config: WindowInteractionRegionConfig,
+    ) -> Self {
         let scale_milli = if config.scale_factor.is_finite() && config.scale_factor > 0.0 {
             (config.scale_factor * 1000.0).round() as u32
         } else {
@@ -75,6 +81,7 @@ impl RegionCacheKey {
         Self {
             document,
             region_epoch,
+            presentation_revision,
             logical_size_bits: [
                 config.logical_size.0.to_bits(),
                 config.logical_size.1.to_bits(),
@@ -113,13 +120,31 @@ impl WindowInteractionRegionBuilder {
         document: DocumentId,
         config: WindowInteractionRegionConfig,
     ) -> Option<&InputRegionSnapshot> {
-        let motion_active = world.has_compositor_transform_overlay_for(document);
-        let key = RegionCacheKey::new(document, world.input_region_epoch(), config);
-        if !motion_active && self.last_key == Some(key) {
+        let has_transform_overlay = world.has_compositor_transform_overlay_for(document);
+        let transform_animating =
+            has_transform_overlay && world.has_running_compositor_transform_overlay_for(document);
+        let presentation_revision = if has_transform_overlay {
+            world.presentation_revision()
+        } else {
+            0
+        };
+        let key = RegionCacheKey::new(
+            document,
+            world.input_region_epoch(),
+            presentation_revision,
+            config,
+        );
+        if !transform_animating && self.last_key == Some(key) {
             return None;
         }
         self.revision = self.revision.wrapping_add(1);
-        let snapshot = build_snapshot(self.revision, world, document, config, motion_active);
+        let snapshot = build_snapshot(
+            self.revision,
+            world,
+            document,
+            config,
+            has_transform_overlay,
+        );
         metric!(
             nana_diagnostics::framework::window::INTERACTION_INPUT_REGION_REVISION,
             self.revision
@@ -136,7 +161,7 @@ impl WindowInteractionRegionBuilder {
             nana_diagnostics::framework::window::INTERACTION_INPUT_REGION_MERGED_RECTS,
             snapshot.rects.len() as u64
         );
-        self.last_key = if motion_active { None } else { Some(key) };
+        self.last_key = if transform_animating { None } else { Some(key) };
         self.last_snapshot = snapshot;
         Some(&self.last_snapshot)
     }
@@ -1680,5 +1705,81 @@ mod tests {
         );
         // Body remains Client.
         assert_eq!(snap.classify(200.0, 150.0), NativeHitTestClass::Client);
+    }
+
+    #[test]
+    fn settled_forwards_transform_overlay_builds_once_then_hits_cache() {
+        let mut world = UiWorld::new();
+        let d = doc();
+        let (root, title_layer) = (nid(1), nid(2));
+
+        let mut q = MutationQueue::new();
+        add_box(
+            &mut q,
+            d,
+            root,
+            None,
+            rect_box(0.0, 0.0, 800.0, 600.0),
+            false,
+            NodeStyle::default(),
+        );
+        let mut drag_style = NodeStyle::default();
+        Arc::make_mut(&mut drag_style.layout).hit_test = Some(HitTestBehavior::Drag);
+        add_box(
+            &mut q,
+            d,
+            title_layer,
+            Some(root),
+            rect_box(0.0, 10.0, 600.0, 44.0),
+            true,
+            drag_style,
+        );
+        world.commit(q).unwrap();
+        sync_world(&mut world, d);
+
+        let cfg = WindowInteractionRegionConfig {
+            logical_size: (800.0, 600.0),
+            scale_factor: 1.0,
+            background: InputRegionBackground::TransparentForward,
+            resize_border_thickness: 0.0,
+        };
+        let mut builder = WindowInteractionRegionBuilder::default();
+        assert!(builder.update(&world, d, cfg).is_some());
+
+        // Active Transform animation invalidates every frame while running.
+        let shifted = PaintTransform {
+            f: 10.0,
+            ..PaintTransform::IDENTITY
+        };
+        let mut shift_q = MutationQueue::new();
+        shift_q
+            .node(title_layer, Duration::from_millis(0))
+            .transition()
+            .transform(shifted)
+            .duration(Duration::from_millis(100))
+            .start();
+        world.commit(shift_q).unwrap();
+        world.advance_animations(Duration::from_millis(50));
+        sync_world(&mut world, d);
+        assert!(
+            builder.update(&world, d, cfg).is_some(),
+            "rebuilds while transform overlay is running"
+        );
+        assert!(
+            builder.update(&world, d, cfg).is_some(),
+            "running animation does not populate cache"
+        );
+
+        // Once settled (FillMode::Forwards), builds once with final transform then caches.
+        world.advance_animations(Duration::from_millis(200));
+        sync_world(&mut world, d);
+        let settled = builder
+            .update(&world, d, cfg)
+            .expect("first settled build refreshes region");
+        assert_eq!(settled.classify(300.0, 50.0), NativeHitTestClass::Drag);
+        assert!(
+            builder.update(&world, d, cfg).is_none(),
+            "settled forwards transform overlay should hit cache on idle frames"
+        );
     }
 }

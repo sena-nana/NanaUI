@@ -1224,7 +1224,7 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
         startup_event(StartupMark::TakeoverRequested, at);
         self.startup
             .publish(|status| status.timeline.takeover_requested = Some(at));
-        self.request_redraw(WindowId::PRIMARY);
+        self.request_redraw_urgent(WindowId::PRIMARY);
     }
 
     /// The device was replaced. A Windows handoff waiting for the old queue

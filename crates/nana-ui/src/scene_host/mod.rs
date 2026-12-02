@@ -168,6 +168,8 @@ struct WindowContext {
     level: WindowLevel,
     requested_level: WindowLevel,
     presented: std::cell::Cell<bool>,
+    last_presented_at: std::cell::Cell<Option<Instant>>,
+    deferred_redraw_at: std::cell::Cell<Option<Instant>>,
     mode: Option<WindowModeState>,
     pending_fullscreen: Option<FullscreenRequest>,
     native_controls_visible: bool,

@@ -310,8 +310,40 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
     }
 
     pub(super) fn request_redraw(&self, id: WindowId) {
-        if let Some(window) = self.window(id) {
-            window.request_redraw();
+        let Some(host) = self.window_contexts.get(&id) else {
+            return;
+        };
+        let min_interval = crate::scene_host::schedule::min_present_interval(
+            host.surface.present_mode(),
+            host.surface
+                .window()
+                .current_monitor()
+                .and_then(|monitor| monitor.current_video_mode())
+                .and_then(|mode| mode.refresh_rate_millihertz())
+                .map(std::num::NonZeroU32::get),
+            self.program.max_frame_rate(id),
+        );
+        let now = Instant::now();
+        if let Some(deadline) = crate::scene_host::schedule::redraw_pace_deadline(
+            host.last_presented_at.get(),
+            min_interval,
+            now,
+        ) {
+            let earlier = host
+                .deferred_redraw_at
+                .get()
+                .map_or(deadline, |existing| existing.min(deadline));
+            host.deferred_redraw_at.set(Some(earlier));
+            return;
+        }
+        host.deferred_redraw_at.set(None);
+        host.surface.window().request_redraw();
+    }
+
+    pub(super) fn request_redraw_urgent(&self, id: WindowId) {
+        if let Some(host) = self.window_contexts.get(&id) {
+            host.deferred_redraw_at.set(None);
+            host.surface.window().request_redraw();
         }
     }
 

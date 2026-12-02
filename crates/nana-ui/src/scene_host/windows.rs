@@ -205,7 +205,7 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
                 // The cached geometry is now current, so the native resize that
                 // follows will not request this frame itself.
                 if self.sync_geometry(id) {
-                    self.request_redraw(id);
+                    self.request_redraw_urgent(id);
                 }
                 let update = self.program.window_event(
                     WindowEvent::Resized {
@@ -1428,11 +1428,13 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
     }
 
     pub(super) fn note_window_presented(&self, id: WindowId) {
-        if let Some(host) = self.window_contexts.get(&id)
-            && !host.presented.replace(true)
-        {
-            self.sync_auxiliary_window(id);
-            self.sync_auxiliaries_of(id);
+        if let Some(host) = self.window_contexts.get(&id) {
+            host.last_presented_at.set(Some(Instant::now()));
+            host.deferred_redraw_at.set(None);
+            if !host.presented.replace(true) {
+                self.sync_auxiliary_window(id);
+                self.sync_auxiliaries_of(id);
+            }
         }
     }
     pub(super) fn move_window(&self, id: WindowId, position: (f32, f32)) {
@@ -1809,7 +1811,7 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
             // A new presentation starts with nothing recorded, and the
             // effective material decides between native and companion.
             self.apply_window_shadow(id);
-            self.request_redraw(id);
+            self.request_redraw_urgent(id);
         }
         Ok(())
     }
@@ -2034,7 +2036,7 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
                 .program
                 .window_event(WindowEvent::Resized { id, geometry }, &self.context_for(id));
             self.apply_update(event_loop, update, None);
-            self.request_redraw(id);
+            self.request_redraw_urgent(id);
         }
     }
     pub(super) fn size_move_active(&self, id: WindowId) -> bool {
@@ -2915,7 +2917,7 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
                 // Frames were deferred while hidden; a shown window repaints
                 // without relying on the program to request it.
                 if visible {
-                    self.request_redraw(id);
+                    self.request_redraw_urgent(id);
                 } else {
                     self.hide_pointer_presence(event_loop, id);
                     self.reset_forward_passthrough_if_needed(event_loop, id);

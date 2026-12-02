@@ -315,7 +315,7 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
                     self.forward_window_event(event_loop, id, &event);
                 }
                 if geometry_changed && !native_live_resize {
-                    self.request_redraw(id);
+                    self.request_redraw_urgent(id);
                 }
             }
             WinitWindowEvent::Occluded(occluded) => {
@@ -340,7 +340,7 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
                 } else {
                     self.occluded.remove(&id);
                     self.refresh_surface_hdr_info(id);
-                    self.request_redraw(id);
+                    self.request_redraw_urgent(id);
                 }
                 self.forward_window_event(event_loop, id, &event);
                 self.sync_window_mode(event_loop, id);

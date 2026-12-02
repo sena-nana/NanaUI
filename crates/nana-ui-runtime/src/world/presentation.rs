@@ -528,6 +528,24 @@ impl UiWorld {
         contains
     }
 
+    pub(super) fn presentation_revision(&self) -> u64 {
+        self.motion.presentation.revision()
+    }
+
+    pub(super) fn has_running_compositor_transform_overlay_for(&self, document: DocumentId) -> bool {
+        if !self.has_compositor_transform_overlay_for(document) {
+            return false;
+        }
+        self.motion.presentation.overlays().any(|overlay| {
+            overlay.track.property == AnimatableProperty::Transform
+                && !nana_ui_core::evaluate_track(&overlay.track, self.motion.animation_now)
+                    .finished
+                && StableNodeId::new(overlay.track.target.get())
+                    .and_then(|id| self.document_of(id))
+                    == Some(document)
+        })
+    }
+
     pub(super) fn sampled_compositor_transform(&self, id: StableNodeId) -> Option<PaintTransform> {
         match self.sample_compositor_presentation(id, AnimatableProperty::Transform)? {
             MotionValue::Transform(transform) => Some(transform),
