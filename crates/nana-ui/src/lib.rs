@@ -68,6 +68,12 @@ pub use windows_composition::{
     WindowsComposition, WindowsCompositionError, WindowsCompositionRect, WindowsCompositionTree,
     WindowsCompositionWork, WindowsNativeVisual,
 };
+#[cfg(all(feature = "hosted", target_os = "windows"))]
+mod windows_native_surface;
+#[cfg(all(feature = "hosted", target_os = "windows"))]
+pub use windows_native_surface::{
+    NativeSurfaceError, WindowsNativeSurface, WindowsNativeSurfaceFrame,
+};
 #[cfg(feature = "hosted")]
 mod application;
 mod application_builder;

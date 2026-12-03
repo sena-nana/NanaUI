@@ -36,6 +36,18 @@ impl SurfacePresentMode {
             wgpu::PresentMode::Mailbox => Self::Mailbox,
         }
     }
+
+    #[cfg(target_os = "windows")]
+    pub(crate) fn to_wgpu(self) -> wgpu::PresentMode {
+        match self {
+            Self::AutoVsync => wgpu::PresentMode::AutoVsync,
+            Self::AutoNoVsync => wgpu::PresentMode::AutoNoVsync,
+            Self::Fifo => wgpu::PresentMode::Fifo,
+            Self::FifoRelaxed => wgpu::PresentMode::FifoRelaxed,
+            Self::Immediate => wgpu::PresentMode::Immediate,
+            Self::Mailbox => wgpu::PresentMode::Mailbox,
+        }
+    }
 }
 
 /// An explicit host-thread query of the configured surface and its display.

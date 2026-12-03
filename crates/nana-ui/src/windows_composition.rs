@@ -9,7 +9,8 @@ use std::sync::Arc;
 use windows::Win32::Foundation::HWND;
 use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
 use windows::Win32::Graphics::DirectComposition::{
-    DCompositionCreateDevice, IDCompositionDevice, IDCompositionTarget, IDCompositionVisual,
+    DCompositionCreateDevice, IDCompositionDevice, IDCompositionRectangleClip, IDCompositionTarget,
+    IDCompositionVisual,
 };
 use windows::Win32::Graphics::Dxgi::IDXGIDevice;
 use windows::core::Interface;
@@ -275,6 +276,8 @@ impl WindowsComposition {
 struct VisualState {
     bounds: WindowsCompositionRect,
     clip: Option<WindowsCompositionRect>,
+    corner_radius: f32,
+    rect_clip: Option<IDCompositionRectangleClip>,
     visible: bool,
     removed: bool,
 }
@@ -331,12 +334,36 @@ impl WindowsNativeVisual {
         unsafe {
             self.inner.container.SetOffsetX2(bounds.x)?;
             self.inner.container.SetOffsetY2(bounds.y)?;
-            self.inner.container.SetClip2(&rect)?;
         }
+        apply_visual_clip(&self.inner.tree, &self.inner.container, &mut state, rect)?;
         self.inner.tree.touch();
         state.bounds = bounds;
         state.clip = clip;
         Ok(())
+    }
+    /// Sets a uniform rounded-corner clip (in physical pixels) on this visual's
+    /// container. Passing `0.0` restores the plain rectangular clip.
+    pub fn set_corner_radius(&self, radius: f32) -> Result<(), WindowsCompositionError> {
+        if !radius.is_finite() || radius < 0.0 {
+            return Err(WindowsCompositionError::InvalidGeometry);
+        }
+        let mut state = self.inner.state.borrow_mut();
+        if state.removed {
+            return Err(WindowsCompositionError::Removed);
+        }
+        if (state.corner_radius - radius).abs() < 1.0e-3 {
+            return Ok(());
+        }
+        let rect = local_clip(state.bounds, state.clip, state.visible)?;
+        state.corner_radius = radius;
+        apply_visual_clip(&self.inner.tree, &self.inner.container, &mut state, rect)?;
+        self.inner.tree.touch();
+        Ok(())
+    }
+    /// Marks this visual's composition tree dirty so the host's next per-frame
+    /// commit publishes content attached externally (e.g. via `SetContent`).
+    pub fn mark_content_changed(&self) {
+        self.inner.tree.touch();
     }
     pub fn set_visible(&self, visible: bool) -> Result<(), WindowsCompositionError> {
         let mut state = self.inner.state.borrow_mut();
@@ -347,11 +374,9 @@ impl WindowsNativeVisual {
             return Ok(());
         }
         let rect = local_clip(state.bounds, state.clip, visible)?;
-        unsafe {
-            self.inner.container.SetClip2(&rect)?;
-        }
-        self.inner.tree.touch();
         state.visible = visible;
+        apply_visual_clip(&self.inner.tree, &self.inner.container, &mut state, rect)?;
+        self.inner.tree.touch();
         Ok(())
     }
     /// Detaches from the pending tree. Idempotent; the host's frame commit
@@ -370,6 +395,57 @@ impl WindowsNativeVisual {
         }
         Ok(())
     }
+}
+
+fn clamped_corner_radius(rect: D2D_RECT_F, radius: f32) -> f32 {
+    if !radius.is_finite() || radius <= 0.0 {
+        return 0.0;
+    }
+    let width = (rect.right - rect.left).max(0.0);
+    let height = (rect.bottom - rect.top).max(0.0);
+    radius.min(width.min(height) * 0.5)
+}
+
+fn apply_visual_clip(
+    tree: &CompositionTree,
+    container: &IDCompositionVisual,
+    state: &mut VisualState,
+    rect: D2D_RECT_F,
+) -> Result<(), WindowsCompositionError> {
+    let radius = if state.visible {
+        clamped_corner_radius(rect, state.corner_radius)
+    } else {
+        0.0
+    };
+    if radius > 0.0 {
+        let rect_clip = match &state.rect_clip {
+            Some(existing) => existing,
+            None => {
+                let created = unsafe { tree.device.CreateRectangleClip()? };
+                state.rect_clip.insert(created)
+            }
+        };
+        unsafe {
+            rect_clip.SetLeft2(rect.left)?;
+            rect_clip.SetTop2(rect.top)?;
+            rect_clip.SetRight2(rect.right)?;
+            rect_clip.SetBottom2(rect.bottom)?;
+            rect_clip.SetTopLeftRadiusX2(radius)?;
+            rect_clip.SetTopLeftRadiusY2(radius)?;
+            rect_clip.SetTopRightRadiusX2(radius)?;
+            rect_clip.SetTopRightRadiusY2(radius)?;
+            rect_clip.SetBottomLeftRadiusX2(radius)?;
+            rect_clip.SetBottomLeftRadiusY2(radius)?;
+            rect_clip.SetBottomRightRadiusX2(radius)?;
+            rect_clip.SetBottomRightRadiusY2(radius)?;
+            container.SetClip(rect_clip)?;
+        }
+    } else {
+        unsafe {
+            container.SetClip2(&rect)?;
+        }
+    }
+    Ok(())
 }
 
 fn local_clip(
@@ -452,5 +528,19 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn clamped_corner_radius_caps_at_half_shortest_edge() {
+        let rect = D2D_RECT_F {
+            left: 10.0,
+            top: 20.0,
+            right: 50.0,
+            bottom: 40.0,
+        };
+        assert_eq!(clamped_corner_radius(rect, 6.0), 6.0);
+        assert_eq!(clamped_corner_radius(rect, 18.0), 10.0);
+        assert_eq!(clamped_corner_radius(rect, 0.0), 0.0);
+        assert_eq!(clamped_corner_radius(rect, f32::NAN), 0.0);
     }
 }

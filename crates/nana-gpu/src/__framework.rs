@@ -70,6 +70,17 @@ pub fn queue(gpu: &GpuContext) -> &wgpu::Queue {
     &gpu.inner.queue
 }
 
+/// Serialize a queue-level operation (such as DXGI surface configure or
+/// present on a shared DX12 command queue) against `gpu`'s submission order.
+pub fn with_submission_lock<R>(gpu: &GpuContext, f: impl FnOnce() -> R) -> R {
+    let _order = gpu
+        .inner
+        .submission_order
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    f()
+}
+
 /// Record a loss reported outside WGPU's callback (an embedder's own
 /// notification).
 pub fn mark_lost(gpu: &GpuContext, report: GpuDeviceLost) {

@@ -923,6 +923,10 @@ impl HostedGpuShared {
     pub fn gpu(&self) -> &GpuContext {
         &self.gpu
     }
+    #[cfg(target_os = "windows")]
+    pub(crate) fn wgpu_instance(&self) -> &wgpu::Instance {
+        &self.instance
+    }
     /// The adapters that could present the window when this device was
     /// created, and which one it runs on.
     pub fn adapter_selection(&self) -> Arc<GpuAdapterSelection> {

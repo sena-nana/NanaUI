@@ -389,7 +389,7 @@ pub(super) fn program_context<Message: Send + 'static>(
     appearance: Option<nana_ui_platform::SystemAppearance>,
     startup: &crate::StartupHandle,
 ) -> RuntimeProgramContext<Message> {
-    RuntimeProgramContext::new(
+    let context = RuntimeProgramContext::new(
         id,
         geometry,
         graphics.gpu().clone(),
@@ -404,7 +404,10 @@ pub(super) fn program_context<Message: Send + 'static>(
         appearance,
         startup.clone(),
     )
-    .with_gpu_adapters(graphics.adapter_selection())
+    .with_gpu_adapters(graphics.adapter_selection());
+    #[cfg(target_os = "windows")]
+    let context = context.with_windows_surface_instance(graphics.wgpu_instance().clone());
+    context
 }
 
 pub(super) fn accessibility_snapshot<Program: RuntimeProgram>(

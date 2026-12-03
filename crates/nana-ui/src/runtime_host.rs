@@ -57,6 +57,8 @@ pub struct RuntimeProgramContext<Message: Send + 'static> {
     startup: crate::StartupHandle,
     gpu_adapters: Arc<crate::GpuAdapterSelection>,
     notifications: Option<nana_window::NotificationHost>,
+    #[cfg(target_os = "windows")]
+    wgpu_instance: Option<wgpu::Instance>,
 }
 
 // Cloning host handles never clones a message. A derived implementation would
@@ -85,6 +87,8 @@ impl<Message: Send + 'static> Clone for RuntimeProgramContext<Message> {
             startup: self.startup.clone(),
             gpu_adapters: Arc::clone(&self.gpu_adapters),
             notifications: self.notifications.clone(),
+            #[cfg(target_os = "windows")]
+            wgpu_instance: self.wgpu_instance.clone(),
         }
     }
 }
@@ -127,7 +131,15 @@ impl<Message: Send + 'static> RuntimeProgramContext<Message> {
             startup,
             gpu_adapters: Arc::default(),
             notifications: None,
+            #[cfg(target_os = "windows")]
+            wgpu_instance: None,
         }
+    }
+
+    #[cfg(target_os = "windows")]
+    pub(crate) fn with_windows_surface_instance(mut self, instance: wgpu::Instance) -> Self {
+        self.wgpu_instance = Some(instance);
+        self
     }
 
     pub(crate) fn with_reduced_motion(mut self, reduced: bool) -> Self {
@@ -277,6 +289,21 @@ impl<Message: Send + 'static> RuntimeProgramContext<Message> {
 
     pub fn gpu(&self) -> &GpuContext {
         &self.gpu
+    }
+
+    /// Creates a DirectComposition DXGI swapchain surface bound to `visual`
+    /// using the host's shared WGPU instance and GPU context.
+    ///
+    /// Available on hosted Windows windows backed by `WindowSurfaceTarget::Composition`.
+    #[cfg(target_os = "windows")]
+    pub fn create_windows_native_surface(
+        &self,
+        visual: &crate::WindowsNativeVisual,
+    ) -> Result<crate::WindowsNativeSurface, String> {
+        let Some(instance) = self.wgpu_instance.as_ref() else {
+            return Err("native composition surface requires a hosted GPU instance".into());
+        };
+        crate::WindowsNativeSurface::create(instance, self.gpu.clone(), visual)
     }
 
     /// The adapters that could present the primary window when [`Self::gpu`]
