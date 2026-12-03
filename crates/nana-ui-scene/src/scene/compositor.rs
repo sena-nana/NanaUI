@@ -388,6 +388,7 @@ impl UiScene {
             layer.surface_generation = generation;
         }
         self.epochs.presentation = self.epochs.presentation.wrapping_add(1);
+        self.damage_history.invalidate_full();
     }
 
     /// Bind compositor overlays from B's presentation store. Does not rebuild
@@ -422,6 +423,7 @@ impl UiScene {
             || self.gpu_payload_live.values().any(|until| ended(*until))
         {
             self.epochs.presentation = self.epochs.presentation.wrapping_add(1);
+            self.damage_history.invalidate_full();
         }
         self.present_inline_objects(now);
         self.compositor.last_promoted = 0;
@@ -719,6 +721,7 @@ impl UiScene {
         if changed {
             self.epochs.attribute = self.epochs.attribute.wrapping_add(1);
             self.epochs.presentation = self.epochs.presentation.wrapping_add(1);
+            self.damage_history.invalidate_full();
             carried.projection = None;
         }
         if extended_before != self.compositor.presents_extended_filter() {

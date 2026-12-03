@@ -129,6 +129,10 @@ fn transform_bounds(bounds: Bounds, affine: AffineTransform) -> Option<Bounds> {
 pub(super) fn transform(bounds: SceneRect, affine: AffineTransform) -> Option<SceneRect> {
     transform_bounds(Bounds::from_rect(bounds), affine).map(Bounds::to_rect)
 }
+
+pub(super) fn exact_primitive_rect(scene: &UiScene, id: PrimitiveId) -> Option<SceneRect> {
+    primitive_bounds(scene, id).map(Bounds::to_rect)
+}
 fn primitive_bounds(scene: &UiScene, id: PrimitiveId) -> Option<Bounds> {
     let primitive = scene.primitive(id)?;
     // The geometry is in its node's coordinates: put at its origin, then
@@ -528,6 +532,97 @@ impl VisibilityIndex {
     /// has no bounds to move.
     pub(super) fn paints_under(&self, root: StableNodeId) -> bool {
         self.descendants.contains_key(&root)
+    }
+
+    fn leaf_bounds(&self, offset: usize) -> Option<Bounds> {
+        let at = self.leaf + offset;
+        let mut bounds = self.bounds.get(at).copied().flatten()?;
+        let mut ancestor = at >> 1;
+        while ancestor >= 1 {
+            let shift = self.shifts[ancestor];
+            if shift != [0.0, 0.0] {
+                bounds = bounds.translated(shift);
+            }
+            ancestor >>= 1;
+        }
+        Some(bounds)
+    }
+
+    fn query_range_bounds(
+        &self,
+        at: usize,
+        start: usize,
+        end: usize,
+        range: &std::ops::Range<usize>,
+        pending_shift: [f32; 2],
+    ) -> Option<Bounds> {
+        if start >= range.start && end <= range.end {
+            let bounds = self.bounds[at]?;
+            return Some(if pending_shift != [0.0, 0.0] {
+                bounds.translated(pending_shift)
+            } else {
+                bounds
+            });
+        }
+        let next_shift = [
+            pending_shift[0] + self.shifts[at][0],
+            pending_shift[1] + self.shifts[at][1],
+        ];
+        let mid = (start + end) / 2;
+        let left_hit = range.start < mid;
+        let right_hit = range.end > mid;
+        match (left_hit, right_hit) {
+            (true, false) => self.query_range_bounds(at * 2, start, mid, range, next_shift),
+            (false, true) => self.query_range_bounds(at * 2 + 1, mid, end, range, next_shift),
+            (true, true) => {
+                let left = self.query_range_bounds(at * 2, start, mid, range, next_shift)?;
+                let right = self.query_range_bounds(at * 2 + 1, mid, end, range, next_shift)?;
+                union(Some(left), Some(right))
+            }
+            (false, false) => unreachable!("empty visibility range query"),
+        }
+    }
+
+    /// Exact expanded world-space AABB of all primitives owned by `id`, or
+    /// `None` if any primitive of `id` lacks exact bounds. Returns an empty
+    /// rect when `id` paints no primitives.
+    pub(super) fn node_bounds(&self, id: StableNodeId) -> Option<SceneRect> {
+        let Some(slots) = self.nodes.get(&id) else {
+            return Some(super::damage::EMPTY_SCENE_RECT);
+        };
+        let mut combined = super::damage::EMPTY_SCENE_RECT;
+        match slots {
+            NodeSlots::One(offset, _) => {
+                combined =
+                    super::damage::union_scene_rect(combined, self.leaf_bounds(*offset)?.to_rect());
+            }
+            NodeSlots::Many(list) => {
+                for &(offset, _) in list {
+                    combined = super::damage::union_scene_rect(
+                        combined,
+                        self.leaf_bounds(offset)?.to_rect(),
+                    );
+                }
+            }
+        }
+        Some(combined)
+    }
+
+    /// Exact expanded world-space AABB of `root` and every non-fixed
+    /// descendant tracked under `root`, or `None` if any leaf lacks exact
+    /// bounds.
+    pub(super) fn subtree_bounds(&self, root: StableNodeId) -> Option<SceneRect> {
+        let mut combined = self.node_bounds(root)?;
+        if let Some(ranges) = self.descendants.get(&root) {
+            for range in ranges {
+                if range.is_empty() {
+                    continue;
+                }
+                let bounds = self.query_range_bounds(1, 0, self.leaf, range, [0.0, 0.0])?;
+                combined = super::damage::union_scene_rect(combined, bounds.to_rect());
+            }
+        }
+        Some(combined)
     }
 
     pub(super) fn translate_subtree(&mut self, root: StableNodeId, offset: [f32; 2]) {

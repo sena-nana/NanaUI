@@ -120,6 +120,7 @@ impl UiScene {
         if moved {
             // Painters key what they recorded on the instance.
             self.instance = next_scene_instance();
+            self.damage_history.invalidate_full();
         }
     }
 

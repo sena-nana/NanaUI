@@ -11,6 +11,7 @@ mod buffer_upload;
 mod chart;
 mod clip;
 mod color;
+pub(crate) mod damage;
 mod dest;
 mod frame_plan;
 pub(crate) mod host_texture;
@@ -708,6 +709,29 @@ struct PaintedDest {
     text_aa: Option<SubpixelOrder>,
 }
 
+/// Target configuration tuple that must match for `dest.color` to remain a
+/// valid base for incremental partial-damage repaint across in-place `UiScene`
+/// mutations on the same stream.
+#[derive(Clone, Copy, PartialEq)]
+struct RetainedDestKey {
+    stream_id: u64,
+    presentation_epoch: u64,
+    presentation: ScenePresentationProfile,
+    viewport: ScenePaintViewport,
+    size: [u32; 2],
+    alpha: AlphaEncoding,
+    text_aa: Option<SubpixelOrder>,
+}
+
+/// Lightweight metadata recorded when command 0 (at group depth 0) begins with
+/// a pure opaque solid-color `Quad` that can fold into the root clear pass.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct OpaqueCoverQuad {
+    covered_rect: PhysicalRect,
+    linear_color: [f32; 4],
+    quad_index: u32,
+}
+
 /// Host-owned identity for a window or offscreen presentation target.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct RenderTargetId(pub u64);
@@ -752,6 +776,7 @@ struct EncodeScratch {
     encode_stack: Vec<GroupFrame>,
     encode_layer_ready: Vec<bool>,
     max_group_depth: usize,
+    opaque_cover_quad: Option<OpaqueCoverQuad>,
 }
 
 impl EncodeScratch {
@@ -763,6 +788,7 @@ impl EncodeScratch {
         self.painter_layers.clear();
         self.batching.clear();
         self.max_group_depth = 0;
+        self.opaque_cover_quad = None;
     }
 }
 
@@ -770,6 +796,7 @@ struct BatchView<'a> {
     commands: &'a [DrawCommand],
     max_group_depth: usize,
     group_slots: &'a [dest::GroupSlot],
+    opaque_cover_quad: Option<OpaqueCoverQuad>,
 }
 
 /// What a [`PipelineSet`] is compiled for: the working format, and whether
@@ -805,6 +832,7 @@ struct PipelineSet {
 
 struct PreparedBatch {
     key: PaintedDest,
+    stream_id: u64,
     resources: Vec<TextureBindingKey>,
     renderers: Vec<(usize, u64)>,
     image_revision: u64,
@@ -812,6 +840,7 @@ struct PreparedBatch {
     max_group_depth: usize,
     group_slots: Vec<dest::GroupSlot>,
     group_extents: Vec<GroupExtent>,
+    opaque_cover_quad: Option<OpaqueCoverQuad>,
     /// Text instances name atlas rectangles. Reusing them after the atlas has
     /// evicted or relocated a glyph would sample whatever now owns that
     /// rectangle, so a changed epoch forces the batch to be rebuilt.
@@ -1363,10 +1392,64 @@ impl SceneWgpuPainter {
         self.core.last_frame_used_partial_damage
     }
 
+    /// Synchronizes `last_scene_rev` and `last_slot_revs` and returns the
+    /// conservative physical-pixel damage rectangle (`UiScene::damage_since` ∪
+    /// `HostTextureRegistry::slot_damage_since`, propagated across top-level
+    /// `Backdrop` passes) when `target_id` holds a stream-matching cached batch
+    /// eligible for partial-damage incremental repaint.
+    #[allow(clippy::too_many_arguments)]
+    #[cfg(any(test, feature = "hosted"))]
+    pub(crate) fn frame_damage_for_scene(
+        &self,
+        target_id: Option<RenderTargetId>,
+        scene: &UiScene,
+        viewport: ScenePaintViewport,
+        presentation: ScenePresentationProfile,
+        host_textures: Option<&HostTextureRegistry>,
+        last_scene_rev: &mut u64,
+        last_slot_revs: &mut std::collections::HashMap<nana_ui_runtime::TextureSlotName, u64>,
+    ) -> Option<PhysicalRect> {
+        let prev_scene_rev = *last_scene_rev;
+        *last_scene_rev = scene.damage_revision();
+        let state = self.targets.get(&target_id.unwrap_or(DEFAULT_TARGET_ID))?;
+        let batch = state.cache.prepared_batch.as_ref()?;
+        let stream_matches = batch.stream_id == scene.scene_stream_id()
+            && batch.key.presentation_epoch == scene.presentation_epoch()
+            && batch.key.viewport == viewport
+            && batch.key.presentation == presentation
+            && batch.image_revision == self.core.image_revision
+            && batch.text_placement_epoch == self.core.text.placement_epoch()
+            && !state.text.order_settle_due()
+            && !scene
+                .motion_gpu_descriptors()
+                .iter()
+                .any(|descriptor| descriptor.is_live())
+            && !scene.glyph_presentation_live()
+            && !scene.gpu_payload_live();
+        if !stream_matches {
+            damage::snapshot_host_texture_revisions(&batch.commands, host_textures, last_slot_revs);
+            return None;
+        }
+        damage::compute_raw_incremental_damage(
+            scene,
+            batch.stream_id,
+            prev_scene_rev,
+            viewport,
+            batch.key.size,
+            &batch.commands,
+            &batch.group_slots,
+            &state.backdrop,
+            host_textures,
+            last_slot_revs,
+            true,
+        )
+    }
+
     /// Synchronizes `last_slot_revs` to current `host_textures` damage revisions
     /// and returns the union of mapped physical-pixel damage rectangles when
     /// `target_id` holds a matching cached batch eligible for partial-damage
     /// incremental repaint.
+    #[cfg(test)]
     pub(crate) fn host_texture_damage_for_cached_scene(
         &self,
         target_id: Option<RenderTargetId>,
@@ -1378,137 +1461,61 @@ impl SceneWgpuPainter {
     ) -> Option<PhysicalRect> {
         let state = self.targets.get(&target_id.unwrap_or(DEFAULT_TARGET_ID))?;
         let batch = state.cache.prepared_batch.as_ref()?;
-        let registry = host_textures?;
-        let mut eligible = batch.key.instance == scene.instance_id()
-            && batch.key.presentation_epoch == scene.presentation_epoch()
-            && batch.key.viewport == viewport
-            && batch.key.presentation == presentation
-            && batch.image_revision == self.core.image_revision
-            && batch.text_placement_epoch == self.core.text.placement_epoch()
-            && !state.text.order_settle_due()
-            && batch.group_slots.iter().all(|slot| {
-                !dest::slot_reads_backdrop(slot) && !dest::blend_clears_outside(slot.mix_blend)
-            });
-        let mut total_damage = PhysicalRect {
-            x: 0,
-            y: 0,
-            width: 0,
-            height: 0,
-        };
-        let mut saw_host_texture = false;
-        let mut group_depth = 0usize;
-        let mut backdrop_indices = Vec::new();
-        for command in &batch.commands {
-            match command {
-                DrawCommand::PushGroup { .. } => {
-                    group_depth = group_depth.saturating_add(1);
-                }
-                DrawCommand::PopGroup => {
-                    group_depth = group_depth.saturating_sub(1);
-                }
-                DrawCommand::Custom { .. } | DrawCommand::PathMask { .. } => {
-                    eligible = false;
-                }
-                DrawCommand::Backdrop { index } => {
-                    if group_depth > 0 {
-                        eligible = false;
-                    } else {
-                        backdrop_indices.push(*index);
-                    }
-                }
-                DrawCommand::HostTexture(prepared) => {
-                    saw_host_texture = true;
-                    if group_depth > 0 {
-                        eligible = false;
-                    }
-                    let prev_rev = last_slot_revs
-                        .get(&prepared.slot_name)
-                        .copied()
-                        .unwrap_or(0);
-                    match registry.slot_damage_since(&prepared.slot_name, prev_rev) {
-                        Some((current_rev, Some(slot_damage))) => {
-                            last_slot_revs.insert(prepared.slot_name.clone(), current_rev);
-                            if slot_damage.width > 0 && slot_damage.height > 0 {
-                                match prepared.map_source_damage(slot_damage) {
-                                    Some(mapped) => {
-                                        total_damage =
-                                            crate::gpu_view::union_physical(total_damage, mapped);
-                                    }
-                                    None => eligible = false,
-                                }
-                            }
-                        }
-                        Some((current_rev, None)) => {
-                            last_slot_revs.insert(prepared.slot_name.clone(), current_rev);
-                            eligible = false;
-                        }
-                        None => {
-                            last_slot_revs.remove(&prepared.slot_name);
-                            eligible = false;
-                        }
-                    }
-                }
-                _ => {}
-            }
-        }
-        if !eligible || !saw_host_texture {
+        let _registry = host_textures?;
+        if batch.key.instance != scene.instance_id()
+            || batch.key.presentation_epoch != scene.presentation_epoch()
+            || batch.key.viewport != viewport
+            || batch.key.presentation != presentation
+            || batch.image_revision != self.core.image_revision
+            || batch.text_placement_epoch != self.core.text.placement_epoch()
+            || state.text.order_settle_due()
+        {
             return None;
         }
-        if !backdrop_indices.is_empty() && total_damage.width > 0 && total_damage.height > 0 {
-            let dest_physical = batch.key.size;
-            loop {
-                let mut grew = false;
-                for &bidx in &backdrop_indices {
-                    let Some(request) = BackdropPipeline::request(&state.backdrop, bidx) else {
-                        return None;
-                    };
-                    let sample_rect = request.padded_sample_rect(dest_physical);
-                    let overlap = crate::gpu_view::intersect_physical(total_damage, sample_rect);
-                    if overlap.width > 0 && overlap.height > 0 {
-                        let dest_rect = request.dest_physical_rect(dest_physical);
-                        let merged = crate::gpu_view::union_physical(total_damage, dest_rect);
-                        if merged != total_damage {
-                            total_damage = merged;
-                            grew = true;
-                        }
-                    }
-                }
-                if !grew {
-                    break;
-                }
-            }
+        let slot_result = damage::collect_host_texture_damage(
+            &batch.commands,
+            host_textures,
+            last_slot_revs,
+            true,
+        );
+        if !damage::commands_support_partial_damage(
+            &batch.commands,
+            &batch.group_slots,
+            viewport.clear,
+        ) {
+            return None;
         }
-        Some(total_damage)
+        let (slot_damage, saw_host_texture) = slot_result?;
+        if !saw_host_texture {
+            return None;
+        }
+        damage::propagate_backdrop_damage(
+            slot_damage,
+            &batch.commands,
+            &state.backdrop,
+            batch.key.size,
+        )
     }
 
     /// Records the current `damage_rev` for each `HostTexture` in `target_id`'s
     /// prepared batch after a full-frame paint so subsequent frames can compute
     /// incremental slot damage deltas.
+    #[cfg(any(test, feature = "hosted"))]
     pub(crate) fn sync_host_texture_revisions(
         &self,
         target_id: Option<RenderTargetId>,
         host_textures: Option<&HostTextureRegistry>,
         last_slot_revs: &mut std::collections::HashMap<nana_ui_runtime::TextureSlotName, u64>,
     ) {
-        let Some(registry) = host_textures else {
-            last_slot_revs.clear();
-            return;
-        };
         let Some(batch) = self
             .targets
             .get(&target_id.unwrap_or(DEFAULT_TARGET_ID))
             .and_then(|state| state.cache.prepared_batch.as_ref())
         else {
+            last_slot_revs.clear();
             return;
         };
-        for command in &batch.commands {
-            if let DrawCommand::HostTexture(prepared) = command
-                && let Some((current_rev, _)) =
-                    registry.slot_damage_since(&prepared.slot_name, u64::MAX)
-            {
-                last_slot_revs.insert(prepared.slot_name.clone(), current_rev);
-            }
-        }
+        damage::snapshot_host_texture_revisions(&batch.commands, host_textures, last_slot_revs);
     }
 
     /// Text shape-cache counters from the last `paint`: (hits, misses,
@@ -1922,6 +1929,15 @@ impl SceneWgpuPainter {
             alpha: options.alpha,
             text_aa: options.text_aa,
         };
+        let retained_key = RetainedDestKey {
+            stream_id: scene.scene_stream_id(),
+            presentation_epoch: scene.presentation_epoch(),
+            presentation: core.presentation,
+            viewport,
+            size: dest_physical,
+            alpha: options.alpha,
+            text_aa: options.text_aa,
+        };
         let motion_live = scene
             .motion_gpu_descriptors()
             .iter()
@@ -1943,6 +1959,7 @@ impl SceneWgpuPainter {
             clear,
             surface_clear,
             painted,
+            retained_key,
             motion_live,
             glyph_live,
             gpu_payload_live,
@@ -1980,6 +1997,8 @@ impl SceneWgpuPainter {
         let mut plan = frame_plan::plan_frame_execution(
             core,
             target_res,
+            scene,
+            host_textures,
             target,
             &frame_params,
             prepared.reused,
@@ -2000,6 +2019,8 @@ impl SceneWgpuPainter {
         frame_plan::commit_frame_cache(
             core,
             target_res,
+            scene,
+            host_textures,
             &frame_params,
             prepared,
             resolved,
@@ -2824,13 +2845,19 @@ fn encode_ordered(
     dest: Option<&DestTarget>,
     root_view: &wgpu::TextureView,
     dest_physical: [u32; 2],
-    initial_load: wgpu::LoadOp<wgpu::Color>,
+    base_clear: Option<frame_plan::BaseClearAction>,
     commands: &[DrawCommand],
     dest_passes: &mut DestPassCounts,
     partial_damage: Option<PhysicalRect>,
 ) {
     let mut index = 0;
-    let mut dest_load = initial_load;
+    let mut pending_base_clear = base_clear;
+    let mut skip_quad_index = match base_clear {
+        Some(frame_plan::BaseClearAction::FoldFirstQuad {
+            skip_quad_index, ..
+        }) => Some(skip_quad_index),
+        _ => None,
+    };
     stack.clear();
     layer_ready.clear();
     while index < commands.len() {
@@ -2967,7 +2994,7 @@ fn encode_ordered(
                             root_view,
                             encoder,
                             dest_physical,
-                            &mut dest_load,
+                            &mut pending_base_clear,
                             dest_passes,
                             partial_damage,
                         ),
@@ -2986,18 +3013,16 @@ fn encode_ordered(
                             root_view,
                             encoder,
                             dest_physical,
-                            &mut dest_load,
+                            &mut pending_base_clear,
                             dest_passes,
                             partial_damage,
                         );
-                        let pass = DestTarget::begin_color_pass_on_view(
+                        DestTarget::begin_color_pass_on_view(
                             encoder,
                             root_view,
-                            dest_load,
+                            wgpu::LoadOp::Load,
                             dest_passes,
-                        );
-                        dest_load = wgpu::LoadOp::Load;
-                        pass
+                        )
                     }
                 };
                 restore_dest_viewport(&mut pass, dest_physical);
@@ -3044,7 +3069,7 @@ fn encode_ordered(
                         root_view,
                         encoder,
                         dest_physical,
-                        &mut dest_load,
+                        &mut pending_base_clear,
                         dest_passes,
                         partial_damage,
                     );
@@ -3061,61 +3086,53 @@ fn encode_ordered(
                         &mut dest_passes.backdrop,
                         partial_damage.filter(|_| stack.is_empty()),
                     );
-                    dest_load = wgpu::LoadOp::Load;
                     index += 1;
                     continue;
                 }
-                let mut replaced_first_clear = false;
-                let partial_first_replace = partial_damage.filter(|damage| {
-                    stack.is_empty()
-                        && index == 0
-                        && matches!(
-                            (&dest_load, &commands[index]),
-                            (wgpu::LoadOp::Clear(load_color), DrawCommand::HostTexture(prepared))
-                                if prepared.can_replace_clear_in(*damage, *load_color)
-                        )
-                });
-                let needs_partial_clear_quad = partial_damage.filter(|_| {
-                    stack.is_empty()
-                        && matches!(dest_load, wgpu::LoadOp::Clear(_))
-                        && partial_first_replace.is_none()
-                });
-                let pass_load =
-                    if partial_first_replace.is_some() || needs_partial_clear_quad.is_some() {
-                        replaced_first_clear = partial_first_replace.is_some();
-                        wgpu::LoadOp::Load
-                    } else if stack.is_empty()
-                        && let wgpu::LoadOp::Clear(load_color) = dest_load
-                        && let DrawCommand::HostTexture(prepared) = &commands[index]
-                        && prepared.can_replace_clear(dest_physical, load_color)
-                    {
-                        replaced_first_clear = true;
-                        // SAFETY: `commands[index]` is a full-viewport `BlendState::REPLACE`
-                        // `HostTexture` whose fragment shader overwrites every pixel of `root_view`.
-                        unsafe { wgpu::LoadOp::DontCare(wgpu::LoadOpDontCare::enabled()) }
-                    } else {
-                        match stack.last() {
-                            Some(frame) => group_layer_load(layer_ready, frame.layer),
-                            None => dest_load,
+                let root_action = if stack.is_empty() {
+                    pending_base_clear.take()
+                } else {
+                    None
+                };
+                let (pass_load, draw_partial_clear_rect, replace_first_host_texture) = match stack
+                    .last()
+                {
+                    Some(frame) => (group_layer_load(layer_ready, frame.layer), None, false),
+                    None => match root_action {
+                        None => (wgpu::LoadOp::Load, None, false),
+                        Some(frame_plan::BaseClearAction::ReplaceWithFirstHostTexture) => {
+                            let load = if partial_damage.is_some() {
+                                wgpu::LoadOp::Load
+                            } else {
+                                // SAFETY: `commands[0]` was verified by `plan_frame_execution`
+                                // to be a full-viewport `BlendState::REPLACE` `HostTexture`
+                                // whose fragment shader overwrites every pixel of `root_view`.
+                                unsafe { wgpu::LoadOp::DontCare(wgpu::LoadOpDontCare::enabled()) }
+                            };
+                            (load, None, true)
                         }
-                    };
+                        Some(
+                            frame_plan::BaseClearAction::Clear { color }
+                            | frame_plan::BaseClearAction::FoldFirstQuad { color, .. },
+                        ) => match partial_damage {
+                            Some(dmg) => (wgpu::LoadOp::Load, Some(dmg), false),
+                            None => (wgpu::LoadOp::Clear(color), None, false),
+                        },
+                    },
+                };
                 let mut pass = match stack.last() {
                     Some(frame) => dest
                         .expect("dest target present for groups")
                         .begin_group_pass(encoder, frame.layer, pass_load, dest_passes),
-                    None => {
-                        let pass = DestTarget::begin_color_pass_on_view(
-                            encoder,
-                            root_view,
-                            pass_load,
-                            dest_passes,
-                        );
-                        dest_load = wgpu::LoadOp::Load;
-                        pass
-                    }
+                    None => DestTarget::begin_color_pass_on_view(
+                        encoder,
+                        root_view,
+                        pass_load,
+                        dest_passes,
+                    ),
                 };
                 restore_dest_viewport(&mut pass, dest_physical);
-                if let Some(dmg) = needs_partial_clear_quad {
+                if let Some(dmg) = draw_partial_clear_rect {
                     pipelines.dest_pipelines.draw_clear_rect(
                         pipelines.clear_rect_target,
                         &mut pass,
@@ -3125,14 +3142,15 @@ fn encode_ordered(
                     );
                     restore_dest_viewport(&mut pass, dest_physical);
                 }
-                if replaced_first_clear && let DrawCommand::HostTexture(prepared) = &commands[index]
+                if replace_first_host_texture
+                    && let DrawCommand::HostTexture(prepared) = &commands[index]
                 {
                     pipelines.host_textures.draw_clipped(
                         pipelines.host_texture_target,
                         prepared,
                         &mut pass,
                         dest_physical,
-                        partial_first_replace,
+                        partial_damage,
                         true,
                         Some(pipelines.motion),
                         Some(pipelines.gpu_work),
@@ -3150,16 +3168,25 @@ fn encode_ordered(
                         DrawCommand::PushGroup { .. } | DrawCommand::PopGroup => break,
                         DrawCommand::Backdrop { .. } => break,
                         DrawCommand::Quads { range, scissor } => {
-                            let clipped = clip_scissor(*scissor);
-                            if clipped.width > 0 && clipped.height > 0 {
-                                pipelines.quads.draw(
-                                    pipelines.quad_target,
-                                    &mut pass,
-                                    range.clone(),
-                                    clipped,
-                                    pipelines.motion,
-                                    Some(pipelines.gpu_work),
-                                );
+                            let draw_range =
+                                if stack.is_empty() && skip_quad_index == Some(range.start) {
+                                    skip_quad_index = None;
+                                    range.start.saturating_add(1)..range.end
+                                } else {
+                                    range.clone()
+                                };
+                            if draw_range.start < draw_range.end {
+                                let clipped = clip_scissor(*scissor);
+                                if clipped.width > 0 && clipped.height > 0 {
+                                    pipelines.quads.draw(
+                                        pipelines.quad_target,
+                                        &mut pass,
+                                        draw_range,
+                                        clipped,
+                                        pipelines.motion,
+                                        Some(pipelines.gpu_work),
+                                    );
+                                }
                             }
                         }
                         DrawCommand::Mesh { range, scissor } => {
@@ -3360,7 +3387,7 @@ fn encode_ordered(
         root_view,
         encoder,
         dest_physical,
-        &mut dest_load,
+        &mut pending_base_clear,
         dest_passes,
         partial_damage,
     );
@@ -3458,34 +3485,43 @@ fn ensure_root_partial_clear(
     root_view: &wgpu::TextureView,
     encoder: &mut wgpu::CommandEncoder,
     dest_physical: [u32; 2],
-    dest_load: &mut wgpu::LoadOp<wgpu::Color>,
+    pending_base_clear: &mut Option<frame_plan::BaseClearAction>,
     dest_passes: &mut DestPassCounts,
     partial_damage: Option<PhysicalRect>,
 ) {
-    if matches!(*dest_load, wgpu::LoadOp::Clear(_)) {
-        if let Some(dmg) = partial_damage {
-            let mut pass = DestTarget::begin_color_pass_on_view(
-                encoder,
-                root_view,
-                wgpu::LoadOp::Load,
-                dest_passes,
-            );
-            restore_dest_viewport(&mut pass, dest_physical);
-            pipelines.dest_pipelines.draw_clear_rect(
-                pipelines.clear_rect_target,
-                &mut pass,
-                dest_physical,
-                dmg,
-                Some(pipelines.gpu_work),
-            );
-            drop(pass);
-        } else {
-            let mut pass =
-                DestTarget::begin_color_pass_on_view(encoder, root_view, *dest_load, dest_passes);
-            restore_dest_viewport(&mut pass, dest_physical);
-            drop(pass);
-        }
-        *dest_load = wgpu::LoadOp::Load;
+    let Some(action) = pending_base_clear.take() else {
+        return;
+    };
+    let color = match action {
+        frame_plan::BaseClearAction::Clear { color }
+        | frame_plan::BaseClearAction::FoldFirstQuad { color, .. } => color,
+        frame_plan::BaseClearAction::ReplaceWithFirstHostTexture => return,
+    };
+    if let Some(dmg) = partial_damage {
+        let mut pass = DestTarget::begin_color_pass_on_view(
+            encoder,
+            root_view,
+            wgpu::LoadOp::Load,
+            dest_passes,
+        );
+        restore_dest_viewport(&mut pass, dest_physical);
+        pipelines.dest_pipelines.draw_clear_rect(
+            pipelines.clear_rect_target,
+            &mut pass,
+            dest_physical,
+            dmg,
+            Some(pipelines.gpu_work),
+        );
+        drop(pass);
+    } else {
+        let mut pass = DestTarget::begin_color_pass_on_view(
+            encoder,
+            root_view,
+            wgpu::LoadOp::Clear(color),
+            dest_passes,
+        );
+        restore_dest_viewport(&mut pass, dest_physical);
+        drop(pass);
     }
 }
 

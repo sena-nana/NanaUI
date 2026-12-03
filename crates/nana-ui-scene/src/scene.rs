@@ -43,6 +43,7 @@ use crate::{
 mod ancestors;
 mod audit;
 mod component_text;
+mod damage;
 mod delta;
 mod derived;
 mod geometry;
@@ -196,6 +197,14 @@ pub struct UiScene {
     /// this id. Never zero: two freshly created scenes must not share an
     /// identity.
     instance: u64,
+    /// Stable stream identity preserved across in-place mutations
+    /// (`apply_delta_with_moves`, compositor updates) and regenerated on
+    /// `new`/`Default`/`Clone` so incremental damage queries never cross
+    /// independent scene streams.
+    stream_id: u64,
+    /// Bounded 32-entry ring of world-space mutation damage rects for this
+    /// scene stream.
+    damage_history: damage::SceneDamageHistory,
     /// How every rounded corner of this scene is shaped: the installed
     /// theme's, set by the document that extracts into the scene. See
     /// [`UiScene::corner_shape`].
@@ -240,6 +249,8 @@ impl Default for UiScene {
             gpu_payload_live: NodeMap::default(),
             glyph_objects: NodeMap::default(),
             instance: next_scene_instance(),
+            stream_id: next_scene_stream(),
+            damage_history: damage::SceneDamageHistory::new(),
             corner_shape: nana_ui_core::CornerShape::Round,
             focus_ring: nana_ui_core::FOCUS_RING_METRICS,
             effects: nana_ui_core::EffectTokens::DARK,
@@ -279,6 +290,8 @@ impl Clone for UiScene {
             gpu_payload_live: self.gpu_payload_live.clone(),
             glyph_objects: self.glyph_objects.clone(),
             instance: next_scene_instance(),
+            stream_id: next_scene_stream(),
+            damage_history: damage::SceneDamageHistory::new(),
             corner_shape: self.corner_shape,
             focus_ring: self.focus_ring,
             effects: self.effects,
@@ -298,6 +311,11 @@ fn next_scene_instance() -> u64 {
     NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
 }
 
+fn next_scene_stream() -> u64 {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+}
+
 impl UiScene {
     pub fn new() -> Self {
         Self::default()
@@ -308,6 +326,28 @@ impl UiScene {
     /// keeps it so unchanged-scene paint caches still hit.
     pub fn instance_id(&self) -> u64 {
         self.instance
+    }
+
+    /// Stable stream identity preserved across in-place mutations and
+    /// regenerated on `new`, `Default`, and `Clone`.
+    pub fn scene_stream_id(&self) -> u64 {
+        self.stream_id
+    }
+
+    /// Current monotonically increasing damage revision for this scene stream.
+    pub fn damage_revision(&self) -> u64 {
+        self.damage_history.rev()
+    }
+
+    /// Conservative world-space bounding box of all mutations on
+    /// `after_stream` strictly after `after_rev`, or `None` when a full-frame
+    /// repaint is required (stream mismatch, full invalidation, or ring
+    /// overflow). Returns an empty rect when `after_rev == damage_revision()`.
+    pub fn damage_since(&self, after_stream: u64, after_rev: u64) -> Option<SceneRect> {
+        if after_stream != self.stream_id {
+            return None;
+        }
+        self.damage_history.union_since(after_rev)
     }
 
     /// What an answer derived from this scene's projections, transforms and
@@ -337,6 +377,7 @@ impl UiScene {
         if self.corner_shape != shape {
             self.corner_shape = shape;
             self.instance = next_scene_instance();
+            self.damage_history.invalidate_full();
         }
     }
 
@@ -353,6 +394,7 @@ impl UiScene {
         if self.focus_ring != ring {
             self.focus_ring = ring;
             self.instance = next_scene_instance();
+            self.damage_history.invalidate_full();
         }
     }
 
@@ -368,6 +410,7 @@ impl UiScene {
         if self.effects != effects {
             self.effects = effects;
             self.instance = next_scene_instance();
+            self.damage_history.invalidate_full();
         }
     }
 
@@ -462,6 +505,7 @@ impl UiScene {
         held.build = build;
         self.invalidate_derived_all();
         self.instance = next_scene_instance();
+        self.damage_history.invalidate_full();
         true
     }
 

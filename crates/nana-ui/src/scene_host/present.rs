@@ -477,7 +477,7 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
             .get(&id)
             .map_or(0, |host| host.surface.configure_generation());
         let scene_key = super::damage::DamageSceneKey {
-            instance_id: scene.instance_id(),
+            scene_stream_id: scene.scene_stream_id(),
             presentation_epoch: scene.presentation_epoch(),
             viewport,
             profile,
@@ -490,12 +490,13 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
             let current_damage = if output_step.is_none()
                 && let Some(painter) = self.painter.as_ref()
             {
-                painter.host_texture_damage_for_cached_scene(
+                painter.frame_damage_for_scene(
                     Some(target_id),
                     scene.as_ref(),
                     viewport,
                     profile,
                     host_textures.as_ref(),
+                    &mut tracker.last_scene_damage_rev,
                     &mut tracker.slot_revisions,
                 )
             } else {
@@ -567,6 +568,7 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
             && let (Some(painter), Some(tracker)) =
                 (self.painter.as_ref(), self.damage_trackers.get_mut(&id))
         {
+            tracker.last_scene_damage_rev = scene.damage_revision();
             painter.sync_host_texture_revisions(
                 Some(target_id),
                 host_textures.as_ref(),

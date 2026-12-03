@@ -9,9 +9,11 @@
 //! 4. [`commit_frame_cache`] — trim caches, publish GPU work counters, and
 //!    update [`TargetFrameCache`].
 
+use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 use nana_gpu::__framework;
+use nana_ui_runtime::TextureSlotName;
 use nana_ui_scene::{RenderOperation, ScenePrimitiveKind, UiScene};
 
 use super::backdrop::BackdropPipeline;
@@ -19,6 +21,7 @@ use super::clip::{
     self, FragmentClip, LogicalRect, PaintOrigin, intersect_clips, local_rect, paint_transform,
     physical_bounds, physical_scissor, transformed_aabb_projective,
 };
+use super::damage;
 use super::dest::{DestPassCounts, DestTarget, GroupSlot};
 use super::host_texture::HostTexturePipeline;
 use super::icon;
@@ -26,24 +29,51 @@ use super::mesh::StrokeStyle;
 use super::text;
 use super::validate::{ResolvedCustomNodes, ScenePaintError};
 use super::{
-    AlphaEncoding, BLACK, BatchView, DrawCommand, EncodeOrdered, PaintedDest, PainterCore,
-    PrefixUse, PreparedBatch, ScenePaintOptions, ScenePaintViewport, ScenePresentationColorSpace,
-    ScenePresentationParameters, TargetResources, clear_color_is_extended, clip_dests_cutting,
-    clip_dests_into, custom_paint_bounds, encode_ordered, explicit_text_color, group_extents_into,
-    mesh_affine, pack_paint_color, painted_bounds, placed_points, polyline_bounds, prefix_split,
-    push_icon, push_mesh_draw, push_path_draw, push_quad, push_text_run, quad_painted_bounds,
-    quad_paints_nothing, rect_meets_target, sync_opacity_groups, wrap_drawn_with_clip_dests,
+    AlphaEncoding, BLACK, BatchView, DrawCommand, EncodeOrdered, OpaqueCoverQuad, PaintedDest,
+    PainterCore, PrefixUse, PreparedBatch, RetainedDestKey, ScenePaintOptions, ScenePaintViewport,
+    ScenePresentationColorSpace, ScenePresentationParameters, TargetResources,
+    clear_color_is_extended, clip_dests_cutting, clip_dests_into, custom_paint_bounds,
+    encode_ordered, explicit_text_color, group_extents_into, mesh_affine, pack_paint_color,
+    painted_bounds, placed_points, polyline_bounds, prefix_split, push_icon, push_mesh_draw,
+    push_path_draw, push_quad, push_text_run, quad_painted_bounds, quad_paints_nothing,
+    rect_meets_target, sync_opacity_groups, wrap_drawn_with_clip_dests,
 };
 use crate::gpu_work::{GpuStageTimings, GpuWorkSink};
 use crate::scene_gpu::{SceneGpuNode, SceneGpuPrepareContext, SceneGpuRendererRegistry};
 use crate::{HostTextureRegistry, PhysicalRect};
+
+/// How the root pass clears or initializes its pixels on command 0.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) enum BaseClearAction {
+    /// Clear the root target (or partial-damage rect) to `color`.
+    Clear { color: wgpu::Color },
+    /// Fold command 0's opaque full-cover solid `Quad` into the root clear
+    /// (`LoadOp::Clear` or scissored `draw_clear_rect`) and skip drawing
+    /// `skip_quad_index`.
+    FoldFirstQuad {
+        color: wgpu::Color,
+        skip_quad_index: u32,
+    },
+    /// Elide the initial clear because command 0 is an axis-aligned
+    /// `HostTexture` covering the active region with `BlendState::REPLACE`.
+    ReplaceWithFirstHostTexture,
+}
+
+/// Retained `dest.color` base state for incremental partial-damage repaint.
+pub(super) struct RetainedDestState {
+    pub(super) key: RetainedDestKey,
+    pub(super) image_revision: u64,
+    pub(super) text_placement_epoch: u64,
+    pub(super) scene_damage_rev: u64,
+    pub(super) slot_revisions: HashMap<TextureSlotName, u64>,
+}
 
 /// Per-target cached batch, rendered dest keys, and streaming-frame streak.
 #[derive(Default)]
 pub(super) struct TargetFrameCache {
     pub(super) prepared_batch: Option<PreparedBatch>,
     pub(super) painted: Option<PaintedDest>,
-    pub(super) retained_dest_key: Option<PaintedDest>,
+    pub(super) retained_dest: Option<RetainedDestState>,
     pub(super) last_encoded_key: Option<PaintedDest>,
     pub(super) changing_frame_streak: u8,
 }
@@ -53,7 +83,7 @@ impl TargetFrameCache {
     /// prepared CPU draw batch.
     pub(super) fn invalidate_pixels(&mut self) {
         self.painted = None;
-        self.retained_dest_key = None;
+        self.retained_dest = None;
         self.last_encoded_key = None;
         self.changing_frame_streak = 0;
     }
@@ -79,6 +109,7 @@ pub(super) struct FrameParams {
     pub(super) clear: wgpu::Color,
     pub(super) surface_clear: wgpu::Color,
     pub(super) painted: PaintedDest,
+    pub(super) retained_key: RetainedDestKey,
     pub(super) motion_live: bool,
     pub(super) glyph_live: bool,
     pub(super) gpu_payload_live: bool,
@@ -101,7 +132,14 @@ pub(super) struct FrameExecutionPlan {
     pub(super) routing: SurfaceRouting,
     pub(super) has_external_pixels: bool,
     pub(super) prefix: PrefixUse,
-    pub(super) partial_damage: Option<PhysicalRect>,
+    /// Partial-damage scissor applied when encoding into `root_view`
+    /// (`target` for `Direct`, `dest.color` for `Retained`).
+    pub(super) dest_damage: Option<PhysicalRect>,
+    /// Partial-damage scissor applied when blitting `dest.color` onto a
+    /// preserved `target` in `Retained` mode. Always `None` when
+    /// `options.damage` is `None`.
+    pub(super) blit_damage: Option<PhysicalRect>,
+    pub(super) base_clear: Option<BaseClearAction>,
     pub(super) clear_rect_color: Option<[f32; 4]>,
     pub(super) dest_passes: DestPassCounts,
 }
@@ -569,6 +607,13 @@ pub(super) fn prepare_or_reuse_batch(
                         scratch.batching.close_all();
                         scratch.commands.push(DrawCommand::Backdrop { index: bidx });
                     }
+                    let first_root_quad = group_depth == 0
+                        && scratch.commands.is_empty()
+                        && scratch.clip_dests.is_empty()
+                        && vertex_clip == FragmentClip::PASS
+                        && frag_clip == FragmentClip::PASS
+                        && encode.motion_ids == (0, 0)
+                        && clip::is_translation_projective(affine, persp);
                     for quad_index in index..target_res.quads.pending_len() {
                         push_quad(
                             &mut scratch.commands,
@@ -577,6 +622,64 @@ pub(super) fn prepare_or_reuse_batch(
                             scissor,
                             painted,
                         );
+                    }
+                    if first_root_quad
+                        && target_res.quads.pending_len() == index + 1
+                        && scratch.commands.len() == 1
+                        && opacity >= 1.0
+                        && let Some(bg) = *background
+                        && *border_width <= 0.0
+                        && surface.border_widths.iter().all(|&w| w <= 0.0)
+                        && surface.border_image.is_none()
+                        && surface.outline_width <= 0.0
+                        && corner_radius.iter().all(|&r| r <= 0.0)
+                        && shadow.is_none()
+                        && surface.extra_shadows.is_empty()
+                        && surface.background_image.is_none()
+                        && surface.background_layers.is_empty()
+                        && surface.content_image.is_none()
+                        && surface.mask.is_none()
+                        && surface.polygon_clip.is_none()
+                        && surface.filter.is_none()
+                        && surface.backdrop_filter.is_none()
+                        && surface.background_material.is_none()
+                        && surface.border_material.is_none()
+                        && surface.presentation_masks.is_empty()
+                        && surface.mix_blend == nana_ui_core::MixBlendMode::Normal
+                    {
+                        let linear = pack_paint_color(bg);
+                        if linear[3] >= 1.0 && linear[..3].iter().all(|c| c.is_finite()) {
+                            let pos_x = clip::on_grid(bounds.x, affine[4], scale);
+                            let pos_y = clip::on_grid(bounds.y, affine[5], scale);
+                            let max_w = dest_physical[0] as f32;
+                            let max_h = dest_physical[1] as f32;
+                            // Conservative interior coverage: every pixel center inside
+                            // `quad_rect` must have `fill_alpha == 1.0` in `quad_solid.wgsl`
+                            // (no fractional-edge AA blending over `clear_color`).
+                            let px0 = (pos_x * scale - 1e-4).ceil().clamp(0.0, max_w) as u32;
+                            let py0 = (pos_y * scale - 1e-4).ceil().clamp(0.0, max_h) as u32;
+                            let px1 = ((pos_x + bounds.width) * scale + 1e-4)
+                                .floor()
+                                .clamp(0.0, max_w) as u32;
+                            let py1 = ((pos_y + bounds.height) * scale + 1e-4)
+                                .floor()
+                                .clamp(0.0, max_h) as u32;
+                            let quad_rect = PhysicalRect {
+                                x: px0,
+                                y: py0,
+                                width: px1.saturating_sub(px0),
+                                height: py1.saturating_sub(py0),
+                            };
+                            let covered_rect =
+                                crate::gpu_view::intersect_physical(quad_rect, scissor);
+                            if covered_rect.width > 0 && covered_rect.height > 0 {
+                                scratch.opaque_cover_quad = Some(OpaqueCoverQuad {
+                                    covered_rect,
+                                    linear_color: [linear[0], linear[1], linear[2], 1.0],
+                                    quad_index: index,
+                                });
+                            }
+                        }
                     }
                 }
                 target_res
@@ -1285,11 +1388,13 @@ pub(super) fn prepare_or_reuse_batch(
 }
 
 /// Stage 2: resolve surface routing, dest target resources, prefix snapshot
-/// mode, and partial-damage / clear-rect plan.
+/// mode, partial damage, and generalized [`BaseClearAction`].
 #[allow(clippy::too_many_arguments)]
 pub(super) fn plan_frame_execution(
     core: &PainterCore,
     target_res: &mut TargetResources,
+    scene: &UiScene,
+    host_textures: Option<&HostTextureRegistry>,
     target: &wgpu::TextureView,
     frame: &FrameParams,
     reused: bool,
@@ -1337,6 +1442,48 @@ pub(super) fn plan_frame_execution(
     }
     target_res.cache.last_encoded_key = Some(frame.painted);
 
+    // Check whether the existing `dest.color` is a valid retained base for this
+    // scene stream so small-damage UI updates can stay `Retained` on
+    // non-preserved targets instead of thrashing into full-frame `Direct`.
+    let retained_dest_ready = !frame.gpu_motion_live
+        && split.is_none()
+        && frame.blit_origin == [0.0, 0.0]
+        && frame.dest_physical == frame.viewport.physical_size
+        && target_res.dest.as_ref().is_some_and(|dest| {
+            dest.has_color()
+                && dest.width == frame.dest_physical[0]
+                && dest.height == frame.dest_physical[1]
+        })
+        && target_res
+            .cache
+            .retained_dest
+            .as_ref()
+            .is_some_and(|retained| {
+                retained.key == frame.retained_key
+                    && retained.image_revision == core.image_revision
+                    && retained.text_placement_epoch == core.text.placement_epoch()
+            });
+    let retained_raw_delta =
+        if retained_dest_ready && let Some(retained) = target_res.cache.retained_dest.as_mut() {
+            damage::compute_raw_incremental_damage(
+                scene,
+                retained.key.stream_id,
+                retained.scene_damage_rev,
+                frame.viewport,
+                frame.dest_physical,
+                active_batch.commands,
+                active_batch.group_slots,
+                &target_res.backdrop,
+                host_textures,
+                &mut retained.slot_revisions,
+                false,
+            )
+        } else {
+            None
+        };
+    let retained_small_damage = retained_raw_delta
+        .filter(|&rect| damage::fits_partial_damage_area(rect, frame.dest_physical));
+
     let target_extent = target.texture().size();
     let target_matches_dest = target_extent.width == frame.dest_physical[0]
         && target_extent.height == frame.dest_physical[1];
@@ -1350,7 +1497,12 @@ pub(super) fn plan_frame_execution(
         && target_matches_dest;
     let uncacheable_frame = has_external_pixels || frame.gpu_motion_live;
     let streaming_scene = target_res.cache.changing_frame_streak >= DIRECT_STREAK_THRESHOLD;
-    let routing = if can_render_directly && (uncacheable_frame || streaming_scene) {
+    let preserve_retained_for_small_damage =
+        frame.options.damage.is_none() && retained_small_damage.is_some();
+    let routing = if can_render_directly
+        && !preserve_retained_for_small_damage
+        && (uncacheable_frame || streaming_scene)
+    {
         SurfaceRouting::Direct
     } else {
         SurfaceRouting::Retained
@@ -1421,55 +1573,126 @@ pub(super) fn plan_frame_execution(
         PrefixUse::Paint
     };
 
-    let can_partial = match routing {
-        SurfaceRouting::Direct => true,
+    let clamped_req = frame.options.damage.map(|req| {
+        crate::gpu_view::intersect_physical(req, damage::full_rect(frame.dest_physical))
+    });
+    let (dest_damage, blit_damage) = match routing {
+        SurfaceRouting::Direct => (
+            damage::resolve_active_damage(
+                frame.options.damage,
+                active_batch.commands,
+                active_batch.group_slots,
+                &target_res.backdrop,
+                frame.dest_physical,
+                frame.viewport.clear,
+            )
+            // Preserved-target callers cache `options.damage` in their
+            // swapchain damage ring before `paint()`. If Frame N's backdrop
+            // propagation grew past the caller's clamped `options.damage`, fail
+            // closed to a full repaint so `last_frame_used_partial_damage` is
+            // `false` and the swapchain ring records full damage.
+            .filter(|&dmg| clamped_req.is_some_and(|req| rect_contains(req, dmg))),
+            None,
+        ),
         SurfaceRouting::Retained => {
-            let dest = target_res.dest.as_ref().expect("dest target");
-            reused
-                && target_res.cache.retained_dest_key == Some(frame.painted)
-                && dest.has_color()
-                && dest.width == frame.dest_physical[0]
-                && dest.height == frame.dest_physical[1]
-                && frame.blit_origin == [0.0, 0.0]
-                && frame.dest_physical == frame.viewport.physical_size
-                && matches!(prefix, PrefixUse::Paint)
+            if retained_dest_ready && matches!(prefix, PrefixUse::Paint) {
+                match (frame.options.damage, retained_raw_delta) {
+                    (None, Some(_)) => (retained_small_damage, None),
+                    (Some(req), Some(raw)) => {
+                        let dest_req = if damage::is_empty_rect(raw) { req } else { raw };
+                        let dest_dmg = damage::resolve_active_damage(
+                            Some(dest_req),
+                            active_batch.commands,
+                            active_batch.group_slots,
+                            &target_res.backdrop,
+                            frame.dest_physical,
+                            frame.viewport.clear,
+                        );
+                        let blit_dmg = dest_dmg
+                            .and_then(|dd| {
+                                damage::resolve_active_damage(
+                                    Some(crate::gpu_view::union_physical(dd, req)),
+                                    active_batch.commands,
+                                    active_batch.group_slots,
+                                    &target_res.backdrop,
+                                    frame.dest_physical,
+                                    frame.viewport.clear,
+                                )
+                            })
+                            .filter(|&blit| clamped_req.is_some_and(|c| rect_contains(c, blit)));
+                        (dest_dmg, blit_dmg)
+                    }
+                    (_, None) => (None, None),
+                }
+            } else {
+                (None, None)
+            }
         }
     };
+
     let load_color = match routing {
         SurfaceRouting::Direct => frame.surface_clear,
         SurfaceRouting::Retained => frame.clear,
     };
-    let partial_damage = if can_partial {
-        compute_active_damage(
-            frame.options.damage,
-            frame.dest_physical,
-            frame.viewport.clear,
-            has_reading_blend,
-            &active_batch,
-            load_color,
-        )
+    let (base_clear, clear_rect_color) = if !frame.viewport.clear
+        || matches!(prefix, PrefixUse::Restore(_))
+    {
+        (None, None)
     } else {
-        None
-    };
-    let clear_rect_color = partial_damage.and_then(|rect| {
-        let first_replaces = matches!(
+        let active_region = dest_damage.unwrap_or_else(|| damage::full_rect(frame.dest_physical));
+        let first_host_replaces = matches!(
             active_batch.commands.first(),
             Some(DrawCommand::HostTexture(prepared))
-                if prepared.can_replace_clear_in(rect, load_color)
+                if match dest_damage {
+                    Some(dmg) => prepared.can_replace_clear_in(dmg, load_color),
+                    None => prepared.can_replace_clear(frame.dest_physical, load_color),
+                }
         );
-        (!first_replaces).then_some([
-            load_color.r as f32,
-            load_color.g as f32,
-            load_color.b as f32,
-            load_color.a as f32,
-        ])
-    });
+        let folded_quad = active_batch.opaque_cover_quad.filter(|cover| {
+            rect_contains(cover.covered_rect, active_region)
+                && (core.presentation.requires_float_working_target()
+                    || cover.linear_color[..3]
+                        .iter()
+                        .all(|&c| (0.0..=1.0).contains(&c)))
+        });
+        if first_host_replaces {
+            (Some(BaseClearAction::ReplaceWithFirstHostTexture), None)
+        } else if let Some(cover) = folded_quad {
+            let color = wgpu::Color {
+                r: f64::from(cover.linear_color[0]),
+                g: f64::from(cover.linear_color[1]),
+                b: f64::from(cover.linear_color[2]),
+                a: 1.0,
+            };
+            (
+                Some(BaseClearAction::FoldFirstQuad {
+                    color,
+                    skip_quad_index: cover.quad_index,
+                }),
+                dest_damage.map(|_| cover.linear_color),
+            )
+        } else {
+            (
+                Some(BaseClearAction::Clear { color: load_color }),
+                dest_damage.map(|_| {
+                    [
+                        load_color.r as f32,
+                        load_color.g as f32,
+                        load_color.b as f32,
+                        load_color.a as f32,
+                    ]
+                }),
+            )
+        }
+    };
 
     Ok(FrameExecutionPlan {
         routing,
         has_external_pixels,
         prefix,
-        partial_damage,
+        dest_damage,
+        blit_damage,
+        base_clear,
         clear_rect_color,
         dest_passes,
     })
@@ -1506,14 +1729,16 @@ pub(super) fn encode_frame(
             Some(gpu_work),
         );
     }
-    core.last_frame_used_partial_damage = plan.partial_damage.is_some();
+    core.last_frame_used_partial_damage = if frame.options.damage.is_some() {
+        match plan.routing {
+            SurfaceRouting::Direct => plan.dest_damage.is_some(),
+            SurfaceRouting::Retained => plan.blit_damage.is_some(),
+        }
+    } else {
+        plan.dest_damage.is_some()
+    };
 
     let dest_physical = frame.dest_physical;
-    let initial_load = if frame.viewport.clear {
-        wgpu::LoadOp::Clear(frame.clear)
-    } else {
-        wgpu::LoadOp::Load
-    };
 
     let scratch = &mut core.encode_scratch;
     let (commands, max_group_depth, group_extents) = if reused {
@@ -1583,18 +1808,18 @@ pub(super) fn encode_frame(
                 dest,
                 root_view,
                 dest_physical,
-                wgpu::LoadOp::Clear(frame.surface_clear),
+                plan.base_clear,
                 commands,
                 &mut plan.dest_passes,
-                plan.partial_damage,
+                plan.dest_damage,
             );
         }
         SurfaceRouting::Retained => {
             let retained_dest = dest.expect("dest target");
-            let (load, rest) = match plan.prefix {
+            let (rest_clear, rest) = match plan.prefix {
                 PrefixUse::Restore(split) => {
                     retained_dest.restore_prefix(encoder, &mut plan.dest_passes);
-                    (wgpu::LoadOp::Load, &commands[split..])
+                    (None, &commands[split..])
                 }
                 PrefixUse::Store(split) => {
                     encode_ordered(
@@ -1605,15 +1830,15 @@ pub(super) fn encode_frame(
                         Some(retained_dest),
                         root_view,
                         dest_physical,
-                        initial_load,
+                        plan.base_clear,
                         &commands[..split],
                         &mut plan.dest_passes,
                         None,
                     );
                     retained_dest.store_prefix(encoder, &mut plan.dest_passes);
-                    (wgpu::LoadOp::Load, &commands[split..])
+                    (None, &commands[split..])
                 }
-                PrefixUse::Paint => (initial_load, commands),
+                PrefixUse::Paint => (plan.base_clear, commands),
             };
             encode_ordered(
                 &mut ordered,
@@ -1623,10 +1848,10 @@ pub(super) fn encode_frame(
                 Some(retained_dest),
                 root_view,
                 dest_physical,
-                load,
+                rest_clear,
                 rest,
                 &mut plan.dest_passes,
-                plan.partial_damage,
+                plan.dest_damage,
             );
         }
     }
@@ -1640,7 +1865,7 @@ pub(super) fn encode_frame(
             frame.blit_origin[1],
             frame.viewport.physical_size,
             frame.viewport.clear.then_some(frame.surface_clear),
-            plan.partial_damage,
+            plan.blit_damage,
             frame.options.alpha,
             Some(gpu_work),
             &mut plan.dest_passes,
@@ -1661,6 +1886,8 @@ pub(super) fn encode_frame(
 pub(super) fn commit_frame_cache(
     core: &mut PainterCore,
     target_res: &mut TargetResources,
+    scene: &UiScene,
+    host_textures: Option<&HostTextureRegistry>,
     frame: &FrameParams,
     prepared: PreparedFrameBatch,
     resolved: ResolvedCustomNodes,
@@ -1694,9 +1921,6 @@ pub(super) fn commit_frame_cache(
         && !plan.has_external_pixels
         && !frame.gpu_motion_live)
         .then_some(frame.painted);
-    target_res.cache.retained_dest_key = (plan.routing == SurfaceRouting::Retained
-        && !frame.gpu_motion_live)
-        .then_some(frame.painted);
     if !prepared.reused && resolved.cacheable {
         let scratch = &mut core.encode_scratch;
         let slot = target_res
@@ -1704,6 +1928,7 @@ pub(super) fn commit_frame_cache(
             .prepared_batch
             .get_or_insert_with(|| PreparedBatch {
                 key: frame.painted,
+                stream_id: frame.retained_key.stream_id,
                 resources: Vec::new(),
                 renderers: Vec::new(),
                 image_revision: core.image_revision,
@@ -1711,9 +1936,11 @@ pub(super) fn commit_frame_cache(
                 max_group_depth: 0,
                 group_slots: Vec::new(),
                 group_extents: Vec::new(),
+                opaque_cover_quad: None,
                 text_placement_epoch: 0,
             });
         slot.key = frame.painted;
+        slot.stream_id = frame.retained_key.stream_id;
         slot.resources = resolved.resources;
         slot.renderers = resolved.renderers;
         slot.image_revision = core.image_revision;
@@ -1721,7 +1948,39 @@ pub(super) fn commit_frame_cache(
         slot.max_group_depth = scratch.max_group_depth;
         std::mem::swap(&mut slot.group_slots, &mut scratch.group_slots);
         std::mem::swap(&mut slot.group_extents, &mut scratch.group_extents);
+        slot.opaque_cover_quad = scratch.opaque_cover_quad;
         slot.text_placement_epoch = core.text.placement_epoch();
+    }
+    if plan.routing == SurfaceRouting::Retained && !frame.gpu_motion_live {
+        let active_commands: &[DrawCommand] = if prepared.reused || resolved.cacheable {
+            target_res
+                .cache
+                .prepared_batch
+                .as_ref()
+                .map_or(&[], |batch| batch.commands.as_slice())
+        } else {
+            core.encode_scratch.commands.as_slice()
+        };
+        let mut slot_revisions = target_res
+            .cache
+            .retained_dest
+            .take()
+            .map(|state| state.slot_revisions)
+            .unwrap_or_default();
+        damage::snapshot_host_texture_revisions(
+            active_commands,
+            host_textures,
+            &mut slot_revisions,
+        );
+        target_res.cache.retained_dest = Some(RetainedDestState {
+            key: frame.retained_key,
+            image_revision: core.image_revision,
+            text_placement_epoch: core.text.placement_epoch(),
+            scene_damage_rev: scene.damage_revision(),
+            slot_revisions,
+        });
+    } else {
+        target_res.cache.retained_dest = None;
     }
 }
 
@@ -1736,52 +1995,23 @@ fn active_batch_view<'a>(
             commands: &cached.commands,
             max_group_depth: cached.max_group_depth,
             group_slots: &cached.group_slots,
+            opaque_cover_quad: cached.opaque_cover_quad,
         }
     } else {
         BatchView {
             commands: &core.encode_scratch.commands,
             max_group_depth: core.encode_scratch.max_group_depth,
             group_slots: &core.encode_scratch.group_slots,
+            opaque_cover_quad: core.encode_scratch.opaque_cover_quad,
         }
     }
 }
 
-fn compute_active_damage(
-    requested_damage: Option<PhysicalRect>,
-    dest_physical: [u32; 2],
-    viewport_clear: bool,
-    has_reading_blend: bool,
-    active_batch: &BatchView<'_>,
-    _load_color: wgpu::Color,
-) -> Option<PhysicalRect> {
-    let full_rect = PhysicalRect {
-        x: 0,
-        y: 0,
-        width: dest_physical[0],
-        height: dest_physical[1],
-    };
-    requested_damage.and_then(|rect| {
-        let clamped = crate::gpu_view::intersect_physical(rect, full_rect);
-        let total_px = u64::from(dest_physical[0]) * u64::from(dest_physical[1]);
-        let dirty_px = u64::from(clamped.width) * u64::from(clamped.height);
-        let fits_area = clamped.width > 0
-            && clamped.height > 0
-            && dirty_px.saturating_mul(4) < total_px.saturating_mul(3);
-        let supported_commands = !active_batch.commands.iter().any(|command| {
-            matches!(
-                command,
-                DrawCommand::Custom { .. } | DrawCommand::PathMask { .. }
-            )
-        });
-        let no_clearing_group = !active_batch
-            .group_slots
-            .iter()
-            .any(|slot| super::dest::blend_clears_outside(slot.mix_blend));
-        (fits_area
-            && !has_reading_blend
-            && no_clearing_group
-            && viewport_clear
-            && supported_commands)
-            .then_some(clamped)
-    })
+fn rect_contains(outer: PhysicalRect, inner: PhysicalRect) -> bool {
+    inner.width > 0
+        && inner.height > 0
+        && inner.x >= outer.x
+        && inner.y >= outer.y
+        && inner.x.saturating_add(inner.width) <= outer.x.saturating_add(outer.width)
+        && inner.y.saturating_add(inner.height) <= outer.y.saturating_add(outer.height)
 }

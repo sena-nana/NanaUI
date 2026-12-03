@@ -18394,3 +18394,1098 @@ fn measure_1000_node_analytic_shadow_and_thin_stroke_vs_quads() {
         "#222 1000-node custom_analytic_shadow+1px_stroke={custom_ms:.3}ms vs builtin_quads={quad_ms:.3}ms"
     );
 }
+
+#[test]
+fn ui_partial_damage_retained_matches_full_frame_and_propagates_backdrop() {
+    use nana_ui_core::{BackdropFilter, LayoutStyle, PaintColor, PaintColorSlots, PaintStyle};
+
+    let (device, queue) = test_device();
+    let format = wgpu::TextureFormat::Rgba8Unorm;
+    let viewport = ScenePaintViewport {
+        logical_size: [160.0, 120.0],
+        physical_size: [160, 120],
+        scale_factor: 1.0,
+        scene_origin: [0.0, 0.0],
+        target_origin: [0.0, 0.0],
+        clear_color: [0.05, 0.06, 0.08, 1.0],
+        clear: true,
+    };
+
+    let movable_quad = |id, x, y, w, h, color| {
+        let mut node = colored_quad_node(id, x, y, w, h, color);
+        node.local_layout = node.layout;
+        node
+    };
+    let bg = movable_quad(1, 0.0, 0.0, 160.0, 120.0, [0.12, 0.14, 0.18, 1.0]);
+    let left_card = |color| movable_quad(2, 10.0, 16.0, 36.0, 36.0, color);
+    let right_card = |x, y, color| movable_quad(3, x, y, 28.0, 28.0, color);
+    let backdrop_style = LayoutStyle {
+        paint_colors: PaintColorSlots {
+            background: Some(PaintColor::srgb([1.0, 1.0, 1.0, 0.25])),
+            ..Default::default()
+        }
+        .into(),
+        paint: PaintStyle {
+            backdrop_filter: Some(BackdropFilter {
+                blur_radius: 4.0,
+                saturate: 1.0,
+            }),
+            ..Default::default()
+        }
+        .into(),
+        ..Default::default()
+    };
+    let mut backdrop = extracted_div(
+        4,
+        &[],
+        40.0,
+        16.0,
+        36.0,
+        36.0,
+        backdrop_style,
+        Some([1.0, 1.0, 1.0, 0.25]),
+    );
+    backdrop.local_layout = backdrop.layout;
+    // Post-backdrop translucent overlay whose rect intersects backdrop's blur
+    // sample halo above left_card, guarding that partial-damage backdrop
+    // propagation repaints sample_rect before sampling (no stale post-backdrop
+    // pixel leakage from the previous frame).
+    let mut group_parent = translucent_parent(5, &[50], 26.0, 6.0, 20.0, 14.0, 0.7);
+    group_parent.local_layout = group_parent.layout;
+    let mut group_child = colored_quad_child(50, 5, 26.0, 6.0, 20.0, 14.0, [0.8, 0.6, 0.2, 1.0]);
+    group_child.local_layout = group_child.layout;
+
+    let mut scene = UiScene::new();
+    scene.apply_delta(
+        [
+            bg,
+            left_card([0.85, 0.2, 0.2, 1.0]),
+            right_card(116.0, 16.0, [0.2, 0.75, 0.3, 1.0]),
+            backdrop,
+            group_parent,
+            group_child,
+        ],
+        [],
+    );
+
+    let mut painter = SceneWgpuPainter::for_test(format);
+    let render_ref = |scene: &UiScene| -> Vec<u8> {
+        let mut ref_painter = SceneWgpuPainter::for_test(format);
+        let (tex, view) = test_copy_target(&device, format, 160, 120);
+        let mut enc = device.create_command_encoder(&Default::default());
+        ref_painter
+            .paint_encoder(scene, &mut enc, &view, viewport, None, None)
+            .unwrap();
+        readback_rgba(&device, &queue, enc, &tex, 160, 120)
+    };
+
+    // Frame 1: initial full Retained frame (populates dest.color).
+    let (target_tex, target_view) = test_copy_target(&device, format, 160, 120);
+    let mut enc = device.create_command_encoder(&Default::default());
+    painter
+        .paint_encoder(&scene, &mut enc, &target_view, viewport, None, None)
+        .unwrap();
+    assert!(!painter.last_frame_used_partial_damage());
+    let counts1 = painter.core.last_dest_pass_counts.unwrap();
+    assert_eq!(counts1.blit, 1);
+    assert!(counts1.backdrop > 0);
+    let px1 = readback_rgba(&device, &queue, enc, &target_tex, 160, 120);
+    assert_eq!(px1, render_ref(&scene));
+
+    // Frames 2..=5: 4 consecutive small mutations on left_card (overlaps backdrop sample radius).
+    // Must stay Retained (no Direct thrash), propagate backdrop damage, and match full-frame bit-for-bit.
+    for step in 0..4u32 {
+        let color = [0.2 + step as f32 * 0.2, 0.3, 0.9 - step as f32 * 0.15, 1.0];
+        scene.apply_delta([left_card(color)], []);
+        let (frame_tex, frame_view) = test_copy_target(&device, format, 160, 120);
+        let mut enc = device.create_command_encoder(&Default::default());
+        painter
+            .paint_encoder(&scene, &mut enc, &frame_view, viewport, None, None)
+            .unwrap();
+        assert!(
+            painter.last_frame_used_partial_damage(),
+            "step {step} should use Retained partial damage"
+        );
+        let counts = painter.core.last_dest_pass_counts.unwrap();
+        assert_eq!(counts.blit, 1, "step {step} must stay Retained");
+        assert!(
+            counts.backdrop >= 1,
+            "step {step} must propagate damage into overlapping backdrop"
+        );
+        let pixels = readback_rgba(&device, &queue, enc, &frame_tex, 160, 120);
+        let expected = render_ref(&scene);
+        if pixels != expected {
+            let mut diffs = 0usize;
+            let mut first = None;
+            for y in 0..120usize {
+                for x in 0..160usize {
+                    let i = (y * 160 + x) * 4;
+                    if pixels[i..i + 4] != expected[i..i + 4] {
+                        diffs += 1;
+                        if first.is_none() {
+                            first = Some((x, y, &pixels[i..i + 4], &expected[i..i + 4]));
+                        }
+                    }
+                }
+            }
+            panic!("step {step} pixel mismatch: {diffs} diffs, first={first:?}");
+        }
+    }
+
+    // Frame 6: mutate right_card (disjoint from backdrop and opacity group) -> backdrop skipped!
+    scene.apply_delta([right_card(116.0, 16.0, [0.95, 0.85, 0.15, 1.0])], []);
+    let (frame_tex, frame_view) = test_copy_target(&device, format, 160, 120);
+    let mut enc = device.create_command_encoder(&Default::default());
+    painter
+        .paint_encoder(&scene, &mut enc, &frame_view, viewport, None, None)
+        .unwrap();
+    assert!(painter.last_frame_used_partial_damage());
+    let counts6 = painter.core.last_dest_pass_counts.unwrap();
+    assert_eq!(counts6.blit, 1);
+    assert_eq!(
+        counts6.backdrop, 0,
+        "disjoint right_card mutation must skip backdrop pass"
+    );
+    let px6 = readback_rgba(&device, &queue, enc, &frame_tex, 160, 120);
+    assert_eq!(px6, render_ref(&scene));
+
+    // Frame 7: move right_card (verifies union of old + new rects clears old pixels and paints new).
+    scene.apply_delta([right_card(116.0, 72.0, [0.15, 0.65, 0.95, 1.0])], []);
+    let (frame_tex, frame_view) = test_copy_target(&device, format, 160, 120);
+    let mut enc = device.create_command_encoder(&Default::default());
+    painter
+        .paint_encoder(&scene, &mut enc, &frame_view, viewport, None, None)
+        .unwrap();
+    assert!(painter.last_frame_used_partial_damage());
+    assert_eq!(painter.core.last_dest_pass_counts.unwrap().backdrop, 0);
+    let px7 = readback_rgba(&device, &queue, enc, &frame_tex, 160, 120);
+    let ref7 = render_ref(&scene);
+    if px7 != ref7 {
+        let mut diffs = 0usize;
+        let mut first = None;
+        for y in 0..120usize {
+            for x in 0..160usize {
+                let i = (y * 160 + x) * 4;
+                if px7[i..i + 4] != ref7[i..i + 4] {
+                    diffs += 1;
+                    if first.is_none() {
+                        first = Some((x, y, &px7[i..i + 4], &ref7[i..i + 4]));
+                    }
+                }
+            }
+        }
+        panic!("frame 7 pixel mismatch: {diffs} diffs, first={first:?}");
+    }
+}
+
+#[test]
+fn ui_partial_damage_direct_with_preserved_target_matches_full_frame() {
+    let (device, queue) = test_device();
+    let format = wgpu::TextureFormat::Bgra8UnormSrgb;
+    let viewport = ScenePaintViewport {
+        logical_size: [128.0, 96.0],
+        physical_size: [128, 96],
+        scale_factor: 1.0,
+        scene_origin: [0.0, 0.0],
+        target_origin: [0.0, 0.0],
+        clear_color: [0.08, 0.09, 0.12, 1.0],
+        clear: true,
+    };
+
+    let movable_quad = |id, x, y, w, h, color| {
+        let mut node = colored_quad_node(id, x, y, w, h, color);
+        node.local_layout = node.layout;
+        node
+    };
+    let bg = movable_quad(1, 0.0, 0.0, 128.0, 96.0, [0.14, 0.16, 0.20, 1.0]);
+    let card_a = |x, y, color| movable_quad(2, x, y, 24.0, 24.0, color);
+    let card_b = |color| movable_quad(3, 90.0, 56.0, 24.0, 24.0, color);
+    let mut host_parent = extracted_div(4, &[40], 8.0, 52.0, 32.0, 32.0, Default::default(), None);
+    host_parent.local_layout = host_parent.layout;
+    let mut host_layer = host_texture_child(40, 4, 8.0, 52.0, 32.0, 32.0, "live");
+    host_layer.local_layout = host_layer.layout;
+
+    let mut scene = UiScene::new();
+    scene.apply_delta(
+        [
+            bg,
+            card_a(12.0, 10.0, [0.85, 0.25, 0.25, 1.0]),
+            card_b([0.25, 0.75, 0.4, 1.0]),
+            host_parent,
+            host_layer,
+        ],
+        [],
+    );
+
+    let make_tex = |patch: Option<(PhysicalRect, [u8; 4])>| -> wgpu::Texture {
+        let tex = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("direct_ui_partial_host_src"),
+            size: wgpu::Extent3d {
+                width: 32,
+                height: 32,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        let mut px = vec![0u8; 32 * 32 * 4];
+        for chunk in px.chunks_exact_mut(4) {
+            chunk.copy_from_slice(&[60, 80, 180, 255]);
+        }
+        if let Some((rect, fill)) = patch {
+            for y in rect.y..(rect.y + rect.height).min(32) {
+                for x in rect.x..(rect.x + rect.width).min(32) {
+                    let i = ((y * 32 + x) * 4) as usize;
+                    px[i..i + 4].copy_from_slice(&fill);
+                }
+            }
+        }
+        queue.write_texture(
+            tex.as_image_copy(),
+            &px,
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(32 * 4),
+                rows_per_image: Some(32),
+            },
+            wgpu::Extent3d {
+                width: 32,
+                height: 32,
+                depth_or_array_layers: 1,
+            },
+        );
+        tex
+    };
+
+    let tex1 = make_tex(None);
+    let host_patch = PhysicalRect {
+        x: 6,
+        y: 6,
+        width: 12,
+        height: 12,
+    };
+    let tex2 = make_tex(Some((host_patch, [220, 200, 40, 255])));
+    let host_tex = crate::HostTexture::new(&crate::test_gpu::wrap_view(
+        &tex1.create_view(&Default::default()),
+    ));
+    let registry = HostTextureRegistry::new();
+    registry.register_with_damage(
+        "live",
+        host_tex.clone(),
+        32,
+        32,
+        crate::HostTextureAlphaMode::Premultiplied,
+        None,
+    );
+
+    let mut painter = SceneWgpuPainter::for_test(format);
+    let (target_tex, target_view) = test_copy_target(&device, format, 128, 96);
+    let opts = |damage| super::ScenePaintOptions {
+        damage,
+        ..Default::default()
+    };
+    let render_ref = |scene: &UiScene| -> Vec<u8> {
+        let mut ref_painter = SceneWgpuPainter::for_test(format);
+        let (tex, view) = test_copy_target(&device, format, 128, 96);
+        let mut enc = device.create_command_encoder(&Default::default());
+        ref_painter
+            .paint_encoder_with_options(
+                scene,
+                &mut enc,
+                &view,
+                viewport,
+                opts(None),
+                Some(&registry),
+                None,
+            )
+            .unwrap();
+        readback_rgba(&device, &queue, enc, &tex, 128, 96)
+    };
+
+    // Frame 1: Direct full render into preserved target_tex.
+    let mut enc = device.create_command_encoder(&Default::default());
+    painter
+        .paint_encoder_with_options(
+            &scene,
+            &mut enc,
+            &target_view,
+            viewport,
+            opts(None),
+            Some(&registry),
+            None,
+        )
+        .unwrap();
+    assert_eq!(painter.core.last_dest_pass_counts.unwrap().blit, 0);
+    assert!(!painter.last_frame_used_partial_damage());
+    let px1 = readback_rgba(&device, &queue, enc, &target_tex, 128, 96);
+    assert_eq!(px1, render_ref(&scene));
+
+    let mut last_scene_rev = scene.damage_revision();
+    let mut slot_revs = std::collections::HashMap::new();
+    painter.sync_host_texture_revisions(None, Some(&registry), &mut slot_revs);
+
+    // Frame 2: UI card mutation only -> frame_damage_for_scene returns exact UI rect -> Direct partial!
+    scene.apply_delta([card_a(48.0, 12.0, [0.95, 0.55, 0.15, 1.0])], []);
+    let dmg2 = painter
+        .frame_damage_for_scene(
+            None,
+            &scene,
+            viewport,
+            painter.presentation(),
+            Some(&registry),
+            &mut last_scene_rev,
+            &mut slot_revs,
+        )
+        .expect("UI mutation should yield partial frame damage");
+    let mut enc = device.create_command_encoder(&Default::default());
+    painter
+        .paint_encoder_with_options(
+            &scene,
+            &mut enc,
+            &target_view,
+            viewport,
+            opts(Some(dmg2)),
+            Some(&registry),
+            None,
+        )
+        .unwrap();
+    assert_eq!(painter.core.last_dest_pass_counts.unwrap().blit, 0);
+    assert!(painter.last_frame_used_partial_damage());
+    let px2 = readback_rgba(&device, &queue, enc, &target_tex, 128, 96);
+    assert_eq!(px2, render_ref(&scene));
+
+    // Frame 3: simultaneous UI card_b mutation + HostTexture sub-rect damage -> Direct partial union!
+    scene.apply_delta([card_b([0.3, 0.4, 0.95, 1.0])], []);
+    host_tex.replace_texture(&crate::test_gpu::wrap_view(
+        &tex2.create_view(&Default::default()),
+    ));
+    registry.register_with_damage(
+        "live",
+        host_tex,
+        32,
+        32,
+        crate::HostTextureAlphaMode::Premultiplied,
+        Some(host_patch),
+    );
+    let dmg3 = painter
+        .frame_damage_for_scene(
+            None,
+            &scene,
+            viewport,
+            painter.presentation(),
+            Some(&registry),
+            &mut last_scene_rev,
+            &mut slot_revs,
+        )
+        .expect("combined UI + HostTexture delta should yield partial damage");
+    let mut enc = device.create_command_encoder(&Default::default());
+    painter
+        .paint_encoder_with_options(
+            &scene,
+            &mut enc,
+            &target_view,
+            viewport,
+            opts(Some(dmg3)),
+            Some(&registry),
+            None,
+        )
+        .unwrap();
+    assert_eq!(painter.core.last_dest_pass_counts.unwrap().blit, 0);
+    assert!(painter.last_frame_used_partial_damage());
+    let px3 = readback_rgba(&device, &queue, enc, &target_tex, 128, 96);
+    assert_eq!(px3, render_ref(&scene));
+}
+
+#[test]
+fn first_opaque_solid_quad_folds_into_clear_with_pixel_parity_and_fewer_draws() {
+    let (device, queue) = test_device();
+    let viewport = ScenePaintViewport {
+        logical_size: [64.0, 64.0],
+        physical_size: [64, 64],
+        scale_factor: 1.0,
+        scene_origin: [0.0, 0.0],
+        target_origin: [0.0, 0.0],
+        clear_color: [0.0, 0.0, 0.0, 1.0],
+        clear: true,
+    };
+    let bg_color = [0.24, 0.56, 0.84, 1.0];
+
+    for format in [
+        wgpu::TextureFormat::Rgba8Unorm,
+        wgpu::TextureFormat::Bgra8UnormSrgb,
+    ] {
+        // Case A: single full-cover opaque solid quad folds completely into LoadOp::Clear.
+        let mut folded_scene = UiScene::new();
+        folded_scene.apply_delta([colored_quad_node(1, 0.0, 0.0, 64.0, 64.0, bg_color)], []);
+
+        // Reference scene: 1x1 dummy quad first so the 64x64 quad is command index 1 and CANNOT fold,
+        // yet overwrites every single pixel through `quad_solid.wgsl`.
+        let mut unfolded_scene = UiScene::new();
+        unfolded_scene.apply_delta(
+            [
+                colored_quad_node(1, 0.0, 0.0, 1.0, 1.0, [0.9, 0.1, 0.1, 1.0]),
+                colored_quad_node(2, 0.0, 0.0, 64.0, 64.0, bg_color),
+            ],
+            [],
+        );
+
+        let mut painter = SceneWgpuPainter::for_test(format);
+        let (tex_f, view_f) = test_copy_target(&device, format, 64, 64);
+        let mut enc_f = device.create_command_encoder(&Default::default());
+        painter
+            .paint_encoder(&folded_scene, &mut enc_f, &view_f, viewport, None, None)
+            .unwrap();
+        let work_f = painter.last_gpu_work().unwrap();
+        let counts_f = painter.core.last_dest_pass_counts.unwrap();
+        assert_eq!(counts_f.color, 1);
+        assert_eq!(counts_f.blit, 1);
+        assert_eq!(
+            work_f.draw_calls, 1,
+            "{format:?}: single folded full-cover quad should issue 0 quad draws (only 1 blit)"
+        );
+        let px_folded = readback_rgba(&device, &queue, enc_f, &tex_f, 64, 64);
+
+        let mut ref_painter = SceneWgpuPainter::for_test(format);
+        let (tex_u, view_u) = test_copy_target(&device, format, 64, 64);
+        let mut enc_u = device.create_command_encoder(&Default::default());
+        ref_painter
+            .paint_encoder(&unfolded_scene, &mut enc_u, &view_u, viewport, None, None)
+            .unwrap();
+        assert!(
+            ref_painter.last_gpu_work().unwrap().draw_calls > work_f.draw_calls,
+            "{format:?}: unfolded scene should issue more draw calls"
+        );
+        let px_unfolded = readback_rgba(&device, &queue, enc_u, &tex_u, 64, 64);
+        assert_eq!(
+            px_folded, px_unfolded,
+            "{format:?}: folded LoadOp::Clear must match quad_solid.wgsl bit-for-bit"
+        );
+
+        // Case B + C: full-cover background quad + small child quad, then partial-damage mutation
+        // using folded `fs_solid_clear` (`draw_clear_rect`) on the dirty sub-rect.
+        let movable_quad = |id, x, y, w, h, color| {
+            let mut node = colored_quad_node(id, x, y, w, h, color);
+            node.local_layout = node.layout;
+            node
+        };
+        let mut pair_scene = UiScene::new();
+        pair_scene.apply_delta(
+            [
+                movable_quad(1, 0.0, 0.0, 64.0, 64.0, bg_color),
+                movable_quad(2, 16.0, 16.0, 16.0, 16.0, [0.9, 0.3, 0.2, 1.0]),
+            ],
+            [],
+        );
+        let mut p_pair = SceneWgpuPainter::for_test(format);
+        let (t1, v1) = test_copy_target(&device, format, 64, 64);
+        let mut e1 = device.create_command_encoder(&Default::default());
+        p_pair
+            .paint_encoder(&pair_scene, &mut e1, &v1, viewport, None, None)
+            .unwrap();
+        let _ = readback_rgba(&device, &queue, e1, &t1, 64, 64);
+
+        // Move child quad so old rect exposes folded clear color via partial `draw_clear_rect`.
+        pair_scene.apply_delta(
+            [movable_quad(
+                2,
+                36.0,
+                16.0,
+                16.0,
+                16.0,
+                [0.2, 0.85, 0.35, 1.0],
+            )],
+            [],
+        );
+        let (t2, v2) = test_copy_target(&device, format, 64, 64);
+        let mut e2 = device.create_command_encoder(&Default::default());
+        p_pair
+            .paint_encoder(&pair_scene, &mut e2, &v2, viewport, None, None)
+            .unwrap();
+        assert!(p_pair.last_frame_used_partial_damage());
+        let px_partial = readback_rgba(&device, &queue, e2, &t2, 64, 64);
+
+        let mut fresh = SceneWgpuPainter::for_test(format);
+        let (t_ref, v_ref) = test_copy_target(&device, format, 64, 64);
+        let mut e_ref = device.create_command_encoder(&Default::default());
+        fresh
+            .paint_encoder(&pair_scene, &mut e_ref, &v_ref, viewport, None, None)
+            .unwrap();
+        let px_ref = readback_rgba(&device, &queue, e_ref, &t_ref, 64, 64);
+        assert_eq!(
+            px_partial, px_ref,
+            "{format:?}: partial-damage folded clear_rect must match fresh full-frame"
+        );
+    }
+}
+
+#[test]
+fn first_quad_clear_folding_negative_cases_still_draw_quad() {
+    use nana_ui_core::{
+        BackgroundImage, BoxShadowSpec, CssGradient, GradientStop, LayoutStyle, LinearGradient,
+        PaintColor, PaintStyle, PaintTransform,
+    };
+
+    let (device, queue) = test_device();
+    let format = wgpu::TextureFormat::Rgba8Unorm;
+    let viewport = ScenePaintViewport {
+        logical_size: [64.0, 64.0],
+        physical_size: [64, 64],
+        scale_factor: 1.0,
+        scene_origin: [0.0, 0.0],
+        target_origin: [0.0, 0.0],
+        clear_color: [0.1, 0.1, 0.1, 1.0],
+        clear: true,
+    };
+
+    let assert_not_folded = |label: &str, node: ExtractedNode| {
+        let mut scene = UiScene::new();
+        scene.apply_delta([node], []);
+        let mut painter = SceneWgpuPainter::for_test(format);
+        let (tex, view) = test_copy_target(&device, format, 64, 64);
+        let mut enc = device.create_command_encoder(&Default::default());
+        painter
+            .paint_encoder(&scene, &mut enc, &view, viewport, None, None)
+            .unwrap();
+        let work = painter.last_gpu_work().unwrap();
+        let _ = readback_rgba(&device, &queue, enc, &tex, 64, 64);
+        assert!(
+            work.draw_calls >= 2,
+            "{label}: negative case must NOT fold into LoadOp::Clear (got {} draw calls)",
+            work.draw_calls
+        );
+    };
+
+    // 1. Semi-transparent fill
+    assert_not_folded(
+        "translucent",
+        colored_quad_node(1, 0.0, 0.0, 64.0, 64.0, [0.4, 0.6, 0.8, 0.5]),
+    );
+
+    // 2. Partial viewport coverage (integer and fractional sub-pixel edges)
+    assert_not_folded(
+        "partial_cover",
+        colored_quad_node(1, 0.0, 0.0, 48.0, 64.0, [0.4, 0.6, 0.8, 1.0]),
+    );
+    assert_not_folded(
+        "fractional_right_edge",
+        colored_quad_node(1, 0.0, 0.0, 63.6, 64.0, [0.4, 0.6, 0.8, 1.0]),
+    );
+    assert_not_folded(
+        "fractional_left_edge",
+        colored_quad_node(1, 0.4, 0.0, 63.6, 64.0, [0.4, 0.6, 0.8, 1.0]),
+    );
+
+    // 3. Rounded corner
+    let mut rounded = colored_quad_node(1, 0.0, 0.0, 64.0, 64.0, [0.4, 0.6, 0.8, 1.0]);
+    rounded.source_style.layout = Arc::new(LayoutStyle {
+        border_radius: Some(8.0),
+        ..Default::default()
+    });
+    assert_not_folded("rounded", rounded);
+
+    // 4. Border
+    let mut bordered = colored_quad_node(1, 0.0, 0.0, 64.0, 64.0, [0.4, 0.6, 0.8, 1.0]);
+    bordered.source_style.layout = Arc::new(LayoutStyle {
+        border_width: Some(2.0),
+        paint_colors: nana_ui_core::PaintColorSlots {
+            background: Some(PaintColor::srgb([0.4, 0.6, 0.8, 1.0])),
+            border: Some(PaintColor::srgb([1.0, 0.2, 0.2, 1.0])),
+            ..Default::default()
+        }
+        .into(),
+        ..Default::default()
+    });
+    Arc::make_mut(&mut bordered.style).border_color = Some([1.0, 0.2, 0.2, 1.0]);
+    assert_not_folded("bordered", bordered);
+
+    // 5. Box shadow
+    let mut shadowed = colored_quad_node(1, 0.0, 0.0, 64.0, 64.0, [0.4, 0.6, 0.8, 1.0]);
+    shadowed.source_style.layout = Arc::new(LayoutStyle {
+        paint: PaintStyle {
+            box_shadows: vec![BoxShadowSpec {
+                offset_x: 0.0,
+                offset_y: 2.0,
+                blur_radius: 4.0,
+                spread_radius: 0.0,
+                color: [0.0, 0.0, 0.0, 0.5].into(),
+                inset: false,
+            }],
+            ..Default::default()
+        }
+        .into(),
+        ..Default::default()
+    });
+    assert_not_folded("shadowed", shadowed);
+
+    // 6. Rotated transform
+    let mut rotated = colored_quad_node(1, 0.0, 0.0, 64.0, 64.0, [0.4, 0.6, 0.8, 1.0]);
+    let mut layout = LayoutStyle::default();
+    let angle = 15.0_f32.to_radians();
+    layout.transforms.transform = Some(PaintTransform {
+        a: angle.cos(),
+        b: angle.sin(),
+        c: -angle.sin(),
+        d: angle.cos(),
+        e: 0.0,
+        f: 0.0,
+    });
+    rotated.source_style.layout = Arc::new(layout);
+    assert_not_folded("rotated", rotated);
+
+    // 7. Gradient background image
+    let mut gradient = colored_quad_node(1, 0.0, 0.0, 64.0, 64.0, [0.4, 0.6, 0.8, 1.0]);
+    gradient.source_style.layout = Arc::new(LayoutStyle {
+        paint: PaintStyle {
+            background_layers: vec![BackgroundImage::Gradient(CssGradient::Linear(
+                LinearGradient {
+                    angle_deg: 90.0,
+                    stops: vec![
+                        GradientStop {
+                            color: PaintColor::srgb([1.0, 0.0, 0.0, 1.0]),
+                            position: 0.0,
+                        },
+                        GradientStop {
+                            color: PaintColor::srgb([0.0, 0.0, 1.0, 1.0]),
+                            position: 1.0,
+                        },
+                    ],
+                },
+            ))],
+            ..Default::default()
+        }
+        .into(),
+        ..Default::default()
+    });
+    assert_not_folded("gradient", gradient);
+}
+
+#[test]
+fn shared_host_texture_slot_updates_both_nodes_in_partial_damage() {
+    let (device, queue) = test_device();
+    let format = wgpu::TextureFormat::Bgra8UnormSrgb;
+    let viewport = ScenePaintViewport {
+        logical_size: [128.0, 128.0],
+        physical_size: [128, 128],
+        scale_factor: 1.0,
+        scene_origin: [0.0, 0.0],
+        target_origin: [0.0, 0.0],
+        clear_color: [0.05, 0.05, 0.08, 1.0],
+        clear: true,
+    };
+
+    // Two disjoint HostTexture nodes bound to the SAME slot `"shared"` (e.g. main view + PiP).
+    let bg = colored_quad_node(1, 0.0, 0.0, 128.0, 128.0, [0.1, 0.12, 0.16, 1.0]);
+    let mut p1 = extracted_div(2, &[20], 4.0, 4.0, 32.0, 32.0, Default::default(), None);
+    p1.local_layout = p1.layout;
+    let mut n1 = host_texture_child(20, 2, 4.0, 4.0, 32.0, 32.0, "shared");
+    n1.local_layout = n1.layout;
+    let mut p2 = extracted_div(3, &[30], 72.0, 72.0, 32.0, 32.0, Default::default(), None);
+    p2.local_layout = p2.layout;
+    let mut n2 = host_texture_child(30, 3, 72.0, 72.0, 32.0, 32.0, "shared");
+    n2.local_layout = n2.layout;
+
+    let mut scene = UiScene::new();
+    scene.apply_delta([bg, p1, n1, p2, n2], []);
+
+    let make_tex = |patch: Option<(PhysicalRect, [u8; 4])>| -> wgpu::Texture {
+        let tex = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("shared_slot_src"),
+            size: wgpu::Extent3d {
+                width: 32,
+                height: 32,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        let mut px = vec![0u8; 32 * 32 * 4];
+        for chunk in px.chunks_exact_mut(4) {
+            chunk.copy_from_slice(&[40, 90, 200, 255]);
+        }
+        if let Some((rect, fill)) = patch {
+            for y in rect.y..(rect.y + rect.height).min(32) {
+                for x in rect.x..(rect.x + rect.width).min(32) {
+                    let i = ((y * 32 + x) * 4) as usize;
+                    px[i..i + 4].copy_from_slice(&fill);
+                }
+            }
+        }
+        queue.write_texture(
+            tex.as_image_copy(),
+            &px,
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(32 * 4),
+                rows_per_image: Some(32),
+            },
+            wgpu::Extent3d {
+                width: 32,
+                height: 32,
+                depth_or_array_layers: 1,
+            },
+        );
+        tex
+    };
+
+    let patch = PhysicalRect {
+        x: 8,
+        y: 8,
+        width: 12,
+        height: 12,
+    };
+    let tex1 = make_tex(None);
+    let tex2 = make_tex(Some((patch, [230, 60, 40, 255])));
+    let host_tex = crate::HostTexture::new(&crate::test_gpu::wrap_view(
+        &tex1.create_view(&Default::default()),
+    ));
+    let registry = HostTextureRegistry::new();
+    registry.register_with_damage(
+        "shared",
+        host_tex.clone(),
+        32,
+        32,
+        crate::HostTextureAlphaMode::Premultiplied,
+        None,
+    );
+
+    let mut painter = SceneWgpuPainter::for_test(format);
+    let (target_tex, target_view) = test_copy_target(&device, format, 128, 128);
+    let opts = |damage| super::ScenePaintOptions {
+        damage,
+        ..Default::default()
+    };
+
+    // Frame 1: full render.
+    let mut enc = device.create_command_encoder(&Default::default());
+    painter
+        .paint_encoder_with_options(
+            &scene,
+            &mut enc,
+            &target_view,
+            viewport,
+            opts(None),
+            Some(&registry),
+            None,
+        )
+        .unwrap();
+    let _ = readback_rgba(&device, &queue, enc, &target_tex, 128, 128);
+
+    let mut last_scene_rev = scene.damage_revision();
+    let mut slot_revs = std::collections::HashMap::new();
+    painter.sync_host_texture_revisions(None, Some(&registry), &mut slot_revs);
+
+    // Frame 2: update shared slot with small patch -> damage must span BOTH nodes!
+    host_tex.replace_texture(&crate::test_gpu::wrap_view(
+        &tex2.create_view(&Default::default()),
+    ));
+    registry.register_with_damage(
+        "shared",
+        host_tex,
+        32,
+        32,
+        crate::HostTextureAlphaMode::Premultiplied,
+        Some(patch),
+    );
+    let dmg = painter
+        .frame_damage_for_scene(
+            None,
+            &scene,
+            viewport,
+            painter.presentation(),
+            Some(&registry),
+            &mut last_scene_rev,
+            &mut slot_revs,
+        )
+        .expect("shared slot update should return union damage covering both nodes");
+    // Must include node 1's mapped patch (12..24, 12..24) AND node 2's mapped patch (80..92, 80..92).
+    assert!(dmg.x <= 12 && dmg.x + dmg.width >= 92, "dmg={dmg:?}");
+    assert!(dmg.y <= 12 && dmg.y + dmg.height >= 92, "dmg={dmg:?}");
+
+    let mut enc = device.create_command_encoder(&Default::default());
+    painter
+        .paint_encoder_with_options(
+            &scene,
+            &mut enc,
+            &target_view,
+            viewport,
+            opts(Some(dmg)),
+            Some(&registry),
+            None,
+        )
+        .unwrap();
+    assert!(painter.last_frame_used_partial_damage());
+    let partial_px = readback_rgba(&device, &queue, enc, &target_tex, 128, 128);
+
+    let mut ref_painter = SceneWgpuPainter::for_test(format);
+    let (ref_tex, ref_view) = test_copy_target(&device, format, 128, 128);
+    let mut ref_enc = device.create_command_encoder(&Default::default());
+    ref_painter
+        .paint_encoder_with_options(
+            &scene,
+            &mut ref_enc,
+            &ref_view,
+            viewport,
+            opts(None),
+            Some(&registry),
+            None,
+        )
+        .unwrap();
+    let ref_px = readback_rgba(&device, &queue, ref_enc, &ref_tex, 128, 128);
+    assert_eq!(
+        partial_px, ref_px,
+        "both shared-slot HostTexture nodes must update bit-for-bit"
+    );
+}
+
+#[test]
+fn preserved_target_fails_closed_when_frame_n_backdrop_expands_past_options_damage() {
+    use nana_ui_core::{BackdropFilter, LayoutStyle, PaintColor, PaintColorSlots, PaintStyle};
+
+    let (device, queue) = test_device();
+    let format = wgpu::TextureFormat::Bgra8UnormSrgb;
+    let viewport = ScenePaintViewport {
+        logical_size: [160.0, 120.0],
+        physical_size: [160, 120],
+        scale_factor: 1.0,
+        scene_origin: [0.0, 0.0],
+        target_origin: [0.0, 0.0],
+        clear_color: [0.05, 0.06, 0.08, 1.0],
+        clear: true,
+    };
+    let movable_quad = |id, x, y, w, h, color| {
+        let mut node = colored_quad_node(id, x, y, w, h, color);
+        node.local_layout = node.layout;
+        node
+    };
+    let make_backdrop = |id, x, y, w, h| {
+        let style = LayoutStyle {
+            paint_colors: PaintColorSlots {
+                background: Some(PaintColor::srgb([1.0, 1.0, 1.0, 0.25])),
+                ..Default::default()
+            }
+            .into(),
+            paint: PaintStyle {
+                backdrop_filter: Some(BackdropFilter {
+                    blur_radius: 4.0,
+                    saturate: 1.0,
+                }),
+                ..Default::default()
+            }
+            .into(),
+            ..Default::default()
+        };
+        let mut node = extracted_div(id, &[], x, y, w, h, style, Some([1.0, 1.0, 1.0, 0.25]));
+        node.local_layout = node.layout;
+        node
+    };
+    let opts = |damage| super::ScenePaintOptions {
+        damage,
+        ..Default::default()
+    };
+
+    // Part A: Retained preserved target. Frame 1 has an existing far backdrop so
+    // `retained_dest_ready == true`; Frame 2 mutates `card_a` AND widens/adds a new
+    // backdrop overlapping `card_a` beyond `options.damage`.
+    let mut scene = UiScene::new();
+    scene.apply_delta(
+        [
+            movable_quad(1, 0.0, 0.0, 160.0, 120.0, [0.12, 0.14, 0.18, 1.0]),
+            movable_quad(2, 10.0, 16.0, 24.0, 24.0, [0.85, 0.2, 0.2, 1.0]),
+            make_backdrop(3, 120.0, 80.0, 24.0, 24.0),
+        ],
+        [],
+    );
+
+    let mut painter = SceneWgpuPainter::for_test(format);
+    let (target_tex, target_view) = test_copy_target(&device, format, 160, 120);
+    let mut enc = device.create_command_encoder(&Default::default());
+    painter
+        .paint_encoder_with_options(
+            &scene,
+            &mut enc,
+            &target_view,
+            viewport,
+            opts(None),
+            None,
+            None,
+        )
+        .unwrap();
+    assert_eq!(painter.core.last_dest_pass_counts.unwrap().blit, 1);
+    let _ = readback_rgba(&device, &queue, enc, &target_tex, 160, 120);
+
+    let mut last_scene_rev = scene.damage_revision();
+    let mut slot_revs = std::collections::HashMap::new();
+
+    // Frame 2: mutate card_a AND add a new backdrop overlapping card_a (extending right to x=76).
+    // Even if a caller passes only card_a's pre-backdrop rect as `options.damage`,
+    // `plan_frame_execution` must fail closed (`last_frame_used_partial_damage == false`)
+    // and blit the full frame so swapchain backbuffers never drift.
+    scene.apply_delta(
+        [
+            movable_quad(2, 10.0, 16.0, 24.0, 24.0, [0.2, 0.85, 0.35, 1.0]),
+            make_backdrop(4, 28.0, 16.0, 48.0, 28.0),
+        ],
+        [],
+    );
+    // Simulate a caller passing the unexpanded card_a rect (or stale pre-paint rect):
+    let stale_req = PhysicalRect {
+        x: 9,
+        y: 15,
+        width: 26,
+        height: 26,
+    };
+    let _ = painter.frame_damage_for_scene(
+        None,
+        &scene,
+        viewport,
+        painter.presentation(),
+        None,
+        &mut last_scene_rev,
+        &mut slot_revs,
+    );
+    let mut enc = device.create_command_encoder(&Default::default());
+    painter
+        .paint_encoder_with_options(
+            &scene,
+            &mut enc,
+            &target_view,
+            viewport,
+            opts(Some(stale_req)),
+            None,
+            None,
+        )
+        .unwrap();
+    assert!(
+        !painter.last_frame_used_partial_damage(),
+        "Retained preserved target must fail closed when Frame N backdrop expands past options.damage"
+    );
+    let actual_px = readback_rgba(&device, &queue, enc, &target_tex, 160, 120);
+
+    let mut ref_painter = SceneWgpuPainter::for_test(format);
+    let (ref_tex, ref_view) = test_copy_target(&device, format, 160, 120);
+    let mut ref_enc = device.create_command_encoder(&Default::default());
+    ref_painter
+        .paint_encoder_with_options(
+            &scene,
+            &mut ref_enc,
+            &ref_view,
+            viewport,
+            opts(None),
+            None,
+            None,
+        )
+        .unwrap();
+    let ref_px = readback_rgba(&device, &queue, ref_enc, &ref_tex, 160, 120);
+    assert_eq!(actual_px, ref_px);
+
+    // Part B: Direct preserved target -> Frame 2 adds a backdrop overlapping `options.damage`.
+    let mut direct_scene = UiScene::new();
+    let mut host_parent =
+        extracted_div(4, &[40], 110.0, 70.0, 32.0, 32.0, Default::default(), None);
+    host_parent.local_layout = host_parent.layout;
+    let mut host_layer = host_texture_child(40, 4, 110.0, 70.0, 32.0, 32.0, "live");
+    host_layer.local_layout = host_layer.layout;
+    direct_scene.apply_delta(
+        [
+            movable_quad(1, 0.0, 0.0, 160.0, 120.0, [0.12, 0.14, 0.18, 1.0]),
+            movable_quad(2, 10.0, 16.0, 24.0, 24.0, [0.85, 0.2, 0.2, 1.0]),
+            host_parent,
+            host_layer,
+        ],
+        [],
+    );
+    let src_tex = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("direct_backdrop_fail_closed_src"),
+        size: wgpu::Extent3d {
+            width: 32,
+            height: 32,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        view_formats: &[],
+    });
+    let host_tex = crate::HostTexture::new(&crate::test_gpu::wrap_view(
+        &src_tex.create_view(&Default::default()),
+    ));
+    let registry = HostTextureRegistry::new();
+    registry.register_with_damage(
+        "live",
+        host_tex,
+        32,
+        32,
+        crate::HostTextureAlphaMode::Premultiplied,
+        None,
+    );
+
+    let mut d_painter = SceneWgpuPainter::for_test(format);
+    let (d_tex, d_view) = test_copy_target(&device, format, 160, 120);
+    let mut enc = device.create_command_encoder(&Default::default());
+    d_painter
+        .paint_encoder_with_options(
+            &direct_scene,
+            &mut enc,
+            &d_view,
+            viewport,
+            opts(None),
+            Some(&registry),
+            None,
+        )
+        .unwrap();
+    assert_eq!(d_painter.core.last_dest_pass_counts.unwrap().blit, 0);
+    let _ = readback_rgba(&device, &queue, enc, &d_tex, 160, 120);
+
+    // Frame 2: mutate card_a AND add a backdrop overlapping it.
+    direct_scene.apply_delta(
+        [
+            movable_quad(2, 10.0, 16.0, 24.0, 24.0, [0.2, 0.85, 0.35, 1.0]),
+            make_backdrop(5, 28.0, 16.0, 48.0, 28.0),
+        ],
+        [],
+    );
+    let mut enc = device.create_command_encoder(&Default::default());
+    d_painter
+        .paint_encoder_with_options(
+            &direct_scene,
+            &mut enc,
+            &d_view,
+            viewport,
+            opts(Some(stale_req)),
+            Some(&registry),
+            None,
+        )
+        .unwrap();
+    assert!(
+        !d_painter.last_frame_used_partial_damage(),
+        "Direct->Retained transition on new backdrop must fail closed"
+    );
+    let d_actual = readback_rgba(&device, &queue, enc, &d_tex, 160, 120);
+
+    let mut d_ref_painter = SceneWgpuPainter::for_test(format);
+    let (d_ref_tex, d_ref_view) = test_copy_target(&device, format, 160, 120);
+    let mut d_ref_enc = device.create_command_encoder(&Default::default());
+    d_ref_painter
+        .paint_encoder_with_options(
+            &direct_scene,
+            &mut d_ref_enc,
+            &d_ref_view,
+            viewport,
+            opts(None),
+            Some(&registry),
+            None,
+        )
+        .unwrap();
+    let d_ref = readback_rgba(&device, &queue, d_ref_enc, &d_ref_tex, 160, 120);
+    assert_eq!(d_actual, d_ref);
+}

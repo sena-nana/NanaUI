@@ -55,6 +55,134 @@ impl UiScene {
         self.structure_changed = false;
         self.frame_plan_resources_changed = false;
         let mut carried = self.take_derived().unwrap_or_default();
+        let removals: Vec<StableNodeId> = removals.into_iter().collect();
+        let moved: Vec<ExtractedMove> = moved.into_iter().collect();
+        let extracted: Vec<ExtractedNode> = extracted.into_iter().collect();
+
+        // Capture conservative pre-mutation expanded world AABBs before any
+        // node or primitive is modified or removed.
+        let mut exact_damage = carried.visibility.is_some();
+        let mut damage_rect = damage::EMPTY_SCENE_RECT;
+        let mut post_nodes: Vec<StableNodeId> = Vec::new();
+        let mut post_subtrees: Vec<StableNodeId> = Vec::new();
+        let mut children_only_nodes: NodeSet = NodeSet::default();
+        if let Some(pre_vis) = carried.visibility.as_ref() {
+            let removed_set: NodeSet = removals
+                .iter()
+                .copied()
+                .filter(|id| self.nodes.contains_key(id))
+                .collect();
+            let added_set: NodeSet = extracted
+                .iter()
+                .filter(|node| !self.nodes.contains_key(&node.id))
+                .map(|node| node.id)
+                .collect();
+            for &id in &removed_set {
+                if !exact_damage {
+                    break;
+                }
+                let old = &self.nodes[&id];
+                if matches!(*old.kind, NodeKind::Document) || !old.children.is_empty() {
+                    exact_damage = false;
+                } else if let Some(rect) = pre_vis.subtree_bounds(id) {
+                    damage_rect = damage::union_scene_rect(damage_rect, rect);
+                } else {
+                    exact_damage = false;
+                }
+            }
+            let layout_bits = |layout: &LayoutBox| {
+                [layout.x, layout.y, layout.width, layout.height].map(f32::to_bits)
+            };
+            for m in &moved {
+                if !exact_damage {
+                    break;
+                }
+                let Some(old) = self.nodes.get(&m.id) else {
+                    continue;
+                };
+                if layout_bits(&old.local_layout) == layout_bits(&m.local_layout)
+                    && old.layout_frame == m.layout_frame
+                    && old.extracted_layout == m.extracted_layout
+                {
+                    continue;
+                }
+                if matches!(*old.kind, NodeKind::Document) {
+                    exact_damage = false;
+                } else if let Some(rect) = pre_vis.subtree_bounds(m.id) {
+                    damage_rect = damage::union_scene_rect(damage_rect, rect);
+                    post_subtrees.push(m.id);
+                } else {
+                    exact_damage = false;
+                }
+            }
+            for node in &extracted {
+                if !exact_damage {
+                    break;
+                }
+                if let Some(old) = self.nodes.get(&node.id) {
+                    let children_changed = old.children != node.children;
+                    let safe_children_edit = !children_changed
+                        || children_only_add_remove(
+                            &old.children,
+                            &node.children,
+                            &removed_set,
+                            &added_set,
+                        );
+                    if matches!(*old.kind, NodeKind::Document)
+                        || matches!(*node.kind, NodeKind::Document)
+                    {
+                        if children_changed
+                            && safe_children_edit
+                            && only_children_changed(old, node)
+                        {
+                            children_only_nodes.insert(node.id);
+                        } else {
+                            exact_damage = false;
+                        }
+                    } else if old.parent != node.parent
+                        || old.scroll_offset != node.scroll_offset
+                        || old.source_style.layout.position != node.source_style.layout.position
+                        || clip_link(old) != clip_link(node)
+                        || !safe_children_edit
+                    {
+                        exact_damage = false;
+                    } else if children_changed && only_children_changed(old, node) {
+                        // Container's own visual/layout is unchanged; only child
+                        // membership added/removed leaf nodes already tracked.
+                        children_only_nodes.insert(node.id);
+                    } else {
+                        let affects_subtree = old.layout != node.layout
+                            || inherited_layout_changed(
+                                &old.source_style.layout,
+                                &node.source_style.layout,
+                            )
+                            || inherited_component_clip(old) != inherited_component_clip(node)
+                            || old.visual_parent != node.visual_parent
+                            || old.overlay_visual_parent != node.overlay_visual_parent
+                            || is_triggered_menu(old) != is_triggered_menu(node);
+                        let bounds = if affects_subtree {
+                            post_subtrees.push(node.id);
+                            pre_vis.subtree_bounds(node.id)
+                        } else {
+                            post_nodes.push(node.id);
+                            pre_vis.node_bounds(node.id)
+                        };
+                        if let Some(rect) = bounds {
+                            damage_rect = damage::union_scene_rect(damage_rect, rect);
+                        } else {
+                            exact_damage = false;
+                        }
+                    }
+                } else if matches!(*node.kind, NodeKind::Document) {
+                    exact_damage = false;
+                } else if !node.children.is_empty() {
+                    post_subtrees.push(node.id);
+                } else {
+                    post_nodes.push(node.id);
+                }
+            }
+        }
+
         let mut removed_nodes = 0;
         let mut changed = Vec::new();
         let mut hierarchy_changed = false;
@@ -97,6 +225,7 @@ impl UiScene {
         let mut paintless_moves = Vec::new();
         let mut scroll_translations = Vec::new();
         let mut stacking_changed = false;
+        let mut any_sticky_geometry_changed = false;
         let mut inherited_geometry_changed = !inherited_roots.is_empty();
         // A root layout only moved keeps its record, primitives and all, and
         // so does everything under it: what a record holds is in its node's
@@ -105,8 +234,6 @@ impl UiScene {
         // the subtree projects is rebased, and its culling bounds move by the
         // root's shift.
         let mut layout_moves: Vec<StableNodeId> = Vec::new();
-        let moved: Vec<ExtractedMove> = moved.into_iter().collect();
-        let extracted: Vec<ExtractedNode> = extracted.into_iter().collect();
         // Where each record that may move stands before anything in this
         // delta is written, when there are culling bounds to move: a root's
         // shift is measured against it.
@@ -152,6 +279,9 @@ impl UiScene {
                 && same_result
             {
                 continue;
+            }
+            if !same_result && self.sticky_nodes.has_dependents(id) {
+                any_sticky_geometry_changed = true;
             }
             // A record of another size or result paints other primitives.
             let resized = held.layout.width.to_bits() != moved.layout.width.to_bits()
@@ -212,6 +342,7 @@ impl UiScene {
                     };
                     facts(old) != facts(&node)
                 });
+            any_sticky_geometry_changed |= sticky_geometry_changed;
             // A node extracted again that only moved keeps its primitives,
             // as a move the runtime sent would: they are in its own
             // coordinates.
@@ -480,6 +611,7 @@ impl UiScene {
         };
         rebind_sticky.sort_unstable();
         rebind_sticky.dedup();
+        let sticky_rebound = !rebind_sticky.is_empty();
         for id in rebind_sticky {
             if self.nodes.get(&id).is_some_and(|node| {
                 node.source_style.layout.position == nana_ui_core::PositionSpec::Sticky
@@ -521,6 +653,24 @@ impl UiScene {
             }
             let mut rebuild = changed;
             if !subtree_rebuild.is_empty() {
+                if exact_damage {
+                    if let Some(pre_vis) = carried.visibility.as_ref() {
+                        for &root in &subtree_rebuild {
+                            match pre_vis.subtree_bounds(root) {
+                                Some(rect) => {
+                                    damage_rect = damage::union_scene_rect(damage_rect, rect);
+                                    post_subtrees.push(root);
+                                }
+                                None => {
+                                    exact_damage = false;
+                                    break;
+                                }
+                            }
+                        }
+                    } else {
+                        exact_damage = false;
+                    }
+                }
                 let extracted: NodeSet = rebuild.iter().copied().collect();
                 for root in subtree_rebuild {
                     collect_unextracted_descendants(&self.nodes, root, &extracted, &mut rebuild);
@@ -537,11 +687,40 @@ impl UiScene {
                         .any(|root| self.node_descends_from(id, *root))
                         || (!moved_set.is_empty() && under_move(&self.nodes, id, true)))
                 {
+                    exact_damage = false;
                     rebuilding.insert(id);
                     rebuild.push(id);
                 }
             }
             rebuild.retain(|id| rebuilding.remove(id));
+            if stacking_changed
+                || custom_paint_changed
+                || !unfollowing_moved.is_empty()
+                || !scroll_translations.is_empty()
+                || sticky_rebound
+                || any_sticky_geometry_changed
+            {
+                exact_damage = false;
+            }
+            if exact_damage && let Some(pre_vis) = carried.visibility.as_ref() {
+                for &id in &rebuild {
+                    if !children_only_nodes.contains(&id)
+                        && !post_nodes.contains(&id)
+                        && !post_subtrees.contains(&id)
+                    {
+                        match pre_vis.node_bounds(id) {
+                            Some(rect) => {
+                                damage_rect = damage::union_scene_rect(damage_rect, rect);
+                                post_nodes.push(id);
+                            }
+                            None => {
+                                exact_damage = false;
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
             // `self.nodes` is final by now and nothing below moves it, which
             // is the whole precondition for reusing what a parent projects.
             self.rebuild_scratch.begin();
@@ -647,11 +826,64 @@ impl UiScene {
                     }
                 }
                 visibility.update(self, &rebuild);
+                if exact_damage {
+                    for &id in &post_nodes {
+                        match visibility.node_bounds(id) {
+                            Some(rect) => damage_rect = damage::union_scene_rect(damage_rect, rect),
+                            None => {
+                                exact_damage = false;
+                                break;
+                            }
+                        }
+                    }
+                    if exact_damage {
+                        for &root in &post_subtrees {
+                            match visibility.subtree_bounds(root) {
+                                Some(rect) => {
+                                    damage_rect = damage::union_scene_rect(damage_rect, rect);
+                                }
+                                None => {
+                                    exact_damage = false;
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                }
                 self.set_derived_visibility(visibility);
             } else {
                 self.store_derived(carried);
+                if exact_damage {
+                    for &id in &post_nodes {
+                        match self.node_primitive_bounds_exact(id) {
+                            Some(rect) => damage_rect = damage::union_scene_rect(damage_rect, rect),
+                            None => {
+                                exact_damage = false;
+                                break;
+                            }
+                        }
+                    }
+                    if exact_damage {
+                        for &root in &post_subtrees {
+                            match self.subtree_primitive_bounds_exact(root) {
+                                Some(rect) => {
+                                    damage_rect = damage::union_scene_rect(damage_rect, rect);
+                                }
+                                None => {
+                                    exact_damage = false;
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                }
             }
             self.instance = next_scene_instance();
+            if exact_damage {
+                self.damage_history.record(Some(damage_rect));
+            } else {
+                self.damage_history.invalidate_full();
+            }
         } else {
             self.store_derived(carried);
         }
@@ -689,6 +921,59 @@ impl UiScene {
         };
         delta
     }
+
+    fn node_primitive_bounds_exact(&self, id: StableNodeId) -> Option<SceneRect> {
+        let mut combined = damage::EMPTY_SCENE_RECT;
+        let start = PrimitiveId { node: id, slot: 0 };
+        let end = PrimitiveId {
+            node: id,
+            slot: u64::MAX,
+        };
+        for (&pid, _) in self.primitives.range(start..=end) {
+            let rect = visibility::exact_primitive_rect(self, pid)?;
+            combined = damage::union_scene_rect(combined, rect);
+        }
+        Some(combined)
+    }
+
+    fn subtree_primitive_bounds_exact(&self, root: StableNodeId) -> Option<SceneRect> {
+        let mut combined = damage::EMPTY_SCENE_RECT;
+        let mut stack = vec![root];
+        let mut visited = NodeSet::default();
+        while let Some(id) = stack.pop() {
+            if !visited.insert(id) {
+                continue;
+            }
+            combined = damage::union_scene_rect(combined, self.node_primitive_bounds_exact(id)?);
+            if let Some(node) = self.nodes.get(&id) {
+                stack.extend(node.children.iter().copied());
+            }
+        }
+        Some(combined)
+    }
+}
+
+fn children_only_add_remove(
+    old: &[StableNodeId],
+    new: &[StableNodeId],
+    removed: &NodeSet,
+    added: &NodeSet,
+) -> bool {
+    let mut old_kept = old.iter().copied().filter(|id| !removed.contains(id));
+    let mut new_kept = new.iter().copied().filter(|id| !added.contains(id));
+    loop {
+        match (old_kept.next(), new_kept.next()) {
+            (Some(a), Some(b)) if a == b => {}
+            (None, None) => return true,
+            _ => return false,
+        }
+    }
+}
+
+fn only_children_changed(old: &ExtractedNode, new: &ExtractedNode) -> bool {
+    let mut probe = new.clone();
+    probe.children = Arc::clone(&old.children);
+    probe == *old
 }
 
 fn collect_unextracted_descendants(

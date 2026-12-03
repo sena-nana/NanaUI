@@ -10,10 +10,11 @@ use crate::{
 };
 
 /// Scene/target configuration tuple that must match across consecutive frames
-/// for incremental host-texture damage to be valid on a preserved backbuffer.
+/// for incremental UI and host-texture damage to be valid on a preserved
+/// backbuffer.
 #[derive(Clone, PartialEq)]
 pub(super) struct DamageSceneKey {
-    pub instance_id: u64,
+    pub scene_stream_id: u64,
     pub presentation_epoch: u64,
     pub viewport: ScenePaintViewport,
     pub profile: ScenePresentationProfile,
@@ -37,6 +38,7 @@ pub(super) struct PlannedFrameDamage {
 pub(super) struct WindowDamageTracker {
     configure_generation: u64,
     last_scene_key: Option<DamageSceneKey>,
+    pub(super) last_scene_damage_rev: u64,
     pub(super) slot_revisions: HashMap<nana_ui_runtime::TextureSlotName, u64>,
     history: DamageHistory<PhysicalRect>,
     buffer_last_seq: HashMap<u32, u64>,
@@ -46,6 +48,7 @@ impl WindowDamageTracker {
     pub(super) fn reset(&mut self, configure_generation: u64) {
         self.configure_generation = configure_generation;
         self.last_scene_key = None;
+        self.last_scene_damage_rev = 0;
         self.slot_revisions.clear();
         self.history.clear();
         self.buffer_last_seq.clear();
@@ -63,12 +66,7 @@ impl WindowDamageTracker {
             self.reset(configure_generation);
         }
 
-        let viewport_rect = PhysicalRect {
-            x: 0,
-            y: 0,
-            width: scene_key.viewport.physical_size[0],
-            height: scene_key.viewport.physical_size[1],
-        };
+        let viewport_rect = crate::scene_paint::damage::full_rect(scene_key.viewport.physical_size);
         let scene_matches = self.last_scene_key.as_ref() == Some(&scene_key);
         let current_frame_damage = if scene_matches {
             current_damage.map(|rect| intersect_physical(rect, viewport_rect))
@@ -83,24 +81,16 @@ impl WindowDamageTracker {
             && let Some(&prev_seq) = self.buffer_last_seq.get(&buf_idx)
             && let Some(history_rect) = self.history.union_since(
                 prev_seq,
-                PhysicalRect {
-                    x: 0,
-                    y: 0,
-                    width: 0,
-                    height: 0,
-                },
+                crate::scene_paint::damage::EMPTY_RECT,
                 union_physical,
             )
         {
             let combined =
                 intersect_physical(union_physical(cur_rect, history_rect), viewport_rect);
-            let total_px = u64::from(viewport_rect.width) * u64::from(viewport_rect.height);
-            let dirty_px = u64::from(combined.width) * u64::from(combined.height);
-            if combined.width > 0
-                && combined.height > 0
-                && total_px > 0
-                && dirty_px.saturating_mul(4) < total_px.saturating_mul(3)
-            {
+            if crate::scene_paint::damage::fits_partial_damage_area(
+                combined,
+                scene_key.viewport.physical_size,
+            ) {
                 backbuffer_damage = Some(combined);
             }
         }
@@ -149,7 +139,7 @@ mod tests {
 
     fn test_scene_key(width: u32, height: u32, epoch: u64) -> DamageSceneKey {
         DamageSceneKey {
-            instance_id: 7,
+            scene_stream_id: 7,
             presentation_epoch: epoch,
             viewport: ScenePaintViewport {
                 logical_size: [width as f32, height as f32],
@@ -275,5 +265,24 @@ mod tests {
 
         let stale_buf0 = tracker.begin_frame(1, Some(0), true, key, Some(rect(10, 10, 20, 20)));
         assert_eq!(stale_buf0.backbuffer_damage, None);
+    }
+
+    #[test]
+    fn scene_stream_id_change_invalidates_damage_ring() {
+        let mut tracker = WindowDamageTracker::default();
+        let mut key_a = test_scene_key(1000, 1000, 1);
+        key_a.scene_stream_id = 101;
+        let mut key_b = key_a.clone();
+        key_b.scene_stream_id = 102;
+
+        let p1 = tracker.begin_frame(1, Some(0), false, key_a.clone(), Some(rect(10, 10, 20, 20)));
+        tracker.commit_presented(p1, true, false);
+        let p2 = tracker.begin_frame(1, Some(0), true, key_a.clone(), Some(rect(20, 20, 20, 20)));
+        assert_eq!(p2.backbuffer_damage, Some(rect(20, 20, 20, 20)));
+        tracker.commit_presented(p2, true, true);
+
+        // Switching to a different UiScene stream must invalidate partial damage.
+        let p3 = tracker.begin_frame(1, Some(0), true, key_b, Some(rect(30, 30, 20, 20)));
+        assert_eq!(p3.backbuffer_damage, None);
     }
 }
