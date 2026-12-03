@@ -137,7 +137,7 @@ fn prefix_allocated(painter: &SceneWgpuPainter) -> bool {
 /// Frames at three instants of a wave: the first paints all, the second paints
 /// all and keeps the prefix, the third puts it back. Each must match a painter
 /// that paints that instant from nothing.
-fn the_prefix_is_restored_with_the_same_pixels(quad_after: bool, interleaved: bool) {
+fn the_prefix_is_restored_with_the_same_pixels(quad_after: bool) {
     let (device, queue) = test_device();
     let format = wgpu::TextureFormat::Rgba8Unorm;
     let mut waving = Waving::new(quad_after);
@@ -157,20 +157,12 @@ fn the_prefix_is_restored_with_the_same_pixels(quad_after: bool, interleaved: bo
             pixels == fresh,
             "a frame at {millis} ms must paint what a fresh painter does ({counts:?})"
         );
-        assert_eq!(counts.msaa_allocated, !interleaved);
         frames.push((pixels, counts));
     }
     assert_ne!(
         frames[2].0, frames[3].0,
         "the text moved between the frames"
     );
-    let geometry = |counts: &DestPassCounts| {
-        if interleaved {
-            counts.color
-        } else {
-            counts.msaa
-        }
-    };
     let [first, second, third, fourth] = [0, 1, 2, 3].map(|index| frames[index].1);
     assert_eq!(
         (first.prefix_store, first.prefix_restore),
@@ -188,9 +180,8 @@ fn the_prefix_is_restored_with_the_same_pixels(quad_after: bool, interleaved: bo
             (0, 1),
             "later frames put it back: {later:?}"
         );
-        assert_eq!(later.msaa, 0, "and draw no geometry pass: {later:?}");
         assert!(
-            geometry(&later) < geometry(&second),
+            later.color < second.color,
             "nor the passes before the text: {later:?} against {second:?}"
         );
     }
@@ -198,12 +189,12 @@ fn the_prefix_is_restored_with_the_same_pixels(quad_after: bool, interleaved: bo
 
 #[test]
 fn a_waving_ui_only_frame_draws_only_its_text_over_the_kept_geometry() {
-    the_prefix_is_restored_with_the_same_pixels(false, false);
+    the_prefix_is_restored_with_the_same_pixels(false);
 }
 
 #[test]
 fn a_waving_ordered_frame_draws_from_its_first_text_over_the_kept_prefix() {
-    the_prefix_is_restored_with_the_same_pixels(true, true);
+    the_prefix_is_restored_with_the_same_pixels(true);
 }
 
 #[test]
@@ -228,7 +219,7 @@ fn a_change_under_the_text_paints_the_prefix_again() {
         (0, 0),
         "a rebuilt batch paints everything: {counts:?}"
     );
-    assert!(counts.msaa > 0, "{counts:?}");
+    assert!(counts.color > 0, "{counts:?}");
     let (fresh, _) = paint(
         &device,
         &queue,

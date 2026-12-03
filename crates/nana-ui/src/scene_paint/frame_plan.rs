@@ -2,10 +2,10 @@
 //!
 //! 1. [`prepare_or_reuse_batch`] — reuse cached CPU draw commands or walk the
 //!    scene and upload updated GPU buffers.
-//! 2. [`plan_frame_execution`] — choose surface routing, MSAA/ordered mode,
-//!    prefix snapshot usage, and partial-damage eligibility.
-//! 3. [`encode_frame`] — unify Direct and Retained `EncodeOrdered` setup,
-//!    partial clear-rect handling, and MSAA / blit passes.
+//! 2. [`plan_frame_execution`] — choose surface routing, prefix snapshot
+//!    usage, and partial-damage eligibility.
+//! 3. [`encode_frame`] — unify Direct and Retained single-sampled ordered
+//!    encoding, partial clear-rect handling, and blit passes.
 //! 4. [`commit_frame_cache`] — trim caches, publish GPU work counters, and
 //!    update [`TargetFrameCache`].
 
@@ -19,7 +19,7 @@ use super::clip::{
     self, FragmentClip, LogicalRect, PaintOrigin, intersect_clips, local_rect, paint_transform,
     physical_bounds, physical_scissor, transformed_aabb_projective,
 };
-use super::dest::{DestPassCounts, DestTarget, GroupSlot, PrefixSplit};
+use super::dest::{DestPassCounts, DestTarget, GroupSlot};
 use super::host_texture::HostTexturePipeline;
 use super::icon;
 use super::mesh::StrokeStyle;
@@ -29,11 +29,10 @@ use super::{
     AlphaEncoding, BLACK, BatchView, DrawCommand, EncodeOrdered, PaintedDest, PainterCore,
     PrefixUse, PreparedBatch, ScenePaintOptions, ScenePaintViewport, ScenePresentationColorSpace,
     ScenePresentationParameters, TargetResources, clear_color_is_extended, clip_dests_cutting,
-    clip_dests_into, custom_paint_bounds, encode_glyph_pass_on_view, encode_msaa_geometry_commands,
-    encode_ordered, explicit_text_color, group_extents_into, mesh_affine, pack_paint_color,
-    painted_bounds, placed_points, polyline_bounds, prefix_split, push_icon, push_mesh_draw,
-    push_path_draw, push_quad, push_text_run, quad_painted_bounds, quad_paints_nothing,
-    rect_meets_target, restore_dest_viewport, sync_opacity_groups, wrap_drawn_with_clip_dests,
+    clip_dests_into, custom_paint_bounds, encode_ordered, explicit_text_color, group_extents_into,
+    mesh_affine, pack_paint_color, painted_bounds, placed_points, polyline_bounds, prefix_split,
+    push_icon, push_mesh_draw, push_path_draw, push_quad, push_text_run, quad_painted_bounds,
+    quad_paints_nothing, rect_meets_target, sync_opacity_groups, wrap_drawn_with_clip_dests,
 };
 use crate::gpu_work::{GpuStageTimings, GpuWorkSink};
 use crate::scene_gpu::{SceneGpuNode, SceneGpuPrepareContext, SceneGpuRendererRegistry};
@@ -100,7 +99,6 @@ pub(super) enum SurfaceRouting {
 
 pub(super) struct FrameExecutionPlan {
     pub(super) routing: SurfaceRouting,
-    pub(super) gpu_interleaved: bool,
     pub(super) has_external_pixels: bool,
     pub(super) prefix: PrefixUse,
     pub(super) partial_damage: Option<PhysicalRect>,
@@ -147,10 +145,7 @@ pub(super) fn try_blit_cached_dest(
     }
     dest.set_presentation_parameters(&core.queue, frame.presentation_parameters, Some(gpu_work));
     let encode_started = Instant::now();
-    let mut dest_passes = DestPassCounts {
-        msaa_allocated: dest.msaa_allocated,
-        ..DestPassCounts::default()
-    };
+    let mut dest_passes = DestPassCounts::default();
     dest.blit(
         encoder,
         target,
@@ -1067,7 +1062,6 @@ pub(super) fn prepare_or_reuse_batch(
                                     scissor,
                                 );
                                 for draw in 0..target_res.charts.draw_count(slot) {
-                                    scratch.batching.note_geometry();
                                     scratch.batching.open(scratch.commands.len(), painted);
                                     scratch.commands.push(DrawCommand::Chart {
                                         slot,
@@ -1282,7 +1276,6 @@ pub(super) fn prepare_or_reuse_batch(
         &mut scratch.group_extents,
         &mut scratch.group_extent_stack,
     );
-    scratch.glyph_then_quad = scratch.batching.glyph_then_quad;
 
     Ok(PreparedFrameBatch {
         reused: false,
@@ -1304,23 +1297,8 @@ pub(super) fn plan_frame_execution(
 ) -> Result<FrameExecutionPlan, ScenePaintError> {
     let active_batch = active_batch_view(core, target_res.cache.prepared_batch.as_ref(), reused);
 
-    // The MSAA-geometry then single-sample-glyph optimization is valid only
-    // when glyphs form a suffix.
-    let gpu_interleaved = active_batch.glyph_then_quad
-        || active_batch.commands.iter().any(|command| {
-            matches!(
-                command,
-                DrawCommand::HostTexture(_)
-                    | DrawCommand::Custom { .. }
-                    | DrawCommand::PushGroup { .. }
-                    | DrawCommand::PopGroup
-                    | DrawCommand::Backdrop { .. }
-            )
-        })
-        || BackdropPipeline::needs_backdrop(&target_res.backdrop);
-
     let split = if frame.glyph_live && !frame.motion_live && !frame.gpu_payload_live {
-        prefix_split(active_batch.commands, gpu_interleaved, frame.viewport.clear)
+        prefix_split(active_batch.commands, frame.viewport.clear)
     } else {
         None
     };
@@ -1378,9 +1356,8 @@ pub(super) fn plan_frame_execution(
         SurfaceRouting::Retained
     };
 
-    let mut dest_passes = DestPassCounts::default();
-    let need_dest =
-        routing == SurfaceRouting::Retained || !gpu_interleaved || active_batch.max_group_depth > 0;
+    let dest_passes = DestPassCounts::default();
+    let need_dest = routing == SurfaceRouting::Retained || active_batch.max_group_depth > 0;
     let prefix = if need_dest {
         DestTarget::try_ensure(
             &mut target_res.dest,
@@ -1391,7 +1368,6 @@ pub(super) fn plan_frame_execution(
             core.presentation,
             frame.dest_physical[0],
             frame.dest_physical[1],
-            !gpu_interleaved,
             routing == SurfaceRouting::Retained,
             core.gpu.policy(),
         )?;
@@ -1413,7 +1389,6 @@ pub(super) fn plan_frame_execution(
         } else {
             dest.trim_idle_groups(&core.device, 0, 0, false, Some(gpu_work));
         }
-        dest_passes.msaa_allocated = dest.msaa_allocated;
         if routing == SurfaceRouting::Direct {
             dest.release_prefix();
             PrefixUse::Paint
@@ -1437,10 +1412,8 @@ pub(super) fn plan_frame_execution(
     } else {
         if let Some(dest) = target_res.dest.as_mut() {
             dest.release_prefix();
-            dest.release_msaa();
             dest.trim_idle_groups(&core.device, 0, 0, false, Some(gpu_work));
             dest.trim_idle_color();
-            dest_passes.msaa_allocated = dest.msaa_allocated;
             if dest.is_idle_empty() {
                 target_res.dest = None;
             }
@@ -1448,58 +1421,52 @@ pub(super) fn plan_frame_execution(
         PrefixUse::Paint
     };
 
-    let (partial_damage, clear_rect_color) = if gpu_interleaved {
-        let can_partial = match routing {
-            SurfaceRouting::Direct => true,
-            SurfaceRouting::Retained => {
-                let dest = target_res.dest.as_ref().expect("dest target");
-                reused
-                    && target_res.cache.retained_dest_key == Some(frame.painted)
-                    && dest.has_color()
-                    && dest.width == frame.dest_physical[0]
-                    && dest.height == frame.dest_physical[1]
-                    && frame.blit_origin == [0.0, 0.0]
-                    && frame.dest_physical == frame.viewport.physical_size
-                    && matches!(prefix, PrefixUse::Paint)
-            }
-        };
-        let load_color = match routing {
-            SurfaceRouting::Direct => frame.surface_clear,
-            SurfaceRouting::Retained => frame.clear,
-        };
-        let dmg = if can_partial {
-            compute_active_damage(
-                frame.options.damage,
-                frame.dest_physical,
-                frame.viewport.clear,
-                has_reading_blend,
-                &active_batch,
-                load_color,
-            )
-        } else {
-            None
-        };
-        let clear_rect = dmg.and_then(|rect| {
-            let first_replaces = matches!(
-                active_batch.commands.first(),
-                Some(DrawCommand::HostTexture(prepared))
-                    if prepared.can_replace_clear_in(rect, load_color)
-            );
-            (!first_replaces).then_some([
-                load_color.r as f32,
-                load_color.g as f32,
-                load_color.b as f32,
-                load_color.a as f32,
-            ])
-        });
-        (dmg, clear_rect)
-    } else {
-        (None, None)
+    let can_partial = match routing {
+        SurfaceRouting::Direct => true,
+        SurfaceRouting::Retained => {
+            let dest = target_res.dest.as_ref().expect("dest target");
+            reused
+                && target_res.cache.retained_dest_key == Some(frame.painted)
+                && dest.has_color()
+                && dest.width == frame.dest_physical[0]
+                && dest.height == frame.dest_physical[1]
+                && frame.blit_origin == [0.0, 0.0]
+                && frame.dest_physical == frame.viewport.physical_size
+                && matches!(prefix, PrefixUse::Paint)
+        }
     };
+    let load_color = match routing {
+        SurfaceRouting::Direct => frame.surface_clear,
+        SurfaceRouting::Retained => frame.clear,
+    };
+    let partial_damage = if can_partial {
+        compute_active_damage(
+            frame.options.damage,
+            frame.dest_physical,
+            frame.viewport.clear,
+            has_reading_blend,
+            &active_batch,
+            load_color,
+        )
+    } else {
+        None
+    };
+    let clear_rect_color = partial_damage.and_then(|rect| {
+        let first_replaces = matches!(
+            active_batch.commands.first(),
+            Some(DrawCommand::HostTexture(prepared))
+                if prepared.can_replace_clear_in(rect, load_color)
+        );
+        (!first_replaces).then_some([
+            load_color.r as f32,
+            load_color.g as f32,
+            load_color.b as f32,
+            load_color.a as f32,
+        ])
+    });
 
     Ok(FrameExecutionPlan {
         routing,
-        gpu_interleaved,
         has_external_pixels,
         prefix,
         partial_damage,
@@ -1509,7 +1476,7 @@ pub(super) fn plan_frame_execution(
 }
 
 /// Stage 3: sync motion uniforms, prepare clear-rect uniform if needed, and
-/// encode render passes for Direct or Retained routing.
+/// encode single-sampled ordered render passes for Direct or Retained routing.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn encode_frame(
     core: &mut PainterCore,
@@ -1539,7 +1506,7 @@ pub(super) fn encode_frame(
             Some(gpu_work),
         );
     }
-    core.last_frame_used_partial_damage = plan.gpu_interleaved && plan.partial_damage.is_some();
+    core.last_frame_used_partial_damage = plan.partial_damage.is_some();
 
     let dest_physical = frame.dest_physical;
     let initial_load = if frame.viewport.clear {
@@ -1547,7 +1514,6 @@ pub(super) fn encode_frame(
     } else {
         wgpu::LoadOp::Load
     };
-    let sample_count = if plan.gpu_interleaved { 1 } else { 4 };
 
     let scratch = &mut core.encode_scratch;
     let (commands, max_group_depth, group_extents) = if reused {
@@ -1569,198 +1535,99 @@ pub(super) fn encode_frame(
         )
     };
 
-    if plan.gpu_interleaved {
-        let dest_pipelines = core.dest_pipelines.as_ref().expect("dest pipelines");
-        let dest = match plan.routing {
-            SurfaceRouting::Direct => {
-                (max_group_depth > 0).then(|| target_res.dest.as_ref().expect("dest target"))
-            }
-            SurfaceRouting::Retained => Some(target_res.dest.as_ref().expect("dest target")),
-        };
-        let root_view = match plan.routing {
-            SurfaceRouting::Direct => target,
-            SurfaceRouting::Retained => dest.expect("dest target").color_view(),
-        };
-        let mut ordered = EncodeOrdered {
-            quads: &core.quads,
-            quad_target: &target_res.quads,
-            meshes: &core.meshes,
-            mesh_target: &target_res.meshes,
-            #[cfg(feature = "charts")]
-            charts: core.charts.as_ref(),
-            #[cfg(feature = "charts")]
-            chart_target: &target_res.charts,
-            icons: &core.icons,
-            icon_target: &target_res.icons,
-            text: &core.text,
-            text_target: &target_res.text,
-            host_textures: &core.host_textures,
-            host_texture_target: &target_res.host_textures,
-            dest_pipelines,
-            clear_rect_target: &target_res.clear_rect,
-            backdrop: &core.backdrop,
-            backdrop_target: &mut target_res.backdrop,
-            gpu: &core.gpu,
-            format: __framework::format_from_wgpu(core.format),
-            presentation: core.presentation,
-            gpu_work,
-            motion: core.motion.bind_group(),
-            group_extents,
-            group_extents_exact: !frame.gpu_motion_live,
-        };
-        match plan.routing {
-            SurfaceRouting::Direct => {
-                encode_ordered(
-                    &mut ordered,
-                    &mut scratch.encode_stack,
-                    &mut scratch.encode_layer_ready,
-                    encoder,
-                    dest,
-                    root_view,
-                    dest_physical,
-                    wgpu::LoadOp::Clear(frame.surface_clear),
-                    commands,
-                    &mut plan.dest_passes,
-                    plan.partial_damage,
-                );
-            }
-            SurfaceRouting::Retained => {
-                let retained_dest = dest.expect("dest target");
-                let (load, rest) = match plan.prefix {
-                    PrefixUse::Restore(PrefixSplit::Ordered(split)) => {
-                        retained_dest.restore_prefix(encoder, &mut plan.dest_passes);
-                        (wgpu::LoadOp::Load, &commands[split..])
-                    }
-                    PrefixUse::Store(PrefixSplit::Ordered(split)) => {
-                        encode_ordered(
-                            &mut ordered,
-                            &mut scratch.encode_stack,
-                            &mut scratch.encode_layer_ready,
-                            encoder,
-                            Some(retained_dest),
-                            root_view,
-                            dest_physical,
-                            initial_load,
-                            &commands[..split],
-                            &mut plan.dest_passes,
-                            None,
-                        );
-                        retained_dest.store_prefix(encoder, &mut plan.dest_passes);
-                        (wgpu::LoadOp::Load, &commands[split..])
-                    }
-                    _ => (initial_load, commands),
-                };
-                encode_ordered(
-                    &mut ordered,
-                    &mut scratch.encode_stack,
-                    &mut scratch.encode_layer_ready,
-                    encoder,
-                    Some(retained_dest),
-                    root_view,
-                    dest_physical,
-                    load,
-                    rest,
-                    &mut plan.dest_passes,
-                    plan.partial_damage,
-                );
-            }
+    let dest_pipelines = core.dest_pipelines.as_ref().expect("dest pipelines");
+    let dest = match plan.routing {
+        SurfaceRouting::Direct => {
+            (max_group_depth > 0).then(|| target_res.dest.as_ref().expect("dest target"))
         }
-    } else {
-        match plan.routing {
-            SurfaceRouting::Direct => {
-                let dest = target_res.dest.as_ref().expect("4x MSAA direct dest");
-                let mut pass = dest.begin_msaa_pass_with_resolve(
-                    encoder,
-                    target,
-                    frame.surface_clear,
-                    &mut plan.dest_passes,
-                );
-                restore_dest_viewport(&mut pass, dest_physical);
-                encode_msaa_geometry_commands(
-                    &core.quads,
-                    &target_res.quads,
-                    &core.meshes,
-                    &target_res.meshes,
-                    #[cfg(feature = "charts")]
-                    core.charts.as_ref(),
-                    #[cfg(feature = "charts")]
-                    &target_res.charts,
-                    &mut pass,
-                    commands,
-                    sample_count,
-                    core.motion.bind_group(),
-                    gpu_work,
-                );
-                drop(pass);
-                encode_glyph_pass_on_view(
-                    &core.text,
-                    &target_res.text,
-                    &core.icons,
-                    &target_res.icons,
-                    core.motion.bind_group(),
-                    target,
-                    encoder,
-                    commands,
-                    dest_physical,
-                    gpu_work,
-                    &mut plan.dest_passes,
-                );
-            }
-            SurfaceRouting::Retained => {
-                let dest = target_res.dest.as_ref().expect("dest target");
-                if let PrefixUse::Restore(PrefixSplit::Geometry) = plan.prefix {
-                    dest.restore_prefix(encoder, &mut plan.dest_passes);
-                    encode_glyph_pass_on_view(
-                        &core.text,
-                        &target_res.text,
-                        &core.icons,
-                        &target_res.icons,
-                        core.motion.bind_group(),
-                        dest.color_view(),
-                        encoder,
-                        commands,
-                        dest_physical,
-                        gpu_work,
-                        &mut plan.dest_passes,
-                    );
-                } else {
-                    let mut pass =
-                        dest.begin_msaa_pass(encoder, frame.clear, &mut plan.dest_passes);
-                    restore_dest_viewport(&mut pass, dest_physical);
-                    encode_msaa_geometry_commands(
-                        &core.quads,
-                        &target_res.quads,
-                        &core.meshes,
-                        &target_res.meshes,
-                        #[cfg(feature = "charts")]
-                        core.charts.as_ref(),
-                        #[cfg(feature = "charts")]
-                        &target_res.charts,
-                        &mut pass,
-                        commands,
-                        sample_count,
-                        core.motion.bind_group(),
-                        gpu_work,
-                    );
-                    drop(pass);
-                    if let PrefixUse::Store(PrefixSplit::Geometry) = plan.prefix {
-                        dest.store_prefix(encoder, &mut plan.dest_passes);
-                    }
-                    encode_glyph_pass_on_view(
-                        &core.text,
-                        &target_res.text,
-                        &core.icons,
-                        &target_res.icons,
-                        core.motion.bind_group(),
-                        dest.color_view(),
-                        encoder,
-                        commands,
-                        dest_physical,
-                        gpu_work,
-                        &mut plan.dest_passes,
-                    );
+        SurfaceRouting::Retained => Some(target_res.dest.as_ref().expect("dest target")),
+    };
+    let root_view = match plan.routing {
+        SurfaceRouting::Direct => target,
+        SurfaceRouting::Retained => dest.expect("dest target").color_view(),
+    };
+    let mut ordered = EncodeOrdered {
+        quads: &core.quads,
+        quad_target: &target_res.quads,
+        meshes: &core.meshes,
+        mesh_target: &target_res.meshes,
+        #[cfg(feature = "charts")]
+        charts: core.charts.as_ref(),
+        #[cfg(feature = "charts")]
+        chart_target: &target_res.charts,
+        icons: &core.icons,
+        icon_target: &target_res.icons,
+        text: &core.text,
+        text_target: &target_res.text,
+        host_textures: &core.host_textures,
+        host_texture_target: &target_res.host_textures,
+        dest_pipelines,
+        clear_rect_target: &target_res.clear_rect,
+        backdrop: &core.backdrop,
+        backdrop_target: &mut target_res.backdrop,
+        gpu: &core.gpu,
+        format: __framework::format_from_wgpu(core.format),
+        presentation: core.presentation,
+        gpu_work,
+        motion: core.motion.bind_group(),
+        group_extents,
+        group_extents_exact: !frame.gpu_motion_live,
+    };
+    match plan.routing {
+        SurfaceRouting::Direct => {
+            encode_ordered(
+                &mut ordered,
+                &mut scratch.encode_stack,
+                &mut scratch.encode_layer_ready,
+                encoder,
+                dest,
+                root_view,
+                dest_physical,
+                wgpu::LoadOp::Clear(frame.surface_clear),
+                commands,
+                &mut plan.dest_passes,
+                plan.partial_damage,
+            );
+        }
+        SurfaceRouting::Retained => {
+            let retained_dest = dest.expect("dest target");
+            let (load, rest) = match plan.prefix {
+                PrefixUse::Restore(split) => {
+                    retained_dest.restore_prefix(encoder, &mut plan.dest_passes);
+                    (wgpu::LoadOp::Load, &commands[split..])
                 }
-            }
+                PrefixUse::Store(split) => {
+                    encode_ordered(
+                        &mut ordered,
+                        &mut scratch.encode_stack,
+                        &mut scratch.encode_layer_ready,
+                        encoder,
+                        Some(retained_dest),
+                        root_view,
+                        dest_physical,
+                        initial_load,
+                        &commands[..split],
+                        &mut plan.dest_passes,
+                        None,
+                    );
+                    retained_dest.store_prefix(encoder, &mut plan.dest_passes);
+                    (wgpu::LoadOp::Load, &commands[split..])
+                }
+                PrefixUse::Paint => (initial_load, commands),
+            };
+            encode_ordered(
+                &mut ordered,
+                &mut scratch.encode_stack,
+                &mut scratch.encode_layer_ready,
+                encoder,
+                Some(retained_dest),
+                root_view,
+                dest_physical,
+                load,
+                rest,
+                &mut plan.dest_passes,
+                plan.partial_damage,
+            );
         }
     }
 
@@ -1844,7 +1711,6 @@ pub(super) fn commit_frame_cache(
                 max_group_depth: 0,
                 group_slots: Vec::new(),
                 group_extents: Vec::new(),
-                glyph_then_quad: false,
                 text_placement_epoch: 0,
             });
         slot.key = frame.painted;
@@ -1855,7 +1721,6 @@ pub(super) fn commit_frame_cache(
         slot.max_group_depth = scratch.max_group_depth;
         std::mem::swap(&mut slot.group_slots, &mut scratch.group_slots);
         std::mem::swap(&mut slot.group_extents, &mut scratch.group_extents);
-        slot.glyph_then_quad = scratch.glyph_then_quad;
         slot.text_placement_epoch = core.text.placement_epoch();
     }
 }
@@ -1871,14 +1736,12 @@ fn active_batch_view<'a>(
             commands: &cached.commands,
             max_group_depth: cached.max_group_depth,
             group_slots: &cached.group_slots,
-            glyph_then_quad: cached.glyph_then_quad,
         }
     } else {
         BatchView {
             commands: &core.encode_scratch.commands,
             max_group_depth: core.encode_scratch.max_group_depth,
             group_slots: &core.encode_scratch.group_slots,
-            glyph_then_quad: core.encode_scratch.glyph_then_quad,
         }
     }
 }

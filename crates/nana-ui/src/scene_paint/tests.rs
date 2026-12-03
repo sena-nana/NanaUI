@@ -460,7 +460,7 @@ fn repaint_of_an_unchanged_scene_reblits_dest_without_rebatching() {
         .last_dest_pass_counts
         .expect("first frame encodes the scene");
     assert!(
-        encoded.msaa > 0 && encoded.blit == 1,
+        encoded.color > 0 && encoded.blit == 1,
         "first frame must paint the scene into dest, got {encoded:?}"
     );
     assert!(
@@ -474,8 +474,8 @@ fn repaint_of_an_unchanged_scene_reblits_dest_without_rebatching() {
         .last_dest_pass_counts
         .expect("repaint still encodes the blit");
     assert_eq!(
-        (reused.msaa, reused.color, reused.blit),
-        (0, 0, 1),
+        (reused.color, reused.blit),
+        (0, 1),
         "unchanged scene and viewport must only re-blit dest, got {reused:?}"
     );
     let work = painter.last_gpu_work().unwrap();
@@ -513,7 +513,7 @@ fn repaint_of_an_unchanged_scene_reblits_dest_without_rebatching() {
         .last_dest_pass_counts
         .expect("changed scene encodes again");
     assert!(
-        repainted.msaa + repainted.color > 0,
+        repainted.color > 0,
         "a changed scene must give up the reuse and repaint dest, got {repainted:?}"
     );
     let pixels = readback_rgba(
@@ -784,7 +784,7 @@ fn a_thin_stroke_ramps_over_one_device_pixel_at_any_phase() {
 
 #[test]
 #[cfg(feature = "graph-canvas")]
-fn graph_canvas_stroke_antialiases_silhouette_on_msaa_dest() {
+fn graph_canvas_stroke_antialiases_silhouette_on_dest() {
     let (device, queue) = test_device();
     let format = wgpu::TextureFormat::Rgba8Unorm;
     let mut painter = SceneWgpuPainter::for_test(format);
@@ -808,7 +808,7 @@ fn graph_canvas_stroke_antialiases_silhouette_on_msaa_dest() {
         clear: true,
     };
     let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-        label: Some("nana-ui stroke msaa coverage"),
+        label: Some("nana-ui stroke coverage"),
     });
     painter
         .paint_encoder(&scene, &mut encoder, &view, viewport, None, None)
@@ -818,8 +818,8 @@ fn graph_canvas_stroke_antialiases_silhouette_on_msaa_dest() {
         .last_dest_pass_counts
         .expect("encoded frame records dest passes");
     assert_eq!(
-        counts.msaa, 1,
-        "stroke-only frames must render through the 4x MSAA dest, got {counts:?}"
+        counts.color, 1,
+        "stroke-only frames must render through one single-sampled dest pass, got {counts:?}"
     );
     let pixels = readback_rgba(&device, &queue, encoder, &texture, 256, 256);
     drop(texture);
@@ -2152,8 +2152,8 @@ fn axis_aligned_clips_do_not_dest_wrap() {
         "axis-aligned overflow must stay PASS fragment_clip, got {counts:?}"
     );
     assert_eq!(
-        counts.msaa, 1,
-        "axis-aligned clip must not force dest-group interleave, got {counts:?}"
+        counts.color, 1,
+        "axis-aligned clip must stay in one dest color pass without dest-group wrap, got {counts:?}"
     );
     queue.submit([encoder.finish()]);
 }
@@ -2281,10 +2281,6 @@ fn translucent_parent_composites_overlapping_children_as_a_group() {
     assert!(
         counts.group >= 1,
         "overlapping translucent children must use a group layer, got {counts:?}"
-    );
-    assert_eq!(
-        counts.msaa, 0,
-        "group frames share sample_count=1 with GPU-interleaved dest, got {counts:?}"
     );
     let pixels = readback_rgba(&device, &queue, encoder, &texture, 64, 32);
     let left = pixel(&pixels, 64, 8, 16);
@@ -2688,7 +2684,7 @@ fn two_host_texture_layers_paint_with_opaque_chrome_between() {
 }
 
 #[test]
-fn geometry_and_text_keep_msaa_then_text_after_resolve() {
+fn geometry_and_text_share_single_sampled_dest_pass() {
     let (device, queue) = test_device();
     let format = wgpu::TextureFormat::Rgba8Unorm;
     let mut painter = SceneWgpuPainter::for_test(format);
@@ -2718,7 +2714,7 @@ fn geometry_and_text_keep_msaa_then_text_after_resolve() {
         clear: true,
     };
     let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-        label: Some("nana-ui msaa then text"),
+        label: Some("nana-ui single-sampled quad and text"),
     });
     painter
         .paint_encoder(&scene, &mut encoder, &target, viewport, None, None)
@@ -2728,16 +2724,8 @@ fn geometry_and_text_keep_msaa_then_text_after_resolve() {
         .last_dest_pass_counts
         .expect("encoded frame records dest passes");
     assert_eq!(
-        counts.msaa, 1,
-        "pure UI may keep 4x MSAA for Quad/Mesh, got {counts:?}"
-    );
-    assert!(
-        counts.msaa_allocated,
-        "pure UI dest must allocate 4x MSAA, got {counts:?}"
-    );
-    assert_eq!(
         counts.color, 1,
-        "Text must paint after MSAA resolve with Load, got {counts:?}"
+        "Quad/Mesh and Text must share one single-sampled dest color pass, got {counts:?}"
     );
     assert_eq!(
         counts.blit, 1,
@@ -6228,14 +6216,6 @@ fn assert_mixed_gpu_pass_counts(painter: &SceneWgpuPainter) {
         "HostTexture composition must stay in one dest color pass, not 1+N textures, got {counts:?}"
     );
     assert_eq!(
-        counts.msaa, 0,
-        "mixed GPU frames must not open an MSAA pass, got {counts:?}"
-    );
-    assert!(
-        !counts.msaa_allocated,
-        "mixed GPU frames must not allocate unused 4x MSAA, got {counts:?}"
-    );
-    assert_eq!(
         counts.blit, 0,
         "eligible linear mixed GPU frames must paint directly to target without dest blit, got {counts:?}"
     );
@@ -6952,7 +6932,7 @@ fn backdrop_first_dest_command_survives_transparent_quad() {
 }
 
 #[test]
-fn backdrop_filter_forces_sample_count_one_dest_path() {
+fn backdrop_filter_encodes_copy_blur_and_composite_passes() {
     let (device, _queue) = test_device();
     let format = wgpu::TextureFormat::Rgba8Unorm;
     let mut painter = SceneWgpuPainter::for_test(format);
@@ -6992,7 +6972,6 @@ fn backdrop_filter_forces_sample_count_one_dest_path() {
         .core
         .last_dest_pass_counts
         .expect("frost frame records dest passes");
-    assert_eq!(counts.msaa, 0, "backdrop frames must stay sample_count=1");
     assert!(
         counts.backdrop >= 3,
         "frost must encode copy+blur+composite passes, got {counts:?}"
@@ -10892,10 +10871,10 @@ fn a_quad_over_earlier_text_is_not_folded_ahead_of_it() {
 }
 
 /// Folding a quad into an earlier batch can leave glyphs at the end of the
-/// list. The dest sample count is decided on document order, so that must not
-/// turn a single-sample frame into a 4x MSAA one.
+/// Non-overlapping quads separated by a label fold into one draw call inside
+/// the single-sampled dest color pass.
 #[test]
-fn batch_merging_does_not_flip_the_dest_sample_count() {
+fn batch_merging_folds_non_overlapping_quads_across_text() {
     let (device, queue) = test_device();
     let format = wgpu::TextureFormat::Rgba8Unorm;
     const SIDE: u32 = 64;
@@ -10952,9 +10931,8 @@ fn batch_merging_does_not_flip_the_dest_sample_count() {
         "the two quads must share one draw: quads, glyphs, blit"
     );
     assert_eq!(
-        counts.msaa, 0,
-        "a quad after a glyph keeps the frame single-sampled even once the \
-         quad is folded in front of it, got {counts:?}"
+        counts.color, 1,
+        "quads and glyphs must stay in one single-sampled dest color pass, got {counts:?}"
     );
 }
 
@@ -13213,12 +13191,6 @@ fn path_fills_and_strokes_ramp_over_one_device_pixel_centred_on_their_edge() {
         ("filled triangle", &triangle, &triangle_edge, &off_corners),
         ("2px stroke", &stroke, &stroke_edge, &off_ends),
     ];
-    const SAMPLES: [[f32; 2]; 4] = [
-        [0.375, 0.125],
-        [0.875, 0.375],
-        [0.125, 0.625],
-        [0.625, 0.875],
-    ];
     for (label, pixels, edge, keep) in cases {
         for py in 0..64 {
             for px in 0..64 {
@@ -13227,12 +13199,7 @@ fn path_fills_and_strokes_ramp_over_one_device_pixel_centred_on_their_edge() {
                 if outside.abs() > 1.2 || !keep(x, y) {
                     continue;
                 }
-                let expected = SAMPLES
-                    .iter()
-                    .map(|[sx, sy]| (0.5 - edge(px as f32 + sx, py as f32 + sy)).clamp(0.0, 1.0))
-                    .sum::<f32>()
-                    * 255.0
-                    / 4.0;
+                let expected = (0.5 - outside).clamp(0.0, 1.0) * 255.0;
                 let green = f32::from(pixel(pixels, 64, px, py)[1]);
                 // A curve is flattened to within 0.05px of itself: 13 of 255.
                 assert!(
@@ -16296,7 +16263,7 @@ fn host_texture_with_opaque_clear_routes_direct_and_matches_gamma_retained_pixel
 }
 
 #[test]
-fn streaming_ui_switches_to_direct_msaa_resolve_and_re_retains_when_idle() {
+fn streaming_ui_switches_to_direct_and_re_retains_when_idle() {
     let (device, queue) = test_device();
     let format = wgpu::TextureFormat::Rgba8Unorm;
 
@@ -16353,7 +16320,7 @@ fn streaming_ui_switches_to_direct_msaa_resolve_and_re_retains_when_idle() {
 
     // Frames 1 & 2 (scroll 0 -> 2): Retained while building streak.
     let (c1, _, _) = paint_at(&mut painter, &texture, &view, make_viewport(0.0), 64);
-    assert_eq!((c1.msaa, c1.blit), (1, 1));
+    assert_eq!((c1.color, c1.blit), (1, 1));
     assert!(
         painter
             .default_target()
@@ -16365,11 +16332,10 @@ fn streaming_ui_switches_to_direct_msaa_resolve_and_re_retains_when_idle() {
     );
 
     let (c2, _, _) = paint_at(&mut painter, &texture, &view, make_viewport(2.0), 64);
-    assert_eq!((c2.msaa, c2.blit), (1, 1));
+    assert_eq!((c2.color, c2.blit), (1, 1));
 
-    // Frame 3 (scroll 4): streak reaches DIRECT_STREAK_THRESHOLD -> 4x MSAA resolves directly into target.
+    // Frame 3 (scroll 4): streak reaches DIRECT_STREAK_THRESHOLD -> renders directly into target.
     let (c3, _, direct_pixels) = paint_at(&mut painter, &texture, &view, make_viewport(4.0), 64);
-    assert_eq!(c3.msaa, 1);
     assert_eq!(c3.color, 1);
     assert_eq!(c3.blit, 0);
 
@@ -16389,19 +16355,19 @@ fn streaming_ui_switches_to_direct_msaa_resolve_and_re_retains_when_idle() {
             assert_eq!(
                 pixel(&direct_pixels, 64, x, y),
                 pixel(&ref_pixels, 65, x, y),
-                "4x MSAA direct resolve mismatch at ({x}, {y})"
+                "direct render mismatch at ({x}, {y})"
             );
         }
     }
 
     // Frame 4 (stationary at scroll 4): promotes back to Retained for future static reuse.
     let (c4, _, f4_pixels) = paint_at(&mut painter, &texture, &view, make_viewport(4.0), 64);
-    assert_eq!((c4.msaa, c4.blit), (1, 1));
+    assert_eq!((c4.color, c4.blit), (1, 1));
     assert_eq!(f4_pixels, direct_pixels);
 
     // Frame 5 (still stationary at scroll 4): hits PaintedDest cache (0 scene draws, blit only).
     let (c5, w5, f5_pixels) = paint_at(&mut painter, &texture, &view, make_viewport(4.0), 64);
-    assert_eq!((c5.msaa, c5.color, c5.blit), (0, 0, 1));
+    assert_eq!((c5.color, c5.blit), (0, 1));
     assert_eq!(w5.gpu_upload_bytes, 0);
     assert_eq!(f5_pixels, direct_pixels);
 }
@@ -16476,16 +16442,15 @@ fn gpu_motion_live_renders_direct_without_dest_color_or_blit() {
         .paint_encoder(&scene, &mut direct_enc, &direct_view, viewport, None, None)
         .unwrap();
     let direct_counts = direct_painter.core.last_dest_pass_counts.unwrap();
-    assert_eq!(direct_counts.msaa, 1);
+    assert_eq!(direct_counts.color, 1);
     assert_eq!(direct_counts.blit, 0);
     assert!(
-        !direct_painter
+        direct_painter
             .default_target()
             .unwrap()
             .dest
             .as_ref()
-            .unwrap()
-            .has_color()
+            .is_none_or(|dest| !dest.has_color())
     );
     let direct_pixels = readback_rgba(&device, &queue, direct_enc, &direct_tex, 64, 64);
 

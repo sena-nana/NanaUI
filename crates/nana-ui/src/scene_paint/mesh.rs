@@ -1261,10 +1261,8 @@ fn screen_extrude([a, b, c, d]: [f32; 4], extrude: [f32; 2]) -> [f32; 2] {
 
 pub(super) struct MeshPipeline {
     pipeline: wgpu::RenderPipeline,
-    pipeline_msaa: wgpu::RenderPipeline,
     path_pipeline: wgpu::RenderPipeline,
-    path_pipeline_msaa: wgpu::RenderPipeline,
-    /// Layer masks (Issue #217). Groups are only ever single-sampled.
+    /// Layer masks (Issue #217).
     erase_pipeline: wgpu::RenderPipeline,
     tint_pipeline: wgpu::RenderPipeline,
     keep_pipeline: wgpu::RenderPipeline,
@@ -1456,31 +1454,16 @@ impl MeshPipeline {
             ],
             immediate_size: 0,
         });
-        let pipeline = try_cached_mesh_pipeline(policy, device, &shader, &layout, format, 1, 1)?;
-        let pipeline_msaa =
-            try_cached_mesh_pipeline(policy, device, &shader, &layout, format, 4, 2)?;
+        let pipeline = try_cached_mesh_pipeline(policy, device, &shader, &layout, format, 1)?;
         let path_pipeline = try_cached_path_pipeline(
             policy,
             device,
             &shader,
             &layout,
             format,
-            1,
             "path_fs_main",
             wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING,
             3,
-            2,
-        )?;
-        let path_pipeline_msaa = try_cached_path_pipeline(
-            policy,
-            device,
-            &shader,
-            &layout,
-            format,
-            4,
-            "path_fs_main",
-            wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING,
-            4,
             2,
         )?;
         // dst · (1 − coverage)
@@ -1501,7 +1484,6 @@ impl MeshPipeline {
             &shader,
             &layout,
             format,
-            1,
             "path_fs_main",
             wgpu::BlendState {
                 color: erase,
@@ -1516,7 +1498,6 @@ impl MeshPipeline {
             &shader,
             &layout,
             format,
-            1,
             "path_fs_main",
             wgpu::BlendState {
                 color: tint,
@@ -1532,7 +1513,6 @@ impl MeshPipeline {
             &shader,
             &layout,
             format,
-            1,
             "path_keep_fs_main",
             wgpu::BlendState {
                 color: erase,
@@ -1543,9 +1523,7 @@ impl MeshPipeline {
         )?;
         Ok(Self {
             pipeline,
-            pipeline_msaa,
             path_pipeline,
-            path_pipeline_msaa,
             erase_pipeline,
             tint_pipeline,
             keep_pipeline,
@@ -1664,18 +1642,13 @@ impl MeshPipeline {
         pass: &mut wgpu::RenderPass<'_>,
         range: &PathRange,
         scissor: PhysicalRect,
-        sample_count: u32,
         motion: Option<&wgpu::BindGroup>,
         gpu_work: Option<&crate::gpu_work::GpuWorkSink>,
     ) {
         if range.index_count == 0 {
             return;
         }
-        pass.set_pipeline(if sample_count > 1 {
-            &self.path_pipeline_msaa
-        } else {
-            &self.path_pipeline
-        });
+        pass.set_pipeline(&self.path_pipeline);
         self.bind_path_buffers(target, pass, motion, range.pattern.as_deref());
         pass.set_scissor_rect(scissor.x, scissor.y, scissor.width, scissor.height);
         pass.draw_indexed(
@@ -1851,18 +1824,13 @@ impl MeshPipeline {
         pass: &mut wgpu::RenderPass<'_>,
         range: &MeshRange,
         scissor: PhysicalRect,
-        sample_count: u32,
         motion: Option<&wgpu::BindGroup>,
         gpu_work: Option<&crate::gpu_work::GpuWorkSink>,
     ) {
         if range.instance_count == 0 {
             return;
         }
-        pass.set_pipeline(if sample_count > 1 {
-            &self.pipeline_msaa
-        } else {
-            &self.pipeline
-        });
+        pass.set_pipeline(&self.pipeline);
         pass.set_bind_group(0, &target.bind_group, &[]);
         pass.set_bind_group(1, motion.unwrap_or(&self.dummy_motion), &[]);
         pass.set_bind_group(2, &self.pattern_fallback_group, &[]);
@@ -1934,7 +1902,6 @@ fn try_cached_mesh_pipeline(
     shader: &super::wgsl::Program,
     layout: &wgpu::PipelineLayout,
     format: wgpu::TextureFormat,
-    sample_count: u32,
     material: u64,
 ) -> Result<wgpu::RenderPipeline, super::validate::ScenePaintError> {
     shader.try_cached_pipeline(
@@ -1942,7 +1909,7 @@ fn try_cached_mesh_pipeline(
         |policy| nana_gpu::PipelineKey {
             generation: policy.generation(),
             target_format: nana_gpu::__framework::format_from_wgpu(format),
-            sample_count,
+            sample_count: 1,
             shader: 0x6d65_7368_736f_6c69,
             layout: mesh_layout_key(),
             material,
@@ -1956,16 +1923,7 @@ fn try_cached_mesh_pipeline(
         "solid_fs_main",
         &[],
         |vertex, vs_ep, fragment, fs_ep, _| {
-            build_mesh_pipeline_desc(
-                device,
-                layout,
-                format,
-                sample_count,
-                vertex,
-                vs_ep,
-                fragment,
-                fs_ep,
-            )
+            build_mesh_pipeline_desc(device, layout, format, vertex, vs_ep, fragment, fs_ep)
         },
     )
 }
@@ -1977,7 +1935,6 @@ fn try_cached_path_pipeline(
     shader: &super::wgsl::Program,
     layout: &wgpu::PipelineLayout,
     format: wgpu::TextureFormat,
-    sample_count: u32,
     fragment_entry: &str,
     blend: wgpu::BlendState,
     material: u64,
@@ -1988,7 +1945,7 @@ fn try_cached_path_pipeline(
         |policy| nana_gpu::PipelineKey {
             generation: policy.generation(),
             target_format: nana_gpu::__framework::format_from_wgpu(format),
-            sample_count,
+            sample_count: 1,
             shader: 0x6d65_7368_7061_7468,
             layout: mesh_layout_key(),
             material,
@@ -2001,13 +1958,12 @@ fn try_cached_path_pipeline(
         device,
         "path_vs_main",
         fragment_entry,
-        &[("PATH_SAMPLES", f64::from(sample_count))],
+        &[("PATH_SAMPLES", 1.0)],
         |vertex, vertex_entry, fragment, resolved_fragment_entry, constants| {
             build_path_pipeline_desc(
                 device,
                 layout,
                 format,
-                sample_count,
                 blend,
                 vertex,
                 vertex_entry,
@@ -2024,7 +1980,6 @@ fn build_path_pipeline_desc(
     device: &wgpu::Device,
     layout: &wgpu::PipelineLayout,
     format: wgpu::TextureFormat,
-    sample_count: u32,
     blend: wgpu::BlendState,
     vertex: &wgpu::ShaderModule,
     vertex_entry: &str,
@@ -2087,11 +2042,7 @@ fn build_path_pipeline_desc(
             ..Default::default()
         },
         depth_stencil: None,
-        multisample: wgpu::MultisampleState {
-            count: sample_count,
-            mask: !0,
-            alpha_to_coverage_enabled: false,
-        },
+        multisample: wgpu::MultisampleState::default(),
         multiview_mask: None,
         cache: None,
     })
@@ -2102,7 +2053,6 @@ fn build_mesh_pipeline_desc(
     device: &wgpu::Device,
     layout: &wgpu::PipelineLayout,
     format: wgpu::TextureFormat,
-    sample_count: u32,
     vertex: &wgpu::ShaderModule,
     vs_ep: &str,
     fragment: &wgpu::ShaderModule,
@@ -2134,8 +2084,6 @@ fn build_mesh_pipeline_desc(
         },
         fragment: Some(wgpu::FragmentState {
             module: fragment,
-            // Both sample counts share the analytic-coverage fragment: MSAA
-            // samples geometry, not the SDF, so it cannot own the edge.
             entry_point: Some(fs_ep),
             targets: &[Some(wgpu::ColorTargetState {
                 format,
@@ -2152,11 +2100,7 @@ fn build_mesh_pipeline_desc(
             ..Default::default()
         },
         depth_stencil: None,
-        multisample: wgpu::MultisampleState {
-            count: sample_count,
-            mask: !0,
-            alpha_to_coverage_enabled: false,
-        },
+        multisample: wgpu::MultisampleState::default(),
         multiview_mask: None,
         cache: None,
     })

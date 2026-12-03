@@ -305,8 +305,7 @@ fn display_p3_uses_fp16_working_target_and_one_final_transform() {
     assert!(pixel[1] > 35 && pixel[1] < 75, "P3 green={pixel:?}");
     assert!(pixel[2] > 20 && pixel[2] < 60, "P3 blue={pixel:?}");
     assert_eq!(
-        counts.color + counts.msaa,
-        1,
+        counts.color, 1,
         "profile scene stays one working color pass"
     );
     assert_eq!(counts.blit, 1, "profile has one final presentation pass");
@@ -330,7 +329,7 @@ fn display_p3_typed_srgb_target_uses_hardware_transfer_once() {
     assert!(pixel[0] > 220 && pixel[0] < 245, "P3 red={pixel:?}");
     assert!(pixel[1] > 35 && pixel[1] < 75, "P3 green={pixel:?}");
     assert!(pixel[2] > 20 && pixel[2] < 60, "P3 blue={pixel:?}");
-    assert_eq!(counts.color + counts.msaa, 1);
+    assert_eq!(counts.color, 1);
     assert_eq!(counts.blit, 1);
 }
 
@@ -363,7 +362,7 @@ fn extended_linear_profile_keeps_negative_and_overwhite_values() {
         pixel.iter().all(|value| value.is_finite()),
         "fp16 NaN={pixel:?}"
     );
-    assert_eq!(counts.color + counts.msaa, 1);
+    assert_eq!(counts.color, 1);
     assert_eq!(counts.blit, 1);
 }
 
@@ -384,7 +383,7 @@ fn extended_linear_clear_uses_the_same_headroom_as_blit() {
     assert!((pixel[1] - 0.125).abs() < 0.02, "clear={pixel:?}");
     assert!(pixel[2].abs() < 0.02, "clear={pixel:?}");
     assert!((pixel[3] - 0.5).abs() < 0.02, "clear alpha={pixel:?}");
-    assert_eq!(counts.color + counts.msaa, 1);
+    assert_eq!(counts.color, 1);
     assert_eq!(counts.blit, 1);
 }
 
@@ -443,7 +442,7 @@ fn zero_alpha_extended_color_fails_closed_at_presentation_boundary() {
         pixel.iter().all(|value| value.abs() < 0.01),
         "pixel={pixel:?}"
     );
-    assert_eq!(counts.color + counts.msaa, 1);
+    assert_eq!(counts.color, 1);
     assert_eq!(counts.blit, 1);
 }
 
@@ -509,7 +508,7 @@ fn hdr_to_sdr_fallback_tone_maps_highlights_and_preserves_alpha() {
         (i16::from(pixel[3]) - 128).unsigned_abs() <= 2,
         "alpha={pixel:?}"
     );
-    assert_eq!(counts.color + counts.msaa, 1);
+    assert_eq!(counts.color, 1);
     assert_eq!(counts.blit, 1);
 }
 
@@ -550,7 +549,7 @@ fn extended_srgb_hdr_profile_keeps_encoded_highlights_in_fp16() {
     );
     assert!((pixel[3] - 0.5).abs() < 0.02, "alpha={pixel:?}");
     assert!(pixel.iter().all(|value| value.is_finite()));
-    assert_eq!(counts.color + counts.msaa, 1);
+    assert_eq!(counts.color, 1);
     assert_eq!(counts.blit, 1);
 }
 
@@ -586,7 +585,7 @@ fn extended_display_p3_hdr_profile_uses_p3_primaries() {
         "blue={pixel:?}"
     );
     assert!((pixel[3] - 1.0).abs() < 0.02, "alpha={pixel:?}");
-    assert_eq!(counts.color + counts.msaa, 1);
+    assert_eq!(counts.color, 1);
     assert_eq!(counts.blit, 1);
 }
 
@@ -610,7 +609,7 @@ fn presentation_clear_with_transparent_alpha_is_finite() {
         pixel.iter().all(|channel| *channel != 0xff),
         "clear overflow={pixel:?}"
     );
-    assert_eq!(counts.color + counts.msaa, 1);
+    assert_eq!(counts.color, 1);
     assert_eq!(counts.blit, 1);
 }
 
@@ -642,7 +641,7 @@ fn pq_presentation_matches_reference_encoding_and_preserves_alpha() {
         );
     }
     assert!((pixel[3] - 0.5).abs() < 0.02, "PQ alpha={pixel:?}");
-    assert_eq!(counts.color + counts.msaa, 1);
+    assert_eq!(counts.color, 1);
     assert_eq!(counts.blit, 1);
 }
 
@@ -773,9 +772,9 @@ fn headroom_update_reuses_scene_and_changes_only_presentation_blit() {
             "neutral={pixel:?}"
         );
     }
-    assert_eq!(first_counts.color + first_counts.msaa, 1);
+    assert_eq!(first_counts.color, 1);
     assert_eq!(first_counts.blit, 1);
-    assert_eq!(second_counts.color + second_counts.msaa, 0);
+    assert_eq!(second_counts.color, 0);
     assert_eq!(second_counts.blit, 1);
     assert_eq!(ScenePresentationParameters::default().headroom(), 16.0);
 }

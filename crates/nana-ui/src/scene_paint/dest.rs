@@ -1,4 +1,4 @@
-//! Dest-local color target; MSAA is only for frames without GPU nodes.
+//! Dest-local single-sampled color target, group layers, and presentation blits.
 
 use std::num::NonZeroU64;
 
@@ -591,7 +591,6 @@ fn build_group_pipeline_desc(
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(super) struct DestPassCounts {
     pub color: u32,
-    pub msaa: u32,
     pub blit: u32,
     pub group: u32,
     pub backdrop: u32,
@@ -600,25 +599,15 @@ pub(super) struct DestPassCounts {
     /// Copies of the dest's text-free prefix into its snapshot, and back.
     pub prefix_store: u32,
     pub prefix_restore: u32,
-    pub msaa_allocated: bool,
 }
 
-/// Where a frame's paint stops being what the last frame painted while only
-/// per-glyph presentation moves.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum PrefixSplit {
-    /// A UI-only frame's geometry pass: everything but its text and icons.
-    Geometry,
-    /// An ordered frame's commands before this index.
-    Ordered(usize),
-}
-
-/// The dest as it stood at a [`PrefixSplit`].
+/// The dest as it stood before command `holds` while only per-glyph
+/// presentation moves.
 struct PrefixSnapshot {
     texture: wgpu::Texture,
-    /// What the texture holds; `None` until a frame stores it, and again
-    /// once the batch that painted it is gone.
-    holds: Option<PrefixSplit>,
+    /// Command index the texture holds the prefix before; `None` until a frame
+    /// stores it, and again once the batch that painted it is gone.
+    holds: Option<usize>,
 }
 
 struct ReadingBlend {
@@ -698,11 +687,9 @@ fn create_color_attachment(
 pub(super) struct DestTarget {
     pub width: u32,
     pub height: u32,
-    pub msaa_allocated: bool,
     format: wgpu::TextureFormat,
     target_format: wgpu::TextureFormat,
     presentation: ScenePresentationProfile,
-    msaa: Option<wgpu::TextureView>,
     color: Option<ColorAttachment>,
     color_idle: IdleDecay,
     blit_bind_layout: wgpu::BindGroupLayout,
@@ -742,7 +729,7 @@ pub(super) struct DestTarget {
     slot_blend: Vec<u32>,
     policy: nana_gpu::GpuDeviceState,
     dummy_motion: wgpu::BindGroup,
-    /// Kept only while per-glyph presentation plays; see [`PrefixSplit`].
+    /// Kept only while per-glyph presentation plays.
     prefix: Option<PrefixSnapshot>,
 }
 
@@ -1284,31 +1271,6 @@ impl DestPipelines {
     }
 }
 
-fn msaa_view(
-    device: &wgpu::Device,
-    format: wgpu::TextureFormat,
-    width: u32,
-    height: u32,
-) -> wgpu::TextureView {
-    device
-        .create_texture(&wgpu::TextureDescriptor {
-            label: Some("nana-ui.scene.dest.msaa"),
-            size: wgpu::Extent3d {
-                width,
-                height,
-                depth_or_array_layers: 1,
-            },
-            mip_level_count: 1,
-            sample_count: 4,
-            dimension: wgpu::TextureDimension::D2,
-            format,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT
-                | wgpu::TextureUsages::TRANSIENT_ATTACHMENT,
-            view_formats: &[],
-        })
-        .create_view(&wgpu::TextureViewDescriptor::default())
-}
-
 impl DestTarget {
     #[allow(clippy::too_many_arguments)]
     /// `built` is the painter's own [`DestPipelines`], used when they are
@@ -1323,7 +1285,6 @@ impl DestTarget {
         presentation: ScenePresentationProfile,
         width: u32,
         height: u32,
-        want_msaa: bool,
         want_color: bool,
         policy: &nana_gpu::GpuDeviceState,
     ) {
@@ -1336,7 +1297,6 @@ impl DestTarget {
             presentation,
             width,
             height,
-            want_msaa,
             want_color,
             policy,
         )
@@ -1355,7 +1315,6 @@ impl DestTarget {
         presentation: ScenePresentationProfile,
         width: u32,
         height: u32,
-        want_msaa: bool,
         want_color: bool,
         policy: &nana_gpu::GpuDeviceState,
     ) -> Result<(), super::validate::ScenePaintError> {
@@ -1366,8 +1325,6 @@ impl DestTarget {
             && target.target_format == target_format
             && target.presentation == presentation
         {
-            // Switching between UI-only and ordered GPU composition changes
-            // the attachment, not the color target, bindings or pipelines.
             if want_color {
                 if target.color.is_none() {
                     target.color = Some(create_color_attachment(
@@ -1384,11 +1341,6 @@ impl DestTarget {
             } else {
                 target.trim_idle_color();
             }
-            if target.msaa_allocated != want_msaa {
-                target.msaa = want_msaa.then(|| msaa_view(device, format, width, height));
-                target.msaa_allocated = want_msaa;
-                target.forget_prefix();
-            }
             return Ok(());
         }
         *current = Some(Self::try_new(
@@ -1399,7 +1351,6 @@ impl DestTarget {
             presentation,
             width,
             height,
-            want_msaa,
             want_color,
             policy,
         )?);
@@ -1415,13 +1366,11 @@ impl DestTarget {
         presentation: ScenePresentationProfile,
         width: u32,
         height: u32,
-        want_msaa: bool,
         want_color: bool,
         policy: &nana_gpu::GpuDeviceState,
     ) -> Result<Self, super::validate::ScenePaintError> {
         let width = width.max(1);
         let height = height.max(1);
-        let msaa = want_msaa.then(|| msaa_view(device, format, width, height));
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("nana-ui.scene.dest.sampler"),
             mag_filter: wgpu::FilterMode::Linear,
@@ -1483,11 +1432,9 @@ impl DestTarget {
         Ok(Self {
             width,
             height,
-            msaa_allocated: want_msaa,
             format,
             target_format,
             presentation,
-            msaa,
             color,
             color_idle: IdleDecay::default(),
             blit_bind_layout: bind_layout,
@@ -1543,18 +1490,9 @@ impl DestTarget {
 
     pub(super) fn is_idle_empty(&self) -> bool {
         self.color.is_none()
-            && self.msaa.is_none()
             && self.group_layers.is_empty()
             && self.reading_blend.is_none()
             && self.prefix.is_none()
-    }
-
-    pub(super) fn release_msaa(&mut self) {
-        if self.msaa.is_some() || self.msaa_allocated {
-            self.msaa = None;
-            self.msaa_allocated = false;
-            self.forget_prefix();
-        }
     }
 
     pub(super) fn trim_idle_color(&mut self) {
@@ -1572,8 +1510,8 @@ impl DestTarget {
         &self.color.as_ref().expect("retained dest color").view
     }
 
-    /// Whether the snapshot holds the dest as it stood at `split`.
-    pub(super) fn prefix_holds(&self, split: PrefixSplit) -> bool {
+    /// Whether the snapshot holds the dest as it stood before `split`.
+    pub(super) fn prefix_holds(&self, split: usize) -> bool {
         self.prefix
             .as_ref()
             .is_some_and(|prefix| prefix.holds == Some(split))
@@ -1641,7 +1579,7 @@ impl DestTarget {
         );
     }
 
-    pub(super) fn mark_prefix(&mut self, split: PrefixSplit) {
+    pub(super) fn mark_prefix(&mut self, split: usize) {
         if let Some(prefix) = self.prefix.as_mut() {
             prefix.holds = Some(split);
         }
@@ -2067,41 +2005,6 @@ impl DestTarget {
         })
     }
 
-    pub(super) fn begin_msaa_pass<'a>(
-        &'a self,
-        encoder: &'a mut wgpu::CommandEncoder,
-        clear: wgpu::Color,
-        counts: &mut DestPassCounts,
-    ) -> wgpu::RenderPass<'a> {
-        self.begin_msaa_pass_with_resolve(encoder, self.color_view(), clear, counts)
-    }
-
-    pub(super) fn begin_msaa_pass_with_resolve<'a>(
-        &'a self,
-        encoder: &'a mut wgpu::CommandEncoder,
-        resolve_target: &'a wgpu::TextureView,
-        clear: wgpu::Color,
-        counts: &mut DestPassCounts,
-    ) -> wgpu::RenderPass<'a> {
-        counts.msaa = counts.msaa.saturating_add(1);
-        encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-            label: Some("nana-ui.scene.dest.msaa"),
-            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view: self.msaa.as_ref().expect("UI-only dest allocates 4x MSAA"),
-                depth_slice: None,
-                resolve_target: Some(resolve_target),
-                ops: wgpu::Operations {
-                    load: wgpu::LoadOp::Clear(clear),
-                    store: wgpu::StoreOp::Discard,
-                },
-            })],
-            depth_stencil_attachment: None,
-            timestamp_writes: None,
-            occlusion_query_set: None,
-            multiview_mask: None,
-        })
-    }
-
     #[allow(clippy::too_many_arguments)]
     pub(super) fn blit(
         &self,
@@ -2219,14 +2122,14 @@ mod lifecycle_tests {
     use nana_gpu::{__framework, GpuTextureFormat};
 
     #[test]
-    fn dest_reuses_color_and_bindings_when_composition_mode_changes() {
+    fn dest_reuses_color_and_bindings_when_size_is_unchanged() {
         let gpu = crate::test_gpu::context();
         let device = __framework::device(&gpu);
         let profile = ScenePresentationProfile::sdr(GpuTextureFormat::BGRA8_UNORM_SRGB);
         let format = __framework::format_to_wgpu(profile.working_format());
         let output = wgpu::TextureFormat::Bgra8UnormSrgb;
         let mut current = None;
-        let ensure = |current: &mut Option<DestTarget>, width, msaa| {
+        let ensure = |current: &mut Option<DestTarget>, width| {
             DestTarget::ensure(
                 current,
                 None,
@@ -2236,32 +2139,27 @@ mod lifecycle_tests {
                 profile,
                 width,
                 48,
-                msaa,
                 true,
                 gpu.policy(),
             );
         };
-        ensure(&mut current, 64, false);
+        ensure(&mut current, 64);
         let target = current.as_ref().unwrap();
         let attachment = target.color.as_ref().unwrap();
         let color = attachment.texture.clone();
         let binding = attachment.blit_bind_group.clone();
         let pipeline = target.blit_pipeline.clone();
         let group = target.group_pipeline.clone();
-        for msaa in [true, false, true, false] {
-            ensure(&mut current, 64, msaa);
-            let target = current.as_ref().unwrap();
-            let attachment = target.color.as_ref().unwrap();
-            assert_eq!(
-                attachment.texture, color,
-                "mode change must preserve the color attachment"
-            );
-            assert_eq!(attachment.blit_bind_group, binding);
-            assert_eq!(target.blit_pipeline, pipeline);
-            assert_eq!(target.msaa.is_some(), msaa);
-            assert_eq!(target.msaa_allocated, msaa);
-        }
-        ensure(&mut current, 96, false);
+        ensure(&mut current, 64);
+        let target = current.as_ref().unwrap();
+        let attachment = target.color.as_ref().unwrap();
+        assert_eq!(
+            attachment.texture, color,
+            "same-size ensure must preserve the color attachment"
+        );
+        assert_eq!(attachment.blit_bind_group, binding);
+        assert_eq!(target.blit_pipeline, pipeline);
+        ensure(&mut current, 96);
         let resized = current.as_ref().unwrap();
         assert_ne!(
             resized.color.as_ref().unwrap().texture,
@@ -2294,13 +2192,11 @@ mod lifecycle_tests {
             profile,
             64,
             48,
-            true,
             false,
             gpu.policy(),
         );
         let direct = current.as_ref().unwrap();
         assert!(!direct.has_color());
-        assert!(direct.msaa_allocated);
 
         DestTarget::ensure(
             &mut current,
@@ -2311,7 +2207,6 @@ mod lifecycle_tests {
             profile,
             64,
             48,
-            true,
             true,
             gpu.policy(),
         );
@@ -2328,13 +2223,11 @@ mod lifecycle_tests {
                 64,
                 48,
                 false,
-                false,
                 gpu.policy(),
             );
         }
         let trimmed = current.as_ref().unwrap();
         assert!(!trimmed.has_color());
-        assert!(!trimmed.msaa_allocated);
         assert!(trimmed.is_idle_empty());
     }
 }

@@ -178,10 +178,9 @@ pub(super) struct QuadPipeline {
     material_waker: Option<super::material::MaterialWaker>,
     material_bindings: HashMap<u64, std::sync::Arc<super::material::MaterialBinding>>,
     material_refs: HashMap<u64, std::sync::Weak<nana_ui_core::MaterialInstance>>,
-    material_pipelines: HashMap<(u64, u64, u32, bool), Option<wgpu::RenderPipeline>>,
+    material_pipelines: HashMap<(u64, u64, bool), Option<wgpu::RenderPipeline>>,
     format: wgpu::TextureFormat,
     pipeline: wgpu::RenderPipeline,
-    pipeline_msaa: wgpu::RenderPipeline,
     bind_layout: wgpu::BindGroupLayout,
     url_view: wgpu::TextureView,
     url_sampler: wgpu::Sampler,
@@ -377,9 +376,7 @@ impl QuadPipeline {
             bind_group_layouts: &[Some(&bind_layout), Some(&motion_layout)],
             immediate_size: 0,
         });
-        let pipeline = try_cached_solid_pipeline(policy, device, &program, &layout, format, 1, 1)?;
-        let pipeline_msaa =
-            try_cached_solid_pipeline(policy, device, &program, &layout, format, 4, 2)?;
+        let pipeline = try_cached_solid_pipeline(policy, device, &program, &layout, format, 1)?;
         Ok(Self {
             material_device: super::material::MaterialDevice::shared(device, policy),
             material_waker: None,
@@ -388,7 +385,6 @@ impl QuadPipeline {
             material_pipelines: Default::default(),
             format,
             pipeline,
-            pipeline_msaa,
             bind_layout,
             url_view,
             url_sampler,
@@ -412,72 +408,70 @@ impl QuadPipeline {
         if !self.admitted(bg, br) {
             return;
         }
-        for samples in [1, 4] {
-            let key = (bg, br, samples, masked);
-            if self.material_pipelines.contains_key(&key) {
-                continue;
-            }
-            let background = background.map(|m| std::sync::Arc::clone(m.program()));
-            let border = border.map(|m| std::sync::Arc::clone(m.program()));
-            let programs = background.iter().chain(&border).collect::<Vec<_>>();
-            #[cfg(feature = "runtime-wgsl")]
-            let built = {
-                let layouts = [
-                    self.bind_layout.clone(),
-                    self.motion_layout.clone(),
-                    self.material_device.layout.clone(),
-                ];
-                let (worker, format) = (device.clone(), self.format);
-                let (background, border) = (background.clone(), border.clone());
-                self.material_device.pipeline((if masked{21}else{1}, format, samples, bg, br), &programs, device, self.material_waker.as_ref(), move || {
-                    let device = worker;
-                    if background.as_ref().is_some_and(|m| m.source.len()>65536) || border.as_ref().is_some_and(|m| m.source.len()>65536) { return None; }
-                    let mut source = quad_shader();
-                    if let Some(material) = background.as_ref().filter(|_|!masked) {
-                        let author = super::material::program_source(material, "nm_bg_", 2)?;
-                        source.push_str(&author);
-                        source = source.replace("var mixed_color: vec4<f32> = compose_quad_fill(input.color, local_uv, paint);", "var mixed_color: vec4<f32> = compose_quad_fill(input.color, local_uv, paint); let nm_bg = nm_bg_material(nm_bg_MaterialInput((input.local_pos - input.pos) / globals.scale, local_uv, input.scale / globals.scale, vec2<f32>(0.), vec4<f32>(mixed_color.rgb / max(mixed_color.a, 0.00001), 1.), 1., vec2<f32>(0.), input.scale / globals.scale)); mixed_color = vec4<f32>(nm_bg.rgb * clamp(nm_bg.a, 0., 1.), clamp(nm_bg.a, 0., 1.)) * mixed_color.a;");
-                    }
-                    if let Some(material) = border.as_ref().filter(|_|!masked) {
-                        let author = super::material::program_source(material, "nm_br_", 3)?;
-                        source.push_str(&author);
-                        source = source.replace("var cover = clamp(0.5 + inner_dist, 0.0, 1.0);", "let nm_br = nm_br_material(nm_br_MaterialInput((input.local_pos - input.pos) / globals.scale, local_uv, input.scale / globals.scale, vec2<f32>(0.), vec4<f32>(edge_color.rgb / max(edge_color.a, 0.00001), 1.), 1., vec2<f32>(0.), input.scale / globals.scale)); edge_color = vec4<f32>(nm_br.rgb * clamp(nm_br.a, 0., 1.), clamp(nm_br.a, 0., 1.)) * edge_color.a; var cover = clamp(0.5 + inner_dist, 0.0, 1.0);");
-                    }
-                    if masked {
-                        let mut expression=String::from("1.");
-                        for (i,m) in [&background,&border].into_iter().enumerate() {
-                            if let Some(m)=m {
-                                let prefix=format!("nm_mask{i}_");
-                                source.push_str(&super::material::program_source(m,&prefix,2+i as u32)?);
-                                expression.push_str(&format!(" * clamp(nm_mask{i}_material(nm_mask{i}_MaterialInput(select(mask_local,mask_local-paint.target{i}.xy,paint.presentation{i}.y>0.),select(local_uv,(mask_local-paint.target{i}.xy)/max(paint.target{i}.zw,vec2<f32>(1.)),paint.presentation{i}.y>0.),select(input.scale/globals.scale,paint.target{i}.zw,paint.presentation{i}.y>0.),local_uv,vec4<f32>(1.),paint.presentation{i}.x,mask_local-paint.target{i}.xy,paint.target{i}.zw)).a,0.,1.)"));
-                            }
+        let key = (bg, br, masked);
+        if self.material_pipelines.contains_key(&key) {
+            return;
+        }
+        let background = background.map(|m| std::sync::Arc::clone(m.program()));
+        let border = border.map(|m| std::sync::Arc::clone(m.program()));
+        let programs = background.iter().chain(&border).collect::<Vec<_>>();
+        #[cfg(feature = "runtime-wgsl")]
+        let built = {
+            let layouts = [
+                self.bind_layout.clone(),
+                self.motion_layout.clone(),
+                self.material_device.layout.clone(),
+            ];
+            let (worker, format) = (device.clone(), self.format);
+            let (background, border) = (background.clone(), border.clone());
+            self.material_device.pipeline((if masked{21}else{1}, format, 1, bg, br), &programs, device, self.material_waker.as_ref(), move || {
+                let device = worker;
+                if background.as_ref().is_some_and(|m| m.source.len()>65536) || border.as_ref().is_some_and(|m| m.source.len()>65536) { return None; }
+                let mut source = quad_shader();
+                if let Some(material) = background.as_ref().filter(|_|!masked) {
+                    let author = super::material::program_source(material, "nm_bg_", 2)?;
+                    source.push_str(&author);
+                    source = source.replace("var mixed_color: vec4<f32> = compose_quad_fill(input.color, local_uv, paint);", "var mixed_color: vec4<f32> = compose_quad_fill(input.color, local_uv, paint); let nm_bg = nm_bg_material(nm_bg_MaterialInput((input.local_pos - input.pos) / globals.scale, local_uv, input.scale / globals.scale, vec2<f32>(0.), vec4<f32>(mixed_color.rgb / max(mixed_color.a, 0.00001), 1.), 1., vec2<f32>(0.), input.scale / globals.scale)); mixed_color = vec4<f32>(nm_bg.rgb * clamp(nm_bg.a, 0., 1.), clamp(nm_bg.a, 0., 1.)) * mixed_color.a;");
+                }
+                if let Some(material) = border.as_ref().filter(|_|!masked) {
+                    let author = super::material::program_source(material, "nm_br_", 3)?;
+                    source.push_str(&author);
+                    source = source.replace("var cover = clamp(0.5 + inner_dist, 0.0, 1.0);", "let nm_br = nm_br_material(nm_br_MaterialInput((input.local_pos - input.pos) / globals.scale, local_uv, input.scale / globals.scale, vec2<f32>(0.), vec4<f32>(edge_color.rgb / max(edge_color.a, 0.00001), 1.), 1., vec2<f32>(0.), input.scale / globals.scale)); edge_color = vec4<f32>(nm_br.rgb * clamp(nm_br.a, 0., 1.), clamp(nm_br.a, 0., 1.)) * edge_color.a; var cover = clamp(0.5 + inner_dist, 0.0, 1.0);");
+                }
+                if masked {
+                    let mut expression=String::from("1.");
+                    for (i,m) in [&background,&border].into_iter().enumerate() {
+                        if let Some(m)=m {
+                            let prefix=format!("nm_mask{i}_");
+                            source.push_str(&super::material::program_source(m,&prefix,2+i as u32)?);
+                            expression.push_str(&format!(" * clamp(nm_mask{i}_material(nm_mask{i}_MaterialInput(select(mask_local,mask_local-paint.target{i}.xy,paint.presentation{i}.y>0.),select(local_uv,(mask_local-paint.target{i}.xy)/max(paint.target{i}.zw,vec2<f32>(1.)),paint.presentation{i}.y>0.),select(input.scale/globals.scale,paint.target{i}.zw,paint.presentation{i}.y>0.),local_uv,vec4<f32>(1.),paint.presentation{i}.x,mask_local-paint.target{i}.xy,paint.target{i}.zw)).a,0.,1.)"));
                         }
-                        source=source.replace("let paint = paint_buffer.items[input.instance_index];",&format!("let paint = paint_buffer.items[input.instance_index]; let mask_local=(input.local_pos-input.pos)/globals.scale; let local_uv=(input.local_pos-input.pos)/max(input.scale,vec2<f32>(0.0001)); let presentation_mask={expression};"));
-                        // The original shader also declares local_uv; keep one declaration.
-                        source=source.replace("    let local_uv = (input.local_pos - input.pos) / max(input.scale, vec2(0.0001));","");
-                        source=source.replace("return quad_color * fade;","return quad_color * fade * presentation_mask;")
-                            .replace("under * shadow_alpha * polygon_cover) * fade;","under * shadow_alpha * polygon_cover) * fade * presentation_mask;");
                     }
-                    // Keep both resource groups in the adapter layout, even when a
-                    // material only uses one slot; bind a live instance to the other.
-                    let [bind, motion, material] = &layouts;
-                    let layout=device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label:Some("surface material"), bind_group_layouts:&[Some(bind), Some(motion), Some(material), Some(material)], immediate_size:0 });
-                    let program = super::wgsl::Program::material("surface material", source);
-                    try_solid_pipeline(&device, &program, &layout, format, samples).ok()
-                })
-            };
-            #[cfg(not(feature = "runtime-wgsl"))]
-            let built = self.material_device.pipeline(
-                (if masked { 21 } else { 1 }, self.format, samples, bg, br),
-                &programs,
-                device,
-                self.material_waker.as_ref(),
-                || None,
-            );
-            // Still compiling: paint natively and ask again next frame.
-            if let super::material::MaterialPipeline::Ready(pipeline) = built {
-                self.material_pipelines.insert(key, pipeline);
-            }
+                    source=source.replace("let paint = paint_buffer.items[input.instance_index];",&format!("let paint = paint_buffer.items[input.instance_index]; let mask_local=(input.local_pos-input.pos)/globals.scale; let local_uv=(input.local_pos-input.pos)/max(input.scale,vec2<f32>(0.0001)); let presentation_mask={expression};"));
+                    // The original shader also declares local_uv; keep one declaration.
+                    source=source.replace("    let local_uv = (input.local_pos - input.pos) / max(input.scale, vec2(0.0001));","");
+                    source=source.replace("return quad_color * fade;","return quad_color * fade * presentation_mask;")
+                        .replace("under * shadow_alpha * polygon_cover) * fade;","under * shadow_alpha * polygon_cover) * fade * presentation_mask;");
+                }
+                // Keep both resource groups in the adapter layout, even when a
+                // material only uses one slot; bind a live instance to the other.
+                let [bind, motion, material] = &layouts;
+                let layout=device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label:Some("surface material"), bind_group_layouts:&[Some(bind), Some(motion), Some(material), Some(material)], immediate_size:0 });
+                let program = super::wgsl::Program::material("surface material", source);
+                try_solid_pipeline(&device, &program, &layout, format).ok()
+            })
+        };
+        #[cfg(not(feature = "runtime-wgsl"))]
+        let built = self.material_device.pipeline(
+            (if masked { 21 } else { 1 }, self.format, 1, bg, br),
+            &programs,
+            device,
+            self.material_waker.as_ref(),
+            || None,
+        );
+        // Still compiling: paint natively and ask again next frame.
+        if let super::material::MaterialPipeline::Ready(pipeline) = built {
+            self.material_pipelines.insert(key, pipeline);
         }
     }
 
@@ -561,7 +555,7 @@ impl QuadPipeline {
             .filter_map(nana_ui_core::MaterialRef::upgrade)
             .map(|m| m.program().key())
             .collect();
-        self.material_pipelines.retain(|(a, b, _, _), _| {
+        self.material_pipelines.retain(|(a, b, _), _| {
             (*a == 0 || programs.contains(a)) && (*b == 0 || programs.contains(b))
         });
         if self.material_refs.len() < before {
@@ -1244,18 +1238,13 @@ impl QuadPipeline {
         pass: &mut wgpu::RenderPass<'_>,
         range: std::ops::Range<u32>,
         scissor: PhysicalRect,
-        sample_count: u32,
         motion: &wgpu::BindGroup,
         gpu_work: Option<&crate::gpu_work::GpuWorkSink>,
     ) {
         if range.start >= range.end {
             return;
         }
-        pass.set_pipeline(if sample_count > 1 {
-            &self.pipeline_msaa
-        } else {
-            &self.pipeline
-        });
+        pass.set_pipeline(&self.pipeline);
         pass.set_vertex_buffer(0, target.instances.slice(..));
         pass.set_bind_group(1, motion, &[]);
         pass.set_scissor_rect(scissor.x, scissor.y, scissor.width, scissor.height);
@@ -1298,7 +1287,6 @@ impl QuadPipeline {
             let key = (
                 bg.as_ref().map_or(0, |m| m.program().key()),
                 border.as_ref().map_or(0, |m| m.program().key()),
-                if sample_count > 1 { 4 } else { 1 },
                 material.2,
             );
             let binding = self
@@ -1334,11 +1322,7 @@ impl QuadPipeline {
                     pass.set_bind_group(3, &border.group, &[]);
                 }
             } else {
-                pass.set_pipeline(if sample_count > 1 {
-                    &self.pipeline_msaa
-                } else {
-                    &self.pipeline
-                });
+                pass.set_pipeline(&self.pipeline);
             }
             pass.set_bind_group(0, bind_group, &[]);
             pass.draw(0..6, batch_start as u32..index as u32);
@@ -2204,7 +2188,6 @@ fn try_cached_solid_pipeline(
     program: &super::wgsl::Program,
     layout: &wgpu::PipelineLayout,
     format: wgpu::TextureFormat,
-    sample_count: u32,
     material: u64,
 ) -> Result<wgpu::RenderPipeline, super::validate::ScenePaintError> {
     program.try_cached_pipeline(
@@ -2212,7 +2195,7 @@ fn try_cached_solid_pipeline(
         |policy| nana_gpu::PipelineKey {
             generation: policy.generation(),
             target_format: nana_gpu::__framework::format_from_wgpu(format),
-            sample_count,
+            sample_count: 1,
             shader: 0x7175_6164_736f_6c69,
             layout: quad_layout_key(),
             material,
@@ -2226,16 +2209,7 @@ fn try_cached_solid_pipeline(
         "solid_fs_main",
         &[],
         |vertex, vs_ep, fragment, fs_ep, _| {
-            solid_pipeline_from(
-                device,
-                vertex,
-                vs_ep,
-                fragment,
-                fs_ep,
-                layout,
-                format,
-                sample_count,
-            )
+            solid_pipeline_from(device, vertex, vs_ep, fragment, fs_ep, layout, format)
         },
     )
 }
@@ -2246,7 +2220,6 @@ fn try_solid_pipeline(
     program: &super::wgsl::Program,
     layout: &wgpu::PipelineLayout,
     format: wgpu::TextureFormat,
-    sample_count: u32,
 ) -> Result<wgpu::RenderPipeline, super::validate::ScenePaintError> {
     program.try_pipeline(
         device,
@@ -2254,16 +2227,7 @@ fn try_solid_pipeline(
         "solid_fs_main",
         &[],
         |vertex, vs_ep, fragment, fs_ep, _| {
-            solid_pipeline_from(
-                device,
-                vertex,
-                vs_ep,
-                fragment,
-                fs_ep,
-                layout,
-                format,
-                sample_count,
-            )
+            solid_pipeline_from(device, vertex, vs_ep, fragment, fs_ep, layout, format)
         },
     )
 }
@@ -2299,7 +2263,6 @@ fn solid_pipeline_from(
     fragment_entry: &str,
     layout: &wgpu::PipelineLayout,
     format: wgpu::TextureFormat,
-    sample_count: u32,
 ) -> wgpu::RenderPipeline {
     device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some("nana-ui.scene.quad.solid.pipeline"),
@@ -2330,11 +2293,7 @@ fn solid_pipeline_from(
             ..Default::default()
         },
         depth_stencil: None,
-        multisample: wgpu::MultisampleState {
-            count: sample_count,
-            mask: !0,
-            alpha_to_coverage_enabled: false,
-        },
+        multisample: wgpu::MultisampleState::default(),
         multiview_mask: None,
         cache: None,
     })

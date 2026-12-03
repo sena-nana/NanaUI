@@ -18,8 +18,6 @@ use super::color::{orthographic_scaled, pack_linear};
 use super::mesh::GpuClip;
 use crate::PhysicalRect;
 
-const SAMPLE_COUNTS: [u32; 2] = [1, 4];
-
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
 struct ChartGlobals {
@@ -76,12 +74,12 @@ fn split(time: std::time::Duration) -> (u32, f32) {
     nana_ui_core::motion::glyph::split_seconds(time)
 }
 
-/// The three chart pipelines at both sample counts, built on the first
-/// chart a painter meets.
+/// The three single-sampled chart pipelines, built on the first chart a painter
+/// meets.
 pub(super) struct ChartPipeline {
-    line: [wgpu::RenderPipeline; 2],
-    area: [wgpu::RenderPipeline; 2],
-    shape: [wgpu::RenderPipeline; 2],
+    line: wgpu::RenderPipeline,
+    area: wgpu::RenderPipeline,
+    shape: wgpu::RenderPipeline,
     layout: wgpu::BindGroupLayout,
 }
 
@@ -140,7 +138,7 @@ impl ChartPipeline {
             bind_group_layouts: &[Some(&layout), Some(motion_layout)],
             immediate_size: 0,
         });
-        let build = |vs: &str, fs: &str, samples: u32| {
+        let build = |vs: &str, fs: &str| {
             shader.try_pipeline(
                 device,
                 vs,
@@ -158,8 +156,6 @@ impl ChartPipeline {
                         },
                         fragment: Some(wgpu::FragmentState {
                             module: fs_module,
-                            // Every edge is analytic coverage; MSAA samples
-                            // geometry only, so both sample counts share it.
                             entry_point: Some(fs_ep),
                             targets: &[Some(wgpu::ColorTargetState {
                                 format,
@@ -173,30 +169,17 @@ impl ChartPipeline {
                             ..Default::default()
                         },
                         depth_stencil: None,
-                        multisample: wgpu::MultisampleState {
-                            count: samples,
-                            mask: !0,
-                            alpha_to_coverage_enabled: false,
-                        },
+                        multisample: wgpu::MultisampleState::default(),
                         multiview_mask: None,
                         cache: None,
                     })
                 },
             )
         };
-        let family =
-            |vs: &str,
-             fs: &str|
-             -> Result<[wgpu::RenderPipeline; 2], super::validate::ScenePaintError> {
-                Ok([
-                    build(vs, fs, SAMPLE_COUNTS[0])?,
-                    build(vs, fs, SAMPLE_COUNTS[1])?,
-                ])
-            };
         Ok(Self {
-            line: family("chart_line_vs", "chart_line_fs")?,
-            area: family("chart_area_vs", "chart_area_fs")?,
-            shape: family("chart_shape_vs", "chart_shape_fs")?,
+            line: build("chart_line_vs", "chart_line_fs")?,
+            area: build("chart_area_vs", "chart_area_fs")?,
+            shape: build("chart_shape_vs", "chart_shape_fs")?,
             layout,
         })
     }
@@ -372,7 +355,6 @@ impl ChartPipelineTarget {
         slot: u32,
         draw: u32,
         scissor: PhysicalRect,
-        sample_count: u32,
         motion: &wgpu::BindGroup,
         work: Option<&crate::gpu_work::GpuWorkSink>,
     ) {
@@ -386,7 +368,6 @@ impl ChartPipelineTarget {
         let Some(&(kind, first, count, closed)) = gpu.passes.get(draw as usize) else {
             return;
         };
-        let msaa = usize::from(sample_count > 1);
         let (pipeline, instances) = match kind {
             MarkPass::Line => {
                 let segments = if closed {
@@ -394,7 +375,7 @@ impl ChartPipelineTarget {
                 } else {
                     count.saturating_sub(1)
                 };
-                (&pipeline.line[msaa], 0..segments)
+                (&pipeline.line, 0..segments)
             }
             MarkPass::Area => {
                 let segments = if closed {
@@ -402,9 +383,9 @@ impl ChartPipelineTarget {
                 } else {
                     count.saturating_sub(1)
                 };
-                (&pipeline.area[msaa], 0..segments)
+                (&pipeline.area, 0..segments)
             }
-            MarkPass::Shapes => (&pipeline.shape[msaa], first..first + count),
+            MarkPass::Shapes => (&pipeline.shape, first..first + count),
         };
         if instances.is_empty() {
             return;

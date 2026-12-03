@@ -509,7 +509,7 @@ use clip::{
     transformed_aabb_projective, union_physical,
 };
 pub(crate) use color::{pack_linear, pack_paint_color};
-use dest::{DestPassCounts, DestTarget, GroupSlot, PrefixSplit};
+use dest::{DestPassCounts, DestTarget, GroupSlot};
 use host_texture::{HostTexturePipeline, PreparedHostTexture};
 use icon::{IconPipeline, PreparedIcon};
 use mesh::{MeshPipeline, MeshRange, PathRange};
@@ -752,7 +752,6 @@ struct EncodeScratch {
     encode_stack: Vec<GroupFrame>,
     encode_layer_ready: Vec<bool>,
     max_group_depth: usize,
-    glyph_then_quad: bool,
 }
 
 impl EncodeScratch {
@@ -764,7 +763,6 @@ impl EncodeScratch {
         self.painter_layers.clear();
         self.batching.clear();
         self.max_group_depth = 0;
-        self.glyph_then_quad = false;
     }
 }
 
@@ -772,7 +770,6 @@ struct BatchView<'a> {
     commands: &'a [DrawCommand],
     max_group_depth: usize,
     group_slots: &'a [dest::GroupSlot],
-    glyph_then_quad: bool,
 }
 
 /// What a [`PipelineSet`] is compiled for: the working format, and whether
@@ -815,9 +812,6 @@ struct PreparedBatch {
     max_group_depth: usize,
     group_slots: Vec<dest::GroupSlot>,
     group_extents: Vec<GroupExtent>,
-    /// Read off the document order that built `commands`; it cannot be
-    /// recovered from the merged list.
-    glyph_then_quad: bool,
     /// Text instances name atlas rectangles. Reusing them after the atlas has
     /// evicted or relocated a glyph would sample whatever now owns that
     /// rectangle, so a changed epoch forces the batch to be rebuilt.
@@ -2388,12 +2382,6 @@ struct OpenBatch {
 #[derive(Default)]
 struct Batching {
     open: Vec<OpenBatch>,
-    saw_glyph: bool,
-    /// A quad or mesh followed a glyph in **document order**. Read from the
-    /// emit order rather than from the merged list, because folding a quad into
-    /// an earlier batch can leave glyphs at the end and that must not turn a
-    /// single-sampled frame into a 4x MSAA one.
-    glyph_then_quad: bool,
     /// Dest-pixel bounds of every batched command (quads, meshes, paths,
     /// text, icons), in list order. Indexed by order among those commands
     /// rather than list position: clip dests wrap drawn commands in groups
@@ -2404,8 +2392,6 @@ struct Batching {
 impl Batching {
     fn clear(&mut self) {
         self.open.clear();
-        self.saw_glyph = false;
-        self.glyph_then_quad = false;
         self.painted.clear();
     }
 
@@ -2413,14 +2399,6 @@ impl Batching {
     /// position or moves commands within the list.
     fn close_all(&mut self) {
         self.open.clear();
-    }
-
-    fn note_glyph(&mut self) {
-        self.saw_glyph = true;
-    }
-
-    fn note_geometry(&mut self) {
-        self.glyph_then_quad |= self.saw_glyph;
     }
 
     /// Position in `commands` of the batch this primitive may join. The
@@ -2546,7 +2524,6 @@ fn push_icon(
     scissor: PhysicalRect,
     painted: PhysicalRect,
 ) {
-    batching.note_glyph();
     let slot = prepared.index;
     if let Some(target) = batching.target(commands, painted, |command| {
         matches!(command, DrawCommand::Icon { first, count, scissor: open }
@@ -2575,7 +2552,6 @@ fn push_text_run(
     scissor: PhysicalRect,
     painted: PhysicalRect,
 ) {
-    batching.note_glyph();
     text.set_painted(
         &prepared,
         u64::from(painted.width) * u64::from(painted.height),
@@ -2604,7 +2580,6 @@ fn push_quad(
     scissor: PhysicalRect,
     painted: PhysicalRect,
 ) {
-    batching.note_geometry();
     if let Some(target) = batching.target(commands, painted, |command| {
         matches!(command, DrawCommand::Quads { range, scissor: open }
             if *open == scissor && range.end == index)
@@ -2629,7 +2604,6 @@ fn push_mesh_draw(
     scissor: PhysicalRect,
     painted: PhysicalRect,
 ) {
-    batching.note_geometry();
     if let Some(target) = batching.target(commands, painted, |command| {
         matches!(command, DrawCommand::Mesh { range: previous, scissor: open }
             if *open == scissor
@@ -2655,7 +2629,6 @@ fn push_path_draw(
     scissor: PhysicalRect,
     painted: PhysicalRect,
 ) {
-    batching.note_geometry();
     if let Some(target) = batching.target(commands, painted, |command| {
         matches!(command, DrawCommand::Path { range: previous, scissor: open }
             if *open == scissor
@@ -2804,28 +2777,24 @@ struct GroupFrame {
     slot: u32,
 }
 
-/// What a frame does with the dest's text-free prefix ([`PrefixSplit`]).
+/// What a frame does with the dest's text-free prefix.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum PrefixUse {
     /// Paint every command, keep nothing.
     Paint,
-    /// Paint every command and keep the prefix for the frames after.
-    Store(PrefixSplit),
-    /// Put the kept prefix back and paint only what follows it.
-    Restore(PrefixSplit),
+    /// Paint every command and keep the prefix before this command index for
+    /// the frames after.
+    Store(usize),
+    /// Put the kept prefix back and paint only from this command index on.
+    Restore(usize),
 }
 
 /// Where per-glyph presentation, which moves text alone, starts changing a
-/// frame's pixels. A UI-only frame draws all its geometry before any glyph.
-/// An ordered frame changes from its first text draw on, or from the group
-/// that holds it; a GPU node before it draws pixels the scene does not
-/// describe, so a frame with one there keeps no prefix. So does an ordered
-/// frame that loads the dest rather than clearing it, as its prefix then
-/// depends on what was there.
-fn prefix_split(commands: &[DrawCommand], ordered: bool, clears: bool) -> Option<PrefixSplit> {
-    if !ordered {
-        return Some(PrefixSplit::Geometry);
-    }
+/// frame's pixels: its first text draw, or the group that holds it. A GPU node
+/// before it draws pixels the scene does not describe, so a frame with one
+/// there keeps no prefix. So does a frame that loads the dest rather than
+/// clearing it, as its prefix then depends on what was there.
+fn prefix_split(commands: &[DrawCommand], clears: bool) -> Option<usize> {
     if !clears {
         return None;
     }
@@ -2836,7 +2805,7 @@ fn prefix_split(commands: &[DrawCommand], ordered: bool, clears: bool) -> Option
             top = index;
         }
         match command {
-            DrawCommand::Text { .. } => return (top > 0).then_some(PrefixSplit::Ordered(top)),
+            DrawCommand::Text { .. } => return (top > 0).then_some(top),
             DrawCommand::HostTexture(_) | DrawCommand::Custom { .. } => return None,
             DrawCommand::PushGroup { .. } => depth += 1,
             DrawCommand::PopGroup => depth = depth.saturating_sub(1),
@@ -2844,144 +2813,6 @@ fn prefix_split(commands: &[DrawCommand], ordered: bool, clears: bool) -> Option
         }
     }
     None
-}
-
-#[allow(clippy::too_many_arguments)]
-fn encode_msaa_geometry_commands<'a>(
-    quads: &'a QuadPipeline,
-    quad_target: &'a quad::QuadPipelineTarget,
-    meshes: &'a MeshPipeline,
-    mesh_target: &'a mesh::MeshPipelineTarget,
-    #[cfg(feature = "charts")] charts: Option<&'a chart::ChartPipeline>,
-    #[cfg(feature = "charts")] chart_target: &'a chart::ChartPipelineTarget,
-    pass: &mut wgpu::RenderPass<'a>,
-    commands: &'a [DrawCommand],
-    sample_count: u32,
-    motion: &'a wgpu::BindGroup,
-    gpu_work: &GpuWorkSink,
-) {
-    for command in commands {
-        match command {
-            DrawCommand::Quads { range, scissor } => {
-                quads.draw(
-                    quad_target,
-                    pass,
-                    range.clone(),
-                    *scissor,
-                    sample_count,
-                    motion,
-                    Some(gpu_work),
-                );
-            }
-            DrawCommand::Mesh { range, scissor } => {
-                meshes.draw(
-                    mesh_target,
-                    pass,
-                    range,
-                    *scissor,
-                    sample_count,
-                    Some(motion),
-                    Some(gpu_work),
-                );
-            }
-            DrawCommand::Path { range, scissor } => {
-                meshes.draw_path(
-                    mesh_target,
-                    pass,
-                    range,
-                    *scissor,
-                    sample_count,
-                    Some(motion),
-                    Some(gpu_work),
-                );
-            }
-            #[cfg(feature = "charts")]
-            DrawCommand::Chart {
-                slot,
-                draw,
-                scissor,
-            } => {
-                if let Some(pipeline) = charts {
-                    chart_target.draw(
-                        pipeline,
-                        pass,
-                        *slot,
-                        *draw,
-                        *scissor,
-                        sample_count,
-                        motion,
-                        Some(gpu_work),
-                    );
-                }
-            }
-            // A mask only ever sits inside a group, and a frame with
-            // groups is encoded in order, not here.
-            DrawCommand::PathMask { .. } => {}
-            DrawCommand::Text { .. }
-            | DrawCommand::Icon { .. }
-            | DrawCommand::HostTexture(_)
-            | DrawCommand::Backdrop { .. }
-            | DrawCommand::Custom { .. }
-            | DrawCommand::PushGroup { .. }
-            | DrawCommand::PopGroup => {}
-        }
-    }
-}
-
-/// A UI-only frame's glyphs and icons, over its geometry.
-#[allow(clippy::too_many_arguments)]
-fn encode_glyph_pass_on_view(
-    text: &TextPipeline,
-    text_target: &text::TextPipelineTarget,
-    icons: &IconPipeline,
-    icon_target: &icon::IconPipelineTarget,
-    motion: &wgpu::BindGroup,
-    root_view: &wgpu::TextureView,
-    encoder: &mut wgpu::CommandEncoder,
-    commands: &[DrawCommand],
-    dest_physical: [u32; 2],
-    gpu_work: &GpuWorkSink,
-    dest_passes: &mut DestPassCounts,
-) {
-    if !commands
-        .iter()
-        .any(|command| matches!(command, DrawCommand::Text { .. } | DrawCommand::Icon { .. }))
-    {
-        return;
-    }
-    let mut pass =
-        DestTarget::begin_color_pass_on_view(encoder, root_view, wgpu::LoadOp::Load, dest_passes);
-    restore_dest_viewport(&mut pass, dest_physical);
-    for command in commands {
-        match command {
-            DrawCommand::Text { prepared, scissor } => {
-                text.draw(
-                    text_target,
-                    &mut pass,
-                    prepared,
-                    *scissor,
-                    Some(motion),
-                    Some(gpu_work),
-                );
-            }
-            DrawCommand::Icon {
-                first,
-                count,
-                scissor,
-            } => {
-                icons.draw(
-                    icon_target,
-                    &mut pass,
-                    *first,
-                    *count,
-                    *scissor,
-                    Some(motion),
-                    Some(gpu_work),
-                );
-            }
-            _ => {}
-        }
-    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2998,7 +2829,6 @@ fn encode_ordered(
     dest_passes: &mut DestPassCounts,
     partial_damage: Option<PhysicalRect>,
 ) {
-    const SAMPLE_COUNT: u32 = 1;
     let mut index = 0;
     let mut dest_load = initial_load;
     stack.clear();
@@ -3327,7 +3157,6 @@ fn encode_ordered(
                                     &mut pass,
                                     range.clone(),
                                     clipped,
-                                    SAMPLE_COUNT,
                                     pipelines.motion,
                                     Some(pipelines.gpu_work),
                                 );
@@ -3341,7 +3170,6 @@ fn encode_ordered(
                                     &mut pass,
                                     range,
                                     clipped,
-                                    SAMPLE_COUNT,
                                     Some(pipelines.motion),
                                     Some(pipelines.gpu_work),
                                 );
@@ -3355,7 +3183,6 @@ fn encode_ordered(
                                     &mut pass,
                                     range,
                                     clipped,
-                                    SAMPLE_COUNT,
                                     Some(pipelines.motion),
                                     Some(pipelines.gpu_work),
                                 );
@@ -3378,7 +3205,6 @@ fn encode_ordered(
                                     *slot,
                                     *draw,
                                     clipped,
-                                    SAMPLE_COUNT,
                                     pipelines.motion,
                                     Some(pipelines.gpu_work),
                                 );
