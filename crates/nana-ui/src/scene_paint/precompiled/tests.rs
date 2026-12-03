@@ -58,16 +58,14 @@ fn precompiled_hash_ignores_line_endings() {
 /// would compile its program after all.
 #[test]
 fn every_stage_the_families_ask_for_is_precompiled() {
-    let constants = |samples: f64| [("PATH_SAMPLES", samples)];
     for (family, entry, constants) in [
         (&QUAD, "solid_vs_main", &[][..]),
         (&QUAD, "solid_fs_main", &[]),
         (&MESH, "solid_vs_main", &[]),
         (&MESH, "solid_fs_main", &[]),
         (&MESH, "path_vs_main", &[]),
-        (&MESH, "path_fs_main", &constants(1.0)),
-        (&MESH, "path_fs_main", &constants(4.0)),
-        (&MESH, "path_keep_fs_main", &constants(1.0)),
+        (&MESH, "path_fs_main", &[]),
+        (&MESH, "path_keep_fs_main", &[]),
         (&TEXT, "vs_main", &[]),
         (&TEXT, "fs_main", &[]),
         (&TEXT_DUAL_SOURCE, "vs_main", &[]),
@@ -89,7 +87,10 @@ fn every_stage_the_families_ask_for_is_precompiled() {
             "{entry} {constants:?}"
         );
     }
-    assert!(MESH.stage("path_fs_main", &constants(2.0)).is_none());
+    assert!(
+        MESH.stage("path_fs_main", &[("PATH_SAMPLES", 4.0)])
+            .is_none()
+    );
 }
 
 /// naga writes the HLSL the DXIL is compiled from, with wgpu's binding

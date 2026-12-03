@@ -81,9 +81,7 @@ pub(super) const BLIT: &str = stripped!(include_str!("shader/blit.wgsl"));
 #[cfg(any(test, feature = "charts"))]
 pub(super) const CHART: &str = stripped!(include_str!("shader/chart.wgsl"));
 pub(super) const COLOR: &str = stripped!(include_str!("shader/color.wgsl"));
-/// Kept verbatim (with comments) so its FNV-1a source hash stays identical to
-/// the precompiled Windows DXIL `HOST_TEXTURE` family.
-pub(super) const HOST_TEXTURE: &str = include_str!("shader/host_texture.wgsl");
+pub(super) const HOST_TEXTURE: &str = stripped!(include_str!("shader/host_texture.wgsl"));
 pub(super) const LAYER: &str = stripped!(include_str!("shader/layer.wgsl"));
 pub(super) const LAYER_BLEND: &str = stripped!(include_str!("shader/layer_blend.wgsl"));
 pub(crate) const MOTION: &str = stripped!(include_str!("shader/motion.wgsl"));
@@ -1048,6 +1046,7 @@ mod tests {
     fn every_file_keeps_its_lines_and_loses_its_comments() {
         for (stripped, file) in [
             (COLOR, include_str!("shader/color.wgsl")),
+            (HOST_TEXTURE, include_str!("shader/host_texture.wgsl")),
             (MOTION, include_str!("shader/motion.wgsl")),
             (QUAD_SOLID, include_str!("shader/quad_solid.wgsl")),
             (TEXT_ATLAS, include_str!("shader/text_atlas.wgsl")),
@@ -1196,7 +1195,6 @@ mod tests {
         let mut counted = 0;
         let mut argued = 0;
         for (name, source) in files {
-            // The host texture's source keeps its comments.
             let source = &source
                 .lines()
                 .map(|line| line.split("//").next().unwrap())
@@ -1284,18 +1282,35 @@ mod tests {
     #[test]
     fn a_stage_keeps_only_the_constants_it_declares() {
         let (device, _queue) = crate::test_gpu::device();
-        let mesh = Program::joined("mesh", &[TRIANGLE, MOTION, TRIANGLE_SOLID, PATH, COLOR]);
-        let samples = [("PATH_SAMPLES", 4.0)];
+        let program = Program::new(
+            "override_filter",
+            r#"
+            override TEST_SCALE: f32 = 1.0;
+
+            @fragment
+            fn fs_uses() -> @location(0) vec4<f32> {
+                return vec4<f32>(TEST_SCALE, 0.0, 0.0, 1.0);
+            }
+
+            @fragment
+            fn fs_ignores() -> @location(0) vec4<f32> {
+                return vec4<f32>(1.0, 0.0, 0.0, 1.0);
+            }
+            "#,
+        );
+        let overrides = [("TEST_SCALE", 4.0)];
         assert_eq!(
-            mesh.try_stage(&device, "path_fs_main")
-                .expect("mesh vertex/fragment stage")
-                .constants(&samples),
-            samples
+            program
+                .try_stage(&device, "fs_uses")
+                .expect("stage referencing override")
+                .constants(&overrides),
+            overrides
         );
         assert!(
-            mesh.try_stage(&device, "path_keep_fs_main")
-                .expect("mesh keep stage")
-                .constants(&samples)
+            program
+                .try_stage(&device, "fs_ignores")
+                .expect("stage ignoring override")
+                .constants(&overrides)
                 .is_empty()
         );
         let broken = Program::new("broken", "fn nope( {");
@@ -1304,8 +1319,8 @@ mod tests {
             broken
                 .try_stage(&device, "fs_main")
                 .expect("wgsl validation propagates to caller scope")
-                .constants(&samples),
-            samples
+                .constants(&overrides),
+            overrides
         );
         assert!(pollster::block_on(scope.pop()).is_some());
     }

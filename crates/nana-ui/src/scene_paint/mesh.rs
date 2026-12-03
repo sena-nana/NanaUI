@@ -1958,7 +1958,7 @@ fn try_cached_path_pipeline(
         device,
         "path_vs_main",
         fragment_entry,
-        &[("PATH_SAMPLES", 1.0)],
+        &[],
         |vertex, vertex_entry, fragment, resolved_fragment_entry, constants| {
             build_path_pipeline_desc(
                 device,

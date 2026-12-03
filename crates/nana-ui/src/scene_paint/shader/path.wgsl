@@ -334,18 +334,6 @@ fn srgb_channel_to_linear(u: f32) -> f32 {
     return pow((u + 0.055) / 1.055, 2.4);
 }
 
-// The pass's sample count, and a 4× pass's sample positions relative to the
-// pixel centre: the standard pattern WebGPU fixes.
-// Keep the specialization scalar as a float. Some GLES translators materialize
-// integer overrides as an `int[1]`, which cannot initialize a WGSL `u32`.
-override PATH_SAMPLES: f32 = 1.0;
-const PATH_SAMPLE_OFFSETS = array<vec2<f32>, 4>(
-    vec2<f32>(-0.125, -0.375),
-    vec2<f32>(0.375, -0.125),
-    vec2<f32>(-0.375, 0.125),
-    vec2<f32>(0.125, 0.375),
-);
-
 // An AA fringe ramps linearly over its one device pixel, as every other edge;
 // across a shadow band of ±2σ, smoothstep shapes the ramp into a close fit of
 // the Gaussian edge.
@@ -402,32 +390,13 @@ fn path_shade(
 }
 
 // Keep the clip and the shading in their own functions and the one
-// `discard` at the end. With them written inline and the clip's discard
-// first, D3D12's FXC build of this shader drew nothing under 4x MSAA
-// (WARP: every path black), while the same code split this way and Metal,
-// Vulkan and GL were correct.
+// `discard` at the end, taking screen-space derivatives before `discard`
+// so pattern mip/anisotropy gradients stay well-defined across the quad.
 @fragment
-fn path_fs_main(
-    input: PathVertexOutput,
-    @builtin(sample_index) sample_index: u32,
-) -> @location(0) vec4<f32> {
-    // Coverage is linear across a triangle; its screen gradient, taken while
-    // every invocation of the quad still runs, reaches any sample from here.
-    let ramp = vec2<f32>(dpdx(input.coverage), dpdy(input.coverage));
+fn path_fs_main(input: PathVertexOutput) -> @location(0) vec4<f32> {
     let paint_dx = dpdx(input.paint_pos);
     let paint_dy = dpdy(input.paint_pos);
-    let fringe = input.fringe > 0.5;
-    var coverage = path_alpha(input.coverage, fringe);
-    if PATH_SAMPLES == 4.0 {
-        // Sample-index shading makes the MSAA resolve average the four
-        // coverage values. It also avoids relying on the backend's
-        // `sample_mask` array builtin, which is not representable as a scalar
-        // u32 by every GLSL translation backend.
-        coverage = path_alpha(
-            input.coverage + dot(ramp, PATH_SAMPLE_OFFSETS[min(sample_index, 3u)]),
-            fringe,
-        );
-    }
+    let coverage = path_alpha(input.coverage, input.fringe > 0.5);
     let alpha = coverage * path_clip_cover(input) * path_node_mask(input);
     if alpha <= 0.0 {
         discard;
