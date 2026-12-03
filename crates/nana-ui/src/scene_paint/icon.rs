@@ -7,6 +7,7 @@ use nana_gpu::{__framework, LogicalBinding, LogicalBindingType, ResourceTable, S
 use super::{
     clip::{self, FragmentClip, LogicalRect},
     color::{orthographic, pack_paint_color},
+    util::IdleDecay,
 };
 use crate::{PhysicalRect, gpu_work::ManagedBuffer, icons::Icon};
 
@@ -58,7 +59,8 @@ fn icon_layout_key() -> u64 {
 /// half texel.
 const CELL_GUTTER: u32 = 1;
 const INITIAL_VERTICES: usize = 256;
-const SHRINK_IDLE_FRAMES: u32 = 120;
+#[cfg(test)]
+use super::util::SHRINK_IDLE_FRAMES;
 
 /// Vertex order of one icon quad, shared by [`IconPipeline::prepare`] and
 /// [`IconPipeline::repack`] so the two cannot disagree about which corner a
@@ -561,8 +563,8 @@ impl IconPipeline {
             entries: HashMap::new(),
             frame_keys: HashSet::new(),
             exhausted: false,
-            shrink_frames: 0,
-            vertex_shrink_frames: 0,
+            atlas_shrink: IdleDecay::default(),
+            vertex_shrink: IdleDecay::default(),
         }
     }
 
@@ -707,16 +709,14 @@ impl IconPipeline {
         self.maybe_shrink_atlas(target, device, queue, work);
         if target.pending_vertices.is_empty() {
             if target.vertex_capacity > INITIAL_VERTICES {
-                target.vertex_shrink_frames = target.vertex_shrink_frames.saturating_add(1);
-                if target.vertex_shrink_frames >= SHRINK_IDLE_FRAMES {
+                if target.vertex_shrink.tick() {
                     Self::replace_vertex_buffer(target, device, INITIAL_VERTICES, work);
                     target.uploaded_vertices.shrink_to(INITIAL_VERTICES);
                     target.pending_vertices.shrink_to(INITIAL_VERTICES);
                     target.frame_slots.shrink_to(INITIAL_VERTICES / 6);
-                    target.vertex_shrink_frames = 0;
                 }
             } else {
-                target.vertex_shrink_frames = 0;
+                target.vertex_shrink.reset();
             }
             return;
         }
@@ -741,15 +741,13 @@ impl IconPipeline {
             .max(INITIAL_VERTICES)
             .next_power_of_two();
         if fit_vertices * 4 <= target.vertex_capacity {
-            target.vertex_shrink_frames = target.vertex_shrink_frames.saturating_add(1);
-            if target.vertex_shrink_frames >= SHRINK_IDLE_FRAMES {
+            if target.vertex_shrink.tick() {
                 Self::replace_vertex_buffer(target, device, fit_vertices, work);
                 target.uploaded_vertices.shrink_to(fit_vertices);
                 target.pending_vertices.shrink_to(fit_vertices);
-                target.vertex_shrink_frames = 0;
             }
         } else {
-            target.vertex_shrink_frames = 0;
+            target.vertex_shrink.reset();
             if target.pending_vertices.len() > target.vertex_capacity {
                 Self::replace_vertex_buffer(target, device, fit_vertices, work);
             }
@@ -804,24 +802,22 @@ impl IconPipeline {
     ) {
         if target.frame_keys.is_empty() {
             if target.atlas.is_some() {
-                target.shrink_frames = target.shrink_frames.saturating_add(1);
-                if target.shrink_frames >= SHRINK_IDLE_FRAMES {
+                if target.atlas_shrink.tick() {
                     target.atlas = None;
                     target.entries.clear();
                     target.entries.shrink_to_fit();
-                    target.shrink_frames = 0;
                 }
             } else {
-                target.shrink_frames = 0;
+                target.atlas_shrink.reset();
             }
             return;
         }
         let Some(atlas) = &target.atlas else {
-            target.shrink_frames = 0;
+            target.atlas_shrink.reset();
             return;
         };
         if atlas.edge <= ATLAS_START_PX {
-            target.shrink_frames = 0;
+            target.atlas_shrink.reset();
             return;
         }
         let needed: u64 = target
@@ -834,13 +830,11 @@ impl IconPipeline {
             .sum();
         let cap = u64::from(atlas.edge) * u64::from(atlas.edge);
         if needed.saturating_mul(8) <= cap {
-            target.shrink_frames = target.shrink_frames.saturating_add(1);
-            if target.shrink_frames >= SHRINK_IDLE_FRAMES {
-                target.shrink_frames = 0;
+            if target.atlas_shrink.tick() {
                 let _ = self.repack_with_extra(target, device, queue, None, work);
             }
         } else {
-            target.shrink_frames = 0;
+            target.atlas_shrink.reset();
         }
     }
 
@@ -1016,7 +1010,7 @@ impl IconPipeline {
         extra: Option<(AtlasKey, Icon, &[u8])>,
         work: Option<&crate::gpu_work::GpuWorkSink>,
     ) -> bool {
-        target.shrink_frames = 0;
+        target.atlas_shrink.reset();
         // `frame_keys` gains the caller's key only after `prepare` has placed
         // it, so the glyph that triggered this repack arrives as `extra`.
         let mut keep: Vec<(AtlasKey, Icon)> = target
@@ -1563,8 +1557,8 @@ pub(super) struct IconPipelineTarget {
     entries: HashMap<AtlasKey, AtlasEntry>,
     frame_keys: HashSet<AtlasKey>,
     exhausted: bool,
-    shrink_frames: u32,
-    vertex_shrink_frames: u32,
+    atlas_shrink: IdleDecay,
+    vertex_shrink: IdleDecay,
 }
 
 impl IconPipeline {

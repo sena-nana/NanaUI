@@ -138,24 +138,29 @@ pub(super) static STAGES: &[(u64, &str, &[u8])] = &[
         include_bytes!("group__fs_main.naga"),
     ),
     (
-        0x97e4106073d6d117,
+        0x95971e11973ff40b,
         "vs_main",
         include_bytes!("blit__vs_main.naga"),
     ),
     (
-        0x97e4106073d6d117,
+        0x95971e11973ff40b,
         "fs_main",
         include_bytes!("blit__fs_main.naga"),
     ),
     (
-        0x97e4106073d6d117,
+        0x95971e11973ff40b,
         "fs_gamma_premultiplied",
         include_bytes!("blit__fs_gamma_premultiplied.naga"),
     ),
     (
-        0x97e4106073d6d117,
+        0x95971e11973ff40b,
         "fs_present",
         include_bytes!("blit__fs_present.naga"),
+    ),
+    (
+        0x95971e11973ff40b,
+        "fs_solid_clear",
+        include_bytes!("blit__fs_solid_clear.naga"),
     ),
     (
         0xd6b4e2f14e824de5,

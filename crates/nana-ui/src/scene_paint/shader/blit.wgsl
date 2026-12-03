@@ -252,3 +252,10 @@ override SRGB_TARGET: bool = false;
 fn fs_present(input: VertexOutput) -> @location(0) vec4<f32> {
     return present_sample(input, PRESENT_MODE, GAMMA_ALPHA, SRGB_TARGET);
 }
+
+// Solid-color clear for scissored partial-damage root passes. Reuses binding 2
+// (`vec4<f32>`) so the cut fragment stage binds only that 16-byte uniform.
+@fragment
+fn fs_solid_clear() -> @location(0) vec4<f32> {
+    return presentation_params;
+}

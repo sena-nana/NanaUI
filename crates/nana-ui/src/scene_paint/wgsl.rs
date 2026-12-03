@@ -81,6 +81,9 @@ pub(super) const BLIT: &str = stripped!(include_str!("shader/blit.wgsl"));
 #[cfg(any(test, feature = "charts"))]
 pub(super) const CHART: &str = stripped!(include_str!("shader/chart.wgsl"));
 pub(super) const COLOR: &str = stripped!(include_str!("shader/color.wgsl"));
+/// Kept verbatim (with comments) so its FNV-1a source hash stays identical to
+/// the precompiled Windows DXIL `HOST_TEXTURE` family.
+pub(super) const HOST_TEXTURE: &str = include_str!("shader/host_texture.wgsl");
 pub(super) const LAYER: &str = stripped!(include_str!("shader/layer.wgsl"));
 pub(super) const LAYER_BLEND: &str = stripped!(include_str!("shader/layer_blend.wgsl"));
 pub(crate) const MOTION: &str = stripped!(include_str!("shader/motion.wgsl"));
@@ -1177,7 +1180,7 @@ mod tests {
             ("triangle", TRIANGLE),
             ("triangle solid", TRIANGLE_SOLID),
             ("vertex", VERTEX),
-            ("host texture", crate::gpu_texture::SOURCE),
+            ("host texture", HOST_TEXTURE),
         ];
         /// Where `word` stands as a word of `source`.
         fn words<'a>(source: &'a str, word: &'a str) -> impl Iterator<Item = usize> + 'a {

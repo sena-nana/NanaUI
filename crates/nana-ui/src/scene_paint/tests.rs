@@ -1,6 +1,8 @@
 #![allow(clippy::too_many_arguments)] // Flat extracted-node fixtures mirror the public projection fields.
 use std::sync::Arc;
 
+use crate::SceneGpuPrepareContext;
+
 use nana_ui_core::{ButtonKind, LengthSpec, OverflowSpec, PaintTransform, SemanticColorRole};
 use nana_ui_runtime::scene_contract::ExtractedNode;
 use nana_ui_runtime::{
@@ -11694,7 +11696,7 @@ fn alternating_live_targets_keep_prepared_geometry_text_and_bindings() {
     assert!(
         painter
             .default_target()
-            .and_then(|t| t.prepared_batch.as_ref())
+            .and_then(|t| t.cache.prepared_batch.as_ref())
             .is_none(),
         "target commands must not leak into the default painter state"
     );

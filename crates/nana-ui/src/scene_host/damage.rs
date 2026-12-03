@@ -1,14 +1,13 @@
 //! Per-window swapchain backbuffer damage tracking for partial presentation.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::HashMap;
 
+use crate::damage_history::DamageHistory;
 use crate::geometry::PhysicalRect;
 use crate::gpu_view::{intersect_physical, union_physical};
 use crate::{
     AlphaEncoding, ScenePaintViewport, ScenePresentationParameters, ScenePresentationProfile,
 };
-
-const DAMAGE_HISTORY_CAPACITY: usize = 32;
 
 /// Scene/target configuration tuple that must match across consecutive frames
 /// for incremental host-texture damage to be valid on a preserved backbuffer.
@@ -39,8 +38,7 @@ pub(super) struct WindowDamageTracker {
     configure_generation: u64,
     last_scene_key: Option<DamageSceneKey>,
     pub(super) slot_revisions: HashMap<nana_ui_runtime::TextureSlotName, u64>,
-    present_seq: u64,
-    history: VecDeque<(u64, Option<PhysicalRect>)>,
+    history: DamageHistory<PhysicalRect>,
     buffer_last_seq: HashMap<u32, u64>,
 }
 
@@ -49,7 +47,6 @@ impl WindowDamageTracker {
         self.configure_generation = configure_generation;
         self.last_scene_key = None;
         self.slot_revisions.clear();
-        self.present_seq = 0;
         self.history.clear();
         self.buffer_last_seq.clear();
     }
@@ -84,7 +81,16 @@ impl WindowDamageTracker {
             && let Some(buf_idx) = buffer_index
             && let Some(cur_rect) = current_frame_damage
             && let Some(&prev_seq) = self.buffer_last_seq.get(&buf_idx)
-            && let Some(history_rect) = self.union_since(prev_seq)
+            && let Some(history_rect) = self.history.union_since(
+                prev_seq,
+                PhysicalRect {
+                    x: 0,
+                    y: 0,
+                    width: 0,
+                    height: 0,
+                },
+                union_physical,
+            )
         {
             let combined =
                 intersect_physical(union_physical(cur_rect, history_rect), viewport_rect);
@@ -119,18 +125,12 @@ impl WindowDamageTracker {
         if self.configure_generation != plan.configure_generation {
             self.reset(plan.configure_generation);
         }
-        self.present_seq = self.present_seq.saturating_add(1);
-        let seq = self.present_seq;
-
         let recorded_delta = if direct_presented && (used_partial || !plan.requested_partial) {
             plan.current_frame_damage
         } else {
             None
         };
-        if self.history.len() >= DAMAGE_HISTORY_CAPACITY {
-            self.history.pop_front();
-        }
-        self.history.push_back((seq, recorded_delta));
+        let seq = self.history.record(recorded_delta);
 
         if let Some(buf_idx) = plan.buffer_index {
             self.buffer_last_seq.insert(buf_idx, seq);
@@ -140,34 +140,6 @@ impl WindowDamageTracker {
         } else {
             self.last_scene_key = None;
         }
-    }
-
-    fn union_since(&self, after_seq: u64) -> Option<PhysicalRect> {
-        if after_seq == self.present_seq {
-            return Some(PhysicalRect {
-                x: 0,
-                y: 0,
-                width: 0,
-                height: 0,
-            });
-        }
-        let earliest = self.history.front().map_or(0, |(seq, _)| *seq);
-        if after_seq + 1 < earliest {
-            return None;
-        }
-        let mut combined = PhysicalRect {
-            x: 0,
-            y: 0,
-            width: 0,
-            height: 0,
-        };
-        for &(seq, rect) in &self.history {
-            if seq > after_seq {
-                let rect = rect?;
-                combined = union_physical(combined, rect);
-            }
-        }
-        Some(combined)
     }
 }
 

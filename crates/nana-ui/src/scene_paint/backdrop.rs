@@ -13,6 +13,7 @@ use bytemuck::{Pod, Zeroable};
 use nana_ui_core::BackdropFilter;
 
 use super::clip::FragmentClip;
+use super::util::IdleDecay;
 use crate::geometry::PhysicalRect;
 use crate::gpu_work::ManagedBuffer;
 
@@ -157,7 +158,6 @@ const UNIFORM_STRIDE: u64 = 256;
 const PASSES_PER_FROST: u64 = 4;
 const INITIAL_FROST_SLOTS: u64 = 4;
 const MIN_SCRATCH_EDGE: u32 = 64;
-const SHRINK_IDLE_FRAMES: u32 = 120;
 
 const PASS_COPY: u64 = 0;
 const PASS_BLUR_H: u64 = 1;
@@ -512,8 +512,8 @@ impl BackdropPipeline {
             pong: None,
             width: 0,
             height: 0,
-            idle_frames: 0,
-            shrink_frames: 0,
+            idle: IdleDecay::default(),
+            shrink: IdleDecay::default(),
             uniform_slab: ManagedBuffer::new(device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("nana-ui.scene.backdrop.uniforms"),
                 size: initial_passes * UNIFORM_STRIDE,
@@ -707,30 +707,27 @@ impl BackdropPipeline {
         gpu_work: Option<&crate::gpu_work::GpuWorkSink>,
     ) {
         let Some([need_w, need_h]) = Self::scratch_extent(target, device) else {
-            target.shrink_frames = 0;
+            target.shrink.reset();
             if target.ping.is_some()
                 || target.uniform_slab_passes > INITIAL_FROST_SLOTS * PASSES_PER_FROST
             {
-                target.idle_frames = target.idle_frames.saturating_add(1);
-                if target.idle_frames >= SHRINK_IDLE_FRAMES {
+                if target.idle.tick() {
                     target.ping = None;
                     target.pong = None;
                     target.width = 0;
                     target.height = 0;
                     Self::shrink_uniform_slab(target, device, INITIAL_FROST_SLOTS, gpu_work);
-                    target.idle_frames = 0;
                 }
             } else {
-                target.idle_frames = 0;
+                target.idle.reset();
             }
             return;
         };
-        target.idle_frames = 0;
+        target.idle.reset();
         let current_area = u64::from(target.width) * u64::from(target.height);
         let needed_area = u64::from(need_w) * u64::from(need_h);
         if target.ping.is_some() && needed_area.saturating_mul(4) <= current_area {
-            target.shrink_frames = target.shrink_frames.saturating_add(1);
-            if target.shrink_frames >= SHRINK_IDLE_FRAMES {
+            if target.shrink.tick() {
                 target.width = need_w;
                 target.height = need_h;
                 target.ping = Some(Self::make_texture(
@@ -747,10 +744,9 @@ impl BackdropPipeline {
                     target.height,
                     "pong",
                 ));
-                target.shrink_frames = 0;
             }
         } else {
-            target.shrink_frames = 0;
+            target.shrink.reset();
         }
     }
 
@@ -1153,8 +1149,8 @@ pub(super) struct BackdropPipelineTarget {
     pong: Option<PingPong>,
     width: u32,
     height: u32,
-    idle_frames: u32,
-    shrink_frames: u32,
+    idle: IdleDecay,
+    shrink: IdleDecay,
     uniform_slab: ManagedBuffer,
     uniform_slab_passes: u64,
     pending: Vec<BackdropRequest>,

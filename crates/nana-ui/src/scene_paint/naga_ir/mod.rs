@@ -165,7 +165,7 @@ pub(in crate::scene_paint) mod tests {
                 label: "nana-ui host texture shader",
                 source: super::super::wgsl::joined(&[
                     super::super::wgsl::MOTION,
-                    crate::gpu_texture::SOURCE,
+                    super::super::wgsl::HOST_TEXTURE,
                 ]),
                 cfg_gate: None,
             },

@@ -13,6 +13,7 @@ use super::{
     clip::LogicalRect,
     color::{orthographic, pack_linear, pack_paint_color},
     url_texture_cache::{Demand, LayerDemand, UrlTextureCache, cache_key},
+    util::IdleDecay,
 };
 use crate::{PhysicalRect, gpu_work::ManagedBuffer};
 
@@ -31,7 +32,6 @@ pub(super) fn quad_shader() -> String {
 }
 
 const INITIAL_INSTANCES: usize = 256;
-const SHRINK_IDLE_FRAMES: u32 = 120;
 const PAINT_GRADIENT: u32 = 1;
 const PAINT_MASK: u32 = 2;
 const PAINT_URL: u32 = 4;
@@ -539,7 +539,7 @@ impl QuadPipeline {
             filter_room: true,
             grid_scale: 1.0,
             corner_exponent: 2.0,
-            shrink_frames: 0,
+            shrink: IdleDecay::default(),
         }
     }
 
@@ -1104,14 +1104,12 @@ impl QuadPipeline {
             if target.instance_capacity > INITIAL_INSTANCES
                 || target.paint_capacity > INITIAL_INSTANCES
             {
-                target.shrink_frames = target.shrink_frames.saturating_add(1);
-                if target.shrink_frames >= SHRINK_IDLE_FRAMES {
+                if target.shrink.tick() {
                     target.resize_buffers(device, INITIAL_INSTANCES, INITIAL_INSTANCES, gpu_work);
                     self.rebuild_url_bind_groups(target, device, url_cache);
-                    target.shrink_frames = 0;
                 }
             } else {
-                target.shrink_frames = 0;
+                target.shrink.reset();
             }
             return;
         }
@@ -1127,13 +1125,11 @@ impl QuadPipeline {
             .next_power_of_two();
         let mut shrink_now = false;
         if fit_instances * 4 <= target.instance_capacity || fit_paint * 4 <= target.paint_capacity {
-            target.shrink_frames = target.shrink_frames.saturating_add(1);
-            if target.shrink_frames >= SHRINK_IDLE_FRAMES {
+            if target.shrink.tick() {
                 shrink_now = true;
-                target.shrink_frames = 0;
             }
         } else {
-            target.shrink_frames = 0;
+            target.shrink.reset();
         }
         if shrink_now {
             target.resize_buffers(device, fit_instances, fit_paint, gpu_work);
@@ -2792,7 +2788,7 @@ pub(super) struct QuadPipelineTarget {
     grid_scale: f32,
     /// The scene's corner curve exponent, set each frame before upload.
     corner_exponent: f32,
-    shrink_frames: u32,
+    shrink: IdleDecay,
 }
 
 impl QuadPipelineTarget {

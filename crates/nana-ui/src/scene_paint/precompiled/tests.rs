@@ -13,7 +13,8 @@ fn families() -> Vec<(&'static str, &'static Family, String, u64)> {
     let (group, group_layout) = crate::scene_paint::dest::precompiled_inputs(false);
     let (blend, blend_layout) = crate::scene_paint::dest::precompiled_inputs(true);
     let (icon, icon_layout) = crate::scene_paint::icon::precompiled_inputs();
-    let (host_texture, host_texture_layout) = crate::gpu_texture::precompiled_inputs();
+    let (host_texture, host_texture_layout) =
+        crate::scene_paint::host_texture::precompiled_inputs();
     vec![
         ("quad", &QUAD, quad, quad_layout),
         ("mesh", &MESH, mesh, mesh_layout),
@@ -468,7 +469,7 @@ mod regenerate {
             .expect("icon pipeline"),
         );
         drop(
-            crate::gpu_texture::GpuTexturePipeline::try_new_with_policy(
+            crate::scene_paint::host_texture::GpuTexturePipeline::try_new_with_policy(
                 device,
                 queue,
                 format,

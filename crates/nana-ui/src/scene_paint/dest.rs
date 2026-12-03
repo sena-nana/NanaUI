@@ -5,6 +5,9 @@ use std::num::NonZeroU64;
 use nana_gpu::{LogicalBinding, LogicalBindingType, ResourceTable, ShaderStage};
 
 use super::clip::FragmentClip;
+#[cfg(test)]
+use super::util::SHRINK_IDLE_FRAMES;
+use super::util::{IdleDecay, ShadowUniform};
 use super::{
     AlphaEncoding, ScenePresentationColorSpace, ScenePresentationParameters,
     ScenePresentationProfile,
@@ -69,6 +72,19 @@ fn dest_blit_layout_key() -> u64 {
         .min_size(PRESENTATION_UNIFORM_SIZE),
     ])
     .expect("dest blit table")
+    .layout_key()
+}
+
+fn dest_clear_rect_layout_key() -> u64 {
+    ResourceTable::new(vec![
+        LogicalBinding::new(
+            2,
+            LogicalBindingType::UniformBuffer,
+            &[ShaderStage::Fragment],
+        )
+        .min_size(PRESENTATION_UNIFORM_SIZE),
+    ])
+    .expect("dest clear rect table")
     .layout_key()
 }
 
@@ -631,7 +647,7 @@ fn create_color_attachment(
     device: &wgpu::Device,
     bind_layout: &wgpu::BindGroupLayout,
     sampler: &wgpu::Sampler,
-    presentation_uniforms: &ManagedBuffer,
+    presentation_uniforms: &ShadowUniform<16>,
     format: wgpu::TextureFormat,
     width: u32,
     height: u32,
@@ -688,7 +704,7 @@ pub(super) struct DestTarget {
     presentation: ScenePresentationProfile,
     msaa: Option<wgpu::TextureView>,
     color: Option<ColorAttachment>,
-    color_idle_frames: u32,
+    color_idle: IdleDecay,
     blit_bind_layout: wgpu::BindGroupLayout,
     blit_sampler: wgpu::Sampler,
     blit_pipeline: wgpu::RenderPipeline,
@@ -704,10 +720,9 @@ pub(super) struct DestTarget {
     blit_clear_pipeline: wgpu::RenderPipeline,
     blit_clear_gamma_pipeline: Option<wgpu::RenderPipeline>,
     blit_clear_presentation_pipeline: Option<wgpu::RenderPipeline>,
-    presentation_uniforms: ManagedBuffer,
-    presentation_uniform: [f32; 4],
+    presentation_uniforms: ShadowUniform<16>,
     group_layers: Vec<GroupLayer>,
-    group_idle_frames: u32,
+    group_idle: IdleDecay,
     group_pipeline: wgpu::RenderPipeline,
     group_pipeline_multiply: wgpu::RenderPipeline,
     group_pipeline_screen: wgpu::RenderPipeline,
@@ -717,13 +732,13 @@ pub(super) struct DestTarget {
     /// before a reading blend composites onto it. Built on the first frame
     /// that has such a group.
     reading_blend: Option<ReadingBlend>,
-    reading_blend_idle_frames: u32,
+    reading_blend_idle: IdleDecay,
     group_bind_layout: wgpu::BindGroupLayout,
     group_sampler: wgpu::Sampler,
     group_uniforms: ManagedBuffer,
     group_uniform_slots: u64,
     group_uniform_bytes: Vec<[u8; GROUP_UNIFORM_SIZE as usize]>,
-    group_uniform_idle_frames: u32,
+    group_uniform_idle: IdleDecay,
     slot_blend: Vec<u32>,
     policy: nana_gpu::GpuDeviceState,
     dummy_motion: wgpu::BindGroup,
@@ -731,7 +746,17 @@ pub(super) struct DestTarget {
     prefix: Option<PrefixSnapshot>,
 }
 
-const SHRINK_IDLE_FRAMES: u32 = 120;
+/// Per-target 16-byte uniform + bind group for scissored partial-damage root
+/// clears (`fs_solid_clear` in `blit.wgsl`). Lazily allocated on first use.
+#[derive(Default)]
+pub(super) struct ClearRectTarget {
+    resource: Option<ClearRectResource>,
+}
+
+struct ClearRectResource {
+    uniform: ShadowUniform<16>,
+    bind_group: wgpu::BindGroup,
+}
 
 /// What a [`DestTarget`] draws its blits and group composites with: layouts
 /// and pipelines, nothing sized. A painter builds its own beside its other
@@ -749,6 +774,8 @@ pub(super) struct DestPipelines {
     blit_clear_pipeline: wgpu::RenderPipeline,
     blit_clear_gamma_pipeline: Option<wgpu::RenderPipeline>,
     blit_clear_presentation_pipeline: Option<wgpu::RenderPipeline>,
+    clear_rect_bind_layout: wgpu::BindGroupLayout,
+    clear_rect_pipeline: wgpu::RenderPipeline,
     group_bind_layout: wgpu::BindGroupLayout,
     group_pipeline: wgpu::RenderPipeline,
     group_pipeline_multiply: wgpu::RenderPipeline,
@@ -944,6 +971,80 @@ impl DestPipelines {
         } else {
             None
         };
+        let clear_rect_bind_layout = if policy.generation().get() != 0 {
+            let table = ResourceTable::new(vec![
+                LogicalBinding::new(
+                    2,
+                    LogicalBindingType::UniformBuffer,
+                    &[ShaderStage::Fragment],
+                )
+                .min_size(PRESENTATION_UNIFORM_SIZE),
+            ])
+            .expect("dest clear rect logical table is valid")
+            .for_generation(policy.generation());
+            let logical =
+                nana_gpu::__framework::logical_layout(device, policy.generation(), &table)
+                    .expect("dest clear rect logical layout matches the device");
+            nana_gpu::__framework::resource_layout(&logical).clone()
+        } else {
+            device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("nana-ui.scene.dest.clear_rect.layout"),
+                entries: &[wgpu::BindGroupLayoutEntry {
+                    binding: 2,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: NonZeroU64::new(PRESENTATION_UNIFORM_SIZE),
+                    },
+                    count: None,
+                }],
+            })
+        };
+        let clear_rect_pipeline_layout =
+            device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("nana-ui.scene.dest.clear_rect.pipeline.layout"),
+                bind_group_layouts: &[Some(&clear_rect_bind_layout)],
+                immediate_size: 0,
+            });
+        let clear_rect_pipeline = try_cached_dest_pipeline(
+            policy,
+            &blit_shader,
+            device,
+            format,
+            7,
+            dest_clear_rect_layout_key(),
+            "vs_main",
+            "fs_solid_clear",
+            &[],
+            |vs_module, vs_ep, fs_module, fs_ep, _| {
+                device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                    label: Some("nana-ui.scene.dest.clear_rect.pipeline"),
+                    layout: Some(&clear_rect_pipeline_layout),
+                    vertex: wgpu::VertexState {
+                        module: vs_module,
+                        entry_point: Some(vs_ep),
+                        buffers: &[],
+                        compilation_options: wgpu::PipelineCompilationOptions::default(),
+                    },
+                    fragment: Some(wgpu::FragmentState {
+                        module: fs_module,
+                        entry_point: Some(fs_ep),
+                        targets: &[Some(wgpu::ColorTargetState {
+                            format,
+                            blend: Some(wgpu::BlendState::REPLACE),
+                            write_mask: wgpu::ColorWrites::ALL,
+                        })],
+                        compilation_options: wgpu::PipelineCompilationOptions::default(),
+                    }),
+                    primitive: wgpu::PrimitiveState::default(),
+                    depth_stencil: None,
+                    multisample: wgpu::MultisampleState::default(),
+                    multiview_mask: None,
+                    cache: None,
+                })
+            },
+        )?;
         let group_table = ResourceTable::new(vec![
             LogicalBinding::new(
                 0,
@@ -1027,11 +1128,83 @@ impl DestPipelines {
             blit_clear_pipeline,
             blit_clear_gamma_pipeline,
             blit_clear_presentation_pipeline,
+            clear_rect_bind_layout,
+            clear_rect_pipeline,
             group_bind_layout,
             group_pipeline,
             group_pipeline_multiply,
             group_pipeline_screen,
         })
+    }
+
+    pub(super) fn working_format(&self) -> wgpu::TextureFormat {
+        self.format
+    }
+
+    pub(super) fn presentation(&self) -> ScenePresentationProfile {
+        self.presentation
+    }
+
+    pub(super) fn prepare_clear_rect(
+        &self,
+        target: &mut ClearRectTarget,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        clear_premul: [f32; 4],
+        gpu_work: Option<&crate::gpu_work::GpuWorkSink>,
+    ) {
+        let bytes: &[u8; 16] = bytemuck::cast_ref(&clear_premul);
+        let resource = target.resource.get_or_insert_with(|| {
+            let uniform = ShadowUniform::<16>::new(device, "nana-ui.scene.dest.clear_rect.uniform");
+            if let Some(work) = gpu_work {
+                work.record_realloc();
+            }
+            let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("nana-ui.scene.dest.clear_rect.bind"),
+                layout: &self.clear_rect_bind_layout,
+                entries: &[wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: uniform.as_entire_binding(),
+                }],
+            });
+            ClearRectResource {
+                uniform,
+                bind_group,
+            }
+        });
+        resource.uniform.write_if_changed(queue, gpu_work, bytes);
+    }
+
+    pub(super) fn draw_clear_rect(
+        &self,
+        target: &ClearRectTarget,
+        pass: &mut wgpu::RenderPass<'_>,
+        dest_size: [u32; 2],
+        scissor: PhysicalRect,
+        gpu_work: Option<&crate::gpu_work::GpuWorkSink>,
+    ) {
+        let Some(resource) = target.resource.as_ref() else {
+            return;
+        };
+        if scissor.width == 0 || scissor.height == 0 {
+            return;
+        }
+        pass.set_viewport(
+            0.0,
+            0.0,
+            dest_size[0].max(1) as f32,
+            dest_size[1].max(1) as f32,
+            0.0,
+            1.0,
+        );
+        pass.set_scissor_rect(scissor.x, scissor.y, scissor.width, scissor.height);
+        pass.set_pipeline(&self.clear_rect_pipeline);
+        pass.set_bind_group(0, &resource.bind_group, &[]);
+        pass.draw(0..3, 0..1);
+        if let Some(work) = gpu_work {
+            work.record_draw_batch();
+            work.record_draw_call();
+        }
     }
 
     #[cfg(all(test, target_vendor = "apple"))]
@@ -1207,7 +1380,7 @@ impl DestTarget {
                         height.max(1),
                     ));
                 }
-                target.color_idle_frames = 0;
+                target.color_idle.reset();
             } else {
                 target.trim_idle_color();
             }
@@ -1280,12 +1453,7 @@ impl DestTarget {
             None => DestPipelines::try_new(device, format, target_format, presentation, policy)?,
         };
         let presentation_uniforms =
-            ManagedBuffer::new(device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("nana-ui.scene.dest.presentation.uniforms"),
-                size: PRESENTATION_UNIFORM_SIZE,
-                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-                mapped_at_creation: false,
-            }));
+            ShadowUniform::<16>::new(device, "nana-ui.scene.dest.presentation.uniforms");
         let color = want_color.then(|| {
             create_color_attachment(
                 device,
@@ -1321,7 +1489,7 @@ impl DestTarget {
             presentation,
             msaa,
             color,
-            color_idle_frames: 0,
+            color_idle: IdleDecay::default(),
             blit_bind_layout: bind_layout,
             blit_sampler: sampler,
             blit_pipeline,
@@ -1331,20 +1499,19 @@ impl DestTarget {
             blit_clear_gamma_pipeline,
             blit_clear_presentation_pipeline,
             presentation_uniforms,
-            presentation_uniform: [f32::NAN; 4],
             group_layers: Vec::new(),
-            group_idle_frames: 0,
+            group_idle: IdleDecay::default(),
             group_pipeline,
             group_pipeline_multiply,
             group_pipeline_screen,
             reading_blend: None,
-            reading_blend_idle_frames: 0,
+            reading_blend_idle: IdleDecay::default(),
             group_bind_layout,
             group_sampler,
             group_uniforms,
             group_uniform_slots: GROUP_UNIFORM_SLOTS,
             group_uniform_bytes: Vec::new(),
-            group_uniform_idle_frames: 0,
+            group_uniform_idle: IdleDecay::default(),
             slot_blend: Vec::new(),
             policy: policy.clone(),
             dummy_motion,
@@ -1392,14 +1559,12 @@ impl DestTarget {
 
     pub(super) fn trim_idle_color(&mut self) {
         if self.color.is_some() {
-            self.color_idle_frames = self.color_idle_frames.saturating_add(1);
-            if self.color_idle_frames >= SHRINK_IDLE_FRAMES {
+            if self.color_idle.tick() {
                 self.color = None;
                 self.prefix = None;
-                self.color_idle_frames = 0;
             }
         } else {
-            self.color_idle_frames = 0;
+            self.color_idle.reset();
         }
     }
 
@@ -1518,16 +1683,9 @@ impl DestTarget {
         gpu_work: Option<&crate::gpu_work::GpuWorkSink>,
     ) {
         let uniform = parameters.to_uniform();
-        if self.presentation_uniform == uniform {
-            return;
-        }
-        let bytes = bytemuck::cast_slice(&uniform);
-        if let Some(work) = gpu_work {
-            work.write_buffer(queue, &self.presentation_uniforms, 0, bytes);
-        } else {
-            queue.write_buffer(&self.presentation_uniforms, 0, bytes);
-        }
-        self.presentation_uniform = uniform;
+        let bytes: &[u8; 16] = bytemuck::cast_ref(&uniform);
+        self.presentation_uniforms
+            .write_if_changed(queue, gpu_work, bytes);
     }
 
     pub(super) fn group_view(&self, layer: usize) -> &wgpu::TextureView {
@@ -1592,26 +1750,22 @@ impl DestTarget {
             self.slot_blend.clear();
         }
         if self.group_layers.len() > active_layers {
-            self.group_idle_frames = self.group_idle_frames.saturating_add(1);
-            if self.group_idle_frames >= SHRINK_IDLE_FRAMES {
+            if self.group_idle.tick() {
                 self.group_layers.truncate(active_layers);
-                self.group_idle_frames = 0;
             }
         } else {
-            self.group_idle_frames = 0;
+            self.group_idle.reset();
         }
 
         if self.reading_blend.is_some() && !active_reading_blend {
-            self.reading_blend_idle_frames = self.reading_blend_idle_frames.saturating_add(1);
-            if self.reading_blend_idle_frames >= SHRINK_IDLE_FRAMES {
+            if self.reading_blend_idle.tick() {
                 self.reading_blend = None;
                 for layer in &mut self.group_layers {
                     layer.blend_bind_group = None;
                 }
-                self.reading_blend_idle_frames = 0;
             }
         } else {
-            self.reading_blend_idle_frames = 0;
+            self.reading_blend_idle.reset();
         }
 
         let target_slots = (active_slots as u64)
@@ -1620,13 +1774,11 @@ impl DestTarget {
         if self.group_uniform_slots > GROUP_UNIFORM_SLOTS
             && target_slots * 2 <= self.group_uniform_slots
         {
-            self.group_uniform_idle_frames = self.group_uniform_idle_frames.saturating_add(1);
-            if self.group_uniform_idle_frames >= SHRINK_IDLE_FRAMES {
+            if self.group_uniform_idle.tick() {
                 self.resize_group_uniforms(device, target_slots, gpu_work);
-                self.group_uniform_idle_frames = 0;
             }
         } else {
-            self.group_uniform_idle_frames = 0;
+            self.group_uniform_idle.reset();
         }
     }
 
