@@ -209,8 +209,7 @@ pub(super) fn resolve_active_damage(
 }
 
 /// Collect mapped `HostTexture` slot damage across `commands` since
-/// `last_slot_revs`. When `update_revs` is true, updates `last_slot_revs` to
-/// each slot's current damage revision.
+/// `last_slot_revs` without mutating `last_slot_revs`.
 ///
 /// Returns `Some((damage_rect, saw_host_texture))` when every `HostTexture`
 /// slot has an exact mappable delta (empty rect if unchanged), or `None` when
@@ -218,68 +217,28 @@ pub(super) fn resolve_active_damage(
 pub(super) fn collect_host_texture_damage(
     commands: &[DrawCommand],
     host_textures: Option<&HostTextureRegistry>,
-    last_slot_revs: &mut HashMap<TextureSlotName, u64>,
-    update_revs: bool,
+    last_slot_revs: &HashMap<TextureSlotName, u64>,
 ) -> Option<(PhysicalRect, bool)> {
     let mut total = EMPTY_RECT;
     let mut saw_host_texture = false;
-    let mut eligible = true;
-    // Defer mutating `last_slot_revs` until after the loop so multiple
-    // `HostTexture` nodes sharing the same slot all compare against the same
-    // pre-frame `prev_rev` and each maps its own destination damage rect.
-    let mut pending_updates: Vec<(TextureSlotName, Option<u64>)> = Vec::new();
     for command in commands {
         let DrawCommand::HostTexture(prepared) = command else {
             continue;
         };
         saw_host_texture = true;
-        let Some(registry) = host_textures else {
-            eligible = false;
-            continue;
-        };
+        let registry = host_textures?;
         let prev_rev = last_slot_revs
             .get(&prepared.slot_name)
             .copied()
             .unwrap_or(0);
-        match registry.slot_damage_since(&prepared.slot_name, prev_rev) {
-            Some((current_rev, Some(slot_damage))) => {
-                if update_revs {
-                    pending_updates.push((prepared.slot_name.clone(), Some(current_rev)));
-                }
-                if !is_empty_rect(slot_damage) {
-                    match prepared.map_source_damage(slot_damage) {
-                        Some(mapped) => total = union_physical(total, mapped),
-                        None => eligible = false,
-                    }
-                }
-            }
-            Some((current_rev, None)) => {
-                if update_revs {
-                    pending_updates.push((prepared.slot_name.clone(), Some(current_rev)));
-                }
-                eligible = false;
-            }
-            None => {
-                if update_revs {
-                    pending_updates.push((prepared.slot_name.clone(), None));
-                }
-                eligible = false;
-            }
+        let (_, slot_damage) = registry.slot_damage_since(&prepared.slot_name, prev_rev)?;
+        let slot_damage = slot_damage?;
+        if !is_empty_rect(slot_damage) {
+            let mapped = prepared.map_source_damage(slot_damage)?;
+            total = union_physical(total, mapped);
         }
     }
-    if update_revs {
-        for (slot_name, rev) in pending_updates {
-            match rev {
-                Some(current_rev) => {
-                    last_slot_revs.insert(slot_name, current_rev);
-                }
-                None => {
-                    last_slot_revs.remove(&slot_name);
-                }
-            }
-        }
-    }
-    eligible.then_some((total, saw_host_texture))
+    Some((total, saw_host_texture))
 }
 
 /// Snapshot the current damage revision for every `HostTexture` slot in
@@ -323,21 +282,15 @@ pub(super) fn compute_raw_incremental_damage(
     group_slots: &[GroupSlot],
     backdrop_target: &BackdropPipelineTarget,
     host_textures: Option<&HostTextureRegistry>,
-    slot_revs: &mut HashMap<TextureSlotName, u64>,
-    update_slot_revs: bool,
+    slot_revs: &HashMap<TextureSlotName, u64>,
 ) -> Option<PhysicalRect> {
-    let scene_world = scene.damage_since(after_stream, after_scene_rev)?;
-    let scene_phys = world_to_physical_damage(scene_world, viewport, dest_physical);
-
-    // Always inspect/update slot revisions even if command eligibility fails so
-    // tracker revisions stay synchronized when `update_slot_revs` is true.
-    let slot_result =
-        collect_host_texture_damage(commands, host_textures, slot_revs, update_slot_revs);
-
     if !commands_support_partial_damage(commands, group_slots, viewport.clear) {
         return None;
     }
-    let (slot_phys, _saw_host_texture) = slot_result?;
+    let scene_world = scene.damage_since(after_stream, after_scene_rev)?;
+    let scene_phys = world_to_physical_damage(scene_world, viewport, dest_physical);
+    let (slot_phys, _saw_host_texture) =
+        collect_host_texture_damage(commands, host_textures, slot_revs)?;
     let combined = union_physical(scene_phys, slot_phys);
     if is_empty_rect(combined) {
         return Some(EMPTY_RECT);

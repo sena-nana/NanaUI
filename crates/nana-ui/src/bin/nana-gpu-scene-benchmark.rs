@@ -805,12 +805,14 @@ fn run_ui_only(mut scenario: ScenarioFile, args: &Args) -> Report {
         let (_, paint_allocations) = allocations::measure(args.allocation_counts, || {
             painter
                 .paint(
-                    document.scene(),
-                    &mut recording,
-                    &target,
-                    paint_viewport,
-                    Some(&textures),
-                    renderers.as_ref(),
+                    nana_ui::PaintRequest::new(
+                        document.scene(),
+                        &mut recording,
+                        &target,
+                        paint_viewport,
+                    )
+                    .host_textures(&textures)
+                    .maybe_gpu_renderers(renderers.as_ref()),
                 )
                 .expect("gpu-scene-ui paint")
         });

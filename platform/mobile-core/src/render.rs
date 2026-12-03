@@ -216,14 +216,15 @@ impl MobileRenderer {
         let revision = self.host_textures.revision();
         let mut recording = self.gpu.begin_frame("nana-mobile frame");
         self.painter
-            .paint_with_options(
-                runtime.document().scene(),
-                &mut recording,
-                &target,
-                paint_viewport,
-                self.paint_options,
-                Some(&self.host_textures),
-                None,
+            .paint(
+                nana_ui::PaintRequest::new(
+                    runtime.document().scene(),
+                    &mut recording,
+                    &target,
+                    paint_viewport,
+                )
+                .options(self.paint_options)
+                .host_textures(&self.host_textures),
             )
             .map_err(|error| format!("paint: {error}"))?;
         recording.submit();

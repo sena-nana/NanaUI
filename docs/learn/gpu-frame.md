@@ -80,7 +80,7 @@ title: GPU 与帧生命周期
 | **15–16** | `acquire_frame` 获取 Surface 纹理并包装为 `GpuRenderTarget` | 遇到 Surface 过期或丢失则转入表面恢复流程 |
 | **17** | `producers.encode_scene(scene, &mut recording)` | 将 `SceneResourceProducer` 的离屏准备 pass 录进同一个 `FrameContext`（失败则 `discard` 整帧） |
 | **18–19** | 同步 `nana.host-texture` 槽位重绘订阅；注入 Windows 原生内容渲染器 | 仅订阅当前场景实际引用的宿主纹理槽 |
-| **20–21** | 设置绘制参数；执行 **`painter.paint_target(...)`（`present.rs:385`）** | 按文档顺序录制全部可见图元；若失败则 `discard` 帧并标记重整 |
+| **20–21** | 设置绘制参数；执行 **`painter.paint(PaintRequest::new(...).target_id(...))`** | 按文档顺序录制全部可见图元并返回 `PaintOutcome`；若失败则 `discard` 帧并标记重整 |
 | **22–24** | 录制窗口外二次输出（`window_output`）；**`recording.submit()`**；注册完成回调 | 窗口与离屏输出共享同一次 `FrameContext::submit` |
 | **25–27** | `present_frame` 上屏；记录呈现诊断；应用挂起的 Surface 重配置 | Surface 重配置严格排在 `present` 之后，只等该 surface 的工作 |
 | **28–31** | 更新 `FrameDemand`；回写解码图片自然尺寸（`commit_image_sizes`）；提交 Windows 合成树；投递窗口外输出帧 | 图片自然尺寸在程序回调前写回，若有未设尺寸的 `<img>` 拿到尺寸则请求下一帧重排 |
@@ -100,7 +100,7 @@ title: GPU 与帧生命周期
 | `crates/nana-gpu/src/policy.rs` | 有界帧槽、瞬态缓冲池、`StampedCache` 管线缓存与退役资源回收 |
 | `crates/nana-gpu/src/upload.rs` | `UploadRing` 批量合并上传环 |
 | `crates/nana-gpu/src/{wgpu_interop,__framework,abi}.rs` | 显式逃生舱、框架内部通道与逻辑资源绑定 ABI |
-| `crates/nana-ui/src/scene_paint/mod.rs` | `SceneWgpuPainter` 主体、每目标状态管理与 `paint_target` |
+| `crates/nana-ui/src/scene_paint/mod.rs` | `SceneWgpuPainter` 主体、每目标状态管理与 `paint(PaintRequest) -> PaintOutcome` |
 | `crates/nana-ui/src/scene_paint/{msl_precompiled,naga_ir}/` | 预编译 Metal 3.1 MSL 归档与紧凑 `b"NAGA1"` Naga IR 编解码器 |
 | `crates/nana-ui/src/scene_host/present.rs` | 宿主 `redraw` 35 步完整生命周期与 `tick_hidden_gpu` |
 | `crates/nana-ui/src/{gpu_texture,scene_gpu,frame_binding}.rs` | `HostTextureRegistry`、`SceneGpuRenderer` / `SceneResourceProducer` 与 `FrameBinding` |

@@ -326,7 +326,7 @@ mod probe {
             }
             let started = Instant::now();
             painter
-                .paint(
+                .paint(nana_ui::PaintRequest::new(
                     page.document.scene(),
                     &mut recording,
                     &target,
@@ -339,9 +339,7 @@ mod probe {
                         clear_color: [0.012, 0.013, 0.016, 1.0],
                         clear: true,
                     },
-                    None,
-                    None,
-                )
+                ))
                 .expect("paint");
             let paint = started.elapsed();
             if let (true, Some(stamps)) = (timed, &self.timestamps) {

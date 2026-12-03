@@ -83,7 +83,9 @@ fn paint(gpu: &GpuContext, painter: &mut SceneWgpuPainter, scene: &UiScene) {
     };
     // Whether the lost device refuses the frame or encodes it into nothing is
     // up to wgpu; what matters is that it returns.
-    let _ = painter.paint(scene, &mut frame, &target, viewport, None, None);
+    let _ = painter.paint(nana_ui::PaintRequest::new(
+        scene, &mut frame, &target, viewport,
+    ));
     frame.submit();
 }
 

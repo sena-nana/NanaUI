@@ -92,7 +92,12 @@ fn precompiled_shaders_build_and_paint_without_runtime_wgsl() {
         clear: true,
     };
     painter
-        .paint(&minimal_scene(), &mut frame, &target, viewport, None, None)
+        .paint(nana_ui::PaintRequest::new(
+            &minimal_scene(),
+            &mut frame,
+            &target,
+            viewport,
+        ))
         .expect("painting minimal scene without runtime-wgsl must succeed");
     frame.submit();
 }

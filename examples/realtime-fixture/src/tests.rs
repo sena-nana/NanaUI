@@ -347,12 +347,14 @@ impl Paint {
         let mut frame = gpu.begin_frame("realtime fixture paint");
         self.painter
             .paint(
-                &scene,
-                &mut frame,
-                &self.target.render_target().unwrap(),
-                viewport,
-                Some(host.program().textures()),
-                Some(host.program().renderers()),
+                nana_ui::PaintRequest::new(
+                    &scene,
+                    &mut frame,
+                    &self.target.render_target().unwrap(),
+                    viewport,
+                )
+                .host_textures(host.program().textures())
+                .gpu_renderers(host.program().renderers()),
             )
             .expect("paint");
         frame.submit();

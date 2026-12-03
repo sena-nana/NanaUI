@@ -32,19 +32,29 @@ pub(super) struct PlannedFrameDamage {
     pub backbuffer_damage: Option<PhysicalRect>,
     pub present_damage: Option<PhysicalRect>,
     pub requested_partial: bool,
+    pub next_scene_damage_rev: u64,
+    pub next_slot_revisions: HashMap<nana_ui_runtime::TextureSlotName, u64>,
 }
 
 #[derive(Default)]
 pub(super) struct WindowDamageTracker {
     configure_generation: u64,
     last_scene_key: Option<DamageSceneKey>,
-    pub(super) last_scene_damage_rev: u64,
-    pub(super) slot_revisions: HashMap<nana_ui_runtime::TextureSlotName, u64>,
+    last_scene_damage_rev: u64,
+    slot_revisions: HashMap<nana_ui_runtime::TextureSlotName, u64>,
     history: DamageHistory<PhysicalRect>,
     buffer_last_seq: HashMap<u32, u64>,
 }
 
 impl WindowDamageTracker {
+    pub(super) fn last_scene_damage_rev(&self) -> u64 {
+        self.last_scene_damage_rev
+    }
+
+    pub(super) fn slot_revisions(&self) -> &HashMap<nana_ui_runtime::TextureSlotName, u64> {
+        &self.slot_revisions
+    }
+
     pub(super) fn reset(&mut self, configure_generation: u64) {
         self.configure_generation = configure_generation;
         self.last_scene_key = None;
@@ -54,6 +64,7 @@ impl WindowDamageTracker {
         self.buffer_last_seq.clear();
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn begin_frame(
         &mut self,
         configure_generation: u64,
@@ -61,6 +72,8 @@ impl WindowDamageTracker {
         preserved: bool,
         scene_key: DamageSceneKey,
         current_damage: Option<PhysicalRect>,
+        next_scene_damage_rev: u64,
+        next_slot_revisions: HashMap<nana_ui_runtime::TextureSlotName, u64>,
     ) -> PlannedFrameDamage {
         if self.configure_generation != configure_generation {
             self.reset(configure_generation);
@@ -103,6 +116,8 @@ impl WindowDamageTracker {
             backbuffer_damage,
             present_damage: backbuffer_damage,
             requested_partial: backbuffer_damage.is_some(),
+            next_scene_damage_rev,
+            next_slot_revisions,
         }
     }
 
@@ -127,8 +142,12 @@ impl WindowDamageTracker {
         }
         if direct_presented {
             self.last_scene_key = Some(plan.scene_key);
+            self.last_scene_damage_rev = plan.next_scene_damage_rev;
+            self.slot_revisions = plan.next_slot_revisions;
         } else {
             self.last_scene_key = None;
+            self.last_scene_damage_rev = 0;
+            self.slot_revisions.clear();
         }
     }
 }
@@ -169,38 +188,64 @@ mod tests {
         }
     }
 
+    fn begin(
+        tracker: &mut WindowDamageTracker,
+        configure_generation: u64,
+        buffer_index: Option<u32>,
+        preserved: bool,
+        scene_key: DamageSceneKey,
+        current_damage: Option<PhysicalRect>,
+    ) -> PlannedFrameDamage {
+        tracker.begin_frame(
+            configure_generation,
+            buffer_index,
+            preserved,
+            scene_key,
+            current_damage,
+            0,
+            HashMap::new(),
+        )
+    }
+
     #[test]
     fn tracks_two_and_three_buffer_flip_rings() {
         let mut tracker = WindowDamageTracker::default();
         let key = test_scene_key(1000, 1000, 1);
 
         // Frame 1 -> buffer 0 (unpreserved initial frame)
-        let p1 = tracker.begin_frame(1, Some(0), false, key.clone(), Some(rect(10, 10, 50, 50)));
+        let p1 = begin(
+            &mut tracker,
+            1,
+            Some(0),
+            false,
+            key.clone(),
+            Some(rect(10, 10, 50, 50)),
+        );
         assert_eq!(p1.backbuffer_damage, None);
         tracker.commit_presented(p1, true, false);
 
         // Frame 2 -> buffer 1 (unpreserved initial frame, known delta r2)
         let r2 = rect(20, 20, 40, 40);
-        let p2 = tracker.begin_frame(1, Some(1), false, key.clone(), Some(r2));
+        let p2 = begin(&mut tracker, 1, Some(1), false, key.clone(), Some(r2));
         assert_eq!(p2.backbuffer_damage, None);
         tracker.commit_presented(p2, true, false);
 
         // Frame 3 -> buffer 2 (unpreserved initial frame on triple buffer, delta r3)
         let r3 = rect(100, 100, 40, 40);
-        let p3 = tracker.begin_frame(1, Some(2), false, key.clone(), Some(r3));
+        let p3 = begin(&mut tracker, 1, Some(2), false, key.clone(), Some(r3));
         assert_eq!(p3.backbuffer_damage, None);
         tracker.commit_presented(p3, true, false);
 
         // Frame 4 -> buffer 0 returns (preserved, needs r2 | r3 | r4)
         let r4 = rect(200, 50, 30, 30);
-        let p4 = tracker.begin_frame(1, Some(0), true, key.clone(), Some(r4));
+        let p4 = begin(&mut tracker, 1, Some(0), true, key.clone(), Some(r4));
         assert_eq!(p4.backbuffer_damage, Some(rect(20, 20, 210, 120)));
         assert_eq!(p4.present_damage, p4.backbuffer_damage);
         tracker.commit_presented(p4, true, true);
 
         // Frame 5 -> buffer 1 returns (preserved, needs r3 | r4 | r5)
         let r5 = rect(300, 300, 20, 20);
-        let p5 = tracker.begin_frame(1, Some(1), true, key, Some(r5));
+        let p5 = begin(&mut tracker, 1, Some(1), true, key, Some(r5));
         assert_eq!(p5.backbuffer_damage, Some(rect(100, 50, 220, 270)));
     }
 
@@ -209,30 +254,72 @@ mod tests {
         let mut tracker = WindowDamageTracker::default();
         let key1 = test_scene_key(1000, 1000, 1);
 
-        let p1 = tracker.begin_frame(1, Some(0), false, key1.clone(), Some(rect(10, 10, 20, 20)));
+        let p1 = begin(
+            &mut tracker,
+            1,
+            Some(0),
+            false,
+            key1.clone(),
+            Some(rect(10, 10, 20, 20)),
+        );
         tracker.commit_presented(p1, true, false);
-        let p2 = tracker.begin_frame(1, Some(1), false, key1.clone(), Some(rect(30, 30, 20, 20)));
+        let p2 = begin(
+            &mut tracker,
+            1,
+            Some(1),
+            false,
+            key1.clone(),
+            Some(rect(30, 30, 20, 20)),
+        );
         tracker.commit_presented(p2, true, false);
 
         // Scene key epoch change invalidates partial damage for current frame and breaks ring for buf 0 later.
         let key2 = test_scene_key(1000, 1000, 2);
-        let p3 = tracker.begin_frame(1, Some(0), true, key2.clone(), Some(rect(40, 40, 20, 20)));
+        let p3 = begin(
+            &mut tracker,
+            1,
+            Some(0),
+            true,
+            key2.clone(),
+            Some(rect(40, 40, 20, 20)),
+        );
         assert_eq!(p3.backbuffer_damage, None);
         assert_eq!(p3.current_frame_damage, None);
         tracker.commit_presented(p3, true, false);
 
         // Buffer 1 crosses seq 3 (None), so it must also do a full repaint once.
-        let p4 = tracker.begin_frame(1, Some(1), true, key2.clone(), Some(rect(50, 50, 20, 20)));
+        let p4 = begin(
+            &mut tracker,
+            1,
+            Some(1),
+            true,
+            key2.clone(),
+            Some(rect(50, 50, 20, 20)),
+        );
         assert_eq!(p4.backbuffer_damage, None);
         tracker.commit_presented(p4, true, false);
 
         // Buffer 0 now crosses only seq 4 (Some(r4)) with matching key2 -> partial resumes!
-        let p5 = tracker.begin_frame(1, Some(0), true, key2.clone(), Some(rect(60, 60, 20, 20)));
+        let p5 = begin(
+            &mut tracker,
+            1,
+            Some(0),
+            true,
+            key2.clone(),
+            Some(rect(60, 60, 20, 20)),
+        );
         assert_eq!(p5.backbuffer_damage, Some(rect(50, 50, 30, 30)));
         tracker.commit_presented(p5, true, true);
 
         // Resize bumps configure_generation -> full reset.
-        let p6 = tracker.begin_frame(2, Some(0), true, key2, Some(rect(60, 60, 20, 20)));
+        let p6 = begin(
+            &mut tracker,
+            2,
+            Some(0),
+            true,
+            key2,
+            Some(rect(60, 60, 20, 20)),
+        );
         assert_eq!(p6.backbuffer_damage, None);
         assert_eq!(tracker.configure_generation, 2);
     }
@@ -242,17 +329,25 @@ mod tests {
         let mut tracker = WindowDamageTracker::default();
         let key = test_scene_key(1000, 1000, 1);
 
-        let p1 = tracker.begin_frame(1, Some(0), false, key.clone(), None);
+        let p1 = begin(&mut tracker, 1, Some(0), false, key.clone(), None);
         tracker.commit_presented(p1, true, false);
 
         // Large damage >= 75% area falls back cleanly.
-        let p2 = tracker.begin_frame(1, Some(0), true, key.clone(), Some(rect(0, 0, 900, 900)));
+        let p2 = begin(
+            &mut tracker,
+            1,
+            Some(0),
+            true,
+            key.clone(),
+            Some(rect(0, 0, 900, 900)),
+        );
         assert_eq!(p2.backbuffer_damage, None);
         tracker.commit_presented(p2, true, false);
 
         // Push 35 frames on buffer 1 without touching buffer 0 -> history ring overflows for buffer 0.
         for i in 0..35 {
-            let p = tracker.begin_frame(
+            let p = begin(
+                &mut tracker,
                 1,
                 Some(1),
                 i > 0,
@@ -263,7 +358,14 @@ mod tests {
             tracker.commit_presented(p, true, used_partial);
         }
 
-        let stale_buf0 = tracker.begin_frame(1, Some(0), true, key, Some(rect(10, 10, 20, 20)));
+        let stale_buf0 = begin(
+            &mut tracker,
+            1,
+            Some(0),
+            true,
+            key,
+            Some(rect(10, 10, 20, 20)),
+        );
         assert_eq!(stale_buf0.backbuffer_damage, None);
     }
 
@@ -275,14 +377,77 @@ mod tests {
         let mut key_b = key_a.clone();
         key_b.scene_stream_id = 102;
 
-        let p1 = tracker.begin_frame(1, Some(0), false, key_a.clone(), Some(rect(10, 10, 20, 20)));
+        let p1 = begin(
+            &mut tracker,
+            1,
+            Some(0),
+            false,
+            key_a.clone(),
+            Some(rect(10, 10, 20, 20)),
+        );
         tracker.commit_presented(p1, true, false);
-        let p2 = tracker.begin_frame(1, Some(0), true, key_a.clone(), Some(rect(20, 20, 20, 20)));
+        let p2 = begin(
+            &mut tracker,
+            1,
+            Some(0),
+            true,
+            key_a.clone(),
+            Some(rect(20, 20, 20, 20)),
+        );
         assert_eq!(p2.backbuffer_damage, Some(rect(20, 20, 20, 20)));
         tracker.commit_presented(p2, true, true);
 
         // Switching to a different UiScene stream must invalidate partial damage.
-        let p3 = tracker.begin_frame(1, Some(0), true, key_b, Some(rect(30, 30, 20, 20)));
+        let p3 = begin(
+            &mut tracker,
+            1,
+            Some(0),
+            true,
+            key_b,
+            Some(rect(30, 30, 20, 20)),
+        );
         assert_eq!(p3.backbuffer_damage, None);
+    }
+
+    #[test]
+    fn commit_presented_advances_and_clears_revision_snapshots() {
+        let mut tracker = WindowDamageTracker::default();
+        let key = test_scene_key(1000, 1000, 1);
+        let slot_a = nana_ui_runtime::TextureSlotName::from("stage");
+        let slot_b = nana_ui_runtime::TextureSlotName::from("pip");
+
+        let mut revs1 = HashMap::new();
+        revs1.insert(slot_a.clone(), 4);
+        let p1 = tracker.begin_frame(1, Some(0), false, key.clone(), None, 10, revs1);
+        // Revisions must not advance until commit_presented.
+        assert_eq!(tracker.last_scene_damage_rev(), 0);
+        assert!(tracker.slot_revisions().is_empty());
+        tracker.commit_presented(p1, true, false);
+        assert_eq!(tracker.last_scene_damage_rev(), 10);
+        assert_eq!(tracker.slot_revisions().get(&slot_a), Some(&4));
+
+        // Partial frame with a newly-bound slot advances both scene rev and slots.
+        let mut revs2 = HashMap::new();
+        revs2.insert(slot_a.clone(), 5);
+        revs2.insert(slot_b.clone(), 1);
+        let p2 = tracker.begin_frame(
+            1,
+            Some(0),
+            true,
+            key.clone(),
+            Some(rect(10, 10, 20, 20)),
+            12,
+            revs2,
+        );
+        tracker.commit_presented(p2, true, true);
+        assert_eq!(tracker.last_scene_damage_rev(), 12);
+        assert_eq!(tracker.slot_revisions().get(&slot_a), Some(&5));
+        assert_eq!(tracker.slot_revisions().get(&slot_b), Some(&1));
+
+        // Non-direct present clears snapshot so next direct frame does a full repaint.
+        let p3 = tracker.begin_frame(1, Some(0), true, key, None, 13, HashMap::new());
+        tracker.commit_presented(p3, false, false);
+        assert_eq!(tracker.last_scene_damage_rev(), 0);
+        assert!(tracker.slot_revisions().is_empty());
     }
 }

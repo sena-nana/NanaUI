@@ -954,20 +954,17 @@ impl ExternalSurface {
                 .ok_or(ExternalSurfaceError::NoPainter)?,
         };
         painter.try_select_presentation(self.config.presentation)?;
-        painter.paint_target_with_options(
-            id,
-            scene,
-            frame,
-            &target,
-            viewport,
-            crate::scene_paint::ScenePaintOptions {
-                alpha: alpha_encoding,
-                text_aa: None,
-                damage: None,
-                presentation: presentation_parameters,
-            },
-            frozen_textures.as_ref(),
-            gpu_renderers,
+        painter.paint(
+            crate::PaintRequest::new(scene, frame, &target, viewport)
+                .target_id(id)
+                .options(crate::scene_paint::ScenePaintOptions {
+                    alpha: alpha_encoding,
+                    text_aa: None,
+                    damage: None,
+                    presentation: presentation_parameters,
+                })
+                .maybe_host_textures(frozen_textures.as_ref())
+                .maybe_gpu_renderers(gpu_renderers),
         )?;
         *plan
             .reservation

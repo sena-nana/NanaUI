@@ -129,7 +129,7 @@ fn paint(gpu: &GpuContext, painter: &mut SceneWgpuPainter, scene: &UiScene, scal
     let target = GpuRenderTarget::from_wgpu(gpu, view, FORMAT, size);
     let mut frame = gpu.begin_frame("text device recreation");
     painter
-        .paint(
+        .paint(nana_ui::PaintRequest::new(
             scene,
             &mut frame,
             &target,
@@ -142,9 +142,7 @@ fn paint(gpu: &GpuContext, painter: &mut SceneWgpuPainter, scene: &UiScene, scal
                 clear_color: [1.0, 1.0, 1.0, 1.0],
                 clear: true,
             },
-            None,
-            None,
-        )
+        ))
         .expect("paint");
 
     let row = size[0] as usize * 4;

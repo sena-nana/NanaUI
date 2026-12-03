@@ -2301,7 +2301,12 @@ mod tests {
         let mut painter = SceneWgpuPainter::new(&gpu, nana_gpu::GpuTextureFormat::RGBA8_UNORM);
         let mut frame = gpu.begin_frame("motion reference");
         painter
-            .paint(scene, &mut frame, &target, frame_viewport(), None, None)
+            .paint(crate::PaintRequest::new(
+                scene,
+                &mut frame,
+                &target,
+                frame_viewport(),
+            ))
             .unwrap();
         frame.submit();
         frame_pixels(&texture)
@@ -2319,30 +2324,19 @@ mod tests {
         let targets = [frame_target(), frame_target(), frame_target()];
         let mut frame = gpu.begin_frame("three motion targets");
         for (index, scene) in [first, second, first].into_iter().enumerate() {
-            if index == 0 {
-                painter
-                    .paint(
+            painter
+                .paint(
+                    crate::PaintRequest::new(
                         scene,
                         &mut frame,
                         &targets[index].1,
                         frame_viewport(),
-                        None,
-                        None,
                     )
-                    .unwrap();
-            } else {
-                painter
-                    .paint_target(
-                        crate::RenderTargetId(index as u64 + 1),
-                        scene,
-                        &mut frame,
-                        &targets[index].1,
-                        frame_viewport(),
-                        None,
-                        None,
-                    )
-                    .unwrap();
-            }
+                    .maybe_target_id(
+                        (index > 0).then_some(crate::RenderTargetId(index as u64 + 1)),
+                    ),
+                )
+                .unwrap();
         }
         frame.submit();
         for (index, (texture, _)) in targets.iter().enumerate() {
@@ -2433,28 +2427,18 @@ mod tests {
         let mut frame = gpu.begin_frame("discarded motion");
         for (index, scene) in [&first, &second].into_iter().enumerate() {
             painter
-                .paint_target(
-                    crate::RenderTargetId(index as u64 + 1),
-                    scene,
-                    &mut frame,
-                    &target,
-                    frame_viewport(),
-                    None,
-                    None,
+                .paint(
+                    crate::PaintRequest::new(scene, &mut frame, &target, frame_viewport())
+                        .target_id(crate::RenderTargetId(index as u64 + 1)),
                 )
                 .unwrap();
         }
         drop(frame);
         let mut frame = gpu.begin_frame("retry last motion");
         painter
-            .paint_target(
-                crate::RenderTargetId(2),
-                &second,
-                &mut frame,
-                &target,
-                frame_viewport(),
-                None,
-                None,
+            .paint(
+                crate::PaintRequest::new(&second, &mut frame, &target, frame_viewport())
+                    .target_id(crate::RenderTargetId(2)),
             )
             .unwrap();
         frame.submit();

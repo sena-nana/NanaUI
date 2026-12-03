@@ -846,20 +846,21 @@ mod tests {
         let mut frame = gpu.begin_frame("viewport3d test");
         painter
             .paint(
-                &ui_scene,
-                &mut frame,
-                &target.render_target().expect("rt"),
-                ScenePaintViewport {
-                    logical_size: [256.0, 192.0],
-                    physical_size: [256, 192],
-                    scale_factor: 1.0,
-                    scene_origin: [0.0, 0.0],
-                    target_origin: [0.0, 0.0],
-                    clear_color: [0.0, 0.0, 0.0, 1.0],
-                    clear: true,
-                },
-                Some(&registry),
-                None,
+                nana_ui::PaintRequest::new(
+                    &ui_scene,
+                    &mut frame,
+                    &target.render_target().expect("rt"),
+                    ScenePaintViewport {
+                        logical_size: [256.0, 192.0],
+                        physical_size: [256, 192],
+                        scale_factor: 1.0,
+                        scene_origin: [0.0, 0.0],
+                        target_origin: [0.0, 0.0],
+                        clear_color: [0.0, 0.0, 0.0, 1.0],
+                        clear: true,
+                    },
+                )
+                .host_textures(&registry),
             )
             .expect("paint");
         frame.submit();

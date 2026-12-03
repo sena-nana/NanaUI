@@ -355,12 +355,8 @@ fn paint_scene(
     render
         .painter
         .paint(
-            scene,
-            &mut frame,
-            render.target,
-            viewport,
-            Some(&render.host_textures),
-            None,
+            nana_ui::PaintRequest::new(scene, &mut frame, render.target, viewport)
+                .host_textures(&render.host_textures),
         )
         .expect("benchmark SceneWgpuPainter must paint");
     let draw_cpu_ms = elapsed_ms(started);

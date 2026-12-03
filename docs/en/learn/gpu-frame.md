@@ -80,7 +80,7 @@ The host's single-window redraw function `redraw` (`crates/nana-ui/src/scene_hos
 | **15–16** | `acquire_frame` obtains the Surface texture and wraps it as a `GpuRenderTarget` | An expired or lost Surface moves to the surface recovery flow |
 | **17** | `producers.encode_scene(scene, &mut recording)` | Records the `SceneResourceProducer` offscreen preparation passes into the same `FrameContext` (a failure `discard`s the whole frame) |
 | **18–19** | Sync the `nana.host-texture` slot redraw subscriptions; inject the Windows native content renderer | Only the host texture slots actually referenced by the current scene are subscribed |
-| **20–21** | Set draw parameters; run **`painter.paint_target(...)` (`present.rs:385`)** | Records every visible primitive in document order; on failure it `discard`s the frame and marks a reorganization |
+| **20–21** | Set draw parameters; run **`painter.paint(PaintRequest::new(...).target_id(...))`** | Records every visible primitive in document order and returns `PaintOutcome`; on failure it `discard`s the frame and marks a reorganization |
 | **22–24** | Record the secondary output outside the window (`window_output`); **`recording.submit()`**; register the completion callback | The window and the offscreen output share one `FrameContext::submit` |
 | **25–27** | `present_frame` puts the frame on screen; record presentation diagnostics; apply pending Surface reconfiguration | Surface reconfiguration is strictly ordered after `present` and waits only for that surface's work |
 | **28–31** | Update `FrameDemand`; write back the decoded image natural sizes (`commit_image_sizes`); submit the Windows composition tree; deliver out-of-window output frames | Image natural sizes are written back before the program callback; if an `<img>` with no size yet obtains one, the next frame is asked to relayout |
@@ -100,7 +100,7 @@ Why do `wgpu-interop` and `nana_gpu::__framework` (`crates/nana-gpu/src/__framew
 | `crates/nana-gpu/src/policy.rs` | Bounded frame slots, the transient buffer pool, the `StampedCache` pipeline cache and retired resource reclamation |
 | `crates/nana-gpu/src/upload.rs` | The `UploadRing` batched merged upload ring |
 | `crates/nana-gpu/src/{wgpu_interop,__framework,abi}.rs` | The explicit escape hatch, the framework-internal channel and the logical resource binding ABI |
-| `crates/nana-ui/src/scene_paint/mod.rs` | The `SceneWgpuPainter` body, per-target state management and `paint_target` |
+| `crates/nana-ui/src/scene_paint/mod.rs` | The `SceneWgpuPainter` body, per-target state management and `paint(PaintRequest) -> PaintOutcome` |
 | `crates/nana-ui/src/scene_paint/{msl_precompiled,naga_ir}/` | Precompiled Metal 3.1 MSL archive and compacted `b"NAGA1"` Naga IR codec |
 | `crates/nana-ui/src/scene_host/present.rs` | The host `redraw` 35-step full lifecycle and `tick_hidden_gpu` |
 | `crates/nana-ui/src/{gpu_texture,scene_gpu,frame_binding}.rs` | `HostTextureRegistry`, `SceneGpuRenderer` / `SceneResourceProducer` and `FrameBinding` |

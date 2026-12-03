@@ -487,6 +487,13 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
         };
         let damage_plan = {
             let tracker = self.damage_trackers.entry(id).or_default();
+            // Snapshot slot revisions BEFORE querying `frame_damage_for_scene`
+            // and BEFORE `encode_presentation` so `next_slot_revisions[s] <=
+            // observed_rev <= painted_rev` even under concurrent producers.
+            let mut next_slot_revisions = std::collections::HashMap::new();
+            if let Some(registry) = host_textures.as_ref() {
+                registry.snapshot_damage_revisions(&mut next_slot_revisions);
+            }
             let current_damage = if output_step.is_none()
                 && let Some(painter) = self.painter.as_ref()
             {
@@ -496,8 +503,8 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
                     viewport,
                     profile,
                     host_textures.as_ref(),
-                    &mut tracker.last_scene_damage_rev,
-                    &mut tracker.slot_revisions,
+                    tracker.last_scene_damage_rev(),
+                    tracker.slot_revisions(),
                 )
             } else {
                 None
@@ -508,6 +515,8 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
                 frame.preserved(),
                 scene_key,
                 current_damage,
+                scene.damage_revision(),
+                next_slot_revisions,
             )
         };
         let direct = crate::output::driver::frame_driver::DirectPresentation {
@@ -558,23 +567,7 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
         let shared_paint = encoded_presentation.shared;
         let direct_ui = encoded_presentation.direct_ui;
         let direct_presented = !shared_paint && direct_ui;
-        let used_partial = direct_presented
-            && self
-                .painter
-                .as_ref()
-                .is_some_and(|painter| painter.last_frame_used_partial_damage());
-        if direct_presented
-            && !used_partial
-            && let (Some(painter), Some(tracker)) =
-                (self.painter.as_ref(), self.damage_trackers.get_mut(&id))
-        {
-            tracker.last_scene_damage_rev = scene.damage_revision();
-            painter.sync_host_texture_revisions(
-                Some(target_id),
-                host_textures.as_ref(),
-                &mut tracker.slot_revisions,
-            );
-        }
+        let used_partial = direct_presented && encoded_presentation.used_partial_damage;
         stage_clock.mark(&stage::PRESENTATION_ENCODE_NS);
         let submission = recording.submit();
         stage_clock.mark(&stage::PRESENTATION_SUBMIT_NS);

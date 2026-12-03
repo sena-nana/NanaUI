@@ -264,12 +264,13 @@ fn static_child_in_120_and_240_submitted_parent_frames_has_zero_producer_work() 
             let mut frame = gpu.begin_frame("active parent static child");
             painter
                 .paint(
-                    &parent,
-                    &mut frame,
-                    &target.render_target().unwrap(),
-                    viewport(),
-                    Some(&registry),
-                    None,
+                    crate::PaintRequest::new(
+                        &parent,
+                        &mut frame,
+                        &target.render_target().unwrap(),
+                        viewport(),
+                    )
+                    .host_textures(&registry),
                 )
                 .unwrap();
             let submitted = frame.submit();
@@ -329,12 +330,13 @@ fn registry_clone_keeps_display_storage_safe_after_node_drop_and_child_updates()
     let mut frame = gpu.begin_frame("registry still displays old revision");
     painter
         .paint(
-            &parent_scene(0.0, 1.0),
-            &mut frame,
-            &target.render_target().unwrap(),
-            viewport(),
-            Some(&registry),
-            None,
+            crate::PaintRequest::new(
+                &parent_scene(0.0, 1.0),
+                &mut frame,
+                &target.render_target().unwrap(),
+                viewport(),
+            )
+            .host_textures(&registry),
         )
         .unwrap();
     frame.submit();
@@ -497,12 +499,13 @@ fn detach_preserves_recorded_parent_leases_until_discard_or_actual_completion() 
         let mut frame = gpu.begin_frame("detach after actual parent recording");
         painter
             .paint(
-                &parent_scene(0.0, 1.0),
-                &mut frame,
-                &destination.render_target().unwrap(),
-                viewport(),
-                Some(&registry),
-                None,
+                crate::PaintRequest::new(
+                    &parent_scene(0.0, 1.0),
+                    &mut frame,
+                    &destination.render_target().unwrap(),
+                    viewport(),
+                )
+                .host_textures(&registry),
             )
             .unwrap();
         assert!(painter.last_gpu_work().unwrap().draw_calls > 0);
@@ -559,12 +562,13 @@ fn cloned_bindings_remain_safe_after_detach_until_their_last_reference_retires()
     let mut frame = gpu.begin_frame("detached binding clone still displays red");
     painter
         .paint(
-            &parent_scene(0.0, 1.0),
-            &mut frame,
-            &destination.render_target().unwrap(),
-            viewport(),
-            Some(&independent),
-            None,
+            crate::PaintRequest::new(
+                &parent_scene(0.0, 1.0),
+                &mut frame,
+                &destination.render_target().unwrap(),
+                viewport(),
+            )
+            .host_textures(&independent),
         )
         .unwrap();
     frame.submit();
@@ -730,12 +734,13 @@ fn replacing_child_pixels_reaches_cached_parent_without_scene_mutation() {
         let mut frame = gpu.begin_frame("stable embedded replacement");
         painter
             .paint(
-                &parent,
-                &mut frame,
-                &target.render_target().unwrap(),
-                viewport(),
-                Some(&registry),
-                None,
+                crate::PaintRequest::new(
+                    &parent,
+                    &mut frame,
+                    &target.render_target().unwrap(),
+                    viewport(),
+                )
+                .host_textures(&registry),
             )
             .unwrap();
         frame.submit();
@@ -773,24 +778,26 @@ fn one_child_can_be_recorded_by_multiple_parents_and_discarded() {
         embedded.retain_in_frame(&mut frame).unwrap();
         painter
             .paint(
-                &parent_scene(0.0, 1.0),
-                &mut frame,
-                &targets[index].render_target().unwrap(),
-                viewport(),
-                Some(&registry),
-                None,
+                crate::PaintRequest::new(
+                    &parent_scene(0.0, 1.0),
+                    &mut frame,
+                    &targets[index].render_target().unwrap(),
+                    viewport(),
+                )
+                .host_textures(&registry),
             )
             .unwrap();
         frame.discard();
         let mut frame = gpu.begin_frame("embedded resubmitted parent");
         painter
             .paint(
-                &parent_scene(0.0, 1.0),
-                &mut frame,
-                &targets[index].render_target().unwrap(),
-                viewport(),
-                Some(&registry),
-                None,
+                crate::PaintRequest::new(
+                    &parent_scene(0.0, 1.0),
+                    &mut frame,
+                    &targets[index].render_target().unwrap(),
+                    viewport(),
+                )
+                .host_textures(&registry),
             )
             .unwrap();
         let submission = frame.submit();
@@ -828,14 +835,15 @@ fn replacing_a_child_before_parent_submit_keeps_the_recorded_revision_pinned() {
     let id = crate::RenderTargetId(999);
     let mut pending = gpu.begin_frame("recorded old child; not submitted yet");
     painter
-        .paint_target(
-            id,
-            &parent_scene(0.0, 1.0),
-            &mut pending,
-            &target.render_target().unwrap(),
-            viewport(),
-            Some(&registry),
-            None,
+        .paint(
+            crate::PaintRequest::new(
+                &parent_scene(0.0, 1.0),
+                &mut pending,
+                &target.render_target().unwrap(),
+                viewport(),
+            )
+            .target_id(id)
+            .host_textures(&registry),
         )
         .unwrap();
     // Drop the painter cache's display reference as well. Only the pending

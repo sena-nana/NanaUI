@@ -144,6 +144,24 @@ pub(super) struct FrameExecutionPlan {
     pub(super) dest_passes: DestPassCounts,
 }
 
+impl FrameExecutionPlan {
+    pub(super) fn outcome(&self, frame: &FrameParams) -> super::PaintOutcome {
+        let used_partial_damage = if frame.options.damage.is_some() {
+            match self.routing {
+                SurfaceRouting::Direct => self.dest_damage.is_some(),
+                SurfaceRouting::Retained => self.blit_damage.is_some(),
+            }
+        } else {
+            self.dest_damage.is_some()
+        };
+        super::PaintOutcome {
+            used_partial_damage,
+            used_cached_dest: false,
+            used_direct_routing: self.routing == SurfaceRouting::Direct,
+        }
+    }
+}
+
 /// Fast path for stationary frames whose retained dest already matches `frame`.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn try_blit_cached_dest(
@@ -1464,7 +1482,7 @@ pub(super) fn plan_frame_execution(
                     && retained.text_placement_epoch == core.text.placement_epoch()
             });
     let retained_raw_delta =
-        if retained_dest_ready && let Some(retained) = target_res.cache.retained_dest.as_mut() {
+        if retained_dest_ready && let Some(retained) = target_res.cache.retained_dest.as_ref() {
             damage::compute_raw_incremental_damage(
                 scene,
                 retained.key.stream_id,
@@ -1475,8 +1493,7 @@ pub(super) fn plan_frame_execution(
                 active_batch.group_slots,
                 &target_res.backdrop,
                 host_textures,
-                &mut retained.slot_revisions,
-                false,
+                &retained.slot_revisions,
             )
         } else {
             None
@@ -1589,8 +1606,8 @@ pub(super) fn plan_frame_execution(
             // Preserved-target callers cache `options.damage` in their
             // swapchain damage ring before `paint()`. If Frame N's backdrop
             // propagation grew past the caller's clamped `options.damage`, fail
-            // closed to a full repaint so `last_frame_used_partial_damage` is
-            // `false` and the swapchain ring records full damage.
+            // closed to a full repaint so `PaintOutcome::used_partial_damage`
+            // is `false` and the swapchain ring records full damage.
             .filter(|&dmg| clamped_req.is_some_and(|req| rect_contains(req, dmg))),
             None,
         ),
@@ -1729,14 +1746,6 @@ pub(super) fn encode_frame(
             Some(gpu_work),
         );
     }
-    core.last_frame_used_partial_damage = if frame.options.damage.is_some() {
-        match plan.routing {
-            SurfaceRouting::Direct => plan.dest_damage.is_some(),
-            SurfaceRouting::Retained => plan.blit_damage.is_some(),
-        }
-    } else {
-        plan.dest_damage.is_some()
-    };
 
     let dest_physical = frame.dest_physical;
 

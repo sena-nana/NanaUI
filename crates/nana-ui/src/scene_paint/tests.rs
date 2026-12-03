@@ -342,7 +342,12 @@ fn frame_uploads_paint_the_same_pixels_as_direct_queue_writes() {
         let before = gpu.policy().stats();
         let mut frame = gpu.begin_frame("framed paint");
         framed
-            .paint(&scene.clone(), &mut frame, &target, viewport, None, None)
+            .paint(crate::PaintRequest::new(
+                &scene.clone(),
+                &mut frame,
+                &target,
+                viewport,
+            ))
             .unwrap();
         frame.submit();
         let after = gpu.policy().stats();
@@ -14093,7 +14098,12 @@ impl FrameProbe {
         let mut painter = self.painter();
         let mut frame = self.gpu.begin_frame("reference");
         painter
-            .paint(scene, &mut frame, &self.target, self.viewport, None, None)
+            .paint(crate::PaintRequest::new(
+                scene,
+                &mut frame,
+                &self.target,
+                self.viewport,
+            ))
             .unwrap();
         frame.submit();
         self.pixels()
@@ -14117,19 +14127,12 @@ fn a_dropped_frame_rolls_its_targets_back_so_the_next_paint_is_complete() {
         let mut painter = probe.painter();
         let paint = |painter: &mut SceneWgpuPainter, scene: &UiScene, label| {
             let mut frame = probe.gpu.begin_frame(label);
-            match window {
-                Some(id) => painter.paint_target(
-                    id,
-                    scene,
-                    &mut frame,
-                    &probe.target,
-                    probe.viewport,
-                    None,
-                    None,
-                ),
-                None => painter.paint(scene, &mut frame, &probe.target, probe.viewport, None, None),
-            }
-            .unwrap();
+            painter
+                .paint(
+                    crate::PaintRequest::new(scene, &mut frame, &probe.target, probe.viewport)
+                        .maybe_target_id(window),
+                )
+                .unwrap();
             frame
         };
         paint(&mut painter, &before, "before").submit();
@@ -14150,61 +14153,36 @@ fn a_target_held_by_an_unsubmitted_frame_is_not_painted_again() {
     let id = RenderTargetId(3);
     let mut first = probe.gpu.begin_frame("first");
     painter
-        .paint_target(
-            id,
-            &scene,
-            &mut first,
-            &probe.target,
-            probe.viewport,
-            None,
-            None,
+        .paint(
+            crate::PaintRequest::new(&scene, &mut first, &probe.target, probe.viewport)
+                .target_id(id),
         )
         .unwrap();
     let mut second = probe.gpu.begin_frame("second");
     assert_eq!(
-        painter.paint_target(
-            id,
-            &scene,
-            &mut second,
-            &probe.target,
-            probe.viewport,
-            None,
-            None
+        painter.paint(
+            crate::PaintRequest::new(&scene, &mut second, &probe.target, probe.viewport)
+                .target_id(id)
         ),
         Err(ScenePaintError::TargetInFlight(Some(id)))
     );
     painter
-        .paint_target(
-            RenderTargetId(4),
-            &scene,
-            &mut second,
-            &probe.target,
-            probe.viewport,
-            None,
-            None,
+        .paint(
+            crate::PaintRequest::new(&scene, &mut second, &probe.target, probe.viewport)
+                .target_id(RenderTargetId(4)),
         )
         .expect("another target is independent");
     painter
-        .paint_target(
-            id,
-            &scene,
-            &mut first,
-            &probe.target,
-            probe.viewport,
-            None,
-            None,
+        .paint(
+            crate::PaintRequest::new(&scene, &mut first, &probe.target, probe.viewport)
+                .target_id(id),
         )
         .expect("the frame that holds it may paint it again");
     first.submit();
     painter
-        .paint_target(
-            id,
-            &scene,
-            &mut second,
-            &probe.target,
-            probe.viewport,
-            None,
-            None,
+        .paint(
+            crate::PaintRequest::new(&scene, &mut second, &probe.target, probe.viewport)
+                .target_id(id),
         )
         .expect("a submitted frame releases the target");
     second.submit();
@@ -14258,14 +14236,9 @@ fn a_later_target_in_one_frame_cannot_overwrite_glyphs_an_earlier_one_samples() 
     let expected = {
         let mut frame = probe.gpu.begin_frame("reference");
         reference
-            .paint_target(
-                RenderTargetId(1),
-                &first,
-                &mut frame,
-                &probe.target,
-                probe.viewport,
-                None,
-                None,
+            .paint(
+                crate::PaintRequest::new(&first, &mut frame, &probe.target, probe.viewport)
+                    .target_id(RenderTargetId(1)),
             )
             .unwrap();
         frame.submit();
@@ -14276,26 +14249,16 @@ fn a_later_target_in_one_frame_cannot_overwrite_glyphs_an_earlier_one_samples() 
     small_atlas(&mut painter);
     let mut frame = probe.gpu.begin_frame("shared");
     painter
-        .paint_target(
-            RenderTargetId(1),
-            &first,
-            &mut frame,
-            &probe.target,
-            probe.viewport,
-            None,
-            None,
+        .paint(
+            crate::PaintRequest::new(&first, &mut frame, &probe.target, probe.viewport)
+                .target_id(RenderTargetId(1)),
         )
         .unwrap();
     let before = painter.text_glyph_counters();
     painter
-        .paint_target(
-            RenderTargetId(2),
-            &other,
-            &mut frame,
-            &second,
-            probe.viewport,
-            None,
-            None,
+        .paint(
+            crate::PaintRequest::new(&other, &mut frame, &second, probe.viewport)
+                .target_id(RenderTargetId(2)),
         )
         .unwrap();
     frame.submit();
@@ -14321,14 +14284,9 @@ fn a_later_target_in_one_frame_cannot_overwrite_glyphs_an_earlier_one_samples() 
     small_atlas(&mut alone);
     let mut frame = probe.gpu.begin_frame("alone");
     alone
-        .paint_target(
-            RenderTargetId(2),
-            &other,
-            &mut frame,
-            &second,
-            probe.viewport,
-            None,
-            None,
+        .paint(
+            crate::PaintRequest::new(&other, &mut frame, &second, probe.viewport)
+                .target_id(RenderTargetId(2)),
         )
         .unwrap();
     frame.submit();
@@ -14360,14 +14318,12 @@ fn frames_targets_and_host_textures_from_another_device_are_refused() {
     let found = other.generation();
     let mut foreign_frame = other.begin_frame("foreign frame");
     assert_eq!(
-        painter.paint(
+        painter.paint(crate::PaintRequest::new(
             &scene,
             &mut foreign_frame,
             &probe.target,
             probe.viewport,
-            None,
-            None
-        ),
+        )),
         Err(ScenePaintError::DeviceMismatch { expected, found })
     );
     let foreign_target = __framework::render_target(
@@ -14378,14 +14334,12 @@ fn frames_targets_and_host_textures_from_another_device_are_refused() {
     );
     let mut frame = probe.gpu.begin_frame("foreign target");
     assert_eq!(
-        painter.paint(
+        painter.paint(crate::PaintRequest::new(
             &scene,
             &mut frame,
             &foreign_target,
             probe.viewport,
-            None,
-            None
-        ),
+        )),
         Err(ScenePaintError::DeviceMismatch { expected, found })
     );
 
@@ -14413,12 +14367,8 @@ fn frames_targets_and_host_textures_from_another_device_are_refused() {
     let id = scene.frame_plan().unwrap().custom_nodes[0];
     assert_eq!(
         painter.paint(
-            &scene,
-            &mut frame,
-            &probe.target,
-            probe.viewport,
-            Some(&registry),
-            None
+            crate::PaintRequest::new(&scene, &mut frame, &probe.target, probe.viewport)
+                .host_textures(&registry),
         ),
         Err(ScenePaintError::StaleHostTexture(id))
     );
@@ -14437,14 +14387,9 @@ fn a_rolled_back_target_keeps_the_fetch_host() {
     let paint = |painter: &mut SceneWgpuPainter, label| {
         let mut frame = probe.gpu.begin_frame(label);
         painter
-            .paint_target(
-                id,
-                &scene,
-                &mut frame,
-                &probe.target,
-                probe.viewport,
-                None,
-                None,
+            .paint(
+                crate::PaintRequest::new(&scene, &mut frame, &probe.target, probe.viewport)
+                    .target_id(id),
             )
             .unwrap();
         frame
@@ -16759,7 +16704,7 @@ fn partial_damage_incremental_paint_matches_full_frame_with_ui_overlays() {
 
     // Frame 1: full frame
     let mut enc = device.create_command_encoder(&Default::default());
-    painter
+    let out1 = painter
         .paint_encoder(
             &scene,
             &mut enc,
@@ -16769,10 +16714,10 @@ fn partial_damage_incremental_paint_matches_full_frame_with_ui_overlays() {
             None,
         )
         .unwrap();
-    assert!(!painter.last_frame_used_partial_damage());
+    assert!(!out1.used_partial_damage);
     queue.submit([enc.finish()]);
     let mut slot_revs = std::collections::HashMap::new();
-    painter.sync_host_texture_revisions(None, Some(&registry), &mut slot_revs);
+    registry.snapshot_damage_revisions(&mut slot_revs);
 
     // Frame 2: partial damage A ∪ B
     host_tex.replace_texture(&crate::test_gpu::wrap_view(
@@ -16797,7 +16742,7 @@ fn partial_damage_incremental_paint_matches_full_frame_with_ui_overlays() {
         )
         .expect("cached scene damage");
     let mut enc = device.create_command_encoder(&Default::default());
-    painter
+    let out2 = painter
         .paint_encoder_with_options(
             &scene,
             &mut enc,
@@ -16811,7 +16756,7 @@ fn partial_damage_incremental_paint_matches_full_frame_with_ui_overlays() {
             None,
         )
         .unwrap();
-    assert!(painter.last_frame_used_partial_damage());
+    assert!(out2.used_partial_damage);
     queue.submit([enc.finish()]);
 
     // Frame 3: partial damage B ∪ C
@@ -16837,7 +16782,7 @@ fn partial_damage_incremental_paint_matches_full_frame_with_ui_overlays() {
         )
         .expect("cached scene damage");
     let mut enc = device.create_command_encoder(&Default::default());
-    painter
+    let out3 = painter
         .paint_encoder_with_options(
             &scene,
             &mut enc,
@@ -16851,7 +16796,7 @@ fn partial_damage_incremental_paint_matches_full_frame_with_ui_overlays() {
             None,
         )
         .unwrap();
-    assert!(painter.last_frame_used_partial_damage());
+    assert!(out3.used_partial_damage);
     let partial_pixels = readback_rgba(&device, &queue, enc, &target_tex, 64, 64);
 
     // Reference: fresh full-frame render of Frame 3
@@ -17140,7 +17085,7 @@ fn retained_gamma_partial_damage_with_rounded_clip_and_groups_matches_full_frame
 
     // Frame 1: full Retained Gamma frame.
     let mut enc = device.create_command_encoder(&Default::default());
-    painter
+    let out1 = painter
         .paint_encoder_with_options(
             &scene,
             &mut enc,
@@ -17151,10 +17096,10 @@ fn retained_gamma_partial_damage_with_rounded_clip_and_groups_matches_full_frame
             None,
         )
         .unwrap();
-    assert!(!painter.last_frame_used_partial_damage());
+    assert!(!out1.used_partial_damage);
     queue.submit([enc.finish()]);
     let mut slot_revs = std::collections::HashMap::new();
-    painter.sync_host_texture_revisions(None, Some(&registry), &mut slot_revs);
+    registry.snapshot_damage_revisions(&mut slot_revs);
 
     // Frame 2: interior damage (should use SimpleReplace inside fragment_clip_interior and skip disjoint_group + corner_group + backdrop).
     host_tex.replace_texture(&crate::test_gpu::wrap_view(
@@ -17179,7 +17124,7 @@ fn retained_gamma_partial_damage_with_rounded_clip_and_groups_matches_full_frame
         )
         .expect("interior cached scene damage");
     let mut enc = device.create_command_encoder(&Default::default());
-    painter
+    let out2 = painter
         .paint_encoder_with_options(
             &scene,
             &mut enc,
@@ -17190,7 +17135,7 @@ fn retained_gamma_partial_damage_with_rounded_clip_and_groups_matches_full_frame
             None,
         )
         .unwrap();
-    assert!(painter.last_frame_used_partial_damage());
+    assert!(out2.used_partial_damage);
     assert_eq!(
         painter.last_gpu_work().unwrap().gpu_upload_bytes,
         0,
@@ -17221,7 +17166,7 @@ fn retained_gamma_partial_damage_with_rounded_clip_and_groups_matches_full_frame
         )
         .expect("corner cached scene damage");
     let mut enc = device.create_command_encoder(&Default::default());
-    painter
+    let out3 = painter
         .paint_encoder_with_options(
             &scene,
             &mut enc,
@@ -17232,7 +17177,7 @@ fn retained_gamma_partial_damage_with_rounded_clip_and_groups_matches_full_frame
             None,
         )
         .unwrap();
-    assert!(painter.last_frame_used_partial_damage());
+    assert!(out3.used_partial_damage);
     let partial_pixels = readback_rgba(&device, &queue, enc, &target_tex, 64, 64);
 
     // Reference full-frame Gamma render of Frame 3.
@@ -18482,10 +18427,12 @@ fn ui_partial_damage_retained_matches_full_frame_and_propagates_backdrop() {
     // Frame 1: initial full Retained frame (populates dest.color).
     let (target_tex, target_view) = test_copy_target(&device, format, 160, 120);
     let mut enc = device.create_command_encoder(&Default::default());
-    painter
+    let out1 = painter
         .paint_encoder(&scene, &mut enc, &target_view, viewport, None, None)
         .unwrap();
-    assert!(!painter.last_frame_used_partial_damage());
+    assert!(!out1.used_partial_damage);
+    assert!(!out1.used_direct_routing);
+    assert!(!out1.used_cached_dest);
     let counts1 = painter.core.last_dest_pass_counts.unwrap();
     assert_eq!(counts1.blit, 1);
     assert!(counts1.backdrop > 0);
@@ -18499,13 +18446,14 @@ fn ui_partial_damage_retained_matches_full_frame_and_propagates_backdrop() {
         scene.apply_delta([left_card(color)], []);
         let (frame_tex, frame_view) = test_copy_target(&device, format, 160, 120);
         let mut enc = device.create_command_encoder(&Default::default());
-        painter
+        let outcome = painter
             .paint_encoder(&scene, &mut enc, &frame_view, viewport, None, None)
             .unwrap();
         assert!(
-            painter.last_frame_used_partial_damage(),
+            outcome.used_partial_damage,
             "step {step} should use Retained partial damage"
         );
+        assert!(!outcome.used_direct_routing);
         let counts = painter.core.last_dest_pass_counts.unwrap();
         assert_eq!(counts.blit, 1, "step {step} must stay Retained");
         assert!(
@@ -18536,10 +18484,10 @@ fn ui_partial_damage_retained_matches_full_frame_and_propagates_backdrop() {
     scene.apply_delta([right_card(116.0, 16.0, [0.95, 0.85, 0.15, 1.0])], []);
     let (frame_tex, frame_view) = test_copy_target(&device, format, 160, 120);
     let mut enc = device.create_command_encoder(&Default::default());
-    painter
+    let out6 = painter
         .paint_encoder(&scene, &mut enc, &frame_view, viewport, None, None)
         .unwrap();
-    assert!(painter.last_frame_used_partial_damage());
+    assert!(out6.used_partial_damage);
     let counts6 = painter.core.last_dest_pass_counts.unwrap();
     assert_eq!(counts6.blit, 1);
     assert_eq!(
@@ -18553,10 +18501,10 @@ fn ui_partial_damage_retained_matches_full_frame_and_propagates_backdrop() {
     scene.apply_delta([right_card(116.0, 72.0, [0.15, 0.65, 0.95, 1.0])], []);
     let (frame_tex, frame_view) = test_copy_target(&device, format, 160, 120);
     let mut enc = device.create_command_encoder(&Default::default());
-    painter
+    let out7 = painter
         .paint_encoder(&scene, &mut enc, &frame_view, viewport, None, None)
         .unwrap();
-    assert!(painter.last_frame_used_partial_damage());
+    assert!(out7.used_partial_damage);
     assert_eq!(painter.core.last_dest_pass_counts.unwrap().backdrop, 0);
     let px7 = readback_rgba(&device, &queue, enc, &frame_tex, 160, 120);
     let ref7 = render_ref(&scene);
@@ -18708,7 +18656,7 @@ fn ui_partial_damage_direct_with_preserved_target_matches_full_frame() {
 
     // Frame 1: Direct full render into preserved target_tex.
     let mut enc = device.create_command_encoder(&Default::default());
-    painter
+    let out1 = painter
         .paint_encoder_with_options(
             &scene,
             &mut enc,
@@ -18720,13 +18668,14 @@ fn ui_partial_damage_direct_with_preserved_target_matches_full_frame() {
         )
         .unwrap();
     assert_eq!(painter.core.last_dest_pass_counts.unwrap().blit, 0);
-    assert!(!painter.last_frame_used_partial_damage());
+    assert!(out1.used_direct_routing);
+    assert!(!out1.used_partial_damage);
     let px1 = readback_rgba(&device, &queue, enc, &target_tex, 128, 96);
     assert_eq!(px1, render_ref(&scene));
 
     let mut last_scene_rev = scene.damage_revision();
     let mut slot_revs = std::collections::HashMap::new();
-    painter.sync_host_texture_revisions(None, Some(&registry), &mut slot_revs);
+    registry.snapshot_damage_revisions(&mut slot_revs);
 
     // Frame 2: UI card mutation only -> frame_damage_for_scene returns exact UI rect -> Direct partial!
     scene.apply_delta([card_a(48.0, 12.0, [0.95, 0.55, 0.15, 1.0])], []);
@@ -18737,12 +18686,14 @@ fn ui_partial_damage_direct_with_preserved_target_matches_full_frame() {
             viewport,
             painter.presentation(),
             Some(&registry),
-            &mut last_scene_rev,
-            &mut slot_revs,
+            last_scene_rev,
+            &slot_revs,
         )
         .expect("UI mutation should yield partial frame damage");
+    last_scene_rev = scene.damage_revision();
+    registry.snapshot_damage_revisions(&mut slot_revs);
     let mut enc = device.create_command_encoder(&Default::default());
-    painter
+    let out2 = painter
         .paint_encoder_with_options(
             &scene,
             &mut enc,
@@ -18754,7 +18705,8 @@ fn ui_partial_damage_direct_with_preserved_target_matches_full_frame() {
         )
         .unwrap();
     assert_eq!(painter.core.last_dest_pass_counts.unwrap().blit, 0);
-    assert!(painter.last_frame_used_partial_damage());
+    assert!(out2.used_direct_routing);
+    assert!(out2.used_partial_damage);
     let px2 = readback_rgba(&device, &queue, enc, &target_tex, 128, 96);
     assert_eq!(px2, render_ref(&scene));
 
@@ -18778,12 +18730,12 @@ fn ui_partial_damage_direct_with_preserved_target_matches_full_frame() {
             viewport,
             painter.presentation(),
             Some(&registry),
-            &mut last_scene_rev,
-            &mut slot_revs,
+            last_scene_rev,
+            &slot_revs,
         )
         .expect("combined UI + HostTexture delta should yield partial damage");
     let mut enc = device.create_command_encoder(&Default::default());
-    painter
+    let out3 = painter
         .paint_encoder_with_options(
             &scene,
             &mut enc,
@@ -18795,7 +18747,8 @@ fn ui_partial_damage_direct_with_preserved_target_matches_full_frame() {
         )
         .unwrap();
     assert_eq!(painter.core.last_dest_pass_counts.unwrap().blit, 0);
-    assert!(painter.last_frame_used_partial_damage());
+    assert!(out3.used_direct_routing);
+    assert!(out3.used_partial_damage);
     let px3 = readback_rgba(&device, &queue, enc, &target_tex, 128, 96);
     assert_eq!(px3, render_ref(&scene));
 }
@@ -18902,10 +18855,10 @@ fn first_opaque_solid_quad_folds_into_clear_with_pixel_parity_and_fewer_draws() 
         );
         let (t2, v2) = test_copy_target(&device, format, 64, 64);
         let mut e2 = device.create_command_encoder(&Default::default());
-        p_pair
+        let out2 = p_pair
             .paint_encoder(&pair_scene, &mut e2, &v2, viewport, None, None)
             .unwrap();
-        assert!(p_pair.last_frame_used_partial_damage());
+        assert!(out2.used_partial_damage);
         let px_partial = readback_rgba(&device, &queue, e2, &t2, 64, 64);
 
         let mut fresh = SceneWgpuPainter::for_test(format);
@@ -19178,9 +19131,9 @@ fn shared_host_texture_slot_updates_both_nodes_in_partial_damage() {
         .unwrap();
     let _ = readback_rgba(&device, &queue, enc, &target_tex, 128, 128);
 
-    let mut last_scene_rev = scene.damage_revision();
+    let last_scene_rev = scene.damage_revision();
     let mut slot_revs = std::collections::HashMap::new();
-    painter.sync_host_texture_revisions(None, Some(&registry), &mut slot_revs);
+    registry.snapshot_damage_revisions(&mut slot_revs);
 
     // Frame 2: update shared slot with small patch -> damage must span BOTH nodes!
     host_tex.replace_texture(&crate::test_gpu::wrap_view(
@@ -19201,8 +19154,8 @@ fn shared_host_texture_slot_updates_both_nodes_in_partial_damage() {
             viewport,
             painter.presentation(),
             Some(&registry),
-            &mut last_scene_rev,
-            &mut slot_revs,
+            last_scene_rev,
+            &slot_revs,
         )
         .expect("shared slot update should return union damage covering both nodes");
     // Must include node 1's mapped patch (12..24, 12..24) AND node 2's mapped patch (80..92, 80..92).
@@ -19210,7 +19163,7 @@ fn shared_host_texture_slot_updates_both_nodes_in_partial_damage() {
     assert!(dmg.y <= 12 && dmg.y + dmg.height >= 92, "dmg={dmg:?}");
 
     let mut enc = device.create_command_encoder(&Default::default());
-    painter
+    let out2 = painter
         .paint_encoder_with_options(
             &scene,
             &mut enc,
@@ -19221,7 +19174,7 @@ fn shared_host_texture_slot_updates_both_nodes_in_partial_damage() {
             None,
         )
         .unwrap();
-    assert!(painter.last_frame_used_partial_damage());
+    assert!(out2.used_partial_damage);
     let partial_px = readback_rgba(&device, &queue, enc, &target_tex, 128, 128);
 
     let mut ref_painter = SceneWgpuPainter::for_test(format);
@@ -19321,12 +19274,12 @@ fn preserved_target_fails_closed_when_frame_n_backdrop_expands_past_options_dama
     assert_eq!(painter.core.last_dest_pass_counts.unwrap().blit, 1);
     let _ = readback_rgba(&device, &queue, enc, &target_tex, 160, 120);
 
-    let mut last_scene_rev = scene.damage_revision();
-    let mut slot_revs = std::collections::HashMap::new();
+    let last_scene_rev = scene.damage_revision();
+    let slot_revs = std::collections::HashMap::new();
 
     // Frame 2: mutate card_a AND add a new backdrop overlapping card_a (extending right to x=76).
     // Even if a caller passes only card_a's pre-backdrop rect as `options.damage`,
-    // `plan_frame_execution` must fail closed (`last_frame_used_partial_damage == false`)
+    // `plan_frame_execution` must fail closed (`PaintOutcome::used_partial_damage == false`)
     // and blit the full frame so swapchain backbuffers never drift.
     scene.apply_delta(
         [
@@ -19348,11 +19301,11 @@ fn preserved_target_fails_closed_when_frame_n_backdrop_expands_past_options_dama
         viewport,
         painter.presentation(),
         None,
-        &mut last_scene_rev,
-        &mut slot_revs,
+        last_scene_rev,
+        &slot_revs,
     );
     let mut enc = device.create_command_encoder(&Default::default());
-    painter
+    let out2 = painter
         .paint_encoder_with_options(
             &scene,
             &mut enc,
@@ -19364,7 +19317,7 @@ fn preserved_target_fails_closed_when_frame_n_backdrop_expands_past_options_dama
         )
         .unwrap();
     assert!(
-        !painter.last_frame_used_partial_damage(),
+        !out2.used_partial_damage,
         "Retained preserved target must fail closed when Frame N backdrop expands past options.damage"
     );
     let actual_px = readback_rgba(&device, &queue, enc, &target_tex, 160, 120);
@@ -19455,7 +19408,7 @@ fn preserved_target_fails_closed_when_frame_n_backdrop_expands_past_options_dama
         [],
     );
     let mut enc = device.create_command_encoder(&Default::default());
-    d_painter
+    let d_out2 = d_painter
         .paint_encoder_with_options(
             &direct_scene,
             &mut enc,
@@ -19467,7 +19420,7 @@ fn preserved_target_fails_closed_when_frame_n_backdrop_expands_past_options_dama
         )
         .unwrap();
     assert!(
-        !d_painter.last_frame_used_partial_damage(),
+        !d_out2.used_partial_damage,
         "Direct->Retained transition on new backdrop must fail closed"
     );
     let d_actual = readback_rgba(&device, &queue, enc, &d_tex, 160, 120);
@@ -19488,4 +19441,88 @@ fn preserved_target_fails_closed_when_frame_n_backdrop_expands_past_options_dama
         .unwrap();
     let d_ref = readback_rgba(&device, &queue, d_ref_enc, &d_ref_tex, 160, 120);
     assert_eq!(d_actual, d_ref);
+}
+
+#[test]
+fn paint_request_returns_paint_outcome_for_cached_direct_and_partial_frames() {
+    let probe = FrameProbe::new();
+    let mut painter = probe.painter();
+    let movable_quad = |id, x, y, w, h, color| {
+        let mut node = colored_quad_node(id, x, y, w, h, color);
+        node.local_layout = node.layout;
+        node
+    };
+    let mut scene = UiScene::new();
+    scene.apply_delta(
+        [
+            movable_quad(1, 0.0, 0.0, 96.0, 64.0, [0.1, 0.12, 0.16, 1.0]),
+            movable_quad(2, 8.0, 8.0, 16.0, 16.0, [0.9, 0.2, 0.2, 1.0]),
+        ],
+        [],
+    );
+
+    // 1. First Retained frame: neither cached, nor partial, nor direct.
+    let mut f1 = probe.gpu.begin_frame("outcome-1");
+    let o1 = painter
+        .paint(
+            crate::PaintRequest::new(&scene, &mut f1, &probe.target, probe.viewport)
+                .target_id(RenderTargetId(42)),
+        )
+        .unwrap();
+    f1.submit();
+    assert_eq!(
+        o1,
+        crate::PaintOutcome {
+            used_partial_damage: false,
+            used_cached_dest: false,
+            used_direct_routing: false,
+        }
+    );
+
+    // 2. Stationary repaint: hits cached retained dest fast-path.
+    let mut f2 = probe.gpu.begin_frame("outcome-2");
+    let o2 = painter
+        .paint(
+            crate::PaintRequest::new(&scene, &mut f2, &probe.target, probe.viewport)
+                .target_id(RenderTargetId(42)),
+        )
+        .unwrap();
+    f2.submit();
+    assert_eq!(
+        o2,
+        crate::PaintOutcome {
+            used_partial_damage: false,
+            used_cached_dest: true,
+            used_direct_routing: false,
+        }
+    );
+
+    // 3. Small UI mutation: hits Retained partial damage.
+    scene.apply_delta(
+        [movable_quad(
+            2,
+            8.0,
+            8.0,
+            16.0,
+            16.0,
+            [0.2, 0.85, 0.35, 1.0],
+        )],
+        [],
+    );
+    let mut f3 = probe.gpu.begin_frame("outcome-3");
+    let o3 = painter
+        .paint(
+            crate::PaintRequest::new(&scene, &mut f3, &probe.target, probe.viewport)
+                .target_id(RenderTargetId(42)),
+        )
+        .unwrap();
+    f3.submit();
+    assert_eq!(
+        o3,
+        crate::PaintOutcome {
+            used_partial_damage: true,
+            used_cached_dest: false,
+            used_direct_routing: false,
+        }
+    );
 }

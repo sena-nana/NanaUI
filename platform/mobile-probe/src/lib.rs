@@ -386,20 +386,21 @@ mod tests {
         let mut recording = gpu.begin_frame("probe test frame");
         painter
             .paint(
-                runtime.document().scene(),
-                &mut recording,
-                &target,
-                nana_ui::ScenePaintViewport {
-                    logical_size: [width as f32, height as f32],
-                    physical_size: [width, height],
-                    scale_factor: 1.0,
-                    scene_origin: [0.0, 0.0],
-                    target_origin: [0.0, 0.0],
-                    clear_color: [0.0, 0.0, 0.0, 0.0],
-                    clear: true,
-                },
-                Some(textures),
-                None,
+                nana_ui::PaintRequest::new(
+                    runtime.document().scene(),
+                    &mut recording,
+                    &target,
+                    nana_ui::ScenePaintViewport {
+                        logical_size: [width as f32, height as f32],
+                        physical_size: [width, height],
+                        scale_factor: 1.0,
+                        scene_origin: [0.0, 0.0],
+                        target_origin: [0.0, 0.0],
+                        clear_color: [0.0, 0.0, 0.0, 0.0],
+                        clear: true,
+                    },
+                )
+                .host_textures(textures),
             )
             .map_err(|error| error.to_string())?;
         recording.submit();

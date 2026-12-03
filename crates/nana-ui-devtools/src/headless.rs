@@ -451,12 +451,9 @@ impl<P: RuntimeProgram> HeadlessHost<P> {
             let mut frame = gpu.begin_frame("nana-ui headless screenshot");
             self.painter
                 .paint(
-                    &scene,
-                    &mut frame,
-                    &target,
-                    viewport,
-                    textures.as_ref(),
-                    renderers.as_ref(),
+                    nana_ui::PaintRequest::new(&scene, &mut frame, &target, viewport)
+                        .maybe_host_textures(textures.as_ref())
+                        .maybe_gpu_renderers(renderers.as_ref()),
                 )
                 .map_err(|e| AgentError(format!("scene paint failed: {e:?}")))?;
             frame.submit();

@@ -500,12 +500,9 @@ impl OffscreenSnapshots {
                     };
                     self.painter
                         .paint(
-                            scene,
-                            &mut frame,
-                            &target,
-                            viewport,
-                            host_textures,
-                            gpu_renderers,
+                            nana_ui::PaintRequest::new(scene, &mut frame, &target, viewport)
+                                .maybe_host_textures(host_textures)
+                                .maybe_gpu_renderers(gpu_renderers),
                         )
                         .map_err(paint_error)?;
                     let paint = frame.submit();

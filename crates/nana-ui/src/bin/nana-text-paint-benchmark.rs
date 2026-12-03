@@ -616,27 +616,17 @@ fn run(
         for (window, view) in std::iter::once(&target).chain(second.as_ref()).enumerate() {
             // One window paints the way a single-window host does, so these
             // cells stay comparable with every earlier report.
-            if second.is_none() {
-                painter.paint(
-                    document.scene(),
-                    &mut recording,
-                    view,
-                    paint_viewport,
-                    None,
-                    None,
+            painter
+                .paint(
+                    nana_ui::PaintRequest::new(
+                        document.scene(),
+                        &mut recording,
+                        view,
+                        paint_viewport,
+                    )
+                    .maybe_target_id(second.is_some().then_some(RenderTargetId(window as u64))),
                 )
-            } else {
-                painter.paint_target(
-                    RenderTargetId(window as u64),
-                    document.scene(),
-                    &mut recording,
-                    view,
-                    paint_viewport,
-                    None,
-                    None,
-                )
-            }
-            .expect("paint");
+                .expect("paint");
             let timings = painter.last_gpu_timings().expect("timed frame");
             frame_batch += timings.batch;
             frame_upload += timings.gpu_upload;
