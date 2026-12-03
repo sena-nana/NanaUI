@@ -7,6 +7,14 @@ use crate::winit_input::{
 };
 use nana_diagnostics::{framework::window as diagnostics_window, metric};
 
+pub(super) fn effective_window_hidden(
+    control_visible: bool,
+    occluded: bool,
+    minimized: bool,
+) -> bool {
+    !control_visible || occluded || minimized
+}
+
 /// Ownership adds a minimum band; an explicitly topmost auxiliary retains
 /// its request when the owner returns to normal. Underlays have their own
 /// native ordering contract and are never treated as auxiliary windows.
@@ -1232,6 +1240,29 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
             self.deliver_host_input(event_loop, parent, InputPayload::Focus { focused: false });
         }
         Ok(WindowEvent::Ready { id, geometry })
+    }
+    pub(super) fn sync_window_visibility(
+        &mut self,
+        event_loop: &dyn ActiveEventLoop,
+        id: WindowId,
+    ) {
+        let occluded = self.occluded.contains(&id);
+        let Some(host) = self.window_contexts.get_mut(&id) else {
+            return;
+        };
+        let window = host.surface.window();
+        let minimized = window.is_minimized() == Some(true);
+        let control_visible = host.control_visible && window.is_visible() != Some(false);
+        let hidden = effective_window_hidden(control_visible, occluded, minimized);
+        if host.reported_hidden == hidden {
+            return;
+        }
+        host.reported_hidden = hidden;
+        let update = self.program.window_event(
+            WindowEvent::VisibilityChanged { id, hidden },
+            &self.context_for(id),
+        );
+        self.apply_update(event_loop, update, None);
     }
     pub(super) fn close_window(&mut self, event_loop: &dyn ActiveEventLoop, id: WindowId) {
         if !self.window_contexts.contains_key(&id) || !self.closing_windows.insert(id) {
@@ -2907,8 +2938,11 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
         let window = self.window(id).cloned().ok_or(WindowError::WindowClosed)?;
         match control {
             Control::Visible(visible) => {
-                if !visible {
-                    self.window_contexts.get(&id).unwrap().presented.set(false);
+                if let Some(host) = self.window_contexts.get_mut(&id) {
+                    host.control_visible = visible;
+                    if !visible {
+                        host.presented.set(false);
+                    }
                 }
                 let focus_on_show = self.settings_of(id).focus_on_show;
                 self.mutate_window_visibility(id, |window| {
@@ -2922,14 +2956,7 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
                     self.hide_pointer_presence(event_loop, id);
                     self.reset_forward_passthrough_if_needed(event_loop, id);
                 }
-                let update = self.program.window_event(
-                    WindowEvent::VisibilityChanged {
-                        id,
-                        hidden: !visible,
-                    },
-                    &self.context_for(id),
-                );
-                self.apply_update(event_loop, update, None);
+                self.sync_window_visibility(event_loop, id);
                 if visible {
                     self.sync_window_mode(event_loop, id);
                 }

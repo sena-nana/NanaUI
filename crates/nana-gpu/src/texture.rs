@@ -1,6 +1,9 @@
 use std::fmt;
 use std::ops::BitOr;
-use std::sync::Arc;
+use std::sync::{
+    Arc, Weak,
+    atomic::{AtomicU64, Ordering},
+};
 
 use crate::{DeviceGeneration, GpuContext, GpuError};
 
@@ -169,13 +172,33 @@ impl GpuTextureRegion {
     }
 }
 
+static NEXT_TEXTURE_IDENTITY: AtomicU64 = AtomicU64::new(1);
+
 struct TextureInner {
+    identity: u64,
     texture: wgpu::Texture,
     view: wgpu::TextureView,
     generation: DeviceGeneration,
     format: GpuTextureFormat,
     usage: GpuTextureUsages,
     size: (u32, u32),
+}
+
+/// Weak identity handle to a wrapped [`GpuTexture`] for framework bind-group caches.
+#[derive(Clone, Debug)]
+pub struct GpuTextureWeak {
+    identity: u64,
+    inner: Weak<TextureInner>,
+}
+
+impl GpuTextureWeak {
+    pub fn identity(&self) -> u64 {
+        self.identity
+    }
+
+    pub fn is_alive(&self) -> bool {
+        self.inner.strong_count() > 0
+    }
 }
 
 /// A texture on one device. Clones share the texture.
@@ -214,8 +237,10 @@ impl GpuTexture {
             format: Some(format),
             ..Default::default()
         });
+        let identity = NEXT_TEXTURE_IDENTITY.fetch_add(1, Ordering::Relaxed);
         Self {
             inner: Arc::new(TextureInner {
+                identity,
                 generation: gpu.generation(),
                 format: GpuTextureFormat(format),
                 usage: GpuTextureUsages::from_wgpu(texture.usage()),
@@ -223,6 +248,13 @@ impl GpuTexture {
                 texture,
                 view,
             }),
+        }
+    }
+
+    pub(crate) fn weak_handle(&self) -> GpuTextureWeak {
+        GpuTextureWeak {
+            identity: self.inner.identity,
+            inner: Arc::downgrade(&self.inner),
         }
     }
 

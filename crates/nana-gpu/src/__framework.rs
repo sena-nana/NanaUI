@@ -107,6 +107,12 @@ pub fn texture_view(texture: &GpuTexture) -> &wgpu::TextureView {
     texture.raw_view()
 }
 
+pub use crate::texture::GpuTextureWeak;
+
+pub fn texture_weak(texture: &GpuTexture) -> GpuTextureWeak {
+    texture.weak_handle()
+}
+
 pub fn resource_layout(layout: &crate::GpuResourceLayout) -> &wgpu::BindGroupLayout {
     layout.raw()
 }

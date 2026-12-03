@@ -168,12 +168,11 @@ pub(super) fn validate_scene(
         if binding.texture.device_generation() != device {
             return Err(ScenePaintError::StaleHostTexture(primitive.id));
         }
-        // Contents can change without replacing a sampled view, so only
-        // binding identity and geometry invalidate prepared UI data;
-        // re-encoding still samples the latest host pixels every frame.
+        // Contents and backing ring-buffer textures change at producer cadence
+        // without changing layout, clipping, or sizing, so key the prepared UI
+        // batch on slot identity and geometry and refresh sampled views in place.
         resolved.resources.push(super::TextureBindingKey {
-            identity: binding.texture.instance_identity(),
-            generation: binding.texture.generation(),
+            slot: binding.slot,
             width: binding.width,
             height: binding.height,
             alpha: binding.alpha_mode,

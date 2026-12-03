@@ -19,6 +19,9 @@ pub(super) struct PreparedHostTexture {
     /// `affine[2] == 0`, `persp == [0, 0]`), used to project slot damage rects.
     pub(super) aligned_dest_px: Option<[f32; 4]>,
     pub(super) clip: PhysicalRect,
+    /// Conservative interior inside an axis-aligned `fragment_clip` where
+    /// coverage is uniformly `1.0`, allowing `SimpleReplace` clear elision.
+    fragment_clip_interior: Option<PhysicalRect>,
     /// 这一帧这张宿主纹理实际覆盖的设备像素范围(变换后 AABB × 缩放)。
     /// 消费方据此知道该按多少像素准备内容,不必从布局盒自己反推。
     pub(super) painted: [u32; 2],
@@ -27,23 +30,29 @@ pub(super) struct PreparedHostTexture {
     clear_premul: [f32; 4],
 }
 
+fn rect_contains(outer: PhysicalRect, inner: PhysicalRect) -> bool {
+    inner.width > 0
+        && inner.height > 0
+        && inner.x >= outer.x
+        && inner.y >= outer.y
+        && inner.x.saturating_add(inner.width) <= outer.x.saturating_add(outer.width)
+        && inner.y.saturating_add(inner.height) <= outer.y.saturating_add(outer.height)
+}
+
 impl PreparedHostTexture {
-    /// True when this axis-aligned layer covers `region` and can replace an
-    /// initial `LoadOp::Clear(load_color)` with `BlendState::REPLACE` inside
-    /// `region` without reading back prior pixels.
+    /// True when this axis-aligned layer covers `region` cleanly and can
+    /// replace an initial `LoadOp::Clear(load_color)` with `BlendState::REPLACE`
+    /// inside `region` without reading back prior pixels.
     pub(super) fn can_replace_clear_in(
         &self,
         region: PhysicalRect,
         load_color: wgpu::Color,
     ) -> bool {
-        if !self.simple
-            || region.width == 0
-            || region.height == 0
-            || region.x < self.clip.x
-            || region.y < self.clip.y
-            || region.x.saturating_add(region.width) > self.clip.x.saturating_add(self.clip.width)
-            || region.y.saturating_add(region.height) > self.clip.y.saturating_add(self.clip.height)
-        {
+        let region_simple = self.simple
+            || self
+                .fragment_clip_interior
+                .is_some_and(|safe| rect_contains(safe, region));
+        if !region_simple || !rect_contains(self.clip, region) {
             return false;
         }
         if self.opaque_full_alpha {
@@ -245,8 +254,8 @@ impl HostTexturePipeline {
                     height: 0,
                 })
         };
-        let simple = motion_ids == (0, 0)
-            && is_simple_host_texture(
+        let (simple, fragment_clip_interior) = if motion_ids == (0, 0) {
+            classify_simple_host_texture(
                 bounds,
                 affine,
                 persp,
@@ -261,7 +270,10 @@ impl HostTexturePipeline {
                 sampling,
                 binding_size,
                 painted,
-            );
+            )
+        } else {
+            (false, None)
+        };
         let aligned_dest_px = (motion_ids.0 == 0
             && affine[1].abs() <= 1.0e-6
             && affine[2].abs() <= 1.0e-6
@@ -285,11 +297,75 @@ impl HostTexturePipeline {
             src_size: binding_size,
             aligned_dest_px,
             clip,
+            fragment_clip_interior,
             painted,
             simple,
             opaque_full_alpha,
             clear_premul,
         }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn prepare_clear_rect(
+        &self,
+        target: &mut crate::gpu_texture::GpuTextureTarget,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        dest_size: [u32; 2],
+        clear_premul: [f32; 4],
+        gpu_work: Option<&crate::gpu_work::GpuWorkSink>,
+    ) {
+        GpuTexturePrimitive::prepare_clear_rect(
+            &self.pipeline,
+            target,
+            device,
+            queue,
+            dest_size,
+            clear_premul,
+            gpu_work,
+        );
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn draw_clear_rect(
+        &self,
+        target: &crate::gpu_texture::GpuTextureTarget,
+        pass: &mut wgpu::RenderPass<'_>,
+        dest_size: [u32; 2],
+        scissor: PhysicalRect,
+        motion: Option<&wgpu::BindGroup>,
+        gpu_work: Option<&crate::gpu_work::GpuWorkSink>,
+    ) {
+        GpuTexturePrimitive::draw_clear_rect(
+            &self.pipeline,
+            target,
+            pass,
+            dest_size,
+            scissor,
+            motion,
+            gpu_work,
+        );
+    }
+
+    pub(super) fn refresh_binding(
+        &self,
+        target: &mut crate::gpu_texture::GpuTextureTarget,
+        prepared: &PreparedHostTexture,
+        url_cache: &super::url_texture_cache::UrlTextureCache,
+        device: &wgpu::Device,
+        registry: Option<&crate::HostTextureRegistry>,
+    ) {
+        let Some(binding) = registry.and_then(|registry| registry.get(prepared.slot_name.as_ref()))
+        else {
+            return;
+        };
+        prepared.primitive.refresh_binding(
+            &self.pipeline,
+            target,
+            url_cache,
+            device,
+            &binding.texture,
+        );
     }
 
     pub(super) fn draw(
@@ -389,7 +465,7 @@ impl HostTexturePipeline {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn is_simple_host_texture(
+fn classify_simple_host_texture(
     bounds: LogicalRect,
     affine: [f32; 6],
     persp: [f32; 2],
@@ -404,7 +480,7 @@ fn is_simple_host_texture(
     sampling: nana_ui_core::ImageSampling,
     binding_size: [u32; 2],
     painted: [u32; 2],
-) -> bool {
+) -> (bool, Option<PhysicalRect>) {
     const EPS: f32 = 1.0e-4;
     const PX_EPS: f32 = 1.0e-3;
     if affine[1].abs() > 1.0e-6
@@ -424,8 +500,6 @@ fn is_simple_host_texture(
         || rounded_clip.y > bounds.y + EPS
         || rounded_clip.x + rounded_clip.width < bounds.x + bounds.width - EPS
         || rounded_clip.y + rounded_clip.height < bounds.y + bounds.height - EPS
-        || fragment_clip.rect[2] < 1.0e7
-        || fragment_clip.rect[3] < 1.0e7
         || fragment_clip.polygon_count != 0
         || mask.is_some()
         || checkerboard
@@ -436,7 +510,7 @@ fn is_simple_host_texture(
         || painted[0] < binding_size[0]
         || painted[1] < binding_size[1]
     {
-        return false;
+        return (false, None);
     }
     let x0 = (affine[0] * bounds.x + affine[4]) * scale_factor;
     let y0 = (affine[3] * bounds.y + affine[5]) * scale_factor;
@@ -447,17 +521,51 @@ fn is_simple_host_texture(
         || (x1 - x1.round()).abs() > PX_EPS
         || (y1 - y1.round()).abs() > PX_EPS
     {
-        return false;
+        return (false, None);
     }
     let qx0 = x0.round() as i64;
     let qy0 = y0.round() as i64;
     let qx1 = x1.round() as i64;
+    let cy0 = i64::from(clip.y);
     let qy1 = y1.round() as i64;
     let cx0 = i64::from(clip.x);
-    let cy0 = i64::from(clip.y);
     let cx1 = cx0 + i64::from(clip.width);
     let cy1 = cy0 + i64::from(clip.height);
-    qx1 > qx0 && qy1 > qy0 && cx0 >= qx0 && cy0 >= qy0 && cx1 <= qx1 && cy1 <= qy1
+    if !(qx1 > qx0 && qy1 > qy0 && cx0 >= qx0 && cy0 >= qy0 && cx1 <= qx1 && cy1 <= qy1) {
+        return (false, None);
+    }
+    if fragment_clip.rect[2] >= 1.0e7 && fragment_clip.rect[3] >= 1.0e7 {
+        return (true, None);
+    }
+    let axis_aligned = (fragment_clip.inv_abcd[0] - 1.0).abs() <= 1.0e-5
+        && (fragment_clip.inv_abcd[3] - 1.0).abs() <= 1.0e-5
+        && fragment_clip.inv_abcd[1].abs() <= 1.0e-5
+        && fragment_clip.inv_abcd[2].abs() <= 1.0e-5;
+    if !axis_aligned {
+        return (false, None);
+    }
+    let inset = fragment_clip.corner_radius.max(0.0) + 1.0 / scale_factor;
+    let min_x = fragment_clip.rect[0] - fragment_clip.inv_ef[0] + inset;
+    let min_y = fragment_clip.rect[1] - fragment_clip.inv_ef[1] + inset;
+    let max_x = fragment_clip.rect[0] + fragment_clip.rect[2] - fragment_clip.inv_ef[0] - inset;
+    let max_y = fragment_clip.rect[1] + fragment_clip.rect[3] - fragment_clip.inv_ef[1] - inset;
+    if max_x <= min_x || max_y <= min_y {
+        return (false, None);
+    }
+    let sx0 = (min_x * scale_factor + 1.0e-2).ceil().max(0.0) as u32;
+    let sy0 = (min_y * scale_factor + 1.0e-2).ceil().max(0.0) as u32;
+    let sx1 = (max_x * scale_factor - 1.0e-2).floor().max(0.0) as u32;
+    let sy1 = (max_y * scale_factor - 1.0e-2).floor().max(0.0) as u32;
+    let safe = intersect_physical(
+        PhysicalRect {
+            x: sx0,
+            y: sy0,
+            width: sx1.saturating_sub(sx0),
+            height: sy1.saturating_sub(sy0),
+        },
+        clip,
+    );
+    (false, (safe.width > 0 && safe.height > 0).then_some(safe))
 }
 
 /// 逻辑长度换成设备像素。非有限值与负值当作 0——没画到就是没画到,

@@ -13,6 +13,7 @@ use bytemuck::{Pod, Zeroable};
 use nana_ui_core::BackdropFilter;
 
 use super::clip::FragmentClip;
+use crate::geometry::PhysicalRect;
 use crate::gpu_work::ManagedBuffer;
 
 #[allow(clippy::too_many_arguments)]
@@ -232,6 +233,58 @@ impl BackdropRequest {
             .padded_size
             .map(|edge| edge.div_ceil(downsample).max(1));
         (origin, size)
+    }
+
+    /// Physical dest pixels sampled by this backdrop's blur kernel.
+    pub(super) fn padded_sample_rect(&self, dest_physical: [u32; 2]) -> PhysicalRect {
+        let target_w = dest_physical[0];
+        let target_h = dest_physical[1];
+        let x0 = self.padded_origin[0].floor().max(0.0) as u32;
+        let y0 = self.padded_origin[1].floor().max(0.0) as u32;
+        let x1 = (self.padded_origin[0] + self.padded_size[0] as f32)
+            .ceil()
+            .max(0.0) as u32;
+        let y1 = (self.padded_origin[1] + self.padded_size[1] as f32)
+            .ceil()
+            .max(0.0) as u32;
+        crate::gpu_view::intersect_physical(
+            PhysicalRect {
+                x: x0.min(target_w),
+                y: y0.min(target_h),
+                width: x1.saturating_sub(x0),
+                height: y1.saturating_sub(y0),
+            },
+            PhysicalRect {
+                x: 0,
+                y: 0,
+                width: target_w,
+                height: target_h,
+            },
+        )
+    }
+
+    /// Physical dest pixels touched by this backdrop's composite quad.
+    pub(super) fn dest_physical_rect(&self, dest_physical: [u32; 2]) -> PhysicalRect {
+        if dest_physical[0] == 0 || dest_physical[1] == 0 {
+            return PhysicalRect {
+                x: 0,
+                y: 0,
+                width: 0,
+                height: 0,
+            };
+        }
+        let [x, y, width, height] = self.physical_bounds;
+        let [target_w, target_h] = dest_physical.map(|edge| edge as f32);
+        let left = x.floor().clamp(0.0, target_w - 1.0);
+        let top = y.floor().clamp(0.0, target_h - 1.0);
+        let right = (x + width).ceil().min(target_w).max(left + 1.0);
+        let bottom = (y + height).ceil().min(target_h).max(top + 1.0);
+        PhysicalRect {
+            x: left as u32,
+            y: top as u32,
+            width: (right - left) as u32,
+            height: (bottom - top) as u32,
+        }
     }
 }
 
@@ -909,7 +962,15 @@ impl BackdropPipeline {
         paint_buffer: &wgpu::Buffer,
         gpu_work: Option<&crate::gpu_work::GpuWorkSink>,
         backdrop_passes: &mut u32,
+        scissor: Option<PhysicalRect>,
     ) {
+        let mut composite_rect = request.dest_physical_rect(dest_physical);
+        if let Some(dmg) = scissor {
+            composite_rect = crate::gpu_view::intersect_physical(composite_rect, dmg);
+        }
+        if composite_rect.width == 0 || composite_rect.height == 0 {
+            return;
+        }
         let (_, [region_w, region_h]) = request.blur_region();
         let [scratch_w, scratch_h] =
             Self::scratch_extent(target, device).unwrap_or([region_w, region_h]);
@@ -1065,19 +1126,11 @@ impl BackdropPipeline {
             0.0,
             1.0,
         );
-        // Every pixel the panel touches: the outer half of its edge ramp lies
-        // in the partly covered ones.
-        let [x, y, width, height] = request.physical_bounds;
-        let [target_w, target_h] = dest_physical.map(|edge| edge.max(1) as f32);
-        let left = x.floor().clamp(0.0, target_w - 1.0);
-        let top = y.floor().clamp(0.0, target_h - 1.0);
-        let right = (x + width).ceil().min(target_w).max(left + 1.0);
-        let bottom = (y + height).ceil().min(target_h).max(top + 1.0);
         pass.set_scissor_rect(
-            left as u32,
-            top as u32,
-            (right - left) as u32,
-            (bottom - top) as u32,
+            composite_rect.x,
+            composite_rect.y,
+            composite_rect.width,
+            composite_rect.height,
         );
         pass.set_pipeline(&self.composite_pipeline);
         pass.set_bind_group(0, &composite_bind, &[]);

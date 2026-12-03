@@ -16907,6 +16907,387 @@ fn partial_damage_incremental_paint_matches_full_frame_with_ui_overlays() {
 }
 
 #[test]
+fn ring_buffer_host_texture_reuses_prepared_batch_with_zero_upload_copies() {
+    let (device, queue) = test_device();
+    let format = wgpu::TextureFormat::Rgba8Unorm;
+    let mut layer = host_texture_child(1, 99, 0.0, 0.0, 32.0, 32.0, "ring");
+    layer.parent = None;
+    let overlay = extracted_div(
+        2,
+        &[],
+        20.0,
+        20.0,
+        8.0,
+        8.0,
+        nana_ui_core::LayoutStyle::default(),
+        Some([0.2, 0.4, 0.8, 1.0]),
+    );
+    let mut scene = UiScene::new();
+    scene.apply_delta([layer, overlay], []);
+
+    let tex1 = crate::test_gpu::wrap_view(&solid_texture_view(
+        &device,
+        &queue,
+        format,
+        32,
+        32,
+        wgpu::Color::RED,
+    ));
+    let tex2 = crate::test_gpu::wrap_view(&solid_texture_view(
+        &device,
+        &queue,
+        format,
+        32,
+        32,
+        wgpu::Color::GREEN,
+    ));
+    let tex3 = crate::test_gpu::wrap_view(&solid_texture_view(
+        &device,
+        &queue,
+        format,
+        32,
+        32,
+        wgpu::Color::BLUE,
+    ));
+
+    let host_tex = crate::HostTexture::new(&tex1);
+    let registry = HostTextureRegistry::new();
+    registry.register(
+        "ring",
+        host_tex.clone(),
+        32,
+        32,
+        crate::HostTextureAlphaMode::Opaque,
+    );
+
+    let mut painter = SceneWgpuPainter::for_test(format);
+    let viewport = ScenePaintViewport {
+        logical_size: [32.0, 32.0],
+        physical_size: [32, 32],
+        scale_factor: 1.0,
+        scene_origin: [0.0, 0.0],
+        target_origin: [0.0, 0.0],
+        clear_color: [0.0; 4],
+        clear: true,
+    };
+
+    let mut paint_and_check = |expected: [u8; 4]| {
+        let (target_tex, target_view) = test_copy_target(&device, format, 32, 32);
+        let mut enc = device.create_command_encoder(&Default::default());
+        painter
+            .paint_encoder(
+                &scene,
+                &mut enc,
+                &target_view,
+                viewport,
+                Some(&registry),
+                None,
+            )
+            .unwrap();
+        let work = painter.last_gpu_work().unwrap();
+        let pixels = readback_rgba(&device, &queue, enc, &target_tex, 32, 32);
+        assert_eq!(pixel(&pixels, 32, 4, 4), expected);
+        work
+    };
+
+    let first = paint_and_check([255, 0, 0, 255]);
+    assert!(first.gpu_upload_bytes > 0);
+
+    for (tex, expected) in [
+        (&tex2, [0, 255, 0, 255]),
+        (&tex3, [0, 0, 255, 255]),
+        (&tex1, [255, 0, 0, 255]),
+    ] {
+        host_tex.replace_texture(tex);
+        let work = paint_and_check(expected);
+        assert_eq!(work.gpu_buffer_reallocations, 0);
+        assert_eq!(work.batch_rebuilds, 0);
+        assert_eq!(work.gpu_upload_bytes, 0);
+    }
+}
+
+#[test]
+fn retained_gamma_partial_damage_with_rounded_clip_and_groups_matches_full_frame() {
+    use nana_ui_core::{BackdropFilter, LayoutStyle, OverflowSpec, PaintStyle};
+
+    let (device, queue) = test_device();
+    let format = wgpu::TextureFormat::Bgra8UnormSrgb;
+
+    // Clipped rounded stage frame (matching NanaLive's stage_frame_style)
+    // containing a full-viewport HostTexture, plus a disjoint opacity group,
+    // a corner-overlapping opacity group, and a bottom backdrop-filter panel.
+    let frame_clip_style = LayoutStyle {
+        border_radius: Some(8.0),
+        overflow_x: OverflowSpec::Hidden,
+        overflow_y: OverflowSpec::Hidden,
+        ..Default::default()
+    };
+    let clip_parent = extracted_div(1, &[10], 0.0, 0.0, 64.0, 64.0, frame_clip_style, None);
+    let layer = host_texture_child(10, 1, 0.0, 0.0, 64.0, 64.0, "stage");
+
+    let disjoint_parent = translucent_parent(2, &[20], 44.0, 44.0, 12.0, 12.0, 0.7);
+    let disjoint_child = colored_quad_child(20, 2, 0.0, 0.0, 12.0, 12.0, [0.9, 0.4, 0.1, 1.0]);
+
+    let corner_parent = translucent_parent(3, &[30], 2.0, 2.0, 10.0, 10.0, 0.8);
+    let corner_child = colored_quad_child(30, 3, 0.0, 0.0, 10.0, 10.0, [0.2, 0.7, 0.3, 1.0]);
+
+    let backdrop_style = LayoutStyle {
+        border_radius: Some(4.0),
+        paint_colors: nana_ui_core::PaintColorSlots {
+            background: Some(nana_ui_core::PaintColor::srgb([1.0, 1.0, 1.0, 0.2])),
+            ..Default::default()
+        }
+        .into(),
+        paint: PaintStyle {
+            backdrop_filter: Some(BackdropFilter {
+                blur_radius: 2.0,
+                saturate: 1.0,
+            }),
+            ..Default::default()
+        }
+        .into(),
+        ..Default::default()
+    };
+    let backdrop_node = extracted_div(
+        4,
+        &[],
+        12.0,
+        48.0,
+        20.0,
+        12.0,
+        backdrop_style,
+        Some([1.0, 1.0, 1.0, 0.2]),
+    );
+
+    let mut scene = UiScene::new();
+    scene.apply_delta(
+        [
+            clip_parent,
+            layer,
+            disjoint_parent,
+            disjoint_child,
+            corner_parent,
+            corner_child,
+            backdrop_node,
+        ],
+        [],
+    );
+
+    let make_host_frame = |rects: &[(PhysicalRect, [u8; 4])]| -> wgpu::Texture {
+        let tex = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("retained_partial_host_src"),
+            size: wgpu::Extent3d {
+                width: 64,
+                height: 64,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        let mut pixels = vec![0u8; 64 * 64 * 4];
+        for &(rect, fill) in rects {
+            for y in rect.y..(rect.y + rect.height).min(64) {
+                for x in rect.x..(rect.x + rect.width).min(64) {
+                    let idx = ((y * 64 + x) * 4) as usize;
+                    pixels[idx..idx + 4].copy_from_slice(&fill);
+                }
+            }
+        }
+        queue.write_texture(
+            tex.as_image_copy(),
+            &pixels,
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(64 * 4),
+                rows_per_image: Some(64),
+            },
+            wgpu::Extent3d {
+                width: 64,
+                height: 64,
+                depth_or_array_layers: 1,
+            },
+        );
+        tex
+    };
+
+    let interior_a = PhysicalRect {
+        x: 20,
+        y: 18,
+        width: 12,
+        height: 12,
+    };
+    let interior_b = PhysicalRect {
+        x: 24,
+        y: 22,
+        width: 12,
+        height: 12,
+    };
+    let corner_c = PhysicalRect {
+        x: 0,
+        y: 0,
+        width: 14,
+        height: 14,
+    };
+
+    let tex1 = make_host_frame(&[(interior_a, [220, 40, 60, 255])]);
+    let tex2 = make_host_frame(&[(interior_b, [40, 140, 230, 255])]);
+    let tex3 = make_host_frame(&[
+        (interior_b, [40, 140, 230, 255]),
+        (corner_c, [240, 200, 40, 255]),
+    ]);
+
+    let host_tex = crate::HostTexture::new(&crate::test_gpu::wrap_view(
+        &tex1.create_view(&Default::default()),
+    ));
+    let registry = HostTextureRegistry::new();
+    registry.register_with_damage(
+        "stage",
+        host_tex.clone(),
+        64,
+        64,
+        crate::HostTextureAlphaMode::Premultiplied,
+        None,
+    );
+
+    let viewport = ScenePaintViewport {
+        logical_size: [64.0, 64.0],
+        physical_size: [64, 64],
+        scale_factor: 1.0,
+        scene_origin: [0.0, 0.0],
+        target_origin: [0.0, 0.0],
+        clear_color: [0.0; 4],
+        clear: true,
+    };
+    let gamma_opts = |damage| super::ScenePaintOptions {
+        alpha: crate::AlphaEncoding::Gamma,
+        damage,
+        ..Default::default()
+    };
+
+    let mut painter = SceneWgpuPainter::for_test(format);
+    let (target_tex, target_view) = test_copy_target(&device, format, 64, 64);
+
+    // Frame 1: full Retained Gamma frame.
+    let mut enc = device.create_command_encoder(&Default::default());
+    painter
+        .paint_encoder_with_options(
+            &scene,
+            &mut enc,
+            &target_view,
+            viewport,
+            gamma_opts(None),
+            Some(&registry),
+            None,
+        )
+        .unwrap();
+    assert!(!painter.last_frame_used_partial_damage());
+    queue.submit([enc.finish()]);
+    let mut slot_revs = std::collections::HashMap::new();
+    painter.sync_host_texture_revisions(None, Some(&registry), &mut slot_revs);
+
+    // Frame 2: interior damage (should use SimpleReplace inside fragment_clip_interior and skip disjoint_group + corner_group + backdrop).
+    host_tex.replace_texture(&crate::test_gpu::wrap_view(
+        &tex2.create_view(&Default::default()),
+    ));
+    registry.register_with_damage(
+        "stage",
+        host_tex.clone(),
+        64,
+        64,
+        crate::HostTextureAlphaMode::Premultiplied,
+        Some(crate::gpu_view::union_physical(interior_a, interior_b)),
+    );
+    let dmg2 = painter
+        .host_texture_damage_for_cached_scene(
+            None,
+            &scene,
+            viewport,
+            painter.presentation(),
+            Some(&registry),
+            &mut slot_revs,
+        )
+        .expect("interior cached scene damage");
+    let mut enc = device.create_command_encoder(&Default::default());
+    painter
+        .paint_encoder_with_options(
+            &scene,
+            &mut enc,
+            &target_view,
+            viewport,
+            gamma_opts(Some(dmg2)),
+            Some(&registry),
+            None,
+        )
+        .unwrap();
+    assert!(painter.last_frame_used_partial_damage());
+    assert_eq!(
+        painter.last_gpu_work().unwrap().gpu_upload_bytes,
+        0,
+        "partial frame reused batch with zero uploads"
+    );
+    queue.submit([enc.finish()]);
+
+    // Frame 3: corner-touching damage (uses scissored draw_clear_rect + clipped rounded HostTexture + corner_group composite).
+    host_tex.replace_texture(&crate::test_gpu::wrap_view(
+        &tex3.create_view(&Default::default()),
+    ));
+    registry.register_with_damage(
+        "stage",
+        host_tex,
+        64,
+        64,
+        crate::HostTextureAlphaMode::Premultiplied,
+        Some(corner_c),
+    );
+    let dmg3 = painter
+        .host_texture_damage_for_cached_scene(
+            None,
+            &scene,
+            viewport,
+            painter.presentation(),
+            Some(&registry),
+            &mut slot_revs,
+        )
+        .expect("corner cached scene damage");
+    let mut enc = device.create_command_encoder(&Default::default());
+    painter
+        .paint_encoder_with_options(
+            &scene,
+            &mut enc,
+            &target_view,
+            viewport,
+            gamma_opts(Some(dmg3)),
+            Some(&registry),
+            None,
+        )
+        .unwrap();
+    assert!(painter.last_frame_used_partial_damage());
+    let partial_pixels = readback_rgba(&device, &queue, enc, &target_tex, 64, 64);
+
+    // Reference full-frame Gamma render of Frame 3.
+    let mut ref_painter = SceneWgpuPainter::for_test(format);
+    let (ref_tex, ref_view) = test_copy_target(&device, format, 64, 64);
+    let mut ref_enc = device.create_command_encoder(&Default::default());
+    ref_painter
+        .paint_encoder_with_options(
+            &scene,
+            &mut ref_enc,
+            &ref_view,
+            viewport,
+            gamma_opts(None),
+            Some(&registry),
+            None,
+        )
+        .unwrap();
+    let ref_pixels = readback_rgba(&device, &queue, ref_enc, &ref_tex, 64, 64);
+    assert_eq!(partial_pixels, ref_pixels);
+}
+
+#[test]
 fn url_texture_cache_recovers_after_device_generation_change_without_refetch() {
     use nana_ui_core::{BackgroundImage, BackgroundImageFit, ImageSampling};
     use nana_ui_platform::{FetchError, FetchHost, FetchPolicy, FetchRequest, FetchResponse};

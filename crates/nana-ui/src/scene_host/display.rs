@@ -340,6 +340,7 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
             .program
             .window_event(WindowEvent::ModeChanged { id, mode }, &self.context_for(id));
         self.apply_update(event_loop, update, None);
+        self.sync_window_visibility(event_loop, id);
     }
 
     pub(super) fn sync_display_topology(&mut self, event_loop: &dyn ActiveEventLoop) {

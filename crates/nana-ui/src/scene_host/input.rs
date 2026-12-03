@@ -286,6 +286,10 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
                     _ => nana_diagnostics::metric!(nana_diagnostics::framework::window::RESIZES),
                 }
                 self.sync_window_mode(event_loop, id);
+                self.sync_window_visibility(event_loop, id);
+                if !self.window_contexts.contains_key(&id) {
+                    return;
+                }
                 let geometry_changed = self.sync_geometry(id);
                 // Leaving maximized or fullscreen arrives as a resize.
                 self.conform_content_aspect(event_loop, id);
@@ -344,6 +348,7 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
                 }
                 self.forward_window_event(event_loop, id, &event);
                 self.sync_window_mode(event_loop, id);
+                self.sync_window_visibility(event_loop, id);
             }
             WinitWindowEvent::Focused(focused) => {
                 // Activation raised the window; its underlay goes back under it.
@@ -353,6 +358,7 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
                     self.sync_auxiliaries_of(id);
                     self.refresh_surface_hdr_info(id);
                 }
+                self.sync_window_visibility(event_loop, id);
                 if !*focused {
                     let gesture_was_active = self.forward_gesture_active(id);
                     self.input_mut(id).clear_pointers();

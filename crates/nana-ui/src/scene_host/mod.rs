@@ -171,6 +171,8 @@ struct WindowContext {
     last_presented_at: std::cell::Cell<Option<Instant>>,
     deferred_redraw_at: std::cell::Cell<Option<Instant>>,
     mode: Option<WindowModeState>,
+    control_visible: bool,
+    reported_hidden: bool,
     pending_fullscreen: Option<FullscreenRequest>,
     native_controls_visible: bool,
     native_controls: Option<nana_ui_runtime::StableNodeId>,

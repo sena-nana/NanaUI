@@ -187,6 +187,8 @@ impl WindowSessionBuilder {
         let skip_taskbar_report = windows::descriptor_skip_taskbar(window.as_ref(), &self.settings);
         let monitor = window.current_monitor().map(|monitor| monitor.id());
         let pending_fullscreen = self.settings.fullscreen;
+        let control_visible = self.settings.visible;
+        let reported_hidden = !control_visible || window.is_minimized() == Some(true);
         Ok(WindowContext {
             surface_retry: None,
             surface_generation: 0,
@@ -220,6 +222,8 @@ impl WindowSessionBuilder {
             last_presented_at: std::cell::Cell::new(None),
             deferred_redraw_at: std::cell::Cell::new(None),
             mode: None,
+            control_visible,
+            reported_hidden,
             pending_fullscreen,
             native_controls_visible: true,
             native_controls: None,

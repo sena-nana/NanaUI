@@ -619,6 +619,7 @@ impl PainterCore {
             host_textures: crate::gpu_texture::GpuTextureTarget::default(),
             dest: None,
             painted: None,
+            retained_dest_key: None,
             last_encoded_key: None,
             changing_frame_streak: 0,
             painted_demand: Default::default(),
@@ -733,6 +734,7 @@ struct TargetResources {
     host_textures: crate::gpu_texture::GpuTextureTarget,
     dest: Option<DestTarget>,
     painted: Option<PaintedDest>,
+    retained_dest_key: Option<PaintedDest>,
     last_encoded_key: Option<PaintedDest>,
     changing_frame_streak: u8,
     painted_demand: crate::painted_demand::PaintedChannel,
@@ -831,8 +833,7 @@ struct PreparedBatch {
 
 #[derive(Debug, PartialEq, Eq)]
 struct TextureBindingKey {
-    identity: u64,
-    generation: u64,
+    slot: nana_ui_runtime::TextureSlotName,
     width: u32,
     height: u32,
     alpha: crate::HostTextureAlphaMode,
@@ -1386,23 +1387,41 @@ impl SceneWgpuPainter {
             && batch.image_revision == self.core.image_revision
             && batch.text_placement_epoch == self.core.text.placement_epoch()
             && !state.text.order_settle_due()
-            && batch.max_group_depth == 0
-            && matches!(batch.commands.first(), Some(DrawCommand::HostTexture(_)));
+            && batch.group_slots.iter().all(|slot| {
+                !dest::slot_reads_backdrop(slot) && !dest::blend_clears_outside(slot.mix_blend)
+            });
         let mut total_damage = PhysicalRect {
             x: 0,
             y: 0,
             width: 0,
             height: 0,
         };
+        let mut saw_host_texture = false;
+        let mut group_depth = 0usize;
+        let mut backdrop_indices = Vec::new();
         for command in &batch.commands {
             match command {
-                DrawCommand::Custom { .. }
-                | DrawCommand::Backdrop { .. }
-                | DrawCommand::PathMask { .. }
-                | DrawCommand::PushGroup { .. } => {
+                DrawCommand::PushGroup { .. } => {
+                    group_depth = group_depth.saturating_add(1);
+                }
+                DrawCommand::PopGroup => {
+                    group_depth = group_depth.saturating_sub(1);
+                }
+                DrawCommand::Custom { .. } | DrawCommand::PathMask { .. } => {
                     eligible = false;
                 }
+                DrawCommand::Backdrop { index } => {
+                    if group_depth > 0 {
+                        eligible = false;
+                    } else {
+                        backdrop_indices.push(*index);
+                    }
+                }
                 DrawCommand::HostTexture(prepared) => {
+                    saw_host_texture = true;
+                    if group_depth > 0 {
+                        eligible = false;
+                    }
                     let prev_rev = last_slot_revs
                         .get(&prepared.slot_name)
                         .copied()
@@ -1433,7 +1452,34 @@ impl SceneWgpuPainter {
                 _ => {}
             }
         }
-        eligible.then_some(total_damage)
+        if !eligible || !saw_host_texture {
+            return None;
+        }
+        if !backdrop_indices.is_empty() && total_damage.width > 0 && total_damage.height > 0 {
+            let dest_physical = batch.key.size;
+            loop {
+                let mut grew = false;
+                for &bidx in &backdrop_indices {
+                    let Some(request) = BackdropPipeline::request(&state.backdrop, bidx) else {
+                        return None;
+                    };
+                    let sample_rect = request.padded_sample_rect(dest_physical);
+                    let overlap = crate::gpu_view::intersect_physical(total_damage, sample_rect);
+                    if overlap.width > 0 && overlap.height > 0 {
+                        let dest_rect = request.dest_physical_rect(dest_physical);
+                        let merged = crate::gpu_view::union_physical(total_damage, dest_rect);
+                        if merged != total_damage {
+                            total_damage = merged;
+                            grew = true;
+                        }
+                    }
+                }
+                if !grew {
+                    break;
+                }
+            }
+        }
+        Some(total_damage)
     }
 
     /// Records the current `damage_rev` for each `HostTexture` in `target_id`'s
@@ -1809,6 +1855,7 @@ impl SceneWgpuPainter {
         if target_res.image_revision != core.image_revision {
             target_res.image_revision = core.image_revision;
             target_res.painted = None;
+            target_res.retained_dest_key = None;
             target_res.last_encoded_key = None;
             target_res.changing_frame_streak = 0;
             target_res.quads.invalidate_image_bindings();
@@ -1818,6 +1865,7 @@ impl SceneWgpuPainter {
         if target_res.material_revision != core.material_revision {
             target_res.material_revision = core.material_revision;
             target_res.painted = None;
+            target_res.retained_dest_key = None;
             target_res.last_encoded_key = None;
             target_res.changing_frame_streak = 0;
             target_res.prepared_batch = None;
@@ -1827,6 +1875,7 @@ impl SceneWgpuPainter {
         if egress_of(core.fetch_host.as_ref()) != egress_of(target_res.bound_fetch_host.as_ref()) {
             target_res.bound_fetch_host = core.fetch_host.clone();
             target_res.painted = None;
+            target_res.retained_dest_key = None;
             target_res.last_encoded_key = None;
             target_res.changing_frame_streak = 0;
             target_res.prepared_batch = None;
@@ -1848,6 +1897,7 @@ impl SceneWgpuPainter {
             core.last_gpu_timings = None;
             core.last_dest_pass_counts = None;
             target_res.painted = None;
+            target_res.retained_dest_key = None;
             target_res.last_encoded_key = None;
             target_res.changing_frame_streak = 0;
             // Nothing of this target is visible: withdraw its demand.
@@ -1944,6 +1994,7 @@ impl SceneWgpuPainter {
                 blit_origin[1],
                 viewport.physical_size,
                 viewport.clear.then_some(surface_clear),
+                None,
                 options.alpha,
                 Some(&gpu_work),
                 &mut dest_passes,
@@ -1972,6 +2023,19 @@ impl SceneWgpuPainter {
         });
         if reused {
             target_res.text.note_reused_frame();
+            if let Some(batch) = target_res.prepared_batch.as_ref() {
+                for command in &batch.commands {
+                    if let DrawCommand::HostTexture(prepared) = command {
+                        core.host_textures.refresh_binding(
+                            &mut target_res.host_textures,
+                            prepared,
+                            &core.url_cache,
+                            &core.device,
+                            host_textures,
+                        );
+                    }
+                }
+            }
         }
         let scratch = &mut core.encode_scratch;
         let (batch, gpu_upload) = if reused {
@@ -3262,15 +3326,15 @@ impl SceneWgpuPainter {
             Some(&gpu_work),
             Some(encoder),
         );
-        if routing == SurfaceRouting::Direct {
-            if gpu_interleaved {
+        let compute_active_damage =
+            |load_color: wgpu::Color, allow_clear_quad: bool| -> Option<PhysicalRect> {
                 let full_rect = PhysicalRect {
                     x: 0,
                     y: 0,
                     width: dest_physical[0],
                     height: dest_physical[1],
                 };
-                let active_damage = requested_damage.and_then(|rect| {
+                requested_damage.and_then(|rect| {
                     let clamped = crate::gpu_view::intersect_physical(rect, full_rect);
                     let total_px = u64::from(dest_physical[0]) * u64::from(dest_physical[1]);
                     let dirty_px = u64::from(clamped.width) * u64::from(clamped.height);
@@ -3283,20 +3347,49 @@ impl SceneWgpuPainter {
                             DrawCommand::Custom { .. } | DrawCommand::PathMask { .. }
                         )
                     });
+                    let no_clearing_group = !active_batch
+                        .group_slots
+                        .iter()
+                        .any(|slot| dest::blend_clears_outside(slot.mix_blend));
                     let leading_host_replaces = matches!(
                         active_batch.commands.first(),
                         Some(DrawCommand::HostTexture(prepared))
-                            if prepared.can_replace_clear_in(clamped, surface_clear)
+                            if prepared.can_replace_clear_in(clamped, load_color)
                     );
                     (fits_area
-                        && active_batch.max_group_depth == 0
-                        && !has_backdrop
                         && !has_reading_blend
+                        && no_clearing_group
                         && viewport.clear
                         && supported_commands
-                        && leading_host_replaces)
+                        && (allow_clear_quad || leading_host_replaces))
                         .then_some(clamped)
-                });
+                })
+            };
+        if routing == SurfaceRouting::Direct {
+            if gpu_interleaved {
+                let active_damage = compute_active_damage(surface_clear, true);
+                if let Some(dmg) = active_damage {
+                    let needs_clear_rect = !matches!(
+                        active_batch.commands.first(),
+                        Some(DrawCommand::HostTexture(prepared))
+                            if prepared.can_replace_clear_in(dmg, surface_clear)
+                    );
+                    if needs_clear_rect {
+                        core.host_textures.prepare_clear_rect(
+                            &mut target_res.host_textures,
+                            &core.device,
+                            &core.queue,
+                            dest_physical,
+                            [
+                                surface_clear.r as f32,
+                                surface_clear.g as f32,
+                                surface_clear.b as f32,
+                                surface_clear.a as f32,
+                            ],
+                            Some(&gpu_work),
+                        );
+                    }
+                }
                 core.last_frame_used_partial_damage = active_damage.is_some();
                 let dest = (active_batch.max_group_depth > 0)
                     .then(|| target_res.dest.as_ref().expect("dest target"));
@@ -3379,7 +3472,42 @@ impl SceneWgpuPainter {
             }
         } else {
             let dest = target_res.dest.as_ref().expect("dest target");
+            let mut retained_partial_damage = None;
             if gpu_interleaved {
+                let can_partial_retained = reused
+                    && target_res.retained_dest_key == Some(painted)
+                    && dest.has_color()
+                    && dest.width == dest_physical[0]
+                    && dest.height == dest_physical[1]
+                    && blit_origin == [0.0, 0.0]
+                    && dest_physical == viewport.physical_size
+                    && matches!(prefix, PrefixUse::Paint);
+                if can_partial_retained {
+                    retained_partial_damage = compute_active_damage(clear, true);
+                    if let Some(dmg) = retained_partial_damage {
+                        let needs_clear_rect = !matches!(
+                            active_batch.commands.first(),
+                            Some(DrawCommand::HostTexture(prepared))
+                                if prepared.can_replace_clear_in(dmg, clear)
+                        );
+                        if needs_clear_rect {
+                            core.host_textures.prepare_clear_rect(
+                                &mut target_res.host_textures,
+                                &core.device,
+                                &core.queue,
+                                dest_physical,
+                                [
+                                    clear.r as f32,
+                                    clear.g as f32,
+                                    clear.b as f32,
+                                    clear.a as f32,
+                                ],
+                                Some(&gpu_work),
+                            );
+                        }
+                    }
+                }
+                core.last_frame_used_partial_damage = retained_partial_damage.is_some();
                 let mut ordered = EncodeOrdered {
                     quads: &core.quads,
                     quad_target: &target_res.quads,
@@ -3440,7 +3568,7 @@ impl SceneWgpuPainter {
                     load,
                     rest,
                     &mut dest_passes,
-                    None,
+                    retained_partial_damage,
                 );
             } else if let PrefixUse::Restore(PrefixSplit::Geometry) = prefix {
                 dest.restore_prefix(encoder, &mut dest_passes);
@@ -3500,6 +3628,7 @@ impl SceneWgpuPainter {
                 blit_origin[1],
                 viewport.physical_size,
                 viewport.clear.then_some(surface_clear),
+                retained_partial_damage,
                 options.alpha,
                 Some(&gpu_work),
                 &mut dest_passes,
@@ -3538,6 +3667,8 @@ impl SceneWgpuPainter {
         target_res.painted =
             (routing == SurfaceRouting::Retained && !has_external_pixels && !gpu_motion_live)
                 .then_some(painted);
+        target_res.retained_dest_key =
+            (routing == SurfaceRouting::Retained && !gpu_motion_live).then_some(painted);
         if !reused && resolved.cacheable {
             let slot = target_res
                 .prepared_batch
@@ -4555,6 +4686,35 @@ fn encode_ordered(
     while index < commands.len() {
         match &commands[index] {
             DrawCommand::PushGroup { layer, slot } => {
+                if stack.is_empty()
+                    && let Some(dmg) = partial_damage
+                    && pipelines.group_extents_exact
+                    && !dest
+                        .expect("dest target present for groups")
+                        .clears_outside(*slot)
+                {
+                    let disjoint = match pipelines.group_extents.get(*slot as usize) {
+                        Some(GroupExtent::Empty) => true,
+                        Some(GroupExtent::Rect(rect)) => {
+                            let hit = intersect_physical(*rect, dmg);
+                            hit.width == 0 || hit.height == 0
+                        }
+                        Some(GroupExtent::All) | None => false,
+                    };
+                    if disjoint {
+                        let mut nested = 1usize;
+                        index += 1;
+                        while index < commands.len() && nested > 0 {
+                            match &commands[index] {
+                                DrawCommand::PushGroup { .. } => nested += 1,
+                                DrawCommand::PopGroup => nested -= 1,
+                                _ => {}
+                            }
+                            index += 1;
+                        }
+                        continue;
+                    }
+                }
                 if *layer >= layer_ready.len() {
                     layer_ready.resize(*layer + 1, false);
                 }
@@ -4626,6 +4786,14 @@ fn encode_ordered(
                     }
                     area = Some(region);
                 }
+                if let Some(dmg) = partial_damage.filter(|_| stack.is_empty()) {
+                    let clipped = intersect_physical(area.unwrap_or(whole), dmg);
+                    if clipped.width == 0 || clipped.height == 0 {
+                        index += 1;
+                        continue;
+                    }
+                    area = Some(clipped);
+                }
                 if let Some(region) = area.filter(|_| reads_backdrop) {
                     let group_dest = dest.expect("dest target present for reading blend");
                     // The blend reads what it lands on: bring the parent up
@@ -4644,12 +4812,14 @@ fn encode_ordered(
                                 restore_dest_viewport(&mut pass, dest_physical);
                             }
                         }
-                        None => ensure_backdrop_target_ready(
+                        None => ensure_root_partial_clear(
+                            pipelines,
                             root_view,
                             encoder,
                             dest_physical,
                             &mut dest_load,
                             dest_passes,
+                            partial_damage,
                         ),
                     }
                     group_dest.copy_backdrop(encoder, parent, region);
@@ -4661,6 +4831,15 @@ fn encode_ordered(
                         group_dest.begin_group_pass(encoder, parent.layer, load, dest_passes)
                     }
                     None => {
+                        ensure_root_partial_clear(
+                            pipelines,
+                            root_view,
+                            encoder,
+                            dest_physical,
+                            &mut dest_load,
+                            dest_passes,
+                            partial_damage,
+                        );
                         let pass = DestTarget::begin_color_pass_on_view(
                             encoder,
                             root_view,
@@ -4697,13 +4876,27 @@ fn encode_ordered(
                         index += 1;
                         continue;
                     };
+                    if let Some(dmg) = partial_damage.filter(|_| stack.is_empty()) {
+                        let dest_hit =
+                            intersect_physical(request.dest_physical_rect(dest_physical), dmg);
+                        let sample_hit =
+                            intersect_physical(request.padded_sample_rect(dest_physical), dmg);
+                        if (dest_hit.width == 0 || dest_hit.height == 0)
+                            && (sample_hit.width == 0 || sample_hit.height == 0)
+                        {
+                            index += 1;
+                            continue;
+                        }
+                    }
                     let backdrop_dest = dest.expect("dest target present for backdrop");
-                    ensure_backdrop_target_ready(
+                    ensure_root_partial_clear(
+                        pipelines,
                         root_view,
                         encoder,
                         dest_physical,
                         &mut dest_load,
                         dest_passes,
+                        partial_damage,
                     );
                     pipelines.backdrop.encode(
                         pipelines.backdrop_target,
@@ -4716,6 +4909,7 @@ fn encode_ordered(
                         pipelines.quad_target.paint_buffer(),
                         Some(pipelines.gpu_work),
                         &mut dest_passes.backdrop,
+                        partial_damage.filter(|_| stack.is_empty()),
                     );
                     dest_load = wgpu::LoadOp::Load;
                     index += 1;
@@ -4731,24 +4925,30 @@ fn encode_ordered(
                                 if prepared.can_replace_clear_in(*damage, *load_color)
                         )
                 });
-                let pass_load = if partial_first_replace.is_some() {
-                    replaced_first_clear = true;
-                    wgpu::LoadOp::Load
-                } else if stack.is_empty()
-                    && let wgpu::LoadOp::Clear(load_color) = dest_load
-                    && let DrawCommand::HostTexture(prepared) = &commands[index]
-                    && prepared.can_replace_clear(dest_physical, load_color)
-                {
-                    replaced_first_clear = true;
-                    // SAFETY: `commands[index]` is a full-viewport `BlendState::REPLACE`
-                    // `HostTexture` whose fragment shader overwrites every pixel of `root_view`.
-                    unsafe { wgpu::LoadOp::DontCare(wgpu::LoadOpDontCare::enabled()) }
-                } else {
-                    match stack.last() {
-                        Some(frame) => group_layer_load(layer_ready, frame.layer),
-                        None => dest_load,
-                    }
-                };
+                let needs_partial_clear_quad = partial_damage.filter(|_| {
+                    stack.is_empty()
+                        && matches!(dest_load, wgpu::LoadOp::Clear(_))
+                        && partial_first_replace.is_none()
+                });
+                let pass_load =
+                    if partial_first_replace.is_some() || needs_partial_clear_quad.is_some() {
+                        replaced_first_clear = partial_first_replace.is_some();
+                        wgpu::LoadOp::Load
+                    } else if stack.is_empty()
+                        && let wgpu::LoadOp::Clear(load_color) = dest_load
+                        && let DrawCommand::HostTexture(prepared) = &commands[index]
+                        && prepared.can_replace_clear(dest_physical, load_color)
+                    {
+                        replaced_first_clear = true;
+                        // SAFETY: `commands[index]` is a full-viewport `BlendState::REPLACE`
+                        // `HostTexture` whose fragment shader overwrites every pixel of `root_view`.
+                        unsafe { wgpu::LoadOp::DontCare(wgpu::LoadOpDontCare::enabled()) }
+                    } else {
+                        match stack.last() {
+                            Some(frame) => group_layer_load(layer_ready, frame.layer),
+                            None => dest_load,
+                        }
+                    };
                 let mut pass = match stack.last() {
                     Some(frame) => dest
                         .expect("dest target present for groups")
@@ -4765,6 +4965,17 @@ fn encode_ordered(
                     }
                 };
                 restore_dest_viewport(&mut pass, dest_physical);
+                if let Some(dmg) = needs_partial_clear_quad {
+                    pipelines.host_textures.draw_clear_rect(
+                        pipelines.host_texture_target,
+                        &mut pass,
+                        dest_physical,
+                        dmg,
+                        Some(pipelines.motion),
+                        Some(pipelines.gpu_work),
+                    );
+                    restore_dest_viewport(&mut pass, dest_physical);
+                }
                 if replaced_first_clear && let DrawCommand::HostTexture(prepared) = &commands[index]
                 {
                     if let Some(dmg) = partial_first_replace {
@@ -4790,7 +5001,8 @@ fn encode_ordered(
                     restore_dest_viewport(&mut pass, dest_physical);
                     index += 1;
                 }
-                let clip_scissor = |scissor: PhysicalRect| match partial_damage {
+                let root_partial_damage = partial_damage.filter(|_| stack.is_empty());
+                let clip_scissor = |scissor: PhysicalRect| match root_partial_damage {
                     Some(dmg) => crate::gpu_view::intersect_physical(scissor, dmg),
                     None => scissor,
                 };
@@ -4913,7 +5125,7 @@ fn encode_ordered(
                             }
                         }
                         DrawCommand::HostTexture(prepared) => {
-                            if let Some(dmg) = partial_damage {
+                            if let Some(dmg) = root_partial_damage {
                                 pipelines.host_textures.draw_clipped(
                                     pipelines.host_texture_target,
                                     prepared,
@@ -5018,12 +5230,14 @@ fn encode_ordered(
     }
     // Every command may have been an empty group, skipped: the dest still
     // owes its clear.
-    ensure_backdrop_target_ready(
+    ensure_root_partial_clear(
+        pipelines,
         root_view,
         encoder,
         dest_physical,
         &mut dest_load,
         dest_passes,
+        partial_damage,
     );
 }
 
@@ -5114,18 +5328,39 @@ fn restore_dest_viewport(pass: &mut wgpu::RenderPass<'_>, dest_physical: [u32; 2
     );
 }
 
-fn ensure_backdrop_target_ready(
+fn ensure_root_partial_clear(
+    pipelines: &EncodeOrdered<'_>,
     root_view: &wgpu::TextureView,
     encoder: &mut wgpu::CommandEncoder,
     dest_physical: [u32; 2],
     dest_load: &mut wgpu::LoadOp<wgpu::Color>,
     dest_passes: &mut DestPassCounts,
+    partial_damage: Option<PhysicalRect>,
 ) {
     if matches!(*dest_load, wgpu::LoadOp::Clear(_)) {
-        let mut pass =
-            DestTarget::begin_color_pass_on_view(encoder, root_view, *dest_load, dest_passes);
-        restore_dest_viewport(&mut pass, dest_physical);
-        drop(pass);
+        if let Some(dmg) = partial_damage {
+            let mut pass = DestTarget::begin_color_pass_on_view(
+                encoder,
+                root_view,
+                wgpu::LoadOp::Load,
+                dest_passes,
+            );
+            restore_dest_viewport(&mut pass, dest_physical);
+            pipelines.host_textures.draw_clear_rect(
+                pipelines.host_texture_target,
+                &mut pass,
+                dest_physical,
+                dmg,
+                Some(pipelines.motion),
+                Some(pipelines.gpu_work),
+            );
+            drop(pass);
+        } else {
+            let mut pass =
+                DestTarget::begin_color_pass_on_view(encoder, root_view, *dest_load, dest_passes);
+            restore_dest_viewport(&mut pass, dest_physical);
+            drop(pass);
+        }
         *dest_load = wgpu::LoadOp::Load;
     }
 }

@@ -9,6 +9,7 @@ use super::{
     AlphaEncoding, ScenePresentationColorSpace, ScenePresentationParameters,
     ScenePresentationProfile,
 };
+use crate::geometry::PhysicalRect;
 use crate::gpu_work::ManagedBuffer;
 
 #[allow(clippy::too_many_arguments)]
@@ -721,6 +722,7 @@ pub(super) struct DestTarget {
     group_sampler: wgpu::Sampler,
     group_uniforms: ManagedBuffer,
     group_uniform_slots: u64,
+    group_uniform_bytes: Vec<[u8; GROUP_UNIFORM_SIZE as usize]>,
     group_uniform_idle_frames: u32,
     slot_blend: Vec<u32>,
     policy: nana_gpu::GpuDeviceState,
@@ -1341,6 +1343,7 @@ impl DestTarget {
             group_sampler,
             group_uniforms,
             group_uniform_slots: GROUP_UNIFORM_SLOTS,
+            group_uniform_bytes: Vec::new(),
             group_uniform_idle_frames: 0,
             slot_blend: Vec::new(),
             policy: policy.clone(),
@@ -1549,13 +1552,22 @@ impl DestTarget {
         }
         for (index, slot) in slots.iter().enumerate() {
             let bytes = pack_group_slot(slot, corner_exponent);
+            if self.group_uniform_bytes.get(index) == Some(&bytes) {
+                continue;
+            }
             let offset = index as u64 * GROUP_UNIFORM_STRIDE;
             if let Some(work) = gpu_work {
                 work.write_buffer(queue, &self.group_uniforms, offset, &bytes);
             } else {
                 queue.write_buffer(&self.group_uniforms, offset, &bytes);
             }
+            if index < self.group_uniform_bytes.len() {
+                self.group_uniform_bytes[index] = bytes;
+            } else {
+                self.group_uniform_bytes.push(bytes);
+            }
         }
+        self.group_uniform_bytes.truncate(slots.len());
         self.slot_blend = slots.iter().map(|slot| slot.mix_blend).collect();
         let has_reading_blend = self
             .slot_blend
@@ -1751,6 +1763,7 @@ impl DestTarget {
                 }));
         }
         self.group_uniform_slots = slots;
+        self.group_uniform_bytes.clear();
         // Only the bind groups reference `group_uniforms`. Recreating the layer
         // textures here would throw away full dest-sized attachments that the
         // resize does not touch.
@@ -1946,11 +1959,58 @@ impl DestTarget {
         dest_y: f32,
         window: [u32; 2],
         clear_window: Option<wgpu::Color>,
+        scissor: Option<PhysicalRect>,
         encoding: AlphaEncoding,
         gpu_work: Option<&crate::gpu_work::GpuWorkSink>,
         counts: &mut DestPassCounts,
     ) {
+        let x = dest_x.max(0.0);
+        let y = dest_y.max(0.0);
+        let max_w = window[0] as f32 - x;
+        let max_h = window[1] as f32 - y;
+        if max_w < 1.0 || max_h < 1.0 {
+            if let Some(clear) = clear_window.filter(|_| scissor.is_none()) {
+                counts.blit = counts.blit.saturating_add(1);
+                let _ = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("nana-ui.scene.dest.blit"),
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: target,
+                        depth_slice: None,
+                        resolve_target: None,
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(clear),
+                            store: wgpu::StoreOp::Store,
+                        },
+                    })],
+                    depth_stencil_attachment: None,
+                    timestamp_writes: None,
+                    occlusion_query_set: None,
+                    multiview_mask: None,
+                });
+            }
+            return;
+        }
+        let vp_w = (self.width as f32).min(max_w);
+        let vp_h = (self.height as f32).min(max_h);
+        let clipped_scissor = scissor.map(|rect| {
+            let vp_rect = PhysicalRect {
+                x: x.floor() as u32,
+                y: y.floor() as u32,
+                width: vp_w.floor() as u32,
+                height: vp_h.floor() as u32,
+            };
+            crate::gpu_view::intersect_physical(rect, vp_rect)
+        });
+        if clipped_scissor.is_some_and(|rect| rect.width == 0 || rect.height == 0) {
+            return;
+        }
         counts.blit = counts.blit.saturating_add(1);
+        let use_replace_pipeline = clear_window.is_some() || clipped_scissor.is_some();
+        let load = if clipped_scissor.is_some() {
+            wgpu::LoadOp::Load
+        } else {
+            clear_window.map_or(wgpu::LoadOp::Load, wgpu::LoadOp::Clear)
+        };
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("nana-ui.scene.dest.blit"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -1958,7 +2018,7 @@ impl DestTarget {
                 depth_slice: None,
                 resolve_target: None,
                 ops: wgpu::Operations {
-                    load: clear_window.map_or(wgpu::LoadOp::Load, wgpu::LoadOp::Clear),
+                    load,
                     store: wgpu::StoreOp::Store,
                 },
             })],
@@ -1967,28 +2027,17 @@ impl DestTarget {
             occlusion_query_set: None,
             multiview_mask: None,
         });
-        let x = dest_x.max(0.0);
-        let y = dest_y.max(0.0);
-        let max_w = window[0] as f32 - x;
-        let max_h = window[1] as f32 - y;
-        if max_w < 1.0 || max_h < 1.0 {
-            return;
+        pass.set_viewport(x, y, vp_w, vp_h, 0.0, 1.0);
+        if let Some(rect) = clipped_scissor {
+            pass.set_scissor_rect(rect.x, rect.y, rect.width, rect.height);
         }
-        pass.set_viewport(
-            x,
-            y,
-            (self.width as f32).min(max_w),
-            (self.height as f32).min(max_h),
-            0.0,
-            1.0,
-        );
-        let pipeline = match (encoding, clear_window.is_some()) {
+        let pipeline = match (encoding, use_replace_pipeline) {
             (AlphaEncoding::Gamma, true) => self.blit_clear_gamma_pipeline.as_ref(),
             (AlphaEncoding::Linear, true) => self.blit_clear_presentation_pipeline.as_ref(),
             (AlphaEncoding::Gamma, false) => self.blit_gamma_pipeline.as_ref(),
             (AlphaEncoding::Linear, false) => self.blit_presentation_pipeline.as_ref(),
         };
-        let fallback = if clear_window.is_some() {
+        let fallback = if use_replace_pipeline {
             &self.blit_clear_pipeline
         } else {
             &self.blit_pipeline

@@ -6,6 +6,7 @@ use std::{
     },
 };
 
+use bytemuck::Zeroable as _;
 use nana_gpu::{
     __framework, DeviceGeneration, GpuContext, GpuTexture, LogicalBinding, LogicalBindingType,
     ResourceTable, ShaderStage,
@@ -487,6 +488,7 @@ struct HostTextureSnapshot {
     generation: u64,
     instance_identity: u64,
     view: wgpu::TextureView,
+    gpu_texture: nana_gpu::__framework::GpuTextureWeak,
     lifetime: Option<HostTextureLifetime>,
 }
 
@@ -679,6 +681,7 @@ impl HostTexture {
             generation,
             instance_identity: self.state.instance_identity,
             view: __framework::texture_view(&texture.texture).clone(),
+            gpu_texture: __framework::texture_weak(&texture.texture),
             lifetime: texture.lifetime,
         }
     }
@@ -1530,57 +1533,35 @@ impl GpuTexturePrimitive {
             clear_premul,
         );
         let uniform_bytes = bytemuck::bytes_of(&layer_uniform_value);
+        let mask_view = mask_url
+            .as_deref()
+            .and_then(|url| url_cache.get(url))
+            .and_then(Option::as_ref)
+            .map(|cached| &cached.view)
+            .unwrap_or(&pipeline.mask_fallback);
 
         if needs_rebind {
-            let mask_view = mask_url
-                .as_deref()
-                .and_then(|url| url_cache.get(url))
-                .and_then(Option::as_ref)
-                .map(|cached| &cached.view)
-                .unwrap_or(&pipeline.mask_fallback);
-            let sampler = match self.layer.sampling {
-                nana_ui_core::ImageSampling::Resample => &pipeline.sampler,
-                nana_ui_core::ImageSampling::Mipmap => &pipeline.mip_sampler,
-                nana_ui_core::ImageSampling::Nearest => &pipeline.nearest_sampler,
-            };
+            let sampler = pipeline.sampler_for(self.layer.sampling);
             let layout = &pipeline.bind_group_layout;
             if let Some(prepared) = target.textures.get_mut(&key) {
-                if let Some(work) = gpu_work {
-                    work.write_buffer(queue, &prepared.layer_uniform, 0, uniform_bytes);
-                } else {
-                    queue.write_buffer(&prepared.layer_uniform, 0, uniform_bytes);
+                if prepared.uniform_bytes.as_slice() != uniform_bytes {
+                    if let Some(work) = gpu_work {
+                        work.write_buffer(queue, &prepared.layer_uniform, 0, uniform_bytes);
+                    } else {
+                        queue.write_buffer(&prepared.layer_uniform, 0, uniform_bytes);
+                    }
+                    prepared.uniform_bytes.copy_from_slice(uniform_bytes);
                 }
-                prepared.instance_identity = texture.instance_identity;
-                prepared.generation = texture.generation;
-                prepared.bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-                    label: Some("nana-ui host texture bind group"),
-                    layout,
-                    entries: &[
-                        wgpu::BindGroupEntry {
-                            binding: 0,
-                            resource: wgpu::BindingResource::TextureView(&texture.view),
-                        },
-                        wgpu::BindGroupEntry {
-                            binding: 1,
-                            resource: wgpu::BindingResource::Sampler(sampler),
-                        },
-                        wgpu::BindGroupEntry {
-                            binding: 2,
-                            resource: prepared.layer_uniform.as_entire_binding(),
-                        },
-                        wgpu::BindGroupEntry {
-                            binding: 3,
-                            resource: wgpu::BindingResource::TextureView(mask_view),
-                        },
-                    ],
-                });
+                if mask_changed {
+                    prepared.bind_group_ring.clear();
+                    prepared.mask_url = mask_url;
+                    prepared.sampling = self.layer.sampling;
+                }
+                prepared.bind_to_snapshot(device, layout, sampler, mask_view, &texture);
                 prepared.slot = slot;
                 prepared.viewport = viewport_rect;
                 prepared.clip = clip;
-                prepared.mask_url = mask_url;
-                prepared.sampling = self.layer.sampling;
                 prepared.used = true;
-                prepared.lifetime = texture.lifetime;
             } else {
                 let layer_uniform = device.create_buffer(&wgpu::BufferDescriptor {
                     label: Some("nana-ui host texture layer uniform"),
@@ -1594,40 +1575,32 @@ impl GpuTexturePrimitive {
                 } else {
                     queue.write_buffer(&layer_uniform, 0, uniform_bytes);
                 }
-                let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-                    label: Some("nana-ui host texture bind group"),
-                    layout: &pipeline.bind_group_layout,
-                    entries: &[
-                        wgpu::BindGroupEntry {
-                            binding: 0,
-                            resource: wgpu::BindingResource::TextureView(&texture.view),
-                        },
-                        wgpu::BindGroupEntry {
-                            binding: 1,
-                            resource: wgpu::BindingResource::Sampler(
-                                pipeline.sampler_for(self.layer.sampling),
-                            ),
-                        },
-                        wgpu::BindGroupEntry {
-                            binding: 2,
-                            resource: layer_uniform.as_entire_binding(),
-                        },
-                        wgpu::BindGroupEntry {
-                            binding: 3,
-                            resource: wgpu::BindingResource::TextureView(mask_view),
-                        },
-                    ],
-                });
+                let bind_group = build_host_bind_group(
+                    device,
+                    layout,
+                    sampler,
+                    &layer_uniform,
+                    &texture.view,
+                    mask_view,
+                );
+                let mut stored_uniform = [0u8; std::mem::size_of::<LayerUniform>()];
+                stored_uniform.copy_from_slice(uniform_bytes);
+                let bind_group_ring = vec![CachedBindGroup {
+                    gpu_texture: texture.gpu_texture.clone(),
+                    bind_group: bind_group.clone(),
+                }];
                 target.textures.insert(
                     key,
                     PreparedTexture {
                         instance_identity: texture.instance_identity,
                         generation: texture.generation,
                         bind_group,
+                        bind_group_ring,
                         slot,
                         viewport: viewport_rect,
                         clip,
                         layer_uniform,
+                        uniform_bytes: stored_uniform,
                         mask_url,
                         sampling: self.layer.sampling,
                         used: true,
@@ -1636,15 +1609,154 @@ impl GpuTexturePrimitive {
                 );
             }
         } else if let Some(prepared) = target.textures.get_mut(&key) {
-            if let Some(work) = gpu_work {
-                work.write_buffer(queue, &prepared.layer_uniform, 0, uniform_bytes);
-            } else {
-                queue.write_buffer(&prepared.layer_uniform, 0, uniform_bytes);
+            if prepared.uniform_bytes.as_slice() != uniform_bytes {
+                if let Some(work) = gpu_work {
+                    work.write_buffer(queue, &prepared.layer_uniform, 0, uniform_bytes);
+                } else {
+                    queue.write_buffer(&prepared.layer_uniform, 0, uniform_bytes);
+                }
+                prepared.uniform_bytes.copy_from_slice(uniform_bytes);
             }
             prepared.slot = slot;
             prepared.viewport = viewport_rect;
             prepared.clip = clip;
             prepared.used = true;
+        }
+    }
+
+    pub(crate) fn refresh_binding(
+        &self,
+        pipeline: &GpuTexturePipeline,
+        target: &mut GpuTextureTarget,
+        url_cache: &UrlTextureCache,
+        device: &wgpu::Device,
+        latest: &HostTexture,
+    ) {
+        let key = TextureKey::new(self.presentation, self.layer.texture.id());
+        let Some(prepared) = target.textures.get_mut(&key) else {
+            return;
+        };
+        let snapshot = latest.snapshot();
+        prepared.used = true;
+        if prepared.instance_identity == snapshot.instance_identity
+            && prepared.generation == snapshot.generation
+        {
+            prepared.lifetime = snapshot.lifetime;
+            return;
+        }
+        let mask_view = prepared
+            .mask_url
+            .as_deref()
+            .and_then(|url| url_cache.get(url))
+            .and_then(Option::as_ref)
+            .map(|cached| &cached.view)
+            .unwrap_or(&pipeline.mask_fallback);
+        let sampler = pipeline.sampler_for(prepared.sampling);
+        prepared.bind_to_snapshot(
+            device,
+            &pipeline.bind_group_layout,
+            sampler,
+            mask_view,
+            &snapshot,
+        );
+    }
+
+    pub(crate) fn prepare_clear_rect(
+        pipeline: &GpuTexturePipeline,
+        target: &mut GpuTextureTarget,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        dest_size: [u32; 2],
+        clear_premul: [f32; 4],
+        gpu_work: Option<&crate::gpu_work::GpuWorkSink>,
+    ) {
+        let mut uniform = LayerUniform::zeroed();
+        uniform.params = [
+            0.0,
+            2.0,
+            dest_size[0].max(1) as f32,
+            dest_size[1].max(1) as f32,
+        ];
+        uniform.source = [
+            0.0,
+            1.0,
+            dest_size[0].max(1) as f32,
+            dest_size[1].max(1) as f32,
+        ];
+        uniform.affine = [1.0, 0.0, 0.0, 1.0];
+        uniform.clear_premul = clear_premul;
+        let uniform_bytes = bytemuck::bytes_of(&uniform);
+        if let Some(clear) = target.clear_rect.as_mut() {
+            if clear.uniform_bytes.as_slice() != uniform_bytes {
+                if let Some(work) = gpu_work {
+                    work.write_buffer(queue, &clear.uniform, 0, uniform_bytes);
+                } else {
+                    queue.write_buffer(&clear.uniform, 0, uniform_bytes);
+                }
+                clear.uniform_bytes.copy_from_slice(uniform_bytes);
+            }
+            return;
+        }
+        let uniform_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("nana-ui host texture clear uniform"),
+            size: std::mem::size_of::<LayerUniform>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        if let Some(work) = gpu_work {
+            work.write_buffer(queue, &uniform_buffer, 0, uniform_bytes);
+            work.record_realloc();
+        } else {
+            queue.write_buffer(&uniform_buffer, 0, uniform_bytes);
+        }
+        let bind_group = build_host_bind_group(
+            device,
+            &pipeline.bind_group_layout,
+            &pipeline.nearest_sampler,
+            &uniform_buffer,
+            &pipeline.mask_fallback,
+            &pipeline.mask_fallback,
+        );
+        let mut stored_uniform = [0u8; std::mem::size_of::<LayerUniform>()];
+        stored_uniform.copy_from_slice(uniform_bytes);
+        target.clear_rect = Some(ClearRectResource {
+            uniform: uniform_buffer,
+            uniform_bytes: stored_uniform,
+            bind_group,
+        });
+    }
+
+    pub(crate) fn draw_clear_rect(
+        pipeline: &GpuTexturePipeline,
+        target: &GpuTextureTarget,
+        pass: &mut wgpu::RenderPass<'_>,
+        dest_size: [u32; 2],
+        scissor: PhysicalRect,
+        motion: Option<&wgpu::BindGroup>,
+        gpu_work: Option<&crate::gpu_work::GpuWorkSink>,
+    ) {
+        let Some(clear) = target.clear_rect.as_ref() else {
+            return;
+        };
+        if scissor.width == 0 || scissor.height == 0 {
+            return;
+        }
+        pass.set_viewport(
+            0.0,
+            0.0,
+            dest_size[0].max(1) as f32,
+            dest_size[1].max(1) as f32,
+            0.0,
+            1.0,
+        );
+        pass.set_scissor_rect(scissor.x, scissor.y, scissor.width, scissor.height);
+        pass.set_pipeline(&pipeline.simple_replace_pipeline);
+        pass.set_bind_group(0, &clear.bind_group, &[]);
+        pass.set_bind_group(1, motion.unwrap_or(&pipeline.dummy_motion), &[]);
+        pass.draw(0..6, 0..1);
+        if let Some(work) = gpu_work {
+            work.record_draw_batch();
+            work.record_draw_call();
         }
     }
 
@@ -2019,14 +2131,55 @@ impl GpuTexturePipeline {
     }
 }
 
+const BIND_GROUP_RING_CAPACITY: usize = 4;
+
+struct CachedBindGroup {
+    gpu_texture: nana_gpu::__framework::GpuTextureWeak,
+    bind_group: wgpu::BindGroup,
+}
+
+fn build_host_bind_group(
+    device: &wgpu::Device,
+    layout: &wgpu::BindGroupLayout,
+    sampler: &wgpu::Sampler,
+    layer_uniform: &wgpu::Buffer,
+    texture_view: &wgpu::TextureView,
+    mask_view: &wgpu::TextureView,
+) -> wgpu::BindGroup {
+    device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("nana-ui host texture bind group"),
+        layout,
+        entries: &[
+            wgpu::BindGroupEntry {
+                binding: 0,
+                resource: wgpu::BindingResource::TextureView(texture_view),
+            },
+            wgpu::BindGroupEntry {
+                binding: 1,
+                resource: wgpu::BindingResource::Sampler(sampler),
+            },
+            wgpu::BindGroupEntry {
+                binding: 2,
+                resource: layer_uniform.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 3,
+                resource: wgpu::BindingResource::TextureView(mask_view),
+            },
+        ],
+    })
+}
+
 struct PreparedTexture {
     instance_identity: u64,
     generation: u64,
     bind_group: wgpu::BindGroup,
+    bind_group_ring: Vec<CachedBindGroup>,
     slot: RenderSlot,
     viewport: [f32; 4],
     clip: Option<crate::geometry::PhysicalRect>,
     layer_uniform: wgpu::Buffer,
+    uniform_bytes: [u8; std::mem::size_of::<LayerUniform>()],
     mask_url: Option<String>,
     sampling: nana_ui_core::ImageSampling,
     used: bool,
@@ -2039,6 +2192,48 @@ impl PreparedTexture {
             instance_identity: self.instance_identity,
             generation: self.generation,
         }
+    }
+
+    fn bind_to_snapshot(
+        &mut self,
+        device: &wgpu::Device,
+        layout: &wgpu::BindGroupLayout,
+        sampler: &wgpu::Sampler,
+        mask_view: &wgpu::TextureView,
+        snapshot: &HostTextureSnapshot,
+    ) {
+        self.bind_group_ring
+            .retain(|entry| entry.gpu_texture.is_alive());
+        let gpu_texture_id = snapshot.gpu_texture.identity();
+        if let Some(pos) = self
+            .bind_group_ring
+            .iter()
+            .position(|entry| entry.gpu_texture.identity() == gpu_texture_id)
+        {
+            let entry = self.bind_group_ring.remove(pos);
+            self.bind_group = entry.bind_group.clone();
+            self.bind_group_ring.push(entry);
+        } else {
+            let bind_group = build_host_bind_group(
+                device,
+                layout,
+                sampler,
+                &self.layer_uniform,
+                &snapshot.view,
+                mask_view,
+            );
+            if self.bind_group_ring.len() >= BIND_GROUP_RING_CAPACITY {
+                self.bind_group_ring.remove(0);
+            }
+            self.bind_group = bind_group.clone();
+            self.bind_group_ring.push(CachedBindGroup {
+                gpu_texture: snapshot.gpu_texture.clone(),
+                bind_group,
+            });
+        }
+        self.instance_identity = snapshot.instance_identity;
+        self.generation = snapshot.generation;
+        self.lifetime = snapshot.lifetime.clone();
     }
 }
 
@@ -2938,4 +3133,11 @@ mod tests {
 #[derive(Default)]
 pub(crate) struct GpuTextureTarget {
     textures: HashMap<TextureKey, PreparedTexture>,
+    clear_rect: Option<ClearRectResource>,
+}
+
+struct ClearRectResource {
+    uniform: wgpu::Buffer,
+    uniform_bytes: [u8; std::mem::size_of::<LayerUniform>()],
+    bind_group: wgpu::BindGroup,
 }

@@ -1475,3 +1475,12 @@ fn surface_alpha_encoding_uses_linear_for_opaque_clear_and_gamma_for_translucent
         crate::AlphaEncoding::Gamma
     );
 }
+
+#[test]
+fn effective_window_hidden_tracks_visibility_occlusion_and_minimized() {
+    assert!(!super::windows::effective_window_hidden(true, false, false));
+    assert!(super::windows::effective_window_hidden(false, false, false));
+    assert!(super::windows::effective_window_hidden(true, true, false));
+    assert!(super::windows::effective_window_hidden(true, false, true));
+    assert!(super::windows::effective_window_hidden(true, true, true));
+}
