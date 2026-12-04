@@ -422,6 +422,25 @@ impl UiScene {
         &self.compositor.gpu.descriptors
     }
 
+    /// Whether any compositor motion is advancing or any promoted layer still
+    /// carries an active GPU motion descriptor binding.
+    pub fn compositor_gpu_motion_active(&self) -> bool {
+        self.compositor.motion_live
+            || self.compositor.layers.values().any(|layer| {
+                layer.bindings.iter().any(|binding| {
+                    binding.generation != 0
+                        && self
+                            .compositor
+                            .gpu
+                            .descriptors
+                            .get(binding.index as usize)
+                            .is_some_and(|desc| {
+                                desc.generation == binding.generation && desc.is_live()
+                            })
+                })
+            })
+    }
+
     pub fn motion_gpu_keyframes(&self) -> &[MotionGpuKeyframe] {
         &self.compositor.gpu.keyframes
     }
@@ -528,6 +547,7 @@ impl UiScene {
                 .get(node)
                 .filter(|extracted| extracted.style.box_visible)
         };
+        let motion_live_before = self.compositor.motion_live;
         self.compositor.motion_live = store.overlays().any(|overlay| {
             overlay.track.property.animation_class() == AnimationClass::Compositor
                 && StableNodeId::new(overlay.track.target.get())
@@ -555,13 +575,16 @@ impl UiScene {
             && self.nodes.opacity_motion.is_empty()
             && self.nodes.filter_motion.is_empty()
         {
+            if motion_live_before != self.compositor.motion_live {
+                self.epochs.presentation = self.epochs.presentation.wrapping_add(1);
+            }
             self.present_inline_objects(now);
             self.compositor.last_store_revision = Some(store.compositor_revision());
             return;
         }
 
         let surface_generation = self.compositor.surface_generation;
-        let mut changed = false;
+        let mut changed = motion_live_before != self.compositor.motion_live;
         let mut needs_bounds_refresh = false;
         let mut opacity_groups = NodeSet::default();
         let mut filter_groups = NodeSet::default();
@@ -634,12 +657,13 @@ impl UiScene {
                     || layer.z_index != extracted.z_index;
                 // A filter sample, like an opacity sample, changes the
                 // group's uniform: no geometry, layout or extraction.
+                let bindings_changed = layer.bindings != snapshot.bindings;
                 changed |= projection_changed
                     || layer.opacity != snapshot.opacity
                     || layer.effect != snapshot.effect
                     || layer.motion_streak != snapshot.motion_streak
-                    || layer.bindings != snapshot.bindings;
-                needs_bounds_refresh |= projection_changed;
+                    || bindings_changed;
+                needs_bounds_refresh |= projection_changed || bindings_changed;
                 layer.transform = snapshot.transform;
                 layer.opacity = snapshot.opacity;
                 layer.kind = snapshot.kind;
@@ -1398,7 +1422,14 @@ fn layer_snapshot(
                 eligible_since = Some(eligible_since.map_or(start, |prev| prev.min(start)));
             }
             if !bindings.iter().any(|binding| binding.track_id == track_id) {
-                bindings.push(CompositorMotionBinding::from_track(track_id, descriptors));
+                let advancing = store
+                    .get(track_id)
+                    .is_some_and(|overlay| track_changes_after(&overlay.track, now));
+                let mut binding = CompositorMotionBinding::from_track(track_id, descriptors);
+                if !advancing {
+                    binding.generation = 0;
+                }
+                bindings.push(binding);
             }
             match property {
                 AnimatableProperty::Transform => {
@@ -1448,7 +1479,7 @@ fn layer_snapshot(
         // overlay was standing in for.
         let mut binding = CompositorMotionBinding::from_track(*track_id, descriptors);
         let shows = match store.get(*track_id) {
-            Some(overlay) => evaluate_track(&overlay.track, now).applies,
+            Some(overlay) => track_changes_after(&overlay.track, now),
             None => descriptors
                 .and_then(|store| store.evaluate_track(*track_id, now))
                 .is_some_and(|sample| sample.applies),
@@ -4076,5 +4107,78 @@ mod tests {
             None,
             "backward seek onto active gpu_payload_live must invalidate_full damage_history"
         );
+    }
+
+    #[test]
+    fn settled_forwards_opacity_drops_gpu_motion_and_identity_group() {
+        use nana_ui_core::motion::AnimationFillMode;
+        use nana_ui_runtime::{AnimationId, AnimationSpec, DocumentId, MutationQueue, UiWorld};
+
+        let check = |target_opacity: f32, expect_identity: bool| {
+            let parent = id(1);
+            let child = id(2);
+            let mut world = UiWorld::new();
+            let mut queue = MutationQueue::new();
+            queue.create(parent, DocumentId::new(1).unwrap(), NodeKind::Document);
+            queue.create(
+                child,
+                DocumentId::new(1).unwrap(),
+                NodeKind::Element { tag: "div".into() },
+            );
+            queue.insert(parent, child, None);
+            let mut spec = AnimationSpec::new(
+                AnimationId::new(1).unwrap(),
+                parent,
+                Duration::ZERO,
+                Duration::from_millis(200),
+                Duration::from_millis(16),
+                Easing::Linear,
+            )
+            .with_property(AnimatableProperty::Opacity)
+            .with_range(
+                MotionValue::Scalar(0.0),
+                MotionTo::Value(MotionValue::Scalar(target_opacity)),
+            );
+            spec.playback.fill_mode = AnimationFillMode::Forwards;
+            queue.start_animation(spec);
+            world.commit(queue).unwrap();
+            world.advance_animations(Duration::ZERO);
+
+            let mut scene = UiScene::new();
+            scene.apply_delta(world.extract_nodes(&[parent, child]), []);
+            scene.apply_presentation(
+                world.presentation_store(),
+                Duration::from_millis(100),
+                Some(world.motion_descriptors()),
+            );
+            assert!(scene.compositor_gpu_motion_active());
+            let running_groups = scene.opacity_groups(child);
+            assert_eq!(running_groups.len(), 1);
+            assert_ne!(running_groups[0].opacity_motion_id, 0);
+            assert!(!running_groups[0].is_identity());
+
+            world.advance_animations(Duration::from_millis(200));
+            scene.apply_presentation(
+                world.presentation_store(),
+                Duration::from_millis(200),
+                Some(world.motion_descriptors()),
+            );
+            assert!(
+                !scene.compositor_gpu_motion_active(),
+                "settled forwards opacity must stop GPU motion"
+            );
+            let settled_groups = scene.opacity_groups(child);
+            assert_eq!(settled_groups.len(), 1);
+            assert_eq!(settled_groups[0].opacity_motion_id, 0);
+            assert!(
+                (settled_groups[0].opacity - target_opacity).abs() < 1e-5,
+                "expected settled opacity {target_opacity}, got {}",
+                settled_groups[0].opacity
+            );
+            assert_eq!(settled_groups[0].is_identity(), expect_identity);
+        };
+
+        check(1.0, true);
+        check(0.5, false);
     }
 }

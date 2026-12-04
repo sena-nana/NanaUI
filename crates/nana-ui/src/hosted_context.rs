@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::gpu_adapter::{
     AdapterCapabilitySummary, GpuAdapterChoice, GpuAdapterInfo, GpuAdapterSelection,
-    automatic_adapter_with_capabilities, pick_adapter_with_capabilities,
+    GpuPowerPreference, automatic_adapter_with_capabilities, pick_adapter_with_capabilities,
 };
 use crate::{ResolvedSurfaceProfile, SurfacePresentationPolicy};
 use nana_gpu::{__framework, GpuBackend, GpuContext, GpuDeviceLost, GpuTextureFormat};
@@ -680,6 +680,8 @@ pub struct HostedGpuShared {
     /// The adapter the program asked for, asked for again by a replacement
     /// device.
     choice: GpuAdapterChoice,
+    /// Power preference for automatic adapter selection, reused on recovery.
+    power_preference: GpuPowerPreference,
     /// The process's backend policy, which a replacement device follows too.
     backend_policy: crate::GpuBackendPolicy,
     /// What was found and chosen when this device was created.
@@ -768,6 +770,7 @@ impl HostedGpuContext {
             mode,
             policy,
             GpuAdapterChoice::Automatic,
+            GpuPowerPreference::default(),
             crate::GpuBackendPolicy::Plain,
         )?;
         pending.finish(request.acquire().await?)
@@ -790,6 +793,7 @@ impl HostedGpuContext {
             required_features,
             &self.primary.target,
             self.shared.choice.clone(),
+            self.shared.power_preference,
             self.shared.backend_policy,
         )?
         .acquire()
@@ -893,6 +897,7 @@ impl HostedGpuShared {
             loss_handled: Arc::new(AtomicBool::new(false)),
             loss_reported: Arc::new(AtomicBool::new(false)),
             choice: GpuAdapterChoice::Automatic,
+            power_preference: GpuPowerPreference::default(),
             backend_policy: crate::GpuBackendPolicy::Plain,
             selection: Arc::new(selection),
         }
@@ -903,6 +908,7 @@ impl HostedGpuShared {
     pub(crate) async fn rebuild_for_surface(
         surface: &mut HostedGpuSurface,
         choice: GpuAdapterChoice,
+        power_preference: GpuPowerPreference,
         backend_policy: crate::GpuBackendPolicy,
     ) -> Result<Self, HostedGpuError> {
         let AcquiredDevice {
@@ -914,6 +920,7 @@ impl HostedGpuShared {
             wgpu::Features::empty(),
             &surface.target,
             choice,
+            power_preference,
             backend_policy,
         )?
         .acquire()
@@ -937,6 +944,9 @@ impl HostedGpuShared {
     }
     pub(crate) fn adapter_choice(&self) -> &GpuAdapterChoice {
         &self.choice
+    }
+    pub(crate) fn power_preference(&self) -> GpuPowerPreference {
+        self.power_preference
     }
     pub(crate) fn adapter_info(&self) -> &wgpu::AdapterInfo {
         __framework::adapter_info(&self.gpu)
@@ -1204,6 +1214,7 @@ pub(crate) struct DeviceRequest {
     /// The backends `instance` was created for, to enumerate.
     backends: wgpu::Backends,
     choice: GpuAdapterChoice,
+    power_preference: GpuPowerPreference,
     backend_policy: crate::GpuBackendPolicy,
 }
 
@@ -1257,6 +1268,7 @@ impl PendingPrimarySurface {
         mode: HostedSurfaceMode,
         policy: SurfacePresentationPolicy,
         choice: GpuAdapterChoice,
+        power_preference: GpuPowerPreference,
         backend_policy: crate::GpuBackendPolicy,
     ) -> Result<(Self, DeviceRequest), HostedGpuError> {
         let target = HostedSurfaceTarget::new(mode, window.clone())?;
@@ -1265,6 +1277,7 @@ impl PendingPrimarySurface {
             required_features,
             &target,
             choice,
+            power_preference,
             backend_policy,
         )?;
         Ok((
@@ -1302,6 +1315,7 @@ impl DeviceRequest {
         required_features: wgpu::Features,
         target: &HostedSurfaceTarget,
         choice: GpuAdapterChoice,
+        power_preference: GpuPowerPreference,
         backend_policy: crate::GpuBackendPolicy,
     ) -> Result<Self, HostedGpuError> {
         #[allow(unused_mut)]
@@ -1323,6 +1337,7 @@ impl DeviceRequest {
             required_features,
             backends,
             choice,
+            power_preference,
             backend_policy,
         })
     }
@@ -1336,6 +1351,7 @@ impl DeviceRequest {
             required_features,
             backends,
             choice,
+            power_preference,
             backend_policy,
         } = self;
         let adapters = instance.enumerate_adapters(backends).await;
@@ -1356,7 +1372,7 @@ impl DeviceRequest {
             .map(|adapter| adapter_capability_summary(adapter, &surface))
             .collect();
         let env_name = std::env::var("WGPU_ADAPTER_NAME").ok();
-        let power = wgpu::PowerPreference::from_env().unwrap_or_default();
+        let power = wgpu::PowerPreference::from_env().unwrap_or_else(|| power_preference.to_wgpu());
         let (picked, mut requested_missing) =
             pick_adapter_with_capabilities(&infos, &summaries, &choice, env_name.as_deref(), power);
         // An adapter the program asked for that cannot make a device is
@@ -1436,6 +1452,7 @@ impl DeviceRequest {
         let gpu = __framework::adopt_tracking_loss(adapter, device, queue);
         let mut shared = HostedGpuShared::adopt(instance, gpu);
         shared.choice = choice;
+        shared.power_preference = power_preference;
         shared.backend_policy = backend_policy;
         shared.selection = Arc::new(GpuAdapterSelection {
             adapters: infos,

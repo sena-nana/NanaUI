@@ -385,6 +385,7 @@ impl<Message: Send + 'static> PendingStartup<Message> {
         let settings = &self.settings;
         let startup_material_mode = self.startup_material_mode;
         let adapter = self.options.adapter.clone();
+        let power_preference = self.options.power_preference;
         let backend_policy = self.policy;
         let pipeline_cache = self.options.pipeline_cache.clone();
         let proxy = self.channels.proxy.clone();
@@ -409,6 +410,7 @@ impl<Message: Send + 'static> PendingStartup<Message> {
                     surface_mode_for(target),
                     settings.presentation_policy,
                     adapter.clone(),
+                    power_preference,
                     backend_policy,
                 )
                 .map_err(|error| error.to_string())?;

@@ -37,6 +37,9 @@ pub struct StartupOptions {
     /// when it is replaced after a device loss. What was found and chosen is
     /// [`RuntimeProgramContext::gpu_adapters`](crate::RuntimeProgramContext::gpu_adapters).
     pub adapter: crate::GpuAdapterChoice,
+    /// Preferred GPU power tier for automatic adapter selection. Overridden by
+    /// `WGPU_POWER_PREF` when set.
+    pub power_preference: crate::GpuPowerPreference,
     /// Where the device's shader and pipeline cache lives between runs. The
     /// startup thread restores it before the painter compiles and saves it
     /// once the painter is built; see `nana_gpu`'s `pipeline_cache` module.
@@ -50,6 +53,7 @@ impl std::fmt::Debug for StartupOptions {
             .debug_struct("StartupOptions")
             .field("splash", &self.splash)
             .field("adapter", &self.adapter)
+            .field("power_preference", &self.power_preference)
             .field("pipeline_cache", &self.pipeline_cache.is_some())
             .finish()
     }
@@ -60,6 +64,7 @@ impl PartialEq for StartupOptions {
     fn eq(&self, other: &Self) -> bool {
         self.splash == other.splash
             && self.adapter == other.adapter
+            && self.power_preference == other.power_preference
             && match (&self.pipeline_cache, &other.pipeline_cache) {
                 (Some(a), Some(b)) => Arc::ptr_eq(a, b),
                 (None, None) => true,
@@ -76,6 +81,11 @@ impl StartupOptions {
 
     pub fn with_adapter(mut self, adapter: crate::GpuAdapterChoice) -> Self {
         self.adapter = adapter;
+        self
+    }
+
+    pub const fn with_power_preference(mut self, preference: crate::GpuPowerPreference) -> Self {
+        self.power_preference = preference;
         self
     }
 

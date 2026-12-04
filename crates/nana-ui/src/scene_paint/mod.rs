@@ -1795,10 +1795,7 @@ impl SceneWgpuPainter {
         frame: Option<crate::gpu_work::FrameLink>,
     ) -> Result<(PaintOutcome, TargetPainted), ScenePaintError> {
         let presentation_parameters = options.presentation.normalized();
-        let motion_live = scene
-            .motion_gpu_descriptors()
-            .iter()
-            .any(|descriptor| descriptor.is_live());
+        let motion_live = scene.compositor_gpu_motion_active();
         let glyph_live = scene.glyph_presentation_live();
         let gpu_payload_live = scene.gpu_payload_live();
         let gpu_motion_live = motion_live || glyph_live || gpu_payload_live;

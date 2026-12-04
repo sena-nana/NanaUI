@@ -1357,10 +1357,7 @@ impl<E: Copy + Eq + Send + Sync + 'static, M: Send + Sync + 'static> FrameExchan
         CopyOutcome::Submitted
     }
 
-    /// Run on every producer tick, including ticks that copy nothing: it frees
-    /// returned slots and publishes the newest completed copy. Returns whether
-    /// a frame was published.
-    pub fn poll(&mut self) -> bool {
+    fn arm_returned_slots(&self) {
         for slot in self.slots.iter() {
             let sequence = slot.ownership.returned.swap(0, Ordering::AcqRel);
             if sequence == 0 {
@@ -1381,6 +1378,13 @@ impl<E: Copy + Eq + Send + Sync + 'static, M: Send + Sync + 'static> FrameExchan
                 ownership.producer_waker.wake();
             });
         }
+    }
+
+    /// Run on every producer tick, including ticks that copy nothing: it frees
+    /// returned slots and publishes the newest completed copy. Returns whether
+    /// a frame was published.
+    pub fn poll(&mut self) -> bool {
+        self.arm_returned_slots();
         self.gpu.poll();
         let epoch = self.epoch;
         let completed = |pending: &PendingCopy<E, M>| pending.completed.load(Ordering::Acquire);
@@ -1433,6 +1437,10 @@ impl<E: Copy + Eq + Send + Sync + 'static, M: Send + Sync + 'static> FrameExchan
         };
         self.last_published = frame.token.sequence;
         *lock(&self.shared.latest) = Some(Arc::new(frame));
+        // Replacing `shared.latest` drops any prior unconsumed frame immediately
+        // and sets `returned` on its slot; arm its GPU release callback now so
+        // it does not stall an extra producer tick before starting to drain.
+        self.arm_returned_slots();
         self.stats.published += 1;
         self.wake();
         true
@@ -2547,5 +2555,50 @@ mod tests {
             .try_begin_write(4, 4, GpuTextureFormat::RGBA8_UNORM)
             .expect("budget freed after producer submission completes");
         assert_eq!(slot.size(), (4, 4));
+    }
+
+    #[test]
+    fn poll_immediately_arms_release_when_superseding_latest_slot() {
+        let gpu = test_gpu();
+        let mut exchange =
+            FrameExchange::new(&gpu, NonZeroU8::new(2).unwrap(), 1u64, Arc::new(|| {}));
+        let _inbox = exchange.inbox();
+
+        let slot1 = exchange
+            .try_begin_write(16, 16, GpuTextureFormat::RGBA8_UNORM)
+            .expect("slot1");
+        let seq1 = slot1.sequence();
+        let idx1 = slot1.slot() as usize;
+        assert_eq!(exchange.commit_write(slot1, 1), CopyOutcome::Submitted);
+        wait(&gpu);
+        assert!(exchange.poll());
+
+        let slot2 = exchange
+            .try_begin_write(16, 16, GpuTextureFormat::RGBA8_UNORM)
+            .expect("slot2");
+        assert_eq!(exchange.commit_write(slot2, 1), CopyOutcome::Submitted);
+        wait(&gpu);
+        assert!(exchange.poll());
+
+        // Superseding slot1 in `shared.latest` should immediately arm its
+        // release callback (`releasing == seq1`, `returned == 0`) without
+        // needing a second `poll()` call.
+        assert_eq!(
+            exchange.slots[idx1]
+                .ownership
+                .returned
+                .load(Ordering::Acquire),
+            0
+        );
+        assert_eq!(
+            exchange.slots[idx1]
+                .ownership
+                .releasing
+                .load(Ordering::Acquire),
+            seq1
+        );
+
+        wait(&gpu);
+        assert!(exchange.slots[idx1].ownership.is_free());
     }
 }

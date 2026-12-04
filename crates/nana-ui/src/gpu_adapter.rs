@@ -157,6 +157,27 @@ impl GpuAdapterId {
     }
 }
 
+/// Preferred GPU power tier when automatic adapter selection chooses among
+/// hardware adapters. `WGPU_POWER_PREF` still overrides this when set.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub enum GpuPowerPreference {
+    #[default]
+    None,
+    LowPower,
+    HighPerformance,
+}
+
+impl GpuPowerPreference {
+    #[cfg(feature = "gpu")]
+    pub(crate) fn to_wgpu(self) -> wgpu::PowerPreference {
+        match self {
+            Self::None => wgpu::PowerPreference::None,
+            Self::LowPower => wgpu::PowerPreference::LowPower,
+            Self::HighPerformance => wgpu::PowerPreference::HighPerformance,
+        }
+    }
+}
+
 /// The adapter a program asks the host to run on.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub enum GpuAdapterChoice {
@@ -402,6 +423,31 @@ mod tests {
                 wgpu::PowerPreference::HighPerformance,
             ),
             None
+        );
+    }
+
+    #[test]
+    fn high_performance_power_preference_prefers_discrete_over_first_integrated() {
+        let infos = vec![
+            adapter("Integrated", 1, GpuDeviceType::IntegratedGpu, "00:02.0"),
+            adapter("Discrete", 2, GpuDeviceType::DiscreteGpu, "01:00.0"),
+        ];
+        let summaries = vec![
+            AdapterCapabilitySummary {
+                backend: GpuBackend::Dx12,
+                supports_view_formats: true,
+                has_renderable_surface_format: true,
+            };
+            2
+        ];
+        assert_eq!(
+            automatic_adapter_with_capabilities(
+                &infos,
+                &summaries,
+                None,
+                GpuPowerPreference::HighPerformance.to_wgpu(),
+            ),
+            Some(1)
         );
     }
 }

@@ -783,11 +783,13 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
         // depends on its surface. A device failure does not, so stop there.
         let mut rebuilt = None;
         let choice = self.graphics.adapter_choice().clone();
+        let power_preference = self.graphics.power_preference();
         for &id in &recovery_windows {
             let surface = &mut self.window_contexts.get_mut(&id).unwrap().surface;
             match pollster::block_on(crate::HostedGpuShared::rebuild_for_surface(
                 surface,
                 choice.clone(),
+                power_preference,
                 self.gpu_backend_policy,
             )) {
                 Ok(graphics) => {

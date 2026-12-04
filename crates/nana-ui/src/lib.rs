@@ -56,7 +56,9 @@ pub mod graph;
 #[cfg(feature = "hosted")]
 mod host_diagnostics;
 #[cfg(feature = "hosted")]
-pub use gpu_adapter::{GpuAdapterChoice, GpuAdapterId, GpuAdapterInfo, GpuAdapterSelection};
+pub use gpu_adapter::{
+    GpuAdapterChoice, GpuAdapterId, GpuAdapterInfo, GpuAdapterSelection, GpuPowerPreference,
+};
 #[cfg(feature = "hosted")]
 mod hosted_context;
 #[cfg(feature = "gpu")]
