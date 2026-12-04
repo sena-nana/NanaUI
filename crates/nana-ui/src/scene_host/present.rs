@@ -469,7 +469,7 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
             producers.as_ref(),
             viewport.clear_color,
         );
-        if let Some(state) = self.window_outputs.get_mut(&id) {
+        let output_shares_window = if let Some(state) = self.window_outputs.get_mut(&id) {
             state.can_share_window(
                 self.graphics.gpu(),
                 &geometry,
@@ -478,7 +478,10 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
                 opaque,
                 has_native_content,
             );
-        }
+            state.shares_direct_frame(output_step.as_ref())
+        } else {
+            false
+        };
         let target_id = crate::RenderTargetId(id.0);
         let alpha = surface_alpha_encoding(opaque, &viewport, profile, has_native_content);
         let text_aa = opaque
@@ -506,21 +509,20 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
             if let Some(registry) = host_textures.as_ref() {
                 registry.snapshot_damage_revisions(&mut next_slot_revisions);
             }
-            let current_damage = if output_step.is_none()
-                && let Some(painter) = self.painter.as_ref()
-            {
-                painter.frame_damage_for_scene(
-                    Some(target_id),
-                    scene.as_ref(),
-                    viewport,
-                    profile,
-                    host_textures.as_ref(),
-                    tracker.last_scene_damage_rev(),
-                    tracker.slot_revisions(),
-                )
-            } else {
-                None
-            };
+            let current_damage =
+                if !output_shares_window && let Some(painter) = self.painter.as_mut() {
+                    painter.frame_damage_for_scene(
+                        Some(target_id),
+                        scene.as_ref(),
+                        viewport,
+                        profile,
+                        host_textures.as_ref(),
+                        tracker.last_scene_damage_rev(),
+                        tracker.slot_revisions(),
+                    )
+                } else {
+                    None
+                };
             tracker.begin_frame(
                 configure_generation,
                 frame.buffer_index(),

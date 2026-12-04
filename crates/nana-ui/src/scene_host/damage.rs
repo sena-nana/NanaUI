@@ -2,12 +2,12 @@
 
 use std::collections::HashMap;
 
-use crate::damage_history::DamageHistory;
 use crate::geometry::PhysicalRect;
 use crate::gpu_view::{intersect_physical, union_physical};
 use crate::{
     AlphaEncoding, ScenePaintViewport, ScenePresentationParameters, ScenePresentationProfile,
 };
+use nana_ui_core::DamageHistory;
 
 /// Scene/target configuration tuple that must match across consecutive frames
 /// for incremental UI and host-texture damage to be valid on a preserved

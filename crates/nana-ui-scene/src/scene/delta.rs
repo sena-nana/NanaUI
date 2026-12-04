@@ -70,7 +70,20 @@ impl UiScene {
         let mut damage_rect = damage::EMPTY_SCENE_RECT;
         let mut post_nodes: Vec<StableNodeId> = Vec::new();
         let mut post_subtrees: Vec<StableNodeId> = Vec::new();
+        let mut post_nodes_set: NodeSet = NodeSet::default();
+        let mut post_subtrees_set: NodeSet = NodeSet::default();
         let mut children_only_nodes: NodeSet = NodeSet::default();
+        let push_post_node = |id: StableNodeId, vec: &mut Vec<StableNodeId>, set: &mut NodeSet| {
+            if set.insert(id) {
+                vec.push(id);
+            }
+        };
+        let push_post_subtree =
+            |id: StableNodeId, vec: &mut Vec<StableNodeId>, set: &mut NodeSet| {
+                if set.insert(id) {
+                    vec.push(id);
+                }
+            };
         if let Some(pre_vis) = carried.visibility.as_ref() {
             let removed_set: NodeSet = removals
                 .iter()
@@ -115,7 +128,7 @@ impl UiScene {
                     exact_damage = false;
                 } else if let Some(rect) = pre_vis.subtree_bounds(m.id) {
                     damage_rect = damage::union_scene_rect(damage_rect, rect);
-                    post_subtrees.push(m.id);
+                    push_post_subtree(m.id, &mut post_subtrees, &mut post_subtrees_set);
                 } else {
                     exact_damage = false;
                 }
@@ -156,20 +169,12 @@ impl UiScene {
                         // membership added/removed leaf nodes already tracked.
                         children_only_nodes.insert(node.id);
                     } else {
-                        let affects_subtree = old.layout != node.layout
-                            || inherited_layout_changed(
-                                &old.source_style.layout,
-                                &node.source_style.layout,
-                            )
-                            || inherited_component_clip(old) != inherited_component_clip(node)
-                            || old.visual_parent != node.visual_parent
-                            || old.overlay_visual_parent != node.overlay_visual_parent
-                            || is_triggered_menu(old) != is_triggered_menu(node);
+                        let affects_subtree = subtree_inheritance_changed(old, node);
                         let bounds = if affects_subtree {
-                            post_subtrees.push(node.id);
+                            push_post_subtree(node.id, &mut post_subtrees, &mut post_subtrees_set);
                             pre_vis.subtree_bounds(node.id)
                         } else {
-                            post_nodes.push(node.id);
+                            push_post_node(node.id, &mut post_nodes, &mut post_nodes_set);
                             pre_vis.node_bounds(node.id)
                         };
                         if let Some(rect) = bounds {
@@ -181,9 +186,9 @@ impl UiScene {
                 } else if matches!(*node.kind, NodeKind::Document) {
                     exact_damage = false;
                 } else if !node.children.is_empty() {
-                    post_subtrees.push(node.id);
+                    push_post_subtree(node.id, &mut post_subtrees, &mut post_subtrees_set);
                 } else {
-                    post_nodes.push(node.id);
+                    push_post_node(node.id, &mut post_nodes, &mut post_nodes_set);
                 }
             }
         }
@@ -382,12 +387,7 @@ impl UiScene {
             });
             let inherited_changed = previous.map_or(!node.children.is_empty(), |old| {
                 (!old.children.is_empty() || !node.children.is_empty())
-                    && (own_projection_layout_changed
-                        || inherited_layout_changed(
-                            &old.source_style.layout,
-                            &node.source_style.layout,
-                        )
-                        || inherited_component_clip(old) != inherited_component_clip(&node))
+                    && (own_projection_layout_changed || subtree_inheritance_changed(old, &node))
             });
             if inherited_changed {
                 // Retained descendants may not be extracted when an ancestor's
@@ -732,7 +732,11 @@ impl UiScene {
                             match pre_vis.subtree_bounds(root) {
                                 Some(rect) => {
                                     damage_rect = damage::union_scene_rect(damage_rect, rect);
-                                    post_subtrees.push(root);
+                                    push_post_subtree(
+                                        root,
+                                        &mut post_subtrees,
+                                        &mut post_subtrees_set,
+                                    );
                                 }
                                 None => {
                                     exact_damage = false;
@@ -761,14 +765,17 @@ impl UiScene {
                 exact_damage = false;
             }
             if exact_damage && let Some(pre_vis) = carried.visibility.as_ref() {
+                post_nodes.reserve(rebuild.len());
                 for &id in &rebuild {
                     if !children_only_nodes.contains(&id)
-                        && !post_nodes.contains(&id)
-                        && !post_subtrees.contains(&id)
+                        && !post_nodes_set.contains(&id)
+                        && !post_subtrees_set.contains(&id)
                     {
                         match pre_vis.node_bounds(id) {
                             Some(rect) => {
                                 damage_rect = damage::union_scene_rect(damage_rect, rect);
+                                // `rebuild` is already deduplicated above and nothing reads
+                                // `post_nodes_set` after this loop.
                                 post_nodes.push(id);
                             }
                             None => {
@@ -1291,6 +1298,15 @@ fn inherited_layout_changed(
     new: &Arc<nana_ui_core::LayoutStyle>,
 ) -> bool {
     !(Arc::ptr_eq(old, new) || old.eq_ignoring_opacity(new))
+}
+
+fn subtree_inheritance_changed(old: &ExtractedNode, new: &ExtractedNode) -> bool {
+    old.layout != new.layout
+        || inherited_layout_changed(&old.source_style.layout, &new.source_style.layout)
+        || inherited_component_clip(old) != inherited_component_clip(new)
+        || old.visual_parent != new.visual_parent
+        || old.overlay_visual_parent != new.overlay_visual_parent
+        || is_triggered_menu(old) != is_triggered_menu(new)
 }
 
 /// The opacity this node multiplies into every descendant's primitive.

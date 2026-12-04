@@ -426,6 +426,12 @@ pub(crate) enum OutputStep {
     },
 }
 
+impl OutputStep {
+    pub(crate) const fn is_recording(&self) -> bool {
+        matches!(self, Self::Record { .. })
+    }
+}
+
 /// Recorded into a frame, waiting for its submission.
 pub(crate) struct RecordedOutput {
     plan: ExternalFramePlan,
@@ -1328,6 +1334,16 @@ impl WindowOutputState {
         self.planner.plan().groups.len() == 1 && self.planner.plan().render_count() == 1
     }
 
+    /// True when this output will record a canonical frame that the window's
+    /// direct presentation shares (`PresentationRoute::Shared`), replacing
+    /// direct UI rendering with a full-target blit.
+    pub(crate) fn shares_direct_frame(&self, step: Option<&OutputStep>) -> bool {
+        step.is_some_and(OutputStep::is_recording)
+            && !self.config.is_some_and(|c| c.suspended)
+            && self.planner.plan().groups.len() == 1
+            && self.planner.plan().render_count() == 1
+    }
+
     #[cfg(all(windows, feature = "native-export"))]
     fn stage_native(
         &mut self,
@@ -1880,5 +1896,40 @@ mod tests {
         assert_eq!(state.last_work().ui_renders, 0);
         assert_eq!(state.last_work().submissions, 0);
         assert_eq!(state.last_work().gpu_convert_passes, 0);
+    }
+
+    #[test]
+    fn shares_direct_frame_only_when_recording_and_shareable() {
+        let gpu = crate::test_gpu::context();
+        let window = geometry((64.0, 48.0), 1.0);
+        let mut state = WindowOutputState::new(WindowId(12));
+        let config = WindowOutputConfig::default().with_extent(WindowOutputExtent::MatchWindow);
+        state.set_config(Some(config));
+        let viewport = config.viewport(&window, [64, 48], [0.0; 4]).unwrap();
+        let profile = ScenePresentationProfile::sdr(GpuTextureFormat::RGBA8_UNORM_SRGB);
+
+        // Compatible window output (`can_share_window == true`):
+        assert!(state.can_share_window(&gpu, &window, profile, viewport, false, false));
+        // `None` or `OutputStep::Idle` must NOT claim to share/reroute the direct frame.
+        assert!(!state.shares_direct_frame(None));
+        assert!(!state.shares_direct_frame(Some(&OutputStep::Idle)));
+
+        let scene = UiScene::new();
+        let step = state.begin(
+            &gpu,
+            &window,
+            &scene,
+            1,
+            false,
+            None,
+            [0.0; 4],
+            Instant::now(),
+        );
+        assert!(step.is_recording());
+        assert!(state.shares_direct_frame(Some(&step)));
+
+        // Non-shareable (`Separate` route, e.g. opaque window with subpixel text vs grayscale output):
+        assert!(!state.can_share_window(&gpu, &window, profile, viewport, true, false));
+        assert!(!state.shares_direct_frame(Some(&step)));
     }
 }

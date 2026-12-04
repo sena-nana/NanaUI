@@ -1,18 +1,20 @@
 //! Bounded ring buffer of per-revision damage rectangles.
 //!
-//! Shared by swapchain backbuffer damage tracking (`scene_host::damage`) and
-//! host texture slot damage tracking (`gpu_texture`).
+//! Shared by `nana-ui-scene` mutation tracking, swapchain backbuffer damage
+//! tracking, and host texture slot damage tracking.
 
 use std::collections::VecDeque;
 
-pub(crate) const DAMAGE_HISTORY_CAPACITY: usize = 32;
+/// Maximum number of per-revision damage entries retained before older
+/// revisions fall off the ring buffer and require full invalidation.
+pub const DAMAGE_HISTORY_CAPACITY: usize = 32;
 
 /// Ring buffer recording the last [`DAMAGE_HISTORY_CAPACITY`] revision deltas.
 ///
 /// Each entry pairs a monotonically increasing revision with either a bounded
 /// damage region (`Some(rect)`) or a full-surface invalidation (`None`).
 #[derive(Debug, Clone)]
-pub(crate) struct DamageHistory<R> {
+pub struct DamageHistory<R> {
     rev: u64,
     entries: VecDeque<(u64, Option<R>)>,
 }
@@ -24,26 +26,25 @@ impl<R> Default for DamageHistory<R> {
 }
 
 impl<R> DamageHistory<R> {
-    pub(crate) fn new() -> Self {
+    pub fn new() -> Self {
         Self {
             rev: 0,
             entries: VecDeque::with_capacity(DAMAGE_HISTORY_CAPACITY),
         }
     }
 
-    pub(crate) fn rev(&self) -> u64 {
+    pub const fn rev(&self) -> u64 {
         self.rev
     }
 
-    #[cfg(feature = "hosted")]
-    pub(crate) fn clear(&mut self) {
+    pub fn clear(&mut self) {
         self.rev = 0;
         self.entries.clear();
     }
 
     /// Append a delta for the next revision and return that revision.
     /// Passing `None` records a full invalidation at the new revision.
-    pub(crate) fn record(&mut self, rect: Option<R>) -> u64 {
+    pub fn record(&mut self, rect: Option<R>) -> u64 {
         self.rev = self.rev.saturating_add(1);
         if self.entries.len() >= DAMAGE_HISTORY_CAPACITY {
             self.entries.pop_front();
@@ -54,7 +55,7 @@ impl<R> DamageHistory<R> {
 
     /// Discard prior incremental history and record a full invalidation at
     /// the next revision.
-    pub(crate) fn invalidate_full(&mut self) -> u64 {
+    pub fn invalidate_full(&mut self) -> u64 {
         self.entries.clear();
         self.record(None)
     }
@@ -63,7 +64,7 @@ impl<R> DamageHistory<R> {
     /// any intervening revision was a full invalidation or fell off the ring.
     ///
     /// Returns `Some(empty)` when `after_rev == self.rev`.
-    pub(crate) fn union_since(
+    pub fn union_since(
         &self,
         after_rev: u64,
         empty: R,
@@ -96,7 +97,6 @@ impl<R> DamageHistory<R> {
 mod tests {
     use super::*;
     use crate::geometry::PhysicalRect;
-    use crate::gpu_view::union_physical;
 
     const EMPTY: PhysicalRect = PhysicalRect {
         x: 0,
@@ -111,6 +111,27 @@ mod tests {
             y,
             width,
             height,
+        }
+    }
+
+    fn union_physical(a: PhysicalRect, b: PhysicalRect) -> PhysicalRect {
+        if a.width == 0 || a.height == 0 {
+            return b;
+        }
+        if b.width == 0 || b.height == 0 {
+            return a;
+        }
+        let x0 = a.x.min(b.x);
+        let y0 = a.y.min(b.y);
+        let x1 = a.x.saturating_add(a.width).max(b.x.saturating_add(b.width));
+        let y1 =
+            a.y.saturating_add(a.height)
+                .max(b.y.saturating_add(b.height));
+        PhysicalRect {
+            x: x0,
+            y: y0,
+            width: x1.saturating_sub(x0),
+            height: y1.saturating_sub(y0),
         }
     }
 
@@ -171,5 +192,9 @@ mod tests {
             ),
             None
         );
+
+        history.clear();
+        assert_eq!(history.rev(), 0);
+        assert_eq!(history.union_since(0, EMPTY, union_physical), Some(EMPTY));
     }
 }

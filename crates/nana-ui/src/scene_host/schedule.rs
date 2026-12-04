@@ -748,10 +748,14 @@ pub(super) fn min_present_interval(
         (true, None) => return None,
         (true, Some(cap)) => cap.get().saturating_mul(1_000).max(1_000),
         (false, Some(cap)) => {
-            let monitor_mhz = refresh_rate_millihertz.unwrap_or(60_000).clamp(24_000, 480_000);
+            let monitor_mhz = refresh_rate_millihertz
+                .unwrap_or(60_000)
+                .clamp(24_000, 480_000);
             monitor_mhz.min(cap.get().saturating_mul(1_000).max(1_000))
         }
-        (false, None) => refresh_rate_millihertz.unwrap_or(60_000).clamp(24_000, 480_000),
+        (false, None) => refresh_rate_millihertz
+            .unwrap_or(60_000)
+            .clamp(24_000, 480_000),
     };
     let period_ns = 1_000_000_000_000_u64 / u64::from(effective_mhz.max(1));
     let period = Duration::from_nanos(period_ns.max(1));
@@ -1181,20 +1185,14 @@ mod tests {
             None
         );
 
-        let mailbox_60 = super::min_present_interval(
-            crate::SurfacePresentMode::Mailbox,
-            Some(60_000),
-            None,
-        )
-        .expect("mailbox 60 Hz should pace");
+        let mailbox_60 =
+            super::min_present_interval(crate::SurfacePresentMode::Mailbox, Some(60_000), None)
+                .expect("mailbox 60 Hz should pace");
         assert!(mailbox_60 >= Duration::from_millis(15) && mailbox_60 <= Duration::from_millis(17));
 
-        let mailbox_144 = super::min_present_interval(
-            crate::SurfacePresentMode::Immediate,
-            Some(144_000),
-            None,
-        )
-        .expect("immediate 144 Hz should pace");
+        let mailbox_144 =
+            super::min_present_interval(crate::SurfacePresentMode::Immediate, Some(144_000), None)
+                .expect("immediate 144 Hz should pace");
         assert!(mailbox_144 >= Duration::from_millis(6) && mailbox_144 <= Duration::from_millis(7));
 
         let capped_mailbox = super::min_present_interval(
@@ -1205,12 +1203,9 @@ mod tests {
         .expect("capped mailbox should honor 30 Hz cap");
         assert!(capped_mailbox >= Duration::from_millis(32));
 
-        let capped_vsync = super::min_present_interval(
-            crate::SurfacePresentMode::Fifo,
-            Some(144_000),
-            rate(30),
-        )
-        .expect("capped fifo should pace to 30 Hz");
+        let capped_vsync =
+            super::min_present_interval(crate::SurfacePresentMode::Fifo, Some(144_000), rate(30))
+                .expect("capped fifo should pace to 30 Hz");
         assert!(capped_vsync >= Duration::from_millis(32));
     }
 

@@ -30,8 +30,6 @@ pub mod component_support;
 #[doc(hidden)]
 pub mod components;
 #[cfg(feature = "gpu")]
-mod damage_history;
-#[cfg(feature = "gpu")]
 mod default_gpu_view;
 pub mod dialog;
 /// Host adapter (`nana_ui::dock::*`): pointer/dwell/frame → [`dock::DockMutation`].

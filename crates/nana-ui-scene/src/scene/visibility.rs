@@ -8,6 +8,7 @@ pub(super) struct VisibilityIndex {
     bounds: Vec<Option<Bounds>>,
     leaf: usize,
     shifts: Vec<[f32; 2]>,
+    has_shifts: bool,
     descendants: NodeMap<Vec<std::ops::Range<usize>>>,
     nodes: NodeMap<NodeSlots>,
     /// Set once the scroll fast path has moved bounds by an offset instead of
@@ -90,9 +91,18 @@ fn union(a: Option<Bounds>, b: Option<Bounds>) -> Option<Bounds> {
         bottom: a.bottom.max(b.bottom),
     })
 }
+#[cfg(test)]
 fn intersects_bounds(a: Bounds, b: SceneRect) -> bool {
-    let b = Bounds::from_rect(b);
+    intersects_box(a, Bounds::from_rect(b))
+}
+fn intersects_box(a: Bounds, b: Bounds) -> bool {
     a.left <= b.right && a.right >= b.left && a.top <= b.bottom && a.bottom >= b.top
+}
+fn contains_bounds(outer: Bounds, inner: Bounds) -> bool {
+    inner.left >= outer.left
+        && inner.right <= outer.right
+        && inner.top >= outer.top
+        && inner.bottom <= outer.bottom
 }
 fn transform_bounds(bounds: Bounds, affine: AffineTransform) -> Option<Bounds> {
     if affine.is_projective() {
@@ -223,7 +233,42 @@ fn primitive_bounds(scene: &UiScene, id: PrimitiveId) -> Option<Bounds> {
         }
         ScenePrimitiveKind::Icon { .. }
         | ScenePrimitiveKind::QuadColorBatch { .. }
-        | ScenePrimitiveKind::IconBatch { .. } => {}
+        | ScenePrimitiveKind::IconBatch { .. }
+        | ScenePrimitiveKind::Spinner { .. } => {}
+        ScenePrimitiveKind::Text {
+            content,
+            size,
+            vertical_alignment,
+            text_shadow,
+            underline,
+            line_through,
+            opentype,
+            layout,
+            rich,
+            presentation,
+            ..
+        } => {
+            if let Some(local) = text_primitive_bounds(
+                primitive.bounds,
+                content.as_str(),
+                *size,
+                *vertical_alignment,
+                *text_shadow,
+                *underline,
+                *line_through,
+                opentype,
+                layout.as_ref(),
+                rich.as_deref(),
+                presentation.as_deref(),
+            ) {
+                bounds = match local_self_clip_bounds(scene, held) {
+                    Some(clip) => intersect_bounds(local, clip),
+                    None => local,
+                };
+            } else {
+                return self_clip_bounds(scene, held, draw_transform);
+            }
+        }
         ScenePrimitiveKind::Stroke {
             points,
             width,
@@ -232,13 +277,305 @@ fn primitive_bounds(scene: &UiScene, id: PrimitiveId) -> Option<Bounds> {
         } => {
             bounds = stroke_bounds(points, *width, widths)?;
         }
-        // Ink may exceed a nominal text/stroke box. An explicitly applied
-        // self clip still gives a sound bound without shaping offscreen text.
-        // Ancestor clips are deliberately excluded: scrolling their contents
-        // must not translate a stationary ancestor clip in this index.
-        _ => return self_clip_bounds(scene, held, draw_transform),
     }
     transform_bounds(bounds, draw_transform)
+}
+
+fn union_bounds(a: Bounds, b: Bounds) -> Bounds {
+    Bounds {
+        left: a.left.min(b.left),
+        top: a.top.min(b.top),
+        right: a.right.max(b.right),
+        bottom: a.bottom.max(b.bottom),
+    }
+}
+
+fn intersect_bounds(a: Bounds, b: Bounds) -> Bounds {
+    let left = a.left.max(b.left);
+    let top = a.top.max(b.top);
+    let right = a.right.min(b.right);
+    let bottom = a.bottom.min(b.bottom);
+    if left < right && top < bottom {
+        Bounds {
+            left,
+            top,
+            right,
+            bottom,
+        }
+    } else {
+        let cx = b.left.min(b.right);
+        let cy = b.top.min(b.bottom);
+        Bounds {
+            left: cx,
+            top: cy,
+            right: cx,
+            bottom: cy,
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn text_primitive_bounds(
+    primitive_bounds: SceneRect,
+    content: &str,
+    size: f32,
+    vertical_alignment: nana_ui_runtime::TextVerticalAlignment,
+    text_shadow: Option<nana_ui_core::TextShadowSpec>,
+    underline: bool,
+    line_through: bool,
+    opentype: &SceneTextOpenType,
+    layout: Option<&nana_ui_runtime::RetainedTextLayout>,
+    rich: Option<&SceneRichPaint>,
+    presentation: Option<&SceneGlyphPresentation>,
+) -> Option<Bounds> {
+    if ![
+        primitive_bounds.x,
+        primitive_bounds.y,
+        primitive_bounds.width,
+        primitive_bounds.height,
+        size,
+    ]
+    .iter()
+    .all(|v| v.is_finite())
+    {
+        return None;
+    }
+    if content.is_empty() || primitive_bounds.width <= 0.0 || primitive_bounds.height <= 0.0 {
+        return Some(Bounds {
+            left: primitive_bounds.x,
+            top: primitive_bounds.y,
+            right: primitive_bounds.x,
+            bottom: primitive_bounds.y,
+        });
+    }
+    // Only use RetainedTextLayout when its line-wrapping budget matches the
+    // paint box, mirroring `TextPipeline::prepare` (`scene_paint/text/mod.rs`).
+    let retained = layout.filter(|retained| {
+        let layout = &retained.layout;
+        let (budget, line_box) = if layout.is_vertical() {
+            (
+                layout.constraints.max_height_px,
+                primitive_bounds.height.max(0.0),
+            )
+        } else {
+            (
+                layout.constraints.max_width_px,
+                primitive_bounds.width.max(0.0),
+            )
+        };
+        budget == Some(line_box)
+    })?;
+    let text_layout = &retained.layout;
+    let (measured_width, laid_out_height) = text_layout.physical_size();
+    let writing = nana_ui_core::WritingContext::new(opentype.writing_mode, opentype.direction);
+    let aligned = if !writing.is_vertical() {
+        nana_ui_runtime::scene_contract::text_layout_origin(
+            nana_ui_runtime::LayoutBox {
+                x: primitive_bounds.x,
+                y: primitive_bounds.y,
+                width: primitive_bounds.width,
+                height: primitive_bounds.height,
+            },
+            vertical_alignment,
+            laid_out_height,
+        )
+    } else if writing.block_reversed() {
+        [
+            primitive_bounds.x + primitive_bounds.width - measured_width,
+            primitive_bounds.y,
+        ]
+    } else {
+        [primitive_bounds.x, primitive_bounds.y]
+    };
+    let vertical_layout = text_layout.is_vertical();
+    let mut rect = if !vertical_layout
+        && text_layout.rubies.is_empty()
+        && text_layout.emphasis.is_empty()
+        && text_layout.labels.is_empty()
+        && text_layout.lines.len() == 1
+    {
+        let line = &text_layout.lines[0];
+        let top = line
+            .bounds
+            .y
+            .min(line.metrics.baseline_y_px - line.metrics.ascent_px);
+        let bottom = (line.bounds.y + line.bounds.height)
+            .max(line.metrics.baseline_y_px + line.metrics.descent_px);
+        Bounds {
+            left: aligned[0] + line.bounds.x,
+            top: aligned[1] + top,
+            right: aligned[0] + line.bounds.x + line.bounds.width.max(0.0),
+            bottom: aligned[1] + bottom,
+        }
+    } else {
+        let page_width = if vertical_layout {
+            measured_width
+        } else {
+            primitive_bounds.width.max(measured_width)
+        };
+
+        let mut bounds: Option<Bounds> = None;
+        for line in &text_layout.lines {
+            let rect = if vertical_layout {
+                let mapped = text_layout.page_rect(line.bounds, page_width);
+                Bounds {
+                    left: aligned[0] + mapped.x,
+                    top: aligned[1] + mapped.y,
+                    right: aligned[0] + mapped.x + mapped.width.max(0.0),
+                    bottom: aligned[1] + mapped.y + mapped.height.max(0.0),
+                }
+            } else {
+                let top = line
+                    .bounds
+                    .y
+                    .min(line.metrics.baseline_y_px - line.metrics.ascent_px);
+                let bottom = (line.bounds.y + line.bounds.height)
+                    .max(line.metrics.baseline_y_px + line.metrics.descent_px);
+                Bounds {
+                    left: aligned[0] + line.bounds.x,
+                    top: aligned[1] + top,
+                    right: aligned[0] + line.bounds.x + line.bounds.width.max(0.0),
+                    bottom: aligned[1] + bottom,
+                }
+            };
+            bounds = Some(bounds.map_or(rect, |b| union_bounds(b, rect)));
+        }
+        for ruby in &text_layout.rubies {
+            for run in &ruby.runs {
+                let rect = Bounds {
+                    left: aligned[0] + run.origin_x_px,
+                    top: aligned[1] + ruby.baseline_y_px - run.font_size_px * 1.25,
+                    right: aligned[0] + run.origin_x_px + run.advance_px.max(0.0),
+                    bottom: aligned[1] + ruby.baseline_y_px + run.font_size_px * 0.4,
+                };
+                bounds = Some(bounds.map_or(rect, |b| union_bounds(b, rect)));
+            }
+        }
+        for mark in &text_layout.emphasis {
+            if let Some(runs) = text_layout.emphasis_marks.get(mark.mark as usize) {
+                for run in runs {
+                    let rect = Bounds {
+                        left: aligned[0] + mark.x_px + run.origin_x_px,
+                        top: aligned[1] + mark.baseline_y_px - run.font_size_px * 1.25,
+                        right: aligned[0] + mark.x_px + run.origin_x_px + run.advance_px.max(0.0),
+                        bottom: aligned[1] + mark.baseline_y_px + run.font_size_px * 0.4,
+                    };
+                    bounds = Some(bounds.map_or(rect, |b| union_bounds(b, rect)));
+                }
+            }
+        }
+        for label in &text_layout.labels {
+            let mapped = text_layout.page_rect(label.rect, page_width);
+            let rect = Bounds {
+                left: aligned[0] + mapped.x,
+                top: aligned[1] + mapped.y,
+                right: aligned[0] + mapped.x + mapped.width.max(0.0),
+                bottom: aligned[1] + mapped.y + mapped.height.max(0.0),
+            };
+            bounds = Some(bounds.map_or(rect, |b| union_bounds(b, rect)));
+        }
+
+        match bounds {
+            Some(rect) => rect,
+            None => {
+                return Some(Bounds {
+                    left: aligned[0],
+                    top: aligned[1],
+                    right: aligned[0],
+                    bottom: aligned[1],
+                });
+            }
+        }
+    };
+
+    let em = size.max(1.0);
+    let glyph_pad_x = em * 0.5 + 1.0;
+    let glyph_pad_y = em * 0.35 + 1.0;
+
+    let has_decor = underline || line_through || rich.is_some_and(SceneRichPaint::has_decoration);
+    let decor_pad_y = if has_decor && !vertical_layout {
+        let max_thickness = rich
+            .map(|r| {
+                r.all()
+                    .filter_map(|fx| fx.decoration_thickness_px)
+                    .filter(|t| t.is_finite() && *t > 0.0)
+                    .fold(em / 10.0, f32::max)
+            })
+            .unwrap_or(em / 10.0);
+        let max_underline_offset = text_layout
+            .runs
+            .iter()
+            .filter(|run| run.metrics.has_decorations())
+            .map(|run| run.metrics.underline_offset_px.max(0.0))
+            .fold(em * 0.2, f32::max);
+        max_underline_offset + max_thickness * 2.5 + 1.0
+    } else {
+        0.0
+    };
+
+    let mut stroke_pad = 0.0f32;
+    let mut shadow_left = 0.0f32;
+    let mut shadow_top = 0.0f32;
+    let mut shadow_right = 0.0f32;
+    let mut shadow_bottom = 0.0f32;
+    let mut accumulate_shadow = |offset: [f32; 2], blur_px: f32, spread_px: f32| {
+        // Matches `nana_text::raster::blur_mask`: pad = ceil(blur * 1.5) + 1.
+        let blur = blur_px.clamp(0.0, 24.0);
+        let spread = spread_px.max(0.0);
+        let radius_pad = if blur >= 0.5 { blur * 1.5 + 2.0 } else { 1.0 } + spread;
+        shadow_left = shadow_left.max((-offset[0]).max(0.0) + radius_pad);
+        shadow_right = shadow_right.max(offset[0].max(0.0) + radius_pad);
+        shadow_top = shadow_top.max((-offset[1]).max(0.0) + radius_pad);
+        shadow_bottom = shadow_bottom.max(offset[1].max(0.0) + radius_pad);
+    };
+    if let Some(rich) = rich {
+        for fx in rich.all() {
+            if let Some(stroke) = fx.stroke {
+                stroke_pad = stroke_pad.max(stroke.width_px.max(0.0) * 2.0);
+            }
+            for shadow in fx.shadows.iter() {
+                accumulate_shadow(shadow.offset, shadow.blur_px, shadow.spread_px);
+            }
+        }
+    } else if let Some(shadow) = text_shadow {
+        accumulate_shadow([shadow.offset_x, shadow.offset_y], shadow.blur_radius, 0.0);
+    }
+
+    let presentation_pad = presentation.map_or(0.0, |pres| {
+        let rise = pres
+            .reveal
+            .as_ref()
+            .map_or(0.0, |reveal| reveal.intro.rise_px.abs());
+        let chain_max = (0..pres.chain_count())
+            .map(|i| {
+                pres.chain(i)
+                    .iter()
+                    .filter(|fx| fx.is_effective())
+                    .map(|fx| match fx.kind {
+                        nana_ui_core::GlyphEffectKind::Shake
+                        | nana_ui_core::GlyphEffectKind::Wave
+                        | nana_ui_core::GlyphEffectKind::Jump => fx.amplitude.abs(),
+                        nana_ui_core::GlyphEffectKind::Pulse => em * fx.amplitude.max(0.0),
+                        nana_ui_core::GlyphEffectKind::Rainbow
+                        | nana_ui_core::GlyphEffectKind::Flicker => 0.0,
+                    })
+                    .sum::<f32>()
+            })
+            .fold(0.0f32, f32::max);
+        rise + chain_max
+    });
+
+    let base_x = glyph_pad_x + stroke_pad + presentation_pad;
+    let base_y = glyph_pad_y + decor_pad_y + stroke_pad + presentation_pad;
+    rect.left -= base_x + shadow_left;
+    rect.top -= base_y + shadow_top;
+    rect.right += base_x + shadow_right;
+    rect.bottom += base_y + shadow_bottom;
+
+    [rect.left, rect.top, rect.right, rect.bottom]
+        .iter()
+        .all(|v| v.is_finite())
+        .then_some(rect)
 }
 
 fn stroke_bounds(points: &[[f32; 2]], width: f32, widths: &[f32]) -> Option<Bounds> {
@@ -280,12 +617,11 @@ fn stroke_bounds(points: &[[f32; 2]], width: f32, widths: &[f32]) -> Option<Boun
     Some(bounds)
 }
 
-fn self_clip_bounds(
-    scene: &UiScene,
-    held: &RetainedPrimitive,
-    draw_transform: AffineTransform,
-) -> Option<Bounds> {
+fn local_self_clip_bounds(scene: &UiScene, held: &RetainedPrimitive) -> Option<Bounds> {
     let primitive = &held.primitive;
+    if held.inherited_clips >= primitive.clips.len() {
+        return None;
+    }
     let node = scene.nodes.get(&primitive.node)?;
     let layout = UiScene::record_box(node);
     let (x, y, width, height) = node.source_style.layout.overflow_clip_box(
@@ -300,7 +636,7 @@ fn self_clip_bounds(
         width,
         height,
     };
-    let parent_clip_count = held.inherited_clips.min(primitive.clips.len());
+    let parent_clip_count = held.inherited_clips;
     // Some editor popups deliberately use only parent_clips. Check the
     // retained primitive's self-clip suffix rather than inferring from style.
     if !primitive
@@ -311,7 +647,15 @@ fn self_clip_bounds(
     {
         return None;
     }
-    transform_bounds(Bounds::from_rect(bounds), draw_transform)
+    Some(Bounds::from_rect(bounds))
+}
+
+fn self_clip_bounds(
+    scene: &UiScene,
+    held: &RetainedPrimitive,
+    draw_transform: AffineTransform,
+) -> Option<Bounds> {
+    transform_bounds(local_self_clip_bounds(scene, held)?, draw_transform)
 }
 
 fn batch_bounds(rectangles: &[SceneRect]) -> Option<Bounds> {
@@ -418,6 +762,7 @@ impl VisibilityIndex {
             bounds: vec![None; leaf * 2],
             leaf,
             shifts: vec![[0.0, 0.0]; leaf * 2],
+            has_shifts: false,
             descendants: NodeMap::default(),
             nodes: NodeMap::default(),
             #[cfg(debug_assertions)]
@@ -476,6 +821,7 @@ impl VisibilityIndex {
         // Every internal bound below is re-derived from the leaves, so nothing
         // is left owing a scroll offset.
         self.shifts.fill([0.0, 0.0]);
+        self.has_shifts = false;
         // Re-derived, so no longer a translation of an older build.
         #[cfg(debug_assertions)]
         {
@@ -495,6 +841,9 @@ impl VisibilityIndex {
     }
 
     fn shift(&mut self, at: usize, offset: [f32; 2]) {
+        if offset != [0.0, 0.0] {
+            self.has_shifts = true;
+        }
         if let Some(bounds) = self.bounds[at].as_mut() {
             *bounds = bounds.translated(offset);
         }
@@ -539,6 +888,9 @@ impl VisibilityIndex {
     fn leaf_bounds(&self, offset: usize) -> Option<Bounds> {
         let at = self.leaf + offset;
         let mut bounds = self.bounds.get(at).copied().flatten()?;
+        if !self.has_shifts {
+            return Some(bounds);
+        }
         let mut ancestor = at >> 1;
         while ancestor >= 1 {
             let shift = self.shifts[ancestor];
@@ -566,10 +918,14 @@ impl VisibilityIndex {
                 bounds
             });
         }
-        let next_shift = [
-            pending_shift[0] + self.shifts[at][0],
-            pending_shift[1] + self.shifts[at][1],
-        ];
+        let next_shift = if self.has_shifts {
+            [
+                pending_shift[0] + self.shifts[at][0],
+                pending_shift[1] + self.shifts[at][1],
+            ]
+        } else {
+            pending_shift
+        };
         let mid = (start + end) / 2;
         let left_hit = range.start < mid;
         let right_hit = range.end > mid;
@@ -705,7 +1061,7 @@ impl VisibilityIndex {
         // Collected first, and into one `Vec` for the whole update rather than
         // one per node: the descent below needs `&mut self`, and the offsets
         // have to be sorted before they can be read as runs.
-        let mut offsets = Vec::new();
+        let mut offsets = Vec::with_capacity(changed.len());
         for node in changed {
             if let Some(found) = self.nodes.get(node) {
                 found.extend_offsets_into(&mut offsets);
@@ -890,22 +1246,42 @@ impl VisibilityIndex {
         at: usize,
         start: usize,
         end: usize,
-        viewport: SceneRect,
+        viewport: Bounds,
         out: &mut Vec<RenderOperation>,
     ) {
-        if start >= self.plan.operations.len()
-            || self.bounds[at].is_some_and(|bounds| !intersects_bounds(bounds, viewport))
-        {
+        if start >= self.plan.operations.len() {
             return;
+        }
+        if let Some(bounds) = self.bounds[at] {
+            if !intersects_box(bounds, viewport) {
+                return;
+            }
+            // Any tree slot with `Some(bounds)` has no padding leaves and no
+            // unbounded children, so full containment proves every operation
+            // in `start..end` is visible.
+            if contains_bounds(viewport, bounds) {
+                out.extend_from_slice(&self.plan.operations[start..end]);
+                return;
+            }
         }
         if end - start == 1 {
             out.push(self.plan.operations[start].clone());
             return;
         }
-        let viewport = SceneRect {
-            x: viewport.x - self.shifts[at][0],
-            y: viewport.y - self.shifts[at][1],
-            ..viewport
+        let viewport = if self.has_shifts {
+            let shift = self.shifts[at];
+            if shift != [0.0, 0.0] {
+                Bounds {
+                    left: viewport.left - shift[0],
+                    top: viewport.top - shift[1],
+                    right: viewport.right - shift[0],
+                    bottom: viewport.bottom - shift[1],
+                }
+            } else {
+                viewport
+            }
+        } else {
+            viewport
         };
         let mid = (start + end) / 2;
         self.visit(at * 2, start, mid, viewport, out);
@@ -918,8 +1294,8 @@ impl VisibilityIndex {
         {
             return self.plan.operations.to_vec();
         }
-        let mut out = Vec::new();
-        self.visit(1, 0, self.leaf, viewport, &mut out);
+        let mut out = Vec::with_capacity(self.plan.operations.len());
+        self.visit(1, 0, self.leaf, Bounds::from_rect(viewport), &mut out);
         out
     }
 }

@@ -1475,7 +1475,7 @@ impl SceneWgpuPainter {
     #[allow(clippy::too_many_arguments)]
     #[cfg(any(test, feature = "hosted"))]
     pub(crate) fn frame_damage_for_scene(
-        &self,
+        &mut self,
         target_id: Option<RenderTargetId>,
         scene: &UiScene,
         viewport: ScenePaintViewport,
@@ -1484,7 +1484,9 @@ impl SceneWgpuPainter {
         last_scene_rev: u64,
         last_slot_revs: &std::collections::HashMap<nana_ui_runtime::TextureSlotName, u64>,
     ) -> Option<PhysicalRect> {
-        let state = self.targets.get(&target_id.unwrap_or(DEFAULT_TARGET_ID))?;
+        let state = self
+            .targets
+            .get_mut(&target_id.unwrap_or(DEFAULT_TARGET_ID))?;
         let batch = state.cache.prepared_batch.as_ref()?;
         let stream_matches = batch.stream_id == scene.scene_stream_id()
             && batch.key.presentation_epoch == scene.presentation_epoch()
@@ -1500,9 +1502,10 @@ impl SceneWgpuPainter {
             && !scene.glyph_presentation_live()
             && !scene.gpu_payload_live();
         if !stream_matches {
+            state.cache.cached_frame_damage = None;
             return None;
         }
-        damage::compute_raw_incremental_damage(
+        let detailed = damage::compute_raw_incremental_damage_detailed(
             scene,
             batch.stream_id,
             last_scene_rev,
@@ -1513,7 +1516,25 @@ impl SceneWgpuPainter {
             &state.backdrop,
             host_textures,
             last_slot_revs,
-        )
+        );
+        let raw_damage = detailed.raw_damage;
+        state.cache.cached_frame_damage = Some(frame_plan::CachedFrameDamage {
+            stream_id: batch.stream_id,
+            instance_id: scene.instance_id(),
+            scene_damage_rev: scene.damage_revision(),
+            presentation_epoch: scene.presentation_epoch(),
+            viewport,
+            presentation,
+            dest_physical: batch.key.size,
+            image_revision: self.core.image_revision,
+            text_placement_epoch: self.core.text.placement_epoch(),
+            after_scene_rev: last_scene_rev,
+            after_slot_revs: last_slot_revs.clone(),
+            observed_slots: detailed.observed_slots,
+            scene_phys: detailed.scene_phys,
+            raw_damage,
+        });
+        raw_damage
     }
 
     /// Synchronizes `last_slot_revs` to current `host_textures` damage revisions

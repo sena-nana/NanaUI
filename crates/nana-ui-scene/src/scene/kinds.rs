@@ -40,6 +40,53 @@ pub struct QuadSurfacePaint {
     pub shadow_solid: bool,
 }
 
+impl QuadSurfacePaint {
+    /// True when this surface adds no border, outline, shadow, image, mask,
+    /// clip, material, filter, or non-normal blend mode — leaving a pure solid
+    /// quad fill eligible for root-clear folding.
+    pub fn is_plain_solid_surface(&self) -> bool {
+        let Self {
+            presentation_masks,
+            background_material,
+            border_material,
+            background_image,
+            background_layers,
+            content_image,
+            mask,
+            polygon_clip,
+            filter,
+            backdrop_filter,
+            extra_shadows,
+            outline_width,
+            outline_color: _,
+            mix_blend,
+            border_widths,
+            border_colors: _,
+            border_styles: _,
+            border_image,
+            content_src_rect: _,
+            content_nine_slice: _,
+            content_nine_slice_fill: _,
+            shadow_solid: _,
+        } = self;
+        presentation_masks.is_empty()
+            && background_material.is_none()
+            && border_material.is_none()
+            && background_image.is_none()
+            && background_layers.is_empty()
+            && content_image.is_none()
+            && mask.is_none()
+            && polygon_clip.is_none()
+            && filter.is_none()
+            && backdrop_filter.is_none()
+            && extra_shadows.is_empty()
+            && *outline_width <= 0.0
+            && *mix_blend == MixBlendMode::Normal
+            && border_widths.iter().all(|&w| w <= 0.0)
+            && border_image.is_none()
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum ScenePrimitiveKind {
     Quad {
@@ -219,6 +266,28 @@ pub struct NodeMask {
 }
 
 impl ScenePrimitiveKind {
+    /// If this primitive is a pure opaque solid-fill `Quad` with no border,
+    /// rounding, shadow, image, mask, material, or filter, returns its fill
+    /// color; otherwise `None`.
+    pub fn opaque_solid_cover_color(&self, opacity: f32) -> Option<nana_ui_core::PaintColor> {
+        let Self::Quad {
+            background: Some(bg),
+            border_color: _,
+            border_width,
+            corner_radius,
+            shadow: None,
+            surface,
+        } = self
+        else {
+            return None;
+        };
+        (opacity >= 1.0
+            && *border_width <= 0.0
+            && corner_radius.iter().all(|&r| r <= 0.0)
+            && surface.is_plain_solid_surface())
+        .then_some(*bg)
+    }
+
     /// True when this primitive evaluates node compositor transforms/opacity
     /// directly via `motion.wgsl` `evaluate()` in its shader.
     pub fn evaluates_compositor_motion_on_gpu(&self) -> bool {

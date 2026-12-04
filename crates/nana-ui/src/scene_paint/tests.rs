@@ -19628,3 +19628,482 @@ fn try_blit_cached_dest_honors_partial_damage_and_falls_back_on_oversized_rect()
     let px3 = readback_rgba(&device, &queue, enc3, &target_tex, 160, 120);
     assert_eq!(px3, ref_px);
 }
+
+#[test]
+fn unclipped_text_edit_with_shadow_and_decor_uses_partial_damage_with_pixel_parity() {
+    use nana_text::TextEngine as _;
+    use nana_ui_core::{LayoutStyle, PaintColor, TextDecorationLine, TextShadowSpec, TextStyleExt};
+
+    let (device, queue) = test_device();
+    let format = wgpu::TextureFormat::Bgra8UnormSrgb;
+    let viewport = ScenePaintViewport {
+        logical_size: [320.0, 120.0],
+        physical_size: [320, 120],
+        scale_factor: 1.0,
+        scene_origin: [0.0, 0.0],
+        target_origin: [0.0, 0.0],
+        clear_color: [0.08, 0.09, 0.12, 1.0],
+        clear: true,
+    };
+    let opts = |damage| super::ScenePaintOptions {
+        damage,
+        ..Default::default()
+    };
+
+    let mut policy = nana_text::font::FallbackPolicy::empty();
+    policy.set_generic(nana_text::font::GenericFamily::SansSerif, ["Noto Sans SC"]);
+    let mut fonts = nana_text::font::FontSystem::with_policy(policy);
+    fonts
+        .register_bytes(
+            Arc::new(nana_ui_core::fonts::UI_FONT_REGULAR),
+            &nana_text::font::FaceDescriptor::default(),
+        )
+        .expect("bundled font registers");
+    let mut engine = nana_text::NativeTextEngine::new(fonts);
+
+    let make_text_node =
+        |engine: &mut nana_text::NativeTextEngine, content: &str, with_layout: bool| {
+            let mut style = LayoutStyle::default();
+            style.paint.text_shadows.push(TextShadowSpec {
+                offset_x: 3.0,
+                offset_y: 4.0,
+                blur_radius: 3.0,
+                color: PaintColor::srgb([0.0, 0.0, 0.0, 0.85]),
+            });
+            style.text_ext = nana_ui_core::shared::Shared::new(TextStyleExt {
+                text_decoration: Some(TextDecorationLine {
+                    underline: true,
+                    line_through: false,
+                    overline: false,
+                }),
+                ..TextStyleExt::default()
+            });
+            let mut node = extracted_div(2, &[], 20.0, 24.0, 240.0, 32.0, style, None);
+            node.kind = Arc::new(NodeKind::Text);
+            node.local_layout = node.layout;
+            let computed = Arc::make_mut(&mut node.style);
+            computed.color = Some([0.95, 0.92, 0.85, 1.0]);
+            computed.font_size = 16.0;
+            node.text = Some(TextContent::new(content));
+            if with_layout {
+                let mut counters = nana_text::TextWorkCounters::default();
+                let layout = engine.layout(
+                    nana_text::TextKind::Label,
+                    &nana_text::TextSource::new(content),
+                    &nana_text::TextStyle {
+                        font_size_px: 16.0,
+                        ..nana_text::TextStyle::default()
+                    },
+                    &nana_text::TextConstraints {
+                        max_width_px: Some(240.0),
+                        ..nana_text::TextConstraints::default()
+                    },
+                    &mut counters,
+                );
+                node.text_layout = Some(nana_ui_runtime::RetainedTextLayout {
+                    id: layout.id,
+                    layout,
+                });
+            }
+            node
+        };
+
+    let bg = colored_quad_node(1, 0.0, 0.0, 320.0, 120.0, [0.08, 0.09, 0.12, 1.0]);
+    let mut scene = UiScene::new();
+    scene.apply_delta(
+        [bg, make_text_node(&mut engine, "Stage 3 initial", true)],
+        [],
+    );
+
+    let mut painter = SceneWgpuPainter::for_test(format);
+    let (target_tex, target_view) = test_copy_target(&device, format, 320, 120);
+    let render_ref = |scene: &UiScene| -> Vec<u8> {
+        let mut ref_painter = SceneWgpuPainter::for_test(format);
+        let (tex, view) = test_copy_target(&device, format, 320, 120);
+        let mut enc = device.create_command_encoder(&Default::default());
+        ref_painter
+            .paint_encoder_with_options(scene, &mut enc, &view, viewport, opts(None), None, None)
+            .unwrap();
+        readback_rgba(&device, &queue, enc, &tex, 320, 120)
+    };
+
+    // Frame 1: full render.
+    let mut enc1 = device.create_command_encoder(&Default::default());
+    painter
+        .paint_encoder_with_options(
+            &scene,
+            &mut enc1,
+            &target_view,
+            viewport,
+            opts(None),
+            None,
+            None,
+        )
+        .unwrap();
+    let px1 = readback_rgba(&device, &queue, enc1, &target_tex, 320, 120);
+    assert_eq!(px1, render_ref(&scene));
+
+    let rev1 = scene.damage_revision();
+    let slot_revs = std::collections::HashMap::new();
+
+    // Frame 2: unclipped text edit with RetainedTextLayout -> tight partial damage & exact parity.
+    scene.apply_delta([make_text_node(&mut engine, "Edited!", true)], []);
+    let dmg2 = painter
+        .frame_damage_for_scene(
+            None,
+            &scene,
+            viewport,
+            painter.presentation(),
+            None,
+            rev1,
+            &slot_revs,
+        )
+        .expect("unclipped text edit with RetainedTextLayout must produce partial damage");
+    assert!(
+        dmg2.width < 200 && dmg2.height < 80,
+        "expected tight incremental text damage, got {dmg2:?}"
+    );
+    let mut enc2 = device.create_command_encoder(&Default::default());
+    let out2 = painter
+        .paint_encoder_with_options(
+            &scene,
+            &mut enc2,
+            &target_view,
+            viewport,
+            opts(Some(dmg2)),
+            None,
+            None,
+        )
+        .unwrap();
+    assert_eq!(
+        out2,
+        crate::PaintOutcome {
+            used_partial_damage: true,
+            used_cached_dest: false,
+            used_direct_routing: false,
+        }
+    );
+    let px2 = readback_rgba(&device, &queue, enc2, &target_tex, 320, 120);
+    assert_eq!(
+        px2,
+        render_ref(&scene),
+        "partial-damage text edit must match full-frame render bit-for-bit"
+    );
+
+    let rev2 = scene.damage_revision();
+
+    // Frame 3: unclipped text edit WITHOUT RetainedTextLayout -> fails closed (`None`).
+    scene.apply_delta([make_text_node(&mut engine, "Fallback full", false)], []);
+    assert_eq!(
+        painter.frame_damage_for_scene(
+            None,
+            &scene,
+            viewport,
+            painter.presentation(),
+            None,
+            rev2,
+            &slot_revs,
+        ),
+        None
+    );
+    let mut enc3 = device.create_command_encoder(&Default::default());
+    let out3 = painter
+        .paint_encoder_with_options(
+            &scene,
+            &mut enc3,
+            &target_view,
+            viewport,
+            opts(None),
+            None,
+            None,
+        )
+        .unwrap();
+    assert!(!out3.used_partial_damage);
+    let px3 = readback_rgba(&device, &queue, enc3, &target_tex, 320, 120);
+    assert_eq!(px3, render_ref(&scene));
+}
+
+#[test]
+fn spinner_phase_update_uses_partial_damage_with_pixel_parity() {
+    use nana_ui_runtime::scene_contract::{
+        WidgetGlyph, WidgetIcon, WidgetPaintOp, WidgetPaintOutput,
+    };
+
+    let (device, queue) = test_device();
+    let format = wgpu::TextureFormat::Bgra8UnormSrgb;
+    let viewport = ScenePaintViewport {
+        logical_size: [160.0, 120.0],
+        physical_size: [160, 120],
+        scale_factor: 1.0,
+        scene_origin: [0.0, 0.0],
+        target_origin: [0.0, 0.0],
+        clear_color: [0.1, 0.12, 0.16, 1.0],
+        clear: true,
+    };
+    let opts = |damage| super::ScenePaintOptions {
+        damage,
+        ..Default::default()
+    };
+
+    let make_spinner = |phase: u8| {
+        let mut node = extracted_div(2, &[], 48.0, 36.0, 24.0, 24.0, Default::default(), None);
+        node.local_layout = node.layout;
+        let mut paint = WidgetPaintOutput::new();
+        paint.push(
+            3,
+            WidgetPaintOp::Icon(WidgetIcon {
+                bounds: LayoutBox {
+                    x: 0.0,
+                    y: 0.0,
+                    width: 24.0,
+                    height: 24.0,
+                },
+                glyph: WidgetGlyph::Spinner { phase },
+                color: Some([0.9, 0.92, 0.96, 1.0]),
+                paint_color: None,
+                align_to_adjacent_text: false,
+            }),
+        );
+        node.widget_paint = Some(Arc::new(paint));
+        node
+    };
+
+    let mut scene = UiScene::new();
+    scene.apply_delta(
+        [
+            colored_quad_node(1, 0.0, 0.0, 160.0, 120.0, [0.1, 0.12, 0.16, 1.0]),
+            make_spinner(0),
+        ],
+        [],
+    );
+
+    let mut painter = SceneWgpuPainter::for_test(format);
+    let (target_tex, target_view) = test_copy_target(&device, format, 160, 120);
+    let mut enc1 = device.create_command_encoder(&Default::default());
+    painter
+        .paint_encoder_with_options(
+            &scene,
+            &mut enc1,
+            &target_view,
+            viewport,
+            opts(None),
+            None,
+            None,
+        )
+        .unwrap();
+    let _ = readback_rgba(&device, &queue, enc1, &target_tex, 160, 120);
+
+    let rev1 = scene.damage_revision();
+    let slot_revs = std::collections::HashMap::new();
+    scene.apply_delta([make_spinner(4)], []);
+    let dmg = painter
+        .frame_damage_for_scene(
+            None,
+            &scene,
+            viewport,
+            painter.presentation(),
+            None,
+            rev1,
+            &slot_revs,
+        )
+        .expect("spinner phase update must yield partial damage");
+    assert!(dmg.width <= 32 && dmg.height <= 32, "dmg={dmg:?}");
+
+    let mut enc2 = device.create_command_encoder(&Default::default());
+    let out2 = painter
+        .paint_encoder_with_options(
+            &scene,
+            &mut enc2,
+            &target_view,
+            viewport,
+            opts(Some(dmg)),
+            None,
+            None,
+        )
+        .unwrap();
+    assert!(out2.used_partial_damage);
+    let partial_px = readback_rgba(&device, &queue, enc2, &target_tex, 160, 120);
+
+    let mut ref_painter = SceneWgpuPainter::for_test(format);
+    let (ref_tex, ref_view) = test_copy_target(&device, format, 160, 120);
+    let mut ref_enc = device.create_command_encoder(&Default::default());
+    ref_painter
+        .paint_encoder_with_options(
+            &scene,
+            &mut ref_enc,
+            &ref_view,
+            viewport,
+            opts(None),
+            None,
+            None,
+        )
+        .unwrap();
+    let ref_px = readback_rgba(&device, &queue, ref_enc, &ref_tex, 160, 120);
+    assert_eq!(partial_px, ref_px);
+}
+
+#[test]
+fn cached_frame_damage_detects_concurrent_host_texture_update() {
+    let (device, queue) = test_device();
+    let format = wgpu::TextureFormat::Bgra8UnormSrgb;
+    let viewport = ScenePaintViewport {
+        logical_size: [128.0, 96.0],
+        physical_size: [128, 96],
+        scale_factor: 1.0,
+        scene_origin: [0.0, 0.0],
+        target_origin: [0.0, 0.0],
+        clear_color: [0.05, 0.06, 0.08, 1.0],
+        clear: true,
+    };
+    let opts = |damage| super::ScenePaintOptions {
+        damage,
+        ..Default::default()
+    };
+
+    let bg = colored_quad_node(1, 0.0, 0.0, 128.0, 96.0, [0.1, 0.12, 0.16, 1.0]);
+    let mut host_parent = extracted_div(2, &[20], 16.0, 16.0, 32.0, 32.0, Default::default(), None);
+    host_parent.local_layout = host_parent.layout;
+    let mut host_layer = host_texture_child(20, 2, 16.0, 16.0, 32.0, 32.0, "concurrent");
+    host_layer.local_layout = host_layer.layout;
+
+    let mut scene = UiScene::new();
+    scene.apply_delta([bg, host_parent, host_layer], []);
+
+    let make_tex = |color: [u8; 4]| -> wgpu::Texture {
+        let tex = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("concurrent_host_tex"),
+            size: wgpu::Extent3d {
+                width: 32,
+                height: 32,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        let px: Vec<u8> = color.iter().copied().cycle().take(32 * 32 * 4).collect();
+        queue.write_texture(
+            tex.as_image_copy(),
+            &px,
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(32 * 4),
+                rows_per_image: Some(32),
+            },
+            wgpu::Extent3d {
+                width: 32,
+                height: 32,
+                depth_or_array_layers: 1,
+            },
+        );
+        tex
+    };
+
+    let tex1 = make_tex([20, 60, 180, 255]);
+    let tex2 = make_tex([220, 80, 40, 255]);
+    let host_tex = crate::HostTexture::new(&crate::test_gpu::wrap_view(
+        &tex1.create_view(&Default::default()),
+    ));
+    let registry = HostTextureRegistry::new();
+    registry.register_with_damage(
+        "concurrent",
+        host_tex.clone(),
+        32,
+        32,
+        crate::HostTextureAlphaMode::Premultiplied,
+        None,
+    );
+
+    let mut painter = SceneWgpuPainter::for_test(format);
+    let (target_tex, target_view) = test_copy_target(&device, format, 128, 96);
+
+    // Frame 1: Retained render populates cached_batch and retained_dest (not yet streaming Direct).
+    let mut enc1 = device.create_command_encoder(&Default::default());
+    painter
+        .paint_encoder_with_options(
+            &scene,
+            &mut enc1,
+            &target_view,
+            viewport,
+            opts(None),
+            Some(&registry),
+            None,
+        )
+        .unwrap();
+    let _ = readback_rgba(&device, &queue, enc1, &target_tex, 128, 96);
+
+    let last_scene_rev = scene.damage_revision();
+    let mut slot_revs = std::collections::HashMap::new();
+    registry.snapshot_damage_revisions(&mut slot_revs);
+
+    // Pre-paint query sees empty delta (caches EMPTY_RECT on TargetFrameCache).
+    let dmg_before = painter
+        .frame_damage_for_scene(
+            None,
+            &scene,
+            viewport,
+            painter.presentation(),
+            Some(&registry),
+            last_scene_rev,
+            &slot_revs,
+        )
+        .expect("stationary query succeeds");
+    assert_eq!(dmg_before, crate::scene_paint::damage::EMPTY_RECT);
+
+    // Concurrent producer publishes a new HostTexture frame AFTER frame_damage_for_scene
+    // and BEFORE paint().
+    let patch = PhysicalRect {
+        x: 4,
+        y: 4,
+        width: 16,
+        height: 16,
+    };
+    host_tex.replace_texture(&crate::test_gpu::wrap_view(
+        &tex2.create_view(&Default::default()),
+    ));
+    registry.register_with_damage(
+        "concurrent",
+        host_tex,
+        32,
+        32,
+        crate::HostTextureAlphaMode::Premultiplied,
+        Some(patch),
+    );
+
+    // Passing `options.damage = None` (or stale `dmg_before`): `plan_frame_execution`
+    // must detect the concurrent slot revision bump and paint the updated HostTexture!
+    let mut enc2 = device.create_command_encoder(&Default::default());
+    let out2 = painter
+        .paint_encoder_with_options(
+            &scene,
+            &mut enc2,
+            &target_view,
+            viewport,
+            opts(None),
+            Some(&registry),
+            None,
+        )
+        .unwrap();
+    assert!(out2.used_direct_routing || out2.used_partial_damage);
+    let actual_px = readback_rgba(&device, &queue, enc2, &target_tex, 128, 96);
+
+    let mut ref_painter = SceneWgpuPainter::for_test(format);
+    let (ref_tex, ref_view) = test_copy_target(&device, format, 128, 96);
+    let mut ref_enc = device.create_command_encoder(&Default::default());
+    ref_painter
+        .paint_encoder_with_options(
+            &scene,
+            &mut ref_enc,
+            &ref_view,
+            viewport,
+            opts(None),
+            Some(&registry),
+            None,
+        )
+        .unwrap();
+    let ref_px = readback_rgba(&device, &queue, ref_enc, &ref_tex, 128, 96);
+    assert_eq!(actual_px, ref_px);
+}

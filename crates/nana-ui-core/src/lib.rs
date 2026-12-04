@@ -10,6 +10,7 @@
 
 pub mod action;
 pub mod box_layout;
+pub mod damage_history;
 pub mod data_transfer;
 pub mod date;
 pub mod dialog;
@@ -93,6 +94,7 @@ pub use box_layout::{
     is_projective_backface, resolve_grid_column_widths, resolve_grid_track_sizes,
     text_line_box_height_px,
 };
+pub use damage_history::{DAMAGE_HISTORY_CAPACITY, DamageHistory};
 pub use data_transfer::{
     DEFAULT_MAX_TRANSFER_BYTES, DataFormat, DataFormatError, DataTransfer, InternalPayloadToken,
     LazyFnProvider, MAX_MIME_LEN, TransferCachePolicy, TransferEntry, TransferEntryMeta,

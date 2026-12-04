@@ -9,9 +9,9 @@ use std::{
 use nana_gpu::{__framework, DeviceGeneration, GpuTexture};
 use wgpu;
 
-use crate::damage_history::DamageHistory;
 use crate::geometry::PhysicalRect;
 use crate::painted_demand::SharedPaintedDemand;
+use nana_ui_core::DamageHistory;
 use nana_ui_runtime::TextureSlotName;
 
 #[doc(hidden)]

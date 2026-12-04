@@ -68,12 +68,33 @@ pub(super) struct RetainedDestState {
     pub(super) slot_revisions: HashMap<TextureSlotName, u64>,
 }
 
+/// Pre-paint incremental damage query cached by [`super::SceneWgpuPainter::frame_damage_for_scene`]
+/// so [`plan_frame_execution`] does not repeat `compute_raw_incremental_damage`
+/// or `propagate_backdrop_damage` in the same frame.
+pub(super) struct CachedFrameDamage {
+    pub(super) stream_id: u64,
+    pub(super) instance_id: u64,
+    pub(super) scene_damage_rev: u64,
+    pub(super) presentation_epoch: u64,
+    pub(super) viewport: ScenePaintViewport,
+    pub(super) presentation: super::ScenePresentationProfile,
+    pub(super) dest_physical: [u32; 2],
+    pub(super) image_revision: u64,
+    pub(super) text_placement_epoch: u64,
+    pub(super) after_scene_rev: u64,
+    pub(super) after_slot_revs: HashMap<TextureSlotName, u64>,
+    pub(super) observed_slots: Vec<(TextureSlotName, u64)>,
+    pub(super) scene_phys: Option<PhysicalRect>,
+    pub(super) raw_damage: Option<PhysicalRect>,
+}
+
 /// Per-target cached batch, rendered dest keys, and streaming-frame streak.
 #[derive(Default)]
 pub(super) struct TargetFrameCache {
     pub(super) prepared_batch: Option<PreparedBatch>,
     pub(super) painted: Option<PaintedDest>,
     pub(super) retained_dest: Option<RetainedDestState>,
+    pub(super) cached_frame_damage: Option<CachedFrameDamage>,
     pub(super) last_encoded_key: Option<PaintedDest>,
     pub(super) changing_frame_streak: u8,
 }
@@ -84,6 +105,7 @@ impl TargetFrameCache {
     pub(super) fn invalidate_pixels(&mut self) {
         self.painted = None;
         self.retained_dest = None;
+        self.cached_frame_damage = None;
         self.last_encoded_key = None;
         self.changing_frame_streak = 0;
     }
@@ -660,26 +682,7 @@ pub(super) fn prepare_or_reuse_batch(
                     if first_root_quad
                         && target_res.quads.pending_len() == index + 1
                         && scratch.commands.len() == 1
-                        && opacity >= 1.0
-                        && let Some(bg) = *background
-                        && *border_width <= 0.0
-                        && surface.border_widths.iter().all(|&w| w <= 0.0)
-                        && surface.border_image.is_none()
-                        && surface.outline_width <= 0.0
-                        && corner_radius.iter().all(|&r| r <= 0.0)
-                        && shadow.is_none()
-                        && surface.extra_shadows.is_empty()
-                        && surface.background_image.is_none()
-                        && surface.background_layers.is_empty()
-                        && surface.content_image.is_none()
-                        && surface.mask.is_none()
-                        && surface.polygon_clip.is_none()
-                        && surface.filter.is_none()
-                        && surface.backdrop_filter.is_none()
-                        && surface.background_material.is_none()
-                        && surface.border_material.is_none()
-                        && surface.presentation_masks.is_empty()
-                        && surface.mix_blend == nana_ui_core::MixBlendMode::Normal
+                        && let Some(bg) = primitive.kind.opaque_solid_cover_color(opacity)
                     {
                         let linear = pack_paint_color(bg);
                         if linear[3] >= 1.0 && linear[..3].iter().all(|c| c.is_finite()) {
@@ -1476,6 +1479,7 @@ pub(super) fn plan_frame_execution(
     }
     target_res.cache.last_encoded_key = Some(frame.painted);
 
+    let cached_damage = target_res.cache.cached_frame_damage.take();
     // Check whether the existing `dest.color` is a valid retained base for this
     // scene stream so small-damage UI updates can stay `Retained` on
     // non-preserved targets instead of thrashing into full-frame `Direct`.
@@ -1497,20 +1501,62 @@ pub(super) fn plan_frame_execution(
                     && retained.image_revision == core.image_revision
                     && retained.text_placement_epoch == core.text.placement_epoch()
             });
+    let cached_batch_valid = reused
+        && cached_damage.as_ref().is_some_and(|cached| {
+            cached.stream_id == frame.retained_key.stream_id
+                && cached.instance_id == frame.painted.instance
+                && cached.scene_damage_rev == scene.damage_revision()
+                && cached.presentation_epoch == frame.retained_key.presentation_epoch
+                && cached.viewport == frame.viewport
+                && cached.presentation == core.presentation
+                && cached.dest_physical == frame.dest_physical
+                && cached.image_revision == core.image_revision
+                && cached.text_placement_epoch == core.text.placement_epoch()
+                && damage::host_texture_slots_unchanged(host_textures, &cached.observed_slots)
+        });
     let retained_raw_delta =
         if retained_dest_ready && let Some(retained) = target_res.cache.retained_dest.as_ref() {
-            damage::compute_raw_incremental_damage(
-                scene,
-                retained.key.stream_id,
-                retained.scene_damage_rev,
-                frame.viewport,
-                frame.dest_physical,
-                active_batch.commands,
-                active_batch.group_slots,
-                &target_res.backdrop,
-                host_textures,
-                &retained.slot_revisions,
-            )
+            let exact_cached = cached_damage.as_ref().filter(|cached| {
+                cached_batch_valid
+                    && cached.after_scene_rev == retained.scene_damage_rev
+                    && cached.after_slot_revs == retained.slot_revisions
+            });
+            if let Some(cached) = exact_cached {
+                cached.raw_damage
+            } else if let Some(cached) = cached_damage.as_ref().filter(|cached| {
+                cached.stream_id == retained.key.stream_id
+                    && cached.scene_damage_rev == scene.damage_revision()
+                    && cached.viewport == frame.viewport
+                    && cached.dest_physical == frame.dest_physical
+                    && cached.after_scene_rev == retained.scene_damage_rev
+            }) {
+                cached.scene_phys.and_then(|scene_phys| {
+                    damage::compute_raw_incremental_damage_from_scene_phys(
+                        scene_phys,
+                        frame.viewport.clear,
+                        frame.dest_physical,
+                        active_batch.commands,
+                        active_batch.group_slots,
+                        &target_res.backdrop,
+                        host_textures,
+                        &retained.slot_revisions,
+                        None,
+                    )
+                })
+            } else {
+                damage::compute_raw_incremental_damage(
+                    scene,
+                    retained.key.stream_id,
+                    retained.scene_damage_rev,
+                    frame.viewport,
+                    frame.dest_physical,
+                    active_batch.commands,
+                    active_batch.group_slots,
+                    &target_res.backdrop,
+                    host_textures,
+                    &retained.slot_revisions,
+                )
+            }
         } else {
             None
         };
@@ -1610,50 +1656,94 @@ pub(super) fn plan_frame_execution(
         crate::gpu_view::intersect_physical(req, damage::full_rect(frame.dest_physical))
     });
     let (dest_damage, blit_damage) = match routing {
-        SurfaceRouting::Direct => (
-            damage::resolve_active_damage(
-                frame.options.damage,
-                active_batch.commands,
-                active_batch.group_slots,
-                &target_res.backdrop,
-                frame.dest_physical,
-                frame.viewport.clear,
-            )
-            // Preserved-target callers cache `options.damage` in their
-            // swapchain damage ring before `paint()`. If Frame N's backdrop
-            // propagation grew past the caller's clamped `options.damage`, fail
-            // closed to a full repaint so `PaintOutcome::used_partial_damage`
-            // is `false` and the swapchain ring records full damage.
-            .filter(|&dmg| clamped_req.is_some_and(|req| rect_contains(req, dmg))),
-            None,
-        ),
+        SurfaceRouting::Direct => {
+            let direct_cached = cached_batch_valid
+                && frame.options.damage.is_some()
+                && cached_damage
+                    .as_ref()
+                    .is_some_and(|cached| cached.raw_damage == frame.options.damage);
+            let dmg = if direct_cached {
+                clamped_req.filter(|&req| {
+                    frame.options.damage == Some(req)
+                        && damage::fits_partial_damage_area(req, frame.dest_physical)
+                })
+            } else {
+                damage::resolve_active_damage(
+                    frame.options.damage,
+                    active_batch.commands,
+                    active_batch.group_slots,
+                    &target_res.backdrop,
+                    frame.dest_physical,
+                    frame.viewport.clear,
+                )
+                // Preserved-target callers cache `options.damage` in their
+                // swapchain damage ring before `paint()`. If Frame N's backdrop
+                // propagation grew past the caller's clamped `options.damage`, fail
+                // closed to a full repaint so `PaintOutcome::used_partial_damage`
+                // is `false` and the swapchain ring records full damage.
+                .filter(|&dmg| clamped_req.is_some_and(|req| rect_contains(req, dmg)))
+            };
+            (dmg, None)
+        }
         SurfaceRouting::Retained => {
             if retained_dest_ready && matches!(prefix, PrefixUse::Paint) {
                 match (frame.options.damage, retained_raw_delta) {
                     (None, Some(_)) => (retained_small_damage, None),
                     (Some(req), Some(raw)) => {
-                        let dest_req = if damage::is_empty_rect(raw) { req } else { raw };
-                        let dest_dmg = damage::resolve_active_damage(
-                            Some(dest_req),
-                            active_batch.commands,
-                            active_batch.group_slots,
-                            &target_res.backdrop,
-                            frame.dest_physical,
-                            frame.viewport.clear,
-                        );
-                        let blit_dmg = dest_dmg
-                            .and_then(|dd| {
+                        let clamped = clamped_req.expect("req is Some");
+                        if damage::is_empty_rect(raw) {
+                            // `raw` is empty, so `dest_req == req` must still pass
+                            // command/backdrop validation; `dd` already contains
+                            // `clamped`, so `union(dd, req) == dd` for `blit_dmg`.
+                            let dest_dmg = if cached_batch_valid
+                                && cached_damage
+                                    .as_ref()
+                                    .is_some_and(|cached| cached.raw_damage == Some(req))
+                            {
+                                (req == clamped
+                                    && damage::fits_partial_damage_area(
+                                        clamped,
+                                        frame.dest_physical,
+                                    ))
+                                .then_some(clamped)
+                            } else {
                                 damage::resolve_active_damage(
-                                    Some(crate::gpu_view::union_physical(dd, req)),
+                                    Some(req),
                                     active_batch.commands,
                                     active_batch.group_slots,
                                     &target_res.backdrop,
                                     frame.dest_physical,
                                     frame.viewport.clear,
                                 )
-                            })
-                            .filter(|&blit| clamped_req.is_some_and(|c| rect_contains(c, blit)));
-                        (dest_dmg, blit_dmg)
+                            };
+                            let blit_dmg = dest_dmg.filter(|&dd| rect_contains(clamped, dd));
+                            (dest_dmg, blit_dmg)
+                        } else {
+                            // `raw` was already validated by `commands_support_partial_damage`
+                            // and `propagate_backdrop_damage` on `active_batch`.
+                            let dest_dmg = retained_small_damage;
+                            let blit_dmg = dest_dmg
+                                .filter(|&dd| rect_contains(clamped, dd))
+                                .and_then(|dd| {
+                                    if rect_contains(dd, clamped) {
+                                        Some(dd)
+                                    } else {
+                                        damage::propagate_backdrop_damage(
+                                            crate::gpu_view::union_physical(dd, req),
+                                            active_batch.commands,
+                                            &target_res.backdrop,
+                                            frame.dest_physical,
+                                        )
+                                        .filter(|&blit| {
+                                            damage::fits_partial_damage_area(
+                                                blit,
+                                                frame.dest_physical,
+                                            ) && rect_contains(clamped, blit)
+                                        })
+                                    }
+                                });
+                            (dest_dmg, blit_dmg)
+                        }
                     }
                     (_, None) => (None, None),
                 }

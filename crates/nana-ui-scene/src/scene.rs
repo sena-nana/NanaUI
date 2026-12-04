@@ -191,7 +191,7 @@ pub struct UiScene {
     stream_id: u64,
     /// Bounded 32-entry ring of world-space mutation damage rects for this
     /// scene stream.
-    damage_history: damage::SceneDamageHistory,
+    damage_history: nana_ui_core::DamageHistory<SceneRect>,
     /// How every rounded corner of this scene is shaped: the installed
     /// theme's, set by the document that extracts into the scene. See
     /// [`UiScene::corner_shape`].
@@ -234,7 +234,7 @@ impl Default for UiScene {
             glyph_objects: NodeMap::default(),
             instance: next_scene_instance(),
             stream_id: next_scene_stream(),
-            damage_history: damage::SceneDamageHistory::new(),
+            damage_history: nana_ui_core::DamageHistory::new(),
             corner_shape: nana_ui_core::CornerShape::Round,
             focus_ring: nana_ui_core::FOCUS_RING_METRICS,
             effects: nana_ui_core::EffectTokens::DARK,
@@ -272,7 +272,7 @@ impl Clone for UiScene {
             glyph_objects: self.glyph_objects.clone(),
             instance: next_scene_instance(),
             stream_id: next_scene_stream(),
-            damage_history: damage::SceneDamageHistory::new(),
+            damage_history: nana_ui_core::DamageHistory::new(),
             corner_shape: self.corner_shape,
             focus_ring: self.focus_ring,
             effects: self.effects,
@@ -328,7 +328,11 @@ impl UiScene {
         if after_stream != self.stream_id {
             return None;
         }
-        self.damage_history.union_since(after_rev)
+        self.damage_history.union_since(
+            after_rev,
+            damage::EMPTY_SCENE_RECT,
+            damage::union_scene_rect,
+        )
     }
 
     /// What an answer derived from this scene's projections, transforms and
