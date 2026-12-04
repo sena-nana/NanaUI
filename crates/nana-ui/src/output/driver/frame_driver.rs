@@ -8,7 +8,7 @@ use nana_gpu::{FrameContext, GpuContext, GpuRenderTarget, GpuSubmission, GpuText
 use nana_ui_platform::SharedFetchHost;
 use nana_ui_scene::UiScene;
 
-use super::super::transfer::OutputTransfer;
+use super::super::transfer::OutputTransferCache;
 use super::super::{
     ExternalFrame, ExternalFramePlan, ExternalPrepare, ExternalRenderOutcome, ExternalSurface,
     ExternalSurfaceError, OutputPlan,
@@ -73,9 +73,59 @@ pub(crate) struct DirectPresentation {
     pub damage: Option<crate::PhysicalRect>,
 }
 
+/// Explicit inputs contributing to a retained presentation's host revision.
+/// All hosts (`PresentationDriver`, `WindowOutputState`, `ExternalSurface::render`)
+/// hash through [`compute_host_revision`] so no independent host state is omitted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct HostRevisionInputs {
+    pub base_revision: u64,
+    pub surface_generation: u64,
+    pub renderer_revision: Option<Option<u64>>,
+    pub producer_revision: Option<Option<u64>>,
+    pub resource_revision: u64,
+    pub image_revision: u64,
+    pub volatile_tick: Option<u64>,
+}
+
+impl HostRevisionInputs {
+    #[cfg(any(feature = "hosted", test))]
+    pub(crate) const fn zero() -> Self {
+        Self {
+            base_revision: 0,
+            surface_generation: 0,
+            renderer_revision: None,
+            producer_revision: None,
+            resource_revision: 0,
+            image_revision: 0,
+            volatile_tick: None,
+        }
+    }
+
+    #[cfg(any(feature = "hosted", test))]
+    pub(crate) const fn is_volatile(self) -> bool {
+        matches!(self.renderer_revision, Some(None))
+            || matches!(self.producer_revision, Some(None))
+            || self.volatile_tick.is_some()
+    }
+}
+
+pub(crate) fn compute_host_revision(inputs: HostRevisionInputs) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    inputs.base_revision.hash(&mut hasher);
+    inputs.surface_generation.hash(&mut hasher);
+    inputs.renderer_revision.hash(&mut hasher);
+    inputs.producer_revision.hash(&mut hasher);
+    inputs.resource_revision.hash(&mut hasher);
+    inputs.image_revision.hash(&mut hasher);
+    inputs.volatile_tick.hash(&mut hasher);
+    hasher.finish()
+}
+
 #[derive(Clone, Copy)]
 pub(crate) struct RetainedPresentation {
     pub revision: u64,
+    pub image_revision: u64,
     pub viewport: ScenePaintViewport,
     pub alpha: AlphaEncoding,
     pub parameters: ScenePresentationParameters,
@@ -98,24 +148,12 @@ pub(crate) struct PreparedPresentation {
 }
 
 impl PreparedPresentation {
-    #[cfg(any(feature = "hosted", test))]
-    #[cfg_attr(not(feature = "hosted"), allow(dead_code))]
-    pub fn retained(plan: ExternalFramePlan, request: RetainedPresentation) -> Self {
-        Self {
-            route: PresentationRoute::Retained,
-            direct: None,
-            retained: Some((plan, request)),
-            outcome: None,
-        }
-    }
-
-    pub fn with_direct(
-        mut self,
+    pub fn new(
         direct: Option<DirectPresentation>,
+        retained: Option<(ExternalFramePlan, RetainedPresentation)>,
         plan: Option<&OutputPlan>,
     ) -> Self {
-        self.direct = direct;
-        self.route = match (self.direct.is_some(), self.retained.is_some()) {
+        let route = match (direct.is_some(), retained.is_some()) {
             (false, false) => PresentationRoute::Idle,
             (true, false) => PresentationRoute::Direct,
             (false, true) => PresentationRoute::Retained,
@@ -126,13 +164,12 @@ impl PreparedPresentation {
             }
             (true, true) => PresentationRoute::Separate,
         };
-        self
-    }
-
-    #[cfg(any(feature = "hosted", test))]
-    #[cfg_attr(not(feature = "hosted"), allow(dead_code))]
-    pub fn into_retained(self) -> Option<(ExternalFramePlan, RetainedPresentation)> {
-        self.retained
+        Self {
+            route,
+            direct,
+            retained,
+            outcome: None,
+        }
     }
 }
 
@@ -190,36 +227,34 @@ impl PresentationFrameDriver {
         plan: Option<&OutputPlan>,
         textures: Option<&HostTextureRegistry>,
     ) -> Result<PreparedPresentation, ExternalSurfaceError> {
-        let mut prepared = PreparedPresentation {
-            route: if direct.is_some() {
-                PresentationRoute::Direct
-            } else {
-                PresentationRoute::Idle
-            },
-            direct,
-            retained: None,
-            outcome: None,
-        };
+        let mut retained_plan = None;
+        let mut outcome = None;
         if let Some((surface, request)) = retained {
-            match surface.prepare(scene, request.revision, request.viewport, textures)? {
+            match surface.prepare_with_image_revision(
+                scene,
+                request.revision,
+                request.image_revision,
+                request.viewport,
+                textures,
+            )? {
                 ExternalPrepare::Record(record) => {
-                    prepared.retained = Some((record, request));
+                    retained_plan = Some((record, request));
                 }
                 ExternalPrepare::Reused {
                     resource_generation,
                     content_revision,
                 } => {
-                    prepared.outcome = Some(ExternalRenderOutcome::Reused {
+                    outcome = Some(ExternalRenderOutcome::Reused {
                         resource_generation,
                         content_revision,
                     });
                 }
-                ExternalPrepare::Deferred => {
-                    prepared.outcome = Some(ExternalRenderOutcome::Deferred)
-                }
+                ExternalPrepare::Deferred => outcome = Some(ExternalRenderOutcome::Deferred),
             }
         }
-        Ok(prepared.with_direct(direct, plan))
+        let mut prepared = PreparedPresentation::new(direct, retained_plan, plan);
+        prepared.outcome = outcome;
+        Ok(prepared)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -232,7 +267,7 @@ impl PresentationFrameDriver {
         painters: &mut impl PresentationPainters,
         mut surface: Option<&mut ExternalSurface>,
         direct_target: Option<&GpuRenderTarget>,
-        transfer: &mut Option<OutputTransfer>,
+        transfer: Option<&mut OutputTransferCache>,
         textures: Option<&HostTextureRegistry>,
         renderers: Option<&SceneGpuRendererRegistry>,
         fetch_host: Option<SharedFetchHost>,
@@ -325,16 +360,9 @@ impl PresentationFrameDriver {
             let op = super::super::transfer::TransferOp::Blit {
                 source_srgb: source.format().is_srgb(),
             };
-            if !transfer
-                .as_ref()
-                .is_some_and(|transfer| transfer.matches(gpu, target.format(), op))
-            {
-                *transfer = Some(OutputTransfer::try_new(gpu, target.format(), op)?);
-            }
             transfer
-                .as_mut()
-                .expect("transfer exists")
-                .record(frame, source, target)?;
+                .expect("shared route requires a transfer cache")
+                .record(gpu, frame, source, target, op)?;
             nana_diagnostics::metric!(nana_diagnostics::framework::gpu::OUTPUT_EXTRA_PASSES);
             nana_diagnostics::metric!(nana_diagnostics::framework::gpu::OUTPUT_GPU_CONVERT_PASSES);
             accumulate_gpu_work(
@@ -427,5 +455,80 @@ impl PresentationFrameDriver {
             texture: surface.plan_texture(&plan)?.clone(),
             plan,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn compute_host_revision_varies_with_every_independent_input() {
+        let base = HostRevisionInputs::zero();
+        let baseline = compute_host_revision(base);
+        let variants = [
+            HostRevisionInputs {
+                base_revision: 1,
+                ..base
+            },
+            HostRevisionInputs {
+                surface_generation: 1,
+                ..base
+            },
+            HostRevisionInputs {
+                renderer_revision: Some(None),
+                ..base
+            },
+            HostRevisionInputs {
+                renderer_revision: Some(Some(1)),
+                ..base
+            },
+            HostRevisionInputs {
+                producer_revision: Some(None),
+                ..base
+            },
+            HostRevisionInputs {
+                producer_revision: Some(Some(1)),
+                ..base
+            },
+            HostRevisionInputs {
+                resource_revision: 1,
+                ..base
+            },
+            HostRevisionInputs {
+                image_revision: 1,
+                ..base
+            },
+            HostRevisionInputs {
+                volatile_tick: Some(0),
+                ..base
+            },
+            HostRevisionInputs {
+                volatile_tick: Some(1),
+                ..base
+            },
+        ];
+        for variant in variants {
+            assert_ne!(
+                compute_host_revision(variant),
+                baseline,
+                "variant {variant:?} must invalidate host revision"
+            );
+        }
+        assert!(
+            HostRevisionInputs {
+                renderer_revision: Some(None),
+                ..base
+            }
+            .is_volatile()
+        );
+        assert!(
+            HostRevisionInputs {
+                producer_revision: Some(None),
+                ..base
+            }
+            .is_volatile()
+        );
+        assert!(!base.is_volatile());
     }
 }

@@ -1,4 +1,5 @@
 //! Submission-settled production shared by visible and hidden window paths.
+use super::{RuntimeProgram, WindowManager};
 use nana_ui_platform::WindowId;
 use std::collections::HashMap;
 
@@ -51,6 +52,55 @@ impl WindowProducerCache {
 
     pub fn remove(&mut self, window: WindowId) {
         self.submitted.remove(&window);
+    }
+}
+
+pub(super) struct EncodedWindowProducers {
+    pub frame: ProducerFrame,
+    pub prepared: crate::PreparedSceneResources,
+}
+
+impl<Program: RuntimeProgram> WindowManager<Program> {
+    pub(super) fn prepare_window_producers(
+        &mut self,
+        id: WindowId,
+        scene: &nana_ui_scene::UiScene,
+        producers: Option<&crate::SceneResourceProducerRegistry>,
+    ) -> Option<ProducerFrame> {
+        self.producer_frames.prepare(
+            id,
+            self.graphics.gpu().generation().get(),
+            producers.map_or((false, Some(0)), |registry| {
+                registry.retained_revision(scene)
+            }),
+        )
+    }
+
+    pub(super) fn encode_window_producers(
+        &self,
+        scene: &nana_ui_scene::UiScene,
+        producers: Option<&crate::SceneResourceProducerRegistry>,
+        producer_frame: Option<ProducerFrame>,
+        recording: &mut nana_gpu::FrameContext,
+    ) -> Result<Option<EncodedWindowProducers>, String> {
+        let (Some(frame), Some(producers)) = (producer_frame, producers) else {
+            return Ok(None);
+        };
+        producers
+            .encode_scene(scene, recording)
+            .map(|prepared| Some(EncodedWindowProducers { frame, prepared }))
+            .map_err(|error| error.to_string())
+    }
+
+    pub(super) fn commit_window_producers(
+        &mut self,
+        encoded: Option<EncodedWindowProducers>,
+        submission: &nana_gpu::GpuSubmission,
+    ) {
+        if let Some(encoded) = encoded {
+            self.producer_frames.submitted(encoded.frame);
+            encoded.prepared.submitted(submission);
+        }
     }
 }
 

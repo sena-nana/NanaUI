@@ -82,14 +82,21 @@ fn initial(
     scene: &UiScene,
 ) -> WindowOutputFrame {
     let gpu = test_gpu::context();
+    fn test_inputs(base_revision: u64, volatile: bool) -> super::HostRevisionInputs {
+        super::HostRevisionInputs {
+            base_revision,
+            volatile_tick: volatile.then_some(1),
+            ..super::HostRevisionInputs::zero()
+        }
+    }
+
     let deadline = Instant::now() + Duration::from_secs(30);
     loop {
         let step = state.begin(
             &gpu,
             &geometry(),
             scene,
-            0,
-            false,
+            test_inputs(0, false),
             None,
             [0.0; 4],
             Instant::now(),
@@ -158,8 +165,11 @@ fn suspension_clears_only_consumer_then_resumes_same_resources_and_releases() {
             &gpu,
             &geometry(),
             &content,
-            10,
-            true,
+            super::HostRevisionInputs {
+                base_revision: 10,
+                volatile_tick: Some(1),
+                ..super::HostRevisionInputs::zero()
+            },
             None,
             [1.; 4],
             Instant::now(),
@@ -202,8 +212,11 @@ fn suspension_clears_only_consumer_then_resumes_same_resources_and_releases() {
                 &gpu,
                 &geometry(),
                 &content,
-                99,
-                true,
+                super::HostRevisionInputs {
+                    base_revision: 99,
+                    volatile_tick: Some(1),
+                    ..super::HostRevisionInputs::zero()
+                },
                 None,
                 [1.; 4],
                 Instant::now()
@@ -222,7 +235,7 @@ fn suspension_clears_only_consumer_then_resumes_same_resources_and_releases() {
     }
     state.set_config(None);
     assert!(state.surface.is_none());
-    assert!(state.transfer.is_none());
+    assert!(state.transfer.is_empty());
     assert!(state.straight_targets.is_empty());
     assert_eq!(state.frame_demand(false), crate::FrameDemand::OnDemand);
 }
@@ -274,8 +287,10 @@ fn cyclic_retained_output_preserves_real_direct_pixels_for_shared_and_separate_r
             &gpu,
             &geometry(),
             &feedback,
-            1,
-            false,
+            super::HostRevisionInputs {
+                base_revision: 1,
+                ..super::HostRevisionInputs::zero()
+            },
             Some(&textures),
             [0.0; 4],
             Instant::now(),
@@ -359,8 +374,7 @@ fn straight_consumer_shares_premultiplied_window_render_then_converts_only_its_p
         &gpu,
         &geometry(),
         &scene,
-        0,
-        false,
+        super::HostRevisionInputs::zero(),
         None,
         [0.0; 4],
         Instant::now(),
@@ -433,8 +447,10 @@ fn every_other_host_frame_in_flight_still_leaves_the_output_a_slot() {
             &gpu,
             &geometry(),
             &content,
-            revision,
-            false,
+            super::HostRevisionInputs {
+                base_revision: revision,
+                ..super::HostRevisionInputs::zero()
+            },
             None,
             [0.0; 4],
             Instant::now(),
@@ -462,8 +478,7 @@ fn a_resend_records_an_unchanged_scene_again() {
             &gpu,
             &geometry(),
             &content,
-            0,
-            false,
+            super::HostRevisionInputs::zero(),
             None,
             [0.0; 4],
             Instant::now(),

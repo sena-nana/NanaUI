@@ -76,8 +76,6 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
             .map(|registry| registry.retained_revision(scene))
             .filter(|(used, _)| *used)
             .map(|(_, revision)| revision);
-        let volatile = renderer_revision.is_some_and(|revision| revision.is_none())
-            || producer_revision == Some(None);
         let painter = match self.try_painter_mut(output_profile()) {
             Ok(painter) => painter,
             Err(error) => {
@@ -93,24 +91,22 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
             crate::output::driver::frame_driver::PresentationFrameDriver::refresh_image_revision(
                 painter,
             );
-        let mut host_revision = image_revision
-            ^ self.window_surface_generation(id).rotate_left(32)
-            ^ renderer_revision.flatten().unwrap_or(0).rotate_left(11);
-        if let Some(revision) = producer_revision {
-            use std::hash::{Hash, Hasher};
-            let mut key = std::collections::hash_map::DefaultHasher::new();
-            host_revision.hash(&mut key);
-            revision.hash(&mut key);
-            host_revision = key.finish();
-        }
+        let revision_inputs = crate::output::driver::frame_driver::HostRevisionInputs {
+            base_revision: 0,
+            surface_generation: self.window_surface_generation(id),
+            renderer_revision,
+            producer_revision,
+            resource_revision: 0,
+            image_revision,
+            volatile_tick: None,
+        };
         let gpu = self.graphics.gpu().clone();
         let state = self.window_outputs.get_mut(&id)?;
         Some(state.begin(
             &gpu,
             &geometry,
             scene,
-            host_revision,
-            volatile,
+            revision_inputs,
             host_textures,
             clear_color,
             Instant::now(),
@@ -163,7 +159,7 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
             )
         } else {
             let prepared =
-                PresentationFrameDriver::prepare(scene, direct, None, None, host_textures)?;
+                crate::output::driver::frame_driver::PreparedPresentation::new(direct, None, None);
             let encoded = PresentationFrameDriver::encode(
                 prepared,
                 scene,
@@ -173,7 +169,7 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
                 &mut self.painter,
                 None,
                 target,
-                &mut None,
+                None,
                 host_textures,
                 gpu_renderers,
                 fetch_host,
@@ -239,9 +235,7 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
 
     pub(super) fn fail_output_trace(&mut self, id: WindowId) {
         if let Some(trace) = self.direct_output_traces.get_mut(&id) {
-            trace.state = crate::output::OutputTraceState::Failed;
-            trace.deferral_reason = crate::output::OutputTraceDeferral::None;
-            trace.waits = None;
+            trace.mark_failed();
         }
         if let Some(state) = self.window_outputs.get_mut(&id) {
             state.trace_failed();
@@ -255,14 +249,11 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
         reason: crate::output::OutputTraceDeferral,
     ) {
         if let Some(trace) = self.direct_output_traces.get_mut(&id) {
-            trace.observe(
-                crate::output::OutputWorkObservation {
-                    deferred: 1,
-                    ..Default::default()
-                },
-                None,
+            trace.observe_deferred(
+                crate::output::OutputWorkObservation::default(),
+                reason,
+                true,
             );
-            trace.deferral_reason = reason;
         }
         if let Some(state) = self.window_outputs.get_mut(&id) {
             state.trace_deferred(reason);
@@ -311,19 +302,11 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
         let Some(trace) = self.direct_output_traces.get_mut(&id) else {
             return;
         };
-        trace.extent = extent;
-        trace.format = profile.target_format;
-        trace.device_generation = device;
-        trace.resource_generation = resource_generation;
-        trace.content_revision = trace.content_revision.saturating_add(1);
-        trace.state = crate::output::OutputTraceState::Submitted;
-        trace.deferral_reason = crate::output::OutputTraceDeferral::None;
-        trace.observe(
-            crate::output::OutputWorkObservation {
-                ui_renders: 1,
-                submissions: 1,
-                ..Default::default()
-            },
+        trace.observe_presented(
+            extent,
+            profile.target_format,
+            device,
+            resource_generation,
             waits,
         );
     }
@@ -427,13 +410,7 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
         };
         let frame_plan = scene.frame_plan().ok();
         self.update_image_targets(id, scene.instance_id(), frame_plan.as_deref());
-        let producer_frame = self.producer_frames.prepare(
-            id,
-            self.graphics.gpu().generation().get(),
-            producers.as_ref().map_or((false, Some(0)), |registry| {
-                registry.retained_revision(scene.as_ref())
-            }),
-        );
+        let producer_frame = self.prepare_window_producers(id, scene.as_ref(), producers.as_ref());
         let host_textures = self.program.host_textures(id);
         let gpu_renderers = self.program.scene_gpu_renderers(id);
         let theme = self.resolve_window_theme(id);
@@ -462,11 +439,10 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
         }
         let trace_enabled = self.program.output_trace_enabled(id);
         let fetch_host = self.program.resource_fetch_host(id);
-        let Some(mut frame) = self
-            .graphics
-            .gpu()
-            .try_begin_frame("NanaUI hidden window output")
-        else {
+        let Some(mut frame) = super::present::reserve_scene_host_frame(
+            self.graphics.gpu(),
+            "NanaUI hidden window output",
+        ) else {
             // Dropping `step` releases its unrecorded reservation. A busy
             // queue schedules a later attempt without blocking this host.
             drop(step);
@@ -479,21 +455,20 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
             self.deliver_output_traces(id);
             return false;
         };
-        let prepared = match producers.filter(|_| producer_frame.is_some()) {
-            Some(producers) => match producers.encode_scene(scene.as_ref(), &mut frame) {
-                Ok(prepared) => Some(prepared),
-                Err(error) => {
-                    drop(frame);
-                    self.fail_output_trace(id);
-                    self.program
-                        .report_host_failure(HostFailure::ResourceProduction {
-                            window: id,
-                            error: error.to_string(),
-                        });
-                    return false;
-                }
-            },
-            None => None,
+        let encoded_producers = match self.encode_window_producers(
+            scene.as_ref(),
+            producers.as_ref(),
+            producer_frame,
+            &mut frame,
+        ) {
+            Ok(encoded) => encoded,
+            Err(error) => {
+                drop(frame);
+                self.fail_output_trace(id);
+                self.program
+                    .report_host_failure(HostFailure::ResourceProduction { window: id, error });
+                return false;
+            }
         };
         let (recorded, gpu_work) = match self.encode_presentation(
             id,
@@ -519,12 +494,7 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
             }
         };
         let submission = frame.submit();
-        if let Some(producer_frame) = producer_frame {
-            self.producer_frames.submitted(producer_frame);
-        }
-        if let Some(prepared) = prepared {
-            prepared.submitted(&submission);
-        }
+        self.commit_window_producers(encoded_producers, &submission);
         let trace_waits =
             trace_enabled.then(|| crate::output::OutputTraceWait::from_submission(&submission));
         if let Some(state) = self.window_outputs.get_mut(&id) {

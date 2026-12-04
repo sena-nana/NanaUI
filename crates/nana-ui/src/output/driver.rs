@@ -11,7 +11,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 pub(crate) mod frame_driver;
 
-use super::transfer::OutputTransfer;
+use super::transfer::{OutputTransferCache, TransferOp};
 use super::{
     ExternalFrame, ExternalRenderOutcome, ExternalSurface, ExternalSurfaceConfig,
     ExternalSurfaceError, OutputAlpha, OutputConsumer, OutputConsumerId, OutputPath, OutputPlan,
@@ -43,7 +43,7 @@ pub(crate) fn flush_presentation(
 struct Target {
     requirements: RenderTargetRequirements,
     surface: ExternalSurface,
-    transfers: Vec<OutputTransfer>,
+    transfers: OutputTransferCache,
 }
 
 /// Host-owned output orchestration on the host's existing GPU context.
@@ -353,7 +353,7 @@ impl PresentationDriver {
             replacements.push(Target {
                 requirements: group.requirements,
                 surface,
-                transfers: Vec::new(),
+                transfers: OutputTransferCache::default(),
             });
         }
         let mut old = std::mem::take(&mut self.targets);
@@ -529,9 +529,7 @@ impl PresentationDriver {
                             self.gpu.generation(),
                         )
                     });
-                snapshot.path = path;
-                snapshot.format = format;
-                snapshot.extent = target.requirements.extent;
+                snapshot.set_target(path, format, target.requirements.extent);
                 snapshot.device_generation = self.gpu.generation();
                 snapshot.resource_generation = target.surface.resource_generation();
                 if configured
@@ -578,7 +576,6 @@ impl PresentationDriver {
         for (target, outcome) in self.targets.iter().zip(outcomes) {
             let producer = target.surface.id().get();
             for trace in traces.iter_mut().filter(|trace| trace.producer == producer) {
-                trace.resource_generation = target.surface.resource_generation();
                 if let ExternalRenderOutcome::Submitted {
                     content_revision, ..
                 }
@@ -586,10 +583,12 @@ impl PresentationDriver {
                     content_revision, ..
                 } = outcome
                 {
-                    trace.content_revision = *content_revision;
+                    trace.set_versions(target.surface.resource_generation(), *content_revision);
+                } else {
+                    trace.resource_generation = target.surface.resource_generation();
                 }
                 if trace.role == Role::Producer {
-                    let mut work = if early_defer {
+                    let work = if early_defer {
                         OutputWorkObservation {
                             deferred: 1,
                             ..Default::default()
@@ -598,25 +597,27 @@ impl PresentationDriver {
                         target.surface.last_work()
                     };
                     if matches!(outcome, ExternalRenderOutcome::Deferred) {
-                        trace.deferral_reason = if work.deferred == 0 && !early_defer {
+                        let reason = if work.deferred == 0 && !early_defer {
                             super::trace::OutputTraceDeferral::FrameSlots
                         } else {
                             super::trace::OutputTraceDeferral::SourceSlots
                         };
-                        work.deferred = work.deferred.max(1);
-                    }
-                    // A multi-group driver physically submits one frame. Its
-                    // first submitted producer owns that shared submit count.
-                    let acquisition = if owns_submission
-                        && matches!(outcome, ExternalRenderOutcome::Submitted { .. })
-                    {
-                        work.submissions = 1;
-                        owns_submission = false;
-                        waits.take()
+                        trace.observe_deferred(work, reason, true);
                     } else {
-                        None
-                    };
-                    trace.observe(work, acquisition);
+                        // A multi-group driver physically submits one frame. Its
+                        // first submitted producer owns that shared submit count.
+                        let mut work = work;
+                        let acquisition = if owns_submission
+                            && matches!(outcome, ExternalRenderOutcome::Submitted { .. })
+                        {
+                            work.submissions = 1;
+                            owns_submission = false;
+                            waits.take()
+                        } else {
+                            None
+                        };
+                        trace.observe(work, acquisition);
+                    }
                 }
             }
         }
@@ -860,24 +861,15 @@ impl PresentationDriver {
             let painter = self.painter.as_mut().expect("configured painter");
             let image_revision =
                 frame_driver::PresentationFrameDriver::refresh_image_revision(painter);
-            let revision = if renderer_revision.is_none()
-                && !producers_used
-                && self.resource_revision == 0
-                && image_revision == 0
-            {
-                host_revision
-            } else {
-                let mut revision = std::collections::hash_map::DefaultHasher::new();
-                host_revision.hash(&mut revision);
-                renderer_revision.hash(&mut revision);
-                producer_revision.hash(&mut revision);
-                self.resource_revision.hash(&mut revision);
-                image_revision.hash(&mut revision);
-                if volatile {
-                    self.renderer_tick.hash(&mut revision);
-                }
-                revision.finish()
-            };
+            let revision = frame_driver::compute_host_revision(frame_driver::HostRevisionInputs {
+                base_revision: host_revision,
+                surface_generation: 0,
+                renderer_revision,
+                producer_revision: producers_used.then_some(producer_revision),
+                resource_revision: self.resource_revision,
+                image_revision,
+                volatile_tick: volatile.then_some(self.renderer_tick),
+            });
             let prepared = frame_driver::PresentationFrameDriver::prepare(
                 scene,
                 None,
@@ -885,6 +877,7 @@ impl PresentationDriver {
                     &mut target.surface,
                     frame_driver::RetainedPresentation {
                         revision,
+                        image_revision,
                         viewport,
                         alpha: match target.requirements.alpha {
                             OutputAlpha::GammaPremultiplied => AlphaEncoding::Gamma,
@@ -914,7 +907,7 @@ impl PresentationDriver {
                     &mut self.painter,
                     Some(&mut target.surface),
                     None,
-                    &mut None,
+                    None,
                     textures,
                     renderers,
                     self.fetch_host.clone(),
@@ -1012,25 +1005,12 @@ impl PresentationDriver {
         let target = &mut self.targets[index];
         let lease = target.surface.sample()?;
         let source = lease.texture()?;
-        let op = super::transfer::TransferOp::Blit {
+        let op = TransferOp::Blit {
             source_srgb: source.format().is_srgb(),
         };
-        let transfer = match target
+        target
             .transfers
-            .iter()
-            .position(|transfer| transfer.matches(&self.gpu, destination.format(), op))
-        {
-            Some(index) => &mut target.transfers[index],
-            None => {
-                let built = OutputTransfer::try_new(&self.gpu, destination.format(), op)
-                    .map_err(|e| PresentationError::Surface(e.into()))?;
-                target.transfers.push(built);
-                target.transfers.last_mut().expect("inserted transfer")
-            }
-        };
-        transfer
-            .record(frame, source, destination)
-            .map_err(ExternalSurfaceError::Gpu)?;
+            .record(&self.gpu, frame, source, destination, op)?;
         let consumer_work = OutputWorkObservation {
             extra_passes: 1,
             gpu_convert_passes: 1,
@@ -1042,9 +1022,11 @@ impl PresentationDriver {
                 trace.role == super::trace::OutputTraceRole::Consumer && trace.consumer == consumer
             })
         }) {
-            trace.producer = lease.provenance().source().get();
-            trace.resource_generation = lease.resource_generation();
-            trace.content_revision = lease.content_revision();
+            trace.set_source_versions(
+                lease.provenance().source().get(),
+                lease.resource_generation(),
+                lease.content_revision(),
+            );
             // Emit metrics exactly once above, independent of snapshot mode.
             trace.observe_without_metrics(consumer_work, None);
         }

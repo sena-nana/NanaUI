@@ -221,6 +221,84 @@ impl OutputTraceSnapshot {
         }
     }
 
+    #[cfg(any(feature = "hosted", test))]
+    pub(crate) fn mark_failed(&mut self) {
+        self.state = OutputTraceState::Failed;
+        self.deferral_reason = OutputTraceDeferral::None;
+        self.waits = None;
+    }
+
+    pub(crate) fn mark_deferred(&mut self, reason: OutputTraceDeferral) {
+        self.state = OutputTraceState::Deferred;
+        self.deferral_reason = reason;
+        self.waits = None;
+    }
+
+    pub(crate) fn observe_deferred(
+        &mut self,
+        mut work: OutputWorkObservation,
+        reason: OutputTraceDeferral,
+        emit_metrics: bool,
+    ) {
+        work.deferred = work.deferred.max(1);
+        if emit_metrics {
+            self.observe(work, None);
+        } else {
+            self.observe_without_metrics(work, None);
+        }
+        self.mark_deferred(reason);
+    }
+
+    #[cfg_attr(not(feature = "hosted"), allow(dead_code))]
+    pub(crate) fn observe_presented(
+        &mut self,
+        extent: [u32; 2],
+        format: GpuTextureFormat,
+        device_generation: DeviceGeneration,
+        resource_generation: u64,
+        waits: Option<OutputTraceWait>,
+    ) {
+        self.extent = extent;
+        self.format = format;
+        self.device_generation = device_generation;
+        self.resource_generation = resource_generation;
+        self.content_revision = self.content_revision.saturating_add(1);
+        self.observe(
+            OutputWorkObservation {
+                ui_renders: 1,
+                submissions: 1,
+                ..Default::default()
+            },
+            waits,
+        );
+    }
+
+    pub(crate) fn set_versions(&mut self, resource_generation: u64, content_revision: u64) {
+        self.resource_generation = resource_generation;
+        self.content_revision = content_revision;
+    }
+
+    pub(crate) fn set_source_versions(
+        &mut self,
+        producer: u64,
+        resource_generation: u64,
+        content_revision: u64,
+    ) {
+        self.producer = producer;
+        self.set_versions(resource_generation, content_revision);
+    }
+
+    pub(crate) fn set_target(
+        &mut self,
+        path: OutputPath,
+        format: GpuTextureFormat,
+        extent: [u32; 2],
+    ) {
+        self.path = path;
+        self.format = format;
+        self.extent = extent;
+    }
+
     /// Emit a bounded Debug-level diagnostic snapshot on an explicit request.
     /// Do not call from a frame/poll loop. Ordinary per-frame queries should
     /// copy this struct; high-frequency work already uses static metrics.
@@ -374,5 +452,59 @@ mod tests {
         assert_eq!(snapshot.waits, None);
         assert_eq!(snapshot.work.ui_renders, 0);
         assert_eq!(snapshot.work.extra_passes, 1);
+    }
+
+    #[test]
+    fn transition_helpers_update_state_reasons_and_versions_consistently() {
+        let generation = crate::test_gpu::context().generation();
+        let mut snapshot = OutputTraceSnapshot::new(
+            7,
+            OutputConsumerId(3),
+            OutputTraceRole::Producer,
+            OutputPath::DirectSurface,
+            GpuTextureFormat::BGRA8_UNORM,
+            [64, 48],
+            generation,
+        );
+        let waits = Some(OutputTraceWait {
+            frame_slot_waits: 1,
+            frame_slot_stalls: 2,
+        });
+        snapshot.observe_presented(
+            [128, 96],
+            GpuTextureFormat::RGBA8_UNORM_SRGB,
+            generation,
+            5,
+            waits,
+        );
+        assert_eq!(snapshot.state, OutputTraceState::Submitted);
+        assert_eq!(snapshot.deferral_reason, OutputTraceDeferral::None);
+        assert_eq!(snapshot.extent, [128, 96]);
+        assert_eq!(snapshot.format, GpuTextureFormat::RGBA8_UNORM_SRGB);
+        assert_eq!(snapshot.resource_generation, 5);
+        assert_eq!(snapshot.content_revision, 1);
+        assert_eq!(snapshot.waits, waits);
+        assert_eq!(snapshot.work.ui_renders, 1);
+        assert_eq!(snapshot.work.submissions, 1);
+
+        snapshot.observe_deferred(
+            OutputWorkObservation::default(),
+            OutputTraceDeferral::FrameSlots,
+            false,
+        );
+        assert_eq!(snapshot.state, OutputTraceState::Deferred);
+        assert_eq!(snapshot.deferral_reason, OutputTraceDeferral::FrameSlots);
+        assert_eq!(snapshot.waits, None);
+        assert_eq!(snapshot.work.deferred, 1);
+
+        snapshot.mark_failed();
+        assert_eq!(snapshot.state, OutputTraceState::Failed);
+        assert_eq!(snapshot.deferral_reason, OutputTraceDeferral::None);
+        assert_eq!(snapshot.waits, None);
+
+        snapshot.set_source_versions(42, 9, 77);
+        assert_eq!(snapshot.producer, 42);
+        assert_eq!(snapshot.resource_generation, 9);
+        assert_eq!(snapshot.content_revision, 77);
     }
 }

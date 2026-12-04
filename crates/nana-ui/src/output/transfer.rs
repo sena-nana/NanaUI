@@ -46,6 +46,82 @@ pub(crate) struct OutputTransfer {
     bindings: Vec<(GpuTexture, GpuTextureFormat, wgpu::BindGroup)>,
 }
 
+pub(crate) struct OutputTransferCache {
+    entries: Vec<OutputTransfer>,
+    max_entries: usize,
+}
+
+impl Default for OutputTransferCache {
+    fn default() -> Self {
+        Self::new(8)
+    }
+}
+
+impl OutputTransferCache {
+    pub(crate) const fn new(max_entries: usize) -> Self {
+        Self {
+            entries: Vec::new(),
+            max_entries,
+        }
+    }
+
+    #[cfg(any(feature = "hosted", test))]
+    #[cfg_attr(not(feature = "hosted"), allow(dead_code))]
+    pub(crate) const fn single() -> Self {
+        Self::new(1)
+    }
+
+    #[cfg(any(feature = "hosted", test))]
+    #[cfg_attr(not(feature = "hosted"), allow(dead_code))]
+    pub(crate) fn clear(&mut self) {
+        self.entries.clear();
+    }
+
+    #[cfg(test)]
+    pub(crate) fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    /// Look up or lazily build a transfer pipeline matching `(gpu, target.format(), op)`
+    /// and record the transfer pass.
+    pub(crate) fn record(
+        &mut self,
+        gpu: &GpuContext,
+        frame: &mut FrameContext,
+        source: &GpuTexture,
+        target: &GpuRenderTarget,
+        op: TransferOp,
+    ) -> Result<(), super::ExternalSurfaceError> {
+        let format = target.format();
+        if let Some(index) = self
+            .entries
+            .iter()
+            .position(|transfer| transfer.matches(gpu, format, op))
+        {
+            let last = self.entries.len() - 1;
+            if index != last {
+                self.entries.swap(index, last);
+            }
+            return self.entries[last]
+                .record(frame, source, target)
+                .map_err(super::ExternalSurfaceError::Gpu);
+        }
+        let generation = gpu.generation();
+        self.entries
+            .retain(|transfer| transfer.generation == generation);
+        let limit = self.max_entries.max(1);
+        while self.entries.len() >= limit {
+            self.entries.remove(0);
+        }
+        let built = OutputTransfer::try_new(gpu, format, op)?;
+        self.entries.push(built);
+        let last = self.entries.len() - 1;
+        self.entries[last]
+            .record(frame, source, target)
+            .map_err(super::ExternalSurfaceError::Gpu)
+    }
+}
+
 impl OutputTransfer {
     #[cfg(test)]
     pub(crate) fn new(gpu: &GpuContext, format: GpuTextureFormat, op: TransferOp) -> Self {

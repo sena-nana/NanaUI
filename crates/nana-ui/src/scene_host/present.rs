@@ -9,11 +9,13 @@ use crate::hosted_context::SurfaceFrame;
 /// flight. Callers acquire the swapchain only after this returns. Slots free
 /// in completion callbacks, which run when the device is polled: poll once
 /// without waiting before giving up.
-fn reserve_scene_host_frame(gpu: &nana_gpu::GpuContext) -> Option<nana_gpu::FrameContext> {
-    const LABEL: &str = "NanaUI scene host frame";
-    gpu.try_begin_frame(LABEL).or_else(|| {
+pub(super) fn reserve_scene_host_frame(
+    gpu: &nana_gpu::GpuContext,
+    label: &'static str,
+) -> Option<nana_gpu::FrameContext> {
+    gpu.try_begin_frame(label).or_else(|| {
         gpu.poll();
-        gpu.try_begin_frame(LABEL)
+        gpu.try_begin_frame(label)
     })
 }
 
@@ -65,35 +67,32 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
         else {
             return false;
         };
-        let Some(producer_frame) = self.producer_frames.prepare(
-            id,
-            self.graphics.gpu().generation().get(),
-            producers.retained_revision(scene.as_ref()),
-        ) else {
+        let Some(producer_frame) =
+            self.prepare_window_producers(id, scene.as_ref(), Some(&producers))
+        else {
             return true;
         };
-        let Some(mut frame) = self
-            .graphics
-            .gpu()
-            .try_begin_frame("NanaUI hidden gpu tick")
+        let Some(mut frame) =
+            reserve_scene_host_frame(self.graphics.gpu(), "NanaUI hidden gpu tick")
         else {
             self.retry_frame_soon(id);
             return false;
         };
-        match producers.encode_scene(scene.as_ref(), &mut frame) {
-            Ok(prepared) => {
+        match self.encode_window_producers(
+            scene.as_ref(),
+            Some(&producers),
+            Some(producer_frame),
+            &mut frame,
+        ) {
+            Ok(encoded) => {
                 let submission = frame.submit();
-                self.producer_frames.submitted(producer_frame);
-                prepared.submitted(&submission);
+                self.commit_window_producers(encoded, &submission);
                 true
             }
             Err(error) => {
                 drop(frame);
                 self.program
-                    .report_host_failure(HostFailure::ResourceProduction {
-                        window: id,
-                        error: error.to_string(),
-                    });
+                    .report_host_failure(HostFailure::ResourceProduction { window: id, error });
                 false
             }
         }
@@ -269,7 +268,9 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
         // flight the presented frame stays on screen and this one is skipped.
         let trace_enabled = self.program.output_trace_enabled(id);
         stage_clock.mark(&stage::PRESENTATION_SETTLE_NS);
-        let Some(mut recording) = reserve_scene_host_frame(self.graphics.gpu()) else {
+        let Some(mut recording) =
+            reserve_scene_host_frame(self.graphics.gpu(), "NanaUI scene host frame")
+        else {
             nana_diagnostics::metric!(nana_diagnostics::framework::gpu::FRAMES_SKIPPED);
             self.defer_output_trace(id, crate::output::OutputTraceDeferral::FrameSlots);
             self.retry_frame_soon(id);
@@ -314,34 +315,25 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
         // abandon (DX12), and dropping it rolls the painter's retained writes
         // back.
         let producers = self.program.scene_resource_producers(id);
-        let producer_frame = self.producer_frames.prepare(
-            id,
-            self.graphics.gpu().generation().get(),
-            producers.as_ref().map_or((false, Some(0)), |producers| {
-                producers.retained_revision(scene.as_ref())
-            }),
-        );
-        let prepared =
-            if let Some(producers) = producers.as_ref().filter(|_| producer_frame.is_some()) {
-                match producers.encode_scene(scene.as_ref(), &mut recording) {
-                    Ok(prepared) => Some(prepared),
-                    Err(error) => {
-                        drop(recording);
-                        drop(target);
-                        self.discard_frame(id, frame);
-                        self.fail_output_trace(id);
-                        self.program
-                            .report_host_failure(HostFailure::ResourceProduction {
-                                window: id,
-                                error: error.to_string(),
-                            });
-                        self.rearm_frame_demand(id);
-                        return;
-                    }
-                }
-            } else {
-                None
-            };
+        let producer_frame = self.prepare_window_producers(id, scene.as_ref(), producers.as_ref());
+        let encoded_producers = match self.encode_window_producers(
+            scene.as_ref(),
+            producers.as_ref(),
+            producer_frame,
+            &mut recording,
+        ) {
+            Ok(encoded) => encoded,
+            Err(error) => {
+                drop(recording);
+                drop(target);
+                self.discard_frame(id, frame);
+                self.fail_output_trace(id);
+                self.program
+                    .report_host_failure(HostFailure::ResourceProduction { window: id, error });
+                self.rearm_frame_demand(id);
+                return;
+            }
+        };
         stage_clock.mark(&stage::PRESENTATION_RESOURCES_NS);
         let host_textures = self.program.host_textures(id);
         if let Some(registry) = host_textures.as_ref() {
@@ -585,9 +577,7 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
         stage_clock.mark(&stage::PRESENTATION_ENCODE_NS);
         let submission = recording.submit();
         stage_clock.mark(&stage::PRESENTATION_SUBMIT_NS);
-        if let Some(producer_frame) = producer_frame {
-            self.producer_frames.submitted(producer_frame);
-        }
+        self.commit_window_producers(encoded_producers, &submission);
         let trace_waits =
             trace_enabled.then(|| crate::output::OutputTraceWait::from_submission(&submission));
         if let Some(state) = self.window_outputs.get_mut(&id) {
@@ -605,9 +595,6 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
         self.record_presentation_work(id, output_work, gpu_work);
         if frame_started.is_some() {
             crate::host_diagnostics::watch_submission(self.graphics.gpu().raw_queue());
-        }
-        if let Some(prepared) = prepared {
-            prepared.submitted(&submission);
         }
         let submit = submission.cpu_duration();
         if let Some(painter) = self.painter.as_mut() {

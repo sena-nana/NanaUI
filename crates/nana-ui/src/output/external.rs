@@ -355,6 +355,7 @@ pub struct ExternalFramePlan {
     reservation: Arc<Reservation>,
     alpha_encoding: AlphaEncoding,
     host_revision: u64,
+    image_revision: u64,
 }
 
 impl ExternalFramePlan {
@@ -670,19 +671,36 @@ impl ExternalSurface {
         host_textures: Option<&HostTextureRegistry>,
         gpu_renderers: Option<&SceneGpuRendererRegistry>,
     ) -> Result<ExternalRenderOutcome, ExternalSurfaceError> {
-        let host_revision = if let Some(renderers) = gpu_renderers {
-            let renderer_revision = renderers.retained_revision(scene).unwrap_or_else(|| {
-                self.renderer_tick = self.renderer_tick.wrapping_add(1);
-                self.renderer_tick
-            });
-            let mut revision = DefaultHasher::new();
-            host_revision.hash(&mut revision);
-            renderer_revision.hash(&mut revision);
-            revision.finish()
-        } else {
-            host_revision
-        };
-        let plan = match self.prepare(scene, host_revision, viewport, host_textures)? {
+        if let Some(painter) = self.painter.as_mut() {
+            painter.refresh_image_resources();
+        }
+        let image_revision = self
+            .painter
+            .as_ref()
+            .map_or(0, SceneWgpuPainter::image_revision);
+        let renderer_revision = gpu_renderers.map(|renderers| renderers.retained_revision(scene));
+        let volatile = renderer_revision == Some(None);
+        if volatile {
+            self.renderer_tick = self.renderer_tick.wrapping_add(1);
+        }
+        let host_revision = super::driver::frame_driver::compute_host_revision(
+            super::driver::frame_driver::HostRevisionInputs {
+                base_revision: host_revision,
+                surface_generation: 0,
+                renderer_revision,
+                producer_revision: None,
+                resource_revision: 0,
+                image_revision,
+                volatile_tick: volatile.then_some(self.renderer_tick),
+            },
+        );
+        let plan = match self.prepare_with_image_revision(
+            scene,
+            host_revision,
+            image_revision,
+            viewport,
+            host_textures,
+        )? {
             ExternalPrepare::Reused {
                 resource_generation,
                 content_revision,
@@ -739,6 +757,30 @@ impl ExternalSurface {
         viewport: ScenePaintViewport,
         host_textures: Option<&HostTextureRegistry>,
     ) -> Result<ExternalPrepare, ExternalSurfaceError> {
+        if let Some(painter) = self.painter.as_mut() {
+            painter.refresh_image_resources();
+        }
+        let image_revision = self
+            .painter
+            .as_ref()
+            .map_or(0, SceneWgpuPainter::image_revision);
+        self.prepare_with_image_revision(
+            scene,
+            host_revision,
+            image_revision,
+            viewport,
+            host_textures,
+        )
+    }
+
+    pub(crate) fn prepare_with_image_revision(
+        &mut self,
+        scene: &UiScene,
+        host_revision: u64,
+        image_revision: u64,
+        viewport: ScenePaintViewport,
+        host_textures: Option<&HostTextureRegistry>,
+    ) -> Result<ExternalPrepare, ExternalSurfaceError> {
         self.last_work = OutputWorkObservation::default();
         if self.gpu.is_lost() {
             return Err(ExternalSurfaceError::DeviceLost);
@@ -753,6 +795,10 @@ impl ExternalSurface {
         if let Some(painter) = self.painter.as_mut() {
             painter.refresh_image_resources();
         }
+        let image_revision = self
+            .painter
+            .as_ref()
+            .map_or(image_revision, SceneWgpuPainter::image_revision);
         let key = render_key(
             scene,
             host_revision,
@@ -761,9 +807,7 @@ impl ExternalSurface {
             self.config.presentation,
             self.alpha_encoding,
             self.resource_generation,
-            self.painter
-                .as_ref()
-                .map_or(0, SceneWgpuPainter::image_revision),
+            image_revision,
         );
         // The published frame is this content only when it is the latest
         // revision submitted; an older one still showing while the newer
@@ -819,6 +863,7 @@ impl ExternalSurface {
             reservation,
             alpha_encoding: self.alpha_encoding,
             host_revision,
+            image_revision,
         }))
     }
 
@@ -939,7 +984,7 @@ impl ExternalSurface {
             self.resource_generation,
             self.painter
                 .as_ref()
-                .map_or(0, SceneWgpuPainter::image_revision),
+                .map_or(plan.image_revision, SceneWgpuPainter::image_revision),
         ) != plan.key
         {
             return Err(ExternalSurfaceError::StalePlan);
@@ -1603,5 +1648,55 @@ mod tests {
                 slots: MAX_SLOTS + 1
             })
         );
+    }
+
+    #[test]
+    fn shared_host_painter_surface_invalidates_when_explicit_image_revision_changes() {
+        let gpu = crate::test_gpu::context();
+        let mut painter = SceneWgpuPainter::new_with_presentation(
+            &gpu,
+            ScenePresentationProfile::sdr(GpuTextureFormat::RGBA8_UNORM),
+        );
+        let mut surface = ExternalSurface::with_host_painter(
+            &gpu,
+            ExternalSurfaceConfig::new([32, 24], GpuTextureFormat::RGBA8_UNORM).with_slots(2),
+            1 << 24,
+        )
+        .unwrap();
+        let scene = UiScene::new();
+        let ExternalPrepare::Record(plan) = surface
+            .prepare_with_image_revision(&scene, 0, 1, viewport(), None)
+            .unwrap()
+        else {
+            panic!("first prepare must record");
+        };
+        let mut frame = gpu.begin_frame("host-painter image revision 1");
+        surface
+            .record(
+                &plan,
+                &mut frame,
+                Some(&mut painter),
+                &scene,
+                viewport(),
+                None,
+                None,
+            )
+            .unwrap();
+        let sub = frame.submit();
+        surface.bind_submission(plan, &sub).unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while surface.published_revision().is_none() {
+            surface.poll();
+            assert!(std::time::Instant::now() < deadline);
+            std::thread::yield_now();
+        }
+        assert!(matches!(
+            surface.prepare_with_image_revision(&scene, 0, 1, viewport(), None),
+            Ok(ExternalPrepare::Reused { .. })
+        ));
+        assert!(matches!(
+            surface.prepare_with_image_revision(&scene, 0, 2, viewport(), None),
+            Ok(ExternalPrepare::Record(_))
+        ));
     }
 }

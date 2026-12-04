@@ -60,8 +60,7 @@ impl WindowTrace {
                 snapshot.resource_generation = resource;
             }
             if index != WINDOW && (index != TRANSPORT || !self.native_transport) {
-                snapshot.extent = extent;
-                snapshot.format = format;
+                snapshot.set_target(snapshot.path, format, extent);
             }
         }
         if recreated != 0 {
@@ -92,9 +91,10 @@ impl WindowTrace {
         for (index, snapshot) in self.snapshots.iter_mut().enumerate() {
             if let Some(snapshot) = snapshot {
                 if index != TRANSPORT || !self.native_transport {
-                    snapshot.resource_generation = resource;
+                    snapshot.set_versions(resource, content);
+                } else {
+                    snapshot.content_revision = content;
                 }
-                snapshot.content_revision = content;
             }
         }
     }
@@ -104,8 +104,28 @@ impl WindowTrace {
         if let Some(snapshot) = &mut self.snapshots[TRANSPORT] {
             self.native_transport = true;
             snapshot.resource_generation = resource;
-            snapshot.extent = extent;
-            snapshot.format = format;
+            snapshot.set_target(snapshot.path, format, extent);
+        }
+    }
+
+    pub fn mark_failed(&mut self) {
+        for snapshot in self.snapshots.iter_mut().flatten() {
+            snapshot.mark_failed();
+        }
+    }
+
+    pub fn mark_deferred(&mut self, index: usize, reason: super::trace::OutputTraceDeferral) {
+        if let Some(snapshot) = &mut self.snapshots[index] {
+            snapshot.mark_deferred(reason);
+        }
+    }
+
+    pub fn observe_deferred(&mut self, index: usize, reason: super::trace::OutputTraceDeferral) {
+        if index == PRODUCER {
+            self.host_waits = None;
+        }
+        if let Some(snapshot) = &mut self.snapshots[index] {
+            snapshot.observe_deferred(OutputWorkObservation::default(), reason, false);
         }
     }
 

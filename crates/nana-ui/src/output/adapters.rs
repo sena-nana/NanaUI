@@ -340,16 +340,18 @@ impl<T: OverlayTransport> OverlayHostAdapter<T> {
             .position(|slot| matches!(slot.usage, SlotUse::Free))
         else {
             self.last_state = OverlayAdapterState::Deferred;
+            let deferred_work = super::trace::OutputWorkObservation {
+                deferred: 1,
+                ..Default::default()
+            };
+            super::trace::consumer_metrics(deferred_work, None);
             if let Some(trace) = &mut self.trace {
-                trace.deferral_reason = super::trace::OutputTraceDeferral::ConsumerSlots;
+                trace.observe_deferred(
+                    deferred_work,
+                    super::trace::OutputTraceDeferral::ConsumerSlots,
+                    false,
+                );
             }
-            self.trace_work(
-                super::trace::OutputWorkObservation {
-                    deferred: 1,
-                    ..Default::default()
-                },
-                true,
-            );
             return Ok(None);
         };
         if self.slots[index].texture.ptr_eq(&revision.texture) {
@@ -363,9 +365,11 @@ impl<T: OverlayTransport> OverlayHostAdapter<T> {
             .present_to(self.consumer, frame, &target)
             .map_err(OverlayAdapterError::Presentation)?;
         if let Some(trace) = &mut self.trace {
-            trace.producer = source.provenance().source().get();
-            trace.resource_generation = source.resource_generation();
-            trace.content_revision = source.content_revision();
+            trace.set_source_versions(
+                source.provenance().source().get(),
+                source.resource_generation(),
+                source.content_revision(),
+            );
         }
         // present_to emitted the consumer pass metrics. This local snapshot
         // observes the same operation without emitting it a second time.

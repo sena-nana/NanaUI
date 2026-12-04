@@ -18,10 +18,12 @@
 #[path = "window_output/production_tests.rs"]
 mod production_tests;
 
-use super::driver::frame_driver::{DirectPresentation, PreparedPresentation};
 use super::driver::frame_driver::{
-    PresentationFrameDriver, RecordedRetained, RetainedPresentation,
+    DirectPresentation, HostRevisionInputs, PreparedPresentation, PresentationFrameDriver,
+    RecordedRetained, RetainedPresentation, compute_host_revision,
 };
+use super::external::{ExternalFramePlan, ExternalPrepare, ExternalSurface, ExternalSurfaceConfig};
+use super::transfer::{OutputTransferCache, TransferOp};
 use std::hash::{Hash, Hasher};
 use std::num::NonZeroU32;
 use std::time::{Duration, Instant};
@@ -33,7 +35,6 @@ use nana_gpu::{
 use nana_ui_platform::{WindowGeometry, WindowId};
 use nana_ui_scene::UiScene;
 
-use super::external::{ExternalFramePlan, ExternalSurface, ExternalSurfaceConfig};
 use super::window_trace::{self, WindowTrace};
 #[cfg(test)]
 use crate::SceneWgpuPainter;
@@ -452,6 +453,40 @@ enum Reported {
     Failed,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum WindowOutputExtentKey {
+    MatchWindow,
+    Fixed { width: u32, height: u32 },
+    Scale(u32),
+}
+
+impl From<WindowOutputExtent> for WindowOutputExtentKey {
+    fn from(extent: WindowOutputExtent) -> Self {
+        match extent {
+            WindowOutputExtent::MatchWindow => Self::MatchWindow,
+            WindowOutputExtent::Fixed { width, height } => Self::Fixed { width, height },
+            WindowOutputExtent::Scale(scale) => Self::Scale(scale.to_bits()),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct WindowShareKey {
+    device_generation: nana_gpu::DeviceGeneration,
+    window_physical_size: (u32, u32),
+    window_logical_bits: [u32; 2],
+    profile: ScenePresentationProfile,
+    viewport_logical_bits: [u32; 2],
+    viewport_physical_size: [u32; 2],
+    viewport_scale_bits: u32,
+    viewport_scene_origin_bits: [u32; 2],
+    viewport_target_origin_bits: [u32; 2],
+    window_alpha: AlphaEncoding,
+    opaque: bool,
+    config_extent: WindowOutputExtentKey,
+    config_fit: WindowOutputFit,
+}
+
 /// The host's state for one window's output.
 pub(crate) struct WindowOutputState {
     window: WindowId,
@@ -461,9 +496,10 @@ pub(crate) struct WindowOutputState {
     suspend_at: Instant,
     surface: Option<ExternalSurface>,
     straight_targets: Vec<GpuTexture>,
-    straight_transfer: Option<super::transfer::OutputTransfer>,
+    straight_transfer: OutputTransferCache,
     planner: super::RenderTargetPlanner,
-    transfer: Option<super::transfer::OutputTransfer>,
+    share_cache: Option<(WindowShareKey, bool)>,
+    transfer: OutputTransferCache,
     work: super::OutputWorkObservation,
     #[cfg(all(windows, feature = "native-export"))]
     native: Option<nana_gpu::NativeExportPool>,
@@ -561,20 +597,22 @@ impl WindowOutputState {
         ),
         super::ExternalSurfaceError,
     > {
-        let prepared = match step {
-            Some(OutputStep::Record { plan, viewport }) => PreparedPresentation::retained(
+        let retained = match step {
+            Some(OutputStep::Record { plan, viewport }) => Some((
                 plan,
                 RetainedPresentation {
                     revision: 0,
+                    image_revision: 0,
                     viewport,
                     alpha: AlphaEncoding::Gamma,
                     parameters: direct.map_or_else(Default::default, |d| d.parameters),
                 },
-            ),
-            _ => PresentationFrameDriver::prepare(scene, None, None, None, textures)?,
-        }
-        .with_direct(
+            )),
+            _ => None,
+        };
+        let prepared = PreparedPresentation::new(
             direct,
+            retained,
             (!self.config.is_some_and(|c| c.suspended)).then(|| self.planner.plan()),
         );
         let retained_scene = self
@@ -590,7 +628,7 @@ impl WindowOutputState {
             painters,
             self.surface.as_mut(),
             target,
-            &mut self.transfer,
+            Some(&mut self.transfer),
             textures,
             renderers,
             fetch_host,
@@ -600,13 +638,16 @@ impl WindowOutputState {
             if let (Some(snapshot), Some(direct)) =
                 (&mut trace.snapshots[window_trace::WINDOW], direct)
             {
-                snapshot.extent = direct.viewport.physical_size;
-                snapshot.format = direct.profile.target_format;
-                snapshot.path = if encoded.shared {
+                let path = if encoded.shared {
                     super::OutputPath::GpuTransfer
                 } else {
                     super::OutputPath::DirectSurface
                 };
+                snapshot.set_target(
+                    path,
+                    direct.profile.target_format,
+                    direct.viewport.physical_size,
+                );
             }
         }
         if let Some(error) = encoded.retained_error.take() {
@@ -652,9 +693,10 @@ impl WindowOutputState {
             suspend_at: Instant::now(),
             surface: None,
             straight_targets: Vec::new(),
-            straight_transfer: None,
+            straight_transfer: OutputTransferCache::single(),
             planner: super::RenderTargetPlanner::new(),
-            transfer: None,
+            share_cache: None,
+            transfer: OutputTransferCache::single(),
             work: Default::default(),
             #[cfg(all(windows, feature = "native-export"))]
             native: None,
@@ -694,27 +736,22 @@ impl WindowOutputState {
     }
 
     pub(crate) fn defer_frame(&mut self, now: Instant) {
-        if let Some(trace) = &mut self.trace
-            && let Some(producer) = &mut trace.snapshots[window_trace::PRODUCER]
-        {
-            producer.deferral_reason = super::trace::OutputTraceDeferral::FrameSlots;
-        }
         self.work.deferred += 1;
         self.throttled_until = Some(now + Duration::from_millis(4));
         nana_diagnostics::metric!(nana_diagnostics::framework::gpu::OUTPUT_DEFERRED);
-        self.trace_work(
-            window_trace::PRODUCER,
-            super::OutputWorkObservation {
-                deferred: 1,
-                ..Default::default()
-            },
-        );
+        if let Some(trace) = &mut self.trace {
+            trace.observe_deferred(
+                window_trace::PRODUCER,
+                super::trace::OutputTraceDeferral::FrameSlots,
+            );
+        }
     }
 
     /// Apply the program's answer for this frame. Withdrawing the output
     /// releases everything and reports `Stopped`.
     pub(crate) fn set_config(&mut self, config: Option<WindowOutputConfig>) {
         if self.config != config {
+            self.share_cache = None;
             self.suspend_pending = config.is_some_and(|c| c.suspended);
             self.suspend_at = Instant::now();
             if self.config.map(|c| c.suspended) != config.map(|c| c.suspended) {
@@ -769,8 +806,9 @@ impl WindowOutputState {
             self.retired_targets.extend(surface.target_ids());
         }
         self.straight_targets.clear();
-        self.straight_transfer = None;
-        self.transfer = None;
+        self.straight_transfer.clear();
+        self.transfer.clear();
+        self.share_cache = None;
         self.retire_native();
         self.throttled_until = None;
         self.suspend_pending = self.config.is_some_and(|c| c.suspended);
@@ -826,42 +864,27 @@ impl WindowOutputState {
 
     pub(crate) fn trace_failed(&mut self) {
         if let Some(trace) = &mut self.trace {
-            for snapshot in trace.snapshots.iter_mut().flatten() {
-                snapshot.state = super::trace::OutputTraceState::Failed;
-                snapshot.waits = None;
-            }
+            trace.mark_failed();
         }
     }
 
     /// Observe a host deferral before `begin`, without reusing prior frame work.
     pub(crate) fn trace_deferred(&mut self, reason: super::OutputTraceDeferral) {
         if let Some(trace) = &mut self.trace {
-            trace.host_waits = None;
-            trace.observe(
-                window_trace::PRODUCER,
-                super::OutputWorkObservation {
-                    deferred: 1,
-                    ..Default::default()
-                },
-            );
-            if let Some(producer) = &mut trace.snapshots[window_trace::PRODUCER] {
-                producer.state = super::OutputTraceState::Deferred;
-                producer.deferral_reason = reason;
-                producer.waits = None;
-            }
+            trace.observe_deferred(window_trace::PRODUCER, reason);
         }
     }
 
-    /// Decide whether this frame produces an output frame. `volatile` says
-    /// the content may change without the scene's projection changing.
+    /// Decide whether this frame produces an output frame. `revision_inputs`
+    /// captures host/renderer/producer/image revisions (and volatility) so
+    /// every host hashes through one path.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn begin(
         &mut self,
         gpu: &GpuContext,
         geometry: &WindowGeometry,
         scene: &UiScene,
-        host_revision: u64,
-        volatile: bool,
+        revision_inputs: HostRevisionInputs,
         host_textures: Option<&HostTextureRegistry>,
         clear_color: [f32; 4],
         now: Instant,
@@ -892,10 +915,11 @@ impl WindowOutputState {
             self.work.deferred += 1;
             self.throttled_until = Some(now + NATIVE_RETRY);
             nana_diagnostics::metric!(nana_diagnostics::framework::gpu::OUTPUT_DEFERRED);
-            if let Some(trace) = &mut self.trace
-                && let Some(consumer) = &mut trace.snapshots[window_trace::TRANSPORT]
-            {
-                consumer.deferral_reason = super::trace::OutputTraceDeferral::NativeRelease;
+            if let Some(trace) = &mut self.trace {
+                trace.mark_deferred(
+                    window_trace::TRANSPORT,
+                    super::trace::OutputTraceDeferral::NativeRelease,
+                );
             }
             return OutputStep::Idle;
         }
@@ -920,30 +944,38 @@ impl WindowOutputState {
             return OutputStep::Idle;
         }
         let recreates = self.work.target_recreates;
+        let volatile = revision_inputs.is_volatile();
         if (volatile && !config.suspended) || self.suspend_pending {
             self.volatile = self.volatile.wrapping_add(1);
         }
-        let revision = (if config.suspended { 0 } else { host_revision })
-            ^ self.volatile.wrapping_mul(0x2545_F491_4F6C_DD1D);
+        let (revision, image_revision) = if config.suspended {
+            (
+                compute_host_revision(HostRevisionInputs {
+                    volatile_tick: Some(self.volatile),
+                    ..HostRevisionInputs::zero()
+                }),
+                0,
+            )
+        } else {
+            (
+                compute_host_revision(HostRevisionInputs {
+                    volatile_tick: Some(self.volatile),
+                    ..revision_inputs
+                }),
+                revision_inputs.image_revision,
+            )
+        };
         let scene = if config.suspended {
             &self.blank_scene
         } else {
             scene
         };
         let surface = self.surface.as_mut().expect("surface was just ensured");
-        let prepared = PresentationFrameDriver::prepare(
+        let prepared = surface.prepare_with_image_revision(
             scene,
-            None,
-            Some((
-                surface,
-                RetainedPresentation {
-                    revision,
-                    viewport,
-                    alpha: AlphaEncoding::Gamma,
-                    parameters: Default::default(),
-                },
-            )),
-            None,
+            revision,
+            image_revision,
+            viewport,
             host_textures,
         );
         self.work = surface.last_work();
@@ -953,34 +985,29 @@ impl WindowOutputState {
             deferred: self.work.deferred,
             ..Default::default()
         };
+        self.trace_work(window_trace::PRODUCER, observed);
         if self.work.deferred != 0
             && let Some(trace) = &mut self.trace
-            && let Some(producer) = &mut trace.snapshots[window_trace::PRODUCER]
         {
-            producer.deferral_reason = super::trace::OutputTraceDeferral::SourceSlots;
+            trace.mark_deferred(
+                window_trace::PRODUCER,
+                super::trace::OutputTraceDeferral::SourceSlots,
+            );
         }
-        self.trace_work(window_trace::PRODUCER, observed);
         let plan = match prepared {
-            Ok(prepared) => {
-                if let Some(crate::ExternalRenderOutcome::Reused {
-                    resource_generation,
-                    content_revision,
-                }) = prepared.outcome
-                    && let Some(trace) = &mut self.trace
-                {
+            Ok(ExternalPrepare::Record(plan)) => plan,
+            Ok(ExternalPrepare::Reused {
+                resource_generation,
+                content_revision,
+            }) => {
+                if let Some(trace) = &mut self.trace {
                     trace.versions(resource_generation, content_revision);
                 }
-                if matches!(
-                    prepared.outcome,
-                    Some(crate::ExternalRenderOutcome::Deferred)
-                ) {
-                    self.throttled_until = Some(now + Duration::from_millis(4));
-                    return OutputStep::Idle;
-                }
-                let Some((plan, _)) = prepared.into_retained() else {
-                    return OutputStep::Idle;
-                };
-                plan
+                return OutputStep::Idle;
+            }
+            Ok(ExternalPrepare::Deferred) => {
+                self.throttled_until = Some(now + Duration::from_millis(4));
+                return OutputStep::Idle;
             }
             Err(error) => {
                 self.fail(error.to_string());
@@ -1078,6 +1105,7 @@ impl WindowOutputState {
             plan,
             RetainedPresentation {
                 revision: 0,
+                image_revision: 0,
                 viewport,
                 alpha: AlphaEncoding::Gamma,
                 parameters: Default::default(),
@@ -1118,20 +1146,6 @@ impl WindowOutputState {
         if config.alpha == WindowOutputAlpha::Straight {
             let gpu = frame.gpu().clone();
             let extent = surface.config().extent;
-            let op = super::transfer::TransferOp::StraightenAlpha;
-            if !self
-                .straight_transfer
-                .as_ref()
-                .is_some_and(|transfer| transfer.matches(&gpu, WINDOW_OUTPUT_FORMAT, op))
-            {
-                match super::transfer::OutputTransfer::try_new(&gpu, WINDOW_OUTPUT_FORMAT, op) {
-                    Ok(transfer) => self.straight_transfer = Some(transfer),
-                    Err(error) => {
-                        self.fail(error.to_string());
-                        return None;
-                    }
-                }
-            }
             // One conversion target per canonical slot. The output lease
             // reserves both through asynchronous consumers, never one shared
             // conversion texture that a later frame could overwrite.
@@ -1180,12 +1194,13 @@ impl WindowOutputState {
                     return None;
                 }
             };
-            if let Err(error) = self
-                .straight_transfer
-                .as_mut()
-                .expect("straight transfer initialized")
-                .record(frame, &texture, &render_target)
-            {
+            if let Err(error) = self.straight_transfer.record(
+                &gpu,
+                frame,
+                &texture,
+                &render_target,
+                TransferOp::StraightenAlpha,
+            ) {
                 self.fail(error.to_string());
                 return None;
             }
@@ -1247,10 +1262,50 @@ impl WindowOutputState {
         if config.suspended {
             return false;
         }
+        let window_alpha = crate::scene_host::present::surface_alpha_encoding(
+            opaque,
+            &viewport,
+            profile,
+            has_native_content,
+        );
+        let share_key = WindowShareKey {
+            device_generation: gpu.generation(),
+            window_physical_size: geometry.physical_size,
+            window_logical_bits: [
+                geometry.logical_size.0.to_bits(),
+                geometry.logical_size.1.to_bits(),
+            ],
+            profile,
+            viewport_logical_bits: [
+                viewport.logical_size[0].to_bits(),
+                viewport.logical_size[1].to_bits(),
+            ],
+            viewport_physical_size: viewport.physical_size,
+            viewport_scale_bits: viewport.scale_factor.to_bits(),
+            viewport_scene_origin_bits: [
+                viewport.scene_origin[0].to_bits(),
+                viewport.scene_origin[1].to_bits(),
+            ],
+            viewport_target_origin_bits: [
+                viewport.target_origin[0].to_bits(),
+                viewport.target_origin[1].to_bits(),
+            ],
+            window_alpha,
+            opaque,
+            config_extent: config.extent.into(),
+            config_fit: config.fit,
+        };
+        if let Some((cached_key, cached_share)) = self.share_cache
+            && cached_key == share_key
+        {
+            return cached_share;
+        }
         let Some(extent) = config.resolve_extent(geometry) else {
+            self.share_cache = Some((share_key, false));
             return false;
         };
         let Some(output_viewport) = config.viewport(geometry, extent, viewport.clear_color) else {
+            self.share_cache = Some((share_key, false));
             return false;
         };
         let viewport_key = |v: ScenePaintViewport| {
@@ -1273,7 +1328,7 @@ impl WindowOutputState {
             profile: output_profile(),
             alpha: OutputAlpha::GammaPremultiplied,
             text_aa: OutputTextAa::Grayscale,
-            device_generation: gpu.generation(),
+            device_generation: share_key.device_generation,
             ownership: OutputOwnership::SameDevice,
             persistent: true,
         };
@@ -1286,12 +1341,6 @@ impl WindowOutputState {
         } else {
             OutputTextAa::Grayscale
         };
-        let window_alpha = crate::scene_host::present::surface_alpha_encoding(
-            opaque,
-            &viewport,
-            profile,
-            has_native_content,
-        );
         let consumers = [
             OutputConsumer {
                 id: OutputConsumerId(0),
@@ -1331,7 +1380,10 @@ impl WindowOutputState {
             });
             nana_diagnostics::metric!(nana_diagnostics::framework::gpu::OUTPUT_PLAN_REBUILDS);
         }
-        self.planner.plan().groups.len() == 1 && self.planner.plan().render_count() == 1
+        let can_share =
+            self.planner.plan().groups.len() == 1 && self.planner.plan().render_count() == 1;
+        self.share_cache = Some((share_key, can_share));
+        can_share
     }
 
     /// True when this output will record a canonical frame that the window's
@@ -1427,11 +1479,6 @@ impl WindowOutputState {
             Ok(nana_gpu::NativeExportOutcome::Deferred(
                 nana_gpu::NativeExportDeferral::ConsumerBusy { waiting },
             )) => {
-                if let Some(trace) = &mut self.trace
-                    && let Some(consumer) = &mut trace.snapshots[window_trace::TRANSPORT]
-                {
-                    consumer.deferral_reason = super::trace::OutputTraceDeferral::NativeRelease;
-                }
                 self.trace_work(
                     window_trace::TRANSPORT,
                     super::OutputWorkObservation {
@@ -1439,6 +1486,12 @@ impl WindowOutputState {
                         ..Default::default()
                     },
                 );
+                if let Some(trace) = &mut self.trace {
+                    trace.mark_deferred(
+                        window_trace::TRANSPORT,
+                        super::trace::OutputTraceDeferral::NativeRelease,
+                    );
+                }
                 if waiting >= NATIVE_STALL {
                     // The consumer stopped releasing: give it a fresh pool
                     // rather than defer forever.
@@ -1454,11 +1507,6 @@ impl WindowOutputState {
             Ok(nana_gpu::NativeExportOutcome::Deferred(
                 nana_gpu::NativeExportDeferral::ProducerBusy,
             )) => {
-                if let Some(trace) = &mut self.trace
-                    && let Some(consumer) = &mut trace.snapshots[window_trace::TRANSPORT]
-                {
-                    consumer.deferral_reason = super::trace::OutputTraceDeferral::NativeReservation;
-                }
                 self.trace_work(
                     window_trace::TRANSPORT,
                     super::OutputWorkObservation {
@@ -1466,6 +1514,12 @@ impl WindowOutputState {
                         ..Default::default()
                     },
                 );
+                if let Some(trace) = &mut self.trace {
+                    trace.mark_deferred(
+                        window_trace::TRANSPORT,
+                        super::trace::OutputTraceDeferral::NativeReservation,
+                    );
+                }
                 self.report(Reported::NativeDeferred, WindowOutputStatus::NativeDeferred);
                 self.resend(Instant::now());
                 None
@@ -1685,6 +1739,14 @@ mod tests {
         assert_eq!(state.frame_demand(false), crate::FrameDemand::OnDemand);
     }
 
+    fn test_inputs(base_revision: u64, volatile: bool) -> HostRevisionInputs {
+        HostRevisionInputs {
+            base_revision,
+            volatile_tick: volatile.then_some(1),
+            ..HostRevisionInputs::zero()
+        }
+    }
+
     fn record_one(
         state: &mut WindowOutputState,
         painter: &mut SceneWgpuPainter,
@@ -1696,8 +1758,7 @@ mod tests {
             &gpu,
             window,
             scene,
-            0,
-            false,
+            test_inputs(0, false),
             None,
             [0.0; 4],
             Instant::now(),
@@ -1750,8 +1811,7 @@ mod tests {
                     &gpu,
                     &window,
                     &scene,
-                    0,
-                    false,
+                    test_inputs(0, false),
                     None,
                     [0.0; 4],
                     Instant::now(),
@@ -1802,6 +1862,84 @@ mod tests {
                     .reasons
                     .contains(&super::super::OutputIncompatibilityReason::Alpha))
         );
+    }
+
+    #[test]
+    fn can_share_window_cache_invalidates_on_resize_profile_alpha_and_config_changes() {
+        let gpu = crate::test_gpu::context();
+        let window = geometry((64.0, 48.0), 1.0);
+        let mut state = WindowOutputState::new(WindowId(13));
+        let config = WindowOutputConfig::default().with_extent(WindowOutputExtent::MatchWindow);
+        state.set_config(Some(config));
+        let viewport = config.viewport(&window, [64, 48], [0.0; 4]).unwrap();
+        let profile = ScenePresentationProfile::sdr(GpuTextureFormat::RGBA8_UNORM_SRGB);
+
+        assert!(state.can_share_window(&gpu, &window, profile, viewport, false, false));
+        let mut expected_rebuilds = state.planner.rebuild_count();
+
+        // Steady-state calls must hit the WindowShareKey cache without rebuilding.
+        for _ in 0..32 {
+            assert!(state.can_share_window(&gpu, &window, profile, viewport, false, false));
+            assert_eq!(state.planner.rebuild_count(), expected_rebuilds);
+        }
+
+        // Resize / extent change invalidates the cache.
+        let resized_window = geometry((80.0, 48.0), 1.0);
+        let resized_viewport = config
+            .viewport(&resized_window, [80, 48], [0.0; 4])
+            .unwrap();
+        assert!(state.can_share_window(
+            &gpu,
+            &resized_window,
+            profile,
+            resized_viewport,
+            false,
+            false,
+        ));
+        expected_rebuilds += 1;
+        assert_eq!(state.planner.rebuild_count(), expected_rebuilds);
+
+        // Profile change (e.g. force float working / HDR vs SDR) invalidates the cache.
+        let float_profile = profile.with_force_float_working();
+        assert!(!state.can_share_window(
+            &gpu,
+            &resized_window,
+            float_profile,
+            resized_viewport,
+            false,
+            false,
+        ));
+        expected_rebuilds += 1;
+        assert_eq!(state.planner.rebuild_count(), expected_rebuilds);
+
+        // Alpha / opaque change invalidates the cache.
+        assert!(!state.can_share_window(
+            &gpu,
+            &resized_window,
+            profile,
+            resized_viewport,
+            true,
+            false,
+        ));
+        expected_rebuilds += 1;
+        assert_eq!(state.planner.rebuild_count(), expected_rebuilds);
+
+        // Output config change invalidates the cache.
+        let fixed = config.with_extent(WindowOutputExtent::Fixed {
+            width: 32,
+            height: 24,
+        });
+        state.set_config(Some(fixed));
+        assert!(!state.can_share_window(
+            &gpu,
+            &resized_window,
+            profile,
+            resized_viewport,
+            false,
+            false,
+        ));
+        expected_rebuilds += 1;
+        assert_eq!(state.planner.rebuild_count(), expected_rebuilds);
     }
 
     #[test]
@@ -1919,8 +2057,7 @@ mod tests {
             &gpu,
             &window,
             &scene,
-            1,
-            false,
+            test_inputs(1, false),
             None,
             [0.0; 4],
             Instant::now(),
