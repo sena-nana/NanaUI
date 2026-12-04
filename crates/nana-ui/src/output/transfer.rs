@@ -92,6 +92,22 @@ impl OutputTransferCache {
         target: &GpuRenderTarget,
         op: TransferOp,
     ) -> Result<(), super::ExternalSurfaceError> {
+        self.record_with(gpu, frame, source, target, op, OutputTransfer::try_new)
+    }
+
+    fn record_with(
+        &mut self,
+        gpu: &GpuContext,
+        frame: &mut FrameContext,
+        source: &GpuTexture,
+        target: &GpuRenderTarget,
+        op: TransferOp,
+        build: impl FnOnce(
+            &GpuContext,
+            GpuTextureFormat,
+            TransferOp,
+        ) -> Result<OutputTransfer, crate::scene_paint::ScenePaintError>,
+    ) -> Result<(), super::ExternalSurfaceError> {
         let format = target.format();
         if let Some(index) = self
             .entries
@@ -100,20 +116,20 @@ impl OutputTransferCache {
         {
             let last = self.entries.len() - 1;
             if index != last {
-                self.entries.swap(index, last);
+                self.entries[index..].rotate_left(1);
             }
             return self.entries[last]
                 .record(frame, source, target)
                 .map_err(super::ExternalSurfaceError::Gpu);
         }
         let generation = gpu.generation();
+        let built = build(gpu, format, op)?;
         self.entries
             .retain(|transfer| transfer.generation == generation);
         let limit = self.max_entries.max(1);
         while self.entries.len() >= limit {
             self.entries.remove(0);
         }
-        let built = OutputTransfer::try_new(gpu, format, op)?;
         self.entries.push(built);
         let last = self.entries.len() - 1;
         self.entries[last]
@@ -298,7 +314,7 @@ impl OutputTransfer {
             Some(index) => {
                 let last = self.bindings.len() - 1;
                 if index != last {
-                    self.bindings.swap(index, last);
+                    self.bindings[index..].rotate_left(1);
                 }
                 last
             }
@@ -388,3 +404,88 @@ fn fs(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
     return vec4<f32>(min(color.rgb / color.a, vec3<f32>(1.0)), color.a);
 }
 ";
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use nana_gpu::{GpuTextureDescriptor, GpuTextureUsages};
+
+    fn test_src_and_target(
+        gpu: &GpuContext,
+        format: GpuTextureFormat,
+    ) -> (GpuTexture, GpuRenderTarget) {
+        let tex = gpu
+            .create_texture(&GpuTextureDescriptor {
+                label: Some("transfer-src"),
+                width: 4,
+                height: 4,
+                format,
+                usage: GpuTextureUsages::SAMPLED | GpuTextureUsages::COPY_DST,
+            })
+            .expect("test source texture");
+        let rt_tex = gpu
+            .create_texture(&GpuTextureDescriptor {
+                label: Some("transfer-dst"),
+                width: 4,
+                height: 4,
+                format,
+                usage: GpuTextureUsages::RENDER_TARGET | GpuTextureUsages::COPY_SRC,
+            })
+            .expect("test render target texture");
+        let rt = rt_tex.render_target().expect("test render target");
+        (tex, rt)
+    }
+
+    #[test]
+    fn transfer_cache_keeps_true_lru_order_and_preserves_entries_on_build_error() {
+        let gpu = crate::test_gpu::context();
+        let format = GpuTextureFormat::RGBA8_UNORM;
+        let (src, dst) = test_src_and_target(&gpu, format);
+
+        let op_a = TransferOp::Blit { source_srgb: false };
+        let op_b = TransferOp::Blit { source_srgb: true };
+        let op_c = TransferOp::StraightenAlpha;
+        let op_d = TransferOp::Blit { source_srgb: false };
+        let other_fmt = GpuTextureFormat::BGRA8_UNORM_SRGB;
+        let (src_other, dst_other) = test_src_and_target(&gpu, other_fmt);
+
+        let mut cache = OutputTransferCache {
+            entries: Vec::new(),
+            max_entries: 3,
+        };
+        let mut frame = gpu.begin_frame("transfer-cache-test");
+        cache.record(&gpu, &mut frame, &src, &dst, op_a).unwrap();
+        cache.record(&gpu, &mut frame, &src, &dst, op_b).unwrap();
+        cache.record(&gpu, &mut frame, &src, &dst, op_c).unwrap();
+        // Order is now [A, B, C]. Touching A must rotate to [B, C, A], NOT swap to [C, B, A].
+        cache.record(&gpu, &mut frame, &src, &dst, op_a).unwrap();
+        assert_eq!(cache.entries[0].op, op_b);
+        assert_eq!(cache.entries[1].op, op_c);
+        assert_eq!(cache.entries[2].op, op_a);
+
+        // Inserting a 4th distinct entry `(other_fmt, op_d)` must evict LRU `op_b` and retain `[C, A, D]`.
+        cache
+            .record(&gpu, &mut frame, &src_other, &dst_other, op_d)
+            .unwrap();
+        assert_eq!(cache.entries.len(), 3);
+        assert!(cache.entries[0].matches(&gpu, format, op_c));
+        assert!(cache.entries[1].matches(&gpu, format, op_a));
+        assert!(cache.entries[2].matches(&gpu, other_fmt, op_d));
+
+        // A failing build on a full cache must NOT evict the cached entry.
+        let mut singleton = OutputTransferCache::single();
+        singleton
+            .record(&gpu, &mut frame, &src, &dst, op_a)
+            .unwrap();
+        let err = singleton.record_with(&gpu, &mut frame, &src, &dst, op_b, |_, _, _| {
+            Err(crate::scene_paint::ScenePaintError::ShaderUnavailable {
+                label: "test",
+                detail: "simulated compile failure".into(),
+            })
+        });
+        assert!(err.is_err());
+        assert_eq!(singleton.entries.len(), 1);
+        assert!(singleton.entries[0].matches(&gpu, format, op_a));
+        frame.discard();
+    }
+}

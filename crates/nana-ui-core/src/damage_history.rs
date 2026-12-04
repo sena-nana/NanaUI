@@ -33,6 +33,13 @@ impl<R> DamageHistory<R> {
         }
     }
 
+    pub fn with_initial_rev(rev: u64) -> Self {
+        Self {
+            rev,
+            entries: VecDeque::with_capacity(DAMAGE_HISTORY_CAPACITY),
+        }
+    }
+
     pub const fn rev(&self) -> u64 {
         self.rev
     }

@@ -742,6 +742,11 @@ pub struct SceneWgpuPainter {
     targets: std::collections::HashMap<RenderTargetId, TargetResources>,
     /// The pipeline sets of the working formats not painted right now.
     pipeline_sets: std::collections::HashMap<PipelineSetKey, PipelineSet>,
+    /// The dest/group pipeline sets of the presentations not painted right now.
+    dest_pipeline_sets: std::collections::HashMap<
+        (wgpu::TextureFormat, ScenePresentationProfile),
+        dest::DestPipelines,
+    >,
     /// Targets whose retained GPU state was recorded into a frame that was
     /// later dropped instead of submitted; rebuilt before their next paint.
     /// Keyed by [`RenderTargetId`].
@@ -1143,6 +1148,7 @@ impl SceneWgpuPainter {
             },
             targets: std::collections::HashMap::new(),
             pipeline_sets: std::collections::HashMap::new(),
+            dest_pipeline_sets: std::collections::HashMap::new(),
             retained_targets: RetainedWrites::new(),
             retained_default: RetainedWrites::new(),
             retained_shared: RetainedWrites::new(),
@@ -1226,14 +1232,24 @@ impl SceneWgpuPainter {
         if self.core.dest_pipelines.as_ref().is_none_or(|dest| {
             dest.working_format() != self.core.format || dest.presentation() != presentation
         }) {
-            let target_format = __framework::format_to_wgpu(presentation.target_format);
-            self.core.dest_pipelines = Some(dest::DestPipelines::try_new(
-                &self.core.device,
-                self.core.format,
-                target_format,
-                presentation,
-                self.core.gpu.policy(),
-            )?);
+            let next_key = (self.core.format, presentation);
+            let next_dest = match self.dest_pipeline_sets.remove(&next_key) {
+                Some(cached) => cached,
+                None => {
+                    let target_format = __framework::format_to_wgpu(presentation.target_format);
+                    dest::DestPipelines::try_new(
+                        &self.core.device,
+                        self.core.format,
+                        target_format,
+                        presentation,
+                        self.core.gpu.policy(),
+                    )?
+                }
+            };
+            if let Some(prev) = self.core.dest_pipelines.replace(next_dest) {
+                let prev_key = (prev.working_format(), prev.presentation());
+                self.dest_pipeline_sets.insert(prev_key, prev);
+            }
         }
         self.core.presentation = presentation;
         Ok(())
@@ -1325,6 +1341,12 @@ impl SceneWgpuPainter {
             presentations
                 .iter()
                 .any(|presentation| PipelineSetKey::of(*presentation) == *key)
+        });
+        self.dest_pipeline_sets.retain(|(working_format, pres), _| {
+            presentations.iter().any(|presentation| {
+                __framework::format_to_wgpu(presentation.working_format()) == *working_format
+                    && presentation == pres
+            })
         });
     }
 
@@ -1484,6 +1506,7 @@ impl SceneWgpuPainter {
         last_scene_rev: u64,
         last_slot_revs: &std::collections::HashMap<nana_ui_runtime::TextureSlotName, u64>,
     ) -> Option<PhysicalRect> {
+        self.core.refresh_image_resources();
         let state = self
             .targets
             .get_mut(&target_id.unwrap_or(DEFAULT_TARGET_ID))?;
@@ -1492,9 +1515,19 @@ impl SceneWgpuPainter {
             && batch.key.presentation_epoch == scene.presentation_epoch()
             && batch.key.viewport == viewport
             && batch.key.presentation == presentation
+            && state.image_revision == self.core.image_revision
+            && state.material_revision == self.core.material_revision
+            && egress_of(self.core.fetch_host.as_ref())
+                == egress_of(state.bound_fetch_host.as_ref())
             && batch.image_revision == self.core.image_revision
             && batch.text_placement_epoch == self.core.text.placement_epoch()
             && !state.text.order_settle_due()
+            && host_texture_resources_match_batch(
+                host_textures,
+                &batch.resources,
+                last_slot_revs,
+                self.core.gpu.generation(),
+            )
             && !scene
                 .motion_gpu_descriptors()
                 .iter()
@@ -1536,7 +1569,33 @@ impl SceneWgpuPainter {
         });
         raw_damage
     }
+}
 
+#[cfg(any(test, feature = "hosted"))]
+fn host_texture_resources_match_batch(
+    host_textures: Option<&HostTextureRegistry>,
+    resources: &[TextureBindingKey],
+    last_slot_revs: &std::collections::HashMap<nana_ui_runtime::TextureSlotName, u64>,
+    gpu_generation: nana_gpu::DeviceGeneration,
+) -> bool {
+    if resources.is_empty() {
+        return true;
+    }
+    let Some(host_textures) = host_textures else {
+        return false;
+    };
+    resources.iter().all(|key| {
+        last_slot_revs.contains_key(&key.slot)
+            && host_textures.get(key.slot.as_str()).is_some_and(|binding| {
+                binding.texture.device_generation() == gpu_generation
+                    && binding.width == key.width
+                    && binding.height == key.height
+                    && binding.alpha_mode == key.alpha
+            })
+    })
+}
+
+impl SceneWgpuPainter {
     /// Synchronizes `last_slot_revs` to current `host_textures` damage revisions
     /// and returns the union of mapped physical-pixel damage rectangles when
     /// `target_id` holds a matching cached batch eligible for partial-damage

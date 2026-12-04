@@ -13394,3 +13394,233 @@ fn leaf_opacity_group_filter_and_mix_blend_update_reprojects_groups() {
     assert_eq!(after[0].inset_shadow.unwrap().corner_radius, [12.0; 4]);
     scene.audit_retained_projection();
 }
+
+#[test]
+fn modal_frame_child_focus_change_updates_focus_inset_clip_and_delta() {
+    let mut modal = node(1, None, &[2]);
+    modal.layout = LayoutBox {
+        x: 0.0,
+        y: 0.0,
+        width: 800.0,
+        height: 600.0,
+    };
+    let surface = LayoutBox {
+        x: 100.0,
+        y: 100.0,
+        width: 400.0,
+        height: 300.0,
+    };
+    let visual = nana_ui_runtime::ModalFrameVisual {
+        title: Arc::from("Modal"),
+        description: None,
+        body_text: None,
+        kind: nana_ui_runtime::ModalSurfaceKind::Dialog(nana_ui_core::DialogSize::Default),
+        busy: false,
+        danger: false,
+        slots: nana_ui_runtime::ModalSlots::default(),
+        surface_painter: None,
+    };
+    let geometry = nana_ui_runtime::ModalFrameGeometry {
+        scrim: modal.layout,
+        surface,
+        body: surface,
+        title: ComponentTextRegion {
+            bounds: surface,
+            content: nana_ui_runtime::TextValue::from("Modal"),
+            color: Some([1.0; 4]),
+            font_size: 14.0,
+            font_weight: None,
+        },
+        description: None,
+        body_text: None,
+        background: [0.1, 0.1, 0.1, 1.0],
+        border: [0.0; 4],
+        elevation: ComponentElevation {
+            color: nana_ui_core::PaintColor::Srgb {
+                rgba: [0.0, 0.0, 0.0, 0.45],
+            },
+            offset_x: 0.0,
+            offset_y: 8.0,
+            blur_radius: 20.0,
+            spread_radius: 0.0,
+            inset: false,
+        },
+        corner_radius: 8.0,
+        header_divider: None,
+        footer_divider: None,
+        scrim_color: [0.0, 0.0, 0.0, 0.45],
+        scrim_blur: 0.0,
+        scrim_opacity: 0.4,
+        surface_paint: None,
+    };
+    modal.widget_paint = Some(Arc::new(
+        visual.paint_with_geometry(&geometry, modal.layout),
+    ));
+
+    let mut child = node(2, Some(1), &[]);
+    child.layout = LayoutBox {
+        x: 120.0,
+        y: 120.0,
+        width: 100.0,
+        height: 40.0,
+    };
+    Arc::make_mut(&mut child.style).background = Some([1.0; 4]);
+
+    let mut scene = UiScene::new();
+    scene.apply_delta([modal, child.clone()], []);
+    let child_prim = PrimitiveId {
+        node: id(2),
+        slot: 0,
+    };
+    let unfocus_clips = scene.draw_primitive(child_prim).unwrap().clips.clone();
+    assert_eq!(
+        unfocus_clips[0].bounds,
+        SceneRect {
+            x: 100.0,
+            y: 100.0,
+            width: 400.0,
+            height: 300.0,
+        }
+    );
+
+    // Toggle `focused` on the child without changing any layout/style fields.
+    child.focused = true;
+    let delta = scene.apply_delta([child], []);
+    assert!(delta.clips.contains(&id(2)));
+    let focus_clips = scene.draw_primitive(child_prim).unwrap().clips.clone();
+    assert_eq!(
+        focus_clips[0].bounds,
+        SceneRect {
+            x: 97.0,
+            y: 97.0,
+            width: 406.0,
+            height: 306.0,
+        }
+    );
+    scene.audit_retained_projection();
+}
+
+#[test]
+fn scrolled_text_input_with_stationary_self_clip_is_not_culled_by_local_translation() {
+    use nana_text::TextEngine as _;
+
+    let mut policy = nana_text::font::FallbackPolicy::empty();
+    policy.set_generic(nana_text::font::GenericFamily::SansSerif, ["Noto Sans SC"]);
+    let mut fonts = nana_text::font::FontSystem::with_policy(policy);
+    fonts
+        .register_bytes(
+            Arc::new(nana_ui_core::fonts::UI_FONT_REGULAR),
+            &nana_text::font::FaceDescriptor::default(),
+        )
+        .expect("bundled font registers");
+    let mut engine = nana_text::NativeTextEngine::new(fonts);
+    let mut counters = nana_text::TextWorkCounters::default();
+    let content = "012345678901234567890123456789";
+    let layout = engine.layout(
+        nana_text::TextKind::Label,
+        &nana_text::TextSource::new(content),
+        &nana_text::TextStyle {
+            font_size_px: 14.0,
+            ..nana_text::TextStyle::default()
+        },
+        &nana_text::TextConstraints {
+            max_width_px: Some(500.0),
+            ..nana_text::TextConstraints::default()
+        },
+        &mut counters,
+    );
+
+    let mut input = node(1, None, &[]);
+    input.kind = Arc::new(NodeKind::Element {
+        tag: "input".into(),
+    });
+    input.layout = LayoutBox {
+        x: 20.0,
+        y: 20.0,
+        width: 100.0,
+        height: 30.0,
+    };
+    Arc::make_mut(&mut input.source_style.layout).overflow_x = nana_ui_core::OverflowSpec::Hidden;
+    Arc::make_mut(&mut input.source_style.layout).overflow_y = nana_ui_core::OverflowSpec::Hidden;
+    input.text_layout = Some(nana_ui_runtime::RetainedTextLayout {
+        id: layout.id,
+        layout,
+    });
+
+    let geometry = nana_ui_runtime::TextInputGeometry {
+        resize_grip: None,
+        character_counter: None,
+        suffix: None,
+        multiline: false,
+        scroll: Some(nana_ui_runtime::TextInputScroll {
+            offset_x: -250.0,
+            text_x: 20.0,
+        }),
+        text: nana_ui_runtime::scene_contract::ComponentTextRegion {
+            bounds: LayoutBox {
+                x: 20.0,
+                y: 20.0,
+                width: 500.0,
+                height: 30.0,
+            },
+            content: nana_ui_runtime::TextValue::from(content),
+            color: Some([1.0; 4]),
+            font_size: 14.0,
+            font_weight: None,
+        },
+        selection: Vec::new(),
+        caret: None,
+        additional_carets: Vec::new(),
+        additional_caret_color: [0.0; 4],
+        preedit: Vec::new(),
+        background: None,
+        border: None,
+        border_width: 0.0,
+        focus_ring: None,
+        selection_color: [0.0; 4],
+        caret_color: [0.0; 4],
+        preedit_color: [0.0; 4],
+        occurrence_markers: Vec::new(),
+        drop_indicator: None,
+        whitespace_marks: Vec::new(),
+        whitespace_color: [0.0; 4],
+        wrap_guides: Vec::new(),
+        steppers: None,
+        minimap: None,
+        sticky_line: None,
+        diagnostic_markers: Vec::new(),
+        diagnostic_labels: Vec::new(),
+        match_markers: Vec::new(),
+        swatch_markers: Vec::new(),
+        swatch_border_color: [0.0; 4],
+        atom_chips: Vec::new(),
+        caret_line: None,
+        bracket_markers: Vec::new(),
+        indent_guides: Vec::new(),
+        line_labels: Vec::new(),
+        line_labels_color: [0.0; 4],
+        line_labels_font_size: type_scale::HINT,
+        folds: nana_ui_runtime::TextFoldGeometry::default(),
+        git_marks: nana_ui_runtime::TextGitGutterGeometry::default(),
+        completion_popup: None,
+        hover_popup: None,
+        signature_popup: None,
+    };
+    set_text_input_paint(&mut input, &geometry);
+
+    let mut scene = UiScene::new();
+    scene.apply_delta([input], []);
+    let visible = scene
+        .visible_operations(SceneRect {
+            x: 20.0,
+            y: 20.0,
+            width: 100.0,
+            height: 30.0,
+        })
+        .expect("visibility query succeeds");
+    assert!(
+        !visible.is_empty(),
+        "scrolled TextInput with local_translation(-250, 0) must stay visible inside stationary overflow clip"
+    );
+    scene.audit_retained_projection();
+}

@@ -240,10 +240,7 @@ fn collect_host_texture_damage_observed(
         };
         saw_host_texture = true;
         let registry = host_textures?;
-        let prev_rev = last_slot_revs
-            .get(&prepared.slot_name)
-            .copied()
-            .unwrap_or(0);
+        let prev_rev = last_slot_revs.get(&prepared.slot_name).copied()?;
         let (current_rev, slot_damage) =
             registry.slot_damage_since(&prepared.slot_name, prev_rev)?;
         if let Some(obs) = observed.as_deref_mut()

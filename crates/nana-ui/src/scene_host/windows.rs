@@ -1197,7 +1197,7 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
             underlay,
             auxiliary,
         }
-        .build(&self.proxy)?;
+        .build(&self.proxy, &self.last_displays)?;
         self.window_contexts.insert(id, window_context);
         self.sync_auxiliary_window(id);
         #[cfg(target_os = "windows")]
@@ -1210,6 +1210,9 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
         self.mutate_window_visibility(id, |window| {
             set_native_visible(window, visible, focus_on_show)
         });
+        if visible {
+            self.refresh_surface_display(id);
+        }
         // Shown in place, then put back under its parent.
         if let Some(underlay) = self
             .window_contexts
@@ -2961,6 +2964,7 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
                 }
                 self.sync_window_visibility(event_loop, id);
                 if visible {
+                    self.refresh_surface_display(id);
                     self.sync_window_mode(event_loop, id);
                 }
             }

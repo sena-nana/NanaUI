@@ -499,6 +499,7 @@ impl BackdropPipeline {
         let initial_passes = INITIAL_FROST_SLOTS * PASSES_PER_FROST;
         BackdropPipelineTarget {
             pipeline_id: self.id,
+            format: Some(self.format),
             ping: None,
             pong: None,
             width: 0,
@@ -673,11 +674,25 @@ impl BackdropPipeline {
             .checked_next_power_of_two()
             .unwrap_or(max_edge)
             .min(max_edge);
-        if target.ping.is_some() && target.width >= need_w && target.height >= need_h {
+        let format_matches = target.format == Some(self.format);
+        if target.ping.is_some()
+            && format_matches
+            && target.width >= need_w
+            && target.height >= need_h
+        {
             return;
         }
-        target.width = target.width.max(need_w);
-        target.height = target.height.max(need_h);
+        target.format = Some(self.format);
+        target.width = if format_matches {
+            target.width.max(need_w)
+        } else {
+            need_w
+        };
+        target.height = if format_matches {
+            target.height.max(need_h)
+        } else {
+            need_h
+        };
         target.ping = Some(Self::make_texture(
             device,
             self.format,
@@ -709,6 +724,7 @@ impl BackdropPipeline {
                 if target.idle.tick() {
                     target.ping = None;
                     target.pong = None;
+                    target.format = None;
                     target.width = 0;
                     target.height = 0;
                     target.invalidate_scratch_bindings();
@@ -1234,6 +1250,7 @@ struct UploadedBackdropSlot {
 
 pub(super) struct BackdropPipelineTarget {
     pipeline_id: u64,
+    format: Option<wgpu::TextureFormat>,
     ping: Option<PingPong>,
     pong: Option<PingPong>,
     width: u32,
@@ -1268,5 +1285,38 @@ impl BackdropPipelineTarget {
     #[cfg(test)]
     pub(super) fn scratch_size(&self) -> Option<[u32; 2]> {
         self.ping.as_ref().map(|_| [self.width, self.height])
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use nana_gpu::__framework;
+
+    #[test]
+    fn ensure_textures_rebuilds_scratch_when_format_changes_at_same_size() {
+        let gpu = crate::test_gpu::context();
+        let device = __framework::device(&gpu);
+        let sdr =
+            BackdropPipeline::try_new(device, wgpu::TextureFormat::Bgra8UnormSrgb, gpu.policy())
+                .expect("sdr backdrop pipeline");
+        let hdr = BackdropPipeline::try_new(device, wgpu::TextureFormat::Rgba16Float, gpu.policy())
+            .expect("hdr backdrop pipeline");
+
+        let mut target = sdr.new_target(device);
+        sdr.ensure_textures(&mut target, device, 64, 64);
+        let ping_sdr = target.ping.as_ref().unwrap()._texture.clone();
+        assert_eq!(target.format, Some(wgpu::TextureFormat::Bgra8UnormSrgb));
+        assert_eq!(ping_sdr.format(), wgpu::TextureFormat::Bgra8UnormSrgb);
+
+        hdr.ensure_textures(&mut target, device, 64, 64);
+        let ping_hdr = target.ping.as_ref().unwrap()._texture.clone();
+        assert_ne!(ping_hdr, ping_sdr);
+        assert_eq!(target.format, Some(wgpu::TextureFormat::Rgba16Float));
+        assert_eq!(ping_hdr.format(), wgpu::TextureFormat::Rgba16Float);
+        assert_eq!(
+            target.pong.as_ref().unwrap()._texture.format(),
+            wgpu::TextureFormat::Rgba16Float
+        );
     }
 }

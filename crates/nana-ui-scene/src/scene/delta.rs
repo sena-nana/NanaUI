@@ -379,6 +379,7 @@ impl UiScene {
                     || old.visual_parent != node.visual_parent
                     || old.overlay_visual_parent != node.overlay_visual_parent
                     || is_triggered_menu(old) != is_triggered_menu(&node)
+                    || record_on_page(old) != record_on_page(&node)
                     || sticky_projection_style_changed(
                         old,
                         &node,
@@ -415,6 +416,8 @@ impl UiScene {
                     || old.layout != node.layout
                     || inherited_layout_changed(&old.source_style.layout, &node.source_style.layout)
                     || inherited_component_clip(old) != inherited_component_clip(&node)
+                    || old.focused != node.focused
+                    || is_workspace_resize_handle(old) != is_workspace_resize_handle(&node)
             }) {
                 delta.clips.push(node.id);
             }
@@ -526,6 +529,9 @@ impl UiScene {
                 || previous.is_some_and(|old| {
                     old.source_style.layout.opacity.map(f32::to_bits)
                         != node.source_style.layout.opacity.map(f32::to_bits)
+                        || old.focused != node.focused
+                        || record_on_page(old) != record_on_page(&node)
+                        || is_workspace_resize_handle(old) != is_workspace_resize_handle(&node)
                         || old.compositor.request_layer != node.compositor.request_layer
                         || old.compositor.bindings != node.compositor.bindings
                         || old.z_index != node.z_index

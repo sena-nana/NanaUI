@@ -165,7 +165,11 @@ pub(super) struct WindowSessionBuilder {
 }
 
 impl WindowSessionBuilder {
-    pub(super) fn build(self, proxy: &EventLoopProxy) -> Result<WindowContext, String> {
+    pub(super) fn build(
+        self,
+        proxy: &EventLoopProxy,
+        displays: &[nana_ui_platform::DisplayInfo],
+    ) -> Result<WindowContext, String> {
         let _ = self.role;
         let window = self.surface.window();
         let size_move = {
@@ -185,7 +189,8 @@ impl WindowSessionBuilder {
             )?
         };
         let skip_taskbar_report = windows::descriptor_skip_taskbar(window.as_ref(), &self.settings);
-        let (monitor, refresh_rate_millihertz) = display::observe_window_monitor(window.as_ref());
+        let (monitor, refresh_rate_millihertz) =
+            display::resolve_window_monitor(window.as_ref(), &self.geometry, displays);
         let pending_fullscreen = self.settings.fullscreen;
         let control_visible = self.settings.visible;
         let reported_hidden = !control_visible || window.is_minimized() == Some(true);
@@ -720,7 +725,7 @@ pub(super) fn complete_startup<Program: RuntimeProgram>(
         underlay: None,
         auxiliary: None,
     }
-    .build(&proxy)?;
+    .build(&proxy, &last_displays)?;
     pending_native.keep();
     let mut ready = WindowManager {
         program,
@@ -863,6 +868,7 @@ pub(super) fn complete_startup<Program: RuntimeProgram>(
     if !event_loop.exiting() && ready.window(WindowId::PRIMARY).is_some() {
         if !shown_early {
             ready.show_unsplashed_primary(window.as_ref());
+            ready.refresh_surface_display(WindowId::PRIMARY);
         }
         ready.reconcile_native_chrome(WindowId::PRIMARY);
         window.request_redraw();

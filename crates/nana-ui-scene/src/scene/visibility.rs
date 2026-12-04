@@ -149,9 +149,9 @@ fn primitive_bounds(scene: &UiScene, id: PrimitiveId) -> Option<Bounds> {
     // The geometry is in its node's coordinates: put at its origin, then
     // drawn. A cull does not need the painter's grid.
     let [ox, oy] = scene.paint_origin_of(primitive.node);
-    let draw_transform = scene
-        .draw_transform(primitive)?
-        .then(AffineTransform::from_matrix([1.0, 0.0, 0.0, 1.0, ox, oy]));
+    let origin_shift = AffineTransform::from_matrix([1.0, 0.0, 0.0, 1.0, ox, oy]);
+    let world_transform = scene.world_transform(primitive)?.then(origin_shift);
+    let draw_transform = scene.draw_transform(primitive)?.then(origin_shift);
     // Destination groups need their complete source, including pixels that a
     // blur or blend can move into the viewport. Do not cull their source leaves.
     // A scroll edge fade moves none, and a long list under one must still cull.
@@ -261,12 +261,20 @@ fn primitive_bounds(scene: &UiScene, id: PrimitiveId) -> Option<Bounds> {
                 rich.as_deref(),
                 presentation.as_deref(),
             ) {
-                bounds = match local_self_clip_bounds(scene, held) {
-                    Some(clip) => intersect_bounds(local, clip),
-                    None => local,
-                };
+                if primitive.transform == AffineTransform::IDENTITY {
+                    bounds = match local_self_clip_bounds(scene, held) {
+                        Some(clip) => intersect_bounds(local, clip),
+                        None => local,
+                    };
+                } else {
+                    let text_world = transform_bounds(local, draw_transform)?;
+                    return Some(match self_clip_bounds(scene, held, world_transform) {
+                        Some(clip) => intersect_bounds(text_world, clip),
+                        None => text_world,
+                    });
+                }
             } else {
-                return self_clip_bounds(scene, held, draw_transform);
+                return self_clip_bounds(scene, held, world_transform);
             }
         }
         ScenePrimitiveKind::Stroke {
@@ -488,7 +496,19 @@ fn text_primitive_bounds(
         }
     };
 
-    let em = size.max(1.0);
+    let em = text_layout
+        .runs
+        .iter()
+        .map(|run| run.font_size_px)
+        .chain(
+            text_layout
+                .rubies
+                .iter()
+                .flat_map(|ruby| ruby.runs.iter().map(|run| run.font_size_px)),
+        )
+        .filter(|font_size| font_size.is_finite())
+        .fold(size, f32::max)
+        .max(1.0);
     let glyph_pad_x = em * 0.5 + 1.0;
     let glyph_pad_y = em * 0.35 + 1.0;
 
@@ -541,36 +561,45 @@ fn text_primitive_bounds(
         accumulate_shadow([shadow.offset_x, shadow.offset_y], shadow.blur_radius, 0.0);
     }
 
-    let presentation_pad = presentation.map_or(0.0, |pres| {
+    let (presentation_offset, max_pulse_scale) = presentation.map_or((0.0, 1.0), |pres| {
         let rise = pres
             .reveal
             .as_ref()
             .map_or(0.0, |reveal| reveal.intro.rise_px.abs());
-        let chain_max = (0..pres.chain_count())
-            .map(|i| {
-                pres.chain(i)
-                    .iter()
-                    .filter(|fx| fx.is_effective())
-                    .map(|fx| match fx.kind {
-                        nana_ui_core::GlyphEffectKind::Shake
-                        | nana_ui_core::GlyphEffectKind::Wave
-                        | nana_ui_core::GlyphEffectKind::Jump => fx.amplitude.abs(),
-                        nana_ui_core::GlyphEffectKind::Pulse => em * fx.amplitude.max(0.0),
-                        nana_ui_core::GlyphEffectKind::Rainbow
-                        | nana_ui_core::GlyphEffectKind::Flicker => 0.0,
-                    })
-                    .sum::<f32>()
-            })
-            .fold(0.0f32, f32::max);
-        rise + chain_max
+        let mut max_offset = 0.0f32;
+        let mut max_scale = 1.0f32;
+        for i in 0..pres.chain_count() {
+            let mut chain_offset = 0.0f32;
+            let mut chain_scale = 1.0f32;
+            for fx in pres.chain(i).iter().filter(|fx| fx.is_effective()) {
+                match fx.kind {
+                    nana_ui_core::GlyphEffectKind::Shake
+                    | nana_ui_core::GlyphEffectKind::Wave
+                    | nana_ui_core::GlyphEffectKind::Jump => {
+                        chain_offset += fx.amplitude.abs();
+                    }
+                    nana_ui_core::GlyphEffectKind::Pulse => {
+                        chain_scale *= 1.0 + fx.amplitude.max(0.0);
+                    }
+                    nana_ui_core::GlyphEffectKind::Rainbow
+                    | nana_ui_core::GlyphEffectKind::Flicker => {}
+                }
+            }
+            max_offset = max_offset.max(chain_offset);
+            max_scale = max_scale.max(chain_scale);
+        }
+        (rise + max_offset, max_scale)
     });
 
-    let base_x = glyph_pad_x + stroke_pad + presentation_pad;
-    let base_y = glyph_pad_y + decor_pad_y + stroke_pad + presentation_pad;
-    rect.left -= base_x + shadow_left;
-    rect.top -= base_y + shadow_top;
-    rect.right += base_x + shadow_right;
-    rect.bottom += base_y + shadow_bottom;
+    // `Pulse` scales each glyph (including its stroke and shadow quads) about
+    // its centre before `Shake`/`Wave`/`Jump`/`rise` offsets are added.
+    let pulse_extra = (max_pulse_scale - 1.0).max(0.0);
+    let base_x = glyph_pad_x + stroke_pad + presentation_offset;
+    let base_y = glyph_pad_y + decor_pad_y + stroke_pad + presentation_offset;
+    rect.left -= base_x + shadow_left + pulse_extra * (em + stroke_pad + shadow_left);
+    rect.top -= base_y + shadow_top + pulse_extra * (em + stroke_pad + shadow_top);
+    rect.right += base_x + shadow_right + pulse_extra * (em + stroke_pad + shadow_right);
+    rect.bottom += base_y + shadow_bottom + pulse_extra * (em + stroke_pad + shadow_bottom);
 
     [rect.left, rect.top, rect.right, rect.bottom]
         .iter()
@@ -1435,5 +1464,145 @@ mod tests {
                 height: 1.0,
             }
         ));
+    }
+
+    fn visibility_test_text_engine() -> nana_text::NativeTextEngine {
+        let mut policy = nana_text::font::FallbackPolicy::empty();
+        policy.set_generic(nana_text::font::GenericFamily::SansSerif, ["Noto Sans SC"]);
+        let mut fonts = nana_text::font::FontSystem::with_policy(policy);
+        fonts
+            .register_bytes(
+                std::sync::Arc::new(nana_ui_core::fonts::UI_FONT_REGULAR),
+                &nana_text::font::FaceDescriptor::default(),
+            )
+            .expect("bundled font registers");
+        nana_text::NativeTextEngine::new(fonts)
+    }
+
+    #[test]
+    fn text_primitive_bounds_uses_max_run_font_size_and_multiplicative_pulse() {
+        use nana_text::TextEngine as _;
+        use std::sync::Arc;
+
+        let mut engine = visibility_test_text_engine();
+        let mut counters = nana_text::TextWorkCounters::default();
+        let mut rich_src = nana_text::TextSource::new("AB");
+        rich_src.set_spans(vec![nana_text::TextSpan {
+            range: 1..2,
+            style: nana_text::TextStyle {
+                font_size_px: 40.0,
+                ..nana_text::TextStyle::default()
+            },
+            composition: None,
+        }]);
+        let layout = engine.layout(
+            nana_text::TextKind::Label,
+            &rich_src,
+            &nana_text::TextStyle {
+                font_size_px: 10.0,
+                ..nana_text::TextStyle::default()
+            },
+            &nana_text::TextConstraints {
+                max_width_px: Some(200.0),
+                ..nana_text::TextConstraints::default()
+            },
+            &mut counters,
+        );
+        let retained = nana_ui_runtime::RetainedTextLayout {
+            id: layout.id,
+            layout,
+        };
+        let box_rect = SceneRect {
+            x: 100.0,
+            y: 100.0,
+            width: 200.0,
+            height: 60.0,
+        };
+        let opentype = crate::SceneTextOpenType::default();
+
+        let base_bounds = super::text_primitive_bounds(
+            box_rect,
+            "AB",
+            10.0,
+            nana_ui_runtime::TextVerticalAlignment::Top,
+            None,
+            false,
+            false,
+            &opentype,
+            Some(&retained),
+            None,
+            None,
+        )
+        .unwrap();
+
+        let rich = crate::SceneRichPaint::new(
+            crate::SceneTextEffects {
+                stroke: Some(nana_ui_core::RichTextStroke {
+                    width_px: 3.0,
+                    color: nana_ui_core::PaintColor::srgb([1.0, 1.0, 1.0, 1.0]),
+                    join: nana_ui_core::TextStrokeJoin::Round,
+                    placement: nana_ui_core::TextStrokePlacement::Under,
+                }),
+                shadows: Arc::from([nana_ui_core::RichTextShadow {
+                    offset: [10.0, 0.0],
+                    blur_px: 4.0,
+                    spread_px: 0.0,
+                    color: nana_ui_core::PaintColor::srgb([0.0, 0.0, 0.0, 1.0]),
+                }]),
+                ..crate::SceneTextEffects::default()
+            },
+            Vec::new(),
+        );
+        let pulse =
+            |amp| nana_ui_core::GlyphEffect::new(nana_ui_core::GlyphEffectKind::Pulse, amp, 1.0);
+        let pres = crate::SceneGlyphPresentation {
+            transitions: Default::default(),
+            effects: Arc::from([]),
+            effect_chains: Arc::from([nana_ui_core::GlyphEffectChain(Arc::from([
+                pulse(0.5),
+                pulse(1.0),
+            ]))]),
+            cluster_effects: Arc::from([0u16, 0u16]),
+            reveal: None,
+            writing_mode: nana_ui_core::WritingModeSpec::HorizontalTb,
+        };
+
+        let unpulsed = super::text_primitive_bounds(
+            box_rect,
+            "AB",
+            10.0,
+            nana_ui_runtime::TextVerticalAlignment::Top,
+            None,
+            false,
+            false,
+            &opentype,
+            Some(&retained),
+            rich.as_deref(),
+            None,
+        )
+        .unwrap();
+        let pulsed = super::text_primitive_bounds(
+            box_rect,
+            "AB",
+            10.0,
+            nana_ui_runtime::TextVerticalAlignment::Top,
+            None,
+            false,
+            false,
+            &opentype,
+            Some(&retained),
+            rich.as_deref(),
+            Some(&pres),
+        )
+        .unwrap();
+
+        // Chained Pulse(0.5) * Pulse(1.0) -> max_pulse_scale = 1.5 * 2.0 = 3.0 -> pulse_extra = 2.0.
+        // Effective em = 40.0 (from run), stroke_pad = 6.0, shadow_right = 10 + (4*1.5 + 2) = 18.0.
+        // Extra right outset = 2.0 * (40.0 + 6.0 + 18.0) = 128.0 (vs 1.5*(10+6) if buggy).
+        let extra_right = pulsed.right - unpulsed.right;
+        assert!(
+            (extra_right - 128.0).abs() < 0.01,
+            "expected multiplicative pulse outset over max run em + stroke + shadow = 128.0, got {extra_right} (base {base_bounds:?}, unpulsed {unpulsed:?}, pulsed {pulsed:?})"
+        );
     }
 }

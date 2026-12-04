@@ -503,6 +503,7 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
             }
             let current_damage =
                 if !output_shares_window && let Some(painter) = self.painter.as_mut() {
+                    painter.set_resource_fetch_host(fetch_host.clone());
                     painter.frame_damage_for_scene(
                         Some(target_id),
                         scene.as_ref(),
@@ -574,6 +575,7 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
         let direct_ui = encoded_presentation.direct_ui;
         let direct_presented = !shared_paint && direct_ui;
         let used_partial = direct_presented && encoded_presentation.used_partial_damage;
+        let used_cached_dest = direct_presented && encoded_presentation.used_cached_dest;
         stage_clock.mark(&stage::PRESENTATION_ENCODE_NS);
         let submission = recording.submit();
         stage_clock.mark(&stage::PRESENTATION_SUBMIT_NS);
@@ -612,7 +614,12 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
             self.graphics.present_frame(frame);
         }
         if let Some(tracker) = self.damage_trackers.get_mut(&id) {
-            tracker.commit_presented(damage_plan, direct_presented, used_partial);
+            tracker.commit_presented(
+                damage_plan,
+                direct_presented,
+                used_partial,
+                used_cached_dest,
+            );
         }
         self.note_window_presented(id);
         self.note_surface_handoff_presented(id, Instant::now());

@@ -329,10 +329,18 @@ impl UiScene {
     pub fn compositor_needs_presentation(
         &self,
         store: &PresentationStore,
-        _now: Duration,
+        now: Duration,
         descriptors: Option<&MotionDescriptorStore>,
     ) -> bool {
         if self.compositor_needs_tick() {
+            return true;
+        }
+        if self
+            .glyph_live
+            .values()
+            .any(|until| until.is_none_or(|until| until > now))
+            || self.gpu_payload_live.values().any(|until| *until > now)
+        {
             return true;
         }
         let has_compositor_state = self.compositor.has_presentation()
@@ -341,6 +349,15 @@ impl UiScene {
             || !self.nodes.opacity_motion.is_empty()
             || !self.nodes.filter_motion.is_empty()
             || store.has_class(AnimationClass::Compositor);
+        if now < self.compositor.gpu.now
+            && (has_compositor_state
+                || !self.glyph_live.is_empty()
+                || !self.gpu_payload_live.is_empty()
+                || !self.glyph_objects.is_empty()
+                || descriptors.is_some_and(|descriptors| descriptors.slot_capacity() > 0))
+        {
+            return true;
+        }
         if has_compositor_state
             && descriptors.is_some_and(|descriptors| {
                 self.compositor.gpu.source != descriptors.source()
@@ -3771,6 +3788,29 @@ mod tests {
             })
             .len(),
             2
+        );
+    }
+
+    #[test]
+    fn compositor_needs_presentation_detects_backward_seek_past_forwards_end() {
+        let mut scene = UiScene::new();
+        scene.apply_delta([node(1, None, &[])], []);
+
+        let mut track = opacity_track(11, 1, 0, 100, 0.0, 1.0);
+        track.playback.fill_mode = nana_ui_core::motion::AnimationFillMode::Forwards;
+        let mut store = PresentationStore::new();
+        store.insert(track, MotionValue::Scalar(0.0));
+
+        // Sample past t_end so `Forwards` completes at t = 120 ms.
+        scene.apply_presentation(&store, Duration::from_millis(120), None);
+        assert!(
+            !scene.compositor_needs_presentation(&store, Duration::from_millis(120), None),
+            "at same timestamp past Forwards t_end, no presentation update is needed"
+        );
+        // Seeking backward to t = 50 ms must report `true` even though no track is actively running at t=120.
+        assert!(
+            scene.compositor_needs_presentation(&store, Duration::from_millis(50), None),
+            "backward seek must trigger apply_presentation so scene returns to t = 50 ms sample"
         );
     }
 }

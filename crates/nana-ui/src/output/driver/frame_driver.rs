@@ -183,6 +183,7 @@ pub(crate) struct RecordedPresentation {
     pub retained_error: Option<ExternalSurfaceError>,
     pub direct_ui: bool,
     pub used_partial_damage: bool,
+    pub used_cached_dest: bool,
     pub shared: bool,
     pub gpu_work: Option<GpuWorkObservation>,
 }
@@ -277,6 +278,7 @@ impl PresentationFrameDriver {
             retained_error: None,
             direct_ui: false,
             used_partial_damage: false,
+            used_cached_dest: false,
             shared: prepared.route == PresentationRoute::Shared,
             gpu_work: None,
         };
@@ -297,6 +299,7 @@ impl PresentationFrameDriver {
             )?;
             recorded.direct_ui = true;
             recorded.used_partial_damage = outcome.used_partial_damage;
+            recorded.used_cached_dest = outcome.used_cached_dest;
             accumulate_gpu_work(&mut recorded.gpu_work, work);
         }
         if let Some((plan, request)) = prepared.retained {
@@ -344,6 +347,7 @@ impl PresentationFrameDriver {
                         )?;
                         recorded.direct_ui = true;
                         recorded.used_partial_damage = outcome.used_partial_damage;
+                        recorded.used_cached_dest = outcome.used_cached_dest;
                         accumulate_gpu_work(&mut recorded.gpu_work, work);
                     }
                 }

@@ -296,11 +296,19 @@ impl HostTextureBinding {
     }
 }
 
+#[derive(Debug, Default)]
+struct RegistryBindings {
+    active: HashMap<TextureSlotName, RegisteredHostTextureBinding>,
+    /// Monotonic revision floors for previously unbound slots so remove ->
+    /// register never resets a slot's `DamageHistory` revision back to 1.
+    retired_revs: HashMap<TextureSlotName, u64>,
+}
+
 /// Shared slot registry. It stores texture views only; Device/Queue ownership
 /// remains with the hosted renderer.
 #[derive(Debug, Clone, Default)]
 pub struct HostTextureRegistry {
-    bindings: Arc<RwLock<HashMap<TextureSlotName, RegisteredHostTextureBinding>>>,
+    bindings: Arc<RwLock<RegistryBindings>>,
     /// 每个 slot 当前的绘制需求(见 [`crate::painted_demand`])。与
     /// `bindings` 分开放:画家每次全新 prepare 写这里,而 `bindings` 在同一段
     /// 时间里正被读,合用一把锁会互相挡。
@@ -322,6 +330,7 @@ impl RegisteredHostTextureBinding {
     fn new(
         binding: HostTextureBinding,
         previous: Option<&Self>,
+        retired_rev: u64,
         damage: Option<PhysicalRect>,
     ) -> Self {
         let generation = binding.texture.generation();
@@ -333,7 +342,7 @@ impl RegisteredHostTextureBinding {
                     && prev.binding.height == binding.height
                     && prev.binding.alpha_mode == binding.alpha_mode,
             ),
-            None => (DamageHistory::new(), false),
+            None => (DamageHistory::with_initial_rev(retired_rev), false),
         };
         if same_geometry {
             damage_history.record(damage);
@@ -598,13 +607,19 @@ impl HostTextureRegistry {
             alpha_mode,
         };
         let mut bindings = self.bindings.write().expect("host texture registry");
-        if let Some(current) = bindings.get(&slot)
+        if let Some(current) = bindings.active.get(&slot)
             && current.matches(&binding)
         {
             return current.binding.clone();
         }
-        let next = RegisteredHostTextureBinding::new(binding.clone(), bindings.get(&slot), damage);
-        bindings.insert(slot, next);
+        let retired_rev = bindings.retired_revs.get(&slot).copied().unwrap_or(0);
+        let next = RegisteredHostTextureBinding::new(
+            binding.clone(),
+            bindings.active.get(&slot),
+            retired_rev,
+            damage,
+        );
+        bindings.active.insert(slot, next);
         self.revision.fetch_add(1, Ordering::AcqRel);
         drop(bindings);
         self.notify(binding.slot.as_str());
@@ -620,7 +635,7 @@ impl HostTextureRegistry {
         after_rev: u64,
     ) -> Option<(u64, Option<PhysicalRect>)> {
         let bindings = self.bindings.read().ok()?;
-        let entry = bindings.get(slot.as_ref())?;
+        let entry = bindings.active.get(slot.as_ref())?;
         let current = entry.damage.rev();
         let union = entry.damage.union_since(
             after_rev,
@@ -645,7 +660,7 @@ impl HostTextureRegistry {
         let Ok(bindings) = self.bindings.read() else {
             return;
         };
-        for (slot, entry) in bindings.iter() {
+        for (slot, entry) in bindings.active.iter() {
             out.insert(TextureSlotName::from(slot.as_str()), entry.damage.rev());
         }
     }
@@ -655,7 +670,7 @@ impl HostTextureRegistry {
         self.bindings
             .read()
             .ok()
-            .and_then(|bindings| bindings.get(slot).map(|entry| entry.binding.clone()))
+            .and_then(|bindings| bindings.active.get(slot).map(|entry| entry.binding.clone()))
     }
 
     /// Refresh a retained attachment only while this exact handle still owns
@@ -670,7 +685,7 @@ impl HostTextureRegistry {
         alpha_mode: HostTextureAlphaMode,
     ) -> bool {
         let mut bindings = self.bindings.write().expect("host texture registry");
-        let Some(current) = bindings.get(slot) else {
+        let Some(current) = bindings.active.get(slot) else {
             return false;
         };
         if current.binding.texture.instance_identity() != texture.instance_identity() {
@@ -686,8 +701,8 @@ impl HostTextureRegistry {
         if current.matches(&binding) {
             return true;
         }
-        let next = RegisteredHostTextureBinding::new(binding.clone(), Some(current), None);
-        bindings.insert(binding.slot.clone(), next);
+        let next = RegisteredHostTextureBinding::new(binding.clone(), Some(current), 0, None);
+        bindings.active.insert(binding.slot.clone(), next);
         self.revision.fetch_add(1, Ordering::AcqRel);
         drop(bindings);
         self.notify(slot);
@@ -709,7 +724,7 @@ impl HostTextureRegistry {
             if frozen.contains_key(slot) {
                 continue;
             }
-            let Some(entry) = bindings.get(slot) else {
+            let Some(entry) = bindings.active.get(slot) else {
                 continue;
             };
             let mut entry = entry.clone();
@@ -724,7 +739,10 @@ impl HostTextureRegistry {
         }
         (
             Self {
-                bindings: Arc::new(RwLock::new(frozen)),
+                bindings: Arc::new(RwLock::new(RegistryBindings {
+                    active: frozen,
+                    retired_revs: HashMap::new(),
+                })),
                 painted: Arc::clone(&self.painted),
                 revision: Arc::new(AtomicU64::new(self.revision.load(Ordering::Acquire))),
                 observers: Arc::clone(&self.observers),
@@ -741,17 +759,17 @@ impl HostTextureRegistry {
         if let Ok(mut painted) = self.painted.write() {
             painted.remove(slot);
         }
-        let removed = self
-            .bindings
-            .write()
-            .ok()?
-            .remove(slot)
-            .map(|entry| entry.binding);
-        if removed.is_some() {
-            self.revision.fetch_add(1, Ordering::AcqRel);
-            self.notify(slot);
-        }
-        removed
+        let removed = {
+            let mut bindings = self.bindings.write().ok()?;
+            let entry = bindings.active.remove(slot)?;
+            bindings
+                .retired_revs
+                .insert(TextureSlotName::from(slot), entry.damage.rev());
+            entry.binding
+        };
+        self.revision.fetch_add(1, Ordering::AcqRel);
+        self.notify(slot);
+        Some(removed)
     }
 
     /// Revoke an attachment only while this exact shared handle owns its slot.
@@ -764,17 +782,27 @@ impl HostTextureRegistry {
     ) -> Option<HostTextureBinding> {
         let removed = {
             let mut bindings = self.bindings.write().ok()?;
-            if bindings.get(slot)?.binding.texture.instance_identity() != instance {
+            if bindings
+                .active
+                .get(slot)?
+                .binding
+                .texture
+                .instance_identity()
+                != instance
+            {
                 return None;
             }
-            let removed = bindings.remove(slot)?.binding;
+            let entry = bindings.active.remove(slot)?;
+            bindings
+                .retired_revs
+                .insert(TextureSlotName::from(slot), entry.damage.rev());
             // Prevent a new owner registering between removal and clearing
             // its predecessor's painted demand. No callbacks run under locks.
             if let Ok(mut painted) = self.painted.write() {
                 painted.remove(slot);
             }
             self.revision.fetch_add(1, Ordering::AcqRel);
-            removed
+            entry.binding
         };
         self.notify(slot);
         Some(removed)
@@ -785,7 +813,7 @@ impl HostTextureRegistry {
     pub fn invalidate(&self, slot: impl AsRef<str>) -> Option<u64> {
         let slot = slot.as_ref();
         let mut bindings = self.bindings.write().ok()?;
-        let binding = bindings.get_mut(slot)?;
+        let binding = bindings.active.get_mut(slot)?;
         let version = binding.binding.texture.invalidate();
         binding.generation = binding.binding.texture.generation();
         binding.version = version;
@@ -801,8 +829,11 @@ impl HostTextureRegistry {
         let Ok(mut bindings) = self.bindings.write() else {
             return 0;
         };
-        let count = bindings.len();
-        bindings.clear();
+        let count = bindings.active.len();
+        let drained: Vec<_> = bindings.active.drain().collect();
+        for (slot, entry) in drained {
+            bindings.retired_revs.insert(slot, entry.damage.rev());
+        }
         drop(bindings);
         if let Ok(mut painted) = self.painted.write() {
             painted.clear();
@@ -827,7 +858,7 @@ impl HostTextureRegistry {
         let mut revision = std::collections::hash_map::DefaultHasher::new();
         for slot in slots {
             slot.hash(&mut revision);
-            let binding = bindings.get(slot).map(|entry| &entry.binding);
+            let binding = bindings.active.get(slot).map(|entry| &entry.binding);
             binding.is_some().hash(&mut revision);
             if let Some(binding) = binding {
                 binding.texture.instance_identity().hash(&mut revision);
@@ -844,7 +875,7 @@ impl HostTextureRegistry {
     pub fn len(&self) -> usize {
         self.bindings
             .read()
-            .map(|bindings| bindings.len())
+            .map(|bindings| bindings.active.len())
             .unwrap_or(0)
     }
 

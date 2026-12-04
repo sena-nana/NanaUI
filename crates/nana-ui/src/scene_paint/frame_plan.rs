@@ -203,9 +203,16 @@ pub(super) fn try_blit_cached_dest(
     let Some(dest) = target_res.dest.as_mut() else {
         return None;
     };
+    let Some(dest_pipelines) = core.dest_pipelines.as_ref() else {
+        return None;
+    };
     if !dest.has_color()
-        || dest.width != frame.dest_physical[0]
-        || dest.height != frame.dest_physical[1]
+        || !dest.is_compatible_with(
+            dest_pipelines,
+            frame.dest_physical[0],
+            frame.dest_physical[1],
+        )
+        || !dest.is_layout_compatible(dest_pipelines)
     {
         return None;
     }
@@ -647,7 +654,7 @@ pub(super) fn prepare_or_reuse_batch(
                         let radii = corner_radius.map(|r| r * scale);
                         let bidx = BackdropPipeline::push(
                             &mut target_res.backdrop,
-                            target_res.quads.paint_index_of(index),
+                            target_res.quads.last_surface_paint_index(),
                             [
                                 phys.x as f32,
                                 phys.y as f32,
@@ -776,7 +783,7 @@ pub(super) fn prepare_or_reuse_batch(
                             let radii = corner_radius.map(|r| r * scale);
                             let bidx = BackdropPipeline::push(
                                 &mut target_res.backdrop,
-                                target_res.quads.paint_index_of(index),
+                                target_res.quads.last_surface_paint_index(),
                                 [
                                     phys.x as f32,
                                     phys.y as f32,
@@ -1493,8 +1500,13 @@ pub(super) fn plan_frame_execution(
         && frame.dest_physical == frame.viewport.physical_size
         && target_res.dest.as_ref().is_some_and(|dest| {
             dest.has_color()
-                && dest.width == frame.dest_physical[0]
-                && dest.height == frame.dest_physical[1]
+                && core.dest_pipelines.as_ref().is_some_and(|pipelines| {
+                    dest.is_compatible_with(
+                        pipelines,
+                        frame.dest_physical[0],
+                        frame.dest_physical[1],
+                    )
+                })
         })
         && target_res
             .cache

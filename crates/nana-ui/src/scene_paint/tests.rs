@@ -20427,3 +20427,415 @@ fn extended_quad_variants_render_accurately_with_sparse_paint_buffer() {
         "inside polygon clip must paint gradient, got {inside_poly:?}"
     );
 }
+
+#[test]
+fn shared_painter_sdr_hdr_alternation_keeps_retained_dest_and_partial_damage() {
+    let gpu = crate::test_gpu::context();
+    let sdr = ScenePresentationProfile::sdr(GpuTextureFormat::BGRA8_UNORM_SRGB);
+    let hdr = sdr.with_force_float_working();
+    if !matches!(hdr.working_format(), GpuTextureFormat::RGBA16_FLOAT) {
+        return;
+    }
+
+    let mut painter = SceneWgpuPainter::new_with_presentation(&gpu, sdr);
+    let viewport = ScenePaintViewport {
+        logical_size: [128.0, 96.0],
+        physical_size: [128, 96],
+        scale_factor: 1.0,
+        scene_origin: [0.0, 0.0],
+        target_origin: [0.0, 0.0],
+        clear_color: [0.05, 0.05, 0.05, 1.0],
+        clear: true,
+    };
+
+    let mut sdr_scene = UiScene::new();
+    let card = |color| {
+        let mut n = colored_quad_node(2, 16.0, 16.0, 32.0, 32.0, color);
+        Arc::make_mut(&mut n.source_style.layout).border_radius = Some(4.0);
+        n
+    };
+    sdr_scene.apply_delta(
+        [
+            colored_quad_node(1, 0.0, 0.0, 128.0, 96.0, [0.1, 0.1, 0.12, 1.0]),
+            card([0.9, 0.2, 0.2, 1.0]),
+        ],
+        [],
+    );
+    let mut hdr_scene = UiScene::new();
+    hdr_scene.apply_delta(
+        [colored_quad_node(
+            1,
+            0.0,
+            0.0,
+            128.0,
+            96.0,
+            [0.2, 0.4, 0.8, 1.0],
+        )],
+        [],
+    );
+
+    let target_sdr_tex = gpu
+        .create_texture(&nana_gpu::GpuTextureDescriptor {
+            label: Some("target-sdr"),
+            width: 128,
+            height: 96,
+            format: GpuTextureFormat::BGRA8_UNORM_SRGB,
+            usage: nana_gpu::GpuTextureUsages::RENDER_TARGET | nana_gpu::GpuTextureUsages::COPY_SRC,
+        })
+        .unwrap();
+    let target_sdr = target_sdr_tex.render_target().unwrap();
+    let target_hdr_tex = gpu
+        .create_texture(&nana_gpu::GpuTextureDescriptor {
+            label: Some("target-hdr"),
+            width: 128,
+            height: 96,
+            format: GpuTextureFormat::BGRA8_UNORM_SRGB,
+            usage: nana_gpu::GpuTextureUsages::RENDER_TARGET | nana_gpu::GpuTextureUsages::COPY_SRC,
+        })
+        .unwrap();
+    let target_hdr = target_hdr_tex.render_target().unwrap();
+
+    // Paint SDR target once (retained path populates `dest.color`).
+    {
+        let mut frame = gpu.begin_frame("sdr-prime");
+        painter
+            .paint(
+                crate::PaintRequest::new(&sdr_scene, &mut frame, &target_sdr, viewport)
+                    .target_id(RenderTargetId(10)),
+            )
+            .unwrap();
+        frame.submit();
+    }
+    let rev_before = sdr_scene.damage_revision();
+    let dest_tex_before = painter
+        .targets
+        .get(&RenderTargetId(10))
+        .and_then(|t| t.dest.as_ref())
+        .and_then(|d| d.color_texture())
+        .expect("retained dest.color allocated on first SDR paint")
+        .clone();
+
+    // Paint HDR/float window on the same painter, then switch back to SDR.
+    painter.select_presentation(hdr);
+    {
+        let mut frame = gpu.begin_frame("hdr-interleave");
+        painter
+            .paint(
+                crate::PaintRequest::new(&hdr_scene, &mut frame, &target_hdr, viewport)
+                    .target_id(RenderTargetId(20)),
+            )
+            .unwrap();
+        frame.submit();
+    }
+    painter.select_presentation(sdr);
+    assert_eq!(painter.dest_pipeline_sets.len(), 1);
+
+    // Mutate only the small card on SDR target 10; retained `dest.color` must survive
+    // SDR<->HDR alternation and serve a partial-damage frame.
+    sdr_scene.apply_delta([card([0.2, 0.9, 0.3, 1.0])], []);
+    let dmg = painter
+        .frame_damage_for_scene(
+            Some(RenderTargetId(10)),
+            &sdr_scene,
+            viewport,
+            painter.presentation(),
+            None,
+            rev_before,
+            &std::collections::HashMap::new(),
+        )
+        .expect("incremental damage after card color edit");
+    let mut frame = gpu.begin_frame("sdr-resume");
+    let mut opts = ScenePaintOptions::default();
+    opts.damage = Some(dmg);
+    let outcome = painter
+        .paint(
+            crate::PaintRequest::new(&sdr_scene, &mut frame, &target_sdr, viewport)
+                .target_id(RenderTargetId(10))
+                .options(opts),
+        )
+        .unwrap();
+    frame.submit();
+    let dest_tex_after = painter
+        .targets
+        .get(&RenderTargetId(10))
+        .and_then(|t| t.dest.as_ref())
+        .and_then(|d| d.color_texture())
+        .expect("retained dest.color must survive SDR/HDR alternation")
+        .clone();
+    assert_eq!(dest_tex_before, dest_tex_after);
+    assert!(
+        outcome.used_partial_damage,
+        "alternating SDR/HDR windows must preserve partial damage on retained dest (outcome={outcome:?})"
+    );
+}
+
+#[test]
+fn frame_damage_for_scene_invalidates_on_image_refresh_fetch_host_and_slot_mismatch() {
+    let gpu = crate::test_gpu::context();
+    let (device, queue) = (
+        __framework::device(&gpu).clone(),
+        __framework::queue(&gpu).clone(),
+    );
+    let format = wgpu::TextureFormat::Rgba8UnormSrgb;
+    let mut painter = SceneWgpuPainter::for_test(format);
+    let registry = crate::HostTextureRegistry::new();
+    let tex = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("dmg-host-tex"),
+        size: wgpu::Extent3d {
+            width: 32,
+            height: 32,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba8Unorm,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        view_formats: &[],
+    });
+    let host_tex = crate::HostTexture::new(&crate::test_gpu::wrap_view(
+        &tex.create_view(&Default::default()),
+    ));
+    registry.register_with_damage(
+        "pip",
+        host_tex.clone(),
+        32,
+        32,
+        crate::HostTextureAlphaMode::Premultiplied,
+        None,
+    );
+
+    let mut custom = colored_quad_node(1, 0.0, 0.0, 32.0, 32.0, [0.0; 4]);
+    custom.custom_render = Some(nana_ui_runtime::CustomRenderNode::new(
+        "nana.host-texture",
+        "pip",
+        1,
+    ));
+    let mut scene = UiScene::new();
+    scene.apply_delta([custom], []);
+    let viewport = ScenePaintViewport {
+        logical_size: [64.0, 64.0],
+        physical_size: [64, 64],
+        scale_factor: 1.0,
+        scene_origin: [0.0, 0.0],
+        target_origin: [0.0, 0.0],
+        clear_color: [0.0; 4],
+        clear: true,
+    };
+    let (_dst_tex, dst_view) = test_copy_target(&device, format, 64, 64);
+    let mut enc = device.create_command_encoder(&Default::default());
+    painter
+        .paint_encoder(&scene, &mut enc, &dst_view, viewport, Some(&registry), None)
+        .unwrap();
+    let _ = queue.submit([enc.finish()]);
+
+    let rev = scene.damage_revision();
+    let mut slot_revs = std::collections::HashMap::new();
+    registry.snapshot_damage_revisions(&mut slot_revs);
+
+    assert!(
+        painter
+            .frame_damage_for_scene(
+                None,
+                &scene,
+                viewport,
+                painter.presentation(),
+                Some(&registry),
+                rev,
+                &slot_revs,
+            )
+            .is_some(),
+        "matching slot revisions yield incremental damage"
+    );
+
+    // 1. Unbound -> bound slot (missing from `last_slot_revs`) must return None.
+    let empty_slots = std::collections::HashMap::new();
+    assert_eq!(
+        painter.frame_damage_for_scene(
+            None,
+            &scene,
+            viewport,
+            painter.presentation(),
+            Some(&registry),
+            rev,
+            &empty_slots,
+        ),
+        None
+    );
+
+    // 2. HostTexture size change invalidates cached batch match.
+    registry.register_with_damage(
+        "pip",
+        host_tex.clone(),
+        16,
+        16,
+        crate::HostTextureAlphaMode::Premultiplied,
+        None,
+    );
+    registry.snapshot_damage_revisions(&mut slot_revs);
+    assert_eq!(
+        painter.frame_damage_for_scene(
+            None,
+            &scene,
+            viewport,
+            painter.presentation(),
+            Some(&registry),
+            rev,
+            &slot_revs,
+        ),
+        None
+    );
+    // Restore matching 32x32 binding.
+    registry.register_with_damage(
+        "pip",
+        host_tex,
+        32,
+        32,
+        crate::HostTextureAlphaMode::Premultiplied,
+        None,
+    );
+    registry.snapshot_damage_revisions(&mut slot_revs);
+
+    // 3. `fetch_host` egress change must invalidate in frame_damage_for_scene.
+    let fetch_a = Some(super::image_url::loopback_fetch_host());
+    let fetch_b = Some(super::image_url::loopback_fetch_host());
+    painter.set_resource_fetch_host(fetch_a.clone());
+    assert_eq!(
+        painter.frame_damage_for_scene(
+            None,
+            &scene,
+            viewport,
+            painter.presentation(),
+            Some(&registry),
+            rev,
+            &slot_revs,
+        ),
+        None
+    );
+
+    // 4. Alternating two targets with distinct `fetch_host`s on a shared painter
+    // preserves partial damage when `set_resource_fetch_host` is synced before
+    // `frame_damage_for_scene`, and invalidates when a target's own host changes.
+    let t1 = RenderTargetId(101);
+    let t2 = RenderTargetId(102);
+    for (tid, fh) in [(t1, &fetch_a), (t2, &fetch_b)] {
+        painter.set_resource_fetch_host(fh.clone());
+        let mut enc = device.create_command_encoder(&Default::default());
+        painter
+            .paint_target_encoder(
+                tid,
+                &scene,
+                &mut enc,
+                &dst_view,
+                viewport,
+                Some(&registry),
+                None,
+            )
+            .unwrap();
+        let _ = queue.submit([enc.finish()]);
+    }
+    painter.set_resource_fetch_host(fetch_a.clone());
+    assert!(
+        painter
+            .frame_damage_for_scene(
+                Some(t1),
+                &scene,
+                viewport,
+                painter.presentation(),
+                Some(&registry),
+                rev,
+                &slot_revs,
+            )
+            .is_some(),
+        "syncing target 1 fetch_host before frame_damage_for_scene must keep incremental damage after painting target 2"
+    );
+    painter.set_resource_fetch_host(fetch_b);
+    assert_eq!(
+        painter.frame_damage_for_scene(
+            Some(t1),
+            &scene,
+            viewport,
+            painter.presentation(),
+            Some(&registry),
+            rev,
+            &slot_revs,
+        ),
+        None,
+        "changing target 1 fetch_host before frame_damage_for_scene must invalidate"
+    );
+}
+
+#[test]
+fn backdrop_filter_with_split_outset_shadow_keeps_main_surface_gradient_mask() {
+    let (device, queue) = test_device();
+    let format = wgpu::TextureFormat::Rgba8Unorm;
+    let mut painter = SceneWgpuPainter::for_test(format);
+
+    let left_red = colored_quad_node(1, 0.0, 0.0, 64.0, 96.0, [1.0, 0.0, 0.0, 1.0]);
+    let right_blue = colored_quad_node(2, 64.0, 0.0, 64.0, 96.0, [0.0, 0.0, 1.0, 1.0]);
+
+    let mut card = paint_surface_quad_node(
+        3,
+        32.0,
+        16.0,
+        64.0,
+        64.0,
+        [0.0, 0.0, 0.0, 0.0],
+        nana_ui_scene::QuadSurfacePaint {
+            mask: Some(nana_ui_core::MaskImage::Gradient(
+                nana_ui_core::CssGradient::Linear(nana_ui_core::LinearGradient {
+                    angle_deg: 180.0,
+                    stops: vec![
+                        nana_ui_core::GradientStop {
+                            position: 0.0,
+                            color: [1.0, 1.0, 1.0, 1.0].into(),
+                        },
+                        nana_ui_core::GradientStop {
+                            position: 1.0,
+                            color: [0.0, 0.0, 0.0, 0.0].into(),
+                        },
+                    ],
+                }),
+            )),
+            ..Default::default()
+        },
+    );
+    let ls = Arc::make_mut(&mut card.source_style.layout);
+    ls.paint.backdrop_filter = Some(nana_ui_core::BackdropFilter {
+        blur_radius: 10.0,
+        saturate: 1.0,
+    });
+    ls.paint.box_shadows.push(nana_ui_core::BoxShadowSpec {
+        offset_x: 0.0,
+        offset_y: 4.0,
+        blur_radius: 8.0,
+        spread_radius: 0.0,
+        color: nana_ui_core::PaintColor::srgb([0.0, 0.0, 0.0, 0.5]),
+        inset: false,
+    });
+
+    let mut scene = UiScene::new();
+    scene.apply_delta([left_red, right_blue, card], []);
+    let pixels = paint_scene_rgba(
+        &device,
+        &queue,
+        &mut painter,
+        &scene,
+        [128.0, 96.0],
+        [128, 96],
+        1.0,
+    );
+
+    // Near the red/blue seam at x=60: top (y=20, opaque mask) blurs blue into red,
+    // whereas bottom (y=76, transparent mask) lets the crisp unblurred red background show.
+    let top_seam = pixel(&pixels, 128, 60, 20);
+    let bottom_seam = pixel(&pixels, 128, 60, 76);
+    assert!(
+        top_seam[2] > 20,
+        "top of masked backdrop-filter card must blur blue across seam, got {top_seam:?}"
+    );
+    assert!(
+        bottom_seam[2] < 10 && bottom_seam[0] > 100,
+        "bottom transparent edge of gradient mask must skip backdrop blur composite, got {bottom_seam:?}"
+    );
+}

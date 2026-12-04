@@ -1,7 +1,7 @@
 //! Scene host schedule coordination.
 
 use super::*;
-use crate::runtime_host::FrameDemand;
+use crate::runtime_host::{FrameDemand, FrameSchedule};
 use std::num::NonZeroU32;
 
 /// Compositor overlay present cadence. Display refresh still caps vsync.
@@ -458,7 +458,11 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
                             // it. Wait for the grace period as well, in case the
                             // platform withholds that paint.
                             (
-                                Some(deadline.filter(|at| *at > now).unwrap_or(watchdog)),
+                                Some(
+                                    deadline
+                                        .filter(|at| *at > now)
+                                        .map_or(watchdog, |at| at.min(watchdog)),
+                                ),
                                 now,
                             )
                         }
@@ -479,28 +483,20 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
                 FrameTick::None => {
                     let min_interval = self.window_min_present_interval(id);
                     let schedule = self.frame_schedules.entry(id).or_default();
-                    if presents && schedule.take_due_deferred_redraw(min_interval, now) {
-                        let watchdog = schedule.note_requested(demand, now);
-                        let deadline = schedule.arm(demand, now);
-                        if let Some(host) = self.window_contexts.get(&id) {
-                            host.surface.window().request_redraw();
-                        }
-                        (
-                            Some(deadline.filter(|at| *at > now).unwrap_or(watchdog)),
-                            now,
-                        )
-                    } else {
-                        (
-                            [
-                                schedule.arm(demand, now),
-                                schedule.pending_redraw_wakeup(min_interval, now),
-                            ]
-                            .into_iter()
-                            .flatten()
-                            .min(),
-                            now,
-                        )
-                    }
+                    let (deadline, _watchdog_cleared) = drive_frame_tick_none(
+                        schedule,
+                        presents,
+                        drawable,
+                        demand,
+                        min_interval,
+                        now,
+                        || {
+                            if let Some(host) = self.window_contexts.get(&id) {
+                                host.surface.window().request_redraw();
+                            }
+                        },
+                    );
+                    (deadline, now)
                 }
             };
             if let Some(deadline) = frame_wait_target(tick, deadline, armed_at) {
@@ -838,6 +834,54 @@ fn frame_tick(can_present: bool, demand_due: bool, drawable: bool) -> FrameTick 
     } else {
         FrameTick::GpuOnly
     }
+}
+
+fn drive_frame_tick_none(
+    schedule: &mut FrameSchedule,
+    presents: bool,
+    drawable: bool,
+    demand: FrameDemand,
+    min_interval: Option<Duration>,
+    now: Instant,
+    on_request_redraw: impl FnOnce(),
+) -> (Option<Instant>, bool) {
+    if presents && drawable && schedule.take_due_deferred_redraw(min_interval, now) {
+        schedule.renew_request(now);
+        let watchdog = schedule.note_requested(demand, now);
+        let deadline = schedule.arm(demand, now);
+        on_request_redraw();
+        return (
+            Some(
+                deadline
+                    .filter(|at| *at > now)
+                    .map_or(watchdog, |at| at.min(watchdog)),
+            ),
+            false,
+        );
+    }
+    let cleared_stale = if !presents
+        || !drawable
+        || schedule
+            .requested_watchdog(demand)
+            .is_some_and(|watchdog| now >= watchdog)
+    {
+        let had_requested = schedule.requested_watchdog(demand).is_some();
+        schedule.clear_requested();
+        had_requested
+    } else {
+        false
+    };
+    let wakeup = [
+        schedule.arm(demand, now),
+        schedule.pending_redraw_wakeup(min_interval, now),
+        schedule
+            .requested_watchdog(demand)
+            .filter(|watchdog| *watchdog > now),
+    ]
+    .into_iter()
+    .flatten()
+    .min();
+    (wakeup, cleared_stale)
 }
 
 fn frame_wait_target(
@@ -1244,6 +1288,68 @@ mod tests {
         assert!(watchdog > at_16ms);
         schedule.note_presented(at_16ms + Duration::from_millis(1));
         assert_eq!(schedule.requested_at(), None);
+    }
+
+    #[test]
+    fn frame_tick_none_guards_drawable_clamps_watchdog_and_clears_stale_requested() {
+        let now = Instant::now();
+        let interval = Some(Duration::from_millis(16));
+        let mut schedule = FrameSchedule::default();
+        schedule.note_presented(now);
+        assert!(
+            schedule
+                .request_redraw(interval, now + Duration::from_millis(2))
+                .is_some()
+        );
+
+        // Non-drawable surface must NOT flush deferred redraw or arm `requested`.
+        let at_16ms = now + Duration::from_millis(16);
+        let mut requested_count = 0;
+        let (_wakeup, cleared) = super::drive_frame_tick_none(
+            &mut schedule,
+            true,
+            false,
+            FrameDemand::OnDemand,
+            interval,
+            at_16ms,
+            || requested_count += 1,
+        );
+        assert_eq!(requested_count, 0);
+        assert!(!cleared);
+        assert_eq!(schedule.requested_at(), None);
+
+        // Drawable surface flushes deferred redraw with wakeup clamped to `watchdog`, not `future > watchdog`.
+        let future = at_16ms + Duration::from_secs(5);
+        let (wakeup, _) = super::drive_frame_tick_none(
+            &mut schedule,
+            true,
+            true,
+            FrameDemand::At(future),
+            interval,
+            at_16ms,
+            || requested_count += 1,
+        );
+        assert_eq!(requested_count, 1);
+        assert_eq!(schedule.requested_at(), Some(at_16ms));
+        let watchdog = schedule
+            .requested_watchdog(FrameDemand::At(future))
+            .unwrap();
+        assert_eq!(wakeup, Some(watchdog));
+        assert!(watchdog < future);
+
+        // Stale `requested` past `watchdog` (or when `!presents`/`!drawable`) must clear cleanly.
+        let (after_wakeup, cleared_expired) = super::drive_frame_tick_none(
+            &mut schedule,
+            true,
+            true,
+            FrameDemand::OnDemand,
+            interval,
+            watchdog,
+            || requested_count += 1,
+        );
+        assert!(cleared_expired);
+        assert_eq!(schedule.requested_at(), None);
+        assert_eq!(after_wakeup, None);
     }
 
     /// Frames a window presents in one second when the loop polls it at

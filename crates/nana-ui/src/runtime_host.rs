@@ -1396,6 +1396,15 @@ impl FrameSchedule {
         self.requested = Some(now);
     }
 
+    pub(crate) fn clear_requested(&mut self) {
+        self.requested = None;
+    }
+
+    pub(crate) fn requested_watchdog(&self, demand: FrameDemand) -> Option<Instant> {
+        self.requested
+            .map(|requested| requested + unserved_frame_grace(demand))
+    }
+
     /// Record that a frame just finished presenting, clearing any pending
     /// redraw/watchdog state so the next `min_present_interval` runs from `now`.
     pub(crate) fn note_presented(&mut self, now: Instant) {
@@ -1429,11 +1438,8 @@ impl FrameSchedule {
         now: Instant,
     ) -> Option<Instant> {
         if let Some(deadline) = self.pace_deadline(min_interval, now) {
-            let earlier = self
-                .redraw_pending_at
-                .map_or(deadline, |existing| existing.min(deadline));
-            self.redraw_pending_at = Some(earlier);
-            return Some(earlier);
+            self.redraw_pending_at = Some(deadline);
+            return Some(deadline);
         }
         self.redraw_pending_at = None;
         None
@@ -1724,5 +1730,29 @@ mod frame_schedule_tests {
         assert_eq!(next, first_deadline + period);
         assert!(next > late);
         assert!(next < late + period);
+    }
+
+    #[test]
+    fn request_redraw_returns_future_deadline_when_min_interval_increases() {
+        let t0 = Instant::now();
+        let mut schedule = FrameSchedule::default();
+        schedule.note_presented(t0);
+
+        let fast_interval = Some(Duration::from_millis(7));
+        let slow_interval = Some(Duration::from_millis(16));
+
+        let at_2ms = t0 + Duration::from_millis(2);
+        assert_eq!(
+            schedule.request_redraw(fast_interval, at_2ms),
+            Some(t0 + Duration::from_millis(7))
+        );
+
+        // Window moved from 144Hz to 60Hz after fast deadline passed, before slow deadline.
+        let at_10ms = t0 + Duration::from_millis(10);
+        assert_eq!(
+            schedule.request_redraw(slow_interval, at_10ms),
+            Some(t0 + Duration::from_millis(16)),
+            "increased min_present_interval must return a deadline > now rather than stale min <= now"
+        );
     }
 }

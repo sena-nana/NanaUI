@@ -54,6 +54,69 @@ pub(super) fn observe_window_monitor(
     (Some(monitor.id()), refresh_rate_millihertz)
 }
 
+fn display_contains_point(display: &DisplayInfo, cx: i64, cy: i64) -> bool {
+    let (Some((dx, dy)), Some((dw, dh))) = (display.physical_position, display.physical_size)
+    else {
+        return false;
+    };
+    let dx = i64::from(dx);
+    let dy = i64::from(dy);
+    let dw = i64::from(dw);
+    let dh = i64::from(dh);
+    dw > 0 && dh > 0 && cx >= dx && cx < dx + dw && cy >= dy && cy < dy + dh
+}
+
+/// Resolves a window's active display id and refresh rate, falling back to
+/// `displays` (matching by observed monitor id, window geometry, or primary
+/// display) when a hidden or unmapped window has no `current_monitor()` or no
+/// active video-mode refresh rate yet.
+pub(super) fn resolve_display_monitor(
+    observed: (Option<u128>, Option<u32>),
+    geometry: &WindowGeometry,
+    displays: &[DisplayInfo],
+) -> (Option<u128>, Option<u32>) {
+    match observed {
+        (Some(id), Some(rate)) => (Some(id), Some(rate)),
+        (Some(id), None) => {
+            let rate = displays
+                .iter()
+                .find(|display| display.id.0 == id)
+                .and_then(|display| display.refresh_rate_millihertz)
+                .map(std::num::NonZeroU32::get);
+            (Some(id), rate)
+        }
+        (None, _) => {
+            let matched = geometry
+                .physical_position
+                .and_then(|(px, py)| {
+                    let cx = i64::from(px) + i64::from(geometry.physical_size.0) / 2;
+                    let cy = i64::from(py) + i64::from(geometry.physical_size.1) / 2;
+                    displays
+                        .iter()
+                        .find(|display| display_contains_point(display, cx, cy))
+                })
+                .or_else(|| displays.iter().find(|display| display.primary))
+                .or_else(|| displays.first());
+            matched.map_or((None, None), |display| {
+                (
+                    Some(display.id.0),
+                    display
+                        .refresh_rate_millihertz
+                        .map(std::num::NonZeroU32::get),
+                )
+            })
+        }
+    }
+}
+
+pub(super) fn resolve_window_monitor(
+    window: &dyn winit::window::Window,
+    geometry: &WindowGeometry,
+    displays: &[DisplayInfo],
+) -> (Option<u128>, Option<u32>) {
+    resolve_display_monitor(observe_window_monitor(window), geometry, displays)
+}
+
 pub(super) fn winit_level(level: WindowLevel) -> winit::window::WindowLevel {
     match level {
         WindowLevel::Normal => winit::window::WindowLevel::Normal,
@@ -319,10 +382,20 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
             // Native fullscreen transitions reset the NSWindow level.
             window.set_window_level(winit_level(level));
         }
+        let geometry = self
+            .window_contexts
+            .get(&id)
+            .map(|host| host.geometry.clone())
+            .unwrap_or_default();
+        let (monitor, refresh_rate_millihertz) =
+            resolve_window_monitor(window.as_ref(), &geometry, &self.last_displays);
         let Some(mode) = mode_change(previous, observed) else {
+            if let Some(host) = self.window_contexts.get_mut(&id) {
+                host.monitor = monitor;
+                host.refresh_rate_millihertz = refresh_rate_millihertz;
+            }
             return;
         };
-        let (monitor, refresh_rate_millihertz) = observe_window_monitor(window.as_ref());
         // Fullscreen and level changes; underlays follow.
         self.sync_underlays_of(id);
         if let Some(host) = self.window_contexts.get_mut(&id) {
@@ -399,14 +472,14 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
                 }
             }
             self.refresh_surface_display(id);
-            if let Some(host) = self.window_contexts.get_mut(&id)
-                && let Some(display) = current
-                    .iter()
-                    .find(|display| Some(display.id.0) == host.monitor)
-            {
-                host.refresh_rate_millihertz = display
-                    .refresh_rate_millihertz
-                    .map(std::num::NonZeroU32::get);
+            if let Some(host) = self.window_contexts.get_mut(&id) {
+                let resolved = resolve_display_monitor(
+                    (host.monitor, host.refresh_rate_millihertz),
+                    &host.geometry,
+                    &current,
+                );
+                host.monitor = resolved.0;
+                host.refresh_rate_millihertz = resolved.1;
             }
             let update = self.program.window_event(
                 WindowEvent::DisplaysChanged {
@@ -603,6 +676,57 @@ mod tests {
         assert_eq!(
             reclamp_window_position_for_displays(&onscreen, 1.0, &remaining),
             None
+        );
+    }
+
+    #[test]
+    fn hidden_window_resolves_monitor_refresh_rate_from_displays() {
+        let primary = DisplayInfo {
+            id: DisplayId(1),
+            name: Some("Primary".into()),
+            physical_position: Some((0, 0)),
+            physical_size: Some((1920, 1080)),
+            scale_factor: 1.0,
+            refresh_rate_millihertz: std::num::NonZeroU32::new(144_000),
+            primary: true,
+        };
+        let secondary = DisplayInfo {
+            id: DisplayId(2),
+            name: Some("Secondary".into()),
+            physical_position: Some((1920, 0)),
+            physical_size: Some((2560, 1440)),
+            scale_factor: 1.0,
+            refresh_rate_millihertz: std::num::NonZeroU32::new(240_000),
+            primary: false,
+        };
+        let displays = vec![primary, secondary];
+
+        // Hidden/unmapped window with no `physical_position` falls back to primary.
+        let unpositioned = WindowGeometry {
+            physical_position: None,
+            physical_size: (400, 300),
+            ..WindowGeometry::default()
+        };
+        assert_eq!(
+            resolve_display_monitor((None, None), &unpositioned, &displays),
+            (Some(1), Some(144_000))
+        );
+
+        // Hidden/unmapped window positioned on secondary picks secondary's 240 Hz rate.
+        let on_secondary = WindowGeometry {
+            physical_position: Some((2100, 200)),
+            physical_size: (400, 300),
+            ..WindowGeometry::default()
+        };
+        assert_eq!(
+            resolve_display_monitor((None, None), &on_secondary, &displays),
+            (Some(2), Some(240_000))
+        );
+
+        // Window observing a monitor without video-mode refresh fills rate from `displays`.
+        assert_eq!(
+            resolve_display_monitor((Some(2), None), &on_secondary, &displays),
+            (Some(2), Some(240_000))
         );
     }
 }

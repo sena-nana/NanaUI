@@ -170,21 +170,31 @@ impl UiScene {
         clips.into()
     }
 
-    /// [`Self::draw_primitive`]'s transform alone, for a primitive already in
-    /// hand.
-    pub(super) fn draw_transform(&self, primitive: &ScenePrimitive) -> Option<AffineTransform> {
+    /// [`Self::draw_primitive`]'s world transform before `primitive.transform`,
+    /// for stationary clips that sit in the node's own frame.
+    pub(super) fn world_transform(&self, primitive: &ScenePrimitive) -> Option<AffineTransform> {
         let tables = self.derived_projection();
-        let world = if super::is_triggered_overlay_surface(primitive.id) {
+        if super::is_triggered_overlay_surface(primitive.id) {
             if !self.nodes.contains_key(&primitive.node) {
                 return None;
             }
-            tables
-                .hanging_transform(primitive.node)
-                .unwrap_or(AffineTransform::IDENTITY)
+            Some(
+                tables
+                    .hanging_transform(primitive.node)
+                    .unwrap_or(AffineTransform::IDENTITY),
+            )
         } else {
-            tables.node_world_transform(primitive.node)?
-        };
-        Some(compose_world_local(world, primitive.transform))
+            tables.node_world_transform(primitive.node)
+        }
+    }
+
+    /// [`Self::draw_primitive`]'s transform alone, for a primitive already in
+    /// hand.
+    pub(super) fn draw_transform(&self, primitive: &ScenePrimitive) -> Option<AffineTransform> {
+        Some(compose_world_local(
+            self.world_transform(primitive)?,
+            primitive.transform,
+        ))
     }
 }
 

@@ -488,6 +488,7 @@ impl QuadPipeline {
             paint_intern: HashMap::new(),
             pending_urls: Vec::new(),
             pending_materials: Vec::new(),
+            last_surface_paint_index: 0,
             motion_ids: (0, 0),
             motion_origin: [0.0, 0.0],
             filter_room: true,
@@ -1009,6 +1010,7 @@ impl QuadPipeline {
         target
             .pending_materials
             .resize(target.pending.len(), (0, 0, false));
+        target.last_surface_paint_index = target.paint_index_of(material_index as u32);
         if masked {
             target.pending_materials[material_index..].fill(pair);
         } else if let Some(slot) = target.pending_materials.get_mut(material_index) {
@@ -3245,6 +3247,7 @@ pub(super) struct QuadPipelineTarget {
     paint_intern: HashMap<PaintInternKey, u32>,
     pending_urls: Vec<Option<String>>,
     pending_materials: Vec<(u64, u64, bool)>,
+    last_surface_paint_index: u32,
     motion_ids: (u32, u32),
     motion_origin: [f32; 2],
     /// Whether the groups open around the next quad leave room for its own
@@ -3273,6 +3276,7 @@ impl QuadPipelineTarget {
         self.paint_intern.clear();
         self.pending_urls.clear();
         self.pending_materials.clear();
+        self.last_surface_paint_index = 0;
         self.motion_ids = (0, 0);
         self.motion_origin = [0.0, 0.0];
         self.filter_room = true;
@@ -3307,6 +3311,10 @@ impl QuadPipelineTarget {
         self.pending
             .get(quad_index as usize)
             .map_or(0, |instance| instance.snap_paint[1])
+    }
+
+    pub(super) const fn last_surface_paint_index(&self) -> u32 {
+        self.last_surface_paint_index
     }
 
     pub(super) fn paint_buffer(&self) -> &wgpu::Buffer {

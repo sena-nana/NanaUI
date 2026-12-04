@@ -56,6 +56,14 @@ impl PresentedBuffers {
             self.presented.insert(index);
         }
     }
+
+    fn unmark_presented(&mut self, generation: u64, buffer_index: Option<u32>) {
+        if generation == self.configure_generation
+            && let Some(index) = buffer_index
+        {
+            self.presented.remove(&index);
+        }
+    }
 }
 
 struct NativeSurfaceState {
@@ -281,6 +289,9 @@ impl WindowsNativeSurface {
         let Some(config) = state.config.as_ref() else {
             return Err(NativeSurfaceError::Unconfigured);
         };
+        if self.needs_reconfigure.load(Ordering::Acquire) {
+            return Err(NativeSurfaceError::NeedsReconfigure);
+        }
         let expected_wgpu = __framework::format_to_wgpu(expected_format);
         if config.format != expected_wgpu {
             return Ok(None);
@@ -354,7 +365,13 @@ impl WindowsNativeSurface {
     /// Abandons an acquired frame without presenting it and flags the
     /// swapchain for reconfiguration on the next UI sync.
     pub fn discard_frame(&self, frame: WindowsNativeSurfaceFrame) {
+        let configure_generation = frame.configure_generation;
+        let buffer_index = frame.buffer_index;
         drop(frame);
+        let mut state = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        state
+            .presented_buffers
+            .unmark_presented(configure_generation, buffer_index);
         self.needs_reconfigure.store(true, Ordering::Release);
     }
 }
@@ -413,5 +430,11 @@ mod tests {
         assert!(!buffers.is_preserved(Some(0), true));
         buffers.mark_presented(gen2, Some(0));
         assert!(buffers.is_preserved(Some(0), true));
+
+        buffers.unmark_presented(gen2, Some(0));
+        assert!(
+            !buffers.is_preserved(Some(0), true),
+            "discarded slot must not remain in presented_buffers"
+        );
     }
 }

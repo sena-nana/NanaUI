@@ -700,6 +700,7 @@ pub(super) struct ClearRectTarget {
 }
 
 struct ClearRectResource {
+    pipelines_id: u64,
     uniform: ShadowUniform<16>,
     bind_group: wgpu::BindGroup,
 }
@@ -714,6 +715,7 @@ pub(super) struct DestPipelines {
     format: wgpu::TextureFormat,
     target_format: wgpu::TextureFormat,
     presentation: ScenePresentationProfile,
+    policy_generation: nana_gpu::DeviceGeneration,
     pub(super) bind_layout: wgpu::BindGroupLayout,
     blit_pipeline: wgpu::RenderPipeline,
     blit_gamma_pipeline: Option<wgpu::RenderPipeline>,
@@ -1069,6 +1071,7 @@ impl DestPipelines {
             format,
             target_format,
             presentation,
+            policy_generation: policy.generation(),
             bind_layout,
             blit_pipeline,
             blit_gamma_pipeline,
@@ -1102,6 +1105,14 @@ impl DestPipelines {
         gpu_work: Option<&crate::gpu_work::GpuWorkSink>,
     ) {
         let bytes: &[u8; 16] = bytemuck::cast_ref(&clear_premul);
+        if self.policy_generation.get() == 0
+            && target
+                .resource
+                .as_ref()
+                .is_some_and(|resource| resource.pipelines_id != self.id)
+        {
+            target.resource = None;
+        }
         let resource = target.resource.get_or_insert_with(|| {
             let uniform = ShadowUniform::<16>::new(device, "nana-ui.scene.dest.clear_rect.uniform");
             if let Some(work) = gpu_work {
@@ -1116,6 +1127,7 @@ impl DestPipelines {
                 }],
             });
             ClearRectResource {
+                pipelines_id: self.id,
                 uniform,
                 bind_group,
             }
@@ -1247,6 +1259,30 @@ impl DestTarget {
         Self::try_ensure(current, built, device, width, height, want_color, policy);
     }
 
+    #[cfg(test)]
+    pub(super) fn color_texture(&self) -> Option<&wgpu::Texture> {
+        self.color.as_ref().map(|color| &color.texture)
+    }
+
+    pub(super) fn is_compatible_with(
+        &self,
+        built: &DestPipelines,
+        width: u32,
+        height: u32,
+    ) -> bool {
+        self.width == width.max(1)
+            && self.height == height.max(1)
+            && self.format == built.format
+            && self.target_format == built.target_format
+            && self.presentation == built.presentation
+            && self.policy.generation() == built.policy_generation
+    }
+
+    pub(super) fn is_layout_compatible(&self, built: &DestPipelines) -> bool {
+        self.policy.generation() == built.policy_generation
+            && (self.policy.generation().get() != 0 || self.pipelines_id == built.id)
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub(super) fn try_ensure(
         current: &mut Option<Self>,
@@ -1258,13 +1294,44 @@ impl DestTarget {
         policy: &nana_gpu::GpuDeviceState,
     ) {
         if let Some(target) = current.as_mut()
-            && target.width == width
-            && target.height == height
-            && target.pipelines_id == built.id
-            && target.format == built.format
-            && target.target_format == built.target_format
-            && target.presentation == built.presentation
+            && target.policy.generation() == policy.generation()
+            && target.is_compatible_with(built, width, height)
         {
+            if target.pipelines_id != built.id {
+                if policy.generation().get() == 0 {
+                    if let Some(color) = target.color.as_mut() {
+                        color.blit_bind_group =
+                            device.create_bind_group(&wgpu::BindGroupDescriptor {
+                                label: Some("nana-ui.scene.dest.blit.bind"),
+                                layout: &built.bind_layout,
+                                entries: &[
+                                    wgpu::BindGroupEntry {
+                                        binding: 0,
+                                        resource: wgpu::BindingResource::TextureView(&color.view),
+                                    },
+                                    wgpu::BindGroupEntry {
+                                        binding: 1,
+                                        resource: wgpu::BindingResource::Sampler(&target.sampler),
+                                    },
+                                    wgpu::BindGroupEntry {
+                                        binding: 2,
+                                        resource: target.presentation_uniforms.as_entire_binding(),
+                                    },
+                                ],
+                            });
+                    }
+                    for layer in &mut target.group_layers {
+                        layer.bind_group = group_layer_bind_group(
+                            device,
+                            &built.group_bind_layout,
+                            &target.sampler,
+                            &target.group_uniforms,
+                            &layer.view,
+                        );
+                    }
+                }
+                target.pipelines_id = built.id;
+            }
             if want_color {
                 if target.color.is_none() {
                     target.color = Some(create_color_attachment(
@@ -2105,5 +2172,55 @@ mod lifecycle_tests {
         let trimmed = current.as_ref().unwrap();
         assert!(!trimmed.has_color());
         assert!(trimmed.is_idle_empty());
+    }
+
+    #[test]
+    fn dest_retains_color_across_rebuilt_pipelines_with_matching_spec() {
+        let gpu = crate::test_gpu::context();
+        let device = __framework::device(&gpu);
+        let profile = ScenePresentationProfile::sdr(GpuTextureFormat::BGRA8_UNORM_SRGB);
+        let format = __framework::format_to_wgpu(profile.working_format());
+        let output = wgpu::TextureFormat::Bgra8UnormSrgb;
+        let pipelines_a = DestPipelines::try_new(device, format, output, profile, gpu.policy())
+            .expect("first dest pipelines");
+        let pipelines_b = DestPipelines::try_new(device, format, output, profile, gpu.policy())
+            .expect("rebuilt dest pipelines");
+        assert_ne!(pipelines_a.id, pipelines_b.id);
+
+        let mut current = None;
+        DestTarget::ensure(
+            &mut current,
+            &pipelines_a,
+            device,
+            64,
+            48,
+            true,
+            gpu.policy(),
+        );
+        let color_before = current
+            .as_ref()
+            .unwrap()
+            .color
+            .as_ref()
+            .unwrap()
+            .texture
+            .clone();
+
+        DestTarget::ensure(
+            &mut current,
+            &pipelines_b,
+            device,
+            64,
+            48,
+            true,
+            gpu.policy(),
+        );
+        let retained = current.as_ref().unwrap();
+        assert_eq!(
+            retained.color.as_ref().unwrap().texture,
+            color_before,
+            "rebuilt DestPipelines with matching spec/policy must keep dest.color alive"
+        );
+        assert!(retained.draws_with(&pipelines_b));
     }
 }
