@@ -363,3 +363,129 @@ impl GpuStageTimings {
         profiler.record(FrameStage::Submit, self.submit);
     }
 }
+
+/// Whether replacing a buffer is one [`GpuWorkSink::record_realloc`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Realloc {
+    /// It is, when the frame has a sink.
+    Recorded,
+    /// It is not: the sink never hears of this buffer's replacements, or
+    /// hears of them from the caller in its own unit.
+    Unrecorded,
+}
+
+/// What a renderer's persistent buffer is whatever its capacity: one label and one usage
+/// for every allocation of it, and the bytes one unit of capacity takes.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct BufferKind {
+    label: &'static str,
+    usage: wgpu::BufferUsages,
+    stride: u64,
+}
+
+impl BufferKind {
+    pub(crate) const fn new(label: &'static str, usage: wgpu::BufferUsages, stride: u64) -> Self {
+        Self {
+            label,
+            usage,
+            stride,
+        }
+    }
+
+    /// A vertex buffer the painter writes.
+    pub(crate) const fn vertex(label: &'static str, stride: u64) -> Self {
+        Self::new(label, wgpu::BufferUsages::VERTEX, stride)
+            .with_usage(wgpu::BufferUsages::COPY_DST)
+    }
+
+    /// An index buffer the painter writes.
+    pub(crate) const fn index(label: &'static str, stride: u64) -> Self {
+        Self::new(label, wgpu::BufferUsages::INDEX, stride).with_usage(wgpu::BufferUsages::COPY_DST)
+    }
+
+    /// A storage buffer the painter writes.
+    pub(crate) const fn storage(label: &'static str, stride: u64) -> Self {
+        Self::new(label, wgpu::BufferUsages::STORAGE, stride)
+            .with_usage(wgpu::BufferUsages::COPY_DST)
+    }
+
+    /// A uniform buffer the painter writes.
+    pub(crate) const fn uniform(label: &'static str, stride: u64) -> Self {
+        Self::new(label, wgpu::BufferUsages::UNIFORM, stride)
+            .with_usage(wgpu::BufferUsages::COPY_DST)
+    }
+
+    pub(crate) const fn with_usage(mut self, usage: wgpu::BufferUsages) -> Self {
+        self.usage = self.usage.union(usage);
+        self
+    }
+
+    const fn size(&self, capacity: usize) -> u64 {
+        capacity as u64 * self.stride
+    }
+
+    fn descriptor(&self, capacity: usize) -> wgpu::BufferDescriptor<'static> {
+        wgpu::BufferDescriptor {
+            label: Some(self.label),
+            size: self.size(capacity),
+            usage: self.usage,
+            mapped_at_creation: false,
+        }
+    }
+
+    /// The buffer's first allocation, `capacity` units long.
+    pub(crate) fn create(&self, device: &wgpu::Device, capacity: usize) -> ManagedBuffer {
+        ManagedBuffer::new(device.create_buffer(&self.descriptor(capacity)))
+    }
+
+    /// Put a buffer `capacity` units long in `slot`. Nothing is carried over:
+    /// the caller owes the new buffer every byte, and whatever names the old
+    /// one (bind groups, epochs, CPU mirrors of its contents) is stale.
+    ///
+    /// With a sink the replacement goes through
+    /// [`GpuWorkSink::replace_buffer`], which keeps the old buffer for as
+    /// long as the sink's frame may still use it; without one the old buffer
+    /// is dropped here and nothing is counted.
+    pub(crate) fn replace(
+        &self,
+        device: &wgpu::Device,
+        work: Option<&GpuWorkSink>,
+        slot: &mut ManagedBuffer,
+        capacity: usize,
+        realloc: Realloc,
+    ) {
+        let Some(work) = work else {
+            *slot = self.create(device, capacity);
+            return;
+        };
+        work.replace_buffer(device, slot, self.size(capacity), self.usage, self.label);
+        if realloc == Realloc::Recorded {
+            work.record_realloc();
+        }
+    }
+}
+
+#[cfg(test)]
+mod buffer_kind_tests {
+    use super::*;
+
+    #[test]
+    fn a_kind_sizes_a_capacity_by_its_stride() {
+        let kind = BufferKind::storage("test", 48);
+        assert_eq!(kind.size(16), 768);
+        assert_eq!(
+            kind.usage,
+            wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST
+        );
+        let descriptor = BufferKind::new("bytes", wgpu::BufferUsages::COPY_SRC, 1)
+            .with_usage(wgpu::BufferUsages::COPY_DST)
+            .descriptor(65_536);
+        assert_eq!(descriptor.size, 65_536);
+        assert_eq!(descriptor.label, Some("bytes"));
+        assert_eq!(
+            descriptor.usage,
+            wgpu::BufferUsages::COPY_SRC | wgpu::BufferUsages::COPY_DST
+        );
+        assert!(!descriptor.mapped_at_creation);
+    }
+}

@@ -1905,7 +1905,7 @@ HashMap 查询**。旧路径要 `shape_cache.holds(hash)` 确认段落还在缓�
 而这一帧已经记下它的 run 只会丢掉那个字形。绝不会采样到现在占着那块矩形的另一个字。
 槽位回收时 generation 自增。旧句柄被拒绝并计入 `atlas_stale_handle_rejects`。
 
-跨帧保留的 draw command（`PreparedBatch`）另有一道闸：`text_placement_epoch`
+跨帧保留的 draw command（`PreparedBatch`）另有一道闸：它记下的 `ResourceVersion::text_placement`
 （淘汰数 + 搬动数）变了就重建。因为那批 instance 里烤着的矩形已经不是那个字形的了。
 
 ### 两条管线，一张 atlas

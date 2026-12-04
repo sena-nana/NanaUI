@@ -2,6 +2,10 @@ use nana_ui_scene::SceneRect;
 
 use crate::PhysicalRect;
 
+// The physical-rect set operations have one definition, in `gpu_view`; this
+// module uses them and passes them on to the painter's own imports.
+pub(super) use crate::gpu_view::{intersect_physical, union_physical};
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) struct LogicalRect {
     pub x: f32,
@@ -934,50 +938,6 @@ pub(super) fn overlaps_physical(left: PhysicalRect, right: PhysicalRect) -> bool
         && right.x < left.x.saturating_add(left.width)
         && left.y < right.y.saturating_add(right.height)
         && right.y < left.y.saturating_add(left.height)
-}
-
-pub(super) fn union_physical(left: PhysicalRect, right: PhysicalRect) -> PhysicalRect {
-    if left.width == 0 || left.height == 0 {
-        return right;
-    }
-    if right.width == 0 || right.height == 0 {
-        return left;
-    }
-    let x = left.x.min(right.x);
-    let y = left.y.min(right.y);
-    let right_edge = left
-        .x
-        .saturating_add(left.width)
-        .max(right.x.saturating_add(right.width));
-    let bottom_edge = left
-        .y
-        .saturating_add(left.height)
-        .max(right.y.saturating_add(right.height));
-    PhysicalRect {
-        x,
-        y,
-        width: right_edge - x,
-        height: bottom_edge - y,
-    }
-}
-
-pub(super) fn intersect_physical(left: PhysicalRect, right: PhysicalRect) -> PhysicalRect {
-    let x = left.x.max(right.x);
-    let y = left.y.max(right.y);
-    let right_edge = left
-        .x
-        .saturating_add(left.width)
-        .min(right.x.saturating_add(right.width));
-    let bottom_edge = left
-        .y
-        .saturating_add(left.height)
-        .min(right.y.saturating_add(right.height));
-    PhysicalRect {
-        x,
-        y,
-        width: right_edge.saturating_sub(x),
-        height: bottom_edge.saturating_sub(y),
-    }
 }
 
 #[cfg(test)]

@@ -14,30 +14,12 @@ use nana_ui_scene::{SceneRect, UiScene};
 
 use super::backdrop::{BackdropPipeline, BackdropPipelineTarget};
 use super::batch_traits::BatchTraits;
-use super::{BatchView, DrawCommand, ScenePaintViewport};
+use super::{BatchView, ScenePaintViewport};
 use crate::HostTextureRegistry;
 use crate::geometry::PhysicalRect;
 use crate::gpu_view::{intersect_physical, union_physical};
 
-pub(crate) const EMPTY_RECT: PhysicalRect = PhysicalRect {
-    x: 0,
-    y: 0,
-    width: 0,
-    height: 0,
-};
-
-pub(crate) fn is_empty_rect(rect: PhysicalRect) -> bool {
-    rect.width == 0 || rect.height == 0
-}
-
-pub(crate) fn full_rect(dest_physical: [u32; 2]) -> PhysicalRect {
-    PhysicalRect {
-        x: 0,
-        y: 0,
-        width: dest_physical[0],
-        height: dest_physical[1],
-    }
-}
+pub(crate) use crate::gpu_view::{EMPTY_RECT, full_rect, is_empty_rect};
 
 /// True when `rect` is non-empty and covers strictly less than 75% of
 /// `dest_physical`.
@@ -89,7 +71,7 @@ pub(crate) fn world_to_physical_damage(
     }
 }
 
-/// Expand `initial` to a fixed point over every top-level [`DrawCommand::Backdrop`]
+/// Expand `initial` to a fixed point over every top-level [`super::DrawCommand::Backdrop`]
 /// whose blur sample region overlaps the dirty area.
 ///
 /// Returns `None` if a referenced backdrop request is unavailable.
@@ -154,7 +136,7 @@ pub(super) fn resolve_active_damage(
     fits_partial_damage_area(propagated, dest_physical).then_some(propagated)
 }
 
-/// Collect mapped `HostTexture` slot damage across `commands` since
+/// Collect mapped `HostTexture` slot damage across `batch` since
 /// `last_slot_revs` without mutating `last_slot_revs`.
 ///
 /// Returns `Some((damage_rect, saw_host_texture))` when every `HostTexture`
@@ -162,15 +144,15 @@ pub(super) fn resolve_active_damage(
 /// any slot requires a full-frame repaint.
 #[cfg(test)]
 pub(super) fn collect_host_texture_damage(
-    commands: &[DrawCommand],
+    batch: BatchView<'_>,
     host_textures: Option<&HostTextureRegistry>,
     last_slot_revs: &HashMap<TextureSlotName, u64>,
 ) -> Option<(PhysicalRect, bool)> {
-    collect_host_texture_damage_observed(commands, host_textures, last_slot_revs, None)
+    collect_host_texture_damage_observed(batch, host_textures, last_slot_revs, None)
 }
 
 fn collect_host_texture_damage_observed(
-    commands: &[DrawCommand],
+    batch: BatchView<'_>,
     host_textures: Option<&HostTextureRegistry>,
     last_slot_revs: &HashMap<TextureSlotName, u64>,
     mut observed: Option<&mut Vec<(TextureSlotName, u64)>>,
@@ -180,10 +162,7 @@ fn collect_host_texture_damage_observed(
     if let Some(obs) = observed.as_deref_mut() {
         obs.clear();
     }
-    for command in commands {
-        let DrawCommand::HostTexture(prepared) = command else {
-            continue;
-        };
+    for prepared in batch.host_textures() {
         saw_host_texture = true;
         let registry = host_textures?;
         let prev_rev = last_slot_revs.get(&prepared.slot_name).copied()?;
@@ -222,22 +201,19 @@ pub(super) fn host_texture_slots_unchanged(
     })
 }
 
-/// Snapshot the current damage revision for every `HostTexture` slot in
-/// `commands`.
+/// Snapshot the current damage revision for every `HostTexture` slot
+/// `batch` draws; an absent batch draws none.
 pub(super) fn snapshot_host_texture_revisions(
-    commands: &[DrawCommand],
+    batch: Option<BatchView<'_>>,
     host_textures: Option<&HostTextureRegistry>,
     out: &mut HashMap<TextureSlotName, u64>,
 ) {
     out.clear();
-    let Some(registry) = host_textures else {
+    let (Some(batch), Some(registry)) = (batch, host_textures) else {
         return;
     };
-    for command in commands {
-        if let DrawCommand::HostTexture(prepared) = command
-            && let Some((current_rev, _)) =
-                registry.slot_damage_since(&prepared.slot_name, u64::MAX)
-        {
+    for prepared in batch.host_textures() {
+        if let Some((current_rev, _)) = registry.slot_damage_since(&prepared.slot_name, u64::MAX) {
             out.insert(prepared.slot_name.clone(), current_rev);
         }
     }
@@ -316,7 +292,7 @@ pub(super) fn compute_raw_incremental_damage_from_scene_phys(
         return None;
     }
     let (slot_phys, _saw_host_texture) =
-        collect_host_texture_damage_observed(batch.commands, host_textures, slot_revs, observed)?;
+        collect_host_texture_damage_observed(batch, host_textures, slot_revs, observed)?;
     let combined = union_physical(scene_phys, slot_phys);
     if is_empty_rect(combined) {
         return Some(EMPTY_RECT);

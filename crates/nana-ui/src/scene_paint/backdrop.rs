@@ -14,7 +14,7 @@ use bytemuck::{Pod, Zeroable};
 use nana_ui_core::BackdropFilter;
 
 use super::clip::FragmentClip;
-use super::util::IdleDecay;
+use super::util::{BufferKind, IdleDecay, Realloc};
 use crate::geometry::PhysicalRect;
 use crate::gpu_work::ManagedBuffer;
 
@@ -142,6 +142,10 @@ const BLUR_UNIFORM_SLOT_SIZE: u64 = 48;
 const UNIFORM_STRIDE: u64 = 256;
 const PASSES_PER_FROST: u64 = 4;
 const INITIAL_FROST_SLOTS: u64 = 4;
+/// One dynamic-offset uniform slot per pass of each frosted panel, counted
+/// in passes.
+const UNIFORM_SLAB: BufferKind =
+    BufferKind::uniform("nana-ui.scene.backdrop.uniforms", UNIFORM_STRIDE);
 const MIN_SCRATCH_EDGE: u32 = 64;
 
 const PASS_COPY: u64 = 0;
@@ -506,12 +510,7 @@ impl BackdropPipeline {
             height: 0,
             idle: IdleDecay::default(),
             shrink: IdleDecay::default(),
-            uniform_slab: ManagedBuffer::new(device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("nana-ui.scene.backdrop.uniforms"),
-                size: initial_passes * UNIFORM_STRIDE,
-                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-                mapped_at_creation: false,
-            })),
+            uniform_slab: UNIFORM_SLAB.create(device, initial_passes as usize),
             uniform_slab_passes: initial_passes,
             uploaded_slots: Vec::new(),
             dest_color_epoch: 0,
@@ -546,26 +545,16 @@ impl BackdropPipeline {
         if needed_passes <= target.uniform_slab_passes {
             return;
         }
+        // Doubling, or straight to the need when that is more: not the
+        // power-of-two fit of the painter's other scratch buffers.
         let new_passes = needed_passes.max(target.uniform_slab_passes * 2);
-        let size = new_passes * UNIFORM_STRIDE;
-        let usage = wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST;
-        if let Some(work) = gpu_work {
-            work.replace_buffer(
-                device,
-                &mut target.uniform_slab,
-                size,
-                usage,
-                "nana-ui.scene.backdrop.uniforms",
-            );
-        } else {
-            target.uniform_slab =
-                ManagedBuffer::new(device.create_buffer(&wgpu::BufferDescriptor {
-                    label: Some("nana-ui.scene.backdrop.uniforms"),
-                    size,
-                    usage,
-                    mapped_at_creation: false,
-                }));
-        }
+        UNIFORM_SLAB.replace(
+            device,
+            gpu_work,
+            &mut target.uniform_slab,
+            new_passes as usize,
+            Realloc::Unrecorded,
+        );
         target.uniform_slab_passes = new_passes;
         target.invalidate_uniform_bindings();
     }
@@ -774,25 +763,13 @@ impl BackdropPipeline {
         if new_passes >= target.uniform_slab_passes {
             return;
         }
-        let size = new_passes * UNIFORM_STRIDE;
-        let usage = wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST;
-        if let Some(work) = gpu_work {
-            work.replace_buffer(
-                device,
-                &mut target.uniform_slab,
-                size,
-                usage,
-                "nana-ui.scene.backdrop.uniforms",
-            );
-        } else {
-            target.uniform_slab =
-                ManagedBuffer::new(device.create_buffer(&wgpu::BufferDescriptor {
-                    label: Some("nana-ui.scene.backdrop.uniforms"),
-                    size,
-                    usage,
-                    mapped_at_creation: false,
-                }));
-        }
+        UNIFORM_SLAB.replace(
+            device,
+            gpu_work,
+            &mut target.uniform_slab,
+            new_passes as usize,
+            Realloc::Unrecorded,
+        );
         target.uniform_slab_passes = new_passes;
         target.invalidate_uniform_bindings();
     }

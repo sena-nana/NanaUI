@@ -17,7 +17,7 @@ use nana_ui_scene::PrimitiveId;
 use super::clip::FragmentClip;
 use super::color::{orthographic_scaled, pack_linear};
 use super::mesh::GpuClip;
-use super::util::{IdleDecay, ShadowUniform};
+use super::util::{BufferKind, IdleDecay, Realloc, ShadowUniform};
 use crate::{PhysicalRect, gpu_work::ManagedBuffer};
 
 #[repr(C)]
@@ -280,16 +280,6 @@ pub(super) struct ChartPlacement<'a> {
     pub viewport_scale: f32,
 }
 
-fn storage_buffer(device: &wgpu::Device, label: &'static str, size: u64) -> ManagedBuffer {
-    // A binding may not be empty: an empty array still gets room for one.
-    ManagedBuffer::new(device.create_buffer(&wgpu::BufferDescriptor {
-        label: Some(label),
-        size: size.max(64).next_multiple_of(16),
-        usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
-        mapped_at_creation: false,
-    }))
-}
-
 fn write(
     queue: &wgpu::Queue,
     buffer: &wgpu::Buffer,
@@ -515,11 +505,12 @@ fn upload_marks(
         bytemuck::cast_slice(&styles),
         bytemuck::cast_slice(&draws),
     ];
-    const LABELS: [&str; 4] = [
-        "nana-ui.scene.chart.points",
-        "nana-ui.scene.chart.shapes",
-        "nana-ui.scene.chart.styles",
-        "nana-ui.scene.chart.draws",
+    // Each array is sized in bytes.
+    const ARRAYS: [BufferKind; 4] = [
+        BufferKind::storage("nana-ui.scene.chart.points", 1),
+        BufferKind::storage("nana-ui.scene.chart.shapes", 1),
+        BufferKind::storage("nana-ui.scene.chart.styles", 1),
+        BufferKind::storage("nana-ui.scene.chart.draws", 1),
     ];
     let (old_arrays, uniform, old_bind_group) = match previous {
         Some(gpu) => (Some(gpu.arrays), gpu.uniform, Some(gpu.bind_group)),
@@ -531,10 +522,12 @@ fn upload_marks(
     };
     // A new revision writes into the old buffers where it fits; a stream
     // grows into room left for it and shrinks if the working set drops by >=4x.
+    // Unlike the painter's per-frame scratch, the shrink is immediate and to
+    // exactly what the revision needs, not to a power of two.
     let mut grew = old_arrays.is_none();
     let mut old_arrays = old_arrays.map(|arrays| arrays.map(Some));
-    let storage_usage = wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST;
     let arrays: [ManagedBuffer; 4] = std::array::from_fn(|index| {
+        // A binding may not be empty: an empty array still gets room for one.
         let needed = (bytes[index].len() as u64).max(64).next_multiple_of(16);
         match old_arrays.as_mut().and_then(|arrays| arrays[index].take()) {
             Some(buffer) if needed <= buffer.size() && buffer.size() < needed * 4 => buffer,
@@ -545,16 +538,20 @@ fn upload_marks(
                 } else {
                     needed
                 };
-                if let Some(work) = work {
-                    work.replace_buffer(device, &mut buffer, room, storage_usage, LABELS[index]);
-                    buffer
-                } else {
-                    storage_buffer(device, LABELS[index], room)
-                }
+                // Counted below: one realloc for the bind group, however
+                // many of its arrays were replaced.
+                ARRAYS[index].replace(
+                    device,
+                    work,
+                    &mut buffer,
+                    room as usize,
+                    Realloc::Unrecorded,
+                );
+                buffer
             }
             None => {
                 grew = true;
-                storage_buffer(device, LABELS[index], needed)
+                ARRAYS[index].create(device, needed as usize)
             }
         }
     });

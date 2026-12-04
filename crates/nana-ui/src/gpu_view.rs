@@ -158,6 +158,11 @@ pub(crate) fn slot_for_bounds(
     )
 }
 
+/// The pixels both rects cover. Far edges saturate at `u32::MAX`.
+///
+/// Rects that share no pixel give a zero width or height, never a wrapped
+/// size; the origin is still the larger of the two origins on each axis, so
+/// test the result for emptiness rather than comparing it to a fixed value.
 pub(crate) fn intersect_physical(slot: PhysicalRect, clip: PhysicalRect) -> PhysicalRect {
     let left = slot.x.max(clip.x);
     let top = slot.y.max(clip.y);
@@ -178,6 +183,11 @@ pub(crate) fn intersect_physical(slot: PhysicalRect, clip: PhysicalRect) -> Phys
     }
 }
 
+/// The smallest rect covering both. Far edges saturate at `u32::MAX`.
+///
+/// A rect with a zero width or height covers no pixel and is the identity:
+/// the other operand comes back unchanged, so an empty rect's origin never
+/// stretches the bounds. Two empty operands return `right` as given.
 pub(crate) fn union_physical(left: PhysicalRect, right: PhysicalRect) -> PhysicalRect {
     if left.width == 0 || left.height == 0 {
         return right;
@@ -203,10 +213,57 @@ pub(crate) fn union_physical(left: PhysicalRect, right: PhysicalRect) -> Physica
     }
 }
 
+/// The rect that covers no pixel, at the origin.
+pub(crate) const EMPTY_RECT: PhysicalRect = PhysicalRect {
+    x: 0,
+    y: 0,
+    width: 0,
+    height: 0,
+};
+
+/// Whether `rect` covers no pixel, wherever its origin is.
+pub(crate) fn is_empty_rect(rect: PhysicalRect) -> bool {
+    rect.width == 0 || rect.height == 0
+}
+
+/// The whole of a surface `size` pixels across.
+pub(crate) fn full_rect(size: [u32; 2]) -> PhysicalRect {
+    PhysicalRect {
+        x: 0,
+        y: 0,
+        width: size[0],
+        height: size[1],
+    }
+}
+
+/// Whether every pixel of `inner` lies inside `outer`.
+///
+/// An `inner` with a zero width or height covers no pixel and is contained by
+/// nothing, so a caller asking "does this cover the region" never gets a yes
+/// for an empty region. Far edges saturate at `u32::MAX` before they are
+/// compared, the same as [`intersect_physical`] and [`union_physical`].
+pub(crate) fn contains_physical(outer: PhysicalRect, inner: PhysicalRect) -> bool {
+    inner.width > 0
+        && inner.height > 0
+        && inner.x >= outer.x
+        && inner.y >= outer.y
+        && inner.x.saturating_add(inner.width) <= outer.x.saturating_add(outer.width)
+        && inner.y.saturating_add(inner.height) <= outer.y.saturating_add(outer.height)
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{RenderSlot, intersect_physical};
+    use super::{RenderSlot, contains_physical, intersect_physical, is_empty_rect, union_physical};
     use crate::geometry::{LogicalRect, PhysicalRect};
+
+    fn rect(x: u32, y: u32, width: u32, height: u32) -> PhysicalRect {
+        PhysicalRect {
+            x,
+            y,
+            width,
+            height,
+        }
+    }
 
     #[test]
     fn render_slot_covers_fractional_physical_edges_and_clips_to_target() {
@@ -263,5 +320,175 @@ mod tests {
                 height: 10,
             }
         );
+    }
+
+    #[test]
+    fn physical_intersection_is_the_shared_pixels_in_either_order() {
+        let outer = rect(10, 20, 40, 30);
+        let nested = rect(20, 25, 15, 10);
+        assert_eq!(intersect_physical(outer, nested), nested);
+        assert_eq!(intersect_physical(nested, outer), nested);
+        assert_eq!(intersect_physical(outer, outer), outer);
+
+        let partial = rect(40, 10, 40, 20);
+        assert_eq!(intersect_physical(outer, partial), rect(40, 20, 10, 10));
+        assert_eq!(intersect_physical(partial, outer), rect(40, 20, 10, 10));
+    }
+
+    #[test]
+    fn physical_intersection_of_rects_sharing_no_pixel_is_empty() {
+        let left = rect(0, 0, 10, 10);
+        // Sharing an edge shares no pixel: one axis collapses to zero.
+        assert_eq!(
+            intersect_physical(left, rect(10, 0, 10, 10)),
+            rect(10, 0, 0, 10)
+        );
+        assert_eq!(
+            intersect_physical(left, rect(0, 10, 10, 10)),
+            rect(0, 10, 10, 0)
+        );
+        // Apart on both axes: the size clamps to zero instead of wrapping, and
+        // the origin is the larger origin, not zero.
+        assert_eq!(
+            intersect_physical(left, rect(50, 60, 5, 5)),
+            rect(50, 60, 0, 0)
+        );
+        assert_eq!(
+            intersect_physical(rect(50, 60, 5, 5), left),
+            rect(50, 60, 0, 0)
+        );
+        // An empty operand never yields a pixel, wherever it sits.
+        assert!(is_empty_rect(intersect_physical(left, rect(5, 5, 0, 3))));
+        assert!(is_empty_rect(intersect_physical(rect(5, 5, 3, 0), left)));
+        assert!(is_empty_rect(intersect_physical(
+            rect(0, 0, 0, 0),
+            rect(0, 0, 0, 0)
+        )));
+    }
+
+    #[test]
+    fn physical_intersection_saturates_far_edges() {
+        let max = u32::MAX;
+        let huge = rect(10, 10, max, max);
+        assert_eq!(
+            intersect_physical(huge, rect(0, 0, 100, 100)),
+            rect(10, 10, 90, 90)
+        );
+        assert_eq!(
+            intersect_physical(huge, huge),
+            rect(10, 10, max - 10, max - 10)
+        );
+        assert_eq!(
+            intersect_physical(rect(max - 1, max - 1, 5, 5), rect(0, 0, max, max)),
+            rect(max - 1, max - 1, 1, 1)
+        );
+        assert!(is_empty_rect(intersect_physical(
+            rect(max, max, 5, 5),
+            rect(0, 0, max, max)
+        )));
+    }
+
+    #[test]
+    fn physical_union_covers_both_rects() {
+        let left = rect(10, 20, 5, 5);
+        let right = rect(40, 50, 10, 10);
+        assert_eq!(union_physical(left, right), rect(10, 20, 40, 40));
+        assert_eq!(union_physical(right, left), rect(10, 20, 40, 40));
+
+        let outer = rect(0, 0, 100, 100);
+        assert_eq!(union_physical(outer, rect(20, 30, 10, 10)), outer);
+        assert_eq!(union_physical(rect(20, 30, 10, 10), outer), outer);
+        // Touching edges leave no gap to bridge.
+        assert_eq!(
+            union_physical(rect(0, 0, 10, 10), rect(10, 0, 10, 10)),
+            rect(0, 0, 20, 10)
+        );
+    }
+
+    #[test]
+    fn physical_union_ignores_an_empty_operand_and_its_origin() {
+        let solid = rect(100, 100, 10, 10);
+        for empty in [rect(0, 0, 0, 0), rect(5, 5, 0, 30), rect(900, 900, 30, 0)] {
+            assert_eq!(union_physical(solid, empty), solid);
+            assert_eq!(union_physical(empty, solid), solid);
+        }
+        // Nothing to cover on either side: the right operand comes back as is.
+        assert_eq!(
+            union_physical(rect(1, 2, 0, 3), rect(4, 5, 6, 0)),
+            rect(4, 5, 6, 0)
+        );
+    }
+
+    #[test]
+    fn physical_union_saturates_far_edges() {
+        let max = u32::MAX;
+        let all = rect(0, 0, max, max);
+        assert_eq!(
+            union_physical(rect(10, 10, max, max), rect(0, 0, 1, 1)),
+            all
+        );
+        assert_eq!(
+            union_physical(rect(max - 1, 0, 9, 1), rect(max - 3, 0, 1, 1)),
+            rect(max - 3, 0, 3, 1)
+        );
+        // The overflowing operand on the right as well as on the left.
+        assert_eq!(
+            union_physical(rect(0, 0, 1, 1), rect(10, 10, max, max)),
+            all
+        );
+    }
+
+    #[test]
+    fn physical_containment_needs_every_pixel_of_a_non_empty_inner() {
+        let outer = rect(10, 10, 20, 20);
+        assert!(contains_physical(outer, outer));
+        assert!(contains_physical(outer, rect(15, 15, 5, 5)));
+        // Flush against each far edge is still inside.
+        assert!(contains_physical(outer, rect(10, 10, 1, 1)));
+        assert!(contains_physical(outer, rect(29, 29, 1, 1)));
+        // One pixel past any edge is not.
+        assert!(!contains_physical(outer, rect(9, 10, 5, 5)));
+        assert!(!contains_physical(outer, rect(10, 9, 5, 5)));
+        assert!(!contains_physical(outer, rect(26, 10, 5, 5)));
+        assert!(!contains_physical(outer, rect(10, 26, 5, 5)));
+        assert!(!contains_physical(outer, rect(0, 0, 100, 100)));
+        assert!(!contains_physical(outer, rect(40, 40, 5, 5)));
+        // Touching from outside shares no pixel.
+        assert!(!contains_physical(outer, rect(30, 10, 5, 5)));
+    }
+
+    #[test]
+    fn physical_containment_rejects_an_empty_inner() {
+        let outer = rect(10, 10, 20, 20);
+        assert!(!contains_physical(outer, rect(15, 15, 0, 5)));
+        assert!(!contains_physical(outer, rect(15, 15, 5, 0)));
+        assert!(!contains_physical(outer, rect(15, 15, 0, 0)));
+        assert!(!contains_physical(rect(0, 0, 0, 0), rect(0, 0, 0, 0)));
+        // An empty outer away from the saturating edge holds nothing either.
+        assert!(!contains_physical(rect(15, 15, 0, 0), rect(15, 15, 1, 1)));
+    }
+
+    #[test]
+    fn physical_containment_compares_saturated_far_edges() {
+        let max = u32::MAX;
+        let all = rect(0, 0, max, max);
+        assert!(contains_physical(all, rect(max - 5, max - 5, 5, 5)));
+        // Both far edges clamp to `u32::MAX`, so an inner whose true edge lies
+        // beyond it compares as inside.
+        assert!(contains_physical(all, rect(max - 5, max - 5, 50, 50)));
+        assert!(contains_physical(
+            rect(10, 10, max, max),
+            rect(20, 20, max, max)
+        ));
+        assert!(!contains_physical(
+            rect(20, 20, max, max),
+            rect(10, 10, max, max)
+        ));
+        // An inner that overflows is not thereby inside an outer that ends
+        // well short of the edge.
+        assert!(!contains_physical(
+            rect(0, 0, 100, 100),
+            rect(50, 50, max, max)
+        ));
     }
 }

@@ -36,7 +36,9 @@ use super::atlas::GlyphAtlasManager;
 use super::gamma::TextContrast;
 use crate::scene_paint::clip;
 use crate::scene_paint::color::orthographic;
-use crate::scene_paint::util::{IdleDecay, ShadowUniform};
+use crate::scene_paint::util::{
+    BufferKind, CapacityPolicy, IdleDecay, Realloc, Resize, ShadowUniform, Slack,
+};
 
 /// Content type carried per glyph. Mirrors [`super::atlas::AtlasPageKind`];
 /// the shader switches on it to pick which page the glyph came from.
@@ -1132,39 +1134,30 @@ fn shade(input:VsOut)->TextShade {
         // never has to carry bytes over from the buffer it replaces.
         // Shrinking is what keeps a list that was once ten thousand rows long
         // from holding that much GPU memory for the rest of the session.
+        //
+        // These two follow capacities the arena and the order chose; the
+        // target decides nothing but whether it already has them.
         if frame.arena_capacity != 0 && frame.arena_capacity != target.instance_capacity as u32 {
             target.instance_capacity = frame.arena_capacity as usize;
-            let size = target.instance_capacity as u64 * INSTANCE_BYTES;
-            let usage = wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST | READ_BACK;
-            if let Some(work) = work {
-                work.replace_buffer(
-                    device,
-                    &mut target.instances,
-                    size,
-                    usage,
-                    "nana-ui.scene.text.instances",
-                );
-            } else {
-                target.instances = ManagedBuffer::new(instance_buffer(device, size));
-            }
+            INSTANCES.replace(
+                device,
+                work,
+                &mut target.instances,
+                target.instance_capacity,
+                Realloc::Unrecorded,
+            );
             target.allocations += 1;
             rebind = true;
         }
         if frame.order_capacity != 0 && frame.order_capacity != target.index_capacity as u32 {
             target.index_capacity = frame.order_capacity as usize;
-            let size = target.index_capacity as u64 * INDEX_BYTES;
-            let usage = wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST | READ_BACK;
-            if let Some(work) = work {
-                work.replace_buffer(
-                    device,
-                    &mut target.indices,
-                    size,
-                    usage,
-                    "nana-ui.scene.text.indices",
-                );
-            } else {
-                target.indices = ManagedBuffer::new(index_buffer(device, size));
-            }
+            INDICES.replace(
+                device,
+                work,
+                &mut target.indices,
+                target.index_capacity,
+                Realloc::Unrecorded,
+            );
             target.allocations += 1;
         }
         // Every block and range this frame moved, in one write to a staging
@@ -1182,26 +1175,22 @@ fn shade(input:VsOut)->TextShade {
         let index_bytes: &[u8] = bytemuck::cast_slice(frame.index_staging);
         let staged = (instance_bytes.len() + index_bytes.len()) as u64;
         if staged == 0 {
-            if target.staging_capacity > MIN_STAGING {
-                if target.staging_shrink.tick() {
-                    target.shrink_staging(device, MIN_STAGING, work);
-                    target.staging_shrink.reset();
-                }
-            } else {
-                target.staging_shrink.reset();
+            if target
+                .staging_shrink
+                .tick_while(STAGING_CAPACITY.above_floor(target.staging_capacity as usize))
+            {
+                target.replace_staging(device, MIN_STAGING, work);
             }
         } else {
             let wanted = staged.saturating_mul(4);
-            if wanted <= MAX_STAGING
-                && wanted.max(MIN_STAGING).next_power_of_two() * 4 <= target.staging_capacity
-            {
-                if target.staging_shrink.tick() {
-                    let fit = wanted.max(MIN_STAGING).next_power_of_two();
-                    target.shrink_staging(device, fit, work);
-                    target.staging_shrink.reset();
-                }
-            } else {
-                target.staging_shrink.reset();
+            // A frame the ring will not hold says nothing about its size.
+            if target.staging_shrink.tick_while(
+                wanted <= MAX_STAGING
+                    && STAGING_CAPACITY
+                        .oversized(target.staging_capacity as usize, wanted as usize),
+            ) {
+                let fit = STAGING_CAPACITY.fit(wanted as usize) as u64;
+                target.replace_staging(device, fit, work);
             }
             // `None` from wgpu is a staging allocation it could not make — a
             // lost device, or out of memory — already reported through the
@@ -1260,44 +1249,29 @@ fn shade(input:VsOut)->TextShade {
                 );
             }
         }
-        let fit_runs = frame.runs.len().max(INITIAL_RUNS).next_power_of_two();
-        let fit_presentations = frame
-            .presentations
-            .len()
-            .max(INITIAL_PRESENTATIONS)
-            .next_power_of_two();
-        let fit_fx = frame.fx.len().max(INITIAL_FX_WORDS).next_power_of_two();
-        let shrink_tables = if fit_runs * 4 <= target.run_capacity
-            || fit_presentations * 4 <= target.presentation_capacity
-            || fit_fx * 4 <= target.fx_capacity
-        {
-            let fired = target.table_shrink.tick();
-            if fired {
-                target.table_shrink.reset();
-            }
-            fired
-        } else {
-            target.table_shrink.reset();
-            false
-        };
-        let mut runs_shrunk = false;
-        if shrink_tables && fit_runs * 4 <= target.run_capacity {
-            target.replace_runs_buffer(device, fit_runs, work);
-            runs_shrunk = true;
+        // The three tables share one shrink window, counted while any is at
+        // least four times its fit; when it elapses only a table that is
+        // itself that large shrinks. A replaced table holds nothing, grown or
+        // shrunk, so every row of it is owed.
+        let shrink_tables = target.table_shrink.tick_while(
+            RUN_CAPACITY.oversized(target.run_capacity, frame.runs.len())
+                || PRESENTATION_CAPACITY
+                    .oversized(target.presentation_capacity, frame.presentations.len())
+                || FX_CAPACITY.oversized(target.fx_capacity, frame.fx.len()),
+        );
+        let resize = Resize::shrink_oversized_if(shrink_tables);
+        let mut runs_replaced = false;
+        if let Some(capacity) = RUN_CAPACITY.plan(target.run_capacity, frame.runs.len(), resize) {
+            target.replace_runs_buffer(device, capacity, work);
+            runs_replaced = true;
             rebind = true;
         }
         if !frame.runs.is_empty() {
-            let mut dirty = if runs_shrunk {
+            let dirty = if runs_replaced {
                 Some(0..frame.runs.len() as u32)
             } else {
                 frame.run_dirty.clone()
             };
-            if frame.runs.len() > target.run_capacity {
-                target.replace_runs_buffer(device, frame.runs.len().next_power_of_two(), work);
-                // The new buffer holds nothing, so every row is owed.
-                dirty = Some(0..frame.runs.len() as u32);
-                rebind = true;
-            }
             if let Some(dirty) = dirty {
                 let end = (dirty.end as usize).min(frame.runs.len());
                 let start = (dirty.start as usize).min(end);
@@ -1313,27 +1287,22 @@ fn shade(input:VsOut)->TextShade {
                 }
             }
         }
-        let mut presentation_shrunk = false;
-        if shrink_tables && fit_presentations * 4 <= target.presentation_capacity {
-            target.replace_presentations_buffer(device, fit_presentations, work);
-            presentation_shrunk = true;
+        let mut presentations_replaced = false;
+        if let Some(capacity) = PRESENTATION_CAPACITY.plan(
+            target.presentation_capacity,
+            frame.presentations.len(),
+            resize,
+        ) {
+            target.replace_presentations_buffer(device, capacity, work);
+            presentations_replaced = true;
             rebind = true;
         }
         if !frame.presentations.is_empty() {
-            let mut previous: &[TextPresentationGpu] = if presentation_shrunk {
+            let previous: &[TextPresentationGpu] = if presentations_replaced {
                 &[]
             } else {
                 frame.uploaded_presentations
             };
-            if frame.presentations.len() > target.presentation_capacity {
-                target.replace_presentations_buffer(
-                    device,
-                    frame.presentations.len().next_power_of_two(),
-                    work,
-                );
-                previous = &[];
-                rebind = true;
-            }
             bytes.presentation += crate::scene_paint::buffer_upload::upload_changed_with_work(
                 queue,
                 &target.presentations,
@@ -1342,19 +1311,14 @@ fn shade(input:VsOut)->TextShade {
                 work,
             );
         }
-        let mut fx_shrunk = false;
-        if shrink_tables && fit_fx * 4 <= target.fx_capacity {
-            target.replace_fx_buffer(device, fit_fx, work);
-            fx_shrunk = true;
+        let mut fx_replaced = false;
+        if let Some(capacity) = FX_CAPACITY.plan(target.fx_capacity, frame.fx.len(), resize) {
+            target.replace_fx_buffer(device, capacity, work);
+            fx_replaced = true;
             rebind = true;
         }
         if frame.fx.len() > 1 {
-            let mut previous: &[u32] = if fx_shrunk { &[] } else { frame.uploaded_fx };
-            if frame.fx.len() > target.fx_capacity {
-                target.replace_fx_buffer(device, frame.fx.len().next_power_of_two(), work);
-                previous = &[];
-                rebind = true;
-            }
+            let previous: &[u32] = if fx_replaced { &[] } else { frame.uploaded_fx };
             bytes.presentation += crate::scene_paint::buffer_upload::upload_changed_with_work(
                 queue,
                 &target.fx,
@@ -1614,14 +1578,39 @@ const FX_WORD_BYTES: u64 = 4;
 const INITIAL_FX_WORDS: usize = 64;
 const INDEX_BYTES: u64 = std::mem::size_of::<u32>() as u64;
 
-fn instance_buffer(device: &wgpu::Device, size: u64) -> wgpu::Buffer {
-    device.create_buffer(&wgpu::BufferDescriptor {
-        label: Some("nana-ui.scene.text.instances"),
-        size,
-        usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST | READ_BACK,
-        mapped_at_creation: false,
-    })
-}
+const INSTANCES: BufferKind =
+    BufferKind::storage("nana-ui.scene.text.instances", INSTANCE_BYTES).with_usage(READ_BACK);
+const INDICES: BufferKind =
+    BufferKind::vertex("nana-ui.scene.text.indices", INDEX_BYTES).with_usage(READ_BACK);
+/// The ring is sized in bytes.
+const STAGING: BufferKind = BufferKind::new(
+    "nana-ui.scene.text.staging",
+    wgpu::BufferUsages::COPY_SRC,
+    1,
+)
+.with_usage(wgpu::BufferUsages::COPY_DST);
+const RUNS: BufferKind = BufferKind::storage(
+    "nana-ui.scene.text.runs",
+    std::mem::size_of::<TextRunGpu>() as u64,
+);
+const PRESENTATIONS: BufferKind = BufferKind::storage(
+    "nana-ui.scene.text.presentations",
+    std::mem::size_of::<TextPresentationGpu>() as u64,
+);
+const FX: BufferKind = BufferKind::storage("nana-ui.scene.text.glyph-fx", FX_WORD_BYTES);
+
+const RUN_CAPACITY: CapacityPolicy = CapacityPolicy {
+    floor: INITIAL_RUNS,
+    slack: Slack::AtLeast(4),
+};
+const PRESENTATION_CAPACITY: CapacityPolicy = CapacityPolicy {
+    floor: INITIAL_PRESENTATIONS,
+    slack: Slack::AtLeast(4),
+};
+const FX_CAPACITY: CapacityPolicy = CapacityPolicy {
+    floor: INITIAL_FX_WORDS,
+    slack: Slack::AtLeast(4),
+};
 
 /// Tests read the instance and index buffers back to check the copies that
 /// fill them; nothing else ever reads them on the CPU.
@@ -1682,24 +1671,12 @@ fn copy_writes(
 /// Bytes a target's staging ring starts at, and the most it grows to.
 const MIN_STAGING: u64 = 64 * 1024;
 const MAX_STAGING: u64 = 1024 * 1024;
-
-fn staging_buffer(device: &wgpu::Device, size: u64) -> wgpu::Buffer {
-    device.create_buffer(&wgpu::BufferDescriptor {
-        label: Some("nana-ui.scene.text.staging"),
-        size,
-        usage: wgpu::BufferUsages::COPY_SRC | wgpu::BufferUsages::COPY_DST,
-        mapped_at_creation: false,
-    })
-}
-
-fn index_buffer(device: &wgpu::Device, size: u64) -> wgpu::Buffer {
-    device.create_buffer(&wgpu::BufferDescriptor {
-        label: Some("nana-ui.scene.text.indices"),
-        size,
-        usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST | READ_BACK,
-        mapped_at_creation: false,
-    })
-}
+/// Fitted to four frames of staged bytes (see [`TextTargetGpu::stage`]),
+/// never to more than [`MAX_STAGING`]: callers keep larger frames out.
+const STAGING_CAPACITY: CapacityPolicy = CapacityPolicy {
+    floor: MIN_STAGING as usize,
+    slack: Slack::AtLeast(4),
+};
 
 fn storage_entry(
     binding: u32,
@@ -1734,21 +1711,12 @@ impl TextTargetGpu {
         if wanted > MAX_STAGING {
             return None;
         }
-        if wanted > self.staging_capacity {
-            self.staging_capacity = wanted.next_power_of_two().max(MIN_STAGING);
-            if let Some(work) = work {
-                work.replace_buffer(
-                    device,
-                    &mut self.staging,
-                    self.staging_capacity,
-                    wgpu::BufferUsages::COPY_SRC | wgpu::BufferUsages::COPY_DST,
-                    "nana-ui.scene.text.staging",
-                );
-            } else {
-                self.staging = ManagedBuffer::new(staging_buffer(device, self.staging_capacity));
-            }
-            self.staging_cursor = 0;
-            self.allocations += 1;
+        if let Some(capacity) = STAGING_CAPACITY.plan(
+            self.staging_capacity as usize,
+            wanted as usize,
+            Resize::GrowOnly,
+        ) {
+            self.replace_staging(device, capacity as u64, work);
         }
         if self.staging_cursor + len > self.staging_capacity {
             self.staging_cursor = 0;
@@ -1803,19 +1771,23 @@ impl TextTargetGpu {
         std::mem::take(&mut self.allocations)
     }
 
-    fn shrink_staging(&mut self, device: &wgpu::Device, capacity: u64, work: Option<&GpuWorkSink>) {
+    // None of this target's replacements is recorded on the sink where it
+    // happens: each is one of `allocations`, like the allocations that
+    // replace nothing, and the painter records those once the frame is built.
+    fn replace_staging(
+        &mut self,
+        device: &wgpu::Device,
+        capacity: u64,
+        work: Option<&GpuWorkSink>,
+    ) {
         self.staging_capacity = capacity;
-        if let Some(work) = work {
-            work.replace_buffer(
-                device,
-                &mut self.staging,
-                self.staging_capacity,
-                wgpu::BufferUsages::COPY_SRC | wgpu::BufferUsages::COPY_DST,
-                "nana-ui.scene.text.staging",
-            );
-        } else {
-            self.staging = ManagedBuffer::new(staging_buffer(device, self.staging_capacity));
-        }
+        STAGING.replace(
+            device,
+            work,
+            &mut self.staging,
+            capacity as usize,
+            Realloc::Unrecorded,
+        );
         self.staging_cursor = 0;
         self.allocations += 1;
     }
@@ -1827,24 +1799,7 @@ impl TextTargetGpu {
         work: Option<&GpuWorkSink>,
     ) {
         self.run_capacity = capacity;
-        let size = (self.run_capacity * std::mem::size_of::<TextRunGpu>()) as u64;
-        let usage = wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST;
-        if let Some(work) = work {
-            work.replace_buffer(
-                device,
-                &mut self.runs,
-                size,
-                usage,
-                "nana-ui.scene.text.runs",
-            );
-        } else {
-            self.runs = ManagedBuffer::new(device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("nana-ui.scene.text.runs"),
-                size,
-                usage,
-                mapped_at_creation: false,
-            }));
-        }
+        RUNS.replace(device, work, &mut self.runs, capacity, Realloc::Unrecorded);
         self.allocations += 1;
     }
 
@@ -1855,25 +1810,13 @@ impl TextTargetGpu {
         work: Option<&GpuWorkSink>,
     ) {
         self.presentation_capacity = capacity;
-        let size = (self.presentation_capacity * std::mem::size_of::<TextPresentationGpu>()) as u64;
-        let usage = wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST;
-        if let Some(work) = work {
-            work.replace_buffer(
-                device,
-                &mut self.presentations,
-                size,
-                usage,
-                "nana-ui.scene.text.presentations",
-            );
-        } else {
-            self.presentations =
-                ManagedBuffer::new(device.create_buffer(&wgpu::BufferDescriptor {
-                    label: Some("nana-ui.scene.text.presentations"),
-                    size,
-                    usage,
-                    mapped_at_creation: false,
-                }));
-        }
+        PRESENTATIONS.replace(
+            device,
+            work,
+            &mut self.presentations,
+            capacity,
+            Realloc::Unrecorded,
+        );
         self.allocations += 1;
     }
 
@@ -1884,63 +1827,25 @@ impl TextTargetGpu {
         work: Option<&GpuWorkSink>,
     ) {
         self.fx_capacity = capacity;
-        let size = self.fx_capacity as u64 * FX_WORD_BYTES;
-        let usage = wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST;
-        if let Some(work) = work {
-            work.replace_buffer(
-                device,
-                &mut self.fx,
-                size,
-                usage,
-                "nana-ui.scene.text.glyph-fx",
-            );
-        } else {
-            self.fx = ManagedBuffer::new(device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("nana-ui.scene.text.glyph-fx"),
-                size,
-                usage,
-                mapped_at_creation: false,
-            }));
-        }
+        FX.replace(device, work, &mut self.fx, capacity, Realloc::Unrecorded);
         self.allocations += 1;
     }
 
     fn new(device: &wgpu::Device, globals_layout: &wgpu::BindGroupLayout) -> Self {
         let globals = ShadowUniform::new(device, "nana-ui.scene.text.globals");
         let mut target = Self {
-            instances: ManagedBuffer::new(instance_buffer(
-                device,
-                INITIAL_INSTANCES as u64 * INSTANCE_BYTES,
-            )),
+            instances: INSTANCES.create(device, INITIAL_INSTANCES),
             instance_capacity: INITIAL_INSTANCES,
-            indices: ManagedBuffer::new(index_buffer(
-                device,
-                INITIAL_INSTANCES as u64 * INDEX_BYTES,
-            )),
+            indices: INDICES.create(device, INITIAL_INSTANCES),
             index_capacity: INITIAL_INSTANCES,
-            staging: ManagedBuffer::new(staging_buffer(device, MIN_STAGING)),
+            staging: STAGING.create(device, MIN_STAGING as usize),
             staging_capacity: MIN_STAGING,
             staging_cursor: 0,
-            runs: ManagedBuffer::new(device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("nana-ui.scene.text.runs"),
-                size: (INITIAL_RUNS * std::mem::size_of::<TextRunGpu>()) as u64,
-                usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
-                mapped_at_creation: false,
-            })),
+            runs: RUNS.create(device, INITIAL_RUNS),
             run_capacity: INITIAL_RUNS,
-            presentations: ManagedBuffer::new(device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("nana-ui.scene.text.presentations"),
-                size: (INITIAL_PRESENTATIONS * std::mem::size_of::<TextPresentationGpu>()) as u64,
-                usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
-                mapped_at_creation: false,
-            })),
+            presentations: PRESENTATIONS.create(device, INITIAL_PRESENTATIONS),
             presentation_capacity: INITIAL_PRESENTATIONS,
-            fx: ManagedBuffer::new(device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("nana-ui.scene.text.glyph-fx"),
-                size: INITIAL_FX_WORDS as u64 * FX_WORD_BYTES,
-                usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
-                mapped_at_creation: false,
-            })),
+            fx: FX.create(device, INITIAL_FX_WORDS),
             fx_capacity: INITIAL_FX_WORDS,
             motion_seen: None,
             last_globals: None,

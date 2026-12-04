@@ -12,8 +12,31 @@ use nana_ui_core::motion::{
 };
 use nana_ui_scene::UiScene;
 
-use super::{buffer_upload::upload_changed, util::ShadowUniform};
+use super::{
+    buffer_upload::upload_changed,
+    util::{BufferKind, CapacityPolicy, Realloc, Resize, ShadowUniform, Slack},
+};
 use crate::gpu_work::ManagedBuffer;
+
+const DESCRIPTORS: BufferKind = BufferKind::storage(
+    "nana-ui.scene.motion.descriptors",
+    MOTION_GPU_DESCRIPTOR_SIZE as u64,
+);
+const KEYFRAMES: BufferKind = BufferKind::storage(
+    "nana-ui.scene.motion.keyframes",
+    MOTION_GPU_KEYFRAME_SIZE as u64,
+);
+/// Both tables hold one row from the start, so their bindings are never
+/// empty, and only grow.
+const TABLE_CAPACITY: CapacityPolicy = CapacityPolicy {
+    floor: 1,
+    slack: Slack::Never,
+};
+// Whole rows are copied in and out, so any capacity is a copyable size.
+const _: () = assert!(
+    (MOTION_GPU_DESCRIPTOR_SIZE as u64).is_multiple_of(wgpu::COPY_BUFFER_ALIGNMENT)
+        && (MOTION_GPU_KEYFRAME_SIZE as u64).is_multiple_of(wgpu::COPY_BUFFER_ALIGNMENT)
+);
 
 /// Pick a format for the private motion-evaluation target. The target is
 /// never presented, so it may use the best float format exposed by the
@@ -105,18 +128,10 @@ impl MotionGpuResources {
         eval_format: wgpu::TextureFormat,
     ) -> Self {
         let bind_layout = layout.clone();
-        let descriptor_capacity = 1;
-        let keyframe_capacity = 1;
-        let descriptors = ManagedBuffer::new(storage_buffer(
-            device,
-            "nana-ui.scene.motion.descriptors",
-            descriptor_capacity * MOTION_GPU_DESCRIPTOR_SIZE,
-        ));
-        let keyframes = ManagedBuffer::new(storage_buffer(
-            device,
-            "nana-ui.scene.motion.keyframes",
-            keyframe_capacity * MOTION_GPU_KEYFRAME_SIZE,
-        ));
+        let descriptor_capacity = TABLE_CAPACITY.floor;
+        let keyframe_capacity = TABLE_CAPACITY.floor;
+        let descriptors = DESCRIPTORS.create(device, descriptor_capacity);
+        let keyframes = KEYFRAMES.create(device, keyframe_capacity);
         let time = ShadowUniform::new(device, "nana-ui.scene.motion.time");
         let bind_group = motion_bind_group(
             device,
@@ -362,47 +377,31 @@ impl MotionGpuResources {
         gpu_work: Option<&crate::gpu_work::GpuWorkSink>,
     ) {
         let mut grew = false;
-        if descriptors > self.descriptor_capacity {
-            self.descriptor_capacity = descriptors.next_power_of_two().max(1);
-            let size = (self.descriptor_capacity * MOTION_GPU_DESCRIPTOR_SIZE) as u64;
-            let usage = wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST;
-            if let Some(work) = gpu_work {
-                work.replace_buffer(
-                    device,
-                    &mut self.descriptors,
-                    size,
-                    usage,
-                    "nana-ui.scene.motion.descriptors",
-                );
-            } else {
-                self.descriptors = ManagedBuffer::new(storage_buffer(
-                    device,
-                    "nana-ui.scene.motion.descriptors",
-                    size as usize,
-                ));
-            }
+        if let Some(capacity) =
+            TABLE_CAPACITY.plan(self.descriptor_capacity, descriptors, Resize::GrowOnly)
+        {
+            self.descriptor_capacity = capacity;
+            DESCRIPTORS.replace(
+                device,
+                gpu_work,
+                &mut self.descriptors,
+                capacity,
+                Realloc::Unrecorded,
+            );
             self.uploaded_descriptors.clear();
             grew = true;
         }
-        if keyframes > self.keyframe_capacity {
-            self.keyframe_capacity = keyframes.next_power_of_two().max(1);
-            let size = (self.keyframe_capacity * MOTION_GPU_KEYFRAME_SIZE) as u64;
-            let usage = wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST;
-            if let Some(work) = gpu_work {
-                work.replace_buffer(
-                    device,
-                    &mut self.keyframes,
-                    size,
-                    usage,
-                    "nana-ui.scene.motion.keyframes",
-                );
-            } else {
-                self.keyframes = ManagedBuffer::new(storage_buffer(
-                    device,
-                    "nana-ui.scene.motion.keyframes",
-                    size as usize,
-                ));
-            }
+        if let Some(capacity) =
+            TABLE_CAPACITY.plan(self.keyframe_capacity, keyframes, Resize::GrowOnly)
+        {
+            self.keyframe_capacity = capacity;
+            KEYFRAMES.replace(
+                device,
+                gpu_work,
+                &mut self.keyframes,
+                capacity,
+                Realloc::Unrecorded,
+            );
             self.uploaded_keyframes.clear();
             grew = true;
         }
@@ -433,17 +432,6 @@ fn pad_copy(bytes: &[u8], size: usize) -> Vec<u8> {
     let mut out = vec![0u8; size];
     out[..bytes.len()].copy_from_slice(bytes);
     out
-}
-
-fn storage_buffer(device: &wgpu::Device, label: &str, size: usize) -> wgpu::Buffer {
-    let align = wgpu::COPY_BUFFER_ALIGNMENT as usize;
-    let size = (size.max(4).div_ceil(align) * align) as u64;
-    device.create_buffer(&wgpu::BufferDescriptor {
-        label: Some(label),
-        size,
-        usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
-        mapped_at_creation: false,
-    })
 }
 
 #[cfg(test)]

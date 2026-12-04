@@ -47,6 +47,9 @@ pub(super) struct BatchTraits {
     /// Requests of the `Backdrop` commands outside every group, in list
     /// order: the ones damage spreads through.
     pub(super) top_level_backdrops: Vec<u32>,
+    /// Where the `HostTexture` commands are, in list order, so that what a
+    /// frame asks of each slot costs the host textures and not the list.
+    pub(super) host_texture_commands: Vec<usize>,
     scissored_repaint: bool,
     text_free_prefix: Option<usize>,
 }
@@ -63,6 +66,7 @@ impl BatchTraits {
         self.has_backdrop = false;
         self.has_reading_blend = group_slots.iter().any(slot_reads_backdrop);
         self.top_level_backdrops.clear();
+        self.host_texture_commands.clear();
         self.scissored_repaint = !group_slots
             .iter()
             .any(|slot| slot_reads_backdrop(slot) || blend_clears_outside(slot.mix_blend));
@@ -87,6 +91,7 @@ impl BatchTraits {
                 }
                 Role::HostTexture => {
                     self.has_external_pixels = true;
+                    self.host_texture_commands.push(index);
                     prefix_open = false;
                     if depth > 0 {
                         self.scissored_repaint = false;
@@ -188,7 +193,14 @@ mod tests {
         assert!(!plain.has_external_pixels && !plain.has_backdrop && !plain.has_reading_blend);
         assert!(plain.top_level_backdrops.is_empty());
 
+        assert!(plain.host_texture_commands.is_empty());
+
         assert!(traits(&[HostTexture], &[]).has_external_pixels);
+        let hosts = traits(
+            &[HostTexture, Other, PushGroup, HostTexture, PopGroup, Custom],
+            &[0],
+        );
+        assert_eq!(hosts.host_texture_commands, [0, 3]);
         assert!(traits(&[PushGroup, Custom, PopGroup], &[0]).has_external_pixels);
 
         let backdrops = traits(
@@ -232,11 +244,64 @@ mod tests {
     }
 
     #[test]
+    fn commands_are_read_for_what_they_are() {
+        let full = crate::PhysicalRect {
+            x: 0,
+            y: 0,
+            width: 8,
+            height: 8,
+        };
+        let quads = || DrawCommand::Quads {
+            range: 0..1,
+            scissor: full,
+        };
+        let mask = DrawCommand::PathMask {
+            range: crate::scene_paint::mesh::PathRange {
+                first_index: 0,
+                index_count: 3,
+                instance: 0,
+                pattern: None,
+            },
+            scissor: full,
+            mode: nana_ui_scene::LayerMaskMode::Erase,
+        };
+        let slots = [GroupSlot::dest(
+            1.0,
+            [1.0; 3],
+            0.0,
+            0.0,
+            0,
+            FragmentClip::PASS,
+        )];
+        let group = |inner: DrawCommand| {
+            [
+                quads(),
+                DrawCommand::Backdrop { index: 4 },
+                DrawCommand::PushGroup { layer: 0, slot: 0 },
+                inner,
+                DrawCommand::PopGroup,
+                DrawCommand::Backdrop { index: 6 },
+            ]
+        };
+        let mut traits = BatchTraits::default();
+        traits.derive(&group(quads()), &slots);
+        assert!(traits.has_backdrop && traits.supports_partial_damage(true));
+        assert_eq!(traits.top_level_backdrops, [4, 6]);
+
+        traits.derive(&group(DrawCommand::Backdrop { index: 5 }), &slots);
+        assert_eq!(traits.top_level_backdrops, [4, 6]);
+        assert!(!traits.supports_partial_damage(true));
+
+        traits.derive(&group(mask), &slots);
+        assert!(!traits.supports_partial_damage(true));
+    }
+
+    #[test]
     fn deriving_again_replaces_what_was_there() {
-        let mut traits = traits(&[Other, Custom, Backdrop(1), PathMask], &[3]);
+        let mut traits = traits(&[Other, Custom, HostTexture, Backdrop(1), PathMask], &[3]);
         traits.derive_roles([Other, Text].into_iter(), &[]);
         assert!(!traits.has_external_pixels && !traits.has_backdrop && !traits.has_reading_blend);
-        assert!(traits.top_level_backdrops.is_empty());
+        assert!(traits.top_level_backdrops.is_empty() && traits.host_texture_commands.is_empty());
         assert!(traits.supports_partial_damage(true));
         assert_eq!(traits.prefix_split(true), Some(1));
     }

@@ -875,6 +875,23 @@ struct BatchView<'a> {
     traits: &'a BatchTraits,
 }
 
+impl<'a> BatchView<'a> {
+    /// The batch's host texture draws in list order, found from its traits
+    /// rather than by walking the commands between them.
+    fn host_textures(self) -> impl Iterator<Item = &'a PreparedHostTexture> {
+        self.traits
+            .host_texture_commands
+            .iter()
+            .filter_map(move |&index| match self.commands.get(index) {
+                Some(DrawCommand::HostTexture(prepared)) => Some(prepared),
+                _ => {
+                    debug_assert!(false, "batch traits were not derived from these commands");
+                    None
+                }
+            })
+    }
+}
+
 /// What a [`PipelineSet`] is compiled for: the working format, and whether
 /// the `url(...)` textures its bindings name are uploaded as sRGB.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -1629,8 +1646,8 @@ impl SceneWgpuPainter {
             return None;
         }
         let slot_result =
-            damage::collect_host_texture_damage(&batch.commands, host_textures, last_slot_revs);
-        damage::snapshot_host_texture_revisions(&batch.commands, host_textures, last_slot_revs);
+            damage::collect_host_texture_damage(batch.view(), host_textures, last_slot_revs);
+        damage::snapshot_host_texture_revisions(Some(batch.view()), host_textures, last_slot_revs);
         if !batch.traits.supports_partial_damage(viewport.clear) {
             return None;
         }

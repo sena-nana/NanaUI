@@ -8,7 +8,7 @@ use nana_ui_scene::StrokeCap;
 use super::{
     clip::{FragmentClip, LogicalRect},
     color::{orthographic_scaled, pack_linear, pack_paint_color, with_opacity},
-    util::{IdleDecay, ShadowUniform},
+    util::{BufferKind, CapacityPolicy, IdleDecay, Realloc, Resize, ShadowUniform, Slack},
 };
 use crate::{PhysicalRect, gpu_work::ManagedBuffer};
 
@@ -16,6 +16,25 @@ const INITIAL_INSTANCES: usize = 256;
 /// Unique `FragmentClip` slots interned per frame. The storage buffer grows
 /// to the next power of two past this; strokes are never dropped.
 const INITIAL_CLIPS: usize = 16;
+const INSTANCES: BufferKind = BufferKind::vertex(
+    "nana-ui.scene.triangle.instances",
+    std::mem::size_of::<MeshInstance>() as u64,
+);
+const CLIPS: BufferKind = BufferKind::storage(
+    "nana-ui.scene.triangle.clips",
+    std::mem::size_of::<GpuClip>() as u64,
+);
+/// The two share one shrink window, counted while either is at least four
+/// times its fit; when it elapses only a buffer that is itself that large
+/// shrinks.
+const INSTANCE_CAPACITY: CapacityPolicy = CapacityPolicy {
+    floor: INITIAL_INSTANCES,
+    slack: Slack::AtLeast(4),
+};
+const CLIP_CAPACITY: CapacityPolicy = CapacityPolicy {
+    floor: INITIAL_CLIPS,
+    slack: Slack::AtLeast(4),
+};
 const ROUND_CAP: f32 = 0.0;
 const BUTT_CAP: f32 = 1.0;
 const MIN_SEGMENT_LEN_SQ: f32 = f32::EPSILON * f32::EPSILON;
@@ -509,6 +528,42 @@ fn sample_stops(stops: &[(f32, [f32; 4])], t: f32) -> [f32; 4] {
 const INITIAL_PATH_VERTICES: usize = 256;
 const INITIAL_PATH_INDICES: usize = 768;
 const INITIAL_PATH_INSTANCES: usize = 16;
+const PATH_GRADIENTS: BufferKind = BufferKind::storage(
+    "nana-ui.scene.mesh.gradients",
+    std::mem::size_of::<GpuGradient>() as u64,
+);
+const PATH_VERTICES: BufferKind = BufferKind::vertex(
+    "nana-ui.scene.mesh.vertices",
+    std::mem::size_of::<GpuPathVertex>() as u64,
+);
+const PATH_INDICES: BufferKind = BufferKind::index(
+    "nana-ui.scene.mesh.indices",
+    std::mem::size_of::<u32>() as u64,
+);
+const PATH_INSTANCES: BufferKind = BufferKind::vertex(
+    "nana-ui.scene.mesh.path_instances",
+    std::mem::size_of::<GpuPathInstance>() as u64,
+);
+/// The gradient and instance tables share one shrink window, counted while
+/// either is at least four times its fit.
+const PATH_GRADIENT_CAPACITY: CapacityPolicy = CapacityPolicy {
+    floor: INITIAL_GRADIENTS,
+    slack: Slack::AtLeast(4),
+};
+const PATH_INSTANCE_CAPACITY: CapacityPolicy = CapacityPolicy {
+    floor: INITIAL_PATH_INSTANCES,
+    slack: Slack::AtLeast(4),
+};
+/// The arena's two buffers share another window, counted while either is
+/// more than four times its fit: one at exactly four times stays.
+const PATH_VERTEX_CAPACITY: CapacityPolicy = CapacityPolicy {
+    floor: INITIAL_PATH_VERTICES,
+    slack: Slack::MoreThan(4),
+};
+const PATH_INDEX_CAPACITY: CapacityPolicy = CapacityPolicy {
+    floor: INITIAL_PATH_INDICES,
+    slack: Slack::MoreThan(4),
+};
 /// Frames a retained mesh stays on the GPU after the last frame that drew it.
 const PATH_RETAIN_FRAMES: u64 = 120;
 /// Retained path bytes past which a frame keeps only the meshes the frame
@@ -609,14 +664,14 @@ pub(super) struct PathBuffers {
 impl PathBuffers {
     fn new(device: &wgpu::Device) -> Self {
         Self {
-            gradients: ManagedBuffer::new(gradient_buffer(device, INITIAL_GRADIENTS)),
+            gradients: PATH_GRADIENTS.create(device, INITIAL_GRADIENTS),
             gradient_capacity: INITIAL_GRADIENTS,
             pending_gradients: Vec::new(),
             uploaded_gradients: Vec::new(),
             gradient_intern: HashMap::new(),
-            vertices: ManagedBuffer::new(path_vertex_buffer(device, INITIAL_PATH_VERTICES)),
+            vertices: PATH_VERTICES.create(device, INITIAL_PATH_VERTICES),
             vertex_capacity: INITIAL_PATH_VERTICES,
-            indices: ManagedBuffer::new(path_index_buffer(device, INITIAL_PATH_INDICES)),
+            indices: PATH_INDICES.create(device, INITIAL_PATH_INDICES),
             index_capacity: INITIAL_PATH_INDICES,
             resident: HashMap::new(),
             slots: HashMap::new(),
@@ -629,7 +684,7 @@ impl PathBuffers {
             frame: 0,
             unwritten: Vec::new(),
             rewrite: false,
-            instances: ManagedBuffer::new(path_instance_buffer(device, INITIAL_PATH_INSTANCES)),
+            instances: PATH_INSTANCES.create(device, INITIAL_PATH_INSTANCES),
             instance_capacity: INITIAL_PATH_INSTANCES,
             pending_instances: Vec::new(),
             uploaded_instances: Vec::new(),
@@ -841,42 +896,24 @@ impl PathBuffers {
         gpu_work: Option<&crate::gpu_work::GpuWorkSink>,
     ) -> bool {
         let mut rebind = false;
-        let gradient_fit = self
-            .pending_gradients
-            .len()
-            .max(INITIAL_GRADIENTS)
-            .next_power_of_two();
-        let instance_fit = self
-            .pending_instances
-            .len()
-            .max(INITIAL_PATH_INSTANCES)
-            .next_power_of_two();
-        let shrink_buffers = if self.gradient_capacity >= 4 * gradient_fit
-            || self.instance_capacity >= 4 * instance_fit
-        {
-            self.buffer_shrink.tick()
-        } else {
-            self.buffer_shrink.reset();
-            false
-        };
-        if self.pending_gradients.len() > self.gradient_capacity
-            || (shrink_buffers && self.gradient_capacity >= 4 * gradient_fit)
+        let (gradients, instances) = (self.pending_gradients.len(), self.pending_instances.len());
+        let shrink_buffers = self.buffer_shrink.tick_while(
+            PATH_GRADIENT_CAPACITY.oversized(self.gradient_capacity, gradients)
+                || PATH_INSTANCE_CAPACITY.oversized(self.instance_capacity, instances),
+        );
+        let resize = Resize::shrink_oversized_if(shrink_buffers);
+        if let Some(capacity) =
+            PATH_GRADIENT_CAPACITY.plan(self.gradient_capacity, gradients, resize)
         {
             self.uploaded_gradients.clear();
-            self.gradient_capacity = gradient_fit;
-            if let Some(work) = gpu_work {
-                work.replace_buffer(
-                    device,
-                    &mut self.gradients,
-                    (self.gradient_capacity * std::mem::size_of::<GpuGradient>()) as u64,
-                    wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
-                    "nana-ui.scene.mesh.gradients",
-                );
-                work.record_realloc();
-            } else {
-                self.gradients =
-                    ManagedBuffer::new(gradient_buffer(device, self.gradient_capacity));
-            }
+            self.gradient_capacity = capacity;
+            PATH_GRADIENTS.replace(
+                device,
+                gpu_work,
+                &mut self.gradients,
+                capacity,
+                Realloc::Recorded,
+            );
             if shrink_buffers {
                 self.pending_gradients.shrink_to(self.gradient_capacity);
                 self.uploaded_gradients.shrink_to(self.gradient_capacity);
@@ -894,24 +931,18 @@ impl PathBuffers {
             self.uploaded_gradients.clone_from(&self.pending_gradients);
         }
         self.upload_arena(device, queue, gpu_work);
-        if self.pending_instances.len() > self.instance_capacity
-            || (shrink_buffers && self.instance_capacity >= 4 * instance_fit)
+        if let Some(capacity) =
+            PATH_INSTANCE_CAPACITY.plan(self.instance_capacity, instances, resize)
         {
             self.uploaded_instances.clear();
-            self.instance_capacity = instance_fit;
-            if let Some(work) = gpu_work {
-                work.replace_buffer(
-                    device,
-                    &mut self.instances,
-                    (self.instance_capacity * std::mem::size_of::<GpuPathInstance>()) as u64,
-                    wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
-                    "nana-ui.scene.mesh.path_instances",
-                );
-                work.record_realloc();
-            } else {
-                self.instances =
-                    ManagedBuffer::new(path_instance_buffer(device, self.instance_capacity));
-            }
+            self.instance_capacity = capacity;
+            PATH_INSTANCES.replace(
+                device,
+                gpu_work,
+                &mut self.instances,
+                capacity,
+                Realloc::Recorded,
+            );
             if shrink_buffers {
                 self.pending_instances.shrink_to(self.instance_capacity);
                 self.uploaded_instances.shrink_to(self.instance_capacity);
@@ -939,51 +970,32 @@ impl PathBuffers {
         queue: &wgpu::Queue,
         gpu_work: Option<&crate::gpu_work::GpuWorkSink>,
     ) {
-        let fit = |end: u32, initial: usize| (end as usize).max(initial).next_power_of_two();
-        let vertex_fit = fit(self.vertex_end, INITIAL_PATH_VERTICES);
-        let index_fit = fit(self.index_end, INITIAL_PATH_INDICES);
-        let shrink_arena =
-            if self.vertex_capacity > 4 * vertex_fit || self.index_capacity > 4 * index_fit {
-                self.arena_shrink.tick()
-            } else {
-                self.arena_shrink.reset();
-                false
-            };
-        if self.vertex_end as usize > self.vertex_capacity
-            || (shrink_arena && self.vertex_capacity > 4 * vertex_fit)
-        {
-            self.vertex_capacity = vertex_fit;
-            if let Some(work) = gpu_work {
-                work.replace_buffer(
-                    device,
-                    &mut self.vertices,
-                    (self.vertex_capacity * std::mem::size_of::<GpuPathVertex>()) as u64,
-                    wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
-                    "nana-ui.scene.mesh.vertices",
-                );
-                work.record_realloc();
-            } else {
-                self.vertices =
-                    ManagedBuffer::new(path_vertex_buffer(device, self.vertex_capacity));
-            }
+        let (vertices, indices) = (self.vertex_end as usize, self.index_end as usize);
+        let shrink_arena = self.arena_shrink.tick_while(
+            PATH_VERTEX_CAPACITY.oversized(self.vertex_capacity, vertices)
+                || PATH_INDEX_CAPACITY.oversized(self.index_capacity, indices),
+        );
+        let resize = Resize::shrink_oversized_if(shrink_arena);
+        if let Some(capacity) = PATH_VERTEX_CAPACITY.plan(self.vertex_capacity, vertices, resize) {
+            self.vertex_capacity = capacity;
+            PATH_VERTICES.replace(
+                device,
+                gpu_work,
+                &mut self.vertices,
+                capacity,
+                Realloc::Recorded,
+            );
             self.rewrite = true;
         }
-        if self.index_end as usize > self.index_capacity
-            || (shrink_arena && self.index_capacity > 4 * index_fit)
-        {
-            self.index_capacity = index_fit;
-            if let Some(work) = gpu_work {
-                work.replace_buffer(
-                    device,
-                    &mut self.indices,
-                    (self.index_capacity * std::mem::size_of::<u32>()) as u64,
-                    wgpu::BufferUsages::INDEX | wgpu::BufferUsages::COPY_DST,
-                    "nana-ui.scene.mesh.indices",
-                );
-                work.record_realloc();
-            } else {
-                self.indices = ManagedBuffer::new(path_index_buffer(device, self.index_capacity));
-            }
+        if let Some(capacity) = PATH_INDEX_CAPACITY.plan(self.index_capacity, indices, resize) {
+            self.index_capacity = capacity;
+            PATH_INDICES.replace(
+                device,
+                gpu_work,
+                &mut self.indices,
+                capacity,
+                Realloc::Recorded,
+            );
             self.rewrite = true;
         }
         let mut keys = std::mem::take(&mut self.unwritten);
@@ -1186,42 +1198,6 @@ fn append_retained(
         }
     }));
     indices.extend(mesh.indices.iter().map(|index| first_vertex + index));
-}
-
-fn gradient_buffer(device: &wgpu::Device, capacity: usize) -> wgpu::Buffer {
-    device.create_buffer(&wgpu::BufferDescriptor {
-        label: Some("nana-ui.scene.path.gradients"),
-        size: (capacity.max(1) * std::mem::size_of::<GpuGradient>()) as u64,
-        usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
-        mapped_at_creation: false,
-    })
-}
-
-fn path_vertex_buffer(device: &wgpu::Device, capacity: usize) -> wgpu::Buffer {
-    device.create_buffer(&wgpu::BufferDescriptor {
-        label: Some("nana-ui.scene.path.vertices"),
-        size: (capacity * std::mem::size_of::<GpuPathVertex>()) as u64,
-        usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
-        mapped_at_creation: false,
-    })
-}
-
-fn path_index_buffer(device: &wgpu::Device, capacity: usize) -> wgpu::Buffer {
-    device.create_buffer(&wgpu::BufferDescriptor {
-        label: Some("nana-ui.scene.path.indices"),
-        size: (capacity * std::mem::size_of::<u32>()) as u64,
-        usage: wgpu::BufferUsages::INDEX | wgpu::BufferUsages::COPY_DST,
-        mapped_at_creation: false,
-    })
-}
-
-fn path_instance_buffer(device: &wgpu::Device, capacity: usize) -> wgpu::Buffer {
-    device.create_buffer(&wgpu::BufferDescriptor {
-        label: Some("nana-ui.scene.path.instances"),
-        size: (capacity * std::mem::size_of::<GpuPathInstance>()) as u64,
-        usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
-        mapped_at_creation: false,
-    })
 }
 
 /// A mesh vertex's AA extrude, built in node space to push its edges one
@@ -1564,12 +1540,7 @@ impl MeshPipeline {
 
     pub(super) fn new_target(&self, device: &wgpu::Device) -> MeshPipelineTarget {
         let uniforms = ShadowUniform::new(device, "nana.target.mesh.uniforms");
-        let clips = ManagedBuffer::new(device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("nana.target.mesh.clips"),
-            size: (INITIAL_CLIPS * std::mem::size_of::<GpuClip>()) as u64,
-            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        }));
+        let clips = CLIPS.create(device, INITIAL_CLIPS);
         let paths = PathBuffers::new(device);
         MeshPipelineTarget {
             bind_group: mesh_bind_group(
@@ -1583,12 +1554,7 @@ impl MeshPipeline {
             uniforms,
             clips,
             clip_capacity: INITIAL_CLIPS,
-            instances: ManagedBuffer::new(device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("nana.target.mesh.instances"),
-                size: (INITIAL_INSTANCES * std::mem::size_of::<MeshInstance>()) as u64,
-                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
-                mapped_at_creation: false,
-            })),
+            instances: INSTANCES.create(device, INITIAL_INSTANCES),
             instance_capacity: INITIAL_INSTANCES,
             pending_instances: Vec::new(),
             uploaded_instances: Vec::new(),
@@ -1734,31 +1700,20 @@ impl MeshPipeline {
             .pattern_bind_groups
             .retain(|key, _| url_cache.contains_retained(key));
 
-        let fit_instances = target
-            .pending_instances
-            .len()
-            .max(INITIAL_INSTANCES)
-            .next_power_of_two();
-        let fit_clips = target
-            .pending_clips
-            .len()
-            .max(INITIAL_CLIPS)
-            .next_power_of_two();
-        let shrink_now = if fit_instances * 4 <= target.instance_capacity
-            || fit_clips * 4 <= target.clip_capacity
-        {
-            target.shrink.tick()
-        } else {
-            target.shrink.reset();
-            false
-        };
+        let (instances, clips) = (target.pending_instances.len(), target.pending_clips.len());
+        let shrink_now = target.shrink.tick_while(
+            INSTANCE_CAPACITY.oversized(target.instance_capacity, instances)
+                || CLIP_CAPACITY.oversized(target.clip_capacity, clips),
+        );
 
         if target.pending_instances.is_empty() && target.paths.pending_instances.is_empty() {
             if shrink_now {
-                if target.instance_capacity > INITIAL_INSTANCES {
+                // A target drawing nothing goes back to its floors, the clip
+                // table whatever rows are still pending in it.
+                if INSTANCE_CAPACITY.above_floor(target.instance_capacity) {
                     target.replace_instance_buffer(device, INITIAL_INSTANCES, gpu_work);
                 }
-                if target.clip_capacity > INITIAL_CLIPS {
+                if CLIP_CAPACITY.above_floor(target.clip_capacity) {
                     target.replace_clip_buffer(device, INITIAL_CLIPS, gpu_work);
                     rebind = true;
                 }
@@ -1795,22 +1750,20 @@ impl MeshPipeline {
             }
             return;
         }
-        if target.pending_instances.len() > target.instance_capacity
-            || (shrink_now && fit_instances * 4 <= target.instance_capacity)
+        let resize = Resize::shrink_oversized_if(shrink_now);
+        if let Some(capacity) = INSTANCE_CAPACITY.plan(target.instance_capacity, instances, resize)
         {
-            target.replace_instance_buffer(device, fit_instances, gpu_work);
+            target.replace_instance_buffer(device, capacity, gpu_work);
             if shrink_now {
-                target.pending_instances.shrink_to(fit_instances);
-                target.uploaded_instances.shrink_to(fit_instances);
+                target.pending_instances.shrink_to(capacity);
+                target.uploaded_instances.shrink_to(capacity);
             }
         }
-        if target.pending_clips.len() > target.clip_capacity
-            || (shrink_now && fit_clips * 4 <= target.clip_capacity)
-        {
-            target.replace_clip_buffer(device, fit_clips, gpu_work);
+        if let Some(capacity) = CLIP_CAPACITY.plan(target.clip_capacity, clips, resize) {
+            target.replace_clip_buffer(device, capacity, gpu_work);
             if shrink_now {
-                target.pending_clips.shrink_to(fit_clips);
-                target.uploaded_clips.shrink_to(fit_clips);
+                target.pending_clips.shrink_to(capacity);
+                target.uploaded_clips.shrink_to(capacity);
             }
             rebind = true;
         }
@@ -4250,25 +4203,13 @@ impl MeshPipelineTarget {
     ) {
         self.uploaded_instances.clear();
         self.instance_capacity = capacity;
-        let size = (self.instance_capacity * std::mem::size_of::<MeshInstance>()) as u64;
-        let usage = wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST;
-        if let Some(work) = gpu_work {
-            work.replace_buffer(
-                device,
-                &mut self.instances,
-                size,
-                usage,
-                "nana-ui.scene.triangle.instances",
-            );
-            work.record_realloc();
-        } else {
-            self.instances = ManagedBuffer::new(device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("nana-ui.scene.triangle.instances"),
-                size,
-                usage,
-                mapped_at_creation: false,
-            }));
-        }
+        INSTANCES.replace(
+            device,
+            gpu_work,
+            &mut self.instances,
+            capacity,
+            Realloc::Recorded,
+        );
     }
 
     fn replace_clip_buffer(
@@ -4279,25 +4220,13 @@ impl MeshPipelineTarget {
     ) {
         self.uploaded_clips.clear();
         self.clip_capacity = capacity;
-        let size = (self.clip_capacity * std::mem::size_of::<GpuClip>()) as u64;
-        let usage = wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST;
-        if let Some(work) = gpu_work {
-            work.replace_buffer(
-                device,
-                &mut self.clips,
-                size,
-                usage,
-                "nana-ui.scene.triangle.clips",
-            );
-            work.record_realloc();
-        } else {
-            self.clips = ManagedBuffer::new(device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("nana-ui.scene.triangle.clips"),
-                size,
-                usage,
-                mapped_at_creation: false,
-            }));
-        }
+        CLIPS.replace(
+            device,
+            gpu_work,
+            &mut self.clips,
+            capacity,
+            Realloc::Recorded,
+        );
     }
     /// The scene's corner curve exponent, for the clips of the meshes and
     /// paths pushed this frame.

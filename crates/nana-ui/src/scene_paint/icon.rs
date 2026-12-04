@@ -7,7 +7,7 @@ use nana_gpu::{__framework, LogicalBinding, LogicalBindingType, ResourceTable, S
 use super::{
     clip::{self, FragmentClip, LogicalRect},
     color::{orthographic, pack_paint_color},
-    util::{IdleDecay, ShadowUniform},
+    util::{BufferKind, CapacityPolicy, IdleDecay, Realloc, Resize, ShadowUniform, Slack},
 };
 use crate::{PhysicalRect, gpu_work::ManagedBuffer, icons::Icon};
 
@@ -59,6 +59,14 @@ fn icon_layout_key() -> u64 {
 /// half texel.
 const CELL_GUTTER: u32 = 1;
 const INITIAL_VERTICES: usize = 256;
+const VERTICES: BufferKind = BufferKind::vertex(
+    "nana-ui.scene.icon.vertices",
+    std::mem::size_of::<IconVertex>() as u64,
+);
+const VERTEX_CAPACITY: CapacityPolicy = CapacityPolicy {
+    floor: INITIAL_VERTICES,
+    slack: Slack::AtLeast(4),
+};
 #[cfg(test)]
 use super::util::SHRINK_IDLE_FRAMES;
 
@@ -535,12 +543,7 @@ impl IconPipeline {
                 }],
             }),
             uniforms,
-            vertices: ManagedBuffer::new(device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("nana-ui.scene.icon.vertices"),
-                size: (INITIAL_VERTICES * std::mem::size_of::<IconVertex>()) as u64,
-                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
-                mapped_at_creation: false,
-            })),
+            vertices: VERTICES.create(device, INITIAL_VERTICES),
             vertex_capacity: INITIAL_VERTICES,
             pending_vertices: Vec::new(),
             uploaded_vertices: Vec::new(),
@@ -695,15 +698,14 @@ impl IconPipeline {
     ) {
         self.maybe_shrink_atlas(target, device, queue, work);
         if target.pending_vertices.is_empty() {
-            if target.vertex_capacity > INITIAL_VERTICES {
-                if target.vertex_shrink.tick() {
-                    Self::replace_vertex_buffer(target, device, INITIAL_VERTICES, work);
-                    target.uploaded_vertices.shrink_to(INITIAL_VERTICES);
-                    target.pending_vertices.shrink_to(INITIAL_VERTICES);
-                    target.frame_slots.shrink_to(INITIAL_VERTICES / 6);
-                }
-            } else {
-                target.vertex_shrink.reset();
+            if target
+                .vertex_shrink
+                .tick_while(VERTEX_CAPACITY.above_floor(target.vertex_capacity))
+            {
+                Self::replace_vertex_buffer(target, device, INITIAL_VERTICES, work);
+                target.uploaded_vertices.shrink_to(INITIAL_VERTICES);
+                target.pending_vertices.shrink_to(INITIAL_VERTICES);
+                target.frame_slots.shrink_to(INITIAL_VERTICES / 6);
             }
             return;
         }
@@ -716,21 +718,19 @@ impl IconPipeline {
             .try_into()
             .expect("Uniforms byte size");
         target.uniforms.write_if_changed(queue, work, uniform_bytes);
-        let fit_vertices = target
-            .pending_vertices
-            .len()
-            .max(INITIAL_VERTICES)
-            .next_power_of_two();
-        if fit_vertices * 4 <= target.vertex_capacity {
-            if target.vertex_shrink.tick() {
-                Self::replace_vertex_buffer(target, device, fit_vertices, work);
-                target.uploaded_vertices.shrink_to(fit_vertices);
-                target.pending_vertices.shrink_to(fit_vertices);
-            }
-        } else {
-            target.vertex_shrink.reset();
-            if target.pending_vertices.len() > target.vertex_capacity {
-                Self::replace_vertex_buffer(target, device, fit_vertices, work);
+        let vertices = target.pending_vertices.len();
+        let shrink_now = target
+            .vertex_shrink
+            .tick_while(VERTEX_CAPACITY.oversized(target.vertex_capacity, vertices));
+        if let Some(capacity) = VERTEX_CAPACITY.plan(
+            target.vertex_capacity,
+            vertices,
+            Resize::shrink_oversized_if(shrink_now),
+        ) {
+            Self::replace_vertex_buffer(target, device, capacity, work);
+            if shrink_now {
+                target.uploaded_vertices.shrink_to(capacity);
+                target.pending_vertices.shrink_to(capacity);
             }
         }
         super::buffer_upload::upload_changed_with_work(
@@ -753,25 +753,13 @@ impl IconPipeline {
     ) {
         target.uploaded_vertices.clear();
         target.vertex_capacity = capacity;
-        let size = (target.vertex_capacity * std::mem::size_of::<IconVertex>()) as u64;
-        let usage = wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST;
-        if let Some(work) = work {
-            work.record_realloc();
-            work.replace_buffer(
-                device,
-                &mut target.vertices,
-                size,
-                usage,
-                "nana-ui.scene.icon.vertices",
-            );
-        } else {
-            target.vertices = ManagedBuffer::new(device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("nana-ui.scene.icon.vertices"),
-                size,
-                usage,
-                mapped_at_creation: false,
-            }));
-        }
+        VERTICES.replace(
+            device,
+            work,
+            &mut target.vertices,
+            capacity,
+            Realloc::Recorded,
+        );
     }
 
     fn maybe_shrink_atlas(

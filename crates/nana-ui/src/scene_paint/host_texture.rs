@@ -15,7 +15,8 @@ use crate::geometry::{LogicalRect, PhysicalRect};
 #[cfg(test)]
 use crate::gpu_texture::HostTexture;
 use crate::gpu_texture::{HostTextureLifetime, HostTextureSnapshot};
-use crate::gpu_view::{RenderSlot, intersect_physical, slot_for_bounds};
+use crate::gpu_view::{EMPTY_RECT, full_rect, is_empty_rect};
+use crate::gpu_view::{RenderSlot, contains_physical, intersect_physical, slot_for_bounds};
 use crate::{HostTextureAlphaMode, HostTextureBinding};
 
 const HOST_TEXTURE_FRAGMENT: &[ShaderStage] = &[ShaderStage::Fragment];
@@ -443,15 +444,6 @@ pub(super) struct PreparedHostTexture {
     clear_premul: [f32; 4],
 }
 
-fn rect_contains(outer: PhysicalRect, inner: PhysicalRect) -> bool {
-    inner.width > 0
-        && inner.height > 0
-        && inner.x >= outer.x
-        && inner.y >= outer.y
-        && inner.x.saturating_add(inner.width) <= outer.x.saturating_add(outer.width)
-        && inner.y.saturating_add(inner.height) <= outer.y.saturating_add(outer.height)
-}
-
 impl PreparedHostTexture {
     /// True when this axis-aligned layer covers `region` cleanly and can
     /// replace an initial `LoadOp::Clear(load_color)` with `BlendState::REPLACE`
@@ -464,8 +456,8 @@ impl PreparedHostTexture {
         let region_simple = self.simple
             || self
                 .fragment_clip_interior
-                .is_some_and(|safe| rect_contains(safe, region));
-        if !region_simple || !rect_contains(self.clip, region) {
+                .is_some_and(|safe| contains_physical(safe, region));
+        if !region_simple || !contains_physical(self.clip, region) {
             return false;
         }
         if self.opaque_full_alpha {
@@ -485,26 +477,14 @@ impl PreparedHostTexture {
         dest_physical: [u32; 2],
         load_color: wgpu::Color,
     ) -> bool {
-        self.clip
-            == (PhysicalRect {
-                x: 0,
-                y: 0,
-                width: dest_physical[0],
-                height: dest_physical[1],
-            })
-            && self.can_replace_clear_in(self.clip, load_color)
+        self.clip == full_rect(dest_physical) && self.can_replace_clear_in(self.clip, load_color)
     }
 
     /// Maps a source texel damage rectangle to clamped physical target pixels,
     /// or returns `None` if the mapping is non-axis-aligned.
     pub(super) fn map_source_damage(&self, damage: PhysicalRect) -> Option<PhysicalRect> {
-        if damage.width == 0 || damage.height == 0 {
-            return Some(PhysicalRect {
-                x: 0,
-                y: 0,
-                width: 0,
-                height: 0,
-            });
+        if is_empty_rect(damage) {
+            return Some(EMPTY_RECT);
         }
         let [dx, dy, dw, dh] = self.aligned_dest_px?;
         let src_w = self.src_size[0].max(1) as f32;
@@ -825,12 +805,7 @@ impl GpuTexturePipeline {
         } else {
             physical_scissor(world, scale_factor, physical_size)
                 .map(|world| intersect_physical(world, clip))
-                .unwrap_or(PhysicalRect {
-                    x: 0,
-                    y: 0,
-                    width: 0,
-                    height: 0,
-                })
+                .unwrap_or(EMPTY_RECT)
         };
         let (simple, fragment_clip_interior) = if motion_ids == (0, 0) {
             classify_simple_host_texture(
@@ -952,7 +927,7 @@ impl GpuTexturePipeline {
         let layer_bounds = texture
             .clip
             .map_or(clip_bounds, |clip| intersect_physical(clip_bounds, clip));
-        if layer_bounds.width == 0 || layer_bounds.height == 0 {
+        if is_empty_rect(layer_bounds) {
             return;
         }
         let render_pipeline = match mode {
@@ -1480,7 +1455,7 @@ fn classify_simple_host_texture(
         },
         clip,
     );
-    (false, (safe.width > 0 && safe.height > 0).then_some(safe))
+    (false, (!is_empty_rect(safe)).then_some(safe))
 }
 
 /// 逻辑长度换成设备像素。非有限值与负值当作 0——没画到就是没画到,

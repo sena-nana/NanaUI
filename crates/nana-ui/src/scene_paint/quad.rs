@@ -14,7 +14,7 @@ use super::{
     clip::LogicalRect,
     color::{orthographic, pack_linear, pack_paint_color},
     url_texture_cache::{Demand, LayerDemand, UrlTextureCache, cache_key},
-    util::{IdleDecay, ShadowUniform},
+    util::{BufferKind, CapacityPolicy, IdleDecay, Realloc, Resize, ShadowUniform, Slack},
 };
 use crate::{PhysicalRect, gpu_work::ManagedBuffer};
 
@@ -34,6 +34,25 @@ pub(super) fn quad_shader() -> String {
 
 const INITIAL_INSTANCES: usize = 256;
 const INITIAL_PAINT_CAPACITY: usize = 16;
+const INSTANCES: BufferKind = BufferKind::vertex(
+    "nana-ui.scene.quad.instances",
+    std::mem::size_of::<SolidInstance>() as u64,
+);
+const PAINT: BufferKind = BufferKind::storage(
+    "nana-ui.scene.quad.paint",
+    std::mem::size_of::<QuadPaintData>() as u64,
+);
+/// Both buffers share one shrink window, counted while either is at least
+/// four times its fit. When it elapses both are snapped to their fit, the
+/// one inside its slack included.
+const INSTANCE_CAPACITY: CapacityPolicy = CapacityPolicy {
+    floor: INITIAL_INSTANCES,
+    slack: Slack::AtLeast(4),
+};
+const PAINT_CAPACITY: CapacityPolicy = CapacityPolicy {
+    floor: INITIAL_PAINT_CAPACITY,
+    slack: Slack::AtLeast(4),
+};
 const PAINT_GRADIENT: u32 = 1;
 const PAINT_MASK: u32 = 2;
 const PAINT_URL: u32 = 4;
@@ -453,18 +472,8 @@ impl QuadPipeline {
 
     pub(super) fn new_target(&self, device: &wgpu::Device) -> QuadPipelineTarget {
         let uniforms = ShadowUniform::new(device, "nana.target.quad.uniforms");
-        let paint_buffer = ManagedBuffer::new(device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("nana.target.quad.paint"),
-            size: (INITIAL_PAINT_CAPACITY * std::mem::size_of::<QuadPaintData>()) as u64,
-            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        }));
-        let instances = ManagedBuffer::new(device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("nana.target.quad.instances"),
-            size: (INITIAL_INSTANCES * std::mem::size_of::<SolidInstance>()) as u64,
-            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        }));
+        let paint_buffer = PAINT.create(device, INITIAL_PAINT_CAPACITY);
+        let instances = INSTANCES.create(device, INITIAL_INSTANCES);
         let fallback_bind_group = Some(self.create_url_bind_group_with(
             device,
             uniforms.buffer(),
@@ -1043,49 +1052,33 @@ impl QuadPipeline {
             .uniforms
             .write_if_changed(queue, gpu_work, uniform_bytes);
         if target.pending.is_empty() {
-            if target.instance_capacity > INITIAL_INSTANCES
-                || target.paint_capacity > INITIAL_PAINT_CAPACITY
-            {
-                if target.shrink.tick() {
-                    target.resize_buffers(
-                        device,
-                        INITIAL_INSTANCES,
-                        INITIAL_PAINT_CAPACITY,
-                        gpu_work,
-                    );
-                    self.rebuild_url_bind_groups(target, device, url_cache);
-                }
-            } else {
-                target.shrink.reset();
+            // A target drawing no quad is fitted as one needing no row of
+            // either buffer, whatever paint rows are still pending.
+            if target.shrink.tick_while(
+                INSTANCE_CAPACITY.above_floor(target.instance_capacity)
+                    || PAINT_CAPACITY.above_floor(target.paint_capacity),
+            ) {
+                target.snap_buffers(device, 0, 0, gpu_work);
+                self.rebuild_url_bind_groups(target, device, url_cache);
             }
             return;
         }
-        let fit_instances = target
-            .pending
-            .len()
-            .max(INITIAL_INSTANCES)
-            .next_power_of_two();
-        let fit_paint = target
-            .pending_paint
-            .len()
-            .max(INITIAL_PAINT_CAPACITY)
-            .next_power_of_two();
-        let mut shrink_now = false;
-        if fit_instances * 4 <= target.instance_capacity || fit_paint * 4 <= target.paint_capacity {
-            if target.shrink.tick() {
-                shrink_now = true;
-            }
+        let (instances, paint) = (target.pending.len(), target.pending_paint.len());
+        if target.shrink.tick_while(
+            INSTANCE_CAPACITY.oversized(target.instance_capacity, instances)
+                || PAINT_CAPACITY.oversized(target.paint_capacity, paint),
+        ) {
+            target.snap_buffers(device, instances, paint, gpu_work);
         } else {
-            target.shrink.reset();
-        }
-        if shrink_now {
-            target.resize_buffers(device, fit_instances, fit_paint, gpu_work);
-        } else {
-            if target.pending.len() > target.instance_capacity {
-                target.replace_instance_buffer(device, fit_instances, gpu_work);
+            if let Some(capacity) =
+                INSTANCE_CAPACITY.plan(target.instance_capacity, instances, Resize::GrowOnly)
+            {
+                target.replace_instance_buffer(device, capacity, gpu_work);
             }
-            if target.pending_paint.len() > target.paint_capacity {
-                target.replace_paint_buffer(device, fit_paint, gpu_work);
+            if let Some(capacity) =
+                PAINT_CAPACITY.plan(target.paint_capacity, paint, Resize::GrowOnly)
+            {
+                target.replace_paint_buffer(device, capacity, gpu_work);
             }
         }
         super::buffer_upload::upload_changed_with_work(
@@ -3333,25 +3326,13 @@ impl QuadPipelineTarget {
     ) {
         self.uploaded.clear();
         self.instance_capacity = capacity;
-        let size = (self.instance_capacity * std::mem::size_of::<SolidInstance>()) as u64;
-        let usage = wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST;
-        if let Some(work) = gpu_work {
-            work.replace_buffer(
-                device,
-                &mut self.instances,
-                size,
-                usage,
-                "nana-ui.scene.quad.instances",
-            );
-            work.record_realloc();
-        } else {
-            self.instances = ManagedBuffer::new(device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("nana-ui.scene.quad.instances"),
-                size,
-                usage,
-                mapped_at_creation: false,
-            }));
-        }
+        INSTANCES.replace(
+            device,
+            gpu_work,
+            &mut self.instances,
+            capacity,
+            Realloc::Recorded,
+        );
     }
 
     fn replace_paint_buffer(
@@ -3365,47 +3346,39 @@ impl QuadPipelineTarget {
         self.url_bind_groups.clear();
         self.paint_buffer_epoch = NEXT_QUAD_PAINT_EPOCH.fetch_add(1, Ordering::Relaxed);
         self.paint_capacity = capacity;
-        let size = (self.paint_capacity * std::mem::size_of::<QuadPaintData>()) as u64;
-        let usage = wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST;
-        if let Some(work) = gpu_work {
-            work.replace_buffer(
-                device,
-                &mut self.paint_buffer,
-                size,
-                usage,
-                "nana-ui.scene.quad.paint",
-            );
-            work.record_realloc();
-        } else {
-            self.paint_buffer = ManagedBuffer::new(device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("nana-ui.scene.quad.paint"),
-                size,
-                usage,
-                mapped_at_creation: false,
-            }));
-        }
+        PAINT.replace(
+            device,
+            gpu_work,
+            &mut self.paint_buffer,
+            capacity,
+            Realloc::Recorded,
+        );
     }
 
-    fn resize_buffers(
+    /// Bring each buffer, and the CPU vectors that mirror it, to exactly the
+    /// fit of a frame needing `instances` and `paint` rows.
+    fn snap_buffers(
         &mut self,
         device: &wgpu::Device,
-        instance_capacity: usize,
-        paint_capacity: usize,
+        instances: usize,
+        paint: usize,
         gpu_work: Option<&crate::gpu_work::GpuWorkSink>,
     ) {
-        if self.instance_capacity != instance_capacity {
-            self.replace_instance_buffer(device, instance_capacity, gpu_work);
-            self.uploaded.shrink_to(instance_capacity);
-            self.pending.shrink_to(instance_capacity);
-            self.pending_urls.shrink_to(instance_capacity);
-            self.pending_materials.shrink_to(instance_capacity);
+        if let Some(capacity) =
+            INSTANCE_CAPACITY.plan(self.instance_capacity, instances, Resize::SnapToFit)
+        {
+            self.replace_instance_buffer(device, capacity, gpu_work);
+            self.uploaded.shrink_to(capacity);
+            self.pending.shrink_to(capacity);
+            self.pending_urls.shrink_to(capacity);
+            self.pending_materials.shrink_to(capacity);
         }
-        if self.paint_capacity != paint_capacity {
-            self.replace_paint_buffer(device, paint_capacity, gpu_work);
-            self.uploaded_paint.shrink_to(paint_capacity);
-            self.pending_paint.shrink_to(paint_capacity);
+        if let Some(capacity) = PAINT_CAPACITY.plan(self.paint_capacity, paint, Resize::SnapToFit) {
+            self.replace_paint_buffer(device, capacity, gpu_work);
+            self.uploaded_paint.shrink_to(capacity);
+            self.pending_paint.shrink_to(capacity);
             self.paint_intern.clear();
-            self.paint_intern.shrink_to(paint_capacity);
+            self.paint_intern.shrink_to(capacity);
         }
     }
 }

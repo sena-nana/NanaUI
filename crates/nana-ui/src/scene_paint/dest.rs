@@ -8,7 +8,7 @@ use nana_gpu::{LogicalBinding, LogicalBindingType, ResourceTable, ShaderStage};
 use super::clip::FragmentClip;
 #[cfg(test)]
 use super::util::SHRINK_IDLE_FRAMES;
-use super::util::{IdleDecay, ShadowUniform};
+use super::util::{BufferKind, CapacityPolicy, IdleDecay, Realloc, ShadowUniform, Slack};
 use super::{
     AlphaEncoding, ScenePresentationColorSpace, ScenePresentationParameters,
     ScenePresentationProfile,
@@ -162,6 +162,15 @@ pub(super) fn precompiled_inputs(blend: bool) -> (String, u64) {
 const GROUP_UNIFORM_STRIDE: u64 = 256;
 const GROUP_UNIFORM_SLOTS: u64 = 64;
 const GROUP_UNIFORM_SIZE: u64 = 224;
+const GROUP_UNIFORMS: BufferKind =
+    BufferKind::uniform("nana-ui.scene.group.uniforms", GROUP_UNIFORM_STRIDE);
+/// How the slot buffer is trimmed: back to the power of two holding the
+/// active slots once that is at most half of it. Growth does not follow
+/// this policy: it takes exactly the slots a frame names.
+const GROUP_UNIFORM_TRIM: CapacityPolicy = CapacityPolicy {
+    floor: GROUP_UNIFORM_SLOTS as usize,
+    slack: Slack::AtLeast(2),
+};
 const PRESENTATION_UNIFORM_SIZE: u64 = 16;
 
 #[derive(Debug, Clone, Copy)]
@@ -1387,12 +1396,7 @@ impl DestTarget {
                 height,
             )
         });
-        let group_uniforms = ManagedBuffer::new(device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("nana-ui.scene.group.uniforms"),
-            size: GROUP_UNIFORM_STRIDE * GROUP_UNIFORM_SLOTS,
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        }));
+        let group_uniforms = GROUP_UNIFORMS.create(device, GROUP_UNIFORM_SLOTS as usize);
         Self {
             width,
             height,
@@ -1672,17 +1676,13 @@ impl DestTarget {
             self.reading_blend_idle.reset();
         }
 
-        let target_slots = (active_slots as u64)
-            .next_power_of_two()
-            .max(GROUP_UNIFORM_SLOTS);
-        if self.group_uniform_slots > GROUP_UNIFORM_SLOTS
-            && target_slots * 2 <= self.group_uniform_slots
-        {
-            if self.group_uniform_idle.tick() {
-                self.resize_group_uniforms(pipelines, device, target_slots, gpu_work);
-            }
-        } else {
-            self.group_uniform_idle.reset();
+        let slots = self.group_uniform_slots as usize;
+        if self.group_uniform_idle.tick_while(
+            GROUP_UNIFORM_TRIM.above_floor(slots)
+                && GROUP_UNIFORM_TRIM.oversized(slots, active_slots),
+        ) {
+            let target_slots = GROUP_UNIFORM_TRIM.fit(active_slots) as u64;
+            self.resize_group_uniforms(pipelines, device, target_slots, gpu_work);
         }
     }
 
@@ -1800,25 +1800,13 @@ impl DestTarget {
         gpu_work: Option<&crate::gpu_work::GpuWorkSink>,
     ) {
         let slots = slots.max(1);
-        let size = GROUP_UNIFORM_STRIDE * slots;
-        let usage = wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST;
-        if let Some(work) = gpu_work {
-            work.replace_buffer(
-                device,
-                &mut self.group_uniforms,
-                size,
-                usage,
-                "nana-ui.scene.group.uniforms",
-            );
-        } else {
-            self.group_uniforms =
-                ManagedBuffer::new(device.create_buffer(&wgpu::BufferDescriptor {
-                    label: Some("nana-ui.scene.group.uniforms"),
-                    size,
-                    usage,
-                    mapped_at_creation: false,
-                }));
-        }
+        GROUP_UNIFORMS.replace(
+            device,
+            gpu_work,
+            &mut self.group_uniforms,
+            slots as usize,
+            Realloc::Unrecorded,
+        );
         self.group_uniform_slots = slots;
         self.group_uniform_bytes.clear();
         // Only the bind groups reference `group_uniforms`. Recreating the layer

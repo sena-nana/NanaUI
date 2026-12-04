@@ -1868,8 +1868,8 @@ frame, and a run that already recorded it loses only that glyph. It never sample
 that rectangle. When a slot is recycled its generation increases. An old handle is rejected and counted in
 `atlas_stale_handle_rejects`.
 
-A draw command retained across frames (`PreparedBatch`) has another gate: when `text_placement_epoch`
-(evictions + relocations) changes, it is rebuilt, because the rectangles baked into those instances are no longer
+A draw command retained across frames (`PreparedBatch`) has another gate: when the
+`ResourceVersion::text_placement` it recorded (evictions + relocations) changes, it is rebuilt, because the rectangles baked into those instances are no longer
 that glyph's.
 
 ### Two pipelines, one atlas

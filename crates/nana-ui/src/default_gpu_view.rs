@@ -16,7 +16,7 @@ use nana_ui_scene::PrimitiveId;
 
 use crate::gpu_raw::GpuRaw;
 use crate::gpu_view::GPU_VIEW_SHADER;
-use crate::gpu_work::{GpuWorkSink, ManagedBuffer};
+use crate::gpu_work::{BufferKind, GpuWorkSink, ManagedBuffer, Realloc};
 use crate::scene_gpu::{
     SceneGpuBatchNode, SceneGpuBatchPassContext, SceneGpuNode, SceneGpuPassContext,
     SceneGpuPrepareContext, SceneGpuRenderContext, SceneGpuRenderer, SceneGpuRendererRegistry,
@@ -318,6 +318,10 @@ fn scene_gpu_renderers_with_gpu_view(renderer: DefaultGpuViewRenderer) -> SceneG
 /// Instances a run of `gpu-view` nodes draws from. One vertex buffer, one bind
 /// group, one pipeline: N nodes cost one draw when their slots are adjacent.
 const INITIAL_INSTANCES: u32 = 32;
+const INSTANCES: BufferKind = BufferKind::vertex(
+    "nana-ui default gpu-view instances",
+    std::mem::size_of::<GpuViewInstance>() as u64,
+);
 
 struct PreparedGpuView {
     pipeline: wgpu::RenderPipeline,
@@ -414,12 +418,7 @@ impl PreparedGpuView {
         Ok(Self {
             pipeline,
             dest_size: [0, 0],
-            instances: ManagedBuffer::new(device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("nana-ui default gpu-view instances"),
-                size: (INITIAL_INSTANCES as usize * std::mem::size_of::<GpuViewInstance>()) as u64,
-                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
-                mapped_at_creation: false,
-            })),
+            instances: INSTANCES.create(device, INITIAL_INSTANCES as usize),
             instance_capacity: INITIAL_INSTANCES,
             restaged: false,
             slots: HashMap::new(),
@@ -521,25 +520,13 @@ impl PreparedGpuView {
             return;
         }
         self.instance_capacity = needed.next_power_of_two();
-        let size =
-            (self.instance_capacity as usize * std::mem::size_of::<GpuViewInstance>()) as u64;
-        let usage = wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST;
-        if let Some(work) = gpu_work {
-            work.replace_buffer(
-                device,
-                &mut self.instances,
-                size,
-                usage,
-                "nana-ui default gpu-view instances",
-            );
-        } else {
-            self.instances = ManagedBuffer::new(device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("nana-ui default gpu-view instances"),
-                size,
-                usage,
-                mapped_at_creation: false,
-            }));
-        }
+        INSTANCES.replace(
+            device,
+            gpu_work,
+            &mut self.instances,
+            self.instance_capacity as usize,
+            Realloc::Unrecorded,
+        );
         self.restaged = true;
     }
 
