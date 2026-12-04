@@ -2,28 +2,34 @@
 
 use std::collections::HashMap;
 
+use crate::ScenePresentationParameters;
 use crate::geometry::PhysicalRect;
 use crate::gpu_view::{intersect_physical, union_physical};
-use crate::{
-    AlphaEncoding, ScenePaintViewport, ScenePresentationParameters, ScenePresentationProfile,
-};
+use crate::scene_paint::frame_key::FrameKey;
 use nana_ui_core::DamageHistory;
 
-/// Scene/target configuration tuple that must match across consecutive frames
-/// for incremental UI and host-texture damage to be valid on a preserved
-/// backbuffer.
-#[derive(Clone, PartialEq)]
+/// What a backbuffer was painted to show. Incremental UI and host-texture
+/// damage is valid on a preserved backbuffer only between consecutive frames
+/// of one scene stream under one configuration; the painter's own retained
+/// base asks the same of the same key. The presentation parameters are the
+/// window's alone: they are applied when the painted scene is put on the
+/// surface, so the painter's base does not depend on them and a backbuffer
+/// does.
+#[derive(Clone)]
 pub(super) struct DamageSceneKey {
-    pub scene_stream_id: u64,
-    pub presentation_epoch: u64,
-    pub viewport: ScenePaintViewport,
-    pub profile: ScenePresentationProfile,
-    pub alpha: AlphaEncoding,
-    pub text_aa: Option<crate::scene_paint::SubpixelOrder>,
+    /// Built with the profile the window asks for; the painter keys its own
+    /// caches on the one in effect for the frame.
+    pub frame: FrameKey,
     pub parameters: ScenePresentationParameters,
 }
 
-#[derive(Clone, PartialEq)]
+impl DamageSceneKey {
+    fn continues(&self, earlier: &Self) -> bool {
+        earlier.frame.same_stream(&self.frame) && earlier.parameters == self.parameters
+    }
+}
+
+#[derive(Clone)]
 pub(super) struct PlannedFrameDamage {
     pub configure_generation: u64,
     pub buffer_index: Option<u32>,
@@ -79,8 +85,12 @@ impl WindowDamageTracker {
             self.reset(configure_generation);
         }
 
-        let viewport_rect = crate::scene_paint::damage::full_rect(scene_key.viewport.physical_size);
-        let scene_matches = self.last_scene_key.as_ref() == Some(&scene_key);
+        let physical_size = scene_key.frame.config.viewport.physical_size;
+        let viewport_rect = crate::scene_paint::damage::full_rect(physical_size);
+        let scene_matches = self
+            .last_scene_key
+            .as_ref()
+            .is_some_and(|last| scene_key.continues(last));
         let current_frame_damage = if scene_matches {
             current_damage.map(|rect| intersect_physical(rect, viewport_rect))
         } else {
@@ -100,10 +110,7 @@ impl WindowDamageTracker {
         {
             let combined =
                 intersect_physical(union_physical(cur_rect, history_rect), viewport_rect);
-            if crate::scene_paint::damage::fits_partial_damage_area(
-                combined,
-                scene_key.viewport.physical_size,
-            ) {
+            if crate::scene_paint::damage::fits_partial_damage_area(combined, physical_size) {
                 backbuffer_damage = Some(combined);
             }
         }
@@ -161,26 +168,33 @@ impl WindowDamageTracker {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::scene_paint::frame_key::{SceneVersion, TargetConfig};
+    use crate::{AlphaEncoding, ScenePaintViewport, ScenePresentationProfile};
 
     fn test_scene_key(width: u32, height: u32, epoch: u64) -> DamageSceneKey {
+        let viewport = ScenePaintViewport {
+            logical_size: [width as f32, height as f32],
+            physical_size: [width, height],
+            scale_factor: 1.0,
+            scene_origin: [0.0, 0.0],
+            target_origin: [0.0, 0.0],
+            clear_color: [0.0, 0.0, 0.0, 1.0],
+            clear: true,
+        };
+        let profile = ScenePresentationProfile::new(
+            nana_gpu::GpuTextureFormat::BGRA8_UNORM_SRGB,
+            crate::ScenePresentationColorSpace::Srgb,
+        );
         DamageSceneKey {
-            scene_stream_id: 7,
-            presentation_epoch: epoch,
-            viewport: ScenePaintViewport {
-                logical_size: [width as f32, height as f32],
-                physical_size: [width, height],
-                scale_factor: 1.0,
-                scene_origin: [0.0, 0.0],
-                target_origin: [0.0, 0.0],
-                clear_color: [0.0, 0.0, 0.0, 1.0],
-                clear: true,
+            frame: FrameKey {
+                config: TargetConfig::new(profile, viewport, AlphaEncoding::Linear, None),
+                scene: SceneVersion {
+                    stream: 7,
+                    instance: 0,
+                    presentation_epoch: epoch,
+                    damage_rev: 0,
+                },
             },
-            profile: ScenePresentationProfile::new(
-                nana_gpu::GpuTextureFormat::BGRA8_UNORM_SRGB,
-                crate::ScenePresentationColorSpace::Srgb,
-            ),
-            alpha: AlphaEncoding::Linear,
-            text_aa: None,
             parameters: ScenePresentationParameters::default(),
         }
     }
@@ -379,9 +393,9 @@ mod tests {
     fn scene_stream_id_change_invalidates_damage_ring() {
         let mut tracker = WindowDamageTracker::default();
         let mut key_a = test_scene_key(1000, 1000, 1);
-        key_a.scene_stream_id = 101;
+        key_a.frame.scene.stream = 101;
         let mut key_b = key_a.clone();
-        key_b.scene_stream_id = 102;
+        key_b.frame.scene.stream = 102;
 
         let p1 = begin(
             &mut tracker,

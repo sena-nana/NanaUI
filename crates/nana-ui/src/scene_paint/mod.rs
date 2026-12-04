@@ -6,6 +6,7 @@
 //! per HostTexture slot.
 
 mod backdrop;
+mod batch_traits;
 mod buffer_upload;
 #[cfg(feature = "charts")]
 mod chart;
@@ -13,6 +14,7 @@ mod clip;
 mod color;
 pub(crate) mod damage;
 mod dest;
+pub(crate) mod frame_key;
 mod frame_plan;
 pub(crate) mod host_texture;
 mod icon;
@@ -504,6 +506,7 @@ impl ScenePresentationProfile {
 }
 
 use backdrop::BackdropPipeline;
+use batch_traits::BatchTraits;
 use clip::{
     FragmentClip, LogicalRect, PaintOrigin, extra_fragment_clips, intersect_physical,
     mesh_extra_fragment_clips, overlaps_physical, paint_origin, physical_bounds, transformed_aabb,
@@ -511,6 +514,7 @@ use clip::{
 };
 pub(crate) use color::{pack_linear, pack_paint_color};
 use dest::{DestPassCounts, DestTarget, GroupSlot};
+use frame_key::{FrameKey, ResourceVersion, TargetConfig};
 use host_texture::{GpuTexturePipeline, PreparedHostTexture};
 use icon::{IconPipeline, PreparedIcon};
 use mesh::{MeshPipeline, MeshRange, PathRange};
@@ -710,6 +714,14 @@ impl PainterCore {
         }
     }
 
+    /// Where the resources a batch's draws name stand right now.
+    fn resource_version(&self) -> ResourceVersion {
+        ResourceVersion {
+            image: self.image_revision,
+            text_placement: self.text.placement_epoch(),
+        }
+    }
+
     fn adopt_material_waker(&mut self) {
         if let Some(wake) = &self.material_waker {
             self.quads.set_material_waker(Arc::clone(wake));
@@ -783,33 +795,6 @@ pub struct ScenePaintOptions {
     pub presentation: ScenePresentationParameters,
 }
 
-#[derive(Clone, Copy, PartialEq)]
-struct PaintedDest {
-    instance: u64,
-    presentation_epoch: u64,
-    /// What [`SceneWgpuPainter::paint`]'s own state was painted for; a target
-    /// of [`SceneWgpuPainter::paint`] keeps one profile for life.
-    presentation: ScenePresentationProfile,
-    viewport: ScenePaintViewport,
-    size: [u32; 2],
-    alpha: AlphaEncoding,
-    text_aa: Option<SubpixelOrder>,
-}
-
-/// Target configuration tuple that must match for `dest.color` to remain a
-/// valid base for incremental partial-damage repaint across in-place `UiScene`
-/// mutations on the same stream.
-#[derive(Clone, Copy, PartialEq)]
-struct RetainedDestKey {
-    stream_id: u64,
-    presentation_epoch: u64,
-    presentation: ScenePresentationProfile,
-    viewport: ScenePaintViewport,
-    size: [u32; 2],
-    alpha: AlphaEncoding,
-    text_aa: Option<SubpixelOrder>,
-}
-
 /// Lightweight metadata recorded when command 0 (at group depth 0) begins with
 /// a pure opaque solid-color `Quad` that can fold into the root clear pass.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -864,6 +849,8 @@ struct EncodeScratch {
     encode_layer_ready: Vec<bool>,
     max_group_depth: usize,
     opaque_cover_quad: Option<OpaqueCoverQuad>,
+    /// Derived from `commands` and `group_slots` once the build is done.
+    traits: BatchTraits,
 }
 
 impl EncodeScratch {
@@ -879,11 +866,13 @@ impl EncodeScratch {
     }
 }
 
+#[derive(Clone, Copy)]
 struct BatchView<'a> {
     commands: &'a [DrawCommand],
     max_group_depth: usize,
     group_slots: &'a [dest::GroupSlot],
     opaque_cover_quad: Option<OpaqueCoverQuad>,
+    traits: &'a BatchTraits,
 }
 
 /// What a [`PipelineSet`] is compiled for: the working format, and whether
@@ -918,20 +907,31 @@ struct PipelineSet {
 }
 
 struct PreparedBatch {
-    key: PaintedDest,
-    stream_id: u64,
+    /// What the commands were built to show.
+    key: FrameKey,
+    /// The painter resources the commands name; at any other version the
+    /// batch is rebuilt.
+    resource_version: ResourceVersion,
     resources: Vec<TextureBindingKey>,
     renderers: Vec<(usize, u64)>,
-    image_revision: u64,
     commands: Vec<DrawCommand>,
     max_group_depth: usize,
     group_slots: Vec<dest::GroupSlot>,
     group_extents: Vec<GroupExtent>,
     opaque_cover_quad: Option<OpaqueCoverQuad>,
-    /// Text instances name atlas rectangles. Reusing them after the atlas has
-    /// evicted or relocated a glyph would sample whatever now owns that
-    /// rectangle, so a changed epoch forces the batch to be rebuilt.
-    text_placement_epoch: u64,
+    traits: BatchTraits,
+}
+
+impl PreparedBatch {
+    fn view(&self) -> BatchView<'_> {
+        BatchView {
+            commands: &self.commands,
+            max_group_depth: self.max_group_depth,
+            group_slots: &self.group_slots,
+            opaque_cover_quad: self.opaque_cover_quad,
+            traits: &self.traits,
+        }
+    }
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -1511,16 +1511,24 @@ impl SceneWgpuPainter {
             .targets
             .get_mut(&target_id.unwrap_or(DEFAULT_TARGET_ID))?;
         let batch = state.cache.prepared_batch.as_ref()?;
-        let stream_matches = batch.stream_id == scene.scene_stream_id()
-            && batch.key.presentation_epoch == scene.presentation_epoch()
-            && batch.key.viewport == viewport
-            && batch.key.presentation == presentation
+        // The query carries no paint options, so it asks about the batch's
+        // own: a paint with others does not reuse the batch, nor this answer.
+        let key = FrameKey::new(
+            scene,
+            TargetConfig::new(
+                presentation,
+                viewport,
+                batch.key.config.alpha,
+                batch.key.config.text_aa,
+            ),
+        );
+        let resource_version = self.core.resource_version();
+        let stream_matches = batch.key.same_stream(&key)
             && state.image_revision == self.core.image_revision
             && state.material_revision == self.core.material_revision
             && egress_of(self.core.fetch_host.as_ref())
                 == egress_of(state.bound_fetch_host.as_ref())
-            && batch.image_revision == self.core.image_revision
-            && batch.text_placement_epoch == self.core.text.placement_epoch()
+            && batch.resource_version == resource_version
             && !state.text.order_settle_due()
             && host_texture_resources_match_batch(
                 host_textures,
@@ -1540,27 +1548,19 @@ impl SceneWgpuPainter {
         }
         let detailed = damage::compute_raw_incremental_damage_detailed(
             scene,
-            batch.stream_id,
+            key.scene.stream,
             last_scene_rev,
             viewport,
-            batch.key.size,
-            &batch.commands,
-            &batch.group_slots,
+            key.config.size,
+            batch.view(),
             &state.backdrop,
             host_textures,
             last_slot_revs,
         );
         let raw_damage = detailed.raw_damage;
         state.cache.cached_frame_damage = Some(frame_plan::CachedFrameDamage {
-            stream_id: batch.stream_id,
-            instance_id: scene.instance_id(),
-            scene_damage_rev: scene.damage_revision(),
-            presentation_epoch: scene.presentation_epoch(),
-            viewport,
-            presentation,
-            dest_physical: batch.key.size,
-            image_revision: self.core.image_revision,
-            text_placement_epoch: self.core.text.placement_epoch(),
+            key,
+            resource_version,
             after_scene_rev: last_scene_rev,
             after_slot_revs: last_slot_revs.clone(),
             observed_slots: detailed.observed_slots,
@@ -1613,12 +1613,17 @@ impl SceneWgpuPainter {
         let state = self.targets.get(&target_id.unwrap_or(DEFAULT_TARGET_ID))?;
         let batch = state.cache.prepared_batch.as_ref()?;
         let _registry = host_textures?;
-        if batch.key.instance != scene.instance_id()
-            || batch.key.presentation_epoch != scene.presentation_epoch()
-            || batch.key.viewport != viewport
-            || batch.key.presentation != presentation
-            || batch.image_revision != self.core.image_revision
-            || batch.text_placement_epoch != self.core.text.placement_epoch()
+        let key = FrameKey::new(
+            scene,
+            TargetConfig::new(
+                presentation,
+                viewport,
+                batch.key.config.alpha,
+                batch.key.config.text_aa,
+            ),
+        );
+        if !batch.key.same_content(&key)
+            || batch.resource_version != self.core.resource_version()
             || state.text.order_settle_due()
         {
             return None;
@@ -1626,11 +1631,7 @@ impl SceneWgpuPainter {
         let slot_result =
             damage::collect_host_texture_damage(&batch.commands, host_textures, last_slot_revs);
         damage::snapshot_host_texture_revisions(&batch.commands, host_textures, last_slot_revs);
-        if !damage::commands_support_partial_damage(
-            &batch.commands,
-            &batch.group_slots,
-            viewport.clear,
-        ) {
+        if !batch.traits.supports_partial_damage(viewport.clear) {
             return None;
         }
         let (slot_damage, saw_host_texture) = slot_result?;
@@ -1639,9 +1640,9 @@ impl SceneWgpuPainter {
         }
         damage::propagate_backdrop_damage(
             slot_damage,
-            &batch.commands,
+            &batch.traits,
             &state.backdrop,
-            batch.key.size,
+            batch.key.config.size,
         )
     }
 
@@ -1927,7 +1928,6 @@ impl SceneWgpuPainter {
             GpuTexturePipeline::invalidate_target_image_bindings(&mut target_res.host_textures);
         }
         target_res.text.set_subpixel(&core.device, options.text_aa);
-        let instance = scene.instance_id();
         let corner_exponent = scene.corner_shape().exponent();
         let resolved = validate_scene(scene, host_textures, gpu_renderers, core.gpu.generation())?;
         if viewport.physical_size[0] == 0 || viewport.physical_size[1] == 0 {
@@ -1942,15 +1942,12 @@ impl SceneWgpuPainter {
             return Ok(PaintOutcome::default());
         }
 
-        let scale = if viewport.scale_factor.is_finite() && viewport.scale_factor > 0.0 {
-            viewport.scale_factor
-        } else {
-            1.0
-        };
-        let dest_physical = [
-            (viewport.logical_size[0] * scale).round().max(1.0) as u32,
-            (viewport.logical_size[1] * scale).round().max(1.0) as u32,
-        ];
+        let key = FrameKey::new(
+            scene,
+            TargetConfig::new(core.presentation, viewport, options.alpha, options.text_aa),
+        );
+        let scale = frame_key::paint_scale(&viewport);
+        let dest_physical = key.config.size;
         let blit_origin = [
             viewport.target_origin[0] * scale,
             viewport.target_origin[1] * scale,
@@ -1970,24 +1967,6 @@ impl SceneWgpuPainter {
             options.alpha,
             presentation_parameters,
         );
-        let painted = PaintedDest {
-            instance,
-            presentation_epoch: scene.presentation_epoch(),
-            presentation: core.presentation,
-            viewport,
-            size: dest_physical,
-            alpha: options.alpha,
-            text_aa: options.text_aa,
-        };
-        let retained_key = RetainedDestKey {
-            stream_id: scene.scene_stream_id(),
-            presentation_epoch: scene.presentation_epoch(),
-            presentation: core.presentation,
-            viewport,
-            size: dest_physical,
-            alpha: options.alpha,
-            text_aa: options.text_aa,
-        };
         let motion_live = scene
             .motion_gpu_descriptors()
             .iter()
@@ -2008,8 +1987,7 @@ impl SceneWgpuPainter {
             clear_color,
             clear,
             surface_clear,
-            painted,
-            retained_key,
+            key,
             motion_live,
             glyph_live,
             gpu_payload_live,
@@ -2074,7 +2052,6 @@ impl SceneWgpuPainter {
         frame_plan::commit_frame_cache(
             core,
             target_res,
-            scene,
             host_textures,
             &frame_params,
             prepared,
@@ -2863,32 +2840,6 @@ enum PrefixUse {
     Store(usize),
     /// Put the kept prefix back and paint only from this command index on.
     Restore(usize),
-}
-
-/// Where per-glyph presentation, which moves text alone, starts changing a
-/// frame's pixels: its first text draw, or the group that holds it. A GPU node
-/// before it draws pixels the scene does not describe, so a frame with one
-/// there keeps no prefix. So does a frame that loads the dest rather than
-/// clearing it, as its prefix then depends on what was there.
-fn prefix_split(commands: &[DrawCommand], clears: bool) -> Option<usize> {
-    if !clears {
-        return None;
-    }
-    let mut depth = 0usize;
-    let mut top = 0usize;
-    for (index, command) in commands.iter().enumerate() {
-        if depth == 0 {
-            top = index;
-        }
-        match command {
-            DrawCommand::Text { .. } => return (top > 0).then_some(top),
-            DrawCommand::HostTexture(_) | DrawCommand::Custom { .. } => return None,
-            DrawCommand::PushGroup { .. } => depth += 1,
-            DrawCommand::PopGroup => depth = depth.saturating_sub(1),
-            _ => {}
-        }
-    }
-    None
 }
 
 #[allow(clippy::too_many_arguments)]

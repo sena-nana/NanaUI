@@ -13,8 +13,8 @@ use nana_ui_runtime::TextureSlotName;
 use nana_ui_scene::{SceneRect, UiScene};
 
 use super::backdrop::{BackdropPipeline, BackdropPipelineTarget};
-use super::dest::{GroupSlot, blend_clears_outside, slot_reads_backdrop};
-use super::{DrawCommand, ScenePaintViewport};
+use super::batch_traits::BatchTraits;
+use super::{BatchView, DrawCommand, ScenePaintViewport};
 use crate::HostTextureRegistry;
 use crate::geometry::PhysicalRect;
 use crate::gpu_view::{intersect_physical, union_physical};
@@ -67,11 +67,7 @@ pub(crate) fn world_to_physical_damage(
     {
         return EMPTY_RECT;
     }
-    let scale = if viewport.scale_factor.is_finite() && viewport.scale_factor > 0.0 {
-        viewport.scale_factor
-    } else {
-        1.0
-    };
+    let scale = super::frame_key::paint_scale(&viewport);
     let lx0 = (world.x - viewport.scene_origin[0]) * scale - 1.0;
     let ly0 = (world.y - viewport.scene_origin[1]) * scale - 1.0;
     let lx1 = (world.x + world.width - viewport.scene_origin[0]) * scale + 1.0;
@@ -93,51 +89,13 @@ pub(crate) fn world_to_physical_damage(
     }
 }
 
-/// True when `commands` and `group_slots` can be soundly scissored and clipped
-/// to a partial-damage sub-rectangle without reading outside it or leaving
-/// stale destination pixels.
-pub(super) fn commands_support_partial_damage(
-    commands: &[DrawCommand],
-    group_slots: &[GroupSlot],
-    viewport_clear: bool,
-) -> bool {
-    if !viewport_clear {
-        return false;
-    }
-    if group_slots
-        .iter()
-        .any(|slot| slot_reads_backdrop(slot) || blend_clears_outside(slot.mix_blend))
-    {
-        return false;
-    }
-    let mut group_depth = 0usize;
-    for command in commands {
-        match command {
-            DrawCommand::PushGroup { .. } => {
-                group_depth = group_depth.saturating_add(1);
-            }
-            DrawCommand::PopGroup => {
-                group_depth = group_depth.saturating_sub(1);
-            }
-            DrawCommand::Custom { .. } | DrawCommand::PathMask { .. } => {
-                return false;
-            }
-            DrawCommand::Backdrop { .. } | DrawCommand::HostTexture(_) if group_depth > 0 => {
-                return false;
-            }
-            _ => {}
-        }
-    }
-    true
-}
-
 /// Expand `initial` to a fixed point over every top-level [`DrawCommand::Backdrop`]
 /// whose blur sample region overlaps the dirty area.
 ///
 /// Returns `None` if a referenced backdrop request is unavailable.
 pub(super) fn propagate_backdrop_damage(
     initial: PhysicalRect,
-    commands: &[DrawCommand],
+    traits: &BatchTraits,
     backdrop_target: &BackdropPipelineTarget,
     dest_physical: [u32; 2],
 ) -> Option<PhysicalRect> {
@@ -145,24 +103,13 @@ pub(super) fn propagate_backdrop_damage(
     if is_empty_rect(total) {
         return Some(EMPTY_RECT);
     }
-    let mut backdrop_indices = Vec::new();
-    let mut group_depth = 0usize;
-    for command in commands {
-        match command {
-            DrawCommand::PushGroup { .. } => group_depth = group_depth.saturating_add(1),
-            DrawCommand::PopGroup => group_depth = group_depth.saturating_sub(1),
-            DrawCommand::Backdrop { index } if group_depth == 0 => {
-                backdrop_indices.push(*index);
-            }
-            _ => {}
-        }
-    }
+    let backdrop_indices = &traits.top_level_backdrops;
     if backdrop_indices.is_empty() {
         return Some(total);
     }
     loop {
         let mut grew = false;
-        for &bidx in &backdrop_indices {
+        for &bidx in backdrop_indices {
             let request = BackdropPipeline::request(backdrop_target, bidx)?;
             let sample_rect = request.padded_sample_rect(dest_physical);
             let overlap = intersect_physical(total, sample_rect);
@@ -191,20 +138,19 @@ pub(super) fn propagate_backdrop_damage(
 }
 
 /// Validate, backdrop-propagate, and area-gate a candidate partial-damage rect
-/// against the active frame's draw commands.
+/// against the active frame's batch.
 pub(super) fn resolve_active_damage(
     requested: Option<PhysicalRect>,
-    commands: &[DrawCommand],
-    group_slots: &[GroupSlot],
+    traits: &BatchTraits,
     backdrop_target: &BackdropPipelineTarget,
     dest_physical: [u32; 2],
     viewport_clear: bool,
 ) -> Option<PhysicalRect> {
     let rect = requested?;
-    if !commands_support_partial_damage(commands, group_slots, viewport_clear) {
+    if !traits.supports_partial_damage(viewport_clear) {
         return None;
     }
-    let propagated = propagate_backdrop_damage(rect, commands, backdrop_target, dest_physical)?;
+    let propagated = propagate_backdrop_damage(rect, traits, backdrop_target, dest_physical)?;
     fits_partial_damage_area(propagated, dest_physical).then_some(propagated)
 }
 
@@ -324,8 +270,7 @@ pub(super) fn compute_raw_incremental_damage_detailed(
     after_scene_rev: u64,
     viewport: ScenePaintViewport,
     dest_physical: [u32; 2],
-    commands: &[DrawCommand],
-    group_slots: &[GroupSlot],
+    batch: BatchView<'_>,
     backdrop_target: &BackdropPipelineTarget,
     host_textures: Option<&HostTextureRegistry>,
     slot_revs: &HashMap<TextureSlotName, u64>,
@@ -343,8 +288,7 @@ pub(super) fn compute_raw_incremental_damage_detailed(
         scene_phys,
         viewport.clear,
         dest_physical,
-        commands,
-        group_slots,
+        batch,
         backdrop_target,
         host_textures,
         slot_revs,
@@ -362,23 +306,22 @@ pub(super) fn compute_raw_incremental_damage_from_scene_phys(
     scene_phys: PhysicalRect,
     viewport_clear: bool,
     dest_physical: [u32; 2],
-    commands: &[DrawCommand],
-    group_slots: &[GroupSlot],
+    batch: BatchView<'_>,
     backdrop_target: &BackdropPipelineTarget,
     host_textures: Option<&HostTextureRegistry>,
     slot_revs: &HashMap<TextureSlotName, u64>,
     observed: Option<&mut Vec<(TextureSlotName, u64)>>,
 ) -> Option<PhysicalRect> {
-    if !commands_support_partial_damage(commands, group_slots, viewport_clear) {
+    if !batch.traits.supports_partial_damage(viewport_clear) {
         return None;
     }
     let (slot_phys, _saw_host_texture) =
-        collect_host_texture_damage_observed(commands, host_textures, slot_revs, observed)?;
+        collect_host_texture_damage_observed(batch.commands, host_textures, slot_revs, observed)?;
     let combined = union_physical(scene_phys, slot_phys);
     if is_empty_rect(combined) {
         return Some(EMPTY_RECT);
     }
-    propagate_backdrop_damage(combined, commands, backdrop_target, dest_physical)
+    propagate_backdrop_damage(combined, batch.traits, backdrop_target, dest_physical)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -388,8 +331,7 @@ pub(super) fn compute_raw_incremental_damage(
     after_scene_rev: u64,
     viewport: ScenePaintViewport,
     dest_physical: [u32; 2],
-    commands: &[DrawCommand],
-    group_slots: &[GroupSlot],
+    batch: BatchView<'_>,
     backdrop_target: &BackdropPipelineTarget,
     host_textures: Option<&HostTextureRegistry>,
     slot_revs: &HashMap<TextureSlotName, u64>,
@@ -400,8 +342,7 @@ pub(super) fn compute_raw_incremental_damage(
         scene_phys,
         viewport.clear,
         dest_physical,
-        commands,
-        group_slots,
+        batch,
         backdrop_target,
         host_textures,
         slot_revs,

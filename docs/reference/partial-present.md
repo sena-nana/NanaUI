@@ -48,7 +48,7 @@ target\release\examples\partial-present-probe.exe caret   # 另跑 hover、still
 3. dest 整张 blit 到 surface，blit 的着色器同时做呈现转换（`ScenePresentationProfile` 的色彩空间、HDR 参数、alpha 编码）。
 4. 宿主 `present`。wgpu-hal 的 DX12 后端用 `FLIP_DISCARD` swapchain 和 `IDXGISwapChain3::Present`，没有脏矩形。
 
-场景和视口都没变（`PaintedDest` 相同、没有活动的 GPU 动画）时，第 2 步整个跳过，只做第 3 步。这正是局部重画需要的前提：**上一帧的完整画面已经保留在 dest 里**，不必依赖 swapchain 图像保留内容，也不必把呈现转换搬进局部路径。
+场景和视口都没变（帧身份 `FrameKey` 的内容相同、没有活动的 GPU 动画）时，第 2 步整个跳过，只做第 3 步。这正是局部重画需要的前提：**上一帧的完整画面已经保留在 dest 里**，不必依赖 swapchain 图像保留内容，也不必把呈现转换搬进局部路径。
 
 ## 设计：fork 一侧
 

@@ -48,7 +48,7 @@ Not measured: Vulkan, Metal, GLES; a display driven by an integrated GPU (this m
 3. The whole dest is blitted to the surface; the blit shader applies the presentation transfer (the `ScenePresentationProfile` colour space, HDR parameters, alpha encoding).
 4. The host presents. wgpu-hal's DX12 backend uses a `FLIP_DISCARD` swapchain and `IDXGISwapChain3::Present`, with no dirty rectangles.
 
-When neither scene nor viewport changed (same `PaintedDest`, no live GPU animation), step 2 is skipped and only step 3 runs. That is the precondition partial repaint needs: **the previous frame's complete image is already kept in dest**. It does not have to rely on swapchain images keeping their contents, and the presentation transfer does not have to move into a partial path.
+When neither scene nor viewport changed (the frame identity `FrameKey` has the same content, no live GPU animation), step 2 is skipped and only step 3 runs. That is the precondition partial repaint needs: **the previous frame's complete image is already kept in dest**. It does not have to rely on swapchain images keeping their contents, and the presentation transfer does not have to move into a partial path.
 
 ## Design: the fork
 

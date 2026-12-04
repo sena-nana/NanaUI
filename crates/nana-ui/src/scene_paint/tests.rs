@@ -16307,7 +16307,7 @@ fn streaming_ui_switches_to_direct_and_re_retains_when_idle() {
     assert_eq!((c4.color, c4.blit), (1, 1));
     assert_eq!(f4_pixels, direct_pixels);
 
-    // Frame 5 (still stationary at scroll 4): hits PaintedDest cache (0 scene draws, blit only).
+    // Frame 5 (still stationary at scroll 4): hits the painted-dest cache (0 scene draws, blit only).
     let (c5, w5, f5_pixels) = paint_at(&mut painter, &texture, &view, make_viewport(4.0), 64);
     assert_eq!((c5.color, c5.blit), (0, 1));
     assert_eq!(w5.gpu_upload_bytes, 0);

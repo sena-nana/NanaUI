@@ -23,20 +23,20 @@ use super::clip::{
 };
 use super::damage;
 use super::dest::{DestPassCounts, DestTarget, GroupSlot};
+use super::frame_key::{FrameKey, ResourceVersion};
 use super::host_texture::GpuTexturePipeline;
 use super::icon;
 use super::mesh::StrokeStyle;
 use super::text;
 use super::validate::{ResolvedCustomNodes, ScenePaintError};
 use super::{
-    AlphaEncoding, BLACK, BatchView, DrawCommand, EncodeOrdered, OpaqueCoverQuad, PaintedDest,
-    PainterCore, PrefixUse, PreparedBatch, RetainedDestKey, ScenePaintOptions, ScenePaintViewport,
-    ScenePresentationColorSpace, ScenePresentationParameters, TargetResources,
-    clear_color_is_extended, clip_dests_cutting, clip_dests_into, custom_paint_bounds,
-    encode_ordered, explicit_text_color, group_extents_into, mesh_affine, pack_paint_color,
-    painted_bounds, placed_points, polyline_bounds, prefix_split, push_icon, push_mesh_draw,
-    push_path_draw, push_quad, push_text_run, quad_painted_bounds, quad_paints_nothing,
-    rect_meets_target, sync_opacity_groups, wrap_drawn_with_clip_dests,
+    AlphaEncoding, BLACK, BatchView, DrawCommand, EncodeOrdered, OpaqueCoverQuad, PainterCore,
+    PrefixUse, PreparedBatch, ScenePaintOptions, ScenePaintViewport, ScenePresentationColorSpace,
+    ScenePresentationParameters, TargetResources, clear_color_is_extended, clip_dests_cutting,
+    clip_dests_into, custom_paint_bounds, encode_ordered, explicit_text_color, group_extents_into,
+    mesh_affine, pack_paint_color, painted_bounds, placed_points, polyline_bounds, push_icon,
+    push_mesh_draw, push_path_draw, push_quad, push_text_run, quad_painted_bounds,
+    quad_paints_nothing, rect_meets_target, sync_opacity_groups, wrap_drawn_with_clip_dests,
 };
 use crate::gpu_work::{GpuStageTimings, GpuWorkSink};
 use crate::scene_gpu::{SceneGpuNode, SceneGpuPrepareContext, SceneGpuRendererRegistry};
@@ -59,12 +59,12 @@ pub(super) enum BaseClearAction {
     ReplaceWithFirstHostTexture,
 }
 
-/// Retained `dest.color` base state for incremental partial-damage repaint.
+/// What `dest.color` holds, as the base for incremental partial-damage
+/// repaint: the frame it was painted for, the resources its draws named, and
+/// each host texture slot's revision then.
 pub(super) struct RetainedDestState {
-    pub(super) key: RetainedDestKey,
-    pub(super) image_revision: u64,
-    pub(super) text_placement_epoch: u64,
-    pub(super) scene_damage_rev: u64,
+    pub(super) key: FrameKey,
+    pub(super) resource_version: ResourceVersion,
     pub(super) slot_revisions: HashMap<TextureSlotName, u64>,
 }
 
@@ -72,15 +72,10 @@ pub(super) struct RetainedDestState {
 /// so [`plan_frame_execution`] does not repeat `compute_raw_incremental_damage`
 /// or `propagate_backdrop_damage` in the same frame.
 pub(super) struct CachedFrameDamage {
-    pub(super) stream_id: u64,
-    pub(super) instance_id: u64,
-    pub(super) scene_damage_rev: u64,
-    pub(super) presentation_epoch: u64,
-    pub(super) viewport: ScenePaintViewport,
-    pub(super) presentation: super::ScenePresentationProfile,
-    pub(super) dest_physical: [u32; 2],
-    pub(super) image_revision: u64,
-    pub(super) text_placement_epoch: u64,
+    /// The frame the query was answered for, under the cached batch's own
+    /// paint options.
+    pub(super) key: FrameKey,
+    pub(super) resource_version: ResourceVersion,
     pub(super) after_scene_rev: u64,
     pub(super) after_slot_revs: HashMap<TextureSlotName, u64>,
     pub(super) observed_slots: Vec<(TextureSlotName, u64)>,
@@ -92,10 +87,12 @@ pub(super) struct CachedFrameDamage {
 #[derive(Default)]
 pub(super) struct TargetFrameCache {
     pub(super) prepared_batch: Option<PreparedBatch>,
-    pub(super) painted: Option<PaintedDest>,
+    /// The frame whose finished pixels `dest.color` holds and may be blitted
+    /// again as they are.
+    pub(super) painted: Option<FrameKey>,
     pub(super) retained_dest: Option<RetainedDestState>,
     pub(super) cached_frame_damage: Option<CachedFrameDamage>,
-    pub(super) last_encoded_key: Option<PaintedDest>,
+    pub(super) last_encoded_key: Option<FrameKey>,
     pub(super) changing_frame_streak: u8,
 }
 
@@ -130,8 +127,8 @@ pub(super) struct FrameParams {
     pub(super) clear_color: [f32; 4],
     pub(super) clear: wgpu::Color,
     pub(super) surface_clear: wgpu::Color,
-    pub(super) painted: PaintedDest,
-    pub(super) retained_key: RetainedDestKey,
+    /// What this paint shows; see [`FrameKey`] for what each cache asks of it.
+    pub(super) key: FrameKey,
     pub(super) motion_live: bool,
     pub(super) glyph_live: bool,
     pub(super) gpu_payload_live: bool,
@@ -197,7 +194,12 @@ pub(super) fn try_blit_cached_dest(
     frame: &FrameParams,
     gpu_work: &GpuWorkSink,
 ) -> Option<bool> {
-    if target_res.cache.painted != Some(frame.painted) || frame.gpu_motion_live {
+    if frame.gpu_motion_live
+        || !target_res
+            .cache
+            .painted
+            .is_some_and(|painted| painted.same_content(&frame.key))
+    {
         return None;
     }
     let Some(dest) = target_res.dest.as_mut() else {
@@ -216,7 +218,7 @@ pub(super) fn try_blit_cached_dest(
     {
         return None;
     }
-    target_res.cache.last_encoded_key = Some(frame.painted);
+    target_res.cache.last_encoded_key = Some(frame.key);
     target_res.cache.changing_frame_streak = 0;
     dest.release_prefix();
     if target_res
@@ -293,11 +295,10 @@ pub(super) fn prepare_or_reuse_batch(
         .as_ref()
         .is_some_and(|batch| {
             resolved.cacheable
-            && batch.key == frame.painted
+            && batch.key.same_content(&frame.key)
             && batch.resources == resolved.resources
             && batch.renderers == resolved.renderers
-            && batch.image_revision == core.image_revision
-            && batch.text_placement_epoch == core.text.placement_epoch()
+            && batch.resource_version == core.resource_version()
             // The order is about to give back the gaps text that stopped
             // growing left (#230); only a flush does that.
             && !target_res.text.order_settle_due()
@@ -1427,6 +1428,9 @@ pub(super) fn prepare_or_reuse_batch(
         &mut scratch.group_extents,
         &mut scratch.group_extent_stack,
     );
+    scratch
+        .traits
+        .derive(&scratch.commands, &scratch.group_slots);
 
     Ok(PreparedFrameBatch {
         reused: false,
@@ -1450,27 +1454,19 @@ pub(super) fn plan_frame_execution(
 ) -> Result<FrameExecutionPlan, ScenePaintError> {
     let active_batch = active_batch_view(core, target_res.cache.prepared_batch.as_ref(), reused);
 
+    let traits = active_batch.traits;
+    let resource_version = core.resource_version();
+
     let split = if frame.glyph_live && !frame.motion_live && !frame.gpu_payload_live {
-        prefix_split(active_batch.commands, frame.viewport.clear)
+        traits.prefix_split(frame.viewport.clear)
     } else {
         None
     };
     let target_format = __framework::format_to_wgpu(core.presentation.target_format);
-    let has_external_pixels = active_batch.commands.iter().any(|command| {
-        matches!(
-            command,
-            DrawCommand::HostTexture(_) | DrawCommand::Custom { .. }
-        )
-    });
-    let has_backdrop = BackdropPipeline::needs_backdrop(&target_res.backdrop)
-        || active_batch
-            .commands
-            .iter()
-            .any(|command| matches!(command, DrawCommand::Backdrop { .. }));
-    let has_reading_blend = active_batch
-        .group_slots
-        .iter()
-        .any(super::dest::slot_reads_backdrop);
+    let has_external_pixels = traits.has_external_pixels;
+    let has_backdrop =
+        BackdropPipeline::needs_backdrop(&target_res.backdrop) || traits.has_backdrop;
+    let has_reading_blend = traits.has_reading_blend;
     let identity_linear_blit = frame.options.alpha == AlphaEncoding::Linear
         && core.format == target_format
         && !core.presentation.requires_float_working_target()
@@ -1481,14 +1477,14 @@ pub(super) fn plan_frame_execution(
 
     const DIRECT_STREAK_THRESHOLD: u8 = 2;
     match target_res.cache.last_encoded_key {
-        Some(prev) if prev == frame.painted => target_res.cache.changing_frame_streak = 0,
-        Some(prev) if prev.instance == frame.painted.instance => {
+        Some(prev) if prev.same_content(&frame.key) => target_res.cache.changing_frame_streak = 0,
+        Some(prev) if prev.scene.instance == frame.key.scene.instance => {
             target_res.cache.changing_frame_streak =
                 target_res.cache.changing_frame_streak.saturating_add(1);
         }
         _ => target_res.cache.changing_frame_streak = 0,
     }
-    target_res.cache.last_encoded_key = Some(frame.painted);
+    target_res.cache.last_encoded_key = Some(frame.key);
 
     let cached_damage = target_res.cache.cached_frame_damage.take();
     // Check whether the existing `dest.color` is a valid retained base for this
@@ -1513,46 +1509,41 @@ pub(super) fn plan_frame_execution(
             .retained_dest
             .as_ref()
             .is_some_and(|retained| {
-                retained.key == frame.retained_key
-                    && retained.image_revision == core.image_revision
-                    && retained.text_placement_epoch == core.text.placement_epoch()
+                retained.key.same_stream(&frame.key)
+                    && retained.resource_version == resource_version
             });
+    // The query was answered from the batch this frame reuses, so its key
+    // carries this frame's own paint options.
     let cached_batch_valid = reused
         && cached_damage.as_ref().is_some_and(|cached| {
-            cached.stream_id == frame.retained_key.stream_id
-                && cached.instance_id == frame.painted.instance
-                && cached.scene_damage_rev == scene.damage_revision()
-                && cached.presentation_epoch == frame.retained_key.presentation_epoch
-                && cached.viewport == frame.viewport
-                && cached.presentation == core.presentation
-                && cached.dest_physical == frame.dest_physical
-                && cached.image_revision == core.image_revision
-                && cached.text_placement_epoch == core.text.placement_epoch()
+            cached.key.same_revision(&frame.key)
+                && cached.resource_version == resource_version
                 && damage::host_texture_slots_unchanged(host_textures, &cached.observed_slots)
         });
     let retained_raw_delta =
         if retained_dest_ready && let Some(retained) = target_res.cache.retained_dest.as_ref() {
             let exact_cached = cached_damage.as_ref().filter(|cached| {
                 cached_batch_valid
-                    && cached.after_scene_rev == retained.scene_damage_rev
+                    && cached.after_scene_rev == retained.key.scene.damage_rev
                     && cached.after_slot_revs == retained.slot_revisions
             });
             if let Some(cached) = exact_cached {
                 cached.raw_damage
             } else if let Some(cached) = cached_damage.as_ref().filter(|cached| {
-                cached.stream_id == retained.key.stream_id
-                    && cached.scene_damage_rev == scene.damage_revision()
-                    && cached.viewport == frame.viewport
-                    && cached.dest_physical == frame.dest_physical
-                    && cached.after_scene_rev == retained.scene_damage_rev
+                // All `scene_phys` depends on: the stream's damage between the
+                // two revisions, mapped through this viewport onto this dest.
+                cached.key.scene.stream == retained.key.scene.stream
+                    && cached.key.scene.damage_rev == frame.key.scene.damage_rev
+                    && cached.key.config.viewport == frame.viewport
+                    && cached.key.config.size == frame.dest_physical
+                    && cached.after_scene_rev == retained.key.scene.damage_rev
             }) {
                 cached.scene_phys.and_then(|scene_phys| {
                     damage::compute_raw_incremental_damage_from_scene_phys(
                         scene_phys,
                         frame.viewport.clear,
                         frame.dest_physical,
-                        active_batch.commands,
-                        active_batch.group_slots,
+                        active_batch,
                         &target_res.backdrop,
                         host_textures,
                         &retained.slot_revisions,
@@ -1562,12 +1553,11 @@ pub(super) fn plan_frame_execution(
             } else {
                 damage::compute_raw_incremental_damage(
                     scene,
-                    retained.key.stream_id,
-                    retained.scene_damage_rev,
+                    retained.key.scene.stream,
+                    retained.key.scene.damage_rev,
                     frame.viewport,
                     frame.dest_physical,
-                    active_batch.commands,
-                    active_batch.group_slots,
+                    active_batch,
                     &target_res.backdrop,
                     host_textures,
                     &retained.slot_revisions,
@@ -1687,8 +1677,7 @@ pub(super) fn plan_frame_execution(
             } else {
                 damage::resolve_active_damage(
                     frame.options.damage,
-                    active_batch.commands,
-                    active_batch.group_slots,
+                    traits,
                     &target_res.backdrop,
                     frame.dest_physical,
                     frame.viewport.clear,
@@ -1726,8 +1715,7 @@ pub(super) fn plan_frame_execution(
                             } else {
                                 damage::resolve_active_damage(
                                     Some(req),
-                                    active_batch.commands,
-                                    active_batch.group_slots,
+                                    traits,
                                     &target_res.backdrop,
                                     frame.dest_physical,
                                     frame.viewport.clear,
@@ -1736,7 +1724,7 @@ pub(super) fn plan_frame_execution(
                             let blit_dmg = dest_dmg.filter(|&dd| rect_contains(clamped, dd));
                             (dest_dmg, blit_dmg)
                         } else {
-                            // `raw` was already validated by `commands_support_partial_damage`
+                            // `raw` was already validated by `supports_partial_damage`
                             // and `propagate_backdrop_damage` on `active_batch`.
                             let dest_dmg = retained_small_damage;
                             let blit_dmg = dest_dmg
@@ -1747,7 +1735,7 @@ pub(super) fn plan_frame_execution(
                                     } else {
                                         damage::propagate_backdrop_damage(
                                             crate::gpu_view::union_physical(dd, req),
-                                            active_batch.commands,
+                                            traits,
                                             &target_res.backdrop,
                                             frame.dest_physical,
                                         )
@@ -2030,7 +2018,6 @@ pub(super) fn encode_frame(
 pub(super) fn commit_frame_cache(
     core: &mut PainterCore,
     target_res: &mut TargetResources,
-    scene: &UiScene,
     host_textures: Option<&HostTextureRegistry>,
     frame: &FrameParams,
     prepared: PreparedFrameBatch,
@@ -2064,36 +2051,36 @@ pub(super) fn commit_frame_cache(
     target_res.cache.painted = (plan.routing == SurfaceRouting::Retained
         && !plan.has_external_pixels
         && !frame.gpu_motion_live)
-        .then_some(frame.painted);
+        .then_some(frame.key);
+    // Read after the build: placing this batch's glyphs may have moved it.
+    let resource_version = core.resource_version();
     if !prepared.reused && resolved.cacheable {
         let scratch = &mut core.encode_scratch;
         let slot = target_res
             .cache
             .prepared_batch
             .get_or_insert_with(|| PreparedBatch {
-                key: frame.painted,
-                stream_id: frame.retained_key.stream_id,
+                key: frame.key,
+                resource_version,
                 resources: Vec::new(),
                 renderers: Vec::new(),
-                image_revision: core.image_revision,
                 commands: Vec::new(),
                 max_group_depth: 0,
                 group_slots: Vec::new(),
                 group_extents: Vec::new(),
                 opaque_cover_quad: None,
-                text_placement_epoch: 0,
+                traits: Default::default(),
             });
-        slot.key = frame.painted;
-        slot.stream_id = frame.retained_key.stream_id;
+        slot.key = frame.key;
+        slot.resource_version = resource_version;
         slot.resources = resolved.resources;
         slot.renderers = resolved.renderers;
-        slot.image_revision = core.image_revision;
         std::mem::swap(&mut slot.commands, &mut scratch.commands);
         slot.max_group_depth = scratch.max_group_depth;
         std::mem::swap(&mut slot.group_slots, &mut scratch.group_slots);
         std::mem::swap(&mut slot.group_extents, &mut scratch.group_extents);
         slot.opaque_cover_quad = scratch.opaque_cover_quad;
-        slot.text_placement_epoch = core.text.placement_epoch();
+        std::mem::swap(&mut slot.traits, &mut scratch.traits);
     }
     if plan.routing == SurfaceRouting::Retained && !frame.gpu_motion_live {
         let active_commands: &[DrawCommand] = if prepared.reused || resolved.cacheable {
@@ -2117,10 +2104,8 @@ pub(super) fn commit_frame_cache(
             &mut slot_revisions,
         );
         target_res.cache.retained_dest = Some(RetainedDestState {
-            key: frame.retained_key,
-            image_revision: core.image_revision,
-            text_placement_epoch: core.text.placement_epoch(),
-            scene_damage_rev: scene.damage_revision(),
+            key: frame.key,
+            resource_version,
             slot_revisions,
         });
     } else {
@@ -2134,19 +2119,14 @@ fn active_batch_view<'a>(
     reused: bool,
 ) -> BatchView<'a> {
     if reused {
-        let cached = prepared_batch.expect("checked reused above");
-        BatchView {
-            commands: &cached.commands,
-            max_group_depth: cached.max_group_depth,
-            group_slots: &cached.group_slots,
-            opaque_cover_quad: cached.opaque_cover_quad,
-        }
+        prepared_batch.expect("checked reused above").view()
     } else {
         BatchView {
             commands: &core.encode_scratch.commands,
             max_group_depth: core.encode_scratch.max_group_depth,
             group_slots: &core.encode_scratch.group_slots,
             opaque_cover_quad: core.encode_scratch.opaque_cover_quad,
+            traits: &core.encode_scratch.traits,
         }
     }
 }

@@ -484,12 +484,10 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
             .get(&id)
             .map_or(0, |host| host.surface.configure_generation());
         let scene_key = super::damage::DamageSceneKey {
-            scene_stream_id: scene.scene_stream_id(),
-            presentation_epoch: scene.presentation_epoch(),
-            viewport,
-            profile,
-            alpha,
-            text_aa,
+            frame: crate::scene_paint::frame_key::FrameKey::new(
+                scene.as_ref(),
+                crate::scene_paint::frame_key::TargetConfig::new(profile, viewport, alpha, text_aa),
+            ),
             parameters: presentation_parameters,
         };
         let damage_plan = {
