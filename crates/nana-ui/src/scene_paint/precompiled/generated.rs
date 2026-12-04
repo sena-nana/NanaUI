@@ -32,12 +32,12 @@ pub(in crate::scene_paint) const MESH: Family = Family {
         Stage {
             entry: "path_fs_main",
             constants: &[],
-            dxil: include_bytes!("mesh.path_fs_main.PATH_SAMPLES1.dxil"),
+            dxil: include_bytes!("mesh.path_fs_main.dxil"),
         },
         Stage {
             entry: "path_keep_fs_main",
             constants: &[],
-            dxil: include_bytes!("mesh.path_keep_fs_main.PATH_SAMPLES1.dxil"),
+            dxil: include_bytes!("mesh.path_keep_fs_main.dxil"),
         },
         Stage {
             entry: "path_vs_main",

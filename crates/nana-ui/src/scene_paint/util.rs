@@ -13,6 +13,10 @@ pub(super) struct IdleDecay {
 }
 
 impl IdleDecay {
+    pub(super) const fn elapsed(&self) -> u32 {
+        self.frames
+    }
+
     pub(super) fn reset(&mut self) {
         self.frames = 0;
     }
@@ -53,26 +57,46 @@ impl<const N: usize> ShadowUniform<N> {
         }
     }
 
+    pub(super) fn buffer(&self) -> &ManagedBuffer {
+        &self.buffer
+    }
+
     pub(super) fn as_entire_binding(&self) -> wgpu::BindingResource<'_> {
         self.buffer.as_entire_binding()
     }
 
-    /// Upload `bytes` only when the buffer has never been written or its bytes
-    /// differ from the last uploaded shadow copy.
+    pub(super) fn mark_dirty(&mut self) {
+        self.dirty = true;
+    }
+
+    /// Upload `bytes` only when the buffer has never been written, was marked
+    /// dirty, or its bytes differ from the last uploaded shadow copy.
     pub(super) fn write_if_changed(
         &mut self,
         queue: &wgpu::Queue,
         gpu_work: Option<&crate::gpu_work::GpuWorkSink>,
         bytes: &[u8; N],
     ) -> bool {
+        self.write_if_changed_with(bytes, |buffer, payload| {
+            if let Some(work) = gpu_work {
+                work.write_buffer(queue, buffer, 0, payload);
+            } else {
+                queue.write_buffer(buffer, 0, payload);
+            }
+        })
+    }
+
+    /// Custom-writer variant of [`Self::write_if_changed`] for ordered frame
+    /// writers that stage uploads into an encoder instead of `queue`.
+    pub(super) fn write_if_changed_with(
+        &mut self,
+        bytes: &[u8; N],
+        write: impl FnOnce(&wgpu::Buffer, &[u8; N]),
+    ) -> bool {
         if !self.dirty && &self.shadow == bytes {
             return false;
         }
-        if let Some(work) = gpu_work {
-            work.write_buffer(queue, &self.buffer, 0, bytes);
-        } else {
-            queue.write_buffer(&self.buffer, 0, bytes);
-        }
+        write(&self.buffer, bytes);
         self.shadow = *bytes;
         self.dirty = false;
         true

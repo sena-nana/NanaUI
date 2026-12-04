@@ -1091,7 +1091,13 @@ mod tests {
             ),
             ("group", Program::joined("group", &[COLOR, MOTION, LAYER])),
             ("blit", Program::new("blit", BLIT)),
-            ("motion", Program::new("motion", MOTION)),
+            (
+                "motion_eval",
+                Program::joined(
+                    "motion_eval",
+                    &[MOTION, include_str!("shader/motion_eval.wgsl")],
+                ),
+            ),
             (
                 "backdrop composite",
                 Program::joined(
@@ -1477,9 +1483,10 @@ mod tests {
                     },
                 ],
             });
+            let motion_layout = super::super::motion::motion_bind_layout_for_policy(&device, None);
             let pipe_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                 label: Some("wgsl.fallback.group.pipeline"),
-                bind_group_layouts: &[Some(&layout)],
+                bind_group_layouts: &[Some(&layout), Some(&motion_layout)],
                 immediate_size: 0,
             });
             let group_build = |vs: &wgpu::ShaderModule,

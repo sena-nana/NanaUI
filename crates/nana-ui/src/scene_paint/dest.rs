@@ -1,6 +1,7 @@
 //! Dest-local single-sampled color target, group layers, and presentation blits.
 
 use std::num::NonZeroU64;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use nana_gpu::{LogicalBinding, LogicalBindingType, ResourceTable, ShaderStage};
 
@@ -243,17 +244,6 @@ impl GroupSlot {
     }
 }
 
-fn pack_polygon(polygon: &[[f32; 2]; 8], count: u8) -> [[f32; 4]; 4] {
-    let mut packed = [[0.0; 4]; 4];
-    for (index, point) in polygon.iter().enumerate().take(count.min(8) as usize) {
-        let slot = index / 2;
-        let component = (index % 2) * 2;
-        packed[slot][component] = point[0];
-        packed[slot][component + 1] = point[1];
-    }
-    packed
-}
-
 fn pack_group_slot(slot: &GroupSlot, corner_exponent: f32) -> [u8; GROUP_UNIFORM_SIZE as usize] {
     let mut bytes = [0u8; GROUP_UNIFORM_SIZE as usize];
     let fields = [
@@ -277,7 +267,7 @@ fn pack_group_slot(slot: &GroupSlot, corner_exponent: f32) -> [u8; GROUP_UNIFORM
         bytes[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
     }
     bytes[60..64].copy_from_slice(&(slot.clip.polygon_count as u32).to_le_bytes());
-    let polys = pack_polygon(&slot.clip.polygon, slot.clip.polygon_count);
+    let polys = super::clip::pack_polygon(&slot.clip.polygon, slot.clip.polygon_count);
     for (index, poly) in polys.iter().enumerate() {
         let base = 64 + index * 16;
         for (component, value) in poly.iter().enumerate() {
@@ -444,47 +434,31 @@ pub(super) fn try_reading_blend_pipeline(
     format: wgpu::TextureFormat,
     policy: &nana_gpu::GpuDeviceState,
 ) -> Result<(wgpu::BindGroupLayout, wgpu::RenderPipeline), super::validate::ScenePaintError> {
-    let group_blend_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-        label: Some("nana-ui.scene.group.blend.layout"),
-        entries: &[
-            wgpu::BindGroupLayoutEntry {
-                binding: 0,
-                visibility: wgpu::ShaderStages::FRAGMENT,
-                ty: wgpu::BindingType::Texture {
-                    sample_type: wgpu::TextureSampleType::Float { filterable: true },
-                    view_dimension: wgpu::TextureViewDimension::D2,
-                    multisampled: false,
-                },
-                count: None,
-            },
-            wgpu::BindGroupLayoutEntry {
-                binding: 1,
-                visibility: wgpu::ShaderStages::FRAGMENT,
-                ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
-                count: None,
-            },
-            wgpu::BindGroupLayoutEntry {
-                binding: 2,
-                visibility: wgpu::ShaderStages::FRAGMENT,
-                ty: wgpu::BindingType::Buffer {
-                    ty: wgpu::BufferBindingType::Uniform,
-                    has_dynamic_offset: true,
-                    min_binding_size: NonZeroU64::new(GROUP_UNIFORM_SIZE),
-                },
-                count: None,
-            },
-            wgpu::BindGroupLayoutEntry {
-                binding: 3,
-                visibility: wgpu::ShaderStages::FRAGMENT,
-                ty: wgpu::BindingType::Texture {
-                    sample_type: wgpu::TextureSampleType::Float { filterable: true },
-                    view_dimension: wgpu::TextureViewDimension::D2,
-                    multisampled: false,
-                },
-                count: None,
-            },
-        ],
-    });
+    let group_blend_table = ResourceTable::new(vec![
+        LogicalBinding::new(
+            0,
+            LogicalBindingType::SampledTexture,
+            &[ShaderStage::Fragment],
+        ),
+        LogicalBinding::new(1, LogicalBindingType::Sampler, &[ShaderStage::Fragment]),
+        LogicalBinding::new(
+            2,
+            LogicalBindingType::DynamicBufferSlice,
+            &[ShaderStage::Fragment],
+        )
+        .min_size(GROUP_UNIFORM_SIZE),
+        LogicalBinding::new(
+            3,
+            LogicalBindingType::SampledTexture,
+            &[ShaderStage::Fragment],
+        ),
+    ])
+    .expect("dest group blend logical table is valid")
+    .for_generation(policy.generation());
+    let group_blend_logical =
+        nana_gpu::__framework::logical_layout(device, policy.generation(), &group_blend_table)
+            .expect("dest group blend logical layout matches the device");
+    let group_blend_layout = nana_gpu::__framework::resource_layout(&group_blend_logical).clone();
     let group_blend_shader = super::wgsl::program_joined!(
         "nana-ui.scene.group.blend.shader",
         [
@@ -684,35 +658,23 @@ fn create_color_attachment(
     }
 }
 
+static NEXT_DEST_PIPELINES_ID: AtomicU64 = AtomicU64::new(1);
+static NEXT_DEST_COLOR_EPOCH: AtomicU64 = AtomicU64::new(1);
+
 pub(super) struct DestTarget {
     pub width: u32,
     pub height: u32,
     format: wgpu::TextureFormat,
     target_format: wgpu::TextureFormat,
     presentation: ScenePresentationProfile,
+    pipelines_id: u64,
     color: Option<ColorAttachment>,
+    color_epoch: u64,
     color_idle: IdleDecay,
-    blit_bind_layout: wgpu::BindGroupLayout,
-    blit_sampler: wgpu::Sampler,
-    blit_pipeline: wgpu::RenderPipeline,
-    /// The blit that stores encoded-premultiplied pixels for compositor
-    /// surfaces (see [`AlphaEncoding::Gamma`]). Wide-gamut profiles use their
-    /// presentation-aware entry point here as well.
-    blit_gamma_pipeline: Option<wgpu::RenderPipeline>,
-    blit_presentation_pipeline: Option<wgpu::RenderPipeline>,
-    /// Replacement variants used when the destination attachment was
-    /// cleared for this scene. The scene target already contains its clear
-    /// colour, so blending it over the same surface clear would apply alpha
-    /// twice (and make a 25% clear become 44%).
-    blit_clear_pipeline: wgpu::RenderPipeline,
-    blit_clear_gamma_pipeline: Option<wgpu::RenderPipeline>,
-    blit_clear_presentation_pipeline: Option<wgpu::RenderPipeline>,
+    sampler: wgpu::Sampler,
     presentation_uniforms: ShadowUniform<16>,
     group_layers: Vec<GroupLayer>,
     group_idle: IdleDecay,
-    group_pipeline: wgpu::RenderPipeline,
-    group_pipeline_multiply: wgpu::RenderPipeline,
-    group_pipeline_screen: wgpu::RenderPipeline,
     /// CSS blend modes past multiply and screen: read a copy of the parent
     /// target and replace it with the blended result.
     /// Its bind group layout and pipeline, and the parent target, copied
@@ -720,15 +682,12 @@ pub(super) struct DestTarget {
     /// that has such a group.
     reading_blend: Option<ReadingBlend>,
     reading_blend_idle: IdleDecay,
-    group_bind_layout: wgpu::BindGroupLayout,
-    group_sampler: wgpu::Sampler,
     group_uniforms: ManagedBuffer,
     group_uniform_slots: u64,
     group_uniform_bytes: Vec<[u8; GROUP_UNIFORM_SIZE as usize]>,
     group_uniform_idle: IdleDecay,
     slot_blend: Vec<u32>,
     policy: nana_gpu::GpuDeviceState,
-    dummy_motion: wgpu::BindGroup,
     /// Kept only while per-glyph presentation plays.
     prefix: Option<PrefixSnapshot>,
 }
@@ -751,6 +710,7 @@ struct ClearRectResource {
 /// first frame, a window's first, has none of them to compile.
 #[derive(Clone)]
 pub(super) struct DestPipelines {
+    id: u64,
     format: wgpu::TextureFormat,
     target_format: wgpu::TextureFormat,
     presentation: ScenePresentationProfile,
@@ -1105,6 +1065,7 @@ impl DestPipelines {
         let group_pipeline_screen =
             make_group(5, blend_screen(), "nana-ui.scene.group.pipeline.screen")?;
         Ok(Self {
+            id: NEXT_DEST_PIPELINES_ID.fetch_add(1, Ordering::Relaxed),
             format,
             target_format,
             presentation,
@@ -1273,102 +1234,71 @@ impl DestPipelines {
 
 impl DestTarget {
     #[allow(clippy::too_many_arguments)]
-    /// `built` is the painter's own [`DestPipelines`], used when they are
-    /// for this target's formats.
     #[cfg(test)]
     pub(super) fn ensure(
         current: &mut Option<Self>,
-        built: Option<&DestPipelines>,
+        built: &DestPipelines,
         device: &wgpu::Device,
-        format: wgpu::TextureFormat,
-        target_format: wgpu::TextureFormat,
-        presentation: ScenePresentationProfile,
         width: u32,
         height: u32,
         want_color: bool,
         policy: &nana_gpu::GpuDeviceState,
     ) {
-        Self::try_ensure(
-            current,
-            built,
-            device,
-            format,
-            target_format,
-            presentation,
-            width,
-            height,
-            want_color,
-            policy,
-        )
-        .expect("dest target test build");
+        Self::try_ensure(current, built, device, width, height, want_color, policy);
     }
 
     #[allow(clippy::too_many_arguments)]
-    /// `built` is the painter's own [`DestPipelines`], used when they are
-    /// for this target's formats.
     pub(super) fn try_ensure(
         current: &mut Option<Self>,
-        built: Option<&DestPipelines>,
+        built: &DestPipelines,
         device: &wgpu::Device,
-        format: wgpu::TextureFormat,
-        target_format: wgpu::TextureFormat,
-        presentation: ScenePresentationProfile,
         width: u32,
         height: u32,
         want_color: bool,
         policy: &nana_gpu::GpuDeviceState,
-    ) -> Result<(), super::validate::ScenePaintError> {
+    ) {
         if let Some(target) = current.as_mut()
             && target.width == width
             && target.height == height
-            && target.format == format
-            && target.target_format == target_format
-            && target.presentation == presentation
+            && target.pipelines_id == built.id
+            && target.format == built.format
+            && target.target_format == built.target_format
+            && target.presentation == built.presentation
         {
             if want_color {
                 if target.color.is_none() {
                     target.color = Some(create_color_attachment(
                         device,
-                        &target.blit_bind_layout,
-                        &target.blit_sampler,
+                        &built.bind_layout,
+                        &target.sampler,
                         &target.presentation_uniforms,
-                        format,
+                        built.format,
                         width.max(1),
                         height.max(1),
                     ));
+                    target.color_epoch = NEXT_DEST_COLOR_EPOCH.fetch_add(1, Ordering::Relaxed);
                 }
                 target.color_idle.reset();
             } else {
                 target.trim_idle_color();
             }
-            return Ok(());
+            return;
         }
-        *current = Some(Self::try_new(
-            built,
-            device,
-            format,
-            target_format,
-            presentation,
-            width,
-            height,
-            want_color,
-            policy,
-        )?);
-        Ok(())
+        let next_epoch = NEXT_DEST_COLOR_EPOCH.fetch_add(1, Ordering::Relaxed);
+        *current = Some(Self::new_with(
+            built, device, width, height, want_color, policy, next_epoch,
+        ));
     }
 
-    #[allow(clippy::too_many_arguments)]
-    fn try_new(
-        built: Option<&DestPipelines>,
+    fn new_with(
+        built: &DestPipelines,
         device: &wgpu::Device,
-        format: wgpu::TextureFormat,
-        target_format: wgpu::TextureFormat,
-        presentation: ScenePresentationProfile,
         width: u32,
         height: u32,
         want_color: bool,
         policy: &nana_gpu::GpuDeviceState,
-    ) -> Result<Self, super::validate::ScenePaintError> {
+        color_epoch: u64,
+    ) -> Self {
         let width = width.max(1);
         let height = height.max(1);
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
@@ -1377,48 +1307,18 @@ impl DestTarget {
             min_filter: wgpu::FilterMode::Linear,
             ..wgpu::SamplerDescriptor::default()
         });
-        let DestPipelines {
-            bind_layout,
-            blit_pipeline,
-            blit_gamma_pipeline,
-            blit_presentation_pipeline,
-            blit_clear_pipeline,
-            blit_clear_gamma_pipeline,
-            blit_clear_presentation_pipeline,
-            group_bind_layout,
-            group_pipeline,
-            group_pipeline_multiply,
-            group_pipeline_screen,
-            ..
-        } = match built
-            .filter(|built| {
-                built.format == format
-                    && built.target_format == target_format
-                    && built.presentation == presentation
-            })
-            .cloned()
-        {
-            Some(built) => built,
-            None => DestPipelines::try_new(device, format, target_format, presentation, policy)?,
-        };
         let presentation_uniforms =
             ShadowUniform::<16>::new(device, "nana-ui.scene.dest.presentation.uniforms");
         let color = want_color.then(|| {
             create_color_attachment(
                 device,
-                &bind_layout,
+                &built.bind_layout,
                 &sampler,
                 &presentation_uniforms,
-                format,
+                built.format,
                 width,
                 height,
             )
-        });
-        let group_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
-            label: Some("nana-ui.scene.group.sampler"),
-            mag_filter: wgpu::FilterMode::Linear,
-            min_filter: wgpu::FilterMode::Linear,
-            ..wgpu::SamplerDescriptor::default()
         });
         let group_uniforms = ManagedBuffer::new(device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("nana-ui.scene.group.uniforms"),
@@ -1426,52 +1326,36 @@ impl DestTarget {
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         }));
-        let motion_layout = super::motion::motion_bind_layout_for_policy(device, Some(policy));
-        let dummy_motion =
-            super::motion::dummy_motion_bind_group(device, &motion_layout, "nana-ui.scene.group");
-        Ok(Self {
+        Self {
             width,
             height,
-            format,
-            target_format,
-            presentation,
+            format: built.format,
+            target_format: built.target_format,
+            presentation: built.presentation,
+            pipelines_id: built.id,
             color,
+            color_epoch,
             color_idle: IdleDecay::default(),
-            blit_bind_layout: bind_layout,
-            blit_sampler: sampler,
-            blit_pipeline,
-            blit_gamma_pipeline,
-            blit_presentation_pipeline,
-            blit_clear_pipeline,
-            blit_clear_gamma_pipeline,
-            blit_clear_presentation_pipeline,
+            sampler,
             presentation_uniforms,
             group_layers: Vec::new(),
             group_idle: IdleDecay::default(),
-            group_pipeline,
-            group_pipeline_multiply,
-            group_pipeline_screen,
             reading_blend: None,
             reading_blend_idle: IdleDecay::default(),
-            group_bind_layout,
-            group_sampler,
             group_uniforms,
             group_uniform_slots: GROUP_UNIFORM_SLOTS,
             group_uniform_bytes: Vec::new(),
             group_uniform_idle: IdleDecay::default(),
             slot_blend: Vec::new(),
             policy: policy.clone(),
-            dummy_motion,
             prefix: None,
-        })
+        }
     }
 
     /// Whether this target blits and composites with `pipelines`.
     #[cfg(test)]
     pub(super) fn draws_with(&self, pipelines: &DestPipelines) -> bool {
-        self.blit_pipeline == pipelines.blit_pipeline
-            && self.blit_clear_pipeline == pipelines.blit_clear_pipeline
-            && self.group_pipeline == pipelines.group_pipeline
+        self.pipelines_id == pipelines.id
     }
 
     #[cfg(test)]
@@ -1499,11 +1383,16 @@ impl DestTarget {
         if self.color.is_some() {
             if self.color_idle.tick() {
                 self.color = None;
+                self.color_epoch = NEXT_DEST_COLOR_EPOCH.fetch_add(1, Ordering::Relaxed);
                 self.prefix = None;
             }
         } else {
             self.color_idle.reset();
         }
+    }
+
+    pub(super) fn color_epoch(&self) -> u64 {
+        self.color_epoch
     }
 
     pub(super) fn color_view(&self) -> &wgpu::TextureView {
@@ -1630,8 +1519,10 @@ impl DestTarget {
         &self.group_layers[layer].view
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn try_prepare_groups(
         &mut self,
+        pipelines: &DestPipelines,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         layers: usize,
@@ -1640,11 +1531,11 @@ impl DestTarget {
         gpu_work: Option<&crate::gpu_work::GpuWorkSink>,
     ) -> Result<(), super::validate::ScenePaintError> {
         while self.group_layers.len() < layers {
-            self.push_group_layer(device);
+            self.push_group_layer(pipelines, device);
         }
         let needed = (slots.len() as u64).max(1);
         if needed > self.group_uniform_slots {
-            self.resize_group_uniforms(device, needed, gpu_work);
+            self.resize_group_uniforms(pipelines, device, needed, gpu_work);
         }
         for (index, slot) in slots.iter().enumerate() {
             let bytes = pack_group_slot(slot, corner_exponent);
@@ -1672,12 +1563,20 @@ impl DestTarget {
         if has_reading_blend {
             self.try_prepare_reading_blends(device)?;
         }
-        self.trim_idle_groups(device, layers, slots.len(), has_reading_blend, gpu_work);
+        self.trim_idle_groups(
+            pipelines,
+            device,
+            layers,
+            slots.len(),
+            has_reading_blend,
+            gpu_work,
+        );
         Ok(())
     }
 
     pub(super) fn trim_idle_groups(
         &mut self,
+        pipelines: &DestPipelines,
         device: &wgpu::Device,
         active_layers: usize,
         active_slots: usize,
@@ -1713,7 +1612,7 @@ impl DestTarget {
             && target_slots * 2 <= self.group_uniform_slots
         {
             if self.group_uniform_idle.tick() {
-                self.resize_group_uniforms(device, target_slots, gpu_work);
+                self.resize_group_uniforms(pipelines, device, target_slots, gpu_work);
             }
         } else {
             self.group_uniform_idle.reset();
@@ -1758,7 +1657,7 @@ impl DestTarget {
                 layer.blend_bind_group = Some(group_blend_bind_group(
                     device,
                     &reading.layout,
-                    &self.group_sampler,
+                    &self.sampler,
                     &self.group_uniforms,
                     &layer.view,
                     &reading.backdrop_view,
@@ -1828,6 +1727,7 @@ impl DestTarget {
 
     fn resize_group_uniforms(
         &mut self,
+        pipelines: &DestPipelines,
         device: &wgpu::Device,
         slots: u64,
         gpu_work: Option<&crate::gpu_work::GpuWorkSink>,
@@ -1863,8 +1763,8 @@ impl DestTarget {
             .map(|layer| {
                 group_layer_bind_group(
                     device,
-                    &self.group_bind_layout,
-                    &self.group_sampler,
+                    &pipelines.group_bind_layout,
+                    &self.sampler,
                     &self.group_uniforms,
                     &layer.view,
                 )
@@ -1876,7 +1776,7 @@ impl DestTarget {
         }
     }
 
-    fn push_group_layer(&mut self, device: &wgpu::Device) {
+    fn push_group_layer(&mut self, pipelines: &DestPipelines, device: &wgpu::Device) {
         let texture = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("nana-ui.scene.group.color"),
             size: wgpu::Extent3d {
@@ -1896,8 +1796,8 @@ impl DestTarget {
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
         let bind_group = group_layer_bind_group(
             device,
-            &self.group_bind_layout,
-            &self.group_sampler,
+            &pipelines.group_bind_layout,
+            &self.sampler,
             &self.group_uniforms,
             &view,
         );
@@ -1937,10 +1837,11 @@ impl DestTarget {
 
     pub(super) fn composite_group(
         &self,
+        pipelines: &DestPipelines,
         pass: &mut wgpu::RenderPass<'_>,
         layer: usize,
         slot: u32,
-        motion: Option<&wgpu::BindGroup>,
+        motion: &wgpu::BindGroup,
         gpu_work: Option<&crate::gpu_work::GpuWorkSink>,
     ) {
         let max_slot = self.group_uniform_slots.saturating_sub(1) as u32;
@@ -1956,11 +1857,11 @@ impl DestTarget {
                 .zip(self.reading_blend.as_ref()),
         ) {
             (1, _) => {
-                pass.set_pipeline(&self.group_pipeline_multiply);
+                pass.set_pipeline(&pipelines.group_pipeline_multiply);
                 pass.set_bind_group(0, &group.bind_group, &[offset]);
             }
             (2, _) => {
-                pass.set_pipeline(&self.group_pipeline_screen);
+                pass.set_pipeline(&pipelines.group_pipeline_screen);
                 pass.set_bind_group(0, &group.bind_group, &[offset]);
             }
             (blend, Some((blend_bind_group, reading))) if blend >= FIRST_READING_BLEND => {
@@ -1968,11 +1869,11 @@ impl DestTarget {
                 pass.set_bind_group(0, blend_bind_group, &[offset]);
             }
             _ => {
-                pass.set_pipeline(&self.group_pipeline);
+                pass.set_pipeline(&pipelines.group_pipeline);
                 pass.set_bind_group(0, &group.bind_group, &[offset]);
             }
         }
-        pass.set_bind_group(1, motion.unwrap_or(&self.dummy_motion), &[]);
+        pass.set_bind_group(1, motion, &[]);
         pass.draw(0..3, 0..1);
         if let Some(work) = gpu_work {
             work.record_draw_batch();
@@ -2008,6 +1909,7 @@ impl DestTarget {
     #[allow(clippy::too_many_arguments)]
     pub(super) fn blit(
         &self,
+        pipelines: &DestPipelines,
         encoder: &mut wgpu::CommandEncoder,
         target: &wgpu::TextureView,
         dest_x: f32,
@@ -2087,15 +1989,15 @@ impl DestTarget {
             pass.set_scissor_rect(rect.x, rect.y, rect.width, rect.height);
         }
         let pipeline = match (encoding, use_replace_pipeline) {
-            (AlphaEncoding::Gamma, true) => self.blit_clear_gamma_pipeline.as_ref(),
-            (AlphaEncoding::Linear, true) => self.blit_clear_presentation_pipeline.as_ref(),
-            (AlphaEncoding::Gamma, false) => self.blit_gamma_pipeline.as_ref(),
-            (AlphaEncoding::Linear, false) => self.blit_presentation_pipeline.as_ref(),
+            (AlphaEncoding::Gamma, true) => pipelines.blit_clear_gamma_pipeline.as_ref(),
+            (AlphaEncoding::Linear, true) => pipelines.blit_clear_presentation_pipeline.as_ref(),
+            (AlphaEncoding::Gamma, false) => pipelines.blit_gamma_pipeline.as_ref(),
+            (AlphaEncoding::Linear, false) => pipelines.blit_presentation_pipeline.as_ref(),
         };
         let fallback = if use_replace_pipeline {
-            &self.blit_clear_pipeline
+            &pipelines.blit_clear_pipeline
         } else {
-            &self.blit_pipeline
+            &pipelines.blit_pipeline
         };
         pass.set_pipeline(pipeline.unwrap_or(fallback));
         pass.set_bind_group(
@@ -2128,28 +2030,18 @@ mod lifecycle_tests {
         let profile = ScenePresentationProfile::sdr(GpuTextureFormat::BGRA8_UNORM_SRGB);
         let format = __framework::format_to_wgpu(profile.working_format());
         let output = wgpu::TextureFormat::Bgra8UnormSrgb;
+        let pipelines = DestPipelines::try_new(device, format, output, profile, gpu.policy())
+            .expect("dest pipelines");
         let mut current = None;
         let ensure = |current: &mut Option<DestTarget>, width| {
-            DestTarget::ensure(
-                current,
-                None,
-                device,
-                format,
-                output,
-                profile,
-                width,
-                48,
-                true,
-                gpu.policy(),
-            );
+            DestTarget::ensure(current, &pipelines, device, width, 48, true, gpu.policy());
         };
         ensure(&mut current, 64);
         let target = current.as_ref().unwrap();
         let attachment = target.color.as_ref().unwrap();
         let color = attachment.texture.clone();
         let binding = attachment.blit_bind_group.clone();
-        let pipeline = target.blit_pipeline.clone();
-        let group = target.group_pipeline.clone();
+        assert!(target.draws_with(&pipelines));
         ensure(&mut current, 64);
         let target = current.as_ref().unwrap();
         let attachment = target.color.as_ref().unwrap();
@@ -2158,7 +2050,7 @@ mod lifecycle_tests {
             "same-size ensure must preserve the color attachment"
         );
         assert_eq!(attachment.blit_bind_group, binding);
-        assert_eq!(target.blit_pipeline, pipeline);
+        assert!(target.draws_with(&pipelines));
         ensure(&mut current, 96);
         let resized = current.as_ref().unwrap();
         assert_ne!(
@@ -2166,11 +2058,10 @@ mod lifecycle_tests {
             color,
             "size change needs a new color attachment"
         );
-        assert_eq!(
-            resized.blit_pipeline, pipeline,
+        assert!(
+            resized.draws_with(&pipelines),
             "resize reuses device pipelines"
         );
-        assert_eq!(resized.group_pipeline, group);
         assert_eq!(resized.width, 96);
     }
 
@@ -2181,15 +2072,14 @@ mod lifecycle_tests {
         let profile = ScenePresentationProfile::sdr(GpuTextureFormat::BGRA8_UNORM_SRGB);
         let format = __framework::format_to_wgpu(profile.working_format());
         let output = wgpu::TextureFormat::Bgra8UnormSrgb;
+        let pipelines = DestPipelines::try_new(device, format, output, profile, gpu.policy())
+            .expect("dest pipelines");
         let mut current = None;
 
         DestTarget::ensure(
             &mut current,
-            None,
+            &pipelines,
             device,
-            format,
-            output,
-            profile,
             64,
             48,
             false,
@@ -2198,28 +2088,14 @@ mod lifecycle_tests {
         let direct = current.as_ref().unwrap();
         assert!(!direct.has_color());
 
-        DestTarget::ensure(
-            &mut current,
-            None,
-            device,
-            format,
-            output,
-            profile,
-            64,
-            48,
-            true,
-            gpu.policy(),
-        );
+        DestTarget::ensure(&mut current, &pipelines, device, 64, 48, true, gpu.policy());
         assert!(current.as_ref().unwrap().has_color());
 
         for _ in 0..SHRINK_IDLE_FRAMES {
             DestTarget::ensure(
                 &mut current,
-                None,
+                &pipelines,
                 device,
-                format,
-                output,
-                profile,
                 64,
                 48,
                 false,

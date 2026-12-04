@@ -8,6 +8,7 @@
 //! the widest blur still reads a few dozen texels per pixel.
 
 use std::num::NonZeroU64;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use bytemuck::{Pod, Zeroable};
 use nana_ui_core::BackdropFilter;
@@ -94,7 +95,7 @@ fn try_cached_fullscreen_pipeline(
 }
 
 #[repr(C)]
-#[derive(Clone, Copy, Debug, Pod, Zeroable)]
+#[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
 struct CopyUniforms {
     src_origin: [f32; 2],
     src_size: [f32; 2],
@@ -105,7 +106,7 @@ struct CopyUniforms {
 }
 
 #[repr(C)]
-#[derive(Clone, Copy, Debug, Pod, Zeroable)]
+#[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
 struct BlurUniforms {
     direction: [f32; 2],
     /// Standard deviation in texels of the (shrunk) copy.
@@ -137,22 +138,6 @@ fn blur_downsample(sigma: f32) -> u32 {
     downsample
 }
 
-fn pack_clip_polygon(clip: &FragmentClip) -> [[f32; 4]; 4] {
-    let mut packed = [[0.0; 4]; 4];
-    for (index, point) in clip
-        .polygon
-        .iter()
-        .enumerate()
-        .take(clip.polygon_count.min(8) as usize)
-    {
-        let slot = index / 2;
-        let component = (index % 2) * 2;
-        packed[slot][component] = point[0];
-        packed[slot][component + 1] = point[1];
-    }
-    packed
-}
-
 const BLUR_UNIFORM_SLOT_SIZE: u64 = 48;
 const UNIFORM_STRIDE: u64 = 256;
 const PASSES_PER_FROST: u64 = 4;
@@ -165,7 +150,7 @@ const PASS_BLUR_V: u64 = 2;
 const PASS_COMPOSITE: u64 = 3;
 
 #[repr(C)]
-#[derive(Clone, Copy, Debug, Pod, Zeroable)]
+#[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
 struct CompositeUniforms {
     quad_origin: [f32; 2],
     quad_size: [f32; 2],
@@ -293,7 +278,10 @@ struct PingPong {
     view: wgpu::TextureView,
 }
 
+static NEXT_BACKDROP_PIPELINE_ID: AtomicU64 = AtomicU64::new(1);
+
 pub(super) struct BackdropPipeline {
+    id: u64,
     format: wgpu::TextureFormat,
     sampler: wgpu::Sampler,
     copy_pipeline: wgpu::RenderPipeline,
@@ -345,9 +333,10 @@ impl BackdropPipeline {
                 nana_gpu::LogicalBinding::new(1, nana_gpu::LogicalBindingType::Sampler, fragment),
                 nana_gpu::LogicalBinding::new(
                     2,
-                    nana_gpu::LogicalBindingType::UniformBuffer,
+                    nana_gpu::LogicalBindingType::DynamicBufferSlice,
                     vertex_fragment,
-                ),
+                )
+                .min_size(COMPOSITE_UNIFORM_SIZE as u64),
                 nana_gpu::LogicalBinding::new(
                     3,
                     nana_gpu::LogicalBindingType::StorageBuffer { read_only: true },
@@ -385,8 +374,8 @@ impl BackdropPipeline {
                         visibility: wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT,
                         ty: wgpu::BindingType::Buffer {
                             ty: wgpu::BufferBindingType::Uniform,
-                            has_dynamic_offset: false,
-                            min_binding_size: None,
+                            has_dynamic_offset: true,
+                            min_binding_size: NonZeroU64::new(COMPOSITE_UNIFORM_SIZE as u64),
                         },
                         count: None,
                     },
@@ -466,6 +455,7 @@ impl BackdropPipeline {
             "nana-ui.scene.backdrop.composite.pipeline",
         )?;
         Ok(Self {
+            id: NEXT_BACKDROP_PIPELINE_ID.fetch_add(1, Ordering::Relaxed),
             format,
             sampler,
             copy_pipeline,
@@ -508,6 +498,7 @@ impl BackdropPipeline {
     pub(super) fn new_target(&self, device: &wgpu::Device) -> BackdropPipelineTarget {
         let initial_passes = INITIAL_FROST_SLOTS * PASSES_PER_FROST;
         BackdropPipelineTarget {
+            pipeline_id: self.id,
             ping: None,
             pong: None,
             width: 0,
@@ -521,6 +512,13 @@ impl BackdropPipeline {
                 mapped_at_creation: false,
             })),
             uniform_slab_passes: initial_passes,
+            uploaded_slots: Vec::new(),
+            dest_color_epoch: 0,
+            paint_buffer_epoch: 0,
+            copy_bind: None,
+            blur_h_bind: None,
+            blur_v_bind: None,
+            composite_bind: None,
             pending: Vec::new(),
         }
     }
@@ -529,15 +527,10 @@ impl BackdropPipeline {
         slot as u64 * PASSES_PER_FROST * UNIFORM_STRIDE + pass * UNIFORM_STRIDE
     }
 
-    fn uniform_binding(
-        buffer: &wgpu::Buffer,
-        slot: u32,
-        pass: u64,
-        size: u64,
-    ) -> wgpu::BufferBinding<'_> {
+    fn dynamic_uniform_binding(buffer: &wgpu::Buffer, size: u64) -> wgpu::BufferBinding<'_> {
         wgpu::BufferBinding {
             buffer,
-            offset: Self::uniform_offset(slot, pass),
+            offset: 0,
             size: NonZeroU64::new(size),
         }
     }
@@ -573,6 +566,7 @@ impl BackdropPipeline {
                 }));
         }
         target.uniform_slab_passes = new_passes;
+        target.invalidate_uniform_bindings();
     }
 
     fn texture_uniform_layout(
@@ -595,7 +589,7 @@ impl BackdropPipeline {
                 nana_gpu::LogicalBinding::new(1, nana_gpu::LogicalBindingType::Sampler, stages),
                 nana_gpu::LogicalBinding::new(
                     2,
-                    nana_gpu::LogicalBindingType::UniformBuffer,
+                    nana_gpu::LogicalBindingType::DynamicBufferSlice,
                     stages,
                 )
                 .min_size(min_binding_size.map_or(0, NonZeroU64::get)),
@@ -631,7 +625,7 @@ impl BackdropPipeline {
                     visibility: wgpu::ShaderStages::FRAGMENT,
                     ty: wgpu::BindingType::Buffer {
                         ty: wgpu::BufferBindingType::Uniform,
-                        has_dynamic_offset: false,
+                        has_dynamic_offset: true,
                         min_binding_size,
                     },
                     count: None,
@@ -698,6 +692,7 @@ impl BackdropPipeline {
             target.height,
             "pong",
         ));
+        target.invalidate_scratch_bindings();
     }
 
     pub(super) fn finish_frame(
@@ -716,6 +711,7 @@ impl BackdropPipeline {
                     target.pong = None;
                     target.width = 0;
                     target.height = 0;
+                    target.invalidate_scratch_bindings();
                     Self::shrink_uniform_slab(target, device, INITIAL_FROST_SLOTS, gpu_work);
                 }
             } else {
@@ -744,6 +740,7 @@ impl BackdropPipeline {
                     target.height,
                     "pong",
                 ));
+                target.invalidate_scratch_bindings();
             }
         } else {
             target.shrink.reset();
@@ -780,6 +777,7 @@ impl BackdropPipeline {
                 }));
         }
         target.uniform_slab_passes = new_passes;
+        target.invalidate_uniform_bindings();
     }
 
     pub(super) fn begin_frame(target: &mut BackdropPipelineTarget) {
@@ -853,6 +851,7 @@ impl BackdropPipeline {
     ) {
         let count = target.pending.len();
         if count == 0 {
+            target.uploaded_slots.clear();
             return;
         }
         Self::ensure_uniform_slab(target, device, count as u64, gpu_work);
@@ -861,6 +860,13 @@ impl BackdropPipeline {
             1.0 / dest_physical[1].max(1) as f32,
         ];
         let dest_size = [dest_physical[0] as f32, dest_physical[1] as f32];
+        let write_slice = |offset: u64, bytes: &[u8]| {
+            if let Some(work) = gpu_work {
+                work.write_buffer(queue, &target.uniform_slab, offset, bytes);
+            } else {
+                queue.write_buffer(&target.uniform_slab, offset, bytes);
+            }
+        };
         for request in &target.pending {
             let slot = request.uniform_slot;
             let downsample = request.downsample as f32;
@@ -871,37 +877,24 @@ impl BackdropPipeline {
                 downsample,
                 _pad: 0.0,
             };
-            let copy_offset = Self::uniform_offset(slot, PASS_COPY);
-            let copy_bytes = bytemuck::bytes_of(&copy_uniforms);
-            if let Some(work) = gpu_work {
-                work.write_buffer(queue, &target.uniform_slab, copy_offset, copy_bytes);
-            } else {
-                queue.write_buffer(&target.uniform_slab, copy_offset, copy_bytes);
-            }
-
             let ([region_x, region_y], [region_w, region_h]) = request.blur_region();
             let region_origin = [region_x as f32, region_y as f32];
             let region_size = [region_w as f32, region_h as f32];
-            for (pass, direction) in [(PASS_BLUR_H, [1.0, 0.0]), (PASS_BLUR_V, [0.0, 1.0])] {
-                let blur_uniforms = BlurUniforms {
-                    direction,
-                    sigma: request.sigma / downsample,
-                    _pad0: 0.0,
-                    texel_size: texel,
-                    region_origin,
-                    region_size,
-                    dest_size,
-                };
-                let blur_offset = Self::uniform_offset(slot, pass);
-                let blur_bytes = bytemuck::bytes_of(&blur_uniforms);
-                if let Some(work) = gpu_work {
-                    work.write_buffer(queue, &target.uniform_slab, blur_offset, blur_bytes);
-                } else {
-                    queue.write_buffer(&target.uniform_slab, blur_offset, blur_bytes);
-                }
-            }
-
-            let polys = pack_clip_polygon(&request.clip);
+            let blur_h_uniforms = BlurUniforms {
+                direction: [1.0, 0.0],
+                sigma: request.sigma / downsample,
+                _pad0: 0.0,
+                texel_size: texel,
+                region_origin,
+                region_size,
+                dest_size,
+            };
+            let blur_v_uniforms = BlurUniforms {
+                direction: [0.0, 1.0],
+                ..blur_h_uniforms
+            };
+            let polys =
+                super::clip::pack_polygon(&request.clip.polygon, request.clip.polygon_count);
             let composite_uniforms = CompositeUniforms {
                 quad_origin: [request.physical_bounds[0], request.physical_bounds[1]],
                 quad_size: [request.physical_bounds[2], request.physical_bounds[3]],
@@ -930,19 +923,65 @@ impl BackdropPipeline {
                 opacity: request.opacity,
                 _pad_blur: [0.0; 2],
             };
-            let composite_offset = Self::uniform_offset(slot, PASS_COMPOSITE);
-            let composite_bytes = bytemuck::bytes_of(&composite_uniforms);
-            if let Some(work) = gpu_work {
-                work.write_buffer(
-                    queue,
-                    &target.uniform_slab,
-                    composite_offset,
-                    composite_bytes,
-                );
-            } else {
-                queue.write_buffer(&target.uniform_slab, composite_offset, composite_bytes);
+            let uploaded = target.uploaded_slots.get_mut(slot as usize);
+            match uploaded {
+                Some(prev) => {
+                    if prev.copy != copy_uniforms {
+                        write_slice(
+                            Self::uniform_offset(slot, PASS_COPY),
+                            bytemuck::bytes_of(&copy_uniforms),
+                        );
+                        prev.copy = copy_uniforms;
+                    }
+                    if prev.blur_h != blur_h_uniforms {
+                        write_slice(
+                            Self::uniform_offset(slot, PASS_BLUR_H),
+                            bytemuck::bytes_of(&blur_h_uniforms),
+                        );
+                        prev.blur_h = blur_h_uniforms;
+                    }
+                    if prev.blur_v != blur_v_uniforms {
+                        write_slice(
+                            Self::uniform_offset(slot, PASS_BLUR_V),
+                            bytemuck::bytes_of(&blur_v_uniforms),
+                        );
+                        prev.blur_v = blur_v_uniforms;
+                    }
+                    if prev.composite != composite_uniforms {
+                        write_slice(
+                            Self::uniform_offset(slot, PASS_COMPOSITE),
+                            bytemuck::bytes_of(&composite_uniforms),
+                        );
+                        prev.composite = composite_uniforms;
+                    }
+                }
+                None => {
+                    write_slice(
+                        Self::uniform_offset(slot, PASS_COPY),
+                        bytemuck::bytes_of(&copy_uniforms),
+                    );
+                    write_slice(
+                        Self::uniform_offset(slot, PASS_BLUR_H),
+                        bytemuck::bytes_of(&blur_h_uniforms),
+                    );
+                    write_slice(
+                        Self::uniform_offset(slot, PASS_BLUR_V),
+                        bytemuck::bytes_of(&blur_v_uniforms),
+                    );
+                    write_slice(
+                        Self::uniform_offset(slot, PASS_COMPOSITE),
+                        bytemuck::bytes_of(&composite_uniforms),
+                    );
+                    target.uploaded_slots.push(UploadedBackdropSlot {
+                        copy: copy_uniforms,
+                        blur_h: blur_h_uniforms,
+                        blur_v: blur_v_uniforms,
+                        composite: composite_uniforms,
+                    });
+                }
             }
         }
+        target.uploaded_slots.truncate(count);
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -952,10 +991,12 @@ impl BackdropPipeline {
         device: &wgpu::Device,
         encoder: &mut wgpu::CommandEncoder,
         dest_view: &wgpu::TextureView,
+        dest_color_epoch: u64,
         dest_physical: [u32; 2],
         target_view: &wgpu::TextureView,
         request: &BackdropRequest,
         paint_buffer: &wgpu::Buffer,
+        paint_buffer_epoch: u64,
         gpu_work: Option<&crate::gpu_work::GpuWorkSink>,
         backdrop_passes: &mut u32,
         scissor: Option<PhysicalRect>,
@@ -971,33 +1012,119 @@ impl BackdropPipeline {
         let [scratch_w, scratch_h] =
             Self::scratch_extent(target, device).unwrap_or([region_w, region_h]);
         self.ensure_textures(target, device, scratch_w, scratch_h);
+        if target.pipeline_id != self.id {
+            target.invalidate_uniform_bindings();
+            target.pipeline_id = self.id;
+        }
+        if target.dest_color_epoch != dest_color_epoch {
+            target.copy_bind = None;
+            target.dest_color_epoch = dest_color_epoch;
+        }
+        if target.paint_buffer_epoch != paint_buffer_epoch {
+            target.composite_bind = None;
+            target.paint_buffer_epoch = paint_buffer_epoch;
+        }
         let ping = target.ping.as_ref().expect("backdrop ping");
         let pong = target.pong.as_ref().expect("backdrop pong");
-        let slot = request.uniform_slot;
-        let copy_binding = Self::uniform_binding(
-            &target.uniform_slab,
-            slot,
-            PASS_COPY,
-            std::mem::size_of::<CopyUniforms>() as u64,
-        );
-        let copy_bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("nana-ui.scene.backdrop.copy.bind"),
-            layout: &self.copy_bind_layout,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: wgpu::BindingResource::TextureView(dest_view),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: wgpu::BindingResource::Sampler(&self.sampler),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 2,
-                    resource: wgpu::BindingResource::Buffer(copy_binding),
-                },
-            ],
+        let copy_bind = target.copy_bind.get_or_insert_with(|| {
+            device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("nana-ui.scene.backdrop.copy.bind"),
+                layout: &self.copy_bind_layout,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: wgpu::BindingResource::TextureView(dest_view),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: wgpu::BindingResource::Sampler(&self.sampler),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 2,
+                        resource: wgpu::BindingResource::Buffer(Self::dynamic_uniform_binding(
+                            &target.uniform_slab,
+                            std::mem::size_of::<CopyUniforms>() as u64,
+                        )),
+                    },
+                ],
+            })
         });
+        let blur_h_bind = target.blur_h_bind.get_or_insert_with(|| {
+            device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("nana-ui.scene.backdrop.blur.h.bind"),
+                layout: &self.blur_bind_layout,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: wgpu::BindingResource::TextureView(&ping.view),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: wgpu::BindingResource::Sampler(&self.sampler),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 2,
+                        resource: wgpu::BindingResource::Buffer(Self::dynamic_uniform_binding(
+                            &target.uniform_slab,
+                            BLUR_UNIFORM_SLOT_SIZE,
+                        )),
+                    },
+                ],
+            })
+        });
+        let blur_v_bind = target.blur_v_bind.get_or_insert_with(|| {
+            device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("nana-ui.scene.backdrop.blur.v.bind"),
+                layout: &self.blur_bind_layout,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: wgpu::BindingResource::TextureView(&pong.view),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: wgpu::BindingResource::Sampler(&self.sampler),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 2,
+                        resource: wgpu::BindingResource::Buffer(Self::dynamic_uniform_binding(
+                            &target.uniform_slab,
+                            BLUR_UNIFORM_SLOT_SIZE,
+                        )),
+                    },
+                ],
+            })
+        });
+        let composite_bind = target.composite_bind.get_or_insert_with(|| {
+            device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("nana-ui.scene.backdrop.composite.bind"),
+                layout: &self.composite_bind_layout,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: wgpu::BindingResource::TextureView(&ping.view),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: wgpu::BindingResource::Sampler(&self.sampler),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 2,
+                        resource: wgpu::BindingResource::Buffer(Self::dynamic_uniform_binding(
+                            &target.uniform_slab,
+                            COMPOSITE_UNIFORM_SIZE as u64,
+                        )),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 3,
+                        resource: paint_buffer.as_entire_binding(),
+                    },
+                ],
+            })
+        });
+
+        let slot = request.uniform_slot;
+        let copy_offset = Self::uniform_offset(slot, PASS_COPY) as u32;
         *backdrop_passes = backdrop_passes.saturating_add(1);
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -1018,34 +1145,15 @@ impl BackdropPipeline {
             });
             pass.set_viewport(0.0, 0.0, region_w as f32, region_h as f32, 0.0, 1.0);
             pass.set_pipeline(&self.copy_pipeline);
-            pass.set_bind_group(0, &copy_bind, &[]);
+            pass.set_bind_group(0, &*copy_bind, &[copy_offset]);
             pass.draw(0..3, 0..1);
         }
 
-        for (pass, src, dst) in [
-            (PASS_BLUR_H, &ping.view, &pong.view),
-            (PASS_BLUR_V, &pong.view, &ping.view),
+        for (pass_index, bind, dst) in [
+            (PASS_BLUR_H, &*blur_h_bind, &pong.view),
+            (PASS_BLUR_V, &*blur_v_bind, &ping.view),
         ] {
-            let blur_binding =
-                Self::uniform_binding(&target.uniform_slab, slot, pass, BLUR_UNIFORM_SLOT_SIZE);
-            let blur_bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("nana-ui.scene.backdrop.blur.bind"),
-                layout: &self.blur_bind_layout,
-                entries: &[
-                    wgpu::BindGroupEntry {
-                        binding: 0,
-                        resource: wgpu::BindingResource::TextureView(src),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 1,
-                        resource: wgpu::BindingResource::Sampler(&self.sampler),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 2,
-                        resource: wgpu::BindingResource::Buffer(blur_binding),
-                    },
-                ],
-            });
+            let blur_offset = Self::uniform_offset(slot, pass_index) as u32;
             *backdrop_passes = backdrop_passes.saturating_add(1);
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("nana-ui.scene.backdrop.blur"),
@@ -1065,38 +1173,11 @@ impl BackdropPipeline {
             });
             pass.set_viewport(0.0, 0.0, region_w as f32, region_h as f32, 0.0, 1.0);
             pass.set_pipeline(&self.blur_pipeline);
-            pass.set_bind_group(0, &blur_bind, &[]);
+            pass.set_bind_group(0, bind, &[blur_offset]);
             pass.draw(0..3, 0..1);
         }
 
-        let composite_binding = Self::uniform_binding(
-            &target.uniform_slab,
-            slot,
-            PASS_COMPOSITE,
-            COMPOSITE_UNIFORM_SIZE as u64,
-        );
-        let composite_bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("nana-ui.scene.backdrop.composite.bind"),
-            layout: &self.composite_bind_layout,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: wgpu::BindingResource::TextureView(&ping.view),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: wgpu::BindingResource::Sampler(&self.sampler),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 2,
-                    resource: wgpu::BindingResource::Buffer(composite_binding),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 3,
-                    resource: paint_buffer.as_entire_binding(),
-                },
-            ],
-        });
+        let composite_offset = Self::uniform_offset(slot, PASS_COMPOSITE) as u32;
         *backdrop_passes = backdrop_passes.saturating_add(1);
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("nana-ui.scene.backdrop.composite"),
@@ -1129,7 +1210,7 @@ impl BackdropPipeline {
             composite_rect.height,
         );
         pass.set_pipeline(&self.composite_pipeline);
-        pass.set_bind_group(0, &composite_bind, &[]);
+        pass.set_bind_group(0, &*composite_bind, &[composite_offset]);
         pass.draw(0..6, 0..1);
         drop(pass);
 
@@ -1144,7 +1225,15 @@ impl BackdropPipeline {
     }
 }
 
+struct UploadedBackdropSlot {
+    copy: CopyUniforms,
+    blur_h: BlurUniforms,
+    blur_v: BlurUniforms,
+    composite: CompositeUniforms,
+}
+
 pub(super) struct BackdropPipelineTarget {
+    pipeline_id: u64,
     ping: Option<PingPong>,
     pong: Option<PingPong>,
     width: u32,
@@ -1153,10 +1242,29 @@ pub(super) struct BackdropPipelineTarget {
     shrink: IdleDecay,
     uniform_slab: ManagedBuffer,
     uniform_slab_passes: u64,
+    uploaded_slots: Vec<UploadedBackdropSlot>,
+    dest_color_epoch: u64,
+    paint_buffer_epoch: u64,
+    copy_bind: Option<wgpu::BindGroup>,
+    blur_h_bind: Option<wgpu::BindGroup>,
+    blur_v_bind: Option<wgpu::BindGroup>,
+    composite_bind: Option<wgpu::BindGroup>,
     pending: Vec<BackdropRequest>,
 }
 
 impl BackdropPipelineTarget {
+    fn invalidate_scratch_bindings(&mut self) {
+        self.blur_h_bind = None;
+        self.blur_v_bind = None;
+        self.composite_bind = None;
+    }
+
+    fn invalidate_uniform_bindings(&mut self) {
+        self.copy_bind = None;
+        self.invalidate_scratch_bindings();
+        self.uploaded_slots.clear();
+    }
+
     #[cfg(test)]
     pub(super) fn scratch_size(&self) -> Option<[u32; 2]> {
         self.ping.as_ref().map(|_| [self.width, self.height])

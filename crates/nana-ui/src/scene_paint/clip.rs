@@ -364,6 +364,24 @@ impl FragmentClip {
     }
 }
 
+/// Pack up to 8 polygon vertices into 4 `vec4<f32>` pairs (`[x0, y0, x1, y1]`),
+/// zero-filling any vertex index at or past `count.min(8)`.
+pub(super) fn pack_polygon(polygon: &[[f32; 2]; 8], count: u8) -> [[f32; 4]; 4] {
+    let mut flat = [[0.0f32; 2]; 8];
+    for (dst, src) in flat
+        .iter_mut()
+        .zip(polygon.iter().take(count.min(8) as usize))
+    {
+        *dst = *src;
+    }
+    [
+        [flat[0][0], flat[0][1], flat[1][0], flat[1][1]],
+        [flat[2][0], flat[2][1], flat[3][0], flat[3][1]],
+        [flat[4][0], flat[4][1], flat[5][0], flat[5][1]],
+        [flat[6][0], flat[6][1], flat[7][0], flat[7][1]],
+    ]
+}
+
 fn axis_aligned_rounded_clip(
     clip: &nana_ui_scene::ClipRegion,
     origin: PaintOrigin,

@@ -185,7 +185,7 @@ impl WindowSessionBuilder {
             )?
         };
         let skip_taskbar_report = windows::descriptor_skip_taskbar(window.as_ref(), &self.settings);
-        let monitor = window.current_monitor().map(|monitor| monitor.id());
+        let (monitor, refresh_rate_millihertz) = display::observe_window_monitor(window.as_ref());
         let pending_fullscreen = self.settings.fullscreen;
         let control_visible = self.settings.visible;
         let reported_hidden = !control_visible || window.is_minimized() == Some(true);
@@ -219,8 +219,6 @@ impl WindowSessionBuilder {
             level: self.level,
             requested_level: self.requested_level,
             presented: std::cell::Cell::new(false),
-            last_presented_at: std::cell::Cell::new(None),
-            deferred_redraw_at: std::cell::Cell::new(None),
             mode: None,
             control_visible,
             reported_hidden,
@@ -234,6 +232,7 @@ impl WindowSessionBuilder {
             observed_passthrough_pointer: None,
             surface_handoff: crate::presentation::SurfaceHandoff::default(),
             monitor,
+            refresh_rate_millihertz,
             shadow: nana_window::shadow::WindowShadowState::default(),
             shadow_body: None,
             shadow_reported: Default::default(),

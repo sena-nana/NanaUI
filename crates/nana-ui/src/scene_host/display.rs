@@ -41,6 +41,19 @@ fn find_monitor(event_loop: &dyn ActiveEventLoop, display: DisplayId) -> Option<
         .find(|monitor| monitor.id() == display.0)
 }
 
+pub(super) fn observe_window_monitor(
+    window: &dyn winit::window::Window,
+) -> (Option<u128>, Option<u32>) {
+    let Some(monitor) = window.current_monitor() else {
+        return (None, None);
+    };
+    let refresh_rate_millihertz = monitor
+        .current_video_mode()
+        .and_then(|mode| mode.refresh_rate_millihertz())
+        .map(std::num::NonZeroU32::get);
+    (Some(monitor.id()), refresh_rate_millihertz)
+}
+
 pub(super) fn winit_level(level: WindowLevel) -> winit::window::WindowLevel {
     match level {
         WindowLevel::Normal => winit::window::WindowLevel::Normal,
@@ -309,9 +322,12 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
         let Some(mode) = mode_change(previous, observed) else {
             return;
         };
+        let (monitor, refresh_rate_millihertz) = observe_window_monitor(window.as_ref());
         // Fullscreen and level changes; underlays follow.
         self.sync_underlays_of(id);
         if let Some(host) = self.window_contexts.get_mut(&id) {
+            host.monitor = monitor;
+            host.refresh_rate_millihertz = refresh_rate_millihertz;
             host.mode = Some(mode);
             // Native fullscreen transitions restore the window buttons, in
             // visibility and in position.
@@ -383,6 +399,15 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
                 }
             }
             self.refresh_surface_display(id);
+            if let Some(host) = self.window_contexts.get_mut(&id)
+                && let Some(display) = current
+                    .iter()
+                    .find(|display| Some(display.id.0) == host.monitor)
+            {
+                host.refresh_rate_millihertz = display
+                    .refresh_rate_millihertz
+                    .map(std::num::NonZeroU32::get);
+            }
             let update = self.program.window_event(
                 WindowEvent::DisplaysChanged {
                     id,

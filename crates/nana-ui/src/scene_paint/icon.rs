@@ -7,7 +7,7 @@ use nana_gpu::{__framework, LogicalBinding, LogicalBindingType, ResourceTable, S
 use super::{
     clip::{self, FragmentClip, LogicalRect},
     color::{orthographic, pack_paint_color},
-    util::IdleDecay,
+    util::{IdleDecay, ShadowUniform},
 };
 use crate::{PhysicalRect, gpu_work::ManagedBuffer, icons::Icon};
 
@@ -282,7 +282,6 @@ pub(super) struct IconPipeline {
     uniform_layout: wgpu::BindGroupLayout,
     atlas_layout: wgpu::BindGroupLayout,
     motion_layout: wgpu::BindGroupLayout,
-    dummy_motion: wgpu::BindGroup,
     sampler: wgpu::Sampler,
 }
 
@@ -507,11 +506,6 @@ impl IconPipeline {
             ..Default::default()
         });
         let motion_layout = super::motion::motion_bind_layout_for_policy(device, policy);
-        let dummy_motion = super::motion::dummy_motion_bind_group(
-            device,
-            &motion_layout,
-            "nana-ui.scene.icon.dummy_motion",
-        );
         let pipeline = try_icon_pipeline(
             device,
             format,
@@ -525,18 +519,12 @@ impl IconPipeline {
             uniform_layout,
             atlas_layout,
             motion_layout,
-            dummy_motion,
             sampler,
         })
     }
 
     pub(super) fn new_target(&self, device: &wgpu::Device) -> IconPipelineTarget {
-        let uniforms = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("nana-ui.scene.icon.uniforms"),
-            size: std::mem::size_of::<Uniforms>() as u64,
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
+        let uniforms = ShadowUniform::new(device, "nana-ui.scene.icon.uniforms");
         IconPipelineTarget {
             uniform_bind_group: device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some("nana-ui.scene.icon.uniforms.bind"),
@@ -557,7 +545,6 @@ impl IconPipeline {
             pending_vertices: Vec::new(),
             uploaded_vertices: Vec::new(),
             physical_size: [0; 2],
-            uploaded_globals: None,
             frame_slots: Vec::new(),
             atlas: None,
             entries: HashMap::new(),
@@ -720,21 +707,15 @@ impl IconPipeline {
             }
             return;
         }
-        let globals = (target.physical_size, corner_exponent);
-        if target.uploaded_globals != Some(globals) {
-            let uniforms = Uniforms {
-                transform: orthographic(target.physical_size[0], target.physical_size[1]),
-                corner_exponent,
-                _pad: [0.0; 3],
-            };
-            let uniform_bytes = bytemuck::bytes_of(&uniforms);
-            if let Some(work) = work {
-                work.write_buffer(queue, &target.uniforms, 0, uniform_bytes);
-            } else {
-                queue.write_buffer(&target.uniforms, 0, uniform_bytes);
-            }
-            target.uploaded_globals = Some(globals);
-        }
+        let uniforms = Uniforms {
+            transform: orthographic(target.physical_size[0], target.physical_size[1]),
+            corner_exponent,
+            _pad: [0.0; 3],
+        };
+        let uniform_bytes: &[u8; std::mem::size_of::<Uniforms>()] = bytemuck::bytes_of(&uniforms)
+            .try_into()
+            .expect("Uniforms byte size");
+        target.uniforms.write_if_changed(queue, work, uniform_bytes);
         let fit_vertices = target
             .pending_vertices
             .len()
@@ -867,7 +848,7 @@ impl IconPipeline {
         first: usize,
         count: usize,
         scissor: PhysicalRect,
-        motion: Option<&wgpu::BindGroup>,
+        motion: &wgpu::BindGroup,
         gpu_work: Option<&crate::gpu_work::GpuWorkSink>,
     ) {
         let (Some(head), Some(last)) = (
@@ -887,7 +868,7 @@ impl IconPipeline {
         pass.set_pipeline(&self.pipeline);
         pass.set_bind_group(0, &target.uniform_bind_group, &[]);
         pass.set_bind_group(1, &atlas.bind_group, &[]);
-        pass.set_bind_group(2, motion.unwrap_or(&self.dummy_motion), &[]);
+        pass.set_bind_group(2, motion, &[]);
         pass.set_vertex_buffer(0, target.vertices.slice(..));
         pass.draw(head.first_vertex..end, 0..1);
         if let Some(work) = gpu_work {
@@ -1544,14 +1525,12 @@ mod tests {
 
 pub(super) struct IconPipelineTarget {
     uniform_bind_group: wgpu::BindGroup,
-    uniforms: wgpu::Buffer,
+    uniforms: ShadowUniform<{ std::mem::size_of::<Uniforms>() }>,
     vertices: ManagedBuffer,
     vertex_capacity: usize,
     pending_vertices: Vec<IconVertex>,
     uploaded_vertices: Vec<IconVertex>,
     physical_size: [u32; 2],
-    /// The target size and corner exponent the uniforms were written with.
-    uploaded_globals: Option<([u32; 2], f32)>,
     frame_slots: Vec<FrameSlot>,
     atlas: Option<Atlas>,
     entries: HashMap<AtlasKey, AtlasEntry>,

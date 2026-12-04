@@ -1302,6 +1302,10 @@ pub(crate) struct FrameSchedule {
     /// nothing else asks for it again: it is kept apart from `deadline`, which
     /// a change of demand replaces, and holds until a frame is served.
     owed: Option<Instant>,
+    /// Last completed present time, used to enforce `min_present_interval`.
+    last_presented_at: Option<Instant>,
+    /// Earliest deadline for a deferred `request_redraw` throttled by `min_present_interval`.
+    redraw_pending_at: Option<Instant>,
 }
 
 impl FrameSchedule {
@@ -1390,6 +1394,77 @@ impl FrameSchedule {
     /// Starts the grace period over for a request made again.
     pub(crate) fn renew_request(&mut self, now: Instant) {
         self.requested = Some(now);
+    }
+
+    /// Record that a frame just finished presenting, clearing any pending
+    /// redraw/watchdog state so the next `min_present_interval` runs from `now`.
+    pub(crate) fn note_presented(&mut self, now: Instant) {
+        self.last_presented_at = Some(now);
+        self.redraw_pending_at = None;
+        self.requested = None;
+    }
+
+    pub(crate) fn clear_pending_redraw(&mut self) {
+        self.redraw_pending_at = None;
+    }
+
+    pub(crate) fn pace_deadline(
+        &self,
+        min_interval: Option<std::time::Duration>,
+        now: Instant,
+    ) -> Option<Instant> {
+        let (Some(last), Some(interval)) = (self.last_presented_at, min_interval) else {
+            return None;
+        };
+        let earliest = last + interval;
+        (now < earliest).then_some(earliest)
+    }
+
+    /// Gate a redraw request against `min_interval`. Returns `Some(deadline)`
+    /// if the request was deferred (recording `redraw_pending_at` without
+    /// arming `requested`), or `None` once the caller may issue the OS redraw.
+    pub(crate) fn request_redraw(
+        &mut self,
+        min_interval: Option<std::time::Duration>,
+        now: Instant,
+    ) -> Option<Instant> {
+        if let Some(deadline) = self.pace_deadline(min_interval, now) {
+            let earlier = self
+                .redraw_pending_at
+                .map_or(deadline, |existing| existing.min(deadline));
+            self.redraw_pending_at = Some(earlier);
+            return Some(earlier);
+        }
+        self.redraw_pending_at = None;
+        None
+    }
+
+    /// Consume a deferred redraw whose `min_present_interval` has elapsed.
+    pub(crate) fn take_due_deferred_redraw(
+        &mut self,
+        min_interval: Option<std::time::Duration>,
+        now: Instant,
+    ) -> bool {
+        if self.redraw_pending_at.is_some() && self.pace_deadline(min_interval, now).is_none() {
+            self.redraw_pending_at = None;
+            true
+        } else {
+            false
+        }
+    }
+
+    pub(crate) fn pending_redraw_wakeup(
+        &self,
+        min_interval: Option<std::time::Duration>,
+        now: Instant,
+    ) -> Option<Instant> {
+        self.redraw_pending_at
+            .map(|pending| self.pace_deadline(min_interval, now).unwrap_or(pending))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn requested_at(&self) -> Option<Instant> {
+        self.requested
     }
 
     fn armed_deadline(&self, demand: FrameDemand, now: Instant) -> Option<Instant> {

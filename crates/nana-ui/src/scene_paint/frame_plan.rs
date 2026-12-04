@@ -23,7 +23,7 @@ use super::clip::{
 };
 use super::damage;
 use super::dest::{DestPassCounts, DestTarget, GroupSlot};
-use super::host_texture::HostTexturePipeline;
+use super::host_texture::GpuTexturePipeline;
 use super::icon;
 use super::mesh::StrokeStyle;
 use super::text;
@@ -217,8 +217,9 @@ pub(super) fn try_blit_cached_dest(
         .prepared_batch
         .as_ref()
         .is_none_or(|batch| batch.max_group_depth == 0)
+        && let Some(dest_pipelines) = core.dest_pipelines.as_ref()
     {
-        dest.trim_idle_groups(&core.device, 0, 0, false, Some(gpu_work));
+        dest.trim_idle_groups(dest_pipelines, &core.device, 0, 0, false, Some(gpu_work));
     }
     if !BackdropPipeline::needs_backdrop(&target_res.backdrop) {
         core.backdrop
@@ -240,7 +241,9 @@ pub(super) fn try_blit_cached_dest(
     });
     let encode_started = Instant::now();
     let mut dest_passes = DestPassCounts::default();
+    let dest_pipelines = core.dest_pipelines.as_ref().expect("dest pipelines");
     dest.blit(
+        dest_pipelines,
         encoder,
         target,
         frame.blit_origin[0],
@@ -1161,6 +1164,7 @@ pub(super) fn prepare_or_reuse_batch(
                                         &core.device,
                                         core.format,
                                         core.quads.motion_layout(),
+                                        Some(core.gpu.policy()),
                                     )?;
                                     core.charts.insert(built)
                                 }
@@ -1590,18 +1594,16 @@ pub(super) fn plan_frame_execution(
     let dest_passes = DestPassCounts::default();
     let need_dest = routing == SurfaceRouting::Retained || active_batch.max_group_depth > 0;
     let prefix = if need_dest {
+        let dest_pipelines = core.dest_pipelines.as_ref().expect("dest pipelines");
         DestTarget::try_ensure(
             &mut target_res.dest,
-            core.dest_pipelines.as_ref(),
+            dest_pipelines,
             &core.device,
-            core.format,
-            target_format,
-            core.presentation,
             frame.dest_physical[0],
             frame.dest_physical[1],
             routing == SurfaceRouting::Retained,
             core.gpu.policy(),
-        )?;
+        );
         let dest = target_res.dest.as_mut().expect("dest target");
         dest.set_presentation_parameters(
             &core.queue,
@@ -1610,6 +1612,7 @@ pub(super) fn plan_frame_execution(
         );
         if active_batch.max_group_depth > 0 {
             dest.try_prepare_groups(
+                dest_pipelines,
                 &core.device,
                 &core.queue,
                 active_batch.max_group_depth,
@@ -1618,7 +1621,7 @@ pub(super) fn plan_frame_execution(
                 Some(gpu_work),
             )?;
         } else {
-            dest.trim_idle_groups(&core.device, 0, 0, false, Some(gpu_work));
+            dest.trim_idle_groups(dest_pipelines, &core.device, 0, 0, false, Some(gpu_work));
         }
         if routing == SurfaceRouting::Direct {
             dest.release_prefix();
@@ -1643,7 +1646,9 @@ pub(super) fn plan_frame_execution(
     } else {
         if let Some(dest) = target_res.dest.as_mut() {
             dest.release_prefix();
-            dest.trim_idle_groups(&core.device, 0, 0, false, Some(gpu_work));
+            if let Some(dest_pipelines) = core.dest_pipelines.as_ref() {
+                dest.trim_idle_groups(dest_pipelines, &core.device, 0, 0, false, Some(gpu_work));
+            }
             dest.trim_idle_color();
             if dest.is_idle_empty() {
                 target_res.dest = None;
@@ -1974,6 +1979,7 @@ pub(super) fn encode_frame(
     if plan.routing == SurfaceRouting::Retained {
         let dest = target_res.dest.as_ref().expect("dest target");
         dest.blit(
+            dest_pipelines,
             encoder,
             target,
             frame.blit_origin[0],
@@ -2016,7 +2022,7 @@ pub(super) fn commit_frame_cache(
         core.url_cache.trim();
         core.quads
             .finish_frame(&mut target_res.quads, &core.url_cache);
-        HostTexturePipeline::trim(&mut target_res.host_textures);
+        GpuTexturePipeline::trim(&mut target_res.host_textures);
     }
     for _ in 0..target_res.text.take_frame_gpu_allocations() {
         gpu_work.record_realloc();

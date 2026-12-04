@@ -9,6 +9,7 @@
 use std::collections::{HashMap, HashSet};
 
 use bytemuck::{Pod, Zeroable};
+use nana_gpu::{__framework, LogicalBinding, LogicalBindingType, ResourceTable, ShaderStage};
 use nana_ui_charts::{ChartGpuHover, ChartMarks, GpuStyle, MarkPass, draw_flags};
 use nana_ui_core::Easing;
 use nana_ui_scene::PrimitiveId;
@@ -16,7 +17,8 @@ use nana_ui_scene::PrimitiveId;
 use super::clip::FragmentClip;
 use super::color::{orthographic_scaled, pack_linear};
 use super::mesh::GpuClip;
-use crate::PhysicalRect;
+use super::util::{IdleDecay, ShadowUniform};
+use crate::{PhysicalRect, gpu_work::ManagedBuffer};
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
@@ -109,11 +111,49 @@ fn uniform(binding: u32, size: usize) -> wgpu::BindGroupLayoutEntry {
     }
 }
 
+const CHART_LAYOUT_BOTH: &[ShaderStage] = &[ShaderStage::Vertex, ShaderStage::Fragment];
+const CHART_LAYOUT_VERTEX: &[ShaderStage] = &[ShaderStage::Vertex];
+
+fn chart_resource_table() -> ResourceTable {
+    ResourceTable::new(vec![
+        LogicalBinding::new(0, LogicalBindingType::UniformBuffer, CHART_LAYOUT_BOTH)
+            .min_size(std::mem::size_of::<ChartGlobals>() as u64),
+        LogicalBinding::new(
+            1,
+            LogicalBindingType::StorageBuffer { read_only: true },
+            CHART_LAYOUT_BOTH,
+        ),
+        LogicalBinding::new(
+            2,
+            LogicalBindingType::StorageBuffer { read_only: true },
+            CHART_LAYOUT_VERTEX,
+        ),
+        LogicalBinding::new(
+            3,
+            LogicalBindingType::StorageBuffer { read_only: true },
+            CHART_LAYOUT_BOTH,
+        ),
+        LogicalBinding::new(4, LogicalBindingType::UniformBuffer, CHART_LAYOUT_BOTH)
+            .min_size(std::mem::size_of::<ChartUniform>() as u64),
+        LogicalBinding::new(
+            5,
+            LogicalBindingType::StorageBuffer { read_only: true },
+            CHART_LAYOUT_BOTH,
+        ),
+    ])
+    .expect("chart resource table is valid")
+}
+
+fn chart_layout_key() -> u64 {
+    chart_resource_table().layout_key() ^ super::motion::motion_layout_key().rotate_left(17)
+}
+
 impl ChartPipeline {
     pub(super) fn try_new(
         device: &wgpu::Device,
         format: wgpu::TextureFormat,
         motion_layout: &wgpu::BindGroupLayout,
+        policy: Option<&nana_gpu::GpuDeviceState>,
     ) -> Result<Self, super::validate::ScenePaintError> {
         #[cfg(target_vendor = "apple")]
         let _msl_scope = super::msl_precompiled::ArchiveScope::new();
@@ -122,24 +162,45 @@ impl ChartPipeline {
             [super::wgsl::CHART, super::wgsl::COLOR]
         );
         let both = wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT;
-        let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("nana-ui.scene.chart.layout"),
-            entries: &[
-                uniform(0, std::mem::size_of::<ChartGlobals>()),
-                storage(1, both),
-                storage(2, wgpu::ShaderStages::VERTEX),
-                storage(3, both),
-                uniform(4, std::mem::size_of::<ChartUniform>()),
-                storage(5, both),
-            ],
-        });
+        let layout = if let Some(policy) = policy {
+            let table = chart_resource_table().for_generation(policy.generation());
+            let logical = __framework::logical_layout(device, policy.generation(), &table)
+                .expect("chart logical layout matches the device");
+            __framework::resource_layout(&logical).clone()
+        } else {
+            device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("nana-ui.scene.chart.layout"),
+                entries: &[
+                    uniform(0, std::mem::size_of::<ChartGlobals>()),
+                    storage(1, both),
+                    storage(2, wgpu::ShaderStages::VERTEX),
+                    storage(3, both),
+                    uniform(4, std::mem::size_of::<ChartUniform>()),
+                    storage(5, both),
+                ],
+            })
+        };
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("nana-ui.scene.chart.pipeline"),
             bind_group_layouts: &[Some(&layout), Some(motion_layout)],
             immediate_size: 0,
         });
-        let build = |vs: &str, fs: &str| {
-            shader.try_pipeline(
+        let layout_key = chart_layout_key();
+        let build = |primitive_id: u64, vs: &str, fs: &str| {
+            shader.try_cached_pipeline(
+                policy,
+                |policy| nana_gpu::PipelineKey {
+                    generation: policy.generation(),
+                    target_format: __framework::format_from_wgpu(format),
+                    sample_count: 1,
+                    shader: 0x6368_6172_7470_6970,
+                    layout: layout_key,
+                    material: 0,
+                    primitive: primitive_id,
+                    blend: 1,
+                    depth: 0,
+                    vertex_layout: 0,
+                },
                 device,
                 vs,
                 fs,
@@ -177,9 +238,9 @@ impl ChartPipeline {
             )
         };
         Ok(Self {
-            line: build("chart_line_vs", "chart_line_fs")?,
-            area: build("chart_area_vs", "chart_area_fs")?,
-            shape: build("chart_shape_vs", "chart_shape_fs")?,
+            line: build(0, "chart_line_vs", "chart_line_fs")?,
+            area: build(1, "chart_area_vs", "chart_area_fs")?,
+            shape: build(2, "chart_shape_vs", "chart_shape_fs")?,
             layout,
         })
     }
@@ -189,19 +250,19 @@ impl ChartPipeline {
 struct ChartGpu {
     revision: u64,
     /// Points, shapes, styles and draws, kept while a new revision fits.
-    arrays: [wgpu::Buffer; 4],
-    uniform: wgpu::Buffer,
-    uploaded_uniform: Option<ChartUniform>,
+    arrays: [ManagedBuffer; 4],
+    uniform: ShadowUniform<{ std::mem::size_of::<ChartUniform>() }>,
     bind_group: wgpu::BindGroup,
     /// `(pass, first, count, closed)` per draw.
     passes: Vec<(MarkPass, u32, u32, bool)>,
+    idle: IdleDecay,
 }
 
 /// A painter target's charts.
 #[derive(Default)]
 pub(super) struct ChartPipelineTarget {
-    globals: Option<wgpu::Buffer>,
-    uploaded_globals: Option<ChartGlobals>,
+    globals: Option<ShadowUniform<{ std::mem::size_of::<ChartGlobals>() }>>,
+    globals_idle: IdleDecay,
     charts: HashMap<PrimitiveId, ChartGpu>,
     /// The charts the prepared batch's commands name, by slot.
     slots: Vec<PrimitiveId>,
@@ -219,14 +280,14 @@ pub(super) struct ChartPlacement<'a> {
     pub viewport_scale: f32,
 }
 
-fn storage_buffer(device: &wgpu::Device, label: &'static str, size: u64) -> wgpu::Buffer {
+fn storage_buffer(device: &wgpu::Device, label: &'static str, size: u64) -> ManagedBuffer {
     // A binding may not be empty: an empty array still gets room for one.
-    device.create_buffer(&wgpu::BufferDescriptor {
+    ManagedBuffer::new(device.create_buffer(&wgpu::BufferDescriptor {
         label: Some(label),
         size: size.max(64).next_multiple_of(16),
         usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
         mapped_at_creation: false,
-    })
+    }))
 }
 
 fn write(
@@ -250,10 +311,25 @@ impl ChartPipelineTarget {
         self.seen.clear();
     }
 
-    /// Drop the charts the frame no longer draws.
+    /// Drop charts unseen for [`super::util::SHRINK_IDLE_FRAMES`] consecutive frames,
+    /// and release the shared globals buffer once no chart remains.
     pub(super) fn finish_frame(&mut self) {
         let seen = &self.seen;
-        self.charts.retain(|id, _| seen.contains(id));
+        self.charts.retain(|id, gpu| {
+            if seen.contains(id) {
+                gpu.idle.reset();
+                true
+            } else {
+                !gpu.idle.tick()
+            }
+        });
+        if self.charts.is_empty() && self.globals.is_some() {
+            if self.globals_idle.tick() {
+                self.globals = None;
+            }
+        } else {
+            self.globals_idle.reset();
+        }
     }
 
     /// The globals every chart shares: the target's projection.
@@ -272,18 +348,13 @@ impl ChartPipelineTarget {
             corner_exponent,
             _pad: [0.0; 2],
         };
-        let buffer = self.globals.get_or_insert_with(|| {
-            device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("nana-ui.scene.chart.globals"),
-                size: std::mem::size_of::<ChartGlobals>() as u64,
-                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-                mapped_at_creation: false,
-            })
-        });
-        if self.uploaded_globals != Some(globals) {
-            write(queue, buffer, bytemuck::bytes_of(&globals), work);
-            self.uploaded_globals = Some(globals);
-        }
+        let uniform = self
+            .globals
+            .get_or_insert_with(|| ShadowUniform::new(device, "nana-ui.scene.chart.globals"));
+        let bytes: &[u8; std::mem::size_of::<ChartGlobals>()] = bytemuck::bytes_of(&globals)
+            .try_into()
+            .expect("ChartGlobals byte size");
+        uniform.write_if_changed(queue, work, bytes);
     }
 
     /// Bring `id`'s arrays and uniform up to date, and name it for this
@@ -312,7 +383,7 @@ impl ChartPipelineTarget {
             corner_exponent,
             work,
         );
-        let globals = self.globals.as_ref().expect("chart globals");
+        let globals = self.globals.as_ref().expect("chart globals").buffer();
         let stale = self
             .charts
             .get(&id)
@@ -328,11 +399,13 @@ impl ChartPipelineTarget {
             }
         }
         let gpu = self.charts.get_mut(&id).expect("chart uploaded");
+        gpu.idle.reset();
         let uniform = uniform_of(&placement);
-        if gpu.uploaded_uniform != Some(uniform) {
-            write(queue, &gpu.uniform, bytemuck::bytes_of(&uniform), work);
-            gpu.uploaded_uniform = Some(uniform);
-        }
+        let uniform_bytes: &[u8; std::mem::size_of::<ChartUniform>()] =
+            bytemuck::bytes_of(&uniform)
+                .try_into()
+                .expect("ChartUniform byte size");
+        gpu.uniform.write_if_changed(queue, work, uniform_bytes);
         self.seen.insert(id);
         let slot = self.slots.len() as u32;
         self.slots.push(id);
@@ -448,41 +521,40 @@ fn upload_marks(
         "nana-ui.scene.chart.styles",
         "nana-ui.scene.chart.draws",
     ];
-    let (old_arrays, uniform, uploaded_uniform, old_bind_group) = match previous {
-        Some(gpu) => (
-            Some(gpu.arrays),
-            gpu.uniform,
-            gpu.uploaded_uniform,
-            Some(gpu.bind_group),
-        ),
+    let (old_arrays, uniform, old_bind_group) = match previous {
+        Some(gpu) => (Some(gpu.arrays), gpu.uniform, Some(gpu.bind_group)),
         None => (
             None,
-            device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("nana-ui.scene.chart.uniform"),
-                size: std::mem::size_of::<ChartUniform>() as u64,
-                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-                mapped_at_creation: false,
-            }),
-            None,
+            ShadowUniform::new(device, "nana-ui.scene.chart.uniform"),
             None,
         ),
     };
     // A new revision writes into the old buffers where it fits; a stream
-    // grows into room left for it.
+    // grows into room left for it and shrinks if the working set drops by >=4x.
     let mut grew = old_arrays.is_none();
     let mut old_arrays = old_arrays.map(|arrays| arrays.map(Some));
-    let arrays: [wgpu::Buffer; 4] = std::array::from_fn(|index| {
-        let needed = bytes[index].len() as u64;
+    let storage_usage = wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST;
+    let arrays: [ManagedBuffer; 4] = std::array::from_fn(|index| {
+        let needed = (bytes[index].len() as u64).max(64).next_multiple_of(16);
         match old_arrays.as_mut().and_then(|arrays| arrays[index].take()) {
-            Some(buffer) if needed <= buffer.size() => buffer,
-            kept => {
+            Some(buffer) if needed <= buffer.size() && buffer.size() < needed * 4 => buffer,
+            Some(mut buffer) => {
                 grew = true;
-                let room = if kept.is_some() {
+                let room = if needed > buffer.size() {
                     needed.next_power_of_two()
                 } else {
                     needed
                 };
-                storage_buffer(device, LABELS[index], room)
+                if let Some(work) = work {
+                    work.replace_buffer(device, &mut buffer, room, storage_usage, LABELS[index]);
+                    buffer
+                } else {
+                    storage_buffer(device, LABELS[index], room)
+                }
+            }
+            None => {
+                grew = true;
+                storage_buffer(device, LABELS[index], needed)
             }
         }
     });
@@ -531,7 +603,6 @@ fn upload_marks(
         revision: marks.revision,
         arrays,
         uniform,
-        uploaded_uniform,
         bind_group,
         passes: marks
             .draws
@@ -545,6 +616,7 @@ fn upload_marks(
                 )
             })
             .collect(),
+        idle: IdleDecay::default(),
     }
 }
 

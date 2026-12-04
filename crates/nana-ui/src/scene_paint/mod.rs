@@ -511,7 +511,7 @@ use clip::{
 };
 pub(crate) use color::{pack_linear, pack_paint_color};
 use dest::{DestPassCounts, DestTarget, GroupSlot};
-use host_texture::{HostTexturePipeline, PreparedHostTexture};
+use host_texture::{GpuTexturePipeline, PreparedHostTexture};
 use icon::{IconPipeline, PreparedIcon};
 use mesh::{MeshPipeline, MeshRange, PathRange};
 use motion::{MotionGpuResources, eval_format_for_gpu};
@@ -654,7 +654,7 @@ struct PainterCore {
     meshes: MeshPipeline,
     icons: IconPipeline,
     text: TextPipeline,
-    host_textures: HostTexturePipeline,
+    host_textures: GpuTexturePipeline,
     /// `url(...)` images for quads and HostTexture masks alike: a URL both
     /// use is fetched, decoded, uploaded and retained once per painter.
     /// Shared by every target; target-local bindings follow `image_revision`.
@@ -906,7 +906,7 @@ struct PipelineSet {
     meshes: MeshPipeline,
     icons: wgpu::RenderPipeline,
     text: TextProgram,
-    host_textures: HostTexturePipeline,
+    host_textures: GpuTexturePipeline,
     backdrop: BackdropPipeline,
     #[cfg(feature = "charts")]
     charts: Option<chart::ChartPipeline>,
@@ -1073,7 +1073,7 @@ impl SceneWgpuPainter {
                     )
                 });
                 let host_textures = beside!(scope, "nana-paint-host-texture", {
-                    HostTexturePipeline::try_new(device, queue, format, policy, gpu)
+                    GpuTexturePipeline::try_new(device, queue, format, policy, gpu)
                 });
                 let backdrop = beside!(scope, "nana-paint-backdrop", {
                     BackdropPipeline::try_new(device, format, policy)
@@ -1275,7 +1275,7 @@ impl SceneWgpuPainter {
                 TextProgram::try_new(device, format, atlas_layout, policy, precompiled)
             });
             let host_textures = beside!(scope, "nana-paint-host-texture", {
-                HostTexturePipeline::try_new(device, queue, format, policy, gpu)
+                GpuTexturePipeline::try_new(device, queue, format, policy, gpu)
             });
             let backdrop = beside!(scope, "nana-paint-backdrop", {
                 BackdropPipeline::try_new(device, format, policy)
@@ -1738,7 +1738,7 @@ impl SceneWgpuPainter {
         self.record_ordered_shared_writes(frame);
         if result.is_ok() {
             if let Some(state) = self.targets.get(&resolved_id) {
-                HostTexturePipeline::keep_alive_until_complete(&state.host_textures, frame);
+                GpuTexturePipeline::keep_alive_until_complete(&state.host_textures, frame);
             }
             match target_id {
                 Some(id) => frame.record_retained_writes(&self.retained_targets, id.0),
@@ -1852,7 +1852,7 @@ impl SceneWgpuPainter {
             target_res.cache.invalidate_pixels();
             target_res.quads.invalidate_image_bindings();
             target_res.meshes.invalidate_image_bindings();
-            HostTexturePipeline::invalidate_target_image_bindings(&mut target_res.host_textures);
+            GpuTexturePipeline::invalidate_target_image_bindings(&mut target_res.host_textures);
         }
         if target_res.material_revision != core.material_revision {
             target_res.material_revision = core.material_revision;
@@ -1865,7 +1865,7 @@ impl SceneWgpuPainter {
             target_res.cache.invalidate_all();
             target_res.quads.invalidate_image_bindings();
             target_res.meshes.invalidate_image_bindings();
-            HostTexturePipeline::invalidate_target_image_bindings(&mut target_res.host_textures);
+            GpuTexturePipeline::invalidate_target_image_bindings(&mut target_res.host_textures);
         }
         target_res.text.set_subpixel(&core.device, options.text_aa);
         let instance = scene.instance_id();
@@ -2678,7 +2678,7 @@ struct EncodeOrdered<'a> {
     icon_target: &'a icon::IconPipelineTarget,
     text: &'a TextPipeline,
     text_target: &'a text::TextPipelineTarget,
-    host_textures: &'a HostTexturePipeline,
+    host_textures: &'a GpuTexturePipeline,
     host_texture_target: &'a host_texture::GpuTextureTarget,
     dest_pipelines: &'a dest::DestPipelines,
     clear_rect_target: &'a dest::ClearRectTarget,
@@ -3026,10 +3026,11 @@ fn encode_ordered(
                 pass.set_scissor_rect(area.x, area.y, area.width, area.height);
                 dest_passes.composite_pixels += u64::from(area.width) * u64::from(area.height);
                 group_dest.composite_group(
+                    pipelines.dest_pipelines,
                     &mut pass,
                     frame.layer,
                     frame.slot,
-                    Some(pipelines.motion),
+                    pipelines.motion,
                     Some(pipelines.gpu_work),
                 );
                 drop(pass);
@@ -3074,10 +3075,12 @@ fn encode_ordered(
                         __framework::device(pipelines.gpu),
                         encoder,
                         backdrop_dest.color_view(),
+                        backdrop_dest.color_epoch(),
                         dest_physical,
                         backdrop_dest.color_view(),
                         &request,
                         pipelines.quad_target.paint_buffer(),
+                        pipelines.quad_target.paint_buffer_epoch(),
                         Some(pipelines.gpu_work),
                         &mut dest_passes.backdrop,
                         partial_damage.filter(|_| stack.is_empty()),
@@ -3148,7 +3151,7 @@ fn encode_ordered(
                         dest_physical,
                         partial_damage,
                         true,
-                        Some(pipelines.motion),
+                        pipelines.motion,
                         Some(pipelines.gpu_work),
                     );
                     restore_dest_viewport(&mut pass, dest_physical);
@@ -3193,7 +3196,7 @@ fn encode_ordered(
                                     &mut pass,
                                     range,
                                     clipped,
-                                    Some(pipelines.motion),
+                                    pipelines.motion,
                                     Some(pipelines.gpu_work),
                                 );
                             }
@@ -3206,7 +3209,7 @@ fn encode_ordered(
                                     &mut pass,
                                     range,
                                     clipped,
-                                    Some(pipelines.motion),
+                                    pipelines.motion,
                                     Some(pipelines.gpu_work),
                                 );
                             }
@@ -3246,7 +3249,7 @@ fn encode_ordered(
                                     range,
                                     clipped,
                                     *mode,
-                                    Some(pipelines.motion),
+                                    pipelines.motion,
                                     Some(pipelines.gpu_work),
                                 );
                             }
@@ -3259,7 +3262,7 @@ fn encode_ordered(
                                     &mut pass,
                                     prepared,
                                     clipped,
-                                    Some(pipelines.motion),
+                                    pipelines.motion,
                                     Some(pipelines.gpu_work),
                                 );
                             }
@@ -3277,7 +3280,7 @@ fn encode_ordered(
                                     *first,
                                     *count,
                                     clipped,
-                                    Some(pipelines.motion),
+                                    pipelines.motion,
                                     Some(pipelines.gpu_work),
                                 );
                             }
@@ -3290,7 +3293,7 @@ fn encode_ordered(
                                 dest_physical,
                                 root_partial_damage,
                                 false,
-                                Some(pipelines.motion),
+                                pipelines.motion,
                                 Some(pipelines.gpu_work),
                             );
                             restore_dest_viewport(&mut pass, dest_physical);

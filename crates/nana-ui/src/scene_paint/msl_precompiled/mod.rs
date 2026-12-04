@@ -758,11 +758,8 @@ pub(in crate::scene_paint) mod tests {
                 program.slug
             );
             let inherited_unused: &[&str] = match program.slug {
-                // Programs that include `wgsl::MOTION` for helper functions; `motion` owns `motion_eval_*`.
-                "quad" | "mesh" | "group" | "icon" | "text" | "text_dual_source"
-                | "host_texture" => &["motion_eval_vs", "motion_eval_fs"],
-                // `group_blend` includes `wgsl::MOTION` and `wgsl::LAYER` for shared structs/vs; `group` owns `fs_main`.
-                "group_blend" => &["motion_eval_vs", "motion_eval_fs", "fs_main"],
+                // `group_blend` includes `wgsl::LAYER` for shared structs/vs; `group` owns `fs_main`.
+                "group_blend" => &["fs_main"],
                 _ => &[],
             };
             for &unused in inherited_unused {
@@ -884,12 +881,13 @@ pub(in crate::scene_paint) mod tests {
         let gpu = crate::test_gpu::fresh_context();
         let device = nana_gpu::__framework::device(&gpu);
         let motion_layout =
-            super::super::motion::motion_bind_layout_with_policy(device, Some(gpu.policy()));
+            super::super::motion::motion_bind_layout_for_policy(device, Some(gpu.policy()));
         let before = decompression_count();
         let chart = super::super::chart::ChartPipeline::try_new(
             device,
             wgpu::TextureFormat::Bgra8UnormSrgb,
             &motion_layout,
+            Some(gpu.policy()),
         )
         .expect("build chart pipeline");
         assert_eq!(archive_resident_bytes(), 0);
@@ -962,16 +960,16 @@ pub(in crate::scene_paint) mod tests {
             crate::SceneWgpuPainter::try_new(&gpu, nana_gpu::GpuTextureFormat::BGRA8_UNORM_SRGB)
                 .expect("build painter for msl regen");
         let motion_layout =
-            super::super::motion::motion_bind_layout_with_policy(device, Some(gpu.policy()));
+            super::super::motion::motion_bind_layout_for_policy(device, Some(gpu.policy()));
         #[cfg(feature = "charts")]
         let _chart = super::super::chart::ChartPipeline::try_new(
             device,
             wgpu::TextureFormat::Bgra8UnormSrgb,
             &motion_layout,
+            Some(gpu.policy()),
         )
         .expect("build chart pipeline for msl regen");
         super::super::dest::DestPipelines::prewarm_all_for_msl_regen(device, gpu.policy());
-        super::super::motion::prewarm_for_msl_regen(device, &motion_layout);
         crate::default_gpu_view::prewarm_for_msl_regen(&gpu);
         let _t1 = crate::output::transfer::OutputTransfer::new(
             &gpu,

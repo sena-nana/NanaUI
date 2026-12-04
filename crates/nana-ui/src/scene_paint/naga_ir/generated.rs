@@ -2,57 +2,37 @@
 
 pub(super) static STAGES: &[(u64, &str, &[u8])] = &[
     (
-        0x7b2097a98041e095,
-        "motion_eval_vs",
-        include_bytes!("quad__motion_eval_vs.naga"),
-    ),
-    (
-        0x7b2097a98041e095,
-        "motion_eval_fs",
-        include_bytes!("quad__motion_eval_fs.naga"),
-    ),
-    (
-        0x7b2097a98041e095,
+        0xd45482dabcc250b8,
         "solid_vs_main",
         include_bytes!("quad__solid_vs_main.naga"),
     ),
     (
-        0x7b2097a98041e095,
+        0xd45482dabcc250b8,
         "solid_fs_main",
         include_bytes!("quad__solid_fs_main.naga"),
     ),
     (
-        0x4bc704eee27a0128,
-        "motion_eval_vs",
-        include_bytes!("mesh__motion_eval_vs.naga"),
-    ),
-    (
-        0x4bc704eee27a0128,
-        "motion_eval_fs",
-        include_bytes!("mesh__motion_eval_fs.naga"),
-    ),
-    (
-        0x4bc704eee27a0128,
+        0xa275f092284d8dc3,
         "solid_vs_main",
         include_bytes!("mesh__solid_vs_main.naga"),
     ),
     (
-        0x4bc704eee27a0128,
+        0xa275f092284d8dc3,
         "solid_fs_main",
         include_bytes!("mesh__solid_fs_main.naga"),
     ),
     (
-        0x4bc704eee27a0128,
+        0xa275f092284d8dc3,
         "path_vs_main",
         include_bytes!("mesh__path_vs_main.naga"),
     ),
     (
-        0x4bc704eee27a0128,
+        0xa275f092284d8dc3,
         "path_fs_main",
         include_bytes!("mesh__path_fs_main.naga"),
     ),
     (
-        0x4bc704eee27a0128,
+        0xa275f092284d8dc3,
         "path_keep_fs_main",
         include_bytes!("mesh__path_keep_fs_main.naga"),
     ),
@@ -93,47 +73,27 @@ pub(super) static STAGES: &[(u64, &str, &[u8])] = &[
         include_bytes!("chart__chart_shape_fs.naga"),
     ),
     (
-        0xdc626d114bb68c11,
-        "motion_eval_vs",
-        include_bytes!("group_blend__motion_eval_vs.naga"),
-    ),
-    (
-        0xdc626d114bb68c11,
-        "motion_eval_fs",
-        include_bytes!("group_blend__motion_eval_fs.naga"),
-    ),
-    (
-        0xdc626d114bb68c11,
+        0x2b825c0759b0890c,
         "vs_main",
         include_bytes!("group_blend__vs_main.naga"),
     ),
     (
-        0xdc626d114bb68c11,
+        0x2b825c0759b0890c,
         "fs_main",
         include_bytes!("group_blend__fs_main.naga"),
     ),
     (
-        0xdc626d114bb68c11,
+        0x2b825c0759b0890c,
         "fs_blend",
         include_bytes!("group_blend__fs_blend.naga"),
     ),
     (
-        0xc8e09591d946a644,
-        "motion_eval_vs",
-        include_bytes!("group__motion_eval_vs.naga"),
-    ),
-    (
-        0xc8e09591d946a644,
-        "motion_eval_fs",
-        include_bytes!("group__motion_eval_fs.naga"),
-    ),
-    (
-        0xc8e09591d946a644,
+        0xedbf76bab9a546cb,
         "vs_main",
         include_bytes!("group__vs_main.naga"),
     ),
     (
-        0xc8e09591d946a644,
+        0xedbf76bab9a546cb,
         "fs_main",
         include_bytes!("group__fs_main.naga"),
     ),
@@ -161,16 +121,6 @@ pub(super) static STAGES: &[(u64, &str, &[u8])] = &[
         0x95971e11973ff40b,
         "fs_solid_clear",
         include_bytes!("blit__fs_solid_clear.naga"),
-    ),
-    (
-        0xd6b4e2f14e824de5,
-        "motion_eval_vs",
-        include_bytes!("motion__motion_eval_vs.naga"),
-    ),
-    (
-        0xd6b4e2f14e824de5,
-        "motion_eval_fs",
-        include_bytes!("motion__motion_eval_fs.naga"),
     ),
     (
         0xfb154f240075e0ab,
@@ -203,62 +153,32 @@ pub(super) static STAGES: &[(u64, &str, &[u8])] = &[
         include_bytes!("backdrop_composite__fs_main.naga"),
     ),
     (
-        0x236fe4f6b720d6d6,
-        "motion_eval_vs",
-        include_bytes!("icon__motion_eval_vs.naga"),
-    ),
-    (
-        0x236fe4f6b720d6d6,
-        "motion_eval_fs",
-        include_bytes!("icon__motion_eval_fs.naga"),
-    ),
-    (
-        0x236fe4f6b720d6d6,
+        0x4b5a55202f7f4cc3,
         "vs_main",
         include_bytes!("icon__vs_main.naga"),
     ),
     (
-        0x236fe4f6b720d6d6,
+        0x4b5a55202f7f4cc3,
         "fs_main",
         include_bytes!("icon__fs_main.naga"),
     ),
     (
-        0x5898672f75e8f601,
-        "motion_eval_vs",
-        include_bytes!("text__motion_eval_vs.naga"),
-    ),
-    (
-        0x5898672f75e8f601,
-        "motion_eval_fs",
-        include_bytes!("text__motion_eval_fs.naga"),
-    ),
-    (
-        0x5898672f75e8f601,
+        0x614e4e1ec852d3ac,
         "vs_main",
         include_bytes!("text__vs_main.naga"),
     ),
     (
-        0x5898672f75e8f601,
+        0x614e4e1ec852d3ac,
         "fs_main",
         include_bytes!("text__fs_main.naga"),
     ),
     (
-        0xedea6cf21c643434,
-        "motion_eval_vs",
-        include_bytes!("text_dual_source__motion_eval_vs.naga"),
-    ),
-    (
-        0xedea6cf21c643434,
-        "motion_eval_fs",
-        include_bytes!("text_dual_source__motion_eval_fs.naga"),
-    ),
-    (
-        0xedea6cf21c643434,
+        0x1f033b822dc2d1c3,
         "vs_main",
         include_bytes!("text_dual_source__vs_main.naga"),
     ),
     (
-        0xedea6cf21c643434,
+        0x1f033b822dc2d1c3,
         "fs_main",
         include_bytes!("text_dual_source__fs_main.naga"),
     ),
@@ -273,37 +193,27 @@ pub(super) static STAGES: &[(u64, &str, &[u8])] = &[
         include_bytes!("gpu_view__fragment_main.naga"),
     ),
     (
-        0xb1610b443eeab32f,
-        "motion_eval_vs",
-        include_bytes!("host_texture__motion_eval_vs.naga"),
-    ),
-    (
-        0xb1610b443eeab32f,
-        "motion_eval_fs",
-        include_bytes!("host_texture__motion_eval_fs.naga"),
-    ),
-    (
-        0xb1610b443eeab32f,
+        0xac79739fc6e9b44a,
         "vertex_main",
         include_bytes!("host_texture__vertex_main.naga"),
     ),
     (
-        0xb1610b443eeab32f,
+        0xac79739fc6e9b44a,
         "vertex_main_simple",
         include_bytes!("host_texture__vertex_main_simple.naga"),
     ),
     (
-        0xb1610b443eeab32f,
+        0xac79739fc6e9b44a,
         "fragment_simple_blend",
         include_bytes!("host_texture__fragment_simple_blend.naga"),
     ),
     (
-        0xb1610b443eeab32f,
+        0xac79739fc6e9b44a,
         "fragment_simple_replace",
         include_bytes!("host_texture__fragment_simple_replace.naga"),
     ),
     (
-        0xb1610b443eeab32f,
+        0xac79739fc6e9b44a,
         "fragment_main",
         include_bytes!("host_texture__fragment_main.naga"),
     ),

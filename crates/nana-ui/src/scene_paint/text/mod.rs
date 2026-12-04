@@ -2603,7 +2603,7 @@ impl TextPipeline {
         pass: &mut wgpu::RenderPass<'_>,
         prepared: &PreparedText,
         scissor: PhysicalRect,
-        motion: Option<&wgpu::BindGroup>,
+        motion: &wgpu::BindGroup,
         gpu_work: Option<&crate::gpu_work::GpuWorkSink>,
     ) {
         let Some(run) = target

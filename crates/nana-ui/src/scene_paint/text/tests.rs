@@ -8,6 +8,7 @@ const SHAPE_CACHE_CAP: usize = 512;
 struct TextPipeline {
     inner: super::TextPipeline,
     target: TextPipelineTarget,
+    dummy_motion: wgpu::BindGroup,
 }
 
 impl std::ops::Deref for TextPipeline {
@@ -28,7 +29,16 @@ impl TextPipeline {
     fn new(device: &wgpu::Device, queue: &wgpu::Queue, format: wgpu::TextureFormat) -> Self {
         let inner = super::TextPipeline::new(device, queue, format);
         let target = inner.new_target(device);
-        Self { inner, target }
+        let dummy_motion = super::super::motion::dummy_motion_bind_group(
+            device,
+            inner.gpu.motion_layout(),
+            "nana-ui.scene.text.test.dummy_motion",
+        );
+        Self {
+            inner,
+            target,
+            dummy_motion,
+        }
     }
 
     fn with_atlas_limits(
@@ -38,7 +48,16 @@ impl TextPipeline {
     ) -> Self {
         let inner = super::TextPipeline::with_atlas_limits(device, format, limits);
         let target = inner.new_target(device);
-        Self { inner, target }
+        let dummy_motion = super::super::motion::dummy_motion_bind_group(
+            device,
+            inner.gpu.motion_layout(),
+            "nana-ui.scene.text.test.dummy_motion",
+        );
+        Self {
+            inner,
+            target,
+            dummy_motion,
+        }
     }
 
     fn begin_frame(&mut self, physical_size: [u32; 2]) {
@@ -147,8 +166,14 @@ impl TextPipeline {
         scissor: PhysicalRect,
         gpu_work: Option<&crate::gpu_work::GpuWorkSink>,
     ) {
-        self.inner
-            .draw(&self.target, pass, prepared, scissor, None, gpu_work);
+        self.inner.draw(
+            &self.target,
+            pass,
+            prepared,
+            scissor,
+            &self.dummy_motion,
+            gpu_work,
+        );
     }
 
     fn can_merge_runs(&self, previous: &PreparedText, next: &PreparedText) -> bool {
@@ -4918,5 +4943,59 @@ fn a_retained_glyph_carries_linear_authoring_color() {
     assert_eq!(
         std::mem::size_of::<super::pipeline::TextPresentationGpu>(),
         176
+    );
+}
+
+#[test]
+fn shrinking_runs_buffer_reuploads_runs_and_resets_idle_decay() {
+    let (device, queue) = test_device();
+    let mut pipeline = TextPipeline::new(&device, &queue, wgpu::TextureFormat::Rgba8Unorm);
+
+    // Grow `run_capacity` beyond `4 * INITIAL_RUNS` with distinct unmerged runs.
+    let many: Vec<Label<'_>> = (0..260)
+        .map(|i| Label {
+            top: (i % 16) as f32 * 14.0,
+            ..Label::new("A", i as u64 + 100)
+        })
+        .collect();
+    text_frame(&device, &queue, &mut pipeline, &many);
+    let peak_runs = pipeline.target.gpu.run_capacity();
+    assert!(
+        peak_runs >= 260,
+        "expected grown run_capacity, got {peak_runs}"
+    );
+    pipeline.drop_every_entry();
+
+    let head = EntryKey {
+        node: 7,
+        slot: 0,
+        pass: 0,
+    };
+    let baseline = paint_labels(&device, &queue, &mut pipeline, &[("Hello", head, 0.0)]);
+    assert!(
+        ink_aabb(&baseline, 256, 64).is_some(),
+        "baseline label must paint"
+    );
+
+    // Advance steady frames (`run_dirty == None`) until `table_shrink` fires.
+    let mut shrank = false;
+    for _ in 0..150 {
+        let _ = prepare_merged(&device, &mut pipeline, &[("Hello", head, 0.0)], [256, 64]);
+        pipeline.flush_runs();
+        pipeline.upload(&device, &queue, None);
+        if pipeline.target.gpu.run_capacity() < peak_runs {
+            shrank = true;
+            break;
+        }
+    }
+    assert!(shrank, "expected idle shrink of runs buffer");
+    assert_eq!(pipeline.target.gpu.table_shrink_elapsed(), 0);
+    assert_eq!(pipeline.target.gpu.staging_shrink_elapsed(), 0);
+
+    // Re-rendering without dirtying runs must still draw from the re-uploaded shrunken buffer.
+    let after_shrink = paint_labels(&device, &queue, &mut pipeline, &[("Hello", head, 0.0)]);
+    assert_eq!(
+        after_shrink, baseline,
+        "shrinking runs buffer must preserve painted pixels without dropping runs"
     );
 }

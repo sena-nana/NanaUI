@@ -1458,14 +1458,17 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
         }
     }
 
-    pub(super) fn note_window_presented(&self, id: WindowId) {
-        if let Some(host) = self.window_contexts.get(&id) {
-            host.last_presented_at.set(Some(Instant::now()));
-            host.deferred_redraw_at.set(None);
-            if !host.presented.replace(true) {
-                self.sync_auxiliary_window(id);
-                self.sync_auxiliaries_of(id);
-            }
+    pub(super) fn note_window_presented(&mut self, id: WindowId) {
+        let now = Instant::now();
+        self.frame_schedules
+            .entry(id)
+            .or_default()
+            .note_presented(now);
+        if let Some(host) = self.window_contexts.get(&id)
+            && !host.presented.replace(true)
+        {
+            self.sync_auxiliary_window(id);
+            self.sync_auxiliaries_of(id);
         }
     }
     pub(super) fn move_window(&self, id: WindowId, position: (f32, f32)) {
@@ -2506,7 +2509,7 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
     /// The frame change it sends is a visual change, so this also asks for a
     /// frame.
     pub(super) fn mutate_native_style<R>(
-        &self,
+        &mut self,
         id: WindowId,
         mutate: impl FnOnce(&dyn winit::window::Window) -> R,
     ) -> Option<R> {

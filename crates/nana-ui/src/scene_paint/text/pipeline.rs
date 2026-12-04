@@ -36,6 +36,7 @@ use super::atlas::GlyphAtlasManager;
 use super::gamma::TextContrast;
 use crate::scene_paint::clip;
 use crate::scene_paint::color::orthographic;
+use crate::scene_paint::util::{IdleDecay, ShadowUniform};
 
 /// Content type carried per glyph. Mirrors [`super::atlas::AtlasPageKind`];
 /// the shader switches on it to pick which page the glyph came from.
@@ -452,9 +453,6 @@ struct Globals {
     corner: [f32; 4],
 }
 
-/// Byte offset of [`Globals::motion`], written alone every presenting frame.
-const GLOBALS_MOTION_OFFSET: u64 = (16 + 8) * 4;
-
 /// The motion clock as the text shader reads it.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(super) struct MotionClock {
@@ -654,11 +652,12 @@ pub(super) struct TextTargetGpu {
     /// The per-glyph presentation table, in words.
     fx: ManagedBuffer,
     fx_capacity: usize,
-    uploaded_motion: Option<MotionClock>,
-    globals: wgpu::Buffer,
+    motion_seen: Option<MotionClock>,
+    last_globals: Option<Globals>,
+    globals: ShadowUniform<{ std::mem::size_of::<Globals>() }>,
     globals_bind_group: Option<wgpu::BindGroup>,
-    /// The target size and corner exponent the globals were written with.
-    uploaded_globals: Option<([u32; 2], f32)>,
+    staging_shrink: IdleDecay,
+    table_shrink: IdleDecay,
     /// GPU allocations this target could not avoid this frame.
     allocations: usize,
 }
@@ -681,9 +680,8 @@ pub(super) struct TextGpu {
     layout: wgpu::PipelineLayout,
     format: wgpu::TextureFormat,
     globals_layout: wgpu::BindGroupLayout,
-    #[cfg_attr(not(feature = "runtime-wgsl"), allow(dead_code))]
+    #[cfg_attr(not(any(test, feature = "runtime-wgsl")), allow(dead_code))]
     motion_layout: wgpu::BindGroupLayout,
-    dummy_motion: wgpu::BindGroup,
     /// The platform's text parameters, read once when the painter is made.
     contrast: TextContrast,
     policy: Option<nana_gpu::GpuDeviceState>,
@@ -795,11 +793,6 @@ impl TextGpu {
             })
         };
         let motion_layout = super::super::motion::motion_bind_layout_for_policy(device, policy);
-        let dummy_motion = super::super::motion::dummy_motion_bind_group(
-            device,
-            &motion_layout,
-            "nana-ui.scene.text.dummy_motion",
-        );
         let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("nana-ui.scene.text.pipeline"),
             bind_group_layouts: &[
@@ -842,7 +835,6 @@ impl TextGpu {
             format,
             globals_layout,
             motion_layout,
-            dummy_motion,
             contrast: TextContrast::system(),
             policy: policy.cloned(),
             instance_slots: u32::try_from(instance_bytes / INSTANCE_BYTES).unwrap_or(u32::MAX),
@@ -1095,6 +1087,11 @@ fn shade(input:VsOut)->TextShade {
         )
     }
 
+    #[cfg(test)]
+    pub(super) fn motion_layout(&self) -> &wgpu::BindGroupLayout {
+        &self.motion_layout
+    }
+
     pub(super) fn new_target(&self, device: &wgpu::Device) -> TextTargetGpu {
         TextTargetGpu::new(device, &self.globals_layout)
     }
@@ -1118,22 +1115,17 @@ fn shade(input:VsOut)->TextShade {
     ) -> TextUploadBytes {
         let mut rebind = false;
         let physical_size = frame.physical_size;
-        let written = (physical_size, frame.corner_exponent);
-        if target.uploaded_globals != Some(written) {
-            let globals = Globals {
-                transform: orthographic(physical_size[0], physical_size[1]),
-                contrast: self.contrast.to_gpu(),
-                motion: target.uploaded_motion.unwrap_or_default().words(),
-                corner: [frame.corner_exponent, 0.0, 0.0, 0.0],
-            };
-            let global_bytes = bytemuck::bytes_of(&globals);
-            if let Some(work) = work {
-                work.write_buffer(queue, &target.globals, 0, global_bytes);
-            } else {
-                queue.write_buffer(&target.globals, 0, global_bytes);
-            }
-            target.uploaded_globals = Some(written);
-        }
+        let globals = Globals {
+            transform: orthographic(physical_size[0], physical_size[1]),
+            contrast: self.contrast.to_gpu(),
+            motion: target.motion_seen.unwrap_or_default().words(),
+            corner: [frame.corner_exponent, 0.0, 0.0, 0.0],
+        };
+        target.last_globals = Some(globals);
+        let global_bytes: &[u8; std::mem::size_of::<Globals>()] = bytemuck::bytes_of(&globals)
+            .try_into()
+            .expect("Globals byte size");
+        target.globals.write_if_changed(queue, work, global_bytes);
         let mut bytes = TextUploadBytes::default();
         // Both ways: the arena and the order only change capacity inside a
         // repack, which writes every block it places, so the replacement
@@ -1189,7 +1181,28 @@ fn shade(input:VsOut)->TextShade {
         let instance_bytes: &[u8] = bytemuck::cast_slice(frame.staging);
         let index_bytes: &[u8] = bytemuck::cast_slice(frame.index_staging);
         let staged = (instance_bytes.len() + index_bytes.len()) as u64;
-        if staged != 0 {
+        if staged == 0 {
+            if target.staging_capacity > MIN_STAGING {
+                if target.staging_shrink.tick() {
+                    target.shrink_staging(device, MIN_STAGING, work);
+                    target.staging_shrink.reset();
+                }
+            } else {
+                target.staging_shrink.reset();
+            }
+        } else {
+            let wanted = staged.saturating_mul(4);
+            if wanted <= MAX_STAGING
+                && wanted.max(MIN_STAGING).next_power_of_two() * 4 <= target.staging_capacity
+            {
+                if target.staging_shrink.tick() {
+                    let fit = wanted.max(MIN_STAGING).next_power_of_two();
+                    target.shrink_staging(device, fit, work);
+                    target.staging_shrink.reset();
+                }
+            } else {
+                target.staging_shrink.reset();
+            }
             // `None` from wgpu is a staging allocation it could not make — a
             // lost device, or out of memory — already reported through the
             // device's error sink. The frame then tries buffers of its own.
@@ -1247,30 +1260,40 @@ fn shade(input:VsOut)->TextShade {
                 );
             }
         }
+        let fit_runs = frame.runs.len().max(INITIAL_RUNS).next_power_of_two();
+        let fit_presentations = frame
+            .presentations
+            .len()
+            .max(INITIAL_PRESENTATIONS)
+            .next_power_of_two();
+        let fit_fx = frame.fx.len().max(INITIAL_FX_WORDS).next_power_of_two();
+        let shrink_tables = if fit_runs * 4 <= target.run_capacity
+            || fit_presentations * 4 <= target.presentation_capacity
+            || fit_fx * 4 <= target.fx_capacity
+        {
+            let fired = target.table_shrink.tick();
+            if fired {
+                target.table_shrink.reset();
+            }
+            fired
+        } else {
+            target.table_shrink.reset();
+            false
+        };
+        let mut runs_shrunk = false;
+        if shrink_tables && fit_runs * 4 <= target.run_capacity {
+            target.replace_runs_buffer(device, fit_runs, work);
+            runs_shrunk = true;
+            rebind = true;
+        }
         if !frame.runs.is_empty() {
-            let mut dirty = frame.run_dirty.clone();
+            let mut dirty = if runs_shrunk {
+                Some(0..frame.runs.len() as u32)
+            } else {
+                frame.run_dirty.clone()
+            };
             if frame.runs.len() > target.run_capacity {
-                target.run_capacity = frame.runs.len().next_power_of_two();
-                let size = (target.run_capacity * std::mem::size_of::<TextRunGpu>()) as u64;
-                let usage = wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST;
-                if let Some(work) = work {
-                    work.replace_buffer(
-                        device,
-                        &mut target.runs,
-                        size,
-                        usage,
-                        "nana-ui.scene.text.runs",
-                    );
-                } else {
-                    target.runs =
-                        ManagedBuffer::new(device.create_buffer(&wgpu::BufferDescriptor {
-                            label: Some("nana-ui.scene.text.runs"),
-                            size,
-                            usage,
-                            mapped_at_creation: false,
-                        }));
-                }
-                target.allocations += 1;
+                target.replace_runs_buffer(device, frame.runs.len().next_power_of_two(), work);
                 // The new buffer holds nothing, so every row is owed.
                 dirty = Some(0..frame.runs.len() as u32);
                 rebind = true;
@@ -1290,31 +1313,24 @@ fn shade(input:VsOut)->TextShade {
                 }
             }
         }
+        let mut presentation_shrunk = false;
+        if shrink_tables && fit_presentations * 4 <= target.presentation_capacity {
+            target.replace_presentations_buffer(device, fit_presentations, work);
+            presentation_shrunk = true;
+            rebind = true;
+        }
         if !frame.presentations.is_empty() {
-            let mut previous: &[TextPresentationGpu] = frame.uploaded_presentations;
+            let mut previous: &[TextPresentationGpu] = if presentation_shrunk {
+                &[]
+            } else {
+                frame.uploaded_presentations
+            };
             if frame.presentations.len() > target.presentation_capacity {
-                target.presentation_capacity = frame.presentations.len().next_power_of_two();
-                let size = (target.presentation_capacity
-                    * std::mem::size_of::<TextPresentationGpu>()) as u64;
-                let usage = wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST;
-                if let Some(work) = work {
-                    work.replace_buffer(
-                        device,
-                        &mut target.presentations,
-                        size,
-                        usage,
-                        "nana-ui.scene.text.presentations",
-                    );
-                } else {
-                    target.presentations =
-                        ManagedBuffer::new(device.create_buffer(&wgpu::BufferDescriptor {
-                            label: Some("nana-ui.scene.text.presentations"),
-                            size,
-                            usage,
-                            mapped_at_creation: false,
-                        }));
-                }
-                target.allocations += 1;
+                target.replace_presentations_buffer(
+                    device,
+                    frame.presentations.len().next_power_of_two(),
+                    work,
+                );
                 previous = &[];
                 rebind = true;
             }
@@ -1326,29 +1342,16 @@ fn shade(input:VsOut)->TextShade {
                 work,
             );
         }
+        let mut fx_shrunk = false;
+        if shrink_tables && fit_fx * 4 <= target.fx_capacity {
+            target.replace_fx_buffer(device, fit_fx, work);
+            fx_shrunk = true;
+            rebind = true;
+        }
         if frame.fx.len() > 1 {
-            let mut previous: &[u32] = frame.uploaded_fx;
+            let mut previous: &[u32] = if fx_shrunk { &[] } else { frame.uploaded_fx };
             if frame.fx.len() > target.fx_capacity {
-                target.fx_capacity = frame.fx.len().next_power_of_two();
-                let size = target.fx_capacity as u64 * FX_WORD_BYTES;
-                let usage = wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST;
-                if let Some(work) = work {
-                    work.replace_buffer(
-                        device,
-                        &mut target.fx,
-                        size,
-                        usage,
-                        "nana-ui.scene.text.glyph-fx",
-                    );
-                } else {
-                    target.fx = ManagedBuffer::new(device.create_buffer(&wgpu::BufferDescriptor {
-                        label: Some("nana-ui.scene.text.glyph-fx"),
-                        size,
-                        usage,
-                        mapped_at_creation: false,
-                    }));
-                }
-                target.allocations += 1;
+                target.replace_fx_buffer(device, frame.fx.len().next_power_of_two(), work);
                 previous = &[];
                 rebind = true;
             }
@@ -1379,16 +1382,17 @@ fn shade(input:VsOut)->TextShade {
         clock: MotionClock,
         work: Option<&crate::gpu_work::GpuWorkSink>,
     ) {
-        if target.uploaded_motion == Some(clock) {
+        if target.motion_seen == Some(clock) {
             return;
         }
-        target.uploaded_motion = Some(clock);
-        let words = clock.words();
-        let bytes = bytemuck::bytes_of(&words);
-        if let Some(work) = work {
-            work.write_buffer(queue, &target.globals, GLOBALS_MOTION_OFFSET, bytes);
-        } else {
-            queue.write_buffer(&target.globals, GLOBALS_MOTION_OFFSET, bytes);
+        target.motion_seen = Some(clock);
+        if let Some(mut globals) = target.last_globals {
+            globals.motion = clock.words();
+            target.last_globals = Some(globals);
+            let bytes: &[u8; std::mem::size_of::<Globals>()] = bytemuck::bytes_of(&globals)
+                .try_into()
+                .expect("Globals byte size");
+            target.globals.write_if_changed(queue, work, bytes);
         }
     }
 
@@ -1417,7 +1421,7 @@ fn shade(input:VsOut)->TextShade {
         target: &TextTargetGpu,
         segment: &DrawSegment,
         bind_group: &wgpu::BindGroup,
-        motion: Option<&wgpu::BindGroup>,
+        motion: &wgpu::BindGroup,
         dual_source: bool,
     ) {
         if segment.count == 0 {
@@ -1448,7 +1452,7 @@ fn shade(input:VsOut)->TextShade {
         };
         pass.set_bind_group(0, globals, &[]);
         pass.set_bind_group(1, bind_group, &[]);
-        pass.set_bind_group(2, motion.unwrap_or(&self.dummy_motion), &[]);
+        pass.set_bind_group(2, motion, &[]);
         pass.set_vertex_buffer(0, target.indices.slice(..));
         pass.draw(0..4, segment.first..segment.first + segment.count);
     }
@@ -1799,13 +1803,110 @@ impl TextTargetGpu {
         std::mem::take(&mut self.allocations)
     }
 
+    fn shrink_staging(&mut self, device: &wgpu::Device, capacity: u64, work: Option<&GpuWorkSink>) {
+        self.staging_capacity = capacity;
+        if let Some(work) = work {
+            work.replace_buffer(
+                device,
+                &mut self.staging,
+                self.staging_capacity,
+                wgpu::BufferUsages::COPY_SRC | wgpu::BufferUsages::COPY_DST,
+                "nana-ui.scene.text.staging",
+            );
+        } else {
+            self.staging = ManagedBuffer::new(staging_buffer(device, self.staging_capacity));
+        }
+        self.staging_cursor = 0;
+        self.allocations += 1;
+    }
+
+    fn replace_runs_buffer(
+        &mut self,
+        device: &wgpu::Device,
+        capacity: usize,
+        work: Option<&GpuWorkSink>,
+    ) {
+        self.run_capacity = capacity;
+        let size = (self.run_capacity * std::mem::size_of::<TextRunGpu>()) as u64;
+        let usage = wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST;
+        if let Some(work) = work {
+            work.replace_buffer(
+                device,
+                &mut self.runs,
+                size,
+                usage,
+                "nana-ui.scene.text.runs",
+            );
+        } else {
+            self.runs = ManagedBuffer::new(device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("nana-ui.scene.text.runs"),
+                size,
+                usage,
+                mapped_at_creation: false,
+            }));
+        }
+        self.allocations += 1;
+    }
+
+    fn replace_presentations_buffer(
+        &mut self,
+        device: &wgpu::Device,
+        capacity: usize,
+        work: Option<&GpuWorkSink>,
+    ) {
+        self.presentation_capacity = capacity;
+        let size = (self.presentation_capacity * std::mem::size_of::<TextPresentationGpu>()) as u64;
+        let usage = wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST;
+        if let Some(work) = work {
+            work.replace_buffer(
+                device,
+                &mut self.presentations,
+                size,
+                usage,
+                "nana-ui.scene.text.presentations",
+            );
+        } else {
+            self.presentations =
+                ManagedBuffer::new(device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some("nana-ui.scene.text.presentations"),
+                    size,
+                    usage,
+                    mapped_at_creation: false,
+                }));
+        }
+        self.allocations += 1;
+    }
+
+    fn replace_fx_buffer(
+        &mut self,
+        device: &wgpu::Device,
+        capacity: usize,
+        work: Option<&GpuWorkSink>,
+    ) {
+        self.fx_capacity = capacity;
+        let size = self.fx_capacity as u64 * FX_WORD_BYTES;
+        let usage = wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST;
+        if let Some(work) = work {
+            work.replace_buffer(
+                device,
+                &mut self.fx,
+                size,
+                usage,
+                "nana-ui.scene.text.glyph-fx",
+            );
+        } else {
+            self.fx = ManagedBuffer::new(device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("nana-ui.scene.text.glyph-fx"),
+                size,
+                usage,
+                mapped_at_creation: false,
+            }));
+        }
+        self.allocations += 1;
+    }
+
     fn new(device: &wgpu::Device, globals_layout: &wgpu::BindGroupLayout) -> Self {
-        let globals = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("nana-ui.scene.text.globals"),
-            size: std::mem::size_of::<Globals>() as u64,
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
+        let globals = ShadowUniform::new(device, "nana-ui.scene.text.globals");
         let mut target = Self {
             instances: ManagedBuffer::new(instance_buffer(
                 device,
@@ -1841,11 +1942,13 @@ impl TextTargetGpu {
                 mapped_at_creation: false,
             })),
             fx_capacity: INITIAL_FX_WORDS,
-            uploaded_motion: None,
+            motion_seen: None,
+            last_globals: None,
             // Replaced below, once the buffers the real layout needs exist.
             globals_bind_group: None,
             globals,
-            uploaded_globals: None,
+            staging_shrink: IdleDecay::default(),
+            table_shrink: IdleDecay::default(),
             allocations: 0,
         };
         target.globals_bind_group = Some(target.bind(device, globals_layout));
@@ -1883,6 +1986,21 @@ impl TextTargetGpu {
                 },
             ],
         })
+    }
+
+    #[cfg(test)]
+    pub(super) fn run_capacity(&self) -> usize {
+        self.run_capacity
+    }
+
+    #[cfg(test)]
+    pub(super) fn table_shrink_elapsed(&self) -> u32 {
+        self.table_shrink.elapsed()
+    }
+
+    #[cfg(test)]
+    pub(super) fn staging_shrink_elapsed(&self) -> u32 {
+        self.staging_shrink.elapsed()
     }
 }
 
@@ -2039,12 +2157,7 @@ impl TextPresentationGpu {
         motion_transform_id: u32,
         motion_origin: [f32; 2],
     ) -> Self {
-        let mut polygon = [[0.0f32; 4]; 4];
-        for (index, slot) in polygon.iter_mut().enumerate() {
-            let [ax, ay] = clip.polygon[index * 2];
-            let [bx, by] = clip.polygon[index * 2 + 1];
-            *slot = [ax, ay, bx, by];
-        }
+        let polygon = clip::pack_polygon(&clip.polygon, clip.polygon_count);
         Self {
             affine: [affine[0], affine[1], affine[2], affine[3]],
             project: [affine[4], affine[5], persp[0], persp[1]],

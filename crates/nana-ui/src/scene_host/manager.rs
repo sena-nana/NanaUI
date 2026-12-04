@@ -309,45 +309,40 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
         work
     }
 
-    pub(super) fn request_redraw(&self, id: WindowId) {
-        let Some(host) = self.window_contexts.get(&id) else {
-            return;
-        };
-        let min_interval = crate::scene_host::schedule::min_present_interval(
+    pub(super) fn window_min_present_interval(&self, id: WindowId) -> Option<Duration> {
+        let host = self.window_contexts.get(&id)?;
+        crate::scene_host::schedule::min_present_interval(
             host.surface.present_mode(),
-            host.surface
-                .window()
-                .current_monitor()
-                .and_then(|monitor| monitor.current_video_mode())
-                .and_then(|mode| mode.refresh_rate_millihertz())
-                .map(std::num::NonZeroU32::get),
+            host.refresh_rate_millihertz,
             self.program.max_frame_rate(id),
-        );
-        let now = Instant::now();
-        if let Some(deadline) = crate::scene_host::schedule::redraw_pace_deadline(
-            host.last_presented_at.get(),
-            min_interval,
-            now,
-        ) {
-            let earlier = host
-                .deferred_redraw_at
-                .get()
-                .map_or(deadline, |existing| existing.min(deadline));
-            host.deferred_redraw_at.set(Some(earlier));
-            return;
-        }
-        host.deferred_redraw_at.set(None);
-        host.surface.window().request_redraw();
+        )
     }
 
-    pub(super) fn request_redraw_urgent(&self, id: WindowId) {
+    pub(super) fn request_redraw(&mut self, id: WindowId) {
+        if !self.window_contexts.contains_key(&id) {
+            return;
+        }
+        let min_interval = self.window_min_present_interval(id);
+        let now = Instant::now();
+        let schedule = self.frame_schedules.entry(id).or_default();
+        if schedule.request_redraw(min_interval, now).is_some() {
+            return;
+        }
         if let Some(host) = self.window_contexts.get(&id) {
-            host.deferred_redraw_at.set(None);
             host.surface.window().request_redraw();
         }
     }
 
-    pub(super) fn request_redraw_all(&self) {
+    pub(super) fn request_redraw_urgent(&mut self, id: WindowId) {
+        if let Some(schedule) = self.frame_schedules.get_mut(&id) {
+            schedule.clear_pending_redraw();
+        }
+        if let Some(host) = self.window_contexts.get(&id) {
+            host.surface.window().request_redraw();
+        }
+    }
+
+    pub(super) fn request_redraw_all(&mut self) {
         for id in self.known_window_ids() {
             self.request_redraw(id);
         }

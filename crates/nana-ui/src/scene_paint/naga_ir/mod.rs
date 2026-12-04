@@ -109,12 +109,6 @@ pub(in crate::scene_paint) mod tests {
                 cfg_gate: None,
             },
             BuiltinProgram {
-                slug: "motion",
-                label: "nana-ui.scene.motion.eval.shader",
-                source: super::super::wgsl::MOTION.to_owned(),
-                cfg_gate: None,
-            },
-            BuiltinProgram {
                 slug: "backdrop_copy",
                 label: "nana-ui.scene.backdrop.copy.shader",
                 source: super::super::wgsl::BACKDROP_COPY.to_owned(),
@@ -164,6 +158,8 @@ pub(in crate::scene_paint) mod tests {
                 slug: "host_texture",
                 label: "nana-ui host texture shader",
                 source: super::super::wgsl::joined(&[
+                    super::super::wgsl::COLOR,
+                    super::super::wgsl::QUAD_PAINT_DATA,
                     super::super::wgsl::MOTION,
                     super::super::wgsl::HOST_TEXTURE,
                 ]),

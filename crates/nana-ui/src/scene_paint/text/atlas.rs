@@ -16,6 +16,9 @@ use std::sync::Arc;
 
 use etagere::{AllocId, BucketedAtlasAllocator, size2};
 
+use super::super::util::IdleDecay;
+#[cfg(test)]
+use super::super::util::SHRINK_IDLE_FRAMES;
 use super::glyph::GlyphRasterKey;
 use super::raster::{GlyphImage, GlyphImageFormat};
 use super::raster_cache::GlyphRasterCache;
@@ -43,9 +46,6 @@ const BYTE_BUDGET: usize = 48 * 1024 * 1024;
 /// repacking reclaims it. A failed allocation with the page nearly full is
 /// just full, and repacking would re-upload every live glyph to learn that.
 const COMPACT_BELOW_OCCUPANCY: u64 = 500;
-/// Consecutive frames a non-placeholder page may sit completely empty before
-/// its GPU texture is dropped.
-const IDLE_PAGE_FRAMES: u32 = 120;
 
 /// Page size and memory ceiling. Separated from the manager so a test can
 /// reach eviction, growth and compaction with a handful of glyphs instead of
@@ -189,7 +189,7 @@ struct AtlasPage {
     allocator: BucketedAtlasAllocator,
     edge: u32,
     live_slots: u32,
-    empty_frames: u32,
+    idle: IdleDecay,
 }
 
 impl AtlasPage {
@@ -355,12 +355,9 @@ impl GlyphAtlasManager {
                 continue;
             }
             let close = match self.pages[index].as_mut() {
-                Some(page) if page.live_slots == 0 => {
-                    page.empty_frames = page.empty_frames.saturating_add(1);
-                    page.empty_frames >= IDLE_PAGE_FRAMES
-                }
+                Some(page) if page.live_slots == 0 => page.idle.tick(),
                 Some(page) => {
-                    page.empty_frames = 0;
+                    page.idle.reset();
                     false
                 }
                 None => false,
@@ -494,7 +491,7 @@ impl GlyphAtlasManager {
         let (page, alloc, min) = self.allocate(device, kind, cell, raster, uploads)?;
         if let Some(Some(atlas_page)) = self.pages.get_mut(page as usize) {
             atlas_page.live_slots = atlas_page.live_slots.saturating_add(1);
-            atlas_page.empty_frames = 0;
+            atlas_page.idle.reset();
         }
         let origin = [min[0] + GLYPH_PADDING, min[1] + GLYPH_PADDING];
         uploads.push(kind, page, min, cell, Arc::clone(image), GLYPH_PADDING);
@@ -865,7 +862,7 @@ impl GlyphAtlasManager {
                 entry.alloc = alloc;
                 if let Some(Some(atlas_page)) = self.pages.get_mut(page as usize) {
                     atlas_page.live_slots = atlas_page.live_slots.saturating_add(1);
-                    atlas_page.empty_frames = 0;
+                    atlas_page.idle.reset();
                 }
             }
         }
@@ -985,7 +982,7 @@ impl GlyphAtlasManager {
                     continue;
                 }
                 let reclaimable = self.pages[index].as_ref().and_then(|page| {
-                    (page.live_slots == 0 && page.empty_frames >= 1).then_some(page.bytes())
+                    (page.live_slots == 0 && page.idle.elapsed() >= 1).then_some(page.bytes())
                 });
                 if let Some(freed) = reclaimable
                     && self.close_page(index)
@@ -1033,7 +1030,7 @@ impl GlyphAtlasManager {
             allocator: BucketedAtlasAllocator::new(size2(edge as i32, edge as i32)),
             edge,
             live_slots: 0,
-            empty_frames: 0,
+            idle: IdleDecay::default(),
         };
         self.pages_opened = self.pages_opened.saturating_add(1);
         let index = if let Some((index, slot)) = self
@@ -1131,7 +1128,7 @@ impl GlyphAtlasManager {
         for page in self.pages.iter_mut().flatten() {
             page.allocator.clear();
             page.live_slots = 0;
-            page.empty_frames = 0;
+            page.idle.reset();
         }
         // After the clear, so no `AllocId` reaches a packer that has forgotten
         // it.
@@ -1658,20 +1655,20 @@ mod tests {
         );
         assert!(atlas.entry(emoji_handle).is_none());
 
-        // Free all Mask slots and verify the empty Mask page closes after IDLE_PAGE_FRAMES.
+        // Free all Mask slots and verify the empty Mask page closes after SHRINK_IDLE_FRAMES.
         for (_, id) in mask_placed {
             if let Some(id) = id {
                 atlas.free_slot(id.index);
             }
         }
         assert_eq!(atlas.page_count(), 3);
-        for _ in 0..IDLE_PAGE_FRAMES {
+        for _ in 0..SHRINK_IDLE_FRAMES {
             atlas.begin_frame(raster.generation());
         }
         assert_eq!(
             atlas.page_count(),
             2,
-            "empty non-placeholder pages must drop after IDLE_PAGE_FRAMES, leaving only the 2 1x1 placeholders"
+            "empty non-placeholder pages must drop after SHRINK_IDLE_FRAMES, leaving only the 2 1x1 placeholders"
         );
     }
 }

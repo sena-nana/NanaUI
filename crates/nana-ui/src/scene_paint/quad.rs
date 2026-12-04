@@ -1,4 +1,5 @@
 use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use bytemuck::{Pod, Zeroable};
 use nana_gpu::{__framework, LogicalBinding, LogicalBindingType, ResourceTable, ShaderStage};
@@ -13,7 +14,7 @@ use super::{
     clip::LogicalRect,
     color::{orthographic, pack_linear, pack_paint_color},
     url_texture_cache::{Demand, LayerDemand, UrlTextureCache, cache_key},
-    util::IdleDecay,
+    util::{IdleDecay, ShadowUniform},
 };
 use crate::{PhysicalRect, gpu_work::ManagedBuffer};
 
@@ -186,11 +187,6 @@ pub(super) struct QuadPipeline {
     url_sampler: wgpu::Sampler,
     url_sampler_nearest: wgpu::Sampler,
     motion_layout: wgpu::BindGroupLayout,
-    #[allow(
-        dead_code,
-        reason = "keeps dummy motion buffers alive for the shared layout"
-    )]
-    motion_dummy: wgpu::BindGroup,
 }
 
 impl QuadPipeline {
@@ -334,43 +330,7 @@ impl QuadPipeline {
                 ],
             })
         };
-        let motion_layout = super::motion::motion_bind_layout_with_policy(device, policy);
-        let dummy_desc = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("nana-ui.scene.quad.motion.descriptors"),
-            size: nana_ui_core::MOTION_GPU_DESCRIPTOR_SIZE as u64,
-            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
-        let dummy_kf = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("nana-ui.scene.quad.motion.keyframes"),
-            size: nana_ui_core::MOTION_GPU_KEYFRAME_SIZE as u64,
-            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
-        let dummy_time = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("nana-ui.scene.quad.motion.time"),
-            size: 16,
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
-        let motion_dummy = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("nana-ui.scene.quad.motion.dummy"),
-            layout: &motion_layout,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: dummy_desc.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: dummy_kf.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 2,
-                    resource: dummy_time.as_entire_binding(),
-                },
-            ],
-        });
+        let motion_layout = super::motion::motion_bind_layout_for_policy(device, policy);
         let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("nana-ui.scene.quad.solid.pipeline"),
             bind_group_layouts: &[Some(&bind_layout), Some(&motion_layout)],
@@ -390,7 +350,6 @@ impl QuadPipeline {
             url_sampler,
             url_sampler_nearest,
             motion_layout,
-            motion_dummy,
         })
     }
 
@@ -487,12 +446,7 @@ impl QuadPipeline {
     }
 
     pub(super) fn new_target(&self, device: &wgpu::Device) -> QuadPipelineTarget {
-        let uniforms = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("nana.target.quad.uniforms"),
-            size: std::mem::size_of::<Uniforms>() as u64,
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
+        let uniforms = ShadowUniform::new(device, "nana.target.quad.uniforms");
         let paint_buffer = ManagedBuffer::new(device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("nana.target.quad.paint"),
             size: (INITIAL_INSTANCES * std::mem::size_of::<QuadPaintData>()) as u64,
@@ -505,21 +459,20 @@ impl QuadPipeline {
             usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         }));
-        let fallback_group = self.create_url_bind_group_with(
+        let fallback_bind_group = Some(self.create_url_bind_group_with(
             device,
-            &uniforms,
+            uniforms.buffer(),
             &paint_buffer,
             &self.url_view,
             &self.url_sampler,
-        );
-        let mut url_bind_groups = HashMap::new();
-        url_bind_groups.insert(None, fallback_group);
+        ));
         QuadPipelineTarget {
             uniforms,
-            uploaded_uniforms: None,
             paint_buffer,
+            paint_buffer_epoch: NEXT_QUAD_PAINT_EPOCH.fetch_add(1, Ordering::Relaxed),
             paint_capacity: INITIAL_INSTANCES,
-            url_bind_groups,
+            fallback_bind_group,
+            url_bind_groups: HashMap::new(),
             instances,
             instance_capacity: INITIAL_INSTANCES,
             pending: Vec::new(),
@@ -575,10 +528,9 @@ impl QuadPipeline {
         target: &mut QuadPipelineTarget,
         url_cache: &UrlTextureCache,
     ) {
-        target.url_bind_groups.retain(|key, _| {
-            key.as_deref()
-                .is_none_or(|key| url_cache.contains_retained(key))
-        });
+        target
+            .url_bind_groups
+            .retain(|key, _| url_cache.contains_retained(key));
         self.prune_materials();
     }
 
@@ -1085,15 +1037,12 @@ impl QuadPipeline {
             _padding: [0.0; 2],
         };
         // A write has a fixed cost far above these bytes; the size rarely changes.
-        if target.uploaded_uniforms != Some(uniforms) {
-            let uniform_bytes = bytemuck::bytes_of(&uniforms);
-            if let Some(work) = gpu_work {
-                work.write_buffer(queue, &target.uniforms, 0, uniform_bytes);
-            } else {
-                queue.write_buffer(&target.uniforms, 0, uniform_bytes);
-            }
-            target.uploaded_uniforms = Some(uniforms);
-        }
+        let uniform_bytes: &[u8; std::mem::size_of::<Uniforms>()] = bytemuck::bytes_of(&uniforms)
+            .try_into()
+            .expect("Uniforms byte size");
+        target
+            .uniforms
+            .write_if_changed(queue, gpu_work, uniform_bytes);
         if target.pending.is_empty() {
             if target.instance_capacity > INITIAL_INSTANCES
                 || target.paint_capacity > INITIAL_INSTANCES
@@ -1163,14 +1112,17 @@ impl QuadPipeline {
         device: &wgpu::Device,
         url_cache: &UrlTextureCache,
     ) {
-        let mut unique: HashSet<_> = target.pending_urls.iter().cloned().collect();
-        unique.insert(None);
-        for url in unique {
-            if target.url_bind_groups.contains_key(&url) {
+        if target.fallback_bind_group.is_none() {
+            target.fallback_bind_group =
+                Some(self.create_url_bind_group(target, device, url_cache, None));
+        }
+        for url in target.pending_urls.iter().flatten() {
+            if target.url_bind_groups.contains_key(url.as_str()) {
                 continue;
             }
-            let bind_group = self.create_url_bind_group(target, device, url_cache, url.as_deref());
-            target.url_bind_groups.insert(url, bind_group);
+            let bind_group =
+                self.create_url_bind_group(target, device, url_cache, Some(url.as_str()));
+            target.url_bind_groups.insert(url.clone(), bind_group);
         }
     }
 
@@ -1193,7 +1145,7 @@ impl QuadPipeline {
         };
         self.create_url_bind_group_with(
             device,
-            &target.uniforms,
+            target.uniforms.buffer(),
             &target.paint_buffer,
             url_view,
             sampler,
@@ -1252,7 +1204,7 @@ impl QuadPipeline {
         let end = range.end as usize;
         let mut index = start;
         while index < end {
-            let url = target.pending_urls.get(index).cloned().unwrap_or(None);
+            let url = target.pending_urls.get(index).and_then(Option::as_deref);
             let material = target
                 .pending_materials
                 .get(index)
@@ -1261,7 +1213,7 @@ impl QuadPipeline {
             let batch_start = index;
             index += 1;
             while index < end
-                && target.pending_urls.get(index).cloned().unwrap_or(None) == url
+                && target.pending_urls.get(index).and_then(Option::as_deref) == url
                 && target
                     .pending_materials
                     .get(index)
@@ -1271,10 +1223,9 @@ impl QuadPipeline {
             {
                 index += 1;
             }
-            let bind_group = target
-                .url_bind_groups
-                .get(&url)
-                .or_else(|| target.url_bind_groups.get(&None))
+            let bind_group = url
+                .and_then(|key| target.url_bind_groups.get(key))
+                .or(target.fallback_bind_group.as_ref())
                 .expect("quad url bind groups must be rebuilt in upload");
             let bg = self
                 .material_refs
@@ -1671,15 +1622,17 @@ fn pack_shared(
         && points.len() >= 3
     {
         paint.flags |= PAINT_POLYGON;
-        paint.polygon_count = points.len().min(8) as u32;
+        let count = points.len().min(8);
+        paint.polygon_count = count as u32;
         let mut flat = [[0.0f32; 2]; 8];
-        for (index, point) in points.iter().take(8).enumerate() {
+        for (index, point) in points.iter().take(count).enumerate() {
             flat[index] = [point[0] / width.max(1.0), point[1] / height.max(1.0)];
         }
-        paint.poly0 = [flat[0][0], flat[0][1], flat[1][0], flat[1][1]];
-        paint.poly1 = [flat[2][0], flat[2][1], flat[3][0], flat[3][1]];
-        paint.poly2 = [flat[4][0], flat[4][1], flat[5][0], flat[5][1]];
-        paint.poly3 = [flat[6][0], flat[6][1], flat[7][0], flat[7][1]];
+        let [poly0, poly1, poly2, poly3] = super::clip::pack_polygon(&flat, count as u8);
+        paint.poly0 = poly0;
+        paint.poly1 = poly1;
+        paint.poly2 = poly2;
+        paint.poly3 = poly3;
     }
     if let Some(
         src_layer @ BackgroundImage::Url {
@@ -2311,7 +2264,7 @@ fn stable_frames_reuse_bind_groups_and_storage_growth_rebinds() {
     let pipeline = QuadPipeline::new(&device, wgpu::TextureFormat::Rgba8Unorm);
     let mut target = pipeline.new_target(&device);
     let url_cache = UrlTextureCache::default();
-    let initial = target.url_bind_groups.get(&None).unwrap().clone();
+    let initial = target.fallback_bind_group.as_ref().unwrap().clone();
     for _ in 0..3 {
         target.begin_frame(1.0);
         target.pending.push(SolidInstance::zeroed());
@@ -2326,7 +2279,7 @@ fn stable_frames_reuse_bind_groups_and_storage_growth_rebinds() {
             1.0,
             None,
         );
-        assert_eq!(target.url_bind_groups.get(&None), Some(&initial));
+        assert_eq!(target.fallback_bind_group.as_ref(), Some(&initial));
     }
     target.begin_frame(1.0);
     let count = target.paint_capacity + 1;
@@ -2342,7 +2295,7 @@ fn stable_frames_reuse_bind_groups_and_storage_growth_rebinds() {
         1.0,
         None,
     );
-    assert_ne!(target.url_bind_groups.get(&None), Some(&initial));
+    assert_ne!(target.fallback_bind_group.as_ref(), Some(&initial));
 }
 
 #[cfg(test)]
@@ -2723,12 +2676,15 @@ fn alpha_split_png_data_url() -> String {
     )
 }
 
+static NEXT_QUAD_PAINT_EPOCH: AtomicU64 = AtomicU64::new(1);
+
 pub(super) struct QuadPipelineTarget {
-    uniforms: wgpu::Buffer,
-    uploaded_uniforms: Option<Uniforms>,
+    uniforms: ShadowUniform<{ std::mem::size_of::<Uniforms>() }>,
     paint_buffer: ManagedBuffer,
+    paint_buffer_epoch: u64,
     paint_capacity: usize,
-    url_bind_groups: HashMap<Option<String>, wgpu::BindGroup>,
+    fallback_bind_group: Option<wgpu::BindGroup>,
+    url_bind_groups: HashMap<String, wgpu::BindGroup>,
     instances: ManagedBuffer,
     instance_capacity: usize,
     pending: Vec<SolidInstance>,
@@ -2797,6 +2753,10 @@ impl QuadPipelineTarget {
         &self.paint_buffer
     }
 
+    pub(super) fn paint_buffer_epoch(&self) -> u64 {
+        self.paint_buffer_epoch
+    }
+
     fn replace_instance_buffer(
         &mut self,
         device: &wgpu::Device,
@@ -2833,7 +2793,9 @@ impl QuadPipelineTarget {
         gpu_work: Option<&crate::gpu_work::GpuWorkSink>,
     ) {
         self.uploaded_paint.clear();
+        self.fallback_bind_group = None;
         self.url_bind_groups.clear();
+        self.paint_buffer_epoch = NEXT_QUAD_PAINT_EPOCH.fetch_add(1, Ordering::Relaxed);
         self.paint_capacity = capacity;
         let size = (self.paint_capacity * std::mem::size_of::<QuadPaintData>()) as u64;
         let usage = wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST;

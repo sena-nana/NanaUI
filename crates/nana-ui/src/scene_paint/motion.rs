@@ -1,8 +1,9 @@
 //! GPU MotionDescriptor storage + presentation-time uniform.
 //!
-//! Product present never reads the evaluated sample back. Tests/devtools may
-//! use [`MotionGpuResources::evaluate_readback`].
+//! Product present never reads the evaluated sample back. Tests may use
+//! `MotionGpuResources::evaluate_readback`.
 
+#[cfg(test)]
 use std::time::Duration;
 
 use nana_ui_core::motion::{
@@ -11,7 +12,7 @@ use nana_ui_core::motion::{
 };
 use nana_ui_scene::UiScene;
 
-use super::buffer_upload::upload_changed;
+use super::{buffer_upload::upload_changed, util::ShadowUniform};
 use crate::gpu_work::ManagedBuffer;
 
 /// Pick a format for the private motion-evaluation target. The target is
@@ -57,24 +58,24 @@ pub(crate) fn eval_format_for_gpu(gpu: &nana_gpu::GpuContext) -> wgpu::TextureFo
 pub(super) struct MotionGpuResources {
     descriptors: ManagedBuffer,
     keyframes: ManagedBuffer,
-    time: wgpu::Buffer,
-    /// What `time` holds, so a frame whose clock did not move writes nothing.
-    uploaded_time: Option<MotionGpuTime>,
+    time: ShadowUniform<MOTION_GPU_TIME_SIZE>,
     follows_in_frame: bool,
     ordered_uploads: bool,
     uploads_invalidated: bool,
     bind_layout: wgpu::BindGroupLayout,
     bind_group: wgpu::BindGroup,
-    /// The parity evaluator, built by the first readback. Product present
-    /// never reads a sample back, so a painter never compiles its 800-line
-    /// shader, which was about a third of painter startup under FXC.
-    #[cfg_attr(not(test), allow(dead_code))]
+    #[allow(dead_code)]
+    dummy_bind_group: wgpu::BindGroup,
+    /// The parity evaluator, built by the first test readback. Product present
+    /// never reads a sample back, so a painter never compiles its eval shader.
+    #[cfg(test)]
     eval: Option<Option<MotionEval>>,
-    #[cfg_attr(not(test), allow(dead_code))]
+    #[allow(dead_code)]
     policy: Option<nana_gpu::GpuDeviceState>,
     /// Format used by the private evaluator target. Rgba32Float is preferred
     /// when the adapter exposes it as a color target; Rgba16Float is the
     /// portable fallback and Rgba8Unorm is the final safety net.
+    #[cfg_attr(not(test), allow(dead_code))]
     eval_format: wgpu::TextureFormat,
     descriptor_capacity: usize,
     keyframe_capacity: usize,
@@ -116,23 +117,27 @@ impl MotionGpuResources {
             "nana-ui.scene.motion.keyframes",
             keyframe_capacity * MOTION_GPU_KEYFRAME_SIZE,
         ));
-        let time = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("nana-ui.scene.motion.time"),
-            size: MOTION_GPU_TIME_SIZE as u64,
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
-        let bind_group = motion_bind_group(device, &bind_layout, &descriptors, &keyframes, &time);
+        let time = ShadowUniform::new(device, "nana-ui.scene.motion.time");
+        let bind_group = motion_bind_group(
+            device,
+            &bind_layout,
+            &descriptors,
+            &keyframes,
+            time.buffer(),
+        );
+        let dummy_bind_group =
+            dummy_motion_bind_group(device, &bind_layout, "nana-ui.scene.motion.dummy");
         Self {
             descriptors,
             keyframes,
             time,
-            uploaded_time: None,
             follows_in_frame: false,
             ordered_uploads: false,
             uploads_invalidated: false,
             bind_layout,
             bind_group,
+            dummy_bind_group,
+            #[cfg(test)]
             eval: None,
             policy: policy.cloned(),
             eval_format,
@@ -156,10 +161,16 @@ impl MotionGpuResources {
         &self.bind_group
     }
 
+    #[allow(dead_code)]
+    pub(crate) fn dummy_bind_group(&self) -> &wgpu::BindGroup {
+        &self.dummy_bind_group
+    }
+
     pub fn last_work(&self) -> MotionWorkCounters {
         self.last_work
     }
 
+    #[cfg(test)]
     pub(crate) fn sync(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, scene: &UiScene) {
         self.sync_with_work(device, queue, scene, None, None);
     }
@@ -177,7 +188,7 @@ impl MotionGpuResources {
         self.uploads_invalidated = true;
         self.uploaded_descriptors.clear();
         self.uploaded_keyframes.clear();
-        self.uploaded_time = None;
+        self.time.mark_dirty();
     }
 
     pub(crate) fn sync_with_work(
@@ -269,16 +280,17 @@ impl MotionGpuResources {
             );
         }
         let time = MotionGpuTime::new(scene.motion_gpu_now());
-        if self.uploaded_time != Some(time) {
-            let time_bytes = motion_gpu_as_bytes(std::slice::from_ref(&time));
-            write(&self.time, 0, time_bytes);
-            self.uploaded_time = Some(time);
-        }
+        let time_bytes: &[u8; MOTION_GPU_TIME_SIZE] =
+            motion_gpu_as_bytes(std::slice::from_ref(&time))
+                .try_into()
+                .expect("MotionGpuTime byte size");
+        self.time
+            .write_if_changed_with(time_bytes, |buffer, payload| write(buffer, 0, payload));
         self.ordered_uploads |= ordered_uploads;
     }
 
-    /// Test/devtools only. Product present must not call this.
-    #[cfg_attr(not(test), allow(dead_code))]
+    /// Test only. Product present must not call this.
+    #[cfg(test)]
     pub(crate) fn evaluate_readback(
         &mut self,
         device: &wgpu::Device,
@@ -290,22 +302,14 @@ impl MotionGpuResources {
         self.sync(device, queue, scene);
         let eval = self
             .eval
-            .get_or_insert_with(|| {
-                MotionEval::new(
-                    device,
-                    &self.bind_layout,
-                    self.policy.as_ref(),
-                    self.eval_format,
-                )
-            })
+            .get_or_insert_with(|| MotionEval::new(device, &self.bind_layout, self.eval_format))
             .as_ref()?;
         let time = MotionGpuTime::with_eval(now, motion_id);
-        queue.write_buffer(
-            &self.time,
-            0,
-            motion_gpu_as_bytes(std::slice::from_ref(&time)),
-        );
-        self.uploaded_time = Some(time);
+        let time_bytes: &[u8; MOTION_GPU_TIME_SIZE] =
+            motion_gpu_as_bytes(std::slice::from_ref(&time))
+                .try_into()
+                .expect("MotionGpuTime byte size");
+        self.time.write_if_changed(queue, None, time_bytes);
         let texture = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("nana-ui.scene.motion.eval.target"),
             size: wgpu::Extent3d {
@@ -408,13 +412,13 @@ impl MotionGpuResources {
                 &self.bind_layout,
                 &self.descriptors,
                 &self.keyframes,
-                &self.time,
+                self.time.buffer(),
             );
         }
     }
 }
 
-#[cfg_attr(not(test), allow(dead_code))]
+#[cfg(test)]
 pub(super) struct MotionGpuReadback {
     pub pixels: [[f32; 4]; 5],
 }
@@ -444,10 +448,10 @@ fn storage_buffer(device: &wgpu::Device, label: &str, size: usize) -> wgpu::Buff
 
 #[cfg(test)]
 pub(super) fn motion_bind_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
-    motion_bind_layout_with_policy(device, None)
+    motion_bind_layout_for_policy(device, None)
 }
 
-pub(super) fn motion_bind_layout_with_policy(
+pub(crate) fn motion_bind_layout_for_policy(
     device: &wgpu::Device,
     policy: Option<&nana_gpu::GpuDeviceState>,
 ) -> wgpu::BindGroupLayout {
@@ -536,13 +540,6 @@ pub(crate) fn motion_layout_key() -> u64 {
     .layout_key()
 }
 
-pub(crate) fn motion_bind_layout_for_policy(
-    device: &wgpu::Device,
-    policy: Option<&nana_gpu::GpuDeviceState>,
-) -> wgpu::BindGroupLayout {
-    motion_bind_layout_with_policy(device, policy)
-}
-
 pub(crate) fn dummy_motion_bind_group(
     device: &wgpu::Device,
     layout: &wgpu::BindGroupLayout,
@@ -597,18 +594,17 @@ fn motion_bind_group(
 }
 
 /// The readback evaluator: a full-screen pass that writes one motion sample.
-#[cfg_attr(not(test), allow(dead_code))]
+#[cfg(test)]
 struct MotionEval {
     pipeline: wgpu::RenderPipeline,
     dummy_group: wgpu::BindGroup,
 }
 
-#[cfg_attr(not(test), allow(dead_code))]
+#[cfg(test)]
 impl MotionEval {
     fn new(
         device: &wgpu::Device,
         motion: &wgpu::BindGroupLayout,
-        policy: Option<&nana_gpu::GpuDeviceState>,
         format: wgpu::TextureFormat,
     ) -> Option<Self> {
         let dummy_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -638,7 +634,7 @@ impl MotionEval {
                 resource: dummy_uniform.as_entire_binding(),
             }],
         });
-        let pipeline = try_create_eval_pipeline(policy, device, &dummy_layout, motion, format)?;
+        let pipeline = try_create_eval_pipeline(device, &dummy_layout, motion, format)?;
         Some(Self {
             pipeline,
             dummy_group,
@@ -646,44 +642,24 @@ impl MotionEval {
     }
 }
 
-#[cfg(all(test, target_vendor = "apple"))]
-pub(super) fn prewarm_for_msl_regen(device: &wgpu::Device, motion_layout: &wgpu::BindGroupLayout) {
-    let _ = MotionEval::new(
-        device,
-        motion_layout,
-        None,
-        wgpu::TextureFormat::Rgba16Float,
-    );
-}
-
+#[cfg(test)]
 fn try_create_eval_pipeline(
-    policy: Option<&nana_gpu::GpuDeviceState>,
     device: &wgpu::Device,
     dummy: &wgpu::BindGroupLayout,
     motion: &wgpu::BindGroupLayout,
     format: wgpu::TextureFormat,
 ) -> Option<wgpu::RenderPipeline> {
-    let shader = super::wgsl::program!("nana-ui.scene.motion.eval.shader", super::wgsl::MOTION);
+    let shader = super::wgsl::program_joined!(
+        "nana-ui.scene.motion.eval.shader",
+        [super::wgsl::MOTION, include_str!("shader/motion_eval.wgsl")]
+    );
     let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
         label: Some("nana-ui.scene.motion.eval.pipeline"),
         bind_group_layouts: &[Some(dummy), Some(motion)],
         immediate_size: 0,
     });
     shader
-        .try_cached_pipeline(
-            policy,
-            |policy| nana_gpu::PipelineKey {
-                generation: policy.generation(),
-                target_format: nana_gpu::__framework::format_from_wgpu(format),
-                sample_count: 1,
-                shader: 0x6d6f_7469_6f6e_6576,
-                layout: 5,
-                material: 0,
-                primitive: 0,
-                blend: 0,
-                depth: 0,
-                vertex_layout: 0,
-            },
+        .try_pipeline(
             device,
             "motion_eval_vs",
             "motion_eval_fs",
@@ -719,7 +695,7 @@ fn try_create_eval_pipeline(
         .ok()
 }
 
-#[cfg_attr(not(test), allow(dead_code))]
+#[cfg(test)]
 fn readback_motion(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
@@ -801,6 +777,7 @@ fn readback_motion(
 /// Decode an IEEE-754 binary16 value without pulling a float16 dependency into
 /// the renderer. Motion values are small, but handling subnormals and infinities
 /// keeps this helper correct for every shader result.
+#[cfg(test)]
 fn f16_to_f32(bits: u16) -> f32 {
     let sign = u32::from(bits & 0x8000) << 16;
     let exponent = (bits >> 10) & 0x1f;

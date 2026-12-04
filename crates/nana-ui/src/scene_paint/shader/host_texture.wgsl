@@ -57,48 +57,8 @@ struct VertexOutput {
     @location(2) @interpolate(linear) world: vec2<f32>,
 }
 
-// The scene quads' `rounded_box_distance` (`color.wgsl`), so a HostTexture and
-// its sibling Quad share an edge: signed device px to a rounded box of half
-// extents `half`, `p` in local px with screen derivatives `dx`/`dy`, its
-// corners shaped by `corner_exponent` (2 is a circular arc).
-fn rounded_box_distance(
-    p: vec2<f32>,
-    half: vec2<f32>,
-    radii: vec4<f32>,
-    dx: vec2<f32>,
-    dy: vec2<f32>,
-    corner_exponent: f32,
-) -> f32 {
-    let pair = select(radii.yz, radii.xw, p.x > 0.0);
-    let radius = select(pair.y, pair.x, p.y > 0.0);
-    let q = abs(p) - half + radius;
-    let s = select(vec2(-1.0), vec2(1.0), p >= vec2(0.0));
-    let v = q * s;
-    if radius <= 0.0 && any(q > vec2(0.0)) {
-        // The corner is nearest where the pixel's foot on both sides falls
-        // past it. On screen: `J⁻¹` (up to its determinant) of the local
-        // offset and of each side's direction past the corner.
-        let adjugate = mat2x2(vec2(dy.y, -dx.y), vec2(-dy.x, dx.x));
-        let offset = adjugate * v;
-        if dot(offset, adjugate * vec2(0.0, s.y)) >= 0.0 && dot(offset, adjugate * vec2(s.x, 0.0)) >= 0.0 {
-            return length(offset) / max(abs(dx.x * dy.y - dx.y * dy.x), 1.0e-12);
-        }
-    }
-    if radius > 0.0 && all(q > vec2(0.0)) {
-        if corner_exponent > 2.0 {
-            // The superellipse corner of `color.wgsl`, term for term.
-            let m = max(q.x, q.y);
-            let u = q / m;
-            let norm = pow(pow(u.x, corner_exponent) + pow(u.y, corner_exponent), 1.0 / corner_exponent);
-            let g = pow(u / norm, vec2(corner_exponent - 1.0)) * s;
-            return (m * norm - radius) / max(length(vec2(dot(g, dx), dot(g, dy))), 1.0e-6);
-        }
-        let n = normalize(v);
-        return (length(q) - radius) / max(length(vec2(dot(n, dx), dot(n, dy))), 1.0e-6);
-    }
-    let across = max(vec2(length(vec2(dx.x, dy.x)), length(vec2(dx.y, dy.y))), vec2(1.0e-6));
-    return max((q.x - radius) / across.x, (q.y - radius) / across.y);
-}
+// Shared helpers (`rounded_box_distance`, `clip_apply_affine`) come from `color.wgsl`;
+// gradient/stop helpers come from `quad_paint_data.wgsl`.
 
 // How much of the box `lo`..`lo + size` with `radii` covers the pixel at
 // `local`, ramping over one device pixel (`dx`/`dy`: its screen derivatives).
@@ -175,19 +135,12 @@ fn vertex_main(@builtin(vertex_index) index: u32) -> VertexOutput {
     return output;
 }
 
-fn overflow_clip_local(world: vec2<f32>) -> vec2<f32> {
-    return vec2<f32>(
-        layer.clip_inv_abcd.x * world.x + layer.clip_inv_abcd.z * world.y + layer.clip_inv_ef.x,
-        layer.clip_inv_abcd.y * world.x + layer.clip_inv_abcd.w * world.y + layer.clip_inv_ef.y,
-    );
-}
-
 // An ancestor overflow clip's coverage, ramped as `fragment_clip_coverage`.
 fn overflow_clip_coverage(world: vec2<f32>) -> f32 {
     if (layer.clip_rect.z >= 1.0e7 && layer.clip_rect.w >= 1.0e7) {
         return 1.0;
     }
-    let local = overflow_clip_local(world);
+    let local = clip_apply_affine(layer.clip_inv_abcd, layer.clip_inv_ef.xy, world);
     // Rounded or not, the clip's edge ramps over one device pixel (as
     // `color.wgsl`).
     let half = layer.clip_rect.zw * 0.5;
@@ -213,72 +166,7 @@ fn overflow_clip_coverage(world: vec2<f32>) -> f32 {
     );
 }
 
-fn gradient_axis(angle_deg: f32) -> vec2<f32> {
-    let rad = angle_deg * 0.017453292;
-    return vec2(sin(rad), -cos(rad));
-}
-
-fn gradient_t(local: vec2<f32>, angle_deg: f32) -> f32 {
-    let axis = gradient_axis(angle_deg);
-    let p = local - vec2(0.5);
-    let denom = abs(axis.x) + abs(axis.y);
-    if (denom <= 0.0001) {
-        return 0.5;
-    }
-    return clamp(p.x * axis.x / denom + p.y * axis.y / denom + 0.5, 0.0, 1.0);
-}
-
-fn radial_max_distance(center: vec2<f32>) -> f32 {
-    let c0 = length(center);
-    let c1 = length(vec2(1.0 - center.x, center.y));
-    let c2 = length(vec2(center.x, 1.0 - center.y));
-    let c3 = length(vec2(1.0 - center.x, 1.0 - center.y));
-    return max(c0, max(c1, max(c2, c3)));
-}
-
-fn radial_gradient_t(local: vec2<f32>, center: vec2<f32>, circle: bool) -> f32 {
-    let p = local - center;
-    if (circle) {
-        let dist = length(p);
-        return clamp(dist / max(radial_max_distance(center), 0.0001), 0.0, 1.0);
-    }
-    let rx = max(center.x, 1.0 - center.x);
-    let ry = max(center.y, 1.0 - center.y);
-    let nx = p.x / max(rx, 0.0001);
-    let ny = p.y / max(ry, 0.0001);
-    return clamp(length(vec2(nx, ny)), 0.0, 1.0);
-}
-
-// The mask stops' alpha at `t`, as `sample_alpha_stops` in
-// quad_paint_data.wgsl.
-fn sample_mask_alpha(t: f32) -> f32 {
-    let count = u32(round(layer.mask_meta.y));
-    var alpha = array<f32, 8>(
-        layer.mask_alpha.x, layer.mask_alpha.y, layer.mask_alpha.z, layer.mask_alpha.w,
-        layer.mask_alpha2.x, layer.mask_alpha2.y, layer.mask_alpha2.z, layer.mask_alpha2.w,
-    );
-    var positions = array<f32, 8>(
-        layer.mask_pos.x, layer.mask_pos.y, layer.mask_pos.z, layer.mask_pos.w,
-        layer.mask_pos2.x, layer.mask_pos2.y, layer.mask_pos2.z, layer.mask_pos2.w,
-    );
-    if (count <= 1u || t <= positions[0]) {
-        return alpha[0];
-    }
-    let last = min(count, 8u) - 1u;
-    if (t >= positions[last]) {
-        return alpha[last];
-    }
-    for (var i: u32 = 0u; i < last; i = i + 1u) {
-        let p0 = positions[i];
-        let p1 = positions[i + 1u];
-        if (t >= p0 && t <= p1) {
-            return mix(alpha[i], alpha[i + 1u], (t - p0) / max(p1 - p0, 0.0001));
-        }
-    }
-    return alpha[0];
-}
-
-fn mask_alpha(local: vec2<f32>) -> f32 {
+fn layer_mask_alpha(local: vec2<f32>) -> f32 {
     let flags = u32(round(layer.mask_meta.x));
     if (flags == 0u) {
         return 1.0;
@@ -297,7 +185,14 @@ fn mask_alpha(local: vec2<f32>) -> f32 {
         t = gradient_t(local, layer.mask_meta.z);
     }
     // `mask-mode: match-source`: a gradient masks by its alpha.
-    return sample_mask_alpha(t);
+    return sample_alpha_stops(
+        t,
+        u32(round(layer.mask_meta.y)),
+        layer.mask_alpha,
+        layer.mask_alpha2,
+        layer.mask_pos,
+        layer.mask_pos2,
+    );
 }
 
 // One device pixel's worth of `source` at `uv`, whose screen derivatives are
@@ -402,7 +297,7 @@ fn fragment_main(input: VertexOutput) -> @location(0) vec4<f32> {
     var color = vec4<f32>(sampled.rgb, source_alpha)
         * layer.params.x
         * motion_opacity
-        * mask_alpha(mask_uv);
+        * layer_mask_alpha(mask_uv);
     if (layer.editor.x > 0.5) {
         // 棋盘底：把纹理（含透明区域）合成在不透明棋盘上。
         let cell = max(layer.editor.z, 2.0);

@@ -294,7 +294,6 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
         if self.next_wakeup().is_some_and(|deadline| now >= deadline) {
             self.wake(event_loop, now);
         }
-        self.flush_deferred_redraws(now);
         let frame_deadline = self.schedule_presentations(event_loop, now);
         // Last: routing and the frames above recorded what the IME should
         // show (a frame moves the caret it anchors to).
@@ -324,7 +323,6 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
             self.host_work_deadline,
             self.passthrough_forward_wakeup(),
             self.surface_handoff_wakeup(),
-            self.deferred_redraw_wakeup(),
             startup_latch,
         ]
         .into_iter()
@@ -408,47 +406,62 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
             let tick = frame_tick(presents, due, drawable);
             let (deadline, armed_at) = match tick {
                 FrameTick::Present => {
-                    let watchdog = self
+                    let min_interval = self.window_min_present_interval(id);
+                    let pace_deadline = self
                         .frame_schedules
                         .entry(id)
                         .or_default()
-                        .note_requested(demand, now);
-                    if now >= watchdog && cfg!(target_os = "windows") {
-                        // A whole period went by and the requested paint never
-                        // came. A swap chain presents without one, so serve
-                        // the frame here rather than wait for the next
-                        // unrelated message.
-                        nana_diagnostics::metric!(
-                            nana_diagnostics::framework::host::FRAMES_SERVED_WITHOUT_PAINT
-                        );
-                        self.redraw(event_loop, id);
-                        if !self.window_contexts.contains_key(&id) {
-                            continue;
-                        }
-                        let armed_at = Instant::now();
-                        let demand = self.window_frame_demand(id);
-                        let schedule = self.frame_schedules.entry(id).or_default();
-                        (schedule.arm(demand, armed_at), armed_at)
+                        .request_redraw(min_interval, now);
+                    if let Some(pace) = pace_deadline {
+                        // Throttled inside min_present_interval: defer without
+                        // arming the watchdog so a withheld OS paint is never
+                        // inferred before a redraw is actually requested.
+                        (Some(pace), now)
                     } else {
-                        let schedule = self.frame_schedules.entry(id).or_default();
-                        // Where frames must come from the paint callback, a
-                        // request that went unanswered is simply made again.
-                        let watchdog = if now >= watchdog {
-                            schedule.renew_request(now);
-                            schedule.note_requested(demand, now)
+                        let watchdog = self
+                            .frame_schedules
+                            .entry(id)
+                            .or_default()
+                            .note_requested(demand, now);
+                        if now >= watchdog && cfg!(target_os = "windows") {
+                            // A whole period went by and the requested paint never
+                            // came. A swap chain presents without one, so serve
+                            // the frame here rather than wait for the next
+                            // unrelated message.
+                            nana_diagnostics::metric!(
+                                nana_diagnostics::framework::host::FRAMES_SERVED_WITHOUT_PAINT
+                            );
+                            self.redraw(event_loop, id);
+                            if !self.window_contexts.contains_key(&id) {
+                                continue;
+                            }
+                            let armed_at = Instant::now();
+                            let demand = self.window_frame_demand(id);
+                            let schedule = self.frame_schedules.entry(id).or_default();
+                            (schedule.arm(demand, armed_at), armed_at)
                         } else {
-                            watchdog
-                        };
-                        let deadline = schedule.arm(demand, now);
-                        self.request_redraw(id);
-                        // The due frame's deadline is behind us, so only the
-                        // paint just requested would bring the loop back for
-                        // it. Wait for the grace period as well, in case the
-                        // platform withholds that paint.
-                        (
-                            Some(deadline.filter(|at| *at > now).unwrap_or(watchdog)),
-                            now,
-                        )
+                            let schedule = self.frame_schedules.entry(id).or_default();
+                            // Where frames must come from the paint callback, a
+                            // request that went unanswered is simply made again.
+                            let watchdog = if now >= watchdog {
+                                schedule.renew_request(now);
+                                schedule.note_requested(demand, now)
+                            } else {
+                                watchdog
+                            };
+                            let deadline = schedule.arm(demand, now);
+                            if let Some(host) = self.window_contexts.get(&id) {
+                                host.surface.window().request_redraw();
+                            }
+                            // The due frame's deadline is behind us, so only the
+                            // paint just requested would bring the loop back for
+                            // it. Wait for the grace period as well, in case the
+                            // platform withholds that paint.
+                            (
+                                Some(deadline.filter(|at| *at > now).unwrap_or(watchdog)),
+                                now,
+                            )
+                        }
                     }
                 }
                 FrameTick::GpuOnly => {
@@ -463,10 +476,32 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
                     };
                     (deadline, armed_at)
                 }
-                FrameTick::None => (
-                    self.frame_schedules.entry(id).or_default().arm(demand, now),
-                    now,
-                ),
+                FrameTick::None => {
+                    let min_interval = self.window_min_present_interval(id);
+                    let schedule = self.frame_schedules.entry(id).or_default();
+                    if presents && schedule.take_due_deferred_redraw(min_interval, now) {
+                        let watchdog = schedule.note_requested(demand, now);
+                        let deadline = schedule.arm(demand, now);
+                        if let Some(host) = self.window_contexts.get(&id) {
+                            host.surface.window().request_redraw();
+                        }
+                        (
+                            Some(deadline.filter(|at| *at > now).unwrap_or(watchdog)),
+                            now,
+                        )
+                    } else {
+                        (
+                            [
+                                schedule.arm(demand, now),
+                                schedule.pending_redraw_wakeup(min_interval, now),
+                            ]
+                            .into_iter()
+                            .flatten()
+                            .min(),
+                            now,
+                        )
+                    }
+                }
             };
             if let Some(deadline) = frame_wait_target(tick, deadline, armed_at) {
                 next = Some(next.map_or(deadline, |old: Instant| old.min(deadline)));
@@ -764,40 +799,6 @@ pub(super) fn min_present_interval(
             .saturating_sub(REDRAW_PACE_JITTER_MARGIN)
             .max(Duration::from_millis(1)),
     )
-}
-
-/// Returns `Some(earliest_deadline)` when a non-urgent redraw should wait
-/// before requesting another present after `last_presented_at`.
-pub(super) fn redraw_pace_deadline(
-    last_presented_at: Option<Instant>,
-    min_interval: Option<Duration>,
-    now: Instant,
-) -> Option<Instant> {
-    let (Some(last), Some(interval)) = (last_presented_at, min_interval) else {
-        return None;
-    };
-    let earliest = last + interval;
-    (now < earliest).then_some(earliest)
-}
-
-impl<Program: crate::RuntimeProgram> super::WindowManager<Program> {
-    fn flush_deferred_redraws(&self, now: Instant) {
-        for (&id, host) in &self.window_contexts {
-            if host.deferred_redraw_at.get().is_some_and(|due| now >= due) {
-                host.deferred_redraw_at.set(None);
-                if self.can_present(id) {
-                    host.surface.window().request_redraw();
-                }
-            }
-        }
-    }
-
-    fn deferred_redraw_wakeup(&self) -> Option<Instant> {
-        self.window_contexts
-            .values()
-            .filter_map(|host| host.deferred_redraw_at.get())
-            .min()
-    }
 }
 
 /// A continuous cadence held to `max_rate`. A one-shot deadline is the
@@ -1210,23 +1211,39 @@ mod tests {
     }
 
     #[test]
-    fn redraw_pace_deadline_defers_only_inside_min_interval() {
+    fn frame_schedule_redraw_throttle_defers_without_arming_watchdog() {
         let now = Instant::now();
         let interval = Some(Duration::from_millis(16));
-        assert_eq!(super::redraw_pace_deadline(None, interval, now), None);
-        assert_eq!(super::redraw_pace_deadline(Some(now), None, now), None);
+        let mut schedule = FrameSchedule::default();
+        assert_eq!(schedule.request_redraw(interval, now), None);
 
-        let just_presented = now - Duration::from_millis(2);
+        schedule.note_presented(now);
+        let at_2ms = now + Duration::from_millis(2);
+        let expected_due = now + Duration::from_millis(16);
         assert_eq!(
-            super::redraw_pace_deadline(Some(just_presented), interval, now),
-            Some(just_presented + Duration::from_millis(16))
+            schedule.request_redraw(interval, at_2ms),
+            Some(expected_due)
         );
+        assert_eq!(
+            schedule.pending_redraw_wakeup(interval, at_2ms),
+            Some(expected_due)
+        );
+        // Watchdog must not be armed while throttled so a delayed present is
+        // never mistaken for a withheld OS paint.
+        assert_eq!(schedule.requested_at(), None);
+        assert!(!schedule.take_due_deferred_redraw(interval, at_2ms));
 
-        let settled = now - Duration::from_millis(20);
-        assert_eq!(
-            super::redraw_pace_deadline(Some(settled), interval, now),
-            None
-        );
+        let at_16ms = expected_due;
+        assert!(schedule.take_due_deferred_redraw(interval, at_16ms));
+        assert_eq!(schedule.pending_redraw_wakeup(interval, at_16ms), None);
+        assert!(!schedule.take_due_deferred_redraw(interval, at_16ms));
+
+        let demand = super::window_present_demand(FrameDemand::OnDemand, true, true, None);
+        let watchdog = schedule.note_requested(demand, at_16ms);
+        assert_eq!(schedule.requested_at(), Some(at_16ms));
+        assert!(watchdog > at_16ms);
+        schedule.note_presented(at_16ms + Duration::from_millis(1));
+        assert_eq!(schedule.requested_at(), None);
     }
 
     /// Frames a window presents in one second when the loop polls it at

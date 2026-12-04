@@ -12,7 +12,9 @@ use super::pack_paint_color;
 use super::url_texture_cache::UrlTextureCache;
 use super::util::ShadowUniform;
 use crate::geometry::{LogicalRect, PhysicalRect};
-use crate::gpu_texture::{HostTexture, HostTextureLifetime, HostTextureSnapshot};
+#[cfg(test)]
+use crate::gpu_texture::HostTexture;
+use crate::gpu_texture::{HostTextureLifetime, HostTextureSnapshot};
 use crate::gpu_view::{RenderSlot, intersect_physical, slot_for_bounds};
 use crate::{HostTextureAlphaMode, HostTextureBinding};
 
@@ -45,7 +47,12 @@ fn host_texture_table() -> ResourceTable {
 #[cfg(test)]
 pub(crate) fn precompiled_inputs() -> (String, u64) {
     (
-        [super::wgsl::MOTION, super::wgsl::HOST_TEXTURE].join("\n"),
+        super::wgsl::joined(&[
+            super::wgsl::COLOR,
+            super::wgsl::QUAD_PAINT_DATA,
+            super::wgsl::MOTION,
+            super::wgsl::HOST_TEXTURE,
+        ]),
         host_texture_table().layout_key() ^ super::motion::motion_layout_key().rotate_left(19),
     )
 }
@@ -68,7 +75,8 @@ pub struct GpuTexturePipeline {
     mip_sampler: wgpu::Sampler,
     nearest_sampler: wgpu::Sampler,
     mask_fallback: wgpu::TextureView,
-    dummy_motion: wgpu::BindGroup,
+    /// The scene's corner curve exponent, set each frame before prepare.
+    corner_exponent: f32,
 }
 
 impl GpuTexturePipeline {
@@ -101,6 +109,24 @@ impl GpuTexturePipeline {
             .expect("host texture test pipeline")
     }
 
+    pub(super) fn try_new(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        format: wgpu::TextureFormat,
+        policy: &nana_gpu::GpuDeviceState,
+        gpu: &nana_gpu::GpuContext,
+    ) -> Result<Self, super::validate::ScenePaintError> {
+        Self::try_new_with_policy(device, queue, format, Some(policy), Some(gpu))
+    }
+
+    pub(super) fn set_corner_exponent(&mut self, exponent: f32) {
+        self.corner_exponent = if exponent.is_finite() {
+            exponent.max(2.0)
+        } else {
+            2.0
+        };
+    }
+
     pub(crate) fn try_new_with_policy(
         device: &wgpu::Device,
         queue: &wgpu::Queue,
@@ -110,7 +136,12 @@ impl GpuTexturePipeline {
     ) -> Result<Self, super::ScenePaintError> {
         let shader = super::wgsl::program_joined!(
             "nana-ui host texture shader",
-            [super::wgsl::MOTION, super::wgsl::HOST_TEXTURE]
+            [
+                super::wgsl::COLOR,
+                super::wgsl::QUAD_PAINT_DATA,
+                super::wgsl::MOTION,
+                super::wgsl::HOST_TEXTURE,
+            ]
         );
         let logical_layout = gpu.map(|gpu| {
             gpu.create_resource_layout(&host_texture_table())
@@ -279,11 +310,6 @@ impl GpuTexturePipeline {
         });
 
         let mask_fallback = white_mask_fallback(device, queue);
-        let dummy_motion = super::motion::dummy_motion_bind_group(
-            device,
-            &motion_layout,
-            "nana-ui.host_texture.dummy_motion",
-        );
 
         Ok(Self {
             pipeline,
@@ -294,10 +320,15 @@ impl GpuTexturePipeline {
             mip_sampler,
             nearest_sampler,
             mask_fallback,
-            dummy_motion,
+            corner_exponent: 2.0,
         })
     }
 
+    /// 1-frame bounded retention policy: [`PreparedTexture`] entries hold
+    /// [`HostTextureLifetime`] producer leases, so unreferenced entries are
+    /// dropped after one non-reused frame rather than waiting for 120 idle
+    /// frames via [`super::util::IdleDecay`], which would pin host video or
+    /// surface frames for seconds after leaving the scene.
     pub(super) fn trim(target: &mut GpuTextureTarget) {
         trim_unused(&mut target.textures, |texture| &mut texture.used);
     }
@@ -316,12 +347,10 @@ pub(super) struct GpuTextureTarget {
     textures: HashMap<TextureKey, PreparedTexture>,
 }
 
-/// Presentation properties for one host texture layer.
-///
-/// Layer order follows Scene primitive order, so composition remains owned
-/// by the UI tree rather than by a second renderer.
+#[cfg(test)]
+#[allow(dead_code)]
 #[derive(Debug, Clone)]
-pub(super) struct HostTextureLayer {
+struct HostTextureLayer {
     texture: HostTexture,
     opacity: f32,
     corner_radii: [f32; 4],
@@ -335,18 +364,18 @@ pub(super) struct HostTextureLayer {
     checkerboard: bool,
     zoom: f32,
     sampling: nana_ui_core::ImageSampling,
-    /// The scene's corner curve exponent, for the rounded box and clip.
     corner_exponent: f32,
     motion_ids: [u32; 2],
     motion_origin: [f32; 2],
 }
 
+#[cfg(test)]
 impl HostTextureLayer {
     const PASS_CLIP_RECT: [f32; 4] = [-1.0e7, -1.0e7, 2.0e7, 2.0e7];
     const PASS_CLIP_INV_ABCD: [f32; 4] = [1.0, 0.0, 0.0, 1.0];
     const PASS_CLIP_INV_EF: [f32; 2] = [0.0, 0.0];
 
-    pub(super) fn from_binding(binding: HostTextureBinding) -> Self {
+    fn from_binding(binding: HostTextureBinding) -> Self {
         Self {
             texture: binding.texture,
             opacity: 1.0,
@@ -367,360 +396,36 @@ impl HostTextureLayer {
         }
     }
 
-    pub(super) const fn with_motion(
-        mut self,
-        motion_ids: (u32, u32),
-        motion_origin: [f32; 2],
-    ) -> Self {
-        self.motion_ids = [motion_ids.0, motion_ids.1];
-        self.motion_origin = motion_origin;
-        self
+    fn with_corner_radius(self, radius: f32) -> Self {
+        Self {
+            corner_radii: [radius.max(0.0); 4],
+            ..self
+        }
     }
 
-    pub(super) fn with_opacity(mut self, opacity: f32) -> Self {
-        self.opacity = finite_opacity(opacity);
-        self
-    }
-
-    pub(super) fn with_clip(mut self, clip: LogicalRect) -> Self {
-        // Pre-affine logical clip, same space as Scene bounds / the sibling
-        // Quad. Combined with `corner_radius` this is the rounded clip; the
-        // AABB is still scissored at draw.
+    fn with_clip(mut self, clip: LogicalRect) -> Self {
         self.clip = Some(clip);
         self
     }
 
-    #[cfg(test)]
-    pub(super) fn with_corner_radius(self, radius: f32) -> Self {
-        self.with_corner_radii([radius; 4])
-    }
-
-    /// Per-corner rounded clip, in the sibling Quad's corner order.
-    pub(super) fn with_corner_radii(mut self, radii: [f32; 4]) -> Self {
-        self.corner_radii = radii.map(|radius| {
-            if radius.is_finite() {
-                radius.max(0.0)
-            } else {
-                0.0
-            }
-        });
-        self
-    }
-
-    /// Overflow parallelogram in paint space. Independent of rounded sibling
-    /// Quad SDF (`clip` + `corner_radius`).
-    pub(super) const fn with_fragment_clip(
-        mut self,
-        rect: [f32; 4],
-        inv_abcd: [f32; 4],
-        inv_ef: [f32; 2],
-        corner_radius: f32,
-    ) -> Self {
-        self.fragment_clip_rect = rect;
-        self.fragment_clip_inv_abcd = inv_abcd;
-        self.fragment_clip_inv_ef = inv_ef;
-        self.fragment_clip_corner_radius = if corner_radius.is_finite() {
-            corner_radius.max(0.0)
-        } else {
-            0.0
-        };
-        self
-    }
-
-    /// Shape the rounded box and clip as the sibling Quad's corners are: the
-    /// scene's [`nana_ui_core::CornerShape::exponent`].
-    pub(super) fn with_corner_exponent(mut self, exponent: f32) -> Self {
-        self.corner_exponent = if exponent.is_finite() {
-            exponent.max(2.0)
-        } else {
-            2.0
-        };
-        self
-    }
-
-    pub(super) fn with_mask(mut self, mask: Option<nana_ui_core::MaskImage>) -> Self {
+    fn with_mask(mut self, mask: Option<nana_ui_core::MaskImage>) -> Self {
         self.mask = mask;
         self
     }
 
-    pub(super) const fn with_checkerboard(mut self, checkerboard: bool) -> Self {
+    const fn with_checkerboard(mut self, checkerboard: bool) -> Self {
         self.checkerboard = checkerboard;
         self
     }
 
-    pub(super) const fn with_zoom(mut self, zoom: f32) -> Self {
+    const fn with_zoom(mut self, zoom: f32) -> Self {
         self.zoom = zoom;
         self
     }
-
-    /// [`nana_ui_core::ImageSampling::Mipmap`] samples the host's mip chain
-    /// trilinearly; the default samples level 0.
-    pub(super) const fn with_sampling(mut self, sampling: nana_ui_core::ImageSampling) -> Self {
-        self.sampling = sampling;
-        self
-    }
-
-    pub(super) fn alpha_mode(&self) -> HostTextureAlphaMode {
-        self.alpha_mode
-            .unwrap_or(HostTextureAlphaMode::Premultiplied)
-    }
-}
-
-#[derive(Debug, Clone)]
-pub(super) struct GpuTexturePrimitive {
-    layer: HostTextureLayer,
-    presentation: PresentationIdentity,
-}
-
-impl GpuTexturePrimitive {
-    pub(super) fn from_scene(node: u64, slot: u64, layer: HostTextureLayer) -> Self {
-        Self {
-            layer,
-            presentation: PresentationIdentity::Scene { node, slot },
-        }
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    pub(super) fn prepare(
-        &self,
-        pipeline: &GpuTexturePipeline,
-        target: &mut GpuTextureTarget,
-        url_cache: &mut UrlTextureCache,
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
-        bounds: LogicalRect,
-        affine: [f32; 6],
-        persp: [f32; 2],
-        scale_factor: f32,
-        dest_size: [u32; 2],
-        clear_premul: [f32; 4],
-        gpu_work: Option<&crate::gpu_work::GpuWorkSink>,
-    ) {
-        // A HostTexture is already a texture on this painter's device (its
-        // generation is validated); there is nothing to realize.
-        let texture = self.layer.texture.snapshot();
-        let key = TextureKey::new(self.presentation, texture.id);
-        let (slot, viewport_rect) = slot_for_bounds(texture.id, bounds, scale_factor);
-        // `layer.clip` is pre-affine (same space as dest / the sibling Quad).
-        // The pass scissor is paint-space; scrolling would otherwise place
-        // this rect below the target and the draw would scissor to nothing.
-        // Skip the rest-space scissor when GPU transform motion moves the layer.
-        let clip = (self.layer.motion_ids[0] == 0)
-            .then(|| {
-                self.layer
-                    .clip
-                    .map(|clip| clip_pixels(texture.id, clip, affine, persp, scale_factor))
-            })
-            .flatten();
-        let mask_url = match self.layer.mask.as_ref() {
-            Some(nana_ui_core::MaskImage::Url(url))
-                if url_cache
-                    .load_with_work(device, queue, url, gpu_work)
-                    .is_some() =>
-            {
-                Some(url.clone())
-            }
-            _ => None,
-        };
-        let mask_changed = target.textures.get(&key).is_none_or(|prepared| {
-            prepared.mask_url != mask_url || prepared.sampling != self.layer.sampling
-        });
-        let needs_rebind = texture_needs_rebind(
-            target.textures.get(&key).map(PreparedTexture::fingerprint),
-            &texture,
-        ) || mask_changed;
-
-        let layer_uniform_value = make_layer_uniform(
-            &self.layer,
-            bounds,
-            affine,
-            persp,
-            scale_factor,
-            dest_size,
-            mask_url.is_some(),
-            clear_premul,
-        );
-        let uniform_bytes: &[u8; LAYER_UNIFORM_SIZE] = bytemuck::cast_ref(&layer_uniform_value);
-        let mask_view = mask_url
-            .as_deref()
-            .and_then(|url| url_cache.get(url))
-            .and_then(Option::as_ref)
-            .map(|cached| &cached.view)
-            .unwrap_or(&pipeline.mask_fallback);
-
-        if needs_rebind {
-            let sampler = pipeline.sampler_for(self.layer.sampling);
-            let layout = &pipeline.bind_group_layout;
-            if let Some(prepared) = target.textures.get_mut(&key) {
-                prepared
-                    .layer_uniform
-                    .write_if_changed(queue, gpu_work, uniform_bytes);
-                if mask_changed {
-                    prepared.bind_group_ring.clear();
-                    prepared.mask_url = mask_url;
-                    prepared.sampling = self.layer.sampling;
-                }
-                prepared.bind_to_snapshot(device, layout, sampler, mask_view, &texture);
-                prepared.slot = slot;
-                prepared.viewport = viewport_rect;
-                prepared.clip = clip;
-                prepared.used = true;
-            } else {
-                let mut layer_uniform = ShadowUniform::<LAYER_UNIFORM_SIZE>::new(
-                    device,
-                    "nana-ui host texture layer uniform",
-                );
-                layer_uniform.write_if_changed(queue, gpu_work, uniform_bytes);
-                if let Some(work) = gpu_work {
-                    work.record_realloc();
-                }
-                let bind_group = build_host_bind_group(
-                    device,
-                    layout,
-                    sampler,
-                    &layer_uniform,
-                    &texture.view,
-                    mask_view,
-                );
-                let bind_group_ring = vec![CachedBindGroup {
-                    gpu_texture: texture.gpu_texture.clone(),
-                    bind_group: bind_group.clone(),
-                }];
-                target.textures.insert(
-                    key,
-                    PreparedTexture {
-                        instance_identity: texture.instance_identity,
-                        generation: texture.generation,
-                        bind_group,
-                        bind_group_ring,
-                        slot,
-                        viewport: viewport_rect,
-                        clip,
-                        layer_uniform,
-                        mask_url,
-                        sampling: self.layer.sampling,
-                        used: true,
-                        lifetime: texture.lifetime,
-                    },
-                );
-            }
-        } else if let Some(prepared) = target.textures.get_mut(&key) {
-            prepared
-                .layer_uniform
-                .write_if_changed(queue, gpu_work, uniform_bytes);
-            prepared.slot = slot;
-            prepared.viewport = viewport_rect;
-            prepared.clip = clip;
-            prepared.used = true;
-        }
-    }
-
-    pub(super) fn refresh_binding(
-        &self,
-        pipeline: &GpuTexturePipeline,
-        target: &mut GpuTextureTarget,
-        url_cache: &UrlTextureCache,
-        device: &wgpu::Device,
-        latest: &HostTexture,
-    ) {
-        let key = TextureKey::new(self.presentation, self.layer.texture.id());
-        let Some(prepared) = target.textures.get_mut(&key) else {
-            return;
-        };
-        let snapshot = latest.snapshot();
-        prepared.used = true;
-        if prepared.instance_identity == snapshot.instance_identity
-            && prepared.generation == snapshot.generation
-        {
-            prepared.lifetime = snapshot.lifetime;
-            return;
-        }
-        let mask_view = prepared
-            .mask_url
-            .as_deref()
-            .and_then(|url| url_cache.get(url))
-            .and_then(Option::as_ref)
-            .map(|cached| &cached.view)
-            .unwrap_or(&pipeline.mask_fallback);
-        let sampler = pipeline.sampler_for(prepared.sampling);
-        prepared.bind_to_snapshot(
-            device,
-            &pipeline.bind_group_layout,
-            sampler,
-            mask_view,
-            &snapshot,
-        );
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    pub(super) fn draw_in_pass_with_mode(
-        &self,
-        pipeline: &GpuTexturePipeline,
-        target: &GpuTextureTarget,
-        pass: &mut wgpu::RenderPass<'_>,
-        clip_bounds: PhysicalRect,
-        dest_size: [u32; 2],
-        mode: HostTextureDrawMode,
-        motion: Option<&wgpu::BindGroup>,
-        gpu_work: Option<&crate::gpu_work::GpuWorkSink>,
-    ) {
-        let key = TextureKey::new(self.presentation, self.layer.texture.id());
-        let Some(texture) = target.textures.get(&key) else {
-            return;
-        };
-        let layer_bounds = texture
-            .clip
-            .map_or(clip_bounds, |clip| intersect_physical(clip_bounds, clip));
-        if layer_bounds.width == 0 || layer_bounds.height == 0 {
-            return;
-        }
-        let render_pipeline = match mode {
-            HostTextureDrawMode::Full => &pipeline.pipeline,
-            HostTextureDrawMode::SimpleBlend => &pipeline.simple_blend_pipeline,
-            HostTextureDrawMode::SimpleReplace => &pipeline.simple_replace_pipeline,
-        };
-        let _ = texture.viewport;
-        pass.set_viewport(
-            0.0,
-            0.0,
-            dest_size[0].max(1) as f32,
-            dest_size[1].max(1) as f32,
-            0.0,
-            1.0,
-        );
-        pass.set_scissor_rect(
-            layer_bounds.x,
-            layer_bounds.y,
-            layer_bounds.width,
-            layer_bounds.height,
-        );
-        pass.set_pipeline(render_pipeline);
-        pass.set_bind_group(0, &texture.bind_group, &[]);
-        pass.set_bind_group(1, motion.unwrap_or(&pipeline.dummy_motion), &[]);
-        pass.draw(0..6, 0..1);
-        pass.set_viewport(
-            0.0,
-            0.0,
-            dest_size[0].max(1) as f32,
-            dest_size[1].max(1) as f32,
-            0.0,
-            1.0,
-        );
-        if let Some(work) = gpu_work {
-            work.record_draw_batch();
-            work.record_draw_call();
-        }
-    }
-}
-
-pub(super) struct HostTexturePipeline {
-    pipeline: GpuTexturePipeline,
-    /// The scene's corner curve exponent, set each frame before prepare.
-    corner_exponent: f32,
 }
 
 pub(super) struct PreparedHostTexture {
-    primitive: GpuTexturePrimitive,
+    key: TextureKey,
     pub(super) slot_name: nana_ui_runtime::TextureSlotName,
     pub(super) src_size: [u32; 2],
     /// Dest AABB in physical target pixels when axis-aligned (`affine[1] == 0`,
@@ -830,43 +535,92 @@ impl PreparedHostTexture {
     }
 }
 
-impl HostTexturePipeline {
-    pub(super) fn keep_alive_until_complete(
-        target: &GpuTextureTarget,
-        frame: &mut nana_gpu::FrameContext,
-    ) {
-        GpuTexturePipeline::keep_alive_until_complete(target, frame);
-    }
+struct LayerUniformSpec<'a> {
+    bounds: LogicalRect,
+    affine: [f32; 6],
+    persp: [f32; 2],
+    scale_factor: f32,
+    dest_size: [u32; 2],
+    opacity: f32,
+    corner_exponent: f32,
+    alpha_mode: HostTextureAlphaMode,
+    rounded_clip: Option<LogicalRect>,
+    corner_radii: [f32; 4],
+    fragment_clip_rect: [f32; 4],
+    fragment_clip_inv_abcd: [f32; 4],
+    fragment_clip_inv_ef: [f32; 2],
+    fragment_clip_corner_radius: f32,
+    mask: Option<&'a nana_ui_core::MaskImage>,
+    url_mask_loaded: bool,
+    checkerboard: bool,
+    zoom: f32,
+    clear_premul: [f32; 4],
+    motion_ids: [u32; 2],
+    motion_origin: [f32; 2],
+}
 
-    pub(super) fn invalidate_target_image_bindings(target: &mut GpuTextureTarget) {
-        GpuTexturePipeline::invalidate_target_image_bindings(target);
+fn pack_layer_uniform(spec: LayerUniformSpec<'_>) -> LayerUniform {
+    let scale = if spec.scale_factor.is_finite() && spec.scale_factor > 0.0 {
+        spec.scale_factor
+    } else {
+        1.0
+    };
+    let clip = spec.rounded_clip.unwrap_or(spec.bounds);
+    let mask = pack_layer_mask(spec.mask, spec.url_mask_loaded, spec.bounds);
+    LayerUniform {
+        params: [
+            spec.opacity,
+            spec.corner_exponent,
+            spec.bounds.width.max(0.0),
+            spec.bounds.height.max(0.0),
+        ],
+        source: [
+            if spec.alpha_mode == HostTextureAlphaMode::Opaque {
+                1.0
+            } else {
+                0.0
+            },
+            scale,
+            spec.dest_size[0].max(1) as f32,
+            spec.dest_size[1].max(1) as f32,
+        ],
+        affine: [
+            spec.affine[0],
+            spec.affine[1],
+            spec.affine[2],
+            spec.affine[3],
+        ],
+        origin: [spec.affine[4], spec.affine[5], spec.bounds.x, spec.bounds.y],
+        persp: [spec.persp[0], spec.persp[1], 0.0, 0.0],
+        clip: [clip.x, clip.y, clip.width.max(0.0), clip.height.max(0.0)],
+        clip_rect: spec.fragment_clip_rect,
+        clip_inv_abcd: spec.fragment_clip_inv_abcd,
+        clip_inv_ef: [
+            spec.fragment_clip_inv_ef[0],
+            spec.fragment_clip_inv_ef[1],
+            spec.fragment_clip_corner_radius,
+            0.0,
+        ],
+        mask_meta: mask.meta,
+        mask_center: mask.center,
+        mask_alpha: mask.alpha,
+        mask_alpha2: mask.alpha2,
+        mask_pos: mask.pos,
+        mask_pos2: mask.pos2,
+        editor: [
+            if spec.checkerboard { 1.0 } else { 0.0 },
+            spec.zoom,
+            8.0,
+            0.0,
+        ],
+        corners: spec.corner_radii,
+        clear_premul: spec.clear_premul,
+        motion_meta: [spec.motion_ids[0], spec.motion_ids[1], 0, 0],
+        motion_origin: [spec.motion_origin[0], spec.motion_origin[1], 0.0, 0.0],
     }
+}
 
-    pub(super) fn try_new(
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
-        format: wgpu::TextureFormat,
-        policy: &nana_gpu::GpuDeviceState,
-        gpu: &nana_gpu::GpuContext,
-    ) -> Result<Self, super::validate::ScenePaintError> {
-        Ok(Self {
-            pipeline: GpuTexturePipeline::try_new_with_policy(
-                device,
-                queue,
-                format,
-                Some(policy),
-                Some(gpu),
-            )?,
-            corner_exponent: 2.0,
-        })
-    }
-
-    /// The scene's corner curve exponent, for the host textures prepared
-    /// this frame.
-    pub(super) fn set_corner_exponent(&mut self, exponent: f32) {
-        self.corner_exponent = exponent;
-    }
-
+impl GpuTexturePipeline {
     #[allow(clippy::too_many_arguments)]
     pub(super) fn prepare(
         &self,
@@ -896,50 +650,167 @@ impl HostTexturePipeline {
         sampling: nana_ui_core::ImageSampling,
         clear_premul: [f32; 4],
     ) -> PreparedHostTexture {
-        let slot_name = binding.slot.clone();
+        let slot_name = binding.slot;
         let binding_size = [binding.width, binding.height];
         let opaque_full_alpha = motion_ids.1 == 0
             && binding.alpha_mode == HostTextureAlphaMode::Opaque
             && opacity >= 1.0 - 1.0e-6;
-        let primitive = GpuTexturePrimitive::from_scene(
-            node,
-            slot,
-            HostTextureLayer::from_binding(binding)
-                .with_opacity(opacity)
-                .with_motion(motion_ids, motion_origin)
-                .with_corner_radii(corner_radii)
-                .with_clip(LogicalRect::new(
-                    rounded_clip.x,
-                    rounded_clip.y,
-                    rounded_clip.width,
-                    rounded_clip.height,
-                ))
-                .with_fragment_clip(
-                    fragment_clip.rect,
-                    fragment_clip.inv_abcd,
-                    fragment_clip.inv_ef,
-                    fragment_clip.corner_radius,
-                )
-                .with_mask(mask.clone())
-                .with_checkerboard(checkerboard)
-                .with_zoom(zoom)
-                .with_sampling(sampling)
-                .with_corner_exponent(self.corner_exponent),
+        let logical_bounds = LogicalRect::new(bounds.x, bounds.y, bounds.width, bounds.height);
+        let presentation = PresentationIdentity::Scene { node, slot };
+        // A HostTexture is already a texture on this painter's device (its
+        // generation is validated); there is nothing to realize.
+        let texture = binding.texture.snapshot();
+        let key = TextureKey::new(presentation, texture.id);
+        let (render_slot, viewport_rect) =
+            slot_for_bounds(texture.id, logical_bounds, scale_factor);
+        let clean_opacity = finite_opacity(opacity);
+        let clean_radii = corner_radii.map(|radius| {
+            if radius.is_finite() {
+                radius.max(0.0)
+            } else {
+                0.0
+            }
+        });
+        let clean_frag_radius = if fragment_clip.corner_radius.is_finite() {
+            fragment_clip.corner_radius.max(0.0)
+        } else {
+            0.0
+        };
+        let logical_rounded_clip = LogicalRect::new(
+            rounded_clip.x,
+            rounded_clip.y,
+            rounded_clip.width,
+            rounded_clip.height,
         );
-        primitive.prepare(
-            &self.pipeline,
-            target,
-            url_cache,
-            device,
-            queue,
-            LogicalRect::new(bounds.x, bounds.y, bounds.width, bounds.height),
+        // `layer.clip` is pre-affine (same space as dest / the sibling Quad).
+        // The pass scissor is paint-space; scrolling would otherwise place
+        // this rect below the target and the draw would scissor to nothing.
+        // Skip the rest-space scissor when GPU transform motion moves the layer.
+        let layer_clip = (motion_ids.0 == 0).then(|| {
+            clip_pixels(
+                texture.id,
+                logical_rounded_clip,
+                affine,
+                persp,
+                scale_factor,
+            )
+        });
+        let mask_url = match mask.as_ref() {
+            Some(nana_ui_core::MaskImage::Url(url))
+                if url_cache
+                    .load_with_work(device, queue, url, gpu_work)
+                    .is_some() =>
+            {
+                Some(url.clone())
+            }
+            _ => None,
+        };
+        let mask_changed = target
+            .textures
+            .get(&key)
+            .is_none_or(|prepared| prepared.mask_url != mask_url || prepared.sampling != sampling);
+        let needs_rebind = texture_needs_rebind(
+            target.textures.get(&key).map(PreparedTexture::fingerprint),
+            &texture,
+        ) || mask_changed;
+
+        let layer_uniform_value = pack_layer_uniform(LayerUniformSpec {
+            bounds: logical_bounds,
             affine,
             persp,
             scale_factor,
-            physical_size,
+            dest_size: physical_size,
+            opacity: clean_opacity,
+            corner_exponent: self.corner_exponent,
+            alpha_mode: binding.alpha_mode,
+            rounded_clip: Some(logical_rounded_clip),
+            corner_radii: clean_radii,
+            fragment_clip_rect: fragment_clip.rect,
+            fragment_clip_inv_abcd: fragment_clip.inv_abcd,
+            fragment_clip_inv_ef: fragment_clip.inv_ef,
+            fragment_clip_corner_radius: clean_frag_radius,
+            mask: mask.as_ref(),
+            url_mask_loaded: mask_url.is_some(),
+            checkerboard,
+            zoom,
             clear_premul,
-            gpu_work,
-        );
+            motion_ids: [motion_ids.0, motion_ids.1],
+            motion_origin,
+        });
+        let uniform_bytes: &[u8; LAYER_UNIFORM_SIZE] = bytemuck::cast_ref(&layer_uniform_value);
+        let mask_view = mask_url
+            .as_deref()
+            .and_then(|url| url_cache.get(url))
+            .and_then(Option::as_ref)
+            .map(|cached| &cached.view)
+            .unwrap_or(&self.mask_fallback);
+
+        if needs_rebind {
+            let sampler = self.sampler_for(sampling);
+            let layout = &self.bind_group_layout;
+            if let Some(prepared) = target.textures.get_mut(&key) {
+                prepared
+                    .layer_uniform
+                    .write_if_changed(queue, gpu_work, uniform_bytes);
+                if mask_changed {
+                    prepared.bind_group_ring.clear();
+                    prepared.mask_url = mask_url;
+                    prepared.sampling = sampling;
+                }
+                prepared.bind_to_snapshot(device, layout, sampler, mask_view, &texture);
+                prepared.slot = render_slot;
+                prepared.viewport = viewport_rect;
+                prepared.clip = layer_clip;
+                prepared.used = true;
+            } else {
+                let mut layer_uniform = ShadowUniform::<LAYER_UNIFORM_SIZE>::new(
+                    device,
+                    "nana-ui host texture layer uniform",
+                );
+                layer_uniform.write_if_changed(queue, gpu_work, uniform_bytes);
+                if let Some(work) = gpu_work {
+                    work.record_realloc();
+                }
+                let bind_group = build_host_bind_group(
+                    device,
+                    layout,
+                    sampler,
+                    &layer_uniform,
+                    &texture.view,
+                    mask_view,
+                );
+                let bind_group_ring = vec![CachedBindGroup {
+                    gpu_texture: texture.gpu_texture.clone(),
+                    bind_group: bind_group.clone(),
+                }];
+                target.textures.insert(
+                    key,
+                    PreparedTexture {
+                        instance_identity: texture.instance_identity,
+                        generation: texture.generation,
+                        bind_group,
+                        bind_group_ring,
+                        slot: render_slot,
+                        viewport: viewport_rect,
+                        clip: layer_clip,
+                        layer_uniform,
+                        mask_url,
+                        sampling,
+                        used: true,
+                        lifetime: texture.lifetime,
+                    },
+                );
+            }
+        } else if let Some(prepared) = target.textures.get_mut(&key) {
+            prepared
+                .layer_uniform
+                .write_if_changed(queue, gpu_work, uniform_bytes);
+            prepared.slot = render_slot;
+            prepared.viewport = viewport_rect;
+            prepared.clip = layer_clip;
+            prepared.used = true;
+        }
+
         let world = if clip::is_translation_projective(affine, persp) {
             clip::translated_on_grid(bounds, affine, scale_factor)
         } else {
@@ -999,7 +870,7 @@ impl HostTexturePipeline {
                 ]
             });
         PreparedHostTexture {
-            primitive,
+            key,
             slot_name,
             src_size: binding_size,
             aligned_dest_px,
@@ -1024,12 +895,31 @@ impl HostTexturePipeline {
         else {
             return;
         };
-        prepared.primitive.refresh_binding(
-            &self.pipeline,
-            target,
-            url_cache,
+        let Some(entry) = target.textures.get_mut(&prepared.key) else {
+            return;
+        };
+        let snapshot = binding.texture.snapshot();
+        entry.used = true;
+        if entry.instance_identity == snapshot.instance_identity
+            && entry.generation == snapshot.generation
+        {
+            entry.lifetime = snapshot.lifetime;
+            return;
+        }
+        let mask_view = entry
+            .mask_url
+            .as_deref()
+            .and_then(|url| url_cache.get(url))
+            .and_then(Option::as_ref)
+            .map(|cached| &cached.view)
+            .unwrap_or(&self.mask_fallback);
+        let sampler = self.sampler_for(entry.sampling);
+        entry.bind_to_snapshot(
             device,
-            &binding.texture,
+            &self.bind_group_layout,
+            sampler,
+            mask_view,
+            &snapshot,
         );
     }
 
@@ -1042,7 +932,7 @@ impl HostTexturePipeline {
         dest_size: [u32; 2],
         scissor: Option<PhysicalRect>,
         replace: bool,
-        motion: Option<&wgpu::BindGroup>,
+        motion: &wgpu::BindGroup,
         gpu_work: Option<&crate::gpu_work::GpuWorkSink>,
     ) {
         let mode = if replace {
@@ -1052,24 +942,47 @@ impl HostTexturePipeline {
         } else {
             HostTextureDrawMode::Full
         };
-        let bounds = match scissor {
+        let clip_bounds = match scissor {
             Some(rect) => intersect_physical(prepared.clip, rect),
             None => prepared.clip,
         };
-        prepared.primitive.draw_in_pass_with_mode(
-            &self.pipeline,
-            target,
-            pass,
-            bounds,
-            dest_size,
-            mode,
-            motion,
-            gpu_work,
+        let Some(texture) = target.textures.get(&prepared.key) else {
+            return;
+        };
+        let layer_bounds = texture
+            .clip
+            .map_or(clip_bounds, |clip| intersect_physical(clip_bounds, clip));
+        if layer_bounds.width == 0 || layer_bounds.height == 0 {
+            return;
+        }
+        let render_pipeline = match mode {
+            HostTextureDrawMode::Full => &self.pipeline,
+            HostTextureDrawMode::SimpleBlend => &self.simple_blend_pipeline,
+            HostTextureDrawMode::SimpleReplace => &self.simple_replace_pipeline,
+        };
+        let _ = texture.viewport;
+        pass.set_viewport(
+            0.0,
+            0.0,
+            dest_size[0].max(1) as f32,
+            dest_size[1].max(1) as f32,
+            0.0,
+            1.0,
         );
-    }
-
-    pub(super) fn trim(target: &mut GpuTextureTarget) {
-        GpuTexturePipeline::trim(target);
+        pass.set_scissor_rect(
+            layer_bounds.x,
+            layer_bounds.y,
+            layer_bounds.width,
+            layer_bounds.height,
+        );
+        pass.set_pipeline(render_pipeline);
+        pass.set_bind_group(0, &texture.bind_group, &[]);
+        pass.set_bind_group(1, motion, &[]);
+        pass.draw(0..6, 0..1);
+        if let Some(work) = gpu_work {
+            work.record_draw_batch();
+            work.record_draw_call();
+        }
     }
 }
 
@@ -1229,6 +1142,7 @@ struct LayerUniform {
 
 const _: () = assert!(std::mem::size_of::<LayerUniform>() == 320);
 
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 fn make_layer_uniform(
     layer: &HostTextureLayer,
@@ -1240,59 +1154,31 @@ fn make_layer_uniform(
     url_mask_loaded: bool,
     clear_premul: [f32; 4],
 ) -> LayerUniform {
-    let scale = if scale_factor.is_finite() && scale_factor > 0.0 {
-        scale_factor
-    } else {
-        1.0
-    };
-    let clip = layer.clip.unwrap_or(bounds);
-    let mask = pack_layer_mask(layer.mask.as_ref(), url_mask_loaded, bounds);
-    LayerUniform {
-        params: [
-            layer.opacity,
-            layer.corner_exponent,
-            bounds.width.max(0.0),
-            bounds.height.max(0.0),
-        ],
-        source: [
-            if layer.alpha_mode() == HostTextureAlphaMode::Opaque {
-                1.0
-            } else {
-                0.0
-            },
-            scale,
-            dest_size[0].max(1) as f32,
-            dest_size[1].max(1) as f32,
-        ],
-        affine: [affine[0], affine[1], affine[2], affine[3]],
-        origin: [affine[4], affine[5], bounds.x, bounds.y],
-        persp: [persp[0], persp[1], 0.0, 0.0],
-        clip: [clip.x, clip.y, clip.width.max(0.0), clip.height.max(0.0)],
-        clip_rect: layer.fragment_clip_rect,
-        clip_inv_abcd: layer.fragment_clip_inv_abcd,
-        clip_inv_ef: [
-            layer.fragment_clip_inv_ef[0],
-            layer.fragment_clip_inv_ef[1],
-            layer.fragment_clip_corner_radius,
-            0.0,
-        ],
-        mask_meta: mask.meta,
-        mask_center: mask.center,
-        mask_alpha: mask.alpha,
-        mask_alpha2: mask.alpha2,
-        mask_pos: mask.pos,
-        mask_pos2: mask.pos2,
-        editor: [
-            if layer.checkerboard { 1.0 } else { 0.0 },
-            layer.zoom,
-            8.0,
-            0.0,
-        ],
-        corners: layer.corner_radii,
+    pack_layer_uniform(LayerUniformSpec {
+        bounds,
+        affine,
+        persp,
+        scale_factor,
+        dest_size,
+        opacity: layer.opacity,
+        corner_exponent: layer.corner_exponent,
+        alpha_mode: layer
+            .alpha_mode
+            .unwrap_or(HostTextureAlphaMode::Premultiplied),
+        rounded_clip: layer.clip,
+        corner_radii: layer.corner_radii,
+        fragment_clip_rect: layer.fragment_clip_rect,
+        fragment_clip_inv_abcd: layer.fragment_clip_inv_abcd,
+        fragment_clip_inv_ef: layer.fragment_clip_inv_ef,
+        fragment_clip_corner_radius: layer.fragment_clip_corner_radius,
+        mask: layer.mask.as_ref(),
+        url_mask_loaded,
+        checkerboard: layer.checkerboard,
+        zoom: layer.zoom,
         clear_premul,
-        motion_meta: [layer.motion_ids[0], layer.motion_ids[1], 0, 0],
-        motion_origin: [layer.motion_origin[0], layer.motion_origin[1], 0.0, 0.0],
-    }
+        motion_ids: layer.motion_ids,
+        motion_origin: layer.motion_origin,
+    })
 }
 
 struct PackedLayerMask {
