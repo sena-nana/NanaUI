@@ -72,8 +72,9 @@ pub use controls::{
     Px, StyledComponent, action_menu, action_menu_item, avatar, button, checkbox, chip,
     color_field, column, curve, divider, empty_state, fields, icon, icon_button, labeled_value,
     list_item, locale_resolver, localized, localized_arc, localized_opt, localized_string,
-    number_input, progress, range_span, row, select, size_field, slider, spinner, status_badge,
-    switch, t, tabs, text, text_area, text_input, texture, theme_scope, thumbnail, tree_view,
+    number_input, progress, range_span, row, scrub_field, select, size_field, slider, spinner,
+    status_badge, switch, t, tabs, text, text_area, text_input, texture, theme_scope, thumbnail,
+    tree_view,
 };
 pub(crate) use controls::{edit_control, inspect_control};
 pub use disclosure::{

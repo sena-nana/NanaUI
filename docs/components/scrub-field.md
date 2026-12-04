@@ -1,6 +1,6 @@
 # ScrubField
 
-`ScrubField` 是专业工具属性面板里那种「在数字上左右拖动改值」的字段。DCC、CAD 和音频软件的属性面板都用这种字段。它没有模板标签，用 `widget(ScrubField::new(值))` 放进视图。
+`ScrubField` 是专业工具属性面板里那种「在数字上左右拖动改值」的字段。DCC、CAD 和音频软件的属性面板都用这种字段。它没有模板标签，用 `scrub_field(值)` 或 `widget(ScrubField::new(值))` 放进视图；需要保留超出显示精度的连续浮点值时，用 `ScrubField::continuous(值)` 或 `.continuous(true)`。
 
 ## 基本用法
 
@@ -26,7 +26,7 @@ widget(
 
 - 按下后左右拖动来改值。每拖 1 px，值变化 `drag_rate`；没有设置时，每像素变化一个 `step`。
 - 按住 Ctrl（macOS 上是 Cmd）时变化量乘 0.1，按住 Shift 时乘 10。拖动途中可以随时切换。
-- 值按 `precision` 取整，并夹在 `range` 的上下限之内。
+- 离散模式下，值按 `precision` 取整，并夹在 `range` 的上下限之内；`continuous(true)` 模式下四条路径（外部写值、键入提交、精细拖动与键盘步进）只夹在 `range` 内并避开浮点尾数噪声，不按 `precision` 舍入，仅显示文字按 `precision` 格式化。
 - 指针移动不足 2 px 算单击，不算拖动。
 
 拖动中每次取值变化发一次 `ScrubInput { value }`，松手时发一次 `ScrubChanged { value }`。应用据此只把提交写进撤销历史。拖动的起止另外发 `ScrubDragging { dragging }`。被取消的按下（指针被系统收走）会把值回退到拖动之前，再发一次 `ScrubInput`，不发 `ScrubChanged`。
@@ -70,7 +70,9 @@ widget(
 
 | 属性 | 类型 | 说明 |
 | --- | --- | --- |
-| `ScrubField::new(value)` | `f64` | 初始值 |
+| `ScrubField::new(value)` | `f64` | 初始值（离散模式） |
+| `ScrubField::continuous(value)` | `f64` | 初始值（连续模式，内部不按 `precision` 舍入） |
+| `.with_continuous(bool)` / 视图 `.continuous(bool)` | `bool` | 切换连续或离散精度语义 |
 | `.range(min, max)` | `f64, f64` | 上下限，拖动、键入和步进都会夹在其中 |
 | `.step(step)` | `f64` | 方向键的步长；未设置 `drag_rate` 时也是每像素的变化量 |
 | `.precision(digits)` | `u8` | 显示和取整的小数位数 |

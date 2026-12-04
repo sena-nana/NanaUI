@@ -375,6 +375,12 @@ const_props! {
     Option<nana_ui_core::PaintTransform> => Option<nana_ui_core::PaintTransform>, |v| v;
     nana_ui_core::style_model::PaintColor => Option<nana_ui_core::style_model::PaintColor>, |v| Some(v);
     Option<nana_ui_core::style_model::PaintColor> => Option<nana_ui_core::style_model::PaintColor>, |v| v;
+    [f32; 4] => Option<nana_ui_core::style_model::PaintColor>, |v| Some(nana_ui_core::style_model::PaintColor::srgb(v));
+    Option<[f32; 4]> => Option<nana_ui_core::style_model::PaintColor>, |v| v.map(nana_ui_core::style_model::PaintColor::srgb);
+    [f32; 4] => Option<[f32; 4]>, |v| Some(v);
+    Option<[f32; 4]> => Option<[f32; 4]>, |v| v;
+    Arc<[crate::RangeTick]> => Arc<[crate::RangeTick]>, |v| v;
+    Vec<crate::RangeTick> => Arc<[crate::RangeTick]>, |v| Arc::from(v);
     nana_ui_core::FlexDirection => Option<nana_ui_core::FlexDirection>, |v| Some(v);
     Option<nana_ui_core::FlexDirection> => Option<nana_ui_core::FlexDirection>, |v| v;
     nana_ui_core::LengthSpec => Option<nana_ui_core::LengthSpec>, |v| Some(v);

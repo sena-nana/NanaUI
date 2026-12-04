@@ -104,6 +104,14 @@ let card = Stack::column(0.0)
 - `SemanticColorMix::alpha(role, alpha)`：仅降低该表面或边框颜色自身的 alpha，**不会降低后代文本的不透明度**。
 - 通过 `NodeStyle::surface_mix(mix)` 与 `border_mix(mix, width)` 设置基态混色（与 `surface` / `border` 后调用者生效；`Stack` 上同名方法直接可用）；在 `bind` 闭包里改容器布局用 `Stack::layout_mut()`，不必整个替换容器；`InteractionStyle` 的各状态（`base` → `selected` → `hovered` → `pressed` → `focused` → `disabled`）可按优先级覆盖基态。
 
+### 非语义显式 RGBA 颜色（`*_rgba`）
+
+当宿主绘制明确需要独立于主题色板的固定 RGBA（如颜色样本、媒体标注或数据配色）时，可直接设置非语义 RGBA：
+
+- `NodeStyle` 上提供 `surface_rgba`、`foreground_rgba`、`border_rgba`、`ring_rgba`（及就地写的 `set_*_rgba`，仅在值实际改变时才触发写时复制，保留 `Arc<LayoutStyle>` 共享）。
+- 声明式 `El` 视图构造器上同步提供 `.surface_rgba(...)`、`.foreground_rgba(...)`、`.border_rgba(...)`、`.ring_rgba(...)` 与语义描环 `.paint_ring(...)`。
+- 这些 RGBA 值直接经 `LayoutStyle::paint_colors` 的 `PaintColor::Srgb` 传递，切换预设或自定义主题时不会被语义角色解析覆盖。
+
 ## 与 Web CSS 默认值的关键差异
 
 `LayoutStyle` 的字段命名对齐 CSS，但其缺省值是**显式收敛（fail-closed）**的，直接套用浏览器 CSS 的 initial 值假设会出错：

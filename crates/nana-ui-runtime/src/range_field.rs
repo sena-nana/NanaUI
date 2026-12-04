@@ -122,6 +122,34 @@ impl AppContext {
             },
         )?;
         let editing = snapshot.editing && snapshot.draws_value_thumb();
+        let capsule_width = snapshot.draws_value_thumb().then(|| {
+            let id = range.stable_id();
+            let spacing = self.world().theme().spacing();
+            let typography = self.world().node_theme(id).typography();
+            let style = self.world().computed_style(id);
+            let font_size = style
+                .as_ref()
+                .map_or_else(|| snapshot.size.text_size_in(typography), |s| s.font_size);
+            let font_weight = style
+                .as_ref()
+                .map_or(Some(typography.medium), |s| s.font_weight);
+            let measure = self.world().chrome_text_measure(id);
+            let limits = [
+                format_range_value(snapshot.minimum, snapshot.step),
+                format_range_value(snapshot.maximum, snapshot.step),
+                format_range_value(snapshot.value, snapshot.step),
+            ];
+            let text_width = limits
+                .iter()
+                .map(|text| measure.tabular_width(text, font_size, font_weight))
+                .fold(0.0, f32::max);
+            (text_width + spacing.md + spacing.md).max(spacing.page + spacing.page)
+        });
+        if snapshot.capsule_width != capsule_width {
+            self.update_component(range, |field, _| {
+                field.capsule_width = capsule_width;
+            })?;
+        }
         let field_height = snapshot.size.height_in(self.world().theme().metrics());
         let placement = editing.then(|| self.range_edit_placement(range)).flatten();
         let spec = NumberFieldSpec {

@@ -181,6 +181,7 @@ pub struct SegmentedControl {
     pub(crate) wrap: bool,
     pub(crate) size: ControlSize,
     pub(crate) options: Vec<StableNodeId>,
+    pub(crate) visible_options: Arc<[StableNodeId]>,
     pub(crate) selected: Option<StableNodeId>,
     pub(crate) focus_target: Option<StableNodeId>,
     pub(crate) roving_focus: RovingFocusPolicy,
@@ -202,6 +203,7 @@ impl SegmentedControl {
             wrap: true,
             size: ControlSize::Medium,
             options: Vec::new(),
+            visible_options: Arc::from([]),
             selected: None,
             focus_target: None,
             roving_focus: RovingFocusPolicy::default(),
@@ -294,6 +296,10 @@ impl SegmentedControl {
         &self.options
     }
 
+    pub fn visible_options(&self) -> &[StableNodeId] {
+        &self.visible_options
+    }
+
     pub const fn selected(&self) -> Option<StableNodeId> {
         self.selected
     }
@@ -343,6 +349,19 @@ impl ComponentView for SegmentedControl {
         }
     }
     fn project(&self, id: StableNodeId, world: &UiWorld, mutations: &mut MutationQueue) {
+        if self.chrome == SelectionChrome::Segmented {
+            let visual = SegmentedControlVisual {
+                visible_options: Arc::clone(&self.visible_options),
+            };
+            if world.widget_visual_as::<SegmentedControlVisual>(id) != Some(&visual) {
+                mutations.set_widget_visual(id, Some(visual));
+            }
+        } else if world
+            .widget_visual_as::<SegmentedControlVisual>(id)
+            .is_some()
+        {
+            mutations.set_widget_visual::<SegmentedControlVisual>(id, None);
+        }
         project_common(
             id,
             world,
@@ -356,9 +375,91 @@ impl ComponentView for SegmentedControl {
                 role: AccessibilityRole::RadioGroup,
                 label: self.label.clone(),
                 orientation: Some(self.orientation),
+                set_size: u32::try_from(self.visible_options.len()).ok(),
                 ..AccessibilityState::default()
             },
         );
+    }
+}
+
+/// Visual state for [`SegmentedControl`] dividers between adjacent visible options.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SegmentedControlVisual {
+    pub visible_options: Arc<[StableNodeId]>,
+}
+
+impl crate::WidgetVisual for SegmentedControlVisual {
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+
+    fn dyn_eq(&self, other: &dyn std::any::Any) -> bool {
+        other.downcast_ref::<Self>().is_some_and(|rhs| self == rhs)
+    }
+
+    fn theme_dependency_mask(&self) -> nana_ui_core::ThemeDependencyMask {
+        nana_ui_core::ThemeDependencyMask::COLOR_ANY.union(nana_ui_core::ThemeDependencyMask::METRICS)
+    }
+
+    fn content_layout_changed(&self, _prev: Option<&dyn std::any::Any>) -> bool {
+        false
+    }
+
+    fn paint(&self, ctx: &crate::WidgetPaintCtx<'_>) -> crate::WidgetPaintOutput {
+        let mut out = crate::WidgetPaintOutput {
+            suppress_root_surface: false,
+            owns_node_text: false,
+            ..crate::WidgetPaintOutput::new()
+        };
+        if self.visible_options.len() < 2 {
+            return out;
+        }
+        let hairline = ctx.theme.border().hairline;
+        let divider_color = ctx
+            .style_model
+            .color(SemanticColorRole::Border)
+            .as_rgba_array();
+        let divider_paint = Some(nana_ui_core::PaintColor::theme_role(
+            SemanticColorRole::Border,
+        ));
+        for (index, pair) in self.visible_options.windows(2).enumerate() {
+            let Some(a) = ctx.world.layout_box_from(ctx.id, pair[0]) else {
+                continue;
+            };
+            let Some(b) = ctx.world.layout_box_from(ctx.id, pair[1]) else {
+                continue;
+            };
+            if a.width <= 0.0 || a.height <= 0.0 || b.width <= 0.0 || b.height <= 0.0 {
+                continue;
+            }
+            // Only draw dividers between adjacent options on the same row.
+            if (a.y - b.y).abs() >= 1.0 {
+                continue;
+            }
+            let (gap_start, gap_end) = if a.x <= b.x {
+                (a.x + a.width, b.x)
+            } else {
+                (b.x + b.width, a.x)
+            };
+            let x = (gap_start + gap_end) * 0.5 - hairline * 0.5;
+            let height = (a.height.min(b.height) * 0.55).max(1.0);
+            let y = a.y + (a.height - height) * 0.5;
+            out.push(
+                index as u64 + 1,
+                crate::WidgetPaintOp::Quad(crate::WidgetQuad {
+                    rect: crate::LayoutBox {
+                        x,
+                        y,
+                        width: hairline,
+                        height,
+                    },
+                    fill: Some(divider_color),
+                    fill_paint: divider_paint,
+                    ..crate::WidgetQuad::default()
+                }),
+            );
+        }
+        out
     }
 }
 
@@ -641,6 +742,10 @@ pub struct SegmentedOption {
     /// runs before the option is attached to it (see
     /// [`segmented_track_radius`]).
     pub(crate) track: Option<StableNodeId>,
+    pub(crate) first_in_group: bool,
+    pub(crate) last_in_group: bool,
+    pub(crate) position_in_set: Option<u32>,
+    pub(crate) set_size: Option<u32>,
     pub style: NodeStyle,
 }
 
@@ -656,6 +761,10 @@ impl SegmentedOption {
             fill: false,
             wrap: false,
             track: None,
+            first_in_group: false,
+            last_in_group: false,
+            position_in_set: None,
+            set_size: None,
             style: segmented_option_style(ControlSize::Medium, SelectionChrome::Segmented, false),
         }
     }
@@ -666,6 +775,20 @@ impl SegmentedOption {
     pub fn disabled(mut self, disabled: bool) -> Self {
         self.disabled = disabled;
         self
+    }
+    /// Show or hide this option in layout, hit-testing, keyboard roving focus,
+    /// and accessibility.
+    pub fn visible(mut self, visible: bool) -> Self {
+        if self.style.layout.hidden == visible {
+            Arc::make_mut(&mut self.style.layout).hidden = !visible;
+        }
+        self
+    }
+    pub fn is_visible(&self) -> bool {
+        !self.style.layout.hidden
+    }
+    pub(crate) fn is_hidden(&self) -> bool {
+        self.style.layout.hidden
     }
     pub fn with_selected(mut self, selected: bool) -> Self {
         self.selected = selected;
@@ -1033,14 +1156,43 @@ impl ComponentView for SegmentedOption {
         let metrics = node_theme.metrics();
         // A tab or radio row resolves its `shape` like any node; only a
         // segmented pill spends a number here, cut from its track.
+        let visible = !self.is_hidden();
         let pill = matches!(self.chrome, SelectionChrome::Segmented).then(|| {
             (segmented_track_radius(id, self.track, world) - segmented_pill_inset(id, world))
                 .max(0.0)
         });
         {
             let layout = Arc::make_mut(&mut effective_style.layout);
+            if !visible {
+                layout.display = Some(nana_ui_core::DisplaySpec::None);
+            }
             if let Some(radius) = pill {
                 layout.border_radius = Some(radius);
+                if self.track.is_some() {
+                    let px = LengthSpec::Px;
+                    let zero = px(0.0);
+                    let r = px(radius);
+                    let rtl = world.right_to_left(id);
+                    layout.paint.border_radii = Some(if !visible {
+                        [zero; 4]
+                    } else if self.first_in_group && self.last_in_group {
+                        [r; 4]
+                    } else if self.first_in_group {
+                        if rtl {
+                            [zero, r, r, zero]
+                        } else {
+                            [r, zero, zero, r]
+                        }
+                    } else if self.last_in_group {
+                        if rtl {
+                            [r, zero, zero, r]
+                        } else {
+                            [zero, r, r, zero]
+                        }
+                    } else {
+                        [zero; 4]
+                    });
+                }
             }
             if matches!(self.chrome, SelectionChrome::Segmented) {
                 let height = Some(LengthSpec::Px(
@@ -1103,8 +1255,8 @@ impl ComponentView for SegmentedOption {
             mutations,
             &effective_style,
             InteractionState {
-                pointer_events: !self.disabled,
-                focusable: !self.disabled,
+                pointer_events: !self.disabled && visible,
+                focusable: !self.disabled && visible,
             },
             AccessibilityState {
                 role: match self.chrome {
@@ -1118,6 +1270,8 @@ impl ComponentView for SegmentedOption {
                 // and does not carry a checked state.
                 selected: Some(self.selected),
                 checked: (!matches!(self.chrome, SelectionChrome::Tabs)).then_some(self.selected),
+                position_in_set: visible.then_some(self.position_in_set).flatten(),
+                set_size: visible.then_some(self.set_size).flatten(),
                 ..AccessibilityState::default()
             },
         );

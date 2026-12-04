@@ -86,6 +86,10 @@ pub struct ScrubField {
     pub disabled: bool,
     /// Typing a value: the assembled number input is shown and focused.
     pub editing: bool,
+    /// Continuous numeric mode: committed values are clamped to bounds without
+    /// snapping to display `precision`, while [`Self::display_value`] still
+    /// formats at `precision`.
+    pub continuous: bool,
     pub style: NodeStyle,
     pub(crate) drag: Option<ScrubDrag>,
 }
@@ -102,9 +106,26 @@ impl ScrubField {
             size: ControlSize::Medium,
             disabled: false,
             editing: false,
+            continuous: false,
             style: field_style(ControlSize::Medium),
             drag: None,
         }
+    }
+
+    /// A continuous scrub field. Committed values are clamped to bounds
+    /// without rounding to display `precision`; [`Self::display_value`] still
+    /// formats at `precision`, and fine drags keep sub-display increments.
+    pub fn continuous(value: f64) -> Self {
+        let mut field = Self::new(0.0);
+        field.continuous = true;
+        field.value = field.normalize(value);
+        field
+    }
+
+    /// Toggle [`Self::continuous`] mode.
+    pub fn with_continuous(mut self, continuous: bool) -> Self {
+        self.continuous = continuous;
+        self
     }
 
     /// Replaces the node style wholesale.
@@ -119,6 +140,9 @@ impl ScrubField {
     pub fn range(mut self, minimum: f64, maximum: f64) -> Self {
         self.spec.minimum = Some(minimum);
         self.spec.maximum = Some(maximum);
+        if self.continuous {
+            self.value = self.normalize(self.value);
+        }
         self
     }
 
@@ -166,7 +190,49 @@ impl ScrubField {
     /// `value` within the bounds at the display precision.
     pub fn settle(&self, value: f64) -> f64 {
         let unit = 10f64.powi(i32::from(self.spec.precision));
-        self.spec.clamp((value * unit).round() / unit)
+        let settled = self.spec.clamp((value * unit).round() / unit);
+        if settled == 0.0 { 0.0 } else { settled }
+    }
+
+    /// `value` normalized for this field: clamped to bounds when `continuous`,
+    /// otherwise settled at the display precision.
+    pub fn normalize(&self, value: f64) -> f64 {
+        if self.continuous {
+            let clamped = self.spec.clamp(value);
+            if clamped == 0.0 { 0.0 } else { clamped }
+        } else {
+            self.settle(value)
+        }
+    }
+
+    fn clean_continuous_delta(&self, value: f64, quantum: f64) -> f64 {
+        let clamped = self.spec.clamp(value);
+        let scale = 1e9;
+        let cleaned = if quantum.is_finite()
+            && quantum.abs() >= 1e-8
+            && (clamped * scale).abs() < 4.5e15
+        {
+            (clamped * scale).round() / scale
+        } else {
+            clamped
+        };
+        self.normalize(cleaned)
+    }
+
+    fn scrub_settle(&self, raw: f64, rate: f64) -> f64 {
+        if self.continuous {
+            self.clean_continuous_delta(raw, rate)
+        } else {
+            self.settle(raw)
+        }
+    }
+
+    fn step_settle(&self, target: f64, step: f64) -> f64 {
+        if self.continuous {
+            self.clean_continuous_delta(target, step)
+        } else {
+            self.settle(target)
+        }
     }
 
     /// The value as shown: a dash when mixed, else the number and the unit.
@@ -379,10 +445,13 @@ fn scrub_moved(
             drag.last = drag.origin;
             view.emit(ScrubDragging { dragging: true });
         }
-        drag.raw += f64::from(pointer.x - drag.last) * field.rate(&pointer);
+        let rate = field.rate(&pointer);
+        drag.raw = field
+            .spec
+            .clamp(drag.raw + f64::from(pointer.x - drag.last) * rate);
         drag.last = pointer.x;
         field.drag = Some(drag);
-        let value = field.settle(drag.raw);
+        let value = field.scrub_settle(drag.raw, rate);
         if value != field.value || field.mixed {
             field.value = value;
             field.mixed = false;
@@ -473,7 +542,7 @@ impl AppContext {
                     NumberInput::continuous(0.0).scrub(false),
                 )?;
                 self.observe(input, field, |field, event: &NumberChanged, cx| {
-                    let value = field.settle(event.value);
+                    let value = field.normalize(event.value);
                     if field.editing && (value != field.value || field.mixed) {
                         field.value = value;
                         field.mixed = false;
@@ -580,9 +649,15 @@ impl AppContext {
         entity: Entity<ScrubField>,
         steps: i32,
     ) -> Result<bool, FrameworkError> {
-        let step = self.read(entity, |field| field.spec.step)?;
-        let value = self.read(entity, |field| field.value)?;
-        let next = value + step * f64::from(steps.signum());
+        let (step, value, continuous) = self.read(entity, |field| {
+            (field.spec.effective_step(), field.value, field.continuous)
+        })?;
+        let raw = value + step * f64::from(steps.signum());
+        let next = if continuous {
+            self.read(entity, |field| field.step_settle(raw, step))?
+        } else {
+            raw
+        };
         if self.set_scrub_field_value(entity, next, false)? {
             let value = self.read(entity, |field| field.value)?;
             self.update_component(entity, |_, view| view.emit(crate::ScrubChanged { value }))?;
@@ -631,22 +706,25 @@ impl AppContext {
             if field.disabled || field.editing {
                 return false;
             }
-            let step = field.spec.step;
-            let target = match adjustment {
-                RangeAdjustment::Increment => field.value + step,
-                RangeAdjustment::Decrement => field.value - step,
-                RangeAdjustment::PageIncrement => field.value + step * COARSE,
-                RangeAdjustment::PageDecrement => field.value - step * COARSE,
+            let step = field.spec.effective_step();
+            let value = match adjustment {
+                RangeAdjustment::Increment => field.step_settle(field.value + step, step),
+                RangeAdjustment::Decrement => field.step_settle(field.value - step, step),
+                RangeAdjustment::PageIncrement => {
+                    field.step_settle(field.value + step * COARSE, step * COARSE)
+                }
+                RangeAdjustment::PageDecrement => {
+                    field.step_settle(field.value - step * COARSE, step * COARSE)
+                }
                 RangeAdjustment::Minimum => match field.spec.minimum {
-                    Some(minimum) => minimum,
+                    Some(minimum) => field.normalize(minimum),
                     None => return false,
                 },
                 RangeAdjustment::Maximum => match field.spec.maximum {
-                    Some(maximum) => maximum,
+                    Some(maximum) => field.normalize(maximum),
                     None => return false,
                 },
             };
-            let value = field.settle(target);
             if value == field.value && !field.mixed {
                 return true;
             }
@@ -665,7 +743,7 @@ impl AppContext {
         mixed: bool,
     ) -> Result<bool, FrameworkError> {
         self.update_component(field, |field, _| {
-            let value = field.settle(value);
+            let value = field.normalize(value);
             let changed = field.value != value || field.mixed != mixed;
             field.value = value;
             field.mixed = mixed;
@@ -715,5 +793,169 @@ mod tests {
         assert_eq!(field.settle(7.0), 1.0);
         assert_eq!(field.settle(f64::NAN), -1.0);
         assert_eq!(ScrubField::new(0.0).mixed(true).display_value(), "—");
+    }
+
+    #[test]
+    fn continuous_mode_unifies_external_typing_drag_and_step() {
+        use std::sync::{Arc, Mutex};
+        use nana_ui_input::{
+            InputModifiers, InputPayload, KeyInput, KeyState, LogicalKey, PhysicalKey,
+            PointerInput, PointerPhase,
+        };
+
+        let document = DocumentId::new(1).unwrap();
+        let mut cx = AppContext::new();
+        let continuous = cx
+            .create_component(
+                document,
+                ScrubField::continuous(1.2345)
+                    .range(0.0, 10.0)
+                    .step(0.1)
+                    .drag_rate(0.1)
+                    .precision(1),
+            )
+            .unwrap();
+        let discrete = cx
+            .create_component(
+                document,
+                ScrubField::new(1.2345)
+                    .range(0.0, 10.0)
+                    .step(0.1)
+                    .drag_rate(0.1)
+                    .precision(1),
+            )
+            .unwrap();
+        cx.assemble_scrub_field(continuous).unwrap();
+        cx.assemble_scrub_field(discrete).unwrap();
+
+        let cont_inputs: Arc<Mutex<Vec<f64>>> = Arc::new(Mutex::new(Vec::new()));
+        let cont_commits: Arc<Mutex<Vec<f64>>> = Arc::new(Mutex::new(Vec::new()));
+        let disc_commits: Arc<Mutex<Vec<f64>>> = Arc::new(Mutex::new(Vec::new()));
+        let cont_inputs_cb = Arc::clone(&cont_inputs);
+        let cont_commits_cb = Arc::clone(&cont_commits);
+        let disc_commits_cb = Arc::clone(&disc_commits);
+        cx.on(continuous, move |_, e: &ScrubInput, _| {
+            cont_inputs_cb.lock().unwrap().push(e.value);
+        })
+        .unwrap();
+        cx.on(continuous, move |_, e: &ScrubChanged, _| {
+            cont_commits_cb.lock().unwrap().push(e.value);
+        })
+        .unwrap();
+        cx.on(discrete, move |_, e: &ScrubChanged, _| {
+            disc_commits_cb.lock().unwrap().push(e.value);
+        })
+        .unwrap();
+
+        let cont_parts = cx
+            .assembled_slot::<ScrubParts>(continuous.stable_id())
+            .copied()
+            .expect("continuous parts");
+        assert_eq!(cx.read(continuous, |f| f.value).unwrap(), 1.2345);
+        assert_eq!(cx.world().text(cont_parts.value), Some("1.2"));
+
+        // (a) External assignment: continuous clamps only; discrete rounds via settle.
+        cx.set_scrub_field_value(continuous, 2.3456, false).unwrap();
+        cx.set_scrub_field_value(discrete, 2.3456, false).unwrap();
+        assert_eq!(cx.read(continuous, |f| f.value).unwrap(), 2.3456);
+        assert_eq!(cx.world().text(cont_parts.value), Some("2.3"));
+        assert_eq!(cx.read(discrete, |f| f.value).unwrap(), 2.3);
+        cx.set_scrub_field_value(continuous, 42.0, false).unwrap();
+        assert_eq!(cx.read(continuous, |f| f.value).unwrap(), 10.0);
+
+        // Layout before pointer/keyboard routing.
+        let root = cx
+            .create_component(document, crate::Stack::fill_column(4.0))
+            .unwrap();
+        cx.append_child(root, continuous).unwrap();
+        cx.append_child(root, discrete).unwrap();
+        cx.layout_document(document, crate::LayoutViewport::new(240.0, 120.0))
+            .unwrap();
+
+        let mut input = crate::HeadlessInput::bind(&mut cx, document);
+        let key = |name: &'static str| KeyInput {
+            physical: PhysicalKey(name.into()),
+            logical: LogicalKey(name.into()),
+            state: KeyState::Pressed,
+            repeat: false,
+            modifiers: InputModifiers::empty(),
+        };
+
+        // (b) Typed NumberChanged commit preserves full precision in continuous mode
+        // while formatting display_value at precision=1; discrete snaps to precision.
+        cx.begin_scrub_edit(continuous).unwrap();
+        cx.update_component(Entity::<crate::NumberInput>::from_stable_id(cont_parts.input), |number, _| {
+            number.state.replace_value("2.375".to_owned());
+        })
+        .unwrap();
+        input.press(&mut cx, key("Enter"), None, None).unwrap();
+        assert_eq!(cont_commits.lock().unwrap().as_slice(), &[2.375]);
+        assert_eq!(cx.read(continuous, |f| f.value).unwrap(), 2.375);
+        assert_eq!(cx.world().text(cont_parts.value), Some("2.4"));
+
+        let disc_parts = cx
+            .assembled_slot::<ScrubParts>(discrete.stable_id())
+            .copied()
+            .expect("discrete parts");
+        cx.begin_scrub_edit(discrete).unwrap();
+        cx.update_component(Entity::<crate::NumberInput>::from_stable_id(disc_parts.input), |number, _| {
+            number.state.replace_value("2.375".to_owned());
+        })
+        .unwrap();
+        input.press(&mut cx, key("Enter"), None, None).unwrap();
+        assert_eq!(disc_commits.lock().unwrap().as_slice(), &[2.4]);
+        assert_eq!(cx.read(discrete, |f| f.value).unwrap(), 2.4);
+
+        // (c) Ctrl/Cmd fine drag in continuous mode retains sub-precision changes cleanly.
+        cx.layout_document(document, crate::LayoutViewport::new(240.0, 120.0))
+            .unwrap();
+        cx.rebuild_hit_test(document);
+        let bounds = cx.world().layout_box(continuous.stable_id()).unwrap();
+        assert!(bounds.width > 20.0 && bounds.height > 10.0);
+        let x0 = bounds.x + bounds.width * 0.5;
+        let y0 = bounds.y + bounds.height * 0.5;
+        let mut fine_move = PointerInput::mouse(PointerPhase::Move, x0 + 5.0, y0);
+        fine_move.buttons = 1;
+        fine_move.modifiers = InputModifiers::primary();
+        input
+            .pointer(&mut cx, PointerPhase::Down, x0, y0)
+            .unwrap();
+        input
+            .route(&mut cx, InputPayload::Pointer(fine_move))
+            .unwrap();
+        // +5px * drag_rate(0.1) * fine(0.1) = +0.05 -> 2.375 + 0.05 = 2.425 (exact, not 2.4).
+        assert_eq!(cx.read(continuous, |f| f.value).unwrap(), 2.425);
+        assert_eq!(cont_inputs.lock().unwrap().last().copied(), Some(2.425));
+        input
+            .pointer(&mut cx, PointerPhase::Up, x0 + 5.0, y0)
+            .unwrap();
+        assert_eq!(cont_commits.lock().unwrap().last().copied(), Some(2.425));
+
+        // Discrete fine drag +6px from 2.4 -> 2.46 snaps at precision=1 (2.5).
+        let d_bounds = cx.world().layout_box(discrete.stable_id()).unwrap();
+        let dx0 = d_bounds.x + d_bounds.width * 0.5;
+        let dy0 = d_bounds.y + d_bounds.height * 0.5;
+        let mut disc_fine = PointerInput::mouse(PointerPhase::Move, dx0 + 6.0, dy0);
+        disc_fine.buttons = 1;
+        disc_fine.modifiers = InputModifiers::primary();
+        input
+            .pointer(&mut cx, PointerPhase::Down, dx0, dy0)
+            .unwrap();
+        input
+            .route(&mut cx, InputPayload::Pointer(disc_fine))
+            .unwrap();
+        assert_eq!(cx.read(discrete, |f| f.value).unwrap(), 2.5);
+        input
+            .pointer(&mut cx, PointerPhase::Up, dx0 + 6.0, dy0)
+            .unwrap();
+
+        // (d) Arrow key stepping preserves sub-precision fraction without IEEE noise.
+        cx.focus_node(document, continuous.stable_id()).unwrap();
+        input.press(&mut cx, key("ArrowUp"), None, None).unwrap();
+        assert_eq!(cx.read(continuous, |f| f.value).unwrap(), 2.525);
+        assert_eq!(cont_commits.lock().unwrap().last().copied(), Some(2.525));
+        input.press(&mut cx, key("ArrowDown"), None, None).unwrap();
+        assert_eq!(cx.read(continuous, |f| f.value).unwrap(), 2.425);
+        assert_eq!(cont_commits.lock().unwrap().last().copied(), Some(2.425));
     }
 }
