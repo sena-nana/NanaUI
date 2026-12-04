@@ -35,6 +35,112 @@ impl RangeMarker {
     }
 }
 
+/// Distance from either end of a default [`RangeField`] (with no label, readout,
+/// bounds, or reset button) to the start/end of its track.
+///
+/// Equals the default field horizontal padding plus half the standard thumb
+/// diameter (`size.text_size() / 2.0`), matching [`RangeField::track_inset`]
+/// for a default normal slider. Applications drawing an external scale or meter
+/// alongside a [`RangeField`] can align to [`RangeField::track_inset`].
+pub const fn range_track_inset(size: nana_ui_core::ControlSize) -> f32 {
+    nana_ui_core::UI_METRICS.field_padding_x + size.text_size() / 2.0
+}
+
+/// Shape of a passive tick or marker on a [`RangeField`] track.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Hash)]
+pub enum RangeTickShape {
+    /// A short vertical bar across the rail.
+    #[default]
+    Tick,
+    /// A 45-degree rotated square centered on the track.
+    Diamond,
+    /// A circular dot centered on the track.
+    Dot,
+}
+
+/// A passive tick or marker painted along a [`RangeField`] track.
+///
+/// Unlike [`RangeMarker`], ticks do not snap pointer drags; they only decorate
+/// the track along its true geometry. Values outside `minimum..=maximum` or
+/// non-finite values are ignored.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct RangeTick {
+    pub value: f64,
+    pub shape: RangeTickShape,
+    pub filled: bool,
+    pub tone: Option<nana_ui_core::SemanticColorRole>,
+    pub color: Option<[f32; 4]>,
+}
+
+impl RangeTick {
+    pub const fn new(value: f64) -> Self {
+        Self {
+            value,
+            shape: RangeTickShape::Tick,
+            filled: true,
+            tone: None,
+            color: None,
+        }
+    }
+
+    pub const fn tick(value: f64) -> Self {
+        Self::new(value)
+    }
+
+    pub const fn diamond(value: f64) -> Self {
+        Self {
+            shape: RangeTickShape::Diamond,
+            ..Self::new(value)
+        }
+    }
+
+    pub const fn dot(value: f64) -> Self {
+        Self {
+            shape: RangeTickShape::Dot,
+            ..Self::new(value)
+        }
+    }
+
+    pub const fn shape(mut self, shape: RangeTickShape) -> Self {
+        self.shape = shape;
+        self
+    }
+
+    pub const fn filled(mut self, filled: bool) -> Self {
+        self.filled = filled;
+        self
+    }
+
+    pub const fn tone(mut self, tone: nana_ui_core::SemanticColorRole) -> Self {
+        self.tone = Some(tone);
+        self
+    }
+
+    pub const fn color(mut self, color: [f32; 4]) -> Self {
+        self.color = Some(color);
+        self
+    }
+}
+
+/// Visual representation of a [`RangeTick`] projected onto `0.0..=1.0`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct RangeVisualTick {
+    pub ratio: f32,
+    pub shape: RangeTickShape,
+    pub filled: bool,
+    pub tone: Option<nana_ui_core::SemanticColorRole>,
+    pub color: Option<[f32; 4]>,
+}
+
+/// Theme-resolved tick ready for [`RangeVisual::paint_with_geometry`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct RangeGeometryTick {
+    pub ratio: f32,
+    pub shape: RangeTickShape,
+    pub filled: bool,
+    pub color: [f32; 4],
+}
+
 /// How close a pointer must be, in logical pixels, before a press or drag
 /// lands on a marker instead of the proportional position: the same slop a
 /// resize handle gives a pointer near it.
@@ -50,6 +156,11 @@ pub struct RangeField {
     /// Marks drawn on the track. A value outside the range is neither drawn
     /// nor hittable. The volume slider leaves this empty.
     pub markers: Arc<[RangeMarker]>,
+    /// Passive ticks/markers drawn along the track without pointer snapping.
+    pub ticks: Arc<[RangeTick]>,
+    /// Read-only live cursor value along the track (paint-only update).
+    /// Non-finite values are not drawn; out-of-range values clamp to the ends.
+    pub indicator: Option<f64>,
     pub label: Option<Arc<str>>,
     pub unit: Option<Arc<str>>,
     /// When false, the current-value (and unit) readout is omitted so the track
@@ -94,6 +205,7 @@ pub struct RangeField {
     pub invalid: bool,
     pub dragging: Option<RangeDragState>,
     pub style: NodeStyle,
+    pub(crate) capsule_width: Option<f32>,
 }
 
 /// The children a range assembles: the reset button and the number field a
@@ -177,6 +289,8 @@ impl RangeField {
             step,
             page_step: step * 10.0,
             markers: Arc::from([]),
+            ticks: Arc::from([]),
+            indicator: None,
             label: None,
             unit: None,
             show_value: true,
@@ -196,6 +310,7 @@ impl RangeField {
             invalid: false,
             dragging: None,
             style: range_field_style(),
+            capsule_width: None,
         };
         field.value = field.quantize(value);
         field
@@ -203,6 +318,14 @@ impl RangeField {
 
     pub fn markers(mut self, markers: impl Into<Arc<[RangeMarker]>>) -> Self {
         self.markers = markers.into();
+        self
+    }
+    pub fn ticks(mut self, ticks: impl Into<Arc<[RangeTick]>>) -> Self {
+        self.ticks = ticks.into();
+        self
+    }
+    pub fn indicator(mut self, indicator: Option<f64>) -> Self {
+        self.indicator = indicator;
         self
     }
     pub fn label(mut self, label: impl Into<Arc<str>>) -> Self {
@@ -339,6 +462,43 @@ impl RangeField {
         self.style = style;
         self
     }
+    /// Distance from either end of the control (without label, readout, bounds,
+    /// or reset button) to the corresponding end of its track, covering normal,
+    /// `rail`, `track_gradient`, and `value_thumb` modes.
+    pub fn track_inset(&self) -> f32 {
+        let padding = self.horizontal_padding_inset();
+        if self.rail.is_some() {
+            padding
+        } else if self.track_gradient.is_some() {
+            padding + nana_ui_core::space::XXXL / 2.0
+        } else if self.draws_value_thumb() {
+            padding
+                + self
+                    .capsule_width
+                    .map_or(nana_ui_core::space::PAGE, |w| w / 2.0)
+        } else {
+            padding + self.size.text_size() / 2.0
+        }
+    }
+
+    fn horizontal_padding_inset(&self) -> f32 {
+        if let Some(nana_ui_core::LengthSpec::Px(px)) =
+            self.style.layout.padding_left.or(self.style.layout.padding)
+        {
+            return px.max(0.0);
+        }
+        if self.rail.is_some() || self.track_gradient.is_some() || self.flush_track {
+            self.style
+                .control_padding_x
+                .map_or(0.0, |p| p.resolve(nana_ui_core::UI_METRICS))
+        } else {
+            self.style
+                .control_padding_x
+                .unwrap_or(nana_ui_core::ControlPadding::Field)
+                .resolve(nana_ui_core::UI_METRICS)
+        }
+    }
+
     pub fn ratio(&self) -> f32 {
         ((self.value - self.minimum) / (self.maximum - self.minimum)) as f32
     }
@@ -422,6 +582,43 @@ impl RangeField {
                 .collect::<Vec<_>>(),
         )
     }
+
+    fn indicator_ratio(&self) -> Option<f32> {
+        let value = self.indicator.filter(|value| value.is_finite())?;
+        let span = self.maximum - self.minimum;
+        if !(span.is_finite() && span > 0.0) {
+            return None;
+        }
+        Some(((value - self.minimum) / span).clamp(0.0, 1.0) as f32)
+    }
+
+    fn tick_visuals(&self) -> Arc<[RangeVisualTick]> {
+        let span = self.maximum - self.minimum;
+        if !(span.is_finite() && span > 0.0) || self.ticks.is_empty() {
+            return Arc::from([]);
+        }
+        Arc::from(
+            self.ticks
+                .iter()
+                .filter_map(|tick| {
+                    if !tick.value.is_finite()
+                        || tick.value < self.minimum
+                        || tick.value > self.maximum
+                    {
+                        return None;
+                    }
+                    let ratio = ((tick.value - self.minimum) / span) as f32;
+                    (0.0..=1.0).contains(&ratio).then_some(RangeVisualTick {
+                        ratio,
+                        shape: tick.shape,
+                        filled: tick.filled,
+                        tone: tick.tone,
+                        color: tick.color,
+                    })
+                })
+                .collect::<Vec<_>>(),
+        )
+    }
 }
 
 static RANGE_POINTER_OPS: crate::framework::PointerOps = crate::framework::PointerOps {
@@ -468,6 +665,12 @@ impl ComponentView for RangeField {
     fn reconcile(&mut self, mut next: Self) {
         // Typing in progress is the user's.
         next.editing = self.editing && !next.disabled && next.draws_value_thumb();
+        if next.draws_value_thumb()
+            && (self.minimum, self.maximum, self.step, self.size, self.value_thumb)
+                == (next.minimum, next.maximum, next.step, next.size, next.value_thumb)
+        {
+            next.capsule_width = self.capsule_width;
+        }
         *self = next;
     }
 
@@ -542,6 +745,8 @@ impl RangeField {
             size: self.size,
             ratio: self.ratio(),
             markers: self.marker_ratios(),
+            ticks: self.tick_visuals(),
+            indicator: self.indicator_ratio(),
             caution: self.caution_ratio(),
             invalid: self.invalid,
             rail,
@@ -705,6 +910,10 @@ pub struct RangeGeometry {
     pub value_thumb: Option<crate::RangeValueThumb>,
     /// The caution zone and its theme-resolved colours.
     pub caution: Option<crate::RangeCaution>,
+    /// Theme-resolved live cursor color when [`RangeVisual::indicator`] is set.
+    pub indicator_color: Option<[f32; 4]>,
+    /// Theme-resolved passive ticks along the track.
+    pub ticks: Arc<[RangeGeometryTick]>,
 }
 
 /// Widget visual projected by [`RangeField`].
@@ -718,6 +927,10 @@ pub struct RangeVisual {
     pub ratio: f32,
     /// Positions along the track, each in `0.0..=1.0`.
     pub markers: Arc<[f32]>,
+    /// Passive decorated ticks along the track, each in `0.0..=1.0`.
+    pub ticks: Arc<[RangeVisualTick]>,
+    /// Read-only live cursor ratio along the track, in `0.0..=1.0`.
+    pub indicator: Option<f32>,
     /// `Some(ratio)`: the track from there to its end is a caution zone.
     pub caution: Option<f32>,
     pub invalid: bool,
@@ -809,6 +1022,42 @@ impl RangeVisual {
                 font_weight: weight,
             }
         };
+        let disabled = world.accessibility(id).is_some_and(|node| node.disabled);
+        let indicator_color = self.indicator.map(|_| {
+            style_model
+                .color(if disabled {
+                    nana_ui_core::SemanticColorRole::Faint
+                } else {
+                    nana_ui_core::SemanticColorRole::Text
+                })
+                .as_rgba_array()
+        });
+        let ticks: Arc<[RangeGeometryTick]> = Arc::from(
+            self.ticks
+                .iter()
+                .map(|tick| {
+                    let color = if disabled {
+                        style_model
+                            .color(nana_ui_core::SemanticColorRole::Faint)
+                            .as_rgba_array()
+                    } else if let Some(rgba) = tick.color {
+                        rgba
+                    } else if let Some(role) = tick.tone {
+                        style_model.color(role).as_rgba_array()
+                    } else {
+                        style_model
+                            .color(nana_ui_core::SemanticColorRole::Muted)
+                            .as_rgba_array()
+                    };
+                    RangeGeometryTick {
+                        ratio: tick.ratio,
+                        shape: tick.shape,
+                        filled: tick.filled,
+                        color,
+                    }
+                })
+                .collect::<Vec<_>>(),
+        );
         if let Some(girth) = self.rail {
             let thumb_h = self.size.text_size_in(typography).min(content.height);
             return RangeGeometry {
@@ -837,6 +1086,8 @@ impl RangeVisual {
                 bounds: None,
                 value_thumb: None,
                 caution: None,
+                indicator_color,
+                ticks,
             };
         }
 
@@ -875,7 +1126,6 @@ impl RangeVisual {
             width: (lane.width - travel).max(0.0),
             height: thumb.min(content.height),
         };
-        let disabled = world.accessibility(id).is_some_and(|node| node.disabled);
         let caution = self.caution.map(|from| crate::RangeCaution {
             from,
             color: style_model
@@ -998,6 +1248,8 @@ impl RangeVisual {
                 ])
             }),
             value_thumb,
+            indicator_color,
+            ticks,
         }
     }
 
@@ -1240,7 +1492,7 @@ impl RangeVisual {
         } else {
             0
         };
-        let marker_count = self.markers.len() as u64 + caution_slots;
+        let marker_base = 5 + caution_slots;
         for (index, marker) in self.markers.iter().copied().enumerate() {
             let marker = marker.clamp(0.0, 1.0);
             let tick = crate::LayoutBox {
@@ -1253,7 +1505,7 @@ impl RangeVisual {
                 .filter(|caution| marker >= caution.from)
                 .map(|caution| caution.color);
             out.push(
-                5 + caution_slots + index as u64,
+                marker_base + index as u64,
                 crate::WidgetPaintOp::Quad(crate::WidgetQuad {
                     rect: tick,
                     fill: zone_fill.or(style.background),
@@ -1269,7 +1521,153 @@ impl RangeVisual {
                 }),
             );
         }
-        let thumb_slot = 5 + marker_count;
+        let mut tick_slot = marker_base + self.markers.len() as u64;
+        let cy = rail.y + rail.height / 2.0;
+        let mut diamond_bounds: Option<[f32; 4]> = None;
+        let diamond_r = (girth * 0.9)
+            .max(3.5)
+            .min((track_band.height * 0.45).max(3.5));
+        for tick in geometry.ticks.iter() {
+            let cx = track_band.x + track_band.width * tick.ratio.clamp(0.0, 1.0);
+            match tick.shape {
+                RangeTickShape::Tick => {
+                    let w = (girth * 0.6).max(1.5);
+                    let h = (rail.height + girth).min(track_band.height.max(rail.height));
+                    let rect = crate::LayoutBox {
+                        x: cx - w / 2.0,
+                        y: cy - h / 2.0,
+                        width: w,
+                        height: h,
+                    };
+                    let stroke = border_width.max(1.0);
+                    out.push(
+                        tick_slot,
+                        crate::WidgetPaintOp::Quad(crate::WidgetQuad {
+                            rect,
+                            fill: tick.filled.then_some(tick.color),
+                            border: (!tick.filled).then_some((tick.color, stroke)),
+                            corner_radius: [(w / 2.0).min(border_width); 4],
+                            ..crate::WidgetQuad::default()
+                        }),
+                    );
+                    tick_slot += 1;
+                }
+                RangeTickShape::Dot => {
+                    let d = (girth * 1.5)
+                        .max(5.0)
+                        .min(track_band.height.max(5.0));
+                    let rect = crate::LayoutBox {
+                        x: cx - d / 2.0,
+                        y: cy - d / 2.0,
+                        width: d,
+                        height: d,
+                    };
+                    let stroke = border_width.max(1.0);
+                    out.push(
+                        tick_slot,
+                        crate::WidgetPaintOp::Quad(crate::WidgetQuad {
+                            rect,
+                            fill: tick.filled.then_some(tick.color),
+                            border: (!tick.filled).then_some((tick.color, stroke)),
+                            corner_radius: [d / 2.0; 4],
+                            ..crate::WidgetQuad::default()
+                        }),
+                    );
+                    tick_slot += 1;
+                }
+                RangeTickShape::Diamond => {
+                    let pad = if tick.filled { 0.0 } else { border_width.max(1.0) };
+                    let min_x = cx - diamond_r - pad;
+                    let min_y = cy - diamond_r - pad;
+                    let max_x = cx + diamond_r + pad;
+                    let max_y = cy + diamond_r + pad;
+                    diamond_bounds = Some(match diamond_bounds {
+                        Some([bx0, by0, bx1, by1]) => {
+                            [bx0.min(min_x), by0.min(min_y), bx1.max(max_x), by1.max(max_y)]
+                        }
+                        None => [min_x, min_y, max_x, max_y],
+                    });
+                }
+            }
+        }
+        if let Some([bx0, by0, bx1, by1]) = diamond_bounds {
+            let vec_bounds = crate::LayoutBox {
+                x: bx0,
+                y: by0,
+                width: (bx1 - bx0).max(1.0),
+                height: (by1 - by0).max(1.0),
+            };
+            let mut behind = Vec::new();
+            for tick in geometry
+                .ticks
+                .iter()
+                .filter(|t| t.shape == RangeTickShape::Diamond)
+            {
+                let cx = track_band.x + track_band.width * tick.ratio.clamp(0.0, 1.0);
+                let lx = cx - vec_bounds.x;
+                let ly = cy - vec_bounds.y;
+                let mut path = crate::PaintPath::new();
+                path.move_to(lx, ly - diamond_r)
+                    .line_to(lx + diamond_r, ly)
+                    .line_to(lx, ly + diamond_r)
+                    .line_to(lx - diamond_r, ly)
+                    .close();
+                if tick.filled {
+                    behind.push(crate::PaintOp::FillPath {
+                        path: Arc::new(path),
+                        paint: crate::ResolvedPaint::Solid(tick.color),
+                    });
+                } else {
+                    behind.push(crate::PaintOp::StrokePath {
+                        path: Arc::new(path),
+                        paint: crate::ResolvedPaint::Solid(tick.color),
+                        stroke: crate::StrokeStyle::new(border_width.max(1.0))
+                            .join(crate::LineJoin::Miter),
+                    });
+                }
+            }
+            out.push(
+                tick_slot,
+                crate::WidgetPaintOp::Vector {
+                    bounds: vec_bounds,
+                    recording: Arc::new(crate::PaintRecording {
+                        behind_children: behind,
+                        over_children: Vec::new(),
+                    }),
+                },
+            );
+            tick_slot += 1;
+        }
+        let _ = caution_slots;
+        let indicator_quad = self
+            .indicator
+            .zip(geometry.indicator_color)
+            .map(|(ind_ratio, ind_color)| {
+                let dot = nana_ui_core::space::MD
+                    .min(track_band.height.max(nana_ui_core::space::XS));
+                let rect = crate::LayoutBox {
+                    x: track_band.x + track_band.width * ind_ratio.clamp(0.0, 1.0) - dot / 2.0,
+                    y: cy - dot / 2.0,
+                    width: dot,
+                    height: dot,
+                };
+                crate::WidgetQuad {
+                    rect,
+                    fill: Some(ind_color),
+                    corner_radius: [dot / 2.0; 4],
+                    ..crate::WidgetQuad::default()
+                }
+            });
+        let thumb_slot = if value_thumb.is_some() {
+            if let Some(quad) = indicator_quad.clone() {
+                out.push(tick_slot, crate::WidgetPaintOp::Quad(quad));
+                tick_slot + 1
+            } else {
+                tick_slot
+            }
+        } else {
+            tick_slot
+        };
         let caution_thumb = caution
             .filter(|caution| caution.thumb)
             .map(|caution| caution.color);
@@ -1287,7 +1685,7 @@ impl RangeVisual {
                 height: thumb_extent,
             },
         };
-        let focus_slot = if let Some(thumb) = value_thumb {
+        let after_thumb_slot = if let Some(thumb) = value_thumb {
             if !thumb.editing {
                 out.push(
                     thumb_slot,
@@ -1320,6 +1718,16 @@ impl RangeVisual {
                 );
             }
             thumb_slot + 1
+        };
+        let focus_slot = if value_thumb.is_none() {
+            if let Some(quad) = indicator_quad {
+                out.push(after_thumb_slot, crate::WidgetPaintOp::Quad(quad));
+                after_thumb_slot + 1
+            } else {
+                after_thumb_slot
+            }
+        } else {
+            after_thumb_slot
         };
         if focused && !value_thumb.is_some_and(|thumb| thumb.editing) {
             let (width, offset) = crate::widget_visual::focus_ring_stroke(focus_ring);
@@ -1371,6 +1779,13 @@ impl crate::WidgetVisual for RangeVisual {
                 .markers
                 .iter()
                 .all(|marker| marker.is_finite() && (0.0..=1.0).contains(marker))
+            && self
+                .ticks
+                .iter()
+                .all(|tick| tick.ratio.is_finite() && (0.0..=1.0).contains(&tick.ratio))
+            && self
+                .indicator
+                .is_none_or(|ratio| ratio.is_finite() && (0.0..=1.0).contains(&ratio))
     }
 
     fn visual_parts_read_theme(&self) -> bool {
@@ -1578,5 +1993,210 @@ mod tests {
         let fine_val = cx.read(field, |f| f.value).unwrap();
         assert!(fine_val >= 50.0);
         cx.end_range_drag(document, 1, false).unwrap();
+    }
+
+    #[test]
+    fn range_track_inset_matches_modes_and_matches_true_track_geometry() {
+        for size in [
+            nana_ui_core::ControlSize::Small,
+            nana_ui_core::ControlSize::Medium,
+            nana_ui_core::ControlSize::Large,
+        ] {
+            assert_eq!(
+                RangeField::new(0.0, 0.0, 1.0, 0.1).size(size).track_inset(),
+                range_track_inset(size)
+            );
+        }
+        assert!(range_track_inset(nana_ui_core::ControlSize::Small) > 0.0);
+
+        // Rail mode has zero inset; track_gradient insets by half the gradient ring;
+        // value_thumb without measured capsule falls back to standard inset, and with
+        // a measured capsule uses capsule_width * 0.5.
+        assert_eq!(
+            RangeField::new(0.5, 0.0, 1.0, 0.1).rail(2.0).track_inset(),
+            0.0
+        );
+        let gradient = RangeField::new(0.5, 0.0, 1.0, 0.1).track_gradient(crate::hue_spectrum());
+        assert_eq!(gradient.track_inset(), nana_ui_core::space::XXXL / 2.0);
+
+        let mut capsule = RangeField::new(0.5, 0.0, 1.0, 0.1)
+            .flush_track(true)
+            .value_thumb(true);
+        assert_eq!(capsule.track_inset(), nana_ui_core::space::PAGE);
+        capsule.capsule_width = Some(54.0);
+        assert_eq!(capsule.track_inset(), 27.0);
+
+        // Verify that laid-out RangeGeometry.track matches track_inset on both ends.
+        let document = DocumentId::new(1).unwrap();
+        let mut cx = AppContext::new();
+        let field = cx
+            .create_component(
+                document,
+                RangeField::new(50.0, 0.0, 100.0, 1.0)
+                    .label("Gain")
+                    .show_label(false)
+                    .flush_track(true)
+                    .value_thumb(true),
+            )
+            .unwrap();
+        cx.layout_document(document, LayoutViewport::new(300.0, 60.0))
+            .unwrap();
+        let inset = cx.read(field, |f| f.track_inset()).unwrap();
+        let bounds = cx.world().layout_box(field.stable_id()).unwrap();
+        let geometry = cx.world().range_geometry(field.stable_id()).unwrap();
+        assert!(inset > range_track_inset(nana_ui_core::ControlSize::Medium));
+        assert!((geometry.track.x - bounds.x - inset).abs() < 0.01);
+        assert!(((bounds.x + bounds.width) - (geometry.track.x + geometry.track.width) - inset).abs() < 0.01);
+    }
+
+    #[test]
+    fn indicator_is_paint_only_and_paints_along_true_track() {
+        use crate::widget_visual::WidgetVisual;
+
+        let document = DocumentId::new(1).unwrap();
+        let mut cx = AppContext::new();
+        let field = cx
+            .create_component(
+                document,
+                RangeField::new(80.0, 0.0, 100.0, 1.0)
+                    .label("Level")
+                    .show_label(false)
+                    .show_value(false)
+                    .indicator(Some(25.0)),
+            )
+            .unwrap();
+        cx.layout_document(document, LayoutViewport::new(260.0, 48.0))
+            .unwrap();
+
+        let prev_visual = cx
+            .world()
+            .widget_visual_as::<RangeVisual>(field.stable_id())
+            .unwrap()
+            .clone();
+        assert_eq!(prev_visual.indicator, Some(0.25));
+        let geometry = cx.world().range_geometry(field.stable_id()).unwrap();
+        assert!(geometry.indicator_color.is_some());
+
+        let paint = cx.world().widget_paint(field.stable_id()).unwrap();
+        let dot = paint
+            .ops
+            .iter()
+            .filter_map(|op| match &op.op {
+                crate::scene_contract::WidgetPaintOp::Quad(q)
+                    if op.slot == 6 && q.fill == geometry.indicator_color =>
+                {
+                    Some(q)
+                }
+                _ => None,
+            })
+            .next()
+            .expect("indicator dot quad at slot 6");
+        let expected_x = geometry.track.x + geometry.track.width * 0.25;
+        let dot_center_x = dot.rect.x + dot.rect.width * 0.5;
+        assert!((dot_center_x - expected_x).abs() < 0.01);
+
+        // Drain system work, then update indicator to 60.0: content layout must stay clean.
+        let _ = cx.world_mut().take_system_work();
+        cx.update_component(field, |range, _| {
+            range.indicator = Some(60.0);
+        })
+        .unwrap();
+        let next_visual = cx
+            .world()
+            .widget_visual_as::<RangeVisual>(field.stable_id())
+            .unwrap()
+            .clone();
+        assert_eq!(next_visual.indicator, Some(0.6));
+        assert!(!next_visual.content_layout_changed(Some(&prev_visual)));
+        let work = cx.world_mut().take_system_work();
+        assert!(work.layout_frontier_seeds.is_empty(), "indicator update must be paint-only");
+
+        // No-op write leaves visual untouched and does not dirty layout or paint.
+        cx.update_component(field, |range, _| {
+            range.indicator = Some(60.0);
+        })
+        .unwrap();
+        let idle_work = cx.world_mut().take_system_work();
+        assert!(idle_work.is_empty());
+    }
+
+    #[test]
+    fn ticks_paint_tick_diamond_and_dot_along_track_and_filter_out_of_range() {
+        use crate::widget_visual::WidgetVisual;
+
+        let document = DocumentId::new(1).unwrap();
+        let mut cx = AppContext::new();
+        let explicit = [0.2, 0.9, 0.3, 1.0];
+        let field = cx
+            .create_component(
+                document,
+                RangeField::new(50.0, 0.0, 100.0, 1.0)
+                    .label("Timeline")
+                    .show_label(false)
+                    .show_value(false)
+                    .ticks([
+                        RangeTick::tick(20.0).tone(nana_ui_core::SemanticColorRole::Warning),
+                        RangeTick::diamond(40.0).filled(true).color(explicit),
+                        RangeTick::diamond(60.0).filled(false),
+                        RangeTick::dot(80.0).filled(false),
+                        RangeTick::dot(150.0),
+                        RangeTick::tick(f64::NAN),
+                    ]),
+            )
+            .unwrap();
+        cx.layout_document(document, LayoutViewport::new(260.0, 48.0))
+            .unwrap();
+
+        let visual = cx
+            .world()
+            .widget_visual_as::<RangeVisual>(field.stable_id())
+            .unwrap()
+            .clone();
+        assert_eq!(visual.ticks.len(), 4, "out-of-range and NaN ticks filtered");
+        assert!(visual.is_valid());
+        let geometry = cx.world().range_geometry(field.stable_id()).unwrap();
+        assert_eq!(geometry.ticks.len(), 4);
+        assert_eq!(geometry.ticks[1].color, explicit);
+        assert!((geometry.ticks[0].ratio - 0.2).abs() < 1e-6);
+
+        let paint = cx.world().widget_paint(field.stable_id()).unwrap();
+        let vector_paths: usize = paint
+            .ops
+            .iter()
+            .filter_map(|op| match &op.op {
+                crate::scene_contract::WidgetPaintOp::Vector { recording, .. } => {
+                    Some(recording.behind_children.len())
+                }
+                _ => None,
+            })
+            .sum();
+        assert_eq!(vector_paths, 2, "two Diamond ticks emit Vector paths");
+        let tick_quads: Vec<_> = paint
+            .ops
+            .iter()
+            .filter_map(|op| match &op.op {
+                crate::scene_contract::WidgetPaintOp::Quad(q) if (5..=6).contains(&op.slot) => {
+                    Some(q)
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(tick_quads.len(), 2, "Tick and Dot emit Quad primitives at slots 5..6");
+        let expected_tick_0_x = geometry.track.x + geometry.track.width * 0.2;
+        assert!((tick_quads[0].rect.x + tick_quads[0].rect.width * 0.5 - expected_tick_0_x).abs() < 0.01);
+
+        // Changing ticks must remain paint-only (content_layout_changed == false).
+        let _ = cx.world_mut().take_system_work();
+        cx.update_component(field, |range, _| {
+            range.ticks = Arc::from([RangeTick::dot(50.0)]);
+        })
+        .unwrap();
+        let next = cx
+            .world()
+            .widget_visual_as::<RangeVisual>(field.stable_id())
+            .unwrap()
+            .clone();
+        assert!(!next.content_layout_changed(Some(&visual)));
+        assert!(cx.world_mut().take_system_work().layout_frontier_seeds.is_empty());
     }
 }

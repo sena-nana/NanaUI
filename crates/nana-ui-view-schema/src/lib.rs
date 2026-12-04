@@ -89,6 +89,8 @@ macro_rules! for_each_control {
             model checked: bool => ToggleChanged |event| event.checked;
             Slider => slider(min: f64, max: f64, step: f64) for RangeField {
                 value: f64 = clamp,
+                indicator: Option<f64> = set,
+                ticks: Arc<[RangeTick]> = set,
                 label: Option<Arc<str>> = set,
                 show_label: bool = set,
                 accessible_name: Option<Arc<str>> = set,

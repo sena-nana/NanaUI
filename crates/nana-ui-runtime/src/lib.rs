@@ -503,8 +503,8 @@ pub use select::{
 };
 pub use selection::{
     RovingEdge, RovingFocusEdge, RovingFocusGroup, RovingFocusIntent, RovingFocusPolicy,
-    SegmentedControl, SegmentedOption, SegmentedOptionChosen, SegmentedSelectionRequested,
-    SelectionChrome, SelectionOptionVisual, SelectionOrientation,
+    SegmentedControl, SegmentedControlVisual, SegmentedOption, SegmentedOptionChosen,
+    SegmentedSelectionRequested, SelectionChrome, SelectionOptionVisual, SelectionOrientation,
 };
 pub use settings::{
     AboutMetadata, AboutSection, AboutSectionAssembly, AppearanceSection,
@@ -571,7 +571,8 @@ pub use view_components::{
     ListItemVisual, NumberChanged, NumberInput, NumberScrubbing, OverlayChanged, OverlayClosing,
     OverlayHost, PointerDragPhase, PointerDragged, PointerHoverChanged, PointerMoved,
     RANGE_MAXIMUM_SLOT, RANGE_MINIMUM_SLOT, RANGE_THUMB_TEXT_SLOT, RangeAdjustment, RangeChanged,
-    RangeDragState, RangeDragging, RangeField, RangeGeometry, RangeInput, RangeMarker, RangeVisual,
+    RangeDragState, RangeDragging, RangeField, RangeGeometry, RangeGeometryTick, RangeInput,
+    RangeMarker, RangeTick, RangeTickShape, RangeVisual, RangeVisualTick, range_track_inset,
     RowToolsPresence, RowToolsRest, ScrollAnchor, ScrollAxes, ScrollChanged, ScrollLaidOut,
     ScrollView, ScrollViewportChanged, ScrollbarDragState, ScrollbarVisual, SecondaryPress,
     SizeChanged, Stack, Switch, SwitchVisual, Table, TableCell, TableCellFocused, TableRow, Text,

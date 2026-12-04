@@ -1915,6 +1915,87 @@ impl NodeStyle {
         self
     }
 
+    /// Set an explicit non-semantic sRGB `[r, g, b, a]` background fill,
+    /// routed through `layout.paint_colors.background` (`PaintColor::Srgb`) so
+    /// theme switches leave it untouched and `Arc<LayoutStyle>` sharing stays intact.
+    pub fn surface_rgba(mut self, rgba: [f32; 4]) -> Self {
+        self.set_surface_rgba(Some(rgba));
+        self
+    }
+
+    /// Set or clear an explicit sRGB background fill on `layout.paint_colors.background`.
+    pub fn set_surface_rgba(&mut self, rgba: Option<[f32; 4]>) {
+        let color = rgba.map(nana_ui_core::PaintColor::srgb);
+        if self.layout.paint_colors.background != color {
+            Arc::make_mut(&mut self.layout).paint_colors.background = color;
+        }
+    }
+
+    /// Set an explicit non-semantic sRGB `[r, g, b, a]` foreground/text color,
+    /// routed through `layout.paint_colors.color` (`PaintColor::Srgb`).
+    pub fn foreground_rgba(mut self, rgba: [f32; 4]) -> Self {
+        self.set_foreground_rgba(Some(rgba));
+        self
+    }
+
+    /// Set or clear an explicit sRGB foreground color on `layout.paint_colors.color`.
+    pub fn set_foreground_rgba(&mut self, rgba: Option<[f32; 4]>) {
+        let color = rgba.map(nana_ui_core::PaintColor::srgb);
+        if self.layout.paint_colors.color != color {
+            Arc::make_mut(&mut self.layout).paint_colors.color = color;
+        }
+    }
+
+    /// Set an explicit non-semantic sRGB `[r, g, b, a]` border color and width,
+    /// routed through `layout.paint_colors.border` (`PaintColor::Srgb`).
+    pub fn border_rgba(mut self, rgba: [f32; 4], width: f32) -> Self {
+        let color = Some(nana_ui_core::PaintColor::srgb(rgba));
+        let width = Some(width.max(0.0));
+        if self.layout.paint_colors.border != color || self.layout.border_width != width {
+            let layout = Arc::make_mut(&mut self.layout);
+            layout.paint_colors.border = color;
+            layout.border_width = width;
+        }
+        self
+    }
+
+    /// Set or clear an explicit sRGB border color on `layout.paint_colors.border`.
+    pub fn set_border_rgba(&mut self, rgba: Option<[f32; 4]>) {
+        let color = rgba.map(nana_ui_core::PaintColor::srgb);
+        if self.layout.paint_colors.border != color {
+            Arc::make_mut(&mut self.layout).paint_colors.border = color;
+        }
+    }
+
+    /// Set an explicit non-semantic sRGB `[r, g, b, a]` outline/ring color and width,
+    /// routed through `layout.paint_colors.outline` (`PaintColor::Srgb`).
+    pub fn ring_rgba(mut self, rgba: [f32; 4], width: f32) -> Self {
+        let width = width.max(0.0);
+        let color = (width > 0.0).then(|| nana_ui_core::PaintColor::srgb(rgba));
+        let outline = nana_ui_core::OutlineSpec {
+            width,
+            style: if width > 0.0 {
+                nana_ui_core::OutlineStyle::Solid
+            } else {
+                nana_ui_core::OutlineStyle::None
+            },
+        };
+        if self.layout.paint_colors.outline != color || self.layout.paint.outline != outline {
+            let layout = Arc::make_mut(&mut self.layout);
+            layout.paint_colors.outline = color;
+            layout.paint.outline = outline;
+        }
+        self
+    }
+
+    /// Set or clear an explicit sRGB outline/ring color on `layout.paint_colors.outline`.
+    pub fn set_ring_rgba(&mut self, rgba: Option<[f32; 4]>) {
+        let color = rgba.map(nana_ui_core::PaintColor::srgb);
+        if self.layout.paint_colors.outline != color {
+            Arc::make_mut(&mut self.layout).paint_colors.outline = color;
+        }
+    }
+
     /// A border, colour and width together: the CSS `border`. It takes
     /// layout space (the content box shrinks by it, an auto size grows by
     /// it), so a state that changes its width moves the content. For a
@@ -3300,6 +3381,10 @@ pub struct AccessibilityState {
     pub numeric_maximum: Option<f64>,
     pub numeric_step: Option<f64>,
     pub numeric_value: Option<f64>,
+    /// Where this item sits in its set, from 1 (`aria-posinset`).
+    pub position_in_set: Option<u32>,
+    /// How many items its set has (`aria-setsize`).
+    pub set_size: Option<u32>,
 }
 
 #[derive(Debug, Clone, PartialEq)]

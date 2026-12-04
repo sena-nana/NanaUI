@@ -136,6 +136,9 @@ RangeField::new(137.0, 0.0, 200.0, 1.0)
 | `value_thumb` | `bool` | `value_thumb(true)` 把读数写进宽胶囊滑块，不画右侧读数；在胶囊上拖动不跳值，单击或 Enter 键入。`rail`、`track_gradient` 优先。`<Slider>` 字段表里有，`slider` 上同名 |
 | `show_bounds` | `bool` | `show_bounds(true)` 在轨道两端写最小值和带单位的最大值。`<Slider>` 字段表里有 |
 | `default_value` | `Option<f64>` | `Some(值)` 在行末放恢复默认按钮，值等于它时禁用；非有限值当作 `None`。`<Slider>` 字段表里有，可绑定 |
+| `indicator` | `Option<f64>` | 轨道上的只读实时游标位置（纯绘制更新，不触发布局，不改动可提交值）。`<Slider>` 字段表里有，`slider` 上同名 |
+| `ticks` | `Arc<[RangeTick]>` | 沿真实轨道几何绘制的纯视觉刻度/标记（`RangeTickShape::Tick` / `Diamond` / `Dot`），支持 `filled`、`tone`（`SemanticColorRole`）和显式 `color`（`[f32; 4]`），变更仅触发重绘。`<Slider>` 字段表里有 |
+| `track_inset()` | `f32` | 公开轨道左右内缩（常规轨道同 `range_track_inset(size)`，`rail` 为 `0.0`，`track_gradient` 为半环宽度，`value_thumb` 含实测胶囊宽时为半个胶囊宽），供外部与滑条轨道对齐 |
 | `editing` | `bool` | 读数滑块正在键入。只读状态，由键入的开始与结束维护 |
 
 ## 事件

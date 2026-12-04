@@ -1,6 +1,6 @@
 # ScrubField
 
-`ScrubField` is the "drag left and right on the number to change it" field found in the property panels of professional tools. DCC, CAD, and audio software property panels all use this kind of field. It has no template tag; put it in a view with `widget(ScrubField::new(value))`.
+`ScrubField` is the "drag left and right on the number to change it" field found in the property panels of professional tools. DCC, CAD, and audio software property panels all use this kind of field. It has no template tag; put it in a view with `scrub_field(value)` or `widget(ScrubField::new(value))`. Use `ScrubField::continuous(value)` or `.continuous(true)` when the underlying value should retain full floating-point precision beyond the displayed `precision`.
 
 ## Basic usage
 
@@ -26,7 +26,7 @@ The field draws `label` on the left and "value unit" on the right.
 
 - Press and drag left or right to change the value. Each 1 px of drag changes the value by `drag_rate`; when it is unset, by one `step` per pixel.
 - Holding Ctrl (Cmd on macOS) multiplies the change by 0.1, and holding Shift multiplies it by 10. You can switch at any time during the drag.
-- The value is rounded to `precision` and clamped to the bounds of `range`.
+- In discrete mode, the value is rounded to `precision` and clamped to the bounds of `range`. When `continuous` is enabled, external assignment, typed commit, fine dragging, and arrow stepping only clamp to `range` (cleaning floating-point noise) while `display_value` still formats at `precision`.
 - A pointer movement under 2 px counts as a click, not a drag.
 
 During a drag, each change in value emits `ScrubInput { value }`, and releasing emits `ScrubChanged { value }` once. The application uses this to write only commits to its undo history. The start and end of a drag also emit `ScrubDragging { dragging }`. A canceled press (the system takes the pointer away) reverts the value to what it was before the drag, emits `ScrubInput` once more, and does not emit `ScrubChanged`.
@@ -70,7 +70,9 @@ When you create the field by hand with `create_component`, call `assemble_scrub_
 
 | Property | Type | Description |
 | --- | --- | --- |
-| `ScrubField::new(value)` | `f64` | Initial value |
+| `ScrubField::new(value)` | `f64` | Initial value (discrete mode) |
+| `ScrubField::continuous(value)` | `f64` | Initial value (continuous mode, keeps full precision beyond `precision`) |
+| `.with_continuous(bool)` / view `.continuous(bool)` | `bool` | Toggle continuous vs discrete precision rounding |
 | `.range(min, max)` | `f64, f64` | Bounds; dragging, typing, and stepping are all clamped to them |
 | `.step(step)` | `f64` | Arrow-key step; also the change per pixel when `drag_rate` is unset |
 | `.precision(digits)` | `u8` | Decimal places shown and rounded to |

@@ -64,9 +64,14 @@ An option is one row: the vertical ring first (`Indicator`, at the fixed control
 
 The control registers its children and selection itself after it is built and whenever a binding changes it or one of its items; do not call `set_segmented_options` in the view.
 
-## Hiding an item
+## Hiding and dynamically changing options
 
-When hiding an item, disable it as well; the node remains. When an item is hidden, disable and hide it together, and the node stays in the group.
+Options support runtime-dynamic `.visible(...)`, `.disabled(...)`, and adding or removing option children:
+
+- Hidden options (`.visible(false)`, or `AppContext::set_segmented_option_visible`) exit layout, hit testing, and keyboard arrow-key roving focus.
+- Outer corner radii automatically move to the first and last visible options, and dividers are drawn only between adjacent visible options on the same row.
+- Screen-reader `position_in_set` and `set_size` count only visible options.
+- Hiding the currently selected option cleanly clears `selected` to `None`; when it becomes visible again with its `.selected` binding still `true`, selection is restored automatically.
 
 ## Activation
 
@@ -84,7 +89,8 @@ The `option` in `SegmentedSelectionRequested` is that item's `StableNodeId`. Use
 | `.wrap` | `bool` | Horizontal segmented options wrap when the width is not enough; on by default; combined with fill, each row divides equally |
 | Option `label` | — | `segmented_option(label)` |
 | `.selected` | — | Whether this item is the current choice. The control does not keep product state for you; the next binding states it again as you wrote it |
-| `.disabled` | — | Disables this item. When hiding, also disable it; the node remains |
+| `.disabled` | — | Disables this item. Skipped by roving focus while staying in layout |
+| `.visible` | `bool` | Shows or hides this item dynamically; hidden options exit layout, hit testing, roving focus, and AccessKit counts while outer corners and dividers update automatically |
 
 ## Events
 
