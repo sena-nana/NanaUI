@@ -54,6 +54,7 @@ fn deep_areas(depth: usize) -> AreaLayoutModel {
         id: "leaf".into(),
         editor: "editor".into(),
         state: None,
+        collapsed: false,
     }];
     for n in 0..depth {
         let id = format!("beside-{n}");
@@ -61,6 +62,7 @@ fn deep_areas(depth: usize) -> AreaLayoutModel {
             id: id.clone(),
             editor: "editor".into(),
             state: None,
+            collapsed: false,
         });
         root = AreaNode::Split {
             axis: AreaAxis::Horizontal,

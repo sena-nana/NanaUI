@@ -398,6 +398,9 @@ const_props! {
     nana_ui_core::ButtonKind => nana_ui_core::ButtonKind, |v| v;
     crate::ListItemRole => crate::ListItemRole, |v| v;
     crate::RangeSpanOrientation => crate::RangeSpanOrientation, |v| v;
+    crate::CollapsibleHeaderChrome => crate::CollapsibleHeaderChrome, |v| v;
+    crate::DisclosurePlacement => crate::DisclosurePlacement, |v| v;
+    nana_ui_core::ControlSize => nana_ui_core::ControlSize, |v| v;
     Option<f64> => Option<f64>, |v| v;
     f64 => Option<f64>, |v| Some(v);
     Option<f32> => Option<f32>, |v| v;

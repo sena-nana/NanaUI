@@ -2112,6 +2112,7 @@ const fn project_role(role: AccessibilityRole, multiline: bool) -> Role {
         AccessibilityRole::ContentInfo => Role::ContentInfo,
         AccessibilityRole::Complementary => Role::Complementary,
         AccessibilityRole::Region => Role::Region,
+        AccessibilityRole::Group => Role::Group,
         AccessibilityRole::Search => Role::Search,
         AccessibilityRole::Form => Role::Form,
         AccessibilityRole::Generic => Role::GenericContainer,
@@ -2394,6 +2395,7 @@ mod tests {
             (AccessibilityRole::ContentInfo, Role::ContentInfo),
             (AccessibilityRole::Complementary, Role::Complementary),
             (AccessibilityRole::Region, Role::Region),
+            (AccessibilityRole::Group, Role::Group),
             (AccessibilityRole::Search, Role::Search),
             (AccessibilityRole::Form, Role::Form),
         ];

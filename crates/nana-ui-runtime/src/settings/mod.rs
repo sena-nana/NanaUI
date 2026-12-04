@@ -3,7 +3,10 @@ mod page;
 mod row;
 mod sections;
 
-pub use group::{SettingsCard, SettingsCollapsibleCard, SettingsGroup};
+pub use group::{
+    CollapsibleHeaderChrome, DisclosurePlacement, SettingsCard, SettingsCollapsibleCard,
+    SettingsGroup,
+};
 pub use page::{
     SettingsBack, SettingsPage, SettingsPageAssembly, SettingsSidebar, SettingsSidebarAssembly,
     SettingsTabSelected,
@@ -1250,6 +1253,184 @@ mod tests {
                 .unwrap()
                 .layout
                 .hidden
+        );
+    }
+
+    #[test]
+    fn collapsible_card_supports_band_chrome_leading_disclosure_highlight_and_a11y() {
+        let mut context = AppContext::new();
+        let summary = context
+            .create_component(document(), Text::new("Transform"))
+            .unwrap();
+        let accessory = context
+            .create_component(
+                document(),
+                crate::Button::new("Reset").size(ControlSize::Small),
+            )
+            .unwrap();
+        let details = context
+            .create_component(document(), Text::new("Position X/Y"))
+            .unwrap();
+        let card = context
+            .create_component(
+                document(),
+                SettingsCollapsibleCard::new(true)
+                    .header_chrome(CollapsibleHeaderChrome::Band)
+                    .disclosure_placement(DisclosurePlacement::Leading)
+                    .highlighted(false)
+                    .accessible_name("Transform section")
+                    .summary(summary.stable_id())
+                    .accessory(accessory.stable_id())
+                    .details(details.stable_id()),
+            )
+            .unwrap();
+        assert!(context.assemble_settings_collapsible_card(card).unwrap());
+
+        let (header, disclosure, divider, body) = context
+            .read(card, |c| (c.header, c.disclosure, c.divider, c.body))
+            .unwrap();
+        let header = header.unwrap();
+        let disclosure = disclosure.unwrap();
+        let body = body.unwrap();
+        assert!(divider.is_none());
+        // Leading placement puts disclosure before summary and accessory.
+        assert_eq!(
+            context.world().node(header).unwrap().children,
+            vec![disclosure, summary.stable_id(), accessory.stable_id()]
+        );
+        assert_eq!(
+            context.world().node(card.stable_id()).unwrap().children,
+            vec![header, body]
+        );
+        assert_eq!(
+            context.world().node(body).unwrap().children,
+            vec![details.stable_id()]
+        );
+
+        // Band header expanded styling: Header fill, top radii only, bottom divider, ControlSize density.
+        let header_style = context.world().node_style(header).unwrap();
+        assert_eq!(header_style.background, Some(SemanticColorRole::Header));
+        assert_eq!(
+            header_style.corner_radii,
+            Some([
+                Some(nana_ui_core::RadiusTier::Md),
+                Some(nana_ui_core::RadiusTier::Md),
+                None,
+                None,
+            ])
+        );
+        assert_eq!(header_style.border, Some(SemanticColorRole::BorderSoft));
+        assert_eq!(
+            header_style.layout.border_sides.bottom_width,
+            Some(nana_ui_core::HAIRLINE)
+        );
+        assert_eq!(
+            header_style.control_height,
+            Some(nana_ui_core::ControlHeight::Min(ControlSize::Small))
+        );
+
+        // AccessKit state synced (role, label, selected, expanded).
+        let a11y = context.world().accessibility(card.stable_id()).unwrap();
+        assert_eq!(a11y.role, crate::AccessibilityRole::Button);
+        assert_eq!(a11y.label.as_deref(), Some("Transform section"));
+        assert_eq!(a11y.selected, Some(true));
+        assert_eq!(a11y.expanded, Some(true));
+
+        // Layout and toggle highlight: zero layout shift!
+        let viewport = crate::LayoutViewport::new(400.0, 300.0);
+        context.layout_document(document(), viewport).unwrap();
+        let before_card = context
+            .world()
+            .canonical_layout_box(card.stable_id())
+            .unwrap();
+        let before_header = context.world().canonical_layout_box(header).unwrap();
+        let before_details = context
+            .world()
+            .canonical_layout_box(details.stable_id())
+            .unwrap();
+
+        context
+            .update_component(card, |c, _| c.highlighted = true)
+            .unwrap();
+        context.layout_document(document(), viewport).unwrap();
+        assert_eq!(
+            context.world().node_style(card.stable_id()).unwrap().border,
+            Some(SemanticColorRole::Accent)
+        );
+        assert_eq!(
+            context
+                .world()
+                .canonical_layout_box(card.stable_id())
+                .unwrap(),
+            before_card
+        );
+        assert_eq!(
+            context.world().canonical_layout_box(header).unwrap(),
+            before_header
+        );
+        assert_eq!(
+            context
+                .world()
+                .canonical_layout_box(details.stable_id())
+                .unwrap(),
+            before_details
+        );
+
+        // Collapse via activation: Band gets all four corner radii and drops bottom divider.
+        assert!(context.activate_settings_collapsible_card(card).unwrap());
+        context.layout_document(document(), viewport).unwrap();
+        let collapsed_header_style = context.world().node_style(header).unwrap();
+        assert_eq!(
+            collapsed_header_style.corner_radii,
+            Some([Some(nana_ui_core::RadiusTier::Md); 4])
+        );
+        assert_eq!(collapsed_header_style.border, None);
+        assert_eq!(collapsed_header_style.layout.border_sides.bottom_width, None);
+        assert!(context.world().node_style(body).unwrap().layout.hidden);
+        assert!(
+            context
+                .world()
+                .node_style(details.stable_id())
+                .unwrap()
+                .layout
+                .hidden
+        );
+        let a11y = context.world().accessibility(card.stable_id()).unwrap();
+        assert_eq!(a11y.selected, Some(false));
+        assert_eq!(a11y.expanded, Some(false));
+
+        // Re-assembling when nothing changed is a no-op (dirty-frame invariant).
+        assert!(!context.assemble_settings_collapsible_card(card).unwrap());
+        let snapshot = context.read(card, Clone::clone).unwrap();
+        let mut no_op_queue = crate::MutationQueue::new();
+        snapshot.project(card.stable_id(), context.world(), &mut no_op_queue);
+        assert!(no_op_queue.is_empty());
+
+        // Compact theme metrics scale the Band header height.
+        let collapsed_h = context
+            .world()
+            .canonical_layout_box(header)
+            .unwrap()
+            .height;
+        assert_eq!(collapsed_h, nana_ui_core::UI_METRICS.small_control_height());
+        let mut compact = nana_ui_core::UI_METRICS;
+        compact.compact_control_height = 20.0;
+        context
+            .set_style_tokens(
+                nana_ui_core::ThemeAppearance::Dark,
+                compact,
+                nana_ui_core::SemanticPalette::dark(),
+                nana_ui_core::SemanticPalette::dark().surface,
+            )
+            .unwrap();
+        context.layout_document(document(), viewport).unwrap();
+        assert_eq!(
+            context
+                .world()
+                .canonical_layout_box(header)
+                .unwrap()
+                .height,
+            20.0
         );
     }
 

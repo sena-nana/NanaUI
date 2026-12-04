@@ -69,7 +69,7 @@ To keep the built-in card and layer decoration on top, call `cx.draw_default()` 
 
 ## Accessibility
 
-Without a title the node text is an empty string, and screen readers do not use the title as the name.
+Without a title the node text is an empty string, and screen readers do not use the title as the name. To name a card without rendering a visible title band, use `.accessible_name(...)` (defaults to `AccessibilityRole::Region`); use `.accessible_role(...)` to choose a specific role such as `AccessibilityRole::Group` or `AccessibilityRole::Region`.
 
 ## Properties
 
@@ -78,6 +78,8 @@ Without a title the node text is an empty string, and screen readers do not use 
 | `Card::new()` | — | Kind is `nana_ui::CardKind::Surface` |
 | `.title` | — | Writes the same title as `.label`. The title becomes the accessible name and reserves a title band above the content |
 | `.label` | — | Writes the same title as `.title` |
+| `.accessible_name` | `impl Into<Arc<str>>` | Accessible container name without rendering a visible title band; defaults the role to `Region` |
+| `.accessible_role` | `AccessibilityRole` | Explicit accessibility role override (for example `Group` or `Region`) |
 | `.kind` | `nana_ui::CardKind` | `Surface` and `Raised` use the surface color, with no border. `Outlined` draws only a border. `Flat` has no background and no border. `Selected` uses the selected background with a soft border. When the style already sets background, border, corner radius or padding, the kind does not override them |
 | `.padding` | — | Switches to the same physical padding on all four sides and clears the panel step |
 | `.height` | — | Fixes the height |

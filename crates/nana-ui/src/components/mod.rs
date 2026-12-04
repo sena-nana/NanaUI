@@ -13,8 +13,9 @@ pub use nana_ui_runtime::HostedTextarea;
 pub use nana_ui_runtime::ImageViewer;
 pub use nana_ui_runtime::{
     AboutMetadata, AboutSection, ActionMenu, ActionMenuItem, AnchoredActionMenu, AppearanceSection,
-    Avatar, Button, Card, Checkbox, Chip, ChipDismissed, CommandPalette, ConfirmDialog,
-    ContextMenu, ContextMenuEvent, ContextMenuItem, Dialog, Drawer, Dropdown, DropdownEvent,
+    Avatar, Button, Card, Checkbox, Chip, ChipDismissed, CollapsibleHeaderChrome, CommandPalette,
+    ConfirmDialog, ContextMenu, ContextMenuEvent, ContextMenuItem, Dialog, DisclosurePlacement,
+    Drawer, Dropdown, DropdownEvent,
     DropdownOption, DropdownSelection, DynamicForm, DynamicFormEvent, DynamicFormField,
     DynamicFormOption, EmptyState, FindReplaceBar, FindReplaceEvent, FormField, IconButton,
     InteractionRequestCard, InteractionRequestField, InteractiveCard, LabeledValue, LevelMeter,
