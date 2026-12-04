@@ -187,15 +187,6 @@ impl UiScene {
             tables.node_world_transform(primitive.node)
         }
     }
-
-    /// [`Self::draw_primitive`]'s transform alone, for a primitive already in
-    /// hand.
-    pub(super) fn draw_transform(&self, primitive: &ScenePrimitive) -> Option<AffineTransform> {
-        Some(compose_world_local(
-            self.world_transform(primitive)?,
-            primitive.transform,
-        ))
-    }
 }
 
 #[cfg(test)]

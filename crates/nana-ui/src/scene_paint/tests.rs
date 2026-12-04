@@ -20839,3 +20839,151 @@ fn backdrop_filter_with_split_outset_shadow_keeps_main_surface_gradient_mask() {
         "bottom transparent edge of gradient mask must skip backdrop blur composite, got {bottom_seam:?}"
     );
 }
+
+#[test]
+fn retained_no_clear_clears_offscreen_dest_to_transparent_without_accumulating() {
+    let (device, queue) = test_device();
+    let format = wgpu::TextureFormat::Rgba8Unorm;
+    let mut painter = SceneWgpuPainter::for_test(format);
+    let (target_tex, target_view) = test_copy_target(&device, format, 32, 32);
+
+    // Layer 0: translucent red background `[1, 0, 0, 0.5]` drawn with `clear = true`
+    // (populates retained `dest.color` and `target_tex` with 50% red).
+    let mut bg = UiScene::new();
+    bg.apply_delta(
+        [colored_quad_node(
+            1,
+            0.0,
+            0.0,
+            32.0,
+            32.0,
+            [1.0, 0.0, 0.0, 0.5],
+        )],
+        [],
+    );
+    let mut enc0 = device.create_command_encoder(&Default::default());
+    let vp_clear = ScenePaintViewport {
+        logical_size: [32.0, 32.0],
+        physical_size: [32, 32],
+        scale_factor: 1.0,
+        scene_origin: [0.0, 0.0],
+        target_origin: [0.0, 0.0],
+        clear_color: [0.0; 4],
+        clear: true,
+    };
+    painter
+        .paint_encoder_with_options(
+            &bg,
+            &mut enc0,
+            &target_view,
+            vp_clear,
+            ScenePaintOptions::default(),
+            None,
+            None,
+        )
+        .unwrap();
+    queue.submit(Some(enc0.finish()));
+
+    // Layer 1: translucent blue overlay `[0, 0, 1, 0.5]` drawn with `clear = false` (Retained).
+    // If `dest.color` were loaded instead of cleared to transparent, Layer 0's 50% red in
+    // `dest.color` would double-accumulate onto `target_tex` (raising alpha at (24, 24) from
+    // ~128 to ~191 and at (8, 8) from ~191 to ~223).
+    let mut overlay = UiScene::new();
+    overlay.apply_delta(
+        [colored_quad_node(
+            2,
+            0.0,
+            0.0,
+            16.0,
+            16.0,
+            [0.0, 0.0, 1.0, 0.5],
+        )],
+        [],
+    );
+    let vp_no_clear = ScenePaintViewport {
+        clear: false,
+        ..vp_clear
+    };
+
+    let mut enc1 = device.create_command_encoder(&Default::default());
+    painter
+        .paint_encoder_with_options(
+            &overlay,
+            &mut enc1,
+            &target_view,
+            vp_no_clear,
+            ScenePaintOptions::default(),
+            None,
+            None,
+        )
+        .unwrap();
+    let px_after_one = readback_rgba(&device, &queue, enc1, &target_tex, 32, 32);
+    // Outside overlay (24, 24): must remain single 50% red (~128 alpha), not 75% (~191).
+    let outside = pixel(&px_after_one, 32, 24, 24);
+    assert!(
+        (125..=131).contains(&outside[3]) && (125..=131).contains(&outside[0]),
+        "outside overlay must keep single 50% red without dest.color accumulation, got {outside:?}"
+    );
+    // Inside overlay (8, 8): 50% blue over 50% red -> alpha ~191 (`0.75`), not ~223 (`0.875`).
+    let inside = pixel(&px_after_one, 32, 8, 8);
+    assert!(
+        (188..=195).contains(&inside[3]),
+        "50% blue over 50% red must yield ~0.75 alpha (191), got {inside:?}"
+    );
+
+    // Also paint Layer 1 (`clear = false`) onto a fresh green target using the same painter:
+    // stale pixels from prior `dest.color` draws must never bleed into `target2`.
+    let (target2_tex, target2_view) = test_copy_target(&device, format, 32, 32);
+    let mut green_scene = UiScene::new();
+    green_scene.apply_delta(
+        [colored_quad_node(
+            3,
+            0.0,
+            0.0,
+            32.0,
+            32.0,
+            [0.0, 1.0, 0.0, 1.0],
+        )],
+        [],
+    );
+    let mut green_painter = SceneWgpuPainter::for_test(format);
+    let mut enc_g = device.create_command_encoder(&Default::default());
+    green_painter
+        .paint_encoder_with_options(
+            &green_scene,
+            &mut enc_g,
+            &target2_view,
+            vp_clear,
+            ScenePaintOptions::default(),
+            None,
+            None,
+        )
+        .unwrap();
+    queue.submit(Some(enc_g.finish()));
+
+    let mut enc2 = device.create_command_encoder(&Default::default());
+    painter
+        .paint_encoder_with_options(
+            &overlay,
+            &mut enc2,
+            &target2_view,
+            vp_no_clear,
+            ScenePaintOptions::default(),
+            None,
+            None,
+        )
+        .unwrap();
+    let px_target2 = readback_rgba(&device, &queue, enc2, &target2_tex, 32, 32);
+    assert_eq!(
+        pixel(&px_target2, 32, 24, 24),
+        [0, 255, 0, 255],
+        "no-clear retained draw must not leak prior dest.color red into green target"
+    );
+    let over_green = pixel(&px_target2, 32, 8, 8);
+    assert!(
+        over_green[0] == 0
+            && (125..=131).contains(&over_green[1])
+            && (125..=131).contains(&over_green[2]),
+        "50% blue over green must have zero red bleed, got {over_green:?}"
+    );
+}

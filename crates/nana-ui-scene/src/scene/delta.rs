@@ -417,6 +417,7 @@ impl UiScene {
                     || inherited_layout_changed(&old.source_style.layout, &node.source_style.layout)
                     || inherited_component_clip(old) != inherited_component_clip(&node)
                     || old.focused != node.focused
+                    || record_on_page(old) != record_on_page(&node)
                     || is_workspace_resize_handle(old) != is_workspace_resize_handle(&node)
             }) {
                 delta.clips.push(node.id);
@@ -539,7 +540,10 @@ impl UiScene {
                         || old.widget_paint.is_some() != node.widget_paint.is_some()
                         || old.text.as_ref().is_some_and(|t| !t.value.is_empty())
                             != node.text.as_ref().is_some_and(|t| !t.value.is_empty())
-                        || ((candidate || was_dest_group_candidate)
+                        || ((candidate
+                            || was_dest_group_candidate
+                            || self.nodes.opacity_motion.contains(&node.id)
+                            || self.nodes.filter_motion.contains(&node.id))
                             && dest_group_style_changed(
                                 &old.source_style.layout,
                                 &node.source_style.layout,
@@ -1295,6 +1299,7 @@ fn dest_group_style_changed(
         || old.paint.filter != new.paint.filter
         || old.paint.wide_filter_blur != new.paint.wide_filter_blur
         || old.paint.mix_blend != new.paint.mix_blend
+        || old.paint.clip_path != new.paint.clip_path
         || old.paint.box_shadows != new.paint.box_shadows
         || old.paint.scroll_edge_fade != new.paint.scroll_edge_fade
 }

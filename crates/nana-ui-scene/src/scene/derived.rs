@@ -521,7 +521,7 @@ impl UiScene {
             let parent_node = parent_idx.map(|pi| nodes_by_idx[pi]);
 
             // Fast path: plain child inherits its parent's precomputed `handed_down` in O(1).
-            let state = if let (Some(pi), Some(pnode)) = (parent_idx, parent_node)
+            let (state, node_dependent) = if let (Some(pi), Some(pnode)) = (parent_idx, parent_node)
                 && !fixed
                 && visual_parent.is_none()
                 && !is_triggered_menu(pnode)
@@ -529,13 +529,13 @@ impl UiScene {
                 && !is_workspace_resize_handle(node)
                 && let Some(handed) = handed_down[pi].as_ref()
             {
-                handed.clone()
+                (handed.clone(), false)
             } else if node.parent.is_none()
                 && !fixed
                 && visual_parent.is_none()
                 && clip_link(node).is_none()
             {
-                identity_state()
+                (identity_state(), false)
             } else {
                 self.compute_ancestor_state_with_origins(
                     node,
@@ -544,7 +544,6 @@ impl UiScene {
                     node_index,
                     placed_origins,
                 )
-                .0
             };
 
             // Compute what `node` hands down to its plain children using the shared fold.
@@ -554,19 +553,21 @@ impl UiScene {
                 clip_link(node) == node.parent
             };
             if visual_parent.is_none() && !is_triggered_menu(node) {
-                handed_down[idx] = if child_follows {
-                    self.fold_node_for_child(
-                        state.clone(),
-                        node,
-                        true,
-                        fixed,
-                        placed_origins[idx],
-                        empty_clips,
-                        precomputed,
-                    )
-                } else {
-                    self.handed_down_non_following(node, true, precomputed)
-                };
+                if !(node_dependent && !fixed) {
+                    handed_down[idx] = if child_follows {
+                        self.fold_node_for_child(
+                            state.clone(),
+                            node,
+                            true,
+                            fixed,
+                            placed_origins[idx],
+                            empty_clips,
+                            precomputed,
+                        )
+                    } else {
+                        self.handed_down_non_following(node, true, precomputed)
+                    };
+                }
             } else if super::is_triggered_menu(node)
                 && let Some(hanging) = self.hanging_transform_with(node.id, precomputed)
             {

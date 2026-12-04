@@ -483,7 +483,7 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
                 FrameTick::None => {
                     let min_interval = self.window_min_present_interval(id);
                     let schedule = self.frame_schedules.entry(id).or_default();
-                    let (deadline, _watchdog_cleared) = drive_frame_tick_none(
+                    let (deadline, watchdog_expired) = drive_frame_tick_none(
                         schedule,
                         presents,
                         drawable,
@@ -496,7 +496,28 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
                             }
                         },
                     );
-                    (deadline, now)
+                    match tick_none_watchdog_action(watchdog_expired, cfg!(target_os = "windows")) {
+                        TickNoneWatchdogAction::None => (deadline, now),
+                        TickNoneWatchdogAction::ServeWithoutPaint => {
+                            nana_diagnostics::metric!(
+                                nana_diagnostics::framework::host::FRAMES_SERVED_WITHOUT_PAINT
+                            );
+                            self.redraw(event_loop, id);
+                            if !self.window_contexts.contains_key(&id) {
+                                continue;
+                            }
+                            let armed_at = Instant::now();
+                            let demand = self.window_frame_demand(id);
+                            let schedule = self.frame_schedules.entry(id).or_default();
+                            (schedule.arm(demand, armed_at), armed_at)
+                        }
+                        TickNoneWatchdogAction::RequestRedraw => {
+                            if let Some(host) = self.window_contexts.get(&id) {
+                                host.surface.window().request_redraw();
+                            }
+                            (deadline, now)
+                        }
+                    }
                 }
             };
             if let Some(deadline) = frame_wait_target(tick, deadline, armed_at) {
@@ -836,6 +857,23 @@ fn frame_tick(can_present: bool, demand_due: bool, drawable: bool) -> FrameTick 
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TickNoneWatchdogAction {
+    None,
+    ServeWithoutPaint,
+    RequestRedraw,
+}
+
+fn tick_none_watchdog_action(watchdog_expired: bool, is_windows: bool) -> TickNoneWatchdogAction {
+    if !watchdog_expired {
+        TickNoneWatchdogAction::None
+    } else if is_windows {
+        TickNoneWatchdogAction::ServeWithoutPaint
+    } else {
+        TickNoneWatchdogAction::RequestRedraw
+    }
+}
+
 fn drive_frame_tick_none(
     schedule: &mut FrameSchedule,
     presents: bool,
@@ -859,21 +897,28 @@ fn drive_frame_tick_none(
             false,
         );
     }
-    let cleared_stale = if !presents
-        || !drawable
-        || schedule
-            .requested_watchdog(demand)
-            .is_some_and(|watchdog| now >= watchdog)
-    {
-        let had_requested = schedule.requested_watchdog(demand).is_some();
+    let watchdog_expired = if !presents || !drawable {
         schedule.clear_requested();
-        had_requested
+        false
+    } else if schedule
+        .requested_watchdog(demand)
+        .is_some_and(|watchdog| now >= watchdog)
+    {
+        schedule.clear_requested();
+        true
     } else {
         false
     };
+    let pending_wakeup = if presents && drawable {
+        schedule
+            .pending_redraw_wakeup(min_interval, now)
+            .filter(|at| *at > now)
+    } else {
+        None
+    };
     let wakeup = [
         schedule.arm(demand, now),
-        schedule.pending_redraw_wakeup(min_interval, now),
+        pending_wakeup,
         schedule
             .requested_watchdog(demand)
             .filter(|watchdog| *watchdog > now),
@@ -881,7 +926,7 @@ fn drive_frame_tick_none(
     .into_iter()
     .flatten()
     .min();
-    (wakeup, cleared_stale)
+    (wakeup, watchdog_expired)
 }
 
 fn frame_wait_target(
@@ -1710,6 +1755,133 @@ mod tests {
         doc2.set_surface_generation(next2);
         assert_eq!(doc1.scene().surface_generation(), 2);
         assert_eq!(doc2.scene().surface_generation(), 1);
+    }
+
+    #[test]
+    fn drive_frame_tick_none_ignores_expired_deferred_redraw_when_hidden_or_non_drawable() {
+        let now = Instant::now();
+        let interval = Some(Duration::from_millis(16));
+        let make_schedule = || {
+            let mut schedule = FrameSchedule::default();
+            schedule.note_presented(now);
+            assert!(
+                schedule
+                    .request_redraw(interval, now + Duration::from_millis(2))
+                    .is_some()
+            );
+            schedule
+        };
+
+        let future = now + Duration::from_secs(5);
+        let at_20ms = now + Duration::from_millis(20);
+        for (presents, drawable) in [(false, true), (true, false)] {
+            let mut s = make_schedule();
+            let mut requested = 0;
+            let (wakeup, watchdog_expired) = super::drive_frame_tick_none(
+                &mut s,
+                presents,
+                drawable,
+                FrameDemand::At(future),
+                interval,
+                at_20ms,
+                || requested += 1,
+            );
+            assert_eq!(requested, 0);
+            assert!(!watchdog_expired);
+            assert_eq!(
+                wakeup,
+                Some(future),
+                "stale deferred redraw while hidden/non-drawable must not clobber future wakeup"
+            );
+            assert_eq!(
+                frame_wait_target(FrameTick::None, wakeup, at_20ms),
+                Some(future)
+            );
+        }
+    }
+
+    #[test]
+    fn drive_frame_tick_none_watchdog_expiry_matches_platform_semantics_without_looping() {
+        let now = Instant::now();
+        let interval = Some(Duration::from_millis(16));
+        let at_16ms = now + Duration::from_millis(16);
+        let make_requested = || {
+            let mut s = FrameSchedule::default();
+            s.note_presented(now);
+            assert!(
+                s.request_redraw(interval, now + Duration::from_millis(2))
+                    .is_some()
+            );
+            let mut requested = 0;
+            let (wakeup, expired) = super::drive_frame_tick_none(
+                &mut s,
+                true,
+                true,
+                FrameDemand::OnDemand,
+                interval,
+                at_16ms,
+                || requested += 1,
+            );
+            assert_eq!(requested, 1);
+            assert!(!expired);
+            let watchdog = s.requested_watchdog(FrameDemand::OnDemand).unwrap();
+            assert_eq!(wakeup, Some(watchdog));
+            (s, watchdog)
+        };
+
+        // Becoming hidden/non-drawable clears requested without firing watchdog action.
+        let (mut hidden_sched, watchdog) = make_requested();
+        let mut requested = 0;
+        let (_, hidden_expired) = super::drive_frame_tick_none(
+            &mut hidden_sched,
+            false,
+            true,
+            FrameDemand::OnDemand,
+            interval,
+            watchdog,
+            || requested += 1,
+        );
+        assert!(!hidden_expired);
+        assert_eq!(
+            super::tick_none_watchdog_action(hidden_expired, true),
+            super::TickNoneWatchdogAction::None
+        );
+
+        // Presentable + drawable past watchdog reports `watchdog_expired = true` once,
+        // selecting platform action without looping on subsequent ticks.
+        let (mut schedule, watchdog) = make_requested();
+        let (after_wakeup, expired) = super::drive_frame_tick_none(
+            &mut schedule,
+            true,
+            true,
+            FrameDemand::OnDemand,
+            interval,
+            watchdog,
+            || requested += 1,
+        );
+        assert!(expired);
+        assert_eq!(after_wakeup, None);
+        assert_eq!(schedule.requested_at(), None);
+        assert_eq!(
+            super::tick_none_watchdog_action(expired, true),
+            super::TickNoneWatchdogAction::ServeWithoutPaint
+        );
+        assert_eq!(
+            super::tick_none_watchdog_action(expired, false),
+            super::TickNoneWatchdogAction::RequestRedraw
+        );
+
+        let (second_wakeup, second_expired) = super::drive_frame_tick_none(
+            &mut schedule,
+            true,
+            true,
+            FrameDemand::OnDemand,
+            interval,
+            watchdog + Duration::from_millis(16),
+            || requested += 1,
+        );
+        assert!(!second_expired);
+        assert_eq!(second_wakeup, None);
     }
 }
 

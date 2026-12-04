@@ -1774,10 +1774,21 @@ pub(super) fn plan_frame_execution(
         SurfaceRouting::Direct => frame.surface_clear,
         SurfaceRouting::Retained => frame.clear,
     };
-    let (base_clear, clear_rect_color) = if !frame.viewport.clear
-        || matches!(prefix, PrefixUse::Restore(_))
+    let (base_clear, clear_rect_color) = if matches!(prefix, PrefixUse::Restore(_))
+        || (!frame.viewport.clear && routing == SurfaceRouting::Direct)
     {
         (None, None)
+    } else if !frame.viewport.clear {
+        // Retained `!frame.viewport.clear` renders into an offscreen `dest.color`
+        // buffer composited via `dest.blit` with `clear_window = None`.
+        // Clearing `dest.color` to transparent prevents stale/accumulated pixels
+        // across layers or retries while preserving the external target.
+        (
+            Some(BaseClearAction::Clear {
+                color: wgpu::Color::TRANSPARENT,
+            }),
+            None,
+        )
     } else {
         let active_region = dest_damage.unwrap_or_else(|| damage::full_rect(frame.dest_physical));
         let first_host_replaces = matches!(

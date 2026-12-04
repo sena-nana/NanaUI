@@ -57,12 +57,18 @@ impl PresentedBuffers {
         }
     }
 
-    fn unmark_presented(&mut self, generation: u64, buffer_index: Option<u32>) {
-        if generation == self.configure_generation
-            && let Some(index) = buffer_index
-        {
+    fn discard_unmark_should_reconfigure(
+        &mut self,
+        generation: u64,
+        buffer_index: Option<u32>,
+    ) -> bool {
+        if generation != self.configure_generation {
+            return false;
+        }
+        if let Some(index) = buffer_index {
             self.presented.remove(&index);
         }
+        true
     }
 }
 
@@ -363,16 +369,19 @@ impl WindowsNativeSurface {
     }
 
     /// Abandons an acquired frame without presenting it and flags the
-    /// swapchain for reconfiguration on the next UI sync.
+    /// swapchain for reconfiguration on the next UI sync if `frame` belongs to
+    /// the current configure generation.
     pub fn discard_frame(&self, frame: WindowsNativeSurfaceFrame) {
         let configure_generation = frame.configure_generation;
         let buffer_index = frame.buffer_index;
         drop(frame);
         let mut state = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        state
+        if state
             .presented_buffers
-            .unmark_presented(configure_generation, buffer_index);
-        self.needs_reconfigure.store(true, Ordering::Release);
+            .discard_unmark_should_reconfigure(configure_generation, buffer_index)
+        {
+            self.needs_reconfigure.store(true, Ordering::Release);
+        }
     }
 }
 
@@ -436,5 +445,28 @@ mod tests {
             !buffers.is_preserved(Some(0), true),
             "discarded slot must not remain in presented_buffers"
         );
+    }
+
+    #[test]
+    fn discard_unmark_should_reconfigure_ignores_stale_generation() {
+        let mut buffers = super::PresentedBuffers::new();
+        let gen1 = buffers.reset();
+        buffers.mark_presented(gen1, Some(0));
+        let gen2 = buffers.reset();
+        buffers.mark_presented(gen2, Some(0));
+
+        assert!(
+            !buffers.discard_unmark_should_reconfigure(gen1, Some(0)),
+            "stale generation discard must not flag needs_reconfigure"
+        );
+        assert!(
+            buffers.is_preserved(Some(0), true),
+            "stale generation discard must not unmark newer generation slot"
+        );
+        assert!(
+            buffers.discard_unmark_should_reconfigure(gen2, Some(0)),
+            "current generation discard must flag needs_reconfigure"
+        );
+        assert!(!buffers.is_preserved(Some(0), true));
     }
 }

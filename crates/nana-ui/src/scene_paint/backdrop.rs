@@ -740,6 +740,7 @@ impl BackdropPipeline {
         let needed_area = u64::from(need_w) * u64::from(need_h);
         if target.ping.is_some() && needed_area.saturating_mul(4) <= current_area {
             if target.shrink.tick() {
+                target.format = Some(self.format);
                 target.width = need_w;
                 target.height = need_h;
                 target.ping = Some(Self::make_texture(
@@ -1314,6 +1315,58 @@ mod tests {
         assert_ne!(ping_hdr, ping_sdr);
         assert_eq!(target.format, Some(wgpu::TextureFormat::Rgba16Float));
         assert_eq!(ping_hdr.format(), wgpu::TextureFormat::Rgba16Float);
+        assert_eq!(
+            target.pong.as_ref().unwrap()._texture.format(),
+            wgpu::TextureFormat::Rgba16Float
+        );
+    }
+
+    #[test]
+    fn finish_frame_shrink_syncs_target_format() {
+        let gpu = crate::test_gpu::context();
+        let device = __framework::device(&gpu);
+        let sdr =
+            BackdropPipeline::try_new(device, wgpu::TextureFormat::Bgra8UnormSrgb, gpu.policy())
+                .expect("sdr backdrop pipeline");
+        let hdr = BackdropPipeline::try_new(device, wgpu::TextureFormat::Rgba16Float, gpu.policy())
+            .expect("hdr backdrop pipeline");
+
+        let mut target = sdr.new_target(device);
+        sdr.ensure_textures(&mut target, device, 512, 512);
+        assert_eq!(target.width, 512);
+        assert_eq!(target.format, Some(wgpu::TextureFormat::Bgra8UnormSrgb));
+
+        target.pending.push(BackdropRequest {
+            uniform_slot: 0,
+            paint_index: 0,
+            physical_bounds: [0.0, 0.0, 16.0, 16.0],
+            corner_radius: [0.0; 4],
+            sigma: 2.0,
+            downsample: 1,
+            saturate: 1.0,
+            opacity: 1.0,
+            clip: FragmentClip::PASS,
+            padded_origin: [0.0, 0.0],
+            padded_size: [16, 16],
+            quad_logical_origin: [0.0, 0.0],
+            quad_logical_size: [16.0, 16.0],
+            quad_abcd: [1.0, 0.0, 0.0, 1.0],
+            quad_ef: [0.0, 0.0],
+        });
+
+        for _ in 0..256 {
+            hdr.finish_frame(&mut target, device, None);
+            if target.width == 64 {
+                break;
+            }
+        }
+        assert_eq!(target.width, 64);
+        assert_eq!(target.height, 64);
+        assert_eq!(target.format, Some(wgpu::TextureFormat::Rgba16Float));
+        assert_eq!(
+            target.ping.as_ref().unwrap()._texture.format(),
+            wgpu::TextureFormat::Rgba16Float
+        );
         assert_eq!(
             target.pong.as_ref().unwrap()._texture.format(),
             wgpu::TextureFormat::Rgba16Float

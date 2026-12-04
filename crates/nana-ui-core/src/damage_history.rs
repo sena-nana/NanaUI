@@ -33,11 +33,20 @@ impl<R> DamageHistory<R> {
         }
     }
 
-    pub fn with_initial_rev(rev: u64) -> Self {
-        Self {
-            rev,
+    /// Create a fresh history seeded strictly after `retired_rev`, recording a
+    /// full-surface invalidation immediately so prior retired revisions (and
+    /// `u64::MAX` saturation) can never be treated as incrementally valid.
+    pub fn with_initial_invalidation(retired_rev: u64) -> Self {
+        let mut history = Self {
+            rev: if retired_rev == u64::MAX {
+                0
+            } else {
+                retired_rev
+            },
             entries: VecDeque::with_capacity(DAMAGE_HISTORY_CAPACITY),
-        }
+        };
+        history.invalidate_full();
+        history
     }
 
     pub const fn rev(&self) -> u64 {
@@ -203,5 +212,35 @@ mod tests {
         history.clear();
         assert_eq!(history.rev(), 0);
         assert_eq!(history.union_since(0, EMPTY, union_physical), Some(EMPTY));
+    }
+
+    #[test]
+    fn with_initial_invalidation_rejects_prior_revs_and_guards_u64_max() {
+        let mut history = DamageHistory::with_initial_invalidation(5);
+        assert_eq!(history.rev(), 6);
+        assert_eq!(history.union_since(5, EMPTY, union_physical), None);
+        assert_eq!(history.union_since(4, EMPTY, union_physical), None);
+        assert_eq!(history.union_since(6, EMPTY, union_physical), Some(EMPTY));
+
+        let r7 = history.record(Some(rect(2, 3, 4, 5)));
+        assert_eq!(r7, 7);
+        assert_eq!(history.union_since(5, EMPTY, union_physical), None);
+        assert_eq!(
+            history.union_since(6, EMPTY, union_physical),
+            Some(rect(2, 3, 4, 5))
+        );
+
+        let max_seeded: DamageHistory<PhysicalRect> =
+            DamageHistory::with_initial_invalidation(u64::MAX);
+        assert_eq!(max_seeded.rev(), 1);
+        assert_eq!(
+            max_seeded.union_since(u64::MAX, EMPTY, union_physical),
+            None
+        );
+        assert_eq!(max_seeded.union_since(0, EMPTY, union_physical), None);
+        assert_eq!(
+            max_seeded.union_since(1, EMPTY, union_physical),
+            Some(EMPTY)
+        );
     }
 }

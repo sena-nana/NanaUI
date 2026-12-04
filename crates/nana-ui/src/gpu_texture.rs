@@ -335,20 +335,21 @@ impl RegisteredHostTextureBinding {
     ) -> Self {
         let generation = binding.texture.generation();
         let version = binding.texture.version();
-        let (mut damage_history, same_geometry) = match previous {
-            Some(prev) => (
-                prev.damage.clone(),
-                prev.binding.width == binding.width
+        let damage_history = match previous {
+            Some(prev) => {
+                let same_geometry = prev.binding.width == binding.width
                     && prev.binding.height == binding.height
-                    && prev.binding.alpha_mode == binding.alpha_mode,
-            ),
-            None => (DamageHistory::with_initial_rev(retired_rev), false),
+                    && prev.binding.alpha_mode == binding.alpha_mode;
+                let mut history = prev.damage.clone();
+                if same_geometry {
+                    history.record(damage);
+                } else {
+                    history.invalidate_full();
+                }
+                history
+            }
+            None => DamageHistory::with_initial_invalidation(retired_rev),
         };
-        if same_geometry {
-            damage_history.record(damage);
-        } else {
-            damage_history.invalidate_full();
-        }
         Self {
             binding,
             generation,

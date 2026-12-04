@@ -150,8 +150,10 @@ fn primitive_bounds(scene: &UiScene, id: PrimitiveId) -> Option<Bounds> {
     // drawn. A cull does not need the painter's grid.
     let [ox, oy] = scene.paint_origin_of(primitive.node);
     let origin_shift = AffineTransform::from_matrix([1.0, 0.0, 0.0, 1.0, ox, oy]);
-    let world_transform = scene.world_transform(primitive)?.then(origin_shift);
-    let draw_transform = scene.draw_transform(primitive)?.then(origin_shift);
+    let node_world = scene.world_transform(primitive)?;
+    let world_transform = node_world.then(origin_shift);
+    let draw_transform =
+        super::attributes::compose_world_local(node_world, primitive.transform).then(origin_shift);
     // Destination groups need their complete source, including pixels that a
     // blur or blend can move into the viewport. Do not cull their source leaves.
     // A scroll edge fade moves none, and a long list under one must still cull.
@@ -506,6 +508,12 @@ fn text_primitive_bounds(
                 .iter()
                 .flat_map(|ruby| ruby.runs.iter().map(|run| run.font_size_px)),
         )
+        .chain(
+            text_layout
+                .emphasis_marks
+                .iter()
+                .flat_map(|runs| runs.iter().map(|run| run.font_size_px)),
+        )
         .filter(|font_size| font_size.is_finite())
         .fold(size, f32::max)
         .max(1.0);
@@ -566,6 +574,19 @@ fn text_primitive_bounds(
             .reveal
             .as_ref()
             .map_or(0.0, |reveal| reveal.intro.rise_px.abs());
+        let reveal_pop_scale = pres.reveal.as_ref().map_or(1.0, |reveal| {
+            if reveal.intro.pop
+                && reveal.intro.duration_s > 0.0
+                && reveal.intro.easing == nana_ui_core::GlyphEasing::BackOut
+            {
+                const C1: f32 = 1.70158;
+                const C3: f32 = C1 + 1.0;
+                let peak = 1.0 + (4.0 * C1 * C1 * C1) / (27.0 * C3 * C3);
+                0.5 + 0.5 * peak + 1e-4
+            } else {
+                1.0
+            }
+        });
         let mut max_offset = 0.0f32;
         let mut max_scale = 1.0f32;
         for i in 0..pres.chain_count() {
@@ -579,7 +600,7 @@ fn text_primitive_bounds(
                         chain_offset += fx.amplitude.abs();
                     }
                     nana_ui_core::GlyphEffectKind::Pulse => {
-                        chain_scale *= 1.0 + fx.amplitude.max(0.0);
+                        chain_scale *= 1.0_f32.max((1.0 + fx.amplitude).abs());
                     }
                     nana_ui_core::GlyphEffectKind::Rainbow
                     | nana_ui_core::GlyphEffectKind::Flicker => {}
@@ -588,7 +609,7 @@ fn text_primitive_bounds(
             max_offset = max_offset.max(chain_offset);
             max_scale = max_scale.max(chain_scale);
         }
-        (rise + max_offset, max_scale)
+        (rise + max_offset, max_scale * reveal_pop_scale)
     });
 
     // `Pulse` scales each glyph (including its stroke and shadow quads) about
@@ -682,9 +703,9 @@ fn local_self_clip_bounds(scene: &UiScene, held: &RetainedPrimitive) -> Option<B
 fn self_clip_bounds(
     scene: &UiScene,
     held: &RetainedPrimitive,
-    draw_transform: AffineTransform,
+    world_transform: AffineTransform,
 ) -> Option<Bounds> {
-    transform_bounds(local_self_clip_bounds(scene, held)?, draw_transform)
+    transform_bounds(local_self_clip_bounds(scene, held)?, world_transform)
 }
 
 fn batch_bounds(rectangles: &[SceneRect]) -> Option<Bounds> {
@@ -1603,6 +1624,151 @@ mod tests {
         assert!(
             (extra_right - 128.0).abs() < 0.01,
             "expected multiplicative pulse outset over max run em + stroke + shadow = 128.0, got {extra_right} (base {base_bounds:?}, unpulsed {unpulsed:?}, pulsed {pulsed:?})"
+        );
+    }
+
+    #[test]
+    fn text_primitive_bounds_handles_negative_pulse_backout_pop_and_emphasis_em() {
+        use nana_text::TextEngine as _;
+        use std::sync::Arc;
+
+        let mut engine = visibility_test_text_engine();
+        let mut counters = nana_text::TextWorkCounters::default();
+        let mut layout = engine.layout(
+            nana_text::TextKind::Label,
+            &nana_text::TextSource::new("AB"),
+            &nana_text::TextStyle {
+                font_size_px: 10.0,
+                ..nana_text::TextStyle::default()
+            },
+            &nana_text::TextConstraints {
+                max_width_px: Some(200.0),
+                ..nana_text::TextConstraints::default()
+            },
+            &mut counters,
+        );
+        // Push an emphasis mark run with 80px font size to verify `emphasis_marks` participates in `em`.
+        let mut mark_run = layout.runs[0].clone();
+        mark_run.font_size_px = 80.0;
+        Arc::make_mut(&mut layout)
+            .emphasis_marks
+            .push(vec![mark_run]);
+        let retained = nana_ui_runtime::RetainedTextLayout {
+            id: layout.id,
+            layout,
+        };
+        let box_rect = SceneRect {
+            x: 50.0,
+            y: 50.0,
+            width: 200.0,
+            height: 60.0,
+        };
+        let opentype = crate::SceneTextOpenType::default();
+
+        let base = super::text_primitive_bounds(
+            box_rect,
+            "AB",
+            10.0,
+            nana_ui_runtime::TextVerticalAlignment::Top,
+            None,
+            false,
+            false,
+            &opentype,
+            Some(&retained),
+            None,
+            None,
+        )
+        .unwrap();
+
+        // Negative Pulse(-3.0) reaches |1.0 + (-3.0)| = 2.0x -> pulse_extra = 1.0 over em=80.0!
+        let neg_pulse =
+            nana_ui_core::GlyphEffect::new(nana_ui_core::GlyphEffectKind::Pulse, -3.0, 1.0);
+        let neg_pres = crate::SceneGlyphPresentation {
+            transitions: Default::default(),
+            effects: Arc::from([]),
+            effect_chains: Arc::from([nana_ui_core::GlyphEffectChain(Arc::from([neg_pulse]))]),
+            cluster_effects: Arc::from([0u16, 0u16]),
+            reveal: None,
+            writing_mode: nana_ui_core::WritingModeSpec::HorizontalTb,
+        };
+        let neg_pulsed = super::text_primitive_bounds(
+            box_rect,
+            "AB",
+            10.0,
+            nana_ui_runtime::TextVerticalAlignment::Top,
+            None,
+            false,
+            false,
+            &opentype,
+            Some(&retained),
+            None,
+            Some(&neg_pres),
+        )
+        .unwrap();
+        assert!(
+            (neg_pulsed.right - base.right - 80.0).abs() < 0.01,
+            "negative Pulse(-3.0) with emphasis em=80.0 must outset right by 80.0, got {}",
+            neg_pulsed.right - base.right
+        );
+
+        // RevealIntro { pop: true, easing: BackOut } overshoots only when duration_s > 0.0.
+        let reveal_zero = nana_ui_core::RevealSchedule::uniform(std::time::Duration::ZERO, 2, 0.05)
+            .intro(nana_ui_core::GlyphIntro::pop(0.0));
+        let pres_zero = crate::SceneGlyphPresentation {
+            transitions: Default::default(),
+            effects: Arc::from([]),
+            effect_chains: Arc::from([]),
+            cluster_effects: Arc::from([]),
+            reveal: Some(reveal_zero),
+            writing_mode: nana_ui_core::WritingModeSpec::HorizontalTb,
+        };
+        let zero_pop = super::text_primitive_bounds(
+            box_rect,
+            "AB",
+            10.0,
+            nana_ui_runtime::TextVerticalAlignment::Top,
+            None,
+            false,
+            false,
+            &opentype,
+            Some(&retained),
+            None,
+            Some(&pres_zero),
+        )
+        .unwrap();
+        assert_eq!(
+            zero_pop, base,
+            "zero-duration pop reveal must not overshoot"
+        );
+
+        let reveal_live = nana_ui_core::RevealSchedule::uniform(std::time::Duration::ZERO, 2, 0.05)
+            .intro(nana_ui_core::GlyphIntro::pop(0.2));
+        let pres_live = crate::SceneGlyphPresentation {
+            transitions: Default::default(),
+            effects: Arc::from([]),
+            effect_chains: Arc::from([]),
+            cluster_effects: Arc::from([]),
+            reveal: Some(reveal_live),
+            writing_mode: nana_ui_core::WritingModeSpec::HorizontalTb,
+        };
+        let live_pop = super::text_primitive_bounds(
+            box_rect,
+            "AB",
+            10.0,
+            nana_ui_runtime::TextVerticalAlignment::Top,
+            None,
+            false,
+            false,
+            &opentype,
+            Some(&retained),
+            None,
+            Some(&pres_live),
+        )
+        .unwrap();
+        let overshoot = live_pop.right - base.right;
+        assert!(
+            overshoot > 3.9 && overshoot < 4.5,
+            "BackOut pop reveal with duration_s > 0.0 must expand bounds by ~0.05 * em(80) = ~4.0, got {overshoot}"
         );
     }
 }

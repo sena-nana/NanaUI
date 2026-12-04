@@ -7,9 +7,10 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use nana_ui_core::motion::{
-    AnimatableProperty, AnimationClass, AnimationPlayState, MotionDescriptorStore,
-    MotionGpuDescriptor, MotionGpuKeyframe, MotionHandle, MotionInspectorEntry, MotionTargetId,
-    MotionTrack, MotionTrackId, MotionValue, MotionWorkCounters, PresentationStore, evaluate_track,
+    AnimatableProperty, AnimationClass, AnimationPlayState, AnimationPlayback, MotionCurve,
+    MotionDescriptorStore, MotionGpuDescriptor, MotionGpuKeyframe, MotionHandle,
+    MotionInspectorEntry, MotionSample, MotionTargetId, MotionTrack, MotionTrackId, MotionValue,
+    MotionWorkCounters, PresentationStore, evaluate_track,
 };
 use nana_ui_core::{ColorFilter, PaintTransform};
 use nana_ui_runtime::scene_contract::ExtractedNode;
@@ -484,10 +485,17 @@ impl UiScene {
         // the last glyph part-way through its fade, or, with no intro to
         // play, not yet shown at all.
         let ended = |until: Duration| before < until && until <= now;
-        if self
-            .glyph_live
-            .values()
-            .any(|until| until.is_some_and(ended))
+        let rewound_live = now < before
+            && (self
+                .glyph_live
+                .values()
+                .any(|until| until.is_none_or(|until| until > now))
+                || self.gpu_payload_live.values().any(|until| *until > now));
+        if rewound_live
+            || self
+                .glyph_live
+                .values()
+                .any(|until| until.is_some_and(ended))
             || self.gpu_payload_live.values().any(|until| ended(*until))
         {
             self.epochs.presentation = self.epochs.presentation.wrapping_add(1);
@@ -533,9 +541,14 @@ impl UiScene {
                 shown(node).is_some_and(|extracted| {
                     extracted.compositor.bindings.iter().any(|track| {
                         store.get(*track).is_none()
-                            && descriptors
-                                .evaluate_track(*track, now)
-                                .is_some_and(|sample| !sample.finished)
+                            && descriptors.handle_for(*track).is_some_and(|handle| {
+                                descriptors.get(handle).is_some_and(|desc| {
+                                    desc.playback.play_state != AnimationPlayState::Paused
+                                        && descriptors.evaluate(handle, now).is_some_and(|sample| {
+                                            sample_changes_after(&sample, desc.curve, desc.playback)
+                                        })
+                                })
+                            })
                     })
                 })
             })
@@ -1544,9 +1557,26 @@ fn presentation_pivot(node: &ExtractedNode) -> Option<[f32; 2]> {
 }
 
 /// Whether `track` samples differently at some clock after `now`: not
-/// finished there, and not frozen by a pause.
+/// finished there (or at the exact end of a non-forwards-filling timed track
+/// whose overlay still applies at `now == end`), and not frozen by a pause.
+fn sample_changes_after(
+    sample: &MotionSample,
+    curve: MotionCurve,
+    playback: AnimationPlayback,
+) -> bool {
+    playback.play_state != AnimationPlayState::Paused
+        && (!sample.finished
+            || (matches!(curve, MotionCurve::Easing(_) | MotionCurve::Steps { .. })
+                && sample.applies
+                && !playback.fill_mode.applies_forwards()))
+}
+
 fn track_changes_after(track: &MotionTrack, now: Duration) -> bool {
-    track.playback.play_state != AnimationPlayState::Paused && !evaluate_track(track, now).finished
+    if track.playback.play_state == AnimationPlayState::Paused {
+        return false;
+    }
+    let sample = evaluate_track(track, now);
+    sample_changes_after(&sample, track.curve, track.playback)
 }
 
 #[cfg(test)]
@@ -3811,6 +3841,170 @@ mod tests {
         assert!(
             scene.compositor_needs_presentation(&store, Duration::from_millis(50), None),
             "backward seek must trigger apply_presentation so scene returns to t = 50 ms sample"
+        );
+    }
+
+    #[test]
+    fn fill_mode_none_and_backwards_advance_past_end_and_demote() {
+        use nana_ui_core::motion::{AnimationFillMode, MotionDescriptorStore};
+
+        for fill_mode in [AnimationFillMode::None, AnimationFillMode::Backwards] {
+            for duration_ms in [100u64, 0u64] {
+                // 1) PresentationStore path
+                let mut scene = UiScene::new();
+                scene.apply_delta([node(1, None, &[])], []);
+                let mut track = opacity_track(12, 1, 0, duration_ms, 0.25, 0.75);
+                track.playback.fill_mode = fill_mode;
+                let mut store = PresentationStore::new();
+                store.insert(track.clone(), MotionValue::Scalar(0.25));
+
+                let end = Duration::from_millis(duration_ms);
+                scene.apply_presentation(&store, end, None);
+                assert!(
+                    (scene.compositor_paint_opacity(id(1), 1.0) - 0.75).abs() < 1e-4,
+                    "at now == end, overlay applies ({fill_mode:?}, {duration_ms}ms)"
+                );
+                assert!(
+                    scene.compositor_needs_tick(),
+                    "at now == end, non-forwards track must stay live so now > end clears it ({fill_mode:?}, {duration_ms}ms)"
+                );
+                assert!(scene.compositor_needs_presentation(
+                    &store,
+                    end + Duration::from_millis(1),
+                    None
+                ));
+
+                // Advance past end -> overlay clears and layer demotes.
+                scene.apply_presentation(&store, end + Duration::from_millis(1), None);
+                assert!(
+                    (scene.compositor_paint_opacity(id(1), 1.0) - 1.0).abs() < 1e-4,
+                    "after now > end, overlay must clear to base opacity ({fill_mode:?}, {duration_ms}ms)"
+                );
+                scene.apply_presentation(
+                    &store,
+                    end + Duration::from_millis(1) + LAYER_DEMOTE_HOLD,
+                    None,
+                );
+                assert!(
+                    scene.compositor_layer(id(1)).is_none(),
+                    "layer must demote after now > end ({fill_mode:?}, {duration_ms}ms)"
+                );
+                assert!(!scene.compositor_needs_tick());
+
+                // 2) MotionDescriptorStore path (extracted bindings without store overlay)
+                let mut desc_scene = UiScene::new();
+                let mut n = node(1, None, &[]);
+                n.compositor.bindings.push(track.id);
+                desc_scene.apply_delta([n], []);
+                let mut descriptors = MotionDescriptorStore::new();
+                descriptors.bind(&track).unwrap();
+                desc_scene.request_compositor_layer(id(1));
+                let empty_store = PresentationStore::new();
+                // Settle promotion hold before testing `now == end` and `now > end` for non-zero tracks,
+                // and verify `motion_live` directly for both 100ms and 0ms tracks.
+                desc_scene.apply_presentation(&empty_store, Duration::ZERO, Some(&descriptors));
+                if duration_ms >= 20 {
+                    desc_scene.apply_presentation(
+                        &empty_store,
+                        LAYER_PROMOTE_HOLD,
+                        Some(&descriptors),
+                    );
+                }
+
+                desc_scene.apply_presentation(&empty_store, end, Some(&descriptors));
+                assert!(
+                    desc_scene.compositor.motion_live,
+                    "descriptor path at now == end must keep motion_live true ({fill_mode:?}, {duration_ms}ms)"
+                );
+                assert!(desc_scene.compositor_needs_tick());
+                desc_scene.apply_presentation(
+                    &empty_store,
+                    end + Duration::from_millis(1),
+                    Some(&descriptors),
+                );
+                assert_eq!(
+                    desc_scene.gpu_motion_id_for(id(1), 1),
+                    0,
+                    "descriptor binding must drop gpu id once now > end ({fill_mode:?}, {duration_ms}ms)"
+                );
+                assert!(
+                    !desc_scene.compositor.motion_live,
+                    "descriptor path after now > end must clear motion_live ({fill_mode:?}, {duration_ms}ms)"
+                );
+            }
+        }
+
+        // Settled Spring track with default FillMode::None must NOT stay live forever.
+        let mut spring_scene = UiScene::new();
+        spring_scene.apply_delta([node(1, None, &[])], []);
+        let mut spring = MotionTrack::transition(
+            MotionTrackId::new(99).unwrap(),
+            MotionTargetId::new(1).unwrap(),
+            AnimatableProperty::Opacity,
+            MotionValue::Scalar(0.0),
+            MotionValue::Scalar(1.0),
+            MotionTiming::new(
+                Duration::ZERO,
+                Duration::from_millis(16),
+                Duration::from_millis(16),
+            ),
+            MotionCurve::Spring(nana_ui_core::motion::SpringParams::new(170.0, 26.0, 1.0)),
+            AnimationPlayback::default(),
+        );
+        spring.playback.fill_mode = AnimationFillMode::None;
+        let mut store = PresentationStore::new();
+        store.insert(spring, MotionValue::Scalar(0.0));
+        spring_scene.apply_presentation(&store, Duration::from_secs(10), None);
+        assert!(
+            !spring_scene.compositor_needs_tick(),
+            "settled physics curve must stop ticking even with FillMode::None"
+        );
+    }
+
+    #[test]
+    fn backward_seek_with_live_glyph_or_gpu_payload_bumps_presentation_epoch_and_invalidates_damage()
+     {
+        // 1) glyph_live
+        let mut glyph_scene = UiScene::new();
+        glyph_scene.apply_delta([node(1, None, &[])], []);
+        glyph_scene
+            .glyph_live
+            .insert(id(1), Some(Duration::from_millis(200)));
+        let store = PresentationStore::new();
+        glyph_scene.apply_presentation(&store, Duration::from_millis(500), None);
+        let epoch_at_500 = glyph_scene.presentation_epoch();
+        let dmg_rev_at_500 = glyph_scene.damage_revision();
+
+        glyph_scene.apply_presentation(&store, Duration::from_millis(100), None);
+        assert!(
+            glyph_scene.presentation_epoch() > epoch_at_500,
+            "backward seek onto active glyph_live must bump presentation_epoch"
+        );
+        assert_eq!(
+            glyph_scene.damage_since(glyph_scene.scene_stream_id(), dmg_rev_at_500),
+            None,
+            "backward seek onto active glyph_live must invalidate_full damage_history"
+        );
+
+        // 2) gpu_payload_live
+        let mut payload_scene = UiScene::new();
+        payload_scene.apply_delta([node(1, None, &[])], []);
+        payload_scene
+            .gpu_payload_live
+            .insert(id(1), Duration::from_millis(200));
+        payload_scene.apply_presentation(&store, Duration::from_millis(500), None);
+        let payload_epoch = payload_scene.presentation_epoch();
+        let payload_dmg_rev = payload_scene.damage_revision();
+
+        payload_scene.apply_presentation(&store, Duration::from_millis(100), None);
+        assert!(
+            payload_scene.presentation_epoch() > payload_epoch,
+            "backward seek onto active gpu_payload_live must bump presentation_epoch"
+        );
+        assert_eq!(
+            payload_scene.damage_since(payload_scene.scene_stream_id(), payload_dmg_rev),
+            None,
+            "backward seek onto active gpu_payload_live must invalidate_full damage_history"
         );
     }
 }

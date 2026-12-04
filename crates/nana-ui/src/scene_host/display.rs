@@ -109,6 +109,43 @@ pub(super) fn resolve_display_monitor(
     }
 }
 
+/// Syncs a window's active display id and refresh rate against fresh
+/// `displays`, picking up updated refresh rates for `current_host.0` (falling
+/// back to `current_host.1` only when the entry has `None`) and falling back
+/// to geometry/primary when `current_host.0` is unplugged from `displays`.
+pub(super) fn sync_display_monitor(
+    current_host: (Option<u128>, Option<u32>),
+    geometry: &WindowGeometry,
+    displays: &[DisplayInfo],
+) -> (Option<u128>, Option<u32>) {
+    match current_host {
+        (Some(id), old_rate) => {
+            if let Some(display) = displays.iter().find(|display| display.id.0 == id) {
+                let rate = display
+                    .refresh_rate_millihertz
+                    .map(std::num::NonZeroU32::get)
+                    .or(old_rate);
+                (Some(id), rate)
+            } else {
+                resolve_display_monitor((None, None), geometry, displays)
+            }
+        }
+        (None, _) => resolve_display_monitor((None, None), geometry, displays),
+    }
+}
+
+fn apply_mode_monitor_update(
+    host_monitor: &mut Option<u128>,
+    host_refresh_rate: &mut Option<u32>,
+    monitor: Option<u128>,
+    refresh_rate_millihertz: Option<u32>,
+) -> bool {
+    let changed = *host_monitor != monitor;
+    *host_monitor = monitor;
+    *host_refresh_rate = refresh_rate_millihertz;
+    changed
+}
+
 pub(super) fn resolve_window_monitor(
     window: &dyn winit::window::Window,
     geometry: &WindowGeometry,
@@ -389,18 +426,25 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
             .unwrap_or_default();
         let (monitor, refresh_rate_millihertz) =
             resolve_window_monitor(window.as_ref(), &geometry, &self.last_displays);
+        let monitor_changed = if let Some(host) = self.window_contexts.get_mut(&id) {
+            apply_mode_monitor_update(
+                &mut host.monitor,
+                &mut host.refresh_rate_millihertz,
+                monitor,
+                refresh_rate_millihertz,
+            )
+        } else {
+            false
+        };
+        if monitor_changed {
+            self.refresh_surface_hdr_info(id);
+        }
         let Some(mode) = mode_change(previous, observed) else {
-            if let Some(host) = self.window_contexts.get_mut(&id) {
-                host.monitor = monitor;
-                host.refresh_rate_millihertz = refresh_rate_millihertz;
-            }
             return;
         };
         // Fullscreen and level changes; underlays follow.
         self.sync_underlays_of(id);
         if let Some(host) = self.window_contexts.get_mut(&id) {
-            host.monitor = monitor;
-            host.refresh_rate_millihertz = refresh_rate_millihertz;
             host.mode = Some(mode);
             // Native fullscreen transitions restore the window buttons, in
             // visibility and in position.
@@ -472,14 +516,21 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
                 }
             }
             self.refresh_surface_display(id);
-            if let Some(host) = self.window_contexts.get_mut(&id) {
-                let resolved = resolve_display_monitor(
+            let monitor_changed = if let Some(host) = self.window_contexts.get_mut(&id) {
+                let prev_monitor = host.monitor;
+                let resolved = sync_display_monitor(
                     (host.monitor, host.refresh_rate_millihertz),
                     &host.geometry,
                     &current,
                 );
                 host.monitor = resolved.0;
                 host.refresh_rate_millihertz = resolved.1;
+                prev_monitor != host.monitor
+            } else {
+                false
+            };
+            if monitor_changed {
+                self.refresh_surface_hdr_info(id);
             }
             let update = self.program.window_event(
                 WindowEvent::DisplaysChanged {
@@ -727,6 +778,90 @@ mod tests {
         assert_eq!(
             resolve_display_monitor((Some(2), None), &on_secondary, &displays),
             (Some(2), Some(240_000))
+        );
+    }
+
+    #[test]
+    fn sync_display_monitor_updates_refresh_rate_and_falls_back_when_unplugged() {
+        let primary = DisplayInfo {
+            id: DisplayId(1),
+            name: Some("Primary".into()),
+            physical_position: Some((0, 0)),
+            physical_size: Some((1920, 1080)),
+            scale_factor: 1.0,
+            refresh_rate_millihertz: std::num::NonZeroU32::new(144_000),
+            primary: true,
+        };
+        let secondary_240 = DisplayInfo {
+            id: DisplayId(2),
+            name: Some("Secondary".into()),
+            physical_position: Some((1920, 0)),
+            physical_size: Some((2560, 1440)),
+            scale_factor: 1.0,
+            refresh_rate_millihertz: std::num::NonZeroU32::new(240_000),
+            primary: false,
+        };
+        let secondary_60 = DisplayInfo {
+            refresh_rate_millihertz: std::num::NonZeroU32::new(60_000),
+            ..secondary_240.clone()
+        };
+        let secondary_none = DisplayInfo {
+            refresh_rate_millihertz: None,
+            ..secondary_240.clone()
+        };
+        let on_secondary = WindowGeometry {
+            physical_position: Some((2100, 200)),
+            physical_size: (400, 300),
+            ..WindowGeometry::default()
+        };
+
+        // 1) Monitor present in `&current` with updated refresh rate picks up 60 Hz over stale 240 Hz.
+        assert_eq!(
+            sync_display_monitor(
+                (Some(2), Some(240_000)),
+                &on_secondary,
+                &[primary.clone(), secondary_60]
+            ),
+            (Some(2), Some(60_000))
+        );
+
+        // 2) Monitor present in `&current` with `None` rate falls back to old rate.
+        assert_eq!(
+            sync_display_monitor(
+                (Some(2), Some(240_000)),
+                &on_secondary,
+                &[primary.clone(), secondary_none]
+            ),
+            (Some(2), Some(240_000))
+        );
+
+        // 3) Unplugged monitor (absent from `&current`) falls back to geometry/primary in `&current`.
+        assert_eq!(
+            sync_display_monitor((Some(2), Some(240_000)), &on_secondary, &[primary]),
+            (Some(1), Some(144_000))
+        );
+    }
+
+    #[test]
+    fn mode_update_detects_monitor_change_even_when_mode_change_is_none() {
+        let same_mode = WindowModeState {
+            fullscreen: None,
+            level: WindowLevel::Normal,
+            display: Some(DisplayId(2)),
+        };
+        assert_eq!(mode_change(Some(same_mode), same_mode), None);
+
+        let mut host_monitor = Some(1);
+        let mut host_rate = Some(60_000);
+        assert!(
+            apply_mode_monitor_update(&mut host_monitor, &mut host_rate, Some(2), Some(120_000)),
+            "monitor change must be reported for HDR refresh even when mode_change is None"
+        );
+        assert_eq!(host_monitor, Some(2));
+        assert_eq!(host_rate, Some(120_000));
+        assert!(
+            !apply_mode_monitor_update(&mut host_monitor, &mut host_rate, Some(2), Some(120_000)),
+            "unchanged monitor must not re-trigger HDR refresh"
         );
     }
 }

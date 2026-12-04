@@ -13410,6 +13410,12 @@ fn modal_frame_child_focus_change_updates_focus_inset_clip_and_delta() {
         width: 400.0,
         height: 300.0,
     };
+    let body = LayoutBox {
+        x: 110.0,
+        y: 140.0,
+        width: 380.0,
+        height: 220.0,
+    };
     let visual = nana_ui_runtime::ModalFrameVisual {
         title: Arc::from("Modal"),
         description: None,
@@ -13423,7 +13429,7 @@ fn modal_frame_child_focus_change_updates_focus_inset_clip_and_delta() {
     let geometry = nana_ui_runtime::ModalFrameGeometry {
         scrim: modal.layout,
         surface,
-        body: surface,
+        body,
         title: ComponentTextRegion {
             bounds: surface,
             content: nana_ui_runtime::TextValue::from("Modal"),
@@ -13453,28 +13459,88 @@ fn modal_frame_child_focus_change_updates_focus_inset_clip_and_delta() {
         scrim_opacity: 0.4,
         surface_paint: None,
     };
-    modal.widget_paint = Some(Arc::new(
-        visual.paint_with_geometry(&geometry, modal.layout),
-    ));
+    let mut paint = visual.paint_with_geometry(&geometry, modal.layout);
+    // Point `body_root` at grandchild (3) so wrapper (2) stays outside body while grandchild (3) is inside.
+    if let Some(modal_clip) = paint.modal_frame.as_mut() {
+        modal_clip.body_root = Some(id(3));
+    }
+    modal.widget_paint = Some(Arc::new(paint));
 
-    let mut child = node(2, Some(1), &[]);
-    child.layout = LayoutBox {
+    let mut wrapper = node(2, Some(1), &[3]);
+    wrapper.layout = LayoutBox {
         x: 120.0,
         y: 120.0,
+        width: 200.0,
+        height: 120.0,
+    };
+    Arc::make_mut(&mut wrapper.style).background = Some([1.0; 4]);
+
+    let mut grandchild = node(3, Some(2), &[]);
+    grandchild.layout = LayoutBox {
+        x: 130.0,
+        y: 150.0,
         width: 100.0,
         height: 40.0,
     };
-    Arc::make_mut(&mut child.style).background = Some([1.0; 4]);
+    Arc::make_mut(&mut grandchild.style).background = Some([0.5; 4]);
 
     let mut scene = UiScene::new();
-    scene.apply_delta([modal, child.clone()], []);
-    let child_prim = PrimitiveId {
+    scene.apply_delta([modal.clone(), wrapper.clone(), grandchild.clone()], []);
+    let wrapper_prim = PrimitiveId {
         node: id(2),
         slot: 0,
     };
-    let unfocus_clips = scene.draw_primitive(child_prim).unwrap().clips.clone();
+    let grandchild_prim = PrimitiveId {
+        node: id(3),
+        slot: 0,
+    };
+    let unfocus_wrapper = scene.draw_primitive(wrapper_prim).unwrap().clips.clone();
+    let unfocus_grandchild = scene.draw_primitive(grandchild_prim).unwrap().clips.clone();
     assert_eq!(
-        unfocus_clips[0].bounds,
+        unfocus_wrapper.len(),
+        1,
+        "wrapper outside body_root gets only surface clip"
+    );
+    assert_eq!(
+        unfocus_grandchild.len(),
+        2,
+        "grandchild inside body_root gets surface + body clip"
+    );
+    assert_eq!(
+        unfocus_grandchild[0].bounds,
+        SceneRect {
+            x: 100.0,
+            y: 100.0,
+            width: 400.0,
+            height: 300.0,
+        }
+    );
+    assert_eq!(
+        unfocus_grandchild[1].bounds,
+        SceneRect {
+            x: 110.0,
+            y: 140.0,
+            width: 380.0,
+            height: 220.0,
+        }
+    );
+
+    // Toggle `focused` on the grandchild without changing wrapper or layout/style fields.
+    grandchild.focused = true;
+    let delta = scene.apply_delta([grandchild.clone()], []);
+    assert!(delta.clips.contains(&id(3)));
+    let focus_grandchild = scene.draw_primitive(grandchild_prim).unwrap().clips.clone();
+    assert_eq!(
+        focus_grandchild[0].bounds,
+        SceneRect {
+            x: 97.0,
+            y: 97.0,
+            width: 406.0,
+            height: 306.0,
+        }
+    );
+    assert_eq!(
+        scene.draw_primitive(wrapper_prim).unwrap().clips[0].bounds,
         SceneRect {
             x: 100.0,
             y: 100.0,
@@ -13483,19 +13549,181 @@ fn modal_frame_child_focus_change_updates_focus_inset_clip_and_delta() {
         }
     );
 
-    // Toggle `focused` on the child without changing any layout/style fields.
-    child.focused = true;
-    let delta = scene.apply_delta([child], []);
+    // Focus wrapper while unfocusing grandchild: wrapper's focus_inset must NOT leak to grandchild!
+    wrapper.focused = true;
+    grandchild.focused = false;
+    let delta = scene.apply_delta([wrapper.clone(), grandchild.clone()], []);
     assert!(delta.clips.contains(&id(2)));
-    let focus_clips = scene.draw_primitive(child_prim).unwrap().clips.clone();
+    assert!(delta.clips.contains(&id(3)));
     assert_eq!(
-        focus_clips[0].bounds,
+        scene.draw_primitive(wrapper_prim).unwrap().clips[0].bounds,
         SceneRect {
             x: 97.0,
             y: 97.0,
             width: 406.0,
             height: 306.0,
         }
+    );
+    assert_eq!(
+        scene.draw_primitive(grandchild_prim).unwrap().clips[0].bounds,
+        SceneRect {
+            x: 100.0,
+            y: 100.0,
+            width: 400.0,
+            height: 300.0,
+        },
+        "wrapper focus_inset must never leak to grandchild via handed_down"
+    );
+    assert_eq!(
+        scene.draw_primitive(grandchild_prim).unwrap().clips.len(),
+        2,
+        "grandchild must keep its body_root clip even when wrapper is outside body_root"
+    );
+
+    // Toggling `record_on_page` (`geometry_on_page`) on modal must emit `delta.clips`.
+    if let Some(wp) = modal.widget_paint.as_ref().map(|w| (**w).clone()) {
+        let mut toggled = wp;
+        toggled.geometry_on_page = !toggled.geometry_on_page;
+        modal.widget_paint = Some(Arc::new(toggled));
+    }
+    let page_delta = scene.apply_delta([modal], []);
+    assert!(
+        page_delta.clips.contains(&id(1)),
+        "toggling record_on_page must include node in delta.clips"
+    );
+    scene.audit_retained_projection();
+}
+
+#[test]
+fn workspace_resize_handle_does_not_leak_dropped_overflow_clip_to_grandchild() {
+    let mut parent = node(1, None, &[2]);
+    parent.layout = LayoutBox {
+        x: 10.0,
+        y: 10.0,
+        width: 200.0,
+        height: 150.0,
+    };
+    {
+        let ls = Arc::make_mut(&mut parent.source_style.layout);
+        ls.overflow_x = nana_ui_core::OverflowSpec::Hidden;
+        ls.overflow_y = nana_ui_core::OverflowSpec::Hidden;
+    }
+
+    let mut handle = node(2, Some(1), &[3]);
+    handle.kind = Arc::new(NodeKind::Element {
+        tag: "workspace-resize-handle".into(),
+    });
+    handle.layout = LayoutBox {
+        x: 10.0,
+        y: 10.0,
+        width: 10.0,
+        height: 150.0,
+    };
+    Arc::make_mut(&mut handle.style).background = Some([1.0; 4]);
+
+    let mut grandchild = node(3, Some(2), &[]);
+    grandchild.layout = LayoutBox {
+        x: 12.0,
+        y: 12.0,
+        width: 20.0,
+        height: 20.0,
+    };
+    Arc::make_mut(&mut grandchild.style).background = Some([0.0, 1.0, 0.0, 1.0]);
+
+    let mut scene = UiScene::new();
+    scene.apply_delta([parent, handle, grandchild], []);
+    let handle_prim = PrimitiveId {
+        node: id(2),
+        slot: 0,
+    };
+    let grandchild_prim = PrimitiveId {
+        node: id(3),
+        slot: 0,
+    };
+    assert!(
+        scene.draw_primitive(handle_prim).unwrap().clips.is_empty(),
+        "workspace-resize-handle drops its parent's overflow clip"
+    );
+    assert_eq!(
+        scene.draw_primitive(grandchild_prim).unwrap().clips.len(),
+        1,
+        "plain grandchild of workspace-resize-handle must still inherit grandparent's overflow clip"
+    );
+    scene.audit_retained_projection();
+}
+
+#[test]
+fn delta_updates_dest_group_for_motion_group_clip_path_and_record_on_page() {
+    let mut leaf = node(1, None, &[]);
+    leaf.layout = LayoutBox {
+        x: 0.0,
+        y: 0.0,
+        width: 100.0,
+        height: 80.0,
+    };
+    {
+        let ls = Arc::make_mut(&mut leaf.source_style.layout);
+        ls.paint.box_shadows.push(nana_ui_core::BoxShadowSpec {
+            offset_x: 0.0,
+            offset_y: 2.0,
+            blur_radius: 4.0,
+            spread_radius: 0.0,
+            color: [0.0, 0.0, 0.0, 0.5].into(),
+            inset: true,
+        });
+    }
+    Arc::make_mut(&mut leaf.style).background = Some([1.0; 4]);
+
+    let mut scene = UiScene::new();
+    scene.apply_delta([leaf.clone()], []);
+    // Put leaf in `filter_motion` without any static opacity/filter/mix_blend (`may_be_dest_group == false`).
+    let mut track = nana_ui_core::motion::MotionTrack::transition(
+        nana_ui_core::motion::MotionTrackId::new(1).unwrap(),
+        nana_ui_core::motion::MotionTargetId::new(1).unwrap(),
+        nana_ui_core::motion::AnimatableProperty::Filter,
+        nana_ui_core::motion::MotionValue::Filter(nana_ui_core::ColorFilter::default().into()),
+        nana_ui_core::motion::MotionValue::Filter(
+            nana_ui_core::ColorFilter {
+                brightness: 0.5,
+                ..nana_ui_core::ColorFilter::default()
+            }
+            .into(),
+        ),
+        nana_ui_core::motion::MotionTiming::new(
+            std::time::Duration::ZERO,
+            std::time::Duration::from_millis(100),
+            std::time::Duration::from_millis(16),
+        ),
+        nana_ui_core::motion::MotionCurve::Easing(nana_ui_core::motion::Easing::Linear),
+        nana_ui_core::motion::AnimationPlayback::default(),
+    );
+    track.playback.fill_mode = nana_ui_core::motion::AnimationFillMode::Forwards;
+    let mut store = nana_ui_core::motion::PresentationStore::new();
+    store.insert(
+        track,
+        nana_ui_core::motion::MotionValue::Filter(nana_ui_core::ColorFilter::default().into()),
+    );
+    scene.apply_presentation(&store, std::time::Duration::from_millis(50), None);
+    let before = scene.opacity_groups(id(1));
+    assert_eq!(before.len(), 1);
+    assert_eq!(before[0].inset_shadow.unwrap().corner_radius, [0.0; 4]);
+
+    // Update only `paint.clip_path` on the leaf while it is in `filter_motion`.
+    Arc::make_mut(&mut leaf.source_style.layout).paint.clip_path =
+        Some(nana_ui_core::ClipPath::Inset(nana_ui_core::ClipInset {
+            top: nana_ui_core::LengthSpec::Px(0.0),
+            right: nana_ui_core::LengthSpec::Px(0.0),
+            bottom: nana_ui_core::LengthSpec::Px(0.0),
+            left: nana_ui_core::LengthSpec::Px(0.0),
+            round: Some(nana_ui_core::LengthSpec::Px(10.0)),
+        }));
+    scene.apply_delta([leaf], []);
+    let after = scene.opacity_groups(id(1));
+    assert_eq!(after.len(), 1);
+    assert_eq!(
+        after[0].inset_shadow.unwrap().corner_radius,
+        [10.0; 4],
+        "dest_group_style_changed must refresh motion leaf group's inset_shadow corner_radius on clip_path change"
     );
     scene.audit_retained_projection();
 }
@@ -13515,7 +13743,8 @@ fn scrolled_text_input_with_stationary_self_clip_is_not_culled_by_local_translat
         .expect("bundled font registers");
     let mut engine = nana_text::NativeTextEngine::new(fonts);
     let mut counters = nana_text::TextWorkCounters::default();
-    let content = "012345678901234567890123456789";
+    let content_string = "0123456789".repeat(5);
+    let content = content_string.as_str();
     let layout = engine.layout(
         nana_text::TextKind::Label,
         &nana_text::TextSource::new(content),
@@ -13542,6 +13771,9 @@ fn scrolled_text_input_with_stationary_self_clip_is_not_culled_by_local_translat
     };
     Arc::make_mut(&mut input.source_style.layout).overflow_x = nana_ui_core::OverflowSpec::Hidden;
     Arc::make_mut(&mut input.source_style.layout).overflow_y = nana_ui_core::OverflowSpec::Hidden;
+    input.text = Some(nana_ui_runtime::TextContent {
+        value: nana_ui_runtime::TextValue::from(content),
+    });
     input.text_layout = Some(nana_ui_runtime::RetainedTextLayout {
         id: layout.id,
         layout,
@@ -13607,9 +13839,41 @@ fn scrolled_text_input_with_stationary_self_clip_is_not_culled_by_local_translat
         signature_popup: None,
     };
     set_text_input_paint(&mut input, &geometry);
+    if let Some(wp) = input.widget_paint.as_mut() {
+        for tagged in &mut std::sync::Arc::make_mut(wp).ops {
+            if let nana_ui_runtime::scene_contract::WidgetPaintOp::Text(text) = &mut tagged.op {
+                text.retained_text =
+                    nana_ui_runtime::scene_contract::WidgetRetainedText::AlwaysClipOverflow;
+            }
+        }
+    }
 
     let mut scene = UiScene::new();
     scene.apply_delta([input], []);
+    let text_prim = scene
+        .primitives()
+        .find(|p| matches!(p.kind, ScenePrimitiveKind::Text { .. }))
+        .expect("scrolled TextInput produces a Text primitive");
+    assert_ne!(
+        text_prim.transform,
+        AffineTransform::IDENTITY,
+        "scrolled TextInput must carry non-identity local_translation"
+    );
+    match &text_prim.kind {
+        ScenePrimitiveKind::Text { layout, .. } => {
+            assert!(
+                layout.is_some(),
+                "Text primitive must retain layout so text_primitive_bounds branch executes"
+            );
+        }
+        other => panic!("expected Text primitive, got {other:?}"),
+    }
+    let exact = super::visibility::exact_primitive_rect(&scene, text_prim.id)
+        .expect("exact_primitive_rect succeeds");
+    assert!(
+        exact.x >= 20.0 && exact.x + exact.width <= 120.0,
+        "clamped world bounds must lie inside stationary self-clip [20..120], got {exact:?}"
+    );
     let visible = scene
         .visible_operations(SceneRect {
             x: 20.0,
@@ -13619,8 +13883,20 @@ fn scrolled_text_input_with_stationary_self_clip_is_not_culled_by_local_translat
         })
         .expect("visibility query succeeds");
     assert!(
-        !visible.is_empty(),
+        visible.contains(&crate::RenderOperation::Draw(text_prim.id)),
         "scrolled TextInput with local_translation(-250, 0) must stay visible inside stationary overflow clip"
+    );
+    let outside_self_clip = scene
+        .visible_operations(SceneRect {
+            x: -200.0,
+            y: 20.0,
+            width: 100.0,
+            height: 30.0,
+        })
+        .expect("visibility query succeeds");
+    assert!(
+        !outside_self_clip.contains(&crate::RenderOperation::Draw(text_prim.id)),
+        "scrolled glyphs translated outside stationary self-clip must be culled"
     );
     scene.audit_retained_projection();
 }
