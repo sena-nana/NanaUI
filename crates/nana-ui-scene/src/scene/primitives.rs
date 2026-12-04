@@ -25,16 +25,25 @@ impl UiScene {
     /// them would mean taking every one of them back out of `ordered` and
     /// putting it in again. Each write stamps the slot with this rebuild, so
     /// the slots the node no longer has are the ones left unstamped.
-    pub(super) fn rebuild_node_primitives(&mut self, id: StableNodeId) -> usize {
+    pub(super) fn rebuild_node_primitives(
+        &mut self,
+        id: StableNodeId,
+        changes: &mut DeltaChanges,
+    ) -> usize {
         self.build = next_primitive_revision();
         let build = self.build;
-        self.build_node_primitives(id);
-        self.retire_node_primitives(id, |held| held.build != build);
+        self.build_node_primitives(id, changes);
+        self.retire_node_primitives(id, |held| held.build != build, changes);
         self.node_primitive_count(id)
     }
 
-    fn build_node_primitives(&mut self, id: StableNodeId) {
-        self.unadjustable_projections.remove(&id);
+    fn build_node_primitives(&mut self, id: StableNodeId, changes: &mut DeltaChanges) {
+        self.current_build_parent_clips = None;
+        self.build_node_primitives_inner(id, changes);
+        self.current_build_parent_clips = None;
+    }
+
+    fn build_node_primitives_inner(&mut self, id: StableNodeId, changes: &mut DeltaChanges) {
         // Written again below when what it builds reads where it stands.
         self.origin_bound.remove(&id);
         self.offset_bound.remove(&id);
@@ -76,20 +85,7 @@ impl UiScene {
                     page_layout.x + page_layout.width * 0.5,
                     page_layout.y + page_layout.height * 0.5,
                 ));
-        // The base is the logical projection. While the compositor presents
-        // anything, a node may sit under a layer's transform: stamp the base
-        // stale so the draw rebases it onto the current projection instead of
-        // taking the retained fast path with the logical one.
-        let epoch = if self.compositor.has_presentation() {
-            self.epochs.attribute.wrapping_sub(1)
-        } else {
-            self.epochs.attribute
-        };
-        self.projections
-            .insert(id, (epoch, transform, parent_clips.len()));
-        if super::attributes::inverse(transform).is_none() {
-            self.unadjustable_projections.insert(id);
-        }
+        self.current_build_parent_clips = Some((id, parent_clips.len()));
         let local_opacity = local_opacity(&node);
         let opacity = if is_opacity_group(&self.nodes, &node) {
             parent_opacity
@@ -97,8 +93,8 @@ impl UiScene {
             parent_opacity * local_opacity
         };
         let style = node.source_style.layout.as_ref();
-        let overflow = overflow_clip_region(style, bounds, transform);
-        let clip_path = clip_path_region(style, bounds, transform);
+        let overflow = overflow_clip_region(style, bounds, AffineTransform::IDENTITY);
+        let clip_path = clip_path_region(style, bounds, AffineTransform::IDENTITY);
         // The clip-path closes both chains below, where the painter finds a
         // quad's own polygon, which it tests in the quad's shader instead.
         let clips: Arc<[ClipRegion]> = {
@@ -113,13 +109,10 @@ impl UiScene {
         // plain border-box rectangle. So does its host texture, which the
         // painter rounds with the same radii.
         let surface_clips: Arc<[ClipRegion]> = match &overflow {
-            Some(region) if region.corner_radius > 0.0 => {
+            Some(region) if region.corner_radius() > 0.0 => {
                 let mut chain = parent_clips.to_vec();
-                chain.push(ClipRegion {
-                    corner_radius: 0.0,
-                    ..region.clone()
-                });
-                chain.extend(clip_path);
+                chain.push(ClipRegion::axis_aligned(region.bounds, region.transform));
+                chain.extend(clip_path.clone());
                 chain.into()
             }
             _ => Arc::clone(&clips),
@@ -127,12 +120,10 @@ impl UiScene {
         let text_input_clips: Arc<[ClipRegion]> =
             if let Some(clip) = node.widget_paint.as_deref().and_then(|w| w.content_clip) {
                 let mut content_clips = clips.to_vec();
-                content_clips.push(ClipRegion {
-                    bounds: scene_rect(clip),
-                    transform,
-                    corner_radius: 0.0,
-                    polygon_clip: None,
-                });
+                content_clips.push(ClipRegion::axis_aligned(
+                    scene_rect(clip),
+                    AffineTransform::IDENTITY,
+                ));
                 content_clips.into()
             } else {
                 Arc::clone(&clips)
@@ -220,72 +211,75 @@ impl UiScene {
                             || surface_border_color.is_some()
                             || style.paints_any_border())))
             {
-                self.insert_primitive(ScenePrimitive {
-                    id: PrimitiveId { node: id, slot: 0 },
-                    node: id,
-                    bounds,
-                    transform,
-                    clips: Arc::clone(&surface_clips),
-                    opacity,
-                    z_index: node.z_index,
-                    document_order: node_order,
-                    kind: ScenePrimitiveKind::Quad {
-                        background: super::slot_color(bg_paint, surface_background),
-                        border_color: super::slot_color(border_paint, surface_border_color),
-                        border_width: surface_border_width,
-                        corner_radius: surface_corner_radii(style, bounds.width, bounds.height),
-                        shadow: style
-                            .paint
-                            .primary_box_shadow()
-                            .map(ComponentElevation::from_box_shadow)
-                            .or_else(|| {
-                                style.paint.elevation.map(|role| {
-                                    ComponentElevation::from_shadow(self.effects.shadow(role))
+                self.insert_primitive(
+                    ScenePrimitive {
+                        id: PrimitiveId { node: id, slot: 0 },
+                        node: id,
+                        bounds,
+                        transform: AffineTransform::IDENTITY,
+                        clips: Arc::clone(&surface_clips),
+                        opacity,
+                        z_index: node.z_index,
+                        document_order: node_order,
+                        kind: ScenePrimitiveKind::Quad {
+                            background: super::slot_color(bg_paint, surface_background),
+                            border_color: super::slot_color(border_paint, surface_border_color),
+                            border_width: surface_border_width,
+                            corner_radius: surface_corner_radii(style, bounds.width, bounds.height),
+                            shadow: style
+                                .paint
+                                .primary_box_shadow()
+                                .map(ComponentElevation::from_box_shadow)
+                                .or_else(|| {
+                                    style.paint.elevation.map(|role| {
+                                        ComponentElevation::from_shadow(self.effects.shadow(role))
+                                    })
                                 })
-                            })
-                            .or_else(|| widget_root.and_then(|rs| rs.fallback_elevation)),
-                        surface: {
-                            let mut surface = quad_surface_from_style(
-                                style,
-                                node.style.ring_color,
-                                bounds.width,
-                                bounds.height,
-                            );
-                            if is_filter_group(&self.nodes, &node)
-                                || presents_filter(&self.nodes, &node)
-                            {
-                                surface.filter = None;
-                            }
-                            let component_owns_border = widget_root.is_some_and(|rs| {
-                                rs.border_color.is_some() || rs.border_width.is_some()
-                            });
-                            if !component_owns_border {
-                                // Same colour the uniform width above was
-                                // taken for. Without it a border named by a
-                                // `SemanticColorRole` has no colour on the
-                                // layout, every side reads as zero, and the
-                                // quad falls back to stroking all four at the
-                                // uniform width — a one-sided border painted
-                                // as a frame.
-                                let edges = style.paint_border_edges_with(surface_border_color);
-                                surface.border_widths =
-                                    [edges.top, edges.right, edges.bottom, edges.left];
-                                // A side's own authored colour, else its
-                                // resolved colour where it strokes; a side
-                                // with neither takes the quad's.
-                                let resolved = style.paint_border_edge_colors();
-                                for (side, resolved) in
-                                    surface.border_colors.iter_mut().zip(resolved)
+                                .or_else(|| widget_root.and_then(|rs| rs.fallback_elevation)),
+                            surface: {
+                                let mut surface = quad_surface_from_style(
+                                    style,
+                                    node.style.ring_color,
+                                    bounds.width,
+                                    bounds.height,
+                                );
+                                if is_filter_group(&self.nodes, &node)
+                                    || presents_filter(&self.nodes, &node)
                                 {
-                                    *side = side.or((resolved[3] > 0.0)
-                                        .then(|| nana_ui_core::PaintColor::srgb(resolved)));
+                                    surface.filter = None;
                                 }
-                                surface.border_styles = style.paint_border_style_codes();
-                            }
-                            Box::new(surface)
+                                let component_owns_border = widget_root.is_some_and(|rs| {
+                                    rs.border_color.is_some() || rs.border_width.is_some()
+                                });
+                                if !component_owns_border {
+                                    // Same colour the uniform width above was
+                                    // taken for. Without it a border named by a
+                                    // `SemanticColorRole` has no colour on the
+                                    // layout, every side reads as zero, and the
+                                    // quad falls back to stroking all four at the
+                                    // uniform width — a one-sided border painted
+                                    // as a frame.
+                                    let edges = style.paint_border_edges_with(surface_border_color);
+                                    surface.border_widths =
+                                        [edges.top, edges.right, edges.bottom, edges.left];
+                                    // A side's own authored colour, else its
+                                    // resolved colour where it strokes; a side
+                                    // with neither takes the quad's.
+                                    let resolved = style.paint_border_edge_colors();
+                                    for (side, resolved) in
+                                        surface.border_colors.iter_mut().zip(resolved)
+                                    {
+                                        *side = side.or((resolved[3] > 0.0)
+                                            .then(|| nana_ui_core::PaintColor::srgb(resolved)));
+                                    }
+                                    surface.border_styles = style.paint_border_style_codes();
+                                }
+                                Box::new(surface)
+                            },
                         },
                     },
-                });
+                    changes,
+                );
             }
             let viewer_owns_content = node
                 .widget_paint
@@ -304,21 +298,24 @@ impl UiScene {
                 } else {
                     &clips
                 };
-                self.insert_primitive(ScenePrimitive {
-                    id: PrimitiveId { node: id, slot: 1 },
-                    node: id,
-                    bounds,
-                    transform,
-                    clips: Arc::clone(clips),
-                    opacity,
-                    z_index: node.z_index,
-                    document_order: node_order,
-                    kind: ScenePrimitiveKind::Custom {
-                        node: custom,
-                        mask: style.paint.mask.clone(),
-                        corner_radius: surface_corner_radii(style, bounds.width, bounds.height),
+                self.insert_primitive(
+                    ScenePrimitive {
+                        id: PrimitiveId { node: id, slot: 1 },
+                        node: id,
+                        bounds,
+                        transform: AffineTransform::IDENTITY,
+                        clips: Arc::clone(clips),
+                        opacity,
+                        z_index: node.z_index,
+                        document_order: node_order,
+                        kind: ScenePrimitiveKind::Custom {
+                            node: custom,
+                            mask: style.paint.mask.clone(),
+                            corner_radius: surface_corner_radii(style, bounds.width, bounds.height),
+                        },
                     },
-                });
+                    changes,
+                );
             }
             let component_owns_text = node.widget_paint.as_ref().is_some_and(|w| w.owns_node_text);
             if let Some(text) = node.text.as_ref().filter(|text| {
@@ -357,7 +354,7 @@ impl UiScene {
                     let backgrounds = crate::scene::rich_span_background_primitives(
                         &VisualPrimitiveContext {
                             node: id,
-                            transform,
+                            transform: AffineTransform::IDENTITY,
                             clips: &clips,
                             opacity,
                             z_index: node.z_index,
@@ -369,7 +366,7 @@ impl UiScene {
                         rich,
                     );
                     for primitive in backgrounds {
-                        self.insert_primitive(primitive);
+                        self.insert_primitive(primitive, changes);
                     }
                 }
                 if !node.document_text_selection.is_empty() {
@@ -379,7 +376,7 @@ impl UiScene {
                     let mut selection = visual_quad_batch(
                         &VisualPrimitiveContext {
                             node: id,
-                            transform,
+                            transform: AffineTransform::IDENTITY,
                             clips: &clips,
                             opacity,
                             z_index: node.z_index,
@@ -400,7 +397,7 @@ impl UiScene {
                     if let ScenePrimitiveKind::QuadBatch { background, .. } = &mut selection.kind {
                         *background = node.style.paint_colors.selection_background.or(*background);
                     }
-                    self.insert_primitive(selection);
+                    self.insert_primitive(selection, changes);
                 }
                 // Presentation only: the painter samples it on the motion
                 // clock; the scene keeps asking for frames while it moves.
@@ -419,32 +416,40 @@ impl UiScene {
                         && presentation.transitions.viewport.is_none()
                     {
                         let mut viewport = text_bounds;
-                        // The clips are on the page; the text is where its
-                        // node stands, which a move changes.
+                        let intersect = |viewport: &mut SceneRect, rect: SceneRect| {
+                            let x = viewport.x.max(rect.x);
+                            let y = viewport.y.max(rect.y);
+                            let right = (viewport.x + viewport.width).min(rect.x + rect.width);
+                            let bottom = (viewport.y + viewport.height).min(rect.y + rect.height);
+                            *viewport = SceneRect {
+                                x,
+                                y,
+                                width: (right - x).max(0.),
+                                height: (bottom - y).max(0.),
+                            };
+                        };
+                        // Inherited clips are on the page; the text is where
+                        // its node stands, which a move changes.
                         let [ox, oy] = self.paint_origin(&node);
                         self.origin_bound.insert(id);
-                        if let Some(inverse) = super::attributes::inverse(
+                        if let Some(inverse) = invert_affine(
                             transform
                                 .then(AffineTransform::from_matrix([1.0, 0.0, 0.0, 1.0, ox, oy])),
                         ) {
-                            for clip in clips.iter() {
+                            for clip in parent_clips.iter() {
                                 if let Some(rect) = super::visibility::transform(
                                     clip.bounds,
-                                    clip.transform.then(inverse),
+                                    inverse.then(clip.transform),
                                 ) {
-                                    let x = viewport.x.max(rect.x);
-                                    let y = viewport.y.max(rect.y);
-                                    let right =
-                                        (viewport.x + viewport.width).min(rect.x + rect.width);
-                                    let bottom =
-                                        (viewport.y + viewport.height).min(rect.y + rect.height);
-                                    viewport = SceneRect {
-                                        x,
-                                        y,
-                                        width: (right - x).max(0.),
-                                        height: (bottom - y).max(0.),
-                                    };
+                                    intersect(&mut viewport, rect);
                                 }
+                            }
+                        }
+                        for own_clip in overflow.iter().chain(clip_path.iter()) {
+                            if let Some(rect) =
+                                super::visibility::transform(own_clip.bounds, own_clip.transform)
+                            {
+                                intersect(&mut viewport, rect);
                             }
                         }
                         Arc::make_mut(presentation).transitions.viewport =
@@ -472,7 +477,7 @@ impl UiScene {
                         crate::scene::rich_editor_mark_primitives(
                             &VisualPrimitiveContext {
                                 node: id,
-                                transform,
+                                transform: AffineTransform::IDENTITY,
                                 clips: &clips,
                                 opacity,
                                 z_index: node.z_index,
@@ -490,13 +495,13 @@ impl UiScene {
                     });
                 let (editor_selection, editor_caret) = editor_marks.unwrap_or_default();
                 for primitive in editor_selection {
-                    self.insert_primitive(primitive);
+                    self.insert_primitive(primitive, changes);
                 }
                 let glyphs = (!text.value.is_empty()).then(|| ScenePrimitive {
                     id: PrimitiveId { node: id, slot: 2 },
                     node: id,
                     bounds: text_bounds,
-                    transform,
+                    transform: AffineTransform::IDENTITY,
                     clips: clips.clone(),
                     opacity,
                     z_index: node.z_index,
@@ -567,7 +572,7 @@ impl UiScene {
                     },
                 });
                 if let Some(glyphs) = glyphs {
-                    self.insert_primitive(glyphs);
+                    self.insert_primitive(glyphs, changes);
                 }
                 if let (Some(rich), Some(layout)) = (&node.rich_text, &node.text_layout)
                     && !rich.objects().is_empty()
@@ -575,7 +580,7 @@ impl UiScene {
                     let objects = inline_object_primitives(
                         &VisualPrimitiveContext {
                             node: id,
-                            transform,
+                            transform: AffineTransform::IDENTITY,
                             clips: &clips,
                             opacity,
                             z_index: node.z_index,
@@ -630,11 +635,11 @@ impl UiScene {
                         self.origin_bound.insert(id);
                     }
                     for primitive in objects {
-                        self.insert_primitive(primitive);
+                        self.insert_primitive(primitive, changes);
                     }
                 }
                 if let Some(caret) = editor_caret {
-                    self.insert_primitive(caret);
+                    self.insert_primitive(caret, changes);
                 }
             }
             let page_origin = self.paint_origin(&node);
@@ -660,7 +665,7 @@ impl UiScene {
             };
             let visual_context = VisualPrimitiveContext {
                 node: id,
-                transform,
+                transform: AffineTransform::IDENTITY,
                 clips: if node
                     .widget_paint
                     .as_deref()
@@ -679,7 +684,6 @@ impl UiScene {
                     &node,
                     widget_paint,
                     page_origin,
-                    transform,
                     &clips,
                     &parent_clips,
                     &text_input_clips,
@@ -687,37 +691,42 @@ impl UiScene {
                     overlay_visual_z,
                     overlay_visual_opacity,
                     node_order,
+                    changes,
                 );
             } else if !self.widget_vector_paint.is_empty() {
                 self.widget_vector_paint.remove(&id);
             }
             if let Some(overlay) = node.drop_hover {
                 let radius = corner_radii(style.border_radius.unwrap_or(0.0));
-                self.insert_primitive(visual_quad(
-                    &visual_context,
-                    240,
-                    bounds,
-                    VisualQuadStyle {
-                        background: Some(overlay.fill),
-                        border_color: Some(overlay.border),
-                        border_width: 2.0,
-                        corner_radius: radius,
-                    },
-                ));
+                self.insert_primitive(
+                    visual_quad(
+                        &visual_context,
+                        240,
+                        bounds,
+                        VisualQuadStyle {
+                            background: Some(overlay.fill),
+                            border_color: Some(overlay.border),
+                            border_width: 2.0,
+                            corner_radius: radius,
+                        },
+                    ),
+                    changes,
+                );
             }
         }
         if let Some(built) = custom_paint {
             // The node's own overflow clip cuts its content, not its own
             // appearance: a painted shadow must survive `overflow: hidden`.
-            let paint_clips: Arc<[ClipRegion]> = match clip_path_region(style, bounds, transform) {
-                Some(region) => {
-                    let mut chain = parent_clips.to_vec();
-                    chain.push(region);
-                    chain.into()
-                }
-                None => Arc::clone(&parent_clips),
-            };
-            self.emit_custom_paint(&node, &built, transform, &paint_clips, opacity, node_order);
+            let paint_clips: Arc<[ClipRegion]> =
+                match clip_path_region(style, bounds, AffineTransform::IDENTITY) {
+                    Some(region) => {
+                        let mut chain = parent_clips.to_vec();
+                        chain.push(region);
+                        chain.into()
+                    }
+                    None => Arc::clone(&parent_clips),
+                };
+            self.emit_custom_paint(&node, &built, &paint_clips, opacity, node_order, changes);
         }
     }
 
@@ -727,7 +736,6 @@ impl UiScene {
         node: &ExtractedNode,
         paint: &nana_ui_runtime::scene_contract::WidgetPaintOutput,
         page_origin: [f32; 2],
-        transform: AffineTransform,
         clips: &Arc<[ClipRegion]>,
         parent_clips: &Arc<[ClipRegion]>,
         content_clips: &Arc<[ClipRegion]>,
@@ -735,6 +743,7 @@ impl UiScene {
         overlay_visual_z: i32,
         overlay_visual_opacity: f32,
         node_order: usize,
+        changes: &mut DeltaChanges,
     ) {
         use nana_ui_runtime::scene_contract::{
             WidgetBatchColors, WidgetFloatingOverlayKind, WidgetGlyph, WidgetPaintOp,
@@ -747,22 +756,19 @@ impl UiScene {
         let resolve_placement = |tagged: &WidgetTaggedOp,
                                  force_parent_clips: bool|
          -> (AffineTransform, Arc<[ClipRegion]>, i32, f32) {
-            let (clip_transform, base_clips, mut op_z, base_opacity) = if tagged.in_floating_overlay
-            {
+            let (base_clips, mut op_z, base_opacity) = if tagged.in_floating_overlay {
                 match floating_kind {
                     Some(WidgetFloatingOverlayKind::TriggeredSurface) => (
-                        AffineTransform::IDENTITY,
                         Arc::from([]),
                         overlay_visual_z,
                         overlay_visual_opacity.clamp(0.0, 1.0),
                     ),
                     Some(WidgetFloatingOverlayKind::AttachedPopup) => (
-                        transform,
                         Arc::clone(parent_clips),
                         overlay_visual_z,
                         (node_local_opacity * overlay_visual_opacity).clamp(0.0, 1.0),
                     ),
-                    None => (transform, Arc::clone(parent_clips), node.z_index, opacity),
+                    None => (Arc::clone(parent_clips), node.z_index, opacity),
                 }
             } else {
                 let base = if tagged.use_content_clip {
@@ -776,7 +782,7 @@ impl UiScene {
                 if let Some(min_z) = tagged.min_z_index {
                     z = z.max(min_z);
                 }
-                (transform, Arc::clone(base), z, opacity)
+                (Arc::clone(base), z, opacity)
             };
             if tagged.in_floating_overlay && (tagged.z_offset != 0 || tagged.min_z_index.is_some())
             {
@@ -788,24 +794,26 @@ impl UiScene {
             let op_clips = if tagged.extra_clip.is_some() || tagged.rounded_extra_clip.is_some() {
                 let mut chain = base_clips.to_vec();
                 if let Some(extra) = tagged.extra_clip {
-                    chain.push(ClipRegion::axis_aligned(scene_rect(extra), clip_transform));
+                    chain.push(ClipRegion::axis_aligned(
+                        scene_rect(extra),
+                        AffineTransform::IDENTITY,
+                    ));
                 }
                 if let Some((clip, radius)) = tagged.rounded_extra_clip {
-                    chain.push(ClipRegion {
-                        bounds: scene_rect(clip),
-                        transform: clip_transform,
-                        corner_radius: radius,
-                        polygon_clip: None,
-                    });
+                    chain.push(ClipRegion::rounded(
+                        scene_rect(clip),
+                        AffineTransform::IDENTITY,
+                        radius,
+                    ));
                 }
                 chain.into()
             } else {
                 base_clips
             };
             let op_transform = if let Some([tx, ty]) = tagged.local_translation {
-                clip_transform.then(AffineTransform::from_matrix([1.0, 0.0, 0.0, 1.0, tx, ty]))
+                AffineTransform::from_matrix([1.0, 0.0, 0.0, 1.0, tx, ty])
             } else {
-                clip_transform
+                AffineTransform::IDENTITY
             };
             let op_opacity = if (tagged.opacity_multiplier - 1.0).abs() > f32::EPSILON {
                 (base_opacity * tagged.opacity_multiplier).clamp(0.0, 1.0)
@@ -871,7 +879,7 @@ impl UiScene {
                             }
                         }
                     }
-                    self.insert_primitive(primitive);
+                    self.insert_primitive(primitive, changes);
                 }
                 WidgetPaintOp::QuadBatch(batch) => {
                     if batch.rects.is_empty() {
@@ -912,7 +920,7 @@ impl UiScene {
                                     *background = Some(selection_paint);
                                 }
                             }
-                            self.insert_primitive(primitive);
+                            self.insert_primitive(primitive, changes);
                         }
                         WidgetBatchColors::None => {
                             let visual_context = VisualPrimitiveContext {
@@ -923,17 +931,20 @@ impl UiScene {
                                 z_index,
                                 document_order: node_order,
                             };
-                            self.insert_primitive(visual_quad_batch(
-                                &visual_context,
-                                slot,
-                                batch.rects.iter().copied().map(scene_rect),
-                                VisualQuadStyle {
-                                    background: None,
-                                    border_color: batch.border.map(|(color, _)| color),
-                                    border_width: batch.border.map_or(0.0, |(_, width)| width),
-                                    corner_radius: batch.corner_radius,
-                                },
-                            ));
+                            self.insert_primitive(
+                                visual_quad_batch(
+                                    &visual_context,
+                                    slot,
+                                    batch.rects.iter().copied().map(scene_rect),
+                                    VisualQuadStyle {
+                                        background: None,
+                                        border_color: batch.border.map(|(color, _)| color),
+                                        border_width: batch.border.map_or(0.0, |(_, width)| width),
+                                        corner_radius: batch.corner_radius,
+                                    },
+                                ),
+                                changes,
+                            );
                         }
                         WidgetBatchColors::PerQuad(colors) => {
                             let visual_context = VisualPrimitiveContext {
@@ -944,22 +955,25 @@ impl UiScene {
                                 z_index,
                                 document_order: node_order,
                             };
-                            self.insert_primitive(visual_quad_color_batch(
-                                &visual_context,
-                                slot,
-                                batch
-                                    .rects
-                                    .iter()
-                                    .copied()
-                                    .map(scene_rect)
-                                    .zip(colors.iter().copied()),
-                                VisualQuadStyle {
-                                    background: None,
-                                    border_color: batch.border.map(|(color, _)| color),
-                                    border_width: batch.border.map_or(0.0, |(_, width)| width),
-                                    corner_radius: batch.corner_radius,
-                                },
-                            ));
+                            self.insert_primitive(
+                                visual_quad_color_batch(
+                                    &visual_context,
+                                    slot,
+                                    batch
+                                        .rects
+                                        .iter()
+                                        .copied()
+                                        .map(scene_rect)
+                                        .zip(colors.iter().copied()),
+                                    VisualQuadStyle {
+                                        background: None,
+                                        border_color: batch.border.map(|(color, _)| color),
+                                        border_width: batch.border.map_or(0.0, |(_, width)| width),
+                                        corner_radius: batch.corner_radius,
+                                    },
+                                ),
+                                changes,
+                            );
                         }
                     }
                 }
@@ -979,16 +993,19 @@ impl UiScene {
                         z_index,
                         document_order: node_order,
                     };
-                    self.insert_primitive(batch_primitive(
-                        &visual_context,
-                        slot,
-                        rects.iter().copied().map(scene_rect).collect(),
-                        |bounds| ScenePrimitiveKind::IconBatch {
-                            bounds,
-                            icon: *icon,
-                            color: *color,
-                        },
-                    ));
+                    self.insert_primitive(
+                        batch_primitive(
+                            &visual_context,
+                            slot,
+                            rects.iter().copied().map(scene_rect).collect(),
+                            |bounds| ScenePrimitiveKind::IconBatch {
+                                bounds,
+                                icon: *icon,
+                                color: *color,
+                            },
+                        ),
+                        changes,
+                    );
                 }
                 WidgetPaintOp::Text(text) => {
                     let (op_transform, mut op_clips, z_index, op_opacity) =
@@ -1095,93 +1112,98 @@ impl UiScene {
                     if text.force_horizontal_writing {
                         opentype.writing_mode = nana_ui_core::WritingModeSpec::HorizontalTb;
                     }
-                    self.insert_primitive(ScenePrimitive {
-                        id: PrimitiveId { node: id, slot },
-                        node: id,
-                        bounds: text_bounds,
-                        transform: op_transform,
-                        clips: op_clips,
-                        opacity: op_opacity,
-                        z_index,
-                        document_order: node_order,
-                        kind: ScenePrimitiveKind::Text {
-                            content: text.content.clone(),
-                            color: super::slot_color(paint_color, fallback_color),
-                            size: text.font_size,
-                            weight: text.font_weight,
-                            family: (!unstyled)
-                                .then(|| node.style.font_family.as_deref().map(str::to_owned))
-                                .flatten(),
-                            line_height: text.line_height.unwrap_or_else(|| {
-                                (!unstyled).then_some(node.style.line_height).flatten()
-                            }),
-                            letter_spacing: if unstyled {
-                                0.0
-                            } else {
-                                node.style.letter_spacing
+                    self.insert_primitive(
+                        ScenePrimitive {
+                            id: PrimitiveId { node: id, slot },
+                            node: id,
+                            bounds: text_bounds,
+                            transform: op_transform,
+                            clips: op_clips,
+                            opacity: op_opacity,
+                            z_index,
+                            document_order: node_order,
+                            kind: ScenePrimitiveKind::Text {
+                                content: text.content.clone(),
+                                color: super::slot_color(paint_color, fallback_color),
+                                size: text.font_size,
+                                weight: text.font_weight,
+                                family: (!unstyled)
+                                    .then(|| node.style.font_family.as_deref().map(str::to_owned))
+                                    .flatten(),
+                                line_height: text.line_height.unwrap_or_else(|| {
+                                    (!unstyled).then_some(node.style.line_height).flatten()
+                                }),
+                                letter_spacing: if unstyled {
+                                    0.0
+                                } else {
+                                    node.style.letter_spacing
+                                },
+                                wrap: text.wrap,
+                                ellipsis: text.ellipsis,
+                                max_lines: text.max_lines.and_then(|n| u16::try_from(n).ok()),
+                                shaping: if text.advanced_shaping || node.editable {
+                                    TextShaping::Advanced
+                                } else {
+                                    TextShaping::Auto
+                                },
+                                horizontal_alignment: text.horizontal_alignment,
+                                vertical_alignment: text.vertical_alignment,
+                                spans,
+                                text_shadow: if unstyled_decor {
+                                    None
+                                } else {
+                                    node.source_style.layout.paint.primary_text_shadow()
+                                },
+                                underline: if unstyled_decor {
+                                    false
+                                } else {
+                                    text.underline.unwrap_or_else(|| {
+                                        node.source_style
+                                            .layout
+                                            .text_ext
+                                            .text_decoration
+                                            .is_some_and(|d| d.underline)
+                                    })
+                                },
+                                line_through: if unstyled_decor {
+                                    false
+                                } else {
+                                    text.line_through.unwrap_or_else(|| {
+                                        node.source_style
+                                            .layout
+                                            .text_ext
+                                            .text_decoration
+                                            .is_some_and(|d| d.line_through)
+                                    })
+                                },
+                                font_features,
+                                italic: if unstyled_decor {
+                                    false
+                                } else {
+                                    text.italic.unwrap_or(node.style.italic)
+                                },
+                                wrap_break: if unstyled_decor {
+                                    nana_ui_core::TextWrapBreak::Word
+                                } else {
+                                    node.source_style.layout.text_wrap_break()
+                                },
+                                opentype,
+                                layout: retained.cloned(),
+                                rich: advanced_content
+                                    .then(|| {
+                                        crate::scene::SceneRichPaint::from_base(
+                                            crate::scene::css_text_effects(
+                                                &node.source_style.layout,
+                                            ),
+                                            node.rich_text.as_ref(),
+                                        )
+                                    })
+                                    .flatten(),
+                                presentation: None,
                             },
-                            wrap: text.wrap,
-                            ellipsis: text.ellipsis,
-                            max_lines: text.max_lines.and_then(|n| u16::try_from(n).ok()),
-                            shaping: if text.advanced_shaping || node.editable {
-                                TextShaping::Advanced
-                            } else {
-                                TextShaping::Auto
-                            },
-                            horizontal_alignment: text.horizontal_alignment,
-                            vertical_alignment: text.vertical_alignment,
-                            spans,
-                            text_shadow: if unstyled_decor {
-                                None
-                            } else {
-                                node.source_style.layout.paint.primary_text_shadow()
-                            },
-                            underline: if unstyled_decor {
-                                false
-                            } else {
-                                text.underline.unwrap_or_else(|| {
-                                    node.source_style
-                                        .layout
-                                        .text_ext
-                                        .text_decoration
-                                        .is_some_and(|d| d.underline)
-                                })
-                            },
-                            line_through: if unstyled_decor {
-                                false
-                            } else {
-                                text.line_through.unwrap_or_else(|| {
-                                    node.source_style
-                                        .layout
-                                        .text_ext
-                                        .text_decoration
-                                        .is_some_and(|d| d.line_through)
-                                })
-                            },
-                            font_features,
-                            italic: if unstyled_decor {
-                                false
-                            } else {
-                                text.italic.unwrap_or(node.style.italic)
-                            },
-                            wrap_break: if unstyled_decor {
-                                nana_ui_core::TextWrapBreak::Word
-                            } else {
-                                node.source_style.layout.text_wrap_break()
-                            },
-                            opentype,
-                            layout: retained.cloned(),
-                            rich: advanced_content
-                                .then(|| {
-                                    crate::scene::SceneRichPaint::from_base(
-                                        crate::scene::css_text_effects(&node.source_style.layout),
-                                        node.rich_text.as_ref(),
-                                    )
-                                })
-                                .flatten(),
-                            presentation: None,
                         },
-                    });
+                        changes,
+                    );
                 }
                 WidgetPaintOp::FocusRing {
                     bounds: ring_bounds,
@@ -1205,16 +1227,23 @@ impl UiScene {
                         z_index,
                         document_order: node_order,
                     };
-                    self.insert_primitive(visual_quad_with_paint(
-                        &visual_context,
-                        slot,
-                        ring_rect,
-                        ring_style,
-                        None,
-                        matching_paint_color(node.style.paint_colors.color, Some(*color)).or_else(
-                            || matching_paint_color(node.style.paint_colors.border, Some(*color)),
+                    self.insert_primitive(
+                        visual_quad_with_paint(
+                            &visual_context,
+                            slot,
+                            ring_rect,
+                            ring_style,
+                            None,
+                            matching_paint_color(node.style.paint_colors.color, Some(*color))
+                                .or_else(|| {
+                                    matching_paint_color(
+                                        node.style.paint_colors.border,
+                                        Some(*color),
+                                    )
+                                }),
                         ),
-                    ));
+                        changes,
+                    );
                 }
                 WidgetPaintOp::Icon(icon) => {
                     let (op_transform, op_clips, z_index, op_opacity) =
@@ -1248,17 +1277,20 @@ impl UiScene {
                             ScenePrimitiveKind::Spinner { phase, color }
                         }
                     };
-                    self.insert_primitive(ScenePrimitive {
-                        id: PrimitiveId { node: id, slot },
-                        node: id,
-                        bounds: icon_bounds,
-                        transform: op_transform,
-                        clips: op_clips,
-                        opacity: op_opacity,
-                        z_index,
-                        document_order: node_order,
-                        kind,
-                    });
+                    self.insert_primitive(
+                        ScenePrimitive {
+                            id: PrimitiveId { node: id, slot },
+                            node: id,
+                            bounds: icon_bounds,
+                            transform: op_transform,
+                            clips: op_clips,
+                            opacity: op_opacity,
+                            z_index,
+                            document_order: node_order,
+                            kind,
+                        },
+                        changes,
+                    );
                 }
                 WidgetPaintOp::Image(image) => {
                     if image.source.is_empty() {
@@ -1266,27 +1298,30 @@ impl UiScene {
                     }
                     let (op_transform, op_clips, z_index, op_opacity) =
                         resolve_placement(tagged, false);
-                    self.insert_primitive(ScenePrimitive {
-                        id: PrimitiveId { node: id, slot },
-                        node: id,
-                        bounds: scene_rect(image.bounds),
-                        transform: op_transform,
-                        clips: op_clips,
-                        opacity: op_opacity * image.opacity,
-                        z_index,
-                        document_order: node_order,
-                        kind: ScenePrimitiveKind::Custom {
-                            node: CustomRenderNode::new(
-                                HOST_TEXTURE_RENDERER,
-                                Arc::clone(&image.source),
-                                0,
-                            )
-                            .with_fit(image.fit)
-                            .with_sampling(image.sampling),
-                            mask: None,
-                            corner_radius: image.corner_radius,
+                    self.insert_primitive(
+                        ScenePrimitive {
+                            id: PrimitiveId { node: id, slot },
+                            node: id,
+                            bounds: scene_rect(image.bounds),
+                            transform: op_transform,
+                            clips: op_clips,
+                            opacity: op_opacity * image.opacity,
+                            z_index,
+                            document_order: node_order,
+                            kind: ScenePrimitiveKind::Custom {
+                                node: CustomRenderNode::new(
+                                    HOST_TEXTURE_RENDERER,
+                                    Arc::clone(&image.source),
+                                    0,
+                                )
+                                .with_fit(image.fit)
+                                .with_sampling(image.sampling),
+                                mask: None,
+                                corner_radius: image.corner_radius,
+                            },
                         },
-                    });
+                        changes,
+                    );
                 }
                 WidgetPaintOp::Stroke(stroke) => {
                     if stroke.points.len() < 2 {
@@ -1357,7 +1392,7 @@ impl UiScene {
                             }));
                         }
                     }
-                    self.insert_primitive(primitive);
+                    self.insert_primitive(primitive, changes);
                 }
                 WidgetPaintOp::Vector { bounds, recording } => {
                     vectors.push((tagged.slot, *bounds, Arc::clone(recording)));
@@ -1373,21 +1408,24 @@ impl UiScene {
                     {
                         self.gpu_payload_live.insert(id, until);
                     }
-                    self.insert_primitive(ScenePrimitive {
-                        id: PrimitiveId { node: id, slot },
-                        node: id,
-                        bounds: scene_rect(*bounds),
-                        transform: op_transform,
-                        clips: op_clips,
-                        opacity: op_opacity,
-                        z_index,
-                        document_order: node_order,
-                        kind: ScenePrimitiveKind::Custom {
-                            node: custom.clone(),
-                            mask: node.source_style.layout.paint.mask.clone(),
-                            corner_radius: [0.0; 4],
+                    self.insert_primitive(
+                        ScenePrimitive {
+                            id: PrimitiveId { node: id, slot },
+                            node: id,
+                            bounds: scene_rect(*bounds),
+                            transform: op_transform,
+                            clips: op_clips,
+                            opacity: op_opacity,
+                            z_index,
+                            document_order: node_order,
+                            kind: ScenePrimitiveKind::Custom {
+                                node: custom.clone(),
+                                mask: node.source_style.layout.paint.mask.clone(),
+                                corner_radius: [0.0; 4],
+                            },
                         },
-                    });
+                        changes,
+                    );
                 }
             }
         }
@@ -1396,7 +1434,26 @@ impl UiScene {
                 self.widget_vector_paint.remove(&id);
             }
         } else {
-            self.emit_widget_vector_paint(node, &vectors, transform, clips, opacity, node_order);
+            self.emit_widget_vector_paint(node, &vectors, clips, opacity, node_order, changes);
         }
     }
+}
+
+fn invert_affine(transform: AffineTransform) -> Option<AffineTransform> {
+    if transform.is_projective() {
+        return None;
+    }
+    let [a, b, c, d, e, f] = transform.0;
+    let det = a * d - b * c;
+    if !det.is_finite() || det.abs() < 1e-8 {
+        return None;
+    }
+    Some(AffineTransform::from_matrix([
+        d / det,
+        -b / det,
+        -c / det,
+        a / det,
+        (c * f - d * e) / det,
+        (b * e - a * f) / det,
+    ]))
 }

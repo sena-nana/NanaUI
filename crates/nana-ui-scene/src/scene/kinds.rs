@@ -430,9 +430,12 @@ pub struct ScenePrimitive {
     pub id: PrimitiveId,
     pub node: StableNodeId,
     pub bounds: SceneRect,
+    /// Node-local extra transform (default [`AffineTransform::IDENTITY`]).
+    /// Composed after the node's world transform in [`UiScene::draw_primitive`].
     pub transform: AffineTransform,
-    /// Ancestor clip chain, shared: every primitive of a node, and every node
-    /// under the same clipping ancestors, points at one allocation.
+    /// Ancestor clip chain followed by the primitive's own local clips.
+    /// The shared prefix points at the ancestor allocation; own clips carry
+    /// node-local transforms and are placed in [`UiScene::draw_primitive`].
     pub clips: Arc<[ClipRegion]>,
     /// Paint opacity excluding ancestor opacity groups.
     pub opacity: f32,

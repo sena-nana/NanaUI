@@ -1,37 +1,18 @@
 //! Shared projection attributes. Geometry is retained across scroll updates.
 use super::*;
 
-#[derive(Debug, Clone)]
-pub(super) struct DrawAttributes {
-    pub(super) delta: AffineTransform,
-    /// The node's projection its primitives were built against, and the
-    /// current one, where they differ: a transform built as the former is
-    /// drawn as the latter itself, not rebased through an inverse.
-    pub(super) rebased: Option<(AffineTransform, AffineTransform)>,
-    pub(super) parent_clips: Arc<[ClipRegion]>,
-    /// Where the node's geometry is drawn from ([`UiScene::paint_origin`]).
-    pub(super) origin: [f32; 2],
-}
-
-impl DrawAttributes {
-    /// `transform`, a primitive's or its own clip's as built, as it is
-    /// drawn now. One built as the node's projection is drawn as the
-    /// current projection: `current · inverse(base) · base` rounds an ulp
-    /// or so off `current`, which turns a pure translation -- what a painter
-    /// snaps to the grid -- into a near-identity scale once an ancestor
-    /// stops turning. Anything else (a painter's local transform on top) is
-    /// rebased by the delta.
-    pub(super) fn rebase(&self, transform: AffineTransform) -> AffineTransform {
-        match self.rebased {
-            Some((base, current)) if transform == base => current,
-            _ => self.delta.then(transform),
-        }
+pub(super) fn compose_world_local(
+    world: AffineTransform,
+    local: AffineTransform,
+) -> AffineTransform {
+    if local == AffineTransform::IDENTITY {
+        world
+    } else if world == AffineTransform::IDENTITY {
+        local
+    } else {
+        world.then(local)
     }
 }
-
-/// What a placed clip chain was put together from.
-#[allow(dead_code)]
-pub(super) type PlacedClipStamp = (u64, u64, u64);
 
 /// A retained primitive with the current inherited transform and clip chain.
 /// Dereferencing exposes its immutable geometry; no geometry is regenerated.
@@ -90,179 +71,55 @@ impl SceneDraw<'_> {
             .then(AffineTransform::from_matrix([1.0, 0.0, 0.0, 1.0, x, y]))
     }
 }
-/// Whether two draws are the same transform for rebasing purposes.
-///
-/// Bitwise equality is the fast path. Pure translations have unit determinant,
-/// so they never amplify rounding error through [`inverse`], and smooth
-/// scrolling routinely produces real sub-pixel offsets smaller than `0.05` px
-/// that must stay in sync with `VisibilityIndex::translate_subtree`; for pure
-/// translations, only exact equality counts as the same transform.
-///
-/// For non-translation transforms (rotations, scales, projective matrices), a
-/// chain recomputed after an epoch bump can miss bitwise equality by a
-/// fraction of a pixel at window scale; treating that as a real move feeds it
-/// through [`inverse`] and the visibility audit then aborts on the amplified
-/// bound. A few hundredths of a pixel is not a move a cull can act on. A
-/// degree of rotation, or a pixel of translation, still is.
-pub(super) fn same_drawn_transform(current: AffineTransform, base: AffineTransform) -> bool {
-    if current == base {
-        return true;
-    }
-    let is_pure_translation =
-        |t: AffineTransform| t.0[..4] == [1.0, 0.0, 0.0, 1.0] && t.1 == [0.0, 0.0];
-    if is_pure_translation(current) && is_pure_translation(base) {
-        return false;
-    }
-    let close = |a: f32, b: f32, tol: f32| a.is_finite() && b.is_finite() && (a - b).abs() <= tol;
-    current
-        .0
-        .iter()
-        .zip(base.0)
-        .take(4)
-        .all(|(a, b)| close(*a, b, 1e-4))
-        && close(current.0[4], base.0[4], 0.05)
-        && close(current.0[5], base.0[5], 0.05)
-        && close(current.1[0], base.1[0], 1e-5)
-        && close(current.1[1], base.1[1], 1e-5)
-}
 
-pub(super) fn inverse(transform: AffineTransform) -> Option<AffineTransform> {
-    if transform.is_projective() {
-        return None;
-    }
-    let [a, b, c, d, e, f] = transform.0;
-    let det = a * d - b * c;
-    if !det.is_finite() || det.abs() < 1e-8 {
-        return None;
-    }
-    Some(AffineTransform::from_matrix([
-        d / det,
-        -b / det,
-        -c / det,
-        a / det,
-        (c * f - d * e) / det,
-        (b * e - a * f) / det,
-    ]))
-}
 impl UiScene {
     /// Current projected node bounds, including ancestor scrolling. Unknown
     /// projective bounds return `None`, requiring conservative composition.
     pub fn draw_node_bounds(&self, id: StableNodeId) -> Option<SceneRect> {
-        let node = self.nodes.get(&id)?;
-        let tables = self.derived_projection();
-        let (parent, _, _, ctx_3d) = tables
-            .draw_parent_state(id)
-            .cloned()
-            .unwrap_or_else(|| self.draw_ancestor_state(node));
-        let transform = parent.then(self.resolved_local_transform(
-            node,
-            ctx_3d.blocks_3d,
-            ctx_3d.parent_perspective,
-        ));
+        let transform = self.derived_projection().node_world_transform(id)?;
         super::visibility::transform(self.node_bounds(id)?, transform)
     }
 
     /// [`Self::draw_node_bounds`] of `rect`, given in `id`'s layout space
     /// ([`Self::node_bounds`]): any rectangle of its record or primitives.
     pub fn draw_node_rect(&self, id: StableNodeId, rect: SceneRect) -> Option<SceneRect> {
-        let node = self.nodes.get(&id)?;
-        let tables = self.derived_projection();
-        let (parent, _, _, ctx_3d) = tables
-            .draw_parent_state(id)
-            .cloned()
-            .unwrap_or_else(|| self.draw_ancestor_state(node));
-        let transform = parent.then(self.resolved_local_transform(
-            node,
-            ctx_3d.blocks_3d,
-            ctx_3d.parent_perspective,
-        ));
+        let transform = self.derived_projection().node_world_transform(id)?;
         super::visibility::transform(rect, transform)
     }
 
-    /// [`Self::node_projection`] of the primitive's node, except for a
-    /// triggered menu surface: it is viewport-fixed like the content it wraps,
-    /// so nothing its trigger inherits moves or cuts it. Only the menu's own
-    /// presentation moves it, with its items ([`Self::hanging_transform`]).
-    fn primitive_projection(&self, primitive: &ScenePrimitive) -> Option<NodeProjection> {
-        if super::is_triggered_overlay_surface(primitive.id) {
+    pub fn draw_primitive(&self, id: PrimitiveId) -> Option<SceneDraw<'_>> {
+        let (primitive, revision, inherited_clips) = self.primitive_placed_at(id)?;
+        let paint_opacity = self.compositor_primitive_opacity(primitive);
+        let tables = self.derived_projection();
+        let (origin, world, parent_clips) = if super::is_triggered_overlay_surface(primitive.id) {
             if !self.nodes.contains_key(&primitive.node) {
                 return None;
             }
-            return Some(
-                self.hanging_transform(primitive.node)
-                    .map_or(NodeProjection::Retained, NodeProjection::Moved),
-            );
-        }
-        self.node_projection(primitive.node)
-    }
-
-    /// How a retained primitive's own transform and clips relate to the current
-    /// frame. `None` when the node behind them is gone, which is the one case
-    /// [`Self::draw_primitive`] reports as a missing draw.
-    fn node_projection(&self, node: StableNodeId) -> Option<NodeProjection> {
-        let Some(&(epoch, _, parent_clip_count)) = self.projections.get(&node) else {
-            return Some(NodeProjection::Retained);
-        };
-        if epoch == self.epochs.attribute {
-            return Some(NodeProjection::Retained);
-        }
-        let attributes = self.derived_projection().draw_attributes(node)?.clone();
-        Some(NodeProjection::Rebased {
-            attributes,
-            parent_clip_count,
-        })
-    }
-
-    pub fn draw_primitive(&self, id: PrimitiveId) -> Option<SceneDraw<'_>> {
-        let (primitive, revision, built_at, own_from) = self.primitive_placed_at(id)?;
-        let paint_opacity = self.compositor_primitive_opacity(primitive);
-        // The clips a primitive inherits are on the page; the ones it was
-        // cut with by its own node are in the node's coordinates, after them.
-        let (origin, transform, clips) = match self.primitive_projection(primitive)? {
-            // Nothing it inherits has changed since it was built, a move
-            // among them: it stands where it was built.
-            NodeProjection::Retained => (
-                {
-                    debug_assert_eq!(
-                        built_at.map(f32::to_bits),
-                        self.paint_origin_of(primitive.node).map(f32::to_bits),
-                        "{id:?} moved without a new projection"
-                    );
-                    built_at
-                },
-                primitive.transform,
-                self.placed_own_clips(
-                    primitive,
-                    revision,
-                    &primitive.clips,
-                    own_from,
-                    own_from,
-                    None,
-                    built_at,
-                ),
-            ),
-            NodeProjection::Moved(delta) => (
+            (
                 self.paint_origin_of(primitive.node),
-                delta.then(primitive.transform),
-                Arc::clone(&primitive.clips),
-            ),
-            NodeProjection::Rebased {
-                attributes,
-                parent_clip_count,
-            } => (
-                attributes.origin,
-                attributes.rebase(primitive.transform),
-                self.placed_own_clips(
-                    primitive,
-                    revision,
-                    &attributes.parent_clips,
-                    attributes.parent_clips.len(),
-                    parent_clip_count.min(primitive.clips.len()),
-                    Some(&attributes),
-                    attributes.origin,
-                ),
-            ),
+                tables
+                    .hanging_transform(primitive.node)
+                    .unwrap_or(AffineTransform::IDENTITY),
+                tables.empty_clips(),
+            )
+        } else {
+            let idx = tables.node_idx(primitive.node)?;
+            (
+                tables.paint_origins[idx],
+                tables.node_world_transforms[idx],
+                &tables.draw_parent_states[idx].2,
+            )
         };
+        let transform = compose_world_local(world, primitive.transform);
+        let clips = self.placed_own_clips(
+            primitive,
+            revision,
+            parent_clips,
+            inherited_clips,
+            world,
+            origin,
+            &tables,
+        );
         Some(SceneDraw {
             primitive,
             origin,
@@ -273,43 +130,40 @@ impl UiScene {
         })
     }
 
-    /// `primitive`'s clip chain as drawn: the first `kept` clips of
-    /// `inherited` (on the page), then its own clips from `own_from` on,
-    /// rebased by `rebase` ([`DrawAttributes::rebase`], none when they are
-    /// current) and put at `origin`. Most primitives have none of
-    /// their own, and the inherited list is the one the ancestor walk
-    /// already holds; a chain that has to be put together is kept until the
-    /// scene or the projection changes.
+    /// `primitive`'s clip chain as drawn: `parent_clips` (already on the page),
+    /// followed by its own clips from `own_from` on composed forward through
+    /// `world` and put at `origin`.
     #[allow(clippy::too_many_arguments)]
     fn placed_own_clips(
         &self,
         primitive: &ScenePrimitive,
-        _revision: u64,
-        inherited: &Arc<[ClipRegion]>,
-        kept: usize,
+        revision: u64,
+        parent_clips: &Arc<[ClipRegion]>,
         own_from: usize,
-        rebase: Option<&DrawAttributes>,
+        world: AffineTransform,
         origin: [f32; 2],
+        tables: &super::derived::SceneProjectionTables,
     ) -> Arc<[ClipRegion]> {
+        let own_from = own_from.min(primitive.clips.len());
         let own = &primitive.clips[own_from..];
-        if own.is_empty() && kept == inherited.len() {
-            return Arc::clone(inherited);
+        if own.is_empty() {
+            return Arc::clone(parent_clips);
         }
-        let rebase = rebase.filter(|attributes| {
-            attributes.delta != AffineTransform::IDENTITY || attributes.rebased.is_some()
-        });
-        let identity = rebase.is_none();
-        if origin == [0.0, 0.0] && identity && Arc::ptr_eq(inherited, &primitive.clips) {
-            return Arc::clone(&primitive.clips);
-        }
-        if let Some(clips) = self.derived_projection().placed_clips.get(&primitive.id) {
+        if let Some((stored_build, clips)) = tables.placed_clips.get(&primitive.id)
+            && *stored_build == revision
+        {
             return Arc::clone(clips);
         }
-        let mut clips = inherited[..kept].to_vec();
+        if origin == [0.0, 0.0]
+            && world == AffineTransform::IDENTITY
+            && own_from == parent_clips.len()
+            && primitive.clips[..own_from] == parent_clips[..]
+        {
+            return Arc::clone(&primitive.clips);
+        }
+        let mut clips = parent_clips.to_vec();
         clips.extend(own.iter().cloned().map(|mut clip| {
-            if let Some(rebase) = rebase {
-                clip.transform = rebase.rebase(clip.transform);
-            }
+            clip.transform = compose_world_local(world, clip.transform);
             clip.bounds = super::offset_rect(clip.bounds, origin);
             clip
         }));
@@ -318,32 +172,20 @@ impl UiScene {
 
     /// [`Self::draw_primitive`]'s transform alone, for a primitive already in
     /// hand.
-    ///
-    /// The visibility index wants only this. Going through `draw_primitive` for
-    /// it also built the rebased clip list — two allocations per primitive —
-    /// and resolved a compositor paint opacity, and the index reads neither;
-    /// on a frame that rebuilds the index that was the whole scene's worth of
-    /// work thrown away.
     pub(super) fn draw_transform(&self, primitive: &ScenePrimitive) -> Option<AffineTransform> {
-        Some(match self.primitive_projection(primitive)? {
-            NodeProjection::Retained => primitive.transform,
-            NodeProjection::Moved(delta) => delta.then(primitive.transform),
-            NodeProjection::Rebased { attributes, .. } => attributes.rebase(primitive.transform),
-        })
+        let tables = self.derived_projection();
+        let world = if super::is_triggered_overlay_surface(primitive.id) {
+            if !self.nodes.contains_key(&primitive.node) {
+                return None;
+            }
+            tables
+                .hanging_transform(primitive.node)
+                .unwrap_or(AffineTransform::IDENTITY)
+        } else {
+            tables.node_world_transform(primitive.node)?
+        };
+        Some(compose_world_local(world, primitive.transform))
     }
-}
-
-enum NodeProjection {
-    /// The retained transform and clips are already current.
-    Retained,
-    /// The retained clips are current; the transform moves by this delta.
-    Moved(AffineTransform),
-    /// Rebase them by `attributes.delta`, keeping `parent_clip_count` inherited
-    /// clips from the projection they were retained against.
-    Rebased {
-        attributes: DrawAttributes,
-        parent_clip_count: usize,
-    },
 }
 
 #[cfg(test)]
@@ -541,7 +383,7 @@ mod tests {
     }
 
     #[test]
-    fn only_unadjustable_descendants_rebuild_when_the_ancestor_moves_or_scrolls() {
+    fn projective_and_singular_descendants_stay_retained_when_ancestor_moves_or_scrolls() {
         for projective in [false, true] {
             let mut parent = node(1, None, &[2, 3]);
             Arc::make_mut(&mut parent.source_style.layout)
@@ -570,7 +412,7 @@ mod tests {
             let primitive = scene.primitives().find(|p| p.node == id(2)).unwrap().id;
             let sibling_primitive = scene.primitives().find(|p| p.node == id(3)).unwrap().id;
             let retained = scene.primitive(sibling_primitive).unwrap().clone();
-            assert!(scene.unadjustable_projections.contains(&id(2)));
+            let retained_child = scene.primitive(primitive).unwrap().clone();
             let plan = scene.frame_plan().unwrap();
             scene
                 .visible_operations(SceneRect {
@@ -594,11 +436,11 @@ mod tests {
                     scene.draw_primitive(primitive).unwrap().transform,
                     fresh.draw_primitive(primitive).unwrap().transform
                 );
+                assert_eq!(scene.primitive(primitive).unwrap(), &retained_child);
                 assert_eq!(scene.primitive(sibling_primitive).unwrap(), &retained);
                 assert_eq!(
                     delta.stats.rebuilt_primitives,
                     scene.primitives_for_node(id(1)).count()
-                        + scene.primitives_for_node(id(2)).count()
                 );
                 assert!(Arc::ptr_eq(&plan, &scene.frame_plan().unwrap()));
                 let viewport = SceneRect {
@@ -612,14 +454,15 @@ mod tests {
                     fresh.visible_operations(viewport).unwrap()
                 );
             }
-            // A plain scroll also updates a singular child while keeping its
-            // invertible sibling on the retained translation path.
+            // A plain scroll also keeps both the singular/projective child and
+            // its sibling retained while updating draw transforms forward.
             parent.scroll_offset.y = 20.0;
             let delta = scene.apply_delta([parent.clone()], []);
+            assert_eq!(scene.primitive(primitive).unwrap(), &retained_child);
             assert_eq!(scene.primitive(sibling_primitive).unwrap(), &retained);
             assert_eq!(
                 delta.stats.rebuilt_primitives,
-                scene.primitives_for_node(id(1)).count() + scene.primitives_for_node(id(2)).count()
+                scene.primitives_for_node(id(1)).count()
             );
             let mut fresh = UiScene::new();
             fresh.apply_delta([parent, child, sibling], []);

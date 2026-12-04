@@ -224,7 +224,7 @@ fn an_overflowing_menu_paints_only_the_rows_it_shows_inside_its_border() {
                 shown += 1;
                 let cut = label.clips.last().expect("cut at the menu's border");
                 assert_eq!(placed(doc, select, cut.bounds), viewport);
-                assert!(cut.corner_radius > 0.0);
+                assert!(cut.corner_radius() > 0.0);
             }
         }
         assert!(shown > 0 && shown < menu.options.len());

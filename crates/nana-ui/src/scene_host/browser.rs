@@ -309,7 +309,7 @@ fn native_browser_geometry(
         },
     );
     for region in anchor.clips.iter() {
-        if region.polygon_clip.is_some() || region.corner_radius > 0.0 {
+        if region.is_complex() {
             return Some((bounds, clip, false));
         }
         clip = intersect(clip, translated_rect(region.bounds, region.transform)?);

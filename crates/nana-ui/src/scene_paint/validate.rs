@@ -543,7 +543,10 @@ mod tests {
         let mut saw_tracking = false;
         let mut saw_named_font = false;
         for primitive in scene.primitives() {
-            let [a, b, c, d, _, _] = primitive.transform.0;
+            let Some(draw) = scene.draw_primitive(primitive.id) else {
+                continue;
+            };
+            let [a, b, c, d, _, _] = draw.transform.0;
             if a != 1.0 || b != 0.0 || c != 0.0 || d != 1.0 {
                 saw_rotation = true;
             }

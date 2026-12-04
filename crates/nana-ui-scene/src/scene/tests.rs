@@ -349,29 +349,33 @@ fn stroke_visibility_uses_points_and_caps_beyond_the_nominal_node_box() {
         node: id(1),
         slot: 12,
     };
-    scene.insert_primitive(ScenePrimitive {
-        id: primitive,
-        node: id(1),
-        bounds: SceneRect {
-            x: 0.0,
-            y: 0.0,
-            width: 10.0,
-            height: 10.0,
+    let mut changes = delta::DeltaChanges::default();
+    scene.insert_primitive(
+        ScenePrimitive {
+            id: primitive,
+            node: id(1),
+            bounds: SceneRect {
+                x: 0.0,
+                y: 0.0,
+                width: 10.0,
+                height: 10.0,
+            },
+            transform: AffineTransform::IDENTITY,
+            clips: Arc::from([]),
+            opacity: 1.0,
+            z_index: 0,
+            document_order: 0,
+            kind: ScenePrimitiveKind::Stroke {
+                points: vec![[500.0, 500.0], [550.0, 550.0]],
+                width: 2.0,
+                widths: vec![20.0, 2.0],
+                color: [1.0; 4],
+                cap: StrokeCap::Square,
+                pattern: None,
+            },
         },
-        transform: AffineTransform::IDENTITY,
-        clips: Arc::from([]),
-        opacity: 1.0,
-        z_index: 0,
-        document_order: 0,
-        kind: ScenePrimitiveKind::Stroke {
-            points: vec![[500.0, 500.0], [550.0, 550.0]],
-            width: 2.0,
-            widths: vec![20.0, 2.0],
-            color: [1.0; 4],
-            cap: StrokeCap::Square,
-            pattern: None,
-        },
-    });
+        &mut changes,
+    );
     assert!(
         scene
             .visible_operations(SceneRect {
@@ -1365,16 +1369,24 @@ fn rotate_pivot_follows_transform_origin() {
     };
     let mut scene = UiScene::new();
     scene.apply_delta([centered, corner], []);
-    let center_tf = scene
+    let center_id = scene
         .primitives()
         .find(|primitive| primitive.node == id(1))
         .expect("center")
+        .id;
+    let center_tf = scene
+        .draw_primitive(center_id)
+        .expect("center draw")
         .transform
         .0;
-    let corner_tf = scene
+    let corner_id = scene
         .primitives()
         .find(|primitive| primitive.node == id(2))
         .expect("corner")
+        .id;
+    let corner_tf = scene
+        .draw_primitive(corner_id)
+        .expect("corner draw")
         .transform
         .0;
     assert_eq!(center_tf, rotate_90.around_center(0.0, 0.0, 20.0, 10.0));
@@ -1408,21 +1420,23 @@ fn perspective_rotate_y_stores_projective_on_the_primitive() {
     };
     let mut scene = UiScene::new();
     scene.apply_delta([card], []);
-    let primitive = scene
+    let primitive_id = scene
         .primitives()
         .find(|primitive| primitive.node == id(1))
-        .expect("card");
+        .expect("card")
+        .id;
+    let drawn = scene.draw_primitive(primitive_id).expect("card draw");
     assert!(
-        primitive.transform.is_projective(),
+        drawn.transform.is_projective(),
         "perspective+rotateY must not collapse to affine, persp={:?}",
-        primitive.transform.1
+        drawn.transform.1
     );
     let expected = mat
         .around_origin(0.0, 0.0, 100.0, 40.0)
         .planar_homography()
         .expect("homography");
-    assert_eq!(primitive.transform.0, expected.0);
-    assert_eq!(primitive.transform.1, expected.1);
+    assert_eq!(drawn.transform.0, expected.0);
+    assert_eq!(drawn.transform.1, expected.1);
 }
 
 #[test]
@@ -1463,11 +1477,15 @@ fn parent_preserve_3d_fail_closes_child_3d() {
     };
     let mut scene = UiScene::new();
     scene.apply_delta([parent, child], []);
-    let primitive = scene
+    let primitive_id = scene
         .primitives()
         .find(|primitive| primitive.node == id(2))
-        .expect("child");
-    assert_eq!(primitive.transform, AffineTransform::IDENTITY);
+        .expect("child")
+        .id;
+    assert_eq!(
+        scene.draw_primitive(primitive_id).expect("draw").transform,
+        AffineTransform::IDENTITY
+    );
 }
 
 #[test]
@@ -1537,31 +1555,37 @@ fn parent_perspective_and_origin_project_direct_child_only() {
     };
     let mut scene = UiScene::new();
     scene.apply_delta([parent, child, grandchild], []);
-    let child_prim = scene
+    let child_id = scene
         .primitives()
         .find(|primitive| primitive.node == id(2))
-        .expect("child");
+        .expect("child")
+        .id;
+    let child_draw = scene.draw_primitive(child_id).expect("child draw");
     let expected = nana_ui_core::PaintMat4::perspective(400.0)
         .unwrap()
         .around_origin(0.0, 0.0, 40.0, 120.0)
         .then(mat.around_origin(50.0, 50.0, 50.0, 50.0))
         .planar_homography()
         .expect("homography");
-    assert_eq!(child_prim.transform.0, expected.0);
-    assert_eq!(child_prim.transform.1, expected.1);
-    assert!(child_prim.transform.is_projective());
+    assert_eq!(child_draw.transform.0, expected.0);
+    assert_eq!(child_draw.transform.1, expected.1);
+    assert!(child_draw.transform.is_projective());
 
-    let grandchild_prim = scene
+    let grandchild_id = scene
         .primitives()
         .find(|primitive| primitive.node == id(3))
-        .expect("grandchild");
+        .expect("grandchild")
+        .id;
+    let grandchild_draw = scene
+        .draw_primitive(grandchild_id)
+        .expect("grandchild draw");
     let ortho_child = mat
         .around_origin(60.0, 60.0, 20.0, 20.0)
         .planar_homography()
         .expect("ortho");
     let expected_grandchild =
         AffineTransform(expected.0, expected.1).then(AffineTransform(ortho_child.0, ortho_child.1));
-    assert_eq!(grandchild_prim.transform, expected_grandchild);
+    assert_eq!(grandchild_draw.transform, expected_grandchild);
 }
 
 #[test]
@@ -1670,14 +1694,14 @@ fn rounded_overflow_clips_children_to_its_corners() {
         ),
         (10.0, 20.0, 60.0, 40.0)
     );
-    assert_eq!(clip.corner_radius, 12.0);
+    assert_eq!(clip.corner_radius(), 12.0);
     // A radius past half the short side rounds no further than the box can.
     assert_eq!(
-        clip_of(nana_ui_core::OverflowSpec::Hidden, 100.0).corner_radius,
+        clip_of(nana_ui_core::OverflowSpec::Hidden, 100.0).corner_radius(),
         20.0
     );
     assert_eq!(
-        clip_of(nana_ui_core::OverflowSpec::Visible, 12.0).corner_radius,
+        clip_of(nana_ui_core::OverflowSpec::Visible, 12.0).corner_radius(),
         0.0
     );
 }
@@ -1709,7 +1733,7 @@ fn rounded_overflow_leaves_the_boxs_own_surface_square_clipped() {
             .expect("primitive")
             .clips
             .iter()
-            .map(|clip| clip.corner_radius)
+            .map(|clip| clip.corner_radius())
             .collect::<Vec<_>>()
     };
     assert_eq!(clips(0), vec![0.0], "own fill");
@@ -1766,7 +1790,10 @@ fn ancestor_clip_transform_and_opacity_are_composed() {
         }]
     );
     assert_eq!(custom.clips.len(), 1);
-    assert_eq!(custom.transform.0[4], 4.0);
+    assert_eq!(
+        scene.draw_primitive(custom.id).expect("draw").transform.0[4],
+        4.0
+    );
 }
 
 #[test]
@@ -2305,7 +2332,7 @@ fn a_subtree_that_was_not_re_extracted_draws_where_rebuilding_it_would() {
                 let clips = draw
                     .clips
                     .iter()
-                    .map(|clip| (clip.bounds, clip.transform.0, clip.corner_radius))
+                    .map(|clip| (clip.bounds, clip.transform.0, clip.corner_radius()))
                     .collect::<Vec<_>>();
                 (primitive.id, draw.transform.0, clips, draw.paint_opacity)
             })
@@ -4778,8 +4805,12 @@ fn text_input_geometry_paints_selection_text_caret_preedit_and_focus_in_order() 
         } if content == "release/next"
     ));
     for slot in [1, 5] {
-        let primitive = scene.primitive(PrimitiveId { node: id(1), slot }).unwrap();
-        assert_eq!(primitive.transform.0[4..], [4.0, 6.0]);
+        let id = PrimitiveId { node: id(1), slot };
+        let primitive = scene.primitive(id).unwrap();
+        assert_eq!(
+            scene.draw_primitive(id).unwrap().transform.0[4..],
+            [4.0, 6.0]
+        );
         assert_eq!(primitive.opacity, 0.5);
         assert_eq!(primitive.clips.len(), 2);
         let expected_count = if slot == 1 { 10 } else { 2 };
@@ -6339,12 +6370,7 @@ fn empty_state_separates_intrinsic_clip_from_focused_action_root_clip() {
 
     let mut scene = UiScene::new();
     scene.apply_delta([empty, action], []);
-    let content = ClipRegion {
-        bounds: scene_rect(content_clip),
-        transform: AffineTransform::IDENTITY,
-        corner_radius: 0.0,
-        polygon_clip: None,
-    };
+    let content = ClipRegion::axis_aligned(scene_rect(content_clip), AffineTransform::IDENTITY);
     for primitive in [
         PrimitiveId {
             node: id(10),
@@ -6361,17 +6387,15 @@ fn empty_state_separates_intrinsic_clip_from_focused_action_root_clip() {
     ] {
         assert!(scene.primitive(primitive).unwrap().clips.contains(&content));
     }
-    let root = ClipRegion {
-        bounds: SceneRect {
+    let root = ClipRegion::axis_aligned(
+        SceneRect {
             x: 0.0,
             y: 0.0,
             width: 100.0,
             height: 80.0,
         },
-        transform: AffineTransform::IDENTITY,
-        corner_radius: 0.0,
-        polygon_clip: None,
-    };
+        AffineTransform::IDENTITY,
+    );
     for primitive in [
         PrimitiveId {
             node: id(11),
@@ -7124,17 +7148,15 @@ fn scrollbar_chrome_paints_ordinary_quads_over_the_scrollport() {
     // not cut by a tighter content clip.
     assert_eq!(
         track.clips.as_ref(),
-        [ClipRegion {
-            bounds: SceneRect {
+        [ClipRegion::axis_aligned(
+            SceneRect {
                 x: 0.0,
                 y: 0.0,
                 width: 200.0,
                 height: 120.0,
             },
-            transform: AffineTransform::default(),
-            corner_radius: 0.0,
-            polygon_clip: None,
-        }]
+            AffineTransform::default(),
+        )]
     );
     assert!(
         scene
@@ -8384,13 +8406,12 @@ fn scroll_offset_transforms_descendants_but_not_viewport_clip() {
 
     let mut scene = UiScene::new();
     scene.apply_delta([scroller, child], []);
-    let text = scene
-        .primitive(PrimitiveId {
-            node: id(2),
-            slot: 2,
-        })
-        .unwrap();
-    assert_eq!(text.transform.0[5], -60.0);
+    let text_id = PrimitiveId {
+        node: id(2),
+        slot: 2,
+    };
+    let text = scene.primitive(text_id).unwrap();
+    assert_eq!(scene.draw_primitive(text_id).unwrap().transform.0[5], -60.0);
     assert_eq!(scene.primitive_layout_bounds(text).y, 80.0);
     assert_eq!(text.clips.len(), 1);
     assert_eq!(text.clips[0].bounds.height, 50.0);
@@ -8935,7 +8956,7 @@ fn css_clip_path_inset_round_applies_surface_corner_radius() {
         })
         .expect("surface quad");
     assert!(
-        (primitive.clips[0].corner_radius - 8.0).abs() < f32::EPSILON,
+        (primitive.clips[0].corner_radius() - 8.0).abs() < f32::EPSILON,
         "inset round travels on clip region"
     );
     match &primitive.kind {
@@ -10905,6 +10926,7 @@ fn what_a_parent_hands_down_is_what_walking_the_chain_gives() {
     scene.apply_delta(nodes, []);
     let mut scratch = RebuildScratch::default();
     scratch.begin();
+    let mut visual_memo = NodeMap::default();
     // Innermost first, so the answers above are settled on the way down
     // rather than asked for one at a time.
     for value in (2..=DEPTH).rev() {
@@ -10912,14 +10934,19 @@ fn what_a_parent_hands_down_is_what_walking_the_chain_gives() {
         if held.source_style.layout.position == nana_ui_core::PositionSpec::Fixed {
             continue;
         }
-        for visual in [false, true] {
-            let handed = scene
-                .handed_down_with(&mut scratch, held.parent.unwrap(), visual)
-                .expect("a chain without a modal frame is the parent's alone");
-            let (walked, dependent) = scene.compute_ancestor_state(&held, visual, false);
-            assert!(!dependent);
-            assert_eq!(handed, walked, "node {value}, visual {visual}");
-        }
+        let handed_logical = scene
+            .handed_down_with(&mut scratch, held.parent.unwrap())
+            .expect("a chain without a modal frame is the parent's alone");
+        let (walked_logical, dependent_logical) = scene.compute_ancestor_state(&held, false, false);
+        assert!(!dependent_logical);
+        assert_eq!(handed_logical, walked_logical, "node {value}, visual false");
+
+        let handed_visual = scene
+            .resolve_handed_down(&mut visual_memo, held.parent.unwrap(), true)
+            .expect("a chain without a modal frame is the parent's alone");
+        let (walked_visual, dependent_visual) = scene.compute_ancestor_state(&held, true, false);
+        assert!(!dependent_visual);
+        assert_eq!(handed_visual, walked_visual, "node {value}, visual true");
     }
     scratch.end();
 }
@@ -11499,14 +11526,10 @@ fn a_colour_change_on_a_rotated_parent_does_not_move_its_descendants() {
     );
 }
 
-/// A recomputed transform can miss the stored base by a couple of hundred
-/// ULPs without the node having moved. At a window-sized translation, rebasing
-/// that through `inverse` moves a bound by more than the audit's 8 ULP budget
-/// and aborts a debug `cargo run` (`bounds bottom 960.0` against `959.9986`).
-/// A base that close is the same transform: the epoch bump must keep the
-/// retained bounds and the draw.
+/// A colour change on a rotated container keeps the retained visibility index
+/// and evaluates the exact same forward draw transform and bounds bit-for-bit.
 #[test]
-fn a_colour_change_tolerates_a_few_ulps_of_base_transform_drift() {
+fn a_colour_change_on_a_rotated_container_keeps_exact_forward_projection() {
     let angle = 0.5f32;
     let rotation = nana_ui_core::PaintTransform {
         a: angle.cos(),
@@ -11539,7 +11562,6 @@ fn a_colour_change_tolerates_a_few_ulps_of_base_transform_drift() {
         ..Default::default()
     };
     let mut leaf = node(3, Some(2), &[]);
-    // The dock-sized box from the abort: bottom of a 960-tall window.
     leaf.layout = LayoutBox {
         x: 784.0,
         y: 916.0,
@@ -11565,22 +11587,15 @@ fn a_colour_change_tolerates_a_few_ulps_of_base_transform_drift() {
         width: 1400.0,
         height: 960.0,
     });
-    let recorded = scene.projections.get(&id(3)).copied().expect("leaf base");
-    assert!(
-        recorded.1.0[5].abs() > 1.0,
-        "the leaf translation has to be large enough for a few ULPs to matter"
-    );
-    // A couple of hundred ULPs here is a few thousandths of a pixel. The
-    // inverse rebase turns it into a bound the 8 ULP audit rejects.
-    let drifted = f32::from_bits(recorded.1.0[5].to_bits() + 200);
-    scene.projections.get_mut(&id(3)).expect("leaf base").1.0[5] = drifted;
 
     let descendant = scene
         .primitives()
         .find(|primitive| primitive.node == id(3))
         .expect("leaf primitive")
         .id;
+    let retained_leaf = scene.primitive(descendant).unwrap().clone();
     let before = scene.draw_primitive(descendant).expect("draw").transform;
+    let before_bounds = scene.draw_node_bounds(id(3)).expect("bounds");
     container.source_style = NodeStyle {
         layout: Arc::new(nana_ui_core::LayoutStyle {
             transforms: nana_ui_core::TransformStyle {
@@ -11597,20 +11612,22 @@ fn a_colour_change_tolerates_a_few_ulps_of_base_transform_drift() {
         }),
         ..Default::default()
     };
-    scene.apply_delta([container], []);
+    let delta = scene.apply_delta([container], []);
     assert!(
         scene.has_visibility_index(),
         "the delta rebuilt the index, so nothing here tested the retained one"
     );
     assert_eq!(
-        scene.draw_primitive(descendant).expect("draw").transform,
-        before,
-        "rebasing a base that drifted by a few ULPs moved the descendant"
+        delta.stats.rebuilt_primitives,
+        scene.primitives_for_node(id(2)).count()
     );
+    assert_eq!(scene.primitive(descendant).unwrap(), &retained_leaf);
+    let after = scene.draw_primitive(descendant).expect("draw").transform;
+    assert_eq!(after.0.map(f32::to_bits), before.0.map(f32::to_bits));
+    assert_eq!(after.1.map(f32::to_bits), before.1.map(f32::to_bits));
     assert_eq!(
-        scene.projections.get(&id(3)).map(|entry| entry.1.0[5]),
-        Some(drifted),
-        "the colour change rebuilt the leaf and replaced the drifted base"
+        scene.draw_node_bounds(id(3)).expect("bounds"),
+        before_bounds
     );
 }
 
@@ -12328,7 +12345,8 @@ mod custom_paint {
             [a * p[0] + c * p[1] + e, b * p[0] + d * p[1] + f]
         };
         for primitive in [quad, image] {
-            assert_eq!(map(primitive.transform, [101.0, 50.0]), [120.0, 51.0]);
+            let drawn = scene.draw_primitive(primitive.id).expect("draw");
+            assert_eq!(map(drawn.transform, [101.0, 50.0]), [120.0, 51.0]);
         }
         let ScenePrimitiveKind::Quad { surface, .. } = &image.kind else {
             panic!("{image:?}");
@@ -13232,4 +13250,147 @@ fn paint_style_elevation_resolves_from_scene_effects_and_yields_to_box_shadow() 
         quad_shadow(&scene),
         Some(ComponentElevation::from_box_shadow(explicit))
     );
+}
+
+#[test]
+fn leaf_sticky_node_inset_update_reprojects_while_scrolled() {
+    let mut scroller = node(1, None, &[2]);
+    scroller.layout = LayoutBox {
+        x: 0.0,
+        y: 0.0,
+        width: 200.0,
+        height: 100.0,
+    };
+    scroller.scroll_offset = nana_ui_runtime::ScrollOffset { x: 0.0, y: 80.0 };
+    scroller.extracted_layout = Some(nana_ui_runtime::scene_contract::ExtractedLayout {
+        generation: 1,
+        clip_parent: None,
+        scroll_metrics: None,
+        atomic_inline: false,
+        sticky_boxes: nana_ui_runtime::StickyBoxes {
+            padding_box: LayoutBox {
+                x: 0.0,
+                y: 0.0,
+                width: 200.0,
+                height: 100.0,
+            },
+            content_box: LayoutBox {
+                x: 0.0,
+                y: 0.0,
+                width: 200.0,
+                height: 400.0,
+            },
+            scroll_extent: LayoutBox {
+                x: 0.0,
+                y: 0.0,
+                width: 200.0,
+                height: 400.0,
+            },
+        },
+    });
+    let scroller_layout = Arc::make_mut(&mut scroller.source_style.layout);
+    scroller_layout.overflow_x = nana_ui_core::OverflowSpec::Hidden;
+    scroller_layout.overflow_y = nana_ui_core::OverflowSpec::Hidden;
+
+    let mut sticky = node(2, Some(1), &[]);
+    sticky.layout = LayoutBox {
+        x: 0.0,
+        y: 20.0,
+        width: 100.0,
+        height: 30.0,
+    };
+    {
+        let layout = Arc::make_mut(&mut sticky.source_style.layout);
+        layout.position = nana_ui_core::PositionSpec::Sticky;
+        layout.offset_top = Some(nana_ui_core::LengthSpec::Px(10.0));
+    }
+    style_mut(&mut sticky).background = Some([1.0, 0.0, 0.0, 1.0]);
+
+    let mut scene = UiScene::new();
+    scene.apply_delta([scroller, sticky.clone()], []);
+    let prim_id = PrimitiveId {
+        node: id(2),
+        slot: 0,
+    };
+    // Warm derived projection tables and visibility index.
+    let _ = scene
+        .visible_operations(SceneRect {
+            x: 0.0,
+            y: 0.0,
+            width: 200.0,
+            height: 100.0,
+        })
+        .unwrap();
+    let before_tf = scene.draw_primitive(prim_id).unwrap().transform.0;
+    assert_eq!(before_tf[5], -10.0);
+
+    // Update only `offset_top` on the childless sticky leaf.
+    Arc::make_mut(&mut sticky.source_style.layout).offset_top =
+        Some(nana_ui_core::LengthSpec::Px(25.0));
+    scene.apply_delta([sticky], []);
+    let after_tf = scene.draw_primitive(prim_id).unwrap().transform.0;
+    assert_eq!(after_tf[5], 5.0);
+    scene.audit_retained_projection();
+}
+
+#[test]
+fn leaf_opacity_group_filter_and_mix_blend_update_reprojects_groups() {
+    let mut leaf = node(1, None, &[]);
+    leaf.layout = LayoutBox {
+        x: 10.0,
+        y: 10.0,
+        width: 80.0,
+        height: 40.0,
+    };
+    leaf.custom_render = Some(CustomRenderNode::new("test", "slot", 0));
+    {
+        let layout = Arc::make_mut(&mut leaf.source_style.layout);
+        layout.opacity = Some(0.5);
+        layout.border_radius = Some(6.0);
+        layout.paint.mix_blend = MixBlendMode::Multiply;
+        layout.paint.filter = Some(ColorFilter {
+            brightness: 1.5,
+            ..ColorFilter::default()
+        });
+        layout.paint.box_shadows.push(nana_ui_core::BoxShadowSpec {
+            offset_x: 0.0,
+            offset_y: 2.0,
+            blur_radius: 4.0,
+            spread_radius: 0.0,
+            color: nana_ui_core::PaintColor::srgb([0.0, 0.0, 0.0, 0.4]),
+            inset: true,
+        });
+    }
+
+    let mut scene = UiScene::new();
+    scene.apply_delta([leaf.clone()], []);
+    let prim_id = PrimitiveId {
+        node: id(1),
+        slot: 0,
+    };
+    let prim = scene.primitive(prim_id).unwrap();
+    let before = scene.primitive_opacity_groups(prim);
+    assert_eq!(before.len(), 1);
+    assert_eq!(before[0].mix_blend, MixBlendMode::Multiply);
+    assert_eq!(before[0].filter.brightness, 1.5);
+    assert_eq!(before[0].inset_shadow.unwrap().corner_radius, [6.0; 4]);
+
+    // Update filter, mix_blend, and border_radius without changing opacity or children.
+    {
+        let layout = Arc::make_mut(&mut leaf.source_style.layout);
+        layout.border_radius = Some(12.0);
+        layout.paint.mix_blend = MixBlendMode::Screen;
+        layout.paint.filter = Some(ColorFilter {
+            brightness: 2.0,
+            ..ColorFilter::default()
+        });
+    }
+    scene.apply_delta([leaf], []);
+    let prim = scene.primitive(prim_id).unwrap();
+    let after = scene.primitive_opacity_groups(prim);
+    assert_eq!(after.len(), 1);
+    assert_eq!(after[0].mix_blend, MixBlendMode::Screen);
+    assert_eq!(after[0].filter.brightness, 2.0);
+    assert_eq!(after[0].inset_shadow.unwrap().corner_radius, [12.0; 4]);
+    scene.audit_retained_projection();
 }

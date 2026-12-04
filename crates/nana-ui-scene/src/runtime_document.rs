@@ -563,7 +563,6 @@ mod tests {
             .motion_descriptors()
             .slot_capacity();
         let generation = layer.bindings[0].generation;
-        let cache = layer.cache_generation;
         let identity = layer.id;
 
         runtime
@@ -583,7 +582,6 @@ mod tests {
             .compositor_layer(root)
             .expect("steady layer");
         assert_eq!(layer.id, identity);
-        assert_eq!(layer.cache_generation, cache);
         assert_eq!(layer.bindings[0].generation, generation);
     }
 

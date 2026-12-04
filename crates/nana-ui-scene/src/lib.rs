@@ -18,13 +18,13 @@ pub use graph::{
 pub use icon::{IconGeometry, IconPathCommand, IconShape, icon_geometry};
 pub use runtime_document::{RuntimeDocument, RuntimeFrameUpdate};
 pub use scene::{
-    AffineTransform, ClipRegion, CompositorLayer, CompositorLayerId, CompositorLayerKind,
-    CompositorMotionBinding, CompositorPaintEncode, EdgeFadeMask, FilterGroup, FramePlan,
-    InsetShadowOverlay, LAYER_DEMOTE_HOLD, LAYER_PROMOTE_HOLD, LayerMask, LayerMaskMode, NodeMask,
-    OpacityGroup, PathMesh, PathVertex, PrimitiveId, QuadSurfacePaint, SceneDelta, SceneDeltaStats,
-    SceneDraw, SceneGlyphPresentation, ScenePrimitive, ScenePrimitiveKind, SceneRect,
-    SceneRichPaint, SceneRichRun, SceneTextEffects, SceneTextOpenType, SceneTextSpan, StrokeCap,
-    StrokePattern, UiScene, css_text_effects, rich_fill_spans,
+    AffineTransform, ClipRegion, ClipShape, CompositorLayer, CompositorLayerId,
+    CompositorLayerKind, CompositorMotionBinding, CompositorPaintEncode, EdgeFadeMask, FilterGroup,
+    FramePlan, InsetShadowOverlay, LAYER_DEMOTE_HOLD, LAYER_PROMOTE_HOLD, LayerMask, LayerMaskMode,
+    NodeMask, OpacityGroup, PathMesh, PathVertex, PrimitiveId, QuadSurfacePaint, SceneDelta,
+    SceneDeltaStats, SceneDraw, SceneGlyphPresentation, ScenePrimitive, ScenePrimitiveKind,
+    SceneRect, SceneRichPaint, SceneRichRun, SceneTextEffects, SceneTextOpenType, SceneTextSpan,
+    StrokeCap, StrokePattern, UiScene, css_text_effects, rich_fill_spans,
 };
 
 pub use nana_ui_core::{

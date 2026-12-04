@@ -70,7 +70,7 @@ impl UiScene {
                     .is_some_and(|parent_node| !is_triggered_menu(parent_node))
                 && clip_link(node) == Some(parent)
                 && !is_workspace_resize_handle(node)
-                && let Some(state) = self.handed_down_mut(parent, false)
+                && let Some(state) = self.handed_down_mut(parent)
             {
                 return state;
             }
@@ -435,17 +435,15 @@ impl UiScene {
             .as_deref()
             .is_some_and(|w| w.clips_descendants)
         {
-            clips.push(ClipRegion {
-                bounds: SceneRect {
+            clips.push(ClipRegion::axis_aligned(
+                SceneRect {
                     x: layout.x,
                     y: layout.y,
                     width: layout.width,
                     height: layout.height,
                 },
                 transform,
-                corner_radius: 0.0,
-                polygon_clip: None,
-            });
+            ));
         }
         if let Some(modal) = ancestor
             .widget_paint
@@ -459,28 +457,24 @@ impl UiScene {
             } else {
                 0.0
             };
-            clips.push(ClipRegion {
-                bounds: SceneRect {
+            clips.push(ClipRegion::axis_aligned(
+                SceneRect {
                     x: surface.x - focus_inset,
                     y: surface.y - focus_inset,
                     width: surface.width + focus_inset * 2.0,
                     height: surface.height + focus_inset * 2.0,
                 },
                 transform,
-                corner_radius: 0.0,
-                polygon_clip: None,
-            });
+            ));
             if let Some(node) = node
                 && modal
                     .body_root
                     .is_some_and(|body_root| self.node_descends_from(node.id, body_root))
             {
-                clips.push(ClipRegion {
-                    bounds: offset_rect(scene_rect(modal.body), geometry_origin),
+                clips.push(ClipRegion::axis_aligned(
+                    offset_rect(scene_rect(modal.body), geometry_origin),
                     transform,
-                    corner_radius: 0.0,
-                    polygon_clip: None,
-                });
+                ));
             }
         }
         let ancestor_bounds = SceneRect {
@@ -518,17 +512,13 @@ impl UiScene {
     /// whose clip chain does not simply follow its parent is folded from
     /// scratch. The walk up to the nearest remembered answer is a loop, not
     /// recursion, so it does not grow with the tree's depth.
-    pub(super) fn handed_down_mut(
-        &mut self,
-        parent: StableNodeId,
-        visual: bool,
-    ) -> Option<AncestorState> {
+    pub(super) fn handed_down_mut(&mut self, parent: StableNodeId) -> Option<AncestorState> {
         if !self.rebuild_scratch.active {
             return None;
         }
-        let mut memo = std::mem::take(&mut self.rebuild_scratch.handed_down[usize::from(visual)]);
-        let answer = self.resolve_handed_down(&mut memo, parent, visual);
-        self.rebuild_scratch.handed_down[usize::from(visual)] = memo;
+        let mut memo = std::mem::take(&mut self.rebuild_scratch.handed_down);
+        let answer = self.resolve_handed_down(&mut memo, parent, false);
+        self.rebuild_scratch.handed_down = memo;
         answer
     }
 
@@ -537,18 +527,17 @@ impl UiScene {
         &self,
         scratch: &mut RebuildScratch,
         parent: StableNodeId,
-        visual: bool,
     ) -> Option<AncestorState> {
         if !scratch.active {
             return None;
         }
-        let mut memo = std::mem::take(&mut scratch.handed_down[usize::from(visual)]);
-        let answer = self.resolve_handed_down(&mut memo, parent, visual);
-        scratch.handed_down[usize::from(visual)] = memo;
+        let mut memo = std::mem::take(&mut scratch.handed_down);
+        let answer = self.resolve_handed_down(&mut memo, parent, false);
+        scratch.handed_down = memo;
         answer
     }
 
-    fn resolve_handed_down(
+    pub(super) fn resolve_handed_down(
         &self,
         memo: &mut NodeMap<Option<AncestorState>>,
         parent: StableNodeId,
@@ -557,6 +546,7 @@ impl UiScene {
         // The ancestors still to fold, innermost first.
         let mut chain = Vec::new();
         let mut cursor = parent;
+        let empty_clips: Arc<[ClipRegion]> = Arc::from(Vec::new());
         let mut handed: Option<AncestorState> = loop {
             if let Some(held) = memo.get(&cursor) {
                 break held.clone();
@@ -572,14 +562,7 @@ impl UiScene {
                 clip_link(node) == node.parent
             };
             if !follows {
-                let ancestors = ancestor_nodes(&self.nodes, cursor)
-                    .map(|(_, node)| node)
-                    .collect::<Vec<_>>();
-                let mut hung = vec![cursor];
-                hung.extend(clip_chain_parents(&self.nodes, node));
-                let (state, node_dependent) =
-                    self.fold_ancestor_chain(ancestors, &hung, None, false, visual);
-                let state = (!node_dependent).then_some(state);
+                let state = self.handed_down_non_following(node, visual, None);
                 memo.insert(cursor, state.clone());
                 break state;
             }
@@ -590,79 +573,121 @@ impl UiScene {
                     break Some((
                         AffineTransform::IDENTITY,
                         1.0,
-                        Arc::from(Vec::new()),
+                        Arc::clone(&empty_clips),
                         Ancestor3d::default(),
                     ));
                 }
             }
         };
         for ancestor in chain.into_iter().rev() {
-            handed = handed.and_then(|state| self.fold_handed_down(state, ancestor, visual));
+            let fixed = ancestor.source_style.layout.position == nana_ui_core::PositionSpec::Fixed;
+            let placed_origin =
+                super::placement::placed_origin_live(&self.nodes, self.placement_live, ancestor);
+            handed = handed.and_then(|parent_state| {
+                self.fold_node_for_child(
+                    parent_state,
+                    ancestor,
+                    visual,
+                    fixed,
+                    placed_origin,
+                    &empty_clips,
+                    None,
+                )
+            });
             memo.insert(ancestor.id, handed.clone());
         }
         handed
     }
 
-    /// `state`, what `ancestor`'s parent hands it, folded through `ancestor`.
-    fn fold_handed_down(
+    pub(super) fn handed_down_non_following(
         &self,
-        state: AncestorState,
-        ancestor: &ExtractedNode,
+        node: &ExtractedNode,
         visual: bool,
+        precomputed: Option<(&NodeMap<usize>, &[[f32; 2]])>,
     ) -> Option<AncestorState> {
-        let (transform, opacity, inherited, ctx_3d) = state;
+        let ancestors = ancestor_nodes(&self.nodes, node.id)
+            .map(|(_, anc)| anc)
+            .collect::<Vec<_>>();
+        let mut hung = vec![node.id];
+        hung.extend(clip_chain_parents(&self.nodes, node));
+        let (state, node_dependent) =
+            self.fold_ancestor_chain_inner(ancestors, &hung, None, false, visual, precomputed);
+        (!node_dependent).then_some(state)
+    }
+
+    /// Fold `node` onto `parent_state` (what `node`'s parent hands a plain
+    /// child) to produce what `node` hands its own plain children.
+    ///
+    /// Shared between the incremental primitive-rebuild memo (`resolve_handed_down`)
+    /// and the full-tree pre-order pass (`compute_draw_states`).
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn fold_node_for_child(
+        &self,
+        parent_state: AncestorState,
+        node: &ExtractedNode,
+        visual: bool,
+        is_fixed: bool,
+        placed_origin: [f32; 2],
+        empty_clips: &Arc<[ClipRegion]>,
+        precomputed: Option<(&NodeMap<usize>, &[[f32; 2]])>,
+    ) -> Option<AncestorState> {
+        let (transform, mut opacity, inherited, ctx_3d) = parent_state;
+        let (transform, ctx_3d, inherited) = if is_fixed {
+            let t = if visual {
+                self.hanging_branch_transform_with(node, precomputed)
+            } else {
+                AffineTransform::IDENTITY
+            };
+            (t, Ancestor3d::default(), None)
+        } else {
+            (transform, ctx_3d, Some(inherited))
+        };
+        if !is_opacity_group(&self.nodes, node) {
+            opacity *= if visual {
+                self.resolved_local_opacity(node)
+            } else {
+                local_opacity(node)
+            };
+        }
         let mut fold = AncestorFold {
             transform,
             opacity,
             clips: Vec::new(),
             ctx_3d,
         };
-        let mut inherited = Some(inherited);
-        if ancestor.source_style.layout.position == nana_ui_core::PositionSpec::Fixed {
-            fold.transform = if visual {
-                self.hanging_branch_transform(ancestor)
-            } else {
-                AffineTransform::IDENTITY
-            };
-            fold.ctx_3d = Ancestor3d::default();
-            inherited = None;
-        }
-        if !is_opacity_group(&self.nodes, ancestor) {
-            fold.opacity *= if visual {
-                self.resolved_local_opacity(ancestor)
-            } else {
-                local_opacity(ancestor)
-            };
-        }
-        let placed_origin =
-            super::placement::placed_origin_live(&self.nodes, self.placement_live, ancestor);
-        let layout = LayoutBox {
-            x: placed_origin[0],
-            y: placed_origin[1],
-            ..ancestor.layout
-        };
-        let geometry_origin = if record_on_page(ancestor) {
+        let geometry_origin = if record_on_page(node) {
             [0.0, 0.0]
         } else {
             placed_origin
         };
+        let placed = LayoutBox {
+            x: placed_origin[0],
+            y: placed_origin[1],
+            ..node.layout
+        };
         if self.fold_ancestor_at(
             &mut fold,
-            ancestor,
+            node,
             None,
             visual,
             true,
             true,
-            layout,
+            placed,
             geometry_origin,
-            None,
+            precomputed,
         ) {
             return None;
         }
         let clips = match inherited {
             Some(inherited) if fold.clips.is_empty() => inherited,
             Some(inherited) => inherited.iter().cloned().chain(fold.clips).collect(),
-            None => fold.clips.into(),
+            None => {
+                if fold.clips.is_empty() {
+                    Arc::clone(empty_clips)
+                } else {
+                    fold.clips.into()
+                }
+            }
         };
         Some((fold.transform, fold.opacity, clips, fold.ctx_3d))
     }
@@ -957,21 +982,20 @@ pub(super) fn overflow_clip_region(
     } else {
         0.0
     };
-    Some(ClipRegion {
-        bounds: SceneRect {
+    Some(ClipRegion::rounded(
+        SceneRect {
             x,
             y,
             width,
             height,
         },
         transform,
-        corner_radius: if corner_radius.is_finite() {
+        if corner_radius.is_finite() {
             corner_radius.max(0.0)
         } else {
             0.0
         },
-        polygon_clip: None,
-    })
+    ))
 }
 
 pub(super) fn clip_path_region(
@@ -983,17 +1007,16 @@ pub(super) fn clip_path_region(
     match clip_path {
         ClipPath::Inset(inset) => {
             let [top, right, bottom, left] = inset.resolve_offsets(bounds.width, bounds.height);
-            Some(ClipRegion {
-                bounds: SceneRect {
+            Some(ClipRegion::rounded(
+                SceneRect {
                     x: bounds.x + left,
                     y: bounds.y + top,
                     width: (bounds.width - left - right).max(0.0),
                     height: (bounds.height - top - bottom).max(0.0),
                 },
                 transform,
-                corner_radius: inset.resolve_round(bounds.width, bounds.height),
-                polygon_clip: None,
-            })
+                inset.resolve_round(bounds.width, bounds.height),
+            ))
         }
         ClipPath::Polygon(_) => {
             let points = clip_path.resolve_polygon_points(bounds.width, bounds.height)?;
@@ -1017,17 +1040,16 @@ pub(super) fn clip_path_region(
                 .iter()
                 .map(|point| [point[0] - min_x, point[1] - min_y])
                 .collect();
-            Some(ClipRegion {
-                bounds: SceneRect {
+            Some(ClipRegion::polygon(
+                SceneRect {
                     x: bounds.x + min_x,
                     y: bounds.y + min_y,
                     width: (max_x - min_x).max(0.0),
                     height: (max_y - min_y).max(0.0),
                 },
                 transform,
-                corner_radius: 0.0,
-                polygon_clip: Some(local_points),
-            })
+                local_points,
+            ))
         }
         ClipPath::Circle(_) | ClipPath::Ellipse(_) => {
             let [x, y, w, h] = clip_path.resolve_ellipse_rect(bounds.width, bounds.height)?;

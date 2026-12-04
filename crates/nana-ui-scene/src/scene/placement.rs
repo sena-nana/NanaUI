@@ -71,15 +71,6 @@ impl UiScene {
         }
     }
 
-    /// [`Self::paint_origin_of`] for a caller that holds the scene: no lock.
-    pub(super) fn paint_origin_mut(&mut self, id: StableNodeId) -> [f32; 2] {
-        match self.nodes.get(&id) {
-            Some(node) if record_on_page(node) => [0.0, 0.0],
-            Some(_) => self.placed_origin_mut(id).unwrap_or([0.0, 0.0]),
-            None => [0.0, 0.0],
-        }
-    }
-
     /// [`Self::paint_origin`] by id; the page's for a node the scene does not
     /// hold.
     pub(super) fn paint_origin_of(&self, id: StableNodeId) -> [f32; 2] {

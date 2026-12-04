@@ -70,7 +70,7 @@ use text_primitives::*;
 use visual_quads::*;
 
 pub use delta::{SceneDelta, SceneDeltaStats};
-pub use geometry::{AffineTransform, ClipRegion, SceneRect};
+pub use geometry::{AffineTransform, ClipRegion, ClipShape, SceneRect};
 pub use groups::{EdgeFadeMask, FilterGroup, InsetShadowOverlay, OpacityGroup};
 pub use kinds::{
     LayerMask, LayerMaskMode, NodeMask, QuadSurfacePaint, ScenePrimitive, ScenePrimitiveKind,
@@ -97,9 +97,6 @@ struct RetainedPrimitive {
     /// counter. A slot an ongoing rebuild has not written is one the node no
     /// longer has.
     build: u64,
-    /// Where the node's origin stood when this was built: where it is drawn
-    /// while its projection is retained, which no move has touched since.
-    origin: [f32; 2],
     /// How many of [`ScenePrimitive::clips`] the node inherited; the rest
     /// are its own, in its own coordinates.
     inherited_clips: usize,
@@ -109,10 +106,6 @@ struct RetainedPrimitive {
 pub struct UiScene {
     derived: std::sync::Mutex<Option<Arc<SceneDerived>>>,
     epochs: SceneEpochs,
-    projections: NodeMap<(u64, AffineTransform, usize)>,
-    /// Projections that cannot be adjusted by an inverse delta. Usually empty;
-    /// ordinary scrolling must not scan every retained descendant.
-    unadjustable_projections: NodeSet,
     sticky_nodes: nana_ui_runtime::StickyDependencies,
     /// Nodes that hang from a clip parent other than their parent (#201): a
     /// scroll above them that they escape must not move their culling bounds.
@@ -139,6 +132,9 @@ pub struct UiScene {
     unfollowing: NodeSet,
     /// Scratch reused strictly during `&mut self` primitive rebuild passes.
     rebuild_scratch: RebuildScratch,
+    /// Inherited parent-clip count for the node currently executing
+    /// `build_node_primitives`.
+    current_build_parent_clips: Option<(StableNodeId, usize)>,
     nodes: SceneNodes,
     node_order: NodeMap<usize>,
     primitives: BTreeMap<PrimitiveId, RetainedPrimitive>,
@@ -146,15 +142,6 @@ pub struct UiScene {
     /// Bumped once per node rebuild and stamped onto every primitive that
     /// rebuild writes. See `rebuild_node_primitives`.
     build: u64,
-    /// Whether this delta added, dropped or re-bound a primitive — the changes
-    /// a compiled frame plan and the culling index are built on. The scene
-    /// knows it as it happens: this is the pass that adds and drops them.
-    /// Asking afterwards meant snapshotting every touched node's primitive
-    /// list and diffing it, which is a range scan and an allocation per node.
-    structure_changed: bool,
-    /// Whether an image URL or host-texture slot summary on `FramePlan` may
-    /// have changed in place across rebuilt primitives.
-    frame_plan_resources_changed: bool,
     /// An extraction changed retained geometry while compositor layers may
     /// still be presenting the previous projection. The compositor pass
     /// clears this after rebasing the visibility index for the current layer.
@@ -222,8 +209,6 @@ impl Default for UiScene {
         Self {
             derived: std::sync::Mutex::new(None),
             epochs: SceneEpochs::default(),
-            projections: NodeMap::default(),
-            unadjustable_projections: NodeSet::default(),
             sticky_nodes: nana_ui_runtime::StickyDependencies::default(),
             escaped_nodes: NodeSet::default(),
             placement_live: false,
@@ -231,13 +216,12 @@ impl Default for UiScene {
             offset_bound: NodeSet::default(),
             unfollowing: NodeSet::default(),
             rebuild_scratch: RebuildScratch::default(),
+            current_build_parent_clips: None,
             nodes: SceneNodes::default(),
             node_order: NodeMap::default(),
             primitives: BTreeMap::new(),
             ordered: BTreeSet::new(),
             build: next_primitive_revision(),
-            structure_changed: false,
-            frame_plan_resources_changed: false,
             compositor_projection_dirty: false,
             compositor: CompositorRegistry::default(),
             custom_paint: NodeMap::default(),
@@ -263,8 +247,6 @@ impl Clone for UiScene {
         Self {
             derived: std::sync::Mutex::new(self.derived.lock().expect("scene derived").clone()),
             epochs: self.epochs,
-            projections: self.projections.clone(),
-            unadjustable_projections: self.unadjustable_projections.clone(),
             sticky_nodes: self.sticky_nodes.clone(),
             escaped_nodes: self.escaped_nodes.clone(),
             placement_live: self.placement_live,
@@ -272,13 +254,12 @@ impl Clone for UiScene {
             offset_bound: self.offset_bound.clone(),
             unfollowing: self.unfollowing.clone(),
             rebuild_scratch: RebuildScratch::default(),
+            current_build_parent_clips: None,
             nodes: self.nodes.clone(),
             node_order: self.node_order.clone(),
             primitives: self.primitives.clone(),
             ordered: self.ordered.clone(),
             build: self.build,
-            structure_changed: self.structure_changed,
-            frame_plan_resources_changed: self.frame_plan_resources_changed,
             compositor_projection_dirty: self.compositor_projection_dirty,
             compositor: self.compositor.clone(),
             custom_paint: self.custom_paint.clone(),
@@ -473,20 +454,11 @@ impl UiScene {
     }
 
     /// The primitive, the rebuild that last wrote it ([`SceneDraw::revision`]),
-    /// where it was built ([`RetainedPrimitive::origin`]) and how many of its
-    /// clips it inherited.
-    fn primitive_placed_at(
-        &self,
-        id: PrimitiveId,
-    ) -> Option<(&ScenePrimitive, u64, [f32; 2], usize)> {
-        self.primitives.get(&id).map(|held| {
-            (
-                &held.primitive,
-                held.build,
-                held.origin,
-                held.inherited_clips,
-            )
-        })
+    /// and how many of its clips it inherited.
+    fn primitive_placed_at(&self, id: PrimitiveId) -> Option<(&ScenePrimitive, u64, usize)> {
+        self.primitives
+            .get(&id)
+            .map(|held| (&held.primitive, held.build, held.inherited_clips))
     }
 
     /// Rewrite one primitive kind and bump instance identity.

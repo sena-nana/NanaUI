@@ -984,16 +984,17 @@ fn non_uniform_affine_stroke_covers_stretched_ellipse_on_gpu() {
         f: 0.0,
     });
     scene.apply_delta([canvas], []);
-    let primitive = scene
+    let stroke_id = scene
         .primitives()
         .find(|primitive| matches!(primitive.kind, ScenePrimitiveKind::Stroke { .. }))
-        .expect("extracted stroke");
-    let stroke_id = primitive.id;
-    let [a, b, c, d, ..] = primitive.transform.0;
+        .expect("extracted stroke")
+        .id;
+    let draw = scene.draw_primitive(stroke_id).expect("drawn stroke");
+    let [a, b, c, d, ..] = draw.transform.0;
     assert!(
         (a - 2.0).abs() < 1e-5 && b.abs() < 1e-5 && c.abs() < 1e-5 && (d - 0.5).abs() < 1e-5,
         "stroke must keep the non-uniform node affine, got {:?}",
-        primitive.transform.0
+        draw.transform.0
     );
     assert!(scene.replace_primitive_kind(
         stroke_id,
@@ -1943,7 +1944,11 @@ fn nested_rotated_clips_reject_quad_inside_inner_outside_outer() {
                 }
             )
         })
-        .expect("overflowing child quad");
+        .expect("overflowing child quad")
+        .id;
+    let child = scene
+        .draw_primitive(child)
+        .expect("overflowing child quad draw");
     assert!(
         super::clip::rotated_fragment_clips(
             &child.clips,
@@ -2062,27 +2067,25 @@ fn rotated_clip_does_not_paint_custom_in_aabb_outside_rect() {
 #[test]
 fn axis_aligned_clips_do_not_dest_wrap() {
     let origin = super::clip::PaintOrigin::from(super::clip::paint_origin([0.0, 0.0], [0.0, 0.0]));
-    let aligned = [ClipRegion {
-        bounds: SceneRect {
+    let aligned = [ClipRegion::axis_aligned(
+        SceneRect {
             x: 10.0,
             y: 10.0,
             width: 20.0,
             height: 20.0,
         },
-        transform: AffineTransform::IDENTITY,
-        corner_radius: 0.0,
-        polygon_clip: None,
-    }];
+        AffineTransform::IDENTITY,
+    )];
     let rotated = {
         let k = std::f32::consts::FRAC_1_SQRT_2;
-        [ClipRegion {
-            bounds: SceneRect {
+        [ClipRegion::axis_aligned(
+            SceneRect {
                 x: 16.0,
                 y: 16.0,
                 width: 32.0,
                 height: 32.0,
             },
-            transform: AffineTransform::from_matrix(
+            AffineTransform::from_matrix(
                 PaintTransform {
                     a: k,
                     b: k,
@@ -2092,9 +2095,7 @@ fn axis_aligned_clips_do_not_dest_wrap() {
                 }
                 .around_center(16.0, 16.0, 32.0, 32.0),
             ),
-            corner_radius: 0.0,
-            polygon_clip: None,
-        }]
+        )]
     };
     let custom = ScenePrimitiveKind::Custom {
         node: CustomRenderNode::new("test.fill", "slot", 1),
@@ -2166,17 +2167,16 @@ fn axis_aligned_clips_do_not_dest_wrap() {
 #[test]
 fn mesh_polygon_clip_stays_in_gpu_clip_not_dest() {
     let origin = super::clip::PaintOrigin::from(super::clip::paint_origin([0.0, 0.0], [0.0, 0.0]));
-    let polygon = [ClipRegion {
-        bounds: SceneRect {
+    let polygon = [ClipRegion::polygon(
+        SceneRect {
             x: 0.0,
             y: 0.0,
             width: 64.0,
             height: 64.0,
         },
-        transform: AffineTransform::IDENTITY,
-        corner_radius: 0.0,
-        polygon_clip: Some(vec![[0.0, 0.0], [64.0, 0.0], [32.0, 64.0]]),
-    }];
+        AffineTransform::IDENTITY,
+        vec![[0.0, 0.0], [64.0, 0.0], [32.0, 64.0]],
+    )];
     let stroke = ScenePrimitiveKind::Stroke {
         points: vec![[8.0, 32.0], [56.0, 32.0]],
         width: 8.0,
@@ -2203,17 +2203,16 @@ fn mesh_polygon_clip_stays_in_gpu_clip_not_dest() {
         "mesh GpuClip owns the innermost polygon; no dest pass"
     );
     let inset_and_polygon = [
-        ClipRegion {
-            bounds: SceneRect {
+        ClipRegion::rounded(
+            SceneRect {
                 x: 0.0,
                 y: 0.0,
                 width: 64.0,
                 height: 64.0,
             },
-            transform: AffineTransform::IDENTITY,
-            corner_radius: 16.0,
-            polygon_clip: None,
-        },
+            AffineTransform::IDENTITY,
+            16.0,
+        ),
         polygon[0].clone(),
     ];
     let mesh_dests = clip_dests_for(&stroke, &inset_and_polygon, origin);
@@ -5692,14 +5691,14 @@ fn nested_rotated_overflow_probe(clips: &[ClipRegion]) -> (u32, u32) {
 
 fn aabb_outside_rotated_overflow_probe() -> (u32, u32) {
     let k = std::f32::consts::FRAC_1_SQRT_2;
-    let clips = [ClipRegion {
-        bounds: SceneRect {
+    let clips = [ClipRegion::axis_aligned(
+        SceneRect {
             x: 16.0,
             y: 16.0,
             width: 32.0,
             height: 32.0,
         },
-        transform: AffineTransform::from_matrix(
+        AffineTransform::from_matrix(
             PaintTransform {
                 a: k,
                 b: k,
@@ -5709,9 +5708,7 @@ fn aabb_outside_rotated_overflow_probe() -> (u32, u32) {
             }
             .around_center(16.0, 16.0, 32.0, 32.0),
         ),
-        corner_radius: 0.0,
-        polygon_clip: None,
-    }];
+    )];
     let origin = super::clip::PaintOrigin::from(super::clip::paint_origin([0.0, 0.0], [0.0, 0.0]));
     let aabb = super::clip::intersect_clips(
         super::clip::LogicalRect::viewport([0.0, 0.0], [64.0, 64.0]),
@@ -7094,7 +7091,7 @@ fn polygon_clip_path_cuts_child_corners_on_gpu() {
         child
             .clips
             .iter()
-            .any(|clip| clip.polygon_clip.as_ref().is_some_and(|p| p.len() >= 3)),
+            .any(|clip| clip.polygon_points().is_some_and(|p| p.len() >= 3)),
         "ancestor polygon clip must reach child primitive clips"
     );
     let viewport = ScenePaintViewport {

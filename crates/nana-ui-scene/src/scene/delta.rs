@@ -30,6 +30,12 @@ pub struct SceneDeltaStats {
     pub primitive_count: usize,
 }
 
+#[derive(Debug, Default)]
+pub(super) struct DeltaChanges {
+    pub(super) structure_changed: bool,
+    pub(super) frame_plan_resources_changed: bool,
+}
+
 impl UiScene {
     /// Apply Runtime's dirty extraction and tombstone stream atomically.
     /// Updating or removing nodes refreshes [`Self::instance_id`]; an empty
@@ -52,8 +58,7 @@ impl UiScene {
         removals: impl IntoIterator<Item = StableNodeId>,
     ) -> SceneDelta {
         let mut delta = SceneDelta::default();
-        self.structure_changed = false;
-        self.frame_plan_resources_changed = false;
+        let mut changes = DeltaChanges::default();
         let mut carried = self.take_derived().unwrap_or_default();
         let removals: Vec<StableNodeId> = removals.into_iter().collect();
         let moved: Vec<ExtractedMove> = moved.into_iter().collect();
@@ -197,8 +202,6 @@ impl UiScene {
                 projection_changed = true;
                 self.dest_group_candidates -= usize::from(may_be_dest_group(&old));
                 delta.removed.push(id);
-                self.projections.remove(&id);
-                self.unadjustable_projections.remove(&id);
                 self.origin_bound.remove(&id);
                 self.offset_bound.remove(&id);
                 self.unfollowing.remove(&id);
@@ -211,7 +214,7 @@ impl UiScene {
                 }
                 removed_nodes += 1;
                 hierarchy_changed |= old.parent.is_some() || !old.children.is_empty();
-                self.remove_node_primitives(id);
+                self.remove_node_primitives(id, &mut changes);
                 self.forget_compositor_node(id);
                 if !self.custom_paint.is_empty() {
                     self.custom_paint.remove(&id);
@@ -361,16 +364,30 @@ impl UiScene {
                 self.placement_live = true;
                 layout_moves.push(node.id);
             }
-            let inherited_changed = previous.map_or(!node.children.is_empty(), |old| {
+            let own_projection_layout_changed = previous.is_some_and(|old| {
                 sticky_geometry_changed
                     || old.parent != node.parent
                     || clip_link(old) != clip_link(&node)
                     || old.layout != node.layout
-                    || inherited_layout_changed(&old.source_style.layout, &node.source_style.layout)
-                    || inherited_component_clip(old) != inherited_component_clip(&node)
+                    || old.source_style.layout.position != node.source_style.layout.position
+                    || old.source_style.layout.transforms != node.source_style.layout.transforms
                     || old.visual_parent != node.visual_parent
                     || old.overlay_visual_parent != node.overlay_visual_parent
                     || is_triggered_menu(old) != is_triggered_menu(&node)
+                    || sticky_projection_style_changed(
+                        old,
+                        &node,
+                        self.sticky_nodes.has_dependents(node.id),
+                    )
+            });
+            let inherited_changed = previous.map_or(!node.children.is_empty(), |old| {
+                (!old.children.is_empty() || !node.children.is_empty())
+                    && (own_projection_layout_changed
+                        || inherited_layout_changed(
+                            &old.source_style.layout,
+                            &node.source_style.layout,
+                        )
+                        || inherited_component_clip(old) != inherited_component_clip(&node))
             });
             if inherited_changed {
                 // Retained descendants may not be extracted when an ancestor's
@@ -378,6 +395,7 @@ impl UiScene {
                 // without rebuilding invertible retained geometry.
                 self.epochs.attribute = self.epochs.attribute.wrapping_add(1);
                 inherited_geometry_changed |= sticky_geometry_changed
+                    || (self.sticky_nodes.has_dependents(node.id) && own_projection_layout_changed)
                     || previous.is_none_or(|old| inherited_transform_changed(old, &node));
                 inherited_roots.insert(node.id);
             }
@@ -487,7 +505,6 @@ impl UiScene {
                     || old.local_layout != node.local_layout
                     || old.layout_frame != node.layout_frame
                     || old.scroll_offset != node.scroll_offset
-                    || old.extracted_layout != node.extracted_layout
             }) {
                 placement_changed = true;
             }
@@ -499,10 +516,12 @@ impl UiScene {
             let new_has_own_clip = node.source_style.layout.overflow_x.clips()
                 || node.source_style.layout.overflow_y.clips()
                 || node.source_style.layout.paint.clip_path.is_some();
+            let was_dest_group_candidate = previous.is_some_and(|old| may_be_dest_group(old));
             if placement_changed
+                || own_projection_layout_changed
                 || inherited_changed
                 || custom_paint_changed
-                || candidate != previous.is_some_and(|old| may_be_dest_group(old))
+                || candidate != was_dest_group_candidate
                 || old_has_own_clip != new_has_own_clip
                 || previous.is_some_and(|old| {
                     old.source_style.layout.opacity.map(f32::to_bits)
@@ -514,6 +533,15 @@ impl UiScene {
                         || old.widget_paint.is_some() != node.widget_paint.is_some()
                         || old.text.as_ref().is_some_and(|t| !t.value.is_empty())
                             != node.text.as_ref().is_some_and(|t| !t.value.is_empty())
+                        || ((candidate || was_dest_group_candidate)
+                            && dest_group_style_changed(
+                                &old.source_style.layout,
+                                &node.source_style.layout,
+                            ))
+                        || ((groups::has_scroll_edge_fade(old)
+                            || groups::has_scroll_edge_fade(&node))
+                            && old.extracted_layout.and_then(|l| l.scroll_metrics)
+                                != node.extracted_layout.and_then(|l| l.scroll_metrics))
                 })
             {
                 projection_changed = true;
@@ -721,22 +749,7 @@ impl UiScene {
                     collect_unextracted_descendants(&self.nodes, root, &extracted, &mut rebuild);
                 }
             }
-            // An old projective/singular base cannot be mapped to the new
-            // inherited transform. Rebuild only those affected projections;
-            // invertible siblings and the ordinary scroll fast path stay retained.
             let mut rebuilding: HashSet<_> = rebuild.iter().copied().collect();
-            for &id in &self.unadjustable_projections {
-                if !rebuilding.contains(&id)
-                    && (inherited_roots
-                        .iter()
-                        .any(|root| self.node_descends_from(id, *root))
-                        || (!moved_set.is_empty() && under_move(&self.nodes, id, true)))
-                {
-                    exact_damage = false;
-                    rebuilding.insert(id);
-                    rebuild.push(id);
-                }
-            }
             rebuild.retain(|id| rebuilding.remove(id));
             if stacking_changed
                 || custom_paint_changed
@@ -771,7 +784,7 @@ impl UiScene {
             self.rebuild_scratch.begin();
             for &id in &rebuild {
                 let before_count = self.node_primitive_count(id);
-                let after_count = self.rebuild_node_primitives(id);
+                let after_count = self.rebuild_node_primitives(id, &mut changes);
                 if before_count != after_count
                     && self.nodes.get(&id).is_some_and(|node| {
                         node.source_style.layout.overflow_x.clips()
@@ -782,14 +795,14 @@ impl UiScene {
                     projection_changed = true;
                 }
                 rebuilt_primitives += after_count;
-                self.invalidate_compositor_cache(id);
             }
             self.rebuild_scratch.end();
             #[cfg(debug_assertions)]
             if self.nodes.len() <= RETAINED_AUDIT_LIMIT {
+                let mut audit_changes = DeltaChanges::default();
                 for &id in &paintless_moves {
                     assert_eq!(
-                        self.rebuild_node_primitives(id),
+                        self.rebuild_node_primitives(id, &mut audit_changes),
                         0,
                         "{id:?} moved without paint, yet a rebuild paints it"
                     );
@@ -803,10 +816,11 @@ impl UiScene {
             if !rebuild.is_empty() || removed_nodes != 0 {
                 carried.extended_color = None;
             }
-            if order_rebuilt || stacking_changed || removed_nodes != 0 || self.structure_changed {
+            if order_rebuilt || stacking_changed || removed_nodes != 0 || changes.structure_changed
+            {
                 carried.frame_plan = None;
                 carried.visibility = None;
-            } else if self.frame_plan_resources_changed
+            } else if changes.frame_plan_resources_changed
                 && carried
                     .frame_plan
                     .as_ref()
@@ -1037,9 +1051,7 @@ fn children_only_add_remove(
 }
 
 fn only_children_changed(old: &ExtractedNode, new: &ExtractedNode) -> bool {
-    let mut probe = new.clone();
-    probe.children = Arc::clone(&old.children);
-    probe == *old
+    new.eq_ignoring_children(old)
 }
 
 fn collect_unextracted_descendants(
@@ -1196,12 +1208,7 @@ fn moved_only(old: &ExtractedNode, new: &ExtractedNode) -> bool {
     {
         return false;
     }
-    let mut probe = new.clone();
-    probe.layout = old.layout;
-    probe.local_layout = old.local_layout;
-    probe.layout_frame = old.layout_frame;
-    probe.extracted_layout = old.extracted_layout;
-    probe == *old
+    new.eq_ignoring_placement(old)
 }
 
 fn paint_order_facts(node: &ExtractedNode) -> PaintOrderFacts {
@@ -1232,19 +1239,58 @@ fn paint_order_facts(node: &ExtractedNode) -> PaintOrderFacts {
 ///
 /// Every other field is compared as a whole, so a field added later cannot be
 /// forgotten here.
+fn sticky_projection_style_changed(
+    old: &ExtractedNode,
+    new: &ExtractedNode,
+    has_sticky_dependents: bool,
+) -> bool {
+    let o = &old.source_style.layout;
+    let n = &new.source_style.layout;
+    let sticky_self = o.position == nana_ui_core::PositionSpec::Sticky
+        || n.position == nana_ui_core::PositionSpec::Sticky;
+    if !sticky_self && !has_sticky_dependents {
+        return false;
+    }
+    let sticky_context_changed = old.style.font_size.to_bits() != new.style.font_size.to_bits()
+        || old.style.writing_context() != new.style.writing_context();
+    if sticky_self
+        && (sticky_context_changed
+            || o.offset_top != n.offset_top
+            || o.offset_right != n.offset_right
+            || o.offset_bottom != n.offset_bottom
+            || o.offset_left != n.offset_left
+            || o.logical_edges != n.logical_edges)
+    {
+        return true;
+    }
+    has_sticky_dependents && sticky_context_changed
+}
+
+fn dest_group_style_changed(
+    old: &Arc<nana_ui_core::LayoutStyle>,
+    new: &Arc<nana_ui_core::LayoutStyle>,
+) -> bool {
+    if Arc::ptr_eq(old, new) {
+        return false;
+    }
+    old.overflow_x != new.overflow_x
+        || old.overflow_y != new.overflow_y
+        || old.border_radius.map(f32::to_bits) != new.border_radius.map(f32::to_bits)
+        || old.border_width.map(f32::to_bits) != new.border_width.map(f32::to_bits)
+        || old.border_sides != new.border_sides
+        || old.paint.border_radii != new.paint.border_radii
+        || old.paint.filter != new.paint.filter
+        || old.paint.wide_filter_blur != new.paint.wide_filter_blur
+        || old.paint.mix_blend != new.paint.mix_blend
+        || old.paint.box_shadows != new.paint.box_shadows
+        || old.paint.scroll_edge_fade != new.paint.scroll_edge_fade
+}
+
 fn inherited_layout_changed(
     old: &Arc<nana_ui_core::LayoutStyle>,
     new: &Arc<nana_ui_core::LayoutStyle>,
 ) -> bool {
-    if Arc::ptr_eq(old, new) || old == new {
-        return false;
-    }
-    if old.opacity == new.opacity {
-        return true;
-    }
-    let mut without_the_fade = old.as_ref().clone();
-    without_the_fade.opacity = new.opacity;
-    &without_the_fade != new.as_ref()
+    !(Arc::ptr_eq(old, new) || old.eq_ignoring_opacity(new))
 }
 
 /// The opacity this node multiplies into every descendant's primitive.
@@ -1297,9 +1343,9 @@ pub(super) struct RebuildScratch {
     pub(super) in_icon_visual: NodeMap<bool>,
     /// The nodes an [`ancestor_answer`] walk passed, reused across walks.
     pub(super) walk: Vec<StableNodeId>,
-    /// What each parent hands a plain child, logical then presented. See
-    /// [`UiScene::handed_down`].
-    pub(super) handed_down: [NodeMap<Option<AncestorState>>; 2],
+    /// What each parent hands a plain child (logical build pass). See
+    /// [`UiScene::handed_down_mut`].
+    pub(super) handed_down: NodeMap<Option<AncestorState>>,
 }
 
 impl RebuildScratch {
@@ -1310,7 +1356,7 @@ impl RebuildScratch {
         self.group_prefixes.clear();
         self.in_rasterized_svg.clear();
         self.in_icon_visual.clear();
-        self.handed_down.iter_mut().for_each(NodeMap::clear);
+        self.handed_down.clear();
     }
 
     pub(super) fn end(&mut self) {
@@ -1321,6 +1367,6 @@ impl RebuildScratch {
         self.in_rasterized_svg = NodeMap::default();
         self.in_icon_visual = NodeMap::default();
         self.walk = Vec::new();
-        self.handed_down = Default::default();
+        self.handed_down = NodeMap::default();
     }
 }

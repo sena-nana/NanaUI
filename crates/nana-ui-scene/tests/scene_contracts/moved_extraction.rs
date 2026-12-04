@@ -207,34 +207,16 @@ fn assert_scene_is_cold(runtime: &RuntimeDocument, frame: &str) {
             draw.origin,
             cold_draw.origin
         );
-        // A translation is what a painter puts on the grid, and the same
-        // one to the bit. Anything else is rebased through an inverse, an ulp
-        // off a fresh composition whether or not anything moved.
-        let translation = |transform: AffineTransform| {
-            transform.0[..4] == [1.0, 0.0, 0.0, 1.0] && transform.1 == [0.0, 0.0]
-        };
-        if translation(cold_draw.transform) {
-            assert_eq!(
-                transform_bits(draw.transform),
-                transform_bits(cold_draw.transform),
-                "{frame}: {:?} is drawn through {:?}, a cold one through {:?}",
-                held.id,
-                draw.transform,
-                cold_draw.transform
-            );
-        } else {
-            assert!(
-                draw.transform
-                    .0
-                    .iter()
-                    .zip(cold_draw.transform.0)
-                    .all(|(a, b)| (a - b).abs() <= 1e-3),
-                "{frame}: {:?} is drawn through {:?}, a cold one through {:?}",
-                held.id,
-                draw.transform,
-                cold_draw.transform
-            );
-        }
+        // Forward projection composes the exact same transform as a cold scene,
+        // bit for bit.
+        assert_eq!(
+            transform_bits(draw.transform),
+            transform_bits(cold_draw.transform),
+            "{frame}: {:?} is drawn through {:?}, a cold one through {:?}",
+            held.id,
+            draw.transform,
+            cold_draw.transform
+        );
         assert_eq!(
             draw.clips.len(),
             cold_draw.clips.len(),
@@ -248,21 +230,17 @@ fn assert_scene_is_cold(runtime: &RuntimeDocument, frame: &str) {
                 "{frame}: {:?} is cut by {clip:?}, a cold one by {cold_clip:?}",
                 held.id
             );
-            assert!(
-                near(
-                    drawn(clip.bounds, clip.transform),
-                    drawn(cold_clip.bounds, cold_clip.transform)
-                ) && (!translation(cold_clip.transform)
-                    || transform_bits(clip.transform) == transform_bits(cold_clip.transform)),
-                "{frame}: {:?} is cut by {clip:?}, a cold one by {cold_clip:?}",
+            assert_eq!(
+                transform_bits(clip.transform),
+                transform_bits(cold_clip.transform),
+                "{frame}: {:?} clip transform {clip:?} vs {cold_clip:?}",
                 held.id
             );
         }
         // Where it draws and what cuts it are checked above: a move or a
-        // scroll rebases both without rebuilding the primitive.
+        // scroll composes forward without rebuilding the primitive.
         let mut held = held.clone();
         held.clips = fresh.clips.clone();
-        held.transform = fresh.transform;
         assert_eq!(
             &held, fresh,
             "{frame}: {:?} is not a cold primitive",

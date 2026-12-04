@@ -110,16 +110,13 @@ impl UiScene {
     /// The cold check of a move: every primitive of a node at or under a
     /// root that moved in this delta draws what a scene that built it again
     /// now draws, to the bit -- the same geometry in the node's own
-    /// coordinates, put at the same origin, through the same translation
+    /// coordinates, put at the same origin, through the same forward transform
     /// and cut by the same clips. A node whose build read where it stood
     /// ([`Self::origin_bound`], [`Self::offset_bound`]) and was not built
     /// again fails here.
     ///
-    /// A transform that is more than a translation is rebased through an
-    /// inverse and lands an ulp off a fresh composition whether or not
-    /// anything moved, so only where it is put is compared for it. Inline
-    /// objects a presentation is moving are written by the presenter after
-    /// they are built, and are left out.
+    /// Inline objects a presentation is moving are written by the presenter
+    /// after they are built, and are left out.
     ///
     /// Rebuilds the whole scene, so it runs on the trees unit tests build.
     #[cfg(debug_assertions)]
@@ -129,22 +126,16 @@ impl UiScene {
         }
         let mut cold = self.clone();
         let ids: Vec<StableNodeId> = cold.nodes.keys().copied().collect();
+        let mut changes = super::DeltaChanges::default();
         for id in ids {
-            cold.rebuild_node_primitives(id);
+            cold.rebuild_node_primitives(id, &mut changes);
         }
-        // The rebuild rewrote every projection under the epochs the clone
-        // carried, so the projection tables it carried (each node's rebase
-        // from its old projection onto the current one) no longer describe
-        // it. A delta that rebuilds drops them the same way; without this a
-        // node built stale while the compositor presents is rebased twice.
         cold.invalidate_derived_all();
         let under_move =
             |id: StableNodeId| roots.iter().any(|&root| self.node_descends_from(id, root));
         let rect_bits =
             |rect: SceneRect| [rect.x, rect.y, rect.width, rect.height].map(f32::to_bits);
-        let translation = |transform: AffineTransform| {
-            transform.0[..4] == [1.0, 0.0, 0.0, 1.0] && transform.1 == [0.0, 0.0]
-        };
+        let transform_bits = |t: AffineTransform| (t.0.map(f32::to_bits), t.1.map(f32::to_bits));
         for (&id, held) in &self.primitives {
             let node = held.primitive.node;
             if self.glyph_objects.contains_key(&node) || !under_move(node) {
@@ -165,30 +156,28 @@ impl UiScene {
                 draw.origin,
                 cold_draw.origin
             );
-            if translation(cold_draw.transform) {
-                assert!(
-                    draw.transform.0.map(f32::to_bits) == cold_draw.transform.0.map(f32::to_bits)
-                        && draw.transform.1.map(f32::to_bits)
-                            == cold_draw.transform.1.map(f32::to_bits),
-                    "{id:?}: kept under a move, it is drawn through {:?}, a rebuild through {:?}",
-                    draw.transform,
-                    cold_draw.transform
-                );
-            }
+            assert!(
+                transform_bits(draw.transform) == transform_bits(cold_draw.transform),
+                "{id:?}: kept under a move, it is drawn through {:?}, a rebuild through {:?}",
+                draw.transform,
+                cold_draw.transform
+            );
             assert!(
                 draw.clips.len() == cold_draw.clips.len()
                     && draw
                         .clips
                         .iter()
                         .zip(cold_draw.clips.iter())
-                        .all(|(clip, cold)| rect_bits(clip.bounds) == rect_bits(cold.bounds)),
+                        .all(|(clip, cold)| {
+                            rect_bits(clip.bounds) == rect_bits(cold.bounds)
+                                && transform_bits(clip.transform) == transform_bits(cold.transform)
+                        }),
                 "{id:?}: kept under a move, it is cut by {:?}, a rebuild by {:?}",
                 draw.clips,
                 cold_draw.clips
             );
             let mut kept = held.primitive.clone();
             kept.clips = fresh.primitive.clips.clone();
-            kept.transform = fresh.primitive.transform;
             assert!(
                 kept == fresh.primitive,
                 "{id:?}: kept under a move, it is not the primitive a rebuild makes:\n\

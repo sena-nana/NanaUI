@@ -134,7 +134,8 @@ pub(super) fn exact_primitive_rect(scene: &UiScene, id: PrimitiveId) -> Option<S
     primitive_bounds(scene, id).map(Bounds::to_rect)
 }
 fn primitive_bounds(scene: &UiScene, id: PrimitiveId) -> Option<Bounds> {
-    let primitive = scene.primitive(id)?;
+    let held = scene.primitives.get(&id)?;
+    let primitive = &held.primitive;
     // The geometry is in its node's coordinates: put at its origin, then
     // drawn. A cull does not need the painter's grid.
     let [ox, oy] = scene.paint_origin_of(primitive.node);
@@ -235,7 +236,7 @@ fn primitive_bounds(scene: &UiScene, id: PrimitiveId) -> Option<Bounds> {
         // self clip still gives a sound bound without shaping offscreen text.
         // Ancestor clips are deliberately excluded: scrolling their contents
         // must not translate a stationary ancestor clip in this index.
-        _ => return self_clip_bounds(scene, primitive, draw_transform),
+        _ => return self_clip_bounds(scene, held, draw_transform),
     }
     transform_bounds(bounds, draw_transform)
 }
@@ -281,9 +282,10 @@ fn stroke_bounds(points: &[[f32; 2]], width: f32, widths: &[f32]) -> Option<Boun
 
 fn self_clip_bounds(
     scene: &UiScene,
-    primitive: &ScenePrimitive,
+    held: &RetainedPrimitive,
     draw_transform: AffineTransform,
 ) -> Option<Bounds> {
+    let primitive = &held.primitive;
     let node = scene.nodes.get(&primitive.node)?;
     let layout = UiScene::record_box(node);
     let (x, y, width, height) = node.source_style.layout.overflow_clip_box(
@@ -298,14 +300,14 @@ fn self_clip_bounds(
         width,
         height,
     };
-    let &(_, base_transform, parent_clip_count) = scene.projections.get(&primitive.node)?;
+    let parent_clip_count = held.inherited_clips.min(primitive.clips.len());
     // Some editor popups deliberately use only parent_clips. Check the
     // retained primitive's self-clip suffix rather than inferring from style.
     if !primitive
         .clips
         .iter()
         .skip(parent_clip_count)
-        .any(|clip| clip.bounds == bounds && clip.transform == base_transform)
+        .any(|clip| clip.bounds == bounds && clip.transform == AffineTransform::IDENTITY)
     {
         return None;
     }
@@ -776,9 +778,12 @@ impl VisibilityIndex {
         }
         // The audit builds the other index from the plan this one holds, so
         // `leaf`, `plan` and both vector lengths agree by construction.
+        // Without `translate_subtree`, every bound is computed forward by the
+        // exact same arithmetic as a fresh build, so retained and fresh match
+        // bit for bit.
         for (at, (retained, fresh)) in self.bounds.iter().zip(&other.bounds).enumerate() {
             let (retained_bits, fresh_bits) = (rect_bits(retained), rect_bits(fresh));
-            if !bounds_match(*retained, *fresh) {
+            if retained_bits != fresh_bits {
                 let origin = self.slot_origin(at);
                 return Some(format!(
                     "bounds[{at}] {origin}: retained {retained:?} {retained_bits:?} vs fresh {fresh:?} {fresh_bits:?}"

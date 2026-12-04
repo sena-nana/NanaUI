@@ -576,6 +576,167 @@ pub struct LayoutStyle {
     pub container: crate::shared::Shared<ContainerStyle>,
 }
 
+impl LayoutStyle {
+    /// Compare every field except [`Self::opacity`] without cloning `self`.
+    pub fn eq_ignoring_opacity(&self, other: &Self) -> bool {
+        let Self {
+            theme,
+            paint_colors,
+            layout_isolation,
+            direction,
+            dir,
+            writing_mode,
+            flex_reverse,
+            order,
+            flex_wrap,
+            equal_wrap,
+            display,
+            box_sizing,
+            position,
+            anchor,
+            z_index,
+            isolation,
+            transforms,
+            gap,
+            row_gap,
+            column_gap,
+            padding,
+            padding_top,
+            padding_right,
+            padding_bottom,
+            padding_left,
+            margin,
+            margin_top,
+            margin_right,
+            margin_bottom,
+            margin_left,
+            offset_top,
+            offset_right,
+            offset_bottom,
+            offset_left,
+            logical_edges,
+            width,
+            height,
+            min_width,
+            max_width,
+            min_height,
+            max_height,
+            allow_shrink,
+            align_items,
+            align_self,
+            align_content,
+            justify_content,
+            justify_items,
+            justify_self,
+            flex_grow,
+            flex_shrink,
+            flex_basis,
+            adaptation,
+            overflow_x,
+            overflow_y,
+            text_overflow_ellipsis,
+            pointer_events,
+            hit_test,
+            inert,
+            cursor,
+            user_select,
+            white_space,
+            aspect_ratio,
+            text_align,
+            font_size,
+            font_weight,
+            font_italic,
+            line_height,
+            text_ext,
+            grid,
+            hidden,
+            paint,
+            opacity: _,
+            border_radius,
+            border_width,
+            border_style,
+            border_sides,
+            container,
+        } = self;
+        *theme == other.theme
+            && *paint_colors == other.paint_colors
+            && *layout_isolation == other.layout_isolation
+            && *direction == other.direction
+            && *dir == other.dir
+            && *writing_mode == other.writing_mode
+            && *flex_reverse == other.flex_reverse
+            && *order == other.order
+            && *flex_wrap == other.flex_wrap
+            && *equal_wrap == other.equal_wrap
+            && *display == other.display
+            && *box_sizing == other.box_sizing
+            && *position == other.position
+            && *anchor == other.anchor
+            && *z_index == other.z_index
+            && *isolation == other.isolation
+            && *transforms == other.transforms
+            && *gap == other.gap
+            && *row_gap == other.row_gap
+            && *column_gap == other.column_gap
+            && *padding == other.padding
+            && *padding_top == other.padding_top
+            && *padding_right == other.padding_right
+            && *padding_bottom == other.padding_bottom
+            && *padding_left == other.padding_left
+            && *margin == other.margin
+            && *margin_top == other.margin_top
+            && *margin_right == other.margin_right
+            && *margin_bottom == other.margin_bottom
+            && *margin_left == other.margin_left
+            && *offset_top == other.offset_top
+            && *offset_right == other.offset_right
+            && *offset_bottom == other.offset_bottom
+            && *offset_left == other.offset_left
+            && *logical_edges == other.logical_edges
+            && *width == other.width
+            && *height == other.height
+            && *min_width == other.min_width
+            && *max_width == other.max_width
+            && *min_height == other.min_height
+            && *max_height == other.max_height
+            && *allow_shrink == other.allow_shrink
+            && *align_items == other.align_items
+            && *align_self == other.align_self
+            && *align_content == other.align_content
+            && *justify_content == other.justify_content
+            && *justify_items == other.justify_items
+            && *justify_self == other.justify_self
+            && *flex_grow == other.flex_grow
+            && *flex_shrink == other.flex_shrink
+            && *flex_basis == other.flex_basis
+            && *adaptation == other.adaptation
+            && *overflow_x == other.overflow_x
+            && *overflow_y == other.overflow_y
+            && *text_overflow_ellipsis == other.text_overflow_ellipsis
+            && *pointer_events == other.pointer_events
+            && *hit_test == other.hit_test
+            && *inert == other.inert
+            && *cursor == other.cursor
+            && *user_select == other.user_select
+            && *white_space == other.white_space
+            && *aspect_ratio == other.aspect_ratio
+            && *text_align == other.text_align
+            && *font_size == other.font_size
+            && *font_weight == other.font_weight
+            && *font_italic == other.font_italic
+            && *line_height == other.line_height
+            && *text_ext == other.text_ext
+            && *grid == other.grid
+            && *hidden == other.hidden
+            && *paint == other.paint
+            && *border_radius == other.border_radius
+            && *border_width == other.border_width
+            && *border_style == other.border_style
+            && *border_sides == other.border_sides
+            && *container == other.container
+    }
+}
+
 impl Default for LayoutStyle {
     fn default() -> Self {
         Self {

@@ -70,7 +70,7 @@ pub fn native_content_regions(
         let bounds = translated_rect(primitive.placed_bounds(), primitive.transform)?;
         let mut clip = intersection(bounds, viewport);
         for parent in primitive.clips.iter() {
-            if parent.corner_radius != 0.0 || parent.polygon_clip.is_some() {
+            if parent.is_complex() {
                 return Err("native content currently requires rectangular clipping".into());
             }
             clip = intersection(clip, translated_rect(parent.bounds, parent.transform)?);

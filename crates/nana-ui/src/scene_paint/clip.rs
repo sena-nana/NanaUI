@@ -303,28 +303,30 @@ impl FragmentClip {
         bits
     }
 
-    fn from_local(
-        bounds: SceneRect,
-        inverse: [f32; 6],
-        corner_radius: f32,
-        polygon: Option<&[[f32; 2]]>,
-    ) -> Self {
+    fn from_local(bounds: SceneRect, inverse: [f32; 6], shape: &nana_ui_scene::ClipShape) -> Self {
         let mut clip = Self {
             rect: [bounds.x, bounds.y, bounds.width, bounds.height],
             inv_abcd: [inverse[0], inverse[1], inverse[2], inverse[3]],
             inv_ef: [inverse[4], inverse[5]],
-            corner_radius,
+            corner_radius: 0.0,
             polygon_count: 0,
             polygon: [[0.0; 2]; 8],
         };
-        if let Some(points) = polygon {
-            if points.len() == 1 {
+        match shape {
+            nana_ui_scene::ClipShape::Rect => {}
+            nana_ui_scene::ClipShape::Rounded(radius) => {
+                clip.corner_radius = *radius;
+            }
+            nana_ui_scene::ClipShape::Ellipse => {
                 clip.polygon_count = 1;
-            } else if points.len() >= 3 {
-                let count = points.len().min(8);
-                clip.polygon_count = count as u8;
-                for (slot, point) in clip.polygon.iter_mut().zip(points.iter().take(8)) {
-                    *slot = *point;
+            }
+            nana_ui_scene::ClipShape::Polygon(points) => {
+                if points.len() >= 3 {
+                    let count = points.len().min(8);
+                    clip.polygon_count = count as u8;
+                    for (slot, point) in clip.polygon.iter_mut().zip(points.iter().take(8)) {
+                        *slot = *point;
+                    }
                 }
             }
         }
@@ -366,20 +368,15 @@ fn axis_aligned_rounded_clip(
     clip: &nana_ui_scene::ClipRegion,
     origin: PaintOrigin,
 ) -> Option<FragmentClip> {
-    if clip.transform.is_projective() {
+    if clip.transform.is_projective() || clip.corner_radius() <= 0.0 {
         return None;
     }
     let affine = paint_affine(clip.transform.0, origin);
-    if !is_axis_aligned(affine) || clip.corner_radius <= 0.0 {
+    if !is_axis_aligned(affine) {
         return None;
     }
     let inverse = invert_affine(affine)?;
-    Some(FragmentClip::from_local(
-        clip.bounds,
-        inverse,
-        clip.corner_radius,
-        None,
-    ))
+    Some(FragmentClip::from_local(clip.bounds, inverse, &clip.shape))
 }
 
 fn axis_aligned_rounded_fragment_clips(
@@ -393,21 +390,17 @@ fn axis_aligned_rounded_fragment_clips(
 }
 
 fn polygon_clip(clip: &nana_ui_scene::ClipRegion, origin: PaintOrigin) -> Option<FragmentClip> {
-    let points = clip.polygon_clip.as_ref()?;
-    if points.len() != 1 && points.len() < 3 {
-        return None;
+    match &clip.shape {
+        nana_ui_scene::ClipShape::Ellipse => {}
+        nana_ui_scene::ClipShape::Polygon(points) if points.len() >= 3 => {}
+        _ => return None,
     }
     if clip.transform.is_projective() {
         return None;
     }
     let affine = paint_affine(clip.transform.0, origin);
     let inverse = invert_affine(affine)?;
-    Some(FragmentClip::from_local(
-        clip.bounds,
-        inverse,
-        clip.corner_radius,
-        Some(points),
-    ))
+    Some(FragmentClip::from_local(clip.bounds, inverse, &clip.shape))
 }
 
 pub(super) fn polygon_fragment_clips(
@@ -431,12 +424,7 @@ fn rotated_clip(clip: &nana_ui_scene::ClipRegion, origin: PaintOrigin) -> Option
         return None;
     }
     Some(match invert_affine(affine) {
-        Some(inverse) => FragmentClip::from_local(
-            clip.bounds,
-            inverse,
-            clip.corner_radius,
-            clip.polygon_clip.as_deref(),
-        ),
+        Some(inverse) => FragmentClip::from_local(clip.bounds, inverse, &clip.shape),
         None => FragmentClip::REJECT,
     })
 }
@@ -461,7 +449,7 @@ pub(super) fn local_rect_clip(
         return FragmentClip::PASS;
     }
     match invert_affine(paint_affine(transform.0, origin)) {
-        Some(inverse) => FragmentClip::from_local(bounds, inverse, 0.0, None),
+        Some(inverse) => FragmentClip::from_local(bounds, inverse, &nana_ui_scene::ClipShape::Rect),
         None => FragmentClip::REJECT,
     }
 }
@@ -481,13 +469,13 @@ pub(super) fn without_own_polygon<'a>(
         return clips;
     };
     let is_own = last.transform == transform
-        && last.polygon_clip.as_ref().is_some_and(|points| {
-            points.len() == own.len()
+        && matches!(&last.shape, nana_ui_scene::ClipShape::Polygon(points)
+            if points.len() == own.len()
                 && points.iter().zip(own).all(|(p, q)| {
                     (last.bounds.x + p[0] - bounds.x - q[0]).abs() <= 1.0e-3
                         && (last.bounds.y + p[1] - bounds.y - q[1]).abs() <= 1.0e-3
                 })
-        });
+        );
     if is_own { outer } else { clips }
 }
 
@@ -595,7 +583,7 @@ pub(super) fn all_fragment_clips(
 /// rotated one — so the six multiplies of `paint_affine` would only ever
 /// confirm what `clip.transform` already says.
 fn needs_fragment_test(clip: &nana_ui_scene::ClipRegion) -> bool {
-    if clip.polygon_clip.is_some() || clip.corner_radius > 0.0 {
+    if clip.is_complex() {
         return true;
     }
     if clip.transform.is_projective() {
@@ -1016,17 +1004,15 @@ mod tests {
     #[test]
     fn clip_translation_intersects_viewport() {
         let viewport = LogicalRect::viewport([0.0, 0.0], [100.0, 80.0]);
-        let clips = [ClipRegion {
-            bounds: SceneRect {
+        let clips = [ClipRegion::axis_aligned(
+            SceneRect {
                 x: 10.0,
                 y: 10.0,
                 width: 50.0,
                 height: 50.0,
             },
-            transform: AffineTransform::from_matrix([1.0, 0.0, 0.0, 1.0, 5.0, 8.0]),
-            corner_radius: 0.0,
-            polygon_clip: None,
-        }];
+            AffineTransform::from_matrix([1.0, 0.0, 0.0, 1.0, 5.0, 8.0]),
+        )];
         let visible = intersect_clips(
             viewport,
             &clips,
@@ -1042,17 +1028,15 @@ mod tests {
     #[test]
     fn translated_clip_outside_viewport_is_empty() {
         let viewport = LogicalRect::viewport([0.0, 0.0], [100.0, 80.0]);
-        let clips = [ClipRegion {
-            bounds: SceneRect {
+        let clips = [ClipRegion::axis_aligned(
+            SceneRect {
                 x: 0.0,
                 y: 0.0,
                 width: 20.0,
                 height: 20.0,
             },
-            transform: AffineTransform::from_matrix([1.0, 0.0, 0.0, 1.0, 200.0, 0.0]),
-            corner_radius: 0.0,
-            polygon_clip: None,
-        }];
+            AffineTransform::from_matrix([1.0, 0.0, 0.0, 1.0, 200.0, 0.0]),
+        )];
         assert!(
             intersect_clips(
                 viewport,
@@ -1067,28 +1051,24 @@ mod tests {
     fn ancestor_clips_intersect_and_honor_scene_origin() {
         let viewport = LogicalRect::viewport([0.0, 0.0], [160.0, 80.0]);
         let clips = [
-            ClipRegion {
-                bounds: SceneRect {
+            ClipRegion::axis_aligned(
+                SceneRect {
                     x: 40.0,
                     y: 20.0,
                     width: 80.0,
                     height: 40.0,
                 },
-                transform: AffineTransform::IDENTITY,
-                corner_radius: 0.0,
-                polygon_clip: None,
-            },
-            ClipRegion {
-                bounds: SceneRect {
+                AffineTransform::IDENTITY,
+            ),
+            ClipRegion::axis_aligned(
+                SceneRect {
                     x: 50.0,
                     y: 30.0,
                     width: 20.0,
                     height: 10.0,
                 },
-                transform: AffineTransform::IDENTITY,
-                corner_radius: 0.0,
-                polygon_clip: None,
-            },
+                AffineTransform::IDENTITY,
+            ),
         ];
         let visible = intersect_clips(
             viewport,
@@ -1275,14 +1255,14 @@ mod tests {
     fn fragment_clip_rejects_aabb_corner_outside_rotated_rect() {
         let viewport = LogicalRect::viewport([0.0, 0.0], [64.0, 64.0]);
         let k = std::f32::consts::FRAC_1_SQRT_2;
-        let clips = [ClipRegion {
-            bounds: SceneRect {
+        let clips = [ClipRegion::axis_aligned(
+            SceneRect {
                 x: 16.0,
                 y: 16.0,
                 width: 32.0,
                 height: 32.0,
             },
-            transform: AffineTransform::from_matrix(
+            AffineTransform::from_matrix(
                 nana_ui_core::PaintTransform {
                     a: k,
                     b: k,
@@ -1293,9 +1273,7 @@ mod tests {
                 }
                 .around_center(16.0, 16.0, 32.0, 32.0),
             ),
-            corner_radius: 0.0,
-            polygon_clip: None,
-        }];
+        )];
         let origin = PaintOrigin::from(paint_origin([0.0, 0.0], [0.0, 0.0]));
         let aabb = intersect_clips(viewport, &clips, origin).unwrap();
         let clip = fragment_clip(&clips, origin);
@@ -1318,17 +1296,15 @@ mod tests {
 
     #[test]
     fn fragment_clip_passes_when_every_clip_is_axis_aligned() {
-        let clips = [ClipRegion {
-            bounds: SceneRect {
+        let clips = [ClipRegion::axis_aligned(
+            SceneRect {
                 x: 10.0,
                 y: 10.0,
                 width: 20.0,
                 height: 20.0,
             },
-            transform: AffineTransform::IDENTITY,
-            corner_radius: 0.0,
-            polygon_clip: None,
-        }];
+            AffineTransform::IDENTITY,
+        )];
         assert_eq!(
             fragment_clip(
                 &clips,
@@ -1341,14 +1317,14 @@ mod tests {
     #[test]
     fn fragment_clip_physical_pixels_match_logical_probe() {
         let k = std::f32::consts::FRAC_1_SQRT_2;
-        let clips = [ClipRegion {
-            bounds: SceneRect {
+        let clips = [ClipRegion::axis_aligned(
+            SceneRect {
                 x: 16.0,
                 y: 16.0,
                 width: 32.0,
                 height: 32.0,
             },
-            transform: AffineTransform::from_matrix(
+            AffineTransform::from_matrix(
                 nana_ui_core::PaintTransform {
                     a: k,
                     b: k,
@@ -1359,9 +1335,7 @@ mod tests {
                 }
                 .around_center(16.0, 16.0, 32.0, 32.0),
             ),
-            corner_radius: 0.0,
-            polygon_clip: None,
-        }];
+        )];
         let origin = PaintOrigin::from(paint_origin([0.0, 0.0], [0.0, 0.0]));
         let clip = fragment_clip(&clips, origin);
         let physical = clip.for_physical_pixels(2.0);
@@ -1381,8 +1355,7 @@ mod tests {
                 height: 32.0,
             },
             IDENTITY_AFFINE,
-            0.0,
-            None,
+            &nana_ui_scene::ClipShape::Rect,
         );
         assert!(point_in_fragment_clip(32.0, 32.0, clip));
         assert!(
@@ -1402,15 +1375,14 @@ mod tests {
         };
         let quad = rect(10.0, 20.0, 100.0, 80.0);
         let own = [[20.0, 10.0], [90.0, 40.0], [30.0, 70.0]];
-        let parent = ClipRegion {
-            corner_radius: 8.0,
-            ..ClipRegion::axis_aligned(rect(0.0, 0.0, 60.0, 60.0), AffineTransform::IDENTITY)
-        };
+        let parent =
+            ClipRegion::rounded(rect(0.0, 0.0, 60.0, 60.0), AffineTransform::IDENTITY, 8.0);
         // As `clip_path_region` resolves it: relative to its bounding box.
-        let clip_path = ClipRegion {
-            polygon_clip: Some(vec![[0.0, 0.0], [70.0, 30.0], [10.0, 60.0]]),
-            ..ClipRegion::axis_aligned(rect(30.0, 30.0, 70.0, 60.0), AffineTransform::IDENTITY)
-        };
+        let clip_path = ClipRegion::polygon(
+            rect(30.0, 30.0, 70.0, 60.0),
+            AffineTransform::IDENTITY,
+            vec![[0.0, 0.0], [70.0, 30.0], [10.0, 60.0]],
+        );
         let styled = [parent.clone(), clip_path.clone()];
         assert_eq!(
             without_own_polygon(&styled, quad, AffineTransform::IDENTITY, &own),
@@ -1433,17 +1405,16 @@ mod tests {
 
     #[test]
     fn fragment_clip_uses_axis_aligned_polygon() {
-        let clips = [ClipRegion {
-            bounds: SceneRect {
+        let clips = [ClipRegion::polygon(
+            SceneRect {
                 x: 0.0,
                 y: 0.0,
                 width: 64.0,
                 height: 64.0,
             },
-            transform: AffineTransform::IDENTITY,
-            corner_radius: 0.0,
-            polygon_clip: Some(vec![[0.0, 0.0], [64.0, 0.0], [32.0, 64.0]]),
-        }];
+            AffineTransform::IDENTITY,
+            vec![[0.0, 0.0], [64.0, 0.0], [32.0, 64.0]],
+        )];
         let clip = fragment_clip(
             &clips,
             PaintOrigin::from(paint_origin([0.0, 0.0], [0.0, 0.0])),
@@ -1479,17 +1450,16 @@ mod tests {
                 },
                 AffineTransform::IDENTITY,
             ),
-            ClipRegion {
-                bounds: SceneRect {
+            ClipRegion::polygon(
+                SceneRect {
                     x: 0.0,
                     y: 0.0,
                     width: 64.0,
                     height: 64.0,
                 },
-                transform: AffineTransform::IDENTITY,
-                corner_radius: 0.0,
-                polygon_clip: Some(vec![[0.0, 0.0], [64.0, 0.0], [32.0, 64.0]]),
-            },
+                AffineTransform::IDENTITY,
+                vec![[0.0, 0.0], [64.0, 0.0], [32.0, 64.0]],
+            ),
         ];
         let inner = fragment_clip(&clips, origin);
         assert!(
@@ -1511,28 +1481,26 @@ mod tests {
     fn inset_round_plus_polygon_keeps_round_as_dest() {
         let origin = PaintOrigin::from(paint_origin([0.0, 0.0], [0.0, 0.0]));
         let clips = [
-            ClipRegion {
-                bounds: SceneRect {
+            ClipRegion::rounded(
+                SceneRect {
                     x: 0.0,
                     y: 0.0,
                     width: 64.0,
                     height: 64.0,
                 },
-                transform: AffineTransform::IDENTITY,
-                corner_radius: 16.0,
-                polygon_clip: None,
-            },
-            ClipRegion {
-                bounds: SceneRect {
+                AffineTransform::IDENTITY,
+                16.0,
+            ),
+            ClipRegion::polygon(
+                SceneRect {
                     x: 0.0,
                     y: 0.0,
                     width: 64.0,
                     height: 64.0,
                 },
-                transform: AffineTransform::IDENTITY,
-                corner_radius: 0.0,
-                polygon_clip: Some(vec![[0.0, 0.0], [64.0, 0.0], [32.0, 64.0]]),
-            },
+                AffineTransform::IDENTITY,
+                vec![[0.0, 0.0], [64.0, 0.0], [32.0, 64.0]],
+            ),
         ];
         let inner = fragment_clip(&clips, origin);
         assert!(
@@ -1592,28 +1560,25 @@ mod tests {
             .around_center(0.0, 0.0, 64.0, 64.0),
         );
         let clips = [
-            ClipRegion {
-                bounds: SceneRect {
+            ClipRegion::polygon(
+                SceneRect {
                     x: 0.0,
                     y: 0.0,
                     width: 64.0,
                     height: 64.0,
                 },
-                transform: rotated,
-                corner_radius: 0.0,
-                polygon_clip: Some(vec![[0.0, 0.0], [64.0, 0.0], [32.0, 64.0]]),
-            },
-            ClipRegion {
-                bounds: SceneRect {
+                rotated,
+                vec![[0.0, 0.0], [64.0, 0.0], [32.0, 64.0]],
+            ),
+            ClipRegion::axis_aligned(
+                SceneRect {
                     x: 16.0,
                     y: 16.0,
                     width: 32.0,
                     height: 32.0,
                 },
-                transform: rotated,
-                corner_radius: 0.0,
-                polygon_clip: None,
-            },
+                rotated,
+            ),
         ];
         let extras = extra_fragment_clips(&clips, origin);
         let polygon_dests = extras.iter().filter(|clip| clip.polygon_count >= 3).count();
@@ -1632,17 +1597,16 @@ mod tests {
     #[test]
     fn polygon_fragment_clip_accepts_triangle_interior() {
         let clip = polygon_fragment_clips(
-            &[ClipRegion {
-                bounds: SceneRect {
+            &[ClipRegion::polygon(
+                SceneRect {
                     x: 0.0,
                     y: 0.0,
                     width: 64.0,
                     height: 64.0,
                 },
-                transform: AffineTransform::IDENTITY,
-                corner_radius: 0.0,
-                polygon_clip: Some(vec![[0.0, 0.0], [64.0, 0.0], [32.0, 64.0]]),
-            }],
+                AffineTransform::IDENTITY,
+                vec![[0.0, 0.0], [64.0, 0.0], [32.0, 64.0]],
+            )],
             PaintOrigin::from(paint_origin([0.0, 0.0], [0.0, 0.0])),
         )
         .pop()
@@ -1654,14 +1618,14 @@ mod tests {
     #[test]
     fn rotated_inset_round_rejects_local_corner_inside_sharp() {
         let k = std::f32::consts::FRAC_1_SQRT_2;
-        let clips = [ClipRegion {
-            bounds: SceneRect {
+        let clips = [ClipRegion::rounded(
+            SceneRect {
                 x: 0.0,
                 y: 0.0,
                 width: 64.0,
                 height: 64.0,
             },
-            transform: AffineTransform::from_matrix(
+            AffineTransform::from_matrix(
                 nana_ui_core::PaintTransform {
                     a: k,
                     b: k,
@@ -1671,9 +1635,8 @@ mod tests {
                 }
                 .around_center(0.0, 0.0, 64.0, 64.0),
             ),
-            corner_radius: 24.0,
-            polygon_clip: None,
-        }];
+            24.0,
+        )];
         let origin = PaintOrigin::from(paint_origin([0.0, 0.0], [-16.0, -16.0]));
         let rounded = fragment_clip(&clips, origin);
         let mut sharp = rounded;
@@ -1694,17 +1657,16 @@ mod tests {
     #[test]
     fn polygon_fragment_clip_physical_pixels_match_logical() {
         let clip = polygon_fragment_clips(
-            &[ClipRegion {
-                bounds: SceneRect {
+            &[ClipRegion::polygon(
+                SceneRect {
                     x: 0.0,
                     y: 0.0,
                     width: 64.0,
                     height: 64.0,
                 },
-                transform: AffineTransform::IDENTITY,
-                corner_radius: 0.0,
-                polygon_clip: Some(vec![[0.0, 0.0], [64.0, 0.0], [32.0, 64.0]]),
-            }],
+                AffineTransform::IDENTITY,
+                vec![[0.0, 0.0], [64.0, 0.0], [32.0, 64.0]],
+            )],
             PaintOrigin::from(paint_origin([0.0, 0.0], [0.0, 0.0])),
         )
         .pop()
@@ -1725,14 +1687,14 @@ mod tests {
         let k = std::f32::consts::FRAC_1_SQRT_2;
         // Outer is the smaller parallelogram so a probe can sit inside the
         // overflowing inner diamond and still miss the outer one.
-        let outer = ClipRegion {
-            bounds: SceneRect {
+        let outer = ClipRegion::axis_aligned(
+            SceneRect {
                 x: 16.0,
                 y: 16.0,
                 width: 32.0,
                 height: 32.0,
             },
-            transform: AffineTransform::from_matrix(
+            AffineTransform::from_matrix(
                 nana_ui_core::PaintTransform {
                     a: k,
                     b: k,
@@ -1743,17 +1705,15 @@ mod tests {
                 }
                 .around_center(16.0, 16.0, 32.0, 32.0),
             ),
-            corner_radius: 0.0,
-            polygon_clip: None,
-        };
-        let inner = ClipRegion {
-            bounds: SceneRect {
+        );
+        let inner = ClipRegion::axis_aligned(
+            SceneRect {
                 x: 0.0,
                 y: 0.0,
                 width: 64.0,
                 height: 64.0,
             },
-            transform: AffineTransform::from_matrix(
+            AffineTransform::from_matrix(
                 nana_ui_core::PaintTransform {
                     a: k,
                     b: k,
@@ -1764,9 +1724,7 @@ mod tests {
                 }
                 .around_center(0.0, 0.0, 64.0, 64.0),
             ),
-            corner_radius: 0.0,
-            polygon_clip: None,
-        };
+        );
         (
             [outer, inner],
             PaintOrigin::from(paint_origin([0.0, 0.0], [0.0, 0.0])),

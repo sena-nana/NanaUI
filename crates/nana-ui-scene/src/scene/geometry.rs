@@ -62,14 +62,24 @@ impl Default for AffineTransform {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Default)]
+pub enum ClipShape {
+    /// Axis-aligned (or transformed) rectangle.
+    #[default]
+    Rect,
+    /// Rounded inset clip radius (px in border-box space).
+    Rounded(f32),
+    /// Ellipse filling [`ClipRegion::bounds`].
+    Ellipse,
+    /// `clip-path: polygon(...)` vertices in [`ClipRegion::bounds`] local space (px).
+    Polygon(Vec<[f32; 2]>),
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct ClipRegion {
     pub bounds: SceneRect,
     pub transform: AffineTransform,
-    /// Rounded inset clip radius (px in border-box space). Zero = axis-aligned rect.
-    pub corner_radius: f32,
-    /// `clip-path: polygon(...)` vertices in [`Self::bounds`] local space (px).
-    pub polygon_clip: Option<Vec<[f32; 2]>>,
+    pub shape: ClipShape,
 }
 
 impl ClipRegion {
@@ -77,8 +87,20 @@ impl ClipRegion {
         Self {
             bounds,
             transform,
-            corner_radius: 0.0,
-            polygon_clip: None,
+            shape: ClipShape::Rect,
+        }
+    }
+
+    pub fn rounded(bounds: SceneRect, transform: AffineTransform, corner_radius: f32) -> Self {
+        let shape = if corner_radius > 0.0 {
+            ClipShape::Rounded(corner_radius)
+        } else {
+            ClipShape::Rect
+        };
+        Self {
+            bounds,
+            transform,
+            shape,
         }
     }
 
@@ -87,9 +109,38 @@ impl ClipRegion {
         Self {
             bounds,
             transform,
-            corner_radius: 0.0,
-            polygon_clip: Some(vec![[f32::NEG_INFINITY, f32::NEG_INFINITY]]),
+            shape: ClipShape::Ellipse,
         }
+    }
+
+    pub fn polygon(bounds: SceneRect, transform: AffineTransform, points: Vec<[f32; 2]>) -> Self {
+        Self {
+            bounds,
+            transform,
+            shape: ClipShape::Polygon(points),
+        }
+    }
+
+    pub fn corner_radius(&self) -> f32 {
+        match self.shape {
+            ClipShape::Rounded(radius) => radius,
+            _ => 0.0,
+        }
+    }
+
+    pub fn polygon_points(&self) -> Option<&[[f32; 2]]> {
+        match &self.shape {
+            ClipShape::Polygon(points) => Some(points),
+            _ => None,
+        }
+    }
+
+    pub fn is_ellipse(&self) -> bool {
+        matches!(self.shape, ClipShape::Ellipse)
+    }
+
+    pub fn is_complex(&self) -> bool {
+        !matches!(self.shape, ClipShape::Rect)
     }
 }
 

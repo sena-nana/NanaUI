@@ -43,51 +43,69 @@ impl UiScene {
     }
 }
 
-impl UiScene {
-    pub(super) fn visit_order(
-        &mut self,
-        id: StableNodeId,
-        visited: &mut NodeSet,
-        order: &mut usize,
-    ) {
-        if !visited.insert(id) {
-            return;
-        }
-        self.node_order.insert(id, *order);
-        *order += 1;
-        let children = self
-            .nodes
-            .get(&id)
-            .map(|node| Arc::clone(&node.children))
-            .unwrap_or_else(|| Arc::new(Vec::new()));
-        for child in children.iter().copied() {
-            self.visit_order(child, visited, order);
+/// Collect all nodes in iterative parent-before-child pre-order (root order +
+/// detached nodes sorted deterministically by `StableNodeId`).
+pub(super) fn collect_preorder_nodes(nodes: &SceneNodes) -> Vec<StableNodeId> {
+    let mut roots: Vec<StableNodeId> = nodes
+        .values()
+        .filter(|node| node.parent.is_none_or(|p| !nodes.contains_key(&p)))
+        .map(|node| node.id)
+        .collect();
+    roots.sort_unstable();
+
+    let mut visited = NodeSet::default();
+    visited.reserve(nodes.len());
+    let mut order = Vec::with_capacity(nodes.len());
+    let mut stack = Vec::new();
+
+    for root in roots {
+        if visited.insert(root) {
+            stack.push(root);
+            while let Some(id) = stack.pop() {
+                order.push(id);
+                if let Some(node) = nodes.get(&id) {
+                    for &child in node.children.iter().rev() {
+                        if nodes.contains_key(&child) && visited.insert(child) {
+                            stack.push(child);
+                        }
+                    }
+                }
+            }
         }
     }
+    if order.len() < nodes.len() {
+        let mut detached: Vec<StableNodeId> = nodes
+            .keys()
+            .copied()
+            .filter(|id| !visited.contains(id))
+            .collect();
+        detached.sort_unstable();
+        for start in detached {
+            if visited.insert(start) {
+                stack.push(start);
+                while let Some(id) = stack.pop() {
+                    order.push(id);
+                    if let Some(node) = nodes.get(&id) {
+                        for &child in node.children.iter().rev() {
+                            if nodes.contains_key(&child) && visited.insert(child) {
+                                stack.push(child);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    order
 }
 
 impl UiScene {
     pub(super) fn rebuild_document_order(&mut self) {
         self.node_order.clear();
-        let mut roots = self
-            .nodes
-            .values()
-            .filter(|node| node.parent.is_none() || !self.nodes.contains_key(&node.parent.unwrap()))
-            .map(|node| node.id)
-            .collect::<Vec<_>>();
-        roots.sort_unstable();
-        let mut visited = NodeSet::default();
-        let mut order = 0;
-        for root in roots {
-            self.visit_order(root, &mut visited, &mut order);
-        }
-        // Malformed/incomplete deltas must not make retained nodes disappear.
-        let mut detached = self.nodes.keys().copied().collect::<Vec<_>>();
-        detached.sort_unstable();
-        for id in detached {
-            if !visited.contains(&id) {
-                self.visit_order(id, &mut visited, &mut order);
-            }
+        let preorder = collect_preorder_nodes(&self.nodes);
+        self.node_order.reserve(preorder.len());
+        for (order, id) in preorder.into_iter().enumerate() {
+            self.node_order.insert(id, order);
         }
     }
 }

@@ -207,8 +207,11 @@ pub(crate) fn derive_visual_shape(scene: &UiScene, logical: [f32; 2]) -> WindowV
         }
         // Only a translation places the body; a rotated or scaled card has no
         // rounded rectangle to follow.
-        let [a, b, c, d, e, f] = primitive.transform.0;
-        if (a, b, c, d) != (1.0, 0.0, 0.0, 1.0) || primitive.transform.1 != [0.0, 0.0] {
+        let Some(draw) = scene.draw_primitive(primitive.id) else {
+            continue;
+        };
+        let [a, b, c, d, e, f] = draw.transform.0;
+        if (a, b, c, d) != (1.0, 0.0, 0.0, 1.0) || draw.transform.1 != [0.0, 0.0] {
             continue;
         }
         let bounds = scene.primitive_layout_bounds(primitive);

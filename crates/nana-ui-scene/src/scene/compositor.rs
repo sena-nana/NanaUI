@@ -15,7 +15,7 @@ use nana_ui_core::{ColorFilter, PaintTransform};
 use nana_ui_runtime::scene_contract::ExtractedNode;
 use nana_ui_runtime::{NodeMap, NodeSet, StableNodeId};
 
-use super::{AffineTransform, ClipRegion, UiScene, local_opacity, node_scene_transform};
+use super::{AffineTransform, UiScene, local_opacity, node_scene_transform};
 
 /// Candidate must stay compositor-eligible this long before a layer is created.
 /// Sub-frame overlay flashes never promote.
@@ -106,19 +106,14 @@ pub enum CompositorLayerKind {
 pub struct CompositorLayer {
     pub id: CompositorLayerId,
     pub node: StableNodeId,
-    pub parent: Option<CompositorLayerId>,
     pub kind: CompositorLayerKind,
     pub transform: AffineTransform,
     pub opacity: f32,
-    pub clip: Option<ClipRegion>,
     pub effect: Option<ColorFilter>,
     /// An open shutter's streak on the page, in logical pixels (Issue #323);
     /// `None` while the shutter is closed or no transform track applies.
     pub motion_streak: Option<[f32; 2]>,
     pub bindings: Vec<CompositorMotionBinding>,
-    /// Increments when topology or primitive structure of the covered subtree
-    /// changes. Motion timestamp must not bump this.
-    pub cache_generation: u64,
     /// Last observed surface/device generation. Hosts call
     /// [`UiScene::set_surface_generation`] after device loss (Workstream H
     /// owns the real GPU rebuild).
@@ -448,7 +443,7 @@ impl UiScene {
     }
 
     /// Bind compositor overlays from B's presentation store. Does not rebuild
-    /// primitives; only motion timestamp must not invalidate [`CompositorLayer::cache_generation`].
+    /// primitives on motion timestamp advance.
     ///
     /// A layer that moves does move the retained visibility index, though, and
     /// that is re-derived here: no extraction reaches this path, so nothing
@@ -608,7 +603,6 @@ impl UiScene {
             if let Some(layer) = self.compositor.layers.get_mut(&node) {
                 let projection_changed = layer.transform != snapshot.transform
                     || layer.kind != snapshot.kind
-                    || layer.clip != snapshot.clip
                     || layer.z_index != extracted.z_index;
                 // A filter sample, like an opacity sample, changes the
                 // group's uniform: no geometry, layout or extraction.
@@ -622,7 +616,6 @@ impl UiScene {
                 layer.opacity = snapshot.opacity;
                 layer.kind = snapshot.kind;
                 layer.bindings.clone_from(&snapshot.bindings);
-                layer.clip.clone_from(&snapshot.clip);
                 layer.effect = snapshot.effect;
                 layer.motion_streak = snapshot.motion_streak;
                 layer.z_index = extracted.z_index;
@@ -704,24 +697,6 @@ impl UiScene {
             }
         }
 
-        // Update layer parenting before bumping epochs or rebuilding visibility so
-        // any replacement `SceneProjectionTables` and `VisibilityIndex` below
-        // already observe final parent topology and final epochs in one pass.
-        let active_nodes: NodeSet = self.compositor.layers.keys().copied().collect();
-        for layer in self.compositor.layers.values_mut() {
-            let parent = nearest_layer_parent(&self.nodes, layer.node, &active_nodes);
-            if layer.parent != parent {
-                layer.parent = parent;
-                changed = true;
-                // A layer's parent contributes to every descendant's
-                // presented transform. The layer's own transform may be
-                // unchanged, so `before != presented` above does not detect
-                // this topology-only movement. Rebuild all retained bounds
-                // before the next visibility query.
-                needs_bounds_refresh = true;
-            }
-        }
-
         // Only a change of isolation membership rebuilds retained projection.
         // Sampling opacity (including pending promotion and terminal holds)
         // changes group uniforms, not geometry, layout, or Runtime extraction.
@@ -751,8 +726,9 @@ impl UiScene {
                 }
             }
             self.rebuild_scratch.begin();
+            let mut changes = super::DeltaChanges::default();
             for id in rebuild {
-                self.rebuild_node_primitives(id);
+                self.rebuild_node_primitives(id, &mut changes);
             }
             self.rebuild_scratch.end();
             self.sort_primitives();
@@ -824,34 +800,12 @@ impl UiScene {
         self.compositor.requested.remove(&id);
     }
 
-    pub(super) fn invalidate_compositor_cache(&mut self, id: StableNodeId) {
-        if self.compositor.layers.is_empty() {
-            return;
-        }
-        for node in super::ancestor_ids(&self.nodes, id).collect::<Vec<_>>() {
-            if let Some(layer) = self.compositor.layers.get_mut(&node) {
-                layer.cache_generation = layer.cache_generation.saturating_add(1);
-            }
-        }
-    }
-
     pub(super) fn retain_compositor_requests(&mut self, node: &ExtractedNode) {
         if node.compositor.request_layer {
             self.compositor.requested.insert(node.id);
         } else {
             self.compositor.requested.remove(&node.id);
         }
-    }
-
-    /// [`Self::resolved_page_transform`]: what `node`'s own primitives are
-    /// drawn through, once put at its origin ([`Self::paint_origin`]).
-    pub(super) fn resolved_local_transform(
-        &self,
-        node: &ExtractedNode,
-        block_3d: bool,
-        parent_perspective: Option<nana_ui_core::ParentPerspective>,
-    ) -> AffineTransform {
-        self.resolved_page_transform(node, block_3d, parent_perspective)
     }
 
     pub(super) fn resolved_local_transform_at(
@@ -868,23 +822,6 @@ impl UiScene {
             ..node.layout
         };
         self.resolved_page_transform_at(node, placed, block_3d, parent_perspective, precomputed)
-    }
-
-    /// `node`'s own presented transform on the page, as its children are
-    /// handed it: about where its box stands now.
-    pub(super) fn resolved_page_transform(
-        &self,
-        node: &ExtractedNode,
-        block_3d: bool,
-        parent_perspective: Option<nana_ui_core::ParentPerspective>,
-    ) -> AffineTransform {
-        self.resolved_page_transform_at(
-            node,
-            self.placed_layout(node),
-            block_3d,
-            parent_perspective,
-            None,
-        )
     }
 
     pub(super) fn resolved_page_transform_at(
@@ -925,15 +862,7 @@ impl UiScene {
         self.with_sticky_translation_at(node, placed, transform, precomputed)
     }
 
-    /// What a triggered menu's presentation does to its hanging surface and
-    /// the items it places, which are viewport-fixed: its transform overlay
-    /// about the surface's pivot (`WidgetPaintOutput::presentation_pivot`).
-    /// `None` for any other node, or while the menu has no transform overlay.
-    pub(super) fn hanging_transform(&self, menu: StableNodeId) -> Option<AffineTransform> {
-        self.hanging_transform_with(menu, None)
-    }
-
-    fn hanging_transform_with(
+    pub(super) fn hanging_transform_with(
         &self,
         menu: StableNodeId,
         precomputed: Option<(&NodeMap<usize>, &[[f32; 2]])>,
@@ -968,13 +897,6 @@ impl UiScene {
         // viewport-fixed overlay never inherited.
         (presented != node_scene_transform(node.source_style.layout.as_ref(), placed, false, None))
             .then_some(presented)
-    }
-
-    /// The transform the viewport-fixed branch rooted at `fixed` starts from:
-    /// its menu's [`Self::hanging_transform`] when it is an item a triggered
-    /// menu places, the identity otherwise.
-    pub(super) fn hanging_branch_transform(&self, fixed: &ExtractedNode) -> AffineTransform {
-        self.hanging_branch_transform_with(fixed, None)
     }
 
     pub(super) fn hanging_branch_transform_with(
@@ -1375,15 +1297,12 @@ fn make_layer(
     CompositorLayer {
         id: CompositorLayerId::from_node(node),
         node,
-        parent: None,
         kind: snapshot.kind,
         transform: snapshot.transform,
         opacity: snapshot.opacity,
-        clip: snapshot.clip,
         effect: snapshot.effect,
         motion_streak: snapshot.motion_streak,
         bindings: snapshot.bindings,
-        cache_generation: 1,
         surface_generation,
         z_index,
     }
@@ -1391,17 +1310,6 @@ fn make_layer(
 
 fn hold_elapsed(now: Duration, since: Duration, hold: Duration) -> bool {
     now.saturating_sub(since) >= hold
-}
-
-fn nearest_layer_parent(
-    nodes: &super::SceneNodes,
-    node: StableNodeId,
-    active: &NodeSet,
-) -> Option<CompositorLayerId> {
-    let parent = nodes.get(&node).and_then(|node| node.parent)?;
-    super::ancestor_ids(nodes, parent)
-        .find(|id| active.contains(id))
-        .map(CompositorLayerId::from_node)
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -1412,7 +1320,6 @@ struct LayerSnapshot {
     transform: AffineTransform,
     opacity: f32,
     has_opacity: bool,
-    clip: Option<ClipRegion>,
     effect: Option<ColorFilter>,
     motion_streak: Option<[f32; 2]>,
     bindings: Vec<CompositorMotionBinding>,
@@ -1547,7 +1454,6 @@ fn layer_snapshot(
         transform,
         opacity,
         has_opacity: presentation_opacity.is_some(),
-        clip: None,
         effect: presentation_filter,
         motion_streak,
         bindings,
@@ -1603,15 +1509,13 @@ fn affine_from_paint(
     placed: nana_ui_runtime::LayoutBox,
     transform: PaintTransform,
 ) -> AffineTransform {
-    let mut layout = (*node.source_style.layout).clone();
-    layout.transforms.transform = Some(transform);
-    if let Some([x, y]) = presentation_pivot(node) {
-        layout.transforms.origin = Some(nana_ui_core::TransformOrigin {
-            x: nana_ui_core::LengthSpec::Px(x),
-            y: nana_ui_core::LengthSpec::Px(y),
-        });
+    let style = node.source_style.layout.as_ref();
+    if style.transforms.transform_3d.is_some() {
+        return node_scene_transform(style, placed, false, None);
     }
-    node_scene_transform(&layout, placed, false, None)
+    let [ox, oy] = presentation_pivot(node)
+        .unwrap_or_else(|| style.resolved_transform_origin(placed.width, placed.height));
+    AffineTransform::from_matrix(transform.around_origin(placed.x, placed.y, ox, oy))
 }
 
 /// Where a presentation transform of `node` pivots, when its geometry says
@@ -1751,10 +1655,6 @@ mod tests {
             MotionCurve::Easing(Easing::Linear),
             AnimationPlayback::default(),
         )
-    }
-
-    fn cache_gen(scene: &UiScene, node: StableNodeId) -> u64 {
-        scene.compositor_layer(node).unwrap().cache_generation
     }
 
     #[test]
@@ -1987,13 +1887,11 @@ mod tests {
         );
         scene.apply_presentation(&store, LAYER_PROMOTE_HOLD, None);
         let first_id = scene.compositor_layer(id(1)).unwrap().id;
-        let cache = scene.compositor_layer(id(1)).unwrap().cache_generation;
         let prims = scene.primitive_count();
         let first_e = scene.compositor_layer(id(1)).unwrap().transform.0[4];
         scene.apply_presentation(&store, LAYER_PROMOTE_HOLD + Duration::from_millis(16), None);
         let second = scene.compositor_layer(id(1)).unwrap();
         assert_eq!(second.id, first_id);
-        assert_eq!(second.cache_generation, cache);
         assert_eq!(scene.primitive_count(), prims);
         assert_ne!(first_e, second.transform.0[4]);
     }
@@ -2112,10 +2010,6 @@ mod tests {
         scene.apply_presentation(&store, LAYER_PROMOTE_HOLD, None);
         assert!(scene.compositor_layer(id(1)).is_some());
         assert!(scene.compositor_layer(id(2)).is_some());
-        assert_eq!(
-            scene.compositor_layer(id(2)).unwrap().parent,
-            Some(CompositorLayerId::from_node(id(1)))
-        );
         assert!((scene.composed_layer_opacity(id(2)) - 0.25).abs() < 1e-5);
         let composed = scene.composed_layer_transform(id(2));
         assert!(
@@ -2174,10 +2068,6 @@ mod tests {
             MotionValue::Transform(PaintTransform::default()),
         );
         scene.apply_presentation(&store, LAYER_PROMOTE_HOLD, None);
-        assert_eq!(
-            scene.compositor_layer(id(2)).unwrap().parent,
-            Some(CompositorLayerId::from_node(id(1)))
-        );
         let retained = scene.visible_operations(viewport).unwrap();
 
         let mut cold = UiScene::new();
@@ -2191,7 +2081,7 @@ mod tests {
     }
 
     #[test]
-    fn topology_change_invalidates_cache_time_does_not() {
+    fn topology_change_bumps_instance_id_motion_tick_does_not() {
         let mut scene = UiScene::new();
         scene.apply_delta([node(1, None, &[])], []);
         let mut store = PresentationStore::new();
@@ -2200,9 +2090,11 @@ mod tests {
             MotionValue::Scalar(1.0),
         );
         scene.apply_presentation(&store, LAYER_PROMOTE_HOLD, None);
-        let before = cache_gen(&scene, id(1));
+        let before = scene.instance_id();
+        let before_layer = scene.compositor_layer(id(1)).unwrap().id;
         scene.apply_presentation(&store, LAYER_PROMOTE_HOLD + Duration::from_millis(32), None);
-        assert_eq!(cache_gen(&scene, id(1)), before);
+        assert_eq!(scene.instance_id(), before);
+        assert_eq!(scene.compositor_layer(id(1)).unwrap().id, before_layer);
 
         let child = node(2, Some(1), &[]);
         let mut parent = node(1, None, &[2]);
@@ -2215,13 +2107,14 @@ mod tests {
             .collect();
         scene.apply_delta([parent, child], []);
         scene.apply_presentation(&store, LAYER_PROMOTE_HOLD + Duration::from_millis(32), None);
-        assert!(
-            cache_gen(&scene, id(1)) > before,
-            "adding a child is topology; cache must bump"
+        assert_ne!(
+            scene.instance_id(),
+            before,
+            "adding a child is topology; instance_id must bump"
         );
-        let after_topo = cache_gen(&scene, id(1));
+        let after_topo = scene.instance_id();
         scene.apply_presentation(&store, LAYER_PROMOTE_HOLD + Duration::from_millis(48), None);
-        assert_eq!(cache_gen(&scene, id(1)), after_topo);
+        assert_eq!(scene.instance_id(), after_topo);
     }
 
     #[test]
@@ -2517,7 +2410,6 @@ mod tests {
         let capacity = world.motion_descriptors().slot_capacity();
         let generation = layer.bindings[0].generation;
         let binding_index = layer.bindings[0].index;
-        let cache = layer.cache_generation;
         let identity = layer.id;
 
         world.advance_animations(Duration::from_millis(32));
@@ -2534,7 +2426,6 @@ mod tests {
         );
         let second = scene.compositor_layer(node).expect("steady layer");
         assert_eq!(second.id, identity);
-        assert_eq!(second.cache_generation, cache);
         assert_eq!(second.bindings[0].generation, generation);
         assert_eq!(world.motion_descriptors().structure_epoch(), epoch);
         assert_eq!(world.motion_descriptors().slot_capacity(), capacity);
@@ -3334,17 +3225,11 @@ mod tests {
             slot: 0,
         };
         let before = scene.draw_primitive(primitive).unwrap().transform;
+        let projection_before = scene.derived_projection();
         Arc::make_mut(&mut painted.style).background = Some([0.8, 0.2, 0.3, 1.0]);
         scene.apply_delta([painted], []);
         assert_eq!(scene.draw_primitive(primitive).unwrap().transform, before);
-        assert!(
-            scene
-                .derived
-                .lock()
-                .unwrap()
-                .as_ref()
-                .is_none_or(|d| d.projection.is_none())
-        );
+        assert!(Arc::ptr_eq(&scene.derived_projection(), &projection_before));
     }
 
     /// A child repainted under its parent's scale layer, then an unrelated

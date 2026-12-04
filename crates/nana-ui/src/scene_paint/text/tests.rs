@@ -587,14 +587,14 @@ fn rotated_clip_discards_affine_glyph_in_aabb_outside_rect() {
     let mut pipeline = TextPipeline::new(&device, &queue, format);
     let bounds = LogicalRect::from_xywh(0.0, 0.0, 64.0, 64.0);
     let k = std::f32::consts::FRAC_1_SQRT_2;
-    let clips = [nana_ui_scene::ClipRegion {
-        bounds: nana_ui_scene::SceneRect {
+    let clips = [nana_ui_scene::ClipRegion::axis_aligned(
+        nana_ui_scene::SceneRect {
             x: 16.0,
             y: 16.0,
             width: 32.0,
             height: 32.0,
         },
-        transform: nana_ui_scene::AffineTransform::from_matrix(
+        nana_ui_scene::AffineTransform::from_matrix(
             nana_ui_core::PaintTransform {
                 a: k,
                 b: k,
@@ -604,9 +604,7 @@ fn rotated_clip_discards_affine_glyph_in_aabb_outside_rect() {
             }
             .around_center(16.0, 16.0, 32.0, 32.0),
         ),
-        corner_radius: 0.0,
-        polygon_clip: None,
-    }];
+    )];
     let origin = clip::PaintOrigin::from(clip::paint_origin([0.0, 0.0], [0.0, 0.0]));
     let aabb = clip::intersect_clips(
         LogicalRect::viewport([0.0, 0.0], [64.0, 64.0]),

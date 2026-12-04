@@ -10,14 +10,14 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use super::ancestors::{
-    Ancestor3d, AncestorFold, AncestorState, MAX_ANCESTOR_DEPTH, clip_chain_parents, clip_link,
-    is_workspace_resize_handle,
+    Ancestor3d, AncestorState, MAX_ANCESTOR_DEPTH, clip_link, is_workspace_resize_handle,
 };
-use super::attributes::{DrawAttributes, inverse, same_drawn_transform};
+use super::attributes::compose_world_local;
 use super::groups::{
     dest_group, empty_opacity_groups, inherited_visual_opacity_groups, is_opacity_group,
-    local_opacity, visual_is_opacity_group,
+    visual_is_opacity_group,
 };
+use super::order::collect_preorder_nodes;
 use super::placement::record_on_page;
 use super::visibility::VisibilityIndex;
 use super::*;
@@ -63,9 +63,12 @@ pub(super) struct SceneProjectionTables {
     pub(super) key: SceneDerivedKey,
     pub(super) node_index: NodeMap<usize>,
     pub(super) placed_origins: Vec<[f32; 2]>,
+    pub(super) paint_origins: Vec<[f32; 2]>,
     pub(super) draw_parent_states: Vec<AncestorState>,
-    pub(super) draw_attributes: Vec<Option<DrawAttributes>>,
-    pub(super) placed_clips: HashMap<PrimitiveId, Arc<[ClipRegion]>>,
+    pub(super) node_world_transforms: Vec<AffineTransform>,
+    pub(super) hanging_transforms: NodeMap<AffineTransform>,
+    pub(super) empty_clips: Arc<[ClipRegion]>,
+    pub(super) placed_clips: HashMap<PrimitiveId, (u64, Arc<[ClipRegion]>)>,
     pub(super) node_opacity_groups: Vec<Arc<[OpacityGroup]>>,
     pub(super) inherited_node_opacity_groups: Vec<Arc<[OpacityGroup]>>,
     pub(super) overlay_opacity_groups: Vec<Option<Arc<[OpacityGroup]>>>,
@@ -86,6 +89,10 @@ pub(super) struct SceneDerived {
 }
 
 impl SceneProjectionTables {
+    pub(super) fn node_idx(&self, id: StableNodeId) -> Option<usize> {
+        self.node_index.get(&id).copied()
+    }
+
     pub(super) fn placed_origin(&self, id: StableNodeId) -> Option<[f32; 2]> {
         self.node_index
             .get(&id)
@@ -98,10 +105,18 @@ impl SceneProjectionTables {
             .map(|&idx| &self.draw_parent_states[idx])
     }
 
-    pub(super) fn draw_attributes(&self, id: StableNodeId) -> Option<&DrawAttributes> {
+    pub(super) fn node_world_transform(&self, id: StableNodeId) -> Option<AffineTransform> {
         self.node_index
             .get(&id)
-            .and_then(|&idx| self.draw_attributes[idx].as_ref())
+            .map(|&idx| self.node_world_transforms[idx])
+    }
+
+    pub(super) fn hanging_transform(&self, id: StableNodeId) -> Option<AffineTransform> {
+        self.hanging_transforms.get(&id).copied()
+    }
+
+    pub(super) fn empty_clips(&self) -> &Arc<[ClipRegion]> {
+        &self.empty_clips
     }
 
     pub(super) fn opacity_groups(&self, vn: VisualNode) -> Arc<[OpacityGroup]> {
@@ -321,13 +336,19 @@ impl UiScene {
         // 1. Placed origins resolved iteratively along `layout_frame` chains.
         let placed_origins = self.compute_placed_origins(&nodes_by_idx, &node_index);
 
-        // 2. Pre-order draw ancestor states + rebased DrawAttributes.
-        let (draw_parent_states, draw_attributes) =
-            self.compute_draw_states(&nodes_by_idx, &node_index, &placed_origins);
+        // 2. Pre-order draw ancestor states + node world transforms.
+        let empty_clips: Arc<[ClipRegion]> = Arc::from(Vec::new());
+        let (draw_parent_states, node_world_transforms, paint_origins, hanging_transforms) =
+            self.compute_draw_states(&nodes_by_idx, &node_index, &placed_origins, &empty_clips);
 
-        // 3. Rebased/offset primitive clip chains (only entries differing from fast paths).
-        let placed_clips =
-            self.compute_placed_clips(&node_index, &placed_origins, &draw_attributes);
+        // 3. Forward-composed/offset primitive clip chains (only entries differing from fast paths).
+        let placed_clips = self.compute_placed_clips(
+            &node_index,
+            &paint_origins,
+            &draw_parent_states,
+            &node_world_transforms,
+            &hanging_transforms,
+        );
 
         // 4. Visual-hierarchy passes: opacity groups, compositor layer factors, GPU motion IDs.
         let needs_groups = self.dest_group_candidates != 0
@@ -370,8 +391,11 @@ impl UiScene {
             key,
             node_index,
             placed_origins,
+            paint_origins,
             draw_parent_states,
-            draw_attributes,
+            node_world_transforms,
+            hanging_transforms,
+            empty_clips,
             placed_clips,
             node_opacity_groups,
             inherited_node_opacity_groups,
@@ -467,20 +491,28 @@ impl UiScene {
         nodes_by_idx: &[&ExtractedNode],
         node_index: &NodeMap<usize>,
         placed_origins: &[[f32; 2]],
-    ) -> (Vec<AncestorState>, Vec<Option<DrawAttributes>>) {
+        empty_clips: &Arc<[ClipRegion]>,
+    ) -> (
+        Vec<AncestorState>,
+        Vec<AffineTransform>,
+        Vec<[f32; 2]>,
+        NodeMap<AffineTransform>,
+    ) {
         let n = nodes_by_idx.len();
-        let empty_clips: Arc<[ClipRegion]> = Arc::from(Vec::new());
         let identity_state = || {
             (
                 AffineTransform::IDENTITY,
                 1.0,
-                Arc::clone(&empty_clips),
+                Arc::clone(empty_clips),
                 Ancestor3d::default(),
             )
         };
         let mut parent_states: Vec<AncestorState> = Vec::with_capacity(n);
         let mut handed_down: Vec<Option<AncestorState>> = vec![None; n];
-        let mut attributes: Vec<Option<DrawAttributes>> = Vec::with_capacity(n);
+        let mut world_transforms: Vec<AffineTransform> = Vec::with_capacity(n);
+        let mut paint_origins: Vec<[f32; 2]> = Vec::with_capacity(n);
+        let mut hanging_transforms: NodeMap<AffineTransform> = NodeMap::default();
+        let precomputed = Some((node_index, placed_origins));
 
         for (idx, &node) in nodes_by_idx.iter().enumerate() {
             let fixed = node.source_style.layout.position == nana_ui_core::PositionSpec::Fixed;
@@ -498,7 +530,11 @@ impl UiScene {
                 && let Some(handed) = handed_down[pi].as_ref()
             {
                 handed.clone()
-            } else if node.parent.is_none() && !fixed && visual_parent.is_none() {
+            } else if node.parent.is_none()
+                && !fixed
+                && visual_parent.is_none()
+                && clip_link(node).is_none()
+            {
                 identity_state()
             } else {
                 self.compute_ancestor_state_with_origins(
@@ -511,57 +547,30 @@ impl UiScene {
                 .0
             };
 
-            // Compute what `node` hands down to its plain children.
+            // Compute what `node` hands down to its plain children using the shared fold.
             let child_follows = if fixed {
                 clip_link(node).is_none()
             } else {
                 clip_link(node) == node.parent
             };
             if visual_parent.is_none() && !is_triggered_menu(node) {
-                let base_for_child = if fixed {
-                    Some((
-                        self.hanging_branch_transform_with(
-                            node,
-                            Some((node_index, placed_origins)),
-                        ),
-                        state.1,
-                        Arc::clone(&empty_clips),
-                        Ancestor3d::default(),
-                    ))
-                } else if child_follows {
-                    Some(state.clone())
-                } else {
-                    None
-                };
-                if let Some(base) = base_for_child {
-                    handed_down[idx] = self.fold_node_for_child(
-                        base,
+                handed_down[idx] = if child_follows {
+                    self.fold_node_for_child(
+                        state.clone(),
                         node,
                         true,
                         fixed,
                         placed_origins[idx],
-                        &empty_clips,
-                        Some((node_index, placed_origins)),
-                    );
+                        empty_clips,
+                        precomputed,
+                    )
                 } else {
-                    let ancestors = super::ancestors::ancestor_nodes(&self.nodes, node.id)
-                        .map(|(_, anc)| anc)
-                        .collect::<Vec<_>>();
-                    let mut hung = vec![node.id];
-                    hung.extend(clip_chain_parents(&self.nodes, node));
-                    let (folded, dep) = self.fold_ancestor_chain_with_origins(
-                        ancestors,
-                        &hung,
-                        None,
-                        false,
-                        true,
-                        node_index,
-                        placed_origins,
-                    );
-                    if !dep {
-                        handed_down[idx] = Some(folded);
-                    }
-                }
+                    self.handed_down_non_following(node, true, precomputed)
+                };
+            } else if super::is_triggered_menu(node)
+                && let Some(hanging) = self.hanging_transform_with(node.id, precomputed)
+            {
+                hanging_transforms.insert(node.id, hanging);
             }
 
             let origin = if record_on_page(node) {
@@ -569,159 +578,84 @@ impl UiScene {
             } else {
                 placed_origins[idx]
             };
-            let attr = self
-                .projections
-                .get(&node.id)
-                .filter(|&&(epoch, _, _)| epoch != self.epochs.attribute)
-                .map(|&(_, base_transform, _)| {
-                    let (ref parent, _, ref parent_clips, ctx_3d) = state;
-                    let local = self.resolved_local_transform_at(
-                        node,
-                        placed_origins[idx],
-                        ctx_3d.blocks_3d,
-                        ctx_3d.parent_perspective,
-                        Some((node_index, placed_origins)),
-                    );
-                    let current = parent.then(local);
-                    let (delta, rebased) = if same_drawn_transform(current, base_transform) {
-                        (AffineTransform::IDENTITY, None)
-                    } else {
-                        inverse(base_transform).map_or((AffineTransform::IDENTITY, None), |inv| {
-                            (current.then(inv), Some((base_transform, current)))
-                        })
-                    };
-                    DrawAttributes {
-                        delta,
-                        rebased,
-                        parent_clips: Arc::clone(parent_clips),
-                        origin,
-                    }
-                });
+            let local = self.resolved_local_transform_at(
+                node,
+                placed_origins[idx],
+                state.3.blocks_3d,
+                state.3.parent_perspective,
+                precomputed,
+            );
+            let world = state.0.then(local);
 
             parent_states.push(state);
-            attributes.push(attr);
+            world_transforms.push(world);
+            paint_origins.push(origin);
         }
 
-        (parent_states, attributes)
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn fold_node_for_child(
-        &self,
-        base: AncestorState,
-        node: &ExtractedNode,
-        visual: bool,
-        is_fixed: bool,
-        placed_origin: [f32; 2],
-        empty_clips: &Arc<[ClipRegion]>,
-        precomputed: Option<(&NodeMap<usize>, &[[f32; 2]])>,
-    ) -> Option<AncestorState> {
-        let (transform, mut opacity, inherited, ctx_3d) = base;
-        if !is_opacity_group(&self.nodes, node) {
-            opacity *= if visual {
-                self.resolved_local_opacity(node)
-            } else {
-                local_opacity(node)
-            };
-        }
-        let mut fold = AncestorFold {
-            transform,
-            opacity,
-            clips: Vec::new(),
-            ctx_3d,
-        };
-        let geometry_origin = if record_on_page(node) {
-            [0.0, 0.0]
-        } else {
-            placed_origin
-        };
-        let placed = LayoutBox {
-            x: placed_origin[0],
-            y: placed_origin[1],
-            ..node.layout
-        };
-        if self.fold_ancestor_at(
-            &mut fold,
-            node,
-            None,
-            visual,
-            true,
-            true,
-            placed,
-            geometry_origin,
-            precomputed,
-        ) {
-            return None;
-        }
-        let clips = if is_fixed {
-            if fold.clips.is_empty() {
-                Arc::clone(empty_clips)
-            } else {
-                fold.clips.into()
-            }
-        } else if fold.clips.is_empty() {
-            inherited
-        } else {
-            inherited.iter().cloned().chain(fold.clips).collect()
-        };
-        Some((fold.transform, fold.opacity, clips, fold.ctx_3d))
+        (
+            parent_states,
+            world_transforms,
+            paint_origins,
+            hanging_transforms,
+        )
     }
 
     fn compute_placed_clips(
         &self,
         node_index: &NodeMap<usize>,
-        placed_origins: &[[f32; 2]],
-        draw_attributes: &[Option<DrawAttributes>],
-    ) -> HashMap<PrimitiveId, Arc<[ClipRegion]>> {
+        paint_origins: &[[f32; 2]],
+        draw_parent_states: &[AncestorState],
+        node_world_transforms: &[AffineTransform],
+        hanging_transforms: &NodeMap<AffineTransform>,
+    ) -> HashMap<PrimitiveId, (u64, Arc<[ClipRegion]>)> {
         let mut clips_map = HashMap::new();
         for (&id, held) in &self.primitives {
             let primitive = &held.primitive;
-            if super::is_triggered_overlay_surface(primitive.id) {
+            let own_from = held.inherited_clips.min(primitive.clips.len());
+            let own = &primitive.clips[own_from..];
+            if own.is_empty() {
                 continue;
             }
             let Some(&idx) = node_index.get(&primitive.node) else {
                 continue;
             };
-            let proj = self.projections.get(&primitive.node);
-            let is_retained = proj.is_none_or(|&(epoch, _, _)| epoch == self.epochs.attribute);
-            if is_retained {
-                let own_from = held.inherited_clips;
-                let own = &primitive.clips[own_from..];
-                if own.is_empty() {
+            let origin = paint_origins[idx];
+            if super::is_triggered_overlay_surface(primitive.id) {
+                let world = hanging_transforms
+                    .get(&primitive.node)
+                    .copied()
+                    .unwrap_or(AffineTransform::IDENTITY);
+                if origin == [0.0, 0.0] && world == AffineTransform::IDENTITY {
                     continue;
                 }
-                let built_at = held.origin;
-                if built_at == [0.0, 0.0] {
-                    continue;
-                }
-                let mut chain = primitive.clips[..own_from].to_vec();
-                chain.extend(own.iter().cloned().map(|mut clip| {
-                    clip.bounds = offset_rect(clip.bounds, built_at);
-                    clip
-                }));
-                clips_map.insert(id, chain.into());
-            } else if let Some(attributes) = &draw_attributes[idx] {
-                let &(_, _, parent_clip_count) = proj.expect("projection present");
-                let own_from = parent_clip_count.min(primitive.clips.len());
-                let own = &primitive.clips[own_from..];
-                if own.is_empty() {
-                    continue;
-                }
-                let rebase = (attributes.delta != AffineTransform::IDENTITY
-                    || attributes.rebased.is_some())
-                .then_some(attributes);
-                let mut chain = attributes.parent_clips.to_vec();
-                chain.extend(own.iter().cloned().map(|mut clip| {
-                    if let Some(attrs) = rebase {
-                        clip.transform = attrs.rebase(clip.transform);
-                    }
-                    clip.bounds = offset_rect(clip.bounds, attributes.origin);
-                    clip
-                }));
-                clips_map.insert(id, chain.into());
-            } else {
-                let _ = placed_origins;
+                let chain: Arc<[ClipRegion]> = own
+                    .iter()
+                    .cloned()
+                    .map(|mut clip| {
+                        clip.transform = compose_world_local(world, clip.transform);
+                        clip.bounds = offset_rect(clip.bounds, origin);
+                        clip
+                    })
+                    .collect();
+                clips_map.insert(id, (held.build, chain));
+                continue;
             }
+            let world = node_world_transforms[idx];
+            let parent_clips = &draw_parent_states[idx].2;
+            if origin == [0.0, 0.0]
+                && world == AffineTransform::IDENTITY
+                && own_from == parent_clips.len()
+                && primitive.clips[..own_from] == parent_clips[..]
+            {
+                continue;
+            }
+            let mut chain = parent_clips.to_vec();
+            chain.extend(own.iter().cloned().map(|mut clip| {
+                clip.transform = compose_world_local(world, clip.transform);
+                clip.bounds = offset_rect(clip.bounds, origin);
+                clip
+            }));
+            clips_map.insert(id, (held.build, chain.into()));
         }
         clips_map
     }
@@ -1043,60 +977,4 @@ impl UiScene {
         let layer_opacity = self.compositor_layer(node.id).map(|l| l.opacity);
         (id, layer_opacity)
     }
-}
-
-/// Collect all nodes in iterative parent-before-child pre-order (root order +
-/// detached nodes sorted deterministically by `StableNodeId`).
-fn collect_preorder_nodes(nodes: &SceneNodes) -> Vec<StableNodeId> {
-    let mut roots: Vec<StableNodeId> = nodes
-        .values()
-        .filter(|node| node.parent.is_none_or(|p| !nodes.contains_key(&p)))
-        .map(|node| node.id)
-        .collect();
-    roots.sort_unstable();
-
-    let mut visited = NodeSet::default();
-    visited.reserve(nodes.len());
-    let mut order = Vec::with_capacity(nodes.len());
-    let mut stack = Vec::new();
-
-    for root in roots {
-        if visited.insert(root) {
-            stack.push(root);
-            while let Some(id) = stack.pop() {
-                order.push(id);
-                if let Some(node) = nodes.get(&id) {
-                    for &child in node.children.iter().rev() {
-                        if nodes.contains_key(&child) && visited.insert(child) {
-                            stack.push(child);
-                        }
-                    }
-                }
-            }
-        }
-    }
-    if order.len() < nodes.len() {
-        let mut detached: Vec<StableNodeId> = nodes
-            .keys()
-            .copied()
-            .filter(|id| !visited.contains(id))
-            .collect();
-        detached.sort_unstable();
-        for start in detached {
-            if visited.insert(start) {
-                stack.push(start);
-                while let Some(id) = stack.pop() {
-                    order.push(id);
-                    if let Some(node) = nodes.get(&id) {
-                        for &child in node.children.iter().rev() {
-                            if nodes.contains_key(&child) && visited.insert(child) {
-                                stack.push(child);
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-    order
 }

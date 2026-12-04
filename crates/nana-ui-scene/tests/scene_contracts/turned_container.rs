@@ -515,31 +515,33 @@ fn same(page: &Page, twin: &mut Page, at: &str) {
             draw.origin,
             cold_draw.origin
         );
-        assert!(
-            draw.transform
-                .0
-                .iter()
-                .zip(cold_draw.transform.0)
-                .all(|(a, b)| (a - b).abs() <= 1e-3),
+        assert_eq!(
+            draw.transform.0.map(f32::to_bits),
+            cold_draw.transform.0.map(f32::to_bits),
             "{at}: {:?} is drawn through {:?}, a cold one through {:?}",
+            held.id,
+            draw.transform,
+            cold_draw.transform
+        );
+        assert_eq!(
+            draw.transform.1.map(f32::to_bits),
+            cold_draw.transform.1.map(f32::to_bits),
+            "{at}: {:?} persp {:?} vs {:?}",
             held.id,
             draw.transform,
             cold_draw.transform
         );
         assert_eq!(draw.clips.len(), cold_draw.clips.len(), "{at}: clips");
         for (clip, cold_clip) in draw.clips.iter().zip(cold_draw.clips.iter()) {
-            assert!(
-                near(
-                    drawn(clip.bounds, clip.transform),
-                    drawn(cold_clip.bounds, cold_clip.transform)
-                ),
+            assert_eq!(
+                clip.transform.0.map(f32::to_bits),
+                cold_clip.transform.0.map(f32::to_bits),
                 "{at}: {:?} is cut by {clip:?}, a cold one by {cold_clip:?}",
                 held.id
             );
         }
         let mut held = held.clone();
         held.clips = fresh.clips.clone();
-        held.transform = fresh.transform;
         assert_eq!(&held, fresh, "{at}: {:?} is not a cold primitive", held.id);
     }
     for viewport in [

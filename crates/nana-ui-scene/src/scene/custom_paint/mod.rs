@@ -347,10 +347,10 @@ impl UiScene {
         &mut self,
         node: &ExtractedNode,
         built: &BuiltPaint,
-        transform: AffineTransform,
         clips: &Arc<[ClipRegion]>,
         opacity: f32,
         node_order: usize,
+        changes: &mut super::DeltaChanges,
     ) {
         self.emit_built_ops(
             node,
@@ -368,10 +368,10 @@ impl UiScene {
                 adjust_default: true,
                 index_base: 0,
             },
-            transform,
             clips,
             opacity,
             node_order,
+            changes,
         );
     }
 
@@ -382,10 +382,10 @@ impl UiScene {
         &mut self,
         node: &ExtractedNode,
         vectors: &[(u64, nana_ui_runtime::LayoutBox, Arc<PaintRecording>)],
-        transform: AffineTransform,
         clips: &Arc<[ClipRegion]>,
         opacity: f32,
         node_order: usize,
+        changes: &mut super::DeltaChanges,
     ) {
         let held = self.widget_vector_paint.get(&node.id).cloned();
         let mut built = Vec::with_capacity(vectors.len());
@@ -429,10 +429,10 @@ impl UiScene {
                     adjust_default: false,
                     index_base: index * WIDGET_VECTOR_BLOCK,
                 },
-                transform,
                 clips,
                 opacity,
                 node_order,
+                changes,
             );
         }
     }
@@ -444,10 +444,10 @@ impl UiScene {
         node: &ExtractedNode,
         built: &BuiltPaint,
         placement: PaintPlacement,
-        transform: AffineTransform,
         clips: &Arc<[ClipRegion]>,
         opacity: f32,
         node_order: usize,
+        changes: &mut super::DeltaChanges,
     ) {
         let node_mask = built.node_mask.as_ref();
         let origin = placement.origin;
@@ -476,14 +476,21 @@ impl UiScene {
                     chain.extend(
                         local
                             .iter()
-                            .map(|clip| clip_region(clip, origin, transform)),
+                            .map(|clip| clip_region(clip, origin, AffineTransform::IDENTITY)),
                     );
                     chain.into()
                 };
                 // A primitive the painter drew under a local transform keeps
-                // its layout-space bounds; the transform goes on top of the
-                // node's, about the node's origin.
-                let under = |local: &Affine| transform.then(about_origin(*local, pivot));
+                // its layout-space bounds; the local extra transform is stored
+                // on the primitive and composed after the node's world
+                // transform at draw time.
+                let under = |local: &Affine| {
+                    if *local == AFFINE_IDENTITY {
+                        AffineTransform::IDENTITY
+                    } else {
+                        about_origin(*local, pivot)
+                    }
+                };
                 let mut primitive_opacity = opacity;
                 let (bounds, kind, primitive_clips, primitive_transform) = match op {
                     BuiltOp::Default {
@@ -497,7 +504,7 @@ impl UiScene {
                         }
                         let extra: Vec<ClipRegion> = local
                             .iter()
-                            .map(|clip| clip_region(clip, origin, transform))
+                            .map(|clip| clip_region(clip, origin, AffineTransform::IDENTITY))
                             .collect();
                         let moved = (*local_transform != AFFINE_IDENTITY)
                             .then(|| about_origin(*local_transform, pivot));
@@ -529,7 +536,7 @@ impl UiScene {
                             mask: *mask,
                         },
                         Arc::clone(clips),
-                        transform,
+                        AffineTransform::IDENTITY,
                     ),
                     BuiltOp::LayerEnd { mask } => (
                         mask.as_ref().map_or(
@@ -552,7 +559,7 @@ impl UiScene {
                             }),
                         },
                         Arc::clone(clips),
-                        transform,
+                        AffineTransform::IDENTITY,
                     ),
                     BuiltOp::Mesh(mesh) => (
                         offset_rect(mesh.bounds, origin),
@@ -562,7 +569,7 @@ impl UiScene {
                             node_mask: node_mask.cloned(),
                         },
                         Arc::clone(clips),
-                        transform,
+                        AffineTransform::IDENTITY,
                     ),
                     BuiltOp::Quad {
                         rect,
@@ -718,21 +725,24 @@ impl UiScene {
                         under(local_transform),
                     ),
                 };
-                bound |= primitive_transform != transform;
-                self.insert_primitive(ScenePrimitive {
-                    id: PrimitiveId {
+                bound |= primitive_transform != AffineTransform::IDENTITY;
+                self.insert_primitive(
+                    ScenePrimitive {
+                        id: PrimitiveId {
+                            node: node.id,
+                            slot: collection_slot(namespace, placement.index_base + index),
+                        },
                         node: node.id,
-                        slot: collection_slot(namespace, placement.index_base + index),
+                        bounds,
+                        transform: primitive_transform,
+                        clips: primitive_clips,
+                        opacity: primitive_opacity,
+                        z_index: node.z_index,
+                        document_order: node_order,
+                        kind,
                     },
-                    node: node.id,
-                    bounds,
-                    transform: primitive_transform,
-                    clips: primitive_clips,
-                    opacity: primitive_opacity,
-                    z_index: node.z_index,
-                    document_order: node_order,
-                    kind,
-                });
+                    changes,
+                );
             }
         }
         if bound {
@@ -925,18 +935,12 @@ pub(super) fn clip_region(
     transform: AffineTransform,
 ) -> ClipRegion {
     match clip {
-        LocalClip::Rounded { rect, radius } => ClipRegion {
-            bounds: offset_rect(*rect, origin),
-            transform,
-            corner_radius: *radius,
-            polygon_clip: None,
-        },
-        LocalClip::Polygon { bounds, points } => ClipRegion {
-            bounds: offset_rect(*bounds, origin),
-            transform,
-            corner_radius: 0.0,
-            polygon_clip: Some(points.clone()),
-        },
+        LocalClip::Rounded { rect, radius } => {
+            ClipRegion::rounded(offset_rect(*rect, origin), transform, *radius)
+        }
+        LocalClip::Polygon { bounds, points } => {
+            ClipRegion::polygon(offset_rect(*bounds, origin), transform, points.clone())
+        }
     }
 }
 
