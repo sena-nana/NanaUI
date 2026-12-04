@@ -446,6 +446,28 @@ fn sync_settings_card(
 const COLLAPSIBLE_HEADER_GAP: f32 = nana_ui_core::space::MD;
 const COLLAPSIBLE_BODY_GAP: f32 = nana_ui_core::space::XL;
 
+/// How a [`SettingsCollapsibleCard`]'s header is framed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum CollapsibleHeaderChrome {
+    /// Header shares the card's surface and inset padding (`Default`).
+    #[default]
+    Plain,
+    /// Header is a full-bleed [`SemanticColorRole::Header`] band at the top
+    /// of the card with top radii + bottom divider when expanded, full radii
+    /// when collapsed, and height following theme `ControlSize` density.
+    Band,
+}
+
+/// Where a [`SettingsCollapsibleCard`] places its disclosure chevron in the header.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum DisclosurePlacement {
+    /// Chevron at the end of the header, after `summary` and `accessory` (`Default`).
+    #[default]
+    Trailing,
+    /// Chevron at the start of the header, before `summary` and `accessory`.
+    Leading,
+}
+
 /// Controlled collapse. Header is keyboard-activatable; values stay host-owned.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SettingsCollapsibleCard {
@@ -455,8 +477,14 @@ pub struct SettingsCollapsibleCard {
     pub(crate) header: Option<StableNodeId>,
     pub(crate) disclosure: Option<StableNodeId>,
     pub(crate) divider: Option<StableNodeId>,
+    pub(crate) body: Option<StableNodeId>,
     pub expanded: bool,
     pub disabled: bool,
+    pub header_chrome: CollapsibleHeaderChrome,
+    pub disclosure_placement: DisclosurePlacement,
+    pub highlighted: bool,
+    pub accessible_name: Option<Arc<str>>,
+    pub size: ControlSize,
     pub style: NodeStyle,
 }
 
@@ -469,8 +497,14 @@ impl SettingsCollapsibleCard {
             header: None,
             disclosure: None,
             divider: None,
+            body: None,
             expanded,
             disabled: false,
+            header_chrome: CollapsibleHeaderChrome::default(),
+            disclosure_placement: DisclosurePlacement::default(),
+            highlighted: false,
+            accessible_name: None,
+            size: ControlSize::Small,
             style: NodeStyle::default(),
         }
     }
@@ -500,6 +534,37 @@ impl SettingsCollapsibleCard {
         self
     }
 
+    /// Frame the header as [`CollapsibleHeaderChrome::Plain`] or [`CollapsibleHeaderChrome::Band`].
+    pub fn header_chrome(mut self, chrome: CollapsibleHeaderChrome) -> Self {
+        self.header_chrome = chrome;
+        self
+    }
+
+    /// Place the disclosure chevron [`DisclosurePlacement::Trailing`] or [`DisclosurePlacement::Leading`].
+    pub fn disclosure_placement(mut self, placement: DisclosurePlacement) -> Self {
+        self.disclosure_placement = placement;
+        self
+    }
+
+    /// Highlight the card's constant-footprint border ring without shifting layout.
+    pub fn highlighted(mut self, highlighted: bool) -> Self {
+        self.highlighted = highlighted;
+        self
+    }
+
+    /// Set the accessible name synced to the container's AccessKit state. An empty name clears it.
+    pub fn accessible_name(mut self, name: impl Into<Arc<str>>) -> Self {
+        let name = name.into();
+        self.accessible_name = (!name.is_empty()).then_some(name);
+        self
+    }
+
+    /// Control density tier for the disclosure chevron and `Band` header height.
+    pub fn size(mut self, size: ControlSize) -> Self {
+        self.size = size;
+        self
+    }
+
     pub fn style(mut self, style: NodeStyle) -> Self {
         self.style = style;
         self
@@ -507,38 +572,83 @@ impl SettingsCollapsibleCard {
 
     fn card(&self) -> Card {
         let mut card = Card::new().kind(CardKind::Surface);
-        let mut style = card.style.clone();
+        card.accessible_name = self.accessible_name.clone();
+        card.accessible_role = Some(AccessibilityRole::Button);
+        let mut style = self.style.clone();
+        if style.radius.is_none() && style.layout.border_radius.is_none() {
+            style.radius = Some(nana_ui_core::RadiusTier::Md);
+        }
+        match self.header_chrome {
+            CollapsibleHeaderChrome::Plain => {
+                if style.surface_padding.is_none() && style.layout.padding.is_none() {
+                    style.surface_padding = Some(nana_ui_core::SurfacePadding::Panel);
+                }
+            }
+            CollapsibleHeaderChrome::Band => {
+                style.surface_padding = None;
+            }
+        }
+        if style.border.is_none() {
+            let resting_border = style.background.unwrap_or(SemanticColorRole::Surface);
+            style.border = Some(if self.highlighted {
+                SemanticColorRole::Accent
+            } else {
+                resting_border
+            });
+        }
         {
             let layout = Arc::make_mut(&mut style.layout);
-            layout.width = Some(LengthSpec::Fill);
-            layout.direction = Some(FlexDirection::Column);
-            layout.gap = Some(LengthSpec::Px(COLLAPSIBLE_BODY_GAP));
-            layout.theme.gap = Some(crate::theme_intent::space(nana_ui_core::SpacingStep::Xl));
+            if self.header_chrome == CollapsibleHeaderChrome::Band {
+                layout.padding = Some(LengthSpec::Px(0.0));
+                layout.overflow_x = nana_ui_core::OverflowSpec::Hidden;
+                layout.overflow_y = nana_ui_core::OverflowSpec::Hidden;
+            }
+            layout.width.get_or_insert(LengthSpec::Fill);
+            layout.direction.get_or_insert(FlexDirection::Column);
+            if layout.gap.is_none() {
+                match self.header_chrome {
+                    CollapsibleHeaderChrome::Plain => {
+                        layout.gap = Some(LengthSpec::Px(COLLAPSIBLE_BODY_GAP));
+                        layout.theme.gap =
+                            Some(crate::theme_intent::space(nana_ui_core::SpacingStep::Xl));
+                    }
+                    CollapsibleHeaderChrome::Band => {
+                        layout.gap = Some(LengthSpec::Px(0.0));
+                        layout.theme.gap = None;
+                    }
+                }
+            }
+            // Constant-footprint border keeps zero layout shift when `highlighted` toggles.
+            if layout.border_width.is_none() {
+                layout.border_width = Some(nana_ui_core::HAIRLINE);
+            }
         }
-        style.interaction = if self.disabled {
-            InteractionStyle {
-                disabled: SemanticPaint {
-                    foreground: Some(SemanticColorRole::Faint),
-                    ..SemanticPaint::default()
-                },
-                ..InteractionStyle::default()
-            }
-            .into()
-        } else {
-            InteractionStyle {
-                hovered: SemanticPaint {
-                    background: Some(SemanticColorRole::Hover),
-                    ..SemanticPaint::default()
-                },
-                pressed: SemanticPaint {
-                    background: Some(SemanticColorRole::Active),
-                    ..SemanticPaint::default()
-                },
-                focused: SemanticPaint::FOCUS_SURFACE,
-                ..InteractionStyle::default()
-            }
-            .into()
-        };
+        if style.interaction == InteractionStyle::default().into() {
+            style.interaction = if self.disabled {
+                InteractionStyle {
+                    disabled: SemanticPaint {
+                        foreground: Some(SemanticColorRole::Faint),
+                        ..SemanticPaint::default()
+                    },
+                    ..InteractionStyle::default()
+                }
+                .into()
+            } else {
+                InteractionStyle {
+                    hovered: SemanticPaint {
+                        background: Some(SemanticColorRole::Hover),
+                        ..SemanticPaint::default()
+                    },
+                    pressed: SemanticPaint {
+                        background: Some(SemanticColorRole::Active),
+                        ..SemanticPaint::default()
+                    },
+                    focused: SemanticPaint::FOCUS_SURFACE,
+                    ..InteractionStyle::default()
+                }
+                .into()
+            };
+        }
         card.style = style;
         card
     }
@@ -571,19 +681,23 @@ impl ComponentView for SettingsCollapsibleCard {
     }
 
     fn project(&self, id: StableNodeId, world: &UiWorld, mutations: &mut MutationQueue) {
-        self.card().project(id, world, mutations);
+        let card = self.card();
+        card.project_visuals(id, world, mutations);
+        let effective_style = card.resolved_style();
         project_common(
             id,
             world,
             mutations,
-            &self.card().style,
+            &effective_style,
             InteractionState {
                 pointer_events: !self.disabled,
                 focusable: !self.disabled,
             },
             AccessibilityState {
                 role: AccessibilityRole::Button,
+                label: self.accessible_name.clone(),
                 selected: Some(self.expanded),
+                expanded: Some(self.expanded),
                 disabled: self.disabled,
                 ..AccessibilityState::default()
             },
@@ -643,9 +757,19 @@ fn disclosure_icon_kind(expanded: bool) -> Icon {
 }
 
 impl SettingsCollapsibleCard {
+    fn corner_tier(&self) -> nana_ui_core::RadiusTier {
+        self.style.radius.unwrap_or(nana_ui_core::RadiusTier::Md)
+    }
+
     fn project_slots(&self, world: &UiWorld, mutations: &mut MutationQueue) {
         if let Some(header) = self.header {
-            SettingsCollapsibleHeader.project(header, world, mutations);
+            SettingsCollapsibleHeader {
+                chrome: self.header_chrome,
+                expanded: self.expanded,
+                size: self.size,
+                corner: self.corner_tier(),
+            }
+            .project(header, world, mutations);
         }
         if let Some(summary) = self.summary {
             project_summary_slot(summary, world, mutations);
@@ -653,14 +777,21 @@ impl SettingsCollapsibleCard {
         if let Some(disclosure) = self.disclosure {
             SettingsDisclosure {
                 expanded: self.expanded,
+                size: self.size,
             }
             .project(disclosure, world, mutations);
         }
         if let Some(divider) = self.divider {
             SettingsCollapsibleDivider {
-                hidden: !self.expanded,
+                hidden: self.header_chrome == CollapsibleHeaderChrome::Band || !self.expanded,
             }
             .project(divider, world, mutations);
+        }
+        if let Some(body) = self.body {
+            SettingsCollapsibleBody {
+                hidden: !self.expanded,
+            }
+            .project(body, world, mutations);
         }
         if let Some(details) = self.details {
             project_slots_hidden(details, !self.expanded, world, mutations);
@@ -669,10 +800,15 @@ impl SettingsCollapsibleCard {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-struct SettingsCollapsibleHeader;
+struct SettingsCollapsibleHeader {
+    chrome: CollapsibleHeaderChrome,
+    expanded: bool,
+    size: ControlSize,
+    corner: nana_ui_core::RadiusTier,
+}
 
 impl SettingsCollapsibleHeader {
-    fn style() -> NodeStyle {
+    fn style(&self) -> NodeStyle {
         let mut style = NodeStyle::default();
         let layout = Arc::make_mut(&mut style.layout);
         layout.direction = Some(FlexDirection::Row);
@@ -680,6 +816,24 @@ impl SettingsCollapsibleHeader {
         layout.width = Some(LengthSpec::Fill);
         layout.gap = Some(LengthSpec::Px(COLLAPSIBLE_HEADER_GAP));
         layout.theme.gap = Some(crate::theme_intent::space(nana_ui_core::SpacingStep::Md));
+        if self.chrome == CollapsibleHeaderChrome::Band {
+            style.background = Some(SemanticColorRole::Header);
+            style.surface_padding = Some(nana_ui_core::SurfacePadding::PanelX);
+            style.control_height = Some(nana_ui_core::ControlHeight::Min(self.size));
+            let corner = Some(self.corner);
+            style.corner_radii = Some(if self.expanded {
+                [corner, corner, None, None]
+            } else {
+                [corner; 4]
+            });
+            style.border = self.expanded.then_some(SemanticColorRole::BorderSoft);
+            let layout = Arc::make_mut(&mut style.layout);
+            layout.border_width = Some(0.0);
+            layout.border_sides.bottom_width = self.expanded.then_some(nana_ui_core::HAIRLINE);
+            layout.theme.border_bottom_width = self
+                .expanded
+                .then(|| nana_ui_core::ThemeToken::Border(nana_ui_core::BorderWidth::Hairline).into());
+        }
         style
     }
 }
@@ -696,9 +850,55 @@ impl ComponentView for SettingsCollapsibleHeader {
             id,
             world,
             mutations,
-            &Self::style(),
+            &self.style(),
             InteractionState {
                 pointer_events: false,
+                focusable: false,
+            },
+            AccessibilityState {
+                role: AccessibilityRole::Generic,
+                ..AccessibilityState::default()
+            },
+        );
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+struct SettingsCollapsibleBody {
+    hidden: bool,
+}
+
+impl SettingsCollapsibleBody {
+    fn style(&self) -> NodeStyle {
+        let mut style = NodeStyle::default();
+        style.surface_padding = Some(nana_ui_core::SurfacePadding::Panel);
+        let layout = Arc::make_mut(&mut style.layout);
+        layout.direction = Some(FlexDirection::Column);
+        layout.width = Some(LengthSpec::Fill);
+        layout.flex_grow = Some(1.0);
+        layout.flex_shrink = Some(1.0);
+        layout.min_width = Some(LengthSpec::Px(0.0));
+        layout.min_height = Some(LengthSpec::Px(0.0));
+        layout.hidden = self.hidden;
+        style
+    }
+}
+
+impl ComponentView for SettingsCollapsibleBody {
+    fn node_kind(&self) -> NodeKind {
+        NodeKind::Element {
+            tag: "settings-collapsible-body".into(),
+        }
+    }
+
+    fn project(&self, id: StableNodeId, world: &UiWorld, mutations: &mut MutationQueue) {
+        project_common(
+            id,
+            world,
+            mutations,
+            &self.style(),
+            InteractionState {
+                pointer_events: !self.hidden,
                 focusable: false,
             },
             AccessibilityState {
@@ -760,6 +960,7 @@ impl ComponentView for SettingsCollapsibleDivider {
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct SettingsDisclosure {
     expanded: bool,
+    size: ControlSize,
 }
 
 impl ComponentView for SettingsDisclosure {
@@ -784,8 +985,8 @@ impl ComponentView for SettingsDisclosure {
         }
         let mut style = NodeStyle::default();
         style.foreground = Some(SemanticColorRole::Muted);
-        style.square = Some(nana_ui_core::SquareSize::Control(ControlSize::Small));
-        style.control_height = Some(nana_ui_core::ControlHeight::Exact(ControlSize::Small));
+        style.square = Some(nana_ui_core::SquareSize::Control(self.size));
+        style.control_height = Some(nana_ui_core::ControlHeight::Exact(self.size));
         {
             let layout = Arc::make_mut(&mut style.layout);
             layout.aspect_ratio = Some(1.0);
@@ -824,54 +1025,178 @@ impl AppContext {
                 card.header,
                 card.disclosure,
                 card.divider,
+                card.body,
                 card.expanded,
+                card.header_chrome,
+                card.disclosure_placement,
+                card.size,
+                card.corner_tier(),
             )
         })?;
-        let (summary, details, accessory, header, disclosure, divider, expanded) = snapshot;
+        let (
+            summary,
+            details,
+            accessory,
+            header,
+            disclosure,
+            divider,
+            body,
+            expanded,
+            header_chrome,
+            disclosure_placement,
+            size,
+            corner,
+        ) = snapshot;
         let header = if let Some(id) = header {
-            Entity::from_stable_id(id)
-        } else {
-            self.create_detached_component(document, SettingsCollapsibleHeader)?
-        };
-        let disclosure = if let Some(id) = disclosure {
-            let entity = Entity::<SettingsDisclosure>::from_stable_id(id);
-            self.update_component(entity, |mark, _| {
-                mark.expanded = expanded;
+            let entity = Entity::<SettingsCollapsibleHeader>::from_stable_id(id);
+            let stale = self.read(entity, |h| {
+                h.chrome != header_chrome
+                    || h.expanded != expanded
+                    || h.size != size
+                    || h.corner != corner
             })?;
-            entity
-        } else {
-            self.create_detached_component(document, SettingsDisclosure { expanded })?
-        };
-        let divider = if let Some(id) = divider {
-            let entity = Entity::<SettingsCollapsibleDivider>::from_stable_id(id);
-            self.update_component(entity, |mark, _| {
-                mark.hidden = !expanded;
-            })?;
+            if stale {
+                self.update_component(entity, |h, _| {
+                    h.chrome = header_chrome;
+                    h.expanded = expanded;
+                    h.size = size;
+                    h.corner = corner;
+                })?;
+            }
             entity
         } else {
             self.create_detached_component(
                 document,
-                SettingsCollapsibleDivider { hidden: !expanded },
+                SettingsCollapsibleHeader {
+                    chrome: header_chrome,
+                    expanded,
+                    size,
+                    corner,
+                },
             )?
         };
+        let disclosure = if let Some(id) = disclosure {
+            let entity = Entity::<SettingsDisclosure>::from_stable_id(id);
+            if self.read(entity, |mark| mark.expanded != expanded || mark.size != size)? {
+                self.update_component(entity, |mark, _| {
+                    mark.expanded = expanded;
+                    mark.size = size;
+                })?;
+            }
+            entity
+        } else {
+            self.create_detached_component(document, SettingsDisclosure { expanded, size })?
+        };
+        let mut stale_nodes = Vec::new();
+        let next_divider = match header_chrome {
+            CollapsibleHeaderChrome::Plain => {
+                let entity = if let Some(id) = divider {
+                    let entity = Entity::<SettingsCollapsibleDivider>::from_stable_id(id);
+                    if self.read(entity, |mark| mark.hidden != !expanded)? {
+                        self.update_component(entity, |mark, _| {
+                            mark.hidden = !expanded;
+                        })?;
+                    }
+                    entity
+                } else {
+                    self.create_detached_component(
+                        document,
+                        SettingsCollapsibleDivider { hidden: !expanded },
+                    )?
+                };
+                Some(entity)
+            }
+            CollapsibleHeaderChrome::Band => {
+                if let Some(id) = divider {
+                    stale_nodes.push(id);
+                }
+                None
+            }
+        };
+        let next_body = match (header_chrome, details) {
+            (CollapsibleHeaderChrome::Band, Some(details)) => {
+                let entity = if let Some(id) = body {
+                    let entity = Entity::<SettingsCollapsibleBody>::from_stable_id(id);
+                    if self.read(entity, |b| b.hidden != !expanded)? {
+                        self.update_component(entity, |b, _| {
+                            b.hidden = !expanded;
+                        })?;
+                    }
+                    entity
+                } else {
+                    self.create_detached_component(
+                        document,
+                        SettingsCollapsibleBody { hidden: !expanded },
+                    )?
+                };
+                reconcile_children(self, entity, &[details])?;
+                Some(entity)
+            }
+            _ => {
+                if let Some(id) = body {
+                    stale_nodes.push(id);
+                }
+                None
+            }
+        };
+
         let mut header_children = Vec::new();
+        if disclosure_placement == DisclosurePlacement::Leading {
+            header_children.push(disclosure.stable_id());
+        }
         if let Some(summary) = summary {
             header_children.push(summary);
         }
         if let Some(accessory) = accessory {
             header_children.push(accessory);
         }
-        header_children.push(disclosure.stable_id());
-        reconcile_children(self, header, &header_children)?;
-        self.update_component(card, |card, _| {
-            card.header = Some(header.stable_id());
-            card.disclosure = Some(disclosure.stable_id());
-            card.divider = Some(divider.stable_id());
-        })?;
-        let mut ordered = vec![header.stable_id(), divider.stable_id()];
-        if let Some(details) = details {
-            ordered.push(details);
+        if disclosure_placement == DisclosurePlacement::Trailing {
+            header_children.push(disclosure.stable_id());
         }
-        reconcile_children(self, card, &ordered)
+        reconcile_children(self, header, &header_children)?;
+
+        let next_divider_id = next_divider.map(|e| e.stable_id());
+        let next_body_id = next_body.map(|e| e.stable_id());
+        let slots_changed = self.read(card, |card| {
+            card.header != Some(header.stable_id())
+                || card.disclosure != Some(disclosure.stable_id())
+                || card.divider != next_divider_id
+                || card.body != next_body_id
+        })?;
+        if slots_changed {
+            self.update_component(card, |card, _| {
+                card.header = Some(header.stable_id());
+                card.disclosure = Some(disclosure.stable_id());
+                card.divider = next_divider_id;
+                card.body = next_body_id;
+            })?;
+        }
+        let mut ordered = vec![header.stable_id()];
+        match header_chrome {
+            CollapsibleHeaderChrome::Plain => {
+                if let Some(divider) = next_divider_id {
+                    ordered.push(divider);
+                }
+                if let Some(details) = details {
+                    ordered.push(details);
+                }
+            }
+            CollapsibleHeaderChrome::Band => {
+                if let Some(body) = next_body_id {
+                    ordered.push(body);
+                }
+            }
+        }
+        let changed = reconcile_children(self, card, &ordered)?;
+        if !stale_nodes.is_empty() {
+            let mut mutations = MutationQueue::new();
+            for id in stale_nodes {
+                if self.world().contains(id) {
+                    mutations.despawn_subtree(id);
+                }
+            }
+            self.commit_mutations(mutations)?;
+        }
+        Ok(changed)
     }
 }

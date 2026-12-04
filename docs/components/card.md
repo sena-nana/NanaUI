@@ -69,7 +69,7 @@ widget(Card::new().title("工程").kind(CardKind::Outlined)).children(text("main
 
 ## 无障碍
 
-无标题时节点文本是空字符串，读屏不拿标题当名字。
+无标题时节点文本是空字符串，读屏不拿标题当名字。需要给无可见标题栏的卡片命名时，用 `.accessible_name(...)`（只写无障碍名、不画标题带，默认按 `AccessibilityRole::Region` 暴露）；需要显式角色时用 `.accessible_role(...)`（例如 `AccessibilityRole::Group` 或 `AccessibilityRole::Region`）。
 
 ## 属性
 
@@ -78,6 +78,8 @@ widget(Card::new().title("工程").kind(CardKind::Outlined)).children(text("main
 | `Card::new()` | — | 种类是 `nana_ui::CardKind::Surface` |
 | `.title` | — | 和 `.label` 写同一个标题。标题会成为可访问名，并在内容上方留出标题带 |
 | `.label` | — | 和 `.title` 写同一个标题 |
+| `.accessible_name` | `impl Into<Arc<str>>` | 仅设给读屏的容器名称，不绘制可见标题带；默认将无障碍角色设为 `Region` |
+| `.accessible_role` | `AccessibilityRole` | 显式指定卡片的无障碍角色（如 `Group`、`Region`） |
 | `.kind` | `nana_ui::CardKind` | `Surface` 和 `Raised` 用表面色，没有边框。`Outlined` 只画边框。`Flat` 没有底色，也没有边框。`Selected` 用选中底色，并带一条柔和边框。样式里已经写了背景、边框、圆角或内边距时，种类不会盖掉它们 |
 | `.padding` | — | 换成四边相同的物理内边距，并清掉面板档 |
 | `.height` | — | 固定高度 |

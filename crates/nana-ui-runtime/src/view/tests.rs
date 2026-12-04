@@ -8477,4 +8477,88 @@ mod issue420_boxless_fragments {
             other => panic!("expected TransitionGroup shared-element invert, got {other:?}"),
         }
     }
+
+    #[test]
+    fn settings_collapsible_card_reactive_chrome_placement_highlight_and_a11y() {
+        use std::sync::Arc;
+        use crate::view::settings_row;
+        use crate::{
+            CollapsibleHeaderChrome, DisclosurePlacement, SemanticColorRole,
+            SettingsCollapsibleCard,
+        };
+
+        let (mut cx, document, parent) = setup();
+        let expanded = signal(false);
+        let highlighted = signal(false);
+        let placement = signal(DisclosurePlacement::Leading);
+        let name = signal(Some(Arc::<str>::from("Display options")));
+
+        cx.mount_view(parent, move || {
+            widget(SettingsCollapsibleCard::new(false))
+                .expanded(expanded)
+                .header_chrome(CollapsibleHeaderChrome::Band)
+                .disclosure_placement(placement)
+                .highlighted(highlighted)
+                .accessible_name(name)
+                .summary(text("Display options"))
+                .accessory(button("Add"))
+                .details(settings_row("Grid opacity").control(switch("").checked(true)))
+        })
+        .unwrap();
+        cx.flush_reactive().unwrap();
+        cx.layout_document(document, LayoutViewport::new(400.0, 300.0))
+            .unwrap();
+
+        let card_id = children(&cx, parent)[0];
+        let card = Entity::<SettingsCollapsibleCard>::from_stable_id(card_id);
+        let (header, disclosure, body) = cx
+            .read(card, |c| (c.header.unwrap(), c.disclosure.unwrap(), c.body.unwrap()))
+            .unwrap();
+        assert_eq!(children(&cx, header)[0], disclosure);
+        assert!(cx.world().node_style(body).unwrap().layout.hidden);
+        assert_eq!(
+            cx.world().accessibility(card_id).unwrap().label.as_deref(),
+            Some("Display options")
+        );
+        assert_eq!(
+            cx.world().accessibility(card_id).unwrap().expanded,
+            Some(false)
+        );
+
+        let before = cx.world().canonical_layout_box(card_id).unwrap();
+        highlighted.set(true);
+        cx.flush_reactive().unwrap();
+        cx.layout_document(document, LayoutViewport::new(400.0, 300.0))
+            .unwrap();
+        assert_eq!(
+            cx.world().node_style(card_id).unwrap().border,
+            Some(SemanticColorRole::Accent)
+        );
+        assert_eq!(cx.world().canonical_layout_box(card_id).unwrap(), before);
+
+        expanded.set(true);
+        placement.set(DisclosurePlacement::Trailing);
+        name.set(Some(Arc::<str>::from("Display options active")));
+        cx.flush_reactive().unwrap();
+        cx.layout_document(document, LayoutViewport::new(400.0, 300.0))
+            .unwrap();
+        assert_eq!(children(&cx, header).last().copied(), Some(disclosure));
+        assert!(!cx.world().node_style(body).unwrap().layout.hidden);
+        assert_eq!(
+            cx.world().accessibility(card_id).unwrap().label.as_deref(),
+            Some("Display options active")
+        );
+        assert_eq!(
+            cx.world().accessibility(card_id).unwrap().expanded,
+            Some(true)
+        );
+
+        // Keyboard Space activation on focused card toggles expanded.
+        cx.focus_node(document, card_id).unwrap();
+        assert!(cx.activate_settings_collapsible_card(card).unwrap());
+        assert_eq!(
+            cx.world().accessibility(card_id).unwrap().expanded,
+            Some(false)
+        );
+    }
 }

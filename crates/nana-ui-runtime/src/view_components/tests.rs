@@ -924,4 +924,39 @@ mod stack_preset_tests {
             "the nana.row seed has to stay"
         );
     }
+
+    #[test]
+    fn card_exposes_accessible_name_and_role_without_rendering_visible_title() {
+        let (world, id) = project_one(&crate::Card::new().accessible_name("Inspector group"));
+        assert_eq!(world.text(id), Some(""));
+        let a11y = world.accessibility(id).unwrap();
+        assert_eq!(a11y.role, crate::AccessibilityRole::Region);
+        assert_eq!(a11y.label.as_deref(), Some("Inspector group"));
+
+        let (world, id) = project_one(
+            &crate::Card::new()
+                .accessible_name("Controls")
+                .accessible_role(crate::AccessibilityRole::Group),
+        );
+        assert_eq!(world.text(id), Some(""));
+        let a11y = world.accessibility(id).unwrap();
+        assert_eq!(a11y.role, crate::AccessibilityRole::Group);
+        assert_eq!(a11y.label.as_deref(), Some("Controls"));
+
+        let (world, id) = project_one(
+            &crate::Card::new()
+                .title("Overview")
+                .accessible_name("Overview region"),
+        );
+        assert_eq!(world.text(id), Some("Overview"));
+        let a11y = world.accessibility(id).unwrap();
+        assert_eq!(a11y.label.as_deref(), Some("Overview region"));
+
+        let (world, id) = project_one(&crate::Card::new().accessible_name(""));
+        assert_eq!(
+            world.accessibility(id).unwrap().role,
+            crate::AccessibilityRole::Generic
+        );
+        assert_eq!(world.accessibility(id).unwrap().label, None);
+    }
 }

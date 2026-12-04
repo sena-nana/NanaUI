@@ -3232,6 +3232,7 @@ pub enum AccessibilityRole {
     ContentInfo,
     Complementary,
     Region,
+    Group,
     Search,
     Form,
     #[default]

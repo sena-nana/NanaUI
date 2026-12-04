@@ -42,6 +42,9 @@ pub struct Area {
     /// The key the application keeps the area's own state under.
     #[serde(default)]
     pub state: Option<String>,
+    /// Whether this area is collapsed to its header bar / collapsed width.
+    #[serde(default)]
+    pub collapsed: bool,
 }
 
 /// A layout that does not hold together.
@@ -126,6 +129,7 @@ impl AreaLayoutModel {
                 id,
                 editor: editor.into(),
                 state: None,
+                collapsed: false,
             }],
             maximized: None,
         }
@@ -137,6 +141,18 @@ impl AreaLayoutModel {
 
     pub fn area_mut(&mut self, id: &str) -> Option<&mut Area> {
         self.areas.iter_mut().find(|area| area.id == id)
+    }
+
+    /// Collapse or expand `id` to its header bar or collapsed width.
+    /// Returns `false` if `id` is missing or already in that state.
+    pub fn set_collapsed(&mut self, id: &str, collapsed: bool) -> bool {
+        match self.area_mut(id) {
+            Some(area) if area.collapsed != collapsed => {
+                area.collapsed = collapsed;
+                true
+            }
+            _ => false,
+        }
     }
 
     /// Show `editor` in `id`. The content is the application's to swap.
@@ -184,6 +200,7 @@ impl AreaLayoutModel {
             id: new,
             editor,
             state: None,
+            collapsed: false,
         });
         self.maximized = None;
         true
@@ -291,14 +308,66 @@ impl AreaLayoutModel {
 
     /// Where every area and divider goes in `bounds`, `gap` px between
     /// areas, each side of a split at least `min` px (as far as the split
-    /// is large enough).
+    /// is large enough). Collapsed areas and all-collapsed subtrees collapse
+    /// to the default small-control extent along their split axis.
     pub fn geometry(&self, bounds: LayoutBox, gap: f32, min: f32) -> AreaGeometry {
+        let default_collapsed = nana_ui_core::UI_METRICS.small_control_height();
+        self.geometry_with_collapsed(bounds, gap, min, default_collapsed, default_collapsed)
+    }
+
+    /// Like [`Self::geometry`], with explicit collapsed extents in logical px:
+    /// `collapsed_width` for horizontal splits and `collapsed_height` for
+    /// vertical splits.
+    pub fn geometry_with_collapsed(
+        &self,
+        bounds: LayoutBox,
+        gap: f32,
+        min: f32,
+        collapsed_width: f32,
+        collapsed_height: f32,
+    ) -> AreaGeometry {
+        let bounds = LayoutBox {
+            width: if bounds.width.is_finite() {
+                bounds.width.max(0.0)
+            } else {
+                0.0
+            },
+            height: if bounds.height.is_finite() {
+                bounds.height.max(0.0)
+            } else {
+                0.0
+            },
+            ..bounds
+        };
+        let gap = if gap.is_finite() { gap.max(0.0) } else { 0.0 };
+        let min = if min.is_finite() { min.max(0.0) } else { 0.0 };
+        let collapsed_width = if collapsed_width.is_finite() {
+            collapsed_width.max(0.0)
+        } else {
+            0.0
+        };
+        let collapsed_height = if collapsed_height.is_finite() {
+            collapsed_height.max(0.0)
+        } else {
+            0.0
+        };
         let mut geometry = AreaGeometry::default();
         if let Some(id) = &self.maximized {
             geometry.areas.push((id.clone(), bounds));
             return geometry;
         }
-        place(&self.root, bounds, gap, min, &mut Vec::new(), &mut geometry);
+        place(
+            self,
+            &self.root,
+            bounds,
+            gap,
+            min,
+            collapsed_width,
+            collapsed_height,
+            None,
+            &mut Vec::new(),
+            &mut geometry,
+        );
         geometry
     }
 }
@@ -314,11 +383,50 @@ pub(crate) fn clamp_ratio(ratio: f32, extent: f32, gap: f32, min: f32) -> f32 {
     ratio.clamp(low, 1.0 - low)
 }
 
+/// Collapsed extent of `node` along `axis` if and only if every leaf in `node`
+/// is collapsed; `None` if any leaf is expanded.
+pub(crate) fn collapsed_extent(
+    model: &AreaLayoutModel,
+    node: &AreaNode,
+    axis: AreaAxis,
+    gap: f32,
+    collapsed_width: f32,
+    collapsed_height: f32,
+) -> Option<f32> {
+    match node {
+        AreaNode::Area { id } => model.area(id).filter(|area| area.collapsed).map(|_| match axis {
+            AreaAxis::Horizontal => collapsed_width,
+            AreaAxis::Vertical => collapsed_height,
+        }),
+        AreaNode::Split {
+            axis: split_axis,
+            first,
+            second,
+            ..
+        } => {
+            let e1 =
+                collapsed_extent(model, first, axis, gap, collapsed_width, collapsed_height)?;
+            let e2 =
+                collapsed_extent(model, second, axis, gap, collapsed_width, collapsed_height)?;
+            Some(if *split_axis == axis {
+                e1 + gap + e2
+            } else {
+                e1.max(e2)
+            })
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 fn place(
+    model: &AreaLayoutModel,
     node: &AreaNode,
     bounds: LayoutBox,
     gap: f32,
     min: f32,
+    collapsed_width: f32,
+    collapsed_height: f32,
+    constrained_axis: Option<AreaAxis>,
     path: &mut Vec<bool>,
     out: &mut AreaGeometry,
 ) {
@@ -333,21 +441,50 @@ fn place(
             let extent = match axis {
                 AreaAxis::Horizontal => bounds.width,
                 AreaAxis::Vertical => bounds.height,
+            }
+            .max(0.0);
+            let bar_extent = gap.min(extent);
+            let usable = (extent - bar_extent).max(0.0);
+            let c1 = collapsed_extent(model, first, *axis, gap, collapsed_width, collapsed_height);
+            let c2 = collapsed_extent(model, second, *axis, gap, collapsed_width, collapsed_height);
+            let (a, first_constrained, second_constrained) = match (c1, c2) {
+                (Some(e1), None) => {
+                    let a = e1.round().clamp(0.0, usable);
+                    (a, Some(*axis), None)
+                }
+                (None, Some(e2)) => {
+                    let b = e2.round().clamp(0.0, usable);
+                    ((usable - b).max(0.0), None, Some(*axis))
+                }
+                (Some(e1), Some(e2)) if constrained_axis == Some(*axis) => {
+                    let total = e1 + e2;
+                    let share = if total > 0.0 { e1 / total } else { 0.5 };
+                    let a = (usable * share).round().clamp(0.0, usable);
+                    (a, Some(*axis), Some(*axis))
+                }
+                (Some(_), Some(_)) => {
+                    let clamped = clamp_ratio(*ratio, extent, bar_extent, min);
+                    let a = (usable * clamped).round().clamp(0.0, usable);
+                    (a, constrained_axis, constrained_axis)
+                }
+                (None, None) => {
+                    let clamped = clamp_ratio(*ratio, extent, bar_extent, min);
+                    let a = (usable * clamped).round().clamp(0.0, usable);
+                    (a, None, None)
+                }
             };
-            let ratio = clamp_ratio(*ratio, extent, gap, min);
-            let usable = (extent - gap).max(0.0);
-            let a = (usable * ratio).round();
+            let b = (usable - a).max(0.0);
             let (one, bar, two) = match axis {
                 AreaAxis::Horizontal => (
                     LayoutBox { width: a, ..bounds },
                     LayoutBox {
                         x: bounds.x + a,
-                        width: gap,
+                        width: bar_extent,
                         ..bounds
                     },
                     LayoutBox {
-                        x: bounds.x + a + gap,
-                        width: usable - a,
+                        x: bounds.x + a + bar_extent,
+                        width: b,
                         ..bounds
                     },
                 ),
@@ -358,12 +495,12 @@ fn place(
                     },
                     LayoutBox {
                         y: bounds.y + a,
-                        height: gap,
+                        height: bar_extent,
                         ..bounds
                     },
                     LayoutBox {
-                        y: bounds.y + a + gap,
-                        height: usable - a,
+                        y: bounds.y + a + bar_extent,
+                        height: b,
                         ..bounds
                     },
                 ),
@@ -375,10 +512,32 @@ fn place(
                 span: bounds,
             });
             path.push(false);
-            place(first, one, gap, min, path, out);
+            place(
+                model,
+                first,
+                one,
+                gap,
+                min,
+                collapsed_width,
+                collapsed_height,
+                first_constrained,
+                path,
+                out,
+            );
             path.pop();
             path.push(true);
-            place(second, two, gap, min, path, out);
+            place(
+                model,
+                second,
+                two,
+                gap,
+                min,
+                collapsed_width,
+                collapsed_height,
+                second_constrained,
+                path,
+                out,
+            );
             path.pop();
         }
     }
@@ -637,5 +796,205 @@ mod tests {
             Err(AreaLayoutError::Unmatched(_))
         ));
         assert_eq!(model.fresh_id(), "area-1");
+    }
+
+    #[test]
+    fn set_collapsed_reports_only_real_state_changes() {
+        let mut model = four();
+        assert!(!model.set_collapsed("missing", true));
+        assert!(!model.set_collapsed("outliner", false));
+        assert!(model.set_collapsed("outliner", true));
+        assert!(model.area("outliner").unwrap().collapsed);
+        assert!(!model.set_collapsed("outliner", true));
+        assert!(model.set_collapsed("outliner", false));
+        assert!(!model.area("outliner").unwrap().collapsed);
+    }
+
+    #[test]
+    fn vertical_and_horizontal_collapse_give_remaining_extent_and_preserve_ratio() {
+        let bounds = LayoutBox {
+            x: 0.0,
+            y: 0.0,
+            width: 802.0,
+            height: 602.0,
+        };
+        // Vertical collapse (first leaf, then second leaf)
+        let mut vert = AreaLayoutModel::single("top", "editor_a");
+        assert!(vert.split("top", AreaAxis::Vertical, 0.3, "bottom"));
+        let original_ratio = match &vert.root {
+            AreaNode::Split { ratio, .. } => *ratio,
+            _ => panic!("expected split"),
+        };
+        let baseline = vert.geometry_with_collapsed(bounds, 2.0, 40.0, 32.0, 28.0);
+        assert_eq!(baseline.area("top").unwrap().height, 180.0);
+        assert_eq!(baseline.area("bottom").unwrap().height, 420.0);
+
+        assert!(vert.set_collapsed("top", true));
+        let collapsed_top = vert.geometry_with_collapsed(bounds, 2.0, 40.0, 32.0, 28.0);
+        assert_eq!(collapsed_top.area("top").unwrap().height, 28.0);
+        assert_eq!(collapsed_top.area("bottom").unwrap().y, 30.0);
+        assert_eq!(collapsed_top.area("bottom").unwrap().height, 572.0);
+        assert_eq!(
+            match &vert.root {
+                AreaNode::Split { ratio, .. } => *ratio,
+                _ => panic!("expected split"),
+            },
+            original_ratio
+        );
+
+        assert!(vert.set_collapsed("top", false));
+        assert!(vert.set_collapsed("bottom", true));
+        let collapsed_bottom = vert.geometry_with_collapsed(bounds, 2.0, 40.0, 32.0, 28.0);
+        assert_eq!(collapsed_bottom.area("top").unwrap().height, 572.0);
+        assert_eq!(collapsed_bottom.area("bottom").unwrap().y, 574.0);
+        assert_eq!(collapsed_bottom.area("bottom").unwrap().height, 28.0);
+
+        assert!(vert.set_collapsed("bottom", false));
+        let restored = vert.geometry_with_collapsed(bounds, 2.0, 40.0, 32.0, 28.0);
+        assert_eq!(restored.area("top"), baseline.area("top"));
+        assert_eq!(restored.area("bottom"), baseline.area("bottom"));
+
+        // Horizontal collapse uses collapsed_width
+        let mut horiz = AreaLayoutModel::single("left", "editor_a");
+        assert!(horiz.split("left", AreaAxis::Horizontal, 0.25, "right"));
+        assert!(horiz.set_collapsed("left", true));
+        let collapsed_left = horiz.geometry_with_collapsed(bounds, 2.0, 40.0, 36.0, 28.0);
+        assert_eq!(collapsed_left.area("left").unwrap().width, 36.0);
+        assert_eq!(collapsed_left.area("right").unwrap().x, 38.0);
+        assert_eq!(collapsed_left.area("right").unwrap().width, 764.0);
+
+        // Default geometry() defaults collapsed extent to small_control_height (28.0)
+        let default_collapsed = horiz.geometry(bounds, 2.0, 40.0);
+        assert_eq!(
+            default_collapsed.area("left").unwrap().width,
+            nana_ui_core::UI_METRICS.small_control_height()
+        );
+    }
+
+    #[test]
+    fn recursive_subtree_collapse_propagates_upward_across_axes() {
+        // Outer Horizontal: [Vertical(outliner, Vertical(layers, inspector)) | viewport]
+        let mut model = AreaLayoutModel::single("outliner", "outliner");
+        assert!(model.split("outliner", AreaAxis::Horizontal, 0.2, "viewport"));
+        assert!(model.split("outliner", AreaAxis::Vertical, 0.5, "layers"));
+        assert!(model.split("layers", AreaAxis::Vertical, 0.5, "inspector"));
+
+        let bounds = LayoutBox {
+            x: 0.0,
+            y: 0.0,
+            width: 1002.0,
+            height: 602.0,
+        };
+        let expanded = model.geometry_with_collapsed(bounds, 2.0, 40.0, 28.0, 28.0);
+        assert_eq!(expanded.area("outliner").unwrap().width, 200.0);
+        assert_eq!(expanded.area("viewport").unwrap().width, 800.0);
+
+        // Collapsing only outliner + layers leaves inspector expanded: outer Horizontal keeps 200px
+        assert!(model.set_collapsed("outliner", true));
+        assert!(model.set_collapsed("layers", true));
+        let partial = model.geometry_with_collapsed(bounds, 2.0, 40.0, 28.0, 28.0);
+        assert_eq!(partial.area("outliner").unwrap().width, 200.0);
+        assert_eq!(partial.area("outliner").unwrap().height, 28.0);
+        assert_eq!(partial.area("layers").unwrap().height, 28.0);
+        assert_eq!(partial.area("inspector").unwrap().height, 542.0);
+        assert_eq!(partial.area("viewport").unwrap().width, 800.0);
+
+        // Collapsing inspector too means every leaf in the left column is collapsed:
+        // subtree propagates collapsed state upward to the outer Horizontal split!
+        assert!(model.set_collapsed("inspector", true));
+        let all_left = model.geometry_with_collapsed(bounds, 2.0, 40.0, 28.0, 28.0);
+        assert_eq!(all_left.area("outliner").unwrap().width, 28.0);
+        assert_eq!(all_left.area("layers").unwrap().width, 28.0);
+        assert_eq!(all_left.area("inspector").unwrap().width, 28.0);
+        assert_eq!(all_left.area("viewport").unwrap().x, 30.0);
+        assert_eq!(all_left.area("viewport").unwrap().width, 972.0);
+
+        // Same-axis nested subtree: Vertical(Vertical(outliner, layers), inspector)
+        let mut same_axis = AreaLayoutModel::single("outliner", "outliner");
+        assert!(same_axis.split("outliner", AreaAxis::Vertical, 0.5, "inspector"));
+        assert!(same_axis.split("outliner", AreaAxis::Vertical, 0.25, "layers"));
+        assert!(same_axis.set_collapsed("outliner", true));
+        assert!(same_axis.set_collapsed("layers", true));
+        let stacked = same_axis.geometry_with_collapsed(bounds, 2.0, 10.0, 28.0, 28.0);
+        assert_eq!(stacked.area("outliner").unwrap().height, 28.0);
+        assert_eq!(stacked.area("layers").unwrap().height, 28.0);
+        assert_eq!(stacked.area("inspector").unwrap().y, 60.0);
+        assert_eq!(stacked.area("inspector").unwrap().height, 542.0);
+
+        // Expanding one leaf restores exact outer width
+        assert!(model.set_collapsed("inspector", false));
+        let restored = model.geometry_with_collapsed(bounds, 2.0, 40.0, 28.0, 28.0);
+        assert_eq!(restored.area("outliner").unwrap().width, 200.0);
+        assert_eq!(restored.area("viewport").unwrap().width, 800.0);
+    }
+
+    #[test]
+    fn all_collapsed_and_tiny_bounds_never_produce_negative_sizes() {
+        let mut model = four();
+        for id in ["outliner", "viewport", "params", "props"] {
+            assert!(model.set_collapsed(id, true));
+        }
+        for bounds in [
+            LayoutBox {
+                x: 0.0,
+                y: 0.0,
+                width: 800.0,
+                height: 600.0,
+            },
+            LayoutBox {
+                x: 0.0,
+                y: 0.0,
+                width: 10.0,
+                height: 10.0,
+            },
+            LayoutBox {
+                x: 0.0,
+                y: 0.0,
+                width: 1.0,
+                height: 0.0,
+            },
+            LayoutBox {
+                x: 0.0,
+                y: 0.0,
+                width: -5.0,
+                height: -10.0,
+            },
+        ] {
+            let g = model.geometry_with_collapsed(bounds, 2.0, 40.0, 28.0, 28.0);
+            assert_eq!(g.areas.len(), 4);
+            for (id, rect) in &g.areas {
+                assert!(rect.width >= 0.0, "{id} negative width: {rect:?}");
+                assert!(rect.height >= 0.0, "{id} negative height: {rect:?}");
+            }
+            for splitter in &g.splitters {
+                assert!(splitter.bar.width >= 0.0);
+                assert!(splitter.bar.height >= 0.0);
+            }
+        }
+    }
+
+    #[test]
+    fn area_json_without_collapsed_field_defaults_to_expanded_and_round_trips() {
+        let legacy_json = r#"{
+            "root": {
+                "kind": "split",
+                "axis": "horizontal",
+                "ratio": 0.25,
+                "first": { "kind": "area", "id": "left" },
+                "second": { "kind": "area", "id": "right" }
+            },
+            "areas": [
+                { "id": "left", "editor": "outliner", "state": null },
+                { "id": "right", "editor": "viewport" }
+            ],
+            "maximized": null
+        }"#;
+        let mut model = AreaLayoutModel::from_json(legacy_json).unwrap();
+        assert!(!model.area("left").unwrap().collapsed);
+        assert!(!model.area("right").unwrap().collapsed);
+        assert!(model.set_collapsed("left", true));
+        let round_trip = AreaLayoutModel::from_json(&model.to_json()).unwrap();
+        assert!(round_trip.area("left").unwrap().collapsed);
+        assert!(!round_trip.area("right").unwrap().collapsed);
     }
 }

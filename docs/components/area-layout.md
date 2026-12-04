@@ -58,10 +58,10 @@ widget(AreaLayout::new(model).editor_select(AreaEditorSelect::new(["outliner", "
 `AreaLayoutModel` 是纯数据，包含以下几部分：
 
 - `root`：区域树。`AreaNode::Area { id }` 是叶子。`AreaNode::Split { axis, ratio, first, second }` 把矩形切成两半。`AreaAxis::Horizontal` 左右排，`AreaAxis::Vertical` 上下排。`ratio` 是第一半的份额。
-- `areas`：每个区域的 `editor`（应用的编辑器类型 id）和 `state`（应用保存区域自身状态时用的键）。NanaUI 只保存这两个值，切换编辑器后显示什么内容由应用决定。
+- `areas`：每个区域的 `editor`（应用的编辑器类型 id）、`state`（应用保存区域自身状态时用的键）和 `collapsed`（是否折叠到头部/折叠宽度，`#[serde(default)]`）。NanaUI 只保存这些数据，切换编辑器后显示什么内容由应用决定。
 - `maximized`：最大化的区域。
 
-`split`、`join`、`can_join`、`set_editor`、`set_ratio`、`toggle_maximized`、`fresh_id` 直接修改模型。`geometry(范围, 间隙, 最小尺寸)` 不需要文档就能算出每个区域和分隔条的位置。`to_json` / `from_json` 做序列化，`from_json` 会先用 `validate` 检查：树和区域一一对应、id 不重复、最大化的区域存在。
+`split`、`join`、`can_join`、`set_editor`、`set_ratio`、`set_collapsed`、`toggle_maximized`、`fresh_id` 直接修改模型。`geometry(范围, 间隙, 最小尺寸)` 和 `geometry_with_collapsed(...)` 不需要文档就能算出每个区域和分隔条的位置；纵切折叠时叶子收缩到有效头部高度、横切折叠时收缩到 `collapsed_width`（默认同头部高度），同一切分下所有叶子都折叠时向上传播折叠状态，并保留原 `Split::ratio`。`to_json` / `from_json` 做序列化，`from_json` 会先用 `validate` 检查：树和区域一一对应、id 不重复、最大化的区域存在。
 
 ## 指针
 
@@ -78,6 +78,8 @@ widget(AreaLayout::new(model).editor_select(AreaEditorSelect::new(["outliner", "
 | `join_areas(布局, 保留, 移除)` | 合并同一次切分的两半 |
 | `toggle_area_maximized(布局, Some(区域))` | 最大化；对已经最大化的区域再调一次就还原，传 `None` 也是还原 |
 | `set_area_editor(布局, 区域, 编辑器)` | 换编辑器类型；按类型放置的内容跟着移过来，按区域 id 给的内容由应用跟着换 |
+| `set_area_collapsed(布局, 区域, 折叠)` | 折叠或展开区域（保留切分比例，隐藏折叠区域的内容并从命中与 Tab 跳过）；改变时发 `AreaChange::Collapsed` |
+| `set_area_capabilities(布局, 能力)` | 更新交互与程序操作的允许能力 |
 | `set_area_layout(布局, 模型)` | 换一整套布局，例如工作区预设 |
 | `set_area_labels(布局, [(编辑器, 名称)])` | 换各种编辑器在读屏里和头部下拉里的名称，例如界面换了语言；布局不变 |
 | `set_area_editor_select(布局, Some(下拉) / None)` | 换头部的编辑器类型下拉或去掉它；布局不变 |
@@ -115,7 +117,8 @@ widget(AreaLayout::new(model).editor_select(AreaEditorSelect::new(["outliner", "
 | `AreaLayout::new(model)` | `AreaLayoutModel` | 初始布局 |
 | `.gap(px)` | `f32` | 区域间隙，也是分隔条的宽度，默认 2 |
 | `.min_size(px)` | `f32` | 分隔条两侧、切开后两半的最小尺寸，默认 48 |
-| `.chrome(外观)` | `AreaChrome` | 每个区域的外观：`frame_radius` 是区域框的圆角档（默认 `RadiusTier::Sm`），`header_background` 是头部底色角色（默认 `Subtle`，区域框本身是 `Surface`；要让头部成一条独立色带可以用 `Header`），`header_divider` 在头部和内容之间画一道细线（默认关）。`header_height` 是头部高度（默认 `None`，即小号控件高度，只放得下一行紧凑控件）；设成比控件高的值，头部内容垂直居中，放得下带底槽的工具组，头部也更像区域的标题栏。加大间隙、头部改用 `Surface`、打开细线、圆角取 `Lg`，各区域就成了浮在背景上的独立面板 |
+| `.chrome(外观)` | `AreaChrome` | 每个区域的外观：`frame_radius` 是区域框的圆角档（默认 `RadiusTier::Sm`），`header_background` 是头部底色角色（默认 `Subtle`，区域框本身是 `Surface`；要让头部成一条独立色带可以用 `Header`），`header_divider` 在头部和内容之间画一道细线（默认关）。`header_height` 是头部高度（默认 `None`，即小号控件高度，只放得下一行紧凑控件）；设成比控件高的值，头部内容垂直居中，放得下带底槽的工具组，头部也更像区域的标题栏。`collapsed_width` 是横切折叠时的宽度（默认 `None`，跟随有效头部高度）。加大间隙、头部改用 `Surface`、打开细线、圆角取 `Lg`，各区域就成了浮在背景上的独立面板 |
+| `.capabilities(能力)` | `AreaCapabilities` | 允许的用户操作与调用：`split`、`join`、`resize`、`maximize`（默认全开）；也可通过 `.allow_split`、`.allow_join`、`.allow_resize`、`.allow_maximize` 单独开关。关闭对应能力会同时屏蔽角块热区、分隔条拖拽与光标、预览遮罩和 `AppContext` 操作 |
 | `.labels([(编辑器, 名称)])` | `(String, Arc<str>)` | 各种编辑器的区域在读屏里的名称，也是头部下拉的选项名称，按编辑器类型 id；没给的用 id |
 | `.editor_select(下拉)` | `AreaEditorSelect` | 每个区域头部最左边的编辑器类型下拉：`editors` 是选项（类型 id，按顺序），`label` 是读屏名称 |
 | `.style(style)` | `NodeStyle` | 根节点样式，默认铺满父级 |
@@ -124,7 +127,7 @@ widget(AreaLayout::new(model).editor_select(AreaEditorSelect::new(["outliner", "
 
 | 事件 | 载荷 | 说明 |
 | --- | --- | --- |
-| `AreaLayoutChanged` | `change: AreaChange`, `model: AreaLayoutModel` | `Resized`、`Split`、`Joined`、`Maximized`、`Editor`、`Replaced` |
+| `AreaLayoutChanged` | `change: AreaChange`, `model: AreaLayoutModel` | `Resized`、`Split`、`Joined`、`Maximized`、`Editor`、`Collapsed`、`Replaced` |
 
 ## 插槽
 

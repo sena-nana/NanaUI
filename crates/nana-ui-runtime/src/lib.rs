@@ -211,8 +211,8 @@ pub use animation::{
 pub use app_menu_bar::{AppMenuBar, MenuBarActivated, ShortcutNotation, menu_shortcut_label};
 #[cfg(feature = "area-layout")]
 pub use area_layout::{
-    Area, AreaAxis, AreaChange, AreaChrome, AreaEditorSelect, AreaGeometry, AreaLayout,
-    AreaLayoutChanged, AreaLayoutError, AreaLayoutModel, AreaNode, AreaSplitter,
+    Area, AreaAxis, AreaCapabilities, AreaChange, AreaChrome, AreaEditorSelect, AreaGeometry,
+    AreaLayout, AreaLayoutChanged, AreaLayoutError, AreaLayoutModel, AreaNode, AreaSplitter,
 };
 pub use avatar::{Avatar, DEFAULT_SIZE as AVATAR_DEFAULT_SIZE};
 pub use bars::{StatusBar, ToolGroup, ToolGroupMode, Toolbar};
@@ -506,9 +506,10 @@ pub use selection::{
 };
 pub use settings::{
     AboutMetadata, AboutSection, AboutSectionAssembly, AppearanceSection,
-    AppearanceSectionAssembly, HintPlacement, SettingsBack, SettingsCard, SettingsCollapsibleCard,
-    SettingsGroup, SettingsPage, SettingsPageAssembly, SettingsRow, SettingsSidebar,
-    SettingsSidebarAssembly, SettingsTabSelected, apply_appearance_event,
+    AppearanceSectionAssembly, CollapsibleHeaderChrome, DisclosurePlacement, HintPlacement,
+    SettingsBack, SettingsCard, SettingsCollapsibleCard, SettingsGroup, SettingsPage,
+    SettingsPageAssembly, SettingsRow, SettingsSidebar, SettingsSidebarAssembly,
+    SettingsTabSelected, apply_appearance_event,
 };
 pub use shell::{AppShell, AppTitleBar, AppTitleBarControls, DesktopShell, WindowChromeAction};
 pub use sidebar::{
