@@ -8,7 +8,7 @@ iOS 宿主（`platform/ios`）是一条**实验性**宿主路径，和 [Android]
 | --- | --- |
 | `platform/ios/src/lib.rs` | `nana-ios-host`：rlib，提供宿主的 C ABI（生命周期、触摸、帧、文本代理、无障碍），内部包着 `MobileRuntime` 和 `MobileRenderer` |
 | `platform/ios/include/nana_ios_host.h` | 通用 C 头文件。所有调用都在主线程；几何默认是物理像素，带 logical 字样的是逻辑像素；文本偏移是 UTF-8 字节 |
-| `platform/ios/Shell/NanaView.swift` | 以 `CAMetalLayer` 为底层的视图：`CADisplayLink` 按 `FrameDemand` 暂停和恢复（ProMotion 最高 120 Hz）；触摸带合并采样；从 trait collection 读深浅色和 Dynamic Type；进入后台时 detach；触感反馈；VoiceOver 容器。`afterTick`、`onTick`、`onIdle` 留给 App 排布原生层和统计帧数据 |
+| `platform/ios/Shell/NanaView.swift` | 以 `CAMetalLayer` 为底层的视图：`CADisplayLink` 按 `FrameDemand` 暂停和恢复（ProMotion 最高 120 Hz）；触摸带合并采样；从 trait collection 读深浅色、Dynamic Type 和显示缩放（换到缩放不同的屏幕时重设绘制尺寸）；进入后台时 detach；触感反馈；VoiceOver 容器。`afterTick`、`onTick`、`onIdle` 留给 App 排布原生层和统计帧数据 |
 | `platform/ios/Shell/NanaTextProxy.swift` | 混合层①：`UITextInput` 文本代理，加 `UITextInteraction` |
 | `platform/ios/probe/` | `nana-ios-probe`：测量页的 staticlib，用 `export_ios_app!` 把测量页放进宿主，自带 `nana_probe_*` 调用（`include/nana_ios_probe.h`） |
 | `platform/ios/App/NanaProbe.xcodeproj` | 测量页的 Swift 外壳。「Build Rust host」构建阶段调用 `build-rust.sh`，按平台和配置构建 staticlib（Debug 用 `dev`，Release 用 `dist`） |

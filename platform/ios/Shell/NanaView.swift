@@ -84,10 +84,18 @@ final class NanaView: UIView {
 
     override func didMoveToWindow() {
         super.didMoveToWindow()
-        guard let window, host == nil else { return }
-        contentScaleFactor = window.screen.scale
-        metalLayer.contentsScale = contentScaleFactor
+        guard window != nil, host == nil else { return }
+        syncDisplayScale()
         createHost()
+    }
+
+    /// The drawable follows the display the view is on: an iPhone Duo's
+    /// outer and inner screens, or an external display, may differ.
+    private func syncDisplayScale() {
+        let scale = traitCollection.displayScale
+        guard scale > 0, scale != contentScaleFactor else { return }
+        contentScaleFactor = scale
+        metalLayer.contentsScale = scale
     }
 
     private func createHost() {
@@ -116,6 +124,10 @@ final class NanaView: UIView {
         registerForTraitChanges([UITraitUserInterfaceStyle.self, UITraitPreferredContentSizeCategory.self]) {
             (view: NanaView, _: UITraitCollection) in
             view.syncAppearance()
+        }
+        registerForTraitChanges([UITraitDisplayScale.self]) { (view: NanaView, _: UITraitCollection) in
+            view.syncDisplayScale()
+            view.setNeedsLayout()
         }
         let center = NotificationCenter.default
         center.addObserver(
