@@ -68,6 +68,7 @@ For a group built by hand, write `SettingsGroup::new().hint_placement(HintPlacem
 | A group of related settings | `settings_group` |
 | A block of free content (description, chart, row of buttons) | `Card`, keeping its padding |
 | A `Card` as a group container, with rows putting themselves on the content line | `Card::new().kind(CardKind::Flat).padding(0.0)` |
+| A controlled collapsible group card | `SettingsCollapsibleCard` (see [Card](./card.md#settingscollapsiblecard-controlled-collapsible-card)) |
 
 The distance between groups comes from the `gap` of the column holding them; groups are distinguished only by title and card, with no extra decoration.
 

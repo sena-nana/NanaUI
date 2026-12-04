@@ -68,6 +68,7 @@ settings_group(Some("变换".into()), rows).hint_placement(HintPlacement::Help)
 | 一组同类设置 | `settings_group` |
 | 一块自由内容（说明、图表、按钮排） | `Card`，保留它的内边距 |
 | 用 `Card` 当分组容器、行自己上内容线 | `Card::new().kind(CardKind::Flat).padding(0.0)` |
+| 受控可折叠分组卡片 | `SettingsCollapsibleCard`（见 [Card](./card.md#settingscollapsiblecard受控可折叠卡片)） |
 
 分组之间的距离由放分组的那一列的 `gap` 给；分组只靠标题和卡片区分，不加装饰。
 

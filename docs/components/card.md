@@ -98,6 +98,23 @@ widget(Card::new().title("工程").kind(CardKind::Outlined)).children(text("main
 | --- | --- |
 | 无 | 真正的操作，例如打开、删除，放进子节点里的按钮 |
 
+## `SettingsCollapsibleCard`（受控可折叠卡片）
+
+`SettingsCollapsibleCard::new(expanded)` 是受控的折叠表面（`widget(SettingsCollapsibleCard::new(expanded))`），由宿主拥有展开状态并通过头部按钮和键盘交互切换：
+
+| 属性 / 插槽 | 类型 | 说明 |
+| --- | --- | --- |
+| `.expanded` | `bool` | 受控展开状态；同步到底部内容显隐与无障碍 `expanded` / `selected` |
+| `.disabled` | `bool` | 禁用卡片头部激活与键盘聚焦 |
+| `.header_chrome` | `CollapsibleHeaderChrome` | `Plain`（默认，与卡片共用表面与面板内边距）或 `Band`（整条 `SemanticColorRole::Header` 标题带：展开时圆角仅在顶部并带底部分隔线、折叠时四角圆角、高度随 `size` 密度档走，并支持正文区域随卡片 `Fill` 高度撑满） |
+| `.disclosure_placement` | `DisclosurePlacement` | `Trailing`（默认，折叠箭头在行尾）或 `Leading`（折叠箭头在标题前） |
+| `.highlighted` | `bool` | 使用恒定占位的细线描边（`SemanticColorRole::Accent` / 静息底色）做高亮，切换不引起任何布局位移 |
+| `.accessible_name` | `Option<Arc<str>>` / `impl Into<Arc<str>>` | 同步到容器无障碍状态（`AccessibilityRole::Button`）的名称；空字符串视为清除 |
+| `.size` | `ControlSize` | 折叠箭头与 `Band` 标题带的密度档（默认 `ControlSize::Small`） |
+| `.summary` / `.accessory` / `.details` | 插槽 | 折叠或展开始终显示的摘要、头部右侧附加控件，以及仅展开时显示的正文区（正文区拦截点击与悬停透传，避免误触折叠） |
+
+声明式 `El<SettingsCollapsibleCard>` 支持对 `.expanded`、`.disabled`、`.header_chrome`、`.disclosure_placement`、`.highlighted`、`.accessible_name` 和 `.size` 做响应式绑定。
+
 ## 参见
 
 [总览](https://github.com/sena-nana/NanaUI/blob/main/docs/components/index.md) · [控件](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/components.md)
