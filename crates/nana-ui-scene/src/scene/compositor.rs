@@ -499,7 +499,6 @@ impl UiScene {
         {
             self.presentation_changed();
         }
-        self.present_inline_objects(now);
         self.compositor.last_promoted = 0;
         self.compositor.last_demoted = 0;
         let mut candidates = self.compositor.requested.clone();
@@ -556,6 +555,7 @@ impl UiScene {
             && self.nodes.opacity_motion.is_empty()
             && self.nodes.filter_motion.is_empty()
         {
+            self.present_inline_objects(now);
             self.compositor.last_store_revision = Some(store.compositor_revision());
             return;
         }
@@ -763,6 +763,11 @@ impl UiScene {
             carried.frame_plan = None;
             changed = true;
         }
+        // After the rebuild, which builds an inline object where the text
+        // lays it out: presented before, an object under a group that forms
+        // or dissolves this frame would show there, unpresented, until the
+        // next one.
+        self.present_inline_objects(now);
 
         if changed {
             self.presented_projection_changed(&mut carried);

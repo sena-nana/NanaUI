@@ -13,8 +13,9 @@ use nana_ui_core::{
     RichSpanStyle, RichText, WritingModeSpec,
 };
 use nana_ui_runtime::{
-    DocumentId, Entity, LayoutViewport, MutationQueue, NanaTextEngineShaper, NodeKind, NodeStyle,
-    RichTextView, StableNodeId, TextShaper,
+    AnimatableProperty, AnimationId, AnimationSpec, DocumentId, Easing, Entity, LayoutViewport,
+    MotionTo, MotionValue, MutationQueue, NanaTextEngineShaper, NodeKind, NodeStyle, RichTextView,
+    StableNodeId, TextShaper,
 };
 use nana_ui_scene::{RuntimeDocument, ScenePrimitiveKind};
 
@@ -230,6 +231,73 @@ fn an_inline_sticker_reveals_with_its_place_in_the_text() {
     );
     at(&mut runtime, &mut shaper, Duration::from_millis(6100));
     assert_eq!(sticker_opacity(&runtime), 1.0);
+}
+
+/// A container that fades is an isolated group for as long as it does, and
+/// the frames it becomes one and stops being one build the primitives under
+/// it again. The sticker's is built where the text lays it out and has to be
+/// presented again in that frame, or it shows before its turn in the reveal.
+#[test]
+fn a_sticker_keeps_its_turn_in_a_reveal_while_its_container_fades() {
+    let value = RichText::builder()
+        .plain("ab")
+        .object(RichObject::image(3, "file:///s/a.png", 20.0, 20.0))
+        .build();
+    let (mut runtime, view) = document(value);
+    let mut shaper = NanaTextEngineShaper::new(engine());
+    settle(&mut runtime, &mut shaper);
+    let reveal = RevealSchedule::uniform(Duration::from_secs(5), 3, 0.5);
+    runtime
+        .context_mut()
+        .set_rich_presentation(view, Vec::new(), Some(reveal))
+        .unwrap();
+    let sticker_opacity = |runtime: &RuntimeDocument| {
+        runtime
+            .scene()
+            .primitives()
+            .find(|primitive| {
+                primitive.node == view.stable_id()
+                    && matches!(primitive.kind, ScenePrimitiveKind::Quad { .. })
+            })
+            .map(|primitive| primitive.opacity)
+            .expect("the sticker paints")
+    };
+    at(&mut runtime, &mut shaper, Duration::from_millis(5600));
+    assert_eq!(sticker_opacity(&runtime), 0.0);
+
+    let column = StableNodeId::new(2).unwrap();
+    assert!(runtime.scene().opacity_groups(view.stable_id()).is_empty());
+    let mut queue = MutationQueue::new();
+    queue.start_animation(
+        AnimationSpec::new(
+            AnimationId::new(1).unwrap(),
+            column,
+            Duration::from_millis(5600),
+            Duration::from_millis(100),
+            Duration::from_millis(16),
+            Easing::Linear,
+        )
+        .with_property(AnimatableProperty::Opacity)
+        .with_range(
+            MotionValue::Scalar(0.5),
+            MotionTo::Value(MotionValue::Scalar(1.0)),
+        ),
+    );
+    runtime.context_mut().commit_mutations(queue).unwrap();
+    let mut isolated = Vec::new();
+    for millis in (5616..5900).step_by(16) {
+        let now = Duration::from_millis(millis);
+        runtime.context_mut().advance_animations(now);
+        at(&mut runtime, &mut shaper, now);
+        assert_eq!(
+            sticker_opacity(&runtime),
+            0.0,
+            "at {millis} ms: its turn is the third grapheme, at 6.0 s"
+        );
+        isolated.push(!runtime.scene().opacity_groups(view.stable_id()).is_empty());
+    }
+    assert_eq!(isolated.first(), Some(&true), "the fade isolates it");
+    assert_eq!(isolated.last(), Some(&false), "and its end lets it go");
 }
 
 #[test]
