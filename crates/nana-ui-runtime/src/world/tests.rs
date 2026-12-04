@@ -11745,11 +11745,9 @@ fn distance_to_segment(point: [f32; 2], start: [f32; 2], end: [f32; 2]) -> f32 {
 #[cfg(feature = "graph-canvas")]
 fn hovered_graph_edge_uses_muted_gray_instead_of_accent() {
     let paint = |hovered, selected| crate::GraphEdgePaint {
-        curve: [GraphPoint::ZERO; 4],
         selected,
         hovered,
-        connecting: false,
-        label: None,
+        ..crate::GraphEdgePaint::default()
     };
     let dark = SemanticPalette::dark();
     assert_eq!(

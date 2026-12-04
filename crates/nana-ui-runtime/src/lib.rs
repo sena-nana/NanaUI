@@ -328,8 +328,9 @@ pub use gpu_slots::{
 #[cfg(feature = "graph-canvas")]
 pub use graph_canvas::{
     GRAPH_CANVAS_RENDERER, GraphCanvas, GraphCanvasAdjustment, GraphCanvasEvent, GraphCanvasHit,
-    GraphCanvasLayout, GraphCanvasVisual, GraphEdgePaint, GraphInteraction, GraphNodeContent,
-    GraphNodePaint, GraphPointerButton, GraphPortPaint, GraphScrollDelta, wheel_zoom_factor,
+    GraphCanvasLayout, GraphCanvasVisual, GraphEdgeMarkerPaint, GraphEdgePaint, GraphInteraction,
+    GraphNodeContent, GraphNodePaint, GraphPointerButton, GraphPortPaint, GraphScrollDelta,
+    wheel_zoom_factor,
 };
 #[cfg(feature = "graph-canvas")]
 pub use graph_minimap::{
@@ -401,7 +402,8 @@ pub use nana_ui_core::{
     FontFeatureSetting, FontKerningSpec, FontVariationSetting, FrameStage,
     GRAPH_EDGE_HIT_TOLERANCE, GRAPH_MAX_ZOOM, GRAPH_MIN_ZOOM, GRAPH_NODE_TITLE_HEIGHT,
     GRAPH_PORT_HIT_RADIUS, GRAPH_PORT_INSET, GRAPH_PORT_PITCH, GpuWorkObservation, GraphCanvasId,
-    GraphEdge, GraphEdgeId, GraphEndpoint, GraphModel, GraphModelError, GraphNode, GraphNodeId,
+    GraphEdge, GraphEdgeGeometry, GraphEdgeId, GraphEdgeMarker, GraphEdgeRouting, GraphEdgeStroke,
+    GraphEndpoint, GraphModel, GraphModelError, GraphNode, GraphNodeId,
     GraphPoint, GraphPort, GraphPortId, GraphPortKind, GraphPortSide, GraphRect, GraphSelection,
     GraphSize, GraphTarget, GraphTargetDescriptor, GraphTargetId, GraphTargetKind, GraphViewport,
     GridLine, GridPlacement, GridRepeatAuto, GridStyle, GridTemplateAreas, GridTrack,
@@ -622,8 +624,9 @@ pub use world::{
     WindowInteractionRegionConfig,
 };
 pub use xy_pad::{
-    XYPad, XYPadAdjustment, XYPadAxisLock, XYPadDragState, XYPadEvent, XYPadLayout, XYPadSurface,
-    XYPadValue, XYPadVisual, xy_pad_height,
+    XYPad, XYPadAdjustment, XYPadAxisLock, XYPadDomain, XYPadDragState, XYPadEvent, XYPadLayout,
+    XYPadMarker, XYPadMarkerPaint, XYPadMarkerShape, XYPadSurface, XYPadValue, XYPadVisual,
+    xy_pad_height,
 };
 
 pub use native_content::{NATIVE_CONTENT_RENDERER, NativeContent};

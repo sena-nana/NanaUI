@@ -6942,6 +6942,9 @@ fn a_picture_xy_pad_strokes_its_frame_over_the_paint_and_rings_the_value() {
         border_width: 1.0,
         thumb_color: [0.2, 0.5, 0.9, 1.0],
         axis_color: [0.4, 0.4, 0.4, 1.0],
+        domain: nana_ui_runtime::XYPadDomain::Rect,
+        backdrop_paint: None,
+        markers: Vec::new(),
     };
     pad.widget_paint = Some(Arc::new(
         layout.to_widget_paint(&pad.style, &pad.source_style),
@@ -8458,6 +8461,7 @@ fn graph_canvas_high_slots_stay_in_paint_order_across_incremental_updates() {
                 background: [0.1, 0.1, 0.1, 1.0],
                 grid_color: [0.2, 0.2, 0.2, 0.5],
                 separator_color: [0.2, 0.2, 0.2, 1.0],
+                ..Default::default()
             }
             .to_widget_paint(layout, chrome_radii, &style),
         )
@@ -10527,6 +10531,7 @@ fn large_graph_primitive_families_do_not_overwrite_each_other() {
                 background: [0.1; 4],
                 grid_color: [0.2; 4],
                 separator_color: [0.3; 4],
+                ..Default::default()
             }
             .to_widget_paint(bounds, canvas.chrome_radii, &canvas.style),
         )

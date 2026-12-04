@@ -30,8 +30,8 @@ pub use nana_ui_runtime::{
     TabDragSurface, TabOption, Tabs, TabsEvent, Text, TextArea, TextInput, TextSearchBar,
     Thumbnail, ThumbnailPick, ThumbnailPoint, ThumbnailState, Toast, ToastStack, Tooltip,
     TreeNavigation, TreeNode, TreeOrder, TreeSelection, TreeSelectionRequested, TreeView,
-    TreeViewEvent, ValidationMessage, VirtualSelectionRequest, XYPad, media_clock,
-    tree_navigation_event,
+    TreeViewEvent, ValidationMessage, VirtualSelectionRequest, XYPad, XYPadDomain, XYPadMarker,
+    XYPadMarkerShape, media_clock, tree_navigation_event,
 };
 #[cfg(feature = "calendar")]
 pub use nana_ui_runtime::{

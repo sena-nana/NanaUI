@@ -9,6 +9,8 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
+use crate::SemanticColorRole;
+
 pub const GRAPH_MIN_ZOOM: f32 = 0.1;
 pub const GRAPH_MAX_ZOOM: f32 = 4.0;
 pub const GRAPH_PORT_HIT_RADIUS: f32 = 8.0;
@@ -327,6 +329,9 @@ pub struct GraphNode {
         alias = "host_texture"
     )]
     pub content_slot: Option<String>,
+    /// Optional subtle accent stripe color role rendered on the node frame.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub accent: Option<SemanticColorRole>,
 }
 
 impl GraphNode {
@@ -343,6 +348,7 @@ impl GraphNode {
             size,
             ports: Vec::new(),
             content_slot: None,
+            accent: None,
         }
     }
 
@@ -354,6 +360,11 @@ impl GraphNode {
     pub fn with_content_slot(mut self, slot: impl Into<String>) -> Self {
         let slot = slot.into();
         self.content_slot = (!slot.trim().is_empty()).then_some(slot);
+        self
+    }
+
+    pub fn with_accent(mut self, accent: SemanticColorRole) -> Self {
+        self.accent = Some(accent);
         self
     }
 
@@ -400,12 +411,83 @@ impl GraphEndpoint {
     }
 }
 
+/// Endpoint marker shape rendered at the source or target of a [`GraphEdge`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum GraphEdgeMarker {
+    #[default]
+    None,
+    Arrow,
+    FilledArrow,
+    Diamond,
+    Circle,
+}
+
+/// Path routing mode for a [`GraphEdge`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum GraphEdgeRouting {
+    #[default]
+    Bezier,
+    Straight,
+    Orthogonal,
+}
+
+/// Line stroke pattern for a [`GraphEdge`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum GraphEdgeStroke {
+    #[default]
+    Solid,
+    Dashed,
+}
+
+/// Resolved view-space geometry for a [`GraphEdge`].
+#[derive(Debug, Clone, PartialEq)]
+pub enum GraphEdgeGeometry {
+    Bezier([GraphPoint; 4]),
+    Polyline(Vec<GraphPoint>),
+}
+
+impl GraphEdgeGeometry {
+    /// Axis-aligned bounding rectangle of this edge in view space.
+    pub fn bounds(&self) -> GraphRect {
+        match self {
+            Self::Bezier(curve) => curve_bounds(*curve),
+            Self::Polyline(points) => polyline_bounds(points),
+        }
+    }
+
+    /// Approximate visual midpoint along the edge in view space.
+    pub fn midpoint(&self) -> GraphPoint {
+        match self {
+            Self::Bezier(curve) => cubic_point(*curve, 0.5),
+            Self::Polyline(points) => polyline_midpoint(points),
+        }
+    }
+
+    /// Minimum Euclidean distance in view space from `point` to this edge.
+    pub fn distance_to(&self, point: GraphPoint) -> f32 {
+        match self {
+            Self::Bezier(curve) => distance_to_curve(point, *curve),
+            Self::Polyline(points) => distance_to_polyline(point, points),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GraphEdge {
     pub id: GraphEdgeId,
     pub label: Option<String>,
     pub source: GraphEndpoint,
     pub target: GraphEndpoint,
+    #[serde(default)]
+    pub source_marker: GraphEdgeMarker,
+    #[serde(default)]
+    pub target_marker: GraphEdgeMarker,
+    #[serde(default)]
+    pub routing: GraphEdgeRouting,
+    #[serde(default)]
+    pub stroke: GraphEdgeStroke,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tone: Option<SemanticColorRole>,
 }
 
 impl GraphEdge {
@@ -415,11 +497,41 @@ impl GraphEdge {
             label: None,
             source,
             target,
+            source_marker: GraphEdgeMarker::None,
+            target_marker: GraphEdgeMarker::None,
+            routing: GraphEdgeRouting::Bezier,
+            stroke: GraphEdgeStroke::Solid,
+            tone: None,
         }
     }
 
     pub fn with_label(mut self, label: impl Into<String>) -> Self {
         self.label = Some(label.into());
+        self
+    }
+
+    pub fn with_source_marker(mut self, marker: GraphEdgeMarker) -> Self {
+        self.source_marker = marker;
+        self
+    }
+
+    pub fn with_target_marker(mut self, marker: GraphEdgeMarker) -> Self {
+        self.target_marker = marker;
+        self
+    }
+
+    pub fn with_routing(mut self, routing: GraphEdgeRouting) -> Self {
+        self.routing = routing;
+        self
+    }
+
+    pub fn with_stroke(mut self, stroke: GraphEdgeStroke) -> Self {
+        self.stroke = stroke;
+        self
+    }
+
+    pub fn with_tone(mut self, tone: SemanticColorRole) -> Self {
+        self.tone = Some(tone);
         self
     }
 }
@@ -596,6 +708,31 @@ impl GraphModel {
         ])
     }
 
+    /// Resolves `edge`'s view-space geometry according to its [`GraphEdgeRouting`].
+    pub fn edge_geometry(
+        &self,
+        edge: &GraphEdge,
+        viewport: GraphViewport,
+    ) -> Option<GraphEdgeGeometry> {
+        let source = self.endpoint_geometry(&edge.source)?;
+        let target = self.endpoint_geometry(&edge.target)?;
+        let start = viewport.world_to_view(source.0);
+        let end = viewport.world_to_view(target.0);
+        Some(match edge.routing {
+            GraphEdgeRouting::Bezier => {
+                GraphEdgeGeometry::Bezier(self.edge_curve(edge, viewport)?)
+            }
+            GraphEdgeRouting::Straight => GraphEdgeGeometry::Polyline(vec![start, end]),
+            GraphEdgeRouting::Orthogonal => GraphEdgeGeometry::Polyline(orthogonal_route(
+                start,
+                source.1,
+                end,
+                target.1,
+                viewport.zoom,
+            )),
+        })
+    }
+
     pub fn hit_test(
         &self,
         viewport: GraphViewport,
@@ -626,10 +763,10 @@ impl GraphModel {
             }
         }
         for edge in self.edges.iter().rev() {
-            let Some(curve) = self.edge_curve(edge, viewport) else {
+            let Some(geometry) = self.edge_geometry(edge, viewport) else {
                 continue;
             };
-            if distance_to_curve(view_position, curve) <= GRAPH_EDGE_HIT_TOLERANCE {
+            if geometry.distance_to(view_position) <= GRAPH_EDGE_HIT_TOLERANCE {
                 return Some(GraphSelection::Edge(edge.id.clone()));
             }
         }
@@ -660,7 +797,7 @@ impl GraphModel {
             false,
         ));
         for edge in &self.edges {
-            let Some(curve) = self.edge_curve(edge, viewport) else {
+            let Some(geometry) = self.edge_geometry(edge, viewport) else {
                 continue;
             };
             let label = edge.label.clone().unwrap_or_else(|| {
@@ -673,7 +810,7 @@ impl GraphModel {
                 GraphTarget::Edge(edge.id.clone()),
                 canvas_id,
                 label,
-                curve_bounds(curve).expand(GRAPH_EDGE_HIT_TOLERANCE),
+                geometry.bounds().expand(GRAPH_EDGE_HIT_TOLERANCE),
                 selection == Some(&GraphSelection::Edge(edge.id.clone())),
             ));
         }
@@ -951,6 +1088,189 @@ fn distance_to_segment(point: GraphPoint, start: GraphPoint, end: GraphPoint) ->
             start.y + dy * projection,
         ))
         .sqrt()
+}
+
+fn distance_to_polyline(point: GraphPoint, points: &[GraphPoint]) -> f32 {
+    let mut closest = f32::INFINITY;
+    for window in points.windows(2) {
+        closest = closest.min(distance_to_segment(point, window[0], window[1]));
+    }
+    closest
+}
+
+fn polyline_bounds(points: &[GraphPoint]) -> GraphRect {
+    let Some(&first) = points.first() else {
+        return GraphRect::default();
+    };
+    let mut min = first;
+    let mut max = first;
+    for &point in &points[1..] {
+        min.x = min.x.min(point.x);
+        min.y = min.y.min(point.y);
+        max.x = max.x.max(point.x);
+        max.y = max.y.max(point.y);
+    }
+    GraphRect::from_points(min, max)
+}
+
+fn polyline_midpoint(points: &[GraphPoint]) -> GraphPoint {
+    let Some(&first) = points.first() else {
+        return GraphPoint::ZERO;
+    };
+    if points.len() == 1 {
+        return first;
+    }
+    let mut total = 0.0_f32;
+    for window in points.windows(2) {
+        total += window[0].distance_squared(window[1]).sqrt();
+    }
+    if total <= f32::EPSILON {
+        return first;
+    }
+    let half = total * 0.5;
+    let mut walked = 0.0_f32;
+    for window in points.windows(2) {
+        let len = window[0].distance_squared(window[1]).sqrt();
+        if walked + len >= half && len > f32::EPSILON {
+            let t = ((half - walked) / len).clamp(0.0, 1.0);
+            return GraphPoint::new(
+                window[0].x + (window[1].x - window[0].x) * t,
+                window[0].y + (window[1].y - window[0].y) * t,
+            );
+        }
+        walked += len;
+    }
+    *points.last().unwrap_or(&first)
+}
+
+fn is_horizontal_side(side: GraphPortSide) -> bool {
+    matches!(side, GraphPortSide::Left | GraphPortSide::Right)
+}
+
+fn orthogonal_route(
+    start: GraphPoint,
+    source_side: GraphPortSide,
+    end: GraphPoint,
+    target_side: GraphPortSide,
+    zoom: f32,
+) -> Vec<GraphPoint> {
+    let s_dir = port_tangent(source_side);
+    let t_dir = port_tangent(target_side);
+    let dx = end.x - start.x;
+    let dy = end.y - start.y;
+    let s_horiz = is_horizontal_side(source_side);
+    let t_horiz = is_horizontal_side(target_side);
+    let stub = (16.0 * zoom.max(0.5)).clamp(8.0, 28.0);
+    let detour = (24.0 * zoom.max(0.5)).clamp(12.0, 42.0);
+    let p1 = GraphPoint::new(start.x + s_dir.x * stub, start.y + s_dir.y * stub);
+    let p2 = GraphPoint::new(end.x + t_dir.x * stub, end.y + t_dir.y * stub);
+
+    let raw = match (s_horiz, t_horiz) {
+        (true, true) => {
+            let forward = (source_side == GraphPortSide::Right
+                && target_side == GraphPortSide::Left
+                && dx >= 8.0)
+                || (source_side == GraphPortSide::Left
+                    && target_side == GraphPortSide::Right
+                    && dx <= -8.0);
+            if forward {
+                let mid_x = (start.x + end.x) * 0.5;
+                vec![
+                    start,
+                    GraphPoint::new(mid_x, start.y),
+                    GraphPoint::new(mid_x, end.y),
+                    end,
+                ]
+            } else {
+                let mid_y = if dy.abs() >= detour {
+                    (start.y + end.y) * 0.5
+                } else {
+                    start.y.min(end.y) - detour
+                };
+                vec![
+                    start,
+                    p1,
+                    GraphPoint::new(p1.x, mid_y),
+                    GraphPoint::new(p2.x, mid_y),
+                    p2,
+                    end,
+                ]
+            }
+        }
+        (false, false) => {
+            let forward = (source_side == GraphPortSide::Bottom
+                && target_side == GraphPortSide::Top
+                && dy >= 8.0)
+                || (source_side == GraphPortSide::Top
+                    && target_side == GraphPortSide::Bottom
+                    && dy <= -8.0);
+            if forward {
+                let mid_y = (start.y + end.y) * 0.5;
+                vec![
+                    start,
+                    GraphPoint::new(start.x, mid_y),
+                    GraphPoint::new(end.x, mid_y),
+                    end,
+                ]
+            } else {
+                let mid_x = if dx.abs() >= detour {
+                    (start.x + end.x) * 0.5
+                } else {
+                    start.x.min(end.x) - detour
+                };
+                vec![
+                    start,
+                    p1,
+                    GraphPoint::new(mid_x, p1.y),
+                    GraphPoint::new(mid_x, p2.y),
+                    p2,
+                    end,
+                ]
+            }
+        }
+        (true, false) => {
+            if dx * s_dir.x >= 4.0 && -dy * t_dir.y >= 4.0 {
+                vec![start, GraphPoint::new(end.x, start.y), end]
+            } else {
+                vec![start, p1, GraphPoint::new(p1.x, p2.y), p2, end]
+            }
+        }
+        (false, true) => {
+            if dy * s_dir.y >= 4.0 && -dx * t_dir.x >= 4.0 {
+                vec![start, GraphPoint::new(start.x, end.y), end]
+            } else {
+                vec![start, p1, GraphPoint::new(p2.x, p1.y), p2, end]
+            }
+        }
+    };
+    simplify_orthogonal_points(raw)
+}
+
+fn simplify_orthogonal_points(points: Vec<GraphPoint>) -> Vec<GraphPoint> {
+    let mut out: Vec<GraphPoint> = Vec::with_capacity(points.len());
+    for pt in points {
+        if let Some(&last) = out.last()
+            && last.distance_squared(pt) <= 1e-4
+        {
+            continue;
+        }
+        if out.len() >= 2 {
+            let a = out[out.len() - 2];
+            let b = out[out.len() - 1];
+            let same_x = (a.x - b.x).abs() <= 1e-3 && (b.x - pt.x).abs() <= 1e-3;
+            let same_y = (a.y - b.y).abs() <= 1e-3 && (b.y - pt.y).abs() <= 1e-3;
+            if (same_x && (b.y - a.y) * (pt.y - b.y) >= 0.0)
+                || (same_y && (b.x - a.x) * (pt.x - b.x) >= 0.0)
+            {
+                out.pop();
+            }
+        }
+        out.push(pt);
+    }
+    if out.len() == 1 {
+        out.push(out[0]);
+    }
+    out
 }
 
 #[cfg(test)]
@@ -1337,5 +1657,133 @@ mod tests {
         )
         .expect("alias");
         assert_eq!(alias.content_slot.as_deref(), Some("preview"));
+    }
+
+    #[test]
+    fn edge_and_node_visual_fields_serde_backward_compatible_and_round_trip() {
+        let legacy_node: GraphNode = serde_json::from_str(
+            r#"{"id":"n1","label":"N1","position":{"x":0,"y":0},"size":{"width":100,"height":60},"ports":[]}"#,
+        )
+        .expect("legacy node json");
+        assert_eq!(legacy_node.accent, None);
+
+        let legacy_edge: GraphEdge = serde_json::from_str(
+            r#"{"id":"e1","label":null,"source":{"node":"n1","port":"out"},"target":{"node":"n2","port":"in"}}"#,
+        )
+        .expect("legacy edge json");
+        assert_eq!(legacy_edge.source_marker, GraphEdgeMarker::None);
+        assert_eq!(legacy_edge.target_marker, GraphEdgeMarker::None);
+        assert_eq!(legacy_edge.routing, GraphEdgeRouting::Bezier);
+        assert_eq!(legacy_edge.stroke, GraphEdgeStroke::Solid);
+        assert_eq!(legacy_edge.tone, None);
+
+        let styled_node = GraphNode::new(
+            "n1",
+            "N1",
+            GraphPoint::ZERO,
+            GraphSize::new(100.0, 60.0),
+        )
+        .with_accent(SemanticColorRole::Accent);
+        let node_json = serde_json::to_string(&styled_node).expect("serialize node");
+        let decoded_node: GraphNode = serde_json::from_str(&node_json).expect("decode node");
+        assert_eq!(decoded_node, styled_node);
+
+        let styled_edge = GraphEdge::new(
+            "e1",
+            GraphEndpoint::new("n1", "out"),
+            GraphEndpoint::new("n2", "in"),
+        )
+        .with_label("Next")
+        .with_source_marker(GraphEdgeMarker::Circle)
+        .with_target_marker(GraphEdgeMarker::FilledArrow)
+        .with_routing(GraphEdgeRouting::Orthogonal)
+        .with_stroke(GraphEdgeStroke::Dashed)
+        .with_tone(SemanticColorRole::Warning);
+        let edge_json = serde_json::to_string(&styled_edge).expect("serialize edge");
+        let decoded_edge: GraphEdge = serde_json::from_str(&edge_json).expect("decode edge");
+        assert_eq!(decoded_edge, styled_edge);
+    }
+
+    #[test]
+    fn straight_and_orthogonal_routing_hit_test_matches_geometry() {
+        let source = GraphNode::new(
+            "a",
+            "A",
+            GraphPoint::new(0.0, 0.0),
+            GraphSize::new(100.0, 80.0),
+        )
+        .with_port(GraphPort::new(
+            "out",
+            "Out",
+            GraphPortKind::Output,
+            GraphPortSide::Right,
+        ));
+        let target = GraphNode::new(
+            "b",
+            "B",
+            GraphPoint::new(300.0, 200.0),
+            GraphSize::new(100.0, 80.0),
+        )
+        .with_port(GraphPort::new(
+            "in",
+            "In",
+            GraphPortKind::Input,
+            GraphPortSide::Left,
+        ));
+        let vp = GraphViewport::default();
+        // Source port is (100, 49), target port is (300, 249).
+        // Straight edge passes through (200, 149).
+        let straight_model = GraphModel::new(
+            vec![source.clone(), target.clone()],
+            vec![
+                GraphEdge::new(
+                    "straight",
+                    GraphEndpoint::new("a", "out"),
+                    GraphEndpoint::new("b", "in"),
+                )
+                .with_routing(GraphEdgeRouting::Straight),
+            ],
+        )
+        .expect("straight graph");
+        assert_eq!(
+            straight_model.hit_test(vp, GraphPoint::new(200.0, 149.0)),
+            Some(GraphSelection::Edge("straight".into()))
+        );
+        // Orthogonal vertical corner at x=200, y=49 is NOT on the straight segment.
+        assert_eq!(
+            straight_model.hit_test(vp, GraphPoint::new(200.0, 49.0)),
+            None
+        );
+
+        // Orthogonal edge routes (100,49) -> (200,49) -> (200,249) -> (300,249).
+        let ortho_model = GraphModel::new(
+            vec![source, target],
+            vec![
+                GraphEdge::new(
+                    "ortho",
+                    GraphEndpoint::new("a", "out"),
+                    GraphEndpoint::new("b", "in"),
+                )
+                .with_routing(GraphEdgeRouting::Orthogonal),
+            ],
+        )
+        .expect("ortho graph");
+        assert_eq!(
+            ortho_model.hit_test(vp, GraphPoint::new(150.0, 49.0)),
+            Some(GraphSelection::Edge("ortho".into()))
+        );
+        assert_eq!(
+            ortho_model.hit_test(vp, GraphPoint::new(200.0, 149.0)),
+            Some(GraphSelection::Edge("ortho".into()))
+        );
+        assert_eq!(
+            ortho_model.hit_test(vp, GraphPoint::new(250.0, 249.0)),
+            Some(GraphSelection::Edge("ortho".into()))
+        );
+        // Point off the orthogonal segments (e.g. diagonal between start and corner) misses.
+        assert_eq!(
+            ortho_model.hit_test(vp, GraphPoint::new(150.0, 149.0)),
+            None
+        );
     }
 }

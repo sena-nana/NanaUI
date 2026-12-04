@@ -91,6 +91,15 @@ widget(GraphCanvas::new("board", GraphModel::empty()).label("节点图"))
 | `.grid_spacing` | — | 只接受有限且不小于 8 的间距 |
 | `.node_content` | — | `.node_content(node, content)` 给某个节点绑一块内部区域或宿主纹理，未知 id 会留到 `set_model` 修剪 |
 
+## 模型外观选项（`GraphNode` / `GraphEdge`）
+
+- `GraphNode::with_accent(SemanticColorRole)`（字段 `accent: Option<SemanticColorRole>`）：在节点左缘绘制一条语义强调色条，与标题和 `GraphNodeContent` 区域正交不重叠。
+- `GraphEdge` 支持向后兼容的 `#[serde(default)]` 字段与构建器：
+  - `.with_source_marker` / `.with_target_marker(GraphEdgeMarker)`：`None | Arrow | FilledArrow | Diamond | Circle`
+  - `.with_routing(GraphEdgeRouting)`：`Bezier`（默认）| `Straight` | `Orthogonal`（`GraphModel::hit_test`、`GraphCanvas::hit_test` 与 `target_descriptors` 按实际路由几何命中）
+  - `.with_stroke(GraphEdgeStroke)`：`Solid`（默认）| `Dashed`
+  - `.with_tone(SemanticColorRole)`：未选中时的边语义色调
+
 ## 事件
 
 事件是 `GraphCanvasEvent`：`SelectionChanged`、拖动中的 `NodePositionInput`、提交的 `NodePositionChanged`、`ConnectionRequested`、拖动中的 `ViewportInput`，以及抬起、滚轮或键盘产生的 `ViewportChanged`。

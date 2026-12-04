@@ -677,12 +677,13 @@ impl AppContext {
         let Some(bounds) = self.world.component_layout_box(target) else {
             return Ok(false);
         };
+        let plot = XYPad::plot_rect(bounds);
         let (local_x, local_y) = self.layout_point(target, x, y);
         self.update_component(Entity::<XYPad>::from_stable_id(target), |pad, cx| {
             pad.dragging = Some(XYPadDragState {
                 pointer_id,
-                origin_x: local_x - bounds.x,
-                origin_y: local_y - bounds.y,
+                origin_x: local_x - plot.x,
+                origin_y: local_y - plot.y,
                 axis_lock: None,
                 initial: pad.value,
             });
@@ -709,6 +710,7 @@ impl AppContext {
         let Some(bounds) = self.world.component_layout_box(target) else {
             return Ok(false);
         };
+        let plot = XYPad::plot_rect(bounds);
         let (x, y) = self.layout_point(target, x, y);
         self.update_component(Entity::<XYPad>::from_stable_id(target), |pad, cx| {
             if pad.inactive() {
@@ -716,10 +718,10 @@ impl AppContext {
             }
             if let Some(drag) = pad.dragging.as_mut() {
                 if shift && drag.axis_lock.is_none() {
-                    let local_x = x - bounds.x;
-                    let local_y = y - bounds.y;
-                    let dx = (local_x - drag.origin_x).abs() / bounds.width.max(1.0);
-                    let dy = (local_y - drag.origin_y).abs() / bounds.height.max(1.0);
+                    let local_x = x - plot.x;
+                    let local_y = y - plot.y;
+                    let dx = (local_x - drag.origin_x).abs() / plot.width.max(1.0);
+                    let dy = (local_y - drag.origin_y).abs() / plot.height.max(1.0);
                     drag.axis_lock = Some(if dx >= dy {
                         crate::XYPadAxisLock::Horizontal
                     } else {

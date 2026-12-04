@@ -643,6 +643,7 @@ fn graph_canvas_stroke_node(
         background,
         grid_color: [0.0, 0.0, 0.0, 0.0],
         separator_color: [0.0, 0.0, 0.0, 0.0],
+        ..Default::default()
     };
     node.widget_paint = Some(Arc::new(layout.to_widget_paint(
         node.layout,
