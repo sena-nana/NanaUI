@@ -456,8 +456,7 @@ impl UiScene {
         for layer in self.compositor.layers.values_mut() {
             layer.surface_generation = generation;
         }
-        self.epochs.presentation = self.epochs.presentation.wrapping_add(1);
-        self.damage_history.invalidate_full();
+        self.presentation_changed();
     }
 
     /// Bind compositor overlays from B's presentation store. Does not rebuild
@@ -498,8 +497,7 @@ impl UiScene {
                 .any(|until| until.is_some_and(ended))
             || self.gpu_payload_live.values().any(|until| ended(*until))
         {
-            self.epochs.presentation = self.epochs.presentation.wrapping_add(1);
-            self.damage_history.invalidate_full();
+            self.presentation_changed();
         }
         self.present_inline_objects(now);
         self.compositor.last_promoted = 0;
@@ -767,10 +765,7 @@ impl UiScene {
         }
 
         if changed {
-            self.epochs.attribute = self.epochs.attribute.wrapping_add(1);
-            self.epochs.presentation = self.epochs.presentation.wrapping_add(1);
-            self.damage_history.invalidate_full();
-            carried.projection = None;
+            self.presented_projection_changed(&mut carried);
         }
         if extended_before != self.compositor.presents_extended_filter() {
             carried.extended_color = None;
@@ -814,6 +809,20 @@ impl UiScene {
         self.compositor_projection_dirty = false;
         #[cfg(debug_assertions)]
         self.audit_retained_projection();
+    }
+
+    /// What a layer, a pending promotion or an isolation group presents
+    /// moved what the nodes under it inherit, with no extraction: their
+    /// transform, their opacity, the group they draw into.
+    ///
+    /// The attribute epoch moves with the presentation epoch, so an answer
+    /// derived from the scene's projection ([`Self::projection_revision`]) is
+    /// derived again, and the projection tables `carried` holds, built at the
+    /// epochs before, are dropped rather than stored back.
+    fn presented_projection_changed(&mut self, carried: &mut super::derived::SceneDerived) {
+        self.epochs.attribute = self.epochs.attribute.wrapping_add(1);
+        self.presentation_changed();
+        carried.projection = None;
     }
 
     pub(super) fn forget_compositor_node(&mut self, id: StableNodeId) {
@@ -2125,6 +2134,62 @@ mod tests {
             retained.len() < before.len(),
             "the moved backgrounds must be culled, got {retained:?}"
         );
+    }
+
+    #[test]
+    fn presentation_changes_move_epoch_and_damage_together_and_keep_the_instance() {
+        let mut scene = UiScene::new();
+        scene.apply_delta([node(1, None, &[])], []);
+        let stream = scene.scene_stream_id();
+        let counters = |scene: &UiScene| {
+            (
+                scene.instance_id(),
+                scene.presentation_epoch(),
+                scene.damage_revision(),
+            )
+        };
+        #[track_caller]
+        fn assert_presentation_changed(scene: &UiScene, before: (u64, u64, u64), what: &str) {
+            assert_eq!(
+                scene.instance_id(),
+                before.0,
+                "{what}: the content is the same"
+            );
+            assert_ne!(scene.presentation_epoch(), before.1, "{what}: a new epoch");
+            assert!(
+                scene.damage_revision() > before.2,
+                "{what}: a new epoch without damage"
+            );
+            assert_eq!(
+                scene.damage_since(scene.scene_stream_id(), before.2),
+                None,
+                "{what}: no rect bounds a presentation change"
+            );
+        }
+
+        let before = counters(&scene);
+        scene.set_surface_generation(7);
+        assert_presentation_changed(&scene, before, "surface generation");
+        let before = counters(&scene);
+        scene.set_surface_generation(7);
+        assert_eq!(counters(&scene), before, "the surface generation it has");
+
+        let mut store = PresentationStore::new();
+        store.insert(
+            opacity_track(1, 1, 0, 400, 0.2, 1.0),
+            MotionValue::Scalar(1.0),
+        );
+        scene.apply_presentation(&store, LAYER_PROMOTE_HOLD, None);
+        for tick in 1..=3 {
+            let now = LAYER_PROMOTE_HOLD + Duration::from_millis(16 * tick);
+            let before = counters(&scene);
+            scene.apply_presentation(&store, now, None);
+            assert_presentation_changed(&scene, before, "opacity sample");
+            let before = counters(&scene);
+            scene.apply_presentation(&store, now, None);
+            assert_eq!(counters(&scene), before, "the sample it presents");
+        }
+        assert_eq!(scene.scene_stream_id(), stream);
     }
 
     #[test]

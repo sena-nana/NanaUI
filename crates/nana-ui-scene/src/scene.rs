@@ -183,6 +183,10 @@ pub struct UiScene {
     /// place after the first paint. Painters key a validated op stream on
     /// this id. Never zero: two freshly created scenes must not share an
     /// identity.
+    ///
+    /// Written where a stream is created and by
+    /// [`UiScene::drawn_content_changed`], nowhere else: a new identity always
+    /// comes with the damage that describes it.
     instance: u64,
     /// Stable stream identity preserved across in-place mutations
     /// (`apply_delta_with_moves`, compositor updates) and regenerated on
@@ -191,6 +195,11 @@ pub struct UiScene {
     stream_id: u64,
     /// Bounded 32-entry ring of world-space mutation damage rects for this
     /// scene stream.
+    ///
+    /// Written where a stream is created, by
+    /// [`UiScene::drawn_content_changed`] and by
+    /// [`UiScene::presentation_changed`], nowhere else: an entry always comes
+    /// with the counter that says what kind of change it describes.
     damage_history: nana_ui_core::DamageHistory<SceneRect>,
     /// How every rounded corner of this scene is shaped: the installed
     /// theme's, set by the document that extracts into the scene. See
@@ -297,9 +306,63 @@ fn next_scene_stream() -> u64 {
     NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
 }
 
+/// How much of the page a change to what the scene draws can have touched.
+#[derive(Debug, Clone, Copy)]
+enum DrawnExtent {
+    /// Nothing outside this world-space rect draws differently: it covers
+    /// both what the change drew before and what it draws now.
+    Within(SceneRect),
+    /// No bound is known, or the change reaches the whole scene.
+    Everything,
+}
+
 impl UiScene {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// The content this scene draws changed, within `extent`.
+    ///
+    /// This is the one place a content change is published, and it publishes
+    /// both halves together: a new [`Self::instance_id`], so nothing recorded
+    /// or painted from the previous content stands in for this one, and a
+    /// damage entry covering the change, so pixels kept from an earlier
+    /// revision of this stream are repainted where it landed. Moving only the
+    /// identity would let a consumer repaint nothing onto a kept frame;
+    /// moving only the damage would let it reuse what it recorded.
+    ///
+    /// Call it once the mutation is in place. A call known to have changed
+    /// nothing skips it, so that an idle flush keeps both counters and caches
+    /// of an unchanged scene still hit; a caller that cannot tell publishes.
+    /// Creating a scene (`new`, `Default`,
+    /// `Clone`) is a new stream with a fresh identity and an empty history,
+    /// not a change to this one, and does not come through here. What the
+    /// compositor presents over unchanged content goes through
+    /// [`Self::presentation_changed`] instead.
+    fn drawn_content_changed(&mut self, extent: DrawnExtent) {
+        self.instance = next_scene_instance();
+        match extent {
+            DrawnExtent::Within(rect) => self.damage_history.record(Some(rect)),
+            DrawnExtent::Everything => self.damage_history.invalidate_full(),
+        };
+    }
+
+    /// What is presented changed for the nodes [`Self::instance_id`] still
+    /// names: a compositor layer's sample, an isolated group gaining or
+    /// losing members, a per-glyph or payload presentation reaching its end
+    /// or its clock running backwards, the surface generation.
+    ///
+    /// Publishes a new [`Self::presentation_epoch`] with a full invalidation
+    /// of the damage history. No rect describes such a change, so a frame
+    /// kept from before it is never a base to repaint onto. The instance is
+    /// kept on purpose, so that work keyed on which nodes and resources the
+    /// scene holds is not redone for a compositor tick. It does not mean the
+    /// primitives stood still: a change of group membership rewrites the
+    /// ones it reaches. A consumer deciding whether a painted frame still
+    /// shows this scene therefore compares both counters.
+    fn presentation_changed(&mut self) {
+        self.epochs.presentation = self.epochs.presentation.wrapping_add(1);
+        self.damage_history.invalidate_full();
     }
 
     /// Mutation-unique identity. Clone and in-place node-changing
@@ -361,8 +424,7 @@ impl UiScene {
     pub fn set_corner_shape(&mut self, shape: nana_ui_core::CornerShape) {
         if self.corner_shape != shape {
             self.corner_shape = shape;
-            self.instance = next_scene_instance();
-            self.damage_history.invalidate_full();
+            self.drawn_content_changed(DrawnExtent::Everything);
         }
     }
 
@@ -378,8 +440,7 @@ impl UiScene {
     pub fn set_focus_ring(&mut self, ring: nana_ui_core::FocusRingMetrics) {
         if self.focus_ring != ring {
             self.focus_ring = ring;
-            self.instance = next_scene_instance();
-            self.damage_history.invalidate_full();
+            self.drawn_content_changed(DrawnExtent::Everything);
         }
     }
 
@@ -394,8 +455,7 @@ impl UiScene {
     pub fn set_effects(&mut self, effects: nana_ui_core::EffectTokens) {
         if self.effects != effects {
             self.effects = effects;
-            self.instance = next_scene_instance();
-            self.damage_history.invalidate_full();
+            self.drawn_content_changed(DrawnExtent::Everything);
         }
     }
 
@@ -480,8 +540,7 @@ impl UiScene {
         // rebuild that wrote it, and this is a write.
         held.build = build;
         self.invalidate_derived_all();
-        self.instance = next_scene_instance();
-        self.damage_history.invalidate_full();
+        self.drawn_content_changed(DrawnExtent::Everything);
         true
     }
 

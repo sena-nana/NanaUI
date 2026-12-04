@@ -975,12 +975,11 @@ impl UiScene {
                     }
                 }
             }
-            self.instance = next_scene_instance();
-            if exact_damage {
-                self.damage_history.record(Some(damage_rect));
+            self.drawn_content_changed(if exact_damage {
+                DrawnExtent::Within(damage_rect)
             } else {
-                self.damage_history.invalidate_full();
-            }
+                DrawnExtent::Everything
+            });
         } else {
             self.store_derived(carried);
         }

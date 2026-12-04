@@ -699,6 +699,144 @@ mod tests {
         );
     }
 
+    /// Instance, damage revision and presentation epoch.
+    fn counters(scene: &UiScene) -> (u64, u64, u64) {
+        (
+            scene.instance_id(),
+            scene.damage_revision(),
+            scene.presentation_epoch(),
+        )
+    }
+
+    /// A content change is a new instance and damage that describes it, in
+    /// one step, and is not a presentation change.
+    #[track_caller]
+    fn assert_content_changed(scene: &UiScene, before: (u64, u64, u64), what: &str) {
+        assert_ne!(scene.instance_id(), before.0, "{what}: a new instance");
+        assert!(
+            scene.damage_revision() > before.1,
+            "{what}: a new instance without damage"
+        );
+        assert_ne!(
+            scene.damage_since(scene.scene_stream_id(), before.1),
+            Some(EMPTY_SCENE_RECT),
+            "{what}: the damage since must cover the change"
+        );
+        assert_eq!(
+            scene.presentation_epoch(),
+            before.2,
+            "{what}: content, not presentation"
+        );
+    }
+
+    /// A change no rect describes: whatever was kept from before is
+    /// repainted whole.
+    #[track_caller]
+    fn assert_everything_changed(scene: &UiScene, before: (u64, u64, u64), what: &str) {
+        assert_content_changed(scene, before, what);
+        assert_eq!(
+            scene.damage_since(scene.scene_stream_id(), before.1),
+            None,
+            "{what}: no rect bounds it"
+        );
+    }
+
+    #[test]
+    fn every_content_entry_point_moves_instance_and_damage_together_or_neither() {
+        let child = |x: f32, bg: [f32; 4]| quad_node(2, Some(1), &[], x, 30.0, 60.0, 40.0, bg);
+        let mut scene = UiScene::new();
+
+        let before = counters(&scene);
+        scene.apply_delta([doc_node(1, &[2]), child(20.0, [1.0, 0.0, 0.0, 1.0])], []);
+        assert_everything_changed(&scene, before, "insert");
+
+        let before = counters(&scene);
+        scene.apply_delta([], []);
+        assert_eq!(counters(&scene), before, "an idle delta");
+        scene.apply_delta([], [nid(77)]);
+        assert_eq!(
+            counters(&scene),
+            before,
+            "removing a node the scene never held"
+        );
+
+        // With a culling index to bound it, a repaint in place is a rect.
+        prime_visibility(&scene);
+        let before = counters(&scene);
+        scene.apply_delta([child(20.0, [0.0, 1.0, 0.0, 1.0])], []);
+        assert_content_changed(&scene, before, "bounded repaint");
+        assert!(
+            scene
+                .damage_since(scene.scene_stream_id(), before.1)
+                .is_some()
+        );
+
+        let moved_box = LayoutBox {
+            x: 200.0,
+            y: 30.0,
+            width: 60.0,
+            height: 40.0,
+        };
+        let moved = || ExtractedMove {
+            id: nid(2),
+            layout: moved_box,
+            local_layout: moved_box,
+            layout_frame: LayoutFrame::Page,
+            extracted_layout: None,
+        };
+        let before = counters(&scene);
+        scene.apply_delta_with_moves([], [moved()], []);
+        assert_content_changed(&scene, before, "layout move");
+        let before = counters(&scene);
+        scene.apply_delta_with_moves([], [moved()], []);
+        assert_eq!(counters(&scene), before, "a move to where the node stands");
+
+        let before = counters(&scene);
+        scene.set_corner_shape(CornerShape::SQUIRCLE);
+        assert_everything_changed(&scene, before, "corner shape");
+        let before = counters(&scene);
+        scene.set_corner_shape(CornerShape::SQUIRCLE);
+        assert_eq!(counters(&scene), before, "the corner shape it has");
+
+        let ring = FocusRingMetrics {
+            width: 3.0,
+            ..scene.focus_ring()
+        };
+        let before = counters(&scene);
+        scene.set_focus_ring(ring);
+        assert_everything_changed(&scene, before, "focus ring");
+        let before = counters(&scene);
+        scene.set_focus_ring(ring);
+        assert_eq!(counters(&scene), before, "the focus ring it has");
+
+        let before = counters(&scene);
+        scene.set_effects(EffectTokens::LIGHT);
+        assert_everything_changed(&scene, before, "effect tokens");
+        let before = counters(&scene);
+        scene.set_effects(EffectTokens::LIGHT);
+        assert_eq!(counters(&scene), before, "the effect tokens it has");
+
+        let (primitive, kind) = scene
+            .primitives()
+            .find(|primitive| primitive.node == nid(2))
+            .map(|primitive| (primitive.id, primitive.kind.clone()))
+            .expect("the child paints a quad");
+        let before = counters(&scene);
+        assert!(scene.replace_primitive_kind(primitive, kind.clone()));
+        assert_everything_changed(&scene, before, "primitive rewrite");
+        let before = counters(&scene);
+        let missing = crate::PrimitiveId {
+            node: nid(77),
+            ..primitive
+        };
+        assert!(!scene.replace_primitive_kind(missing, kind));
+        assert_eq!(counters(&scene), before, "rewriting a primitive it lacks");
+
+        let before = counters(&scene);
+        scene.apply_delta([doc_node(1, &[])], [nid(2)]);
+        assert_everything_changed(&scene, before, "removal");
+    }
+
     fn test_text_engine() -> nana_text::NativeTextEngine {
         let mut policy = nana_text::font::FallbackPolicy::empty();
         policy.set_generic(nana_text::font::GenericFamily::SansSerif, ["Noto Sans SC"]);
