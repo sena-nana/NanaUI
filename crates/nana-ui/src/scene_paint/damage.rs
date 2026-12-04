@@ -1,11 +1,15 @@
-//! Unified partial-damage eligibility, mapping, and backdrop propagation.
+//! What a surface that kept its pixels lacks of the frame being painted.
 //!
-//! This module is the single authority combining:
+//! One question, [`delta_since`], asked of any surface a [`SurfaceCursor`]
+//! describes — the painter's retained dest or a preserved backbuffer — and
+//! answered from the histories that already exist:
 //! - [`UiScene::damage_since`] (world-space UI mutation bounds mapped to
 //!   physical target pixels with a 1px AA safety pad),
 //! - [`HostTextureRegistry::slot_damage_since`] (mapped source texel deltas),
-//! - fixed-point [`BackdropPipeline`] sample-to-dest damage propagation, and
-//! - the `< 75%` area threshold and command/group eligibility checks.
+//! - fixed-point [`BackdropPipeline`] sample-to-dest damage propagation.
+//!
+//! The `< 75%` area threshold and command/group eligibility checks that
+//! decide whether a rect is worth repainting alone live here too.
 
 use std::collections::HashMap;
 
@@ -14,16 +18,17 @@ use nana_ui_scene::{SceneRect, UiScene};
 
 use super::backdrop::{BackdropPipeline, BackdropPipelineTarget};
 use super::batch_traits::BatchTraits;
+use super::surface_cursor::SurfaceCursor;
 use super::{BatchView, ScenePaintViewport};
 use crate::HostTextureRegistry;
 use crate::geometry::PhysicalRect;
 use crate::gpu_view::{intersect_physical, union_physical};
 
-pub(crate) use crate::gpu_view::{EMPTY_RECT, full_rect, is_empty_rect};
+pub(super) use crate::gpu_view::{EMPTY_RECT, full_rect, is_empty_rect};
 
 /// True when `rect` is non-empty and covers strictly less than 75% of
 /// `dest_physical`.
-pub(crate) fn fits_partial_damage_area(rect: PhysicalRect, dest_physical: [u32; 2]) -> bool {
+pub(super) fn fits_partial_damage_area(rect: PhysicalRect, dest_physical: [u32; 2]) -> bool {
     let total_px = u64::from(dest_physical[0]) * u64::from(dest_physical[1]);
     let dirty_px = u64::from(rect.width) * u64::from(rect.height);
     rect.width > 0
@@ -34,7 +39,7 @@ pub(crate) fn fits_partial_damage_area(rect: PhysicalRect, dest_physical: [u32; 
 
 /// Map a logical world-space [`SceneRect`] from [`UiScene::damage_since`] into
 /// clamped physical target pixels, adding a 1px AA safety pad on every side.
-pub(crate) fn world_to_physical_damage(
+pub(super) fn world_to_physical_damage(
     world: SceneRect,
     viewport: ScenePaintViewport,
     dest_physical: [u32; 2],
@@ -122,13 +127,12 @@ pub(super) fn propagate_backdrop_damage(
 /// Validate, backdrop-propagate, and area-gate a candidate partial-damage rect
 /// against the active frame's batch.
 pub(super) fn resolve_active_damage(
-    requested: Option<PhysicalRect>,
+    rect: PhysicalRect,
     traits: &BatchTraits,
     backdrop_target: &BackdropPipelineTarget,
     dest_physical: [u32; 2],
     viewport_clear: bool,
 ) -> Option<PhysicalRect> {
-    let rect = requested?;
     if !traits.supports_partial_damage(viewport_clear) {
         return None;
     }
@@ -136,192 +140,60 @@ pub(super) fn resolve_active_damage(
     fits_partial_damage_area(propagated, dest_physical).then_some(propagated)
 }
 
-/// Collect mapped `HostTexture` slot damage across `batch` since
-/// `last_slot_revs` without mutating `last_slot_revs`.
+/// What the host textures `batch` draws have changed on the target since
+/// each stood at its revision in `since`: every slot's source damage, mapped
+/// through the draws that show it.
 ///
-/// Returns `Some((damage_rect, saw_host_texture))` when every `HostTexture`
-/// slot has an exact mappable delta (empty rect if unchanged), or `None` when
-/// any slot requires a full-frame repaint.
-#[cfg(test)]
-pub(super) fn collect_host_texture_damage(
+/// `None` when that is not a rect: a slot `since` does not know, one whose
+/// history no longer reaches back that far or was invalidated whole, or a
+/// draw that source damage cannot be mapped through.
+fn host_texture_damage_since(
     batch: BatchView<'_>,
     host_textures: Option<&HostTextureRegistry>,
-    last_slot_revs: &HashMap<TextureSlotName, u64>,
-) -> Option<(PhysicalRect, bool)> {
-    collect_host_texture_damage_observed(batch, host_textures, last_slot_revs, None)
-}
-
-fn collect_host_texture_damage_observed(
-    batch: BatchView<'_>,
-    host_textures: Option<&HostTextureRegistry>,
-    last_slot_revs: &HashMap<TextureSlotName, u64>,
-    mut observed: Option<&mut Vec<(TextureSlotName, u64)>>,
-) -> Option<(PhysicalRect, bool)> {
+    since: &HashMap<TextureSlotName, u64>,
+) -> Option<PhysicalRect> {
     let mut total = EMPTY_RECT;
-    let mut saw_host_texture = false;
-    if let Some(obs) = observed.as_deref_mut() {
-        obs.clear();
-    }
     for prepared in batch.host_textures() {
-        saw_host_texture = true;
-        let registry = host_textures?;
-        let prev_rev = last_slot_revs.get(&prepared.slot_name).copied()?;
-        let (current_rev, slot_damage) =
-            registry.slot_damage_since(&prepared.slot_name, prev_rev)?;
-        if let Some(obs) = observed.as_deref_mut()
-            && !obs.iter().any(|(slot, _)| *slot == prepared.slot_name)
-        {
-            obs.push((prepared.slot_name.clone(), current_rev));
-        }
+        let then = since.get(&prepared.slot_name).copied()?;
+        let (_, slot_damage) = host_textures?.slot_damage_since(&prepared.slot_name, then)?;
         let slot_damage = slot_damage?;
         if !is_empty_rect(slot_damage) {
-            let mapped = prepared.map_source_damage(slot_damage)?;
-            total = union_physical(total, mapped);
+            total = union_physical(total, prepared.map_source_damage(slot_damage)?);
         }
     }
-    Some((total, saw_host_texture))
+    Some(total)
 }
 
-/// True when every previously observed `HostTexture` slot still holds the same
-/// damage revision (so no concurrent producer published a new frame).
-pub(super) fn host_texture_slots_unchanged(
-    host_textures: Option<&HostTextureRegistry>,
-    observed: &[(TextureSlotName, u64)],
-) -> bool {
-    if observed.is_empty() {
-        return true;
-    }
-    let Some(registry) = host_textures else {
-        return false;
-    };
-    observed.iter().all(|(slot, rev)| {
-        registry
-            .slot_damage_since(slot, u64::MAX)
-            .is_some_and(|(current, _)| current == *rev)
-    })
-}
-
-/// Snapshot the current damage revision for every `HostTexture` slot
-/// `batch` draws; an absent batch draws none.
-pub(super) fn snapshot_host_texture_revisions(
-    batch: Option<BatchView<'_>>,
-    host_textures: Option<&HostTextureRegistry>,
-    out: &mut HashMap<TextureSlotName, u64>,
-) {
-    out.clear();
-    let (Some(batch), Some(registry)) = (batch, host_textures) else {
-        return;
-    };
-    for prepared in batch.host_textures() {
-        if let Some((current_rev, _)) = registry.slot_damage_since(&prepared.slot_name, u64::MAX) {
-            out.insert(prepared.slot_name.clone(), current_rev);
-        }
-    }
-}
-
-/// Detailed result from [`compute_raw_incremental_damage_detailed`] so
-/// pre-paint damage queries can share `scene_phys` and cached batch checks
-/// with [`super::frame_plan::plan_frame_execution`].
-#[cfg(any(test, feature = "hosted"))]
-pub(super) struct RawIncrementalDamage {
-    pub(super) scene_phys: Option<PhysicalRect>,
-    pub(super) raw_damage: Option<PhysicalRect>,
-    pub(super) observed_slots: Vec<(TextureSlotName, u64)>,
-}
-
-/// Compute the raw incremental damage rectangle (`UiScene::damage_since` ∪
-/// `HostTextureRegistry::slot_damage_since`) before area gating, propagated
-/// across `commands`' top-level `Backdrop` passes.
+/// How a surface that `cursor` describes differs from the frame `batch`
+/// paints: the scene's damage since the cursor, with that of the host
+/// textures the batch draws, spread through its backdrops.
 ///
-/// Returns:
-/// - `None` when a full repaint is required (stream mismatch, unknown scene
-///   delta, unsupported command/group, or unmappable host-texture delta).
+/// The caller has established that the surface is a base for this frame
+/// ([`SurfaceCursor::continues_into`]). Returns:
+/// - `None` when the difference is not a rect to repaint alone: the scene's
+///   history does not reach back to the cursor, the commands cannot be
+///   confined to a scissor, or a host texture's change is unknown.
 /// - `Some(EMPTY_RECT)` when neither the scene nor any host texture changed.
-/// - `Some(rect)` with the conservative physical-pixel damage rect otherwise.
-#[cfg(any(test, feature = "hosted"))]
-#[allow(clippy::too_many_arguments)]
-pub(super) fn compute_raw_incremental_damage_detailed(
+/// - `Some(rect)`, conservative and in physical pixels, otherwise.
+pub(super) fn delta_since(
+    cursor: &SurfaceCursor,
     scene: &UiScene,
-    after_stream: u64,
-    after_scene_rev: u64,
     viewport: ScenePaintViewport,
     dest_physical: [u32; 2],
     batch: BatchView<'_>,
     backdrop_target: &BackdropPipelineTarget,
     host_textures: Option<&HostTextureRegistry>,
-    slot_revs: &HashMap<TextureSlotName, u64>,
-) -> RawIncrementalDamage {
-    let Some(scene_world) = scene.damage_since(after_stream, after_scene_rev) else {
-        return RawIncrementalDamage {
-            scene_phys: None,
-            raw_damage: None,
-            observed_slots: Vec::new(),
-        };
-    };
-    let scene_phys = world_to_physical_damage(scene_world, viewport, dest_physical);
-    let mut observed_slots = Vec::new();
-    let raw_damage = compute_raw_incremental_damage_from_scene_phys(
-        scene_phys,
-        viewport.clear,
-        dest_physical,
-        batch,
-        backdrop_target,
-        host_textures,
-        slot_revs,
-        Some(&mut observed_slots),
-    );
-    RawIncrementalDamage {
-        scene_phys: Some(scene_phys),
-        raw_damage,
-        observed_slots,
-    }
-}
-
-#[allow(clippy::too_many_arguments)]
-pub(super) fn compute_raw_incremental_damage_from_scene_phys(
-    scene_phys: PhysicalRect,
-    viewport_clear: bool,
-    dest_physical: [u32; 2],
-    batch: BatchView<'_>,
-    backdrop_target: &BackdropPipelineTarget,
-    host_textures: Option<&HostTextureRegistry>,
-    slot_revs: &HashMap<TextureSlotName, u64>,
-    observed: Option<&mut Vec<(TextureSlotName, u64)>>,
 ) -> Option<PhysicalRect> {
-    if !batch.traits.supports_partial_damage(viewport_clear) {
+    if !batch.traits.supports_partial_damage(viewport.clear) {
         return None;
     }
-    let (slot_phys, _saw_host_texture) =
-        collect_host_texture_damage_observed(batch, host_textures, slot_revs, observed)?;
+    let (stream, revision) = cursor.scene_position();
+    let scene_world = scene.damage_since(stream, revision)?;
+    let scene_phys = world_to_physical_damage(scene_world, viewport, dest_physical);
+    let slot_phys = host_texture_damage_since(batch, host_textures, cursor.slot_revisions())?;
     let combined = union_physical(scene_phys, slot_phys);
     if is_empty_rect(combined) {
         return Some(EMPTY_RECT);
     }
     propagate_backdrop_damage(combined, batch.traits, backdrop_target, dest_physical)
-}
-
-#[allow(clippy::too_many_arguments)]
-pub(super) fn compute_raw_incremental_damage(
-    scene: &UiScene,
-    after_stream: u64,
-    after_scene_rev: u64,
-    viewport: ScenePaintViewport,
-    dest_physical: [u32; 2],
-    batch: BatchView<'_>,
-    backdrop_target: &BackdropPipelineTarget,
-    host_textures: Option<&HostTextureRegistry>,
-    slot_revs: &HashMap<TextureSlotName, u64>,
-) -> Option<PhysicalRect> {
-    let scene_world = scene.damage_since(after_stream, after_scene_rev)?;
-    let scene_phys = world_to_physical_damage(scene_world, viewport, dest_physical);
-    compute_raw_incremental_damage_from_scene_phys(
-        scene_phys,
-        viewport.clear,
-        dest_physical,
-        batch,
-        backdrop_target,
-        host_textures,
-        slot_revs,
-        None,
-    )
 }

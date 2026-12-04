@@ -1,8 +1,19 @@
 # 局部呈现与 damage 跟踪
 
-今天每一帧都重画并呈现整个窗口。WebGPU 没有局部呈现（partial present），所以光标闪烁、悬停这类只改几个像素的帧，也要付整窗绘制和整窗呈现的代价。本文是这件事的设计和实测：wgpu fork 一侧怎样带着脏矩形呈现，NanaUI 一侧怎样从 `UiScene` 的变化算出脏矩形、只重画受影响的区域。
+WebGPU 没有局部呈现（partial present），所以光标闪烁、悬停这类只改几个像素的帧，默认也要付整窗绘制和整窗呈现的代价。本文记录这件事的实测、最初的设计，以及现在实际的做法。
 
-**结论：现在不做。** 在实测机器上，一帧光标闪烁的全部 GPU 开销约 45 µs（NanaUI）加约 0.3 ms（DWM 合成），CPU 约 0.7 ms，而且大部分 CPU 不在绘制里。局部呈现最多省下 DWM 那一份和 NanaUI GPU 的一半。光标每秒只闪两次，省下的是每秒不到 1 ms 的 GPU 时间。fork 侧的改动又必须把 DX12 swapchain 从 `FLIP_DISCARD` 换成 `FLIP_SEQUENTIAL`，并穿过 wgpu 的六层接口。收益和代价不成比例。重新考虑的条件见末节。
+**状态。** 下面「实测」和两节「设计」写于 2026-11-11，当时的结论是暂不实现。此后局部重绘和 DX12 的带脏矩形呈现都已实现，做法与最初的设计有出入，以「现状」一节为准。实测一节的数字都是实现之前、整窗绘制整窗呈现时量的；实现之后还没有在同一台机器上重测，所以本文不给出实现后的收益数字。
+
+## 现状
+
+- **damage 从哪来。** 不比较前后两帧的图元。`UiScene` 在每次改变画面的变更时把受影响的范围记进自己的脏区历史（`UiScene::damage_since`，按修订号保留最近 32 条）；宿主纹理槽位各有一份同样的历史（`HostTextureRegistry::slot_damage_since`）。历史够不到、或中间有一次整体失效时，答案是「整帧」。
+- **表面游标。** 保留着像素的表面有两种：painter 自己的 dest，和 swapchain 交回来时还留着旧内容的 backbuffer。两者用同一个东西描述，即画上去的那一帧的 `SurfaceCursor`；「这块表面离当前帧差多少」用同一个问法 `damage::delta_since` 回答，从上面两种历史里现读，再沿当前批次的 `Backdrop` 传播到不动点。没有按表面累积的脏区，也没有「最近 N 帧 damage 的并集」这本账：停在三帧前的缓冲只是游标更旧。细节见 [GPU 契约](./gpu.md) 的「单一帧身份、表面游标与批次特征」。
+- **当整帧处理的情况**（主要的几类，不是穷举）。游标与当前帧不在同一场景流或同一目标配置下（尺寸、缩放、呈现配置、文字抗锯齿等）；backbuffer 的呈现参数变了；图片重载、材质或 fetch host 变化、目标因丢帧被回滚重建（像素世系 lineage 更换）；字形图集放置或 URL 纹理的版本变了；GPU 上有东西在动（GPU 动画、逐字形呈现、GPU payload）；目标不清屏（`viewport.clear == false`）或场景矩形没有铺满目标；显示列表不能按 scissor 局部重绘（自定义 GPU 节点、路径蒙版、组内的宿主纹理或 `Backdrop`、读背景或会清掉组外像素的混合）；某个宿主纹理槽位是游标不认识的，或被移除重登记、换了几何；脏区为空（缓冲已经是当前帧）或不小于目标面积的 75%；这一帧走共享输出，不由 painter 画到 backbuffer。
+- **矩形个数。** 一帧一个外接矩形。
+- **局部重画 dest。** 已实现：scissor 内先清再按原顺序重放命令。dest 已经是当前帧、且画面只由场景决定（没有宿主纹理和自定义 GPU 节点）时不重画，只做 blit，目标缺的部分已知且够小时 blit 带 scissor；画面上有宿主纹理时没有这条捷径，dest 会把目标要的那一块重画一遍。
+- **呈现。** 宿主的 `WindowBackbuffers` 按 swapchain 缓冲编号保存游标，取帧时交给 painter，呈现后存回 painter 返回的游标。painter 报告的已写矩形是这块缓冲相对它自己那一帧缺的部分；`Queue::present_with_damage` 要的是新帧相对屏幕上那一帧的变化。屏幕上那一帧与新帧在同一条脏区线上时前者盖得住后者，就用它呈现；中间有一帧断开（呈现参数临时变了、GPU 在动、走了共享输出）时整帧呈现，即使这块缓冲本身只重画了一小块。swapchain 重新配置后所有游标作废。
+- **后端。** 只有 DX12 报告缓冲编号和「内容已保留」，并用 `FLIP_SEQUENTIAL` 加 `Present1` 提交脏矩形（fork 的改动见 `third_party/wgpu/README.md`）。Metal、Vulkan、GLES 上后端不报告保留，backbuffer 每帧整张写入、整帧呈现；painter 对自己 dest 的局部重画在所有后端上都生效。
+- **没有验证的。** DX12 上保留型 backbuffer 的实际行为只能在 Windows 上验证；独立翻转和 MPO 在 `FLIP_SEQUENTIAL` 下是否照常、输入到呈现延迟有没有变化，本文没有数据。
 
 ## 实测（2026-11-11）
 
@@ -41,7 +52,7 @@ target\release\examples\partial-present-probe.exe caret   # 另跑 hover、still
 
 没有测：Vulkan、Metal、GLES；核显驱动的显示器（这台机器的 Intel 核显没有接显示器，跨适配器呈现不具代表性）；4K 和高 DPI；DirectComposition 表面；HDR 的 fp16 工作目标；背景模糊和 GPU 动画在画面上的场景。
 
-## 今天一帧怎么走
+## 实测时一帧怎么走
 
 1. Runtime 把改动提交进 `UiWorld`，提取出 `UiScene`。
 2. `SceneWgpuPainter::paint` 把场景排成 batch，画进 painter 自己保留的 **dest 纹理**（`scene_paint/dest.rs` 的 `DestTarget`，线性 scRGB 的工作格式，按需带 4× MSAA）。
@@ -50,7 +61,9 @@ target\release\examples\partial-present-probe.exe caret   # 另跑 hover、still
 
 场景和视口都没变（帧身份 `FrameKey` 的内容相同、没有活动的 GPU 动画）时，第 2 步整个跳过，只做第 3 步。这正是局部重画需要的前提：**上一帧的完整画面已经保留在 dest 里**，不必依赖 swapchain 图像保留内容，也不必把呈现转换搬进局部路径。
 
-## 设计：fork 一侧
+## 最初的设计：fork 一侧
+
+这一节是实现之前的方案，与 fork 里实际的接口不同：没有 `supports_present_damage`、`set_present_damage` 和 `PresentRect`；DX12 的 swapchain 一律用 `FLIP_SEQUENTIAL`，不是按表面开启；公开的是 `SurfaceTexture::buffer_index()`、`SurfaceTexture::preserved()` 和 `Queue::present_with_damage(SurfaceTexture, &[[u32; 4]])`。以 `third_party/wgpu/README.md` 为准。
 
 公开 API 只做加法，每一项记进 `third_party/wgpu/README.md` 的 *Changes from upstream*。
 
@@ -76,7 +89,9 @@ target\release\examples\partial-present-probe.exe caret   # 另跑 hover、still
 
 **Metal。** `CAMetalLayer` 没有脏矩形接口，Core Animation 总是取整张 drawable 合成。呈现这一半在 Metal 上做不到；能省的只有 NanaUI 只重画 dest 的局部（下节第二阶段）。把常动的小区域拆进自己的子 layer 能让合成器只更新它，但那是另一套合成架构，不在本设计里。
 
-## 设计：NanaUI 一侧
+## 最初的设计：NanaUI 一侧
+
+这一节是实现之前的方案。实际做法在 damage 的来源、矩形个数、面积阈值和按缓冲记账的方式上都不同，见「现状」。
 
 **damage 从哪来。** 以图元为单位比较上一帧和这一帧的 `UiScene`：图元稳定 id 相同而内容（几何、样式、文字、变换、裁剪、所在组）有变化的，damage 取它新旧两份绘制范围的并；新增和删除的图元取各自的范围；只是绘制顺序变了的，取所有换了顺序的图元的范围。绘制范围用 batch 已经在算的 `primitive_bounds`，再按阴影扩展、描边、抗锯齿外扩一像素、字形的墨迹溢出（ink overhang）放大，最后变换到 dest 的物理像素、裁到视口。
 
@@ -104,7 +119,9 @@ target\release\examples\partial-present-probe.exe caret   # 另跑 hover、still
 
 光标每 500 ms 才切换一次，每秒两帧，加起来每秒省 0.6–1 ms GPU，在 60 Hz 的帧预算里不到 0.1%。悬停只在进出时有一两帧（带过渡动画也就十几帧）。真正每帧都在省的是**持续的小动画**：一个 60 fps 的加载转圈、进度条或实时小图表，每帧约 0.3–0.5 ms GPU，即这块独显上 2–3% 的帧时间。像素数和这差不多成正比，4K 窗口约是 1600×1000 的 5 倍；核显的带宽更紧。那时它才可能变成几个百分点以上，只是这台机器测不到。
 
-## 分阶段计划
+## 最初的分阶段计划
+
+阶段 1、2 的内容已经以「现状」所述的方式实现；阶段 3（Vulkan、GLES 的带脏区呈现，GPU 动画按扫过范围算 damage）没有做。下表和重启条件保留原样作为记录。
 
 | 阶段 | 内容 | 省什么 | 前提 |
 | --- | --- | --- | --- |

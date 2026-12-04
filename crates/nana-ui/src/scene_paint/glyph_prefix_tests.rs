@@ -338,3 +338,44 @@ fn the_frame_that_ends_a_reveal_shows_it_finished() {
         );
     }
 }
+
+/// While the GPU moves text between frames no frame is a base for the next:
+/// the paint hands out no cursor, and writes its target whole.
+#[test]
+fn a_frame_whose_glyphs_move_leaves_no_cursor() {
+    let (device, _queue) = test_device();
+    let format = wgpu::TextureFormat::Rgba8Unorm;
+    let viewport = ScenePaintViewport {
+        logical_size: [SIZE[0] as f32, SIZE[1] as f32],
+        physical_size: SIZE,
+        scale_factor: 1.0,
+        scene_origin: [0.0, 0.0],
+        target_origin: [0.0, 0.0],
+        clear_color: [0.0, 0.0, 0.0, 1.0],
+        clear: true,
+    };
+    let mut waving = Waving::new(false);
+    let mut painter = SceneWgpuPainter::for_test(format);
+    let (_texture, view) = test_copy_target(&device, format, SIZE[0], SIZE[1]);
+    for millis in [100_000u64, 100_130, 100_260] {
+        let scene = waving.at(Duration::from_millis(millis));
+        assert!(scene.glyph_presentation_live());
+        let mut encoder = device.create_command_encoder(&Default::default());
+        let (outcome, painted) = painter
+            .paint_encoder_onto(
+                scene,
+                &mut encoder,
+                &view,
+                viewport,
+                Default::default(),
+                None,
+                None,
+                None,
+            )
+            .unwrap();
+        drop(encoder);
+        assert!(!outcome.used_partial_damage && !outcome.used_cached_dest);
+        assert_eq!(painted.damage, None);
+        assert!(painted.cursor.is_none(), "at {millis} ms");
+    }
+}

@@ -135,7 +135,7 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
         crate::ExternalSurfaceError,
     > {
         use crate::output::driver::frame_driver::PresentationFrameDriver;
-        if let Some(direct) = direct {
+        if let Some(direct) = direct.as_ref() {
             self.try_painter_mut(direct.profile)
                 .map_err(crate::ExternalSurfaceError::Paint)?;
         }

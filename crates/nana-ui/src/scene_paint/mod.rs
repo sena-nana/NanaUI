@@ -12,9 +12,9 @@ mod buffer_upload;
 mod chart;
 mod clip;
 mod color;
-pub(crate) mod damage;
+mod damage;
 mod dest;
-pub(crate) mod frame_key;
+mod frame_key;
 mod frame_plan;
 pub(crate) mod host_texture;
 mod icon;
@@ -50,6 +50,7 @@ pub(crate) fn precompiled_host_texture(
 }
 mod presentation_color;
 mod quad;
+mod surface_cursor;
 mod text;
 
 pub use self::material::{MaterialPolicy, set_material_policy};
@@ -95,6 +96,7 @@ use nana_gpu::{
 };
 use nana_ui_platform::SharedFetchHost;
 use nana_ui_scene::{ScenePrimitiveKind, UiScene};
+pub(crate) use surface_cursor::SurfaceCursor;
 pub(crate) use url_texture_cache::UrlTextureCache;
 use url_texture_cache::egress_of;
 
@@ -623,6 +625,24 @@ pub struct PaintOutcome {
     /// True when the frame rendered directly into the caller's target without
     /// an intermediate retained destination texture.
     pub used_direct_routing: bool,
+}
+
+/// What a paint left on its target, for whoever keeps that target's pixels
+/// and hands them back for a later frame.
+#[derive(Clone, Default)]
+pub(crate) struct TargetPainted {
+    /// The only part of the target the paint wrote, when it left the rest as
+    /// it was.
+    pub(crate) damage: Option<PhysicalRect>,
+    /// What the target now shows, when a later frame can be told from it by
+    /// damage: pass it back with the next paint onto the same pixels. The
+    /// cursor does not know which pixels those are; pairing the two is the
+    /// keeper's to get right.
+    #[cfg_attr(
+        not(any(test, feature = "hosted")),
+        allow(dead_code, reason = "only a host keeps targets across frames")
+    )]
+    pub(crate) cursor: Option<SurfaceCursor>,
 }
 
 /// Paints [`UiScene`]s into the host's targets.
@@ -1505,164 +1525,9 @@ impl SceneWgpuPainter {
     pub fn last_gpu_timings(&self) -> Option<GpuStageTimings> {
         self.core.last_gpu_timings
     }
-
-    /// Returns the conservative physical-pixel damage rectangle
-    /// (`UiScene::damage_since` ∪ `HostTextureRegistry::slot_damage_since`,
-    /// propagated across top-level `Backdrop` passes) when `target_id` holds a
-    /// stream-matching cached batch eligible for partial-damage incremental
-    /// repaint. Does not mutate caller revision snapshots.
-    #[allow(clippy::too_many_arguments)]
-    #[cfg(any(test, feature = "hosted"))]
-    pub(crate) fn frame_damage_for_scene(
-        &mut self,
-        target_id: Option<RenderTargetId>,
-        scene: &UiScene,
-        viewport: ScenePaintViewport,
-        presentation: ScenePresentationProfile,
-        host_textures: Option<&HostTextureRegistry>,
-        last_scene_rev: u64,
-        last_slot_revs: &std::collections::HashMap<nana_ui_runtime::TextureSlotName, u64>,
-    ) -> Option<PhysicalRect> {
-        self.core.refresh_image_resources();
-        let state = self
-            .targets
-            .get_mut(&target_id.unwrap_or(DEFAULT_TARGET_ID))?;
-        let batch = state.cache.prepared_batch.as_ref()?;
-        // The query carries no paint options, so it asks about the batch's
-        // own: a paint with others does not reuse the batch, nor this answer.
-        let key = FrameKey::new(
-            scene,
-            TargetConfig::new(
-                presentation,
-                viewport,
-                batch.key.config.alpha,
-                batch.key.config.text_aa,
-            ),
-        );
-        let resource_version = self.core.resource_version();
-        let stream_matches = batch.key.same_stream(&key)
-            && state.image_revision == self.core.image_revision
-            && state.material_revision == self.core.material_revision
-            && egress_of(self.core.fetch_host.as_ref())
-                == egress_of(state.bound_fetch_host.as_ref())
-            && batch.resource_version == resource_version
-            && !state.text.order_settle_due()
-            && host_texture_resources_match_batch(
-                host_textures,
-                &batch.resources,
-                last_slot_revs,
-                self.core.gpu.generation(),
-            )
-            && !scene
-                .motion_gpu_descriptors()
-                .iter()
-                .any(|descriptor| descriptor.is_live())
-            && !scene.glyph_presentation_live()
-            && !scene.gpu_payload_live();
-        if !stream_matches {
-            state.cache.cached_frame_damage = None;
-            return None;
-        }
-        let detailed = damage::compute_raw_incremental_damage_detailed(
-            scene,
-            key.scene.stream,
-            last_scene_rev,
-            viewport,
-            key.config.size,
-            batch.view(),
-            &state.backdrop,
-            host_textures,
-            last_slot_revs,
-        );
-        let raw_damage = detailed.raw_damage;
-        state.cache.cached_frame_damage = Some(frame_plan::CachedFrameDamage {
-            key,
-            resource_version,
-            after_scene_rev: last_scene_rev,
-            after_slot_revs: last_slot_revs.clone(),
-            observed_slots: detailed.observed_slots,
-            scene_phys: detailed.scene_phys,
-            raw_damage,
-        });
-        raw_damage
-    }
-}
-
-#[cfg(any(test, feature = "hosted"))]
-fn host_texture_resources_match_batch(
-    host_textures: Option<&HostTextureRegistry>,
-    resources: &[TextureBindingKey],
-    last_slot_revs: &std::collections::HashMap<nana_ui_runtime::TextureSlotName, u64>,
-    gpu_generation: nana_gpu::DeviceGeneration,
-) -> bool {
-    if resources.is_empty() {
-        return true;
-    }
-    let Some(host_textures) = host_textures else {
-        return false;
-    };
-    resources.iter().all(|key| {
-        last_slot_revs.contains_key(&key.slot)
-            && host_textures.get(key.slot.as_str()).is_some_and(|binding| {
-                binding.texture.device_generation() == gpu_generation
-                    && binding.width == key.width
-                    && binding.height == key.height
-                    && binding.alpha_mode == key.alpha
-            })
-    })
 }
 
 impl SceneWgpuPainter {
-    /// Synchronizes `last_slot_revs` to current `host_textures` damage revisions
-    /// and returns the union of mapped physical-pixel damage rectangles when
-    /// `target_id` holds a matching cached batch eligible for partial-damage
-    /// incremental repaint.
-    #[cfg(test)]
-    pub(crate) fn host_texture_damage_for_cached_scene(
-        &self,
-        target_id: Option<RenderTargetId>,
-        scene: &UiScene,
-        viewport: ScenePaintViewport,
-        presentation: ScenePresentationProfile,
-        host_textures: Option<&HostTextureRegistry>,
-        last_slot_revs: &mut std::collections::HashMap<nana_ui_runtime::TextureSlotName, u64>,
-    ) -> Option<PhysicalRect> {
-        let state = self.targets.get(&target_id.unwrap_or(DEFAULT_TARGET_ID))?;
-        let batch = state.cache.prepared_batch.as_ref()?;
-        let _registry = host_textures?;
-        let key = FrameKey::new(
-            scene,
-            TargetConfig::new(
-                presentation,
-                viewport,
-                batch.key.config.alpha,
-                batch.key.config.text_aa,
-            ),
-        );
-        if !batch.key.same_content(&key)
-            || batch.resource_version != self.core.resource_version()
-            || state.text.order_settle_due()
-        {
-            return None;
-        }
-        let slot_result =
-            damage::collect_host_texture_damage(batch.view(), host_textures, last_slot_revs);
-        damage::snapshot_host_texture_revisions(Some(batch.view()), host_textures, last_slot_revs);
-        if !batch.traits.supports_partial_damage(viewport.clear) {
-            return None;
-        }
-        let (slot_damage, saw_host_texture) = slot_result?;
-        if !saw_host_texture {
-            return None;
-        }
-        damage::propagate_backdrop_damage(
-            slot_damage,
-            &batch.traits,
-            &state.backdrop,
-            batch.key.config.size,
-        )
-    }
-
     /// Text shape-cache counters from the last `paint`: (hits, misses,
     /// evictions). Tests use this to pin the reshaping-skip contract.
     pub fn text_shape_cache_stats(&self) -> (usize, usize, usize) {
@@ -1787,6 +1652,20 @@ impl SceneWgpuPainter {
     /// [`ScenePaintError::TargetInFlight`], since the two could be submitted
     /// out of order. On `Err` nothing was recorded.
     pub fn paint(&mut self, request: PaintRequest<'_>) -> Result<PaintOutcome, ScenePaintError> {
+        self.paint_onto(request, None).map(|(outcome, _)| outcome)
+    }
+
+    /// [`Self::paint`] onto a target that kept its pixels: `held` is what
+    /// the painter said that target showed when it was last painted, from
+    /// the [`TargetPainted`] of that paint, and lets this one write only
+    /// what has changed since. The answer says what was written and what
+    /// the target shows now. `ScenePaintOptions::damage` is for a caller
+    /// that works the rect out itself, and wins when both are given.
+    pub(crate) fn paint_onto(
+        &mut self,
+        request: PaintRequest<'_>,
+        held: Option<&SurfaceCursor>,
+    ) -> Result<(PaintOutcome, TargetPainted), ScenePaintError> {
         let PaintRequest {
             scene,
             frame,
@@ -1810,6 +1689,7 @@ impl SceneWgpuPainter {
             options,
             host_textures,
             gpu_renderers,
+            held,
             Some(link),
         );
         self.record_ordered_shared_writes(frame);
@@ -1911,9 +1791,25 @@ impl SceneWgpuPainter {
         options: ScenePaintOptions,
         host_textures: Option<&HostTextureRegistry>,
         gpu_renderers: Option<&SceneGpuRendererRegistry>,
+        held: Option<&SurfaceCursor>,
         frame: Option<crate::gpu_work::FrameLink>,
-    ) -> Result<PaintOutcome, ScenePaintError> {
+    ) -> Result<(PaintOutcome, TargetPainted), ScenePaintError> {
         let presentation_parameters = options.presentation.normalized();
+        let motion_live = scene
+            .motion_gpu_descriptors()
+            .iter()
+            .any(|descriptor| descriptor.is_live());
+        let glyph_live = scene.glyph_presentation_live();
+        let gpu_payload_live = scene.gpu_payload_live();
+        let gpu_motion_live = motion_live || glyph_live || gpu_payload_live;
+        // Where every host texture slot stands, read before this frame
+        // resolves or samples any of them: a producer that publishes while
+        // the frame is painted is then damage to the next one, never missed.
+        // A frame the GPU is moving leaves no cursor to keep them in.
+        let mut slot_revisions = std::collections::HashMap::new();
+        if !gpu_motion_live && let Some(host_textures) = host_textures {
+            host_textures.snapshot_damage_revisions(&mut slot_revisions);
+        }
         let core = &mut self.core;
         // A rejected frame must not report a previous target's successful work.
         core.last_gpu_work = None;
@@ -1956,7 +1852,7 @@ impl SceneWgpuPainter {
             target_res.painted_demand.begin();
             target_res.painted_demand.commit(host_textures);
             core.url_cache.retire_demand(target_res.painted_demand.id());
-            return Ok(PaintOutcome::default());
+            return Ok((PaintOutcome::default(), TargetPainted::default()));
         }
 
         let key = FrameKey::new(
@@ -1984,13 +1880,6 @@ impl SceneWgpuPainter {
             options.alpha,
             presentation_parameters,
         );
-        let motion_live = scene
-            .motion_gpu_descriptors()
-            .iter()
-            .any(|descriptor| descriptor.is_live());
-        let glyph_live = scene.glyph_presentation_live();
-        let gpu_payload_live = scene.gpu_payload_live();
-        let gpu_motion_live = motion_live || glyph_live || gpu_payload_live;
         let frame_params = frame_plan::FrameParams {
             viewport,
             options,
@@ -2016,19 +1905,23 @@ impl SceneWgpuPainter {
             scene.motion_gpu_now(),
             Some(&gpu_work),
         );
-        if let Some(used_partial_damage) = frame_plan::try_blit_cached_dest(
+        if let Some(painted) = frame_plan::try_blit_cached_dest(
             core,
             target_res,
+            scene,
+            host_textures,
             encoder,
             target,
             &frame_params,
+            held,
             &gpu_work,
         ) {
-            return Ok(PaintOutcome {
-                used_partial_damage,
+            let outcome = PaintOutcome {
+                used_partial_damage: painted.damage.is_some(),
                 used_cached_dest: true,
                 used_direct_routing: false,
-            });
+            };
+            return Ok((outcome, painted));
         }
 
         let prepared = frame_plan::prepare_or_reuse_batch(
@@ -2050,6 +1943,7 @@ impl SceneWgpuPainter {
             host_textures,
             target,
             &frame_params,
+            held,
             prepared.reused,
             &gpu_work,
         )?;
@@ -2065,19 +1959,20 @@ impl SceneWgpuPainter {
             &gpu_work,
         );
         let encode_duration = encode_started.elapsed();
-        let outcome = plan.outcome(&frame_params);
-        frame_plan::commit_frame_cache(
+        let outcome = plan.outcome();
+        let damage = plan.target_damage();
+        let cursor = frame_plan::commit_frame_cache(
             core,
             target_res,
-            host_textures,
             &frame_params,
             prepared,
             resolved,
             plan,
+            slot_revisions,
             encode_duration,
             &gpu_work,
         );
-        Ok(outcome)
+        Ok((outcome, TargetPainted { damage, cursor }))
     }
 }
 
@@ -3673,10 +3568,7 @@ impl SceneWgpuPainter {
         host_textures: Option<&HostTextureRegistry>,
         gpu_renderers: Option<&SceneGpuRendererRegistry>,
     ) -> Result<PaintOutcome, ScenePaintError> {
-        self.outside_frames();
-        self.try_sync_effective_presentation(scene, &viewport, host_textures)?;
-        self.paint_recorded(
-            DEFAULT_TARGET_ID,
+        self.paint_encoder_onto(
             scene,
             encoder,
             target,
@@ -3685,6 +3577,34 @@ impl SceneWgpuPainter {
             host_textures,
             gpu_renderers,
             None,
+        )
+        .map(|(outcome, _)| outcome)
+    }
+
+    /// As [`Self::paint_onto`], for the default target and into an encoder
+    /// of the caller's own.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn paint_encoder_onto(
+        &mut self,
+        scene: &UiScene,
+        encoder: &mut wgpu::CommandEncoder,
+        target: &wgpu::TextureView,
+        viewport: ScenePaintViewport,
+        options: ScenePaintOptions,
+        host_textures: Option<&HostTextureRegistry>,
+        gpu_renderers: Option<&SceneGpuRendererRegistry>,
+        held: Option<&SurfaceCursor>,
+    ) -> Result<(PaintOutcome, TargetPainted), ScenePaintError> {
+        self.paint_target_encoder_onto(
+            DEFAULT_TARGET_ID,
+            scene,
+            encoder,
+            target,
+            viewport,
+            options,
+            host_textures,
+            gpu_renderers,
+            held,
         )
     }
 
@@ -3730,6 +3650,35 @@ impl SceneWgpuPainter {
         host_textures: Option<&HostTextureRegistry>,
         gpu_renderers: Option<&SceneGpuRendererRegistry>,
     ) -> Result<PaintOutcome, ScenePaintError> {
+        self.paint_target_encoder_onto(
+            id,
+            scene,
+            encoder,
+            target,
+            viewport,
+            options,
+            host_textures,
+            gpu_renderers,
+            None,
+        )
+        .map(|(outcome, _)| outcome)
+    }
+
+    /// As [`Self::paint_onto`], for the target `id` and into an encoder of
+    /// the caller's own.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn paint_target_encoder_onto(
+        &mut self,
+        id: RenderTargetId,
+        scene: &UiScene,
+        encoder: &mut wgpu::CommandEncoder,
+        target: &wgpu::TextureView,
+        viewport: ScenePaintViewport,
+        options: ScenePaintOptions,
+        host_textures: Option<&HostTextureRegistry>,
+        gpu_renderers: Option<&SceneGpuRendererRegistry>,
+        held: Option<&SurfaceCursor>,
+    ) -> Result<(PaintOutcome, TargetPainted), ScenePaintError> {
         self.outside_frames();
         self.try_sync_effective_presentation(scene, &viewport, host_textures)?;
         self.paint_recorded(
@@ -3741,6 +3690,7 @@ impl SceneWgpuPainter {
             options,
             host_textures,
             gpu_renderers,
+            held,
             None,
         )
     }

@@ -190,7 +190,8 @@ pub struct HostedGpuSurface {
     /// [`steady_frame_latency`].
     continuous_redraw: bool,
     /// Monotonic counter bumped whenever the underlying swapchain is
-    /// configured or recreated, so per-backbuffer damage history can reset.
+    /// configured or recreated, so what each backbuffer was known to hold can
+    /// be forgotten.
     configure_generation: u64,
 }
 

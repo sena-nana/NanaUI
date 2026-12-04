@@ -1,8 +1,19 @@
 # Partial present and damage tracking
 
-Today every frame repaints and presents the whole window. WebGPU has no partial present, so a caret blink or a hover, which change a few pixels, pay for a full-window paint and a full-window present. This page is the design and the measurement: how the wgpu fork presents with dirty rectangles, and how NanaUI derives dirty rectangles from `UiScene` changes and repaints only what they cover.
+WebGPU has no partial present, so by default a caret blink or a hover, which change a few pixels, pay for a full-window paint and a full-window present. This page records the measurement, the original design, and what is actually built.
 
-**Verdict: not now.** On the measured machine a caret-blink frame costs about 45 µs of GPU in NanaUI plus about 0.3 ms of DWM composition, and about 0.7 ms of CPU, most of which is not painting. Partial present can at most remove the DWM share and about half of NanaUI's GPU share. A caret toggles twice a second, so that is under 1 ms of GPU per second. The fork side also has to move the DX12 swapchain from `FLIP_DISCARD` to `FLIP_SEQUENTIAL` and thread a new call through six layers of wgpu. The gain does not pay for it. The conditions for revisiting it are in the last section.
+**Status.** The measurement and the two design sections below were written on 2026-11-11, when the verdict was not to build it yet. Partial repaint and DX12 present with dirty rectangles have both been built since, in a way that departs from the original design; the "As built" section is the one to go by. Every number in the measurement section was taken before that, with full-window paint and present. Nothing has been re-measured on that machine since, so this page gives no figures for the gain.
+
+## As built
+
+- **Where damage comes from.** Not from comparing the primitives of two frames. `UiScene` records the extent of every mutation that changes what is drawn in its own damage history (`UiScene::damage_since`, the last 32 revisions); each host texture slot keeps a history of the same kind (`HostTextureRegistry::slot_damage_since`). When a history does not reach back far enough, or holds a full invalidation in between, the answer is the whole frame.
+- **Surface cursors.** Two kinds of surface keep pixels: the painter's own dest, and a backbuffer the swapchain hands back with its old contents. Both are described by the same thing, the `SurfaceCursor` of the frame painted there, and how far either is from the current frame is answered by the same question, `damage::delta_since`, read from the two histories above and spread to a fixed point through the current batch's `Backdrop`s. No damage accumulates per surface and there is no ledger of the last N frames' damage: a buffer three frames behind simply has an older cursor. See "One frame identity, surface cursors and batch traits" in the [GPU contract](./gpu.md).
+- **What is treated as a whole frame** (the main kinds, not an exhaustive list). A cursor from another scene stream or another target configuration (size, scale, presentation profile, text anti-aliasing and so on); changed presentation parameters, for a backbuffer; a reloaded image, a changed material or fetch host, or a target rolled back and rebuilt after a dropped frame (the pixel lineage is renewed); a moved glyph atlas placement or URL texture version; anything moving on the GPU (GPU animation, per-glyph presentation, GPU payloads); a target that is not cleared (`viewport.clear == false`) or a scene rectangle that does not fill it; a display list that cannot be repainted under a scissor (a custom GPU node, a path mask, a host texture or `Backdrop` inside a group, a blend that reads its backdrop or clears what is outside the group); a host texture slot the cursor does not know, or one removed and registered again or given other geometry; damage that is empty (the buffer already shows the frame) or 75% of the target's area or more; a frame that takes the shared-output route, which the painter does not paint onto the backbuffer.
+- **Rectangle count.** One bounding rectangle per frame.
+- **Partial repaint of the dest.** Built: clear inside the scissor, then replay the commands in order. When the dest already shows the frame and the picture follows from the scene alone (no host texture, no custom GPU node) nothing is repainted and the dest is only blitted, under a scissor when what the target lacks is known and small enough; with a host texture on screen there is no such shortcut, and the dest repaints the part the target takes.
+- **Present.** The host's `WindowBackbuffers` keeps a cursor per swapchain buffer index, hands it to the painter with the acquired frame, and stores the cursor the painter returns once the frame is presented. The rectangle the painter reports it wrote is what that buffer lacked of the frame it held; `Queue::present_with_damage` wants how the new frame differs from the one on screen. While the frame on screen is on the same line of damage as the new one the first covers the second and is presented with; when a frame in between broke off (presentation parameters changed for a frame, the GPU was moving pixels, the shared-output route was taken) the frame is presented whole, even though the buffer itself repainted only a small part. Reconfiguring the swapchain ends every cursor.
+- **Backends.** Only DX12 reports a buffer index and preserved contents, and presents dirty rectangles through `FLIP_SEQUENTIAL` and `Present1` (the fork's changes are in `third_party/wgpu/README.md`). On Metal, Vulkan and GLES the backend reports nothing preserved, so the backbuffer is written and presented whole every frame; the painter's partial repaint of its own dest applies on every backend.
+- **Not validated.** How preserved backbuffers behave on DX12 can only be checked on Windows. Whether independent flip and MPO still engage under `FLIP_SEQUENTIAL`, and whether input-to-present latency moved, this page has no data for.
 
 ## Measurement (2026-11-11)
 
@@ -41,7 +52,7 @@ target\release\examples\partial-present-probe.exe caret   # also hover, still; p
 
 Not measured: Vulkan, Metal, GLES; a display driven by an integrated GPU (this machine's Intel iGPU has no display attached, and cross-adapter present would not be representative); 4K and high DPI; DirectComposition surfaces; the fp16 HDR working target; scenes with backdrop blur or GPU animation on screen.
 
-## How a frame goes today
+## How a frame went when measured
 
 1. The runtime commits changes into `UiWorld` and extracts a `UiScene`.
 2. `SceneWgpuPainter::paint` batches the scene and draws it into the painter's own retained **dest texture** (`DestTarget` in `scene_paint/dest.rs`, the linear scRGB working format, with 4× MSAA when wanted).
@@ -50,7 +61,9 @@ Not measured: Vulkan, Metal, GLES; a display driven by an integrated GPU (this m
 
 When neither scene nor viewport changed (the frame identity `FrameKey` has the same content, no live GPU animation), step 2 is skipped and only step 3 runs. That is the precondition partial repaint needs: **the previous frame's complete image is already kept in dest**. It does not have to rely on swapchain images keeping their contents, and the presentation transfer does not have to move into a partial path.
 
-## Design: the fork
+## Original design: the fork
+
+This section is the plan from before the implementation and differs from the fork's actual interface: there is no `supports_present_damage`, `set_present_damage` or `PresentRect`; DX12 swapchains always use `FLIP_SEQUENTIAL` rather than opting in per surface; what is public is `SurfaceTexture::buffer_index()`, `SurfaceTexture::preserved()` and `Queue::present_with_damage(SurfaceTexture, &[[u32; 4]])`. `third_party/wgpu/README.md` is the reference.
 
 Public API changes are additive, and each is listed under *Changes from upstream* in `third_party/wgpu/README.md`.
 
@@ -76,7 +89,9 @@ NanaUI meets the last two (next section): the blit writes only "this frame's dam
 
 **Metal.** `CAMetalLayer` has no dirty-rectangle interface; Core Animation always composites the whole drawable. The present half cannot be done on Metal; what remains is NanaUI repainting only part of dest (stage 2 below). Moving a constantly animating small region into its own sublayer would let the compositor update only that layer, but that is a different composition architecture and outside this design.
 
-## Design: NanaUI
+## Original design: NanaUI
+
+This section is the plan from before the implementation. What was built differs in where damage comes from, the rectangle count, the area threshold and how buffers are accounted for; see "As built".
 
 **Where damage comes from.** Compare this frame's `UiScene` with the last one primitive by primitive. A primitive with the same stable id whose content changed (geometry, style, text, transform, clip, containing group) contributes the union of its old and new paint bounds; added and removed primitives contribute their bounds; primitives that only changed draw order contribute the bounds of every reordered primitive. Paint bounds are the `primitive_bounds` the batch already computes, inflated for shadow spread, outlines, one pixel of anti-aliasing and glyph ink overhang, then transformed into dest's physical pixels and clipped to the viewport.
 
@@ -104,7 +119,9 @@ From the table, the most a small-change frame can save:
 
 A caret toggles every 500 ms, two frames a second: 0.6–1 ms of GPU saved per second, under 0.1% of a 60 Hz budget. A hover produces one or two frames on enter and leave (a dozen or so with a transition). What saves on every frame is a **continuous small animation**: a 60 fps spinner, progress bar or live mini-chart costs about 0.3–0.5 ms of GPU a frame, 2–3% of the frame time on this discrete GPU. That scales roughly with pixel count — a 4K window is about 5× 1600×1000 — and integrated GPUs have less bandwidth. That is where it could reach several percent, and this machine cannot measure it.
 
-## Staged plan
+## Original staged plan
+
+Stages 1 and 2 have been built in the form "As built" describes; stage 3 (present with damage on Vulkan and GLES, damage for GPU animation from the swept extent) has not. The table and the conditions for revisiting are kept as they were, for the record.
 
 | Stage | Content | Saves | Precondition |
 | --- | --- | --- | --- |

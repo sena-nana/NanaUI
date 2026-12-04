@@ -605,11 +605,16 @@ impl WindowOutputState {
                     image_revision: 0,
                     viewport,
                     alpha: AlphaEncoding::Gamma,
-                    parameters: direct.map_or_else(Default::default, |d| d.parameters),
+                    parameters: direct
+                        .as_ref()
+                        .map_or_else(Default::default, |d| d.parameters),
                 },
             )),
             _ => None,
         };
+        let direct_target = direct
+            .as_ref()
+            .map(|direct| (direct.profile.target_format, direct.viewport.physical_size));
         let prepared = PreparedPresentation::new(
             direct,
             retained,
@@ -635,19 +640,15 @@ impl WindowOutputState {
         )?;
         if let Some(trace) = &mut self.trace {
             trace.direct_owns_submission = encoded.direct_ui;
-            if let (Some(snapshot), Some(direct)) =
-                (&mut trace.snapshots[window_trace::WINDOW], direct)
+            if let (Some(snapshot), Some((format, size))) =
+                (&mut trace.snapshots[window_trace::WINDOW], direct_target)
             {
                 let path = if encoded.shared {
                     super::OutputPath::GpuTransfer
                 } else {
                     super::OutputPath::DirectSurface
                 };
-                snapshot.set_target(
-                    path,
-                    direct.profile.target_format,
-                    direct.viewport.physical_size,
-                );
+                snapshot.set_target(path, format, size);
             }
         }
         if let Some(error) = encoded.retained_error.take() {

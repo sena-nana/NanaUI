@@ -8,6 +8,13 @@
 //!    encoding, partial clear-rect handling, and blit passes.
 //! 4. [`commit_frame_cache`] — trim caches, publish GPU work counters, and
 //!    update [`TargetFrameCache`].
+//!
+//! Two surfaces can hold an earlier frame for this one to be repainted onto:
+//! the dest ([`DestHeld`]) and the target itself, when its owner kept its
+//! pixels and passes back the [`SurfaceCursor`] of the frame last painted
+//! there. Both are asked the same question, [`damage::delta_since`], of the
+//! batch that paints this frame: the one just prepared, or for a frame the
+//! dest already shows, the one kept from when it was painted.
 
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
@@ -28,6 +35,7 @@ use super::frame_key::{FrameKey, ResourceVersion};
 use super::host_texture::GpuTexturePipeline;
 use super::icon;
 use super::mesh::StrokeStyle;
+use super::surface_cursor::{SurfaceCursor, SurfaceKind, next_lineage};
 use super::text;
 use super::validate::{ResolvedCustomNodes, ScenePaintError};
 use super::{
@@ -39,7 +47,7 @@ use super::{
     push_mesh_draw, push_path_draw, push_quad, push_text_run, quad_painted_bounds,
     quad_paints_nothing, rect_meets_target, sync_opacity_groups, wrap_drawn_with_clip_dests,
 };
-use crate::gpu_view::{contains_physical, intersect_physical, union_physical};
+use crate::gpu_view::{contains_physical, intersect_physical};
 use crate::gpu_work::{GpuStageTimings, GpuWorkSink};
 use crate::scene_gpu::{SceneGpuNode, SceneGpuPrepareContext, SceneGpuRendererRegistry};
 use crate::{HostTextureRegistry, PhysicalRect};
@@ -61,52 +69,48 @@ pub(super) enum BaseClearAction {
     ReplaceWithFirstHostTexture,
 }
 
-/// What `dest.color` holds, as the base for incremental partial-damage
-/// repaint: the frame it was painted for, the resources its draws named, and
-/// each host texture slot's revision then.
-pub(super) struct RetainedDestState {
-    pub(super) key: FrameKey,
-    pub(super) resource_version: ResourceVersion,
-    pub(super) slot_revisions: HashMap<TextureSlotName, u64>,
+/// What `dest.color` holds.
+pub(super) struct DestHeld {
+    pub(super) cursor: SurfaceCursor,
+    /// Every pixel follows from the scene alone: the frame drew no host
+    /// texture and no custom GPU node, whose pixels can change while the
+    /// scene stands still. Only then can the dest be shown again as it is.
+    pub(super) scene_alone: bool,
 }
 
-/// Pre-paint incremental damage query cached by [`super::SceneWgpuPainter::frame_damage_for_scene`]
-/// so [`plan_frame_execution`] does not repeat `compute_raw_incremental_damage`
-/// or `propagate_backdrop_damage` in the same frame.
-pub(super) struct CachedFrameDamage {
-    /// The frame the query was answered for, under the cached batch's own
-    /// paint options.
-    pub(super) key: FrameKey,
-    pub(super) resource_version: ResourceVersion,
-    pub(super) after_scene_rev: u64,
-    pub(super) after_slot_revs: HashMap<TextureSlotName, u64>,
-    pub(super) observed_slots: Vec<(TextureSlotName, u64)>,
-    pub(super) scene_phys: Option<PhysicalRect>,
-    pub(super) raw_damage: Option<PhysicalRect>,
-}
-
-/// Per-target cached batch, rendered dest keys, and streaming-frame streak.
-#[derive(Default)]
+/// Per-target cached batch, what the dest holds, and streaming-frame streak.
 pub(super) struct TargetFrameCache {
     pub(super) prepared_batch: Option<PreparedBatch>,
-    /// The frame whose finished pixels `dest.color` holds and may be blitted
-    /// again as they are.
-    pub(super) painted: Option<FrameKey>,
-    pub(super) retained_dest: Option<RetainedDestState>,
-    pub(super) cached_frame_damage: Option<CachedFrameDamage>,
+    pub(super) dest: Option<DestHeld>,
     pub(super) last_encoded_key: Option<FrameKey>,
     pub(super) changing_frame_streak: u8,
+    /// Renewed whenever the target's kept pixels stop being a base for
+    /// reasons no damage describes; a [`SurfaceCursor`] from before then
+    /// continues into nothing, wherever it is held.
+    pub(super) lineage: u64,
+}
+
+impl Default for TargetFrameCache {
+    fn default() -> Self {
+        Self {
+            prepared_batch: None,
+            dest: None,
+            last_encoded_key: None,
+            changing_frame_streak: 0,
+            lineage: next_lineage(),
+        }
+    }
 }
 
 impl TargetFrameCache {
     /// Drop cached rendered pixels and routing streak while keeping the
-    /// prepared CPU draw batch.
+    /// prepared CPU draw batch. Pixels this target painted elsewhere, onto
+    /// surfaces whose cursors a host holds, stop being a base with them.
     pub(super) fn invalidate_pixels(&mut self) {
-        self.painted = None;
-        self.retained_dest = None;
-        self.cached_frame_damage = None;
+        self.dest = None;
         self.last_encoded_key = None;
         self.changing_frame_streak = 0;
+        self.lineage = next_lineage();
     }
 
     /// Drop both cached rendered pixels and the prepared CPU draw batch.
@@ -157,21 +161,30 @@ pub(super) struct FrameExecutionPlan {
     /// (`target` for `Direct`, `dest.color` for `Retained`).
     pub(super) dest_damage: Option<PhysicalRect>,
     /// Partial-damage scissor applied when blitting `dest.color` onto a
-    /// preserved `target` in `Retained` mode. Always `None` when
-    /// `options.damage` is `None`.
+    /// preserved `target` in `Retained` mode. Always `None` when nothing is
+    /// known of what the target holds.
     pub(super) blit_damage: Option<PhysicalRect>,
+    /// Something was known of what the target holds: the caller said which
+    /// part differs, or the frame it still showed was a base.
+    pub(super) target_known: bool,
     pub(super) base_clear: Option<BaseClearAction>,
     pub(super) clear_rect_color: Option<[f32; 4]>,
     pub(super) dest_passes: DestPassCounts,
 }
 
 impl FrameExecutionPlan {
-    pub(super) fn outcome(&self, frame: &FrameParams) -> super::PaintOutcome {
-        let used_partial_damage = if frame.options.damage.is_some() {
-            match self.routing {
-                SurfaceRouting::Direct => self.dest_damage.is_some(),
-                SurfaceRouting::Retained => self.blit_damage.is_some(),
-            }
+    /// The only part of the target this frame writes, when it leaves the
+    /// rest as it was.
+    pub(super) fn target_damage(&self) -> Option<PhysicalRect> {
+        match self.routing {
+            SurfaceRouting::Direct => self.dest_damage,
+            SurfaceRouting::Retained => self.blit_damage,
+        }
+    }
+
+    pub(super) fn outcome(&self) -> super::PaintOutcome {
+        let used_partial_damage = if self.target_known {
+            self.target_damage().is_some()
         } else {
             self.dest_damage.is_some()
         };
@@ -183,43 +196,128 @@ impl FrameExecutionPlan {
     }
 }
 
-/// Fast path for stationary frames whose retained dest already matches `frame`.
+/// Whether the pixels `cursor` describes are a base for `frame`: see
+/// [`SurfaceCursor::continues_into`]. Nothing is while the GPU moves pixels
+/// between frames, or while the scene's rect is not the whole viewport.
+fn continues(
+    cursor: &SurfaceCursor,
+    kind: SurfaceKind,
+    frame: &FrameParams,
+    resources: ResourceVersion,
+    lineage: u64,
+) -> bool {
+    !frame.gpu_motion_live
+        && frame.fills_target()
+        && cursor.continues_into(
+            kind,
+            &frame.key,
+            resources,
+            lineage,
+            frame.presentation_parameters,
+        )
+}
+
+/// The part of the target that differs from this frame, as far as anyone
+/// knows: what the caller says does, or else what has changed since the
+/// frame the target still holds was painted, when that is small enough to
+/// be worth repainting alone. `None` when the whole target has to be
+/// written. `batch` is the batch this frame paints, if there is one to ask.
+fn target_request(
+    core: &PainterCore,
+    target_res: &TargetResources,
+    scene: &UiScene,
+    host_textures: Option<&HostTextureRegistry>,
+    frame: &FrameParams,
+    held: Option<&SurfaceCursor>,
+    batch: Option<BatchView<'_>>,
+) -> Option<PhysicalRect> {
+    if let Some(requested) = frame.options.damage {
+        return Some(requested);
+    }
+    let held = held.filter(|held| {
+        continues(
+            held,
+            SurfaceKind::Target,
+            frame,
+            core.resource_version(),
+            target_res.cache.lineage,
+        )
+    })?;
+    let delta = damage::delta_since(
+        held,
+        scene,
+        frame.viewport,
+        frame.dest_physical,
+        batch?,
+        &target_res.backdrop,
+        host_textures,
+    )?;
+    damage::fits_partial_damage_area(delta, frame.dest_physical).then_some(delta)
+}
+
+/// Fast path for stationary frames whose retained dest already shows `frame`.
 ///
-/// Returns `Some(used_partial_damage)` when the cached dest was blitted, or
-/// `None` when a normal prepare/encode pass is needed.
+/// Returns what the target was left holding when the dest was blitted as it
+/// is, or `None` when a normal prepare/encode pass is needed.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn try_blit_cached_dest(
     core: &mut PainterCore,
     target_res: &mut TargetResources,
+    scene: &UiScene,
+    host_textures: Option<&HostTextureRegistry>,
     encoder: &mut wgpu::CommandEncoder,
     target: &wgpu::TextureView,
     frame: &FrameParams,
+    held: Option<&SurfaceCursor>,
     gpu_work: &GpuWorkSink,
-) -> Option<bool> {
-    if frame.gpu_motion_live
-        || !target_res
-            .cache
-            .painted
-            .is_some_and(|painted| painted.same_content(&frame.key))
-    {
+) -> Option<super::TargetPainted> {
+    if frame.gpu_motion_live {
         return None;
     }
-    let Some(dest) = target_res.dest.as_mut() else {
-        return None;
-    };
-    let Some(dest_pipelines) = core.dest_pipelines.as_ref() else {
-        return None;
-    };
-    if !dest.has_color()
-        || !dest.is_compatible_with(
-            dest_pipelines,
-            frame.dest_physical[0],
-            frame.dest_physical[1],
-        )
-        || !dest.is_layout_compatible(dest_pipelines)
-    {
+    let shown = target_res
+        .cache
+        .dest
+        .as_ref()
+        .filter(|dest| dest.scene_alone && dest.cursor.shows(&frame.key))?
+        .cursor
+        .presented_under(frame.presentation_parameters);
+    let dest_pipelines = core.dest_pipelines.as_ref()?;
+    let usable = target_res.dest.as_ref().is_some_and(|dest| {
+        dest.has_color()
+            && dest.is_compatible_with(
+                dest_pipelines,
+                frame.dest_physical[0],
+                frame.dest_physical[1],
+            )
+            && dest.is_layout_compatible(dest_pipelines)
+    });
+    if !usable {
         return None;
     }
+    // The batch that painted the dest, if it was kept and would be painted
+    // again as it is.
+    let batch = target_res
+        .cache
+        .prepared_batch
+        .as_ref()
+        .filter(|batch| {
+            batch.key.same_content(&frame.key) && batch.resource_version == core.resource_version()
+        })
+        .map(PreparedBatch::view);
+    // The dest is whole, so the blit needs no more than the rect itself:
+    // nothing is repainted that could read outside it.
+    let blit_damage = target_request(core, target_res, scene, host_textures, frame, held, batch)
+        .and_then(|requested| {
+            if !frame.viewport.clear || !frame.fills_target() {
+                return None;
+            }
+            let clamped =
+                intersect_physical(requested, damage::full_rect(frame.viewport.physical_size));
+            damage::fits_partial_damage_area(clamped, frame.viewport.physical_size)
+                .then_some(clamped)
+        });
+
+    let dest = target_res.dest.as_mut()?;
     target_res.cache.last_encoded_key = Some(frame.key);
     target_res.cache.changing_frame_streak = 0;
     dest.release_prefix();
@@ -228,7 +326,6 @@ pub(super) fn try_blit_cached_dest(
         .prepared_batch
         .as_ref()
         .is_none_or(|batch| batch.max_group_depth == 0)
-        && let Some(dest_pipelines) = core.dest_pipelines.as_ref()
     {
         dest.trim_idle_groups(dest_pipelines, &core.device, 0, 0, false, Some(gpu_work));
     }
@@ -237,16 +334,8 @@ pub(super) fn try_blit_cached_dest(
             .finish_frame(&mut target_res.backdrop, &core.device, Some(gpu_work));
     }
     dest.set_presentation_parameters(&core.queue, frame.presentation_parameters, Some(gpu_work));
-    let blit_damage = frame.options.damage.and_then(|dmg| {
-        if !frame.viewport.clear || !frame.fills_target() {
-            return None;
-        }
-        let clamped = intersect_physical(dmg, damage::full_rect(frame.viewport.physical_size));
-        damage::fits_partial_damage_area(clamped, frame.viewport.physical_size).then_some(clamped)
-    });
     let encode_started = Instant::now();
     let mut dest_passes = DestPassCounts::default();
-    let dest_pipelines = core.dest_pipelines.as_ref().expect("dest pipelines");
     dest.blit(
         dest_pipelines,
         encoder,
@@ -268,7 +357,10 @@ pub(super) fn try_blit_cached_dest(
         submit: Duration::ZERO,
     });
     core.last_dest_pass_counts = Some(dest_passes);
-    Some(blit_damage.is_some())
+    Some(super::TargetPainted {
+        damage: blit_damage,
+        cursor: Some(shown),
+    })
 }
 
 /// Stage 1: reuse `target_res.cache.prepared_batch` when still valid, or walk
@@ -1504,45 +1596,7 @@ impl RetainedBase {
     }
 }
 
-/// The pre-paint damage query a frame can lean on, with whether its answer
-/// was worked out from the very batch and slot contents this frame paints.
-#[derive(Clone, Copy)]
-struct DamageQuery<'a> {
-    cached: Option<&'a CachedFrameDamage>,
-    current: bool,
-}
-
-impl<'a> DamageQuery<'a> {
-    fn new(
-        cached: Option<&'a CachedFrameDamage>,
-        frame: &FrameParams,
-        reused: bool,
-        resource_version: ResourceVersion,
-        host_textures: Option<&HostTextureRegistry>,
-    ) -> Self {
-        // The query was answered from the batch this frame reuses, so its
-        // key carries this frame's own paint options.
-        let current = reused
-            && cached.is_some_and(|cached| {
-                cached.key.same_revision(&frame.key)
-                    && cached.resource_version == resource_version
-                    && damage::host_texture_slots_unchanged(host_textures, &cached.observed_slots)
-            });
-        Self { cached, current }
-    }
-
-    /// The query already validated exactly `rect` against this frame's
-    /// commands and backdrops.
-    fn validated(&self, rect: PhysicalRect) -> bool {
-        self.current
-            && self
-                .cached
-                .is_some_and(|cached| cached.raw_damage == Some(rect))
-    }
-}
-
 /// What the dest holds that this frame can repaint onto.
-#[allow(clippy::too_many_arguments)]
 fn retained_base(
     core: &PainterCore,
     target_res: &TargetResources,
@@ -1550,8 +1604,6 @@ fn retained_base(
     host_textures: Option<&HostTextureRegistry>,
     frame: &FrameParams,
     batch: BatchView<'_>,
-    query: DamageQuery<'_>,
-    resource_version: ResourceVersion,
 ) -> RetainedBase {
     if frame.glyph_live
         && !frame.motion_live
@@ -1562,68 +1614,34 @@ fn retained_base(
     }
     // Is `dest.color` an earlier frame of this scene stream? Then a small
     // update repaints its damage there, instead of the whole frame.
-    let dest_holds_frame = !frame.gpu_motion_live
-        && frame.fills_target()
-        && target_res.dest.as_ref().is_some_and(|dest| {
-            dest.has_color()
-                && core.dest_pipelines.as_ref().is_some_and(|pipelines| {
-                    dest.is_compatible_with(
-                        pipelines,
-                        frame.dest_physical[0],
-                        frame.dest_physical[1],
-                    )
-                })
-        });
-    let Some(retained) = target_res.cache.retained_dest.as_ref().filter(|retained| {
-        dest_holds_frame
-            && retained.key.same_stream(&frame.key)
-            && retained.resource_version == resource_version
-    }) else {
-        return RetainedBase::None;
-    };
-
-    let exact = query.cached.filter(|cached| {
-        query.current
-            && cached.after_scene_rev == retained.key.scene.damage_rev
-            && cached.after_slot_revs == retained.slot_revisions
+    let dest_usable = target_res.dest.as_ref().is_some_and(|dest| {
+        dest.has_color()
+            && core.dest_pipelines.as_ref().is_some_and(|pipelines| {
+                dest.is_compatible_with(pipelines, frame.dest_physical[0], frame.dest_physical[1])
+            })
     });
-    let delta = if let Some(cached) = exact {
-        cached.raw_damage
-    } else if let Some(cached) = query.cached.filter(|cached| {
-        // All `scene_phys` depends on: the stream's damage between the two
-        // revisions, mapped through this viewport onto this dest.
-        cached.key.scene.stream == retained.key.scene.stream
-            && cached.key.scene.damage_rev == frame.key.scene.damage_rev
-            && cached.key.config.viewport == frame.viewport
-            && cached.key.config.size == frame.dest_physical
-            && cached.after_scene_rev == retained.key.scene.damage_rev
-    }) {
-        cached.scene_phys.and_then(|scene_phys| {
-            damage::compute_raw_incremental_damage_from_scene_phys(
-                scene_phys,
-                frame.viewport.clear,
-                frame.dest_physical,
-                batch,
-                &target_res.backdrop,
-                host_textures,
-                &retained.slot_revisions,
-                None,
+    let held = target_res.cache.dest.as_ref().filter(|held| {
+        dest_usable
+            && continues(
+                &held.cursor,
+                SurfaceKind::Dest,
+                frame,
+                core.resource_version(),
+                target_res.cache.lineage,
             )
-        })
-    } else {
-        damage::compute_raw_incremental_damage(
+    });
+    held.and_then(|held| {
+        damage::delta_since(
+            &held.cursor,
             scene,
-            retained.key.scene.stream,
-            retained.key.scene.damage_rev,
             frame.viewport,
             frame.dest_physical,
             batch,
             &target_res.backdrop,
             host_textures,
-            &retained.slot_revisions,
         )
-    };
-    delta.map_or(RetainedBase::None, |delta| RetainedBase::Frame { delta })
+    })
+    .map_or(RetainedBase::None, |delta| RetainedBase::Frame { delta })
 }
 
 /// Everything the choice between painting onto the target and painting into
@@ -1646,8 +1664,8 @@ struct RoutingFacts {
     uncacheable: bool,
     /// See [`DIRECT_STREAK_THRESHOLD`].
     streaming: bool,
-    /// The caller tracks no target damage and the dest needs only a small
-    /// repaint: cheaper than a whole frame onto the target.
+    /// Nothing is known of what the target holds and the dest needs only a
+    /// small repaint: cheaper than a whole frame onto the target.
     small_retained_repaint: bool,
 }
 
@@ -1744,90 +1762,74 @@ fn prepare_dest(
     })
 }
 
-/// The rect a frame painted straight onto its target may be scissored to.
-fn direct_damage(
-    frame: &FrameParams,
-    traits: &BatchTraits,
-    backdrop: &BackdropPipelineTarget,
-    query: DamageQuery<'_>,
-) -> Option<PhysicalRect> {
-    let requested = frame.options.damage?;
-    let clamped = intersect_physical(requested, damage::full_rect(frame.dest_physical));
-    if query.validated(requested) {
-        return (requested == clamped
-            && damage::fits_partial_damage_area(clamped, frame.dest_physical))
-        .then_some(clamped);
-    }
-    damage::resolve_active_damage(
-        Some(requested),
-        traits,
-        backdrop,
-        frame.dest_physical,
-        frame.viewport.clear,
-    )
-    // The caller recorded `requested` as what this frame changes on its
-    // target before painting. Damage that spread through a backdrop past it
-    // cannot be honoured, so the frame repaints in full and says so.
-    .filter(|&spread| contains_physical(clamped, spread))
+/// The part of the target known to differ from this frame, and what it
+/// takes to repaint that alone.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct TargetDelta {
+    /// What differs, within the dest.
+    known: PhysicalRect,
+    /// `known` once it has passed the commands and spread through the
+    /// backdrops, when the result is small enough to repaint alone.
+    spread: Option<PhysicalRect>,
 }
 
-/// The rects a retained frame repaints in the dest and then blits onto its
-/// target, given the frame the dest already holds.
-fn retained_damage(
-    frame: &FrameParams,
-    traits: &BatchTraits,
-    backdrop: &BackdropPipelineTarget,
-    base: RetainedBase,
-    query: DamageQuery<'_>,
-) -> (Option<PhysicalRect>, Option<PhysicalRect>) {
-    let Some(delta) = base.delta() else {
-        return (None, None);
-    };
-    let Some(requested) = frame.options.damage else {
-        // The target is repainted whole; only the dest is spared.
-        return (base.small_delta(frame.dest_physical), None);
-    };
-    let clamped = intersect_physical(requested, damage::full_rect(frame.dest_physical));
-    if damage::is_empty_rect(delta) {
-        // The dest already shows this frame. The target does not: what the
-        // caller asks for still has to pass the commands and spread through
-        // the backdrops before it is repainted and blitted alone.
-        let dest_damage = if query.validated(requested) {
-            (requested == clamped && damage::fits_partial_damage_area(clamped, frame.dest_physical))
-                .then_some(clamped)
-        } else {
-            damage::resolve_active_damage(
-                Some(requested),
+impl TargetDelta {
+    fn new(
+        frame: &FrameParams,
+        traits: &BatchTraits,
+        backdrop: &BackdropPipelineTarget,
+        requested: PhysicalRect,
+    ) -> Self {
+        Self {
+            known: intersect_physical(requested, damage::full_rect(frame.dest_physical)),
+            spread: damage::resolve_active_damage(
+                requested,
                 traits,
                 backdrop,
                 frame.dest_physical,
                 frame.viewport.clear,
-            )
-        };
-        let blit_damage = dest_damage.filter(|&dest| contains_physical(clamped, dest));
-        return (dest_damage, blit_damage);
+            ),
+        }
     }
-    // `delta` already passed the commands and spread through the backdrops
-    // when it was worked out.
+
+    /// The rect the target may be confined to. A caller that names the rect
+    /// itself presents with it, so damage that spread through a backdrop
+    /// past it cannot be honoured: the frame writes the whole target and
+    /// says so. A rect worked out from the target's cursor has spread
+    /// already and stays where it is.
+    fn confined(self) -> Option<PhysicalRect> {
+        self.spread
+            .filter(|&spread| contains_physical(self.known, spread))
+    }
+}
+
+/// The rects a retained frame repaints in the dest and then blits onto its
+/// target: what the dest lacks, and what the target does.
+fn retained_damage(
+    frame: &FrameParams,
+    base: RetainedBase,
+    target: Option<TargetDelta>,
+) -> (Option<PhysicalRect>, Option<PhysicalRect>) {
+    let Some(delta) = base.delta() else {
+        return (None, None);
+    };
+    let Some(target) = target else {
+        // The target is written whole; only the dest is spared.
+        return (base.small_delta(frame.dest_physical), None);
+    };
+    if damage::is_empty_rect(delta) {
+        // The dest already shows this frame and the target does not. An
+        // empty repaint cannot be encoded, so the dest repaints what the
+        // target takes.
+        return (target.spread, target.confined());
+    }
+    // A target holds a frame no newer than the dest's, so what it lacks
+    // covers what the dest does. A caller's own rect that does not is not
+    // trusted with a partial blit.
     let dest_damage = base.small_delta(frame.dest_physical);
-    let blit_damage = dest_damage
-        .filter(|&dest| contains_physical(clamped, dest))
-        .and_then(|dest| {
-            if contains_physical(dest, clamped) {
-                Some(dest)
-            } else {
-                damage::propagate_backdrop_damage(
-                    union_physical(dest, requested),
-                    traits,
-                    backdrop,
-                    frame.dest_physical,
-                )
-                .filter(|&blit| {
-                    damage::fits_partial_damage_area(blit, frame.dest_physical)
-                        && contains_physical(clamped, blit)
-                })
-            }
-        });
+    let blit_damage = target
+        .confined()
+        .filter(|_| dest_damage.is_some_and(|dest| contains_physical(target.known, dest)));
     (dest_damage, blit_damage)
 }
 
@@ -1922,31 +1924,23 @@ pub(super) fn plan_frame_execution(
     host_textures: Option<&HostTextureRegistry>,
     target: &wgpu::TextureView,
     frame: &FrameParams,
+    held: Option<&SurfaceCursor>,
     reused: bool,
     gpu_work: &GpuWorkSink,
 ) -> Result<FrameExecutionPlan, ScenePaintError> {
     let streaming = target_res.cache.note_encoded_frame(&frame.key) >= DIRECT_STREAK_THRESHOLD;
-    let cached_damage = target_res.cache.cached_frame_damage.take();
 
     let batch = active_batch_view(core, target_res.cache.prepared_batch.as_ref(), reused);
     let traits = batch.traits;
-    let resource_version = core.resource_version();
-    let query = DamageQuery::new(
-        cached_damage.as_ref(),
-        frame,
-        reused,
-        resource_version,
-        host_textures,
-    );
-    let base = retained_base(
+    let base = retained_base(core, target_res, scene, host_textures, frame, batch);
+    let requested = target_request(
         core,
         target_res,
         scene,
         host_textures,
         frame,
-        batch,
-        query,
-        resource_version,
+        held,
+        Some(batch),
     );
 
     let target_format = __framework::format_to_wgpu(core.presentation.target_format);
@@ -1969,7 +1963,7 @@ pub(super) fn plan_frame_execution(
             && target_extent.height == frame.dest_physical[1],
         uncacheable: traits.has_external_pixels || frame.gpu_motion_live,
         streaming,
-        small_retained_repaint: frame.options.damage.is_none()
+        small_retained_repaint: requested.is_none()
             && base.small_delta(frame.dest_physical).is_some(),
     });
 
@@ -1984,14 +1978,11 @@ pub(super) fn plan_frame_execution(
         gpu_work,
     )?;
 
+    let target_delta =
+        requested.map(|requested| TargetDelta::new(frame, traits, &target_res.backdrop, requested));
     let (dest_damage, blit_damage) = match routing {
-        SurfaceRouting::Direct => (
-            direct_damage(frame, traits, &target_res.backdrop, query),
-            None,
-        ),
-        SurfaceRouting::Retained => {
-            retained_damage(frame, traits, &target_res.backdrop, base, query)
-        }
+        SurfaceRouting::Direct => (target_delta.and_then(TargetDelta::confined), None),
+        SurfaceRouting::Retained => retained_damage(frame, base, target_delta),
     };
     let (base_clear, clear_rect_color) = choose_base_clear(
         frame,
@@ -2008,6 +1999,7 @@ pub(super) fn plan_frame_execution(
         prefix,
         dest_damage,
         blit_damage,
+        target_known: requested.is_some(),
         base_clear,
         clear_rect_color,
         dest_passes: DestPassCounts::default(),
@@ -2190,19 +2182,22 @@ pub(super) fn encode_frame(
 }
 
 /// Stage 4: trim idle per-frame caches, publish GPU diagnostics/timings, and
-/// commit the rendered frame keys and prepared batch into [`TargetFrameCache`].
+/// commit the prepared batch and what the dest now holds into
+/// [`TargetFrameCache`]. Returns what the target was left showing, for the
+/// next frame painted onto the same pixels; `slot_revisions` is where every
+/// host texture slot stood before this frame sampled any.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn commit_frame_cache(
     core: &mut PainterCore,
     target_res: &mut TargetResources,
-    host_textures: Option<&HostTextureRegistry>,
     frame: &FrameParams,
     prepared: PreparedFrameBatch,
     resolved: ResolvedCustomNodes,
     plan: FrameExecutionPlan,
+    slot_revisions: HashMap<TextureSlotName, u64>,
     encode_duration: Duration,
     gpu_work: &GpuWorkSink,
-) {
+) -> Option<SurfaceCursor> {
     core.backdrop
         .finish_frame(&mut target_res.backdrop, &core.device, Some(gpu_work));
     if !prepared.reused {
@@ -2222,13 +2217,6 @@ pub(super) fn commit_frame_cache(
         submit: Duration::ZERO,
     });
     core.last_dest_pass_counts = Some(plan.dest_passes);
-    // Host-driven or GPU-animated pixels can change while the scene
-    // stands still, and `Direct` frames do not paint `dest.color`, so
-    // only stationary `Retained` frames may reuse the cached dest.
-    target_res.cache.painted = (plan.routing == SurfaceRouting::Retained
-        && !plan.has_external_pixels
-        && !frame.gpu_motion_live)
-        .then_some(frame.key);
     // Read after the build: placing this batch's glyphs may have moved it.
     let resource_version = core.resource_version();
     if !prepared.reused && resolved.cacheable {
@@ -2259,33 +2247,27 @@ pub(super) fn commit_frame_cache(
         slot.opaque_cover_quad = scratch.opaque_cover_quad;
         std::mem::swap(&mut slot.traits, &mut scratch.traits);
     }
-    if plan.routing == SurfaceRouting::Retained && !frame.gpu_motion_live {
-        // A batch that was kept moved into the cache, traits and all; one
-        // that was not is still in the scratch it was built in.
-        let painted_batch = if prepared.reused || resolved.cacheable {
-            target_res
-                .cache
-                .prepared_batch
-                .as_ref()
-                .map(PreparedBatch::view)
-        } else {
-            Some(active_batch_view(core, None, false))
-        };
-        let mut slot_revisions = target_res
-            .cache
-            .retained_dest
-            .take()
-            .map(|state| state.slot_revisions)
-            .unwrap_or_default();
-        damage::snapshot_host_texture_revisions(painted_batch, host_textures, &mut slot_revisions);
-        target_res.cache.retained_dest = Some(RetainedDestState {
-            key: frame.key,
+    // Pixels the GPU moves between frames are described by no cursor: what
+    // comes after them is not their damage away.
+    let cursor = (!frame.gpu_motion_live).then(|| {
+        SurfaceCursor::new(
+            frame.key,
             resource_version,
             slot_revisions,
+            target_res.cache.lineage,
+            frame.presentation_parameters,
+        )
+    });
+    // A `Direct` frame does not paint `dest.color`, which is then a frame
+    // behind the target.
+    target_res.cache.dest = cursor
+        .clone()
+        .filter(|_| plan.routing == SurfaceRouting::Retained)
+        .map(|cursor| DestHeld {
+            cursor,
+            scene_alone: !plan.has_external_pixels,
         });
-    } else {
-        target_res.cache.retained_dest = None;
-    }
+    cursor
 }
 
 fn active_batch_view<'a>(
@@ -2456,7 +2438,7 @@ mod tests {
         assert!(
             cache
                 .last_encoded_key
-                .is_some_and(|last| last.same_revision(&key(2, None)))
+                .is_some_and(|last| last.same_content(&key(2, None)))
         );
     }
 
@@ -2476,6 +2458,177 @@ mod tests {
         };
         assert_eq!(whole.delta(), Some(damage::full_rect(DEST)));
         assert_eq!(whole.small_delta(DEST), None);
+    }
+
+    const RESOURCES: ResourceVersion = ResourceVersion {
+        image: 0,
+        text_placement: 0,
+    };
+
+    fn cursor_of(frame: &FrameParams, lineage: u64) -> SurfaceCursor {
+        SurfaceCursor::new(
+            frame.key,
+            RESOURCES,
+            HashMap::new(),
+            lineage,
+            frame.presentation_parameters,
+        )
+    }
+
+    #[test]
+    fn kept_pixels_are_no_base_while_the_gpu_moves_them_or_the_scene_is_inset() {
+        let still = frame(true);
+        let cursor = cursor_of(&still, 5);
+        let mut moving = frame(true);
+        moving.gpu_motion_live = true;
+        let mut inset = frame(true);
+        inset.blit_origin = [4.0, 0.0];
+        for kind in [SurfaceKind::Dest, SurfaceKind::Target] {
+            assert!(continues(&cursor, kind, &still, RESOURCES, 5));
+            // Something cut the target's pixel lineage since.
+            assert!(!continues(&cursor, kind, &still, RESOURCES, 6));
+            assert!(!continues(&cursor, kind, &moving, RESOURCES, 5));
+            assert!(!continues(&cursor, kind, &inset, RESOURCES, 5));
+        }
+    }
+
+    #[test]
+    fn invalidated_pixels_end_every_cursor_of_the_target() {
+        let mut cache = TargetFrameCache::default();
+        let other = TargetFrameCache::default();
+        assert_ne!(cache.lineage, other.lineage);
+
+        let frame = frame(true);
+        let cursor = cursor_of(&frame, cache.lineage);
+        cache.dest = Some(DestHeld {
+            cursor: cursor.clone(),
+            scene_alone: true,
+        });
+        assert!(continues(
+            &cursor,
+            SurfaceKind::Target,
+            &frame,
+            RESOURCES,
+            cache.lineage
+        ));
+        cache.invalidate_pixels();
+        assert!(cache.dest.is_none());
+        assert!(!continues(
+            &cursor,
+            SurfaceKind::Target,
+            &frame,
+            RESOURCES,
+            cache.lineage
+        ));
+    }
+
+    #[test]
+    fn a_retained_frame_repaints_what_the_dest_lacks_and_blits_what_the_target_does() {
+        let frame = frame(true);
+        let small = rect(10, 10, 20, 20);
+        let wider = rect(0, 0, 100, 100);
+        let whole = damage::full_rect(DEST);
+        let lacks = |known, spread| Some(TargetDelta { known, spread });
+        let dest_lacks = |delta| RetainedBase::Frame { delta };
+
+        // No frame in the dest to repaint onto: everything is written.
+        for base in [RetainedBase::None, RetainedBase::Prefix(2)] {
+            assert_eq!(
+                retained_damage(&frame, base, lacks(wider, Some(wider))),
+                (None, None)
+            );
+        }
+        // Nothing known of the target: only the dest is spared.
+        assert_eq!(
+            retained_damage(&frame, dest_lacks(small), None),
+            (Some(small), None)
+        );
+        assert_eq!(
+            retained_damage(&frame, dest_lacks(whole), None),
+            (None, None)
+        );
+        // A target some frames behind the dest takes more than the dest
+        // repaints.
+        assert_eq!(
+            retained_damage(&frame, dest_lacks(small), lacks(wider, Some(wider))),
+            (Some(small), Some(wider))
+        );
+        // The dest already shows the frame: it repaints what the target
+        // takes, as an empty repaint is none.
+        assert_eq!(
+            retained_damage(
+                &frame,
+                dest_lacks(damage::EMPTY_RECT),
+                lacks(wider, Some(wider))
+            ),
+            (Some(wider), Some(wider))
+        );
+        // A rect a caller named, which a backdrop spread past: the target
+        // is written whole.
+        assert_eq!(
+            retained_damage(
+                &frame,
+                dest_lacks(damage::EMPTY_RECT),
+                lacks(small, Some(wider))
+            ),
+            (Some(wider), None)
+        );
+        assert_eq!(
+            retained_damage(&frame, dest_lacks(small), lacks(small, Some(wider))),
+            (Some(small), None)
+        );
+        // A rect that does not cover what the dest repaints is not trusted.
+        assert_eq!(
+            retained_damage(&frame, dest_lacks(wider), lacks(small, Some(small))),
+            (Some(wider), None)
+        );
+        // What the target lacks cannot be repainted alone.
+        assert_eq!(
+            retained_damage(&frame, dest_lacks(small), lacks(wider, None)),
+            (Some(small), None)
+        );
+        assert_eq!(
+            retained_damage(&frame, dest_lacks(damage::EMPTY_RECT), lacks(wider, None)),
+            (None, None)
+        );
+    }
+
+    #[test]
+    fn a_plan_reports_the_part_of_the_target_it_wrote() {
+        let small = rect(10, 10, 20, 20);
+        let wider = rect(0, 0, 100, 100);
+        let plan = |routing, dest_damage, blit_damage, target_known| FrameExecutionPlan {
+            routing,
+            has_external_pixels: false,
+            prefix: PrefixUse::Paint,
+            dest_damage,
+            blit_damage,
+            target_known,
+            base_clear: None,
+            clear_rect_color: None,
+            dest_passes: DestPassCounts::default(),
+        };
+        // Painted straight onto the target, the repaint is what was written.
+        let direct = plan(SurfaceRouting::Direct, Some(small), None, true);
+        assert_eq!(direct.target_damage(), Some(small));
+        assert!(direct.outcome().used_partial_damage && direct.outcome().used_direct_routing);
+        // Through the dest, the blit is.
+        let retained = plan(SurfaceRouting::Retained, Some(small), Some(wider), true);
+        assert_eq!(retained.target_damage(), Some(wider));
+        assert!(retained.outcome().used_partial_damage);
+        let whole_blit = plan(SurfaceRouting::Retained, Some(small), None, true);
+        assert_eq!(whole_blit.target_damage(), None);
+        assert!(!whole_blit.outcome().used_partial_damage);
+        // With nothing known of the target it is written whole; the frame
+        // is still partial for what it spared the dest.
+        let unknown = plan(SurfaceRouting::Retained, Some(small), None, false);
+        assert_eq!(unknown.target_damage(), None);
+        assert!(unknown.outcome().used_partial_damage);
+        assert!(
+            !plan(SurfaceRouting::Retained, None, None, false)
+                .outcome()
+                .used_partial_damage
+        );
     }
 
     fn base_clear(

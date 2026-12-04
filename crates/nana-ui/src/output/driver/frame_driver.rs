@@ -14,7 +14,7 @@ use super::super::{
     ExternalSurfaceError, OutputPlan,
 };
 use crate::GpuWorkObservation;
-use crate::scene_paint::SubpixelOrder;
+use crate::scene_paint::{SubpixelOrder, SurfaceCursor, TargetPainted};
 use crate::{
     AlphaEncoding, HostTextureRegistry, RenderTargetId, SceneGpuRendererRegistry,
     ScenePaintViewport, ScenePresentationParameters, ScenePresentationProfile, SceneWgpuPainter,
@@ -62,7 +62,7 @@ impl PresentationPainters for Option<SceneWgpuPainter> {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub(crate) struct DirectPresentation {
     pub id: RenderTargetId,
     pub profile: ScenePresentationProfile,
@@ -70,7 +70,10 @@ pub(crate) struct DirectPresentation {
     pub alpha: AlphaEncoding,
     pub text_aa: Option<SubpixelOrder>,
     pub parameters: ScenePresentationParameters,
-    pub damage: Option<crate::PhysicalRect>,
+    /// What the target still shows, when it kept its pixels from an earlier
+    /// direct frame: the cursor that frame's [`RecordedPresentation::painted`]
+    /// carried. The painter then writes only what has changed since.
+    pub held: Option<SurfaceCursor>,
 }
 
 /// Explicit inputs contributing to a retained presentation's host revision.
@@ -182,8 +185,8 @@ pub(crate) struct RecordedPresentation {
     pub retained: Option<RecordedRetained>,
     pub retained_error: Option<ExternalSurfaceError>,
     pub direct_ui: bool,
-    pub used_partial_damage: bool,
-    pub used_cached_dest: bool,
+    /// What the direct paint left on its target; empty when there was none.
+    pub painted: TargetPainted,
     pub shared: bool,
     pub gpu_work: Option<GpuWorkObservation>,
 }
@@ -277,8 +280,7 @@ impl PresentationFrameDriver {
             retained: None,
             retained_error: None,
             direct_ui: false,
-            used_partial_damage: false,
-            used_cached_dest: false,
+            painted: TargetPainted::default(),
             shared: prepared.route == PresentationRoute::Shared,
             gpu_work: None,
         };
@@ -286,8 +288,8 @@ impl PresentationFrameDriver {
             prepared.route,
             PresentationRoute::Direct | PresentationRoute::Separate
         ) {
-            let (outcome, work) = Self::encode_direct(
-                prepared.direct.expect("direct route has a target"),
+            let (painted, work) = Self::encode_direct(
+                prepared.direct.as_ref().expect("direct route has a target"),
                 scene,
                 frame,
                 gpu,
@@ -298,8 +300,7 @@ impl PresentationFrameDriver {
                 fetch_host.clone(),
             )?;
             recorded.direct_ui = true;
-            recorded.used_partial_damage = outcome.used_partial_damage;
-            recorded.used_cached_dest = outcome.used_cached_dest;
+            recorded.painted = painted;
             accumulate_gpu_work(&mut recorded.gpu_work, work);
         }
         if let Some((plan, request)) = prepared.retained {
@@ -334,8 +335,11 @@ impl PresentationFrameDriver {
                     recorded.retained_error = Some(error);
                     recorded.shared = false;
                     if !recorded.direct_ui {
-                        let (outcome, work) = Self::encode_direct(
-                            prepared.direct.expect("presenter has a direct fallback"),
+                        let (painted, work) = Self::encode_direct(
+                            prepared
+                                .direct
+                                .as_ref()
+                                .expect("presenter has a direct fallback"),
                             scene,
                             frame,
                             gpu,
@@ -346,8 +350,7 @@ impl PresentationFrameDriver {
                             fetch_host,
                         )?;
                         recorded.direct_ui = true;
-                        recorded.used_partial_damage = outcome.used_partial_damage;
-                        recorded.used_cached_dest = outcome.used_cached_dest;
+                        recorded.painted = painted;
                         accumulate_gpu_work(&mut recorded.gpu_work, work);
                     }
                 }
@@ -383,7 +386,7 @@ impl PresentationFrameDriver {
 
     #[allow(clippy::too_many_arguments)]
     fn encode_direct(
-        direct: DirectPresentation,
+        direct: &DirectPresentation,
         scene: &UiScene,
         frame: &mut FrameContext,
         gpu: &GpuContext,
@@ -392,22 +395,23 @@ impl PresentationFrameDriver {
         textures: Option<&HostTextureRegistry>,
         renderers: Option<&SceneGpuRendererRegistry>,
         fetch_host: Option<SharedFetchHost>,
-    ) -> Result<(crate::PaintOutcome, Option<GpuWorkObservation>), ExternalSurfaceError> {
+    ) -> Result<(TargetPainted, Option<GpuWorkObservation>), ExternalSurfaceError> {
         let painter = painters.try_painter(gpu, direct.profile)?;
         painter.set_resource_fetch_host(fetch_host);
-        let outcome = painter.paint(
+        let (_, painted) = painter.paint_onto(
             crate::PaintRequest::new(scene, frame, target, direct.viewport)
                 .target_id(direct.id)
                 .options(crate::scene_paint::ScenePaintOptions {
                     alpha: direct.alpha,
                     text_aa: direct.text_aa,
-                    damage: direct.damage,
+                    damage: None,
                     presentation: direct.parameters,
                 })
                 .maybe_host_textures(textures)
                 .maybe_gpu_renderers(renderers),
+            direct.held.as_ref(),
         )?;
-        Ok((outcome, painter.last_gpu_work()))
+        Ok((painted, painter.last_gpu_work()))
     }
 
     /// Only the frame that actually encoded a reservation can publish it.

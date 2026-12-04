@@ -16701,22 +16701,24 @@ fn partial_damage_incremental_paint_matches_full_frame_with_ui_overlays() {
 
     // Frame 1: full frame
     let mut enc = device.create_command_encoder(&Default::default());
-    let out1 = painter
-        .paint_encoder(
+    let (out1, painted1) = painter
+        .paint_encoder_onto(
             &scene,
             &mut enc,
             &target_view,
             viewport,
+            super::ScenePaintOptions::default(),
             Some(&registry),
+            None,
             None,
         )
         .unwrap();
     assert!(!out1.used_partial_damage);
+    assert!(painted1.damage.is_none());
     queue.submit([enc.finish()]);
-    let mut slot_revs = std::collections::HashMap::new();
-    registry.snapshot_damage_revisions(&mut slot_revs);
 
-    // Frame 2: partial damage A ∪ B
+    // Frame 2: partial damage A ∪ B, worked out from what frame 1 left on
+    // the target.
     host_tex.replace_texture(&crate::test_gpu::wrap_view(
         &tex_b.create_view(&Default::default()),
     ));
@@ -16728,32 +16730,23 @@ fn partial_damage_incremental_paint_matches_full_frame_with_ui_overlays() {
         crate::HostTextureAlphaMode::Premultiplied,
         Some(crate::gpu_view::union_physical(rect_a, rect_b)),
     );
-    let dmg2 = painter
-        .host_texture_damage_for_cached_scene(
-            None,
-            &scene,
-            viewport,
-            painter.presentation(),
-            Some(&registry),
-            &mut slot_revs,
-        )
-        .expect("cached scene damage");
     let mut enc = device.create_command_encoder(&Default::default());
-    let out2 = painter
-        .paint_encoder_with_options(
+    let (out2, painted2) = painter
+        .paint_encoder_onto(
             &scene,
             &mut enc,
             &target_view,
             viewport,
-            super::ScenePaintOptions {
-                damage: Some(dmg2),
-                ..Default::default()
-            },
+            super::ScenePaintOptions::default(),
             Some(&registry),
             None,
+            painted1.cursor.as_ref(),
         )
         .unwrap();
     assert!(out2.used_partial_damage);
+    painted2
+        .damage
+        .expect("frame 2 writes only the slot damage");
     queue.submit([enc.finish()]);
 
     // Frame 3: partial damage B ∪ C
@@ -16768,32 +16761,23 @@ fn partial_damage_incremental_paint_matches_full_frame_with_ui_overlays() {
         crate::HostTextureAlphaMode::Premultiplied,
         Some(crate::gpu_view::union_physical(rect_b, rect_c)),
     );
-    let dmg3 = painter
-        .host_texture_damage_for_cached_scene(
-            None,
-            &scene,
-            viewport,
-            painter.presentation(),
-            Some(&registry),
-            &mut slot_revs,
-        )
-        .expect("cached scene damage");
     let mut enc = device.create_command_encoder(&Default::default());
-    let out3 = painter
-        .paint_encoder_with_options(
+    let (out3, painted3) = painter
+        .paint_encoder_onto(
             &scene,
             &mut enc,
             &target_view,
             viewport,
-            super::ScenePaintOptions {
-                damage: Some(dmg3),
-                ..Default::default()
-            },
+            super::ScenePaintOptions::default(),
             Some(&registry),
             None,
+            painted2.cursor.as_ref(),
         )
         .unwrap();
     assert!(out3.used_partial_damage);
+    painted3
+        .damage
+        .expect("frame 3 writes only the slot damage");
     let partial_pixels = readback_rgba(&device, &queue, enc, &target_tex, 64, 64);
 
     // Reference: fresh full-frame render of Frame 3
@@ -17082,8 +17066,8 @@ fn retained_gamma_partial_damage_with_rounded_clip_and_groups_matches_full_frame
 
     // Frame 1: full Retained Gamma frame.
     let mut enc = device.create_command_encoder(&Default::default());
-    let out1 = painter
-        .paint_encoder_with_options(
+    let (out1, painted1) = painter
+        .paint_encoder_onto(
             &scene,
             &mut enc,
             &target_view,
@@ -17091,12 +17075,12 @@ fn retained_gamma_partial_damage_with_rounded_clip_and_groups_matches_full_frame
             gamma_opts(None),
             Some(&registry),
             None,
+            None,
         )
         .unwrap();
     assert!(!out1.used_partial_damage);
+    assert!(painted1.damage.is_none());
     queue.submit([enc.finish()]);
-    let mut slot_revs = std::collections::HashMap::new();
-    registry.snapshot_damage_revisions(&mut slot_revs);
 
     // Frame 2: interior damage (should use SimpleReplace inside fragment_clip_interior and skip disjoint_group + corner_group + backdrop).
     host_tex.replace_texture(&crate::test_gpu::wrap_view(
@@ -17110,29 +17094,23 @@ fn retained_gamma_partial_damage_with_rounded_clip_and_groups_matches_full_frame
         crate::HostTextureAlphaMode::Premultiplied,
         Some(crate::gpu_view::union_physical(interior_a, interior_b)),
     );
-    let dmg2 = painter
-        .host_texture_damage_for_cached_scene(
-            None,
-            &scene,
-            viewport,
-            painter.presentation(),
-            Some(&registry),
-            &mut slot_revs,
-        )
-        .expect("interior cached scene damage");
     let mut enc = device.create_command_encoder(&Default::default());
-    let out2 = painter
-        .paint_encoder_with_options(
+    let (out2, painted2) = painter
+        .paint_encoder_onto(
             &scene,
             &mut enc,
             &target_view,
             viewport,
-            gamma_opts(Some(dmg2)),
+            gamma_opts(None),
             Some(&registry),
             None,
+            painted1.cursor.as_ref(),
         )
         .unwrap();
     assert!(out2.used_partial_damage);
+    painted2
+        .damage
+        .expect("interior damage confines the target");
     assert_eq!(
         painter.last_gpu_work().unwrap().gpu_upload_bytes,
         0,
@@ -17152,29 +17130,21 @@ fn retained_gamma_partial_damage_with_rounded_clip_and_groups_matches_full_frame
         crate::HostTextureAlphaMode::Premultiplied,
         Some(corner_c),
     );
-    let dmg3 = painter
-        .host_texture_damage_for_cached_scene(
-            None,
-            &scene,
-            viewport,
-            painter.presentation(),
-            Some(&registry),
-            &mut slot_revs,
-        )
-        .expect("corner cached scene damage");
     let mut enc = device.create_command_encoder(&Default::default());
-    let out3 = painter
-        .paint_encoder_with_options(
+    let (out3, painted3) = painter
+        .paint_encoder_onto(
             &scene,
             &mut enc,
             &target_view,
             viewport,
-            gamma_opts(Some(dmg3)),
+            gamma_opts(None),
             Some(&registry),
             None,
+            painted2.cursor.as_ref(),
         )
         .unwrap();
     assert!(out3.used_partial_damage);
+    painted3.damage.expect("corner damage confines the target");
     let partial_pixels = readback_rgba(&device, &queue, enc, &target_tex, 64, 64);
 
     // Reference full-frame Gamma render of Frame 3.
@@ -18653,8 +18623,8 @@ fn ui_partial_damage_direct_with_preserved_target_matches_full_frame() {
 
     // Frame 1: Direct full render into preserved target_tex.
     let mut enc = device.create_command_encoder(&Default::default());
-    let out1 = painter
-        .paint_encoder_with_options(
+    let (out1, painted1) = painter
+        .paint_encoder_onto(
             &scene,
             &mut enc,
             &target_view,
@@ -18662,48 +18632,38 @@ fn ui_partial_damage_direct_with_preserved_target_matches_full_frame() {
             opts(None),
             Some(&registry),
             None,
+            None,
         )
         .unwrap();
     assert_eq!(painter.core.last_dest_pass_counts.unwrap().blit, 0);
     assert!(out1.used_direct_routing);
     assert!(!out1.used_partial_damage);
+    assert!(painted1.damage.is_none());
     let px1 = readback_rgba(&device, &queue, enc, &target_tex, 128, 96);
     assert_eq!(px1, render_ref(&scene));
 
-    let mut last_scene_rev = scene.damage_revision();
-    let mut slot_revs = std::collections::HashMap::new();
-    registry.snapshot_damage_revisions(&mut slot_revs);
-
-    // Frame 2: UI card mutation only -> frame_damage_for_scene returns exact UI rect -> Direct partial!
+    // Frame 2: UI card mutation only -> the held cursor confines the paint
+    // to the UI rect -> Direct partial!
     scene.apply_delta([card_a(48.0, 12.0, [0.95, 0.55, 0.15, 1.0])], []);
-    let dmg2 = painter
-        .frame_damage_for_scene(
-            None,
-            &scene,
-            viewport,
-            painter.presentation(),
-            Some(&registry),
-            last_scene_rev,
-            &slot_revs,
-        )
-        .expect("UI mutation should yield partial frame damage");
-    last_scene_rev = scene.damage_revision();
-    registry.snapshot_damage_revisions(&mut slot_revs);
     let mut enc = device.create_command_encoder(&Default::default());
-    let out2 = painter
-        .paint_encoder_with_options(
+    let (out2, painted2) = painter
+        .paint_encoder_onto(
             &scene,
             &mut enc,
             &target_view,
             viewport,
-            opts(Some(dmg2)),
+            opts(None),
             Some(&registry),
             None,
+            painted1.cursor.as_ref(),
         )
         .unwrap();
     assert_eq!(painter.core.last_dest_pass_counts.unwrap().blit, 0);
     assert!(out2.used_direct_routing);
     assert!(out2.used_partial_damage);
+    painted2
+        .damage
+        .expect("UI mutation should yield partial frame damage");
     let px2 = readback_rgba(&device, &queue, enc, &target_tex, 128, 96);
     assert_eq!(px2, render_ref(&scene));
 
@@ -18720,32 +18680,25 @@ fn ui_partial_damage_direct_with_preserved_target_matches_full_frame() {
         crate::HostTextureAlphaMode::Premultiplied,
         Some(host_patch),
     );
-    let dmg3 = painter
-        .frame_damage_for_scene(
-            None,
-            &scene,
-            viewport,
-            painter.presentation(),
-            Some(&registry),
-            last_scene_rev,
-            &slot_revs,
-        )
-        .expect("combined UI + HostTexture delta should yield partial damage");
     let mut enc = device.create_command_encoder(&Default::default());
-    let out3 = painter
-        .paint_encoder_with_options(
+    let (out3, painted3) = painter
+        .paint_encoder_onto(
             &scene,
             &mut enc,
             &target_view,
             viewport,
-            opts(Some(dmg3)),
+            opts(None),
             Some(&registry),
             None,
+            painted2.cursor.as_ref(),
         )
         .unwrap();
     assert_eq!(painter.core.last_dest_pass_counts.unwrap().blit, 0);
     assert!(out3.used_direct_routing);
     assert!(out3.used_partial_damage);
+    painted3
+        .damage
+        .expect("combined UI + HostTexture delta should yield partial damage");
     let px3 = readback_rgba(&device, &queue, enc, &target_tex, 128, 96);
     assert_eq!(px3, render_ref(&scene));
 }
@@ -19115,8 +19068,8 @@ fn shared_host_texture_slot_updates_both_nodes_in_partial_damage() {
 
     // Frame 1: full render.
     let mut enc = device.create_command_encoder(&Default::default());
-    painter
-        .paint_encoder_with_options(
+    let (_, painted1) = painter
+        .paint_encoder_onto(
             &scene,
             &mut enc,
             &target_view,
@@ -19124,13 +19077,10 @@ fn shared_host_texture_slot_updates_both_nodes_in_partial_damage() {
             opts(None),
             Some(&registry),
             None,
+            None,
         )
         .unwrap();
     let _ = readback_rgba(&device, &queue, enc, &target_tex, 128, 128);
-
-    let last_scene_rev = scene.damage_revision();
-    let mut slot_revs = std::collections::HashMap::new();
-    registry.snapshot_damage_revisions(&mut slot_revs);
 
     // Frame 2: update shared slot with small patch -> damage must span BOTH nodes!
     host_tex.replace_texture(&crate::test_gpu::wrap_view(
@@ -19144,33 +19094,25 @@ fn shared_host_texture_slot_updates_both_nodes_in_partial_damage() {
         crate::HostTextureAlphaMode::Premultiplied,
         Some(patch),
     );
-    let dmg = painter
-        .frame_damage_for_scene(
-            None,
-            &scene,
-            viewport,
-            painter.presentation(),
-            Some(&registry),
-            last_scene_rev,
-            &slot_revs,
-        )
-        .expect("shared slot update should return union damage covering both nodes");
-    // Must include node 1's mapped patch (12..24, 12..24) AND node 2's mapped patch (80..92, 80..92).
-    assert!(dmg.x <= 12 && dmg.x + dmg.width >= 92, "dmg={dmg:?}");
-    assert!(dmg.y <= 12 && dmg.y + dmg.height >= 92, "dmg={dmg:?}");
-
     let mut enc = device.create_command_encoder(&Default::default());
-    let out2 = painter
-        .paint_encoder_with_options(
+    let (out2, painted2) = painter
+        .paint_encoder_onto(
             &scene,
             &mut enc,
             &target_view,
             viewport,
-            opts(Some(dmg)),
+            opts(None),
             Some(&registry),
             None,
+            painted1.cursor.as_ref(),
         )
         .unwrap();
+    let dmg = painted2
+        .damage
+        .expect("shared slot update should write the union damage covering both nodes");
+    // Must include node 1's mapped patch (12..24, 12..24) AND node 2's mapped patch (80..92, 80..92).
+    assert!(dmg.x <= 12 && dmg.x + dmg.width >= 92, "dmg={dmg:?}");
+    assert!(dmg.y <= 12 && dmg.y + dmg.height >= 92, "dmg={dmg:?}");
     assert!(out2.used_partial_damage);
     let partial_px = readback_rgba(&device, &queue, enc, &target_tex, 128, 128);
 
@@ -19241,9 +19183,9 @@ fn preserved_target_fails_closed_when_frame_n_backdrop_expands_past_options_dama
         ..Default::default()
     };
 
-    // Part A: Retained preserved target. Frame 1 has an existing far backdrop so
-    // `retained_dest_ready == true`; Frame 2 mutates `card_a` AND widens/adds a new
-    // backdrop overlapping `card_a` beyond `options.damage`.
+    // Part A: Retained preserved target. Frame 1 has an existing far backdrop and
+    // leaves the dest holding it as a base; Frame 2 mutates `card_a` AND widens/adds
+    // a new backdrop overlapping `card_a` beyond `options.damage`.
     let mut scene = UiScene::new();
     scene.apply_delta(
         [
@@ -19271,9 +19213,6 @@ fn preserved_target_fails_closed_when_frame_n_backdrop_expands_past_options_dama
     assert_eq!(painter.core.last_dest_pass_counts.unwrap().blit, 1);
     let _ = readback_rgba(&device, &queue, enc, &target_tex, 160, 120);
 
-    let last_scene_rev = scene.damage_revision();
-    let slot_revs = std::collections::HashMap::new();
-
     // Frame 2: mutate card_a AND add a new backdrop overlapping card_a (extending right to x=76).
     // Even if a caller passes only card_a's pre-backdrop rect as `options.damage`,
     // `plan_frame_execution` must fail closed (`PaintOutcome::used_partial_damage == false`)
@@ -19285,22 +19224,14 @@ fn preserved_target_fails_closed_when_frame_n_backdrop_expands_past_options_dama
         ],
         [],
     );
-    // Simulate a caller passing the unexpanded card_a rect (or stale pre-paint rect):
+    // Simulate a caller passing the unexpanded card_a rect (or a rect worked out before the
+    // backdrop was added):
     let stale_req = PhysicalRect {
         x: 9,
         y: 15,
         width: 26,
         height: 26,
     };
-    let _ = painter.frame_damage_for_scene(
-        None,
-        &scene,
-        viewport,
-        painter.presentation(),
-        None,
-        last_scene_rev,
-        &slot_revs,
-    );
     let mut enc = device.create_command_encoder(&Default::default());
     let out2 = painter
         .paint_encoder_with_options(
@@ -19729,8 +19660,8 @@ fn unclipped_text_edit_with_shadow_and_decor_uses_partial_damage_with_pixel_pari
 
     // Frame 1: full render.
     let mut enc1 = device.create_command_encoder(&Default::default());
-    painter
-        .paint_encoder_with_options(
+    let (_, painted1) = painter
+        .paint_encoder_onto(
             &scene,
             &mut enc1,
             &target_view,
@@ -19738,43 +19669,34 @@ fn unclipped_text_edit_with_shadow_and_decor_uses_partial_damage_with_pixel_pari
             opts(None),
             None,
             None,
+            None,
         )
         .unwrap();
     let px1 = readback_rgba(&device, &queue, enc1, &target_tex, 320, 120);
     assert_eq!(px1, render_ref(&scene));
 
-    let rev1 = scene.damage_revision();
-    let slot_revs = std::collections::HashMap::new();
-
     // Frame 2: unclipped text edit with RetainedTextLayout -> tight partial damage & exact parity.
     scene.apply_delta([make_text_node(&mut engine, "Edited!", true)], []);
-    let dmg2 = painter
-        .frame_damage_for_scene(
-            None,
+    let mut enc2 = device.create_command_encoder(&Default::default());
+    let (out2, painted2) = painter
+        .paint_encoder_onto(
             &scene,
+            &mut enc2,
+            &target_view,
             viewport,
-            painter.presentation(),
+            opts(None),
             None,
-            rev1,
-            &slot_revs,
+            None,
+            painted1.cursor.as_ref(),
         )
+        .unwrap();
+    let dmg2 = painted2
+        .damage
         .expect("unclipped text edit with RetainedTextLayout must produce partial damage");
     assert!(
         dmg2.width < 200 && dmg2.height < 80,
         "expected tight incremental text damage, got {dmg2:?}"
     );
-    let mut enc2 = device.create_command_encoder(&Default::default());
-    let out2 = painter
-        .paint_encoder_with_options(
-            &scene,
-            &mut enc2,
-            &target_view,
-            viewport,
-            opts(Some(dmg2)),
-            None,
-            None,
-        )
-        .unwrap();
     assert_eq!(
         out2,
         crate::PaintOutcome {
@@ -19790,25 +19712,12 @@ fn unclipped_text_edit_with_shadow_and_decor_uses_partial_damage_with_pixel_pari
         "partial-damage text edit must match full-frame render bit-for-bit"
     );
 
-    let rev2 = scene.damage_revision();
-
-    // Frame 3: unclipped text edit WITHOUT RetainedTextLayout -> fails closed (`None`).
+    // Frame 3: unclipped text edit WITHOUT RetainedTextLayout -> fails closed: the held
+    // cursor confines nothing and the whole target is written.
     scene.apply_delta([make_text_node(&mut engine, "Fallback full", false)], []);
-    assert_eq!(
-        painter.frame_damage_for_scene(
-            None,
-            &scene,
-            viewport,
-            painter.presentation(),
-            None,
-            rev2,
-            &slot_revs,
-        ),
-        None
-    );
     let mut enc3 = device.create_command_encoder(&Default::default());
-    let out3 = painter
-        .paint_encoder_with_options(
+    let (out3, painted3) = painter
+        .paint_encoder_onto(
             &scene,
             &mut enc3,
             &target_view,
@@ -19816,8 +19725,10 @@ fn unclipped_text_edit_with_shadow_and_decor_uses_partial_damage_with_pixel_pari
             opts(None),
             None,
             None,
+            painted2.cursor.as_ref(),
         )
         .unwrap();
+    assert_eq!(painted3.damage, None);
     assert!(!out3.used_partial_damage);
     let px3 = readback_rgba(&device, &queue, enc3, &target_tex, 320, 120);
     assert_eq!(px3, render_ref(&scene));
@@ -19880,8 +19791,8 @@ fn spinner_phase_update_uses_partial_damage_with_pixel_parity() {
     let mut painter = SceneWgpuPainter::for_test(format);
     let (target_tex, target_view) = test_copy_target(&device, format, 160, 120);
     let mut enc1 = device.create_command_encoder(&Default::default());
-    painter
-        .paint_encoder_with_options(
+    let (_, painted1) = painter
+        .paint_encoder_onto(
             &scene,
             &mut enc1,
             &target_view,
@@ -19889,38 +19800,29 @@ fn spinner_phase_update_uses_partial_damage_with_pixel_parity() {
             opts(None),
             None,
             None,
+            None,
         )
         .unwrap();
     let _ = readback_rgba(&device, &queue, enc1, &target_tex, 160, 120);
 
-    let rev1 = scene.damage_revision();
-    let slot_revs = std::collections::HashMap::new();
     scene.apply_delta([make_spinner(4)], []);
-    let dmg = painter
-        .frame_damage_for_scene(
-            None,
-            &scene,
-            viewport,
-            painter.presentation(),
-            None,
-            rev1,
-            &slot_revs,
-        )
-        .expect("spinner phase update must yield partial damage");
-    assert!(dmg.width <= 32 && dmg.height <= 32, "dmg={dmg:?}");
-
     let mut enc2 = device.create_command_encoder(&Default::default());
-    let out2 = painter
-        .paint_encoder_with_options(
+    let (out2, painted2) = painter
+        .paint_encoder_onto(
             &scene,
             &mut enc2,
             &target_view,
             viewport,
-            opts(Some(dmg)),
+            opts(None),
             None,
             None,
+            painted1.cursor.as_ref(),
         )
         .unwrap();
+    let dmg = painted2
+        .damage
+        .expect("spinner phase update must yield partial damage");
+    assert!(dmg.width <= 32 && dmg.height <= 32, "dmg={dmg:?}");
     assert!(out2.used_partial_damage);
     let partial_px = readback_rgba(&device, &queue, enc2, &target_tex, 160, 120);
 
@@ -19943,7 +19845,7 @@ fn spinner_phase_update_uses_partial_damage_with_pixel_parity() {
 }
 
 #[test]
-fn cached_frame_damage_detects_concurrent_host_texture_update() {
+fn a_host_texture_published_between_frames_is_damage_to_the_next() {
     let (device, queue) = test_device();
     let format = wgpu::TextureFormat::Bgra8UnormSrgb;
     let viewport = ScenePaintViewport {
@@ -19969,7 +19871,8 @@ fn cached_frame_damage_detects_concurrent_host_texture_update() {
     let mut scene = UiScene::new();
     scene.apply_delta([bg, host_parent, host_layer], []);
 
-    let make_tex = |color: [u8; 4]| -> wgpu::Texture {
+    // A frame of `color`, with `patch` filled where one is given.
+    let make_tex = |color: [u8; 4], patch: Option<(PhysicalRect, [u8; 4])>| -> wgpu::Texture {
         let tex = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("concurrent_host_tex"),
             size: wgpu::Extent3d {
@@ -19984,7 +19887,15 @@ fn cached_frame_damage_detects_concurrent_host_texture_update() {
             usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
             view_formats: &[],
         });
-        let px: Vec<u8> = color.iter().copied().cycle().take(32 * 32 * 4).collect();
+        let mut px: Vec<u8> = color.iter().copied().cycle().take(32 * 32 * 4).collect();
+        if let Some((rect, fill)) = patch {
+            for y in rect.y..rect.y + rect.height {
+                for x in rect.x..rect.x + rect.width {
+                    let i = ((y * 32 + x) * 4) as usize;
+                    px[i..i + 4].copy_from_slice(&fill);
+                }
+            }
+        }
         queue.write_texture(
             tex.as_image_copy(),
             &px,
@@ -20002,8 +19913,16 @@ fn cached_frame_damage_detects_concurrent_host_texture_update() {
         tex
     };
 
-    let tex1 = make_tex([20, 60, 180, 255]);
-    let tex2 = make_tex([220, 80, 40, 255]);
+    // The second frame differs from the first inside `patch` alone, which is what its
+    // producer says when it publishes it.
+    let patch = PhysicalRect {
+        x: 4,
+        y: 4,
+        width: 16,
+        height: 16,
+    };
+    let tex1 = make_tex([20, 60, 180, 255], None);
+    let tex2 = make_tex([20, 60, 180, 255], Some((patch, [220, 80, 40, 255])));
     let host_tex = crate::HostTexture::new(&crate::test_gpu::wrap_view(
         &tex1.create_view(&Default::default()),
     ));
@@ -20020,10 +19939,11 @@ fn cached_frame_damage_detects_concurrent_host_texture_update() {
     let mut painter = SceneWgpuPainter::for_test(format);
     let (target_tex, target_view) = test_copy_target(&device, format, 128, 96);
 
-    // Frame 1: Retained render populates cached_batch and retained_dest (not yet streaming Direct).
+    // Frame 1 is painted straight onto the target, whole (a host texture's pixels are
+    // not the painter's to keep), and leaves the cursor of what the target now shows.
     let mut enc1 = device.create_command_encoder(&Default::default());
-    painter
-        .paint_encoder_with_options(
+    let (_, painted1) = painter
+        .paint_encoder_onto(
             &scene,
             &mut enc1,
             &target_view,
@@ -20031,36 +19951,13 @@ fn cached_frame_damage_detects_concurrent_host_texture_update() {
             opts(None),
             Some(&registry),
             None,
+            None,
         )
         .unwrap();
     let _ = readback_rgba(&device, &queue, enc1, &target_tex, 128, 96);
 
-    let last_scene_rev = scene.damage_revision();
-    let mut slot_revs = std::collections::HashMap::new();
-    registry.snapshot_damage_revisions(&mut slot_revs);
-
-    // Pre-paint query sees empty delta (caches EMPTY_RECT on TargetFrameCache).
-    let dmg_before = painter
-        .frame_damage_for_scene(
-            None,
-            &scene,
-            viewport,
-            painter.presentation(),
-            Some(&registry),
-            last_scene_rev,
-            &slot_revs,
-        )
-        .expect("stationary query succeeds");
-    assert_eq!(dmg_before, crate::scene_paint::damage::EMPTY_RECT);
-
-    // Concurrent producer publishes a new HostTexture frame AFTER frame_damage_for_scene
-    // and BEFORE paint().
-    let patch = PhysicalRect {
-        x: 4,
-        y: 4,
-        width: 16,
-        height: 16,
-    };
+    // A producer publishes a new HostTexture frame AFTER frame 1 was painted and BEFORE
+    // frame 2. The scene itself does not change.
     host_tex.replace_texture(&crate::test_gpu::wrap_view(
         &tex2.create_view(&Default::default()),
     ));
@@ -20073,11 +19970,12 @@ fn cached_frame_damage_detects_concurrent_host_texture_update() {
         Some(patch),
     );
 
-    // Passing `options.damage = None` (or stale `dmg_before`): `plan_frame_execution`
-    // must detect the concurrent slot revision bump and paint the updated HostTexture!
+    // Frame 2 onto the same preserved target, told only what frame 1 left there: the
+    // cursor's slot revisions predate the publish, so the slot's damage is repainted
+    // although the scene stands where the cursor does.
     let mut enc2 = device.create_command_encoder(&Default::default());
-    let out2 = painter
-        .paint_encoder_with_options(
+    let (out2, painted2) = painter
+        .paint_encoder_onto(
             &scene,
             &mut enc2,
             &target_view,
@@ -20085,9 +19983,24 @@ fn cached_frame_damage_detects_concurrent_host_texture_update() {
             opts(None),
             Some(&registry),
             None,
+            painted1.cursor.as_ref(),
         )
         .unwrap();
-    assert!(out2.used_direct_routing || out2.used_partial_damage);
+    assert!(out2.used_direct_routing && out2.used_partial_damage);
+    // The node shows the 32x32 slot 1:1 at (16, 16): the patch lands at (20, 20).
+    let mapped_patch = PhysicalRect {
+        x: 20,
+        y: 20,
+        width: 16,
+        height: 16,
+    };
+    let written = painted2
+        .damage
+        .expect("the published patch confines frame 2");
+    assert!(
+        crate::gpu_view::contains_physical(written, mapped_patch),
+        "written={written:?} must cover the slot damage {mapped_patch:?}"
+    );
     let actual_px = readback_rgba(&device, &queue, enc2, &target_tex, 128, 96);
 
     let mut ref_painter = SceneWgpuPainter::for_test(format);
@@ -20496,17 +20409,18 @@ fn shared_painter_sdr_hdr_alternation_keeps_retained_dest_and_partial_damage() {
     let target_hdr = target_hdr_tex.render_target().unwrap();
 
     // Paint SDR target once (retained path populates `dest.color`).
-    {
+    let sdr_shown = {
         let mut frame = gpu.begin_frame("sdr-prime");
-        painter
-            .paint(
+        let (_, painted) = painter
+            .paint_onto(
                 crate::PaintRequest::new(&sdr_scene, &mut frame, &target_sdr, viewport)
                     .target_id(RenderTargetId(10)),
+                None,
             )
             .unwrap();
         frame.submit();
-    }
-    let rev_before = sdr_scene.damage_revision();
+        painted.cursor
+    };
     let dest_tex_before = painter
         .targets
         .get(&RenderTargetId(10))
@@ -20533,28 +20447,18 @@ fn shared_painter_sdr_hdr_alternation_keeps_retained_dest_and_partial_damage() {
     // Mutate only the small card on SDR target 10; retained `dest.color` must survive
     // SDR<->HDR alternation and serve a partial-damage frame.
     sdr_scene.apply_delta([card([0.2, 0.9, 0.3, 1.0])], []);
-    let dmg = painter
-        .frame_damage_for_scene(
-            Some(RenderTargetId(10)),
-            &sdr_scene,
-            viewport,
-            painter.presentation(),
-            None,
-            rev_before,
-            &std::collections::HashMap::new(),
-        )
-        .expect("incremental damage after card color edit");
     let mut frame = gpu.begin_frame("sdr-resume");
-    let mut opts = ScenePaintOptions::default();
-    opts.damage = Some(dmg);
-    let outcome = painter
-        .paint(
+    let (outcome, painted) = painter
+        .paint_onto(
             crate::PaintRequest::new(&sdr_scene, &mut frame, &target_sdr, viewport)
-                .target_id(RenderTargetId(10))
-                .options(opts),
+                .target_id(RenderTargetId(10)),
+            sdr_shown.as_ref(),
         )
         .unwrap();
     frame.submit();
+    painted
+        .damage
+        .expect("incremental damage after card color edit");
     let dest_tex_after = painter
         .targets
         .get(&RenderTargetId(10))
@@ -20570,7 +20474,7 @@ fn shared_painter_sdr_hdr_alternation_keeps_retained_dest_and_partial_damage() {
 }
 
 #[test]
-fn frame_damage_for_scene_invalidates_on_image_refresh_fetch_host_and_slot_mismatch() {
+fn held_target_is_written_whole_after_unknown_slot_slot_resize_or_fetch_host_change() {
     let gpu = crate::test_gpu::context();
     let (device, queue) = (
         __framework::device(&gpu).clone(),
@@ -20579,23 +20483,25 @@ fn frame_damage_for_scene_invalidates_on_image_refresh_fetch_host_and_slot_misma
     let format = wgpu::TextureFormat::Rgba8UnormSrgb;
     let mut painter = SceneWgpuPainter::for_test(format);
     let registry = crate::HostTextureRegistry::new();
-    let tex = device.create_texture(&wgpu::TextureDescriptor {
-        label: Some("dmg-host-tex"),
-        size: wgpu::Extent3d {
-            width: 32,
-            height: 32,
-            depth_or_array_layers: 1,
-        },
-        mip_level_count: 1,
-        sample_count: 1,
-        dimension: wgpu::TextureDimension::D2,
-        format: wgpu::TextureFormat::Rgba8Unorm,
-        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-        view_formats: &[],
-    });
-    let host_tex = crate::HostTexture::new(&crate::test_gpu::wrap_view(
-        &tex.create_view(&Default::default()),
-    ));
+    let make_host = |label| {
+        let tex = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some(label),
+            size: wgpu::Extent3d {
+                width: 32,
+                height: 32,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        let view = crate::test_gpu::wrap_view(&tex.create_view(&Default::default()));
+        (crate::HostTexture::new(&view), view)
+    };
+    let (host_tex, pip_view) = make_host("dmg-host-tex");
     registry.register_with_damage(
         "pip",
         host_tex.clone(),
@@ -20604,6 +20510,47 @@ fn frame_damage_for_scene_invalidates_on_image_refresh_fetch_host_and_slot_misma
         crate::HostTextureAlphaMode::Premultiplied,
         None,
     );
+    // Registered before the first frame, though nothing draws it yet.
+    let (early_tex, _early_view) = make_host("dmg-host-tex-early");
+    registry.register_with_damage(
+        "early",
+        early_tex,
+        32,
+        32,
+        crate::HostTextureAlphaMode::Premultiplied,
+        None,
+    );
+    // The producer of "pip" publishes a frame that differs from the one
+    // before it in `patch` alone. Every "written whole" case below carries
+    // one, so that nothing but the case itself stands between the frame and
+    // a partial repaint: a frame with no change at all is written whole too.
+    let patch = PhysicalRect {
+        x: 4,
+        y: 4,
+        width: 8,
+        height: 8,
+    };
+    let publish_pip = |width, height| {
+        host_tex.replace_texture(&pip_view);
+        registry.register_with_damage(
+            "pip",
+            host_tex.clone(),
+            width,
+            height,
+            crate::HostTextureAlphaMode::Premultiplied,
+            Some(patch),
+        );
+    };
+    let host_node = |id, x, y, size, slot: &'static str| {
+        let mut node = colored_quad_node(id, x, y, size, size, [0.0; 4]);
+        node.local_layout = node.layout;
+        node.custom_render = Some(nana_ui_runtime::CustomRenderNode::new(
+            "nana.host-texture",
+            slot,
+            1,
+        ));
+        node
+    };
 
     let mut custom = colored_quad_node(1, 0.0, 0.0, 32.0, 32.0, [0.0; 4]);
     custom.custom_render = Some(nana_ui_runtime::CustomRenderNode::new(
@@ -20611,8 +20558,9 @@ fn frame_damage_for_scene_invalidates_on_image_refresh_fetch_host_and_slot_misma
         "pip",
         1,
     ));
+    // A second, small view of "pip", retargeted to other slots below.
     let mut scene = UiScene::new();
-    scene.apply_delta([custom], []);
+    scene.apply_delta([custom, host_node(2, 40.0, 40.0, 8.0, "pip")], []);
     let viewport = ScenePaintViewport {
         logical_size: [64.0, 64.0],
         physical_size: [64, 64],
@@ -20623,145 +20571,149 @@ fn frame_damage_for_scene_invalidates_on_image_refresh_fetch_host_and_slot_misma
         clear: true,
     };
     let (_dst_tex, dst_view) = test_copy_target(&device, format, 64, 64);
-    let mut enc = device.create_command_encoder(&Default::default());
-    painter
-        .paint_encoder(&scene, &mut enc, &dst_view, viewport, Some(&registry), None)
-        .unwrap();
-    let _ = queue.submit([enc.finish()]);
+    // One frame onto the preserved `dst_view`, told what the frame before
+    // left there.
+    let paint_held =
+        |painter: &mut SceneWgpuPainter, scene: &UiScene, held: Option<&SurfaceCursor>| {
+            let mut enc = device.create_command_encoder(&Default::default());
+            let (outcome, painted) = painter
+                .paint_encoder_onto(
+                    scene,
+                    &mut enc,
+                    &dst_view,
+                    viewport,
+                    ScenePaintOptions::default(),
+                    Some(&registry),
+                    None,
+                    held,
+                )
+                .unwrap();
+            let _ = queue.submit([enc.finish()]);
+            (outcome, painted)
+        };
+    let wrote_whole_target = |outcome: &crate::PaintOutcome, painted: &TargetPainted| {
+        painted.damage.is_none() && !outcome.used_partial_damage
+    };
 
-    let rev = scene.damage_revision();
-    let mut slot_revs = std::collections::HashMap::new();
-    registry.snapshot_damage_revisions(&mut slot_revs);
+    let (_, painted) = paint_held(&mut painter, &scene, None);
+    let mut shown = painted.cursor;
 
+    publish_pip(32, 32);
+    let (outcome, painted) = paint_held(&mut painter, &scene, shown.as_ref());
     assert!(
-        painter
-            .frame_damage_for_scene(
-                None,
-                &scene,
-                viewport,
-                painter.presentation(),
-                Some(&registry),
-                rev,
-                &slot_revs,
-            )
-            .is_some(),
-        "matching slot revisions yield incremental damage"
+        painted.damage.is_some() && outcome.used_partial_damage,
+        "a slot the cursor knows yields incremental damage (outcome={outcome:?}, damage={:?})",
+        painted.damage
     );
+    shown = painted.cursor;
 
-    // 1. Unbound -> bound slot (missing from `last_slot_revs`) must return None.
-    let empty_slots = std::collections::HashMap::new();
-    assert_eq!(
-        painter.frame_damage_for_scene(
-            None,
-            &scene,
-            viewport,
-            painter.presentation(),
-            Some(&registry),
-            rev,
-            &empty_slots,
-        ),
-        None
+    // 1. A slot the cursor's frame did not know must write the whole target.
+    // First the control: "early" was registered before the cursor's frame,
+    // so a node that starts drawing it is the scene's damage and no more.
+    scene.apply_delta([host_node(2, 40.0, 40.0, 8.0, "early")], []);
+    let (outcome, painted) = paint_held(&mut painter, &scene, shown.as_ref());
+    assert!(
+        painted.damage.is_some() && outcome.used_partial_damage,
+        "a slot registered before the cursor's frame is known to it (outcome={outcome:?}, damage={:?})",
+        painted.damage
     );
-
-    // 2. HostTexture size change invalidates cached batch match.
+    shown = painted.cursor;
+    // "late" is registered after the cursor's frame and drawn by the next.
+    let (late_tex, _late_view) = make_host("dmg-host-tex-late");
     registry.register_with_damage(
-        "pip",
-        host_tex.clone(),
-        16,
-        16,
+        "late",
+        late_tex,
+        32,
+        32,
         crate::HostTextureAlphaMode::Premultiplied,
         None,
     );
-    registry.snapshot_damage_revisions(&mut slot_revs);
-    assert_eq!(
-        painter.frame_damage_for_scene(
-            None,
-            &scene,
-            viewport,
-            painter.presentation(),
-            Some(&registry),
-            rev,
-            &slot_revs,
-        ),
-        None
+    scene.apply_delta([host_node(2, 40.0, 40.0, 8.0, "late")], []);
+    let (outcome, painted) = paint_held(&mut painter, &scene, shown.as_ref());
+    assert!(
+        wrote_whole_target(&outcome, &painted),
+        "a slot registered after the cursor's frame is unknown to it (outcome={outcome:?}, damage={:?})",
+        painted.damage
     );
+    shown = painted.cursor;
+
+    // 2. HostTexture size change must write the whole target, whatever the
+    // producer says changed.
+    publish_pip(16, 16);
+    let (outcome, painted) = paint_held(&mut painter, &scene, shown.as_ref());
+    assert!(
+        wrote_whole_target(&outcome, &painted),
+        "a resized slot is not its damage away (outcome={outcome:?}, damage={:?})",
+        painted.damage
+    );
+    shown = painted.cursor;
     // Restore matching 32x32 binding.
-    registry.register_with_damage(
-        "pip",
-        host_tex,
-        32,
-        32,
-        crate::HostTextureAlphaMode::Premultiplied,
-        None,
-    );
-    registry.snapshot_damage_revisions(&mut slot_revs);
+    publish_pip(32, 32);
+    let (_, painted) = paint_held(&mut painter, &scene, shown.as_ref());
+    shown = painted.cursor;
 
-    // 3. `fetch_host` egress change must invalidate in frame_damage_for_scene.
+    // 3. `fetch_host` egress change must write the whole target.
     let fetch_a = Some(super::image_url::loopback_fetch_host());
     let fetch_b = Some(super::image_url::loopback_fetch_host());
     painter.set_resource_fetch_host(fetch_a.clone());
-    assert_eq!(
-        painter.frame_damage_for_scene(
-            None,
-            &scene,
-            viewport,
-            painter.presentation(),
-            Some(&registry),
-            rev,
-            &slot_revs,
-        ),
-        None
+    publish_pip(32, 32);
+    let (outcome, painted) = paint_held(&mut painter, &scene, shown.as_ref());
+    assert!(
+        wrote_whole_target(&outcome, &painted),
+        "a changed fetch_host ends the target as a base (outcome={outcome:?}, damage={:?})",
+        painted.damage
     );
 
     // 4. Alternating two targets with distinct `fetch_host`s on a shared painter
     // preserves partial damage when `set_resource_fetch_host` is synced before
-    // `frame_damage_for_scene`, and invalidates when a target's own host changes.
+    // the target is painted, and writes it whole when a target's own host changes.
     let t1 = RenderTargetId(101);
     let t2 = RenderTargetId(102);
-    for (tid, fh) in [(t1, &fetch_a), (t2, &fetch_b)] {
-        painter.set_resource_fetch_host(fh.clone());
-        let mut enc = device.create_command_encoder(&Default::default());
-        painter
-            .paint_target_encoder(
-                tid,
-                &scene,
-                &mut enc,
-                &dst_view,
-                viewport,
-                Some(&registry),
-                None,
-            )
-            .unwrap();
-        let _ = queue.submit([enc.finish()]);
-    }
+    let (_t1_tex, t1_view) = test_copy_target(&device, format, 64, 64);
+    let (_t2_tex, t2_view) = test_copy_target(&device, format, 64, 64);
+    let paint_target =
+        |painter: &mut SceneWgpuPainter, id: RenderTargetId, held: Option<&SurfaceCursor>| {
+            let view = if id == t1 { &t1_view } else { &t2_view };
+            let mut enc = device.create_command_encoder(&Default::default());
+            let (outcome, painted) = painter
+                .paint_target_encoder_onto(
+                    id,
+                    &scene,
+                    &mut enc,
+                    view,
+                    viewport,
+                    ScenePaintOptions::default(),
+                    Some(&registry),
+                    None,
+                    held,
+                )
+                .unwrap();
+            let _ = queue.submit([enc.finish()]);
+            (outcome, painted)
+        };
     painter.set_resource_fetch_host(fetch_a.clone());
+    let (_, painted) = paint_target(&mut painter, t1, None);
+    let mut t1_shown = painted.cursor;
+    painter.set_resource_fetch_host(fetch_b.clone());
+    let _ = paint_target(&mut painter, t2, None);
+
+    painter.set_resource_fetch_host(fetch_a.clone());
+    publish_pip(32, 32);
+    let (outcome, painted) = paint_target(&mut painter, t1, t1_shown.as_ref());
     assert!(
-        painter
-            .frame_damage_for_scene(
-                Some(t1),
-                &scene,
-                viewport,
-                painter.presentation(),
-                Some(&registry),
-                rev,
-                &slot_revs,
-            )
-            .is_some(),
-        "syncing target 1 fetch_host before frame_damage_for_scene must keep incremental damage after painting target 2"
+        painted.damage.is_some() && outcome.used_partial_damage,
+        "syncing target 1 fetch_host before painting it must keep incremental damage after painting target 2 (outcome={outcome:?}, damage={:?})",
+        painted.damage
     );
+    t1_shown = painted.cursor;
+
     painter.set_resource_fetch_host(fetch_b);
-    assert_eq!(
-        painter.frame_damage_for_scene(
-            Some(t1),
-            &scene,
-            viewport,
-            painter.presentation(),
-            Some(&registry),
-            rev,
-            &slot_revs,
-        ),
-        None,
-        "changing target 1 fetch_host before frame_damage_for_scene must invalidate"
+    publish_pip(32, 32);
+    let (outcome, painted) = paint_target(&mut painter, t1, t1_shown.as_ref());
+    assert!(
+        wrote_whole_target(&outcome, &painted),
+        "changing target 1 fetch_host before painting it must write the whole target (outcome={outcome:?}, damage={:?})",
+        painted.damage
     );
 }
 
@@ -20986,4 +20938,925 @@ fn retained_no_clear_clears_offscreen_dest_to_transparent_without_accumulating()
             && (125..=131).contains(&over_green[2]),
         "50% blue over green must have zero red bleed, got {over_green:?}"
     );
+}
+
+/// A flip-model swapchain in miniature: three targets that each keep what was
+/// last painted onto them come round in turn, so each is three frames behind
+/// when it does. Handed the cursor it was left with, the painter has to bring
+/// each up from its own frame, whatever it painted onto the others since.
+fn flip_ring_buffers_are_each_brought_up_from_their_own_frame(with_host_texture: bool) {
+    const BUFFERS: usize = 3;
+    const CARD: f32 = 24.0;
+    let (device, queue) = test_device();
+    let format = wgpu::TextureFormat::Bgra8UnormSrgb;
+    let viewport = ScenePaintViewport {
+        logical_size: [128.0, 96.0],
+        physical_size: [128, 96],
+        scale_factor: 1.0,
+        scene_origin: [0.0, 0.0],
+        target_origin: [0.0, 0.0],
+        clear_color: [0.08, 0.09, 0.12, 1.0],
+        clear: true,
+    };
+    let movable_quad = |id, x, y, w, h, color| {
+        let mut node = colored_quad_node(id, x, y, w, h, color);
+        node.local_layout = node.layout;
+        node
+    };
+    let card = |x, y| movable_quad(2, x, y, CARD, CARD, [0.85, 0.25, 0.25, 1.0]);
+    // Where the card is in each frame, and the texel patch a producer adds
+    // to the host texture in the same frame.
+    let positions: [(f32, f32); 8] = [
+        (48.0, 12.0),
+        (70.0, 10.0),
+        (56.0, 16.0),
+        (76.0, 14.0),
+        (50.0, 8.0),
+        (72.0, 16.0),
+        (60.0, 12.0),
+        (66.0, 9.0),
+    ];
+    let patch = |frame: usize| PhysicalRect {
+        x: 2 + 3 * frame as u32,
+        y: 4 + 2 * frame as u32,
+        width: 5,
+        height: 5,
+    };
+
+    let mut scene = UiScene::new();
+    let mut nodes = vec![
+        movable_quad(1, 0.0, 0.0, 128.0, 96.0, [0.14, 0.16, 0.20, 1.0]),
+        card(positions[0].0, positions[0].1),
+    ];
+    if with_host_texture {
+        let mut host_parent =
+            extracted_div(4, &[40], 8.0, 52.0, 32.0, 32.0, Default::default(), None);
+        host_parent.local_layout = host_parent.layout;
+        let mut host_layer = host_texture_child(40, 4, 8.0, 52.0, 32.0, 32.0, "live");
+        host_layer.local_layout = host_layer.layout;
+        nodes.push(host_parent);
+        nodes.push(host_layer);
+    }
+    scene.apply_delta(nodes, []);
+
+    // The producer's frame `n` shows every patch up to `n`.
+    let host_frame = |upto: usize| -> wgpu::Texture {
+        let tex = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("flip_ring_host_src"),
+            size: wgpu::Extent3d {
+                width: 32,
+                height: 32,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        let mut px = vec![0u8; 32 * 32 * 4];
+        for chunk in px.chunks_exact_mut(4) {
+            chunk.copy_from_slice(&[60, 80, 180, 255]);
+        }
+        for frame in 1..=upto {
+            let rect = patch(frame);
+            for y in rect.y..rect.y + rect.height {
+                for x in rect.x..rect.x + rect.width {
+                    let i = ((y * 32 + x) * 4) as usize;
+                    px[i..i + 4].copy_from_slice(&[220, 200, (30 * frame) as u8, 255]);
+                }
+            }
+        }
+        queue.write_texture(
+            tex.as_image_copy(),
+            &px,
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(32 * 4),
+                rows_per_image: Some(32),
+            },
+            wgpu::Extent3d {
+                width: 32,
+                height: 32,
+                depth_or_array_layers: 1,
+            },
+        );
+        tex
+    };
+    let registry = HostTextureRegistry::new();
+    let first = host_frame(0);
+    let host_tex = crate::HostTexture::new(&crate::test_gpu::wrap_view(
+        &first.create_view(&Default::default()),
+    ));
+    registry.register_with_damage(
+        "live",
+        host_tex.clone(),
+        32,
+        32,
+        crate::HostTextureAlphaMode::Premultiplied,
+        None,
+    );
+    let mut host_frames = vec![first];
+
+    let render_ref = |scene: &UiScene| -> Vec<u8> {
+        let mut ref_painter = SceneWgpuPainter::for_test(format);
+        let (tex, view) = test_copy_target(&device, format, 128, 96);
+        let mut enc = device.create_command_encoder(&Default::default());
+        ref_painter
+            .paint_encoder(scene, &mut enc, &view, viewport, Some(&registry), None)
+            .unwrap();
+        readback_rgba(&device, &queue, enc, &tex, 128, 96)
+    };
+
+    let mut painter = SceneWgpuPainter::for_test(format);
+    let buffers: Vec<_> = (0..BUFFERS)
+        .map(|_| test_copy_target(&device, format, 128, 96))
+        .collect();
+    let mut cursors: [Option<super::SurfaceCursor>; BUFFERS] = Default::default();
+
+    for (frame, &(x, y)) in positions.iter().enumerate() {
+        if frame > 0 {
+            scene.apply_delta([card(x, y)], []);
+            if with_host_texture {
+                let next = host_frame(frame);
+                host_tex.replace_texture(&crate::test_gpu::wrap_view(
+                    &next.create_view(&Default::default()),
+                ));
+                registry.register_with_damage(
+                    "live",
+                    host_tex.clone(),
+                    32,
+                    32,
+                    crate::HostTextureAlphaMode::Premultiplied,
+                    Some(patch(frame)),
+                );
+                host_frames.push(next);
+            }
+        }
+        let buffer = frame % BUFFERS;
+        let (target_tex, target_view) = &buffers[buffer];
+        let mut enc = device.create_command_encoder(&Default::default());
+        let (outcome, painted) = painter
+            .paint_encoder_onto(
+                &scene,
+                &mut enc,
+                target_view,
+                viewport,
+                Default::default(),
+                Some(&registry),
+                None,
+                cursors[buffer].as_ref(),
+            )
+            .unwrap();
+        let pixels = readback_rgba(&device, &queue, enc, target_tex, 128, 96);
+        assert_eq!(
+            pixels,
+            render_ref(&scene),
+            "frame {frame} on buffer {buffer}"
+        );
+        assert_eq!(outcome.used_direct_routing, with_host_texture);
+
+        if frame < BUFFERS {
+            // Nothing is known of a buffer before its first frame.
+            assert_eq!(painted.damage, None, "frame {frame}");
+        } else {
+            let written = painted
+                .damage
+                .unwrap_or_else(|| panic!("frame {frame} wrote buffer {buffer} whole"));
+            assert!(outcome.used_partial_damage);
+            // The buffer last showed frame `frame - BUFFERS`: it takes the
+            // card everywhere it has been since, and where it was then.
+            let mut expected = super::damage::EMPTY_RECT;
+            for &(x, y) in &positions[frame - BUFFERS..=frame] {
+                let at = PhysicalRect {
+                    x: x as u32,
+                    y: y as u32,
+                    width: CARD as u32,
+                    height: CARD as u32,
+                };
+                assert!(
+                    crate::gpu_view::contains_physical(written, at),
+                    "frame {frame}: {written:?} leaves out the card at {at:?}"
+                );
+                expected = crate::gpu_view::union_physical(expected, at);
+            }
+            if with_host_texture {
+                // And every patch the producer added since, where the host
+                // texture is drawn.
+                for since in frame - BUFFERS + 1..=frame {
+                    let source = patch(since);
+                    let at = PhysicalRect {
+                        x: 8 + source.x,
+                        y: 52 + source.y,
+                        ..source
+                    };
+                    assert!(
+                        crate::gpu_view::contains_physical(written, at),
+                        "frame {frame}: {written:?} leaves out the patch at {at:?}"
+                    );
+                    expected = crate::gpu_view::union_physical(expected, at);
+                }
+            }
+            // No wider than that, give or take the pads the scene and the
+            // painter put round a change for its anti-aliased edge.
+            let padded = PhysicalRect {
+                x: expected.x - 4,
+                y: expected.y - 4,
+                width: expected.width + 8,
+                height: expected.height + 8,
+            };
+            assert!(
+                crate::gpu_view::contains_physical(padded, written),
+                "frame {frame}: {written:?} is wider than {padded:?}"
+            );
+        }
+        cursors[buffer] = painted.cursor;
+        assert!(cursors[buffer].is_some(), "frame {frame}");
+    }
+}
+
+#[test]
+fn flip_ring_buffers_are_each_brought_up_from_their_own_frame_through_the_dest() {
+    flip_ring_buffers_are_each_brought_up_from_their_own_frame(false);
+}
+
+#[test]
+fn flip_ring_buffers_are_each_brought_up_from_their_own_frame_painted_directly() {
+    flip_ring_buffers_are_each_brought_up_from_their_own_frame(true);
+}
+
+/// A cursor is only good for the pixels it was handed out for. Shown to
+/// another target of the same painter, to another painter, or back to its
+/// own target after the painter forgot that target and built it again, it
+/// is not a base: the frame is written whole.
+#[test]
+fn a_cursor_from_other_pixels_is_no_base() {
+    let (device, queue) = test_device();
+    let format = wgpu::TextureFormat::Bgra8UnormSrgb;
+    let viewport = ScenePaintViewport {
+        logical_size: [128.0, 96.0],
+        physical_size: [128, 96],
+        scale_factor: 1.0,
+        scene_origin: [0.0, 0.0],
+        target_origin: [0.0, 0.0],
+        clear_color: [0.08, 0.09, 0.12, 1.0],
+        clear: true,
+    };
+    let movable_quad = |id, x, y, w, h, color| {
+        let mut node = colored_quad_node(id, x, y, w, h, color);
+        node.local_layout = node.layout;
+        node
+    };
+    let card = |x| movable_quad(2, x, 12.0, 24.0, 24.0, [0.85, 0.25, 0.25, 1.0]);
+    let mut scene = UiScene::new();
+    scene.apply_delta(
+        [
+            movable_quad(1, 0.0, 0.0, 128.0, 96.0, [0.14, 0.16, 0.20, 1.0]),
+            card(20.0),
+        ],
+        [],
+    );
+    let (target_tex, target_view) = test_copy_target(&device, format, 128, 96);
+    let mut painter = SceneWgpuPainter::for_test(format);
+    let mut other_painter = SceneWgpuPainter::for_test(format);
+    let id_a = RenderTargetId(71);
+    let id_b = RenderTargetId(72);
+    let paint = |painter: &mut SceneWgpuPainter,
+                 id: RenderTargetId,
+                 scene: &UiScene,
+                 held: Option<&super::SurfaceCursor>| {
+        let mut enc = device.create_command_encoder(&Default::default());
+        let (_, painted) = painter
+            .paint_target_encoder_onto(
+                id,
+                scene,
+                &mut enc,
+                &target_view,
+                viewport,
+                Default::default(),
+                None,
+                None,
+                held,
+            )
+            .unwrap();
+        queue.submit([enc.finish()]);
+        painted
+    };
+
+    let first = paint(&mut painter, id_a, &scene, None);
+    let cursor = first.cursor.expect("a still frame leaves a cursor");
+    assert_eq!(first.damage, None);
+
+    scene.apply_delta([card(40.0)], []);
+    // Its own target, as a control: the frame is confined to what changed.
+    let own = paint(&mut painter, id_a, &scene, Some(&cursor));
+    assert!(own.damage.is_some());
+    let stale = own.cursor.expect("cursor");
+
+    // Each of the others is painted once on its own, so that its dest is a
+    // frame ahead of the cursor: nothing but the cursor's origin then says
+    // the pixels it describes are not the ones being painted.
+    scene.apply_delta([card(60.0)], []);
+    paint(&mut painter, id_b, &scene, None);
+    paint(&mut other_painter, id_a, &scene, None);
+    scene.apply_delta([card(80.0)], []);
+    assert_eq!(paint(&mut painter, id_b, &scene, Some(&stale)).damage, None);
+    assert_eq!(
+        paint(&mut other_painter, id_a, &scene, Some(&stale)).damage,
+        None
+    );
+
+    // The target is forgotten and built again under the same id.
+    let before = paint(&mut painter, id_a, &scene, Some(&stale))
+        .cursor
+        .expect("cursor");
+    painter.remove_target(id_a);
+    paint(&mut painter, id_a, &scene, None);
+    scene.apply_delta([card(90.0)], []);
+    assert_eq!(
+        paint(&mut painter, id_a, &scene, Some(&before)).damage,
+        None
+    );
+    let _ = target_tex;
+}
+
+/// The presentation driver is what a native host paints its window through:
+/// the cursor a host hands it for a preserved backbuffer reaches the painter,
+/// and what the painter left on the buffer comes back for the host to
+/// present with and to keep.
+#[test]
+fn the_presentation_driver_carries_a_backbuffers_cursor_to_the_painter_and_back() {
+    use crate::output::driver::frame_driver::{
+        DirectPresentation, PreparedPresentation, PresentationFrameDriver,
+    };
+    let gpu = crate::test_gpu::context();
+    let profile =
+        super::ScenePresentationProfile::sdr(nana_gpu::GpuTextureFormat::BGRA8_UNORM_SRGB);
+    let viewport = ScenePaintViewport {
+        logical_size: [128.0, 96.0],
+        physical_size: [128, 96],
+        scale_factor: 1.0,
+        scene_origin: [0.0, 0.0],
+        target_origin: [0.0, 0.0],
+        clear_color: [0.08, 0.09, 0.12, 1.0],
+        clear: true,
+    };
+    let movable_quad = |id, x, y, w, h, color| {
+        let mut node = colored_quad_node(id, x, y, w, h, color);
+        node.local_layout = node.layout;
+        node
+    };
+    let card = |x| movable_quad(2, x, 12.0, 24.0, 24.0, [0.85, 0.25, 0.25, 1.0]);
+    let mut scene = UiScene::new();
+    scene.apply_delta(
+        [
+            movable_quad(1, 0.0, 0.0, 128.0, 96.0, [0.14, 0.16, 0.20, 1.0]),
+            card(20.0),
+        ],
+        [],
+    );
+    let backbuffer = gpu
+        .create_texture(&nana_gpu::GpuTextureDescriptor {
+            label: Some("preserved backbuffer stand-in"),
+            width: 128,
+            height: 96,
+            format: profile.target_format,
+            usage: nana_gpu::GpuTextureUsages::RENDER_TARGET | nana_gpu::GpuTextureUsages::COPY_SRC,
+        })
+        .unwrap();
+    let target = backbuffer.render_target().unwrap();
+    let mut painters = std::collections::HashMap::new();
+    let mut present = |scene: &UiScene, held: Option<super::SurfaceCursor>| {
+        let direct = DirectPresentation {
+            id: RenderTargetId(77),
+            profile,
+            viewport,
+            alpha: super::AlphaEncoding::Linear,
+            text_aa: None,
+            parameters: Default::default(),
+            held,
+        };
+        let mut frame = gpu.begin_frame("driver cursor round trip");
+        let recorded = PresentationFrameDriver::encode(
+            PreparedPresentation::new(Some(direct), None, None),
+            scene,
+            None,
+            &mut frame,
+            &gpu,
+            &mut painters,
+            None,
+            Some(&target),
+            None,
+            None,
+            None,
+            None,
+        )
+        .unwrap();
+        frame.submit();
+        assert!(recorded.direct_ui && !recorded.shared);
+        recorded.painted
+    };
+
+    let first = present(&scene, None);
+    assert_eq!(first.damage, None);
+    let cursor = first.cursor.expect("the driver hands the cursor back");
+
+    scene.apply_delta([card(60.0)], []);
+    let second = present(&scene, Some(cursor));
+    let written = second.damage.expect("only the card's move is written");
+    assert!(
+        written.x <= 20 && written.x + written.width >= 84,
+        "{written:?}"
+    );
+    assert!(written.width < 128 && written.height < 96, "{written:?}");
+
+    // A host that does not know what the buffer holds gets it written whole.
+    scene.apply_delta([card(80.0)], []);
+    assert_eq!(present(&scene, None).damage, None);
+}
+
+/// A background and a card that moves over it, with a host texture drawn
+/// below them when the frame is to be painted straight onto its target.
+struct CardStage {
+    device: wgpu::Device,
+    queue: wgpu::Queue,
+    scene: UiScene,
+    registry: Option<HostTextureRegistry>,
+    _host_source: Option<wgpu::Texture>,
+}
+
+impl CardStage {
+    const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Bgra8UnormSrgb;
+    const SIZE: [u32; 2] = [128, 96];
+    const CARD: u32 = 24;
+    const CARD_Y: u32 = 12;
+
+    fn viewport() -> ScenePaintViewport {
+        ScenePaintViewport {
+            logical_size: [Self::SIZE[0] as f32, Self::SIZE[1] as f32],
+            physical_size: Self::SIZE,
+            scale_factor: 1.0,
+            scene_origin: [0.0, 0.0],
+            target_origin: [0.0, 0.0],
+            clear_color: [0.08, 0.09, 0.12, 1.0],
+            clear: true,
+        }
+    }
+
+    fn movable_quad(id: u64, x: f32, y: f32, w: f32, h: f32, color: [f32; 4]) -> ExtractedNode {
+        let mut node = colored_quad_node(id, x, y, w, h, color);
+        node.local_layout = node.layout;
+        node
+    }
+
+    fn card(x: u32) -> ExtractedNode {
+        Self::movable_quad(
+            2,
+            x as f32,
+            Self::CARD_Y as f32,
+            Self::CARD as f32,
+            Self::CARD as f32,
+            [0.85, 0.25, 0.25, 1.0],
+        )
+    }
+
+    /// Where the card is when it stands at `x`.
+    fn card_rect(x: u32) -> PhysicalRect {
+        PhysicalRect {
+            x,
+            y: Self::CARD_Y,
+            width: Self::CARD,
+            height: Self::CARD,
+        }
+    }
+
+    /// The card at `card_x`. `direct` adds the host texture, whose pixels
+    /// the painter cannot keep a copy of.
+    fn new(direct: bool, card_x: u32) -> Self {
+        let (device, queue) = test_device();
+        let mut nodes = vec![
+            Self::movable_quad(1, 0.0, 0.0, 128.0, 96.0, [0.14, 0.16, 0.20, 1.0]),
+            Self::card(card_x),
+        ];
+        let mut registry = None;
+        let mut host_source = None;
+        if direct {
+            let mut host_parent =
+                extracted_div(4, &[40], 8.0, 52.0, 32.0, 32.0, Default::default(), None);
+            host_parent.local_layout = host_parent.layout;
+            let mut host_layer = host_texture_child(40, 4, 8.0, 52.0, 32.0, 32.0, "live");
+            host_layer.local_layout = host_layer.layout;
+            nodes.push(host_parent);
+            nodes.push(host_layer);
+
+            let extent = wgpu::Extent3d {
+                width: 32,
+                height: 32,
+                depth_or_array_layers: 1,
+            };
+            let source = device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("card stage host source"),
+                size: extent,
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: Self::FORMAT,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                view_formats: &[],
+            });
+            let texels: Vec<u8> = [60u8, 80, 180, 255].repeat(32 * 32);
+            queue.write_texture(
+                source.as_image_copy(),
+                &texels,
+                wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(32 * 4),
+                    rows_per_image: Some(32),
+                },
+                extent,
+            );
+            let slots = HostTextureRegistry::new();
+            slots.register_with_damage(
+                "live",
+                crate::HostTexture::new(&crate::test_gpu::wrap_view(
+                    &source.create_view(&Default::default()),
+                )),
+                32,
+                32,
+                crate::HostTextureAlphaMode::Premultiplied,
+                None,
+            );
+            registry = Some(slots);
+            host_source = Some(source);
+        }
+        let mut scene = UiScene::new();
+        scene.apply_delta(nodes, []);
+        Self {
+            device,
+            queue,
+            scene,
+            registry,
+            _host_source: host_source,
+        }
+    }
+
+    fn move_card(&mut self, x: u32) {
+        self.scene.apply_delta([Self::card(x)], []);
+    }
+
+    /// A target that keeps what is painted onto it, all zero until then.
+    fn target(&self) -> (wgpu::Texture, wgpu::TextureView) {
+        test_copy_target(&self.device, Self::FORMAT, Self::SIZE[0], Self::SIZE[1])
+    }
+
+    /// Paints the stage as it stands onto `target`, and reads `target` back.
+    fn paint(
+        &self,
+        painter: &mut SceneWgpuPainter,
+        target: &(wgpu::Texture, wgpu::TextureView),
+        viewport: ScenePaintViewport,
+        options: super::ScenePaintOptions,
+        held: Option<&super::SurfaceCursor>,
+    ) -> (PaintOutcome, super::TargetPainted, Vec<u8>) {
+        let mut encoder = self.device.create_command_encoder(&Default::default());
+        let (outcome, painted) = painter
+            .paint_encoder_onto(
+                &self.scene,
+                &mut encoder,
+                &target.1,
+                viewport,
+                options,
+                self.registry.as_ref(),
+                None,
+                held,
+            )
+            .unwrap();
+        let pixels = readback_rgba(
+            &self.device,
+            &self.queue,
+            encoder,
+            &target.0,
+            Self::SIZE[0],
+            Self::SIZE[1],
+        );
+        (outcome, painted, pixels)
+    }
+
+    /// The stage as it stands, painted from nothing.
+    fn reference(&self) -> Vec<u8> {
+        let mut painter = SceneWgpuPainter::for_test(Self::FORMAT);
+        self.paint(
+            &mut painter,
+            &self.target(),
+            Self::viewport(),
+            Default::default(),
+            None,
+        )
+        .2
+    }
+}
+
+/// A caller that names a rect covering what changed gets exactly that rect
+/// written and nothing else, whichever way the frame is painted. The frame
+/// goes onto a target that holds nothing, so what the paint left alone
+/// stays zero.
+fn a_callers_own_rect_is_all_the_frame_writes(direct: bool) {
+    let mut stage = CardStage::new(direct, 20);
+    let mut painter = SceneWgpuPainter::for_test(CardStage::FORMAT);
+    let kept = stage.target();
+    let (first, painted, _) = stage.paint(
+        &mut painter,
+        &kept,
+        CardStage::viewport(),
+        Default::default(),
+        None,
+    );
+    assert_eq!(first.used_direct_routing, direct);
+    assert_eq!(painted.damage, None);
+
+    stage.move_card(60);
+    // Both places of the card, with room for the anti-aliasing pad.
+    let named = PhysicalRect {
+        x: 12,
+        y: 4,
+        width: 80,
+        height: 40,
+    };
+    let untouched = stage.target();
+    let (outcome, painted, pixels) = stage.paint(
+        &mut painter,
+        &untouched,
+        CardStage::viewport(),
+        super::ScenePaintOptions {
+            damage: Some(named),
+            ..Default::default()
+        },
+        None,
+    );
+    assert_eq!(outcome.used_direct_routing, direct);
+    assert!(outcome.used_partial_damage);
+    assert_eq!(painted.damage, Some(named));
+
+    let reference = stage.reference();
+    let width = CardStage::SIZE[0];
+    let mut inside = 0;
+    for y in 0..CardStage::SIZE[1] {
+        for x in 0..width {
+            let at = ((y * width + x) * 4) as usize;
+            let within = x >= named.x
+                && x < named.x + named.width
+                && y >= named.y
+                && y < named.y + named.height;
+            if within {
+                assert_eq!(pixels[at..at + 4], reference[at..at + 4], "({x}, {y})");
+                inside += 1;
+            } else {
+                assert_eq!(pixels[at..at + 4], [0; 4], "({x}, {y}) was written");
+            }
+        }
+    }
+    assert_eq!(inside, named.width * named.height);
+}
+
+#[test]
+fn a_callers_own_rect_is_all_the_frame_writes_through_the_dest() {
+    a_callers_own_rect_is_all_the_frame_writes(false);
+}
+
+#[test]
+fn a_callers_own_rect_is_all_the_frame_writes_painted_directly() {
+    a_callers_own_rect_is_all_the_frame_writes(true);
+}
+
+/// A still frame is blitted from the dest as it is. A buffer that comes
+/// round a frame behind takes only what it lacks of that, and the cursor it
+/// is left with is as good a base as one from a painted frame.
+#[test]
+fn a_still_frame_brings_a_buffer_up_from_the_dest_alone() {
+    let mut stage = CardStage::new(false, 20);
+    let mut painter = SceneWgpuPainter::for_test(CardStage::FORMAT);
+    let buffers = [stage.target(), stage.target()];
+    let viewport = CardStage::viewport();
+    let options = super::ScenePaintOptions::default();
+
+    let (_, on_first, _) = stage.paint(&mut painter, &buffers[0], viewport, options, None);
+    stage.move_card(60);
+    let (_, on_second, _) = stage.paint(&mut painter, &buffers[1], viewport, options, None);
+    assert_eq!(on_second.damage, None);
+
+    // Nothing has changed since the frame on the second buffer, and the
+    // first is a frame behind it.
+    let (outcome, caught_up, pixels) = stage.paint(
+        &mut painter,
+        &buffers[0],
+        viewport,
+        options,
+        on_first.cursor.as_ref(),
+    );
+    assert!(outcome.used_cached_dest && outcome.used_partial_damage);
+    assert_eq!(painter.core.last_dest_pass_counts.unwrap().blit, 1);
+    let written = caught_up.damage.expect("only the card's move is blitted");
+    for x in [20, 60] {
+        assert!(
+            crate::gpu_view::contains_physical(written, CardStage::card_rect(x)),
+            "{written:?} leaves out the card at {x}"
+        );
+    }
+    assert!(written.height < 40, "{written:?}");
+    assert_eq!(pixels, stage.reference());
+
+    // The buffer now shows this frame. Asked for again with nothing changed,
+    // it has nothing to take; that is not told from having no base, and the
+    // dest is blitted whole.
+    let (outcome, again, pixels) = stage.paint(
+        &mut painter,
+        &buffers[0],
+        viewport,
+        options,
+        caught_up.cursor.as_ref(),
+    );
+    assert!(outcome.used_cached_dest && !outcome.used_partial_damage);
+    assert_eq!(again.damage, None);
+    assert_eq!(pixels, stage.reference());
+
+    // The cursor a blit left is a base for the frames after it.
+    stage.move_card(90);
+    let (outcome, moved, pixels) = stage.paint(
+        &mut painter,
+        &buffers[0],
+        viewport,
+        options,
+        again.cursor.as_ref(),
+    );
+    assert!(!outcome.used_cached_dest && outcome.used_partial_damage);
+    let written = moved.damage.expect("only the card's move is written");
+    assert!(crate::gpu_view::contains_physical(
+        written,
+        CardStage::card_rect(60)
+    ));
+    assert!(crate::gpu_view::contains_physical(
+        written,
+        CardStage::card_rect(90)
+    ));
+    assert!(
+        written.x > 44,
+        "{written:?} reaches back to a place the buffer left"
+    );
+    assert_eq!(pixels, stage.reference());
+}
+
+/// What the caller says the target lacks wins over what the target's cursor
+/// says: the caller may know of pixels the painter does not.
+#[test]
+fn a_callers_own_rect_wins_over_the_targets_cursor() {
+    for direct in [false, true] {
+        let mut stage = CardStage::new(direct, 20);
+        let mut painter = SceneWgpuPainter::for_test(CardStage::FORMAT);
+        let kept = stage.target();
+        let viewport = CardStage::viewport();
+        let (_, first, _) = stage.paint(&mut painter, &kept, viewport, Default::default(), None);
+
+        stage.move_card(60);
+        let named = PhysicalRect {
+            x: 4,
+            y: 2,
+            width: 100,
+            height: 60,
+        };
+        let (outcome, painted, pixels) = stage.paint(
+            &mut painter,
+            &kept,
+            viewport,
+            super::ScenePaintOptions {
+                damage: Some(named),
+                ..Default::default()
+            },
+            first.cursor.as_ref(),
+        );
+        assert!(outcome.used_partial_damage, "direct={direct}");
+        assert_eq!(painted.damage, Some(named), "direct={direct}");
+        assert_eq!(pixels, stage.reference(), "direct={direct}");
+
+        // A rect that leaves out where the card was, which the cursor would
+        // not: it is the caller's rect that is acted on. Painted directly it
+        // is all that is written. Through the dest it does not cover what
+        // the dest repaints, so it is not trusted and the target is written
+        // whole; a rect made from the cursor's would have been.
+        stage.move_card(90);
+        let new_place_only = PhysicalRect {
+            x: 86,
+            y: 8,
+            width: 34,
+            height: 34,
+        };
+        let (_, painted, pixels) = stage.paint(
+            &mut painter,
+            &kept,
+            viewport,
+            super::ScenePaintOptions {
+                damage: Some(new_place_only),
+                ..Default::default()
+            },
+            painted.cursor.as_ref(),
+        );
+        if direct {
+            assert_eq!(painted.damage, Some(new_place_only));
+        } else {
+            assert_eq!(painted.damage, None);
+            assert_eq!(pixels, stage.reference());
+        }
+    }
+}
+
+/// A frame that does not clear its viewport paints over what is there, so
+/// no part of it can be left out, cursor or not. Such a frame does not own
+/// its target and goes through the dest, host texture or none.
+#[test]
+fn a_frame_that_does_not_clear_is_written_whole_over_a_cursor() {
+    for direct in [false, true] {
+        let mut stage = CardStage::new(direct, 20);
+        let mut painter = SceneWgpuPainter::for_test(CardStage::FORMAT);
+        let kept = stage.target();
+        let over = ScenePaintViewport {
+            clear: false,
+            ..CardStage::viewport()
+        };
+        let (outcome, first, _) = stage.paint(&mut painter, &kept, over, Default::default(), None);
+        assert!(!outcome.used_direct_routing, "direct={direct}");
+        assert_eq!(first.damage, None);
+        assert!(first.cursor.is_some(), "direct={direct}");
+
+        stage.move_card(60);
+        let (outcome, painted, pixels) = stage.paint(
+            &mut painter,
+            &kept,
+            over,
+            Default::default(),
+            first.cursor.as_ref(),
+        );
+        assert!(!outcome.used_partial_damage, "direct={direct}");
+        assert_eq!(painted.damage, None, "direct={direct}");
+        // The background covers the viewport, so the frame is the same one
+        // a clearing paint makes.
+        assert_eq!(pixels, stage.reference(), "direct={direct}");
+    }
+}
+
+/// Presentation parameters are in a target's pixels: a frame under other
+/// parameters is written whole, and no damage tells the two apart.
+#[test]
+fn a_change_of_presentation_parameters_is_written_whole_and_starts_a_new_line() {
+    for direct in [false, true] {
+        let mut stage = CardStage::new(direct, 20);
+        let mut painter = SceneWgpuPainter::for_test(CardStage::FORMAT);
+        let kept = stage.target();
+        let viewport = CardStage::viewport();
+        let under = |headroom| super::ScenePaintOptions {
+            presentation: super::ScenePresentationParameters::new(headroom, 203.0),
+            ..Default::default()
+        };
+
+        let (_, first, _) = stage.paint(&mut painter, &kept, viewport, under(2.0), None);
+        let first = first.cursor.expect("a cursor");
+
+        stage.move_card(60);
+        let (outcome, second, _) =
+            stage.paint(&mut painter, &kept, viewport, under(4.0), Some(&first));
+        // The dest's pixels are stored before the parameters apply, so a
+        // retained frame still repaints only the card's move there; it is
+        // the target that takes the whole frame.
+        assert_eq!(outcome.used_partial_damage, !direct);
+        assert_eq!(second.damage, None, "direct={direct}");
+        let second = second.cursor.expect("a cursor");
+        assert!(!first.leads_to(&second), "direct={direct}");
+
+        stage.move_card(90);
+        let (outcome, third, pixels) =
+            stage.paint(&mut painter, &kept, viewport, under(4.0), Some(&second));
+        assert!(outcome.used_partial_damage, "direct={direct}");
+        assert!(third.damage.is_some(), "direct={direct}");
+        let third = third.cursor.expect("a cursor");
+        assert!(second.leads_to(&third));
+        // An SDR target's pixels do not depend on the parameters, so the
+        // reference painted under the default ones is the same frame.
+        assert_eq!(pixels, stage.reference(), "direct={direct}");
+
+        // A still frame under other parameters: the dest is blitted as it
+        // is where there is one, and the cursor handed back is of the
+        // parameters the target was written under, not the dest's.
+        let (outcome, still, _) =
+            stage.paint(&mut painter, &kept, viewport, under(8.0), Some(&third));
+        assert_eq!(outcome.used_cached_dest, !direct);
+        assert_eq!(still.damage, None, "direct={direct}");
+        let still = still.cursor.expect("a cursor");
+        assert!(!third.leads_to(&still), "direct={direct}");
+
+        // So a frame under the parameters before is written whole over it.
+        stage.move_card(40);
+        let (_, back, pixels) =
+            stage.paint(&mut painter, &kept, viewport, under(4.0), Some(&still));
+        assert_eq!(back.damage, None, "direct={direct}");
+        assert_eq!(pixels, stage.reference(), "direct={direct}");
+    }
 }

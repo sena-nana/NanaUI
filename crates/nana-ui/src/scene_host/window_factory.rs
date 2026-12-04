@@ -759,7 +759,7 @@ pub(super) fn complete_startup<Program: RuntimeProgram>(
         producer_frames: production::WindowProducerCache::default(),
         direct_output_traces: HashMap::new(),
         last_presentation_work: HashMap::new(),
-        damage_trackers: HashMap::new(),
+        backbuffers: HashMap::new(),
         texture_subscriptions: HashMap::new(),
         texture_redraws: Arc::new(Mutex::new(HashSet::new())),
         startup_painter: None,

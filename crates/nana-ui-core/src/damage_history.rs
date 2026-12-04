@@ -1,7 +1,7 @@
 //! Bounded ring buffer of per-revision damage rectangles.
 //!
-//! Shared by `nana-ui-scene` mutation tracking, swapchain backbuffer damage
-//! tracking, and host texture slot damage tracking.
+//! Shared by `nana-ui-scene` mutation tracking and host texture slot damage
+//! tracking.
 
 use std::collections::VecDeque;
 
@@ -53,6 +53,8 @@ impl<R> DamageHistory<R> {
         self.rev
     }
 
+    /// Forget everything and start again from revision 0. Revisions handed
+    /// out before are met again afterwards, so nothing may still hold one.
     pub fn clear(&mut self) {
         self.rev = 0;
         self.entries.clear();

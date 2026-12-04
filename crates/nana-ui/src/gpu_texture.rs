@@ -652,7 +652,6 @@ impl HostTextureRegistry {
     }
 
     /// Snapshot every currently-registered slot's damage revision into `out`.
-    #[cfg(any(test, feature = "hosted"))]
     pub(crate) fn snapshot_damage_revisions(
         &self,
         out: &mut std::collections::HashMap<TextureSlotName, u64>,
@@ -662,7 +661,7 @@ impl HostTextureRegistry {
             return;
         };
         for (slot, entry) in bindings.active.iter() {
-            out.insert(TextureSlotName::from(slot.as_str()), entry.damage.rev());
+            out.insert(slot.clone(), entry.damage.rev());
         }
     }
 

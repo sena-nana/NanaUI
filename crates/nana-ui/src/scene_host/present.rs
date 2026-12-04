@@ -483,47 +483,16 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
             .window_contexts
             .get(&id)
             .map_or(0, |host| host.surface.configure_generation());
-        let scene_key = super::damage::DamageSceneKey {
-            frame: crate::scene_paint::frame_key::FrameKey::new(
-                scene.as_ref(),
-                crate::scene_paint::frame_key::TargetConfig::new(profile, viewport, alpha, text_aa),
-            ),
-            parameters: presentation_parameters,
-        };
-        let damage_plan = {
-            let tracker = self.damage_trackers.entry(id).or_default();
-            // Snapshot slot revisions BEFORE querying `frame_damage_for_scene`
-            // and BEFORE `encode_presentation` so `next_slot_revisions[s] <=
-            // observed_rev <= painted_rev` even under concurrent producers.
-            let mut next_slot_revisions = std::collections::HashMap::new();
-            if let Some(registry) = host_textures.as_ref() {
-                registry.snapshot_damage_revisions(&mut next_slot_revisions);
-            }
-            let current_damage =
-                if !output_shares_window && let Some(painter) = self.painter.as_mut() {
-                    painter.set_resource_fetch_host(fetch_host.clone());
-                    painter.frame_damage_for_scene(
-                        Some(target_id),
-                        scene.as_ref(),
-                        viewport,
-                        profile,
-                        host_textures.as_ref(),
-                        tracker.last_scene_damage_rev(),
-                        tracker.slot_revisions(),
-                    )
-                } else {
-                    None
-                };
-            tracker.begin_frame(
-                configure_generation,
-                frame.buffer_index(),
-                frame.preserved(),
-                scene_key,
-                current_damage,
-                scene.damage_revision(),
-                next_slot_revisions,
-            )
-        };
+        // What this backbuffer still shows, if the swapchain kept its pixels
+        // since the painter last painted them: the painter then writes only
+        // what has changed since. A frame that shares the window's output is
+        // not painted onto the buffer by the painter at all.
+        let buffer_index = frame.buffer_index();
+        let held = self.backbuffers.entry(id).or_default().held(
+            configure_generation,
+            buffer_index,
+            frame.preserved() && !output_shares_window,
+        );
         let direct = crate::output::driver::frame_driver::DirectPresentation {
             id: target_id,
             profile,
@@ -531,7 +500,7 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
             alpha,
             text_aa,
             parameters: presentation_parameters,
-            damage: damage_plan.backbuffer_damage,
+            held,
         };
         stage_clock.mark(&stage::PRESENTATION_PLAN_NS);
         // This frame samples every host texture slot as it stands now, so a
@@ -557,7 +526,7 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
             Err(error) => {
                 drop(recording);
                 drop(target);
-                self.damage_trackers.remove(&id);
+                self.backbuffers.remove(&id);
                 self.discard_frame(id, frame);
                 self.fail_output_trace(id);
                 self.program
@@ -572,8 +541,13 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
         let shared_paint = encoded_presentation.shared;
         let direct_ui = encoded_presentation.direct_ui;
         let direct_presented = !shared_paint && direct_ui;
-        let used_partial = direct_presented && encoded_presentation.used_partial_damage;
-        let used_cached_dest = direct_presented && encoded_presentation.used_cached_dest;
+        // What the painter left on the backbuffer, when it is the painter's
+        // frame that the buffer shows.
+        let painted = if direct_presented {
+            encoded_presentation.painted
+        } else {
+            crate::scene_paint::TargetPainted::default()
+        };
         stage_clock.mark(&stage::PRESENTATION_ENCODE_NS);
         let submission = recording.submit();
         stage_clock.mark(&stage::PRESENTATION_SUBMIT_NS);
@@ -601,23 +575,18 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
             painter.record_submit(&submission);
         }
         stage_clock.mark(&stage::PRESENTATION_POST_SUBMIT_NS);
-        if used_partial
-            && let Some(rect) = damage_plan.present_damage
-            && rect.width > 0
-            && rect.height > 0
-        {
+        // What the painter wrote brought this buffer up from the frame it
+        // held; the dirty rectangle is about the frame on screen.
+        let screen_damage = self.backbuffers.entry(id).or_default().present(
+            configure_generation,
+            buffer_index,
+            painted,
+        );
+        if let Some(rect) = screen_damage {
             self.graphics
                 .present_frame_with_damage(frame, &[[rect.x, rect.y, rect.width, rect.height]]);
         } else {
             self.graphics.present_frame(frame);
-        }
-        if let Some(tracker) = self.damage_trackers.get_mut(&id) {
-            tracker.commit_presented(
-                damage_plan,
-                direct_presented,
-                used_partial,
-                used_cached_dest,
-            );
         }
         self.note_window_presented(id);
         self.note_surface_handoff_presented(id, Instant::now());
@@ -1233,12 +1202,10 @@ mod present_order_tests {
             before_acquire.contains("retry_frame_soon"),
             "a full pipeline skips the frame and tries again"
         );
-        // `GpuContext::begin_frame` waits for a slot; the damage tracker's
-        // own `begin_frame` is bookkeeping and may appear.
-        let blocking = body.match_indices("begin_frame(").any(|(index, _)| {
-            let before = &body[..index];
-            !before.ends_with("try_") && !before.ends_with("tracker.")
-        });
+        // `GpuContext::begin_frame` waits for a slot.
+        let blocking = body
+            .match_indices("begin_frame(")
+            .any(|(index, _)| !body[..index].ends_with("try_"));
         assert!(!blocking, "the window thread never blocks on a frame slot");
     }
 }

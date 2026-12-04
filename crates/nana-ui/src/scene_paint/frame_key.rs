@@ -18,17 +18,17 @@ use super::{AlphaEncoding, ScenePaintViewport, ScenePresentationProfile, Subpixe
 /// How a target is set up to show a scene: everything that decides its
 /// pixels apart from the scene's content.
 #[derive(Clone, Copy, PartialEq)]
-pub(crate) struct TargetConfig {
-    pub(crate) presentation: ScenePresentationProfile,
-    pub(crate) viewport: ScenePaintViewport,
+pub(super) struct TargetConfig {
+    pub(super) presentation: ScenePresentationProfile,
+    pub(super) viewport: ScenePaintViewport,
     /// The scene's rect on the target in physical pixels; see [`dest_size`].
-    pub(crate) size: [u32; 2],
-    pub(crate) alpha: AlphaEncoding,
-    pub(crate) text_aa: Option<SubpixelOrder>,
+    pub(super) size: [u32; 2],
+    pub(super) alpha: AlphaEncoding,
+    pub(super) text_aa: Option<SubpixelOrder>,
 }
 
 impl TargetConfig {
-    pub(crate) fn new(
+    pub(super) fn new(
         presentation: ScenePresentationProfile,
         viewport: ScenePaintViewport,
         alpha: AlphaEncoding,
@@ -46,7 +46,7 @@ impl TargetConfig {
 
 /// The scale a viewport paints at: its own, or 1 when that is not a usable
 /// number.
-pub(crate) fn paint_scale(viewport: &ScenePaintViewport) -> f32 {
+pub(super) fn paint_scale(viewport: &ScenePaintViewport) -> f32 {
     if viewport.scale_factor.is_finite() && viewport.scale_factor > 0.0 {
         viewport.scale_factor
     } else {
@@ -56,7 +56,7 @@ pub(crate) fn paint_scale(viewport: &ScenePaintViewport) -> f32 {
 
 /// The physical size of the rect a viewport's scene is painted into, never
 /// empty.
-pub(crate) fn dest_size(viewport: &ScenePaintViewport) -> [u32; 2] {
+pub(super) fn dest_size(viewport: &ScenePaintViewport) -> [u32; 2] {
     let scale = paint_scale(viewport);
     [
         (viewport.logical_size[0] * scale).round().max(1.0) as u32,
@@ -67,19 +67,25 @@ pub(crate) fn dest_size(viewport: &ScenePaintViewport) -> [u32; 2] {
 /// Which content of which scene: the counters a [`UiScene`] moves as it
 /// changes.
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) struct SceneVersion {
+pub(super) struct SceneVersion {
     /// Kept across in-place mutation; new for a new or cloned scene.
-    pub(crate) stream: u64,
+    pub(super) stream: u64,
     /// New for every mutation that changes what is drawn.
-    pub(crate) instance: u64,
+    pub(super) instance: u64,
     /// New when presentation restarts in a way no damage describes.
-    pub(crate) presentation_epoch: u64,
+    pub(super) presentation_epoch: u64,
     /// Where `stream`'s damage history stands.
-    pub(crate) damage_rev: u64,
+    pub(super) damage_rev: u64,
 }
 
 impl SceneVersion {
-    pub(crate) fn of(scene: &UiScene) -> Self {
+    /// Where to ask the scene what has changed since this version: its
+    /// stream, and the revision its damage history stood at.
+    pub(super) fn damage_position(&self) -> (u64, u64) {
+        (self.stream, self.damage_rev)
+    }
+
+    pub(super) fn of(scene: &UiScene) -> Self {
         Self {
             stream: scene.scene_stream_id(),
             instance: scene.instance_id(),
@@ -91,13 +97,13 @@ impl SceneVersion {
 
 /// What one paint shows: a scene version under a target configuration.
 #[derive(Clone, Copy)]
-pub(crate) struct FrameKey {
-    pub(crate) config: TargetConfig,
-    pub(crate) scene: SceneVersion,
+pub(super) struct FrameKey {
+    pub(super) config: TargetConfig,
+    pub(super) scene: SceneVersion,
 }
 
 impl FrameKey {
-    pub(crate) fn new(scene: &UiScene, config: TargetConfig) -> Self {
+    pub(super) fn new(scene: &UiScene, config: TargetConfig) -> Self {
         Self {
             config,
             scene: SceneVersion::of(scene),
@@ -107,7 +113,7 @@ impl FrameKey {
     /// The same content under the same configuration: a paint of `other`
     /// would draw what a paint of `self` drew, so its commands and its
     /// finished pixels can stand in.
-    pub(crate) fn same_content(&self, other: &Self) -> bool {
+    pub(super) fn same_content(&self, other: &Self) -> bool {
         self.config == other.config
             && self.scene.instance == other.scene.instance
             && self.scene.presentation_epoch == other.scene.presentation_epoch
@@ -117,16 +123,10 @@ impl FrameKey {
     /// from `self` by no more than the stream's damage between their
     /// revisions, so pixels kept from `self` are a base to repaint that
     /// damage onto.
-    pub(crate) fn same_stream(&self, other: &Self) -> bool {
+    pub(super) fn same_stream(&self, other: &Self) -> bool {
         self.config == other.config
             && self.scene.stream == other.scene.stream
             && self.scene.presentation_epoch == other.scene.presentation_epoch
-    }
-
-    /// Nothing moved at all: the same configuration and every scene counter
-    /// where it was. What was worked out from `self` holds for `other`.
-    pub(crate) fn same_revision(&self, other: &Self) -> bool {
-        self.config == other.config && self.scene == other.scene
     }
 }
 
@@ -175,8 +175,8 @@ mod tests {
         }
     }
 
-    fn relations(a: &FrameKey, b: &FrameKey) -> [bool; 3] {
-        [a.same_content(b), a.same_stream(b), a.same_revision(b)]
+    fn relations(a: &FrameKey, b: &FrameKey) -> [bool; 2] {
+        [a.same_content(b), a.same_stream(b)]
     }
 
     #[test]
@@ -192,7 +192,7 @@ mod tests {
 
     #[test]
     fn a_key_stands_in_every_relation_to_itself() {
-        assert_eq!(relations(&key(), &key()), [true; 3]);
+        assert_eq!(relations(&key(), &key()), [true; 2]);
     }
 
     #[test]
@@ -200,23 +200,25 @@ mod tests {
         let mut later = key();
         later.scene.instance = 41;
         later.scene.damage_rev = 10;
-        assert_eq!(relations(&key(), &later), [false, true, false]);
+        assert_eq!(relations(&key(), &later), [false, true]);
     }
 
     #[test]
     fn each_scene_counter_breaks_the_relations_that_read_it() {
         let mut other = key();
         other.scene.stream = 8;
-        assert_eq!(relations(&key(), &other), [true, false, false]);
+        assert_eq!(relations(&key(), &other), [true, false]);
         let mut other = key();
         other.scene.instance = 41;
-        assert_eq!(relations(&key(), &other), [false, true, false]);
+        assert_eq!(relations(&key(), &other), [false, true]);
         let mut other = key();
+        // Where the damage history stands is a position in the stream, read
+        // by whoever asks what changed since; it decides no relation.
         other.scene.damage_rev = 10;
-        assert_eq!(relations(&key(), &other), [true, true, false]);
+        assert_eq!(relations(&key(), &other), [true, true]);
         let mut other = key();
         other.scene.presentation_epoch = 3;
-        assert_eq!(relations(&key(), &other), [false; 3]);
+        assert_eq!(relations(&key(), &other), [false; 2]);
     }
 
     #[test]
@@ -240,7 +242,7 @@ mod tests {
             ScenePresentationProfile::sdr(nana_gpu::GpuTextureFormat::RGBA8_UNORM_SRGB);
         changed.push(other);
         for other in &changed {
-            assert_eq!(relations(&base, other), [false; 3]);
+            assert_eq!(relations(&base, other), [false; 2]);
         }
     }
 }

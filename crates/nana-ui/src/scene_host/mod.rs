@@ -3,9 +3,9 @@
 //! Paint goes through [`crate::SceneWgpuPainter`].
 
 mod accessibility;
+mod backbuffers;
 mod browser;
 mod color_sampler;
-mod damage;
 mod dialogs;
 mod display;
 mod embedded;
@@ -243,7 +243,7 @@ struct WindowManager<Program: RuntimeProgram> {
     producer_frames: production::WindowProducerCache,
     direct_output_traces: HashMap<WindowId, crate::output::OutputTraceSnapshot>,
     last_presentation_work: HashMap<WindowId, crate::PresentationWork>,
-    damage_trackers: HashMap<WindowId, damage::WindowDamageTracker>,
+    backbuffers: HashMap<WindowId, backbuffers::WindowBackbuffers>,
     texture_subscriptions: HashMap<
         WindowId,
         (
