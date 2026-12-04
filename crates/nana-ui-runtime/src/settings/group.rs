@@ -875,6 +875,10 @@ impl SettingsCollapsibleBody {
         let layout = Arc::make_mut(&mut style.layout);
         layout.direction = Some(FlexDirection::Column);
         layout.width = Some(LengthSpec::Fill);
+        layout.flex_grow = Some(1.0);
+        layout.flex_shrink = Some(1.0);
+        layout.min_width = Some(LengthSpec::Px(0.0));
+        layout.min_height = Some(LengthSpec::Px(0.0));
         layout.hidden = self.hidden;
         style
     }
@@ -894,7 +898,7 @@ impl ComponentView for SettingsCollapsibleBody {
             mutations,
             &self.style(),
             InteractionState {
-                pointer_events: false,
+                pointer_events: !self.hidden,
                 focusable: false,
             },
             AccessibilityState {

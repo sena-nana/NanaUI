@@ -1434,6 +1434,94 @@ mod tests {
         );
     }
 
+    #[test]
+    fn collapsible_card_band_body_blocks_click_fallthrough_and_supports_fill_height() {
+        use nana_ui_input::{InputPayload, PointerInput, PointerPhase};
+
+        let mut context = AppContext::new();
+        let parent = context
+            .create_component(
+                document(),
+                crate::Stack::column(0.0).with_layout(|l| {
+                    l.width = Some(LengthSpec::Px(320.0));
+                    l.height = Some(LengthSpec::Px(240.0));
+                }),
+            )
+            .unwrap();
+        let summary = context
+            .create_detached_component(document(), Text::new("Keys"))
+            .unwrap();
+        let details = context
+            .create_detached_component(
+                document(),
+                crate::Stack::fill_column(0.0).with_layout(|l| {
+                    l.min_height = Some(LengthSpec::Px(0.0));
+                }),
+            )
+            .unwrap();
+        let label = context
+            .create_detached_component(document(), Text::new("Keyframes list"))
+            .unwrap();
+        context.append_child(details, label).unwrap();
+
+        let mut card_style = NodeStyle::default();
+        card_style.layout_mut().height = Some(LengthSpec::Fill);
+        let card = context
+            .create_detached_component(
+                document(),
+                SettingsCollapsibleCard::new(true)
+                    .header_chrome(CollapsibleHeaderChrome::Band)
+                    .summary(summary.stable_id())
+                    .details(details.stable_id())
+                    .style(card_style),
+            )
+            .unwrap();
+        context.append_child(parent, card).unwrap();
+        context.assemble_settings_collapsible_card(card).unwrap();
+
+        let viewport = crate::LayoutViewport::new(400.0, 300.0);
+        context.layout_document(document(), viewport).unwrap();
+        context.rebuild_hit_test(document());
+
+        let (header, body) = context
+            .read(card, |c| (c.header.unwrap(), c.body.unwrap()))
+            .unwrap();
+        let card_box = context
+            .world()
+            .canonical_layout_box(card.stable_id())
+            .unwrap();
+        let header_box = context.world().canonical_layout_box(header).unwrap();
+        let body_box = context.world().canonical_layout_box(body).unwrap();
+        let details_box = context
+            .world()
+            .canonical_layout_box(details.stable_id())
+            .unwrap();
+
+        // Fill-height card expands body and fill-column details to fill remaining height below header.
+        assert_eq!(card_box.height, 240.0);
+        assert!(
+            (body_box.height - (card_box.height - header_box.height - 2.0 * nana_ui_core::HAIRLINE))
+                .abs()
+                < 1.0,
+            "body_box={body_box:?}, header_box={header_box:?}, card_box={card_box:?}"
+        );
+        assert!(details_box.height > 150.0, "details_box={details_box:?}");
+
+        // Clicking on non-interactive details/body does NOT toggle expanded; clicking header DOES.
+        let mut input = crate::HeadlessInput::bind(&mut context, document());
+        let mouse = |phase, (x, y): (f32, f32)| InputPayload::Pointer(PointerInput::mouse(phase, x, y));
+        let body_point = (body_box.x + body_box.width / 2.0, body_box.y + body_box.height / 2.0);
+        assert_ne!(context.world().hit_test(document(), body_point.0, body_point.1), Some(card.stable_id()));
+        input.route(&mut context, mouse(PointerPhase::Down, body_point)).unwrap();
+        input.route(&mut context, mouse(PointerPhase::Up, body_point)).unwrap();
+        assert!(context.read(card, |c| c.expanded).unwrap());
+
+        let header_point = (header_box.x + header_box.width / 2.0, header_box.y + header_box.height / 2.0);
+        input.route(&mut context, mouse(PointerPhase::Down, header_point)).unwrap();
+        input.route(&mut context, mouse(PointerPhase::Up, header_point)).unwrap();
+        assert!(!context.read(card, |c| c.expanded).unwrap());
+    }
+
     fn settings_model(tabs: impl IntoIterator<Item = nana_ui_core::SettingsTab>) -> SettingsModel {
         let tabs: Vec<_> = tabs.into_iter().collect();
         let default = tabs[0].id().clone();

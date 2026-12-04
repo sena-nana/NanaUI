@@ -3086,6 +3086,38 @@ fn area_layout_collapse_updates_geometry_preserves_ratio_and_hides_content_from_
         768.0
     );
 
+    // Maximizing a collapsed area shows its content cleanly, and un-maximizing restores collapsed state.
+    context
+        .toggle_area_maximized(layout, Some("outliner"))
+        .unwrap();
+    relayout(&mut context);
+    assert_eq!(box_of(&context, area_frame(&context, "outliner")).width, 802.0);
+    assert!(
+        !context
+            .world()
+            .node_style(context.world().parent_id(outliner_btn).unwrap())
+            .unwrap()
+            .layout
+            .omits_box()
+    );
+    assert_eq!(
+        context
+            .world()
+            .hit_test(document, outliner_btn_box.x + 2.0, outliner_btn_box.y + 2.0),
+        Some(outliner_btn)
+    );
+    context.toggle_area_maximized(layout, None).unwrap();
+    relayout(&mut context);
+    assert_eq!(box_of(&context, area_frame(&context, "outliner")).width, 32.0);
+    assert!(
+        context
+            .world()
+            .node_style(context.world().parent_id(outliner_btn).unwrap())
+            .unwrap()
+            .layout
+            .omits_box()
+    );
+
     // Expand both back -> exact original geometry restored!
     assert!(context.set_area_collapsed(layout, "outliner", false).unwrap());
     assert!(

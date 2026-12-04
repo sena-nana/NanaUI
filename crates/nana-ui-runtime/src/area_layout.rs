@@ -1476,7 +1476,8 @@ impl AppContext {
                 } => {
                     let info = shown[index];
                     index += 1;
-                    let collapsed = model.area(id).is_some_and(|area| area.collapsed);
+                    let collapsed = maximized != Some(id.as_str())
+                        && model.area(id).is_some_and(|area| area.collapsed);
                     let editor = model.area(id).map(|area| {
                         snapshot
                             .labels
