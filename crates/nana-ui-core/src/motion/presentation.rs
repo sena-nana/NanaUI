@@ -57,6 +57,7 @@ pub struct PresentationStore {
     /// [`Self::remove_target`] read instead of scanning every track.
     by_target: HashMap<MotionTargetId, Vec<AnimatableProperty>>,
     revision: u64,
+    compositor_revision: u64,
 }
 
 impl PresentationStore {
@@ -76,12 +77,21 @@ impl PresentationStore {
         self.revision
     }
 
+    pub fn compositor_revision(&self) -> u64 {
+        self.compositor_revision
+    }
+
     pub fn get(&self, id: MotionTrackId) -> Option<&PresentationOverlay> {
         self.tracks.get(&id)
     }
 
     pub fn get_mut(&mut self, id: MotionTrackId) -> Option<&mut PresentationOverlay> {
-        self.tracks.get_mut(&id)
+        let overlay = self.tracks.get_mut(&id)?;
+        self.revision = self.revision.wrapping_add(1);
+        if overlay.track.property.animation_class() == super::property::AnimationClass::Compositor {
+            self.compositor_revision = self.compositor_revision.wrapping_add(1);
+        }
+        Some(overlay)
     }
 
     pub fn insert(&mut self, track: MotionTrack, logical: MotionValue) {
@@ -95,6 +105,8 @@ impl PresentationStore {
         layer: MotionLayer,
     ) {
         self.revision = self.revision.wrapping_add(1);
+        let is_compositor =
+            track.property.animation_class() == super::property::AnimationClass::Compositor;
         let id = track.id;
         let key = (track.target, track.property);
         if let Some(previous) = self.tracks.insert(
@@ -105,12 +117,21 @@ impl PresentationStore {
                 layer,
             },
         ) {
+            if is_compositor
+                || previous.track.property.animation_class()
+                    == super::property::AnimationClass::Compositor
+            {
+                self.compositor_revision = self.compositor_revision.wrapping_add(1);
+            }
             let old_key = (previous.track.target, previous.track.property);
             if old_key != key {
                 self.unindex(old_key, id);
                 self.index(key, id);
             }
         } else {
+            if is_compositor {
+                self.compositor_revision = self.compositor_revision.wrapping_add(1);
+            }
             self.index(key, id);
         }
     }
@@ -118,6 +139,9 @@ impl PresentationStore {
     pub fn remove(&mut self, id: MotionTrackId) -> Option<PresentationOverlay> {
         let overlay = self.tracks.remove(&id)?;
         self.revision = self.revision.wrapping_add(1);
+        if overlay.track.property.animation_class() == super::property::AnimationClass::Compositor {
+            self.compositor_revision = self.compositor_revision.wrapping_add(1);
+        }
         self.unindex((overlay.track.target, overlay.track.property), id);
         Some(overlay)
     }

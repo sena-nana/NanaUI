@@ -430,8 +430,9 @@ impl RuntimeDocument {
             let frame_interval = world.presentation_frame_interval();
             // Font-axis overlays are the style's, read when it resolves; only
             // compositor ones are the scene's to present.
-            if presentation.has_class(nana_ui_core::motion::AnimationClass::Compositor)
-                || self.scene.compositor_needs_tick()
+            if self
+                .scene
+                .compositor_needs_presentation(presentation, now, Some(descriptors))
             {
                 // `context` and `scene` are disjoint: bind compositor overlays
                 // from the live stores. Cloning the descriptor slab would copy
@@ -2947,6 +2948,124 @@ mod tests {
                 .iter()
                 .any(|node| node.id == section && node.label.as_deref() == Some("Updated section"))
         );
+    }
+
+    #[test]
+    fn idle_paused_and_finished_holding_compositor_tracks_do_not_clone_shared_scene() {
+        use nana_ui_core::motion::{
+            AnimationDirection, AnimationFillMode, AnimationIteration, AnimationPlayState,
+            AnimationPlayback,
+        };
+
+        struct NoopShaper;
+        impl TextShaper for NoopShaper {
+            fn shape(
+                &mut self,
+                _id: StableNodeId,
+                _text: &TextContent,
+                _style: &ComputedStyle,
+                _constraints: nana_ui_runtime::TextShapeConstraints,
+            ) -> TextMetrics {
+                TextMetrics {
+                    width: 0.0,
+                    height: 0.0,
+                    ascent: None,
+                }
+            }
+        }
+
+        let document = DocumentId::new(1).unwrap();
+        let node = StableNodeId::new(1).unwrap();
+        let mut runtime = RuntimeDocument::new(document);
+        let mut queue = MutationQueue::new();
+        queue.create(node, document, NodeKind::Document);
+        queue.start_animation(
+            AnimationSpec::new(
+                AnimationId::new(1).unwrap(),
+                node,
+                Duration::ZERO,
+                Duration::from_millis(40),
+                Duration::from_millis(16),
+                Easing::Linear,
+            )
+            .with_property(AnimatableProperty::Opacity)
+            .with_playback(AnimationPlayback {
+                iteration_count: AnimationIteration::ONCE,
+                direction: AnimationDirection::Normal,
+                fill_mode: AnimationFillMode::Forwards,
+                play_state: AnimationPlayState::Running,
+                paused_at: None,
+            })
+            .with_range(
+                MotionValue::Scalar(1.0),
+                MotionTo::Value(MotionValue::Scalar(0.5)),
+            ),
+        );
+        runtime.context_mut().commit_mutations(queue).unwrap();
+        let mut shaper = NoopShaper;
+        let viewport = LayoutViewport::new(200.0, 200.0);
+
+        // Advance past promote hold and completion so the forwards-holding track settles.
+        runtime
+            .context_mut()
+            .advance_animations(Duration::from_millis(16));
+        let _ = runtime.flush(viewport, &mut shaper).unwrap();
+        runtime
+            .context_mut()
+            .advance_animations(Duration::from_millis(60));
+        let _ = runtime.flush(viewport, &mut shaper).unwrap();
+        assert!(!runtime.compositor_needs_tick());
+
+        // Hold an external Arc<UiScene> as the renderer does, then flush idle frames.
+        let held_scene = runtime.shared_scene();
+        for ms in [80u64, 100, 120] {
+            runtime
+                .context_mut()
+                .advance_animations(Duration::from_millis(ms));
+            let _ = runtime.flush(viewport, &mut shaper).unwrap();
+            let current = runtime.shared_scene();
+            assert!(
+                Arc::ptr_eq(&held_scene, &current),
+                "finished-holding compositor track cloned shared UiScene at {ms}ms"
+            );
+        }
+
+        // Start a new track and pause it: once settled, subsequent flushes must not clone.
+        let mut queue = MutationQueue::new();
+        queue.start_animation(
+            AnimationSpec::new(
+                AnimationId::new(2).unwrap(),
+                node,
+                Duration::from_millis(120),
+                Duration::from_millis(200),
+                Duration::from_millis(16),
+                Easing::Linear,
+            )
+            .with_property(AnimatableProperty::Opacity)
+            .with_range(
+                MotionValue::Scalar(0.5),
+                MotionTo::Value(MotionValue::Scalar(0.9)),
+            ),
+        );
+        runtime.context_mut().commit_mutations(queue).unwrap();
+        let _ = runtime.flush(viewport, &mut shaper).unwrap();
+        let mut pause = MutationQueue::new();
+        pause.pause_animation(AnimationId::new(2).unwrap());
+        runtime.context_mut().commit_mutations(pause).unwrap();
+        let _ = runtime.flush(viewport, &mut shaper).unwrap();
+        assert!(!runtime.compositor_needs_tick());
+        let held_paused = runtime.shared_scene();
+        for ms in [140u64, 160] {
+            runtime
+                .context_mut()
+                .advance_animations(Duration::from_millis(ms));
+            let _ = runtime.flush(viewport, &mut shaper).unwrap();
+            let current = runtime.shared_scene();
+            assert!(
+                Arc::ptr_eq(&held_paused, &current),
+                "paused compositor track cloned shared UiScene at {ms}ms"
+            );
+        }
     }
 }
 

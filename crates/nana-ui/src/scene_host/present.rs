@@ -415,7 +415,7 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
             .and_then(|host| host.surface.windows_composition())
             .cloned();
         #[cfg(target_os = "windows")]
-        if let Some(composition) = composition.as_ref() {
+        let has_native_content = if let Some(composition) = composition.as_ref() {
             match self.sync_native_content(id, composition, &scene, geometry.logical_size) {
                 Ok(true) => {
                     // Native content is drawn into the painter's linear
@@ -431,8 +431,9 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
                     gpu_renderers
                         .get_or_insert_with(SceneGpuRendererRegistry::new)
                         .insert(nana_ui_runtime::NATIVE_CONTENT_RENDERER, renderer);
+                    true
                 }
-                Ok(false) => {}
+                Ok(false) => false,
                 Err(error) => {
                     drop(recording);
                     drop(target);
@@ -444,7 +445,11 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
                     return;
                 }
             }
-        }
+        } else {
+            crate::native_content::scene_has_native_content(&scene)
+        };
+        #[cfg(not(target_os = "windows"))]
+        let has_native_content = crate::native_content::scene_has_native_content(&scene);
         // Subpixel text only onto a surface the compositor shows opaque: over
         // a transparent material the per-channel coverage would be composited
         // as colored alpha.
@@ -465,10 +470,17 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
             viewport.clear_color,
         );
         if let Some(state) = self.window_outputs.get_mut(&id) {
-            state.can_share_window(self.graphics.gpu(), &geometry, profile, viewport, opaque);
+            state.can_share_window(
+                self.graphics.gpu(),
+                &geometry,
+                profile,
+                viewport,
+                opaque,
+                has_native_content,
+            );
         }
         let target_id = crate::RenderTargetId(id.0);
-        let alpha = surface_alpha_encoding(opaque, &viewport, profile);
+        let alpha = surface_alpha_encoding(opaque, &viewport, profile, has_native_content);
         let text_aa = opaque
             .then(crate::scene_paint::SubpixelOrder::system)
             .flatten();
@@ -1074,17 +1086,21 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
 
 /// Selects [`AlphaEncoding`] for a window paint pass.
 ///
-/// An opaque surface or a cleared sRGB surface with opaque `clear_color` keeps
-/// destination alpha at `1.0`, where `Linear` and `Gamma` alpha encoding are
-/// identical, unlocking zero-blit `Direct` routing without compositor dark
-/// fringes.
-pub(super) fn surface_alpha_encoding(
+/// An opaque surface, or a cleared sRGB surface with opaque `clear_color` and
+/// no transparent native-content openings, keeps destination alpha at `1.0`,
+/// where `Linear` and `Gamma` alpha encoding are identical, unlocking zero-blit
+/// `Direct` routing without compositor dark fringes. Scenes with
+/// `NATIVE_CONTENT_RENDERER` openings on a non-opaque surface punch transparent
+/// holes (`alpha = 0`) and therefore require `Gamma`.
+pub(crate) fn surface_alpha_encoding(
     opaque: bool,
     viewport: &crate::ScenePaintViewport,
     profile: crate::ScenePresentationProfile,
+    has_native_content: bool,
 ) -> crate::AlphaEncoding {
     if opaque
-        || (viewport.clear
+        || (!has_native_content
+            && viewport.clear
             && viewport.clear_color[3] >= 1.0 - 1.0e-5
             && matches!(
                 profile.color_space,

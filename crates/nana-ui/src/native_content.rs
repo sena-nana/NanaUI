@@ -24,10 +24,7 @@ pub struct NativeContentRegion {
 /// GPU content is host textures — must not pay for [`native_content_regions`]
 /// at all. The plan's custom nodes are already compiled, so this is a walk over
 /// that list rather than over the scene.
-#[cfg_attr(
-    not(any(test, all(feature = "hosted", target_os = "windows"))),
-    allow(dead_code)
-)]
+#[cfg_attr(not(any(test, feature = "hosted")), allow(dead_code))]
 pub(crate) fn scene_has_native_content(scene: &UiScene) -> bool {
     let Ok(plan) = scene.frame_plan() else {
         return false;

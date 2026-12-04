@@ -130,11 +130,15 @@ impl WindowDamageTracker {
         if self.configure_generation != plan.configure_generation {
             self.reset(plan.configure_generation);
         }
-        let recorded_delta = if direct_presented && (used_partial || !plan.requested_partial) {
-            plan.current_frame_damage
-        } else {
-            None
-        };
+        let unchanged_frame = plan
+            .current_frame_damage
+            .is_some_and(crate::scene_paint::damage::is_empty_rect);
+        let recorded_delta =
+            if direct_presented && (used_partial || !plan.requested_partial || unchanged_frame) {
+                plan.current_frame_damage
+            } else {
+                None
+            };
         let seq = self.history.record(recorded_delta);
 
         if let Some(buf_idx) = plan.buffer_index {
@@ -449,5 +453,56 @@ mod tests {
         tracker.commit_presented(p3, false, false);
         assert_eq!(tracker.last_scene_damage_rev(), 0);
         assert!(tracker.slot_revisions().is_empty());
+    }
+
+    #[test]
+    fn unchanged_frame_with_full_blit_preserves_damage_ring() {
+        let mut tracker = WindowDamageTracker::default();
+        let key = test_scene_key(1000, 1000, 1);
+
+        // Prime two buffer slots with full presents carrying known scene rects.
+        let p1 = begin(
+            &mut tracker,
+            1,
+            Some(0),
+            false,
+            key.clone(),
+            Some(rect(0, 0, 100, 100)),
+        );
+        tracker.commit_presented(p1, true, false);
+        let p2 = begin(
+            &mut tracker,
+            1,
+            Some(1),
+            false,
+            key.clone(),
+            Some(rect(0, 0, 100, 100)),
+        );
+        tracker.commit_presented(p2, true, false);
+
+        // Unchanged frame (`EMPTY_RECT`): requested_partial is true, and even if the painter
+        // ran a full blit (`used_partial = false`), slot 0 has a complete frame and history
+        // must NOT be poisoned with `None`.
+        let p3 = begin(
+            &mut tracker,
+            1,
+            Some(0),
+            true,
+            key.clone(),
+            Some(crate::scene_paint::damage::EMPTY_RECT),
+        );
+        assert!(p3.requested_partial);
+        tracker.commit_presented(p3, true, false);
+
+        // Subsequent partial edit on slot 1 only needs the new edit rect (no full-window fallback).
+        let p4 = begin(
+            &mut tracker,
+            1,
+            Some(1),
+            true,
+            key,
+            Some(rect(10, 10, 20, 20)),
+        );
+        assert_eq!(p4.backbuffer_damage, Some(rect(10, 10, 20, 20)));
     }
 }

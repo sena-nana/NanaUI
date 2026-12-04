@@ -19526,3 +19526,108 @@ fn paint_request_returns_paint_outcome_for_cached_direct_and_partial_frames() {
         }
     );
 }
+
+#[test]
+fn try_blit_cached_dest_honors_partial_damage_and_falls_back_on_oversized_rect() {
+    let (device, queue) = test_device();
+    let format = wgpu::TextureFormat::Bgra8UnormSrgb;
+    let viewport = ScenePaintViewport {
+        logical_size: [160.0, 120.0],
+        physical_size: [160, 120],
+        scale_factor: 1.0,
+        scene_origin: [0.0, 0.0],
+        target_origin: [0.0, 0.0],
+        clear_color: [0.05, 0.06, 0.08, 1.0],
+        clear: true,
+    };
+    let opts = |damage| super::ScenePaintOptions {
+        damage,
+        ..Default::default()
+    };
+
+    let mut scene = UiScene::new();
+    scene.apply_delta(
+        [
+            colored_quad_node(1, 0.0, 0.0, 160.0, 120.0, [0.1, 0.12, 0.16, 1.0]),
+            colored_quad_node(2, 12.0, 12.0, 20.0, 20.0, [0.9, 0.2, 0.2, 1.0]),
+        ],
+        [],
+    );
+
+    let mut painter = SceneWgpuPainter::for_test(format);
+    let (target_tex, target_view) = test_copy_target(&device, format, 160, 120);
+
+    // Frame 1: populate cached retained dest and capture full reference pixels.
+    let mut enc1 = device.create_command_encoder(&Default::default());
+    let out1 = painter
+        .paint_encoder_with_options(
+            &scene,
+            &mut enc1,
+            &target_view,
+            viewport,
+            opts(None),
+            None,
+            None,
+        )
+        .unwrap();
+    assert!(!out1.used_cached_dest);
+    let ref_px = readback_rgba(&device, &queue, enc1, &target_tex, 160, 120);
+
+    // Frame 2: unchanged scene with partial damage rect uses cached dest + partial blit.
+    let mut enc2 = device.create_command_encoder(&Default::default());
+    let out2 = painter
+        .paint_encoder_with_options(
+            &scene,
+            &mut enc2,
+            &target_view,
+            viewport,
+            opts(Some(crate::geometry::PhysicalRect {
+                x: 8,
+                y: 8,
+                width: 28,
+                height: 28,
+            })),
+            None,
+            None,
+        )
+        .unwrap();
+    assert_eq!(
+        out2,
+        crate::PaintOutcome {
+            used_partial_damage: true,
+            used_cached_dest: true,
+            used_direct_routing: false,
+        }
+    );
+    let px2 = readback_rgba(&device, &queue, enc2, &target_tex, 160, 120);
+    assert_eq!(px2, ref_px);
+
+    // Frame 3: unchanged scene with full-frame damage falls back to full blit (`used_partial_damage: false`).
+    let mut enc3 = device.create_command_encoder(&Default::default());
+    let out3 = painter
+        .paint_encoder_with_options(
+            &scene,
+            &mut enc3,
+            &target_view,
+            viewport,
+            opts(Some(crate::geometry::PhysicalRect {
+                x: 0,
+                y: 0,
+                width: 160,
+                height: 120,
+            })),
+            None,
+            None,
+        )
+        .unwrap();
+    assert_eq!(
+        out3,
+        crate::PaintOutcome {
+            used_partial_damage: false,
+            used_cached_dest: true,
+            used_direct_routing: false,
+        }
+    );
+    let px3 = readback_rgba(&device, &queue, enc3, &target_tex, 160, 120);
+    assert_eq!(px3, ref_px);
+}

@@ -1232,6 +1232,7 @@ impl WindowOutputState {
         profile: ScenePresentationProfile,
         viewport: ScenePaintViewport,
         opaque: bool,
+        has_native_content: bool,
     ) -> bool {
         use super::*;
         let Some(config) = self.config else {
@@ -1279,6 +1280,12 @@ impl WindowOutputState {
         } else {
             OutputTextAa::Grayscale
         };
+        let window_alpha = crate::scene_host::present::surface_alpha_encoding(
+            opaque,
+            &viewport,
+            profile,
+            has_native_content,
+        );
         let consumers = [
             OutputConsumer {
                 id: OutputConsumerId(0),
@@ -1296,10 +1303,9 @@ impl WindowOutputState {
                     extent: viewport.physical_size,
                     profile,
                     viewport_revision: viewport_key(viewport),
-                    alpha: if opaque {
-                        OutputAlpha::LinearPremultiplied
-                    } else {
-                        OutputAlpha::GammaPremultiplied
+                    alpha: match window_alpha {
+                        AlphaEncoding::Linear => OutputAlpha::LinearPremultiplied,
+                        AlphaEncoding::Gamma => OutputAlpha::GammaPremultiplied,
                     },
                     text_aa,
                     persistent: false,
@@ -1763,13 +1769,13 @@ mod tests {
         state.set_config(Some(config));
         let viewport = config.viewport(&window, [64, 48], [0.0; 4]).unwrap();
         let profile = ScenePresentationProfile::sdr(GpuTextureFormat::RGBA8_UNORM_SRGB);
-        assert!(state.can_share_window(&gpu, &window, profile, viewport, false));
+        assert!(state.can_share_window(&gpu, &window, profile, viewport, false, false));
         let rebuilds = state.planner.rebuild_count();
         for _ in 0..240 {
-            assert!(state.can_share_window(&gpu, &window, profile, viewport, false));
+            assert!(state.can_share_window(&gpu, &window, profile, viewport, false, false));
         }
         assert_eq!(state.planner.rebuild_count(), rebuilds);
-        assert!(!state.can_share_window(&gpu, &window, profile, viewport, true));
+        assert!(!state.can_share_window(&gpu, &window, profile, viewport, true, false));
         assert!(
             state
                 .planner
@@ -1780,6 +1786,36 @@ mod tests {
                     .reasons
                     .contains(&super::super::OutputIncompatibilityReason::Alpha))
         );
+    }
+
+    #[test]
+    fn can_share_window_matches_surface_alpha_encoding_with_native_content() {
+        let gpu = crate::test_gpu::context();
+        let window = geometry((64.0, 48.0), 1.0);
+        let mut state = WindowOutputState::new(WindowId(11));
+        let config = WindowOutputConfig::default().with_extent(WindowOutputExtent::MatchWindow);
+        state.set_config(Some(config));
+        let viewport = config
+            .viewport(&window, [64, 48], [0.0, 0.0, 0.0, 1.0])
+            .unwrap();
+        let profile = ScenePresentationProfile::sdr(GpuTextureFormat::RGBA8_UNORM_SRGB);
+
+        // Non-opaque surface with opaque clear and no native-content openings uses Linear encoding,
+        // which disagrees with GammaPremultiplied shared-window requirements.
+        assert!(!state.can_share_window(&gpu, &window, profile, viewport, false, false));
+        assert!(
+            state
+                .planner
+                .plan()
+                .incompatibilities
+                .iter()
+                .any(|difference| difference
+                    .reasons
+                    .contains(&super::super::OutputIncompatibilityReason::Alpha))
+        );
+
+        // Transparent native-content openings keep Gamma encoding so alpha matches consumer.
+        assert!(state.can_share_window(&gpu, &window, profile, viewport, false, true));
     }
 
     #[test]

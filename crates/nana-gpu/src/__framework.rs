@@ -96,6 +96,12 @@ pub fn poll(
     gpu.poll_device(poll_type)
 }
 
+/// Non-blocking check (with one non-blocking poll when full) for whether
+/// `FrameLane::Producer` currently has submission budget available.
+pub fn has_producer_budget(gpu: &GpuContext) -> bool {
+    gpu.has_producer_budget()
+}
+
 pub fn encoder(frame: &mut FrameContext) -> &mut wgpu::CommandEncoder {
     frame.encoder_mut()
 }

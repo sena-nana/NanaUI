@@ -1159,6 +1159,10 @@ mod tests {
             // Float counters, bounded by `taps`, clamped to 1..8.
             ("host texture", "for (var i = 0.0; i < taps.x; i += 1.0)"),
             ("host texture", "for (var j = 0.0; j < taps.y; j += 1.0)"),
+            ("icon", "for (var i = 0.0; i < taps.x; i += 1.0)"),
+            ("icon", "for (var j = 0.0; j < taps.y; j += 1.0)"),
+            ("text stages", "for (var i = 0.0; i < taps.x; i += 1.0)"),
+            ("text stages", "for (var j = 0.0; j < taps.y; j += 1.0)"),
         ];
         let files = [
             ("backdrop blur", BACKDROP_BLUR),
@@ -1167,6 +1171,7 @@ mod tests {
             ("blit", BLIT),
             ("chart", CHART),
             ("color", COLOR),
+            ("icon", super::super::icon::ICON_STAGES),
             ("layer", LAYER),
             ("layer blend", LAYER_BLEND),
             ("motion", MOTION),
@@ -1176,6 +1181,7 @@ mod tests {
             ("quad paint data", QUAD_PAINT_DATA),
             ("quad solid", QUAD_SOLID),
             ("text atlas", TEXT_ATLAS),
+            ("text stages", super::super::text::TEXT_STAGES),
             ("triangle", TRIANGLE),
             ("triangle solid", TRIANGLE_SOLID),
             ("vertex", VERTEX),

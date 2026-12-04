@@ -1941,7 +1941,7 @@ impl SceneWgpuPainter {
             scene.motion_gpu_now(),
             Some(&gpu_work),
         );
-        if frame_plan::try_blit_cached_dest(
+        if let Some(used_partial_damage) = frame_plan::try_blit_cached_dest(
             core,
             target_res,
             encoder,
@@ -1950,7 +1950,7 @@ impl SceneWgpuPainter {
             &gpu_work,
         ) {
             return Ok(PaintOutcome {
-                used_partial_damage: false,
+                used_partial_damage,
                 used_cached_dest: true,
                 used_direct_routing: false,
             });

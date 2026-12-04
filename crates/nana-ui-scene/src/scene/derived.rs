@@ -81,7 +81,7 @@ pub(super) struct SceneProjectionTables {
 pub(super) struct SceneDerived {
     pub(super) projection: Option<Arc<SceneProjectionTables>>,
     pub(super) frame_plan: Option<Arc<FramePlan>>,
-    pub(super) visibility: Option<VisibilityIndex>,
+    pub(super) visibility: Option<Arc<VisibilityIndex>>,
     pub(super) extended_color: Option<bool>,
 }
 
@@ -252,15 +252,15 @@ impl UiScene {
         derived.frame_plan = Some(plan);
     }
 
-    pub(super) fn derived_visibility(&self) -> Option<VisibilityIndex> {
+    pub(super) fn derived_visibility(&self) -> Option<Arc<VisibilityIndex>> {
         self.derived
             .lock()
             .expect("scene derived")
             .as_ref()
-            .and_then(|d| d.visibility.clone())
+            .and_then(|d| d.visibility.as_ref().map(Arc::clone))
     }
 
-    pub(super) fn set_derived_visibility(&self, visibility: VisibilityIndex) {
+    pub(super) fn set_derived_visibility(&self, visibility: Arc<VisibilityIndex>) {
         let mut guard = self.derived.lock().expect("scene derived");
         let derived = Arc::make_mut(guard.get_or_insert_with(|| Arc::new(SceneDerived::default())));
         derived.visibility = Some(visibility);

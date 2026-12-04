@@ -900,14 +900,22 @@ impl GpuContext {
         )
     }
 
+    pub(crate) fn has_producer_budget(&self) -> bool {
+        let lane = &self.inner.policy.lanes.producer;
+        let limit = self.inner.policy.submission_limit(FrameLane::Producer);
+        if lane.has_room(limit).is_ok() {
+            return true;
+        }
+        let _ = self.poll_device(wgpu::PollType::Poll);
+        lane.has_room(limit).is_ok()
+    }
+
     /// [`Self::begin_producer_frame`] without blocking: `None` while the
     /// producer lane's budget is used up (after one non-blocking poll), so a
     /// producer can drop or coalesce work instead of waiting.
     pub fn try_begin_producer_frame(&self, label: &'static str) -> Option<FrameContext> {
-        let lane = &self.inner.policy.lanes.producer;
-        if lane.has_room(None).is_err() {
-            let _ = self.poll_device(wgpu::PollType::Poll);
-            lane.has_room(None).ok()?;
+        if !self.has_producer_budget() {
+            return None;
         }
         let id = FrameId::new(self.inner.next_frame.fetch_add(1, Ordering::Relaxed));
         Some(self.make_frame(

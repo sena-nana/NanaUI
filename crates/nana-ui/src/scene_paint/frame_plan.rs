@@ -163,6 +163,9 @@ impl FrameExecutionPlan {
 }
 
 /// Fast path for stationary frames whose retained dest already matches `frame`.
+///
+/// Returns `Some(used_partial_damage)` when the cached dest was blitted, or
+/// `None` when a normal prepare/encode pass is needed.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn try_blit_cached_dest(
     core: &mut PainterCore,
@@ -171,18 +174,18 @@ pub(super) fn try_blit_cached_dest(
     target: &wgpu::TextureView,
     frame: &FrameParams,
     gpu_work: &GpuWorkSink,
-) -> bool {
+) -> Option<bool> {
     if target_res.cache.painted != Some(frame.painted) || frame.gpu_motion_live {
-        return false;
+        return None;
     }
     let Some(dest) = target_res.dest.as_mut() else {
-        return false;
+        return None;
     };
     if !dest.has_color()
         || dest.width != frame.dest_physical[0]
         || dest.height != frame.dest_physical[1]
     {
-        return false;
+        return None;
     }
     target_res.cache.last_encoded_key = Some(frame.painted);
     target_res.cache.changing_frame_streak = 0;
@@ -200,6 +203,19 @@ pub(super) fn try_blit_cached_dest(
             .finish_frame(&mut target_res.backdrop, &core.device, Some(gpu_work));
     }
     dest.set_presentation_parameters(&core.queue, frame.presentation_parameters, Some(gpu_work));
+    let blit_damage = frame.options.damage.and_then(|dmg| {
+        if !frame.viewport.clear
+            || frame.blit_origin != [0.0, 0.0]
+            || frame.dest_physical != frame.viewport.physical_size
+        {
+            return None;
+        }
+        let clamped = crate::gpu_view::intersect_physical(
+            dmg,
+            damage::full_rect(frame.viewport.physical_size),
+        );
+        damage::fits_partial_damage_area(clamped, frame.viewport.physical_size).then_some(clamped)
+    });
     let encode_started = Instant::now();
     let mut dest_passes = DestPassCounts::default();
     dest.blit(
@@ -209,7 +225,7 @@ pub(super) fn try_blit_cached_dest(
         frame.blit_origin[1],
         frame.viewport.physical_size,
         frame.viewport.clear.then_some(frame.surface_clear),
-        None,
+        blit_damage,
         frame.options.alpha,
         Some(gpu_work),
         &mut dest_passes,
@@ -222,7 +238,7 @@ pub(super) fn try_blit_cached_dest(
         submit: Duration::ZERO,
     });
     core.last_dest_pass_counts = Some(dest_passes);
-    true
+    Some(blit_damage.is_some())
 }
 
 /// Stage 1: reuse `target_res.cache.prepared_batch` when still valid, or walk

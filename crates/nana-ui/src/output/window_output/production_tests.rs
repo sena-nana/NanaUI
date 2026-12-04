@@ -146,7 +146,14 @@ fn suspension_clears_only_consumer_then_resumes_same_resources_and_releases() {
         // every schedule pass and starve a hidden static output forever.
         assert_eq!(state.frame_demand(false), wake);
         assert_eq!(wake, crate::FrameDemand::At(state.suspend_at));
-        assert!(!state.can_share_window(&gpu, &geometry(), output_profile(), viewport, false));
+        assert!(!state.can_share_window(
+            &gpu,
+            &geometry(),
+            output_profile(),
+            viewport,
+            false,
+            false,
+        ));
         let step = state.begin(
             &gpu,
             &geometry(),
@@ -279,7 +286,7 @@ fn cyclic_retained_output_preserves_real_direct_pixels_for_shared_and_separate_r
             .viewport(&geometry(), [64, 48], [0.0; 4])
             .unwrap();
         assert_eq!(
-            state.can_share_window(&gpu, &geometry(), output_profile(), viewport, false),
+            state.can_share_window(&gpu, &geometry(), output_profile(), viewport, false, false),
             extent == WindowOutputExtent::MatchWindow
         );
         state.take_statuses();
@@ -359,7 +366,7 @@ fn straight_consumer_shares_premultiplied_window_render_then_converts_only_its_p
         Instant::now(),
     );
     assert!(matches!(step, OutputStep::Record { .. }));
-    assert!(state.can_share_window(&gpu, &geometry(), output_profile(), viewport, false));
+    assert!(state.can_share_window(&gpu, &geometry(), output_profile(), viewport, false, false));
     let destination = target();
     let mut painters = HashMap::new();
     let mut frame = gpu.begin_frame("one canonical render for premul window and straight consumer");

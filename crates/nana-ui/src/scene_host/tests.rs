@@ -1447,22 +1447,30 @@ fn surface_alpha_encoding_uses_linear_for_opaque_clear_and_gamma_for_translucent
     };
     let srgb = crate::ScenePresentationProfile::sdr(crate::GpuTextureFormat::BGRA8_UNORM_SRGB);
     assert_eq!(
-        super::present::surface_alpha_encoding(true, &viewport, srgb),
+        super::present::surface_alpha_encoding(true, &viewport, srgb, false),
         crate::AlphaEncoding::Linear
     );
     assert_eq!(
-        super::present::surface_alpha_encoding(false, &viewport, srgb),
+        super::present::surface_alpha_encoding(true, &viewport, srgb, true),
         crate::AlphaEncoding::Linear
+    );
+    assert_eq!(
+        super::present::surface_alpha_encoding(false, &viewport, srgb, false),
+        crate::AlphaEncoding::Linear
+    );
+    assert_eq!(
+        super::present::surface_alpha_encoding(false, &viewport, srgb, true),
+        crate::AlphaEncoding::Gamma
     );
     viewport.clear_color[3] = 0.0;
     assert_eq!(
-        super::present::surface_alpha_encoding(false, &viewport, srgb),
+        super::present::surface_alpha_encoding(false, &viewport, srgb, false),
         crate::AlphaEncoding::Gamma
     );
     viewport.clear_color[3] = 1.0;
     viewport.clear = false;
     assert_eq!(
-        super::present::surface_alpha_encoding(false, &viewport, srgb),
+        super::present::surface_alpha_encoding(false, &viewport, srgb, false),
         crate::AlphaEncoding::Gamma
     );
     viewport.clear = true;
@@ -1471,7 +1479,7 @@ fn surface_alpha_encoding_uses_linear_for_opaque_clear_and_gamma_for_translucent
         crate::ScenePresentationColorSpace::ExtendedSrgbLinear,
     );
     assert_eq!(
-        super::present::surface_alpha_encoding(false, &viewport, linear_profile),
+        super::present::surface_alpha_encoding(false, &viewport, linear_profile, false),
         crate::AlphaEncoding::Gamma
     );
 }

@@ -281,63 +281,60 @@ impl FrameContext {
                 .next_submission
                 .fetch_add(1, Ordering::Relaxed);
             self.gpu.policy().bind_pipeline_retirement(submission);
+            if !self.completion_resources.is_empty() {
+                let resources = std::mem::take(&mut self.completion_resources);
+                self.gpu
+                    .inner
+                    .queue
+                    .on_submitted_work_done(move || drop(resources));
+            }
+            if let Some(slot) = self.frame_slot.take() {
+                self.gpu
+                    .policy()
+                    .mark_frame_slot_submitted(slot, self.id.get(), index.clone());
+                let policy = self.gpu.policy().clone();
+                let frame_token = self.id.get();
+                let queue = self.gpu.inner.queue.clone();
+                let transient_buffers = self
+                    .transient_registry
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .drain(..)
+                    .collect::<Vec<_>>();
+                queue.on_submitted_work_done(move || {
+                    policy.release_frame_slot_exact(slot, frame_token);
+                    for (key, buffer) in transient_buffers {
+                        policy.release_transient_buffer(key, buffer);
+                    }
+                    policy.collect_retired(submission);
+                });
+            } else {
+                // A frame without a slot is still a valid submission in a host
+                // that uses the compatibility path. Keep the same completion
+                // guarantee for pooled buffers.
+                let policy = self.gpu.policy().clone();
+                let transient_buffers = self
+                    .transient_registry
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .drain(..)
+                    .collect::<Vec<_>>();
+                if !transient_buffers.is_empty() || policy.has_retired() {
+                    let queue = self.gpu.inner.queue.clone();
+                    queue.on_submitted_work_done(move || {
+                        for (key, buffer) in transient_buffers {
+                            policy.release_transient_buffer(key, buffer);
+                        }
+                        policy.collect_retired(submission);
+                    });
+                }
+            }
             (index, submission)
         };
         let cpu_duration = started.elapsed();
         self.on_discard.clear();
-        if !self.completion_resources.is_empty() {
-            let resources = std::mem::take(&mut self.completion_resources);
-            self.gpu
-                .inner
-                .queue
-                .on_submitted_work_done(move || drop(resources));
-        }
         for (owner, key) in self.retained.drain(..) {
             owner.settle(key, self.id);
-        }
-        let completed = index.1;
-        if let Some(slot) = self.frame_slot {
-            self.gpu
-                .policy()
-                .mark_frame_slot_submitted(slot, self.id.get(), index.0.clone());
-        }
-        if let Some(slot) = self.frame_slot.take() {
-            let policy = self.gpu.policy().clone();
-            let frame_token = self.id.get();
-            let queue = self.gpu.inner.queue.clone();
-            let transient_buffers = self
-                .transient_registry
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .drain(..)
-                .collect::<Vec<_>>();
-            queue.on_submitted_work_done(move || {
-                policy.release_frame_slot_exact(slot, frame_token);
-                for (key, buffer) in transient_buffers {
-                    policy.release_transient_buffer(key, buffer);
-                }
-                policy.collect_retired(completed);
-            });
-        } else {
-            // A frame without a slot is still a valid submission in a host
-            // that uses the compatibility path. Keep the same completion
-            // guarantee for pooled buffers.
-            let policy = self.gpu.policy().clone();
-            let transient_buffers = self
-                .transient_registry
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .drain(..)
-                .collect::<Vec<_>>();
-            if !transient_buffers.is_empty() || policy.has_retired() {
-                let queue = self.gpu.inner.queue.clone();
-                queue.on_submitted_work_done(move || {
-                    for (key, buffer) in transient_buffers {
-                        policy.release_transient_buffer(key, buffer);
-                    }
-                    policy.collect_retired(completed);
-                });
-            }
         }
         GpuSubmission {
             frame: self.id,

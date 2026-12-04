@@ -75,7 +75,7 @@ const CORNER_UV: [[f32; 2]; 6] = [
 ];
 
 /// The icon program's own stages; the colour maths goes before them.
-const ICON_STAGES: &str = super::wgsl::stripped!(
+pub(super) const ICON_STAGES: &str = super::wgsl::stripped!(
     r#"
 struct Globals {
     transform: mat4x4<f32>,

@@ -444,8 +444,10 @@ impl HostedGpuSurface {
     }
 
     fn reconfigure(&mut self, gpu: &GpuContext) {
-        self.surface
-            .configure(__framework::device(gpu), &self.configuration);
+        __framework::with_submission_lock(gpu, || {
+            self.surface
+                .configure(__framework::device(gpu), &self.configuration);
+        });
         self.configure_generation = self.configure_generation.wrapping_add(1);
         self.needs_target_commit = true;
         self.needs_reconfigure = false;
@@ -1086,7 +1088,9 @@ impl HostedGpuShared {
         self.acquire(surface).map(Into::into)
     }
     pub(crate) fn present_frame(&self, frame: wgpu::SurfaceTexture) {
-        __framework::queue(&self.gpu).present(frame);
+        __framework::with_submission_lock(&self.gpu, || {
+            __framework::queue(&self.gpu).present(frame);
+        });
     }
 
     pub(crate) fn present_frame_with_damage(
@@ -1094,7 +1098,9 @@ impl HostedGpuShared {
         frame: wgpu::SurfaceTexture,
         dirty_rects: &[[u32; 4]],
     ) {
-        __framework::queue(&self.gpu).present_with_damage(frame, dirty_rects);
+        __framework::with_submission_lock(&self.gpu, || {
+            __framework::queue(&self.gpu).present_with_damage(frame, dirty_rects);
+        });
     }
 
     #[cfg(feature = "wgpu-interop")]
@@ -1162,7 +1168,9 @@ fn configure_surface(
         view_formats: vec![],
         desired_maximum_frame_latency: 1,
     };
-    surface.configure(__framework::device(gpu), &configuration);
+    __framework::with_submission_lock(gpu, || {
+        surface.configure(__framework::device(gpu), &configuration);
+    });
     target.commit()?;
     crate::host_diagnostics::record_surface_hdr(profile, &hdr_info);
     Ok(HostedGpuSurface {

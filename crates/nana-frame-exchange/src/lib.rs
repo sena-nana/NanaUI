@@ -1188,6 +1188,11 @@ impl<E: Copy + Eq + Send + Sync + 'static, M: Send + Sync + 'static> FrameExchan
             self.stats.pool_full += 1;
             return Err(WriteAcquireError::PoolFull);
         };
+        if !__framework::has_producer_budget(&self.gpu) {
+            self.slots[index].ownership.release(sequence);
+            self.stats.pool_full += 1;
+            return Err(WriteAcquireError::PoolFull);
+        }
         self.sequence = sequence;
         let slot = &mut self.slots[index];
         let usage = GpuTextureUsages::RENDER_TARGET
@@ -2516,5 +2521,31 @@ mod tests {
         exchange.set_epoch(2);
         assert_eq!(exchange.latest_committed_sequence(), None);
         assert_eq!(exchange.damage_since(seq3), None);
+    }
+
+    #[test]
+    fn try_begin_write_enforces_producer_submission_budget() {
+        let gpu = test_gpu();
+        gpu.policy().set_producer_submission_budget(1);
+        let mut exchange =
+            FrameExchange::<_, ()>::new(&gpu, NonZeroU8::new(3).unwrap(), 1u64, Arc::new(|| {}));
+
+        // Occupy the producer submission budget via copy_from while slots remain free.
+        let src = source(&gpu, 4, 1, wgpu::TextureUsages::COPY_SRC);
+        assert_eq!(exchange.copy_from(&src, 1), CopyOutcome::Submitted);
+        let before_full = exchange.stats().pool_full;
+        assert_eq!(
+            exchange
+                .try_begin_write(4, 4, GpuTextureFormat::RGBA8_UNORM)
+                .err(),
+            Some(WriteAcquireError::PoolFull)
+        );
+        assert_eq!(exchange.stats().pool_full, before_full + 1);
+
+        wait(&gpu);
+        let slot = exchange
+            .try_begin_write(4, 4, GpuTextureFormat::RGBA8_UNORM)
+            .expect("budget freed after producer submission completes");
+        assert_eq!(slot.size(), (4, 4));
     }
 }

@@ -74,7 +74,7 @@ const INITIAL_PRESENTATIONS: usize = 8;
 
 /// The vertex stage and `shade` every text program shares; the colour maths
 /// and the atlas sampling go before them.
-const TEXT_STAGES: &str = super::super::wgsl::stripped!(
+pub(in crate::scene_paint) const TEXT_STAGES: &str = super::super::wgsl::stripped!(
     r#"
 // One glyph, as `GlyphInstance` lays it out: 48 bytes.
 struct GlyphInstance {

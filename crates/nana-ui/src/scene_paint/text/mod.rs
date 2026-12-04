@@ -38,6 +38,8 @@ mod glyph;
 mod ordinals;
 mod pipeline;
 #[cfg(test)]
+pub(super) use self::pipeline::TEXT_STAGES;
+#[cfg(test)]
 pub(super) use self::pipeline::precompiled_inputs;
 #[cfg(test)]
 pub(super) use self::pipeline::text_shader;

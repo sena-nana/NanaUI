@@ -184,6 +184,8 @@ impl UiScene {
         }
 
         let mut removed_nodes = 0;
+        let mut placement_changed = false;
+        let mut projection_changed = false;
         let mut changed = Vec::new();
         let mut hierarchy_changed = false;
         let mut inherited_roots = HashSet::new();
@@ -191,6 +193,8 @@ impl UiScene {
         let mut rebind_sticky = Vec::new();
         for id in removals {
             if let Some(old) = self.nodes.remove(&id) {
+                placement_changed = true;
+                projection_changed = true;
                 self.dest_group_candidates -= usize::from(may_be_dest_group(&old));
                 delta.removed.push(id);
                 self.projections.remove(&id);
@@ -307,6 +311,8 @@ impl UiScene {
                 }
             }
             self.placement_live = true;
+            placement_changed = true;
+            projection_changed = true;
             self.epochs.attribute = self.epochs.attribute.wrapping_add(1);
             delta.transforms.push(id);
             delta.clips.push(id);
@@ -471,10 +477,48 @@ impl UiScene {
             // rebuilt below, and that rebuild overwrites the slots it still
             // has and retires the ones it does not. Dropping them here would
             // only mean taking each one out of `ordered` and putting it back.
-            self.retain_compositor_requests(&node);
             #[cfg(debug_assertions)]
             fresh.push(node.id);
             let candidate = may_be_dest_group(&node);
+            if previous.is_none_or(|old| {
+                old.parent != node.parent
+                    || old.children != node.children
+                    || old.layout != node.layout
+                    || old.local_layout != node.local_layout
+                    || old.layout_frame != node.layout_frame
+                    || old.scroll_offset != node.scroll_offset
+                    || old.extracted_layout != node.extracted_layout
+            }) {
+                placement_changed = true;
+            }
+            let old_has_own_clip = previous.is_some_and(|old| {
+                old.source_style.layout.overflow_x.clips()
+                    || old.source_style.layout.overflow_y.clips()
+                    || old.source_style.layout.paint.clip_path.is_some()
+            });
+            let new_has_own_clip = node.source_style.layout.overflow_x.clips()
+                || node.source_style.layout.overflow_y.clips()
+                || node.source_style.layout.paint.clip_path.is_some();
+            if placement_changed
+                || inherited_changed
+                || custom_paint_changed
+                || candidate != previous.is_some_and(|old| may_be_dest_group(old))
+                || old_has_own_clip != new_has_own_clip
+                || previous.is_some_and(|old| {
+                    old.source_style.layout.opacity.map(f32::to_bits)
+                        != node.source_style.layout.opacity.map(f32::to_bits)
+                        || old.compositor.request_layer != node.compositor.request_layer
+                        || old.compositor.bindings != node.compositor.bindings
+                        || old.z_index != node.z_index
+                        || old.custom_render.is_some() != node.custom_render.is_some()
+                        || old.widget_paint.is_some() != node.widget_paint.is_some()
+                        || old.text.as_ref().is_some_and(|t| !t.value.is_empty())
+                            != node.text.as_ref().is_some_and(|t| !t.value.is_empty())
+                })
+            {
+                projection_changed = true;
+            }
+            self.retain_compositor_requests(&node);
             let replaced = self.nodes.insert(node.id, Arc::new(node));
             self.dest_group_candidates -=
                 usize::from(replaced.as_deref().is_some_and(may_be_dest_group));
@@ -482,7 +526,7 @@ impl UiScene {
             updated_nodes += 1;
         }
         // Every record is in place: placements read from here on see them.
-        if updated_nodes != 0 || removed_nodes != 0 {
+        if placement_changed {
             self.epochs.placement = self.epochs.placement.wrapping_add(1);
             carried.projection = None;
         }
@@ -641,6 +685,7 @@ impl UiScene {
             && (hierarchy_changed || self.node_order.len() != self.nodes.len());
         let mut rebuilt_primitives = 0;
         if updated_nodes != 0 || removed_nodes != 0 {
+            self.compositor.last_store_revision = None;
             self.compositor_projection_dirty =
                 self.compositor.has_presentation() && scroll_translations.is_empty();
             if order_rebuilt {
@@ -725,7 +770,18 @@ impl UiScene {
             // is the whole precondition for reusing what a parent projects.
             self.rebuild_scratch.begin();
             for &id in &rebuild {
-                rebuilt_primitives += self.rebuild_node_primitives(id);
+                let before_count = self.node_primitive_count(id);
+                let after_count = self.rebuild_node_primitives(id);
+                if before_count != after_count
+                    && self.nodes.get(&id).is_some_and(|node| {
+                        node.source_style.layout.overflow_x.clips()
+                            || node.source_style.layout.overflow_y.clips()
+                            || node.source_style.layout.paint.clip_path.is_some()
+                    })
+                {
+                    projection_changed = true;
+                }
+                rebuilt_primitives += after_count;
                 self.invalidate_compositor_cache(id);
             }
             self.rebuild_scratch.end();
@@ -761,11 +817,21 @@ impl UiScene {
             if custom_paint_changed {
                 carried.visibility = None;
             }
-            carried.projection = None;
-            if let Some(mut visibility) = carried.visibility.take() {
+            if placement_changed
+                || projection_changed
+                || order_rebuilt
+                || stacking_changed
+                || sticky_rebound
+                || any_sticky_geometry_changed
+                || inherited_geometry_changed
+            {
+                carried.projection = None;
+            }
+            if let Some(mut visibility_arc) = carried.visibility.take() {
                 // Make sure retained frame_plan / extended_color are in `self.derived`
                 // while visibility refreshes bounds via `derived_projection()`.
                 self.store_derived(carried);
+                let visibility = Arc::make_mut(&mut visibility_arc);
                 // Every translation goes in before any bound is derived again:
                 // a derived bound is already where it stands, and a shift
                 // after it would move it twice.
@@ -850,7 +916,7 @@ impl UiScene {
                         }
                     }
                 }
-                self.set_derived_visibility(visibility);
+                self.set_derived_visibility(visibility_arc);
             } else {
                 self.store_derived(carried);
                 if exact_damage {

@@ -5,6 +5,7 @@
 //! UI layer, avoiding per-frame host-texture recomposition and extra UI
 //! submits while the UI itself is idle.
 
+use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -25,12 +26,43 @@ pub enum NativeSurfaceError {
     Unconfigured,
 }
 
+struct PresentedBuffers {
+    configure_generation: u64,
+    presented: HashSet<u32>,
+}
+
+impl PresentedBuffers {
+    fn new() -> Self {
+        Self {
+            configure_generation: 0,
+            presented: HashSet::new(),
+        }
+    }
+
+    fn reset(&mut self) -> u64 {
+        self.configure_generation = self.configure_generation.saturating_add(1);
+        self.presented.clear();
+        self.configure_generation
+    }
+
+    fn is_preserved(&self, buffer_index: Option<u32>, backend_preserved: bool) -> bool {
+        backend_preserved && buffer_index.is_some_and(|index| self.presented.contains(&index))
+    }
+
+    fn mark_presented(&mut self, generation: u64, buffer_index: Option<u32>) {
+        if generation == self.configure_generation
+            && let Some(index) = buffer_index
+        {
+            self.presented.insert(index);
+        }
+    }
+}
+
 struct NativeSurfaceState {
     surface: wgpu::Surface<'static>,
     capabilities: wgpu::SurfaceCapabilities,
     config: Option<wgpu::SurfaceConfiguration>,
-    preserved: bool,
-    configure_generation: u64,
+    presented_buffers: PresentedBuffers,
 }
 
 /// Thread-safe handle to a DirectComposition DXGI swapchain attached to a
@@ -56,7 +88,9 @@ pub struct WindowsNativeSurfaceFrame {
     view: wgpu::TextureView,
     size: [u32; 2],
     format: GpuTextureFormat,
+    buffer_index: Option<u32>,
     preserved: bool,
+    configure_generation: u64,
 }
 
 impl WindowsNativeSurfaceFrame {
@@ -66,6 +100,11 @@ impl WindowsNativeSurfaceFrame {
 
     pub const fn format(&self) -> GpuTextureFormat {
         self.format
+    }
+
+    /// Swapchain backbuffer index reported by the backend, if available.
+    pub const fn buffer_index(&self) -> Option<u32> {
+        self.buffer_index
     }
 
     /// Whether DXGI backbuffer contents from the previous presented frame are
@@ -110,8 +149,7 @@ impl WindowsNativeSurface {
                 surface,
                 capabilities,
                 config: None,
-                preserved: false,
-                configure_generation: 0,
+                presented_buffers: PresentedBuffers::new(),
             })),
             gpu,
             needs_reconfigure: Arc::new(AtomicBool::new(true)),
@@ -182,8 +220,7 @@ impl WindowsNativeSurface {
                 .configure(__framework::device(&self.gpu), &config);
         });
         state.config = Some(config);
-        state.preserved = false;
-        state.configure_generation = state.configure_generation.saturating_add(1);
+        state.presented_buffers.reset();
         self.needs_reconfigure.store(false, Ordering::Release);
         visual.mark_content_changed();
         Ok(true)
@@ -270,6 +307,11 @@ impl WindowsNativeSurface {
                 return Err(NativeSurfaceError::NeedsReconfigure);
             }
         };
+        let buffer_index = surface_texture.buffer_index();
+        let preserved = state
+            .presented_buffers
+            .is_preserved(buffer_index, surface_texture.preserved());
+        let configure_generation = state.presented_buffers.configure_generation;
         let view = surface_texture
             .texture
             .create_view(&wgpu::TextureViewDescriptor::default());
@@ -278,7 +320,9 @@ impl WindowsNativeSurface {
             view,
             size: [config.width, config.height],
             format: expected_format,
-            preserved: state.preserved,
+            buffer_index,
+            preserved,
+            configure_generation,
         }))
     }
 
@@ -292,6 +336,8 @@ impl WindowsNativeSurface {
             .then_some(damage_rect)
             .flatten()
             .and_then(|rect| clamp_damage_rect(rect, frame.size));
+        let buffer_index = frame.buffer_index;
+        let configure_generation = frame.configure_generation;
         __framework::with_submission_lock(&self.gpu, || {
             let queue = __framework::queue(&self.gpu);
             if let Some(rect) = valid_damage {
@@ -300,7 +346,9 @@ impl WindowsNativeSurface {
                 queue.present(frame.surface_texture);
             }
         });
-        state.preserved = true;
+        state
+            .presented_buffers
+            .mark_presented(configure_generation, buffer_index);
     }
 
     /// Abandons an acquired frame without presenting it and flags the
@@ -338,5 +386,32 @@ mod tests {
         );
         assert_eq!(clamp_damage_rect([200, 10, 20, 20], [200, 100]), None);
         assert_eq!(clamp_damage_rect([10, 10, 0, 20], [200, 100]), None);
+    }
+
+    #[test]
+    fn presented_buffers_tracks_each_backbuffer_index_per_configure_generation() {
+        let mut buffers = super::PresentedBuffers::new();
+        let gen1 = buffers.reset();
+        assert!(!buffers.is_preserved(Some(0), true));
+        assert!(!buffers.is_preserved(Some(1), true));
+        assert!(!buffers.is_preserved(None, true));
+
+        buffers.mark_presented(gen1, Some(0));
+        assert!(buffers.is_preserved(Some(0), true));
+        assert!(!buffers.is_preserved(Some(0), false));
+        assert!(!buffers.is_preserved(Some(1), true));
+        assert!(!buffers.is_preserved(None, true));
+
+        buffers.mark_presented(gen1, Some(1));
+        assert!(buffers.is_preserved(Some(1), true));
+
+        // Stale generation from an older swapchain configure must not mark new generation.
+        let gen2 = buffers.reset();
+        assert!(!buffers.is_preserved(Some(0), true));
+        assert!(!buffers.is_preserved(Some(1), true));
+        buffers.mark_presented(gen1, Some(0));
+        assert!(!buffers.is_preserved(Some(0), true));
+        buffers.mark_presented(gen2, Some(0));
+        assert!(buffers.is_preserved(Some(0), true));
     }
 }

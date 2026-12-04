@@ -15,7 +15,7 @@ mod manager;
 mod output;
 mod pipeline_cache;
 mod presence;
-mod present;
+pub(crate) mod present;
 mod production;
 mod runner;
 mod schedule;

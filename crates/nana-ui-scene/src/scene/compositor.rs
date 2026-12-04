@@ -146,6 +146,10 @@ pub(super) struct CompositorRegistry {
     /// has finished and holds its last value, or is paused, samples the same
     /// at every later clock, so its layer needs no further frames.
     motion_live: bool,
+    /// Last `PresentationStore::compositor_revision()` observed by
+    /// `apply_presentation`, invalidated when scene nodes or layer requests
+    /// change.
+    pub(super) last_store_revision: Option<u64>,
     surface_generation: u64,
     last_promoted: usize,
     last_demoted: usize,
@@ -321,6 +325,54 @@ impl UiScene {
             || self.gpu_payload_live()
     }
 
+    /// Whether [`Self::apply_presentation`] can observe any new state on this
+    /// scene at `now`.
+    ///
+    /// Idle, hidden, paused, and finished-holding compositor tracks that have
+    /// already settled on the scene return `false`, letting
+    /// `RuntimeDocument::flush` skip `Arc::make_mut(&mut self.scene)`.
+    pub fn compositor_needs_presentation(
+        &self,
+        store: &PresentationStore,
+        _now: Duration,
+        descriptors: Option<&MotionDescriptorStore>,
+    ) -> bool {
+        if self.compositor_needs_tick() {
+            return true;
+        }
+        let has_compositor_state = self.compositor.has_presentation()
+            || !self.compositor.phases.is_empty()
+            || !self.compositor.requested.is_empty()
+            || !self.nodes.opacity_motion.is_empty()
+            || !self.nodes.filter_motion.is_empty()
+            || store.has_class(AnimationClass::Compositor);
+        if has_compositor_state
+            && descriptors.is_some_and(|descriptors| {
+                self.compositor.gpu.source != descriptors.source()
+                    || self.compositor.gpu.structure_epoch != descriptors.structure_epoch()
+                    || self.compositor.gpu.slot_capacity != descriptors.slot_capacity()
+            })
+        {
+            return true;
+        }
+        if !self.glyph_objects.is_empty() && self.compositor.last_store_revision.is_none() {
+            return true;
+        }
+        if self.compositor.last_store_revision == Some(store.compositor_revision()) {
+            return false;
+        }
+        !self.compositor.requested.is_empty()
+            || !self.compositor.layers.is_empty()
+            || !self.compositor.phases.is_empty()
+            || !self.nodes.opacity_motion.is_empty()
+            || !self.nodes.filter_motion.is_empty()
+            || store.overlays().any(|overlay| {
+                overlay.track.property.animation_class() == AnimationClass::Compositor
+                    && StableNodeId::new(overlay.track.target.get())
+                        .is_some_and(|node| self.nodes.contains_key(&node))
+            })
+    }
+
     pub(super) fn compositor_now(&self) -> Duration {
         self.compositor.gpu.now
     }
@@ -363,11 +415,15 @@ impl UiScene {
 
     /// Advanced request: promote `node` once hysteresis allows, even without overlay.
     pub fn request_compositor_layer(&mut self, node: StableNodeId) {
-        self.compositor.requested.insert(node);
+        if self.compositor.requested.insert(node) {
+            self.compositor.last_store_revision = None;
+        }
     }
 
     pub fn clear_compositor_layer_request(&mut self, node: StableNodeId) {
-        self.compositor.requested.remove(&node);
+        if self.compositor.requested.remove(&node) {
+            self.compositor.last_store_revision = None;
+        }
     }
 
     /// Host hook after surface/device generation changes. Layers record the new
@@ -477,6 +533,7 @@ impl UiScene {
             && self.nodes.opacity_motion.is_empty()
             && self.nodes.filter_motion.is_empty()
         {
+            self.compositor.last_store_revision = Some(store.compositor_revision());
             return;
         }
 
@@ -647,6 +704,24 @@ impl UiScene {
             }
         }
 
+        // Update layer parenting before bumping epochs or rebuilding visibility so
+        // any replacement `SceneProjectionTables` and `VisibilityIndex` below
+        // already observe final parent topology and final epochs in one pass.
+        let active_nodes: NodeSet = self.compositor.layers.keys().copied().collect();
+        for layer in self.compositor.layers.values_mut() {
+            let parent = nearest_layer_parent(&self.nodes, layer.node, &active_nodes);
+            if layer.parent != parent {
+                layer.parent = parent;
+                changed = true;
+                // A layer's parent contributes to every descendant's
+                // presented transform. The layer's own transform may be
+                // unchanged, so `before != presented` above does not detect
+                // this topology-only movement. Rebuild all retained bounds
+                // before the next visibility query.
+                needs_bounds_refresh = true;
+            }
+        }
+
         // Only a change of isolation membership rebuilds retained projection.
         // Sampling opacity (including pending promotion and terminal holds)
         // changes group uniforms, not geometry, layout, or Runtime extraction.
@@ -662,10 +737,10 @@ impl UiScene {
             .copied()
             .collect();
         let mut carried = self.take_derived().unwrap_or_default();
-        if !changed_groups.is_empty() {
+        let groups_changed = !changed_groups.is_empty();
+        if groups_changed {
             self.nodes.opacity_motion = opacity_groups;
             self.nodes.filter_motion = filter_groups;
-            self.epochs.attribute = self.epochs.attribute.wrapping_add(1);
             let mut rebuild = NodeSet::default();
             let mut pending = changed_groups;
             while let Some(id) = pending.pop() {
@@ -682,40 +757,7 @@ impl UiScene {
             self.rebuild_scratch.end();
             self.sort_primitives();
             carried.frame_plan = None;
-            if let Some(old_vis) = carried.visibility.take() {
-                let _ = old_vis;
-                if let Ok(plan) = self.build_frame_plan() {
-                    carried.frame_plan = Some(Arc::clone(&plan));
-                    carried.projection = None;
-                    let ext = carried.extended_color;
-                    self.store_derived(super::derived::SceneDerived {
-                        projection: None,
-                        frame_plan: Some(Arc::clone(&plan)),
-                        visibility: None,
-                        extended_color: ext,
-                    });
-                    let _ = self.derived_projection();
-                    let vis = super::VisibilityIndex::new(self, plan);
-                    self.set_derived_visibility(vis);
-                    carried = self.take_derived().unwrap_or_default();
-                }
-            }
             changed = true;
-        }
-
-        let active_nodes: NodeSet = self.compositor.layers.keys().copied().collect();
-        for layer in self.compositor.layers.values_mut() {
-            let parent = nearest_layer_parent(&self.nodes, layer.node, &active_nodes);
-            if layer.parent != parent {
-                layer.parent = parent;
-                changed = true;
-                // A layer's parent contributes to every descendant's
-                // presented transform. The layer's own transform may be
-                // unchanged, so `before != presented` above does not detect
-                // this topology-only movement. Rebuild all retained bounds
-                // before the next visibility query.
-                needs_bounds_refresh = true;
-            }
         }
 
         if changed {
@@ -727,15 +769,34 @@ impl UiScene {
         if extended_before != self.compositor.presents_extended_filter() {
             carried.extended_color = None;
         }
-        // Opacity-only compositor frames keep the visibility index hot;
-        // projection or topology changes re-derive its retained bounds.
-        if needs_bounds_refresh
+        if groups_changed {
+            if carried.visibility.take().is_some() {
+                if let Ok(plan) = self.build_frame_plan() {
+                    let ext = carried.extended_color;
+                    self.store_derived(super::derived::SceneDerived {
+                        projection: None,
+                        frame_plan: Some(Arc::clone(&plan)),
+                        visibility: None,
+                        extended_color: ext,
+                    });
+                    let _ = self.derived_projection();
+                    let vis = Arc::new(super::VisibilityIndex::new(self, plan));
+                    self.set_derived_visibility(vis);
+                } else {
+                    self.store_derived(carried);
+                }
+            } else {
+                self.store_derived(carried);
+            }
+        } else if needs_bounds_refresh
             || (self.compositor_projection_dirty && self.compositor.has_presentation())
         {
+            // Opacity-only compositor frames keep the visibility index hot;
+            // projection or topology changes re-derive its retained bounds.
             if let Some(mut visibility) = carried.visibility.take() {
                 carried.projection = None;
                 self.store_derived(carried);
-                visibility.refresh_bounds(self);
+                Arc::make_mut(&mut visibility).refresh_bounds(self);
                 self.set_derived_visibility(visibility);
             } else {
                 self.store_derived(carried);
@@ -743,6 +804,7 @@ impl UiScene {
         } else {
             self.store_derived(carried);
         }
+        self.compositor.last_store_revision = Some(store.compositor_revision());
         self.compositor_projection_dirty = false;
         #[cfg(debug_assertions)]
         self.audit_retained_projection();
@@ -3735,5 +3797,95 @@ mod tests {
         assert_eq!(scene.nodes[&id(1)].layout.x, 0.0, "the box is not moved");
         scene.apply_presentation(&PresentationStore::new(), Duration::from_millis(600), None);
         assert!(scene.opacity_groups(id(1)).is_empty());
+    }
+
+    #[test]
+    fn derived_visibility_shares_arc_and_pure_paint_delta_preserves_placement_epoch() {
+        let mut scene = UiScene::new();
+        scene.apply_delta([node(1, None, &[2]), node(2, Some(1), &[])], []);
+        let _ = scene
+            .visible_operations(crate::SceneRect {
+                x: 0.0,
+                y: 0.0,
+                width: 200.0,
+                height: 200.0,
+            })
+            .expect("visibility index");
+        let vis_a = scene.derived_visibility().expect("visibility arc");
+        let vis_b = scene.derived_visibility().expect("visibility arc");
+        assert!(Arc::ptr_eq(&vis_a, &vis_b));
+        drop(vis_a);
+        drop(vis_b);
+
+        let placement_before = scene.epochs.placement;
+        let attr_before = scene.epochs.attribute;
+        let proj_before = scene.derived_projection();
+
+        let mut recolored = node(2, Some(1), &[]);
+        Arc::make_mut(&mut recolored.style).background = Some([0.9, 0.1, 0.2, 1.0]);
+        scene.apply_delta([recolored], []);
+
+        assert_eq!(scene.epochs.placement, placement_before);
+        assert_eq!(scene.epochs.attribute, attr_before);
+        assert!(Arc::ptr_eq(&proj_before, &scene.derived_projection()));
+    }
+
+    #[test]
+    fn group_membership_change_bumps_epochs_once_and_rebuilds_consistent_visibility() {
+        let mut scene = UiScene::new();
+        scene.apply_delta([node(1, None, &[2]), node(2, Some(1), &[])], []);
+        let _ = scene
+            .visible_operations(crate::SceneRect {
+                x: 0.0,
+                y: 0.0,
+                width: 200.0,
+                height: 200.0,
+            })
+            .expect("visibility index");
+        let attr_before = scene.epochs.attribute;
+        let pres_before = scene.epochs.presentation;
+
+        let mut track = MotionTrack::transition(
+            nana_ui_core::motion::MotionTrackId::new(9).unwrap(),
+            nana_ui_core::motion::MotionTargetId::new(1).unwrap(),
+            AnimatableProperty::Opacity,
+            MotionValue::Scalar(1.0),
+            MotionValue::Scalar(0.5),
+            MotionTiming::new(
+                Duration::ZERO,
+                Duration::from_millis(100),
+                Duration::from_millis(16),
+            ),
+            MotionCurve::Easing(Easing::Linear),
+            AnimationPlayback::default(),
+        );
+        track.playback.fill_mode = nana_ui_core::motion::AnimationFillMode::Forwards;
+        let mut store = PresentationStore::new();
+        store.insert(track, MotionValue::Scalar(1.0));
+
+        // Crossing promotion hold while changing opacity group membership.
+        scene.apply_presentation(&store, Duration::from_millis(0), None);
+        let attr_after_pending = scene.epochs.attribute;
+        let pres_after_pending = scene.epochs.presentation;
+        assert_eq!(attr_after_pending, attr_before + 1);
+        assert_eq!(pres_after_pending, pres_before + 1);
+
+        scene.apply_presentation(&store, Duration::from_millis(16), None);
+        assert_eq!(scene.epochs.attribute, attr_after_pending + 1);
+        assert_eq!(scene.epochs.presentation, pres_after_pending + 1);
+        let vis = scene.derived_visibility().expect("visibility retained");
+        let proj = scene.derived_projection();
+        assert_eq!(proj.key.attribute_epoch, scene.epochs.attribute);
+        assert_eq!(proj.key.presentation_epoch, scene.epochs.presentation);
+        assert_eq!(
+            vis.visible(crate::SceneRect {
+                x: 0.0,
+                y: 0.0,
+                width: 200.0,
+                height: 200.0,
+            })
+            .len(),
+            2
+        );
     }
 }
