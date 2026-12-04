@@ -647,7 +647,7 @@ pub(super) fn prepare_or_reuse_batch(
                         let radii = corner_radius.map(|r| r * scale);
                         let bidx = BackdropPipeline::push(
                             &mut target_res.backdrop,
-                            index,
+                            target_res.quads.paint_index_of(index),
                             [
                                 phys.x as f32,
                                 phys.y as f32,
@@ -776,7 +776,7 @@ pub(super) fn prepare_or_reuse_batch(
                             let radii = corner_radius.map(|r| r * scale);
                             let bidx = BackdropPipeline::push(
                                 &mut target_res.backdrop,
-                                index,
+                                target_res.quads.paint_index_of(index),
                                 [
                                     phys.x as f32,
                                     phys.y as f32,

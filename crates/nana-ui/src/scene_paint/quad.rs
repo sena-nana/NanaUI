@@ -33,6 +33,7 @@ pub(super) fn quad_shader() -> String {
 }
 
 const INITIAL_INSTANCES: usize = 256;
+const INITIAL_PAINT_CAPACITY: usize = 16;
 const PAINT_GRADIENT: u32 = 1;
 const PAINT_MASK: u32 = 2;
 const PAINT_URL: u32 = 4;
@@ -92,15 +93,17 @@ struct SolidInstance {
     shadow_spread_radius: f32,
     /// Scene-space pivot of the GPU transform overlay.
     motion_origin: [f32; 2],
-    /// Pixel snap and transform id, the vertex stage's half of the packed
-    /// motion snap; the high half carries the paint's inset shadow flag.
-    snap: u32,
+    /// Pixel snap and transform id in `[0]` (with inset shadow bit in the high
+    /// half), and the `QuadPaintData` slot index in `[1]` (`0` = plain quad).
+    snap_paint: [u32; 2],
     affine_abcd: [f32; 4],
     affine_ef: [f32; 4],
     clip_rect: [f32; 4],
     clip_inv_abcd: [f32; 4],
     clip_inv_ef: [f32; 3],
 }
+
+const _: () = assert!(std::mem::size_of::<SolidInstance>() == 204);
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, Pod, Zeroable)]
@@ -160,8 +163,11 @@ struct QuadPaintData {
     url_src_uv: [f32; 4],
 }
 
+type PaintInternKey = [u32; 136];
 const _: () = assert!(std::mem::size_of::<QuadPaintData>() == 544);
 const _: () = assert!(std::mem::align_of::<QuadPaintData>() == 4);
+const _: () =
+    assert!(std::mem::size_of::<PaintInternKey>() == std::mem::size_of::<QuadPaintData>());
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
@@ -406,7 +412,7 @@ impl QuadPipeline {
                             expression.push_str(&format!(" * clamp(nm_mask{i}_material(nm_mask{i}_MaterialInput(select(mask_local,mask_local-paint.target{i}.xy,paint.presentation{i}.y>0.),select(local_uv,(mask_local-paint.target{i}.xy)/max(paint.target{i}.zw,vec2<f32>(1.)),paint.presentation{i}.y>0.),select(input.scale/globals.scale,paint.target{i}.zw,paint.presentation{i}.y>0.),local_uv,vec4<f32>(1.),paint.presentation{i}.x,mask_local-paint.target{i}.xy,paint.target{i}.zw)).a,0.,1.)"));
                         }
                     }
-                    source=source.replace("let paint = paint_buffer.items[input.instance_index];",&format!("let paint = paint_buffer.items[input.instance_index]; let mask_local=(input.local_pos-input.pos)/globals.scale; let local_uv=(input.local_pos-input.pos)/max(input.scale,vec2<f32>(0.0001)); let presentation_mask={expression};"));
+                    source=source.replace("let paint = paint_buffer.items[input.paint_index];",&format!("let paint = paint_buffer.items[input.paint_index]; let mask_local=(input.local_pos-input.pos)/globals.scale; let local_uv=(input.local_pos-input.pos)/max(input.scale,vec2<f32>(0.0001)); let presentation_mask={expression};"));
                     // The original shader also declares local_uv; keep one declaration.
                     source=source.replace("    let local_uv = (input.local_pos - input.pos) / max(input.scale, vec2(0.0001));","");
                     source=source.replace("return quad_color * fade;","return quad_color * fade * presentation_mask;")
@@ -449,7 +455,7 @@ impl QuadPipeline {
         let uniforms = ShadowUniform::new(device, "nana.target.quad.uniforms");
         let paint_buffer = ManagedBuffer::new(device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("nana.target.quad.paint"),
-            size: (INITIAL_INSTANCES * std::mem::size_of::<QuadPaintData>()) as u64,
+            size: (INITIAL_PAINT_CAPACITY * std::mem::size_of::<QuadPaintData>()) as u64,
             usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         }));
@@ -470,7 +476,7 @@ impl QuadPipeline {
             uniforms,
             paint_buffer,
             paint_buffer_epoch: NEXT_QUAD_PAINT_EPOCH.fetch_add(1, Ordering::Relaxed),
-            paint_capacity: INITIAL_INSTANCES,
+            paint_capacity: INITIAL_PAINT_CAPACITY,
             fallback_bind_group,
             url_bind_groups: HashMap::new(),
             instances,
@@ -479,6 +485,7 @@ impl QuadPipeline {
             uploaded: Vec::new(),
             pending_paint: Vec::new(),
             uploaded_paint: Vec::new(),
+            paint_intern: HashMap::new(),
             pending_urls: Vec::new(),
             pending_materials: Vec::new(),
             motion_ids: (0, 0),
@@ -694,14 +701,14 @@ impl QuadPipeline {
                 );
             }
         }
+        let motion_origin = target.motion_origin;
         if split_shadows {
             for layer in outsets.iter().rev() {
                 push_solid_instance(
-                    &mut target.pending,
-                    &mut target.pending_paint,
-                    &mut target.pending_urls,
+                    target,
                     shadow_only_paint(false, surface.shadow_solid),
                     None,
+                    false,
                     position,
                     [bounds.width, bounds.height],
                     None,
@@ -711,7 +718,7 @@ impl QuadPipeline {
                     Some(*layer),
                     opacity,
                     snap,
-                    target.motion_origin,
+                    motion_origin,
                     instance_affine,
                     instance_persp,
                     fragment_clip,
@@ -719,75 +726,6 @@ impl QuadPipeline {
             }
         }
         let material_index = target.pending.len();
-        if layers.is_empty() {
-            let paint = pack_shared(
-                device,
-                queue,
-                url_cache,
-                surface,
-                bounds.width,
-                bounds.height,
-                image_scale,
-                None,
-                work,
-            );
-            let mask_url = packed_mask_url(&paint, surface);
-            push_solid_instance(
-                &mut target.pending,
-                &mut target.pending_paint,
-                &mut target.pending_urls,
-                paint,
-                mask_url,
-                position,
-                [bounds.width, bounds.height],
-                background,
-                edge_colors,
-                edge_widths,
-                corner_radius,
-                fill_shadow,
-                opacity,
-                snap,
-                target.motion_origin,
-                instance_affine,
-                instance_persp,
-                fragment_clip,
-            );
-        } else {
-            for (layer_index, layer) in layers.iter().enumerate() {
-                let (paint, paint_url) = pack_layer(
-                    device,
-                    queue,
-                    url_cache,
-                    surface,
-                    layer,
-                    bounds.width,
-                    bounds.height,
-                    image_scale,
-                    work,
-                );
-                let first = layer_index == 0;
-                push_solid_instance(
-                    &mut target.pending,
-                    &mut target.pending_paint,
-                    &mut target.pending_urls,
-                    paint,
-                    paint_url,
-                    position,
-                    [bounds.width, bounds.height],
-                    if first { background } else { None },
-                    if first { edge_colors } else { zero_colors },
-                    if first { edge_widths } else { zero_widths },
-                    corner_radius,
-                    if first { fill_shadow } else { None },
-                    opacity,
-                    snap,
-                    target.motion_origin,
-                    instance_affine,
-                    instance_persp,
-                    fragment_clip,
-                );
-            }
-        }
         let masked = !surface.presentation_masks.is_empty();
         let first = surface
             .presentation_masks
@@ -815,25 +753,103 @@ impl QuadPipeline {
             }
             self.prepare_material_pipeline(device, first, second, masked);
         }
-        target
-            .pending_materials
-            .resize(target.pending.len(), (0, 0, false));
-        if let Some(slot) = target.pending_materials.get_mut(material_index) {
-            *slot = pair;
+        let has_material = masked || pair.0 != 0 || pair.1 != 0;
+        if layers.is_empty() {
+            let mut paint = pack_shared(
+                device,
+                queue,
+                url_cache,
+                surface,
+                bounds.width,
+                bounds.height,
+                image_scale,
+                None,
+                work,
+            );
+            let mask_url = packed_mask_url(&paint, surface);
+            if masked {
+                apply_presentation_masks(&mut paint, &surface.presentation_masks);
+            }
+            push_solid_instance(
+                target,
+                paint,
+                mask_url,
+                has_material,
+                position,
+                [bounds.width, bounds.height],
+                background,
+                edge_colors,
+                edge_widths,
+                corner_radius,
+                fill_shadow,
+                opacity,
+                snap,
+                motion_origin,
+                instance_affine,
+                instance_persp,
+                fragment_clip,
+            );
+        } else {
+            for (layer_index, layer) in layers.iter().enumerate() {
+                let (mut paint, paint_url) = pack_layer(
+                    device,
+                    queue,
+                    url_cache,
+                    surface,
+                    layer,
+                    bounds.width,
+                    bounds.height,
+                    image_scale,
+                    work,
+                );
+                let first_layer = layer_index == 0;
+                if masked {
+                    apply_presentation_masks(&mut paint, &surface.presentation_masks);
+                }
+                push_solid_instance(
+                    target,
+                    paint,
+                    paint_url,
+                    masked || (first_layer && has_material),
+                    position,
+                    [bounds.width, bounds.height],
+                    if first_layer { background } else { None },
+                    if first_layer {
+                        edge_colors
+                    } else {
+                        zero_colors
+                    },
+                    if first_layer {
+                        edge_widths
+                    } else {
+                        zero_widths
+                    },
+                    corner_radius,
+                    if first_layer { fill_shadow } else { None },
+                    opacity,
+                    snap,
+                    motion_origin,
+                    instance_affine,
+                    instance_persp,
+                    fragment_clip,
+                );
+            }
         }
         if let Some((paint_url, tiles, premultiplied)) = border_tiles.as_ref() {
             for tile in tiles {
-                let paint = QuadPaintData {
+                let mut paint = QuadPaintData {
                     flags: PAINT_URL | if *premultiplied { PAINT_URL_PREMULT } else { 0 },
                     url_dest: url_dest_for_uv(tile.u0, tile.v0, tile.u1, tile.v1),
                     ..Default::default()
                 };
+                if masked {
+                    apply_presentation_masks(&mut paint, &surface.presentation_masks);
+                }
                 push_solid_instance(
-                    &mut target.pending,
-                    &mut target.pending_paint,
-                    &mut target.pending_urls,
+                    target,
                     paint,
                     Some(paint_url.clone()),
+                    masked,
                     [position[0] + tile.dest_x, position[1] + tile.dest_y],
                     [tile.dest_w, tile.dest_h],
                     None,
@@ -843,7 +859,7 @@ impl QuadPipeline {
                     None,
                     opacity,
                     snap,
-                    target.motion_origin,
+                    motion_origin,
                     instance_affine,
                     instance_persp,
                     fragment_clip,
@@ -896,18 +912,20 @@ impl QuadPipeline {
                             let v0 = sv0 + tile.v0 * sdv;
                             let u1 = su0 + tile.u1 * sdu;
                             let v1 = sv0 + tile.v1 * sdv;
-                            let paint = QuadPaintData {
+                            let mut paint = QuadPaintData {
                                 flags: PAINT_URL,
                                 url_dest: [0.0, 0.0, 1.0, 1.0],
                                 url_src_uv: [u0, v0, (u1 - u0).max(1.0e-6), (v1 - v0).max(1.0e-6)],
                                 ..Default::default()
                             };
+                            if masked {
+                                apply_presentation_masks(&mut paint, &surface.presentation_masks);
+                            }
                             push_solid_instance(
-                                &mut target.pending,
-                                &mut target.pending_paint,
-                                &mut target.pending_urls,
+                                target,
                                 paint,
                                 Some(cache_k.clone()),
+                                masked,
                                 [position[0] + tile.dest_x, position[1] + tile.dest_y],
                                 [tile.dest_w, tile.dest_h],
                                 None,
@@ -917,7 +935,7 @@ impl QuadPipeline {
                                 None,
                                 opacity,
                                 snap,
-                                target.motion_origin,
+                                motion_origin,
                                 instance_affine,
                                 instance_persp,
                                 fragment_clip,
@@ -926,7 +944,7 @@ impl QuadPipeline {
                     }
                 }
             } else {
-                let (paint, paint_url) = pack_layer(
+                let (mut paint, paint_url) = pack_layer(
                     device,
                     queue,
                     url_cache,
@@ -937,12 +955,14 @@ impl QuadPipeline {
                     image_scale,
                     work,
                 );
+                if masked {
+                    apply_presentation_masks(&mut paint, &surface.presentation_masks);
+                }
                 push_solid_instance(
-                    &mut target.pending,
-                    &mut target.pending_paint,
-                    &mut target.pending_urls,
+                    target,
                     paint,
                     paint_url,
+                    masked,
                     position,
                     [bounds.width, bounds.height],
                     None,
@@ -952,7 +972,7 @@ impl QuadPipeline {
                     None,
                     opacity,
                     snap,
-                    target.motion_origin,
+                    motion_origin,
                     instance_affine,
                     instance_persp,
                     fragment_clip,
@@ -961,12 +981,15 @@ impl QuadPipeline {
         }
         if split_shadows {
             for layer in insets.iter().rev() {
+                let mut paint = shadow_only_paint(true, false);
+                if masked {
+                    apply_presentation_masks(&mut paint, &surface.presentation_masks);
+                }
                 push_solid_instance(
-                    &mut target.pending,
-                    &mut target.pending_paint,
-                    &mut target.pending_urls,
-                    shadow_only_paint(true, false),
+                    target,
+                    paint,
                     None,
+                    masked,
                     position,
                     [bounds.width, bounds.height],
                     None,
@@ -976,47 +999,21 @@ impl QuadPipeline {
                     Some(*layer),
                     opacity,
                     snap,
-                    target.motion_origin,
+                    motion_origin,
                     instance_affine,
                     instance_persp,
                     fragment_clip,
                 );
             }
         }
-        if masked {
-            for (i, sample) in surface.presentation_masks.iter().take(2).enumerate() {
-                for data in &mut target.pending_paint[material_index..] {
-                    let params = [
-                        sample.progress,
-                        f32::from(sample.mask.space == nana_ui_core::PresentationMaskSpace::Target),
-                        0.,
-                        0.,
-                    ];
-                    let target_rect = [
-                        sample.target.x,
-                        sample.target.y,
-                        sample.target.width,
-                        sample.target.height,
-                    ];
-                    if i == 0 {
-                        data.presentation0 = params;
-                        data.target0 = target_rect;
-                    } else {
-                        data.presentation1 = params;
-                        data.target1 = target_rect;
-                    }
-                }
-            }
-        }
-        if masked {
-            target
-                .pending_materials
-                .resize(target.pending.len(), (0, 0, false));
-            target.pending_materials[material_index..].fill(pair);
-        }
         target
             .pending_materials
             .resize(target.pending.len(), (0, 0, false));
+        if masked {
+            target.pending_materials[material_index..].fill(pair);
+        } else if let Some(slot) = target.pending_materials.get_mut(material_index) {
+            *slot = pair;
+        }
         Some(index)
     }
 
@@ -1045,10 +1042,15 @@ impl QuadPipeline {
             .write_if_changed(queue, gpu_work, uniform_bytes);
         if target.pending.is_empty() {
             if target.instance_capacity > INITIAL_INSTANCES
-                || target.paint_capacity > INITIAL_INSTANCES
+                || target.paint_capacity > INITIAL_PAINT_CAPACITY
             {
                 if target.shrink.tick() {
-                    target.resize_buffers(device, INITIAL_INSTANCES, INITIAL_INSTANCES, gpu_work);
+                    target.resize_buffers(
+                        device,
+                        INITIAL_INSTANCES,
+                        INITIAL_PAINT_CAPACITY,
+                        gpu_work,
+                    );
                     self.rebuild_url_bind_groups(target, device, url_cache);
                 }
             } else {
@@ -1064,7 +1066,7 @@ impl QuadPipeline {
         let fit_paint = target
             .pending_paint
             .len()
-            .max(INITIAL_INSTANCES)
+            .max(INITIAL_PAINT_CAPACITY)
             .next_power_of_two();
         let mut shrink_now = false;
         if fit_instances * 4 <= target.instance_capacity || fit_paint * 4 <= target.paint_capacity {
@@ -1337,16 +1339,60 @@ fn shadow_only_paint(inset: bool, solid: bool) -> QuadPaintData {
     paint
 }
 
+fn apply_presentation_masks(
+    paint: &mut QuadPaintData,
+    masks: &[nana_ui_core::PresentationMaskSample],
+) {
+    for (i, sample) in masks.iter().take(2).enumerate() {
+        let params = [
+            sample.progress,
+            f32::from(sample.mask.space == nana_ui_core::PresentationMaskSpace::Target),
+            0.0,
+            0.0,
+        ];
+        let target_rect = [
+            sample.target.x,
+            sample.target.y,
+            sample.target.width,
+            sample.target.height,
+        ];
+        if i == 0 {
+            paint.presentation0 = params;
+            paint.target0 = target_rect;
+        } else {
+            paint.presentation1 = params;
+            paint.target1 = target_rect;
+        }
+    }
+}
+
+fn intern_paint(
+    pending_paint: &mut Vec<QuadPaintData>,
+    paint_intern: &mut HashMap<PaintInternKey, u32>,
+    paint: QuadPaintData,
+) -> u32 {
+    if pending_paint.is_empty() {
+        pending_paint.push(QuadPaintData::zeroed());
+    }
+    match paint_intern.entry(bytemuck::cast(paint)) {
+        std::collections::hash_map::Entry::Occupied(slot) => *slot.get(),
+        std::collections::hash_map::Entry::Vacant(slot) => {
+            let index = pending_paint.len() as u32;
+            pending_paint.push(paint);
+            *slot.insert(index)
+        }
+    }
+}
+
 #[expect(
     clippy::too_many_arguments,
     reason = "Explicit fields of the host or GPU projection contract"
 )]
 fn push_solid_instance(
-    pending: &mut Vec<SolidInstance>,
-    pending_paint: &mut Vec<QuadPaintData>,
-    pending_urls: &mut Vec<Option<String>>,
+    target: &mut QuadPipelineTarget,
     mut paint: QuadPaintData,
     paint_url: Option<String>,
+    force_non_zero_paint: bool,
     position: [f32; 2],
     size: [f32; 2],
     background: Option<nana_ui_core::PaintColor>,
@@ -1361,18 +1407,35 @@ fn push_solid_instance(
     instance_persp: [f32; 2],
     fragment_clip: super::clip::FragmentClip,
 ) {
-    paint.border_color_right = pack_color(border_colors[1], opacity);
-    paint.border_color_bottom = pack_color(border_colors[2], opacity);
-    paint.border_color_left = pack_color(border_colors[3], opacity);
-    paint._pad_tail0 = (snap >> 1) & 0x7fff;
+    let border_top = pack_color(border_colors[0], opacity);
+    let border_right = pack_color(border_colors[1], opacity);
+    let border_bottom = pack_color(border_colors[2], opacity);
+    let border_left = pack_color(border_colors[3], opacity);
+    let uniform_border_color = bytemuck::bytes_of(&border_right) == bytemuck::bytes_of(&border_top)
+        && bytemuck::bytes_of(&border_bottom) == bytemuck::bytes_of(&border_top)
+        && bytemuck::bytes_of(&border_left) == bytemuck::bytes_of(&border_top);
+    paint.border_color_right = border_right;
+    paint.border_color_bottom = border_bottom;
+    paint.border_color_left = border_left;
+    paint._pad_tail0 = 0;
     paint._pad_tail1 = snap >> 16;
-    pending_paint.push(paint);
-    pending_urls.push(paint_url);
-    pending.push(SolidInstance {
+    let is_plain = !force_non_zero_paint
+        && uniform_border_color
+        && paint.flags == 0
+        && paint.outline_width == 0.0
+        && paint.border_styles == 0
+        && paint._pad_tail1 == 0;
+    let paint_index = if is_plain {
+        0
+    } else {
+        intern_paint(&mut target.pending_paint, &mut target.paint_intern, paint)
+    };
+    target.pending_urls.push(paint_url);
+    target.pending.push(SolidInstance {
         color: pack_color(background, opacity),
         position,
         size,
-        border_color: pack_color(border_colors[0], opacity),
+        border_color: border_top,
         border_radius: corner_radius,
         border_widths,
         shadow_color: if let Some(shadow) = shadow {
@@ -1392,7 +1455,10 @@ fn push_solid_instance(
             _ => -shadow.spread_radius,
         }) + paint.outline_width.max(0.0),
         motion_origin,
-        snap: snap & 0xffff | (paint.flags & PAINT_SHADOW_INSET) << 16,
+        snap_paint: [
+            (snap & 0xffff) | ((paint.flags & PAINT_SHADOW_INSET) << 16),
+            paint_index,
+        ],
         affine_abcd: [
             instance_affine[0],
             instance_affine[1],
@@ -2197,7 +2263,7 @@ const SOLID_ATTRIBUTES: [wgpu::VertexAttribute; 16] = wgpu::vertex_attr_array!(
     7 => Float32x2,
     8 => Float32x2,
     9 => Float32x2,
-    10 => Uint32,
+    10 => Uint32x2,
     11 => Float32x4,
     12 => Float32x4,
     13 => Float32x4,
@@ -2296,6 +2362,491 @@ fn stable_frames_reuse_bind_groups_and_storage_growth_rebinds() {
         None,
     );
     assert_ne!(target.fallback_bind_group.as_ref(), Some(&initial));
+}
+
+#[cfg(test)]
+#[test]
+fn plain_rounded_uniform_border_and_outer_shadow_quads_share_slot_zero() {
+    use nana_ui_core::PaintColor;
+
+    let (device, queue) = quad_paint_test_device();
+    let mut pipeline = QuadPipeline::new(&device, wgpu::TextureFormat::Rgba8Unorm);
+    let mut target = pipeline.new_target(&device);
+    let mut url_cache = UrlTextureCache::default();
+    assert_eq!(target.paint_capacity, INITIAL_PAINT_CAPACITY);
+
+    target.begin_frame(1.0);
+    for i in 0..1000u32 {
+        // Transform motion id is vertex-only and must not force a QuadPaintData slot.
+        target.set_motion((if i % 2 == 0 { 0 } else { 3 }, 0), [10.0, 10.0]);
+        let color = PaintColor::srgb([(i % 7) as f32 / 6.0, 0.3, 0.7, 1.0]);
+        let border = PaintColor::srgb([0.1, 0.2, 0.3, 1.0]);
+        let idx = pipeline
+            .push(
+                &mut target,
+                &device,
+                &queue,
+                &mut url_cache,
+                LogicalRect {
+                    x: (i % 20) as f32 * 4.0,
+                    y: (i / 20) as f32 * 4.0,
+                    width: 32.0,
+                    height: 24.0,
+                },
+                LogicalRect {
+                    x: 0.0,
+                    y: 0.0,
+                    width: 400.0,
+                    height: 400.0,
+                },
+                super::clip::FragmentClip::PASS,
+                super::clip::IDENTITY_AFFINE,
+                [0.0, 0.0],
+                Some(color),
+                Some(border),
+                2.0,
+                [6.0; 4],
+                Some(ComponentElevation {
+                    offset_x: 1.0,
+                    offset_y: 2.0,
+                    blur_radius: 4.0,
+                    spread_radius: 1.0,
+                    color: PaintColor::srgb([0.0, 0.0, 0.0, 0.5]),
+                    inset: false,
+                }),
+                1.0,
+                &QuadSurfacePaint::default(),
+            )
+            .expect("plain quad pushed");
+        assert_eq!(idx, i);
+        assert_eq!(target.paint_index_of(idx), 0);
+    }
+    assert_eq!(target.pending_len(), 1000);
+    assert_eq!(target.pending_paint.len(), 1);
+    pipeline.upload(
+        &mut target,
+        &device,
+        &queue,
+        &url_cache,
+        [400, 400],
+        1.0,
+        None,
+    );
+    assert_eq!(target.paint_capacity, INITIAL_PAINT_CAPACITY);
+}
+
+#[cfg(test)]
+#[test]
+fn identical_extended_quads_intern_and_materials_never_use_slot_zero() {
+    use nana_ui_core::{
+        CssGradient, GradientStop, LinearGradient, MaterialProgram, MaterialRef, PaintColor,
+        PresentationMask, PresentationMaskSample, PresentationMaskSpace,
+    };
+
+    let (device, queue) = quad_paint_test_device();
+    let mut pipeline = QuadPipeline::new(&device, wgpu::TextureFormat::Rgba8Unorm);
+    let mut target = pipeline.new_target(&device);
+    let mut url_cache = UrlTextureCache::default();
+    let clip = LogicalRect {
+        x: 0.0,
+        y: 0.0,
+        width: 256.0,
+        height: 256.0,
+    };
+    let bounds = LogicalRect {
+        x: 8.0,
+        y: 8.0,
+        width: 48.0,
+        height: 32.0,
+    };
+    let grad_surface = QuadSurfacePaint {
+        background_image: Some(BackgroundImage::Gradient(CssGradient::Linear(
+            LinearGradient {
+                angle_deg: 90.0,
+                stops: vec![
+                    GradientStop {
+                        position: 0.0,
+                        color: [1.0, 0.0, 0.0, 1.0].into(),
+                    },
+                    GradientStop {
+                        position: 1.0,
+                        color: [0.0, 0.0, 1.0, 1.0].into(),
+                    },
+                ],
+            },
+        ))),
+        ..Default::default()
+    };
+
+    target.begin_frame(1.0);
+    for _ in 0..10 {
+        let idx = pipeline
+            .push(
+                &mut target,
+                &device,
+                &queue,
+                &mut url_cache,
+                bounds,
+                clip,
+                super::clip::FragmentClip::PASS,
+                super::clip::IDENTITY_AFFINE,
+                [0.0, 0.0],
+                None,
+                None,
+                0.0,
+                [0.0; 4],
+                None,
+                1.0,
+                &grad_surface,
+            )
+            .unwrap();
+        assert_eq!(target.paint_index_of(idx), 1);
+    }
+    assert_eq!(target.pending_paint.len(), 2);
+
+    let dashed_surface = QuadSurfacePaint {
+        border_styles: [1, 1, 1, 1],
+        ..Default::default()
+    };
+    for _ in 0..5 {
+        let idx = pipeline
+            .push(
+                &mut target,
+                &device,
+                &queue,
+                &mut url_cache,
+                bounds,
+                clip,
+                super::clip::FragmentClip::PASS,
+                super::clip::IDENTITY_AFFINE,
+                [0.0, 0.0],
+                None,
+                Some(PaintColor::srgb([1.0, 1.0, 1.0, 1.0])),
+                2.0,
+                [0.0; 4],
+                None,
+                1.0,
+                &dashed_surface,
+            )
+            .unwrap();
+        assert_eq!(target.paint_index_of(idx), 2);
+    }
+    assert_eq!(target.pending_paint.len(), 3);
+
+    // Per-side border colors, outline, and motion opacity must allocate non-zero slots.
+    let per_side_surface = QuadSurfacePaint {
+        border_widths: [2.0; 4],
+        border_colors: [
+            Some([1.0, 0.0, 0.0, 1.0].into()),
+            Some([0.0, 1.0, 0.0, 1.0].into()),
+            Some([0.0, 0.0, 1.0, 1.0].into()),
+            Some([1.0, 1.0, 0.0, 1.0].into()),
+        ],
+        ..Default::default()
+    };
+    let per_side_idx = pipeline
+        .push(
+            &mut target,
+            &device,
+            &queue,
+            &mut url_cache,
+            bounds,
+            clip,
+            super::clip::FragmentClip::PASS,
+            super::clip::IDENTITY_AFFINE,
+            [0.0, 0.0],
+            None,
+            None,
+            0.0,
+            [0.0; 4],
+            None,
+            1.0,
+            &per_side_surface,
+        )
+        .unwrap();
+    assert_ne!(target.paint_index_of(per_side_idx), 0);
+
+    let outline_surface = QuadSurfacePaint {
+        outline_width: 2.0,
+        outline_color: Some([1.0, 1.0, 0.0, 1.0].into()),
+        ..Default::default()
+    };
+    let outline_idx = pipeline
+        .push(
+            &mut target,
+            &device,
+            &queue,
+            &mut url_cache,
+            bounds,
+            clip,
+            super::clip::FragmentClip::PASS,
+            super::clip::IDENTITY_AFFINE,
+            [0.0, 0.0],
+            None,
+            None,
+            0.0,
+            [0.0; 4],
+            None,
+            1.0,
+            &outline_surface,
+        )
+        .unwrap();
+    assert_ne!(target.paint_index_of(outline_idx), 0);
+
+    target.set_motion((0, 7), [0.0, 0.0]);
+    let opacity_idx = pipeline
+        .push(
+            &mut target,
+            &device,
+            &queue,
+            &mut url_cache,
+            bounds,
+            clip,
+            super::clip::FragmentClip::PASS,
+            super::clip::IDENTITY_AFFINE,
+            [0.0, 0.0],
+            Some(PaintColor::srgb([1.0, 1.0, 1.0, 1.0])),
+            None,
+            0.0,
+            [0.0; 4],
+            None,
+            1.0,
+            &QuadSurfacePaint::default(),
+        )
+        .unwrap();
+    target.set_motion((0, 0), [0.0, 0.0]);
+    let opacity_paint = target.paint_index_of(opacity_idx);
+    assert_ne!(opacity_paint, 0);
+    assert_eq!(target.pending_paint[opacity_paint as usize]._pad_tail1, 7);
+
+    // Custom background_material, border_material, and presentation_masks must never use slot 0.
+    let mat = MaterialRef::new(MaterialProgram::new(
+        "// slot_check\nfn material(i:MaterialInput)->vec4<f32>{return vec4<f32>(0.,1.,0.,1.);}",
+    ));
+    let bg_mat_idx = pipeline
+        .push(
+            &mut target,
+            &device,
+            &queue,
+            &mut url_cache,
+            bounds,
+            clip,
+            super::clip::FragmentClip::PASS,
+            super::clip::IDENTITY_AFFINE,
+            [0.0, 0.0],
+            Some(PaintColor::srgb([1.0, 0.0, 0.0, 1.0])),
+            None,
+            0.0,
+            [0.0; 4],
+            None,
+            1.0,
+            &QuadSurfacePaint {
+                background_material: Some(mat.clone()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert_ne!(target.paint_index_of(bg_mat_idx), 0);
+
+    let br_mat_idx = pipeline
+        .push(
+            &mut target,
+            &device,
+            &queue,
+            &mut url_cache,
+            bounds,
+            clip,
+            super::clip::FragmentClip::PASS,
+            super::clip::IDENTITY_AFFINE,
+            [0.0, 0.0],
+            None,
+            Some(PaintColor::srgb([1.0, 1.0, 1.0, 1.0])),
+            2.0,
+            [0.0; 4],
+            None,
+            1.0,
+            &QuadSurfacePaint {
+                border_material: Some(mat.clone()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert_ne!(target.paint_index_of(br_mat_idx), 0);
+
+    let masked_surface = QuadSurfacePaint {
+        presentation_masks: vec![PresentationMaskSample {
+            mask: PresentationMask {
+                material: mat,
+                space: PresentationMaskSpace::Target,
+                start: std::time::Duration::ZERO,
+                duration: std::time::Duration::from_secs(1),
+            },
+            progress: 0.4,
+            target: nana_ui_core::LogicalRect::new(4.0, 4.0, 40.0, 24.0),
+        }],
+        ..Default::default()
+    };
+    let masked_a = pipeline
+        .push(
+            &mut target,
+            &device,
+            &queue,
+            &mut url_cache,
+            bounds,
+            clip,
+            super::clip::FragmentClip::PASS,
+            super::clip::IDENTITY_AFFINE,
+            [0.0, 0.0],
+            Some(PaintColor::srgb([0.2, 0.4, 0.8, 1.0])),
+            None,
+            0.0,
+            [0.0; 4],
+            None,
+            1.0,
+            &masked_surface,
+        )
+        .unwrap();
+    let masked_b = pipeline
+        .push(
+            &mut target,
+            &device,
+            &queue,
+            &mut url_cache,
+            bounds,
+            clip,
+            super::clip::FragmentClip::PASS,
+            super::clip::IDENTITY_AFFINE,
+            [0.0, 0.0],
+            Some(PaintColor::srgb([0.2, 0.4, 0.8, 1.0])),
+            None,
+            0.0,
+            [0.0; 4],
+            None,
+            1.0,
+            &masked_surface,
+        )
+        .unwrap();
+    let masked_paint = target.paint_index_of(masked_a);
+    assert_ne!(masked_paint, 0);
+    assert_eq!(target.paint_index_of(masked_b), masked_paint);
+    assert_eq!(
+        target.pending_paint[masked_paint as usize].presentation0,
+        [0.4, 1.0, 0.0, 0.0]
+    );
+    assert_eq!(
+        target.pending_paint[masked_paint as usize].target0,
+        [4.0, 4.0, 40.0, 24.0]
+    );
+}
+
+#[cfg(test)]
+#[test]
+fn plain_fast_path_matches_extended_path_pixel_for_pixel() {
+    use nana_ui_core::PaintColor;
+
+    let (device, queue) = quad_paint_test_device();
+    let format = wgpu::TextureFormat::Rgba8Unorm;
+    let mut pipeline = QuadPipeline::new(&device, format);
+    let url_cache = UrlTextureCache::default();
+    let motion = super::motion::MotionGpuResources::new(&device, pipeline.motion_layout());
+    let mut render_with_paint_index = |force_extended: bool| -> Vec<u8> {
+        let mut target = pipeline.new_target(&device);
+        let mut cache = UrlTextureCache::default();
+        target.begin_frame(1.0);
+        let idx = pipeline
+            .push(
+                &mut target,
+                &device,
+                &queue,
+                &mut cache,
+                LogicalRect {
+                    x: 12.0,
+                    y: 12.0,
+                    width: 40.0,
+                    height: 36.0,
+                },
+                LogicalRect {
+                    x: 0.0,
+                    y: 0.0,
+                    width: 64.0,
+                    height: 64.0,
+                },
+                super::clip::FragmentClip::PASS,
+                super::clip::IDENTITY_AFFINE,
+                [0.0, 0.0],
+                Some(PaintColor::srgb([0.2, 0.5, 0.9, 0.85])),
+                Some(PaintColor::srgb([0.9, 0.2, 0.3, 1.0])),
+                3.0,
+                [8.0, 12.0, 4.0, 10.0],
+                Some(ComponentElevation {
+                    offset_x: 2.0,
+                    offset_y: 3.0,
+                    blur_radius: 5.0,
+                    spread_radius: 1.0,
+                    color: PaintColor::srgb([0.0, 0.0, 0.0, 0.6]),
+                    inset: false,
+                }),
+                0.9,
+                &QuadSurfacePaint::default(),
+            )
+            .unwrap();
+        assert_eq!(target.paint_index_of(idx), 0);
+        if force_extended {
+            let border = pack_color(Some(PaintColor::srgb([0.9, 0.2, 0.3, 1.0])), 0.9);
+            let slot = QuadPaintData {
+                border_color_right: border,
+                border_color_bottom: border,
+                border_color_left: border,
+                ..Default::default()
+            };
+            let paint_idx = intern_paint(&mut target.pending_paint, &mut target.paint_intern, slot);
+            assert_eq!(paint_idx, 1);
+            target.pending[idx as usize].snap_paint[1] = paint_idx;
+        }
+        pipeline.upload(
+            &mut target,
+            &device,
+            &queue,
+            &url_cache,
+            [64, 64],
+            1.0,
+            None,
+        );
+        let (tex, view) = super::tests::test_copy_target(&device, format, 64, 64);
+        let mut encoder = device.create_command_encoder(&Default::default());
+        {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("quad fast vs extended"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &view,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                ..Default::default()
+            });
+            pipeline.draw(
+                &target,
+                &mut pass,
+                0..target.pending_len(),
+                PhysicalRect {
+                    x: 0,
+                    y: 0,
+                    width: 64,
+                    height: 64,
+                },
+                motion.dummy_bind_group(),
+                None,
+            );
+        }
+        super::tests::readback_rgba(&device, &queue, encoder, &tex, 64, 64)
+    };
+    let fast_px = render_with_paint_index(false);
+    let extended_px = render_with_paint_index(true);
+    assert_eq!(fast_px, extended_px);
 }
 
 #[cfg(test)]
@@ -2691,6 +3242,7 @@ pub(super) struct QuadPipelineTarget {
     uploaded: Vec<SolidInstance>,
     pending_paint: Vec<QuadPaintData>,
     uploaded_paint: Vec<QuadPaintData>,
+    paint_intern: HashMap<PaintInternKey, u32>,
     pending_urls: Vec<Option<String>>,
     pending_materials: Vec<(u64, u64, bool)>,
     motion_ids: (u32, u32),
@@ -2717,6 +3269,8 @@ impl QuadPipelineTarget {
         self.grid_scale = scale;
         self.pending.clear();
         self.pending_paint.clear();
+        self.pending_paint.push(QuadPaintData::zeroed());
+        self.paint_intern.clear();
         self.pending_urls.clear();
         self.pending_materials.clear();
         self.motion_ids = (0, 0);
@@ -2747,6 +3301,12 @@ impl QuadPipelineTarget {
 
     pub(super) fn pending_len(&self) -> u32 {
         self.pending.len() as u32
+    }
+
+    pub(super) fn paint_index_of(&self, quad_index: u32) -> u32 {
+        self.pending
+            .get(quad_index as usize)
+            .map_or(0, |instance| instance.snap_paint[1])
     }
 
     pub(super) fn paint_buffer(&self) -> &wgpu::Buffer {
@@ -2836,6 +3396,8 @@ impl QuadPipelineTarget {
             self.replace_paint_buffer(device, paint_capacity, gpu_work);
             self.uploaded_paint.shrink_to(paint_capacity);
             self.pending_paint.shrink_to(paint_capacity);
+            self.paint_intern.clear();
+            self.paint_intern.shrink_to(paint_capacity);
         }
     }
 }

@@ -20107,3 +20107,323 @@ fn cached_frame_damage_detects_concurrent_host_texture_update() {
     let ref_px = readback_rgba(&device, &queue, ref_enc, &ref_tex, 128, 96);
     assert_eq!(actual_px, ref_px);
 }
+
+#[test]
+fn sparse_plain_quads_slash_gpu_upload_bytes_and_intern_extended_quads() {
+    let _gpu_guard = crate::test_gpu::lock();
+    let (device, queue) = test_device();
+    let format = wgpu::TextureFormat::Rgba8Unorm;
+
+    let mut plain_nodes = Vec::with_capacity(1000);
+    for i in 0..1000u64 {
+        let mut style = nana_ui_core::LayoutStyle {
+            border_radius: Some(6.0),
+            border_width: Some(1.0),
+            paint: nana_ui_core::PaintStyle {
+                box_shadows: vec![nana_ui_core::BoxShadowSpec {
+                    offset_x: 0.0,
+                    offset_y: 2.0,
+                    blur_radius: 4.0,
+                    spread_radius: 0.0,
+                    color: [0.0, 0.0, 0.0, 0.4].into(),
+                    inset: false,
+                }],
+                ..Default::default()
+            }
+            .into(),
+            ..Default::default()
+        };
+        style.paint_colors.background = Some(nana_ui_core::PaintColor::srgb([0.2, 0.4, 0.8, 1.0]));
+        style.paint_colors.border = Some(nana_ui_core::PaintColor::srgb([0.1, 0.2, 0.3, 1.0]));
+        plain_nodes.push(extracted_div(
+            i + 1,
+            &[],
+            (i % 20) as f32 * 3.0,
+            (i / 20) as f32 * 3.0,
+            10.0,
+            10.0,
+            style,
+            Some([0.2, 0.4, 0.8, 1.0]),
+        ));
+    }
+    let mut plain_scene = UiScene::new();
+    plain_scene.apply_delta(plain_nodes, []);
+
+    let mut plain_painter = SceneWgpuPainter::for_test(format);
+    let plain_work = encode_scene_gpu_work(&device, &queue, &mut plain_painter, &plain_scene);
+    // 1000 plain quads allocate only 1 QuadPaintData slot (544 B) instead of 1000 * 544 B = 544 KB.
+    assert!(
+        plain_work.gpu_upload_bytes <= 256 * 1024,
+        "1000 plain quads must not upload per-quad QuadPaintData: uploaded {} B",
+        plain_work.gpu_upload_bytes
+    );
+
+    // 1000 identical gradient quads intern to 1 shared QuadPaintData slot.
+    let grad = nana_ui_core::BackgroundImage::Gradient(nana_ui_core::CssGradient::Linear(
+        nana_ui_core::LinearGradient {
+            angle_deg: 90.0,
+            stops: vec![
+                nana_ui_core::GradientStop {
+                    position: 0.0,
+                    color: [1.0, 0.0, 0.0, 1.0].into(),
+                },
+                nana_ui_core::GradientStop {
+                    position: 1.0,
+                    color: [0.0, 1.0, 0.0, 1.0].into(),
+                },
+            ],
+        },
+    ));
+    let mut grad_nodes = Vec::with_capacity(1000);
+    for i in 0..1000u64 {
+        let style = nana_ui_core::LayoutStyle {
+            paint: nana_ui_core::PaintStyle {
+                background_layers: vec![grad.clone()],
+                ..Default::default()
+            }
+            .into(),
+            ..Default::default()
+        };
+        grad_nodes.push(extracted_div(
+            i + 1,
+            &[],
+            (i % 20) as f32 * 3.0,
+            (i / 20) as f32 * 3.0,
+            10.0,
+            10.0,
+            style,
+            None,
+        ));
+    }
+    let mut grad_scene = UiScene::new();
+    grad_scene.apply_delta(grad_nodes, []);
+
+    let mut grad_painter = SceneWgpuPainter::for_test(format);
+    let grad_work = encode_scene_gpu_work(&device, &queue, &mut grad_painter, &grad_scene);
+    assert!(
+        grad_work.gpu_upload_bytes <= 256 * 1024,
+        "1000 identical gradient quads must intern to one QuadPaintData slot: uploaded {} B",
+        grad_work.gpu_upload_bytes
+    );
+}
+
+#[test]
+fn masked_backdrop_uses_sparse_paint_index_after_plain_quads() {
+    use nana_ui_core::{
+        BackdropFilter, CssGradient, GradientStop, LayoutStyle, LinearGradient, MaskImage,
+        PaintStyle,
+    };
+
+    let (device, queue) = test_device();
+    let format = wgpu::TextureFormat::Rgba8Unorm;
+    let mut painter = SceneWgpuPainter::for_test(format);
+
+    // Precede the backdrop quad with several plain quads so `quad_index` != `paint_index`.
+    let mut nodes = vec![
+        colored_quad_node(1, 0.0, 0.0, 32.0, 64.0, [1.0, 0.0, 0.0, 1.0]),
+        colored_quad_node(2, 32.0, 0.0, 32.0, 64.0, [0.0, 0.0, 1.0, 1.0]),
+        colored_quad_node(3, 2.0, 2.0, 4.0, 4.0, [0.0, 1.0, 0.0, 1.0]),
+        colored_quad_node(4, 58.0, 2.0, 4.0, 4.0, [0.0, 1.0, 0.0, 1.0]),
+    ];
+    let backdrop_style = LayoutStyle {
+        paint: PaintStyle {
+            backdrop_filter: Some(BackdropFilter {
+                blur_radius: 6.0,
+                saturate: 1.0,
+            }),
+            mask: Some(MaskImage::Gradient(CssGradient::Linear(LinearGradient {
+                angle_deg: 90.0,
+                stops: vec![
+                    GradientStop {
+                        position: 0.0,
+                        color: [1.0, 1.0, 1.0, 1.0].into(),
+                    },
+                    GradientStop {
+                        position: 0.45,
+                        color: [1.0, 1.0, 1.0, 1.0].into(),
+                    },
+                    GradientStop {
+                        position: 0.55,
+                        color: [1.0, 1.0, 1.0, 0.0].into(),
+                    },
+                    GradientStop {
+                        position: 1.0,
+                        color: [1.0, 1.0, 1.0, 0.0].into(),
+                    },
+                ],
+            }))),
+            ..Default::default()
+        }
+        .into(),
+        ..Default::default()
+    };
+    nodes.push(extracted_div(
+        5,
+        &[],
+        8.0,
+        8.0,
+        48.0,
+        48.0,
+        backdrop_style,
+        None,
+    ));
+    let mut scene = UiScene::new();
+    scene.apply_delta(nodes, []);
+    let pixels = paint_scene_rgba(
+        &device,
+        &queue,
+        &mut painter,
+        &scene,
+        [64.0, 64.0],
+        [64, 64],
+        1.0,
+    );
+    // Near the seam on the opaque-mask left side (x=28, y=32), blur mixes red+blue -> purple.
+    let masked_blurred = pixel(&pixels, 64, 28, 32);
+    assert!(
+        masked_blurred[2] > 20 && masked_blurred[0] > 100,
+        "masked backdrop left of seam must blur red and blue, got {masked_blurred:?}"
+    );
+    // On the transparent-mask right side (x=38, y=32), mask alpha = 0 -> pure unblurred blue.
+    let unmasked_bg = pixel(&pixels, 64, 38, 32);
+    assert!(
+        unmasked_bg[0] < 10 && unmasked_bg[2] > 240,
+        "masked backdrop right of seam must remain unblurred blue, got {unmasked_bg:?}"
+    );
+}
+
+#[test]
+fn extended_quad_variants_render_accurately_with_sparse_paint_buffer() {
+    use nana_ui_core::{
+        BackgroundImage, BorderSides, BorderStyle, BoxShadowSpec, CssGradient, GradientStop,
+        LayoutStyle, LinearGradient, PaintStyle,
+    };
+
+    let (device, queue) = test_device();
+    let format = wgpu::TextureFormat::Rgba8Unorm;
+    let mut painter = SceneWgpuPainter::for_test(format);
+
+    let bg = colored_quad_node(1, 0.0, 0.0, 128.0, 96.0, [0.08, 0.08, 0.1, 1.0]);
+    // 1) Outline + inset shadow + dashed border + per-side colors.
+    let mut card_style = LayoutStyle {
+        border_sides: BorderSides {
+            top_width: Some(4.0),
+            right_width: Some(4.0),
+            bottom_width: Some(4.0),
+            left_width: Some(4.0),
+            ..Default::default()
+        }
+        .into(),
+        border_style: Some(BorderStyle::Dashed),
+        paint: PaintStyle {
+            outline: nana_ui_core::OutlineSpec {
+                width: 3.0,
+                style: nana_ui_core::OutlineStyle::Solid,
+            },
+            box_shadows: vec![BoxShadowSpec {
+                offset_x: 0.0,
+                offset_y: 0.0,
+                blur_radius: 4.0,
+                spread_radius: 0.0,
+                color: [0.0, 1.0, 0.0, 0.9].into(),
+                inset: true,
+            }],
+            ..Default::default()
+        }
+        .into(),
+        ..Default::default()
+    }
+    .background([0.2, 0.2, 0.2, 1.0])
+    .border_top_color([1.0, 0.0, 0.0, 1.0])
+    .border_right_color([0.0, 0.0, 1.0, 1.0])
+    .border_bottom_color([1.0, 1.0, 0.0, 1.0])
+    .border_left_color([1.0, 0.0, 1.0, 1.0]);
+    card_style.paint_colors.outline = Some([0.0, 1.0, 1.0, 1.0].into());
+    let card = extracted_div(
+        2,
+        &[],
+        12.0,
+        12.0,
+        40.0,
+        40.0,
+        card_style,
+        Some([0.2, 0.2, 0.2, 1.0]),
+    );
+
+    // 2) Gradient + polygon clip.
+    let poly_grad = extracted_div(
+        3,
+        &[],
+        68.0,
+        12.0,
+        48.0,
+        48.0,
+        LayoutStyle {
+            paint: PaintStyle {
+                background_layers: vec![BackgroundImage::Gradient(CssGradient::Linear(
+                    LinearGradient {
+                        angle_deg: 0.0,
+                        stops: vec![
+                            GradientStop {
+                                position: 0.0,
+                                color: [1.0, 0.0, 0.0, 1.0].into(),
+                            },
+                            GradientStop {
+                                position: 1.0,
+                                color: [0.0, 0.0, 1.0, 1.0].into(),
+                            },
+                        ],
+                    },
+                ))],
+                clip_path: Some(nana_ui_core::ClipPath::Polygon(vec![
+                    nana_ui_core::ClipPoint {
+                        x: LengthSpec::Percent(0.0),
+                        y: LengthSpec::Percent(0.0),
+                    },
+                    nana_ui_core::ClipPoint {
+                        x: LengthSpec::Percent(100.0),
+                        y: LengthSpec::Percent(0.0),
+                    },
+                    nana_ui_core::ClipPoint {
+                        x: LengthSpec::Percent(50.0),
+                        y: LengthSpec::Percent(100.0),
+                    },
+                ])),
+                ..Default::default()
+            }
+            .into(),
+            ..Default::default()
+        },
+        None,
+    );
+
+    let mut scene = UiScene::new();
+    scene.apply_delta([bg, card, poly_grad], []);
+    let pixels = paint_scene_rgba(
+        &device,
+        &queue,
+        &mut painter,
+        &scene,
+        [128.0, 96.0],
+        [128, 96],
+        1.0,
+    );
+    // Cyan outline outside card left edge (x=10, y=32).
+    let outline_px = pixel(&pixels, 128, 10, 32);
+    assert!(
+        outline_px[1] > 200 && outline_px[2] > 200 && outline_px[0] < 40,
+        "outline must paint cyan outside box, got {outline_px:?}"
+    );
+    // Polygon triangle excludes bottom-left corner of (68..116, 12..60) at (70, 56).
+    let outside_poly = pixel(&pixels, 128, 70, 56);
+    assert!(
+        outside_poly[0] < 40 && outside_poly[2] < 40,
+        "outside polygon clip must remain background, got {outside_poly:?}"
+    );
+    // Inside top of triangle (92, 20) shows gradient.
+    let inside_poly = pixel(&pixels, 128, 92, 20);
+    assert!(
+        inside_poly[2] > 100 || inside_poly[0] > 100,
+        "inside polygon clip must paint gradient, got {inside_poly:?}"
+    );
+}

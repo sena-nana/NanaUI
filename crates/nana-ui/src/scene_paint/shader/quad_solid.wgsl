@@ -1,7 +1,6 @@
 // Adapted from historical Iced (MIT).
 struct SolidVertexInput {
     @builtin(vertex_index) vertex_index: u32,
-    @builtin(instance_index) instance_index: u32,
     @location(0) color: vec4<f32>,
     @location(1) pos: vec2<f32>,
     @location(2) scale: vec2<f32>,
@@ -14,7 +13,7 @@ struct SolidVertexInput {
     // within the 16 vertex attribute limit.
     @location(8) shadow_radii: vec2<f32>,
     @location(9) motion_origin: vec2<f32>,
-    @location(10) snap: u32,
+    @location(10) snap_paint: vec2<u32>,
     @location(11) affine_abcd: vec4<f32>,
     @location(12) affine_ef: vec4<f32>,
     @location(13) clip_rect: vec4<f32>,
@@ -41,7 +40,7 @@ struct SolidVertexOutput {
     @location(11) clip_rect: vec4<f32>,
     @location(12) clip_inv_abcd: vec4<f32>,
     @location(13) clip_inv_ef: vec3<f32>,
-    @location(14) @interpolate(flat) instance_index: u32,
+    @location(14) @interpolate(flat) paint_index: u32,
 }
 
 fn apply_affine(abcd: vec4<f32>, ef: vec4<f32>, p: vec2<f32>) -> vec2<f32> {
@@ -92,6 +91,45 @@ fn border_dash_mask(along: f32, across: f32, width: f32, style: u32, to_screen: 
     return clamp(0.5 - sd / max(length(to_screen[0]), 1.0e-6), 0.0, 1.0);
 }
 
+fn inner_border_distance(
+    outer_p: vec2<f32>,
+    scale: vec2<f32>,
+    border_radius: vec4<f32>,
+    border_widths: vec4<f32>,
+    local_dx: vec2<f32>,
+    local_dy: vec2<f32>,
+) -> f32 {
+    let inner_shift = vec2(
+        (border_widths.w - border_widths.y) * 0.5,
+        (border_widths.x - border_widths.z) * 0.5,
+    );
+    let inner_size = max(
+        scale - vec2(
+            border_widths.w + border_widths.y,
+            border_widths.x + border_widths.z,
+        ),
+        vec2(0.0),
+    );
+    var inner_radii = max(
+        border_radius - vec4(
+            min(border_widths.x, border_widths.w),
+            min(border_widths.x, border_widths.y),
+            min(border_widths.z, border_widths.y),
+            min(border_widths.z, border_widths.w),
+        ),
+        vec4(0.0),
+    );
+    inner_radii = min(inner_radii, vec4(min(inner_size.x, inner_size.y) * 0.5));
+    return rounded_box_distance(
+        outer_p + inner_shift,
+        inner_size * 0.5,
+        inner_radii,
+        local_dx,
+        local_dy,
+        globals.corner_exponent,
+    );
+}
+
 @vertex
 fn solid_vs_main(input: SolidVertexInput) -> SolidVertexOutput {
     var out: SolidVertexOutput;
@@ -101,7 +139,7 @@ fn solid_vs_main(input: SolidVertexInput) -> SolidVertexOutput {
     // inset shadow paints only inside its box, so its quad stays on the box.
     let shadow_blur_radius = input.shadow_radii.x;
     let shadow_spread_radius = input.shadow_radii.y;
-    let inset = ((input.snap >> 16u) & PAINT_SHADOW_INSET) != 0u;
+    let inset = ((input.snap_paint.x >> 16u) & PAINT_SHADOW_INSET) != 0u;
     let shadow_offset = select(input.shadow_offset, vec2(0.0), inset);
     let shadow_outset = select(shadow_blur_radius + max(shadow_spread_radius, 0.0), 0.0, inset);
     let pos = input.pos * globals.scale;
@@ -112,7 +150,7 @@ fn solid_vs_main(input: SolidVertexInput) -> SolidVertexOutput {
     var pos_snap = vec2<f32>(0.0, 0.0);
     var scale_snap = vec2<f32>(0.0, 0.0);
 
-    if bool(input.snap & 1u) {
+    if bool(input.snap_paint.x & 1u) {
         pos_snap = round(pos + vec2(0.001, 0.001)) - pos;
         scale_snap = round(pos + scale + vec2(0.001, 0.001)) - pos - pos_snap - scale;
     }
@@ -121,7 +159,7 @@ fn solid_vs_main(input: SolidVertexInput) -> SolidVertexOutput {
 
     let border_radius = min(input.border_radius, vec4(min(input.scale.x, input.scale.y) / 2.0));
     let unit = vertex_position(input.vertex_index);
-    let transform_id = (input.snap >> 1u) & 0x7fffu;
+    let transform_id = (input.snap_paint.x >> 1u) & 0x7fffu;
     let composed = motion_compose_projective(input.affine_abcd, input.affine_ef, input.motion_origin, motion_evaluate(transform_id));
     let corner = quad_pos + unit * quad_size;
     let grow = edge_grow(composed.abcd, composed.ef, corner / globals.scale);
@@ -150,7 +188,7 @@ fn solid_vs_main(input: SolidVertexInput) -> SolidVertexOutput {
     out.clip_rect = input.clip_rect;
     out.clip_inv_abcd = input.clip_inv_abcd;
     out.clip_inv_ef = input.clip_inv_ef;
-    out.instance_index = input.instance_index;
+    out.paint_index = input.snap_paint.y;
 
     return out;
 }
@@ -180,7 +218,63 @@ fn solid_fs_main(
         discard;
     }
 
-    let paint = paint_buffer.items[input.instance_index];
+    if (input.paint_index == 0u) {
+        let fast_outer_p = -(input.local_pos - input.pos - input.scale * 0.5);
+        let fast_half = input.scale * 0.5;
+        let fast_edge = rounded_box_distance(
+            fast_outer_p,
+            fast_half,
+            input.border_radius,
+            local_dx,
+            local_dy,
+            globals.corner_exponent,
+        );
+        var fast_mixed: vec4<f32> = input.color;
+        if (max(max(input.border_widths.x, input.border_widths.y), max(input.border_widths.z, input.border_widths.w)) > 0.0) {
+            let inner_dist = inner_border_distance(
+                fast_outer_p,
+                input.scale,
+                input.border_radius,
+                input.border_widths,
+                local_dx,
+                local_dy,
+            );
+            let fast_cover = clamp(0.5 + inner_dist, 0.0, 1.0);
+            fast_mixed = mix(fast_mixed, input.border_color, fast_cover);
+        }
+        let fast_alpha = clamp(0.5 - fast_edge, 0.0, 1.0);
+        let fast_color = fast_mixed * fast_alpha;
+        if (input.shadow_color.a > 0.0) {
+            let shadow_size = max(input.scale + vec2(input.shadow_radii.y * 2.0), vec2(0.0));
+            let shadow_radius = max(input.border_radius + vec4(input.shadow_radii.y), vec4(0.0));
+            let shadow_p = fast_outer_p + input.shadow_offset;
+            let shadow_dist = rounded_box_sdf(
+                shadow_p * 2.0,
+                shadow_size,
+                shadow_radius * 2.0,
+                globals.corner_exponent,
+            ) / 2.0;
+            let shadow_edge = rounded_box_distance(
+                shadow_p,
+                shadow_size * 0.5,
+                shadow_radius,
+                local_dx,
+                local_dy,
+                globals.corner_exponent,
+            );
+            let blur = input.shadow_radii.x;
+            let shadow_alpha = select(
+                1.0 - smoothstep(-blur, blur, shadow_dist),
+                clamp(0.5 - shadow_edge, 0.0, 1.0),
+                blur <= 0.0,
+            );
+            let under = 1.0 - fast_alpha;
+            return mix(fast_color, input.shadow_color, under * shadow_alpha) * clip_cover;
+        }
+        return fast_color * clip_cover;
+    }
+
+    let paint = paint_buffer.items[input.paint_index];
     let local_uv = (input.local_pos - input.pos) / max(input.scale, vec2(0.0001));
 
 
@@ -220,35 +314,13 @@ fn solid_fs_main(
     );
 
     if (max(max(input.border_widths.x, input.border_widths.y), max(input.border_widths.z, input.border_widths.w)) > 0.0) {
-        let inner_shift = vec2(
-            (input.border_widths.w - input.border_widths.y) * 0.5,
-            (input.border_widths.x - input.border_widths.z) * 0.5,
-        );
-        let inner_size = max(
-            input.scale - vec2(
-                input.border_widths.w + input.border_widths.y,
-                input.border_widths.x + input.border_widths.z,
-            ),
-            vec2(0.0),
-        );
-        var inner_radii = max(
-            input.border_radius - vec4(
-                min(input.border_widths.x, input.border_widths.w),
-                min(input.border_widths.x, input.border_widths.y),
-                min(input.border_widths.z, input.border_widths.y),
-                min(input.border_widths.z, input.border_widths.w),
-            ),
-            vec4(0.0),
-        );
-        inner_radii = min(inner_radii, vec4(min(inner_size.x, inner_size.y) * 0.5));
-        let inner_p = outer_p + inner_shift;
-        let inner_dist = rounded_box_distance(
-            inner_p,
-            inner_size * 0.5,
-            inner_radii,
+        let inner_dist = inner_border_distance(
+            outer_p,
+            input.scale,
+            input.border_radius,
+            input.border_widths,
             local_dx,
             local_dy,
-            globals.corner_exponent,
         );
         let lp = input.local_pos - input.pos;
         let dt = select(1e8, lp.y / max(input.border_widths.x, 1e-4), input.border_widths.x > 0.0);

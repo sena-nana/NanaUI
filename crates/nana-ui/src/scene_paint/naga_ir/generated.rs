@@ -2,12 +2,12 @@
 
 pub(super) static STAGES: &[(u64, &str, &[u8])] = &[
     (
-        0xd45482dabcc250b8,
+        0x8d312b01625dfe8b,
         "solid_vs_main",
         include_bytes!("quad__solid_vs_main.naga"),
     ),
     (
-        0xd45482dabcc250b8,
+        0x8d312b01625dfe8b,
         "solid_fs_main",
         include_bytes!("quad__solid_fs_main.naga"),
     ),
