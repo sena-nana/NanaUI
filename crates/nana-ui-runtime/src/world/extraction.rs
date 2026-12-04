@@ -558,6 +558,82 @@ impl UiWorld {
         recording
     }
 
+    /// `id`'s [`XYPad`](crate::XYPad) backdrop painter output for `plot_bounds`,
+    /// recorded only when `paint_key`, `plot_bounds` size, theme, or state changes.
+    pub(crate) fn xy_pad_backdrop_paint(
+        &self,
+        id: StableNodeId,
+        painter: &crate::NodePainter,
+        plot_bounds: LayoutBox,
+    ) -> Arc<crate::PaintRecording> {
+        let size = [plot_bounds.width.max(0.0), plot_bounds.height.max(0.0)];
+        let state = self.paint_state(id);
+        let key = painter.cache_key(size, self.palette_epoch, state);
+        let base = self
+            .nodes
+            .get(id)
+            .map(|node| Arc::clone(&node.resolved.0))
+            .unwrap_or_default();
+        if let Some(held) = self.invalidation.xy_pad_backdrop_recordings.borrow().get(&id)
+            && held.key == key
+            && held.measured_text.as_ref().is_none_or(|(style, backend)| {
+                *backend == self.text.text_backend
+                    && (Arc::ptr_eq(style, &base)
+                        || !crate::text_node::classify_computed_style_change(style, &base)
+                            .intersects(
+                                crate::text_node::TextDirty::SHAPE_STYLE
+                                    .union(crate::text_node::TextDirty::CONSTRAINT),
+                            ))
+            })
+        {
+            return Arc::clone(&held.recording);
+        }
+        let engine = self.paint_text_engine.clone();
+        let measured = std::cell::Cell::new(false);
+        let text_host = WorldPaintTextHost {
+            id,
+            engine: engine.as_ref(),
+            base: &base,
+            used: &measured,
+        };
+        let recording = Arc::new(crate::custom_paint::record(
+            painter.painter(),
+            self.node_theme(id),
+            size,
+            state,
+            &text_host,
+        ));
+        let mut recordings = self.invalidation.xy_pad_backdrop_recordings.borrow_mut();
+        let recording = match recordings.get(&id) {
+            Some(held) if *held.recording == *recording => Arc::clone(&held.recording),
+            _ => recording,
+        };
+        recordings.insert(
+            id,
+            super::PaintCacheEntry {
+                key,
+                recording: Arc::clone(&recording),
+                latest: Arc::new(std::sync::RwLock::new(Arc::clone(&recording))),
+                measured_text: measured.get().then_some((base, self.text.text_backend)),
+            },
+        );
+        recording
+    }
+
+    pub(crate) fn clear_xy_pad_backdrop_paint(&self, id: StableNodeId) {
+        if !self
+            .invalidation
+            .xy_pad_backdrop_recordings
+            .borrow()
+            .is_empty()
+        {
+            self.invalidation
+                .xy_pad_backdrop_recordings
+                .borrow_mut()
+                .remove(&id);
+        }
+    }
+
     /// The slot holding `id`'s latest recording, recording it first if it
     /// has none that fits.
     pub(super) fn shared_recording(

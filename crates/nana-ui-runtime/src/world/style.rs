@@ -1687,6 +1687,16 @@ impl UiWorld {
             for id in modal_painted {
                 self.mark_repaint(id);
             }
+            let xy_pad_painted = self
+                .invalidation
+                .xy_pad_backdrop_recordings
+                .get_mut()
+                .keys()
+                .copied()
+                .collect::<Vec<_>>();
+            for id in xy_pad_painted {
+                self.mark_repaint(id);
+            }
         }
         let metrics_changed = !self
             .invalidation

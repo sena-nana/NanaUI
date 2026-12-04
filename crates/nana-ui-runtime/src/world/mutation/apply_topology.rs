@@ -228,6 +228,10 @@ impl UiWorld {
                         .modal_surface_recordings
                         .get_mut()
                         .remove(&id);
+                    self.invalidation
+                        .xy_pad_backdrop_recordings
+                        .get_mut()
+                        .remove(&id);
                     if !self.invalidation.painter_overrides.is_empty() {
                         self.invalidation.painter_overrides.remove(&id);
                     }
