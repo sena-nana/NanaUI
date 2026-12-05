@@ -1304,10 +1304,6 @@ mod tests {
         (min_x as u32, min_y as u32, max_x as u32, max_y as u32)
     }
 
-    /// Every glyph shares one sheet now, so capacity is area rather than an
-    /// entry count. When the sheet fills, the glyphs this frame already
-    /// emitted vertices for must survive and the idle ones must go — the
-    /// repack is the eviction policy.
     /// What the vertex buffer costs a frame, by the sink's own count: a
     /// replacement when it grows, when it has sat oversized for a shrink
     /// window, and when the target has drawn nothing for one; every vertex
@@ -1391,6 +1387,48 @@ mod tests {
         assert_eq!(frame(10, None), (60 * VERTEX, 0));
     }
 
+    /// The slots a frame's icons are drawn from are sized by its busiest
+    /// frame; a target that stops drawing gives that room back with the
+    /// vertex buffer.
+    #[test]
+    fn an_idle_target_gives_back_the_room_of_its_frame_slots() {
+        let (device, queue) = crate::scene_paint::tests::test_device();
+        let pipeline = IconPipeline::new(&device, wgpu::TextureFormat::Rgba8Unorm);
+        let mut target = pipeline.new_target(&device);
+        IconPipeline::begin_frame(&mut target, [640, 64]);
+        for index in 0..100 {
+            pipeline
+                .prepare(
+                    &mut target,
+                    &device,
+                    &queue,
+                    LogicalRect::from_xywh(index as f32 * 5.0, 4.0, 4.0, 4.0),
+                    clip::IDENTITY_AFFINE,
+                    [0.0; 2],
+                    1.0,
+                    Icon::Close,
+                    nana_ui_core::PaintColor::srgb([0.2, 0.4, 0.8, 1.0]),
+                    1.0,
+                    FragmentClip::PASS,
+                )
+                .expect("icon should be prepared");
+        }
+        pipeline.upload(&mut target, &device, &queue, 2.0, None);
+        assert!(target.frame_slots.capacity() >= 100);
+        for _ in 1..SHRINK_IDLE_FRAMES {
+            IconPipeline::begin_frame(&mut target, [640, 64]);
+            pipeline.upload(&mut target, &device, &queue, 2.0, None);
+            assert!(target.frame_slots.capacity() >= 100);
+        }
+        IconPipeline::begin_frame(&mut target, [640, 64]);
+        pipeline.upload(&mut target, &device, &queue, 2.0, None);
+        assert!(target.frame_slots.capacity() <= INITIAL_VERTICES / 6);
+    }
+
+    /// Every glyph shares one sheet now, so capacity is area rather than an
+    /// entry count. When the sheet fills, the glyphs this frame already
+    /// emitted vertices for must survive and the idle ones must go — the
+    /// repack is the eviction policy.
     #[test]
     fn a_full_sheet_keeps_this_frames_glyphs_and_drops_the_idle_ones() {
         let (device, queue) = crate::scene_paint::tests::test_device();
