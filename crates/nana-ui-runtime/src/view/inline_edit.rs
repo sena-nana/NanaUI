@@ -395,11 +395,10 @@ impl IntoView for InlineEditField {
             let Some(id) = input_ref.get_untracked() else {
                 return;
             };
-            if let Some(doc) = cx.world().document_of(id) {
-                let _ = cx.focus_node(doc, id);
-                let _ = cx.select_all_focused_text(doc);
-            }
+            // In place: the edit starts where the text already is, so
+            // nothing scrolls to bring it into view.
             let entity = Entity::<TextInput>::from_stable_id(id);
+            let _ = cx.focus_and_select_text_input(entity);
             let _ = cx.on_key(entity, move |key| {
                 if key.state == nana_ui_input::KeyState::Pressed
                     && key.logical.0.as_ref() == "Escape"
