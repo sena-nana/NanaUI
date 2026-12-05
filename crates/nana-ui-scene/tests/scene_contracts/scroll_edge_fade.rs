@@ -16,6 +16,8 @@ use nana_ui_runtime::{
 };
 use nana_ui_scene::{RuntimeDocument, SceneRect};
 
+use crate::group_fade::presented_opacity;
+
 struct NoText;
 
 impl TextShaper for NoText {
@@ -368,9 +370,10 @@ fn a_triggered_popover_escapes_the_scrollports_edge_fade() {
         "isolated popover strips outer ancestor opacity and scroll edge fade mid-fade: {surface_groups:?}"
     );
     assert!(
-        surface_groups
-            .iter()
-            .any(|group| group.node == popover_id && group.opacity > 0.0 && group.opacity < 1.0),
+        surface_groups.iter().any(|group| {
+            let shown = presented_opacity(&runtime, group);
+            group.node == popover_id && shown > 0.0 && shown < 1.0
+        }),
         "isolated popover retains its own open/close fade: {surface_groups:?}"
     );
     let _ = root_id;
@@ -725,9 +728,10 @@ fn isolated_menus_and_overlays_do_not_inherit_ancestor_effects() {
         );
         if expects_fade {
             assert!(
-                groups
-                    .iter()
-                    .any(|g| g.node == owner_id && g.opacity > 0.0 && g.opacity < 1.0),
+                groups.iter().any(|g| {
+                    let shown = presented_opacity(&runtime, g);
+                    g.node == owner_id && shown > 0.0 && shown < 1.0
+                }),
                 "isolated overlay {owner_id:?} preserves its own open fade: {groups:?}"
             );
         } else {

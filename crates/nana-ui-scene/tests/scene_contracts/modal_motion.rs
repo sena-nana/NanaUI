@@ -16,6 +16,8 @@ use nana_ui_runtime::{
 };
 use nana_ui_scene::{PrimitiveId, RuntimeDocument};
 
+use crate::group_fade::presented_opacity;
+
 struct NoText;
 
 impl TextShaper for NoText {
@@ -100,11 +102,11 @@ fn a_dialogs_card_moves_on_its_layer_and_its_scrim_fades_on_its_own() {
         let groups = scene.primitive_opacity_groups(card.primitive);
         assert_eq!(groups.len(), 1, "the card and its content fade together");
         assert_eq!(groups[0].node, id);
-        assert!(
-            (groups[0].opacity - opacity).abs() < 1e-3,
-            "{millis}: {}",
-            groups[0].opacity
-        );
+        let shown = presented_opacity(&runtime, &groups[0]);
+        assert!((shown - opacity).abs() < 1e-3, "{millis}: {shown}");
+        // The fade is the group's own value until its layer is promoted,
+        // and a track the painter evaluates from then on.
+        assert_eq!(groups[0].opacity_motion_id != 0, millis >= 1016);
         assert_eq!(
             scene.opacity_groups(body.stable_id()).as_ref(),
             groups.as_ref(),
@@ -174,7 +176,7 @@ fn a_dialogs_card_moves_on_its_layer_and_its_scrim_fades_on_its_own() {
     assert_eq!(card_fade, 0, "the card's destination group owns the fade");
     let groups = scene.primitive_opacity_groups(card.primitive);
     assert_eq!(groups.len(), 1);
-    assert!((groups[0].opacity - 0.5).abs() < 1e-3);
+    assert!((presented_opacity(&runtime, &groups[0]) - 0.5).abs() < 1e-3);
     assert_eq!(card_encode.opacity, 1.0);
     let centre = [
         surface.x + surface.width / 2.0,

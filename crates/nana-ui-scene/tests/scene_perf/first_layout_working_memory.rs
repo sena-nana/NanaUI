@@ -79,13 +79,22 @@ fn a_first_layout_needs_little_beyond_what_the_page_keeps() {
         eprintln!("BIG TOTAL {total}");
     }
 
-    // What the pass held at its fullest beyond what it left: 300 bytes a
-    // node (limit lowered after optimizing layout_engine transient allocations).
+    // What the pass held at its fullest beyond what it left: 337 bytes a
+    // node. Most of it is the pass's own two tables, with room for two
+    // intrinsic facts and two used sizes a node (368 bytes), which the
+    // retained cache copies what it keeps out of.
+    //
+    // The figure is a difference, so it rises when the page keeps less as
+    // well as when the pass holds more. Compacting the retained cache took
+    // it from 160 to 363 while the peak itself fell, from 1463 bytes a node
+    // to 1313, and what the page keeps from 1303 to 949. Read the peak in
+    // the message before concluding that the pass grew.
     let working = (most - kept.max(before)) / nodes;
     assert!(
-        working <= 300,
+        working <= 400,
         "the first layout of {nodes} nodes held {working} bytes a node more than it kept \
-         ({} kept a node)",
-        (kept - before) / nodes
+         ({} kept a node, {} at its fullest)",
+        (kept - before) / nodes,
+        (most - before) / nodes
     );
 }

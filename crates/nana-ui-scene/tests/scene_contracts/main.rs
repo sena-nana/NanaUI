@@ -3,6 +3,7 @@ mod corner_shape;
 mod editable_text_node;
 mod empty_text_field;
 mod glyph_presentation;
+mod group_fade;
 #[cfg(feature = "image-viewer")]
 mod image_viewer_content_order;
 mod inline_content;

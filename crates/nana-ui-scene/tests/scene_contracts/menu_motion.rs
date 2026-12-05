@@ -13,6 +13,8 @@ use nana_ui_runtime::{
 };
 use nana_ui_scene::{AffineTransform, PrimitiveId, RuntimeDocument, SceneRect};
 
+use crate::group_fade::presented_opacity;
+
 const SURFACE_SLOT: u64 = 0xFFFF_FFE0 << 32;
 
 fn advance(runtime: &mut RuntimeDocument, millis: u64) {
@@ -93,8 +95,9 @@ fn a_popovers_trigger_stays_put_while_its_surface_fades_and_scales() {
                 // The surface and every item share one fade and one move.
                 assert_eq!(groups.len(), 1, "{label}: {:?}", primitive.id);
                 assert_eq!(groups[0].node, menu);
-                let opacity = *fading.get_or_insert(groups[0].opacity);
-                assert_eq!(groups[0].opacity, opacity, "{label}: {:?}", primitive.id);
+                let shown = presented_opacity(runtime, &groups[0]);
+                let opacity = *fading.get_or_insert(shown);
+                assert_eq!(shown, opacity, "{label}: {:?}", primitive.id);
                 let transform = *moving.get_or_insert(draw.transform);
                 assert_eq!(draw.transform, transform, "{label}: {:?}", primitive.id);
                 assert_eq!(encode.motion_ids.0, 0, "{label}: {:?}", primitive.id);

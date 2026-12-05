@@ -941,9 +941,10 @@ fn selection_option_emits_surface_text_icon_and_focus_slots() {
 ///
 /// A menu surface's corner radius is painted by the Scene for a node that
 /// never authored one, so it used to come from the `UI_METRICS` constant and
-/// a themed radius could not reach it. The resolved steps now ride on the
-/// extracted node, and this is the assertion that the Scene paints the value
-/// it was given rather than a constant it looked up.
+/// a themed radius could not reach it. It is now the menu recipe's radius
+/// tier, resolved against the metrics of the theme the node is painted
+/// under, and this is the assertion that the Scene paints the value it was
+/// given rather than a constant it looked up.
 #[test]
 fn a_menu_surface_paints_the_radius_it_was_handed_not_the_constant() {
     let surface = LayoutBox {
@@ -955,9 +956,17 @@ fn a_menu_surface_paints_the_radius_it_was_handed_not_the_constant() {
     let menu_with = |md: f32| {
         let mut menu = node(3, None, &[]);
         menu.layout = surface;
-        menu.chrome_radii = nana_ui_core::ChromeRadii {
-            md,
-            ..nana_ui_core::ChromeRadii::default()
+        let theme = nana_ui_core::CompiledTheme::default();
+        assert_eq!(
+            theme.recipes().menu().surface_radius,
+            nana_ui_core::RadiusTier::Md
+        );
+        let style_model = nana_ui_core::StyleModelRef {
+            metrics: nana_ui_core::ThemeMetrics {
+                radius_md: md,
+                ..UI_METRICS
+            },
+            ..nana_ui_core::StyleModelRef::new(nana_ui_core::ThemeAppearance::Dark)
         };
         let visual = nana_ui_runtime::MenuSurfaceVisual {
             trigger_image: None,
@@ -997,8 +1006,8 @@ fn a_menu_surface_paints_the_radius_it_was_handed_not_the_constant() {
             &geometry,
             menu.source_style.layout.as_ref(),
             &menu.style,
-            nana_ui_core::StyleModelRef::new(nana_ui_core::ThemeAppearance::Dark),
-            &nana_ui_core::CompiledTheme::default(),
+            style_model,
+            &theme,
             menu.chrome_radii,
         )));
         let mut scene = UiScene::new();
