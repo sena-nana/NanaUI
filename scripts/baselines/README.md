@@ -117,6 +117,43 @@ identity opacities (`1.0`), `999.0` pill radii pinned by the `chip` and
 constants/physics tolerances (`touch_scroll.rs`, `submenu_aim.rs`, `dock.rs`,
 `timeline.rs`), and public literal builder defaults.
 
+## 2026-12-05 re-record
+
+The gate had been failing on `main` since 2026-11-23 (`fdf60f734`,
+`7699d95d6`, `a891c83f9`), and later commits added to it while it was red.
+Against the 2026-11-20 baseline: shared design numbers 69 → 71, shared motion
+27 → 31, module constants 67 → 78. Component totals are unchanged (design
+numbers 24, motion 0). Each addition reviewed:
+
+- Shared design numbers +2, neither a design value: the recorder's identity
+  `opacity: 1.0` in `custom_paint.rs`, and the reset `border_width = Some(0.0)`
+  on the field inside `view/search_input.rs`, whose border the wrapper draws.
+- Shared motion +4, all frame intervals or gesture timing: the 16 ms sampling
+  interval of one more `animation.rs` builder, the 16 ms
+  `DEFAULT_PRESENTATION_FRAME_INTERVAL` a document clock assumes before the
+  host reports its display's (`presentation_clock.rs`), and the select menu's
+  wheel glide (`GLIDE_DURATION` 180 ms, `GLIDE_INTERVAL` 8 ms in
+  `framework/select_menu.rs`), which copies a scroll view's so a menu and the
+  page under it move alike.
+- Module constants +11. Ten tune geometry or how a pointer is read, of the
+  same kind as the touch-scroll physics and the submenu aim recorded before:
+  `PATH_FLATTEN_TOLERANCE` (`custom_paint.rs`), `MIN_REGION_EXTENT`
+  (`world/hit_test/interaction_region.rs`), the directional-focus grid's
+  `CELL_SIZE` (`world/focus_nav.rs`), `DIAGRAM_CLICK_SLOP` (`rich_text.rs`),
+  `TABLE_RESIZE_HANDLE` (the column edge's grab width, `data_table.rs`),
+  `SCRUB_FINE` / `SCRUB_COARSE` (`framework/value_input.rs`), `SCRUB_SPAN_PX`
+  (`view_components/controls/text_input.rs`), and FloatingPane's public snap
+  defaults `DEFAULT_SNAP_THRESHOLD` / `DEFAULT_SNAP_GAP`
+  (`view/floating_pane.rs`), which an application overrides per pane.
+- The eleventh is a design value and is recorded as debt, not excused:
+  `ALERT_BAR_WIDTH` (3 px, the bar down a GFM alert's left edge,
+  `rich_text.rs`). It is a public constant with no 3 px step in the theme to
+  read; moving it needs a token or a recipe, which changes the theme schema.
+- The rest of the diff is files splitting (`view_components.rs`, `settings.rs`,
+  `shell.rs`, `dock.rs`, `world/geometry.rs`, `world/text.rs`,
+  `framework/text_edit.rs` into modules) with their counts carried over.
+  Components scanned 160 → 168, token reads 1438 → 1530.
+
 # Dist size baseline
 
 `dist-size.json` records the byte size of each `[profile.dist]` artifact per
@@ -145,3 +182,66 @@ color pair page table in `nana-ui-core` (`style_model::PAIR_PAGES`) was an
 array of 1024 `OnceLock`s whose initial value is not all zeros, so it shipped
 24,576 B in `__DATA,__data`; it is now an all-zero `AtomicPtr` directory. On
 the same HEAD the binary went from 6,067,968 to 6,034,928 B.
+
+## 2026-12-05 re-record: two weeks of features, and the vector engine in every program
+
+`darwin-arm64` `target/dist/reactive-sfc`: 6,034,928 → 6,402,176 B (+6.1%),
+rustc 1.99.0. The gate first failed at `841776b4b` (2026-11-25) and has
+failed on every push since `d4885669e` (2026-11-26). The program itself did
+not change; rebuilt today, `0556aff67` is still exactly
+6,034,928 B, so all of it is framework code.
+
+Sizes CI's `dist-size` job measured, per push, counting the commits since
+the push measured before it (segments are 16 KB aligned):
+
+| Push ending at | Commits | Step |
+| --- | ---: | ---: |
+| `0a53ce413` isolation-group effects on document time | 1 | +16,560 B |
+| `5c0e03b33` (2026-11-24 refactor batch) | 19 | +83,120 B |
+| `4a041fc4e` (focus navigation, `:selected`, `vertical-align`) | 9 | +33,280 B |
+| `52d898b88` multi-format `DataTransfer` clipboard | 1 | +49,968 B |
+| `841776b4b` (paint batch P3, COLRv1, `PaintPath` booleans, motion tracks) | 21 | +265,952 B |
+| `37aca4855` (crates.io release preparation) | 4 | −148,928 B |
+| `09bbf9dc4` | 2 | −16,640 B |
+| `d4885669e` (focus scopes, presence, elevation) | 7 | +33,168 B |
+| `781369972` (`StyleOp` CSS engine) | 9 | +33,328 B |
+| `2c333f5d5` | 1 | −16,512 B |
+| `036d62460` | 1 | +16,560 B |
+| `3b25e22ef` (painter phases 1–5) | 5 | +16,512 B |
+
+By symbol, from the link maps of the two ends (`__TEXT,__text` +361,044 B;
+a symbol is charged to the first group whose name it carries, so each
+group includes the generics instantiated for it):
+
+| Group | Baseline | Now | Change |
+| --- | ---: | ---: | ---: |
+| `i_overlay`, `i_tree`, `i_key_sort`, `i_float`, `i_shape` | 0 | 98,677 B | +98,677 B |
+| `libm` (reached through `i_float`) | 0 | 9,144 B | +9,144 B |
+| `read_fonts`, `skrifa` | 291,972 B | 361,760 B | +69,788 B |
+| `nana_text` | 206,900 B | 231,260 B | +24,360 B |
+| clipboard and `data_transfer` | 17,782 B | 37,272 B | +19,490 B |
+| the rest of `nana_ui_runtime` | 1,261,904 B | 1,348,668 B | +86,764 B |
+| the rest of `nana_ui` | 595,072 B | 633,396 B | +38,324 B |
+| the rest of `nana_ui_core` | 192,960 B | 210,612 B | +17,652 B |
+| `url`, `idna`, `icu_*` | 36,354 B | 0 | −36,354 B |
+
+- **The vector engine, 107.8 KB, is the largest single piece** and what
+  carries the total over the limit (without it the growth is 4.3%). At the
+  baseline a program that painted no path booleans linked none of it:
+  `i_overlay` sat behind `vector-boolean` and a small planar fallback stood
+  in. `856529769` removed the fallback and the feature, `4083ccda2` has
+  Runtime's `PaintPath` booleans call it, and strokes, outlines and effects
+  now tessellate through it. It is linked into `reactive-sfc`, which paints
+  no custom path at all.
+- Fonts: `read_fonts::ps` (CFF charstring evaluators) 62 → 101 KB and
+  `skrifa::color` 0 → 15 KB, with COLRv1 (`22544637a`); neither dependency
+  changed version.
+- Inside Runtime no item stands out: style ops and responsive variants +14 KB,
+  focus +12 KB, the rest spread over the controls and world code the pushes
+  above added. Much of the per-module movement is code that changed its path
+  (`SceneWgpuPainter` −46 KB against `scene_paint::frame_plan` +52 KB).
+
+Recorded because every piece traces to a change made on purpose, and a gate
+that stays red no longer notices the next 5%. The vector
+engine is the piece to revisit if a minimal window's size is to come back
+down.
