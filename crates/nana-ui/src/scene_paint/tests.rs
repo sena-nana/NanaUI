@@ -18966,6 +18966,13 @@ fn first_quad_clear_folding_negative_cases_still_draw_quad() {
     assert_not_folded("gradient", gradient);
 }
 
+/// A dark backdrop for the tests that hold a partial repaint to a full one
+/// bit for bit. A full frame folds it into the pass's clear and a partial
+/// one draws it into the damage, and a channel half way between two 8-bit
+/// values (`0.1` is 25.5) can round one way in a clear and the other in a
+/// draw: Mesa's lavapipe does. These sit on 8-bit values.
+const PARITY_BACKDROP: [f32; 4] = [26.0 / 255.0, 31.0 / 255.0, 41.0 / 255.0, 1.0];
+
 #[test]
 fn shared_host_texture_slot_updates_both_nodes_in_partial_damage() {
     let (device, queue) = test_device();
@@ -18981,7 +18988,7 @@ fn shared_host_texture_slot_updates_both_nodes_in_partial_damage() {
     };
 
     // Two disjoint HostTexture nodes bound to the SAME slot `"shared"` (e.g. main view + PiP).
-    let bg = colored_quad_node(1, 0.0, 0.0, 128.0, 128.0, [0.1, 0.12, 0.16, 1.0]);
+    let bg = colored_quad_node(1, 0.0, 0.0, 128.0, 128.0, PARITY_BACKDROP);
     let mut p1 = extracted_div(2, &[20], 4.0, 4.0, 32.0, 32.0, Default::default(), None);
     p1.local_layout = p1.layout;
     let mut n1 = host_texture_child(20, 2, 4.0, 4.0, 32.0, 32.0, "shared");
@@ -19750,7 +19757,7 @@ fn spinner_phase_update_uses_partial_damage_with_pixel_parity() {
         scale_factor: 1.0,
         scene_origin: [0.0, 0.0],
         target_origin: [0.0, 0.0],
-        clear_color: [0.1, 0.12, 0.16, 1.0],
+        clear_color: PARITY_BACKDROP,
         clear: true,
     };
     let opts = |damage| super::ScenePaintOptions {
@@ -19784,7 +19791,7 @@ fn spinner_phase_update_uses_partial_damage_with_pixel_parity() {
     let mut scene = UiScene::new();
     scene.apply_delta(
         [
-            colored_quad_node(1, 0.0, 0.0, 160.0, 120.0, [0.1, 0.12, 0.16, 1.0]),
+            colored_quad_node(1, 0.0, 0.0, 160.0, 120.0, PARITY_BACKDROP),
             make_spinner(0),
         ],
         [],
