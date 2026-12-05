@@ -2,25 +2,25 @@
   "schema_version": 1,
   "issue": 101,
   "root": "crates/nana-ui-runtime/src",
-  "components_scanned": 168,
+  "components_scanned": 169,
   "totals": {
-    "color_role": 165,
+    "color_role": 169,
     "color_literal": 0,
-    "design_number": 24,
+    "design_number": 25,
     "motion": 0,
     "elevation": 0
   },
   "shared_totals": {
-    "color_role": 441,
+    "color_role": 451,
     "color_literal": 0,
-    "design_number": 71,
+    "design_number": 73,
     "motion": 31,
     "elevation": 0
   },
-  "token_reads": 1530,
-  "local_values": 24,
-  "shared_local_values": 102,
-  "module_constants": 78,
+  "token_reads": 1578,
+  "local_values": 25,
+  "shared_local_values": 104,
+  "module_constants": 79,
   "static_type_scale": 0,
   "components": [
     {
@@ -1687,7 +1687,7 @@
         "motion": 0,
         "elevation": 0
       },
-      "token_reads": 10,
+      "token_reads": 15,
       "roles": [
         "Danger",
         "Muted"
@@ -1892,20 +1892,37 @@
       "local_values": 0
     },
     {
-      "component": "SettingsCollapsibleCard",
+      "component": "SettingsCollapsibleBody",
       "file": "crates/nana-ui-runtime/src/settings/group.rs",
       "counts": {
-        "color_role": 3,
+        "color_role": 0,
         "color_literal": 0,
         "design_number": 0,
         "motion": 0,
         "elevation": 0
       },
       "token_reads": 1,
+      "roles": [],
+      "states": [],
+      "local_values": 0
+    },
+    {
+      "component": "SettingsCollapsibleCard",
+      "file": "crates/nana-ui-runtime/src/settings/group.rs",
+      "counts": {
+        "color_role": 5,
+        "color_literal": 0,
+        "design_number": 0,
+        "motion": 0,
+        "elevation": 0
+      },
+      "token_reads": 5,
       "roles": [
+        "Accent",
         "Active",
         "Faint",
-        "Hover"
+        "Hover",
+        "Surface"
       ],
       "states": [
         "disabled",
@@ -1936,16 +1953,19 @@
       "component": "SettingsCollapsibleHeader",
       "file": "crates/nana-ui-runtime/src/settings/group.rs",
       "counts": {
-        "color_role": 0,
+        "color_role": 2,
         "color_literal": 0,
-        "design_number": 0,
+        "design_number": 1,
         "motion": 0,
         "elevation": 0
       },
-      "token_reads": 1,
-      "roles": [],
+      "token_reads": 4,
+      "roles": [
+        "BorderSoft",
+        "Header"
+      ],
       "states": [],
-      "local_values": 0
+      "local_values": 1
     },
     {
       "component": "SettingsDisclosure",
@@ -2933,6 +2953,23 @@
       ]
     },
     {
+      "file": "crates/nana-ui-runtime/src/graph_canvas.rs",
+      "counts": {
+        "color_role": 3,
+        "color_literal": 0,
+        "design_number": 4,
+        "motion": 0,
+        "elevation": 0
+      },
+      "local_values": 4,
+      "token_reads": 21,
+      "roles": [
+        "Background",
+        "Faint",
+        "Subtle"
+      ]
+    },
+    {
       "file": "crates/nana-ui-runtime/src/custom_paint.rs",
       "counts": {
         "color_role": 2,
@@ -3025,23 +3062,6 @@
         "Danger",
         "Success",
         "Warning"
-      ]
-    },
-    {
-      "file": "crates/nana-ui-runtime/src/graph_canvas.rs",
-      "counts": {
-        "color_role": 3,
-        "color_literal": 0,
-        "design_number": 3,
-        "motion": 0,
-        "elevation": 0
-      },
-      "local_values": 3,
-      "token_reads": 19,
-      "roles": [
-        "Background",
-        "Faint",
-        "Subtle"
       ]
     },
     {
@@ -3230,6 +3250,26 @@
         "DangerSoftHover",
         "DangerSoftPressed",
         "OnMedia"
+      ]
+    },
+    {
+      "file": "crates/nana-ui-runtime/src/xy_pad.rs",
+      "counts": {
+        "color_role": 9,
+        "color_literal": 0,
+        "design_number": 1,
+        "motion": 0,
+        "elevation": 0
+      },
+      "local_values": 1,
+      "token_reads": 16,
+      "roles": [
+        "Accent",
+        "Border",
+        "BorderStrong",
+        "Faint",
+        "Muted",
+        "Subtle"
       ]
     },
     {
@@ -3573,6 +3613,33 @@
       ]
     },
     {
+      "file": "crates/nana-ui-runtime/src/selection.rs",
+      "counts": {
+        "color_role": 23,
+        "color_literal": 0,
+        "design_number": 0,
+        "motion": 0,
+        "elevation": 0
+      },
+      "local_values": 0,
+      "token_reads": 31,
+      "roles": [
+        "Accent",
+        "Active",
+        "Background",
+        "Border",
+        "BorderStrong",
+        "Faint",
+        "FocusBorder",
+        "Hover",
+        "Muted",
+        "Selected",
+        "SelectedHover",
+        "SelectedPressed",
+        "Text"
+      ]
+    },
+    {
       "file": "crates/nana-ui-runtime/src/view/marks.rs",
       "counts": {
         "color_role": 22,
@@ -3596,33 +3663,6 @@
         "Surface",
         "Text",
         "Warning"
-      ]
-    },
-    {
-      "file": "crates/nana-ui-runtime/src/selection.rs",
-      "counts": {
-        "color_role": 21,
-        "color_literal": 0,
-        "design_number": 0,
-        "motion": 0,
-        "elevation": 0
-      },
-      "local_values": 0,
-      "token_reads": 29,
-      "roles": [
-        "Accent",
-        "Active",
-        "Background",
-        "Border",
-        "BorderStrong",
-        "Faint",
-        "FocusBorder",
-        "Hover",
-        "Muted",
-        "Selected",
-        "SelectedHover",
-        "SelectedPressed",
-        "Text"
       ]
     },
     {
@@ -3794,7 +3834,7 @@
       ]
     },
     {
-      "file": "crates/nana-ui-runtime/src/xy_pad.rs",
+      "file": "crates/nana-ui-runtime/src/view_components/controls/range.rs",
       "counts": {
         "color_role": 8,
         "color_literal": 0,
@@ -3803,13 +3843,13 @@
         "elevation": 0
       },
       "local_values": 0,
-      "token_reads": 12,
+      "token_reads": 22,
       "roles": [
-        "Accent",
-        "Border",
-        "BorderStrong",
+        "AccentText",
         "Faint",
-        "Subtle"
+        "Muted",
+        "Text",
+        "Warning"
       ]
     },
     {
@@ -3991,23 +4031,6 @@
       ]
     },
     {
-      "file": "crates/nana-ui-runtime/src/view_components/controls/range.rs",
-      "counts": {
-        "color_role": 4,
-        "color_literal": 0,
-        "design_number": 0,
-        "motion": 0,
-        "elevation": 0
-      },
-      "local_values": 0,
-      "token_reads": 16,
-      "roles": [
-        "AccentText",
-        "Text",
-        "Warning"
-      ]
-    },
-    {
       "file": "crates/nana-ui-runtime/src/workspace.rs",
       "counts": {
         "color_role": 4,
@@ -4039,6 +4062,22 @@
       "roles": [
         "BorderSoft",
         "Surface",
+        "Text"
+      ]
+    },
+    {
+      "file": "crates/nana-ui-runtime/src/dynamic_form.rs",
+      "counts": {
+        "color_role": 3,
+        "color_literal": 0,
+        "design_number": 0,
+        "motion": 0,
+        "elevation": 0
+      },
+      "local_values": 0,
+      "token_reads": 10,
+      "roles": [
+        "Muted",
         "Text"
       ]
     },
@@ -4335,7 +4374,7 @@
         "elevation": 0
       },
       "local_values": 0,
-      "token_reads": 15,
+      "token_reads": 26,
       "roles": [
         "from_css_token_name"
       ]
@@ -4789,6 +4828,17 @@
           "name": "TABLE_RESIZE_HANDLE",
           "type": "f32",
           "value": 5.0
+        }
+      ],
+      "count": 1
+    },
+    {
+      "file": "crates/nana-ui-runtime/src/dynamic_form.rs",
+      "constants": [
+        {
+          "name": "LABEL_COLUMN",
+          "type": "f32",
+          "value": 96.0
         }
       ],
       "count": 1

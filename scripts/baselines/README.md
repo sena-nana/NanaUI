@@ -154,6 +154,30 @@ numbers 24, motion 0). Each addition reviewed:
   `framework/text_edit.rs` into modules) with their counts carried over.
   Components scanned 160 → 168, token reads 1438 → 1530.
 
+## 2026-12-05 re-record, after `de38204ac`
+
+The editor-convergence and dynamic-form branches merged the same day with the
+gate still unread on them. Against the record above: component design numbers
+24 → 25, shared design numbers 71 → 73, module constants 78 → 79. Each
+addition reviewed:
+
+- Component design numbers +1 and shared +1, both resets rather than values:
+  `border_width = Some(0.0)` on `SettingsCollapsibleHeader`, whose one edge
+  `border_sides.bottom_width` then draws at the theme's hairline
+  (`settings/group.rs`), and `border_width: Some(0.0)` on the XYPad's root
+  surface when its domain is an ellipse and the painter draws the outline
+  (`xy_pad.rs`).
+- Shared design numbers +1, a second use of a value already recorded: the
+  1.6 px edge stroke in `graph_canvas.rs`, now also the width of an edge's
+  arrowhead. It is debt of the same size as before, written twice.
+- Module constants +1: `LABEL_COLUMN` (96 px, `dynamic_form.rs`), the names'
+  column of the inspector presentation until `DynamicForm::label_column` says
+  otherwise. It copies `PropertyGrid`'s default so the two line up; a form
+  overrides it.
+- Colour roles and token reads rose with the new components (components
+  scanned 168 → 169, token reads 1530 → 1578); roles read the theme and are
+  not what the gate counts against.
+
 # Dist size baseline
 
 `dist-size.json` records the byte size of each `[profile.dist]` artifact per
