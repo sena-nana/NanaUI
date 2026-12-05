@@ -141,6 +141,11 @@ impl super::UiScene {
     /// [`SceneTraits::of`] makes of the record it now holds, and nothing is
     /// kept for one it no longer holds. Every delta, whatever the scene's
     /// size: it costs what the delta wrote.
+    ///
+    /// A scene small enough to audit ([`super::audit::RETAINED_AUDIT_LIMIT`])
+    /// is checked whole as well: every record's classification is the one
+    /// kept, and nothing is kept for an id the scene holds no record of,
+    /// whether or not this delta wrote it.
     #[cfg(debug_assertions)]
     pub(super) fn check_scene_traits(&self, written: &[nana_ui_runtime::StableNodeId]) {
         for &id in written {
@@ -153,6 +158,22 @@ impl super::UiScene {
                 self.nodes.traits(id),
                 derived,
                 "{id:?}: the classification kept for it is not its record's"
+            );
+        }
+        if self.nodes.len() > super::audit::RETAINED_AUDIT_LIMIT {
+            return;
+        }
+        for (&id, node) in self.nodes.iter() {
+            assert_eq!(
+                self.nodes.traits(id),
+                SceneTraits::of(node),
+                "{id:?}: the classification kept for it is not its record's"
+            );
+        }
+        for id in self.nodes.classified() {
+            assert!(
+                self.nodes.contains_key(&id),
+                "{id:?}: a classification is kept for a record the scene does not hold"
             );
         }
     }

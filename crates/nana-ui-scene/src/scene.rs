@@ -648,6 +648,12 @@ impl SceneNodes {
         }
     }
 
+    /// The ids a classification is kept for.
+    #[cfg(any(test, debug_assertions))]
+    fn classified(&self) -> impl Iterator<Item = StableNodeId> + '_ {
+        self.traits.keys().copied()
+    }
+
     /// What is kept as the classification of `id`'s record.
     #[cfg(any(test, debug_assertions))]
     fn traits(&self, id: StableNodeId) -> SceneTraits {

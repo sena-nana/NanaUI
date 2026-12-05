@@ -14104,3 +14104,20 @@ fn a_move_that_changes_the_clip_parent_classifies_the_kept_record_again() {
         "an empty classification is not kept"
     );
 }
+
+#[test]
+fn removing_a_record_drops_the_classification_kept_for_it() {
+    let mut fixed = node(2, Some(1), &[]);
+    Arc::make_mut(&mut fixed.source_style.layout).position = nana_ui_core::PositionSpec::Fixed;
+    let mut scene = UiScene::new();
+    scene.apply_delta([node(1, None, &[2]), fixed], []);
+    assert_eq!(scene.nodes.traits(id(2)), SceneTraits::FIXED);
+    assert_eq!(scene.nodes.classified().collect::<Vec<_>>(), [id(2)]);
+
+    scene.apply_delta([node(1, None, &[])], [id(2)]);
+    assert!(!scene.nodes.contains_key(&id(2)));
+    assert!(
+        scene.nodes.classified().next().is_none(),
+        "nothing is kept for a record the scene no longer holds"
+    );
+}
