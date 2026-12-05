@@ -532,16 +532,17 @@ impl UiWorld {
         self.motion.presentation.revision()
     }
 
-    pub(super) fn has_running_compositor_transform_overlay_for(&self, document: DocumentId) -> bool {
+    pub(super) fn has_running_compositor_transform_overlay_for(
+        &self,
+        document: DocumentId,
+    ) -> bool {
         if !self.has_compositor_transform_overlay_for(document) {
             return false;
         }
         self.motion.presentation.overlays().any(|overlay| {
             overlay.track.property == AnimatableProperty::Transform
-                && !nana_ui_core::evaluate_track(&overlay.track, self.motion.animation_now)
-                    .finished
-                && StableNodeId::new(overlay.track.target.get())
-                    .and_then(|id| self.document_of(id))
+                && !nana_ui_core::evaluate_track(&overlay.track, self.motion.animation_now).finished
+                && StableNodeId::new(overlay.track.target.get()).and_then(|id| self.document_of(id))
                     == Some(document)
         })
     }

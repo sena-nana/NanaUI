@@ -52,9 +52,19 @@ Charts also use ordinary tooltip nodes internally; they close on leave, unmount,
 
 `placement` can also be `Top`, `Right`, `Bottom`, or `Left`. Directional placements anchor on the trigger and flip to the opposite side only when the preferred side does not fit.
 
+`FollowCursor` sits above the pointer, goes below it when there is no room above, and is then pulled into the viewport. When neither fits (a window the height of a toolbar) it stands to the left of the pointer, or to the right when the left has no room, instead of covering the pointer.
+
 `gap`, `viewport_padding`, and `max_width` control the spacing, viewport margin, and max width. The surface is fixed-positioned, with background `Surface` and border `BorderSoft`; font size and padding come from constants in `TooltipConfig`.
 
 `.style` replaces the whole node style; builder calls that depend on other properties must come after it.
+
+## Pointer and keyboard
+
+A tooltip takes no pointer input: hit testing passes through it to the node underneath. Pulled into a small window it can end up over its own trigger; the hover still belongs to the trigger, so the tooltip does not blink. This holds after `.style` replaces the style too: `pointer_events` is written back to `None`.
+
+A trigger shows no tooltip while the surface it opened is open. A trigger is the content drawn in the `.trigger(view)` of a `Popover` or an `ActionMenu`, such as an `IconButton` with a tooltip. A tooltip that is showing, or still waiting out its delay, when the surface opens is put away; after the surface closes, the delay starts again the next time the pointer enters. Items inside the panel are not affected. A tooltip pinned by a press (a settings row's help button) is not affected.
+
+Escape hides a tooltip that is showing. One that only followed the hover does not keep the key: the same press goes on to the overlay underneath, to an open `Popover`, then to editors and the application's own key handling. A tooltip pinned by a press is closed by Escape and consumes it.
 
 ## Properties
 
@@ -66,7 +76,7 @@ Charts also use ordinary tooltip nodes internally; they close on leave, unmount,
 | `viewport_padding` | — | Viewport margin |
 | `max_width` | — | Max width. The `Tooltip::new` default is 280 |
 | Delay | — | The `Tooltip::new` default is 350 ms |
-| `.style` | — | Replaces the whole node style. Builder calls that depend on other properties must come after it |
+| `.style` | — | Replaces the whole node style. Builder calls that depend on other properties must come after it. `pointer_events` is always `None` |
 
 ## Events
 

@@ -259,9 +259,13 @@ impl Tooltip {
     /// Replaces the node style wholesale.
     ///
     /// Builders that derive layout from other props (such as `size`) overwrite
-    /// only the fields they own, so call those after this one.
+    /// only the fields they own, so call those after this one. A tooltip
+    /// never takes the pointer, whatever the style says: `pointer_events` is
+    /// written back to `None`.
     pub fn style(mut self, style: NodeStyle) -> Self {
         self.style = style;
+        Arc::make_mut(&mut self.style.layout).pointer_events =
+            Some(nana_ui_core::PointerEventsSpec::None);
         self
     }
     pub fn new(label: impl Into<Arc<str>>) -> Self {
@@ -363,6 +367,10 @@ fn tooltip_surface_style(max_width: f32) -> NodeStyle {
         border_radius: Some(nana_ui_core::TooltipConfig::RADIUS),
         font_size: Some(nana_ui_core::TooltipConfig::FONT_SIZE),
         z_index: Some(1_000),
+        // A tip is read, never pointed at. Clamped into a small window it can
+        // end up over its own target; taking the hit there would move the
+        // hover from the target to the tip, close the tip, and start over.
+        pointer_events: Some(nana_ui_core::PointerEventsSpec::None),
         ..nana_ui_core::LayoutStyle::default()
     };
     layout.text_ext.overflow_wrap = Some(nana_ui_core::OverflowWrapSpec::Anywhere);

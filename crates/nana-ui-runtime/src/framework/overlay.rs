@@ -344,11 +344,11 @@ impl AppContext {
                         self.dismiss_overlay(Entity::from_stable_id(overlay.host))?;
                     }
                     RuntimeOverlayKind::Tooltip => {
-                        if let Some(lifecycle) =
-                            self.component_lifecycle.tooltips.get_mut(&overlay.host)
-                        {
-                            lifecycle.pinned = false;
-                        }
+                        let pinned = self
+                            .component_lifecycle
+                            .tooltips
+                            .get_mut(&overlay.host)
+                            .is_some_and(|lifecycle| std::mem::take(&mut lifecycle.pinned));
                         self.leave_tooltip(overlay.host)?;
                         if self
                             .world
@@ -356,6 +356,19 @@ impl AppContext {
                             .is_some_and(|state| state.active == Some(overlay.root))
                         {
                             self.dismiss_overlay(Entity::from_stable_id(overlay.host))?;
+                        }
+                        // A pinned tip was opened by a press and Escape is how
+                        // it closes. One that only followed the pointer is not
+                        // what the key was pressed for: it leaves, and the same
+                        // press goes on to the surface underneath (the next
+                        // overlay here, then popovers, editors and the
+                        // application's own keys in the caller's chain).
+                        if !pinned {
+                            let next = self.active_runtime_overlay(document);
+                            if next.is_some_and(|next| next.root == overlay.root) {
+                                return Ok(false);
+                            }
+                            return self.route_overlay_key(document, OverlayKey::Escape);
                         }
                     }
                     // An announcement is not something Escape acts on, so it
@@ -1644,23 +1657,26 @@ mod tests {
             context.active_runtime_overlay(document).unwrap().kind,
             RuntimeOverlayKind::Tooltip
         );
+        // The tip only followed the pointer: Escape was pressed for the menu
+        // under it. The tip leaves and the same press closes the menu.
         assert!(
             context
                 .route_overlay_key(document, OverlayKey::Escape)
                 .unwrap()
         );
-        if context
-            .world
-            .overlay_host(tooltip_host.stable_id())
-            .unwrap()
-            .active
-            .is_some()
-        {
-            context.dismiss_overlay(tooltip_host).unwrap();
-        }
-        assert_eq!(
-            context.active_runtime_overlay(document).unwrap().kind,
-            RuntimeOverlayKind::Menu
+        assert!(
+            context
+                .world
+                .overlay_host(tooltip_host.stable_id())
+                .unwrap()
+                .active
+                .is_none()
+        );
+        assert!(!context.read(menu, |menu| menu.popover.open).unwrap());
+        assert!(
+            context
+                .active_runtime_overlay(document)
+                .is_none_or(|overlay| overlay.kind != RuntimeOverlayKind::Tooltip)
         );
     }
 

@@ -1075,6 +1075,13 @@ impl AppContext {
         }
         self.sync_hover_card_focus(id);
         self.sync_sidebar_section_body_port(id);
+        if self
+            .world
+            .widget_visual_ref(id)
+            .is_some_and(|visual| visual.triggered_menu_overlay().is_some())
+        {
+            self.put_away_trigger_tooltips()?;
+        }
         let tooltip = self.tooltip_configuration(id);
         match (tooltip, self.component_lifecycle.tooltips.get(&id).copied()) {
             (Some(configured), None) => {
@@ -1678,6 +1685,9 @@ impl AppContext {
         let Some(configured) = self.tooltip_configuration(target) else {
             return Ok(());
         };
+        if self.triggers_open_surface(target) {
+            return Ok(());
+        }
         let Some(lifecycle) = self.component_lifecycle.tooltips.get_mut(&target) else {
             return Ok(());
         };
@@ -1698,6 +1708,48 @@ impl AppContext {
         }
         lifecycle.open = false;
         self.set_tooltip_visible(target, None)?;
+        Ok(())
+    }
+
+    /// Whether `target` is the trigger of a surface that is showing: the
+    /// node a popover, an action menu or a hover card hangs from, or anything
+    /// inside the content the application drew as that trigger. Its tooltip
+    /// names the surface that is already open, and would hang over it. A
+    /// surface on its way out (still drawn while it fades) is no longer open.
+    pub(crate) fn triggers_open_surface(&self, target: StableNodeId) -> bool {
+        let mut inside = None;
+        let mut current = Some(target);
+        while let Some(id) = current {
+            if let Some(overlay) = self
+                .world
+                .widget_visual_ref(id)
+                .and_then(|visual| visual.triggered_menu_overlay())
+                && !self.world.surface_closed(id)
+                && (inside.is_none() || inside == overlay.trigger_content)
+            {
+                return true;
+            }
+            inside = Some(id);
+            current = self.world.parent_id(id);
+        }
+        false
+    }
+
+    /// Put away the tooltips of a trigger whose surface just opened: one that
+    /// shows, and one still waiting out its delay. A pinned one stays.
+    fn put_away_trigger_tooltips(&mut self) -> Result<(), FrameworkError> {
+        let targets = self
+            .component_lifecycle
+            .tooltips
+            .iter()
+            .filter(|(_, tooltip)| (tooltip.open || tooltip.show_at.is_some()) && !tooltip.pinned)
+            .map(|(&target, _)| target)
+            .collect::<Vec<_>>();
+        for target in targets {
+            if self.triggers_open_surface(target) {
+                self.leave_tooltip(target)?;
+            }
+        }
         Ok(())
     }
 
@@ -1753,6 +1805,11 @@ impl AppContext {
             lifecycle.show_at = None;
         }
         if lifecycle.open || !self.world.is_overlay_reachable(target) {
+            return Ok(false);
+        }
+        // A pinned tooltip was asked for by a press; the surface its target
+        // opened does not take that back.
+        if !lifecycle.pinned && self.triggers_open_surface(target) {
             return Ok(false);
         }
         self.position_tooltip(target, lifecycle.overlay)?;
@@ -2320,9 +2377,26 @@ impl AppContext {
         };
         let max_x = (viewport.width - padding - width).max(padding);
         let max_y = (viewport.height - padding - height).max(padding);
+        let mut x = x.clamp(padding, max_x);
+        let y = y.clamp(padding, max_y);
+        // A viewport too short to hold the tip above or below the pointer
+        // (a toolbar-high window) clamps it onto the pointer. Stand it beside
+        // the pointer instead, on the side with room.
+        if config.placement == TooltipPlacement::FollowCursor
+            && (x..=x + width).contains(&cursor.0)
+            && (y..=y + height).contains(&cursor.1)
+        {
+            let before = cursor.0 - config.gap - width;
+            let after = cursor.0 + config.gap;
+            if before >= padding {
+                x = before;
+            } else if after <= max_x {
+                x = after;
+            }
+        }
         let layout = Arc::make_mut(&mut style.layout);
-        layout.offset_left = Some(LengthSpec::Px(x.clamp(padding, max_x)));
-        layout.offset_top = Some(LengthSpec::Px(y.clamp(padding, max_y)));
+        layout.offset_left = Some(LengthSpec::Px(x));
+        layout.offset_top = Some(LengthSpec::Px(y));
         layout.width = Some(LengthSpec::Px(width));
         self.update_component(Entity::<Tooltip>::from_stable_id(overlay), |tooltip, _| {
             tooltip.style = style;

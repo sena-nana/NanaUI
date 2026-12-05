@@ -52,6 +52,7 @@ mod select_menu;
 mod settings_help;
 #[cfg(feature = "terminal")]
 mod terminal;
+mod tooltip;
 
 /// One thing a fixture does to a document, as a host would deliver it.
 #[derive(Debug, Clone)]

@@ -3429,13 +3429,8 @@ mod tests {
             .unwrap();
 
         // 1. Pointer arrives while `hover_suppressed` is still true -> stays closed after 250ms.
-        cx.set_pointer_hover_at(
-            doc,
-            1,
-            Some(popover.stable_id()),
-            Duration::from_millis(0),
-        )
-        .unwrap();
+        cx.set_pointer_hover_at(doc, 1, Some(popover.stable_id()), Duration::from_millis(0))
+            .unwrap();
         cx.advance_animations(Duration::from_millis(260));
         assert!(!cx.read(popover, |p| p.open).unwrap());
 
@@ -3459,7 +3454,10 @@ mod tests {
             .world()
             .canonical_layout_box(popover.stable_id())
             .unwrap();
-        let bar_box = cx.world().canonical_layout_box(toolbar.stable_id()).unwrap();
+        let bar_box = cx
+            .world()
+            .canonical_layout_box(toolbar.stable_id())
+            .unwrap();
         let gap_x = trig.x + trig.width * 0.5;
         let gap_y = (bar_box.y + bar_box.height + trig.y) * 0.5;
         let gap_hit = cx.pointer_target(doc, gap_x, gap_y);
@@ -3488,8 +3486,7 @@ mod tests {
     }
 
     #[test]
-    fn popover_hover_submenu_toggle_on_activate_false_emits_activate_and_closes_without_rearming()
-    {
+    fn popover_hover_submenu_toggle_on_activate_false_emits_activate_and_closes_without_rearming() {
         use std::sync::{
             Arc,
             atomic::{AtomicUsize, Ordering},
@@ -3501,12 +3498,11 @@ mod tests {
         let row = cx
             .create_component(
                 doc,
-                crate::Stack::row(12.0)
-                    .with_layout(|l| {
-                        l.position = PositionSpec::Absolute;
-                        l.offset_left = Some(LengthSpec::Px(40.0));
-                        l.offset_bottom = Some(LengthSpec::Px(40.0));
-                    }),
+                crate::Stack::row(12.0).with_layout(|l| {
+                    l.position = PositionSpec::Absolute;
+                    l.offset_left = Some(LengthSpec::Px(40.0));
+                    l.offset_bottom = Some(LengthSpec::Px(40.0));
+                }),
             )
             .unwrap();
         let clicks = Arc::new(AtomicUsize::new(0));

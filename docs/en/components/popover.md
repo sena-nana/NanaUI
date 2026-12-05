@@ -77,6 +77,8 @@ When the panel closes because of the trigger, Escape, a click outside, or your w
 
 `.close_on_escape` and `.close_on_outside` are both on by default.
 
+While the panel is open, the trigger (including a button with a tooltip inside `.trigger(view)`) shows no tooltip of its own, and a hover tooltip showing elsewhere does not take Escape first: one press closes the panel. See [Tooltip](https://github.com/sena-nana/NanaUI/blob/main/docs/en/components/tooltip.md#pointer-and-keyboard).
+
 ## Size
 
 `.width` has a minimum width, and `.gap` and `.padding` collapse to 0 when below 0.

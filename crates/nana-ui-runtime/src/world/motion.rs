@@ -608,10 +608,7 @@ impl UiWorld {
                     .filter(|visual| visual.has_trigger())
                     .is_some_and(|visual| {
                         prev.is_none()
-                            || visual
-                                .overlay
-                                .and_then(|overlay| overlay.trigger_content)
-                                == prev
+                            || visual.overlay.and_then(|overlay| overlay.trigger_content) == prev
                     });
                 if !trigger_kept {
                     return true;

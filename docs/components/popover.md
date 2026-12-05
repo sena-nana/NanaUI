@@ -77,6 +77,8 @@ Popover::new().trigger_icon(Icon::Add, "更多").trigger_style(round)
 
 `.close_on_escape` 和 `.close_on_outside` 默认都开着。
 
+面板开着时，触发器（包括 `.trigger(view)` 里带提示的按钮）不显示自己的 Tooltip；别处正在显示的悬停提示也不会先吃掉 Escape，一次按键就关上面板。见 [Tooltip](https://github.com/sena-nana/NanaUI/blob/main/docs/components/tooltip.md#指针和键盘)。
+
 ## 尺寸
 
 `.width` 有最小宽度，`.gap` 和 `.padding` 小于 0 时收成 0。

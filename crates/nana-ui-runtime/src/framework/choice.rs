@@ -771,7 +771,10 @@ impl AppContext {
 
     /// Activating a trigger either toggles `open` (default) or closes an open
     /// hover submenu and fires `Activate` on the trigger when `toggle_on_activate` is `false`.
-    pub(crate) fn activate_popover(&mut self, entity: Entity<Popover>) -> Result<bool, FrameworkError> {
+    pub(crate) fn activate_popover(
+        &mut self,
+        entity: Entity<Popover>,
+    ) -> Result<bool, FrameworkError> {
         let (toggle, open) = self.read(entity, |p| (p.toggle_on_activate, p.open))?;
         if toggle {
             return self.toggle_popover(entity);
@@ -894,9 +897,10 @@ impl AppContext {
             && lifecycle.show_at.is_none()
             && let Some(doc) = self.world.document_of(entity.id)
         {
-            let hovered = self.world.pointer_hover_targets(doc).any(|hover| {
-                self.enclosing_hover_surface(hover) == Some(entity.id)
-            });
+            let hovered = self
+                .world
+                .pointer_hover_targets(doc)
+                .any(|hover| self.enclosing_hover_surface(hover) == Some(entity.id));
             if hovered {
                 self.enter_hover_card(entity.id, self.component_lifecycle.now)?;
             }
