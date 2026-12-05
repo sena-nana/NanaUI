@@ -440,7 +440,7 @@ mod tests {
         buffers.mark_presented(gen2, Some(0));
         assert!(buffers.is_preserved(Some(0), true));
 
-        buffers.unmark_presented(gen2, Some(0));
+        assert!(buffers.discard_unmark_should_reconfigure(gen2, Some(0)));
         assert!(
             !buffers.is_preserved(Some(0), true),
             "discarded slot must not remain in presented_buffers"

@@ -397,7 +397,13 @@ mod tests {
         cx.options.macos_entitlements = Some("/e.plist".into());
         let results = run_stage(&["macos-codesign"], SignStage::Application, &mut cx).unwrap();
         assert_eq!(results[0].status, SignStatus::Verified);
-        let lines = runner.lines();
+        // The walk hands back the host's separators; the bundle is the same
+        // one wherever it is signed from.
+        let lines: Vec<String> = runner
+            .lines()
+            .iter()
+            .map(|line| line.replace('\\', "/"))
+            .collect();
         let framework_binary = lines
             .iter()
             .position(|l| l.ends_with("Versions/A/Foo"))

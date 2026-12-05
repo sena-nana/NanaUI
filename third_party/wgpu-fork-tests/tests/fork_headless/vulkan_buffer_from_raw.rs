@@ -9,6 +9,20 @@ use std::sync::{
 use nana_wgpu_fork_tests::{device, no_adapter};
 use wgpu::hal::vulkan::ash::vk;
 
+/// Long enough for any driver to finish one small submission, and an end
+/// to a test whose driver never does.
+const WAIT: std::time::Duration = std::time::Duration::from_secs(15);
+
+/// Wait for everything submitted so far, and for what that lets go of.
+fn wait(device: &wgpu::Device) {
+    device
+        .poll(wgpu::PollType::Wait {
+            submission_index: None,
+            timeout: Some(WAIT),
+        })
+        .unwrap();
+}
+
 const COMPUTE_WGSL: &str = r#"
 @group(0) @binding(0)
 var<storage, read_write> out_buf: array<u32>;
@@ -27,16 +41,12 @@ fn find_memory_type(
     type_bits: u32,
     required: vk::MemoryPropertyFlags,
 ) -> Option<u32> {
-    for i in 0..props.memory_type_count {
-        if (type_bits & (1 << i)) != 0
+    (0..props.memory_type_count).find(|&i| {
+        (type_bits & (1 << i)) != 0
             && props.memory_types[i as usize]
                 .property_flags
                 .contains(required)
-        {
-            return Some(i);
-        }
-    }
-    None
+    })
 }
 
 unsafe fn create_raw_storage_buffer(
@@ -177,13 +187,15 @@ fn vulkan_buffer_from_raw_dedicated_compute_roundtrip_and_counters() {
     slice.map_async(wgpu::MapMode::Read, move |res| {
         let _ = tx.send(res);
     });
-    device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
-    rx.recv().unwrap().unwrap();
+    wait(&device);
+    rx.recv_timeout(WAIT).unwrap().unwrap();
     {
         let mapped = slice.get_mapped_range().unwrap();
         let words: Vec<u32> = mapped
-            .chunks_exact(4)
-            .map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]]))
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|c| u32::from_le_bytes(*c))
             .collect();
         let expected: Vec<u32> = (0..COUNT as u32).map(|i| i * 7 + 3).collect();
         assert_eq!(words, expected);
@@ -193,7 +205,7 @@ fn vulkan_buffer_from_raw_dedicated_compute_roundtrip_and_counters() {
     drop(bind_group);
     drop(imported);
     drop(readback);
-    device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+    wait(&device);
 
     let after = device.get_internal_counters().hal;
     assert_eq!(
@@ -258,7 +270,7 @@ fn vulkan_buffer_from_raw_external_runs_drop_callback() {
     };
     assert_eq!(dropped.load(Ordering::SeqCst), 0);
     drop(imported);
-    device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+    wait(&device);
     assert_eq!(dropped.load(Ordering::SeqCst), 1);
 
     // External ownership: caller destroys both the VkBuffer and its memory.

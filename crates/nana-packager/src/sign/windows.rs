@@ -276,7 +276,10 @@ mod tests {
                 &format!("/q {}", root.join("steam_api64.dll").display()),
                 super::super::tool::testing::ok(""),
             )
-            .answer("/q", fail("No signature found"));
+            // With its spaces: a bare `/q` is also the start of a directory
+            // name, and a scratch directory under one (`/var/folders/q2/…`)
+            // made this rule answer the `sign` command too.
+            .answer(" /q ", fail("No signature found"));
         let mut cx = context(Host::Windows, &env, &runner, &[]);
         cx.app_root = Some(&root);
         cx.executable = Some(&main);

@@ -749,7 +749,11 @@ fn drain_mutation(
 fn interactive_style(background: Option<[f32; 4]>) -> NodeStyle {
     NodeStyle {
         layout: Arc::new(nana_ui_core::LayoutStyle {
-            background,
+            paint_colors: nana_ui_core::PaintColorSlots {
+                background: background.map(nana_ui_core::PaintColor::srgb),
+                ..Default::default()
+            }
+            .into(),
             ..Default::default()
         }),
         interaction: InteractionStyle {

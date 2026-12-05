@@ -1178,11 +1178,11 @@ mod tests {
                 );
             }
             MotionValue::Color(expected) => {
-                for ch in 0..4 {
+                for (ch, &want) in expected.iter().enumerate() {
                     assert!(
-                        gpu_cpu_close(readback.pixels[0][ch], expected[ch]),
+                        gpu_cpu_close(readback.pixels[0][ch], want),
                         "{label}: cpu color[{ch}] {} gpu {}",
-                        expected[ch],
+                        want,
                         readback.pixels[0][ch]
                     );
                 }
@@ -1228,11 +1228,11 @@ mod tests {
                     readback.pixels[4][0],
                     readback.pixels[4][1],
                 ];
-                for ch in 0..FilterValue::CHANNELS {
+                for (ch, &want) in expected.0.iter().enumerate() {
                     assert!(
-                        gpu_cpu_close(gpu[ch], expected.0[ch]),
+                        gpu_cpu_close(gpu[ch], want),
                         "{label}: cpu filter[{ch}] {} gpu {}",
-                        expected.0[ch],
+                        want,
                         gpu[ch]
                     );
                 }
@@ -1418,7 +1418,12 @@ mod tests {
             play_state: AnimationPlayState::Paused,
             paused_at: Some(paused_at),
         });
-        let (world, scene, handle, track) = compositor_motion_scene(spec, paused_at);
+        // A paused track changes at no later clock, so its layer holds the
+        // sampled value and no shader id. Its descriptor is packed all the
+        // same, and that is what this evaluates.
+        let (world, scene, handle, track) = motion_track_scene(spec, paused_at);
+        let layer = scene.compositor_layer(id(1)).expect("promoted layer");
+        assert_eq!(layer.bindings[0].handle().generation(), 0);
         assert_cpu_gpu_eval_parity(
             &device,
             &queue,

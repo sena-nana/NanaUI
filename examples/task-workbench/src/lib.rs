@@ -707,8 +707,11 @@ mod tests {
         settle(&mut document, &mut shaper);
 
         // 1. each_virtual mounts only the visible viewport window out of 2,000 tasks.
+        // A store's keyed list names its rows by the item's row id, not by
+        // the key the application chose.
+        let tasks = session.board.tasks().keyed(|task| task.task_id);
         let built_rows = (1..=2_000_u64)
-            .filter(|id| session.list_ref.row(id).is_some())
+            .filter(|id| session.list_ref.row(&tasks.at(id).id()).is_some())
             .count();
         assert!(
             built_rows > 0 && built_rows < 30,
@@ -763,9 +766,14 @@ mod tests {
         );
 
         // 4. Fine-grained #[derive(Store)] update toggles only row #1's checkbox.
-        let tasks = session.board.tasks().keyed(|task| task.task_id);
-        let slot1_id = session.list_ref.row(&1).expect("row 1 is visible");
-        let slot2_id = session.list_ref.row(&2).expect("row 2 is visible");
+        let slot1_id = session
+            .list_ref
+            .row(&tasks.at(&1).id())
+            .expect("row 1 is visible");
+        let slot2_id = session
+            .list_ref
+            .row(&tasks.at(&2).id())
+            .expect("row 2 is visible");
         let row1_id = document.context().world().node(slot1_id).unwrap().children[0];
         let row2_id = document.context().world().node(slot2_id).unwrap().children[0];
         let row1_checkbox = Entity::<Checkbox>::from_stable_id(

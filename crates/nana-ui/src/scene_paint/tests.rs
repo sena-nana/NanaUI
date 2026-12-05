@@ -1740,7 +1740,6 @@ pub(super) fn paint_scene_rgba(
     pixels
 }
 
-#[cfg(any(feature = "graph-canvas", feature = "charts"))]
 fn encode_scene_gpu_work(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
@@ -17442,7 +17441,7 @@ fn gpu_motion_text_icon_path_and_host_texture_evaluate_on_gpu() {
         usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
         view_formats: &[],
     });
-    let host_pixels = vec![240u8, 40, 200, 255].repeat(14 * 14);
+    let host_pixels = [240u8, 40, 200, 255].repeat(14 * 14);
     queue.write_texture(
         tex.as_image_copy(),
         &host_pixels,
@@ -18549,7 +18548,7 @@ fn ui_partial_damage_direct_with_preserved_target_matches_full_frame() {
             view_formats: &[],
         });
         let mut px = vec![0u8; 32 * 32 * 4];
-        for chunk in px.chunks_exact_mut(4) {
+        for chunk in px.as_chunks_mut::<4>().0 {
             chunk.copy_from_slice(&[60, 80, 180, 255]);
         }
         if let Some((rect, fill)) = patch {
@@ -19011,7 +19010,7 @@ fn shared_host_texture_slot_updates_both_nodes_in_partial_damage() {
             view_formats: &[],
         });
         let mut px = vec![0u8; 32 * 32 * 4];
-        for chunk in px.chunks_exact_mut(4) {
+        for chunk in px.as_chunks_mut::<4>().0 {
             chunk.copy_from_slice(&[40, 90, 200, 255]);
         }
         if let Some((rect, fill)) = patch {
@@ -19561,6 +19560,8 @@ fn try_blit_cached_dest_honors_partial_damage_and_falls_back_on_oversized_rect()
     assert_eq!(px3, ref_px);
 }
 
+// Shapes with the bundled face, so the two paints compare the same glyphs.
+#[cfg(feature = "bundled-fonts")]
 #[test]
 fn unclipped_text_edit_with_shadow_and_decor_uses_partial_damage_with_pixel_parity() {
     use nana_text::TextEngine as _;
@@ -21017,7 +21018,7 @@ fn flip_ring_buffers_are_each_brought_up_from_their_own_frame(with_host_texture:
             view_formats: &[],
         });
         let mut px = vec![0u8; 32 * 32 * 4];
-        for chunk in px.chunks_exact_mut(4) {
+        for chunk in px.as_chunks_mut::<4>().0 {
             chunk.copy_from_slice(&[60, 80, 180, 255]);
         }
         for frame in 1..=upto {

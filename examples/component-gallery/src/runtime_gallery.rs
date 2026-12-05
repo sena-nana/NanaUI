@@ -856,14 +856,17 @@ impl GalleryRuntime {
 
         let context = self.document.context();
         let world = context.world();
-        let Some(hunk) = context
-            .assembled_child(self.diff.stable_id(), "body")
-            .and_then(|body| context.assembled_child(body, "hunk-0"))
+        // The actions sit in their own row beside the hunk's header.
+        let Some(actions) = ["body", "hunk-0", "header-row", "hunk-actions"]
+            .iter()
+            .try_fold(self.diff.stable_id(), |parent, key| {
+                context.assembled_child(parent, key)
+            })
         else {
             return false;
         };
         ["accept", "reject"].iter().all(|key| {
-            context.assembled_child(hunk, key).is_some_and(|id| {
+            context.assembled_child(actions, key).is_some_and(|id| {
                 world
                     .accessibility(id)
                     .is_some_and(|state| state.role == AccessibilityRole::Button)

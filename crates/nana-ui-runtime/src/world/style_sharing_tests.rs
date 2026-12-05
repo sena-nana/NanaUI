@@ -144,7 +144,11 @@ fn paired_style_control_produces_identical_resolved_values() {
                     NodeStyle {
                         layout: Arc::new(LayoutStyle {
                             font_size: Some(18.0),
-                            color: Some([0.2, 0.3, 0.4, 1.0]),
+                            paint_colors: nana_ui_core::PaintColorSlots {
+                                color: Some(nana_ui_core::PaintColor::srgb([0.2, 0.3, 0.4, 1.0])),
+                                ..Default::default()
+                            }
+                            .into(),
                             ..Default::default()
                         }),
                         ..Default::default()
@@ -155,8 +159,14 @@ fn paired_style_control_produces_identical_resolved_values() {
                     id(value),
                     NodeStyle {
                         layout: Arc::new(LayoutStyle {
-                            background: Some([0.1, 0.2, 0.3, 1.0]),
-                            border_color: Some([0.4, 0.5, 0.6, 1.0]),
+                            paint_colors: nana_ui_core::PaintColorSlots {
+                                background: Some(nana_ui_core::PaintColor::srgb([
+                                    0.1, 0.2, 0.3, 1.0,
+                                ])),
+                                border: Some(nana_ui_core::PaintColor::srgb([0.4, 0.5, 0.6, 1.0])),
+                                ..Default::default()
+                            }
+                            .into(),
                             gap: Some(crate::LengthSpec::Px(8.0)),
                             padding: Some(crate::LengthSpec::Px(12.0)),
                             ..Default::default()

@@ -197,10 +197,7 @@ fn leaf(value: u64, shade: f32) -> ExtractedNode {
         layout_frame: nana_ui_runtime::LayoutFrame::Page,
         scroll_offset: nana_ui_runtime::ScrollOffset::default(),
         source_style: NodeStyle {
-            layout: Arc::new(LayoutStyle {
-                background: Some([shade, 0.2, 0.4, 1.0]),
-                ..Default::default()
-            }),
+            layout: Arc::new(LayoutStyle::default().background([shade, 0.2, 0.4, 1.0])),
             ..NodeStyle::default()
         },
         style: Arc::new(ComputedStyle::default()),
