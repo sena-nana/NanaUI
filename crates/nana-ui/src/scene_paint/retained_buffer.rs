@@ -16,6 +16,8 @@
 //! Whatever names the buffer itself (a bind group, another target's binding)
 //! remembers the [`RetainedBuffer::generation`] it was built against.
 
+use std::sync::atomic::{AtomicU64, Ordering};
+
 use bytemuck::Pod;
 
 use super::{
@@ -23,6 +25,17 @@ use super::{
     util::{BufferKind, CapacityPolicy, IdleDecay, Realloc, Resize},
 };
 use crate::gpu_work::{GpuWorkSink, ManagedBuffer};
+
+/// The next [`RetainedBuffer::generation`]. One count for the process, so a
+/// generation names one allocation of one buffer: a target rebuilt after its
+/// device was lost starts past everything the target before it was given,
+/// and whatever outlived that target cannot take the new buffer for the old.
+/// Zero is never given out.
+static NEXT_GENERATION: AtomicU64 = AtomicU64::new(1);
+
+fn next_generation() -> u64 {
+    NEXT_GENERATION.fetch_add(1, Ordering::Relaxed)
+}
 
 /// What one [`RetainedBuffer::flush`] did.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -89,8 +102,7 @@ impl<T: Pod, B> RetainedBuffer<T, B> {
             capacity,
             policy,
             shrink: IdleDecay::default(),
-            // Zero is left for "built against no buffer yet".
-            generation: 1,
+            generation: next_generation(),
             pending: Vec::new(),
             uploaded: Vec::new(),
         }
@@ -137,8 +149,10 @@ impl<T: Pod, B> RetainedBuffer<T, B> {
         &self.backing
     }
 
-    /// Moves every time the buffer is replaced, and never otherwise. It is
-    /// this buffer's count: two buffers can be at the same generation.
+    /// Which allocation the buffer is: a new value every time it is
+    /// replaced, the same value until then. No two buffers in the process
+    /// are ever given the same one, and none is given zero, so a reader that
+    /// starts from zero has seen no buffer.
     pub(super) const fn generation(&self) -> u64 {
         self.generation
     }
@@ -200,7 +214,7 @@ impl<T: Pod, B> RetainedBuffer<T, B> {
         };
         replace(&mut self.backing, capacity);
         self.capacity = capacity;
-        self.generation += 1;
+        self.generation = next_generation();
         self.uploaded.clear();
         if resize != Resize::GrowOnly {
             self.pending.shrink_to(capacity);
@@ -407,6 +421,7 @@ mod tests {
         let mut buffer = rows(POLICY);
         buffer.extend(numbered(0..12));
         flush(&mut buffer, Resize::GrowOnly);
+        let generation = buffer.generation();
         for _ in 0..3 {
             buffer.begin_frame();
             assert!(buffer.is_empty());
@@ -423,7 +438,7 @@ mod tests {
             );
             assert!(writes.is_empty());
         }
-        assert_eq!(buffer.generation(), 1);
+        assert_eq!(buffer.generation(), generation);
     }
 
     #[test]
@@ -448,14 +463,15 @@ mod tests {
         assert_eq!(writes, vec![0..17 * ROW]);
         assert_eq!(buffer.capacity(), 32);
         assert_eq!(buffer.backing().replaced, vec![32]);
-        assert_eq!(buffer.generation(), before + 1);
+        let replaced = buffer.generation();
+        assert!(replaced > before);
 
         // Exactly full is not too small.
         buffer.begin_frame();
         buffer.extend(numbered(0..32));
         let (flushed, _) = flush(&mut buffer, Resize::GrowOnly);
         assert!(!flushed.replaced);
-        assert_eq!(buffer.generation(), before + 1);
+        assert_eq!(buffer.generation(), replaced);
     }
 
     #[test]
@@ -562,7 +578,7 @@ mod tests {
         );
         assert_eq!(buffer.capacity(), 32);
         assert_eq!(buffer.backing().replaced, vec![1024, 32]);
-        assert_eq!(buffer.generation(), grown + 1);
+        assert!(buffer.generation() > grown);
         // The CPU copies gave their room back with it.
         assert!(buffer.pending.capacity() < 1000);
         assert!(buffer.uploaded.capacity() < 1000);
@@ -661,7 +677,7 @@ mod tests {
         });
         assert!(replaced);
         assert_eq!(buffer.capacity(), 16);
-        assert_eq!(buffer.generation(), grown + 1);
+        assert!(buffer.generation() > grown);
         assert_eq!(
             buffer.backing().writes.len(),
             1,
@@ -688,6 +704,23 @@ mod tests {
         );
     }
 
+    /// What replaces a process-wide epoch has to keep its promise: a buffer
+    /// built later, as a rebuilt target's is, never repeats a generation an
+    /// earlier one was at.
+    #[test]
+    fn no_two_buffers_are_ever_at_the_same_generation() {
+        let mut seen = std::collections::HashSet::new();
+        for _ in 0..4 {
+            let mut buffer = rows(POLICY);
+            assert_ne!(buffer.generation(), 0);
+            assert!(seen.insert(buffer.generation()));
+            for count in [100, 1000] {
+                assert!(frame(&mut buffer, count).replaced);
+                assert!(seen.insert(buffer.generation()));
+            }
+        }
+    }
+
     #[test]
     fn grow_only_leaves_an_oversized_buffer_alone() {
         let mut buffer = rows(POLICY);
@@ -711,6 +744,7 @@ mod tests {
         assert_eq!(buffer.buffer().size(), (16 * ROW) as u64);
 
         let work = GpuWorkSink::new();
+        let first = buffer.generation();
         buffer.extend(numbered(0..10));
         let flushed = buffer.flush(&device, &queue, Some(&work), Resize::GrowOnly);
         assert_eq!(
@@ -742,14 +776,15 @@ mod tests {
             }
         );
         assert_eq!(buffer.buffer().size(), (64 * ROW) as u64);
-        assert_eq!(buffer.generation(), 2);
+        let grown = buffer.generation();
+        assert!(grown > first);
         assert_eq!(work.snapshot().gpu_upload_bytes, 50 * ROW);
         assert_eq!(work.snapshot().gpu_buffer_reallocations, 1);
 
         // Idle: back to the floor, counted, nothing written.
         assert!(buffer.resize(&device, Some(&work), 0, Resize::SnapToFit));
         assert_eq!(buffer.buffer().size(), (16 * ROW) as u64);
-        assert_eq!(buffer.generation(), 3);
+        assert!(buffer.generation() > grown);
         assert_eq!(work.snapshot().gpu_upload_bytes, 50 * ROW);
         assert_eq!(work.snapshot().gpu_buffer_reallocations, 2);
     }
