@@ -344,6 +344,47 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
         }
     }
 
+    #[cfg(target_os = "windows")]
+    pub(super) fn resize_sync_interval(&self, id: WindowId) -> Option<Duration> {
+        let host = self.window_contexts.get(&id)?;
+        let refresh = host.refresh_rate_millihertz;
+        let cap = self.program.max_frame_rate(id);
+        self.window_min_present_interval(id).or_else(|| {
+            crate::scene_host::schedule::min_present_interval(
+                crate::SurfacePresentMode::Mailbox,
+                refresh,
+                cap,
+            )
+        })
+    }
+
+    #[cfg(target_os = "windows")]
+    pub(super) fn redraw_resized(&mut self, event_loop: &dyn ActiveEventLoop, id: WindowId) {
+        if !self.can_present(id) || self.startup_holds(id) || self.render_suspended {
+            self.request_redraw_urgent(id);
+            return;
+        }
+        let interval = self.resize_sync_interval(id);
+        let now = Instant::now();
+        if self
+            .frame_schedules
+            .entry(id)
+            .or_default()
+            .pace_deadline(interval, now)
+            .is_some()
+        {
+            self.request_redraw(id);
+            return;
+        }
+        if let Some(schedule) = self.frame_schedules.get_mut(&id) {
+            schedule.clear_pending_redraw();
+        }
+        if let Some(window) = self.window(id) {
+            nana_window::validate_client_area(window.as_ref());
+        }
+        self.redraw(event_loop, id);
+    }
+
     pub(super) fn request_redraw_all(&mut self) {
         for id in self.known_window_ids() {
             self.request_redraw(id);

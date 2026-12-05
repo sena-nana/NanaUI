@@ -239,6 +239,18 @@ pub fn set_application_icon_png(png: &[u8]) {
     platform::set_application_icon_png(png);
 }
 
+/// Mark the whole Win32 client area valid before a synchronous resize present
+/// so `CS_HREDRAW | CS_VREDRAW` does not schedule a redundant `WM_PAINT` for the
+/// same frame.
+#[cfg(target_os = "windows")]
+pub fn validate_client_area<W: raw_window_handle::HasWindowHandle + ?Sized>(window: &W) {
+    if let Some(hwnd) = win32::hwnd(window) {
+        unsafe {
+            windows_sys::Win32::Graphics::Gdi::ValidateRect(hwnd, std::ptr::null());
+        }
+    }
+}
+
 /// Physical work area (excluding taskbars) for the display containing the point.
 /// Platforms without this query return None so hosts can use monitor bounds.
 pub fn display_work_area(point: (i32, i32)) -> Option<((i32, i32), (u32, u32))> {

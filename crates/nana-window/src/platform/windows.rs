@@ -17,9 +17,12 @@ pub(crate) fn apply<W: HasWindowHandle + ?Sized>(
     appearance: Appearance,
     fallback: FallbackColor,
 ) -> MaterialOutcome {
+    let solid_color = u32::from(fallback.red)
+        | (u32::from(fallback.green) << 8)
+        | (u32::from(fallback.blue) << 16);
     clear(window);
     if should_reset_extended_frame(requested) {
-        apply_solid(window);
+        apply_solid(window, solid_color);
     }
     match requested {
         MaterialEffect::Solid => MaterialOutcome::chosen_solid(),
@@ -33,7 +36,7 @@ pub(crate) fn apply<W: HasWindowHandle + ?Sized>(
             if apply_mica(window, Some(dark)).is_ok() {
                 MaterialOutcome::native(MaterialEffect::Mica)
             } else {
-                apply_solid(window);
+                apply_solid(window, solid_color);
                 MaterialOutcome::solid(MaterialFallback::NativeMaterialUnavailable)
             }
         }
@@ -42,7 +45,7 @@ pub(crate) fn apply<W: HasWindowHandle + ?Sized>(
             if apply_acrylic(window, Some(fallback.tuple())).is_ok() {
                 MaterialOutcome::native(MaterialEffect::Acrylic)
             } else {
-                apply_solid(window);
+                apply_solid(window, solid_color);
                 MaterialOutcome::solid(MaterialFallback::NativeMaterialUnavailable)
             }
         }
@@ -133,17 +136,19 @@ pub(crate) fn set_presentation_hold<W: HasWindowHandle + ?Sized>(window: &W, hol
     }
 }
 
-fn apply_solid<W: HasWindowHandle + ?Sized>(window: &W) {
+fn apply_solid<W: HasWindowHandle + ?Sized>(window: &W, color: u32) {
     let Some(hwnd) = hwnd(window) else {
         return;
     };
     extend_frame(hwnd, 0);
+    crate::win32_hooks::set_erase_background(hwnd, has_redirection_bitmap(hwnd).then_some(color));
 }
 
 fn apply_transparent<W: HasWindowHandle + ?Sized>(window: &W) {
     let Some(hwnd) = hwnd(window) else {
         return;
     };
+    crate::win32_hooks::set_erase_background(hwnd, None);
     extend_frame(hwnd, transparent_frame_margin(has_redirection_bitmap(hwnd)));
 }
 
@@ -178,6 +183,7 @@ fn prepare_composed_client<W: HasWindowHandle + ?Sized>(window: &W) {
     let Some(hwnd) = hwnd(window) else {
         return;
     };
+    crate::win32_hooks::set_erase_background(hwnd, None);
     extend_frame(hwnd, -1);
 }
 

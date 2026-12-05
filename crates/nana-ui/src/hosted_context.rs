@@ -450,7 +450,6 @@ impl HostedGpuSurface {
                 .configure(__framework::device(gpu), &self.configuration);
         });
         self.configure_generation = self.configure_generation.wrapping_add(1);
-        self.needs_target_commit = true;
         self.needs_reconfigure = false;
     }
 
@@ -546,6 +545,7 @@ impl HostedGpuSurface {
             desired_maximum_frame_latency: 1,
         };
         self.needs_recovery = false;
+        self.needs_target_commit = true;
         // `alpha_recreate_attempted` survives: the alpha mode above already
         // comes from the incoming surface, and re-granting it would re-arm the
         // rebuild on every `retry_surfaces` pass.
@@ -597,6 +597,7 @@ impl HostedGpuSurface {
         self.configuration.format = profile.format;
         self.configuration.color_space = profile.color_space;
         self.surface = surface;
+        self.needs_target_commit = true;
         self.reconfigure(gpu);
         self.commit_target()?;
         self.want_transparent = want_transparent;
@@ -630,6 +631,7 @@ impl HostedGpuSurface {
                 // A stale swapchain is the common resize race. Reconfigure and
                 // retry once in the same frame so a resize step does not drop
                 // its redraw to the next event-loop iteration.
+                self.needs_target_commit = true;
                 self.reconfigure(gpu);
                 match self.surface.get_current_texture() {
                     wgpu::CurrentSurfaceTexture::Success(frame) => Ok(SurfaceFrame::Ready(frame)),

@@ -209,7 +209,6 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
                 {
                     return;
                 }
-                self.resize_window(id);
                 // The cached geometry is now current, so the native resize that
                 // follows will not request this frame itself.
                 if self.sync_geometry(id) {
@@ -2363,6 +2362,9 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
                     // stretched. Sync geometry and paint in this stack, like
                     // the native live-resize path already does.
                     self.sync_geometry(id);
+                    #[cfg(target_os = "windows")]
+                    self.redraw_resized(event_loop, id);
+                    #[cfg(not(target_os = "windows"))]
                     self.redraw(event_loop, id);
                     self.apply_window_cursor(id, Some(event_loop));
                     return true;
@@ -2379,7 +2381,7 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
                     ..
                 }) => {
                     self.end_live_frame_resize(id);
-                    self.request_redraw(id);
+                    self.request_redraw_urgent(id);
                     self.apply_window_cursor(id, Some(event_loop));
                     return true;
                 }
@@ -2434,13 +2436,10 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
                 nana_window::LiveFrameResize::begin(window.as_ref(), frame_resize_edge(edge))
             {
                 self.live_frame_resize = Some((id, live));
-                // Apply the live present policy before the first moved frame.
-                // The mode switch reconfigures the swapchain; paying it on the
-                // gesture's first redraw would stall exactly the frame the
-                // window starts following the pointer. The native size-move
-                // path does not need this: its ENTER hook forces a repaint
-                // before the first size change.
-                self.resize_window(id);
+                // Live latency policy is applied on the first resize frame
+                // right before `acquire_frame`, so mousedown never clears the
+                // swapchain with `ResizeBuffers` without presenting or doubles
+                // `ResizeBuffers` on the first drag pixel.
                 #[cfg(target_os = "macos")]
                 self.pin_present_transaction(id);
                 return;

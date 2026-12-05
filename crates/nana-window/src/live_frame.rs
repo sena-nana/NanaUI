@@ -130,7 +130,8 @@ impl LiveFrameResize {
                 next[2] as i32,
                 next[3] as i32,
                 windows_sys::Win32::UI::WindowsAndMessaging::SWP_NOZORDER
-                    | windows_sys::Win32::UI::WindowsAndMessaging::SWP_NOACTIVATE,
+                    | windows_sys::Win32::UI::WindowsAndMessaging::SWP_NOACTIVATE
+                    | windows_sys::Win32::UI::WindowsAndMessaging::SWP_NOCOPYBITS,
             );
         }
         true

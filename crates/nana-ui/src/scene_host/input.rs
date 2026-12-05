@@ -325,6 +325,11 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
                 if !defer_program {
                     self.forward_window_event(event_loop, id, &event);
                 }
+                #[cfg(target_os = "windows")]
+                if geometry_changed && !self.frame_resize_active(id) {
+                    self.redraw_resized(event_loop, id);
+                }
+                #[cfg(not(target_os = "windows"))]
                 if geometry_changed && !native_live_resize {
                     self.request_redraw_urgent(id);
                 }

@@ -176,7 +176,13 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
             self.rearm_frame_demand(id);
             return;
         }
-        self.resize_window(id);
+        let size_out_of_sync = self
+            .window_contexts
+            .get(&id)
+            .is_some_and(|host| host.surface.physical_size() != host.geometry.physical_size);
+        if size_out_of_sync {
+            self.sync_geometry(id);
+        }
         let mut stage_clock = crate::host_diagnostics::PresentationClock::start();
         self.program.prepare_window_frame(id, &self.context_for(id));
         stage_clock.mark(&stage::PRESENTATION_PREPARE_NS);
@@ -277,6 +283,7 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
             return;
         };
         stage_clock.mark(&stage::PRESENTATION_RESERVE_NS);
+        self.resize_window(id);
         let frame = match self.acquire_frame(id) {
             Ok(SurfaceFrame::Ready(frame)) => frame,
             Ok(SurfaceFrame::Retry) => {
@@ -1195,10 +1202,14 @@ mod present_order_tests {
         let reserve = body
             .find("reserve_scene_host_frame")
             .expect("redraw reserves a frame slot");
+        let resize = body
+            .find("self.resize_window(id)")
+            .expect("redraw resizes the swapchain");
         let acquire = body
             .find("self.acquire_frame(id)")
             .expect("redraw acquires the swapchain");
-        assert!(reserve < acquire, "the drawable waits for a frame slot");
+        assert!(reserve < resize, "ResizeBuffers waits for a frame slot");
+        assert!(resize < acquire, "the swapchain resizes before acquire");
         let before_acquire = &body[..acquire];
         assert!(
             before_acquire.contains("retry_frame_soon"),
