@@ -1777,33 +1777,6 @@ fn content_range(text: &str, range: &Range<usize>) -> Range<usize> {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_paragraph_range_drops_only_its_own_separator() {
-        assert_eq!(content_range("one\ntwo", &(0..4)), 0..3);
-        assert_eq!(content_range("one\r\ntwo", &(0..5)), 0..3);
-        assert_eq!(content_range("one\ntwo", &(4..7)), 4..7);
-    }
-
-    #[test]
-    fn wrap_policy_reads_word_break_and_line_break_as_well_as_the_wrap_mode() {
-        let mut constraints = TextConstraints::default();
-        assert_eq!(BreakPolicy::of(&constraints), BreakPolicy::None);
-        constraints.wrap = Some(TextWrapBreak::Word);
-        assert_eq!(BreakPolicy::of(&constraints), BreakPolicy::Word);
-        constraints.word_break = WordBreakSpec::BreakWord;
-        assert_eq!(BreakPolicy::of(&constraints), BreakPolicy::WordThenGlyph);
-        constraints.word_break = WordBreakSpec::BreakAll;
-        assert_eq!(BreakPolicy::of(&constraints), BreakPolicy::Glyph);
-        constraints.word_break = WordBreakSpec::Normal;
-        constraints.line_break = LineBreakSpec::Anywhere;
-        assert_eq!(BreakPolicy::of(&constraints), BreakPolicy::Glyph);
-    }
-}
-
 /// What the CJK line decision knows about each cell (Issue #211), built
 /// only when a line may adjust something: punctuation closing up, autospace,
 /// justification, strict or loose breaking, or a pretty paragraph. Without
@@ -2248,4 +2221,31 @@ fn kinsoku_no_line_end(ch: char) -> bool {
         ch,
         '（' | '［' | '｛' | '「' | '『' | '【' | '〔' | '〈' | '《' | '〘' | '〖' | '‘' | '“'
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_paragraph_range_drops_only_its_own_separator() {
+        assert_eq!(content_range("one\ntwo", &(0..4)), 0..3);
+        assert_eq!(content_range("one\r\ntwo", &(0..5)), 0..3);
+        assert_eq!(content_range("one\ntwo", &(4..7)), 4..7);
+    }
+
+    #[test]
+    fn wrap_policy_reads_word_break_and_line_break_as_well_as_the_wrap_mode() {
+        let mut constraints = TextConstraints::default();
+        assert_eq!(BreakPolicy::of(&constraints), BreakPolicy::None);
+        constraints.wrap = Some(TextWrapBreak::Word);
+        assert_eq!(BreakPolicy::of(&constraints), BreakPolicy::Word);
+        constraints.word_break = WordBreakSpec::BreakWord;
+        assert_eq!(BreakPolicy::of(&constraints), BreakPolicy::WordThenGlyph);
+        constraints.word_break = WordBreakSpec::BreakAll;
+        assert_eq!(BreakPolicy::of(&constraints), BreakPolicy::Glyph);
+        constraints.word_break = WordBreakSpec::Normal;
+        constraints.line_break = LineBreakSpec::Anywhere;
+        assert_eq!(BreakPolicy::of(&constraints), BreakPolicy::Glyph);
+    }
 }

@@ -95,12 +95,12 @@ impl PresentationLengthOverlay {
         let target = MotionTargetId::new(id.get())?;
         let mut out = Self::default();
         let mut any = false;
-        for slot in 0..4 {
+        for (slot, shown) in out.0.iter_mut().enumerate() {
             let prop = Self::property_of(slot);
             if let Some(crate::MotionValue::Scalar(px)) = store.applied_value(target, prop, now)
                 && px.is_finite()
             {
-                out.0[slot] = shown_length(prop, px);
+                *shown = shown_length(prop, px);
                 any = true;
             }
         }

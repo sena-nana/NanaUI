@@ -105,8 +105,7 @@ impl SpatialFocusIndex {
             }
         };
 
-        for idx in 0..self.large_entries.len() {
-            let entry_idx = self.large_entries[idx];
+        for &entry_idx in &self.large_entries {
             evaluate(entry_idx, &mut best, &mut candidates_considered);
         }
 

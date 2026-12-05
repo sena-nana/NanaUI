@@ -2079,12 +2079,8 @@ impl UiWorld {
                 return true;
             }
         }
-        if theme_change.intersects(nana_ui_core::ThemeDependencyMask::ACCENT)
+        theme_change.intersects(nana_ui_core::ThemeDependencyMask::ACCENT)
             && self.overlays_a11y.drop_hover.map(|(h, _)| h) == Some(id)
-        {
-            return true;
-        }
-        false
     }
 }
 

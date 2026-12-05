@@ -108,96 +108,6 @@ pub(super) struct SpanColors {
     pub(super) fingerprint: u64,
 }
 
-#[cfg(test)]
-mod span_color_tests {
-    use super::*;
-
-    #[test]
-    fn authoring_span_keeps_extended_linear_sc_rgb_channels() {
-        let paint = nana_ui_core::PaintColor::LinearScRgb {
-            channels: [1.25, -0.125, 0.25],
-            alpha: 0.7,
-        };
-        let spans = [SceneTextSpan {
-            start: 0,
-            end: 1,
-            color: paint,
-        }];
-        let colors = SpanColors::new("x", &spans, [0.0; 4], None);
-        let resolved = colors.color_at(0);
-        assert_eq!(resolved.paint_color, Some(paint));
-        let (channels, alpha) = resolved.paint_color.unwrap().to_linear_sc_rgb();
-        assert_eq!(channels, [1.25, -0.125, 0.25]);
-        assert_eq!(alpha, 0.7);
-    }
-
-    #[test]
-    fn decoration_quads_emit_overline_and_styled_segments() {
-        use nana_text::TextEngine;
-
-        let mut policy = nana_text::font::FallbackPolicy::empty();
-        policy.set_generic(nana_text::font::GenericFamily::SansSerif, ["Noto Sans SC"]);
-        let mut fonts = nana_text::font::FontSystem::with_policy(policy);
-        fonts
-            .register_file(
-                concat!(
-                    env!("CARGO_MANIFEST_DIR"),
-                    "/../nana-ui-core/assets/fonts/NotoSansSC-Variable.ttf"
-                ),
-                &nana_text::font::FaceDescriptor::default(),
-            )
-            .expect("bundled font registers");
-        let mut engine = nana_text::NativeTextEngine::new(fonts);
-        let mut counters = nana_text::TextWorkCounters::default();
-        let layout = engine.layout(
-            nana_text::TextKind::Label,
-            &nana_text::TextSource::new("Decoration"),
-            &nana_text::TextStyle {
-                font_size_px: 16.0,
-                ..nana_text::TextStyle::default()
-            },
-            &nana_text::TextConstraints::default(),
-            &mut counters,
-        );
-        let colors = SpanColors::new("Decoration", &[], [1.0, 1.0, 1.0, 1.0], None);
-
-        for (style, min_quads) in [
-            (nana_ui_core::TextDecorationStyle::Solid, 2),
-            (nana_ui_core::TextDecorationStyle::Double, 4),
-            (nana_ui_core::TextDecorationStyle::Dashed, 4),
-            (nana_ui_core::TextDecorationStyle::Dotted, 6),
-            (nana_ui_core::TextDecorationStyle::Wavy, 6),
-        ] {
-            let rich = SceneRichPaint::new(
-                SceneTextEffects {
-                    decoration: nana_ui_core::TextDecorationLine {
-                        underline: true,
-                        line_through: false,
-                        overline: true,
-                    },
-                    decoration_style: style,
-                    decoration_thickness_px: Some(2.0),
-                    ..SceneTextEffects::default()
-                },
-                Vec::new(),
-            )
-            .expect("rich paint");
-            let mut solids = Vec::new();
-            decoration_quads(&layout, &rich, &colors, 1.0, [0.0, 0.0], &mut solids);
-            assert!(
-                solids.len() >= min_quads,
-                "{style:?} expected >= {min_quads} quads, got {}",
-                solids.len()
-            );
-            assert!(
-                solids
-                    .iter()
-                    .any(|q| q.size[1] == 2 || style == nana_ui_core::TextDecorationStyle::Double)
-            );
-        }
-    }
-}
-
 impl SpanColors {
     pub(super) fn new(
         content: &str,
@@ -932,4 +842,94 @@ pub(super) fn run_color(color: [f32; 4]) -> [f32; 4] {
 /// The axis-aligned box `ink` covers once its node's homography is applied.
 pub(super) fn transformed_ink(ink: LogicalRect, affine: [f32; 6], persp: [f32; 2]) -> LogicalRect {
     clip::transformed_aabb_projective(ink, affine, persp)
+}
+
+#[cfg(test)]
+mod span_color_tests {
+    use super::*;
+
+    #[test]
+    fn authoring_span_keeps_extended_linear_sc_rgb_channels() {
+        let paint = nana_ui_core::PaintColor::LinearScRgb {
+            channels: [1.25, -0.125, 0.25],
+            alpha: 0.7,
+        };
+        let spans = [SceneTextSpan {
+            start: 0,
+            end: 1,
+            color: paint,
+        }];
+        let colors = SpanColors::new("x", &spans, [0.0; 4], None);
+        let resolved = colors.color_at(0);
+        assert_eq!(resolved.paint_color, Some(paint));
+        let (channels, alpha) = resolved.paint_color.unwrap().to_linear_sc_rgb();
+        assert_eq!(channels, [1.25, -0.125, 0.25]);
+        assert_eq!(alpha, 0.7);
+    }
+
+    #[test]
+    fn decoration_quads_emit_overline_and_styled_segments() {
+        use nana_text::TextEngine;
+
+        let mut policy = nana_text::font::FallbackPolicy::empty();
+        policy.set_generic(nana_text::font::GenericFamily::SansSerif, ["Noto Sans SC"]);
+        let mut fonts = nana_text::font::FontSystem::with_policy(policy);
+        fonts
+            .register_file(
+                concat!(
+                    env!("CARGO_MANIFEST_DIR"),
+                    "/../nana-ui-core/assets/fonts/NotoSansSC-Variable.ttf"
+                ),
+                &nana_text::font::FaceDescriptor::default(),
+            )
+            .expect("bundled font registers");
+        let mut engine = nana_text::NativeTextEngine::new(fonts);
+        let mut counters = nana_text::TextWorkCounters::default();
+        let layout = engine.layout(
+            nana_text::TextKind::Label,
+            &nana_text::TextSource::new("Decoration"),
+            &nana_text::TextStyle {
+                font_size_px: 16.0,
+                ..nana_text::TextStyle::default()
+            },
+            &nana_text::TextConstraints::default(),
+            &mut counters,
+        );
+        let colors = SpanColors::new("Decoration", &[], [1.0, 1.0, 1.0, 1.0], None);
+
+        for (style, min_quads) in [
+            (nana_ui_core::TextDecorationStyle::Solid, 2),
+            (nana_ui_core::TextDecorationStyle::Double, 4),
+            (nana_ui_core::TextDecorationStyle::Dashed, 4),
+            (nana_ui_core::TextDecorationStyle::Dotted, 6),
+            (nana_ui_core::TextDecorationStyle::Wavy, 6),
+        ] {
+            let rich = SceneRichPaint::new(
+                SceneTextEffects {
+                    decoration: nana_ui_core::TextDecorationLine {
+                        underline: true,
+                        line_through: false,
+                        overline: true,
+                    },
+                    decoration_style: style,
+                    decoration_thickness_px: Some(2.0),
+                    ..SceneTextEffects::default()
+                },
+                Vec::new(),
+            )
+            .expect("rich paint");
+            let mut solids = Vec::new();
+            decoration_quads(&layout, &rich, &colors, 1.0, [0.0, 0.0], &mut solids);
+            assert!(
+                solids.len() >= min_quads,
+                "{style:?} expected >= {min_quads} quads, got {}",
+                solids.len()
+            );
+            assert!(
+                solids
+                    .iter()
+                    .any(|q| q.size[1] == 2 || style == nana_ui_core::TextDecorationStyle::Double)
+            );
+        }
+    }
 }

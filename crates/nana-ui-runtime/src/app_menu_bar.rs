@@ -1259,9 +1259,9 @@ impl AppContext {
         let mut keys = Vec::with_capacity(open.len());
         if let Some(title) = state.title {
             let mut key = vec![title];
-            for level in 0..open.len() {
+            for level in &state.levels[..open.len()] {
                 keys.push(key.clone());
-                if let Some(sub) = state.levels[level].sub {
+                if let Some(sub) = level.sub {
                     key.push(sub);
                 }
             }

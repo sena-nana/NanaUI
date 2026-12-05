@@ -528,6 +528,22 @@ impl SceneGpuRendererRegistry {
     }
 }
 
+/// Submission callbacks for successfully encoded external resources. Dropping
+/// this value without `submitted` does not publish successful production.
+#[derive(Default)]
+pub struct PreparedSceneResources {
+    nodes: Vec<(CustomRenderNode, Arc<dyn SceneResourceProducer>)>,
+}
+
+impl PreparedSceneResources {
+    /// The host queued this encode. Hidden ticks call this without presenting.
+    pub fn submitted(self, submission: &GpuSubmission) {
+        for (node, producer) in self.nodes {
+            producer.submitted(&node, submission);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -651,21 +667,5 @@ mod tests {
         );
         registry.insert("gpu-view", Arc::new(NoopRenderer));
         assert_eq!(registry.retained_revision(document.scene()), None);
-    }
-}
-
-/// Submission callbacks for successfully encoded external resources. Dropping
-/// this value without `submitted` does not publish successful production.
-#[derive(Default)]
-pub struct PreparedSceneResources {
-    nodes: Vec<(CustomRenderNode, Arc<dyn SceneResourceProducer>)>,
-}
-
-impl PreparedSceneResources {
-    /// The host queued this encode. Hidden ticks call this without presenting.
-    pub fn submitted(self, submission: &GpuSubmission) {
-        for (node, producer) in self.nodes {
-            producer.submitted(&node, submission);
-        }
     }
 }

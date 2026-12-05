@@ -140,7 +140,7 @@ impl<K: PartialEq + Clone> SelectionOrder<K> for [K] {
 
 impl<K: PartialEq + Clone> SelectionOrder<K> for Vec<K> {
     fn len(&self) -> usize {
-        self.as_slice().len()
+        Vec::len(self)
     }
 
     fn key_at(&self, index: usize) -> Option<K> {

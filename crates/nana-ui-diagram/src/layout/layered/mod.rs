@@ -131,9 +131,8 @@ pub fn layout(
     let mut level_of_cluster = vec![usize::MAX; nc];
     let mut order: Vec<Option<usize>> = vec![None];
     let mut children: Vec<Vec<usize>> = vec![Vec::new(); nc + 1];
-    for c in 0..nc {
-        let parent = graph.clusters[c].parent.unwrap_or(nc);
-        children[parent].push(c);
+    for (c, cluster) in graph.clusters.iter().enumerate() {
+        children[cluster.parent.unwrap_or(nc)].push(c);
     }
     let mut i = 0;
     while i < order.len() {

@@ -489,7 +489,7 @@ fn layout_radar(
             }
         }
         let style = builder.style(line_style(guide, 1.0, [0.0, 0.0]));
-        for i in 0..count {
+        for (i, indicator) in coord.indicators.iter().enumerate() {
             builder.polyline(
                 Polyline {
                     points: &[center, polar(center, radius, angle_of(i))],
@@ -522,7 +522,7 @@ fn layout_radar(
             } else {
                 TextAlign::Center
             };
-            let name = &coord.indicators[i].name;
+            let name = &indicator.name;
             texts.push(ChartText {
                 rect: text_rect(measure, name, size, anchor, align, vertical),
                 text: name.clone(),
