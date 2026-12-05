@@ -28,7 +28,9 @@ hosted = ["nana-ui/hosted", "nana-ui/bundled-fonts", "nana-ui/view-macro"]
 
 [dependencies]
 nana-gpu = { workspace = true, features = ["wgpu-interop"] }
-nana-ui = { workspace = true, default-features = false, features = ["gpu", "wgpu-interop", "runtime-wgsl"] }
+# Not inherited from the workspace: its `nana-ui` keeps default features, and
+# Cargo before 1.99 refuses a member turning them off on an inherited entry.
+nana-ui = { version = "0.1.0-alpha.1", path = "../nana-ui", default-features = false, features = ["gpu", "wgpu-interop", "runtime-wgsl"] }
 glam = { workspace = true }
 bytemuck = { workspace = true }
 gltf = { workspace = true, optional = true }
