@@ -313,7 +313,8 @@ pub use nana_ui_platform::{
 };
 #[cfg(feature = "hosted")]
 pub use nana_ui_platform::{
-    DisplayId, DisplayInfo, FullscreenMode, FullscreenRequest, MousePassthroughMode,
+    DisplayBounds, DisplayId, DisplayInfo, FullscreenMode, FullscreenRequest, MousePassthroughMode,
+    PopupAnchor, PopupAnchorRect, PopupDismissReason, PopupLightDismiss, PopupPlacement,
     WindowChromeControlsInset, WindowIcon, WindowIconError, WindowModeState,
     clear_registered_application_icon, effective_minimum_size, prefers_native_opaque_surface,
     register_application_icon,

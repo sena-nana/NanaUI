@@ -85,6 +85,21 @@ When the panel closes because of the trigger, Escape, a click outside, or your w
 
 There is no "use an arbitrary node as the anchor" path; the anchor is the trigger itself.
 
+## Leaving the window
+
+A `Popover` panel is drawn inside the client area of its trigger's window; when it does not fit it flips and is pulled into the viewport, and it never crosses the window edge. When the window itself is smaller than the panel (an input bar, a small edge-docked window), use an [anchored popup window](https://github.com/sena-nana/NanaUI/blob/main/docs/en/reference/window.md#anchored-popup-windows) instead: the panel is an auxiliary top-level window that the host flips and clamps against the display work area and keeps attached to its owner.
+
+| | `Popover` | Anchored popup window |
+| --- | --- | --- |
+| Reach | The viewport of the trigger's window | The whole display work area |
+| Cost | One node in the same tree | A native window with its own surface and document |
+| Open state | The component's own `open` | Owned by the application; the host reports a dismissal with `PopupDismissed` |
+| Focus | Panel items sit in the same window's focus chain | Another window; `focus_on_show(false)` keeps it from taking focus |
+| Animation and composition | Same frame as the window content | Each window presents its own frames |
+| Platforms | All | Wayland cannot position it; see the window reference |
+
+Use `Popover` whenever the panel fits inside the window.
+
 ## Properties
 
 | Property | Type | Description |

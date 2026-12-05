@@ -706,6 +706,85 @@ Two host behaviors support both:
 
 Hidden, minimized or occluded windows can still present: the program asks for a window output with `RuntimeProgram::window_output` and sets `while_hidden`. The host flushes the document in a GPU-only hidden tick and draws only the output. The contract and the real-hardware results are in [Window-independent presentation](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/output.md#window-outputs).
 
+### Anchored popup windows
+
+An in-window `Popover` is drawn inside its own window's client area and cannot leave it. When a panel has to cross the window edge (a tool panel above a narrow input bar, a menu on a small edge-docked window), use an anchored popup window: an auxiliary top-level window hung from a rectangle. The host does the positioning, flipping, clamping, following and focus-loss dismissal.
+
+```rust
+use nana_ui::runtime::{PopoverAlignment, PopoverPlacement};
+use nana_ui::{PopupAnchor, PopupLightDismiss, WindowDescriptor};
+
+let popup = service.create_window(
+    WindowDescriptor::popup(
+        "Stickers",
+        owner_id,
+        PopupAnchor::owner()
+            .side(PopoverPlacement::Top)
+            .align(PopoverAlignment::Start)
+            .light_dismiss(PopupLightDismiss::Hide),
+        (360.0, 280.0),
+    )
+    .focus_on_show(false)
+    .tag("stickers"),
+).wait()?;
+popup.set_size((420.0, 320.0)).wait()?;            // another panel: report the new size
+popup.set_popup_anchor(Some(new_anchor)).wait()?;  // another alignment or anchor
+```
+
+`WindowDescriptor::popup(title, owner, anchor, size)` is a preset: `parent = owner`, `WindowRole::Tool`, not resizable, a 1×1 minimum size, `anchor = Some(..)`. Set the remaining fields (`transparent`, `always_on_top`, `focus_on_show`, `shadow`, `tag`) as for any window. The host owns the position of a window with an `anchor`: `initial_position`, `persist_key`, `constrain_to_work_area`, `maximized` and `fullscreen` are ignored, and `initial_size` is the size it **asks for**. The application's first window ignores `anchor`.
+
+A `PopupAnchor` declares:
+
+| Field | Meaning | Default |
+| --- | --- | --- |
+| `rect` | The anchor rectangle: `Owner` (the owner's window frame), `OwnerContent { x, y, width, height }` (a rectangle in the owner's content coordinates, such as a control's layout box), or `Screen(DisplayBounds)` (global logical coordinates, following no window) | — |
+| `side` | Preferred side, `PopoverPlacement::{Top, Bottom, Left, Right}` | `Bottom` |
+| `align` | Alignment along the anchor edge, `PopoverAlignment::{Start, Center, End}` | `Center` |
+| `gap` | Distance between the anchor and the popup | 8 |
+| `margin` | Distance kept to every work-area edge; also where the size cap comes from | 8 |
+| `light_dismiss` | `Off`, `Hide` or `Close` | `Off` |
+
+`Owner` and `OwnerContent` need a `parent`; without one creation fails with `InvalidParameter`. Side and alignment reuse the enums of the in-window surfaces rather than adding another pair.
+
+**Solving** is the pure function `PopupAnchor::place(anchor_rect, size, work_areas) -> PopupPlacement { position, size, side }`. It needs no window and can be called from tests:
+
+1. Take the work area holding the anchor's centre, or the nearest one when none holds it.
+2. Cap the size to that work area less `margin` on each side.
+3. Use the preferred side when the popup fits there; otherwise flip to the opposite side when it fits there; when neither fits take the side with more room. It flips only along the preferred side's axis and never changes axis, so `align` keeps its meaning.
+4. Clamp the result inside the `margin`. When neither side fits, clamping lets the popup cover part of the anchor.
+5. With an empty work-area list nothing is flipped, capped or clamped.
+
+**Following**: the host solves again and moves the popup when the owner moves, resizes, changes scale factor or content zoom, or returns from being minimized. The popup's own size request (`WindowHandle::set_size`, which for an anchored window is the size it asks for; the host caps it and then places it), `WindowHandle::set_popup_anchor` / `WindowCommand::SetPopupAnchor`, `set_visible(true)` and a change of displays or work areas place it again as well. A frame that did not change moves nothing. The popup is created at its solved frame, so its first show does not flash somewhere else.
+
+Each change of the solved result (position, size, the side taken, or the failure) is reported as `WindowEvent::PopupPlaced { id, result: Result<PopupPlacement, String> }`, and once after `Ready`. `side` is the side actually taken, which differs from the request after a flip; read it to draw an arrow or pick an entrance direction. Coordinates are the global logical coordinates of `WindowDescriptor::initial_position`.
+
+**Light dismiss** (`Hide` or `Close`):
+
+- The popup is dismissed when focus leaves its group: the popup, its owner and the popup's own child windows. Focus moving inside the group (clicking the owner, clicking the popup) dismisses nothing. Platforms report the loss before the gain, sometimes in separate event-loop turns; the host allows 80 ms for the handoff and decides from the windows' actual focus when it ends, so applications need no debounce of their own.
+- An `Escape` press that no control consumed dismisses it, whether the key lands in the popup or in its owner. A Popover or menu open inside the window consumes that Escape first. After the host dismisses the popup, the program sees the key in `input_event` with `disposition.prevent_default == true` and must not handle it again.
+- `WindowEvent::PopupDismissed { id, reason }` is reported first, with `reason` being `PopupDismissReason::FocusLost` or `Escape`. Then `Hide` hides the window (a later `set_visible(true)` shows and places it again) and `Close` closes it (`Closed` follows as usual). The application updates its own "which panel is open" state in this event.
+- The application's own `set_visible(false)` / `close()` does not report `PopupDismissed`.
+- Focus-loss dismissal is triggered by a loss: a popup shown with `focus_on_show(false)` while no window of its group holds focus is not dismissed merely for having none.
+
+Platform boundaries:
+
+| Platform | Placement and following | Work area | Light dismiss |
+| --- | --- | --- | --- |
+| Windows | Supported. Ownership is the HWND owner of `WindowDescriptor::parent` | The native work area with the taskbar removed | Supported |
+| macOS | Supported (AppKit child-window association) | Falls back to the display bounds: the menu bar and Dock are not removed, so a popup at the edge can end up under them | Supported |
+| Linux X11 | Supported; the window manager has the final say on the position | Falls back to the display bounds | Supported |
+| Linux Wayland | Not supported: the compositor does not let clients read or set top-level positions. `PopupPlaced` reports `Err` and the window stays where the compositor put it | — | Supported |
+
+`PopupAnchorRect::Owner` uses the owner's outer frame. NanaUI's client-drawn windows have no system border, so the outer frame is the visible rectangle; a Windows window with `system_caption(true)` includes invisible resize borders in its outer frame, so the gap looks slightly larger than `gap`.
+
+Native acceptance entry (self-driving; prints one JSON line per check and exits non-zero on a failure or after the 30 s wall-clock cap; it does not move the pointer, and the Escape is posted only to the probe's own window; when the system withholds the foreground from the probe, the focus checks are reported as `skipped`, not passed):
+
+```powershell
+cargo run -p nana-ui --example anchored-popup-probe --features hosted,bundled-fonts,controls
+```
+
+**Validation status**: on 2026-12-05 on real Windows 11 Pro build 26300 hardware (RTX 5060 Ti, DX12; three displays, the probe on the 2560×1080 primary) the probe passed all 10 checks twice in a row with none skipped: placed above; flipped below once the owner moved to the top of the screen; clamped to `margin` with the owner past the left edge; a 5000-wide request capped to 2544; the original size restored; focus moving owner → popup → owner dismissing nothing; focus handed to an unrelated window hiding it with `FocusLost`; shown again at the new position; an unconsumed Escape hiding it with `Escape` while the program saw `prevent_default`. Work-area selection while moving between displays, `OwnerContent` and content zoom are covered only by the solver's and the coordinate conversion's unit tests, not by a real window. macOS, X11 and Wayland were not run this time.
+
 ## Native web content in the Runtime
 
 `runtime::BrowserView` is a layout and accessibility node in the retained tree. Application toolbars, address input and domain state are still carried by the Runtime. With `hosted` enabled, `RuntimeProgram::native_browser_requests` returns `NativeBrowserRequest { id, node, policy, restore_url, visible, revision, command }`. The host creates native content only for a `BrowserView` in the current window's document whose `browser_id` matches the request's `id`. A duplicate `id` in the same window, a node from another document and a destroyed node all leave no native view attached.

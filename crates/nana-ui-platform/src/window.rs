@@ -272,7 +272,7 @@ impl DisplayBounds {
         dx * dx + dy * dy
     }
 
-    fn clamp_position(&self, position: (f64, f64), size: (f64, f64)) -> (f64, f64) {
+    pub(crate) fn clamp_position(&self, position: (f64, f64), size: (f64, f64)) -> (f64, f64) {
         let max_x = self.position.0 + (self.size.0 - size.0).max(0.0);
         let max_y = self.position.1 + (self.size.1 - size.1).max(0.0);
         (
@@ -491,6 +491,22 @@ pub enum WindowEvent {
     DisplaysChanged {
         id: WindowId,
         displays: Vec<DisplayInfo>,
+    },
+    /// Where the host put an anchored popup window, in global logical
+    /// coordinates, or why it could not place it (the platform reports no
+    /// window positions, or the owner is gone). Delivered after `Ready` and
+    /// whenever the solved frame, side or failure changes. A failed placement
+    /// leaves the window where the platform put it.
+    PopupPlaced {
+        id: WindowId,
+        result: Result<crate::PopupPlacement, String>,
+    },
+    /// The host is dismissing an anchored popup under its
+    /// [`PopupLightDismiss`](crate::PopupLightDismiss). Delivered before the
+    /// window is hidden or closed.
+    PopupDismissed {
+        id: WindowId,
+        reason: crate::PopupDismissReason,
     },
 }
 
@@ -832,6 +848,11 @@ pub struct WindowDescriptor {
     pub surface: WindowSurfacePreference,
     /// Requested colour space and dynamic range policy for this window's surface.
     pub presentation_policy: SurfacePresentationPolicy,
+    /// Hang this window from a rectangle; see [`WindowDescriptor::popup`].
+    /// The host then owns its position and caps its size: `initial_position`,
+    /// `persist_key` and `constrain_to_work_area` are ignored, and
+    /// `initial_size` is the size it asks for.
+    pub anchor: Option<crate::PopupAnchor>,
 }
 
 /// Host-owned colour presentation request for a native surface.
@@ -936,7 +957,59 @@ impl WindowDescriptor {
             icon: None,
             surface: WindowSurfacePreference::Auto,
             presentation_policy: SurfacePresentationPolicy::Auto,
+            anchor: None,
         }
+    }
+
+    /// An anchored popup window: an auxiliary top-level window of `size` hung
+    /// from `anchor`, which may leave `owner`'s client area.
+    ///
+    /// The host places it on the preferred side of the anchor, flips and
+    /// clamps it inside the work area holding the anchor, caps `size` to that
+    /// work area, and places it again whenever the owner moves or resizes,
+    /// the popup's own size changes or the displays change. With a
+    /// [`PopupLightDismiss`](crate::PopupLightDismiss) it also dismisses the
+    /// popup when focus leaves it and its owner or on an unconsumed `Escape`.
+    ///
+    /// The descriptor starts as a frameless, non-resizable `Tool` window owned
+    /// by `owner` with no minimum size worth the name; adjust the rest
+    /// (`transparent`, `always_on_top`, `focus_on_show`, `shadow`, `tag`) as
+    /// for any window. Change the anchor or the size later with
+    /// `WindowHandle::set_popup_anchor` and `WindowHandle::set_size`.
+    pub fn popup(
+        title: impl Into<String>,
+        owner: WindowId,
+        anchor: crate::PopupAnchor,
+        size: (f64, f64),
+    ) -> Self {
+        Self {
+            initial_size: size,
+            minimum_size: (1.0, 1.0),
+            resizable: false,
+            role: WindowRole::Tool,
+            parent: Some(owner),
+            anchor: Some(anchor),
+            ..Self::new(title)
+        }
+    }
+
+    /// Hang this window from `anchor`, or release it with `None`. See
+    /// [`Self::popup`] for the usual starting point.
+    pub const fn anchor(mut self, anchor: Option<crate::PopupAnchor>) -> Self {
+        self.anchor = anchor;
+        self
+    }
+
+    /// Own this auxiliary window by `parent`.
+    pub const fn parent(mut self, parent: Option<WindowId>) -> Self {
+        self.parent = parent;
+        self
+    }
+
+    /// Whether showing this window may activate it.
+    pub const fn focus_on_show(mut self, enabled: bool) -> Self {
+        self.focus_on_show = enabled;
+        self
     }
 
     /// Choose how this window's frames reach the screen.
@@ -1217,6 +1290,13 @@ pub enum WindowCommand {
     SetMinContentSize {
         id: WindowId,
         minimum: Option<(f64, f64)>,
+    },
+    /// Re-anchor an open popup window, or release it with `None`; see
+    /// [`WindowDescriptor::popup`]. The window is placed again at once and
+    /// the outcome arrives as [`WindowEvent::PopupPlaced`].
+    SetPopupAnchor {
+        id: WindowId,
+        anchor: Option<crate::PopupAnchor>,
     },
 }
 

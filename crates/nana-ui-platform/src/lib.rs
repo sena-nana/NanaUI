@@ -9,7 +9,11 @@ pub mod path;
 mod paths;
 mod persist;
 mod persistence_worker;
+mod popup;
 pub use persistence_worker::{PersistenceCoordinator, PersistenceWork};
+pub use popup::{
+    PopupAnchor, PopupAnchorRect, PopupDismissReason, PopupLightDismiss, PopupPlacement,
+};
 mod window;
 mod window_shadow;
 pub use window_shadow::{

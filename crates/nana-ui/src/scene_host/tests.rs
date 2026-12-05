@@ -743,6 +743,22 @@ fn content_zoom_maps_the_pointer_into_content_units_and_back_to_the_screen() {
 }
 
 #[test]
+fn popup_anchor_commands_route_to_open_windows_only() {
+    let command = |id| WindowCommand::SetPopupAnchor {
+        id,
+        anchor: Some(nana_ui_platform::PopupAnchor::owner()),
+    };
+    assert_eq!(
+        route_window_command(&command(WindowId(4)), &[WindowId::PRIMARY, WindowId(4)]),
+        RoutedWindowCommand::SetPopupAnchor(WindowId(4))
+    );
+    assert_eq!(
+        route_window_command(&command(WindowId(4)), &[WindowId::PRIMARY]),
+        RoutedWindowCommand::Ignore
+    );
+}
+
+#[test]
 fn size_limit_commands_route_to_open_windows_only() {
     let command = |id| WindowCommand::SetSizeLimits {
         id,

@@ -718,6 +718,7 @@ pub(super) enum RoutedWindowCommand {
     SetContentZoom(WindowId),
     SetSizeLimits(WindowId),
     SetMinContentSize(WindowId),
+    SetPopupAnchor(WindowId),
     Ignore,
 }
 
@@ -779,6 +780,9 @@ pub(super) fn route_window_command(
         }
         WindowCommand::SetMinContentSize { id, .. } if known(*id) => {
             RoutedWindowCommand::SetMinContentSize(*id)
+        }
+        WindowCommand::SetPopupAnchor { id, .. } if known(*id) => {
+            RoutedWindowCommand::SetPopupAnchor(*id)
         }
         _ => RoutedWindowCommand::Ignore,
     }

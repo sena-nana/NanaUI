@@ -520,6 +520,20 @@ impl WindowHandle {
             minimum,
         }))
     }
+    /// Re-anchor this popup window, or release it with `None`; see
+    /// `WindowDescriptor::popup`. The host places it at once and reports the
+    /// outcome as `WindowEvent::PopupPlaced`. To change the size an anchored
+    /// popup asks for, call [`Self::set_size`]: the host caps it to the work
+    /// area and places the window again.
+    pub fn set_popup_anchor(
+        &self,
+        anchor: Option<nana_ui_platform::PopupAnchor>,
+    ) -> WindowRequest<()> {
+        self.control(Control::Command(WindowCommand::SetPopupAnchor {
+            id: self.id,
+            anchor,
+        }))
+    }
     pub fn set_position(&self, position: (f32, f32)) -> WindowRequest<()> {
         self.control(Control::Command(WindowCommand::Move {
             id: self.id,
@@ -651,6 +665,45 @@ pub(crate) fn validate_descriptor(descriptor: &WindowDescriptor) -> Result<(), W
     {
         return Err(WindowError::InvalidParameter(
             "an underlay window requires a parent and cannot be modal".into(),
+        ));
+    }
+    if let Some(anchor) = &descriptor.anchor {
+        validate_popup_anchor(anchor, descriptor.parent.is_some())?;
+        if descriptor.role == nana_ui_platform::WindowRole::Underlay {
+            return Err(WindowError::InvalidParameter(
+                "an underlay window cannot be an anchored popup".into(),
+            ));
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn validate_popup_anchor(
+    anchor: &nana_ui_platform::PopupAnchor,
+    has_owner: bool,
+) -> Result<(), WindowError> {
+    if anchor.needs_owner() && !has_owner {
+        return Err(WindowError::InvalidParameter(
+            "a popup anchored to its owner requires a parent".into(),
+        ));
+    }
+    let finite = match anchor.rect {
+        nana_ui_platform::PopupAnchorRect::Owner => true,
+        nana_ui_platform::PopupAnchorRect::OwnerContent {
+            x,
+            y,
+            width,
+            height,
+        } => [x, y, width, height].iter().all(|value| value.is_finite()),
+        nana_ui_platform::PopupAnchorRect::Screen(rect) => {
+            [rect.position.0, rect.position.1, rect.size.0, rect.size.1]
+                .iter()
+                .all(|value| value.is_finite())
+        }
+    };
+    if !finite || !anchor.gap.is_finite() || !anchor.margin.is_finite() {
+        return Err(WindowError::InvalidParameter(
+            "popup anchor geometry must be finite".into(),
         ));
     }
     Ok(())
@@ -813,6 +866,61 @@ mod tests {
             ));
         }
         assert!(matches!(rx.try_recv(), Err(mpsc::TryRecvError::Empty)));
+    }
+    #[test]
+    fn an_anchored_popup_needs_an_owner_to_hang_from_and_finite_geometry() {
+        use nana_ui_platform::{DisplayBounds, PopupAnchor};
+        let (service, rx) =
+            WindowService::channel(Arc::new(|| panic!("invalid request woke host")));
+        let anchored = |anchor, parent| WindowDescriptor {
+            anchor: Some(anchor),
+            parent,
+            ..Default::default()
+        };
+        for descriptor in [
+            anchored(PopupAnchor::owner(), None),
+            anchored(PopupAnchor::owner_content(0.0, 0.0, 10.0, 10.0), None),
+            anchored(
+                PopupAnchor::owner_content(f32::NAN, 0.0, 10.0, 10.0),
+                Some(WindowId::PRIMARY),
+            ),
+            anchored(
+                PopupAnchor::owner().gap(f64::INFINITY),
+                Some(WindowId::PRIMARY),
+            ),
+            anchored(
+                PopupAnchor::screen(DisplayBounds {
+                    position: (f64::NAN, 0.0),
+                    size: (10.0, 10.0),
+                }),
+                None,
+            ),
+            WindowDescriptor {
+                role: nana_ui_platform::WindowRole::Underlay,
+                ..anchored(PopupAnchor::owner(), Some(WindowId::PRIMARY))
+            },
+        ] {
+            assert!(matches!(
+                service.create_window(descriptor).try_take(),
+                Some(Err(WindowError::InvalidParameter(_)))
+            ));
+        }
+        assert!(matches!(rx.try_recv(), Err(mpsc::TryRecvError::Empty)));
+        // A screen anchor follows no window, so it needs no owner.
+        let screen = PopupAnchor::screen(DisplayBounds {
+            position: (10.0, 10.0),
+            size: (20.0, 20.0),
+        });
+        assert!(validate_descriptor(&anchored(screen, None)).is_ok());
+        assert!(
+            validate_descriptor(&WindowDescriptor::popup(
+                "popup",
+                WindowId::PRIMARY,
+                PopupAnchor::owner(),
+                (320.0, 200.0),
+            ))
+            .is_ok()
+        );
     }
     #[test]
     fn saturated_queue_rejects_without_blocking_and_recovers_after_draining() {

@@ -270,6 +270,14 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
                     return;
                 };
                 self.set_content_zoom(id, zoom);
+                // Content anchors are expressed in the zoomed coordinates.
+                self.place_popups_of(event_loop, id);
+            }
+            RoutedWindowCommand::SetPopupAnchor(id) => {
+                let WindowCommand::SetPopupAnchor { anchor, .. } = command else {
+                    return;
+                };
+                self.set_popup_anchor(event_loop, id, anchor);
             }
             RoutedWindowCommand::SetContentAspectRatio(id) => {
                 let WindowCommand::SetContentAspectRatio { ratio, .. } = command else {
@@ -637,6 +645,9 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
         }
         self.sync_window_mode(event_loop, id);
         self.apply_window_shadow(id);
+        // The window was created at its solved frame; this settles what the
+        // platform actually gave it and reports the outcome.
+        self.place_popup(event_loop, id);
     }
 
     /// Always emits `SkipTaskbarChanged`, including for a missing window.
@@ -968,6 +979,9 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
         }
         crate::window_service::validate_descriptor(&settings).map_err(|error| error.to_string())?;
         let mut settings = settings;
+        if settings.anchor.is_some() {
+            popup::normalize_popup(&mut settings);
+        }
         let restoration = nana_ui_core::ViewStateStore::new(
             self.store.clone(),
             settings.restoration_scope.clone(),
@@ -995,6 +1009,20 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
         if let (WindowRole::Underlay, Some(parent)) = (settings.role, settings.parent) {
             normalize_underlay(&mut settings, &self.geometry_of(parent));
         }
+        // An anchored popup is created at its solved frame, so its first show
+        // is already in place. A platform that cannot say where the owner is
+        // leaves the frame to the window manager and reports that after
+        // `Ready`.
+        let popup = settings.anchor.map(|anchor| {
+            let session = popup::PopupSession::new(anchor, settings.initial_size);
+            if let Ok(solved) =
+                self.solve_popup(event_loop, settings.parent, &anchor, settings.initial_size)
+            {
+                settings.initial_position = Some(solved.placement.position);
+                settings.initial_size = solved.logical_size;
+            }
+            session
+        });
         let parent = settings
             .parent
             .and_then(|parent| self.window(parent).cloned());
@@ -1199,6 +1227,9 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
         }
         .build(&self.proxy, &self.last_displays)?;
         self.window_contexts.insert(id, window_context);
+        if let Some(host) = self.window_contexts.get_mut(&id) {
+            host.popup = popup;
+        }
         self.sync_auxiliary_window(id);
         #[cfg(target_os = "windows")]
         if let Some(parent) = modal_parent.and_then(|parent| self.window(parent)) {
@@ -1284,6 +1315,7 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
             let _ = document.context_mut().unbind_input_source(source, now);
         });
         self.windows.unregister(id);
+        self.popup_focus.forget(id);
         if id == WindowId::PRIMARY {
             self.release_startup_splash();
         }
@@ -2933,6 +2965,46 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
         }
     }
 
+    /// Show or hide `id` on the application's request (or a light dismiss).
+    pub(super) fn set_window_visible(
+        &mut self,
+        event_loop: &dyn ActiveEventLoop,
+        id: WindowId,
+        visible: bool,
+    ) {
+        if visible {
+            // The owner may have moved while the popup was hidden.
+            self.place_popup(event_loop, id);
+        } else {
+            self.popup_focus.forget(id);
+        }
+        if let Some(host) = self.window_contexts.get_mut(&id) {
+            host.control_visible = visible;
+            if !visible {
+                host.presented.set(false);
+            }
+        } else {
+            return;
+        }
+        let focus_on_show = self.settings_of(id).focus_on_show;
+        self.mutate_window_visibility(id, |window| {
+            set_native_visible(window, visible, focus_on_show)
+        });
+        // Frames were deferred while hidden; a shown window repaints
+        // without relying on the program to request it.
+        if visible {
+            self.request_redraw_urgent(id);
+        } else {
+            self.hide_pointer_presence(event_loop, id);
+            self.reset_forward_passthrough_if_needed(event_loop, id);
+        }
+        self.sync_window_visibility(event_loop, id);
+        if visible {
+            self.refresh_surface_display(id);
+            self.sync_window_mode(event_loop, id);
+        }
+    }
+
     fn control_window(
         &mut self,
         event_loop: &dyn ActiveEventLoop,
@@ -2943,36 +3015,18 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
         use crate::{WindowCursor, WindowError};
         let window = self.window(id).cloned().ok_or(WindowError::WindowClosed)?;
         match control {
-            Control::Visible(visible) => {
-                if let Some(host) = self.window_contexts.get_mut(&id) {
-                    host.control_visible = visible;
-                    if !visible {
-                        host.presented.set(false);
-                    }
-                }
-                let focus_on_show = self.settings_of(id).focus_on_show;
-                self.mutate_window_visibility(id, |window| {
-                    set_native_visible(window, visible, focus_on_show)
-                });
-                // Frames were deferred while hidden; a shown window repaints
-                // without relying on the program to request it.
-                if visible {
-                    self.request_redraw_urgent(id);
-                } else {
-                    self.hide_pointer_presence(event_loop, id);
-                    self.reset_forward_passthrough_if_needed(event_loop, id);
-                }
-                self.sync_window_visibility(event_loop, id);
-                if visible {
-                    self.refresh_surface_display(id);
-                    self.sync_window_mode(event_loop, id);
-                }
-            }
+            Control::Visible(visible) => self.set_window_visible(event_loop, id, visible),
             Control::Size(size) => {
                 validate_size(size)?;
-                self.mutate_window_geometry(id, |window| {
-                    window.request_surface_size(winit::dpi::LogicalSize::new(size.0, size.1).into())
-                });
+                // An anchored popup's size is a request the host caps and
+                // places; every other window takes it as given.
+                if !self.set_popup_size(event_loop, id, size) {
+                    self.mutate_window_geometry(id, |window| {
+                        window.request_surface_size(
+                            winit::dpi::LogicalSize::new(size.0, size.1).into(),
+                        )
+                    });
+                }
             }
             Control::MinSize(size) => {
                 if let Some(size) = size {
@@ -3081,6 +3135,15 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
             }
             Control::Command(WindowCommand::SetSkipTaskbar { skip_taskbar, .. }) => {
                 self.set_skip_taskbar(event_loop, id, skip_taskbar)?;
+            }
+            Control::Command(WindowCommand::SetPopupAnchor { anchor, .. }) => {
+                if let Some(anchor) = &anchor {
+                    crate::window_service::validate_popup_anchor(
+                        anchor,
+                        self.settings_of(id).parent.is_some(),
+                    )?;
+                }
+                self.set_popup_anchor(event_loop, id, anchor);
             }
             Control::Command(WindowCommand::SetFullscreen { fullscreen, .. }) => {
                 self.set_window_fullscreen(event_loop, id, fullscreen)?;
@@ -3251,7 +3314,7 @@ pub(super) fn window_request_error(error: winit::error::RequestError) -> crate::
     }
 }
 
-fn move_to_desktop_position(window: &dyn winit::window::Window, position: (f32, f32)) {
+pub(super) fn move_to_desktop_position(window: &dyn winit::window::Window, position: (f32, f32)) {
     let scale = desktop_scale(window.scale_factor(), window_reference_scale(window));
     window.set_outer_position(desktop_position(
         (f64::from(position.0), f64::from(position.1)),

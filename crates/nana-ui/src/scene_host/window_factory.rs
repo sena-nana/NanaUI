@@ -246,6 +246,7 @@ impl WindowSessionBuilder {
             interaction_native_snapshot: Arc::new(nana_ui_platform::InputRegionSnapshot::default()),
             underlay: self.underlay,
             auxiliary: self.auxiliary,
+            popup: None,
         })
     }
 }
@@ -806,6 +807,7 @@ pub(super) fn complete_startup<Program: RuntimeProgram>(
         pending_icons,
         notifications,
         last_displays,
+        popup_focus: popup::LightDismissTimers::default(),
         startup_messages: std::collections::VecDeque::new(),
     };
     ready
@@ -1034,7 +1036,7 @@ impl Desktop {
             .unwrap_or(1.0)
     }
 
-    fn size_ratio_at(&self, position: (f64, f64)) -> f64 {
+    pub(super) fn size_ratio_at(&self, position: (f64, f64)) -> f64 {
         self.size_ratio_of(self.display_index_at(position))
     }
 

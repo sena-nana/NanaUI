@@ -271,6 +271,7 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
                 // the application or Scene state.
                 self.refresh_surface_display(id);
                 self.forward_window_event(event_loop, id, &event);
+                self.place_popups_of(event_loop, id);
             }
             WinitWindowEvent::SurfaceResized(_) | WinitWindowEvent::ScaleFactorChanged { .. } => {
                 match &event {
@@ -331,6 +332,10 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
                 if geometry_changed && !native_live_resize {
                     self.request_redraw_urgent(id);
                 }
+                // Popups hung from this window follow its new frame; a popup
+                // whose own size or scale changed settles its capped frame.
+                self.place_popups_of(event_loop, id);
+                self.place_popup(event_loop, id);
             }
             WinitWindowEvent::Occluded(occluded) => {
                 nana_diagnostics::event!(
@@ -341,6 +346,9 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
                 // Minimizing and restoring arrive as occlusion changes.
                 self.sync_underlays_of(id);
                 self.sync_auxiliaries_of(id);
+                if !*occluded {
+                    self.place_popups_of(event_loop, id);
+                }
                 if *occluded {
                     self.occluded.insert(id);
                     // Nothing of an occluded window shows — minimized or
@@ -402,6 +410,7 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
                     return;
                 }
                 self.forward_window_event(event_loop, id, &event);
+                self.popup_focus_changed(id, *focused);
             }
             WinitWindowEvent::DragEntered { .. }
             | WinitWindowEvent::DragPosition { .. }
@@ -615,6 +624,7 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
         }
         let mut update = RuntimeProgramUpdate::default();
         let mut pointer_moved = false;
+        let mut escape_dismiss = None;
         // One event at a time: the program observes each event before the
         // next one routes, so what it does with a key press (a page's
         // `keydown.preventDefault()`) stops the text that key typed.
@@ -646,7 +656,19 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
                 }
             };
             pointer_moved |= matches!(routed_event.event.payload, InputPayload::Pointer(_));
-            let event_disposition = outcome.disposition();
+            let mut event_disposition = outcome.disposition();
+            // An Escape no control consumed dismisses the light-dismiss popup
+            // this window is or owns. The program sees it as consumed, so it
+            // does not act on the same key again.
+            if !event_disposition.prevent_default
+                && escape_dismiss.is_none()
+                && popup::is_escape_press(&routed_event.event.payload)
+                && let Some(target) = self.escape_dismiss_target(id)
+            {
+                event_disposition.handled = true;
+                event_disposition.prevent_default = true;
+                escape_dismiss = Some(target);
+            }
             disposition.handled |= event_disposition.handled;
             disposition.prevent_default |= event_disposition.prevent_default;
             let program_input = self.program.input_event(
@@ -688,6 +710,13 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
         }
         self.sync_appearance();
         self.apply_update(event_loop, update, None);
+        if let Some(target) = escape_dismiss {
+            self.dismiss_popup(
+                event_loop,
+                target,
+                nana_ui_platform::PopupDismissReason::Escape,
+            );
+        }
         if !event_loop.exiting() && self.window_contexts.contains_key(&id) {
             self.drain_color_pick_requests(event_loop, id);
         }

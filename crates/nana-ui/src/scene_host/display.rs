@@ -477,9 +477,14 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
     }
 
     pub(super) fn sync_display_topology(&mut self, event_loop: &dyn ActiveEventLoop) {
-        let _native_notified = nana_window::take_display_topology_change();
+        let native_notified = nana_window::take_display_topology_change();
         let current = display_infos(event_loop);
         if !displays_topology_changed(&self.last_displays, &current) {
+            // A work area can change (a taskbar moved or resized) with the
+            // same displays attached.
+            if native_notified {
+                self.place_all_popups(event_loop);
+            }
             return;
         }
         self.last_displays = current.clone();
@@ -541,6 +546,7 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
             );
             self.apply_update(event_loop, update, None);
         }
+        self.place_all_popups(event_loop);
     }
 }
 

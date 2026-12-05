@@ -705,6 +705,85 @@ python scripts/validate-desktop-overlay.py --presents
 
 隐藏、最小化或被遮挡的窗口仍可以出画面：程序用 `RuntimeProgram::window_output` 要一个窗口输出，并设 `while_hidden`。宿主在只做 GPU 的隐藏 tick 里 flush 文档，只画输出。合同与真机结果见 [Window-independent presentation](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/output.md#window-outputs)。
 
+### 锚定弹出窗口
+
+窗口内的 `Popover` 画在窗口自己的客户区里，出不了窗口。面板要越过窗口边界时（窄条输入窗上方的工具面板、贴边小窗的菜单），用锚定弹出窗口：一扇挂在某个矩形上的辅助顶层窗口。位置、翻转、夹取、跟随和失焦关闭都由宿主做。
+
+```rust
+use nana_ui::runtime::{PopoverAlignment, PopoverPlacement};
+use nana_ui::{PopupAnchor, PopupLightDismiss, WindowDescriptor};
+
+let popup = service.create_window(
+    WindowDescriptor::popup(
+        "Stickers",
+        owner_id,
+        PopupAnchor::owner()
+            .side(PopoverPlacement::Top)
+            .align(PopoverAlignment::Start)
+            .light_dismiss(PopupLightDismiss::Hide),
+        (360.0, 280.0),
+    )
+    .focus_on_show(false)
+    .tag("stickers"),
+).wait()?;
+popup.set_size((420.0, 320.0)).wait()?;            // 换面板：只报新尺寸
+popup.set_popup_anchor(Some(new_anchor)).wait()?;  // 换对齐或锚点
+```
+
+`WindowDescriptor::popup(title, owner, anchor, size)` 给出一份预设：`parent = owner`、`WindowRole::Tool`、不可缩放、最小尺寸 1×1、`anchor = Some(..)`。其余字段（`transparent`、`always_on_top`、`focus_on_show`、`shadow`、`tag`）照常设置。带 `anchor` 的窗口由宿主持有位置：`initial_position`、`persist_key`、`constrain_to_work_area`、`maximized`、`fullscreen` 被忽略。`initial_size` 是它**想要**的尺寸。应用的第一扇窗口不认 `anchor`。
+
+`PopupAnchor` 声明五件事：
+
+| 字段 | 含义 | 默认 |
+| --- | --- | --- |
+| `rect` | 锚点矩形：`Owner`（owner 的窗口矩形）、`OwnerContent { x, y, width, height }`（owner 内容坐标里的矩形，例如某个控件的布局盒）、`Screen(DisplayBounds)`（全局逻辑坐标，不跟随任何窗口） | — |
+| `side` | 首选侧，`PopoverPlacement::{Top, Bottom, Left, Right}` | `Bottom` |
+| `align` | 沿锚点边的对齐，`PopoverAlignment::{Start, Center, End}` | `Center` |
+| `gap` | 锚点与弹窗的间距 | 8 |
+| `margin` | 与工作区每条边保持的距离，同时是尺寸上限的来源 | 8 |
+| `light_dismiss` | `Off`、`Hide`、`Close` | `Off` |
+
+`Owner` 与 `OwnerContent` 需要 `parent`，否则创建以 `InvalidParameter` 失败。侧与对齐沿用窗口内弹层的同一对枚举，不另起一套。
+
+**求解**是纯函数 `PopupAnchor::place(anchor_rect, size, work_areas) -> PopupPlacement { position, size, side }`，不依赖窗口，可以直接在测试里调用：
+
+1. 取锚点中心所在的工作区，不在任何工作区内时取最近的一块。
+2. 尺寸先收进「工作区减去四边 `margin`」。
+3. 首选侧放得下就用首选侧；否则对侧放得下就翻到对侧；都放不下时取空间更大的一侧。只在首选侧所在的轴上翻转，不换轴，`align` 的含义不变。
+4. 结果夹进 `margin` 之内。两侧都放不下时，夹取会让弹窗盖住锚点的一部分。
+5. 工作区列表为空时不翻转、不限制尺寸、不夹取。
+
+**跟随**：owner 移动、缩放、换缩放比或内容缩放、从最小化恢复时，宿主重新求解并移动弹窗。弹窗自己的尺寸请求（`WindowHandle::set_size`，对锚定窗口是「想要的尺寸」，宿主封顶后再放置）、`WindowHandle::set_popup_anchor` / `WindowCommand::SetPopupAnchor`、`set_visible(true)`、显示器或工作区变化也会重新放置。位置没变就不动窗口。弹窗创建时已经在求解出的位置上，首次显示不会先闪在别处。
+
+每次求解结果变化（位置、尺寸、实际采用的侧，或失败原因）都回报 `WindowEvent::PopupPlaced { id, result: Result<PopupPlacement, String> }`，`Ready` 之后必有一次。`side` 是实际采用的侧，翻转后与请求不同，画箭头或选入场方向时读它。坐标是 `WindowDescriptor::initial_position` 的全局逻辑坐标。
+
+**Light dismiss**（`Hide` 或 `Close`）：
+
+- 焦点离开弹窗所在的组就关闭。组是弹窗、它的 owner、以及弹窗自己的子窗口。焦点在组内来回（点 owner、点弹窗）不关闭。平台先报失焦再报得焦，可能分在两轮事件里，宿主给 80 ms 的交接时间，到期时按窗口实际焦点判断，应用不需要自己做防抖。
+- `Escape` 按下且没有控件消费它时关闭：按键落在弹窗里，或落在它的 owner 里。窗口里开着的 Popover、菜单先消费这次 Escape。宿主关闭弹窗后，程序在 `input_event` 里看到这次按键的 `disposition.prevent_default == true`，不要再处理一次。
+- 关闭前回报 `WindowEvent::PopupDismissed { id, reason }`，`reason` 为 `PopupDismissReason::FocusLost` 或 `Escape`。随后 `Hide` 隐藏窗口（之后 `set_visible(true)` 再次显示并重新放置），`Close` 关闭窗口（照常收到 `Closed`）。应用在这个事件里更新自己的「当前打开哪个面板」状态。
+- 应用自己调用 `set_visible(false)` / `close()` 不回报 `PopupDismissed`。
+- 失焦关闭由失焦触发：弹窗以 `focus_on_show(false)` 显示、且组内没有任何窗口持有焦点时，不会仅因为「没有焦点」而关闭。
+
+平台边界：
+
+| 平台 | 放置与跟随 | 工作区 | Light dismiss |
+| --- | --- | --- | --- |
+| Windows | 支持。owner 归属用 `WindowDescriptor::parent` 的 HWND owner | 扣除任务栏的原生工作区 | 支持 |
+| macOS | 支持（AppKit child window 关联） | 回退为显示器边界：菜单栏与 Dock 不扣除，贴边时可能被它们盖住 | 支持 |
+| Linux X11 | 支持，最终位置由窗口管理器决定 | 回退为显示器边界 | 支持 |
+| Linux Wayland | 不支持：合成器不让客户端读取或设置顶层窗口位置。`PopupPlaced` 回报 `Err`，窗口留在合成器放的位置 | — | 支持 |
+
+`PopupAnchorRect::Owner` 用 owner 的外框。NanaUI 的自绘窗口没有系统边框，外框就是可见矩形；`system_caption(true)` 的 Windows 窗口外框包含不可见的缩放边，间距会比 `gap` 看起来略大。
+
+原生验收入口（自驱动，逐项打印 JSON，失败或超过 30 s 墙钟上限以非零退出；不移动鼠标，Escape 只投递给探针自己的窗口；系统不肯把前台交给探针时，焦点相关的检查记为 `skipped` 而不是通过）：
+
+```powershell
+cargo run -p nana-ui --example anchored-popup-probe --features hosted,bundled-fonts,controls
+```
+
+**验证状态**：2026-12-05 在 Windows 11 专业版 build 26300（RTX 5060 Ti，DX12；三屏，探针在 2560×1080 的主屏上）真机上探针连续两轮 10 项全部通过、无跳过：上方放置、owner 移到屏幕顶部后翻到下方、owner 越出左边缘时夹到 `margin`、5000 宽的请求封顶为 2544、恢复原尺寸、焦点 owner → 弹窗 → owner 不关闭、焦点交给无关窗口后以 `FocusLost` 隐藏、再次显示时回到新位置、未被消费的 Escape 以 `Escape` 隐藏且程序看到 `prevent_default`。跨显示器移动时的工作区选择、`OwnerContent` 与内容缩放只有求解器和坐标换算的单元测试覆盖，没有真窗口实测。macOS、X11、Wayland 这次没有运行。
+
 ## Runtime 中的原生网页内容
 
 `runtime::BrowserView` 是保留树中的布局和可访问性节点。应用工具条、地址输入和

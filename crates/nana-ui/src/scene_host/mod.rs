@@ -14,6 +14,7 @@ mod input;
 mod manager;
 mod output;
 mod pipeline_cache;
+mod popup;
 mod presence;
 pub(crate) mod present;
 mod production;
@@ -190,6 +191,7 @@ struct WindowContext {
     interaction_native_snapshot: Arc<nana_ui_platform::InputRegionSnapshot>,
     underlay: Option<nana_window::Underlay>,
     auxiliary: Option<nana_window::AuxiliaryWindow>,
+    popup: Option<popup::PopupSession>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -300,6 +302,7 @@ struct WindowManager<Program: RuntimeProgram> {
     pending_icons: Option<Receiver<SceneIcons>>,
     notifications: nana_window::NotificationHost,
     last_displays: Vec<nana_ui_platform::DisplayInfo>,
+    popup_focus: popup::LightDismissTimers,
     startup_messages: std::collections::VecDeque<Program::Message>,
 }
 
