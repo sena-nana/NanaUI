@@ -82,7 +82,9 @@ Host capabilities go through `HostServices` (also in `nana-ui-input`):
   MIME formats with lazy `TransferProvider` materialization and fail-closed cancellation/size bounds. Desktop hosts
   (`nana-window::NativeClipboard`) map multi-format and lazy reads onto macOS (`NSPasteboard`), Windows (Win32 Clipboard /
   `CF_HTML` / `CF_HDROP`), and Linux (Wayland `wl-paste`/`wl-copy` or X11 `xclip`, reporting `Unsupported` when unavailable),
-  opening the system clipboard only once per process. It happens synchronously at the point in the key chain where the copy/cut/paste
+  opening the system clipboard only once per process. On Windows, when the clipboard holds only a bitmap (`CF_DIB`, `CF_DIBV5` or
+  `CF_BITMAP`, as Print Screen produces) and no `PNG` format, a read converts the uncompressed 24/32-bit bitmap into `image/png` and
+  `image/rgba8` entries. It happens synchronously at the point in the key chain where the copy/cut/paste
   shortcut originally sat: the application's key policy (`on_key`) and the terminal see the key first. The host does not wait on a busy backend. It returns `HostServiceError::Busy`.
   When the clipboard refuses a write, cut does not delete text.
   `clipboard_change_count()` reports the clipboard's change sequence number: every write from any process advances it; reads do not.

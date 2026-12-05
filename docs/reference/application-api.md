@@ -79,7 +79,8 @@
   及经校验的自定义 MIME，大载荷通过 `TransferProvider` 按需延迟提供并在取消/源销毁或超限时 fail-closed。
   桌面原生宿主（`nana-window::NativeClipboard`）在 macOS（`NSPasteboard`）、Windows（Win32 Clipboard / `CF_HTML` /
   `CF_HDROP`）与 Linux（Wayland `wl-paste`/`wl-copy` 或 X11 `xclip`；无后端时显式返回 `Unsupported`）上映射多格式与延迟读取，
-  整个进程只打开一次。在复制/剪切/粘贴快捷键在按键链中原来的位置同步发生：应用
+  整个进程只打开一次。Windows 上剪贴板只有位图（`CF_DIB`、`CF_DIBV5` 或 `CF_BITMAP`，如 Print Screen）而没有 `PNG` 格式时，
+  读取会把未压缩的 24/32 位位图转成 `image/png` 与 `image/rgba8` 条目。在复制/剪切/粘贴快捷键在按键链中原来的位置同步发生：应用
   的按键策略（`on_key`）和终端先看到按键。宿主不等待忙碌的后端。返回 `HostServiceError::Busy`。
   剪贴板拒绝写入时。剪切不删除文本。
   `clipboard_change_count()` 回答剪贴板的变更序号：任何进程的每次写入都让它前进，读取不变。

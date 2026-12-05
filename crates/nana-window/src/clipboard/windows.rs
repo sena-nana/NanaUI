@@ -10,8 +10,8 @@ use nana_ui_platform::{
 use windows_sys::Win32::Foundation::{GlobalFree, HANDLE, HGLOBAL};
 use windows_sys::Win32::System::DataExchange::{
     CloseClipboard, EmptyClipboard, EnumClipboardFormats, GetClipboardData,
-    GetClipboardFormatNameW, GetClipboardSequenceNumber, OpenClipboard, RegisterClipboardFormatW,
-    SetClipboardData,
+    GetClipboardFormatNameW, GetClipboardSequenceNumber, IsClipboardFormatAvailable, OpenClipboard,
+    RegisterClipboardFormatW, SetClipboardData,
 };
 use windows_sys::Win32::System::Memory::{
     GMEM_MOVEABLE, GMEM_ZEROINIT, GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock,
@@ -152,6 +152,8 @@ enum WinReadKind {
     Hdrop,
     RawBytes,
     DecodePngToRgba8,
+    DibToPng,
+    DibToRgba8,
 }
 
 struct WinClipboardLazyReader {
@@ -227,6 +229,14 @@ impl TransferProvider for WinClipboardLazyReader {
                 let bytes = unsafe { read_hglobal_bytes(handle, self.max_bytes)? };
                 let image = decode_png(&bytes, self.max_bytes)?;
                 Ok(image.to_rgba8_bytes())
+            }
+            WinReadKind::DibToPng => {
+                let bytes = unsafe { read_hglobal_bytes(handle, self.max_bytes)? };
+                encode_png(&decode_dib(&bytes, self.max_bytes)?)
+            }
+            WinReadKind::DibToRgba8 => {
+                let bytes = unsafe { read_hglobal_bytes(handle, self.max_bytes)? };
+                Ok(decode_dib(&bytes, self.max_bytes)?.to_rgba8_bytes())
             }
         }
     }
@@ -342,6 +352,28 @@ pub(super) fn read_transfer() -> Result<Option<DataTransfer>, HostServiceError> 
         );
     }
 
+    // Many sources (the Print Screen key, older image tools) publish only a
+    // bitmap. The system synthesizes CF_DIB from CF_BITMAP and CF_DIBV5, so one
+    // availability check covers all three.
+    if png_format_id.is_none()
+        && !has_direct_rgba8
+        && unsafe { IsClipboardFormatAvailable(CF_DIB as u32) } != 0
+    {
+        for (format, kind) in [
+            (DataFormat::ImagePng, WinReadKind::DibToPng),
+            (DataFormat::ImageRgba8, WinReadKind::DibToRgba8),
+        ] {
+            attach_lazy(
+                &mut transfer,
+                format,
+                expected_seq,
+                CF_DIB as u32,
+                kind,
+                max_bytes,
+            );
+        }
+    }
+
     if transfer.is_empty() {
         Ok(None)
     } else {
@@ -391,6 +423,112 @@ fn encode_dib(image: &TransferImage) -> Vec<u8> {
         }
     }
     out
+}
+
+/// Unpacks a packed DIB (`BITMAPINFOHEADER` or a longer V4/V5 header) holding
+/// uncompressed 24bpp or 32bpp pixels.
+///
+/// The fourth byte of a 32bpp `BI_RGB` pixel is formally reserved, and screen
+/// captures leave it zero; it counts as alpha only when some pixel sets it.
+fn decode_dib(bytes: &[u8], max_bytes: usize) -> Result<TransferImage, TransferError> {
+    const BI_RGB: u32 = 0;
+    const BI_BITFIELDS: u32 = 3;
+    const INFO_HEADER_LEN: usize = 40;
+    const V3_HEADER_LEN: usize = 56;
+
+    let u32_at = |offset: usize| {
+        bytes
+            .get(offset..offset + 4)
+            .map(|raw| u32::from_le_bytes([raw[0], raw[1], raw[2], raw[3]]))
+            .ok_or(TransferError::InvalidImageData)
+    };
+    let header_len = u32_at(0)? as usize;
+    if header_len < INFO_HEADER_LEN {
+        return Err(TransferError::InvalidImageData);
+    }
+    let width = u32_at(4)? as i32;
+    let raw_height = u32_at(8)? as i32;
+    let bit_count = u32_at(12)? >> 16;
+    let compression = u32_at(16)?;
+    let colors_used = u32_at(32)? as usize;
+    if width <= 0 || raw_height == 0 || raw_height == i32::MIN {
+        return Err(TransferError::InvalidImageData);
+    }
+    let top_down = raw_height < 0;
+    let (width, height) = (width as usize, raw_height.unsigned_abs() as usize);
+
+    let bytes_per_pixel = match (bit_count, compression) {
+        (24, BI_RGB) => 3,
+        (32, BI_RGB | BI_BITFIELDS) => 4,
+        _ => return Err(TransferError::InvalidImageData),
+    };
+    // V3 and later headers carry the channel masks inside the header; a plain
+    // BITMAPINFOHEADER with BI_BITFIELDS is followed by three mask words.
+    let (masks, masks_after_header) = if compression == BI_BITFIELDS {
+        let after = header_len < V3_HEADER_LEN;
+        let base = if after { header_len } else { INFO_HEADER_LEN };
+        let alpha = if after { 0 } else { u32_at(base + 12)? };
+        (
+            [u32_at(base)?, u32_at(base + 4)?, u32_at(base + 8)?, alpha],
+            after,
+        )
+    } else {
+        ([0x00ff_0000, 0x0000_ff00, 0x0000_00ff, 0xff00_0000], false)
+    };
+    let shifts = masks.map(|mask| mask.trailing_zeros());
+    for (mask, shift) in masks.iter().zip(shifts).take(3) {
+        if mask >> shift != 0xff {
+            return Err(TransferError::InvalidImageData);
+        }
+    }
+    let has_alpha_channel = masks[3] != 0 && masks[3] >> shifts[3] == 0xff;
+
+    let rgba_len = width
+        .checked_mul(height)
+        .and_then(|px| px.checked_mul(4))
+        .ok_or(TransferError::InvalidImageData)?;
+    if rgba_len > max_bytes {
+        return Err(TransferError::PayloadTooLarge {
+            size: rgba_len,
+            max_bytes,
+        });
+    }
+    let stride = (width * bytes_per_pixel).div_ceil(4) * 4;
+    let pixels_at = header_len
+        + if masks_after_header { 12 } else { 0 }
+        + colors_used
+            .checked_mul(4)
+            .ok_or(TransferError::InvalidImageData)?;
+    let pixels = pixels_at
+        .checked_add(stride * height)
+        .and_then(|end| bytes.get(pixels_at..end))
+        .ok_or(TransferError::InvalidImageData)?;
+
+    let mut rgba = Vec::with_capacity(rgba_len);
+    let mut any_alpha = false;
+    for row in 0..height {
+        let source_row = if top_down { row } else { height - 1 - row };
+        let line = &pixels[source_row * stride..][..width * bytes_per_pixel];
+        if bytes_per_pixel == 3 {
+            for [b, g, r] in line.as_chunks::<3>().0 {
+                rgba.extend_from_slice(&[*r, *g, *b, 0xff]);
+            }
+        } else {
+            for raw in line.as_chunks::<4>().0 {
+                let pixel = u32::from_le_bytes(*raw);
+                let channel = |index: usize| (pixel >> shifts[index]) as u8;
+                let alpha = if has_alpha_channel { channel(3) } else { 0 };
+                any_alpha |= alpha != 0;
+                rgba.extend_from_slice(&[channel(0), channel(1), channel(2), alpha]);
+            }
+        }
+    }
+    if bytes_per_pixel == 4 && !any_alpha {
+        for pixel in rgba.as_chunks_mut::<4>().0 {
+            pixel[3] = 0xff;
+        }
+    }
+    TransferImage::new(width as u32, height as u32, rgba)
 }
 
 pub(super) fn write_transfer(transfer: &DataTransfer) -> Result<(), HostServiceError> {
@@ -507,5 +645,74 @@ mod tests {
             &dib[40..],
             &[11, 10, 9, 12, 15, 14, 13, 16, 3, 2, 1, 4, 7, 6, 5, 8]
         );
+    }
+
+    fn dib(width: i32, height: i32, bit_count: u16, compression: u32, tail: &[u8]) -> Vec<u8> {
+        let mut out = Vec::new();
+        out.extend_from_slice(&40u32.to_le_bytes());
+        out.extend_from_slice(&width.to_le_bytes());
+        out.extend_from_slice(&height.to_le_bytes());
+        out.extend_from_slice(&1u16.to_le_bytes());
+        out.extend_from_slice(&bit_count.to_le_bytes());
+        out.extend_from_slice(&compression.to_le_bytes());
+        out.extend_from_slice(&[0; 20]);
+        out.extend_from_slice(tail);
+        out
+    }
+
+    #[test]
+    fn dib_written_for_other_apps_reads_back_as_the_same_pixels() {
+        let image = TransferImage::new(
+            2,
+            2,
+            [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16].as_slice(),
+        )
+        .unwrap();
+        let decoded = decode_dib(&encode_dib(&image), usize::MAX).unwrap();
+        assert_eq!((decoded.width, decoded.height), (2, 2));
+        assert_eq!(&decoded.rgba[..], &image.rgba[..]);
+    }
+
+    #[test]
+    fn dib_from_a_screen_capture_is_opaque_and_honors_row_order_and_padding() {
+        // 32bpp with the reserved byte left zero, as Print Screen produces.
+        let capture = dib(1, 2, 32, 0, &[3, 2, 1, 0, 6, 5, 4, 0]);
+        let decoded = decode_dib(&capture, usize::MAX).unwrap();
+        assert_eq!(&decoded.rgba[..], &[4, 5, 6, 255, 1, 2, 3, 255]);
+
+        // 24bpp top-down: each 3-byte row is padded to four bytes.
+        let top_down = dib(1, -2, 24, 0, &[3, 2, 1, 0, 6, 5, 4, 0]);
+        let decoded = decode_dib(&top_down, usize::MAX).unwrap();
+        assert_eq!(&decoded.rgba[..], &[1, 2, 3, 255, 4, 5, 6, 255]);
+    }
+
+    #[test]
+    fn dib_with_trailing_channel_masks_uses_them() {
+        let mut tail = Vec::new();
+        for mask in [0x0000_00ffu32, 0x0000_ff00, 0x00ff_0000] {
+            tail.extend_from_slice(&mask.to_le_bytes());
+        }
+        tail.extend_from_slice(&[1, 2, 3, 0]);
+        let decoded = decode_dib(&dib(1, 1, 32, 3, &tail), usize::MAX).unwrap();
+        assert_eq!(&decoded.rgba[..], &[1, 2, 3, 255]);
+    }
+
+    #[test]
+    fn dib_that_is_palettized_truncated_or_oversized_is_refused() {
+        assert!(matches!(
+            decode_dib(&dib(1, 1, 8, 0, &[0; 8]), usize::MAX),
+            Err(TransferError::InvalidImageData)
+        ));
+        assert!(matches!(
+            decode_dib(&dib(2, 2, 32, 0, &[0; 8]), usize::MAX),
+            Err(TransferError::InvalidImageData)
+        ));
+        assert!(matches!(
+            decode_dib(&dib(2, 2, 32, 0, &[0; 16]), 15),
+            Err(TransferError::PayloadTooLarge {
+                size: 16,
+                max_bytes: 15
+            })
+        ));
     }
 }
