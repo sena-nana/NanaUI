@@ -20,22 +20,36 @@ impl UiWorld {
             .is_some_and(|parent| self.ancestor_hidden(parent, memo))
     }
 
-    /// [`Self::accessibility_hidden`], memoized.
+    /// [`Self::accessibility_hidden`], memoized. Up the chain to an answer,
+    /// then along it again to record it: loops, since the chain is as long
+    /// as the tree is deep.
     pub(super) fn ancestor_hidden(&self, id: StableNodeId, memo: &mut ProjectionMemo) -> bool {
-        if let Some(hidden) = memo.hidden.get(&id) {
-            return *hidden;
+        // Where the walk up stops: the first node whose answer the memo
+        // holds, or `None` past the root.
+        let mut end = Some(id);
+        let mut hidden = false;
+        while let Some(at) = end {
+            if let Some(known) = memo.hidden.get(&at) {
+                hidden = *known;
+                break;
+            }
+            let Some(node) = self.nodes.get(at) else {
+                memo.hidden.insert(at, false);
+                break;
+            };
+            if self.nodes.accessibility(at).hidden || self.inline_box_omitted(at) {
+                memo.hidden.insert(at, true);
+                hidden = true;
+                break;
+            }
+            end = node.hierarchy.parent;
         }
-        let Some(node) = self.nodes.get(id) else {
-            memo.hidden.insert(id, false);
-            return false;
-        };
-        if self.nodes.accessibility(id).hidden || self.inline_box_omitted(id) {
-            memo.hidden.insert(id, true);
-            return true;
+        let mut next = Some(id);
+        while next != end {
+            let Some(at) = next else { break };
+            memo.hidden.insert(at, hidden);
+            next = self.nodes.get(at).and_then(|node| node.hierarchy.parent);
         }
-        let parent = node.hierarchy.parent;
-        let hidden = parent.is_some_and(|parent| self.ancestor_hidden(parent, memo));
-        memo.hidden.insert(id, hidden);
         hidden
     }
 
