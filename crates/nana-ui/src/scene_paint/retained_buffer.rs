@@ -704,6 +704,52 @@ mod tests {
         );
     }
 
+    /// The gate a family puts in front of an upload: a frame as long as the
+    /// one the buffer holds is only current when every byte of it is.
+    #[test]
+    fn rows_of_the_same_length_are_current_only_when_their_bytes_are() {
+        let mut buffer = rows(POLICY);
+        buffer.extend(numbered(0..12));
+        flush(&mut buffer, Resize::GrowOnly);
+        assert!(buffer.is_current());
+
+        // One word of the last row.
+        buffer.pending_mut()[11][3] = 77;
+        assert_eq!(buffer.len(), 12);
+        assert!(!buffer.is_current());
+        buffer.pending_mut()[11][3] = 3;
+        assert!(buffer.is_current());
+
+        // Rebuilt from nothing to the same length with one other row.
+        buffer.begin_frame();
+        buffer.extend(numbered(0..5));
+        buffer.push([5, 1, 2, 4]);
+        buffer.extend(numbered(6..12));
+        assert_eq!(buffer.len(), 12);
+        assert!(!buffer.is_current());
+        let (flushed, _) = flush(&mut buffer, Resize::GrowOnly);
+        assert!(flushed.wrote > 0);
+
+        // Shorter and longer frames are not current either.
+        buffer.pending_mut().pop();
+        assert!(!buffer.is_current());
+        buffer.extend(numbered(11..13));
+        assert!(!buffer.is_current());
+    }
+
+    /// Growing is not a frame allowed to shrink: room a family reserved in
+    /// its rows stays.
+    #[test]
+    fn a_grow_only_replacement_leaves_the_cpu_copies_their_room() {
+        let mut buffer = rows(POLICY);
+        buffer.pending_mut().reserve(10_000);
+        buffer.extend(numbered(0..100));
+        let (flushed, _) = flush(&mut buffer, Resize::GrowOnly);
+        assert!(flushed.replaced);
+        assert_eq!(buffer.capacity(), 128);
+        assert!(buffer.pending.capacity() >= 10_000);
+    }
+
     /// What replaces a process-wide epoch has to keep its promise: a buffer
     /// built later, as a rebuilt target's is, never repeats a generation an
     /// earlier one was at.
