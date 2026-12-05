@@ -173,6 +173,31 @@ search_input(query)
     .clear_key("settings-search-clear")
 ```
 
+### InlineEdit 与 InlineEditField（view::inline_edit）
+
+`inline_edit(value)` 是点一下就地改名的文字：平时是一行可点的文字，点了换成同样高的输入框，聚焦并全选；Enter 提交，Escape 取消，失焦时改过就提交（`.commit_on_blur(false)` 改成取消）。没改、或清空了而没有 `.allow_empty(true)`，都算取消。`.editing(signal)` 把编辑状态交给你，用来从菜单进入改名。
+
+平时那行文字由你自己画（一个标题、一行列表项的名字），什么时候开始改也由你定时，用 `inline_edit_field(initial)`：它只是编辑的那一半。编辑时挂上它，在 `on_commit` / `on_cancel` 里把它拿掉；结束只报一次。
+
+| 方法 | 说明 |
+| --- | --- |
+| `.accessible_name` / `.placeholder` / `.size` | 输入框的无障碍名、占位文字、密度档 |
+| `.input_style(\|style\| …)` | 挂载前改输入框的 `NodeStyle`：它在行里占的宽度，让比它矮的行不被撑高的外边距 |
+| `.on_change` | 每次输入都收到草稿，给自己保存草稿的调用方 |
+| `.on_commit` / `.on_cancel` | 改完了、取消了 |
+| `.commit_on_blur` / `.allow_empty` | 同 `inline_edit` |
+
+```rust
+use nana_ui::runtime::view::{inline_edit_field, when};
+
+when(move || renaming.get(), move || {
+    inline_edit_field(name.get_untracked())
+        .accessible_name("名称")
+        .on_commit(move |next| { name.set(next); renaming.set(false); })
+        .on_cancel(move || renaming.set(false))
+})
+```
+
 ### DisclosureToggle 与 InlineExpansion（view::disclosure）
 
 `disclosure_toggle(label, open)` 是展开、收起的标题按钮：带 `aria-expanded`，箭头随状态转动。`inline_expansion(label, open, content)` 把它和自动高度的 `collapse` 正文拼在一起。状态由你拥有：回调收到下一个状态，由你写回。

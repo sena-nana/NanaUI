@@ -100,7 +100,8 @@ pub use hot::{
     apply_hot_literals, apply_hot_styles,
 };
 pub use inline_edit::{
-    EditableText, InlineEdit, InlineEditAction, editable_text, inline_edit, resolve_inline_edit,
+    EditableText, InlineEdit, InlineEditAction, InlineEditField, editable_text, inline_edit,
+    inline_edit_field, resolve_inline_edit,
 };
 pub use marks::{
     COMPACT_TARGET, CONTENT_INSET, Callout, GroupBlock, GroupRow, HeadingRow, HeadingTools,

@@ -172,6 +172,31 @@ search_input(query)
     .clear_key("settings-search-clear")
 ```
 
+### InlineEdit and InlineEditField (view::inline_edit)
+
+`inline_edit(value)` is text renamed in place with a click: at rest a clickable line of text, then an input of the same height that takes the focus with everything selected. Enter commits, Escape cancels, and losing the focus commits a changed draft (`.commit_on_blur(false)` cancels it instead). An unchanged draft, or an empty one without `.allow_empty(true)`, cancels. `.editing(signal)` hands you the editing state, to start a rename from a menu.
+
+When you draw the resting text yourself (a heading, a list row's title) and decide when editing starts, use `inline_edit_field(initial)`: it is the editing half alone. Mount it while editing and take it away in `on_commit` / `on_cancel`; the end is reported once.
+
+| Method | Meaning |
+| --- | --- |
+| `.accessible_name` / `.placeholder` / `.size` | The input's accessible name, placeholder and density tier |
+| `.input_style(\|style\| …)` | Edit the input's `NodeStyle` before it mounts: the width it takes in its row, margins that keep a shorter row from growing around it |
+| `.on_change` | Hear each draft as it is typed, for a caller that keeps the draft itself |
+| `.on_commit` / `.on_cancel` | The edit was committed or cancelled |
+| `.commit_on_blur` / `.allow_empty` | As on `inline_edit` |
+
+```rust
+use nana_ui::runtime::view::{inline_edit_field, when};
+
+when(move || renaming.get(), move || {
+    inline_edit_field(name.get_untracked())
+        .accessible_name("Name")
+        .on_commit(move |next| { name.set(next); renaming.set(false); })
+        .on_cancel(move || renaming.set(false))
+})
+```
+
 ### DisclosureToggle and InlineExpansion (view::disclosure)
 
 `disclosure_toggle(label, open)` is the header button that shows and hides something: it carries `aria-expanded` and its chevron turns with the state. `inline_expansion(label, open, content)` pairs it with an auto-height `collapse` body. You own the state: the callback gets the next state and you write it back.

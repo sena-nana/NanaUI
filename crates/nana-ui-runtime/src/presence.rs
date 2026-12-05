@@ -124,6 +124,17 @@ impl PresenceLifecycle {
         }
     }
 
+    /// Start settled hidden, for a node its owner mounted already out of
+    /// paint the way [`Self::hidden_mode`] takes it out (`layout.hidden` for
+    /// [`PresenceHiddenMode::LayoutHidden`], `paint.visibility = Hidden`
+    /// otherwise). Nothing is written or animated until the first
+    /// [`Self::set_shown`], which then plays the enter half from its
+    /// enter-from pose like any reveal from rest.
+    pub fn mounted_hidden(mut self) -> Self {
+        self.phase = PresencePhase::Hidden;
+        self
+    }
+
     /// Configure how the node is hidden once a leave transition settles.
     pub fn hidden_mode(mut self, mode: PresenceHiddenMode) -> Self {
         self.hidden_mode = mode;
@@ -850,6 +861,30 @@ mod tests {
         );
         let settled = run(&mut cx, &mut presence, ms(1000));
         assert_eq!(settled, vec![(ms(700), PresenceSettled::Shown)]);
+    }
+
+    #[test]
+    fn mounted_hidden_starts_at_rest_and_reveals_from_the_enter_pose() {
+        let (mut cx, _, card, _) = card_with_button();
+        cx.update_component(card, |component, _| {
+            std::sync::Arc::make_mut(&mut component.node_style_mut().layout).hidden = true;
+        })
+        .unwrap();
+        cx.advance_animations(ms(100));
+        let mut presence = PresenceLifecycle::new(card, slide())
+            .hidden_mode(PresenceHiddenMode::LayoutHidden)
+            .mounted_hidden();
+        assert!(!presence.shown());
+        assert_eq!(presence.settled(), Some(PresenceSettled::Hidden));
+        assert_eq!(presence.apply_events(&mut cx, &[]).unwrap(), None);
+        assert!(!presence.set_shown(&mut cx, false, ms(100)).unwrap());
+        assert!(layout(&cx, card.stable_id()).hidden);
+
+        assert!(presence.set_shown(&mut cx, true, ms(100)).unwrap());
+        assert!(!layout(&cx, card.stable_id()).hidden);
+        assert_eq!(opacity(&cx, card.stable_id(), ms(100)), 0.0);
+        let settled = run(&mut cx, &mut presence, ms(500));
+        assert_eq!(settled, vec![(ms(300), PresenceSettled::Shown)]);
     }
 
     #[test]

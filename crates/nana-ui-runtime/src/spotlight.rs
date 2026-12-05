@@ -488,6 +488,18 @@ pub struct CalloutPlatePainter {
     pub arrow_half_width: f32,
     /// Height/protrusion of the pointer notch in logical px.
     pub arrow_depth: f32,
+    /// Radius that rounds the notch's tip in logical px (`0.0`: a point).
+    pub arrow_tip_radius: f32,
+    /// Radius that eases the notch into the edge on each side of its base
+    /// in logical px (`0.0`: a corner).
+    pub arrow_neck_radius: f32,
+    /// Whether the notch is taken out of the node's own box, which then
+    /// covers the plate and its notch together: the plate stops
+    /// `arrow_depth` short of the anchor-facing edge and
+    /// [`Self::arrow_offset`] is measured in that box. `false` draws the
+    /// notch beyond the box. Inset, only the drawn outline takes the
+    /// pointer, so the strip beside the notch does not.
+    pub arrow_inset: bool,
     /// Corner radius tier resolved from the active theme.
     pub radius: RadiusTier,
     /// Surface fill semantic color role.
@@ -505,6 +517,9 @@ impl Default for CalloutPlatePainter {
             arrow_offset: f32::default(),
             arrow_half_width: f32::default(),
             arrow_depth: f32::default(),
+            arrow_tip_radius: f32::default(),
+            arrow_neck_radius: f32::default(),
+            arrow_inset: false,
             radius: RadiusTier::Lg,
             surface_role: SemanticColorRole::Surface,
             border_role: SemanticColorRole::BorderSoft,
@@ -528,7 +543,23 @@ impl CalloutPlatePainter {
         }
     }
 
+    /// Round the notch: `tip` at its point, `neck` where it meets the edge.
+    pub fn arrow_rounding(mut self, tip: f32, neck: f32) -> Self {
+        self.arrow_tip_radius = tip.max(0.0);
+        self.arrow_neck_radius = neck.max(0.0);
+        self
+    }
+
+    /// See [`Self::arrow_inset`].
+    pub fn arrow_inset(mut self, inset: bool) -> Self {
+        self.arrow_inset = inset;
+        self
+    }
+
     fn build_plate_path(&self, width: f32, height: f32, radius: f32) -> PaintPath {
+        if self.arrow_inset || self.arrow_tip_radius > 0.0 || self.arrow_neck_radius > 0.0 {
+            return self.build_outline(width, height, radius);
+        }
         let mut plate = PaintPath::new();
         let rect = LayoutBox {
             x: 0.0,
@@ -586,6 +617,87 @@ impl CalloutPlatePainter {
     }
 }
 
+impl CalloutPlatePainter {
+    /// The plate and its notch as one outline, walked clockwise from the
+    /// top-left corner, so the notch's tip and necks can be rounded.
+    fn build_outline(&self, width: f32, height: f32, radius: f32) -> PaintPath {
+        let hw = self.arrow_half_width.max(0.0);
+        let depth = self.arrow_depth.max(0.0);
+        let side = if hw > 0.0 && depth > 0.0 {
+            self.side
+        } else {
+            CalloutSide::None
+        };
+        // The notch leaves from the edge that faces the anchor.
+        let inset = |facing: CalloutSide| {
+            if self.arrow_inset && side == facing {
+                depth
+            } else {
+                0.0
+            }
+        };
+        let (x0, y0) = (inset(CalloutSide::Right), inset(CalloutSide::Bottom));
+        let x1 = (width - inset(CalloutSide::Left)).max(x0);
+        let y1 = (height - inset(CalloutSide::Top)).max(y0);
+        let r = radius.min((x1 - x0) * 0.5).min((y1 - y0) * 0.5).max(0.0);
+        let (tip, neck) = (self.arrow_tip_radius, self.arrow_neck_radius);
+        // Where along its edge the notch sits, clear of both corners; no
+        // notch on an edge too short for one.
+        let along = |from: f32, to: f32| {
+            let (min, max) = (from + r + hw + neck, to - r - hw - neck);
+            (max >= min).then(|| self.arrow_offset.clamp(min, max))
+        };
+
+        let mut outline = PaintPath::new();
+        outline.move_to(x0 + r, y0);
+        if side == CalloutSide::Bottom
+            && let Some(at) = along(x0, x1)
+        {
+            let peak = y0 - depth;
+            outline
+                .line_to(at - hw - neck, y0)
+                .arc_to(at - hw, y0, at, peak, neck)
+                .arc_to(at, peak, at + hw, y0, tip)
+                .arc_to(at + hw, y0, x1 - r, y0, neck);
+        }
+        outline.arc_to(x1, y0, x1, y1 - r, r);
+        if side == CalloutSide::Left
+            && let Some(at) = along(y0, y1)
+        {
+            let peak = x1 + depth;
+            outline
+                .line_to(x1, at - hw - neck)
+                .arc_to(x1, at - hw, peak, at, neck)
+                .arc_to(peak, at, x1, at + hw, tip)
+                .arc_to(x1, at + hw, x1, y1 - r, neck);
+        }
+        outline.arc_to(x1, y1, x0 + r, y1, r);
+        if side == CalloutSide::Top
+            && let Some(at) = along(x0, x1)
+        {
+            let peak = y1 + depth;
+            outline
+                .line_to(at + hw + neck, y1)
+                .arc_to(at + hw, y1, at, peak, neck)
+                .arc_to(at, peak, at - hw, y1, tip)
+                .arc_to(at - hw, y1, x0 + r, y1, neck);
+        }
+        outline.arc_to(x0, y1, x0, y0 + r, r);
+        if side == CalloutSide::Right
+            && let Some(at) = along(y0, y1)
+        {
+            let peak = x0 - depth;
+            outline
+                .line_to(x0, at + hw + neck)
+                .arc_to(x0, at + hw, peak, at, neck)
+                .arc_to(peak, at, x0, at - hw, tip)
+                .arc_to(x0, at - hw, x0, y0 + r, neck);
+        }
+        outline.arc_to(x0, y0, x0 + r, y0, r).close();
+        outline
+    }
+}
+
 impl Painter for CalloutPlatePainter {
     fn paint(&self, cx: &mut PaintContext<'_>) {
         let [w, h] = cx.size();
@@ -602,12 +714,19 @@ impl Painter for CalloutPlatePainter {
         }
     }
 
+    fn hit_painted_outline(&self) -> bool {
+        self.arrow_inset
+    }
+
     fn paint_key(&self) -> u64 {
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
         self.side.hash(&mut hasher);
         self.arrow_offset.to_bits().hash(&mut hasher);
         self.arrow_half_width.to_bits().hash(&mut hasher);
         self.arrow_depth.to_bits().hash(&mut hasher);
+        self.arrow_tip_radius.to_bits().hash(&mut hasher);
+        self.arrow_neck_radius.to_bits().hash(&mut hasher);
+        self.arrow_inset.hash(&mut hasher);
         self.radius.hash(&mut hasher);
         self.surface_role.hash(&mut hasher);
         self.border_role.hash(&mut hasher);
@@ -682,5 +801,39 @@ mod tests {
         assert_eq!(clamped.side, CalloutSide::Bottom);
         assert_eq!(clamped.bounds.x, 10.0);
         assert_eq!(clamped.arrow_offset, 16.0);
+    }
+    #[test]
+    fn an_inset_rounded_notch_stays_inside_the_box_and_leaves_the_strip_beside_it_empty() {
+        let plate = CalloutPlatePainter {
+            side: CalloutSide::Bottom,
+            arrow_offset: 100.0,
+            arrow_half_width: 8.0,
+            arrow_depth: 7.0,
+            ..CalloutPlatePainter::default()
+        }
+        .arrow_rounding(2.0, 2.0)
+        .arrow_inset(true);
+        assert!(plate.hit_painted_outline());
+        let path = plate.build_plate_path(200.0, 87.0, 12.0);
+        // The plate starts below the notch's depth; the notch fills the
+        // strip only around its offset, and its point is rounded off.
+        assert!(path.contains([100.0, 40.0]));
+        assert!(path.contains([100.0, 4.0]));
+        assert!(!path.contains([100.0, 0.2]));
+        assert!(!path.contains([60.0, 4.0]));
+        assert!(path.contains([60.0, 8.0]));
+        assert!(path.contains([100.0, 86.0]));
+
+        // Not inset, the plate keeps the whole box and the notch goes
+        // beyond it.
+        let beyond = plate.arrow_inset(false).build_plate_path(200.0, 80.0, 12.0);
+        assert!(beyond.contains([60.0, 1.0]));
+        assert!(beyond.contains([100.0, -3.0]));
+        assert!(!beyond.contains([60.0, -3.0]));
+
+        // An edge too short for the notch has none.
+        let short = plate.build_plate_path(30.0, 87.0, 12.0);
+        assert!(!short.contains([15.0, 4.0]));
+        assert!(short.contains([15.0, 40.0]));
     }
 }

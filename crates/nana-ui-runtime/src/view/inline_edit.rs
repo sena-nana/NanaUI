@@ -231,7 +231,7 @@ impl InlineEdit {
 #[allow(clippy::too_many_arguments)]
 fn finish_edit(
     editing: super::Signal<bool>,
-    initial: super::Signal<Arc<str>>,
+    initial: &str,
     draft: super::Signal<String>,
     dirty: super::Signal<bool>,
     allow_empty: bool,
@@ -242,12 +242,11 @@ fn finish_edit(
     if !editing.get_untracked() {
         return;
     }
-    let init_val = initial.get_untracked();
     let draft_val = draft.get_untracked();
     let was_dirty = dirty.get_untracked();
     editing.set(false);
     dirty.set(false);
-    match resolve_inline_edit(&init_val, &draft_val, was_dirty, allow_empty, cancelled) {
+    match resolve_inline_edit(initial, &draft_val, was_dirty, allow_empty, cancelled) {
         InlineEditAction::Commit(committed) => {
             if let Some(cb) = on_commit
                 && let Ok(mut f) = cb.lock()
@@ -276,16 +275,218 @@ impl super::prop::FieldWrite<Text, String> for InlineEditTextWrite {
     }
 }
 
+/// What an [`InlineEditField`] calls with each draft as it is typed.
+type DraftHandler = Arc<Mutex<Box<dyn FnMut(String) + Send + 'static>>>;
+
+/// The editing half of [`InlineEdit`] on its own: a [`TextInput`] that
+/// takes the focus with all of its text selected as it mounts, and reports
+/// once how the edit ended. For a caller that draws the resting text itself
+/// (a heading, a list row's title) and decides when editing starts: mount
+/// the field while editing and take it away in [`Self::on_commit`] and
+/// [`Self::on_cancel`].
+///
+/// Enter commits; Escape cancels; losing the focus commits a changed draft
+/// (or cancels it, with [`Self::commit_on_blur`] off). A draft that is
+/// unchanged, or empty without [`Self::allow_empty`], cancels.
+pub struct InlineEditField {
+    initial: Arc<str>,
+    placeholder: PropSource<Arc<str>>,
+    accessible_name: Option<PropSource<Arc<str>>>,
+    size: ControlSize,
+    commit_on_blur: bool,
+    allow_empty: bool,
+    input_style: Option<Box<dyn FnOnce(&mut NodeStyle) + 'static>>,
+    /// The owning [`InlineEdit`]'s editing state; a field on its own keeps
+    /// one, to report the end of the edit once.
+    editing: Option<super::Signal<bool>>,
+    on_change: Option<DraftHandler>,
+    on_commit: Option<Arc<Mutex<Box<dyn FnMut(String) + Send + 'static>>>>,
+    on_cancel: Option<Arc<Mutex<Box<dyn FnMut() + Send + 'static>>>>,
+}
+
+/// Create an [`InlineEditField`] that starts from `initial`.
+pub fn inline_edit_field(initial: impl Into<Arc<str>>) -> InlineEditField {
+    InlineEditField {
+        initial: initial.into(),
+        placeholder: PropSource::Const(Arc::from("")),
+        accessible_name: None,
+        size: ControlSize::Small,
+        commit_on_blur: true,
+        allow_empty: false,
+        input_style: None,
+        editing: None,
+        on_change: None,
+        on_commit: None,
+        on_cancel: None,
+    }
+}
+
+impl InlineEditField {
+    pub fn placeholder(mut self, placeholder: impl IntoProp<Arc<str>>) -> Self {
+        self.placeholder = placeholder.into_source();
+        self
+    }
+
+    pub fn accessible_name(mut self, name: impl IntoProp<Arc<str>>) -> Self {
+        self.accessible_name = Some(name.into_source());
+        self
+    }
+
+    pub fn size(mut self, size: ControlSize) -> Self {
+        self.size = size;
+        self
+    }
+
+    /// See [`InlineEdit::commit_on_blur`].
+    pub fn commit_on_blur(mut self, commit: bool) -> Self {
+        self.commit_on_blur = commit;
+        self
+    }
+
+    /// See [`InlineEdit::allow_empty`].
+    pub fn allow_empty(mut self, allow: bool) -> Self {
+        self.allow_empty = allow;
+        self
+    }
+
+    /// Edit the input's style before it mounts: the width it takes in its
+    /// row, margins that keep a shorter row from growing around it.
+    pub fn input_style(mut self, style: impl FnOnce(&mut NodeStyle) + 'static) -> Self {
+        self.input_style = Some(Box::new(style));
+        self
+    }
+
+    /// Hear each draft as it is typed, for a caller that keeps the draft
+    /// itself.
+    pub fn on_change(mut self, handler: impl FnMut(String) + Send + 'static) -> Self {
+        self.on_change = Some(Arc::new(Mutex::new(Box::new(handler))));
+        self
+    }
+
+    pub fn on_commit(mut self, handler: impl FnMut(String) + Send + 'static) -> Self {
+        self.on_commit = Some(Arc::new(Mutex::new(Box::new(handler))));
+        self
+    }
+
+    pub fn on_cancel(mut self, handler: impl FnMut() + Send + 'static) -> Self {
+        self.on_cancel = Some(Arc::new(Mutex::new(Box::new(handler))));
+        self
+    }
+}
+
+impl IntoView for InlineEditField {
+    fn build(self, vb: &mut ViewBuilder<'_, '_, '_>) {
+        let initial = self.initial;
+        let editing = self.editing.unwrap_or_else(|| signal(true));
+        let draft = signal(initial.to_string());
+        let dirty = signal(false);
+        let allow_empty = self.allow_empty;
+        let commit_on_blur = self.commit_on_blur;
+        let placeholder = self.placeholder;
+        let on_change = self.on_change;
+        let on_commit = self.on_commit;
+        let on_cancel = self.on_cancel;
+
+        let input_ref: NodeRef = node_ref();
+        let esc_initial = Arc::clone(&initial);
+        let esc_commit = on_commit.clone();
+        let esc_cancel = on_cancel.clone();
+        on_mount(move |cx| {
+            let Some(id) = input_ref.get_untracked() else {
+                return;
+            };
+            if let Some(doc) = cx.world().document_of(id) {
+                let _ = cx.focus_node(doc, id);
+                let _ = cx.select_all_focused_text(doc);
+            }
+            let entity = Entity::<TextInput>::from_stable_id(id);
+            let _ = cx.on_key(entity, move |key| {
+                if key.state == nana_ui_input::KeyState::Pressed
+                    && key.logical.0.as_ref() == "Escape"
+                {
+                    finish_edit(
+                        editing,
+                        &esc_initial,
+                        draft,
+                        dirty,
+                        allow_empty,
+                        true,
+                        &esc_commit,
+                        &esc_cancel,
+                    );
+                    return true;
+                }
+                false
+            });
+        });
+
+        let change_initial = Arc::clone(&initial);
+        let submit_initial = Arc::clone(&initial);
+        let blur_initial = initial;
+        let submit_commit = on_commit.clone();
+        let submit_cancel = on_cancel.clone();
+
+        let mut input = TextInput::new(draft.get_untracked()).size(self.size);
+        if let Some(style) = self.input_style {
+            style(&mut input.style);
+        }
+        let mut field = widget(input)
+            .node_ref(input_ref)
+            .value(draft)
+            .placeholder(move || placeholder.get())
+            .on(move |changed: &TextChanged| {
+                let next = changed.value.as_str().to_owned();
+                let moved = draft.get_untracked() != next;
+                dirty.set(next.as_str() != change_initial.as_ref());
+                draft.set(next.clone());
+                if moved
+                    && let Some(cb) = &on_change
+                    && let Ok(mut f) = cb.lock()
+                {
+                    f(next);
+                }
+            })
+            .on(move |submitted: &TextSubmitted| {
+                draft.set(submitted.value.clone());
+                dirty.set(submitted.value.as_str() != submit_initial.as_ref());
+                finish_edit(
+                    editing,
+                    &submit_initial,
+                    draft,
+                    dirty,
+                    allow_empty,
+                    false,
+                    &submit_commit,
+                    &submit_cancel,
+                );
+            })
+            .on(move |focus: &FocusWithinChanged| {
+                if !focus.focused {
+                    finish_edit(
+                        editing,
+                        &blur_initial,
+                        draft,
+                        dirty,
+                        allow_empty,
+                        !commit_on_blur,
+                        &on_commit,
+                        &on_cancel,
+                    );
+                }
+            });
+        if let Some(name) = self.accessible_name {
+            field = field.label(move || Some(name.get()));
+        }
+        field.build(vb);
+    }
+}
+
 impl IntoView for InlineEdit {
     fn build(self, vb: &mut ViewBuilder<'_, '_, '_>) {
         let value = Arc::new(Mutex::new(self.value));
         let placeholder = Arc::new(Mutex::new(self.placeholder));
         let disabled = Arc::new(Mutex::new(self.disabled));
         let editing = self.editing.unwrap_or_else(|| signal(false));
-        let initial_value = super::untrack(|| value.lock().unwrap().get());
-        let initial_snapshot = signal::<Arc<str>>(Arc::clone(&initial_value));
-        let draft = signal(initial_value.to_string());
-        let dirty = signal(false);
         let size = self.size;
         let commit_on_blur = self.commit_on_blur;
         let allow_empty = self.allow_empty;
@@ -297,7 +498,6 @@ impl IntoView for InlineEdit {
         let placeholder_display = Arc::clone(&placeholder);
         let disabled_display = Arc::clone(&disabled);
         let display_branch = move || {
-            let value_click = Arc::clone(&value_display);
             let value_text = Arc::clone(&value_display);
             let placeholder_text = Arc::clone(&placeholder_display);
             let disabled_click = Arc::clone(&disabled_display);
@@ -317,10 +517,6 @@ impl IntoView for InlineEdit {
                     if super::untrack(|| disabled_click.lock().unwrap().get()) {
                         return;
                     }
-                    let current = super::untrack(|| value_click.lock().unwrap().get());
-                    initial_snapshot.set(Arc::clone(&current));
-                    draft.set(current.to_string());
-                    dirty.set(false);
                     editing.set(true);
                 })
                 .children(
@@ -336,86 +532,22 @@ impl IntoView for InlineEdit {
         };
 
         let placeholder_edit = Arc::clone(&placeholder);
+        let value_edit = Arc::clone(&value);
         let edit_branch = move || {
-            let input_ref: NodeRef = node_ref();
-            let esc_commit = on_commit.clone();
-            let esc_cancel = on_cancel.clone();
             let placeholder_input = Arc::clone(&placeholder_edit);
-            on_mount(move |cx| {
-                let Some(id) = input_ref.get_untracked() else {
-                    return;
-                };
-                if let Some(doc) = cx.world().document_of(id) {
-                    let _ = cx.focus_node(doc, id);
-                    let _ = cx.select_all_focused_text(doc);
-                }
-                let entity = Entity::<TextInput>::from_stable_id(id);
-                let _ = cx.on_key(entity, move |key| {
-                    if key.state == nana_ui_input::KeyState::Pressed
-                        && key.logical.0.as_ref() == "Escape"
-                    {
-                        finish_edit(
-                            editing,
-                            initial_snapshot,
-                            draft,
-                            dirty,
-                            allow_empty,
-                            true,
-                            &esc_commit,
-                            &esc_cancel,
-                        );
-                        return true;
-                    }
-                    false
-                });
-            });
-
-            let submit_commit = on_commit.clone();
-            let submit_cancel = on_cancel.clone();
-            let blur_commit = on_commit.clone();
-            let blur_cancel = on_cancel.clone();
-
-            widget(TextInput::new(draft.get_untracked()).size(size))
-                .node_ref(input_ref)
-                .value(draft)
-                .placeholder(move || placeholder_input.lock().unwrap().get())
-                .on(move |changed: &TextChanged| {
-                    let next = changed.value.as_str().to_owned();
-                    let changed_from_initial =
-                        next.as_str() != initial_snapshot.get_untracked().as_ref();
-                    draft.set(next);
-                    dirty.set(changed_from_initial);
-                })
-                .on(move |submitted: &TextSubmitted| {
-                    draft.set(submitted.value.clone());
-                    let changed_from_initial =
-                        submitted.value.as_str() != initial_snapshot.get_untracked().as_ref();
-                    dirty.set(changed_from_initial);
-                    finish_edit(
-                        editing,
-                        initial_snapshot,
-                        draft,
-                        dirty,
-                        allow_empty,
-                        false,
-                        &submit_commit,
-                        &submit_cancel,
-                    );
-                })
-                .on(move |focus: &FocusWithinChanged| {
-                    if !focus.focused {
-                        finish_edit(
-                            editing,
-                            initial_snapshot,
-                            draft,
-                            dirty,
-                            allow_empty,
-                            !commit_on_blur,
-                            &blur_commit,
-                            &blur_cancel,
-                        );
-                    }
-                })
+            InlineEditField {
+                initial: super::untrack(|| value_edit.lock().unwrap().get()),
+                placeholder: (move || placeholder_input.lock().unwrap().get()).into_source(),
+                accessible_name: None,
+                size,
+                commit_on_blur,
+                allow_empty,
+                input_style: None,
+                editing: Some(editing),
+                on_change: None,
+                on_commit: on_commit.clone(),
+                on_cancel: on_cancel.clone(),
+            }
         };
 
         when(move || editing.get(), edit_branch)
@@ -454,5 +586,62 @@ mod tests {
             resolve_inline_edit("Model", "Hero", true, false, false),
             InlineEditAction::Commit("Hero".into())
         );
+    }
+    #[test]
+    fn a_field_on_its_own_takes_the_focus_and_reports_the_end_once() {
+        use crate::view::controls::{button, column};
+        use crate::{AppContext, DocumentId, LayoutViewport};
+
+        let document = DocumentId::new(1).unwrap();
+        let mut cx = AppContext::new();
+        let drafts = Arc::new(Mutex::new(Vec::<String>::new()));
+        let ended = Arc::new(Mutex::new(Vec::<Option<String>>::new()));
+        let outside = node_ref();
+        let (heard, committed, cancelled) =
+            (Arc::clone(&drafts), Arc::clone(&ended), Arc::clone(&ended));
+        let _view = cx
+            .mount_view_root(document, move || {
+                let heard = Arc::clone(&heard);
+                let committed = Arc::clone(&committed);
+                let cancelled = Arc::clone(&cancelled);
+                column().children((
+                    inline_edit_field("Model")
+                        .accessible_name("Name")
+                        .on_change(move |draft| heard.lock().unwrap().push(draft))
+                        .on_commit(move |name| committed.lock().unwrap().push(Some(name)))
+                        .on_cancel(move || cancelled.lock().unwrap().push(None))
+                        .into_any(),
+                    button("Outside").node_ref(outside).into_any(),
+                ))
+            })
+            .unwrap();
+        cx.flush_reactive().unwrap();
+        cx.layout_document(document, LayoutViewport::new(320.0, 120.0))
+            .unwrap();
+
+        let focused = cx.world().focused(document).expect("the field has focus");
+        let input = Entity::<TextInput>::from_stable_id(focused);
+        assert_eq!(
+            cx.world()
+                .project_accessibility(document)
+                .iter()
+                .find(|node| node.id == focused)
+                .and_then(|node| node.label.clone())
+                .as_deref(),
+            Some("Name")
+        );
+        // The whole name is selected, so typing replaces it.
+        cx.replace_text_input_selection(input, "Hero").unwrap();
+        cx.flush_reactive().unwrap();
+        assert_eq!(*drafts.lock().unwrap(), vec!["Hero".to_owned()]);
+        assert!(ended.lock().unwrap().is_empty());
+
+        // Blurring a changed draft commits it, once.
+        cx.focus_node(document, outside.get_untracked().unwrap())
+            .unwrap();
+        cx.flush_reactive().unwrap();
+        cx.clear_focus(document).unwrap();
+        cx.flush_reactive().unwrap();
+        assert_eq!(*ended.lock().unwrap(), vec![Some("Hero".to_owned())]);
     }
 }
