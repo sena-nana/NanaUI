@@ -14,6 +14,29 @@ use std::sync::atomic::Ordering;
 use nana_ui_runtime::{Button, DocumentId, Entity, LayoutViewport, MeasureTextShaper, Stack, Text};
 use nana_ui_scene::RuntimeDocument;
 
+/// The bytes held more after one `window` of churn; after a second, if the
+/// first held `limit` or more, and then the lesser of the two.
+///
+/// A table that keeps something for every node removed grows in every
+/// window. The hit index's hash table grows in one. Churn fills it with
+/// tombstones, and the first time clearing them finds it over half full it
+/// moves to twice the buckets, 88 KB here, and stays under half full from
+/// then on. Its hasher is seeded at random, so which window that falls in
+/// differs from run to run: 300 settling rounds in place of 100 still left
+/// it to the measured window one run in six.
+fn held_after(limit: isize, mut window: impl FnMut()) -> isize {
+    let mut least = isize::MAX;
+    for _ in 0..2 {
+        let before = LIVE.load(Ordering::Relaxed);
+        window();
+        least = least.min(LIVE.load(Ordering::Relaxed) - before);
+        if least < limit {
+            break;
+        }
+    }
+    least
+}
+
 fn frame(runtime: &mut RuntimeDocument) {
     let viewport = LayoutViewport::new(400.0, 600.0);
     for _ in 0..2 {
@@ -70,23 +93,27 @@ fn rows_coming_and_going_leave_nothing_behind() {
     for _ in 0..100 {
         come_and_go(&mut runtime, column);
     }
-    let settled = LIVE.load(Ordering::Relaxed);
     let nodes = runtime.context().world().len();
 
-    // Eighteen thousand more nodes created and removed.
+    // Eighteen thousand more nodes created and removed, a window.
     const CYCLES: isize = 600;
-    for _ in 0..CYCLES {
-        come_and_go(&mut runtime, column);
-    }
-    assert_eq!(runtime.context().world().len(), nodes);
-    let grown = LIVE.load(Ordering::Relaxed) - settled;
-    // What is left to grow is the directory of pages of each table indexed
-    // by id: eight bytes per sixty-four ids between the oldest node alive
-    // and the newest, under two bytes a node over all of them. A table
-    // that keeps anything per removed node keeps eight bytes or more.
+    // What is left to grow is the directory of each table indexed by id: a
+    // page pointer and a word of used bits per sixty-four ids between the
+    // oldest node alive and the newest, in two vectors that double. Over all
+    // the tables that is about four bytes a node, in lumps: 61, 72, 78, 66,
+    // 45, 111, 0 and 131 KB over eight windows in a row, the same every run.
+    // A table that keeps anything per removed node adds eight bytes a node
+    // or more to every one of them.
     let created = CYCLES * 30;
+    let limit = created * 6;
+    let grown = held_after(limit, || {
+        for _ in 0..CYCLES {
+            come_and_go(&mut runtime, column);
+        }
+    });
+    assert_eq!(runtime.context().world().len(), nodes);
     assert!(
-        grown < created * 4,
+        grown < limit,
         "{grown} bytes more are held after {created} nodes came and went: {} a node",
         grown / created
     );
@@ -242,18 +269,19 @@ fn grouped_escaped_and_queried_rows_leave_nothing_behind() {
     for _ in 0..40 {
         cycle(&mut runtime);
     }
-    let settled = LIVE.load(Ordering::Relaxed);
     let nodes = runtime.context().world().len();
 
     const CYCLES: isize = 200;
-    for _ in 0..CYCLES {
-        cycle(&mut runtime);
-    }
-    assert_eq!(runtime.context().world().len(), nodes);
-    let grown = LIVE.load(Ordering::Relaxed) - settled;
     let created = CYCLES * 32;
+    let limit = created * 6;
+    let grown = held_after(limit, || {
+        for _ in 0..CYCLES {
+            cycle(&mut runtime);
+        }
+    });
+    assert_eq!(runtime.context().world().len(), nodes);
     assert!(
-        grown < created * 6,
+        grown < limit,
         "{grown} bytes more are held after {created} grouped/escaped nodes came and went: {} a node",
         grown / created
     );
