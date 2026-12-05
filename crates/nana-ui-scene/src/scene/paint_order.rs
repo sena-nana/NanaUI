@@ -26,10 +26,13 @@ fn is_stacking_group(nodes: &SceneNodes, node: &ExtractedNode) -> bool {
     // `OverlayMount::NearestModal`.
     node.custom_paint.is_some()
         || is_opacity_group(nodes, node)
-        || node
-            .widget_paint
-            .as_deref()
-            .is_some_and(|w| w.modal_frame.is_some())
+        || super::traits::shadow(
+            node,
+            SceneTraits::STACKING_BOUNDARY,
+            node.widget_paint
+                .as_deref()
+                .is_some_and(|w| w.modal_frame.is_some()),
+        )
         || (has_extracted_child(nodes, node)
             && (node.source_style.layout.creates_paint_stacking_context()
                 // Its bars paint over everything it holds: see
@@ -97,10 +100,7 @@ fn visual_node_z_and_stops(nodes: &SceneNodes, vn: VisualNode) -> (i32, bool) {
                     nana_ui_runtime::scene_contract::VisualParent::Node(_)
                     | nana_ui_runtime::scene_contract::VisualParent::Overlay(_),
                 ) => (node.z_index, false),
-                None => (
-                    node.z_index,
-                    node.source_style.layout.position == nana_ui_core::PositionSpec::Fixed,
-                ),
+                None => (node.z_index, super::traits::is_fixed(node)),
             }
         }
     }

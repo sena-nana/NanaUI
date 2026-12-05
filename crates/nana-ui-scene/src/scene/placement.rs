@@ -127,10 +127,15 @@ pub(super) fn offset_rect(rect: SceneRect, [x, y]: [f32; 2]) -> SceneRect {
 
 /// Whether `node`'s record -- its component geometry and so its primitives
 /// -- is on the page rather than in its own coordinates.
+#[track_caller]
 pub(super) fn record_on_page(node: &ExtractedNode) -> bool {
-    node.widget_paint
-        .as_deref()
-        .is_some_and(|w| w.geometry_on_page)
+    super::traits::shadow(
+        node,
+        super::SceneTraits::ON_PAGE,
+        node.widget_paint
+            .as_deref()
+            .is_some_and(|w| w.geometry_on_page),
+    )
 }
 
 /// Uncached `placed_origin` respecting `placement_live`: returns the

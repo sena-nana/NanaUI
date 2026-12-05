@@ -515,7 +515,7 @@ impl UiScene {
         let precomputed = Some((node_index, placed_origins));
 
         for (idx, &node) in nodes_by_idx.iter().enumerate() {
-            let fixed = node.source_style.layout.position == nana_ui_core::PositionSpec::Fixed;
+            let fixed = super::traits::is_fixed(node);
             let visual_parent = effective_visual_parent(&self.nodes, node);
             let parent_idx = node.parent.and_then(|id| node_index.get(&id).copied());
             let parent_node = parent_idx.map(|pi| nodes_by_idx[pi]);
@@ -525,7 +525,11 @@ impl UiScene {
                 && !fixed
                 && visual_parent.is_none()
                 && !is_triggered_menu(pnode)
-                && clip_link(node) == Some(pnode.id)
+                && !super::traits::shadow(
+                    node,
+                    SceneTraits::ESCAPES_CLIP,
+                    clip_link(node) != Some(pnode.id),
+                )
                 && !is_workspace_resize_handle(node)
                 && let Some(handed) = handed_down[pi].as_ref()
             {
@@ -550,7 +554,11 @@ impl UiScene {
             let child_follows = if fixed {
                 clip_link(node).is_none()
             } else {
-                clip_link(node) == node.parent
+                !super::traits::shadow(
+                    node,
+                    SceneTraits::ESCAPES_CLIP,
+                    clip_link(node) != node.parent,
+                )
             };
             if visual_parent.is_none() && !is_triggered_menu(node) {
                 if !(node_dependent && !fixed) {

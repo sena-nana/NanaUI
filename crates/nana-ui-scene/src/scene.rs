@@ -55,6 +55,8 @@ mod retained;
 mod slots;
 mod text_effects;
 mod text_primitives;
+mod traits;
+use traits::SceneTraits;
 mod visual_quads;
 
 use ancestors::*;
@@ -593,6 +595,10 @@ pub(super) struct SceneNodes {
     /// dest group for as long as a filter track applies, whatever its
     /// logical filter, and its group takes the sampled filter.
     filter_motion: NodeSet,
+    /// The classification of each record that has any ([`SceneTraits`]);
+    /// most have none and are not listed. Written with `retained`, by
+    /// [`Self::insert`], [`Self::remove`] and [`Self::classify`].
+    traits: NodeMap<SceneTraits>,
 }
 
 impl std::ops::Deref for SceneNodes {
@@ -603,19 +609,60 @@ impl std::ops::Deref for SceneNodes {
     }
 }
 
-impl std::ops::DerefMut for SceneNodes {
-    fn deref_mut(&mut self) -> &mut Self::Target {
-        &mut self.retained
+/// The writes of a record. There is no `DerefMut`: each of these leaves
+/// `traits` the classification of what `retained` holds.
+impl SceneNodes {
+    pub(super) fn insert(
+        &mut self,
+        id: StableNodeId,
+        node: Arc<ExtractedNode>,
+    ) -> Option<Arc<ExtractedNode>> {
+        self.note_traits(id, SceneTraits::of(&node));
+        self.retained.insert(id, node)
+    }
+
+    pub(super) fn remove(&mut self, id: &StableNodeId) -> Option<Arc<ExtractedNode>> {
+        self.note_traits(*id, SceneTraits::default());
+        self.retained.remove(id)
+    }
+
+    /// The record of `id` to write in place. [`Self::classify`] follows a
+    /// write of anything [`SceneTraits::of`] reads.
+    pub(super) fn get_mut(&mut self, id: &StableNodeId) -> Option<&mut Arc<ExtractedNode>> {
+        self.retained.get_mut(id)
+    }
+
+    /// Classify the record of `id` again, written in place.
+    pub(super) fn classify(&mut self, id: StableNodeId) {
+        if let Some(node) = self.retained.get(&id) {
+            let traits = SceneTraits::of(node);
+            self.note_traits(id, traits);
+        }
+    }
+
+    fn note_traits(&mut self, id: StableNodeId, traits: SceneTraits) {
+        if !traits.is_empty() {
+            self.traits.insert(id, traits);
+        } else if !self.traits.is_empty() {
+            self.traits.remove(&id);
+        }
+    }
+
+    /// What is kept as the classification of `id`'s record.
+    #[cfg(any(test, debug_assertions))]
+    fn traits(&self, id: StableNodeId) -> SceneTraits {
+        self.traits.get(&id).copied().unwrap_or_default()
     }
 }
 
 #[cfg(test)]
 impl FromIterator<(StableNodeId, Arc<ExtractedNode>)> for SceneNodes {
     fn from_iter<T: IntoIterator<Item = (StableNodeId, Arc<ExtractedNode>)>>(iter: T) -> Self {
-        Self {
-            retained: iter.into_iter().collect(),
-            ..Self::default()
+        let mut nodes = Self::default();
+        for (id, node) in iter {
+            nodes.insert(id, node);
         }
+        nodes
     }
 }
 

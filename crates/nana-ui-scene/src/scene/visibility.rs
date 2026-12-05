@@ -831,7 +831,7 @@ impl VisibilityIndex {
                 .or_insert(NodeSlots::One(offset, id));
             let scroll_parent = |id| {
                 scene.nodes.get(&id).and_then(|node| {
-                    (node.source_style.layout.position != nana_ui_core::PositionSpec::Fixed)
+                    (!super::traits::is_fixed(node))
                         .then_some(node.parent)
                         .flatten()
                 })

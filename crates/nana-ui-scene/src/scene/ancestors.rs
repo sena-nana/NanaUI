@@ -59,7 +59,7 @@ pub(super) fn node_scene_transform(
 impl UiScene {
     pub(super) fn ancestor_state_mut(&mut self, node: &ExtractedNode) -> AncestorState {
         if self.rebuild_scratch.active {
-            let fixed = node.source_style.layout.position == nana_ui_core::PositionSpec::Fixed;
+            let fixed = super::traits::is_fixed(node);
             let visual_parent = effective_visual_parent(&self.nodes, node);
             if let Some(parent) = node.parent
                 && !fixed
@@ -68,7 +68,11 @@ impl UiScene {
                     .nodes
                     .get(&parent)
                     .is_some_and(|parent_node| !is_triggered_menu(parent_node))
-                && clip_link(node) == Some(parent)
+                && !super::traits::shadow(
+                    node,
+                    SceneTraits::ESCAPES_CLIP,
+                    clip_link(node) != Some(parent),
+                )
                 && !is_workspace_resize_handle(node)
                 && let Some(state) = self.handed_down_mut(parent)
             {
@@ -91,12 +95,8 @@ impl UiScene {
             }
             return state;
         }
-        self.compute_ancestor_state(
-            node,
-            false,
-            node.source_style.layout.position == nana_ui_core::PositionSpec::Fixed,
-        )
-        .0
+        self.compute_ancestor_state(node, false, super::traits::is_fixed(node))
+            .0
     }
 
     pub(super) fn draw_ancestor_state(&self, node: &ExtractedNode) -> AncestorState {
@@ -104,7 +104,7 @@ impl UiScene {
             .draw_parent_state(node.id)
             .cloned()
             .unwrap_or_else(|| {
-                let fixed = node.source_style.layout.position == nana_ui_core::PositionSpec::Fixed;
+                let fixed = super::traits::is_fixed(node);
                 self.compute_ancestor_state(node, true, fixed).0
             })
     }
@@ -232,9 +232,7 @@ impl UiScene {
         } else {
             ancestors
                 .iter()
-                .rposition(|ancestor| {
-                    ancestor.source_style.layout.position == nana_ui_core::PositionSpec::Fixed
-                })
+                .rposition(|ancestor| super::traits::is_fixed(ancestor))
                 .unwrap_or(0)
         };
         // The items a triggered menu places hang with its surface: their
@@ -242,9 +240,10 @@ impl UiScene {
         let fixed_root = if fixed {
             node
         } else {
-            ancestors.get(geometry_start).copied().filter(|ancestor| {
-                ancestor.source_style.layout.position == nana_ui_core::PositionSpec::Fixed
-            })
+            ancestors
+                .get(geometry_start)
+                .copied()
+                .filter(|ancestor| super::traits::is_fixed(ancestor))
         };
         let transform = match fixed_root {
             Some(root) if visual => {
@@ -445,11 +444,12 @@ impl UiScene {
                 transform,
             ));
         }
-        if let Some(modal) = ancestor
+        let modal = ancestor
             .widget_paint
             .as_deref()
-            .and_then(|w| w.modal_frame.as_ref())
-        {
+            .and_then(|w| w.modal_frame.as_ref());
+        super::traits::shadow(ancestor, SceneTraits::CLIPS_PER_CHILD, modal.is_some());
+        if let Some(modal) = modal {
             node_dependent = true;
             let surface = offset_rect(scene_rect(modal.surface), geometry_origin);
             let focus_inset = if node.is_some_and(|node| node.focused) {
@@ -555,11 +555,15 @@ impl UiScene {
             if effective_visual_parent(&self.nodes, node).is_some() || is_triggered_menu(node) {
                 break None;
             }
-            let fixed = node.source_style.layout.position == nana_ui_core::PositionSpec::Fixed;
+            let fixed = super::traits::is_fixed(node);
             let follows = if fixed {
                 clip_link(node).is_none()
             } else {
-                clip_link(node) == node.parent
+                !super::traits::shadow(
+                    node,
+                    SceneTraits::ESCAPES_CLIP,
+                    clip_link(node) != node.parent,
+                )
             };
             if !follows {
                 let state = self.handed_down_non_following(node, visual, None);
@@ -580,7 +584,7 @@ impl UiScene {
             }
         };
         for ancestor in chain.into_iter().rev() {
-            let fixed = ancestor.source_style.layout.position == nana_ui_core::PositionSpec::Fixed;
+            let fixed = super::traits::is_fixed(ancestor);
             let placed_origin =
                 super::placement::placed_origin_live(&self.nodes, self.placement_live, ancestor);
             handed = handed.and_then(|parent_state| {
@@ -732,10 +736,15 @@ impl UiScene {
     }
 }
 
+#[track_caller]
 pub(super) fn is_workspace_resize_handle(node: &ExtractedNode) -> bool {
-    matches!(
-        node.kind.as_ref(),
-        NodeKind::Element { tag } if tag == "workspace-resize-handle"
+    super::traits::shadow(
+        node,
+        SceneTraits::DROPS_PARENT_CLIP,
+        matches!(
+            node.kind.as_ref(),
+            NodeKind::Element { tag } if tag == "workspace-resize-handle"
+        ),
     )
 }
 
@@ -875,7 +884,7 @@ pub(super) fn ancestor_ids(
 pub(super) fn clip_link(node: &ExtractedNode) -> Option<StableNodeId> {
     match node.extracted_layout {
         Some(layout) => layout.clip_parent,
-        None if node.source_style.layout.position == nana_ui_core::PositionSpec::Fixed => None,
+        None if super::traits::is_fixed(node) => None,
         None => node.parent,
     }
 }

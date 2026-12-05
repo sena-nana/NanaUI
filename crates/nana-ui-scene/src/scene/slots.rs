@@ -90,14 +90,19 @@ pub(super) fn is_triggered_overlay_surface(id: PrimitiveId) -> bool {
 /// the items it places, and move them about the surface's pivot
 /// ([`UiScene::hanging_transform`]); the trigger and its trigger content keep
 /// their logical opacity and transform.
+#[track_caller]
 pub(super) fn is_triggered_menu(node: &ExtractedNode) -> bool {
-    node.widget_paint
-        .as_deref()
-        .and_then(|w| w.floating_overlay.as_ref())
-        .is_some_and(|overlay| {
-            overlay.kind
-                == nana_ui_runtime::scene_contract::WidgetFloatingOverlayKind::TriggeredSurface
-        })
+    super::traits::shadow(
+        node,
+        SceneTraits::SPLITS_CHILDREN,
+        node.widget_paint
+            .as_deref()
+            .and_then(|w| w.floating_overlay.as_ref())
+            .is_some_and(|overlay| {
+                overlay.kind
+                    == nana_ui_runtime::scene_contract::WidgetFloatingOverlayKind::TriggeredSurface
+            }),
+    )
 }
 
 /// Whether `child` draws the trigger of the triggered menu `menu`.
@@ -143,9 +148,13 @@ pub(super) fn primitive_visual_node(nodes: &SceneNodes, primitive: &ScenePrimiti
 }
 
 fn is_modal_frame_node(node: &ExtractedNode) -> bool {
-    node.widget_paint
-        .as_deref()
-        .is_some_and(|w| w.modal_frame.is_some())
+    super::traits::shadow(
+        node,
+        SceneTraits::STACKING_BOUNDARY,
+        node.widget_paint
+            .as_deref()
+            .is_some_and(|w| w.modal_frame.is_some()),
+    )
 }
 
 fn resolve_scene_overlay_mount(

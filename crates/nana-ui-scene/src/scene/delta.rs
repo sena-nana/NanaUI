@@ -63,6 +63,13 @@ impl UiScene {
         let removals: Vec<StableNodeId> = removals.into_iter().collect();
         let moved: Vec<ExtractedMove> = moved.into_iter().collect();
         let extracted: Vec<ExtractedNode> = extracted.into_iter().collect();
+        #[cfg(debug_assertions)]
+        let written: Vec<StableNodeId> = removals
+            .iter()
+            .copied()
+            .chain(moved.iter().map(|moved| moved.id))
+            .chain(extracted.iter().map(|node| node.id))
+            .collect();
 
         // Capture conservative pre-mutation expanded world AABBs before any
         // node or primitive is modified or removed.
@@ -318,6 +325,9 @@ impl UiScene {
                     self.unfollowing.insert(id);
                 }
             }
+            // Its result names its clip parent, which its classification
+            // reads.
+            self.nodes.classify(id);
             self.placement_live = true;
             placement_changed = true;
             projection_changed = true;
@@ -476,7 +486,7 @@ impl UiScene {
             if scroll_changed {
                 inherited_roots.insert(node.id);
                 let old = self.nodes.get(&node.id).expect("scrolling retained node");
-                let fixed = old.source_style.layout.position == nana_ui_core::PositionSpec::Fixed;
+                let fixed = super::traits::is_fixed(old);
                 let (parent, _, _, ctx_3d) = self.compute_ancestor_state(old, false, fixed).0;
                 let transform = parent.then(node_scene_transform(
                     &old.source_style.layout,
@@ -647,7 +657,7 @@ impl UiScene {
                 .iter()
                 .map(|(&id, &[dx, dy])| {
                     let mut cursor = self.nodes.get(&id).and_then(|node| {
-                        (node.source_style.layout.position != nana_ui_core::PositionSpec::Fixed)
+                        (!super::traits::is_fixed(node))
                             .then_some(node.parent)
                             .flatten()
                     });
@@ -658,7 +668,7 @@ impl UiScene {
                             break;
                         }
                         cursor = self.nodes.get(&at).and_then(|node| {
-                            (node.source_style.layout.position != nana_ui_core::PositionSpec::Fixed)
+                            (!super::traits::is_fixed(node))
                                 .then_some(node.parent)
                                 .flatten()
                         });
@@ -674,8 +684,7 @@ impl UiScene {
                         .nodes
                         .get(&id)
                         .map_or(AffineTransform::IDENTITY, |node| {
-                            let fixed = node.source_style.layout.position
-                                == nana_ui_core::PositionSpec::Fixed;
+                            let fixed = super::traits::is_fixed(node);
                             self.compute_ancestor_state(node, true, fixed).0.0
                         });
                     if inherited.is_projective() {
@@ -705,7 +714,7 @@ impl UiScene {
                     let style = &node.source_style.layout;
                     cursor = if style.overflow_x.clips()
                         || style.overflow_y.clips()
-                        || style.position == nana_ui_core::PositionSpec::Fixed
+                        || super::traits::is_fixed(node)
                     {
                         None
                     } else {
@@ -989,6 +998,8 @@ impl UiScene {
         }
         #[cfg(debug_assertions)]
         self.audit_retained_projection();
+        #[cfg(debug_assertions)]
+        self.check_scene_traits(&written);
         // The counter is what lets `opacity_groups` answer without touching the
         // node map, so a path that edits it without maintaining the counter
         // would drop isolation groups from paint and show nothing else. There
@@ -1098,11 +1109,12 @@ pub(super) enum InheritedComponentClip {
 }
 
 fn inherited_component_clip(node: &ExtractedNode) -> Option<InheritedComponentClip> {
-    if let Some(modal) = node
+    let modal = node
         .widget_paint
         .as_deref()
-        .and_then(|w| w.modal_frame.as_ref())
-    {
+        .and_then(|w| w.modal_frame.as_ref());
+    super::traits::shadow(node, SceneTraits::CLIPS_PER_CHILD, modal.is_some());
+    if let Some(modal) = modal {
         return Some(InheritedComponentClip::ModalFrame {
             surface: modal.surface,
             body: modal.body,
@@ -1333,8 +1345,11 @@ fn inherited_opacity(nodes: &SceneNodes, node: &ExtractedNode) -> f32 {
 
 /// Whether `node` hangs from a clip parent other than its parent.
 fn escapes_clip_parent(node: &ExtractedNode) -> bool {
-    node.source_style.layout.position != nana_ui_core::PositionSpec::Fixed
-        && clip_link(node) != node.parent
+    super::traits::shadow(
+        node,
+        SceneTraits::ESCAPES_CLIP,
+        !super::traits::is_fixed(node) && clip_link(node) != node.parent,
+    )
 }
 
 /// Two answers the primitive-rebuild pass keeps asking for: what a node

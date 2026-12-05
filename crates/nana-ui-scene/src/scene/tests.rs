@@ -14054,3 +14054,53 @@ fn scrolled_text_input_with_stationary_self_clip_is_not_culled_by_local_translat
     );
     scene.audit_retained_projection();
 }
+
+#[test]
+fn a_move_that_changes_the_clip_parent_classifies_the_kept_record_again() {
+    let result = |clip_parent: u64| {
+        let whole = LayoutBox {
+            x: 0.0,
+            y: 0.0,
+            width: 100.0,
+            height: 80.0,
+        };
+        Some(nana_ui_runtime::scene_contract::ExtractedLayout {
+            generation: 1,
+            clip_parent: Some(id(clip_parent)),
+            scroll_metrics: None,
+            atomic_inline: false,
+            sticky_boxes: nana_ui_runtime::StickyBoxes {
+                padding_box: whole,
+                content_box: whole,
+                scroll_extent: whole,
+            },
+        })
+    };
+    let mut child = node(3, Some(2), &[]);
+    child.extracted_layout = result(2);
+    let mut scene = UiScene::new();
+    scene.apply_delta(
+        [node(1, None, &[2]), node(2, Some(1), &[3]), child.clone()],
+        [],
+    );
+    assert!(scene.nodes.traits(id(3)).is_empty());
+    assert!(scene.nodes.traits.is_empty(), "no record has a trait");
+
+    // The move gives the kept record another result, which names another
+    // clip parent: the record now escapes its parent's clips.
+    let moved = |clip_parent: u64| nana_ui_runtime::scene_contract::ExtractedMove {
+        id: id(3),
+        layout: child.layout,
+        local_layout: child.local_layout,
+        layout_frame: child.layout_frame,
+        extracted_layout: result(clip_parent),
+    };
+    scene.apply_delta_with_moves([], [moved(1)], []);
+    assert_eq!(scene.nodes.traits(id(3)), SceneTraits::ESCAPES_CLIP);
+    scene.apply_delta_with_moves([], [moved(2)], []);
+    assert!(scene.nodes.traits(id(3)).is_empty());
+    assert!(
+        scene.nodes.traits.is_empty(),
+        "an empty classification is not kept"
+    );
+}

@@ -461,7 +461,7 @@ pub(super) fn inherited_visual_opacity_groups(
     let Some(child) = nodes.get(&child_id) else {
         return empty_opacity_groups();
     };
-    if child.source_style.layout.position == nana_ui_core::PositionSpec::Fixed {
+    if super::traits::is_fixed(child) {
         return without_edge_fades(groups, |_| false);
     }
     if let VisualNode::Node(parent_id) = parent_vn
