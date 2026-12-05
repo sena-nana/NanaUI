@@ -1889,7 +1889,9 @@ impl crate::WidgetVisual for RangeVisual {
             &geometry,
             ctx.bounds.width,
             ctx.style,
-            ctx.is_focused(),
+            // The ring, and a rail's dot, are for keyboard focus: a press
+            // focuses the slider too and shows neither.
+            ctx.is_focus_visible(),
             focus_color,
             ctx.theme.metrics().focus_ring,
         )
