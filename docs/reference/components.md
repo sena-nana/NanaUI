@@ -156,6 +156,7 @@ inactive overlay 与关闭菜单属于结构性隐藏。`ComputedStyle::box_visi
 | 方法 | 说明 |
 | --- | --- |
 | `.radius(RadiusTier)` | 外壳的圆角档位，默认 `Sm`；`RadiusTier::Full` 是胶囊 |
+| `.icon_size(px)` | 前面搜索图标的大小，默认跟 `Meta` 字阶；和旁边控件的图标对齐时用 |
 | `.shell_style(\|style\| …)` | 在默认样式（`Subtle` 底、细边框、圆角、内边距）之后改外壳的 `NodeStyle`：换底色、边框宽度、内边距。它留下的边框角色是静止时的；指针悬停仍是 `BorderStrong`，输入框有焦点时仍是 `FocusBorder` |
 | `.input_key(key)` / `.clear_key(key)` | 给里面的输入框和清除按钮起 key（装配路径的最后一段），和 `El::key` 一样。给外壳起名用 `keyed(key, search_input(..))` |
 | `.node_ref(r)` | 拿到里面的输入框，用来聚焦 |

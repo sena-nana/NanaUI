@@ -155,6 +155,7 @@ Compared with `Button`: a Button is an action. It has no token `selected` / `dis
 | Method | Description |
 | --- | --- |
 | `.radius(RadiusTier)` | The shell's radius tier, `Sm` by default; `RadiusTier::Full` is a capsule |
+| `.icon_size(px)` | Size of the leading search glyph, by default that of the `Meta` type role; to match the glyphs of the controls beside it |
 | `.shell_style(\|style\| …)` | Edits the shell's `NodeStyle` after its defaults (the `Subtle` surface, a hairline border, radius, padding): another surface, border width or padding. The border role it leaves is the resting one; the shell still shows `BorderStrong` under the pointer and `FocusBorder` while the field has the focus |
 | `.input_key(key)` / `.clear_key(key)` | Key the inner field and the clear button (the last segment of their assembly path), as `El::key` does. To name the shell, write `keyed(key, search_input(..))` |
 | `.node_ref(r)` | The inner field, to focus it |

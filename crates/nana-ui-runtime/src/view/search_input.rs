@@ -34,6 +34,7 @@ pub struct SearchInput {
     disabled: PropSource<bool>,
     size: ControlSize,
     radius: RadiusTier,
+    icon_size: Option<f32>,
     shell_style: Option<Box<dyn FnOnce(&mut NodeStyle) + 'static>>,
     input_key: Option<Cow<'static, str>>,
     clear_key: Option<Cow<'static, str>>,
@@ -52,6 +53,7 @@ pub fn search_input(query: Signal<String>) -> SearchInput {
         disabled: PropSource::Const(false),
         size: ControlSize::Small,
         radius: RadiusTier::Sm,
+        icon_size: None,
         shell_style: None,
         input_key: None,
         clear_key: None,
@@ -91,6 +93,14 @@ impl SearchInput {
     /// default: `RadiusTier::Full` makes the field a capsule.
     pub fn radius(mut self, radius: RadiusTier) -> Self {
         self.radius = radius;
+        self
+    }
+
+    /// Size of the leading search glyph in logical px, over the one it
+    /// takes from the `Meta` type role by default, to match the glyphs of
+    /// the controls beside it.
+    pub fn icon_size(mut self, size: f32) -> Self {
+        self.icon_size = Some(size);
         self
     }
 
@@ -146,6 +156,7 @@ impl IntoView for SearchInput {
         let disabled = Arc::new(Mutex::new(self.disabled));
         let size = self.size;
         let radius = self.radius;
+        let icon_size = self.icon_size;
         let shell_style = self.shell_style;
         let input_key = self.input_key;
         let clear_key = self.clear_key;
@@ -185,6 +196,9 @@ impl IntoView for SearchInput {
             .size_role(TypeRole::Meta)
             .role(SemanticColorRole::Muted)
             .decorative();
+        if let Some(size) = icon_size {
+            leading_icon = leading_icon.size(size);
+        }
         Arc::make_mut(&mut leading_icon.style.layout).flex_shrink = Some(f32::default());
         let leading = widget(leading_icon);
 
@@ -495,5 +509,28 @@ mod tests {
         cx.activate_node(clear).unwrap();
         cx.flush_reactive().unwrap();
         assert_eq!(query.get_untracked(), "");
+    }
+    #[test]
+    fn icon_size_sets_the_leading_glyphs_box() {
+        let document = DocumentId::new(1).unwrap();
+        let mut cx = AppContext::new();
+        let query = signal(String::new());
+        let input_ref = node_ref();
+        let _view = cx
+            .mount_view_root(document, move || {
+                search_input(query)
+                    .icon_size(14.0)
+                    .node_ref(input_ref)
+                    .into_any()
+            })
+            .unwrap();
+        cx.flush_reactive().unwrap();
+        cx.layout_document(document, LayoutViewport::new(320.0, 80.0))
+            .unwrap();
+        let inner = input_ref.get_untracked().unwrap();
+        let outer = cx.world().parent_id(inner).unwrap();
+        let glyph = cx.world().node(outer).unwrap().children[0];
+        let bounds = cx.world().node_viewport_bounds(glyph).unwrap();
+        assert_eq!([bounds.width, bounds.height], [14.0, 14.0]);
     }
 }
