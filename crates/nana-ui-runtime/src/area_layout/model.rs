@@ -394,20 +394,21 @@ pub(crate) fn collapsed_extent(
     collapsed_height: f32,
 ) -> Option<f32> {
     match node {
-        AreaNode::Area { id } => model.area(id).filter(|area| area.collapsed).map(|_| match axis {
-            AreaAxis::Horizontal => collapsed_width,
-            AreaAxis::Vertical => collapsed_height,
-        }),
+        AreaNode::Area { id } => model
+            .area(id)
+            .filter(|area| area.collapsed)
+            .map(|_| match axis {
+                AreaAxis::Horizontal => collapsed_width,
+                AreaAxis::Vertical => collapsed_height,
+            }),
         AreaNode::Split {
             axis: split_axis,
             first,
             second,
             ..
         } => {
-            let e1 =
-                collapsed_extent(model, first, axis, gap, collapsed_width, collapsed_height)?;
-            let e2 =
-                collapsed_extent(model, second, axis, gap, collapsed_width, collapsed_height)?;
+            let e1 = collapsed_extent(model, first, axis, gap, collapsed_width, collapsed_height)?;
+            let e2 = collapsed_extent(model, second, axis, gap, collapsed_width, collapsed_height)?;
             Some(if *split_axis == axis {
                 e1 + gap + e2
             } else {

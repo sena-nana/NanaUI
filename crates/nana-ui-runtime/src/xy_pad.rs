@@ -557,13 +557,7 @@ impl XYPad {
         locked: Option<(XYPadAxisLock, XYPadValue)>,
     ) -> XYPadValue {
         let plot = Self::plot_rect(bounds);
-        self.value_at(
-            x - plot.x,
-            y - plot.y,
-            plot.width,
-            plot.height,
-            locked,
-        )
+        self.value_at(x - plot.x, y - plot.y, plot.width, plot.height, locked)
     }
 
     pub fn keyboard_value(&self, value: XYPadValue, adjustment: XYPadAdjustment) -> XYPadValue {
@@ -599,14 +593,13 @@ impl XYPad {
         }
         if self.domain == XYPadDomain::Ellipse {
             if layout.paint.clip_path.is_none() {
-                layout.paint.clip_path = Some(nana_ui_core::ClipPath::Ellipse(
-                    nana_ui_core::ClipEllipse {
+                layout.paint.clip_path =
+                    Some(nana_ui_core::ClipPath::Ellipse(nana_ui_core::ClipEllipse {
                         rx: nana_ui_core::ClipShapeRadius::ClosestSide,
                         ry: nana_ui_core::ClipShapeRadius::ClosestSide,
                         cx: LengthSpec::Percent(50.0),
                         cy: LengthSpec::Percent(50.0),
-                    },
-                ));
+                    }));
             }
         } else if layout.border_radius.is_none() {
             style.radius = Some(nana_ui_core::RadiusTier::Sm);
@@ -670,8 +663,7 @@ impl ComponentView for XYPad {
 
     fn project(&self, id: StableNodeId, world: &UiWorld, mutations: &mut MutationQueue) {
         let inactive = self.inactive();
-        let (nx, ny) =
-            normalize_value(self.value, self.x_min, self.x_max, self.y_min, self.y_max);
+        let (nx, ny) = normalize_value(self.value, self.x_min, self.x_max, self.y_min, self.y_max);
         let visual = XYPadVisual {
             value: self.value,
             nx,
@@ -863,7 +855,9 @@ impl XYPadLayout {
         let thumb_start = out.ops.len();
         match self.thumb_ring {
             Some(ring) => {
-                crate::widget_visual::push_contrast_ring_quads(&mut out, thumb_slot, self.thumb, ring);
+                crate::widget_visual::push_contrast_ring_quads(
+                    &mut out, thumb_slot, self.thumb, ring,
+                );
             }
             None => out.push(
                 thumb_slot,
@@ -973,7 +967,11 @@ impl XYPadVisual {
                 );
                 let color = marker
                     .color
-                    .or_else(|| marker.tone.map(|role| style_model.color(role).as_rgba_array()))
+                    .or_else(|| {
+                        marker
+                            .tone
+                            .map(|role| style_model.color(role).as_rgba_array())
+                    })
                     .unwrap_or_else(|| style_model.color(SemanticColorRole::Muted).as_rgba_array());
                 XYPadMarkerPaint {
                     x: mx * pad.width,
@@ -1829,11 +1827,9 @@ mod tests {
                         key: 1,
                         calls: Arc::clone(&calls),
                     })
-                    .markers([
-                        XYPadMarker::new(XYPadValue::new(0.5, 0.5))
-                            .shape(XYPadMarkerShape::Crosshair)
-                            .color([1.0, 0.5, 0.0, 1.0]),
-                    ]),
+                    .markers([XYPadMarker::new(XYPadValue::new(0.5, 0.5))
+                        .shape(XYPadMarkerShape::Crosshair)
+                        .color([1.0, 0.5, 0.0, 1.0])]),
             )
             .unwrap();
         layout(&mut context, pad.stable_id());

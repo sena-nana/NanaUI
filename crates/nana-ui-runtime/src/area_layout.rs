@@ -918,8 +918,9 @@ fn corner_pressed(
     if pointer.button != 0 {
         return Ok(false);
     }
-    let (layout, area, active) =
-        cx.read(corner, |corner| (corner.layout, corner.area.clone(), corner.active))?;
+    let (layout, area, active) = cx.read(corner, |corner| {
+        (corner.layout, corner.area.clone(), corner.active)
+    })?;
     if !active {
         return Ok(false);
     }
@@ -1181,8 +1182,9 @@ impl AppContext {
         area: &str,
         collapsed: bool,
     ) -> Result<bool, FrameworkError> {
-        let changed =
-            self.update_component(layout, |layout, _| layout.model.set_collapsed(area, collapsed))?;
+        let changed = self.update_component(layout, |layout, _| {
+            layout.model.set_collapsed(area, collapsed)
+        })?;
         if changed {
             self.emit_area_change(
                 layout,
@@ -1451,8 +1453,12 @@ impl AppContext {
                             container.style = next_container;
                         })?;
                     }
-                    let next_bar =
-                        bar_style(axis, gap, info.visible && info.both_visible, info.bar_resizable);
+                    let next_bar = bar_style(
+                        axis,
+                        gap,
+                        info.visible && info.both_visible,
+                        info.bar_resizable,
+                    );
                     let bar_entity = Entity::<AreaBar>::from_stable_id(*bar);
                     if self.read(bar_entity, |b| {
                         b.style != next_bar || b.resizable != info.bar_resizable

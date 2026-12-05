@@ -207,7 +207,8 @@ mod tests {
                       label: &'static str,
                       vis: Option<crate::view::Signal<bool>>,
                       dis: Option<crate::view::Signal<bool>>| {
-            let mut el = segmented_option(label).selected(move || selected_idx.get() == Some(index));
+            let mut el =
+                segmented_option(label).selected(move || selected_idx.get() == Some(index));
             if let Some(vis) = vis {
                 el = el.visible(move || vis.get());
             }
@@ -252,17 +253,13 @@ mod tests {
                 })
         };
         let divider_count = |cx: &AppContext, control: StableNodeId| {
-            cx.world()
-                .widget_paint(control)
-                .map_or(0, |paint| {
-                    paint
-                        .ops
-                        .iter()
-                        .filter(|op| {
-                            matches!(op.op, crate::scene_contract::WidgetPaintOp::Quad(_))
-                        })
-                        .count()
-                })
+            cx.world().widget_paint(control).map_or(0, |paint| {
+                paint
+                    .ops
+                    .iter()
+                    .filter(|op| matches!(op.op, crate::scene_contract::WidgetPaintOp::Quad(_)))
+                    .count()
+            })
         };
 
         // Initially all 4 visible: outer corners on [0] (left) and [3] (right), 3 dividers.
@@ -315,7 +312,10 @@ mod tests {
         let interaction_hidden = cx.world().interaction(opts[0]).unwrap();
         assert!(!interaction_hidden.pointer_events && !interaction_hidden.focusable);
         let b1 = cx.world().layout_box(opts[1]).unwrap();
-        assert!(b1.x < b1_initial.x, "hidden option [0] must yield its horizontal space");
+        assert!(
+            b1.x < b1_initial.x,
+            "hidden option [0] must yield its horizontal space"
+        );
         assert_eq!(
             cx.pointer_target(document, b1.x + b1.width * 0.5, b1.y + b1.height * 0.5),
             Some(opts[1])
@@ -336,9 +336,13 @@ mod tests {
             repeat: false,
             modifiers: InputModifiers::empty(),
         };
-        input.press(&mut cx, arrow("ArrowRight"), None, None).unwrap();
+        input
+            .press(&mut cx, arrow("ArrowRight"), None, None)
+            .unwrap();
         assert_eq!(cx.world().focused(document), Some(opts[3]));
-        input.press(&mut cx, arrow("ArrowRight"), None, None).unwrap();
+        input
+            .press(&mut cx, arrow("ArrowRight"), None, None)
+            .unwrap();
         assert_eq!(cx.world().focused(document), Some(opts[1]));
 
         // Hide [3] too: outer right radius moves to [2], dividers drop to 1.

@@ -206,10 +206,7 @@ impl Card {
         });
         AccessibilityState {
             role,
-            label: self
-                .accessible_name
-                .clone()
-                .or_else(|| self.title.clone()),
+            label: self.accessible_name.clone().or_else(|| self.title.clone()),
             busy: self.loading,
             ..AccessibilityState::default()
         }

@@ -1126,8 +1126,12 @@ fn runtime_fixture(
                     .collapsible(true)
                     .description("Position and rotation in the parent's space.")
                     .description_open(true),
-                DynamicFormField::number("x", "X", 12.5).precision(1).unit("px"),
-                DynamicFormField::number("y", "Y", -40.0).precision(1).unit("px"),
+                DynamicFormField::number("x", "X", 12.5)
+                    .precision(1)
+                    .unit("px"),
+                DynamicFormField::number("y", "Y", -40.0)
+                    .precision(1)
+                    .unit("px"),
                 DynamicFormField::number("angle", "Angle", 15.0)
                     .range(-180.0, 180.0)
                     .unit("°")

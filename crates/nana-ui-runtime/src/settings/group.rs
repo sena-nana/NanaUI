@@ -830,9 +830,9 @@ impl SettingsCollapsibleHeader {
             let layout = Arc::make_mut(&mut style.layout);
             layout.border_width = Some(0.0);
             layout.border_sides.bottom_width = self.expanded.then_some(nana_ui_core::HAIRLINE);
-            layout.theme.border_bottom_width = self
-                .expanded
-                .then(|| nana_ui_core::ThemeToken::Border(nana_ui_core::BorderWidth::Hairline).into());
+            layout.theme.border_bottom_width = self.expanded.then(|| {
+                nana_ui_core::ThemeToken::Border(nana_ui_core::BorderWidth::Hairline).into()
+            });
         }
         style
     }
@@ -1077,7 +1077,9 @@ impl AppContext {
         };
         let disclosure = if let Some(id) = disclosure {
             let entity = Entity::<SettingsDisclosure>::from_stable_id(id);
-            if self.read(entity, |mark| mark.expanded != expanded || mark.size != size)? {
+            if self.read(entity, |mark| {
+                mark.expanded != expanded || mark.size != size
+            })? {
                 self.update_component(entity, |mark, _| {
                     mark.expanded = expanded;
                     mark.size = size;

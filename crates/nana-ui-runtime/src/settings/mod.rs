@@ -1385,7 +1385,10 @@ mod tests {
             Some([Some(nana_ui_core::RadiusTier::Md); 4])
         );
         assert_eq!(collapsed_header_style.border, None);
-        assert_eq!(collapsed_header_style.layout.border_sides.bottom_width, None);
+        assert_eq!(
+            collapsed_header_style.layout.border_sides.bottom_width,
+            None
+        );
         assert!(context.world().node_style(body).unwrap().layout.hidden);
         assert!(
             context
@@ -1407,11 +1410,7 @@ mod tests {
         assert!(no_op_queue.is_empty());
 
         // Compact theme metrics scale the Band header height.
-        let collapsed_h = context
-            .world()
-            .canonical_layout_box(header)
-            .unwrap()
-            .height;
+        let collapsed_h = context.world().canonical_layout_box(header).unwrap().height;
         assert_eq!(collapsed_h, nana_ui_core::UI_METRICS.small_control_height());
         let mut compact = nana_ui_core::UI_METRICS;
         compact.compact_control_height = 20.0;
@@ -1425,11 +1424,7 @@ mod tests {
             .unwrap();
         context.layout_document(document(), viewport).unwrap();
         assert_eq!(
-            context
-                .world()
-                .canonical_layout_box(header)
-                .unwrap()
-                .height,
+            context.world().canonical_layout_box(header).unwrap().height,
             20.0
         );
     }
@@ -1500,7 +1495,8 @@ mod tests {
         // Fill-height card expands body and fill-column details to fill remaining height below header.
         assert_eq!(card_box.height, 240.0);
         assert!(
-            (body_box.height - (card_box.height - header_box.height - 2.0 * nana_ui_core::HAIRLINE))
+            (body_box.height
+                - (card_box.height - header_box.height - 2.0 * nana_ui_core::HAIRLINE))
                 .abs()
                 < 1.0,
             "body_box={body_box:?}, header_box={header_box:?}, card_box={card_box:?}"
@@ -1509,16 +1505,36 @@ mod tests {
 
         // Clicking on non-interactive details/body does NOT toggle expanded; clicking header DOES.
         let mut input = crate::HeadlessInput::bind(&mut context, document());
-        let mouse = |phase, (x, y): (f32, f32)| InputPayload::Pointer(PointerInput::mouse(phase, x, y));
-        let body_point = (body_box.x + body_box.width / 2.0, body_box.y + body_box.height / 2.0);
-        assert_ne!(context.world().hit_test(document(), body_point.0, body_point.1), Some(card.stable_id()));
-        input.route(&mut context, mouse(PointerPhase::Down, body_point)).unwrap();
-        input.route(&mut context, mouse(PointerPhase::Up, body_point)).unwrap();
+        let mouse =
+            |phase, (x, y): (f32, f32)| InputPayload::Pointer(PointerInput::mouse(phase, x, y));
+        let body_point = (
+            body_box.x + body_box.width / 2.0,
+            body_box.y + body_box.height / 2.0,
+        );
+        assert_ne!(
+            context
+                .world()
+                .hit_test(document(), body_point.0, body_point.1),
+            Some(card.stable_id())
+        );
+        input
+            .route(&mut context, mouse(PointerPhase::Down, body_point))
+            .unwrap();
+        input
+            .route(&mut context, mouse(PointerPhase::Up, body_point))
+            .unwrap();
         assert!(context.read(card, |c| c.expanded).unwrap());
 
-        let header_point = (header_box.x + header_box.width / 2.0, header_box.y + header_box.height / 2.0);
-        input.route(&mut context, mouse(PointerPhase::Down, header_point)).unwrap();
-        input.route(&mut context, mouse(PointerPhase::Up, header_point)).unwrap();
+        let header_point = (
+            header_box.x + header_box.width / 2.0,
+            header_box.y + header_box.height / 2.0,
+        );
+        input
+            .route(&mut context, mouse(PointerPhase::Down, header_point))
+            .unwrap();
+        input
+            .route(&mut context, mouse(PointerPhase::Up, header_point))
+            .unwrap();
         assert!(!context.read(card, |c| c.expanded).unwrap());
     }
 

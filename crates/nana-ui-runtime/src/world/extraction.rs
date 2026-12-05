@@ -574,7 +574,11 @@ impl UiWorld {
             .get(id)
             .map(|node| Arc::clone(&node.resolved.0))
             .unwrap_or_default();
-        if let Some(held) = self.invalidation.xy_pad_backdrop_recordings.borrow().get(&id)
+        if let Some(held) = self
+            .invalidation
+            .xy_pad_backdrop_recordings
+            .borrow()
+            .get(&id)
             && held.key == key
             && held.measured_text.as_ref().is_none_or(|(style, backend)| {
                 *backend == self.text.text_backend

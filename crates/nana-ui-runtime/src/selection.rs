@@ -398,7 +398,8 @@ impl crate::WidgetVisual for SegmentedControlVisual {
     }
 
     fn theme_dependency_mask(&self) -> nana_ui_core::ThemeDependencyMask {
-        nana_ui_core::ThemeDependencyMask::COLOR_ANY.union(nana_ui_core::ThemeDependencyMask::METRICS)
+        nana_ui_core::ThemeDependencyMask::COLOR_ANY
+            .union(nana_ui_core::ThemeDependencyMask::METRICS)
     }
 
     fn content_layout_changed(&self, _prev: Option<&dyn std::any::Any>) -> bool {

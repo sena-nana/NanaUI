@@ -719,9 +719,7 @@ impl GraphModel {
         let start = viewport.world_to_view(source.0);
         let end = viewport.world_to_view(target.0);
         Some(match edge.routing {
-            GraphEdgeRouting::Bezier => {
-                GraphEdgeGeometry::Bezier(self.edge_curve(edge, viewport)?)
-            }
+            GraphEdgeRouting::Bezier => GraphEdgeGeometry::Bezier(self.edge_curve(edge, viewport)?),
             GraphEdgeRouting::Straight => GraphEdgeGeometry::Polyline(vec![start, end]),
             GraphEdgeRouting::Orthogonal => GraphEdgeGeometry::Polyline(orthogonal_route(
                 start,
@@ -1677,13 +1675,8 @@ mod tests {
         assert_eq!(legacy_edge.stroke, GraphEdgeStroke::Solid);
         assert_eq!(legacy_edge.tone, None);
 
-        let styled_node = GraphNode::new(
-            "n1",
-            "N1",
-            GraphPoint::ZERO,
-            GraphSize::new(100.0, 60.0),
-        )
-        .with_accent(SemanticColorRole::Accent);
+        let styled_node = GraphNode::new("n1", "N1", GraphPoint::ZERO, GraphSize::new(100.0, 60.0))
+            .with_accent(SemanticColorRole::Accent);
         let node_json = serde_json::to_string(&styled_node).expect("serialize node");
         let decoded_node: GraphNode = serde_json::from_str(&node_json).expect("decode node");
         assert_eq!(decoded_node, styled_node);

@@ -666,8 +666,19 @@ impl ComponentView for RangeField {
         // Typing in progress is the user's.
         next.editing = self.editing && !next.disabled && next.draws_value_thumb();
         if next.draws_value_thumb()
-            && (self.minimum, self.maximum, self.step, self.size, self.value_thumb)
-                == (next.minimum, next.maximum, next.step, next.size, next.value_thumb)
+            && (
+                self.minimum,
+                self.maximum,
+                self.step,
+                self.size,
+                self.value_thumb,
+            ) == (
+                next.minimum,
+                next.maximum,
+                next.step,
+                next.size,
+                next.value_thumb,
+            )
         {
             next.capsule_width = self.capsule_width;
         }
@@ -1553,9 +1564,7 @@ impl RangeVisual {
                     tick_slot += 1;
                 }
                 RangeTickShape::Dot => {
-                    let d = (girth * 1.5)
-                        .max(5.0)
-                        .min(track_band.height.max(5.0));
+                    let d = (girth * 1.5).max(5.0).min(track_band.height.max(5.0));
                     let rect = crate::LayoutBox {
                         x: cx - d / 2.0,
                         y: cy - d / 2.0,
@@ -1576,15 +1585,22 @@ impl RangeVisual {
                     tick_slot += 1;
                 }
                 RangeTickShape::Diamond => {
-                    let pad = if tick.filled { 0.0 } else { border_width.max(1.0) };
+                    let pad = if tick.filled {
+                        0.0
+                    } else {
+                        border_width.max(1.0)
+                    };
                     let min_x = cx - diamond_r - pad;
                     let min_y = cy - diamond_r - pad;
                     let max_x = cx + diamond_r + pad;
                     let max_y = cy + diamond_r + pad;
                     diamond_bounds = Some(match diamond_bounds {
-                        Some([bx0, by0, bx1, by1]) => {
-                            [bx0.min(min_x), by0.min(min_y), bx1.max(max_x), by1.max(max_y)]
-                        }
+                        Some([bx0, by0, bx1, by1]) => [
+                            bx0.min(min_x),
+                            by0.min(min_y),
+                            bx1.max(max_x),
+                            by1.max(max_y),
+                        ],
                         None => [min_x, min_y, max_x, max_y],
                     });
                 }
@@ -1639,25 +1655,25 @@ impl RangeVisual {
             tick_slot += 1;
         }
         let _ = caution_slots;
-        let indicator_quad = self
-            .indicator
-            .zip(geometry.indicator_color)
-            .map(|(ind_ratio, ind_color)| {
-                let dot = nana_ui_core::space::MD
-                    .min(track_band.height.max(nana_ui_core::space::XS));
-                let rect = crate::LayoutBox {
-                    x: track_band.x + track_band.width * ind_ratio.clamp(0.0, 1.0) - dot / 2.0,
-                    y: cy - dot / 2.0,
-                    width: dot,
-                    height: dot,
-                };
-                crate::WidgetQuad {
-                    rect,
-                    fill: Some(ind_color),
-                    corner_radius: [dot / 2.0; 4],
-                    ..crate::WidgetQuad::default()
-                }
-            });
+        let indicator_quad =
+            self.indicator
+                .zip(geometry.indicator_color)
+                .map(|(ind_ratio, ind_color)| {
+                    let dot =
+                        nana_ui_core::space::MD.min(track_band.height.max(nana_ui_core::space::XS));
+                    let rect = crate::LayoutBox {
+                        x: track_band.x + track_band.width * ind_ratio.clamp(0.0, 1.0) - dot / 2.0,
+                        y: cy - dot / 2.0,
+                        width: dot,
+                        height: dot,
+                    };
+                    crate::WidgetQuad {
+                        rect,
+                        fill: Some(ind_color),
+                        corner_radius: [dot / 2.0; 4],
+                        ..crate::WidgetQuad::default()
+                    }
+                });
         let thumb_slot = if value_thumb.is_some() {
             if let Some(quad) = indicator_quad.clone() {
                 out.push(tick_slot, crate::WidgetPaintOp::Quad(quad));
@@ -2046,7 +2062,10 @@ mod tests {
         let geometry = cx.world().range_geometry(field.stable_id()).unwrap();
         assert!(inset > range_track_inset(nana_ui_core::ControlSize::Medium));
         assert!((geometry.track.x - bounds.x - inset).abs() < 0.01);
-        assert!(((bounds.x + bounds.width) - (geometry.track.x + geometry.track.width) - inset).abs() < 0.01);
+        assert!(
+            ((bounds.x + bounds.width) - (geometry.track.x + geometry.track.width) - inset).abs()
+                < 0.01
+        );
     }
 
     #[test]
@@ -2109,7 +2128,10 @@ mod tests {
         assert_eq!(next_visual.indicator, Some(0.6));
         assert!(!next_visual.content_layout_changed(Some(&prev_visual)));
         let work = cx.world_mut().take_system_work();
-        assert!(work.layout_frontier_seeds.is_empty(), "indicator update must be paint-only");
+        assert!(
+            work.layout_frontier_seeds.is_empty(),
+            "indicator update must be paint-only"
+        );
 
         // No-op write leaves visual untouched and does not dirty layout or paint.
         cx.update_component(field, |range, _| {
@@ -2181,9 +2203,16 @@ mod tests {
                 _ => None,
             })
             .collect();
-        assert_eq!(tick_quads.len(), 2, "Tick and Dot emit Quad primitives at slots 5..6");
+        assert_eq!(
+            tick_quads.len(),
+            2,
+            "Tick and Dot emit Quad primitives at slots 5..6"
+        );
         let expected_tick_0_x = geometry.track.x + geometry.track.width * 0.2;
-        assert!((tick_quads[0].rect.x + tick_quads[0].rect.width * 0.5 - expected_tick_0_x).abs() < 0.01);
+        assert!(
+            (tick_quads[0].rect.x + tick_quads[0].rect.width * 0.5 - expected_tick_0_x).abs()
+                < 0.01
+        );
 
         // Changing ticks must remain paint-only (content_layout_changed == false).
         let _ = cx.world_mut().take_system_work();
@@ -2197,6 +2226,11 @@ mod tests {
             .unwrap()
             .clone();
         assert!(!next.content_layout_changed(Some(&visual)));
-        assert!(cx.world_mut().take_system_work().layout_frontier_seeds.is_empty());
+        assert!(
+            cx.world_mut()
+                .take_system_work()
+                .layout_frontier_seeds
+                .is_empty()
+        );
     }
 }

@@ -8526,12 +8526,12 @@ mod issue420_boxless_fragments {
 
     #[test]
     fn settings_collapsible_card_reactive_chrome_placement_highlight_and_a11y() {
-        use std::sync::Arc;
         use crate::view::settings_row;
         use crate::{
             CollapsibleHeaderChrome, DisclosurePlacement, SemanticColorRole,
             SettingsCollapsibleCard,
         };
+        use std::sync::Arc;
 
         let (mut cx, document, parent) = setup();
         let expanded = signal(false);
@@ -8558,7 +8558,9 @@ mod issue420_boxless_fragments {
         let card_id = children(&cx, parent)[0];
         let card = Entity::<SettingsCollapsibleCard>::from_stable_id(card_id);
         let (header, disclosure, body) = cx
-            .read(card, |c| (c.header.unwrap(), c.disclosure.unwrap(), c.body.unwrap()))
+            .read(card, |c| {
+                (c.header.unwrap(), c.disclosure.unwrap(), c.body.unwrap())
+            })
             .unwrap();
         assert_eq!(children(&cx, header)[0], disclosure);
         assert!(cx.world().node_style(body).unwrap().layout.hidden);

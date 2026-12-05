@@ -2638,7 +2638,10 @@ mod tests {
         cx.flush_reactive().unwrap();
         let id = scrub_ref.get_untracked().unwrap();
         let entity = Entity::<crate::ScrubField>::from_stable_id(id);
-        assert_eq!(cx.read(entity, |f| (f.continuous, f.value)).unwrap(), (true, 1.2345));
+        assert_eq!(
+            cx.read(entity, |f| (f.continuous, f.value)).unwrap(),
+            (true, 1.2345)
+        );
 
         is_continuous.set(false);
         cx.flush_reactive().unwrap();

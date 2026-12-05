@@ -452,7 +452,8 @@ impl AppContext {
         let mut visible_ids = Vec::with_capacity(options.len());
         let mut enabled = Vec::with_capacity(options.len());
         for entity in &options {
-            let (disabled, hidden) = self.read(*entity, |option| (option.disabled, option.is_hidden()))?;
+            let (disabled, hidden) =
+                self.read(*entity, |option| (option.disabled, option.is_hidden()))?;
             if !hidden {
                 visible_ids.push(entity.id);
                 if !disabled {
@@ -503,7 +504,13 @@ impl AppContext {
                 break;
             }
         }
-        if current == (option_ids.clone(), visible_arc.clone(), selected_id, focus_target)
+        if current
+            == (
+                option_ids.clone(),
+                visible_arc.clone(),
+                selected_id,
+                focus_target,
+            )
             && control_node.children == option_ids
             && !surface_stale
             && !repair_focus
@@ -578,7 +585,9 @@ impl AppContext {
         let mut selected = None;
         for id in children {
             let option = Entity::<SegmentedOption>::from_stable_id(id);
-            let Ok((flag, hidden)) = self.read(option, |option| (option.selected, option.is_hidden())) else {
+            let Ok((flag, hidden)) =
+                self.read(option, |option| (option.selected, option.is_hidden()))
+            else {
                 continue;
             };
             if flag && !hidden && selected.is_none() {

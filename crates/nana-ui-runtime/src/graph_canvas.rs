@@ -3223,8 +3223,10 @@ mod tests {
         let canvas = context
             .create_component(
                 document(),
-                GraphCanvas::new("gallery", model)
-                    .node_content("source", GraphNodeContent::Region(content_child.stable_id())),
+                GraphCanvas::new("gallery", model).node_content(
+                    "source",
+                    GraphNodeContent::Region(content_child.stable_id()),
+                ),
             )
             .unwrap();
         layout(&mut context, canvas.stable_id());

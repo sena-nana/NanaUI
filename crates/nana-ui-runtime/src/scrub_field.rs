@@ -208,14 +208,12 @@ impl ScrubField {
     fn clean_continuous_delta(&self, value: f64, quantum: f64) -> f64 {
         let clamped = self.spec.clamp(value);
         let scale = 1e9;
-        let cleaned = if quantum.is_finite()
-            && quantum.abs() >= 1e-8
-            && (clamped * scale).abs() < 4.5e15
-        {
-            (clamped * scale).round() / scale
-        } else {
-            clamped
-        };
+        let cleaned =
+            if quantum.is_finite() && quantum.abs() >= 1e-8 && (clamped * scale).abs() < 4.5e15 {
+                (clamped * scale).round() / scale
+            } else {
+                clamped
+            };
         self.normalize(cleaned)
     }
 
@@ -797,11 +795,11 @@ mod tests {
 
     #[test]
     fn continuous_mode_unifies_external_typing_drag_and_step() {
-        use std::sync::{Arc, Mutex};
         use nana_ui_input::{
             InputModifiers, InputPayload, KeyInput, KeyState, LogicalKey, PhysicalKey,
             PointerInput, PointerPhase,
         };
+        use std::sync::{Arc, Mutex};
 
         let document = DocumentId::new(1).unwrap();
         let mut cx = AppContext::new();
@@ -884,9 +882,12 @@ mod tests {
         // (b) Typed NumberChanged commit preserves full precision in continuous mode
         // while formatting display_value at precision=1; discrete snaps to precision.
         cx.begin_scrub_edit(continuous).unwrap();
-        cx.update_component(Entity::<crate::NumberInput>::from_stable_id(cont_parts.input), |number, _| {
-            number.state.replace_value("2.375".to_owned());
-        })
+        cx.update_component(
+            Entity::<crate::NumberInput>::from_stable_id(cont_parts.input),
+            |number, _| {
+                number.state.replace_value("2.375".to_owned());
+            },
+        )
         .unwrap();
         input.press(&mut cx, key("Enter"), None, None).unwrap();
         assert_eq!(cont_commits.lock().unwrap().as_slice(), &[2.375]);
@@ -898,9 +899,12 @@ mod tests {
             .copied()
             .expect("discrete parts");
         cx.begin_scrub_edit(discrete).unwrap();
-        cx.update_component(Entity::<crate::NumberInput>::from_stable_id(disc_parts.input), |number, _| {
-            number.state.replace_value("2.375".to_owned());
-        })
+        cx.update_component(
+            Entity::<crate::NumberInput>::from_stable_id(disc_parts.input),
+            |number, _| {
+                number.state.replace_value("2.375".to_owned());
+            },
+        )
         .unwrap();
         input.press(&mut cx, key("Enter"), None, None).unwrap();
         assert_eq!(disc_commits.lock().unwrap().as_slice(), &[2.4]);
@@ -917,9 +921,7 @@ mod tests {
         let mut fine_move = PointerInput::mouse(PointerPhase::Move, x0 + 5.0, y0);
         fine_move.buttons = 1;
         fine_move.modifiers = InputModifiers::primary();
-        input
-            .pointer(&mut cx, PointerPhase::Down, x0, y0)
-            .unwrap();
+        input.pointer(&mut cx, PointerPhase::Down, x0, y0).unwrap();
         input
             .route(&mut cx, InputPayload::Pointer(fine_move))
             .unwrap();

@@ -2869,7 +2869,10 @@ fn area_layout_capabilities_gate_hotzones_dividers_cursors_preview_and_actions()
         .route(&mut context, mouse(PointerPhase::Down, bar_center))
         .unwrap();
     input
-        .route(&mut context, mouse(PointerPhase::Move, (220.0, bar_center.1)))
+        .route(
+            &mut context,
+            mouse(PointerPhase::Move, (220.0, bar_center.1)),
+        )
         .unwrap();
     input
         .route(&mut context, mouse(PointerPhase::Up, (220.0, bar_center.1)))
@@ -3025,8 +3028,16 @@ fn area_layout_collapse_updates_geometry_preserves_ratio_and_hides_content_from_
     let vp_btn = keyed(&context, "viewport");
 
     // Collapse "outliner" vertically -> 28px header height, layers gets remaining height; ratio kept.
-    assert!(context.set_area_collapsed(layout, "outliner", true).unwrap());
-    assert!(!context.set_area_collapsed(layout, "outliner", true).unwrap());
+    assert!(
+        context
+            .set_area_collapsed(layout, "outliner", true)
+            .unwrap()
+    );
+    assert!(
+        !context
+            .set_area_collapsed(layout, "outliner", true)
+            .unwrap()
+    );
     relayout(&mut context);
     assert_eq!(
         *HEARD.lock().unwrap(),
@@ -3043,9 +3054,10 @@ fn area_layout_collapse_updates_geometry_preserves_ratio_and_hides_content_from_
 
     // Collapsed leaf content is omitted from hit-test, accessibility, and Tab focus traversal!
     let outliner_btn_box = box_of(&context, outliner_btn);
-    let hit = context
-        .world()
-        .hit_test(document, outliner_btn_box.x + 2.0, outliner_btn_box.y + 2.0);
+    let hit =
+        context
+            .world()
+            .hit_test(document, outliner_btn_box.x + 2.0, outliner_btn_box.y + 2.0);
     assert_ne!(hit, Some(outliner_btn));
     let a11y_ids: Vec<_> = context
         .world()
@@ -3070,17 +3082,13 @@ fn area_layout_collapse_updates_geometry_preserves_ratio_and_hides_content_from_
     assert_eq!(context.world().focused(document), Some(layers_btn));
 
     // Collapse "layers" too -> whole left column subtree propagates collapse to Horizontal split (32px)!
-    assert!(
-        context
-            .set_area_collapsed(layout, "layers", true)
-            .unwrap()
-    );
+    assert!(context.set_area_collapsed(layout, "layers", true).unwrap());
     relayout(&mut context);
-    assert_eq!(box_of(&context, area_frame(&context, "outliner")).width, 32.0);
     assert_eq!(
-        box_of(&context, area_frame(&context, "layers")).width,
+        box_of(&context, area_frame(&context, "outliner")).width,
         32.0
     );
+    assert_eq!(box_of(&context, area_frame(&context, "layers")).width, 32.0);
     assert_eq!(
         box_of(&context, area_frame(&context, "viewport")).width,
         768.0
@@ -3091,7 +3099,10 @@ fn area_layout_collapse_updates_geometry_preserves_ratio_and_hides_content_from_
         .toggle_area_maximized(layout, Some("outliner"))
         .unwrap();
     relayout(&mut context);
-    assert_eq!(box_of(&context, area_frame(&context, "outliner")).width, 802.0);
+    assert_eq!(
+        box_of(&context, area_frame(&context, "outliner")).width,
+        802.0
+    );
     assert!(
         !context
             .world()
@@ -3108,7 +3119,10 @@ fn area_layout_collapse_updates_geometry_preserves_ratio_and_hides_content_from_
     );
     context.toggle_area_maximized(layout, None).unwrap();
     relayout(&mut context);
-    assert_eq!(box_of(&context, area_frame(&context, "outliner")).width, 32.0);
+    assert_eq!(
+        box_of(&context, area_frame(&context, "outliner")).width,
+        32.0
+    );
     assert!(
         context
             .world()
@@ -3119,18 +3133,25 @@ fn area_layout_collapse_updates_geometry_preserves_ratio_and_hides_content_from_
     );
 
     // Expand both back -> exact original geometry restored!
-    assert!(context.set_area_collapsed(layout, "outliner", false).unwrap());
     assert!(
         context
-            .set_area_collapsed(layout, "layers", false)
+            .set_area_collapsed(layout, "outliner", false)
             .unwrap()
     );
+    assert!(context.set_area_collapsed(layout, "layers", false).unwrap());
     relayout(&mut context);
-    assert_eq!(box_of(&context, area_frame(&context, "outliner")), expanded_outliner);
-    assert_eq!(box_of(&context, area_frame(&context, "viewport")), expanded_vp);
-    let hit_after = context
-        .world()
-        .hit_test(document, outliner_btn_box.x + 2.0, outliner_btn_box.y + 2.0);
+    assert_eq!(
+        box_of(&context, area_frame(&context, "outliner")),
+        expanded_outliner
+    );
+    assert_eq!(
+        box_of(&context, area_frame(&context, "viewport")),
+        expanded_vp
+    );
+    let hit_after =
+        context
+            .world()
+            .hit_test(document, outliner_btn_box.x + 2.0, outliner_btn_box.y + 2.0);
     assert_eq!(hit_after, Some(outliner_btn));
     assert!(vp_btn != outliner_btn);
 }
