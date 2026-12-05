@@ -8,12 +8,39 @@ use nana_diagnostics::nlog::{self, Entry};
 use nana_diagnostics::stall::{self, Callback};
 use nana_diagnostics::{DiagnosticsConfig, DiagnosticsPaths, PersistMode, SessionMetadata};
 
-/// Spins past the threshold, as a loop on the event-loop thread would.
+/// Spins as a loop on the event-loop thread would, until the watchdog has
+/// reported it. How long that takes is the watchdog thread's to say: its
+/// sleeps run several times over on a loaded virtual machine, and a callback
+/// that returns on a clock of its own returns before the report there.
 #[inline(never)]
-fn stall_watchdog_stuck_callback(until: Instant) {
-    while Instant::now() < until {
+fn stall_watchdog_stuck_callback(cap: Instant, reported: &dyn Fn() -> bool) {
+    let mut look = Instant::now() + LOOK;
+    loop {
+        let now = Instant::now();
+        if now >= cap {
+            return;
+        }
+        if now >= look {
+            if reported() {
+                return;
+            }
+            look = now + LOOK;
+        }
         std::hint::spin_loop();
     }
+}
+
+/// How often the stuck callback looks for the report; it spins in between.
+const LOOK: Duration = Duration::from_millis(20);
+
+/// The report's snapshot is the last thing a first report writes.
+fn stall_snapshots(crash: &std::path::Path) -> usize {
+    std::fs::read_dir(crash).map_or(0, |entries| {
+        entries
+            .filter_map(Result::ok)
+            .filter(|entry| entry.path().to_string_lossy().ends_with("-stall.nlog"))
+            .count()
+    })
 }
 
 #[test]
@@ -38,10 +65,14 @@ fn a_stuck_callback_is_reported_with_its_stack_and_its_recovery() {
     );
     {
         let _busy = stall::busy(Callback::WindowEvent);
-        stall_watchdog_stuck_callback(Instant::now() + Duration::from_millis(220));
+        let crash = dir.join("crash");
+        stall_watchdog_stuck_callback(Instant::now() + Duration::from_secs(10), &|| {
+            stall_snapshots(&crash) > 0
+        });
     }
-    // Two short watchdog polls notice the return.
-    std::thread::sleep(Duration::from_millis(80));
+    // The next watchdog poll notices the return; a slow one is still well
+    // inside this.
+    std::thread::sleep(Duration::from_millis(400));
     drop(guard);
 
     let logs: Vec<_> = std::fs::read_dir(dir.join("logs"))
@@ -91,11 +122,6 @@ fn a_stuck_callback_is_reported_with_its_stack_and_its_recovery() {
             if file.event_name(*key) == Some("diagnostics.main_thread_recovered"))
     });
     assert!(recovered, "no recovery event");
-    let snapshots = std::fs::read_dir(dir.join("crash"))
-        .unwrap()
-        .filter_map(Result::ok)
-        .filter(|entry| entry.path().to_string_lossy().ends_with("-stall.nlog"))
-        .count();
-    assert_eq!(snapshots, 1);
+    assert_eq!(stall_snapshots(&dir.join("crash")), 1);
     let _ = std::fs::remove_dir_all(dir);
 }
