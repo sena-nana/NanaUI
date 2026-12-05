@@ -36,7 +36,7 @@ context.set_framework_strings(strings)?;
 | `command_palette.*`、`menu.search` | 命令面板（`CommandPalette`）与可搜索菜单的搜索框占位符 |
 | `diagram.*`、`markdown.alert.*` | `NativeMarkdown` 里图表的无障碍名称与摘要，以及 GFM 提示块（`> [!NOTE]` 等五种）的标题 |
 | `theme.*`、`material.*`、`settings.*` | 内置外观设置页的主题、材质与配置项标签 |
-| 其余独立键 | `chip.remove`、`range_field.reset`、`file_tab.close`、`color_field.label`、`path_field.*`、`browser_view.label`、`dynamic_form.auto` |
+| 其余独立键 | `chip.remove`、`range_field.reset`、`file_tab.close`、`color_field.label`、`path_field.*`、`browser_view.label`、`dynamic_form.*` |
 
 CI 中的 `scripts/audit-framework-strings.py` 会扫描框架源码：任何新增在内置控件代码里的中文界面字面量都必须收入 `FrameworkStrings` 表，不得散落在组件实现中。
 

@@ -466,6 +466,7 @@ fn fixture_size(fixture: Fixture) -> Size<u32> {
         (Component::AppMenuBar, _) => Size::new(420, 220),
         (Component::AreaLayout, _) => Size::new(520, 280),
         (Component::PropertyGrid, _) => Size::new(360, 240),
+        (Component::DynamicForm, "inspector") => Size::new(360, 470),
         (Component::DynamicForm, _) => Size::new(460, 1000),
         (Component::TimelineEditor, _) => Size::new(560, 220),
         (Component::QrCode, _) => Size::new(280, 280),
@@ -1114,6 +1115,51 @@ fn runtime_fixture(
                     with_refs(view, grid)
                 })?;
             grid.stable_id()
+        }
+        Component::DynamicForm if fixture.state == "inspector" => {
+            use nana_ui::runtime::{
+                DynamicForm, DynamicFormField, DynamicFormOption, DynamicFormPresentation,
+            };
+            // a shape's properties, as a tool's side panel shows them
+            let mut component = DynamicForm::new([
+                DynamicFormField::section("transform", "Transform")
+                    .collapsible(true)
+                    .description("Position and rotation in the parent's space.")
+                    .description_open(true),
+                DynamicFormField::number("x", "X", 12.5).precision(1).unit("px"),
+                DynamicFormField::number("y", "Y", -40.0).precision(1).unit("px"),
+                DynamicFormField::number("angle", "Angle", 15.0)
+                    .range(-180.0, 180.0)
+                    .unit("°")
+                    .hint("Clockwise, around the anchor"),
+                DynamicFormField::toggle("visible", "Visible", true),
+                DynamicFormField::choice(
+                    "blend",
+                    "Blend",
+                    "normal",
+                    [
+                        DynamicFormOption::new("normal", "Normal"),
+                        DynamicFormOption::new("multiply", "Multiply"),
+                    ],
+                ),
+                DynamicFormField::section("fill", "Fill").collapsible(true),
+                DynamicFormField::color("color", "Colour", [0.2, 0.5, 1.0, 1.0]),
+                DynamicFormField::readout("size", "Size", "128 × 96 px"),
+                DynamicFormField::field("name", "Name", "Rounded rectangle")
+                    .commit_on_submit(true)
+                    .stacked(true),
+                DynamicFormField::section("export", "Export")
+                    .expanded(false)
+                    .summary("PNG, 2×"),
+                DynamicFormField::field("suffix", "Suffix", "@2x"),
+            ])
+            .presentation(DynamicFormPresentation::Inspector)
+            .label("Shape properties");
+            set_full_width(&mut component.style);
+            let context = document.context_mut();
+            let form = context.create_component(document_id, component)?;
+            context.assemble_dynamic_form(form)?;
+            form.stable_id()
         }
         Component::DynamicForm => {
             use nana_ui::runtime::{DynamicForm, DynamicFormField, DynamicFormOption};

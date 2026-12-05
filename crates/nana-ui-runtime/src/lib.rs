@@ -301,6 +301,7 @@ pub use drag_overlay::{
 pub use dropdown::{Dropdown, DropdownOption};
 pub use dynamic_form::{
     DynamicForm, DynamicFormEvent, DynamicFormField, DynamicFormOption, DynamicFormPhase,
+    DynamicFormPresentation,
 };
 pub use feedback::{
     EmptyState, EmptyStateGeometry, EmptyStateVisual, LabeledValue, LabeledValueVisual, Progress,
