@@ -13,5 +13,5 @@ state: nodes
   text #2/17179869185 210.00,56.00 76.00x28.00 opacity=1.00 color=#1a1a1fff size=12.00 weight=500 line_height=Relative(1.2307693) tracking=0.00 italic=false underline=false line_through=false spans=0 shadow=false
   quad #2/21474836480 128.00,101.00 8.00x8.00 opacity=1.00 bg=#ffffffff border=#4991d7ff border_width=1.60 radius=999.00/999.00/999.00/999.00 shadow=none
   quad #2/21474836481 196.00,101.00 8.00x8.00 opacity=1.00 bg=#ffffffff border=#5a616eff border_width=1.60 radius=999.00/999.00/999.00/999.00 shadow=none
-  stroke #2/4294967296 20.00,20.00 380.00x140.00 opacity=1.00 points=2 width=1.60 color=#cbcfd5ff cap=Round
+  stroke #2/4294967296 130.40,103.40 71.20x3.20 opacity=1.00 points=2 width=1.60 color=#cbcfd5ff cap=Round
   quad-batch #2/12884901888 36.00,84.00 260.00x1.00 opacity=1.00 count=2 bg=#eef0f3ff border=none border_width=0.00 radius=0.00/0.00/0.00/0.00 shadow=none

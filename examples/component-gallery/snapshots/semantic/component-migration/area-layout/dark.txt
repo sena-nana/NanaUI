@@ -38,6 +38,7 @@ state: split-preview
   quad #35/0 377.16,141.00 122.84x28.00 opacity=1.00 bg=#1c1c1cff border=none border_width=0.00 radius=0.00/0.00/0.00/0.00 shadow=none
   text #9/2 395.16,149.00 63.04x16.00 opacity=1.00 color=#ddddddff size=13.00 weight=400 line_height=Relative(1.2307693) tracking=0.00 italic=false underline=false line_through=false spans=0 shadow=false
   text #10/2 383.16,173.00 116.84x16.00 opacity=1.00 color=#ddddddff size=13.00 weight=400 line_height=Relative(1.2307693) tracking=0.00 italic=false underline=false line_through=false spans=0 shadow=false
+  quad #25/0 136.72,20.00 12.00x12.00 opacity=1.00 bg=#2d2d2d00 border=none border_width=0.00 radius=0.00/0.00/0.00/0.00 shadow=none
   quad #11/0 266.86,20.00 2.00x240.00 opacity=1.00 bg=#7bb9f0ff border=none border_width=0.00 radius=0.00/0.00/0.00/0.00 shadow=none
 state: join-preview
   target: 20.00,20.00 480.00x240.00
@@ -58,6 +59,7 @@ state: join-preview
   quad #35/0 377.16,141.00 122.84x28.00 opacity=1.00 bg=#1c1c1cff border=none border_width=0.00 radius=0.00/0.00/0.00/0.00 shadow=none
   text #9/2 395.16,149.00 63.04x16.00 opacity=1.00 color=#ddddddff size=13.00 weight=400 line_height=Relative(1.2307693) tracking=0.00 italic=false underline=false line_through=false spans=0 shadow=false
   text #10/2 383.16,173.00 116.84x16.00 opacity=1.00 color=#ddddddff size=13.00 weight=400 line_height=Relative(1.2307693) tracking=0.00 italic=false underline=false line_through=false spans=0 shadow=false
+  quad #32/0 377.16,20.00 12.00x12.00 opacity=1.00 bg=#2d2d2d00 border=none border_width=0.00 radius=0.00/0.00/0.00/0.00 shadow=none
   quad #11/0 377.16,141.00 122.84x119.00 opacity=1.00 bg=#7bb9f024 border=#7bb9f0ff border_width=2.00 radius=6.00/6.00/6.00/6.00 shadow=none
 state: maximized
   target: 20.00,20.00 480.00x240.00
