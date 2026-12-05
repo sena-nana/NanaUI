@@ -1537,7 +1537,10 @@ fn sync_row_help(context: &mut AppContext, row: Entity<SettingsRow>) -> Result<(
 /// Whether `id` is a [`SettingsGroup`] or a [`SettingsCard`], and what
 /// Let a settings row's label name the control it holds for assistive
 /// technology; a control with a label of its own keeps that. A control that
-/// left the row (`previous` children) stops being named by it.
+/// is a box around the real ones (a slider beside its readout, a field
+/// inside a width box) passes the name on to each unnamed control in it.
+/// A control that left the row (`previous` children) stops being named by
+/// it, with what it holds.
 fn label_row_control(
     context: &mut AppContext,
     label: StableNodeId,
@@ -1547,19 +1550,88 @@ fn label_row_control(
     let mut queue = MutationQueue::new();
     let world = context.world();
     for &old in previous {
-        if Some(old) != control && world.labelled_by(old) == Some(label) {
-            queue.set_labelled_by(old, None);
+        if Some(old) == control || !world.contains(old) {
+            continue;
+        }
+        let mut stack = vec![old];
+        while let Some(id) = stack.pop() {
+            // The row's lines and boxes are previous children too, and the
+            // control it still holds sits inside them.
+            if Some(id) == control {
+                continue;
+            }
+            if world.labelled_by(id) == Some(label) {
+                queue.set_labelled_by(id, None);
+            }
+            if let Some(node) = world.node(id) {
+                stack.extend(node.children);
+            }
         }
     }
-    if let Some(control) = control
-        && world.labelled_by(control) != Some(label)
-    {
-        queue.set_labelled_by(control, Some(label));
+    if let Some(control) = control {
+        if world.labelled_by(control) != Some(label) {
+            queue.set_labelled_by(control, Some(label));
+        }
+        for inner in unnamed_controls_in(world, control) {
+            if world.labelled_by(inner).is_none() {
+                queue.set_labelled_by(inner, Some(label));
+            }
+        }
     }
     if !queue.is_empty() {
         context.commit_mutations(queue)?;
     }
     Ok(())
+}
+
+/// Whether a node of this role is a control a row's label can name: one
+/// that holds a value and usually shows no words of its own.
+fn row_names(role: crate::AccessibilityRole) -> bool {
+    use crate::AccessibilityRole as Role;
+    matches!(
+        role,
+        Role::Switch
+            | Role::Checkbox
+            | Role::Slider
+            | Role::TextInput
+            | Role::ComboBox
+            | Role::RadioGroup
+    )
+}
+
+/// The controls under `root` with no name of their own, when `root` is a
+/// box around them and not a control itself. What is inside a control (the
+/// field of a combo box, the options of a choice) is that control's.
+fn unnamed_controls_in(world: &crate::UiWorld, root: StableNodeId) -> Vec<StableNodeId> {
+    let is_control = |id| {
+        world.accessibility(id).map(|state| {
+            let unnamed = state.label.as_deref().is_none_or(str::is_empty);
+            (row_names(state.role), unnamed)
+        })
+    };
+    if is_control(root).is_some_and(|(control, _)| control) {
+        return Vec::new();
+    }
+    let mut found = Vec::new();
+    let mut stack: Vec<_> = world
+        .node(root)
+        .map(|node| node.children.into_iter().rev().collect())
+        .unwrap_or_default();
+    while let Some(id) = stack.pop() {
+        match is_control(id) {
+            Some((true, unnamed)) => {
+                if unnamed {
+                    found.push(id);
+                }
+            }
+            _ => {
+                if let Some(node) = world.node(id) {
+                    stack.extend(node.children.into_iter().rev());
+                }
+            }
+        }
+    }
+    found
 }
 
 pub(super) fn styled_text(

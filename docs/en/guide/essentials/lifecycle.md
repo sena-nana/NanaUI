@@ -63,6 +63,20 @@ When the parent is no longer in the tree, `mount_view` returns `FrameworkError::
 
 `on_mount` runs once after the view enters the tree: after the commit that mounts it, or after a row of `each` or a branch of `when` has been put in. It does not track reads. Its argument is the `&mut AppContext` that holds this view. The `node_ref` above already has a node id by then. `focus_node` returns `Ok(false)` when the node is not focusable; it does not panic. When mounting fails and the scope is recycled first, this callback is dropped and never runs against a half tree.
 
+To put the focus inside a panel, a popup's content or a wizard step as it appears, write `focus_first_in(scope)` while building it, where `scope` is the `node_ref` of its root: once the view is in the tree, the focus moves to the first stop at or under `scope` that Tab would reach, passing over disabled, hidden and inert nodes, and a roving group gives its current item; with nothing focusable under it the focus stays where it was. A `when` branch takes the focus again each time it is rebuilt.
+
+```rust
+use nana_ui::runtime::view::{button, column, focus_first_in, node_ref, IntoView};
+
+fn layers_panel() -> impl IntoView {
+    let panel = node_ref();
+    focus_first_in(panel);
+    column().node_ref(panel).children((button("Apply"), button("Cancel")))
+}
+```
+
+It is `AppContext::focus_first_in(document, root)` called from `on_mount`; a callback that already has `cx` calls that directly, taking the document from `cx.world().document_of(root)`.
+
 `on_cleanup` registers on the current scope and runs when the scope is recycled. The closure is `FnOnce()`.
 
 ::: warning

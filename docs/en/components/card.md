@@ -51,6 +51,18 @@ When your style already sets background, border, corner radius or padding, the k
 
 The default corner radius is `RadiusTier::Md` and the padding is the panel step; the values come from the current theme.
 
+`.radius(RadiusTier)` picks another radius tier. `.border(role)` frames the kind's fill in a 1px solid border: `Card::new().border(SemanticColorRole::BorderSoft)` is the surface inside a thin border, which no kind draws alone (`Outlined` has the border and no fill). The two can be written together, and with any kind.
+
+```rust
+use nana_ui::runtime::Card;
+use nana_ui_core::{RadiusTier, SemanticColorRole};
+
+Card::new()
+    .border(SemanticColorRole::BorderSoft)
+    .radius(RadiusTier::Lg)
+    .padding(0.0)
+```
+
 `.padding` switches to the same physical padding on all four sides and clears the panel step.
 
 `.height` fixes the height.
@@ -81,6 +93,8 @@ Without a title the node text is an empty string, and screen readers do not use 
 | `.accessible_name` | `impl Into<Arc<str>>` | Accessible container name without rendering a visible title band; defaults the role to `Region` |
 | `.accessible_role` | `AccessibilityRole` | Explicit accessibility role override (for example `Group` or `Region`) |
 | `.kind` | `nana_ui::CardKind` | `Surface` and `Raised` use the surface color, with no border. `Outlined` draws only a border. `Flat` has no background and no border. `Selected` uses the selected background with a soft border. When the style already sets background, border, corner radius or padding, the kind does not override them |
+| `.radius` | `RadiusTier` | Radius tier, `Md` by default |
+| `.border` | `SemanticColorRole` | Frames the kind's fill in a 1px solid border. The `Surface` kind with `BorderSoft` is a thin-border card |
 | `.padding` | — | Switches to the same physical padding on all four sides and clears the panel step |
 | `.height` | — | Fixes the height |
 | `.loading` | — | `.loading(true)` marks the accessibility state as busy, and the card advances the phase itself. A loading card is still a surface |

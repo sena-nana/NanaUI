@@ -759,6 +759,52 @@ fn on_mount_runs_once_the_nodes_are_in_the_tree() {
     );
 }
 
+/// A panel takes the focus as it shows: the first stop under its root that
+/// Tab would reach, past what is disabled, each time its branch is built.
+#[test]
+fn focus_first_in_focuses_the_first_stop_of_a_view_as_it_mounts() {
+    let (mut cx, document, parent) = setup();
+    let shown_flag = std::cell::Cell::new(None);
+    let flag = &shown_flag;
+    let (outside, apply) = (node_ref(), node_ref());
+    cx.mount_view(parent, move || {
+        let shown = signal(false);
+        flag.set(Some(shown));
+        column().children((
+            button("Outside").node_ref(outside),
+            when(shown, move || {
+                let panel = node_ref();
+                focus_first_in(panel);
+                column().node_ref(panel).children((
+                    text("Layers"),
+                    button("Locked").disabled(true),
+                    button("Apply").node_ref(apply),
+                    button("Cancel"),
+                ))
+            }),
+        ))
+    })
+    .unwrap();
+    let outside = outside.get_untracked().unwrap();
+    assert!(cx.focus_node(document, outside).unwrap());
+
+    let shown = shown_flag.get().unwrap();
+    shown.set(true);
+    cx.flush_reactive().unwrap();
+    assert_eq!(cx.world().focused(document), apply.get_untracked());
+
+    shown.set(false);
+    cx.flush_reactive().unwrap();
+    assert!(cx.focus_node(document, outside).unwrap());
+    shown.set(true);
+    cx.flush_reactive().unwrap();
+    assert_eq!(
+        cx.world().focused(document),
+        apply.get_untracked(),
+        "a rebuilt branch takes the focus again"
+    );
+}
+
 #[derive(Clone)]
 struct VirtualRow {
     id: u32,

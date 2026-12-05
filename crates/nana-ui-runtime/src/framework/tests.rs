@@ -11224,6 +11224,49 @@ fn component_size_kind_and_fallback_geometry_preserve_design_contracts() {
         );
     }
 
+    // The surface inside a thin border, at a radius tier of the caller's:
+    // no kind draws it alone, `.border` adds the hairline to the kind's fill.
+    let framed = context
+        .create_component(
+            document,
+            Card::new()
+                .border(nana_ui_core::SemanticColorRole::BorderSoft)
+                .radius(nana_ui_core::RadiusTier::Lg),
+        )
+        .unwrap();
+    let style = context.world().node_style(framed.stable_id()).unwrap();
+    assert_eq!(
+        (
+            style.background,
+            style.border,
+            style.layout.border_width,
+            style.layout.border_style,
+            style.radius,
+        ),
+        (
+            Some(nana_ui_core::SemanticColorRole::Surface),
+            Some(nana_ui_core::SemanticColorRole::BorderSoft),
+            Some(nana_ui_core::HAIRLINE),
+            Some(nana_ui_core::BorderStyle::Solid),
+            Some(nana_ui_core::RadiusTier::Lg),
+        )
+    );
+
+    // A button that shows and hides something in place says which.
+    let plain = context
+        .create_component(document, Button::new("Details"))
+        .unwrap();
+    let toggle = context
+        .create_component(document, Button::new("Details").expanded(false))
+        .unwrap();
+    let expanded = |context: &AppContext, id| context.world().accessibility(id).unwrap().expanded;
+    assert_eq!(expanded(&context, plain.stable_id()), None);
+    assert_eq!(expanded(&context, toggle.stable_id()), Some(false));
+    context
+        .update_component(toggle, |button, _| button.expanded = Some(true))
+        .unwrap();
+    assert_eq!(expanded(&context, toggle.stable_id()), Some(true));
+
     let item = context
         .create_component(document, ListItem::new("Camera"))
         .unwrap();

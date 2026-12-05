@@ -149,6 +149,44 @@ inactive overlay 与关闭菜单属于结构性隐藏。`ComputedStyle::box_visi
 
 相对 `Button`：Button 是动作。没有 token 的 `selected` / `dismissible`。相对 `StatusBadge`：Badge 只展示。不激活。不关闭。
 
+### SearchInput（view::search_input）
+
+`search_input(query)` 是搜索框：前面一个搜索图标，中间的输入框，有内容时出现清除按钮，Escape 先清空、再交还按键。外壳画底色、圆角和唯一的一条边框，里面的输入框没有自己的底色和边框，所以不会出现两层边框。
+
+| 方法 | 说明 |
+| --- | --- |
+| `.radius(RadiusTier)` | 外壳的圆角档位，默认 `Sm`；`RadiusTier::Full` 是胶囊 |
+| `.shell_style(\|style\| …)` | 在默认样式（`Subtle` 底、细边框、圆角、内边距）之后改外壳的 `NodeStyle`：换底色、边框宽度、内边距。它留下的边框角色是静止时的；指针悬停仍是 `BorderStrong`，输入框有焦点时仍是 `FocusBorder` |
+| `.input_key(key)` / `.clear_key(key)` | 给里面的输入框和清除按钮起 key（装配路径的最后一段），和 `El::key` 一样。给外壳起名用 `keyed(key, search_input(..))` |
+| `.node_ref(r)` | 拿到里面的输入框，用来聚焦 |
+| `.placeholder` / `.accessible_name` / `.clear_label` / `.disabled` / `.size` | 占位文字、输入框和清除按钮的无障碍名、禁用、密度档；前四个可以是常量、信号或闭包 |
+| `.on_change` / `.on_submit` | 文字变了、按了 Enter |
+
+```rust
+use nana_ui::runtime::view::search_input;
+use nana_ui_core::{RadiusTier, SemanticColorRole};
+
+search_input(query)
+    .radius(RadiusTier::Full)
+    .shell_style(|style| style.background = Some(SemanticColorRole::Surface))
+    .input_key("settings-search-input")
+    .clear_key("settings-search-clear")
+```
+
+### DisclosureToggle 与 InlineExpansion（view::disclosure）
+
+`disclosure_toggle(label, open)` 是展开、收起的标题按钮：带 `aria-expanded`，箭头随状态转动。`inline_expansion(label, open, content)` 把它和自动高度的 `collapse` 正文拼在一起。状态由你拥有：回调收到下一个状态，由你写回。
+
+| 方法 | 说明 |
+| --- | --- |
+| `.on_toggle(\|next\| …)` | 被激活时收到下一个状态（`!open`） |
+| `.on_toggle_cx(\|next, cx\| …)` | 同上，另带标题按钮的 `ViewContext`：状态放在程序里的应用用 `cx.dispatch_program_all(Msg::…)` 发消息，也可以 `cx.emit(..)`。和 `.on_toggle` 二选一，后写的生效 |
+| `.label_style(\|text\| …)` | 改标题文字：收到默认的 `Text`（正文档、中等字重、单行省略），返回要挂的那个，例如 `text.role(TypeRole::Section).color(SemanticColorRole::Muted)`。文字内容仍是 `label` |
+| `.trailing(view)` | 行尾附件 |
+| `.disabled` / `.size` | 禁用、密度档 |
+
+自己拼展开按钮时，`Button::expanded(open)` 和 `IconButton::expanded(open)` 给按钮同样的 `aria-expanded`。
+
 ### 标记与分组（view::marks）
 
 这些视图拼在一起时的规则（内容线、标题行、状态层级、滚动区）见 [版式与组合](https://github.com/sena-nana/NanaUI/blob/main/docs/guide/composition.md)。

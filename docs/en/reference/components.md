@@ -148,6 +148,44 @@ Closing is a request. The application removes it. A press on close must not also
 
 Compared with `Button`: a Button is an action. It has no token `selected` / `dismissible`. Compared with `StatusBadge`: a Badge only displays. It does not activate. It does not close.
 
+### SearchInput (view::search_input)
+
+`search_input(query)` is a search field: a search glyph in front, the text field in the middle, a clear button while there is text, and Escape clears first and hands the key back after. The shell draws the surface, the corners and the one border; the field inside has no surface or border of its own, so there are never two borders.
+
+| Method | Description |
+| --- | --- |
+| `.radius(RadiusTier)` | The shell's radius tier, `Sm` by default; `RadiusTier::Full` is a capsule |
+| `.shell_style(\|style\| …)` | Edits the shell's `NodeStyle` after its defaults (the `Subtle` surface, a hairline border, radius, padding): another surface, border width or padding. The border role it leaves is the resting one; the shell still shows `BorderStrong` under the pointer and `FocusBorder` while the field has the focus |
+| `.input_key(key)` / `.clear_key(key)` | Key the inner field and the clear button (the last segment of their assembly path), as `El::key` does. To name the shell, write `keyed(key, search_input(..))` |
+| `.node_ref(r)` | The inner field, to focus it |
+| `.placeholder` / `.accessible_name` / `.clear_label` / `.disabled` / `.size` | Placeholder, the accessible names of the field and the clear button, disabled, density; the first four take a constant, a signal or a closure |
+| `.on_change` / `.on_submit` | The text changed, Enter was pressed |
+
+```rust
+use nana_ui::runtime::view::search_input;
+use nana_ui_core::{RadiusTier, SemanticColorRole};
+
+search_input(query)
+    .radius(RadiusTier::Full)
+    .shell_style(|style| style.background = Some(SemanticColorRole::Surface))
+    .input_key("settings-search-input")
+    .clear_key("settings-search-clear")
+```
+
+### DisclosureToggle and InlineExpansion (view::disclosure)
+
+`disclosure_toggle(label, open)` is the header button that shows and hides something: it carries `aria-expanded` and its chevron turns with the state. `inline_expansion(label, open, content)` pairs it with an auto-height `collapse` body. You own the state: the callback gets the next state and you write it back.
+
+| Method | Description |
+| --- | --- |
+| `.on_toggle(\|next\| …)` | Gets the next state (`!open`) when activated |
+| `.on_toggle_cx(\|next, cx\| …)` | The same, with the header button's `ViewContext`: an application whose state lives in its program sends a message with `cx.dispatch_program_all(Msg::…)`, or emits with `cx.emit(..)`. One of this and `.on_toggle`: the later one wins |
+| `.label_style(\|text\| …)` | Restyles the label: gets the default `Text` (the body role, medium weight, one line with an ellipsis) and returns the one to mount, for example `text.role(TypeRole::Section).color(SemanticColorRole::Muted)`. What it says stays `label` |
+| `.trailing(view)` | An accessory at the end of the row |
+| `.disabled` / `.size` | Disabled, density |
+
+For a disclosure button you compose yourself, `Button::expanded(open)` and `IconButton::expanded(open)` give a button the same `aria-expanded`.
+
 ### Marks and groups (view::marks)
 
 The rules for these views when assembled together (content line, heading row, status hierarchy, scroll area) are in [Layout and composition](https://github.com/sena-nana/NanaUI/blob/main/docs/guide/composition.md).

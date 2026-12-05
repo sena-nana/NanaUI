@@ -19,8 +19,16 @@ use super::reactive::signal;
 use crate::{
     AccessibilityRole, AccessibilityState, Activate, AnimatableProperty, ComponentView, IconGlyph,
     InteractionState, MutationQueue, NodeKind, NodeStyle, SizeChanged, StableNodeId, Stack, Text,
-    UiWorld,
+    UiWorld, ViewContext,
 };
+
+/// What a toggle calls when it is activated: the next open state, and the
+/// context of the header that was activated.
+type ToggleHandler =
+    Box<dyn FnMut(bool, &mut ViewContext<'_, DisclosureHeaderButton>) + Send + 'static>;
+
+/// What restyles a toggle's label before it is mounted.
+type LabelStyle = Box<dyn FnOnce(Text) -> Text + 'static>;
 
 /// Smoothly animates its child's vertical height between collapsed (`0`) and
 /// the child's measured natural height (`SizeChanged`).
@@ -116,9 +124,12 @@ impl IntoView for Collapse {
     }
 }
 
-/// Rotating chevron + accessible `aria-expanded` button driving a disclosure.
+/// The header a [`DisclosureToggle`] builds: a button carrying
+/// `aria-expanded`, holding the chevron and the label. Applications do not
+/// build one; it is the component of the context
+/// [`DisclosureToggle::on_toggle_cx`] hands its callback.
 #[derive(Debug, Clone, PartialEq)]
-struct DisclosureHeaderButton {
+pub struct DisclosureHeaderButton {
     label: Arc<str>,
     open: bool,
     disabled: bool,
@@ -285,7 +296,8 @@ pub struct DisclosureToggle {
     disabled: PropSource<bool>,
     size: ControlSize,
     trailing: Option<AnyView>,
-    on_toggle: Option<Box<dyn FnMut(bool) + Send + 'static>>,
+    label_style: Option<LabelStyle>,
+    on_toggle: Option<ToggleHandler>,
 }
 
 /// Create a [`DisclosureToggle`] labelled `label` reflecting `open`.
@@ -299,6 +311,7 @@ pub fn disclosure_toggle(
         disabled: PropSource::Const(false),
         size: ControlSize::Small,
         trailing: None,
+        label_style: None,
         on_toggle: None,
     }
 }
@@ -320,9 +333,29 @@ impl DisclosureToggle {
         self
     }
 
+    /// Restyle the label. `style` receives the label as the toggle draws it
+    /// (the body role at medium weight, one line that ends in an ellipsis)
+    /// and returns the one to mount: another type role, weight or colour.
+    /// What it says stays the toggle's `label`.
+    pub fn label_style(mut self, style: impl FnOnce(Text) -> Text + 'static) -> Self {
+        self.label_style = Some(Box::new(style));
+        self
+    }
+
     /// Called with the next open state (`!open`) whenever the toggle is
     /// activated by pointer or keyboard.
-    pub fn on_toggle(mut self, handler: impl FnMut(bool) + Send + 'static) -> Self {
+    pub fn on_toggle(mut self, mut handler: impl FnMut(bool) + Send + 'static) -> Self {
+        self.on_toggle = Some(Box::new(move |next, _| handler(next)));
+        self
+    }
+
+    /// [`Self::on_toggle`] with the header's context, to send the
+    /// application's program a message (`cx.dispatch_program_all(..)`) or
+    /// emit an event from the toggle. Replaces a handler set earlier.
+    pub fn on_toggle_cx(
+        mut self,
+        handler: impl FnMut(bool, &mut ViewContext<'_, DisclosureHeaderButton>) + Send + 'static,
+    ) -> Self {
         self.on_toggle = Some(Box::new(handler));
         self
     }
@@ -363,6 +396,9 @@ impl IntoView for DisclosureToggle {
             l.text_overflow_ellipsis = true;
             l.white_space = nana_ui_core::WhiteSpaceSpec::Nowrap;
         }
+        if let Some(style) = self.label_style {
+            label_component = style(label_component);
+        }
         let label_text_src = Arc::clone(&label);
         let label_text = widget(label_component).prop::<String, DisclosureTextContent>(move || {
             label_text_src.lock().unwrap().get().to_string()
@@ -384,9 +420,9 @@ impl IntoView for DisclosureToggle {
         if let Some(mut on_toggle) = self.on_toggle {
             let open_click = Arc::clone(&open);
             let disabled_click = Arc::clone(&disabled);
-            header = header.on(move |_: &Activate| {
+            header = header.on_cx(move |_, _: &Activate, cx| {
                 if !super::untrack(|| disabled_click.lock().unwrap().get()) {
-                    on_toggle(!super::untrack(|| open_click.lock().unwrap().get()));
+                    on_toggle(!super::untrack(|| open_click.lock().unwrap().get()), cx);
                 }
             });
         }
@@ -409,7 +445,8 @@ pub struct InlineExpansion {
     indented: bool,
     animate: bool,
     trailing: Option<AnyView>,
-    on_toggle: Option<Box<dyn FnMut(bool) + Send + 'static>>,
+    label_style: Option<LabelStyle>,
+    on_toggle: Option<ToggleHandler>,
     content: AnyView,
 }
 
@@ -428,6 +465,7 @@ pub fn inline_expansion<V: IntoView>(
         indented: true,
         animate: true,
         trailing: None,
+        label_style: None,
         on_toggle: None,
         content: content.into_any(),
     }
@@ -460,7 +498,23 @@ impl InlineExpansion {
         self
     }
 
-    pub fn on_toggle(mut self, handler: impl FnMut(bool) + Send + 'static) -> Self {
+    /// Restyle the header's label; see [`DisclosureToggle::label_style`].
+    pub fn label_style(mut self, style: impl FnOnce(Text) -> Text + 'static) -> Self {
+        self.label_style = Some(Box::new(style));
+        self
+    }
+
+    pub fn on_toggle(mut self, mut handler: impl FnMut(bool) + Send + 'static) -> Self {
+        self.on_toggle = Some(Box::new(move |next, _| handler(next)));
+        self
+    }
+
+    /// [`Self::on_toggle`] with the header's context; see
+    /// [`DisclosureToggle::on_toggle_cx`].
+    pub fn on_toggle_cx(
+        mut self,
+        handler: impl FnMut(bool, &mut ViewContext<'_, DisclosureHeaderButton>) + Send + 'static,
+    ) -> Self {
         self.on_toggle = Some(Box::new(handler));
         self
     }
@@ -477,6 +531,7 @@ impl IntoView for InlineExpansion {
             disabled: self.disabled,
             size: self.size,
             trailing: self.trailing,
+            label_style: self.label_style,
             on_toggle: self.on_toggle,
         };
         let body = if self.indented {
@@ -507,7 +562,7 @@ impl IntoView for InlineExpansion {
 mod tests {
     use super::*;
     use crate::view::{signal, text};
-    use crate::{AppContext, DocumentId, LayoutViewport};
+    use crate::{AppContext, DocumentId, Entity, LayoutViewport};
 
     #[test]
     fn inline_expansion_toggles_aria_expanded_and_collapse_visibility() {
@@ -544,5 +599,87 @@ mod tests {
         let a11y_open = cx.world().accessibility(toggle_id).unwrap();
         assert_eq!(a11y_open.expanded, Some(true));
         assert!(!cx.world().node_style(collapse_id).unwrap().layout.hidden);
+    }
+
+    /// An application whose state lives in its program hears the toggle as
+    /// a message: the callback gets the header's context to send it with.
+    #[test]
+    fn a_toggle_sends_the_program_a_message_through_its_context() {
+        #[derive(Debug, PartialEq)]
+        struct SetAdvanced(bool);
+
+        let document = DocumentId::new(1).unwrap();
+        let mut cx = AppContext::new();
+        let open = signal(false);
+        let view = cx
+            .mount_view_root(document, move || {
+                disclosure_toggle("Advanced", open)
+                    .on_toggle_cx(|next, cx| cx.dispatch_program_all(SetAdvanced(next)))
+                    .into_any()
+            })
+            .unwrap();
+        cx.flush_reactive().unwrap();
+        let toggle = view.roots()[0];
+
+        cx.activate_node(toggle).unwrap();
+        open.set(true);
+        cx.flush_reactive().unwrap();
+        cx.activate_node(toggle).unwrap();
+
+        let sent: Vec<_> = cx
+            .take_program_messages()
+            .iter()
+            .map(|message| message.downcast_ref::<SetAdvanced>().map(|m| m.0))
+            .collect();
+        assert_eq!(sent, [Some(true), Some(false)]);
+    }
+
+    /// The label hook restyles the text the toggle mounts and leaves what
+    /// it says to the toggle.
+    #[test]
+    fn the_label_hook_restyles_the_label_and_keeps_its_text() {
+        let document = DocumentId::new(1).unwrap();
+        let mut cx = AppContext::new();
+        let title = signal::<Arc<str>>("Advanced".into());
+        let view = cx
+            .mount_view_root(document, move || {
+                disclosure_toggle(title, false)
+                    .label_style(|label| {
+                        label
+                            .role(TypeRole::Heading)
+                            .color(SemanticColorRole::Muted)
+                    })
+                    .into_any()
+            })
+            .unwrap();
+        cx.flush_reactive().unwrap();
+        let toggle = view.roots()[0];
+        let label = cx.world().node(toggle).unwrap().children[1];
+
+        let styled = cx.read(Entity::<Text>::from_stable_id(label), |text| {
+            (
+                text.value.clone(),
+                text.style.type_role,
+                text.style.foreground,
+                text.style.layout.text_overflow_ellipsis,
+            )
+        });
+        assert_eq!(
+            styled.unwrap(),
+            (
+                "Advanced".to_owned(),
+                Some(TypeRole::Heading),
+                Some(SemanticColorRole::Muted),
+                true
+            ),
+            "the hook's role and colour, on the label the toggle laid out"
+        );
+
+        title.set("More".into());
+        cx.flush_reactive().unwrap();
+        let value = cx.read(Entity::<Text>::from_stable_id(label), |text| {
+            text.value.clone()
+        });
+        assert_eq!(value.unwrap(), "More");
     }
 }

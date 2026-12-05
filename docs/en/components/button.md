@@ -45,6 +45,7 @@ When you need a `ViewContext`, use `.on_cx(|_button, _event: &Activate, cx| …)
 | `disabled` | `bool` | Constant, signal or closure |
 | `loading` | `bool` | Constant, signal or closure |
 | `has_popup` | `bool` | A button that pops up a menu (`aria-haspopup="menu"`): screen readers report it as a menu button; while it has focus, ArrowUp / ArrowDown emit a `SecondaryPress` with `keyboard: true`, the same as the `ContextMenu` key, and you open the menu. See menu buttons in [Controls](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/components.md) |
+| `Button::expanded` | `bool` | On the component (field `expanded: Option<bool>`). A button that shows and hides something in place: a screen reader reads whether it is shown now (`aria-expanded`). Unset, the state is not reported. To follow state, write `.bind(move \|b\| b.expanded = Some(open.get()))` |
 | `Button::content_align` | `TextHorizontalAlignment` | On the component. Places the icon-and-text group at the start, center (default) or end of the content area; buttons that look like list rows use `Start` |
 
 ## Events

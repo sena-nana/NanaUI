@@ -45,6 +45,7 @@ button("保存").disabled(pending).on_activate(save)
 | `disabled` | `bool` | 常量、信号或闭包 |
 | `loading` | `bool` | 常量、信号或闭包 |
 | `has_popup` | `bool` | 弹出菜单的按钮（`aria-haspopup="menu"`）：读屏报成菜单按钮；焦点在它上面时，ArrowUp / ArrowDown 和 `ContextMenu` 键一样发 `keyboard: true` 的 `SecondaryPress`，由你打开菜单。见 [控件](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/components.md) 的菜单按钮 |
+| `Button::expanded` | `bool` | 在组件上（字段 `expanded: Option<bool>`）。原地展开、收起某样东西的按钮：读屏读到它现在是否展开（`aria-expanded`）。不写就不报这个状态。随状态变时用 `.bind(move \|b\| b.expanded = Some(open.get()))` |
 | `Button::content_align` | `TextHorizontalAlignment` | 在组件上。图标和文字这一组放在内容区的起点、中间（默认）或终点；列表行一样的按钮用 `Start` |
 
 ## 事件

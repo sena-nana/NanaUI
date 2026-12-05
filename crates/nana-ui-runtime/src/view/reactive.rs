@@ -880,6 +880,31 @@ pub fn on_mount(f: impl FnOnce(&mut crate::AppContext) + 'static) {
     });
 }
 
+/// Once the view being built is in the tree, move the focus to the first
+/// stop at or under `scope` that Tab would reach: disabled, hidden and
+/// inert nodes are passed over, and a roving group gives its current item.
+/// Nothing under `scope` takes the focus: the focus stays where it was.
+///
+/// The view of a panel, a popup's content or a wizard step calls it as it
+/// builds, with the [`node_ref`] of its root. It is
+/// [`AppContext::focus_first_in`] behind [`on_mount`]; a callback that
+/// already has the context calls that directly, with
+/// `cx.world().document_of(root)`.
+///
+/// [`node_ref`]: super::node_ref
+/// [`AppContext::focus_first_in`]: crate::AppContext::focus_first_in
+pub fn focus_first_in(scope: super::node::NodeRef) {
+    on_mount(move |cx| {
+        let Some(root) = scope.get_untracked() else {
+            return;
+        };
+        let Some(document) = cx.world().document_of(root) else {
+            return;
+        };
+        let _ = cx.focus_first_in(document, root);
+    });
+}
+
 /// Run the [`on_mount`] callbacks of the views just placed.
 pub(crate) fn run_mounted(cx: &mut crate::AppContext) {
     loop {

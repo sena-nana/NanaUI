@@ -428,6 +428,56 @@ mod tests {
         );
     }
 
+    /// A control that is a box around the real ones passes the row's name
+    /// on: the slider beside its readout is what a screen reader lands on.
+    /// A control in the box with a name of its own keeps it, and a button
+    /// is named by what it says.
+    #[test]
+    fn a_row_label_names_the_unnamed_controls_inside_its_control() {
+        use crate::view::{IntoView, button, node_ref, row, slider, text};
+        let document = DocumentId::new(1).unwrap();
+        let mut cx = AppContext::new();
+        let (volume, mute, reset, readout) = (node_ref(), node_ref(), node_ref(), node_ref());
+        let view = cx
+            .mount_view_root(document, move || {
+                settings_row("音量")
+                    .control(row().children((
+                        row().children((
+                            slider(0.0, 1.0, 0.1).node_ref(volume),
+                            text("50%").node_ref(readout),
+                        )),
+                        switch("静音").node_ref(mute),
+                        button("重置").node_ref(reset),
+                    )))
+                    .into_any()
+            })
+            .unwrap();
+        cx.layout_document(document, crate::LayoutViewport::new(800.0, 600.0))
+            .unwrap();
+        let entity = Entity::<SettingsRow>::from_stable_id(view.roots()[0]);
+        let (label, slot) = cx
+            .read(entity, |row| {
+                (row.label_slot.unwrap(), row.control.unwrap())
+            })
+            .unwrap();
+        let id = |node: crate::view::NodeRef| node.get_untracked().unwrap();
+        let name = |cx: &AppContext, id: StableNodeId| {
+            cx.world()
+                .project_accessibility(document)
+                .into_iter()
+                .find(|node| node.id == id)
+                .and_then(|node| node.label.map(|label| label.to_string()))
+        };
+
+        assert_eq!(cx.world().labelled_by(slot), Some(label));
+        assert_eq!(cx.world().labelled_by(id(volume)), Some(label));
+        assert_eq!(name(&cx, id(volume)).as_deref(), Some("音量"));
+        assert_eq!(cx.world().labelled_by(id(mute)), None);
+        assert_eq!(name(&cx, id(mute)).as_deref(), Some("静音"));
+        assert_eq!(cx.world().labelled_by(id(reset)), None);
+        assert_eq!(cx.world().labelled_by(id(readout)), None);
+    }
+
     #[test]
     fn a_view_row_matches_a_leaf_row_node_for_node() {
         let document = DocumentId::new(1).unwrap();

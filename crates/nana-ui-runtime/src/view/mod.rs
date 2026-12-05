@@ -78,7 +78,8 @@ pub use controls::{
 };
 pub(crate) use controls::{edit_control, inspect_control};
 pub use disclosure::{
-    Collapse, DisclosureToggle, InlineExpansion, collapse, disclosure_toggle, inline_expansion,
+    Collapse, DisclosureHeaderButton, DisclosureToggle, InlineExpansion, collapse,
+    disclosure_toggle, inline_expansion,
 };
 pub use each_virtual::{
     EachVirtual, VirtualItem, VirtualListRef, VirtualSelectionRequest, each_virtual,
@@ -134,8 +135,8 @@ pub use prop::{
 #[doc(hidden)]
 pub use reactive::{__checked, Dep};
 pub use reactive::{
-    Computed, Const, Effect, ReactiveStats, Readable, Signal, computed, constant, on_cleanup,
-    on_mount, provide, reactive_stats, signal, untrack, use_context, watch_effect,
+    Computed, Const, Effect, ReactiveStats, Readable, Signal, computed, constant, focus_first_in,
+    on_cleanup, on_mount, provide, reactive_stats, signal, untrack, use_context, watch_effect,
 };
 pub use resource::{Resource, Suspense, resource, suspense};
 pub use scroll_context::{

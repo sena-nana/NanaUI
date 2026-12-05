@@ -103,6 +103,25 @@ impl Card {
         self
     }
 
+    /// Corner radius tier, over the medium one a card has by default.
+    pub fn radius(mut self, radius: nana_ui_core::RadiusTier) -> Self {
+        self.style.radius = Some(radius);
+        Arc::make_mut(&mut self.style.layout).border_radius = None;
+        self
+    }
+
+    /// Frame the card in a solid hairline of `role`, over whatever its
+    /// [`Self::kind`] fills: `Card::new().border(SemanticColorRole::BorderSoft)`
+    /// is the surface inside a thin border, which no kind draws alone
+    /// (`Outlined` has the border and no fill).
+    pub fn border(mut self, role: nana_ui_core::SemanticColorRole) -> Self {
+        self.style.border = Some(role);
+        let layout = Arc::make_mut(&mut self.style.layout);
+        layout.border_width = Some(nana_ui_core::HAIRLINE);
+        layout.border_style = Some(nana_ui_core::BorderStyle::Solid);
+        self
+    }
+
     pub fn style(mut self, style: NodeStyle) -> Self {
         self.style = style;
         self

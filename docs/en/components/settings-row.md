@@ -91,6 +91,8 @@ Which rows are the ends depends on which rows are shown at the moment. Put the r
 
 `.control(view)` puts the control after the copy. When the control has a non-empty name of its own, such as `switch("Mute")`, that name is used; when the name is empty, such as `switch("")`, segmented controls, sliders, and dropdowns, the row label is used. Assembly links the two through `set_labelled_by`. When the row label changes, the control's accessibility node is projected again.
 
+When the control is a box around the real ones (a slider beside its readout, a field inside a fixed-width box), the row label also names each unnamed switch, checkbox, slider, text field, dropdown and segmented choice in the box: a screen reader lands on those and reads the row's name. A control in the box with a name of its own, one already named by another node (`labelled_by`) and buttons are left alone; when the control is itself one of these kinds, its parts are its own. Naming happens when the row is assembled: a control that enters the box later (a `when` branch placed afterwards) names itself with `.labelled_by(..)`, or waits for the row's next assembly.
+
 ## Label mark and accessory
 
 `.label_mark(view)` places a category mark immediately after the label text, before the `Help` button and `.label_accessory(view)`; `.label_accessory(view)` puts a status pill or inline action after the help button on the same line, such as "Watermark removal [Not purchased]".

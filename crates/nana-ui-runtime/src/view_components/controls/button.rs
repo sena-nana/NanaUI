@@ -46,6 +46,10 @@ pub struct Button {
     /// and ArrowUp / ArrowDown on it raise [`SecondaryPress`] with
     /// `keyboard` set. See [`AccessibilityState::has_popup`].
     pub has_popup: bool,
+    /// Shows and hides something in place (`aria-expanded`): `Some(open)`
+    /// tells assistive technology whether it is shown now. See
+    /// [`AccessibilityState::expanded`].
+    pub expanded: Option<bool>,
     pub style: NodeStyle,
     /// Take every colour from [`Self::style`] as written instead of from
     /// [`Self::kind`]. Off by default; see [`Button::colors_from_style`].
@@ -162,6 +166,7 @@ impl Button {
             loading_phase: 0.0,
             invalid: false,
             has_popup: false,
+            expanded: None,
             style: BUTTON_DEFAULT_STYLE.clone(),
             colors_from_style: false,
             style_override: false,
@@ -264,6 +269,13 @@ impl Button {
     /// The button opens a menu; see [`Self::has_popup`](field@Self::has_popup).
     pub fn has_popup(mut self, has_popup: bool) -> Self {
         self.has_popup = has_popup;
+        self
+    }
+
+    /// The button shows and hides something in place, shown now when
+    /// `expanded`; see [`Self::expanded`](field@Self::expanded).
+    pub fn expanded(mut self, expanded: bool) -> Self {
+        self.expanded = Some(expanded);
         self
     }
 
@@ -544,6 +556,7 @@ impl ComponentView for Button {
                 busy: self.loading,
                 invalid: self.invalid,
                 has_popup: self.has_popup,
+                expanded: self.expanded,
                 ..AccessibilityState::default()
             },
         );

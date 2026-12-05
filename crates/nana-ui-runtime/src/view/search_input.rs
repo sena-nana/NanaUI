@@ -1,6 +1,7 @@
 //! Lightweight search input composite ([`SearchInput`]): leading search
 //! icon, text input, conditional clear button, and Escape-to-clear/blur.
 
+use std::borrow::Cow;
 use std::sync::{Arc, Mutex};
 
 use nana_ui_core::{
@@ -14,12 +15,17 @@ use super::prop::{IntoProp, PropSource};
 use super::reactive::{Signal, on_mount, signal};
 use super::structural::when;
 use crate::{
-    Entity, FocusWithinChanged, IconGlyph, PointerHoverChanged, SemanticPaint, Stack, TextChanged,
-    TextInput, TextSubmitted,
+    Entity, FocusWithinChanged, IconGlyph, NodeStyle, PointerHoverChanged, SemanticPaint, Stack,
+    TextChanged, TextInput, TextSubmitted,
 };
 
 /// Declarative search field with leading search glyph, conditional clear
 /// action, and Escape-to-clear-then-blur keyboard behavior.
+///
+/// The shell around the glyph, the field and the clear button draws the
+/// surface, the corners and the one border; the field inside it has no
+/// chrome of its own. [`Self::radius`] and [`Self::shell_style`] restyle
+/// the shell.
 pub struct SearchInput {
     query: Signal<String>,
     placeholder: PropSource<Arc<str>>,
@@ -27,6 +33,10 @@ pub struct SearchInput {
     clear_label: PropSource<Arc<str>>,
     disabled: PropSource<bool>,
     size: ControlSize,
+    radius: RadiusTier,
+    shell_style: Option<Box<dyn FnOnce(&mut NodeStyle) + 'static>>,
+    input_key: Option<Cow<'static, str>>,
+    clear_key: Option<Cow<'static, str>>,
     input_ref: Option<NodeRef>,
     on_change: Option<Arc<Mutex<Box<dyn FnMut(String) + Send + 'static>>>>,
     on_submit: Option<Arc<Mutex<Box<dyn FnMut(String) + Send + 'static>>>>,
@@ -41,6 +51,10 @@ pub fn search_input(query: Signal<String>) -> SearchInput {
         clear_label: PropSource::Const(Arc::from("Clear")),
         disabled: PropSource::Const(false),
         size: ControlSize::Small,
+        radius: RadiusTier::Sm,
+        shell_style: None,
+        input_key: None,
+        clear_key: None,
         input_ref: None,
         on_change: None,
         on_submit: None,
@@ -73,6 +87,39 @@ impl SearchInput {
         self
     }
 
+    /// Corner radius tier of the shell, over the small one it has by
+    /// default: `RadiusTier::Full` makes the field a capsule.
+    pub fn radius(mut self, radius: RadiusTier) -> Self {
+        self.radius = radius;
+        self
+    }
+
+    /// Edit the shell's style once its defaults are set (the `Subtle`
+    /// surface, a hairline border, the radius and padding): another
+    /// surface, border width or padding. The border role it leaves is the
+    /// resting one; the shell still shows `BorderStrong` under the pointer
+    /// and `FocusBorder` while the field has the focus.
+    pub fn shell_style(mut self, style: impl FnOnce(&mut NodeStyle) + 'static) -> Self {
+        self.shell_style = Some(Box::new(style));
+        self
+    }
+
+    /// Name the inner [`TextInput`] among the shell's children, as
+    /// [`El::key`](super::El::key) does: the last segment of its assembly
+    /// path. To name the shell, wrap the search input in
+    /// [`keyed`](super::keyed).
+    pub fn input_key(mut self, key: impl Into<Cow<'static, str>>) -> Self {
+        self.input_key = Some(key.into());
+        self
+    }
+
+    /// Name the clear button among the shell's children; see
+    /// [`Self::input_key`].
+    pub fn clear_key(mut self, key: impl Into<Cow<'static, str>>) -> Self {
+        self.clear_key = Some(key.into());
+        self
+    }
+
     /// Bind a [`NodeRef`] to the inner [`TextInput`].
     pub fn node_ref(mut self, node_ref: NodeRef) -> Self {
         self.input_ref = Some(node_ref);
@@ -98,6 +145,10 @@ impl IntoView for SearchInput {
         let clear_label = Arc::new(Mutex::new(self.clear_label));
         let disabled = Arc::new(Mutex::new(self.disabled));
         let size = self.size;
+        let radius = self.radius;
+        let shell_style = self.shell_style;
+        let input_key = self.input_key;
+        let clear_key = self.clear_key;
         let input_ref = self.input_ref.unwrap_or_else(node_ref);
         let on_change = self.on_change;
         let on_submit = self.on_submit;
@@ -189,6 +240,10 @@ impl IntoView for SearchInput {
                 }
             });
 
+        if let Some(key) = input_key {
+            field = field.key(key);
+        }
+
         if let Some(submit_cb) = on_submit {
             field = field.on(move |submitted: &TextSubmitted| {
                 if let Ok(mut f) = submit_cb.lock() {
@@ -202,7 +257,7 @@ impl IntoView for SearchInput {
             move || {
                 let clear_cb = clear_cb.clone();
                 let clear_lbl = Arc::clone(&clear_label);
-                icon_button(Icon::Close, move || clear_lbl.lock().unwrap().get())
+                let button = icon_button(Icon::Close, move || clear_lbl.lock().unwrap().get())
                     .compact(true)
                     .on_activate(move || {
                         query.set(String::new());
@@ -211,7 +266,11 @@ impl IntoView for SearchInput {
                         {
                             f(String::new());
                         }
-                    })
+                    });
+                match &clear_key {
+                    Some(key) => button.key(key.clone()),
+                    None => button,
+                }
             },
         );
 
@@ -221,10 +280,17 @@ impl IntoView for SearchInput {
             .gap_step(SpacingStep::Xs)
             .align(AlignSpec::Center)
             .padding_step(SpacingStep::Sm, SpacingStep::Xxs)
-            .radius(RadiusTier::Sm)
+            .radius(radius)
             .surface(SemanticColorRole::Subtle)
             .border(SemanticColorRole::Border, nana_ui_core::HAIRLINE);
         outer.style_mut().control_height = Some(ControlHeight::Min(size));
+        if let Some(style) = shell_style {
+            style(outer.style_mut());
+        }
+        let resting_border = outer
+            .style_ref()
+            .border
+            .unwrap_or(SemanticColorRole::Border);
 
         widget(outer)
             .on(move |focus: &FocusWithinChanged| {
@@ -242,7 +308,7 @@ impl IntoView for SearchInput {
                 } else if is_hovered {
                     SemanticColorRole::BorderStrong
                 } else {
-                    SemanticColorRole::Border
+                    resting_border
                 };
                 stack.style_mut().border = Some(border_role);
             })
@@ -360,5 +426,74 @@ mod tests {
 
         let outer_blurred = cx.world().node_style(outer).unwrap();
         assert_eq!(outer_blurred.border, Some(SemanticColorRole::Border));
+    }
+
+    /// An application's own look (a capsule on the surface, inside a soft
+    /// hairline) is the shell restyled, and its field and clear button are
+    /// found by the keys it gave them.
+    #[test]
+    fn the_shell_takes_a_radius_and_a_style_and_the_parts_take_keys() {
+        let document = DocumentId::new(1).unwrap();
+        let mut cx = AppContext::new();
+        let query = signal(String::from("avatar"));
+        let input_ref = node_ref();
+        let view = cx
+            .mount_view_root(document, move || {
+                search_input(query)
+                    .radius(RadiusTier::Full)
+                    .shell_style(|style| {
+                        style.background = Some(SemanticColorRole::Surface);
+                        style.border = Some(SemanticColorRole::BorderSoft);
+                    })
+                    .input_key("settings-search-input")
+                    .clear_key("settings-search-clear")
+                    .clear_label("Clear search")
+                    .node_ref(input_ref)
+                    .into_any()
+            })
+            .unwrap();
+        cx.flush_reactive().unwrap();
+        cx.layout_document(document, LayoutViewport::new(320.0, 80.0))
+            .unwrap();
+
+        let shell = view.roots()[0];
+        let inner = input_ref.get_untracked().expect("inner TextInput id");
+        let style = cx.world().node_style(shell).unwrap();
+        assert_eq!(style.radius, Some(RadiusTier::Full));
+        assert_eq!(style.background, Some(SemanticColorRole::Surface));
+        assert_eq!(
+            style.border,
+            Some(SemanticColorRole::BorderSoft),
+            "the style's border is the resting one"
+        );
+        assert_eq!(style.layout.border_width, Some(nana_ui_core::HAIRLINE));
+
+        assert_eq!(
+            cx.resolve_assembly_path(shell, "settings-search-input"),
+            Some(inner)
+        );
+        let clear = cx
+            .resolve_assembly_path(shell, "settings-search-clear")
+            .expect("the clear button under its key");
+        assert_eq!(
+            cx.world().accessibility(clear).unwrap().label.as_deref(),
+            Some("Clear search")
+        );
+        assert_eq!(
+            cx.assembly_path(clear)
+                .as_deref()
+                .and_then(|path| path.rsplit(crate::ASSEMBLY_PATH_SEPARATOR).next()),
+            Some("settings-search-clear")
+        );
+
+        assert!(cx.focus_node(document, inner).unwrap());
+        cx.flush_reactive().unwrap();
+        assert_eq!(
+            cx.world().node_style(shell).unwrap().border,
+            Some(SemanticColorRole::FocusBorder)
+        );
+        cx.activate_node(clear).unwrap();
+        cx.flush_reactive().unwrap();
+        assert_eq!(query.get_untracked(), "");
     }
 }

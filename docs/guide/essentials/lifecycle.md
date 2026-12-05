@@ -63,6 +63,20 @@ fn search(document: DocumentId) -> impl IntoView {
 
 `on_mount` 在视图进树之后跑一次：挂载的那次提交之后，或者 `each` 的一行、`when` 的一支被放进去之后。它不追踪读取。参数是放下这棵视图的 `&mut AppContext`。上面的 `node_ref` 到这时已经有节点 id。`focus_node` 在节点不可聚焦时返回 `Ok(false)`，不会 panic。挂载失败、作用域先被回收时，这次回调直接丢掉，不会对着半棵树跑。
 
+面板、弹出内容或向导的一步出现时要把焦点放进去，在构建它的时候写 `focus_first_in(scope)`，`scope` 是它根节点的 `node_ref`：视图进树之后，焦点移到 `scope` 及其下面 Tab 会停的第一个位置，禁用、隐藏、惰性的节点跳过，roving 分组给出它当前的那一项；下面没有能聚焦的就不动焦点。`when` 的一支每次重建都会再聚焦一次。
+
+```rust
+use nana_ui::runtime::view::{button, column, focus_first_in, node_ref, IntoView};
+
+fn layers_panel() -> impl IntoView {
+    let panel = node_ref();
+    focus_first_in(panel);
+    column().node_ref(panel).children((button("应用"), button("取消")))
+}
+```
+
+它就是 `on_mount` 里调用 `AppContext::focus_first_in(document, root)`；回调里已经有 `cx` 时直接调用，文档用 `cx.world().document_of(root)` 取。
+
 `on_cleanup` 登记在当前作用域上，作用域被回收时运行。闭包是 `FnOnce()`。
 
 ::: warning
