@@ -7600,6 +7600,19 @@ impl UiWorld {
         self.sync_subtree_presence(root);
     }
 
+    /// Take `subtree` out of what its document projects: the hit index, the
+    /// scene and the accessibility tree.
+    fn withdraw_subtree_projections(&mut self, subtree: &[StableNodeId]) {
+        for &id in subtree {
+            let document = self.record(id).document;
+            if let Some(index) = self.hit_index.hit_test_index.get_mut(&document) {
+                retain_hit_tree(index, id);
+            }
+            self.invalidation.pending_render_removals.push(id);
+            self.invalidation.pending_accessibility_removals.push(id);
+        }
+    }
+
     fn retire_subtree_from_document(&mut self, subtree: &[StableNodeId]) {
         for &id in subtree {
             let document = self.record(id).document;
@@ -7607,12 +7620,8 @@ impl UiWorld {
                 self.input.focused.remove(&document);
             }
             self.remove_ime(id);
-            if let Some(index) = self.hit_index.hit_test_index.get_mut(&document) {
-                retain_hit_tree(index, id);
-            }
-            self.invalidation.pending_render_removals.push(id);
-            self.invalidation.pending_accessibility_removals.push(id);
         }
+        self.withdraw_subtree_projections(subtree);
 
         // Pointer state and animations to release: none in a page being
         // built, whose every node parks once on creation.

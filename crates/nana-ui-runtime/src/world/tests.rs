@@ -13302,6 +13302,45 @@ fn a_subtree_moved_under_a_parked_parent_is_not_hit_before_the_next_layout() {
     assert_eq!(world.hit_test(document(1), 10.0, 10.0), None);
 }
 
+/// A container being assembled is parked until it is inserted in turn,
+/// which can be commits later. Content wrapped in one is out of the scene
+/// meanwhile, and what it holds is still its own: a drag in progress on it
+/// goes on once the container is in.
+#[test]
+fn a_subtree_wrapped_in_a_parent_still_being_built_keeps_its_pointer() {
+    let mut world = stacked_hit_cells();
+    let mut press = MutationQueue::new();
+    press.capture_pointer(1, node(5));
+    world.commit(press).unwrap();
+    world.take_system_work();
+
+    let mut wrap = MutationQueue::new();
+    wrap.create(
+        node(6),
+        document(1),
+        NodeKind::Element { tag: "cell".into() },
+    );
+    wrap.park_subtree(node(6));
+    wrap.insert(node(6), node(3), None);
+    world.commit(wrap).unwrap();
+    assert_eq!(world.mount_state(node(5)), Some(MountState::Parked));
+    assert!(world.extract_nodes(&[node(3), node(5)]).is_empty());
+    assert_eq!(
+        world.take_system_work().render_removals,
+        [node(3), node(4), node(5), node(6)]
+    );
+    assert_eq!(world.pointer_capture(document(1), 1), Some(node(5)));
+
+    let mut place = MutationQueue::new();
+    place.insert(node(1), node(6), None);
+    world.commit(place).unwrap();
+    assert_eq!(world.mount_state(node(5)), Some(MountState::Mounted));
+    let mut release = MutationQueue::new();
+    release.release_pointer(1, node(5));
+    world.commit(release).unwrap();
+    assert_eq!(world.pointer_capture(document(1), 1), None);
+}
+
 /// A parent's result holds none of its children's boxes: a child that moves
 /// inside it leaves the parent's result as it was, and the child placements
 /// read from the children say where it went. A child reaching past the box

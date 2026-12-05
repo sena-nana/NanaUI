@@ -124,11 +124,16 @@ impl UiWorld {
                 if self.record(*child).mount != parent_mount {
                     self.set_subtree_mount_state(*child, parent_mount);
                     if parent_mount == MountState::Parked {
+                        // Out of what the document projects, as a parked
+                        // subtree is. What it holds stays with it: a
+                        // container being assembled is parked until it is
+                        // inserted in turn, commits later, and a drag or
+                        // the focus on content wrapped in one goes on.
                         if self.record(*child).hierarchy.children.is_empty() {
-                            self.retire_subtree_from_document(std::slice::from_ref(child));
+                            self.withdraw_subtree_projections(std::slice::from_ref(child));
                         } else {
                             let subtree = self.subtree_ids(*child);
-                            self.retire_subtree_from_document(&subtree);
+                            self.withdraw_subtree_projections(&subtree);
                         }
                     }
                 }
