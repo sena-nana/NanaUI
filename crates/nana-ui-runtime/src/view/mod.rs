@@ -85,8 +85,10 @@ pub use each_virtual::{
 };
 pub use error::{ErrorBoundary, error_boundary, report_error};
 pub use floating_pane::{
-    FloatingPane, FloatingPaneRect, FloatingResizeHandles, ResizeCorner, ResizeEdges,
-    ResizeHandleInsets, floating_pane, floating_resize_handles,
+    DEFAULT_SNAP_GAP, DEFAULT_SNAP_THRESHOLD, EnvelopeInsets, FloatingPane, FloatingPaneRect,
+    FloatingResizeHandles, ResizeCorner, ResizeEdges, ResizeHandleInsets, SnapAxis, SnapGuide,
+    SnapGuidesOverlay, SnapKind, SnapResult, clamp_rect_with_envelope, floating_pane,
+    floating_resize_handles, snap_dragged_rect, snap_guides_overlay, snap_resized_rect,
 };
 pub use hold_pad::{HoldPad, PressChange, hold_pad};
 #[doc(hidden)]

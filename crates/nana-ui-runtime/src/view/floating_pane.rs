@@ -16,11 +16,17 @@ use super::controls::StyledComponent;
 use super::node::{AnyView, IntoView, NodeRef, ViewBuilder, node_ref, widget};
 use super::prop::{FieldWrite, IntoProp, PropSource};
 use super::reactive::{Signal, on_mount, signal};
+use crate::custom_paint::{PaintColor, StrokeStyle};
 use crate::{
     AccessibilityRole, AccessibilityState, Activate, ComponentView, Entity, InteractionState,
-    LayoutBox, MutationQueue, NodeKind, NodePainter, NodeStyle, PointerDragPhase, PointerDragged,
-    StableNodeId, Stack, UiWorld,
+    LayoutBox, MutationQueue, NodeKind, NodePainter, NodeStyle, PaintContext, PaintPath, Painter,
+    PointerDragPhase, PointerDragged, StableNodeId, Stack, UiWorld,
 };
+
+/// Default proximity threshold (in logical pixels) for magnetic snapping.
+pub const DEFAULT_SNAP_THRESHOLD: f32 = 10.0;
+/// Default spacing gap (in logical pixels) snapped between sibling envelopes.
+pub const DEFAULT_SNAP_GAP: f32 = 12.0;
 
 /// Logical position and size of a [`FloatingPane`] inside its viewport.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -78,6 +84,90 @@ impl ResizeHandleInsets {
             left: clamp(left),
         }
     }
+}
+
+/// Outer margins (in logical pixels) around a [`FloatingPaneRect`] representing
+/// exterior attached chrome (for example a floating side capsule) included in
+/// safe-area clamping, sibling snap alignment, and guide lines.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct EnvelopeInsets {
+    pub top: f32,
+    pub right: f32,
+    pub bottom: f32,
+    pub left: f32,
+}
+
+impl EnvelopeInsets {
+    pub const ZERO: Self = Self {
+        top: 0.0,
+        right: 0.0,
+        bottom: 0.0,
+        left: 0.0,
+    };
+
+    pub fn new(top: f32, right: f32, bottom: f32, left: f32) -> Self {
+        let clamp = |v: f32| if v.is_finite() { v.max(0.0) } else { 0.0 };
+        Self {
+            top: clamp(top),
+            right: clamp(right),
+            bottom: clamp(bottom),
+            left: clamp(left),
+        }
+    }
+
+    pub const fn expand_rect(self, rect: FloatingPaneRect) -> FloatingPaneRect {
+        FloatingPaneRect {
+            x: rect.x - self.left,
+            y: rect.y - self.top,
+            width: rect.width + self.left + self.right,
+            height: rect.height + self.top + self.bottom,
+        }
+    }
+
+    pub fn shrink_envelope(self, envelope: FloatingPaneRect) -> FloatingPaneRect {
+        FloatingPaneRect {
+            x: envelope.x + self.left,
+            y: envelope.y + self.top,
+            width: (envelope.width - self.left - self.right).max(1.0),
+            height: (envelope.height - self.top - self.bottom).max(1.0),
+        }
+    }
+}
+
+/// Axis of an active 1px alignment guide line.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum SnapAxis {
+    Vertical,
+    Horizontal,
+}
+
+/// What kind of alignment produced a [`SnapGuide`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum SnapKind {
+    SafeAreaEdge,
+    FlushAlignment,
+    GapSpacing,
+}
+
+/// Active 1px alignment guide emitted while dragging or resizing.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SnapGuide {
+    pub axis: SnapAxis,
+    /// X coordinate for [`SnapAxis::Vertical`], Y coordinate for [`SnapAxis::Horizontal`].
+    pub position: f32,
+    /// Span start along the orthogonal axis (`y0` for vertical, `x0` for horizontal).
+    pub start: f32,
+    /// Span end along the orthogonal axis (`y1` for vertical, `x1` for horizontal).
+    pub end: f32,
+    pub kind: SnapKind,
+}
+
+/// Result of clamping and snapping a pane's composite envelope.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SnapResult {
+    pub rect: FloatingPaneRect,
+    pub envelope: FloatingPaneRect,
+    pub guides: Vec<SnapGuide>,
 }
 
 /// Which resize edges and corners a [`FloatingPane`] or [`FloatingResizeHandles`]
@@ -323,6 +413,830 @@ impl FloatingPaneRect {
             min_size,
             None,
         )
+    }
+}
+
+/// Clamp `rect` into `bounds` while keeping `insets.expand_rect(rect)` inside
+/// `bounds` whenever space permits, returning `(clamped_rect, composite_envelope)`.
+pub fn clamp_rect_with_envelope(
+    rect: FloatingPaneRect,
+    bounds: LayoutBox,
+    min_size: (f32, f32),
+    max_size: Option<(f32, f32)>,
+    insets: EnvelopeInsets,
+) -> (FloatingPaneRect, FloatingPaneRect) {
+    let min_w = min_size.0.max(1.0);
+    let min_h = min_size.1.max(1.0);
+    let bounds_inner_w = (bounds.width - insets.left - insets.right).max(min_w);
+    let bounds_inner_h = (bounds.height - insets.top - insets.bottom).max(min_h);
+    let max_w = max_size
+        .map(|(w, _)| w.max(min_w).min(bounds_inner_w))
+        .unwrap_or(bounds_inner_w);
+    let max_h = max_size
+        .map(|(_, h)| h.max(min_h).min(bounds_inner_h))
+        .unwrap_or(bounds_inner_h);
+    let width = rect.width.clamp(min_w, max_w);
+    let height = rect.height.clamp(min_h, max_h);
+    let sized = FloatingPaneRect::new(rect.x, rect.y, width, height);
+    let env = insets.expand_rect(sized);
+    let max_env_x = (bounds.x + bounds.width - env.width).max(bounds.x);
+    let max_env_y = (bounds.y + bounds.height - env.height).max(bounds.y);
+    let clamped_env = FloatingPaneRect::new(
+        env.x.clamp(bounds.x, max_env_x),
+        env.y.clamp(bounds.y, max_env_y),
+        env.width,
+        env.height,
+    );
+    let clamped_rect = FloatingPaneRect::new(
+        clamped_env.x + insets.left,
+        clamped_env.y + insets.top,
+        width,
+        height,
+    );
+    (clamped_rect, clamped_env)
+}
+
+fn push_snap_guide(guides: &mut Vec<SnapGuide>, guide: SnapGuide) {
+    for existing in guides.iter_mut() {
+        if existing.axis == guide.axis
+            && existing.kind == guide.kind
+            && (existing.position - guide.position).abs() < 0.5
+        {
+            existing.start = existing.start.min(guide.start);
+            existing.end = existing.end.max(guide.end);
+            return;
+        }
+    }
+    guides.push(guide);
+}
+
+#[derive(Clone, Copy)]
+struct SnapDeltaCandidate {
+    delta: f32,
+    priority: u8,
+}
+
+fn consider_delta(best: &mut Option<SnapDeltaCandidate>, delta: f32, priority: u8, threshold: f32) {
+    let dist = delta.abs();
+    if !dist.is_finite() || dist > threshold {
+        return;
+    }
+    let replace = match *best {
+        None => true,
+        Some(prev) => {
+            let prev_dist = prev.delta.abs();
+            dist < prev_dist - 0.01
+                || ((dist - prev_dist).abs() <= 0.01 && priority < prev.priority)
+        }
+    };
+    if replace {
+        *best = Some(SnapDeltaCandidate { delta, priority });
+    }
+}
+
+fn ortho_ranges_near(a0: f32, a1: f32, b0: f32, b1: f32, margin: f32) -> bool {
+    a0 <= b1 + margin && a1 >= b0 - margin
+}
+
+/// Clamp and magnetically snap a dragged pane candidate using its composite
+/// envelope against `bounds` (four edges/corners) and sibling `targets`
+/// (flush alignment + `gap` spacing).
+#[allow(clippy::too_many_arguments)]
+pub fn snap_dragged_rect(
+    candidate: FloatingPaneRect,
+    bounds: LayoutBox,
+    min_size: (f32, f32),
+    max_size: Option<(f32, f32)>,
+    insets: EnvelopeInsets,
+    targets: &[FloatingPaneRect],
+    threshold: f32,
+    gap: f32,
+) -> SnapResult {
+    let (base_rect, base_env) =
+        clamp_rect_with_envelope(candidate, bounds, min_size, max_size, insets);
+    if !threshold.is_finite() || threshold <= 0.0 {
+        return SnapResult {
+            rect: base_rect,
+            envelope: base_env,
+            guides: Vec::new(),
+        };
+    }
+    let gap = if gap.is_finite() && gap > 0.0 {
+        gap
+    } else {
+        0.0
+    };
+    let bounds_right = bounds.x + bounds.width;
+    let bounds_bottom = bounds.y + bounds.height;
+    let max_env_x = (bounds_right - base_env.width).max(bounds.x);
+    let max_env_y = (bounds_bottom - base_env.height).max(bounds.y);
+    let in_x_range = |dx: f32| -> bool {
+        (base_env.x + dx) >= bounds.x - 0.01 && (base_env.x + dx) <= max_env_x + 0.01
+    };
+    let in_y_range = |dy: f32| -> bool {
+        (base_env.y + dy) >= bounds.y - 0.01 && (base_env.y + dy) <= max_env_y + 0.01
+    };
+
+    let mut best_x = None;
+    for dx in [
+        bounds.x - base_env.x,
+        bounds_right - (base_env.x + base_env.width),
+    ] {
+        if in_x_range(dx) {
+            consider_delta(&mut best_x, dx, 0, threshold);
+        }
+    }
+    for &t in targets {
+        let y_near = ortho_ranges_near(
+            base_env.y,
+            base_env.y + base_env.height,
+            t.y,
+            t.y + t.height,
+            gap,
+        );
+        for dx in [
+            t.x - base_env.x,
+            (t.x + t.width) - (base_env.x + base_env.width),
+        ] {
+            if in_x_range(dx) {
+                consider_delta(&mut best_x, dx, 1, threshold);
+            }
+        }
+        if y_near {
+            for dx in [
+                (t.x + t.width) - base_env.x,
+                t.x - (base_env.x + base_env.width),
+            ] {
+                if in_x_range(dx) {
+                    consider_delta(&mut best_x, dx, 1, threshold);
+                }
+            }
+            if gap > 0.0 {
+                for dx in [
+                    (t.x + t.width + gap) - base_env.x,
+                    (t.x - gap) - (base_env.x + base_env.width),
+                ] {
+                    if in_x_range(dx) {
+                        consider_delta(&mut best_x, dx, 2, threshold);
+                    }
+                }
+            }
+        }
+    }
+
+    let mut best_y = None;
+    for dy in [
+        bounds.y - base_env.y,
+        bounds_bottom - (base_env.y + base_env.height),
+    ] {
+        if in_y_range(dy) {
+            consider_delta(&mut best_y, dy, 0, threshold);
+        }
+    }
+    for &t in targets {
+        let x_near = ortho_ranges_near(
+            base_env.x,
+            base_env.x + base_env.width,
+            t.x,
+            t.x + t.width,
+            gap,
+        );
+        for dy in [
+            t.y - base_env.y,
+            (t.y + t.height) - (base_env.y + base_env.height),
+        ] {
+            if in_y_range(dy) {
+                consider_delta(&mut best_y, dy, 1, threshold);
+            }
+        }
+        if x_near {
+            for dy in [
+                (t.y + t.height) - base_env.y,
+                t.y - (base_env.y + base_env.height),
+            ] {
+                if in_y_range(dy) {
+                    consider_delta(&mut best_y, dy, 1, threshold);
+                }
+            }
+            if gap > 0.0 {
+                for dy in [
+                    (t.y + t.height + gap) - base_env.y,
+                    (t.y - gap) - (base_env.y + base_env.height),
+                ] {
+                    if in_y_range(dy) {
+                        consider_delta(&mut best_y, dy, 2, threshold);
+                    }
+                }
+            }
+        }
+    }
+
+    let snapped_env = FloatingPaneRect::new(
+        (base_env.x + best_x.map_or(0.0, |c| c.delta)).clamp(bounds.x, max_env_x),
+        (base_env.y + best_y.map_or(0.0, |c| c.delta)).clamp(bounds.y, max_env_y),
+        base_env.width,
+        base_env.height,
+    );
+    let snapped_rect = FloatingPaneRect::new(
+        snapped_env.x + insets.left,
+        snapped_env.y + insets.top,
+        base_rect.width,
+        base_rect.height,
+    );
+    let guides =
+        collect_alignment_guides(snapped_env, bounds, targets, gap, true, true, true, true);
+    SnapResult {
+        rect: snapped_rect,
+        envelope: snapped_env,
+        guides,
+    }
+}
+
+/// Clamp and magnetically snap the moving edge(s) during a resize drag using the
+/// pane's composite envelope. Proportional (`aspect.is_some()`) resizes clamp to
+/// the envelope safe area without edge snapping so aspect lock stays exact.
+#[allow(clippy::too_many_arguments)]
+pub fn snap_resized_rect(
+    start: FloatingPaneRect,
+    edge: WindowResizeEdge,
+    dx: f32,
+    dy: f32,
+    aspect: Option<f32>,
+    bounds: LayoutBox,
+    min_size: (f32, f32),
+    max_size: Option<(f32, f32)>,
+    insets: EnvelopeInsets,
+    targets: &[FloatingPaneRect],
+    threshold: f32,
+    gap: f32,
+) -> SnapResult {
+    let min_w = min_size.0.max(1.0);
+    let min_h = min_size.1.max(1.0);
+    let inner_bounds = LayoutBox {
+        x: bounds.x + insets.left,
+        y: bounds.y + insets.top,
+        width: (bounds.width - insets.left - insets.right).max(min_w),
+        height: (bounds.height - insets.top - insets.bottom).max(min_h),
+    };
+    let base = start.resized_edge(edge, dx, dy, aspect, inner_bounds, min_size, max_size);
+    let base_env = insets.expand_rect(base);
+    if !threshold.is_finite() || threshold <= 0.0 || aspect.is_some() {
+        return SnapResult {
+            rect: base,
+            envelope: base_env,
+            guides: Vec::new(),
+        };
+    }
+
+    let gap = if gap.is_finite() && gap > 0.0 {
+        gap
+    } else {
+        0.0
+    };
+    let moves_west = matches!(
+        edge,
+        WindowResizeEdge::West | WindowResizeEdge::NorthWest | WindowResizeEdge::SouthWest
+    );
+    let moves_east = matches!(
+        edge,
+        WindowResizeEdge::East | WindowResizeEdge::NorthEast | WindowResizeEdge::SouthEast
+    );
+    let moves_north = matches!(
+        edge,
+        WindowResizeEdge::North | WindowResizeEdge::NorthWest | WindowResizeEdge::NorthEast
+    );
+    let moves_south = matches!(
+        edge,
+        WindowResizeEdge::South | WindowResizeEdge::SouthWest | WindowResizeEdge::SouthEast
+    );
+
+    let bounds_right = bounds.x + bounds.width;
+    let bounds_bottom = bounds.y + bounds.height;
+    let min_env_w = min_w + insets.left + insets.right;
+    let min_env_h = min_h + insets.top + insets.bottom;
+    let max_env_w = max_size
+        .map(|(w, _)| (w.max(min_w) + insets.left + insets.right).min(bounds.width))
+        .unwrap_or(bounds.width)
+        .max(min_env_w);
+    let max_env_h = max_size
+        .map(|(_, h)| (h.max(min_h) + insets.top + insets.bottom).min(bounds.height))
+        .unwrap_or(bounds.height)
+        .max(min_env_h);
+
+    let mut env = base_env;
+
+    if moves_west {
+        let anchor_r = env.x + env.width;
+        let min_x = (anchor_r - max_env_w).max(bounds.x);
+        let max_x = (anchor_r - min_env_w).max(min_x);
+        let valid_x = |nx: f32| nx >= min_x - 0.01 && nx <= max_x + 0.01;
+        let mut best = None;
+        if valid_x(bounds.x) {
+            consider_delta(&mut best, bounds.x - env.x, 0, threshold);
+        }
+        for &t in targets {
+            let y_near = ortho_ranges_near(env.y, env.y + env.height, t.y, t.y + t.height, gap);
+            if valid_x(t.x) {
+                consider_delta(&mut best, t.x - env.x, 1, threshold);
+            }
+            if y_near {
+                if valid_x(t.x + t.width) {
+                    consider_delta(&mut best, (t.x + t.width) - env.x, 1, threshold);
+                }
+                if gap > 0.0 && valid_x(t.x + t.width + gap) {
+                    consider_delta(&mut best, (t.x + t.width + gap) - env.x, 2, threshold);
+                }
+            }
+        }
+        if let Some(c) = best {
+            let nx = (env.x + c.delta).clamp(min_x, max_x);
+            env.width = anchor_r - nx;
+            env.x = nx;
+        }
+    } else if moves_east {
+        let anchor_l = env.x;
+        let min_r = anchor_l + min_env_w;
+        let max_r = (anchor_l + max_env_w).min(bounds_right).max(min_r);
+        let valid_r = |nr: f32| nr >= min_r - 0.01 && nr <= max_r + 0.01;
+        let cur_r = env.x + env.width;
+        let mut best = None;
+        if valid_r(bounds_right) {
+            consider_delta(&mut best, bounds_right - cur_r, 0, threshold);
+        }
+        for &t in targets {
+            let y_near = ortho_ranges_near(env.y, env.y + env.height, t.y, t.y + t.height, gap);
+            if valid_r(t.x + t.width) {
+                consider_delta(&mut best, (t.x + t.width) - cur_r, 1, threshold);
+            }
+            if y_near {
+                if valid_r(t.x) {
+                    consider_delta(&mut best, t.x - cur_r, 1, threshold);
+                }
+                if gap > 0.0 && valid_r(t.x - gap) {
+                    consider_delta(&mut best, (t.x - gap) - cur_r, 2, threshold);
+                }
+            }
+        }
+        if let Some(c) = best {
+            let nr = (cur_r + c.delta).clamp(min_r, max_r);
+            env.width = nr - anchor_l;
+        }
+    }
+
+    if moves_north {
+        let anchor_b = env.y + env.height;
+        let min_y = (anchor_b - max_env_h).max(bounds.y);
+        let max_y = (anchor_b - min_env_h).max(min_y);
+        let valid_y = |ny: f32| ny >= min_y - 0.01 && ny <= max_y + 0.01;
+        let mut best = None;
+        if valid_y(bounds.y) {
+            consider_delta(&mut best, bounds.y - env.y, 0, threshold);
+        }
+        for &t in targets {
+            let x_near = ortho_ranges_near(env.x, env.x + env.width, t.x, t.x + t.width, gap);
+            if valid_y(t.y) {
+                consider_delta(&mut best, t.y - env.y, 1, threshold);
+            }
+            if x_near {
+                if valid_y(t.y + t.height) {
+                    consider_delta(&mut best, (t.y + t.height) - env.y, 1, threshold);
+                }
+                if gap > 0.0 && valid_y(t.y + t.height + gap) {
+                    consider_delta(&mut best, (t.y + t.height + gap) - env.y, 2, threshold);
+                }
+            }
+        }
+        if let Some(c) = best {
+            let ny = (env.y + c.delta).clamp(min_y, max_y);
+            env.height = anchor_b - ny;
+            env.y = ny;
+        }
+    } else if moves_south {
+        let anchor_t = env.y;
+        let min_b = anchor_t + min_env_h;
+        let max_b = (anchor_t + max_env_h).min(bounds_bottom).max(min_b);
+        let valid_b = |nb: f32| nb >= min_b - 0.01 && nb <= max_b + 0.01;
+        let cur_b = env.y + env.height;
+        let mut best = None;
+        if valid_b(bounds_bottom) {
+            consider_delta(&mut best, bounds_bottom - cur_b, 0, threshold);
+        }
+        for &t in targets {
+            let x_near = ortho_ranges_near(env.x, env.x + env.width, t.x, t.x + t.width, gap);
+            if valid_b(t.y + t.height) {
+                consider_delta(&mut best, (t.y + t.height) - cur_b, 1, threshold);
+            }
+            if x_near {
+                if valid_b(t.y) {
+                    consider_delta(&mut best, t.y - cur_b, 1, threshold);
+                }
+                if gap > 0.0 && valid_b(t.y - gap) {
+                    consider_delta(&mut best, (t.y - gap) - cur_b, 2, threshold);
+                }
+            }
+        }
+        if let Some(c) = best {
+            let nb = (cur_b + c.delta).clamp(min_b, max_b);
+            env.height = nb - anchor_t;
+        }
+    }
+
+    let rect = insets.shrink_envelope(env);
+    let guides = collect_alignment_guides(
+        env,
+        bounds,
+        targets,
+        gap,
+        moves_west,
+        moves_east,
+        moves_north,
+        moves_south,
+    );
+    SnapResult {
+        rect,
+        envelope: env,
+        guides,
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn collect_alignment_guides(
+    env: FloatingPaneRect,
+    bounds: LayoutBox,
+    targets: &[FloatingPaneRect],
+    gap: f32,
+    check_left: bool,
+    check_right: bool,
+    check_top: bool,
+    check_bottom: bool,
+) -> Vec<SnapGuide> {
+    let eps = 0.5_f32;
+    let mut guides = Vec::new();
+    let bounds_right = bounds.x + bounds.width;
+    let bounds_bottom = bounds.y + bounds.height;
+    let env_right = env.x + env.width;
+    let env_bottom = env.y + env.height;
+
+    if check_left && (env.x - bounds.x).abs() < eps {
+        push_snap_guide(
+            &mut guides,
+            SnapGuide {
+                axis: SnapAxis::Vertical,
+                position: bounds.x,
+                start: bounds.y,
+                end: bounds_bottom,
+                kind: SnapKind::SafeAreaEdge,
+            },
+        );
+    }
+    if check_right && (env_right - bounds_right).abs() < eps {
+        push_snap_guide(
+            &mut guides,
+            SnapGuide {
+                axis: SnapAxis::Vertical,
+                position: bounds_right,
+                start: bounds.y,
+                end: bounds_bottom,
+                kind: SnapKind::SafeAreaEdge,
+            },
+        );
+    }
+    if check_top && (env.y - bounds.y).abs() < eps {
+        push_snap_guide(
+            &mut guides,
+            SnapGuide {
+                axis: SnapAxis::Horizontal,
+                position: bounds.y,
+                start: bounds.x,
+                end: bounds_right,
+                kind: SnapKind::SafeAreaEdge,
+            },
+        );
+    }
+    if check_bottom && (env_bottom - bounds_bottom).abs() < eps {
+        push_snap_guide(
+            &mut guides,
+            SnapGuide {
+                axis: SnapAxis::Horizontal,
+                position: bounds_bottom,
+                start: bounds.x,
+                end: bounds_right,
+                kind: SnapKind::SafeAreaEdge,
+            },
+        );
+    }
+
+    for &t in targets {
+        let t_right = t.x + t.width;
+        let t_bottom = t.y + t.height;
+        let span_y0 = env.y.min(t.y);
+        let span_y1 = env_bottom.max(t_bottom);
+        let span_x0 = env.x.min(t.x);
+        let span_x1 = env_right.max(t_right);
+        let y_near = ortho_ranges_near(env.y, env_bottom, t.y, t_bottom, gap);
+        let x_near = ortho_ranges_near(env.x, env_right, t.x, t_right, gap);
+
+        if check_left && (env.x - t.x).abs() < eps {
+            push_snap_guide(
+                &mut guides,
+                SnapGuide {
+                    axis: SnapAxis::Vertical,
+                    position: t.x,
+                    start: span_y0,
+                    end: span_y1,
+                    kind: SnapKind::FlushAlignment,
+                },
+            );
+        }
+        if check_right && (env_right - t_right).abs() < eps {
+            push_snap_guide(
+                &mut guides,
+                SnapGuide {
+                    axis: SnapAxis::Vertical,
+                    position: t_right,
+                    start: span_y0,
+                    end: span_y1,
+                    kind: SnapKind::FlushAlignment,
+                },
+            );
+        }
+        if y_near {
+            if check_left && (env.x - t_right).abs() < eps {
+                push_snap_guide(
+                    &mut guides,
+                    SnapGuide {
+                        axis: SnapAxis::Vertical,
+                        position: t_right,
+                        start: span_y0,
+                        end: span_y1,
+                        kind: SnapKind::FlushAlignment,
+                    },
+                );
+            }
+            if check_right && (env_right - t.x).abs() < eps {
+                push_snap_guide(
+                    &mut guides,
+                    SnapGuide {
+                        axis: SnapAxis::Vertical,
+                        position: t.x,
+                        start: span_y0,
+                        end: span_y1,
+                        kind: SnapKind::FlushAlignment,
+                    },
+                );
+            }
+            if gap > 0.0 {
+                if check_left && (env.x - (t_right + gap)).abs() < eps {
+                    push_snap_guide(
+                        &mut guides,
+                        SnapGuide {
+                            axis: SnapAxis::Vertical,
+                            position: t_right + gap,
+                            start: span_y0,
+                            end: span_y1,
+                            kind: SnapKind::GapSpacing,
+                        },
+                    );
+                }
+                if check_right && (env_right - (t.x - gap)).abs() < eps {
+                    push_snap_guide(
+                        &mut guides,
+                        SnapGuide {
+                            axis: SnapAxis::Vertical,
+                            position: t.x - gap,
+                            start: span_y0,
+                            end: span_y1,
+                            kind: SnapKind::GapSpacing,
+                        },
+                    );
+                }
+            }
+        }
+
+        if check_top && (env.y - t.y).abs() < eps {
+            push_snap_guide(
+                &mut guides,
+                SnapGuide {
+                    axis: SnapAxis::Horizontal,
+                    position: t.y,
+                    start: span_x0,
+                    end: span_x1,
+                    kind: SnapKind::FlushAlignment,
+                },
+            );
+        }
+        if check_bottom && (env_bottom - t_bottom).abs() < eps {
+            push_snap_guide(
+                &mut guides,
+                SnapGuide {
+                    axis: SnapAxis::Horizontal,
+                    position: t_bottom,
+                    start: span_x0,
+                    end: span_x1,
+                    kind: SnapKind::FlushAlignment,
+                },
+            );
+        }
+        if x_near {
+            if check_top && (env.y - t_bottom).abs() < eps {
+                push_snap_guide(
+                    &mut guides,
+                    SnapGuide {
+                        axis: SnapAxis::Horizontal,
+                        position: t_bottom,
+                        start: span_x0,
+                        end: span_x1,
+                        kind: SnapKind::FlushAlignment,
+                    },
+                );
+            }
+            if check_bottom && (env_bottom - t.y).abs() < eps {
+                push_snap_guide(
+                    &mut guides,
+                    SnapGuide {
+                        axis: SnapAxis::Horizontal,
+                        position: t.y,
+                        start: span_x0,
+                        end: span_x1,
+                        kind: SnapKind::FlushAlignment,
+                    },
+                );
+            }
+            if gap > 0.0 {
+                if check_top && (env.y - (t_bottom + gap)).abs() < eps {
+                    push_snap_guide(
+                        &mut guides,
+                        SnapGuide {
+                            axis: SnapAxis::Horizontal,
+                            position: t_bottom + gap,
+                            start: span_x0,
+                            end: span_x1,
+                            kind: SnapKind::GapSpacing,
+                        },
+                    );
+                }
+                if check_bottom && (env_bottom - (t.y - gap)).abs() < eps {
+                    push_snap_guide(
+                        &mut guides,
+                        SnapGuide {
+                            axis: SnapAxis::Horizontal,
+                            position: t.y - gap,
+                            start: span_x0,
+                            end: span_x1,
+                            kind: SnapKind::GapSpacing,
+                        },
+                    );
+                }
+            }
+        }
+    }
+
+    guides
+}
+
+#[derive(Clone, PartialEq)]
+struct SnapGuidesPainter {
+    guides: Vec<SnapGuide>,
+}
+
+impl Painter for SnapGuidesPainter {
+    fn paint(&self, cx: &mut PaintContext<'_>) {
+        for guide in &self.guides {
+            let pos = guide.position.round() + 0.5;
+            let start = guide.start.min(guide.end).round();
+            let end = guide.start.max(guide.end).round();
+            if end <= start {
+                continue;
+            }
+            let mut path = PaintPath::new();
+            match guide.axis {
+                SnapAxis::Vertical => {
+                    path.move_to(pos, start);
+                    path.line_to(pos, end);
+                }
+                SnapAxis::Horizontal => {
+                    path.move_to(start, pos);
+                    path.line_to(end, pos);
+                }
+            }
+            let stroke = match guide.kind {
+                SnapKind::GapSpacing => StrokeStyle::new(1.0).dash([4.0, 3.0], 0.0),
+                SnapKind::SafeAreaEdge | SnapKind::FlushAlignment => StrokeStyle::new(1.0),
+            };
+            cx.stroke_path(&path, stroke, PaintColor::Role(SemanticColorRole::Accent));
+        }
+    }
+
+    fn paint_key(&self) -> u64 {
+        let mut h = 0xcbf2_9ce4_8422_2325_u64;
+        let mix = |h: &mut u64, v: u64| {
+            *h ^= v;
+            *h = h.wrapping_mul(0x1000_0000_01b3);
+        };
+        mix(&mut h, self.guides.len() as u64);
+        for g in &self.guides {
+            mix(&mut h, g.axis as u64);
+            mix(&mut h, g.kind as u64);
+            mix(&mut h, g.position.to_bits() as u64);
+            mix(&mut h, g.start.to_bits() as u64);
+            mix(&mut h, g.end.to_bits() as u64);
+        }
+        h
+    }
+}
+
+struct SnapGuidesPainterWrite;
+
+impl FieldWrite<Stack, Vec<SnapGuide>> for SnapGuidesPainterWrite {
+    const FIELD: &'static str = "SnapGuidesOverlay.guides";
+
+    fn write(target: &mut Stack, guides: Vec<SnapGuide>) {
+        target.node_style_mut().painter = Some(NodePainter::new(SnapGuidesPainter { guides }));
+    }
+
+    fn differs(target: &Stack, next: &Vec<SnapGuide>) -> bool {
+        let style = target.node_style();
+        let Some(painter) = style.painter.as_ref() else {
+            return true;
+        };
+        let next_key = SnapGuidesPainter {
+            guides: next.clone(),
+        }
+        .paint_key();
+        painter.painter().paint_key() != next_key
+    }
+}
+
+impl IntoProp<EnvelopeInsets> for EnvelopeInsets {
+    fn bind_field<C: 'static, W: FieldWrite<C, EnvelopeInsets> + 'static>(
+        self,
+        target: &mut C,
+        _: &mut super::node::NodeBindings<C>,
+        _: &'static std::panic::Location<'static>,
+    ) {
+        W::write(target, self);
+    }
+
+    fn into_source(self) -> PropSource<EnvelopeInsets> {
+        PropSource::Const(self)
+    }
+}
+
+impl IntoProp<Vec<FloatingPaneRect>> for Vec<FloatingPaneRect> {
+    fn bind_field<C: 'static, W: FieldWrite<C, Vec<FloatingPaneRect>> + 'static>(
+        self,
+        target: &mut C,
+        _: &mut super::node::NodeBindings<C>,
+        _: &'static std::panic::Location<'static>,
+    ) {
+        W::write(target, self);
+    }
+
+    fn into_source(self) -> PropSource<Vec<FloatingPaneRect>> {
+        PropSource::Const(self)
+    }
+}
+
+impl IntoProp<Vec<SnapGuide>> for Vec<SnapGuide> {
+    fn bind_field<C: 'static, W: FieldWrite<C, Vec<SnapGuide>> + 'static>(
+        self,
+        target: &mut C,
+        _: &mut super::node::NodeBindings<C>,
+        _: &'static std::panic::Location<'static>,
+    ) {
+        W::write(target, self);
+    }
+
+    fn into_source(self) -> PropSource<Vec<SnapGuide>> {
+        PropSource::Const(self)
+    }
+}
+
+/// Full-stage pointer-pass-through overlay that renders active 1px alignment
+/// guide lines produced by [`FloatingPane::on_snap_guides`].
+pub struct SnapGuidesOverlay {
+    guides: PropSource<Vec<SnapGuide>>,
+}
+
+/// Create a [`SnapGuidesOverlay`] driven by reactive [`SnapGuide`] list.
+pub fn snap_guides_overlay(guides: impl IntoProp<Vec<SnapGuide>>) -> SnapGuidesOverlay {
+    SnapGuidesOverlay {
+        guides: guides.into_source(),
+    }
+}
+
+impl IntoView for SnapGuidesOverlay {
+    fn build(self, vb: &mut ViewBuilder<'_, '_, '_>) {
+        let guides = self.guides;
+        let initial = super::untrack(|| guides.get());
+        let mut layer = Stack::column(f32::default()).with_layout(|l| {
+            l.set_absolute_fill();
+            l.pointer_events = Some(PointerEventsSpec::None);
+        });
+        SnapGuidesPainterWrite::write(&mut layer, initial);
+        widget(layer)
+            .prop::<Vec<SnapGuide>, SnapGuidesPainterWrite>(move || guides.get())
+            .build(vb);
     }
 }
 
@@ -633,6 +1547,143 @@ impl BoundsSource {
 }
 
 type RectChangeCallback = Arc<Mutex<Box<dyn FnMut(FloatingPaneRect) + Send + 'static>>>;
+type SnapGuidesCallback = Arc<Mutex<Box<dyn FnMut(Vec<SnapGuide>) + Send + 'static>>>;
+type EnvelopeResolver =
+    Arc<dyn Fn(FloatingPaneRect, LayoutBox) -> EnvelopeInsets + Send + Sync + 'static>;
+
+#[derive(Clone)]
+struct SnapState {
+    enabled: bool,
+    targets: Arc<Mutex<PropSource<Vec<FloatingPaneRect>>>>,
+    threshold: f32,
+    gap: f32,
+    insets: Arc<Mutex<PropSource<EnvelopeInsets>>>,
+    resolver: Option<EnvelopeResolver>,
+    on_guides: Option<SnapGuidesCallback>,
+    on_drag_preview: Option<RectChangeCallback>,
+}
+
+impl Default for SnapState {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            targets: Arc::new(Mutex::new(PropSource::Const(Vec::new()))),
+            threshold: DEFAULT_SNAP_THRESHOLD,
+            gap: DEFAULT_SNAP_GAP,
+            insets: Arc::new(Mutex::new(PropSource::Const(EnvelopeInsets::ZERO))),
+            resolver: None,
+            on_guides: None,
+            on_drag_preview: None,
+        }
+    }
+}
+
+impl SnapState {
+    fn resolve_insets(&self, rect: FloatingPaneRect, bounds: LayoutBox) -> EnvelopeInsets {
+        if let Some(resolver) = &self.resolver {
+            resolver(rect, bounds)
+        } else {
+            super::untrack(|| self.insets.lock().unwrap().get())
+        }
+    }
+
+    fn emit_guides(&self, guides: Vec<SnapGuide>) {
+        if let Some(cb) = &self.on_guides
+            && let Ok(mut f) = cb.lock()
+        {
+            f(guides);
+        }
+    }
+
+    fn emit_preview(&self, rect: FloatingPaneRect) {
+        if let Some(cb) = &self.on_drag_preview
+            && let Ok(mut f) = cb.lock()
+        {
+            f(rect);
+        }
+    }
+
+    fn clamp_rect(
+        &self,
+        rect: FloatingPaneRect,
+        bounds: LayoutBox,
+        min_size: (f32, f32),
+        max_size: Option<(f32, f32)>,
+    ) -> FloatingPaneRect {
+        let insets = self.resolve_insets(rect, bounds);
+        clamp_rect_with_envelope(rect, bounds, min_size, max_size, insets).0
+    }
+
+    fn snap_drag(
+        &self,
+        candidate: FloatingPaneRect,
+        bounds: LayoutBox,
+        min_size: (f32, f32),
+        max_size: Option<(f32, f32)>,
+    ) -> FloatingPaneRect {
+        let insets = self.resolve_insets(candidate, bounds);
+        if !self.enabled {
+            return clamp_rect_with_envelope(candidate, bounds, min_size, max_size, insets).0;
+        }
+        let targets = super::untrack(|| self.targets.lock().unwrap().get());
+        let res = snap_dragged_rect(
+            candidate,
+            bounds,
+            min_size,
+            max_size,
+            insets,
+            &targets,
+            self.threshold,
+            self.gap,
+        );
+        self.emit_guides(res.guides);
+        res.rect
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn snap_resize(
+        &self,
+        start: FloatingPaneRect,
+        edge: WindowResizeEdge,
+        dx: f32,
+        dy: f32,
+        aspect: Option<f32>,
+        bounds: LayoutBox,
+        min_size: (f32, f32),
+        max_size: Option<(f32, f32)>,
+    ) -> FloatingPaneRect {
+        let raw = start.resized_edge(edge, dx, dy, aspect, bounds, min_size, max_size);
+        let insets = self.resolve_insets(raw, bounds);
+        if !self.enabled {
+            let min_w = min_size.0.max(1.0);
+            let min_h = min_size.1.max(1.0);
+            let inner_bounds = LayoutBox {
+                x: bounds.x + insets.left,
+                y: bounds.y + insets.top,
+                width: (bounds.width - insets.left - insets.right).max(min_w),
+                height: (bounds.height - insets.top - insets.bottom).max(min_h),
+            };
+            return start.resized_edge(edge, dx, dy, aspect, inner_bounds, min_size, max_size);
+        }
+        let targets = super::untrack(|| self.targets.lock().unwrap().get());
+        let res = snap_resized_rect(
+            start,
+            edge,
+            dx,
+            dy,
+            aspect,
+            bounds,
+            min_size,
+            max_size,
+            insets,
+            &targets,
+            self.threshold,
+            self.gap,
+        );
+        self.emit_guides(res.guides);
+        res.rect
+    }
+}
 
 fn publish_rect(
     rect: Signal<FloatingPaneRect>,
@@ -659,6 +1710,7 @@ fn build_resize_handles(
     max_size: Option<(f32, f32)>,
     aspect_ratio: Option<f32>,
     keyboard_step: f32,
+    snap: SnapState,
     on_change: Option<RectChangeCallback>,
 ) -> Vec<AnyView> {
     let strip_thickness = nana_ui_core::SpacingTokens::DEFAULT.resolve(SpacingStep::Sm);
@@ -670,10 +1722,12 @@ fn build_resize_handles(
         let resize_origin: Arc<Mutex<Option<FloatingPaneRect>>> = Arc::new(Mutex::new(None));
         let resize_cb = on_change.clone();
         let bounds_drag = Arc::clone(&bounds);
+        let snap_drag = snap.clone();
 
         let handle_ref: NodeRef = node_ref();
         let key_bounds = Arc::clone(&bounds);
         let key_cb = on_change.clone();
+        let snap_key = snap.clone();
         on_mount(move |cx| {
             let Some(id) = handle_ref.get_untracked() else {
                 return;
@@ -686,7 +1740,9 @@ fn build_resize_handles(
                 let logical = key.logical.0.as_ref();
                 if logical == "Home" {
                     let area = super::untrack(|| key_bounds.lock().unwrap().resolve());
-                    let next = default_rect.clamp_to_bounds(area, min_size, max_size);
+                    let next = snap_key.clamp_rect(default_rect, area, min_size, max_size);
+                    snap_key.emit_guides(Vec::new());
+                    snap_key.emit_preview(next);
                     publish_rect(rect, &key_cb, next);
                     return true;
                 }
@@ -700,8 +1756,25 @@ fn build_resize_handles(
                 };
                 let area = super::untrack(|| key_bounds.lock().unwrap().resolve());
                 let current = rect.get_untracked();
-                let next =
-                    current.resized_edge(edge, dx, dy, aspect_ratio, area, min_size, max_size);
+                let insets = snap_key.resolve_insets(current, area);
+                let min_w = min_size.0.max(1.0);
+                let min_h = min_size.1.max(1.0);
+                let inner_area = LayoutBox {
+                    x: area.x + insets.left,
+                    y: area.y + insets.top,
+                    width: (area.width - insets.left - insets.right).max(min_w),
+                    height: (area.height - insets.top - insets.bottom).max(min_h),
+                };
+                let next = current.resized_edge(
+                    edge,
+                    dx,
+                    dy,
+                    aspect_ratio,
+                    inner_area,
+                    min_size,
+                    max_size,
+                );
+                snap_key.emit_preview(next);
                 publish_rect(rect, &key_cb, next);
                 true
             });
@@ -717,12 +1790,16 @@ fn build_resize_handles(
         .node_ref(handle_ref)
         .on(move |drag: &PointerDragged| match drag.phase {
             PointerDragPhase::Started => {
-                *resize_origin.lock().unwrap() = Some(rect.get_untracked());
+                let start = rect.get_untracked();
+                *resize_origin.lock().unwrap() = Some(start);
+                snap_drag.emit_guides(Vec::new());
+                snap_drag.emit_preview(start);
             }
             PointerDragPhase::Moved => {
                 if let Some(start) = *resize_origin.lock().unwrap() {
                     let area = super::untrack(|| bounds_drag.lock().unwrap().resolve());
-                    let next = start.resized_edge(
+                    let next = snap_drag.snap_resize(
+                        start,
                         edge,
                         drag.dx,
                         drag.dy,
@@ -731,14 +1808,19 @@ fn build_resize_handles(
                         min_size,
                         max_size,
                     );
+                    snap_drag.emit_preview(next);
                     publish_rect(rect, &resize_cb, next);
                 }
             }
             PointerDragPhase::Ended => {
                 *resize_origin.lock().unwrap() = None;
+                snap_drag.emit_guides(Vec::new());
+                snap_drag.emit_preview(rect.get_untracked());
             }
             PointerDragPhase::Cancelled => {
+                snap_drag.emit_guides(Vec::new());
                 if let Some(start) = resize_origin.lock().unwrap().take() {
+                    snap_drag.emit_preview(start);
                     publish_rect(rect, &resize_cb, start);
                 }
             }
@@ -765,6 +1847,7 @@ pub struct FloatingResizeHandles {
     insets: ResizeHandleInsets,
     show_hover_fill: bool,
     keyboard_step: f32,
+    snap: SnapState,
     on_change: Option<RectChangeCallback>,
 }
 
@@ -788,6 +1871,7 @@ pub fn floating_resize_handles(rect: Signal<FloatingPaneRect>) -> FloatingResize
         insets: ResizeHandleInsets::ZERO,
         show_hover_fill: false,
         keyboard_step,
+        snap: SnapState::default(),
         on_change: None,
     }
 }
@@ -854,6 +1938,54 @@ impl FloatingResizeHandles {
         self
     }
 
+    pub fn snap_enabled(mut self, enabled: bool) -> Self {
+        self.snap.enabled = enabled;
+        self
+    }
+
+    pub fn snap_targets(mut self, targets: impl IntoProp<Vec<FloatingPaneRect>>) -> Self {
+        self.snap.enabled = true;
+        *self.snap.targets.lock().unwrap() = targets.into_source();
+        self
+    }
+
+    pub fn snap_threshold(mut self, threshold: f32) -> Self {
+        self.snap.enabled = true;
+        self.snap.threshold = if threshold.is_finite() {
+            threshold.max(0.0)
+        } else {
+            0.0
+        };
+        self
+    }
+
+    pub fn snap_gap(mut self, gap: f32) -> Self {
+        self.snap.enabled = true;
+        self.snap.gap = if gap.is_finite() { gap.max(0.0) } else { 0.0 };
+        self
+    }
+
+    pub fn envelope_insets(mut self, insets: impl IntoProp<EnvelopeInsets>) -> Self {
+        self.snap.enabled = true;
+        *self.snap.insets.lock().unwrap() = insets.into_source();
+        self
+    }
+
+    pub fn envelope_for_rect(
+        mut self,
+        resolver: impl Fn(FloatingPaneRect, LayoutBox) -> EnvelopeInsets + Send + Sync + 'static,
+    ) -> Self {
+        self.snap.enabled = true;
+        self.snap.resolver = Some(Arc::new(resolver));
+        self
+    }
+
+    pub fn on_snap_guides(mut self, handler: impl FnMut(Vec<SnapGuide>) + Send + 'static) -> Self {
+        self.snap.enabled = true;
+        self.snap.on_guides = Some(Arc::new(Mutex::new(Box::new(handler))));
+        self
+    }
+
     pub fn on_change(mut self, handler: impl FnMut(FloatingPaneRect) + Send + 'static) -> Self {
         self.on_change = Some(Arc::new(Mutex::new(Box::new(handler))));
         self
@@ -874,6 +2006,7 @@ impl IntoView for FloatingResizeHandles {
             self.max_size,
             self.aspect_ratio,
             self.keyboard_step,
+            self.snap,
             self.on_change,
         );
         handles.build(vb);
@@ -896,6 +2029,7 @@ pub struct FloatingPane {
     painter: Option<NodePainter>,
     drag_preview_transform: bool,
     keyboard_step: f32,
+    snap: SnapState,
     header: Option<AnyView>,
     header_trailing: Option<AnyView>,
     header_fill_drag: bool,
@@ -927,6 +2061,7 @@ pub fn floating_pane<V: IntoView>(rect: Signal<FloatingPaneRect>, content: V) ->
         painter: None,
         drag_preview_transform: false,
         keyboard_step,
+        snap: SnapState::default(),
         header: None,
         header_trailing: None,
         header_fill_drag: false,
@@ -1030,6 +2165,79 @@ impl FloatingPane {
         self
     }
 
+    /// Explicitly enable or disable magnetic snap alignment (automatically
+    /// enabled by [`Self::snap_targets`], [`Self::snap_threshold`],
+    /// [`Self::snap_gap`], [`Self::envelope_insets`],
+    /// [`Self::envelope_for_rect`], and [`Self::on_snap_guides`]).
+    pub fn snap_enabled(mut self, enabled: bool) -> Self {
+        self.snap.enabled = enabled;
+        self
+    }
+
+    /// Sibling composite envelope rectangles considered for flush alignment and
+    /// [`Self::snap_gap`] spacing during drag and resize.
+    pub fn snap_targets(mut self, targets: impl IntoProp<Vec<FloatingPaneRect>>) -> Self {
+        self.snap.enabled = true;
+        *self.snap.targets.lock().unwrap() = targets.into_source();
+        self
+    }
+
+    /// Proximity distance (logical px) within which edges snap (default `10.0`).
+    pub fn snap_threshold(mut self, threshold: f32) -> Self {
+        self.snap.enabled = true;
+        self.snap.threshold = if threshold.is_finite() {
+            threshold.max(0.0)
+        } else {
+            0.0
+        };
+        self
+    }
+
+    /// Sibling separation gap (logical px) snapped to alongside flush edges
+    /// (default `12.0`).
+    pub fn snap_gap(mut self, gap: f32) -> Self {
+        self.snap.enabled = true;
+        self.snap.gap = if gap.is_finite() { gap.max(0.0) } else { 0.0 };
+        self
+    }
+
+    /// Static/reactive exterior margins around the inner rect for composite
+    /// clamping, snap alignment, and guide lines.
+    pub fn envelope_insets(mut self, insets: impl IntoProp<EnvelopeInsets>) -> Self {
+        self.snap.enabled = true;
+        *self.snap.insets.lock().unwrap() = insets.into_source();
+        self
+    }
+
+    /// Dynamic resolver computing exterior [`EnvelopeInsets`] from a candidate
+    /// inner rect and current safe-area bounds (for flippable side attachments).
+    pub fn envelope_for_rect(
+        mut self,
+        resolver: impl Fn(FloatingPaneRect, LayoutBox) -> EnvelopeInsets + Send + Sync + 'static,
+    ) -> Self {
+        self.snap.enabled = true;
+        self.snap.resolver = Some(Arc::new(resolver));
+        self
+    }
+
+    /// Callback receiving currently active 1px alignment guides while dragging
+    /// or resizing, and an empty `Vec` on release or cancel.
+    pub fn on_snap_guides(mut self, handler: impl FnMut(Vec<SnapGuide>) + Send + 'static) -> Self {
+        self.snap.enabled = true;
+        self.snap.on_guides = Some(Arc::new(Mutex::new(Box::new(handler))));
+        self
+    }
+
+    /// Callback invoked on every live preview geometry update (including
+    /// transform-preview drag moves before release).
+    pub fn on_drag_preview(
+        mut self,
+        handler: impl FnMut(FloatingPaneRect) + Send + 'static,
+    ) -> Self {
+        self.snap.on_drag_preview = Some(Arc::new(Mutex::new(Box::new(handler))));
+        self
+    }
+
     pub fn header<V: IntoView>(mut self, header: V) -> Self {
         self.header = Some(header.into_any());
         self
@@ -1078,6 +2286,7 @@ impl IntoView for FloatingPane {
         let on_change = self.on_change;
         let drag_preview_transform = self.drag_preview_transform;
         let drag_preview: Signal<Option<(f32, f32)>> = signal(None);
+        let snap = self.snap;
 
         let mut children: Vec<AnyView> = Vec::new();
 
@@ -1093,6 +2302,8 @@ impl IntoView for FloatingPane {
             let reset_cb = on_change.clone();
             let bounds_reset = Arc::clone(&bounds);
             let bounds_drag = Arc::clone(&bounds);
+            let snap_reset = snap.clone();
+            let snap_drag = snap.clone();
 
             let drag_sizing = if !split_header {
                 DragSurfaceSizing::FullBar
@@ -1114,7 +2325,9 @@ impl IntoView for FloatingPane {
                     };
                     if is_double {
                         let area = super::untrack(|| bounds_reset.lock().unwrap().resolve());
-                        let clamped = default_rect.clamp_to_bounds(area, min_size, max_size);
+                        let clamped = snap_reset.clamp_rect(default_rect, area, min_size, max_size);
+                        snap_reset.emit_guides(Vec::new());
+                        snap_reset.emit_preview(clamped);
                         publish_rect(rect, &reset_cb, clamped);
                     }
                 });
@@ -1125,6 +2338,8 @@ impl IntoView for FloatingPane {
                         let start = rect.get_untracked();
                         *drag_origin.lock().unwrap() = Some(start);
                         *drag_last.lock().unwrap() = Some(start);
+                        snap_drag.emit_guides(Vec::new());
+                        snap_drag.emit_preview(start);
                         if drag_preview_transform {
                             drag_preview.set(Some((0.0, 0.0)));
                         }
@@ -1132,8 +2347,14 @@ impl IntoView for FloatingPane {
                     PointerDragPhase::Moved => {
                         if let Some(start) = *drag_origin.lock().unwrap() {
                             let area = super::untrack(|| bounds_drag.lock().unwrap().resolve());
-                            let next =
-                                start.dragged_in_bounds(drag.dx, drag.dy, area, min_size, max_size);
+                            let raw = FloatingPaneRect::new(
+                                start.x + drag.dx,
+                                start.y + drag.dy,
+                                start.width,
+                                start.height,
+                            );
+                            let next = snap_drag.snap_drag(raw, area, min_size, max_size);
+                            snap_drag.emit_preview(next);
                             if drag_preview_transform {
                                 *drag_last.lock().unwrap() = Some(next);
                                 drag_preview.set(Some((next.x - start.x, next.y - start.y)));
@@ -1145,19 +2366,27 @@ impl IntoView for FloatingPane {
                     PointerDragPhase::Ended => {
                         *drag_origin.lock().unwrap() = None;
                         let final_rect = drag_last.lock().unwrap().take();
+                        snap_drag.emit_guides(Vec::new());
                         if drag_preview_transform {
                             drag_preview.set(None);
                             if let Some(next) = final_rect {
+                                snap_drag.emit_preview(next);
                                 publish_rect(rect, &drag_cb, next);
                             }
+                        } else {
+                            snap_drag.emit_preview(rect.get_untracked());
                         }
                     }
                     PointerDragPhase::Cancelled => {
                         *drag_last.lock().unwrap() = None;
+                        snap_drag.emit_guides(Vec::new());
                         if drag_preview_transform {
                             drag_preview.set(None);
-                            *drag_origin.lock().unwrap() = None;
+                            if let Some(start) = drag_origin.lock().unwrap().take() {
+                                snap_drag.emit_preview(start);
+                            }
                         } else if let Some(start) = drag_origin.lock().unwrap().take() {
+                            snap_drag.emit_preview(start);
                             publish_rect(rect, &drag_cb, start);
                         }
                     }
@@ -1227,6 +2456,7 @@ impl IntoView for FloatingPane {
                 max_size,
                 aspect_ratio,
                 self.keyboard_step,
+                snap,
                 on_change,
             ));
         }
@@ -1706,8 +2936,224 @@ mod tests {
         let r_s = drag_edge(r_n.x + r_n.width * 0.5, r_n.y + r_n.height - 2.0, 0.0, 40.0);
         assert!((r_s.height - 350.0).abs() < 0.5, "south resize={r_s:?}");
 
-        let r_se = drag_edge(r_s.x + r_s.width - 4.0, r_s.y + r_s.height - 4.0, 30.0, 20.0);
+        let r_se = drag_edge(
+            r_s.x + r_s.width - 4.0,
+            r_s.y + r_s.height - 4.0,
+            30.0,
+            20.0,
+        );
         assert!((r_se.width - 480.0).abs() < 0.5, "se resize={r_se:?}");
         assert!((r_se.height - 370.0).abs() < 0.5, "se resize={r_se:?}");
+    }
+
+    #[test]
+    fn snap_dragged_rect_enforces_envelope_insets_and_emits_safe_area_and_sibling_guides() {
+        let bounds = LayoutBox {
+            x: 12.0,
+            y: 12.0,
+            width: 1256.0,
+            height: 776.0,
+        };
+        let min = (200.0, 160.0);
+        // Side capsule attached on the left adds 48px outer inset.
+        let insets = EnvelopeInsets::new(0.0, 0.0, 0.0, 48.0);
+        let sibling = FloatingPaneRect::new(600.0, 200.0, 300.0, 260.0);
+
+        // 1. Safe-area top-left corner snap (with envelope included: rect.x snaps to 12 + 48 = 60).
+        let corner_cand = FloatingPaneRect::new(66.0, 18.0, 280.0, 220.0);
+        let corner_snap = snap_dragged_rect(
+            corner_cand,
+            bounds,
+            min,
+            None,
+            insets,
+            &[sibling],
+            DEFAULT_SNAP_THRESHOLD,
+            DEFAULT_SNAP_GAP,
+        );
+        assert!((corner_snap.rect.x - 60.0).abs() < 0.01, "{corner_snap:?}");
+        assert!((corner_snap.rect.y - 12.0).abs() < 0.01, "{corner_snap:?}");
+        assert!((corner_snap.envelope.x - 12.0).abs() < 0.01);
+        assert!(
+            corner_snap
+                .guides
+                .iter()
+                .any(|g| g.axis == SnapAxis::Vertical && g.kind == SnapKind::SafeAreaEdge),
+            "expected vertical safe-area guide: {:?}",
+            corner_snap.guides
+        );
+        assert!(
+            corner_snap
+                .guides
+                .iter()
+                .any(|g| g.axis == SnapAxis::Horizontal && g.kind == SnapKind::SafeAreaEdge),
+            "expected horizontal safe-area guide: {:?}",
+            corner_snap.guides
+        );
+
+        // 2. Sibling 12px gap snap + top flush alignment.
+        // Sibling ends at 900; gap = 12 -> snapped envelope.x = 912 -> rect.x = 960.
+        let gap_cand = FloatingPaneRect::new(965.0, 204.0, 240.0, 200.0);
+        let gap_snap = snap_dragged_rect(
+            gap_cand,
+            bounds,
+            min,
+            None,
+            insets,
+            &[sibling],
+            DEFAULT_SNAP_THRESHOLD,
+            DEFAULT_SNAP_GAP,
+        );
+        assert!((gap_snap.rect.x - 960.0).abs() < 0.01, "{gap_snap:?}");
+        assert!((gap_snap.rect.y - 200.0).abs() < 0.01, "{gap_snap:?}");
+        assert!(
+            gap_snap.guides.iter().any(|g| g.axis == SnapAxis::Vertical
+                && g.kind == SnapKind::GapSpacing
+                && (g.position - 912.0).abs() < 0.5),
+            "expected 12px gap guide at x=912: {:?}",
+            gap_snap.guides
+        );
+        assert!(
+            gap_snap
+                .guides
+                .iter()
+                .any(|g| g.axis == SnapAxis::Horizontal
+                    && g.kind == SnapKind::FlushAlignment
+                    && (g.position - 200.0).abs() < 0.5),
+            "expected flush horizontal guide at y=200: {:?}",
+            gap_snap.guides
+        );
+    }
+
+    #[test]
+    fn snap_resized_rect_snaps_moving_edge_to_sibling_gap() {
+        let bounds = LayoutBox {
+            x: 12.0,
+            y: 12.0,
+            width: 1256.0,
+            height: 776.0,
+        };
+        let min = (180.0, 140.0);
+        let start = FloatingPaneRect::new(100.0, 100.0, 260.0, 220.0);
+        let sibling = FloatingPaneRect::new(500.0, 100.0, 280.0, 220.0);
+        // Dragging East edge from x=360 by +124 -> x=484 (within 10px of 500 - 12 = 488).
+        let res = snap_resized_rect(
+            start,
+            WindowResizeEdge::East,
+            124.0,
+            0.0,
+            None,
+            bounds,
+            min,
+            None,
+            EnvelopeInsets::ZERO,
+            &[sibling],
+            DEFAULT_SNAP_THRESHOLD,
+            DEFAULT_SNAP_GAP,
+        );
+        assert!((res.rect.width - 388.0).abs() < 0.01, "{res:?}");
+        assert!(
+            res.guides.iter().any(|g| g.axis == SnapAxis::Vertical
+                && g.kind == SnapKind::GapSpacing
+                && (g.position - 488.0).abs() < 0.5),
+            "expected gap guide at x=488: {:?}",
+            res.guides
+        );
+    }
+
+    #[test]
+    fn floating_pane_drag_preview_emits_and_clears_snap_guides_and_flips_dynamic_envelope() {
+        use crate::HeadlessInput;
+        use nana_ui_input::PointerPhase;
+
+        let mut cx = AppContext::new();
+        let document = DocumentId::new(1).unwrap();
+        let rect = signal(FloatingPaneRect::new(180.0, 120.0, 280.0, 220.0));
+        let bounds = LayoutBox {
+            x: 12.0,
+            y: 12.0,
+            width: 1256.0,
+            height: 776.0,
+        };
+        let guides: Signal<Vec<SnapGuide>> = signal(Vec::new());
+        let targets = vec![FloatingPaneRect::new(600.0, 120.0, 240.0, 200.0)];
+        let live_sides: Arc<Mutex<Vec<bool>>> = Arc::new(Mutex::new(Vec::new()));
+        let live_sides_cb = Arc::clone(&live_sides);
+
+        let _view = cx
+            .mount_view_root(document, {
+                let guides_cb = guides;
+                let guides_view = guides;
+                move || {
+                    widget(Stack::fill_column(0.0)).children((
+                        floating_pane(rect, widget(Stack::column(0.0)).children(text("Snap Body")))
+                            .safe_area(bounds)
+                            .min_size(200.0, 160.0)
+                            .drag_preview_transform(true)
+                            .header(widget(Stack::row(0.0).with_layout(|l| {
+                                l.width = Some(LengthSpec::Px(280.0));
+                                l.height = Some(LengthSpec::Px(30.0));
+                            })))
+                            .snap_targets(targets.clone())
+                            .envelope_for_rect(|r, b| {
+                                // Flip exterior 48px wing to right if left edge doesn't fit it.
+                                if r.x - b.x < 48.0 {
+                                    EnvelopeInsets::new(0.0, 48.0, 0.0, 0.0)
+                                } else {
+                                    EnvelopeInsets::new(0.0, 0.0, 0.0, 48.0)
+                                }
+                            })
+                            .on_drag_preview(move |preview_rect| {
+                                live_sides_cb
+                                    .lock()
+                                    .unwrap()
+                                    .push(preview_rect.x - bounds.x < 48.0);
+                            })
+                            .on_snap_guides(move |next| {
+                                guides_cb.set(next);
+                            }),
+                        snap_guides_overlay(guides_view),
+                    ))
+                }
+            })
+            .unwrap();
+        cx.flush_reactive().unwrap();
+        cx.layout_document(document, LayoutViewport::new(1280.0, 800.0))
+            .unwrap();
+        cx.rebuild_hit_test(document);
+
+        let mut input = HeadlessInput::bind(&mut cx, document);
+        // Drag near sibling flush-top & 12px-left (sibling left=600, gap=12 -> right edge=588 -> rect.x=308).
+        let x0 = 190.0;
+        let y0 = 128.0;
+        input.pointer(&mut cx, PointerPhase::Down, x0, y0).unwrap();
+        input
+            .pointer(&mut cx, PointerPhase::Move, x0 + 123.0, y0 + 2.0)
+            .unwrap();
+        cx.flush_reactive().unwrap();
+        assert!(
+            !guides.get_untracked().is_empty(),
+            "snap guides must be active mid-drag"
+        );
+        // Now drag far left so left wing flips right and rect.x snaps to bounds.x (12).
+        input
+            .pointer(&mut cx, PointerPhase::Move, x0 - 166.0, y0 + 2.0)
+            .unwrap();
+        cx.flush_reactive().unwrap();
+        assert!(
+            live_sides.lock().unwrap().iter().any(|&flipped| flipped),
+            "dynamic envelope resolver must allow left->right flip near left safe edge"
+        );
+        input
+            .pointer(&mut cx, PointerPhase::Up, x0 - 166.0, y0 + 2.0)
+            .unwrap();
+        cx.flush_reactive().unwrap();
+
+        assert!(
+            guides.get_untracked().is_empty(),
+            "snap guides must clear on pointer release"
+        );
+        assert!((rect.get_untracked().x - 12.0).abs() < 0.01);
+        assert!((rect.get_untracked().y - 120.0).abs() < 0.01);
     }
 }
