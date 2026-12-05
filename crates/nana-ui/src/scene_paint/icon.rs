@@ -7,9 +7,10 @@ use nana_gpu::{__framework, LogicalBinding, LogicalBindingType, ResourceTable, S
 use super::{
     clip::{self, FragmentClip, LogicalRect},
     color::{orthographic, pack_paint_color},
+    retained_buffer::RetainedBuffer,
     util::{BufferKind, CapacityPolicy, IdleDecay, Realloc, Resize, ShadowUniform, Slack},
 };
-use crate::{PhysicalRect, gpu_work::ManagedBuffer, icons::Icon};
+use crate::{PhysicalRect, icons::Icon};
 
 /// Per-glyph raster edge cap. A glyph is rasterized at twice its dest size,
 /// so this also caps the biggest cell the shared atlas has to place.
@@ -543,10 +544,7 @@ impl IconPipeline {
                 }],
             }),
             uniforms,
-            vertices: VERTICES.create(device, INITIAL_VERTICES),
-            vertex_capacity: INITIAL_VERTICES,
-            pending_vertices: Vec::new(),
-            uploaded_vertices: Vec::new(),
+            vertices: RetainedBuffer::new(device, VERTICES, VERTEX_CAPACITY, Realloc::Recorded),
             physical_size: [0; 2],
             frame_slots: Vec::new(),
             atlas: None,
@@ -554,12 +552,11 @@ impl IconPipeline {
             frame_keys: HashSet::new(),
             exhausted: false,
             atlas_shrink: IdleDecay::default(),
-            vertex_shrink: IdleDecay::default(),
         }
     }
 
     pub(super) fn begin_frame(target: &mut IconPipelineTarget, physical_size: [u32; 2]) {
-        target.pending_vertices.clear();
+        target.vertices.begin_frame();
         target.frame_slots.clear();
         target.frame_keys.clear();
         target.exhausted = false;
@@ -639,7 +636,7 @@ impl IconPipeline {
         let mut color = pack_paint_color(color);
         color[3] *= opacity;
         let clip = fragment_clip.for_physical_pixels(scale);
-        let first_vertex = target.pending_vertices.len() as u32;
+        let first_vertex = target.vertices.len() as u32;
         let (quad_corners, motion_abcd, motion_ef, vertex_motion_origin) = if motion_ids.0 != 0 {
             let x = bounds.x + (bounds.width - extent) * 0.5;
             let y = bounds.y + (bounds.height - extent) * 0.5;
@@ -665,7 +662,7 @@ impl IconPipeline {
         let [tl, tr, bl, br] = quad_corners;
         let positions = [tl, tr, bl, tr, br, bl];
         for (position, corner) in positions.into_iter().zip(CORNER_UV) {
-            target.pending_vertices.push(IconVertex {
+            target.vertices.push(IconVertex {
                 position,
                 uv: uv_rect.at(corner),
                 cell: uv_rect.bounds(),
@@ -697,14 +694,9 @@ impl IconPipeline {
         work: Option<&crate::gpu_work::GpuWorkSink>,
     ) {
         self.maybe_shrink_atlas(target, device, queue, work);
-        if target.pending_vertices.is_empty() {
-            if target
-                .vertex_shrink
-                .tick_while(VERTEX_CAPACITY.above_floor(target.vertex_capacity))
-            {
-                Self::replace_vertex_buffer(target, device, INITIAL_VERTICES, work);
-                target.uploaded_vertices.shrink_to(INITIAL_VERTICES);
-                target.pending_vertices.shrink_to(INITIAL_VERTICES);
+        if target.vertices.is_empty() {
+            if target.vertices.tick_idle(false) {
+                target.vertices.resize(device, work, 0, Resize::SnapToFit);
                 target.frame_slots.shrink_to(INITIAL_VERTICES / 6);
             }
             return;
@@ -718,48 +710,10 @@ impl IconPipeline {
             .try_into()
             .expect("Uniforms byte size");
         target.uniforms.write_if_changed(queue, work, uniform_bytes);
-        let vertices = target.pending_vertices.len();
-        let shrink_now = target
-            .vertex_shrink
-            .tick_while(VERTEX_CAPACITY.oversized(target.vertex_capacity, vertices));
-        if let Some(capacity) = VERTEX_CAPACITY.plan(
-            target.vertex_capacity,
-            vertices,
-            Resize::shrink_oversized_if(shrink_now),
-        ) {
-            Self::replace_vertex_buffer(target, device, capacity, work);
-            if shrink_now {
-                target.uploaded_vertices.shrink_to(capacity);
-                target.pending_vertices.shrink_to(capacity);
-            }
-        }
-        super::buffer_upload::upload_changed_with_work(
-            queue,
-            &target.vertices,
-            bytemuck::cast_slice(&target.uploaded_vertices),
-            bytemuck::cast_slice(&target.pending_vertices),
-            work,
-        );
+        let shrink_now = target.vertices.tick_shrink(false);
         target
-            .uploaded_vertices
-            .clone_from(&target.pending_vertices);
-    }
-
-    fn replace_vertex_buffer(
-        target: &mut IconPipelineTarget,
-        device: &wgpu::Device,
-        capacity: usize,
-        work: Option<&crate::gpu_work::GpuWorkSink>,
-    ) {
-        target.uploaded_vertices.clear();
-        target.vertex_capacity = capacity;
-        VERTICES.replace(
-            device,
-            work,
-            &mut target.vertices,
-            capacity,
-            Realloc::Recorded,
-        );
+            .vertices
+            .flush(device, queue, work, Resize::shrink_oversized_if(shrink_now));
     }
 
     fn maybe_shrink_atlas(
@@ -857,7 +811,7 @@ impl IconPipeline {
         pass.set_bind_group(0, &target.uniform_bind_group, &[]);
         pass.set_bind_group(1, &atlas.bind_group, &[]);
         pass.set_bind_group(2, motion, &[]);
-        pass.set_vertex_buffer(0, target.vertices.slice(..));
+        pass.set_vertex_buffer(0, target.vertices.buffer().slice(..));
         pass.draw(head.first_vertex..end, 0..1);
         if let Some(work) = gpu_work {
             work.record_draw_batch();
@@ -1067,13 +1021,14 @@ impl IconPipeline {
         let IconPipelineTarget {
             frame_slots,
             entries,
-            pending_vertices,
+            vertices,
             atlas,
             ..
         } = target;
         let Some(atlas) = atlas else {
             return;
         };
+        let pending_vertices = vertices.pending_mut();
         for slot in frame_slots.iter() {
             let Some(entry) = entries.get(&slot.key) else {
                 continue;
@@ -1327,7 +1282,7 @@ mod tests {
             .expect("icon should be prepared");
         let mut expected = pack_paint_color(color);
         expected[3] *= 0.5;
-        assert_eq!(target.pending_vertices[0].color, expected);
+        assert_eq!(target.vertices.pending()[0].color, expected);
     }
 
     fn ink_bbox(rgba: &[u8], px: u32) -> (u32, u32, u32, u32) {
@@ -1353,6 +1308,89 @@ mod tests {
     /// entry count. When the sheet fills, the glyphs this frame already
     /// emitted vertices for must survive and the idle ones must go — the
     /// repack is the eviction policy.
+    /// What the vertex buffer costs a frame, by the sink's own count: a
+    /// replacement when it grows, when it has sat oversized for a shrink
+    /// window, and when the target has drawn nothing for one; every vertex
+    /// after a replacement, the changed ones otherwise, none on a frame like
+    /// the last.
+    #[test]
+    fn the_vertex_buffer_is_replaced_and_written_only_as_frames_need() {
+        use crate::gpu_work::GpuWorkSink;
+
+        let (device, queue) = crate::scene_paint::tests::test_device();
+        let pipeline = IconPipeline::new(&device, wgpu::TextureFormat::Rgba8Unorm);
+        let mut target = pipeline.new_target(&device);
+        const VERTEX: usize = std::mem::size_of::<IconVertex>();
+        const UNIFORMS: usize = std::mem::size_of::<Uniforms>();
+        // One glyph at one size: the sheet is placed once, outside the sink.
+        // `tinted` paints one icon another color.
+        let mut frame = |icons: usize, tinted: Option<usize>| {
+            IconPipeline::begin_frame(&mut target, [640, 64]);
+            for index in 0..icons {
+                let blue = if tinted == Some(index) { 0.1 } else { 0.8 };
+                pipeline
+                    .prepare(
+                        &mut target,
+                        &device,
+                        &queue,
+                        LogicalRect::from_xywh(index as f32 * 5.0, 4.0, 4.0, 4.0),
+                        clip::IDENTITY_AFFINE,
+                        [0.0; 2],
+                        1.0,
+                        Icon::Close,
+                        nana_ui_core::PaintColor::srgb([0.2, 0.4, blue, 1.0]),
+                        1.0,
+                        FragmentClip::PASS,
+                    )
+                    .expect("icon should be prepared");
+            }
+            let sink = GpuWorkSink::new();
+            pipeline.upload(&mut target, &device, &queue, 2.0, Some(&sink));
+            let work = sink.snapshot();
+            (work.gpu_upload_bytes, work.gpu_buffer_reallocations)
+        };
+
+        // The first frame owes the uniforms and every vertex.
+        assert_eq!(frame(10, None), (UNIFORMS + 60 * VERTEX, 0));
+        assert_eq!(frame(10, None), (0, 0));
+        // 600 vertices outgrow the first 256: a new buffer holds none of them.
+        assert_eq!(frame(100, None), (600 * VERTEX, 1));
+        assert_eq!(frame(100, None), (0, 0));
+        // The colors of one icon's six vertices, widened to the blocks they
+        // touch and joined into one write.
+        let color = std::mem::offset_of!(IconVertex, color);
+        let first = (300 * VERTEX + color) / 64 * 64;
+        let end = (305 * VERTEX + color + 16).div_ceil(64) * 64;
+        assert_eq!(frame(100, Some(50)), (end - first, 0));
+        assert_eq!(frame(100, None), (end - first, 0));
+
+        // 1024 is four times what 60 vertices are given: oversized, and kept
+        // for a window in which the 60 it already holds cost nothing.
+        for idle in 1..SHRINK_IDLE_FRAMES {
+            assert_eq!(frame(10, None), (0, 0), "oversized frame {idle}");
+        }
+        assert_eq!(frame(10, None), (60 * VERTEX, 1));
+        assert_eq!(frame(10, None), (0, 0));
+
+        // A frame without icons writes nothing and forgets nothing.
+        assert_eq!(frame(0, None), (0, 0));
+        assert_eq!(frame(10, None), (0, 0));
+
+        // A target that stops drawing gives a grown buffer back after the
+        // same window, without a write: 512 is inside the slack of a frame
+        // needing nothing, and still more than such a frame is given.
+        assert_eq!(frame(50, None), (300 * VERTEX, 1));
+        for idle in 1..SHRINK_IDLE_FRAMES {
+            assert_eq!(frame(0, None), (0, 0), "idle frame {idle}");
+        }
+        assert_eq!(frame(0, None), (0, 1));
+        for _ in 0..2 * SHRINK_IDLE_FRAMES {
+            assert_eq!(frame(0, None), (0, 0));
+        }
+        // What it draws next goes into the buffer that replaced it.
+        assert_eq!(frame(10, None), (60 * VERTEX, 0));
+    }
+
     #[test]
     fn a_full_sheet_keeps_this_frames_glyphs_and_drops_the_idle_ones() {
         let (device, queue) = crate::scene_paint::tests::test_device();
@@ -1515,10 +1553,7 @@ mod tests {
 pub(super) struct IconPipelineTarget {
     uniform_bind_group: wgpu::BindGroup,
     uniforms: ShadowUniform<{ std::mem::size_of::<Uniforms>() }>,
-    vertices: ManagedBuffer,
-    vertex_capacity: usize,
-    pending_vertices: Vec<IconVertex>,
-    uploaded_vertices: Vec<IconVertex>,
+    vertices: RetainedBuffer<IconVertex>,
     physical_size: [u32; 2],
     frame_slots: Vec<FrameSlot>,
     atlas: Option<Atlas>,
@@ -1526,7 +1561,6 @@ pub(super) struct IconPipelineTarget {
     frame_keys: HashSet<AtlasKey>,
     exhausted: bool,
     atlas_shrink: IdleDecay,
-    vertex_shrink: IdleDecay,
 }
 
 impl IconPipeline {
