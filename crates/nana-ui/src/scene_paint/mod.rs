@@ -50,6 +50,10 @@ pub(crate) fn precompiled_host_texture(
 }
 mod presentation_color;
 mod quad;
+// Nothing paints through it yet: the primitive families move onto it one at
+// a time, and the allowance goes with the first.
+#[allow(dead_code)]
+mod retained_buffer;
 mod surface_cursor;
 mod text;
 

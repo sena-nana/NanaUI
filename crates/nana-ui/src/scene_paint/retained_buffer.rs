@@ -1,0 +1,756 @@
+//! One GPU buffer of rows a frame rebuilds, kept in step with the frame by
+//! writing only what changed.
+//!
+//! A [`RetainedBuffer`] holds the rows the frame is building (`pending`), the
+//! rows the buffer is known to hold (`uploaded`), the buffer's capacity and
+//! the [`CapacityPolicy`] it follows. [`RetainedBuffer::flush`] brings the
+//! buffer to `pending`: it replaces a buffer of the wrong capacity, sends the
+//! byte ranges that differ through [`super::buffer_upload`], and makes
+//! `uploaded` a copy of `pending`.
+//!
+//! When a frame may shrink the buffer is the caller's: every flush is told a
+//! [`Resize`]. A buffer with a shrink window of its own asks
+//! [`RetainedBuffer::tick_shrink`] for it; buffers that share one window ask
+//! the one that keeps it, passing whether the others are oversized.
+//!
+//! Whatever names the buffer itself (a bind group, another target's binding)
+//! remembers the [`RetainedBuffer::generation`] it was built against.
+
+use bytemuck::Pod;
+
+use super::{
+    buffer_upload::{upload_changed, upload_changed_with_work},
+    util::{BufferKind, CapacityPolicy, IdleDecay, Realloc, Resize},
+};
+use crate::gpu_work::{GpuWorkSink, ManagedBuffer};
+
+/// What one [`RetainedBuffer::flush`] did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct Flushed {
+    /// The buffer was replaced: whatever names it is stale, and
+    /// [`RetainedBuffer::generation`] moved.
+    pub(super) replaced: bool,
+    /// Bytes sent to the buffer.
+    pub(super) wrote: usize,
+}
+
+/// The buffer of a [`RetainedBuffer`] on the GPU: the allocation, what kind
+/// of buffer every allocation of it is, and whether the frame's sink counts
+/// its replacements.
+pub(super) struct GpuRows {
+    buffer: ManagedBuffer,
+    kind: BufferKind,
+    realloc: Realloc,
+}
+
+impl GpuRows {
+    /// Put a buffer `capacity` rows long in place of this one. Nothing is
+    /// carried over.
+    pub(super) fn replace(
+        &mut self,
+        device: &wgpu::Device,
+        work: Option<&GpuWorkSink>,
+        capacity: usize,
+    ) {
+        self.kind
+            .replace(device, work, &mut self.buffer, capacity, self.realloc);
+    }
+
+    pub(super) fn buffer(&self) -> &wgpu::Buffer {
+        &self.buffer
+    }
+}
+
+/// Rows of `T` in a buffer `B`, with the CPU copies that let a frame write
+/// only what it changed.
+///
+/// The decisions (capacity, what to write, what the buffer holds afterwards)
+/// are the same whatever `B` is; the `*_with` methods take how to replace and
+/// how to write, and the methods on `RetainedBuffer<T, GpuRows>` pass the
+/// frame's device, queue and sink.
+pub(super) struct RetainedBuffer<T, B = GpuRows> {
+    backing: B,
+    /// Rows the buffer has room for.
+    capacity: usize,
+    policy: CapacityPolicy,
+    shrink: IdleDecay,
+    generation: u64,
+    pending: Vec<T>,
+    /// The rows the buffer holds, from its first: a prefix the next flush may
+    /// compare against. Empty when nothing in the buffer can be relied on.
+    uploaded: Vec<T>,
+}
+
+impl<T: Pod, B> RetainedBuffer<T, B> {
+    /// Around a buffer already `capacity` rows long that holds nothing.
+    pub(super) fn around(backing: B, capacity: usize, policy: CapacityPolicy) -> Self {
+        Self {
+            backing,
+            capacity,
+            policy,
+            shrink: IdleDecay::default(),
+            // Zero is left for "built against no buffer yet".
+            generation: 1,
+            pending: Vec::new(),
+            uploaded: Vec::new(),
+        }
+    }
+
+    /// Start a frame's rows from nothing. What the buffer holds is kept.
+    pub(super) fn begin_frame(&mut self) {
+        self.pending.clear();
+    }
+
+    /// Append one row and return its index.
+    pub(super) fn push(&mut self, row: T) -> u32 {
+        self.pending.push(row);
+        self.pending.len() as u32 - 1
+    }
+
+    pub(super) fn extend(&mut self, rows: impl IntoIterator<Item = T>) {
+        self.pending.extend(rows);
+    }
+
+    /// The frame's rows so far.
+    pub(super) fn pending(&self) -> &[T] {
+        &self.pending
+    }
+
+    /// The frame's rows, for a family that rewrites or resizes them in place.
+    pub(super) fn pending_mut(&mut self) -> &mut Vec<T> {
+        &mut self.pending
+    }
+
+    pub(super) fn len(&self) -> usize {
+        self.pending.len()
+    }
+
+    pub(super) fn is_empty(&self) -> bool {
+        self.pending.is_empty()
+    }
+
+    pub(super) const fn capacity(&self) -> usize {
+        self.capacity
+    }
+
+    pub(super) const fn backing(&self) -> &B {
+        &self.backing
+    }
+
+    /// Moves every time the buffer is replaced, and never otherwise. It is
+    /// this buffer's count: two buffers can be at the same generation.
+    pub(super) const fn generation(&self) -> u64 {
+        self.generation
+    }
+
+    /// Whether the buffer already holds exactly the frame's rows, byte for
+    /// byte, so a flush that replaces nothing writes nothing.
+    pub(super) fn is_current(&self) -> bool {
+        bytemuck::cast_slice::<T, u8>(&self.pending)
+            == bytemuck::cast_slice::<T, u8>(&self.uploaded)
+    }
+
+    /// Whether the buffer is past its policy's slack for the frame's rows.
+    pub(super) fn oversized(&self) -> bool {
+        self.policy.oversized(self.capacity, self.pending.len())
+    }
+
+    /// Whether the buffer is larger than a frame with no rows is given.
+    pub(super) const fn above_floor(&self) -> bool {
+        self.policy.above_floor(self.capacity)
+    }
+
+    /// One frame of the shrink window this buffer keeps, counted while it or
+    /// any buffer sharing the window (`others_oversized`) is oversized.
+    /// Returns `true` on the frame the window elapses.
+    pub(super) fn tick_shrink(&mut self, others_oversized: bool) -> bool {
+        let oversized = self.oversized() || others_oversized;
+        self.shrink.tick_while(oversized)
+    }
+
+    /// [`Self::tick_shrink`] for a frame that draws nothing from this
+    /// buffer, whatever rows are pending in it: counted while it or a buffer
+    /// sharing the window is above its floor.
+    pub(super) fn tick_idle(&mut self, others_above_floor: bool) -> bool {
+        let above = self.above_floor() || others_above_floor;
+        self.shrink.tick_while(above)
+    }
+
+    /// Forget what the buffer holds, so the next flush writes every row. For
+    /// writes that never reached the buffer: a discarded frame's encoder
+    /// copies, a lost surface.
+    pub(super) fn invalidate(&mut self) {
+        self.uploaded.clear();
+    }
+
+    /// Bring the buffer to the capacity a frame needing `needed` rows is
+    /// given under `resize`, without writing to it. Returns whether it was
+    /// replaced; a replaced buffer holds nothing.
+    ///
+    /// A replacement in a frame allowed to shrink also lets the CPU copies
+    /// give back room past the new capacity.
+    pub(super) fn resize_with(
+        &mut self,
+        needed: usize,
+        resize: Resize,
+        replace: impl FnOnce(&mut B, usize),
+    ) -> bool {
+        let Some(capacity) = self.policy.plan(self.capacity, needed, resize) else {
+            return false;
+        };
+        replace(&mut self.backing, capacity);
+        self.capacity = capacity;
+        self.generation += 1;
+        self.uploaded.clear();
+        if resize != Resize::GrowOnly {
+            self.pending.shrink_to(capacity);
+            self.uploaded.shrink_to(capacity);
+        }
+        true
+    }
+
+    /// Send what differs between the buffer and the frame's rows. `send` is
+    /// given the buffer, the bytes it holds and the bytes it should hold, and
+    /// returns how many it wrote.
+    pub(super) fn upload_with(&mut self, send: impl FnOnce(&B, &[u8], &[u8]) -> usize) -> usize {
+        debug_assert!(self.pending.len() <= self.capacity);
+        let wrote = send(
+            &self.backing,
+            bytemuck::cast_slice(&self.uploaded),
+            bytemuck::cast_slice(&self.pending),
+        );
+        self.uploaded.clone_from(&self.pending);
+        wrote
+    }
+
+    /// [`Self::resize_with`] for the frame's rows, then [`Self::upload_with`]
+    /// through `write(buffer, byte offset, bytes)`: for a family whose writes
+    /// must go somewhere other than the queue.
+    pub(super) fn flush_with(
+        &mut self,
+        resize: Resize,
+        replace: impl FnOnce(&mut B, usize),
+        mut write: impl FnMut(&B, u64, &[u8]),
+    ) -> Flushed {
+        let replaced = self.resize_with(self.pending.len(), resize, replace);
+        let wrote = self.upload_with(|backing, previous, next| {
+            upload_changed(previous, next, |offset, bytes| {
+                write(backing, offset, bytes)
+            })
+        });
+        Flushed { replaced, wrote }
+    }
+}
+
+impl<T: Pod> RetainedBuffer<T> {
+    /// A buffer at its policy's floor, holding nothing.
+    pub(super) fn new(
+        device: &wgpu::Device,
+        kind: BufferKind,
+        policy: CapacityPolicy,
+        realloc: Realloc,
+    ) -> Self {
+        debug_assert_eq!(policy.fit(0), policy.floor);
+        let backing = GpuRows {
+            buffer: kind.create(device, policy.floor),
+            kind,
+            realloc,
+        };
+        Self::around(backing, policy.floor, policy)
+    }
+
+    pub(super) fn buffer(&self) -> &wgpu::Buffer {
+        self.backing.buffer()
+    }
+
+    /// [`Self::resize_with`] on the frame's device.
+    pub(super) fn resize(
+        &mut self,
+        device: &wgpu::Device,
+        work: Option<&GpuWorkSink>,
+        needed: usize,
+        resize: Resize,
+    ) -> bool {
+        self.resize_with(needed, resize, |rows, capacity| {
+            rows.replace(device, work, capacity)
+        })
+    }
+
+    /// Bring the buffer to the frame's rows: fit its capacity under `resize`,
+    /// write the byte ranges that differ, and remember what it now holds.
+    pub(super) fn flush(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        work: Option<&GpuWorkSink>,
+        resize: Resize,
+    ) -> Flushed {
+        let replaced = self.resize(device, work, self.pending.len(), resize);
+        let wrote = self.upload_with(|rows, previous, next| {
+            upload_changed_with_work(queue, rows.buffer(), previous, next, work)
+        });
+        Flushed { replaced, wrote }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::ops::Range;
+
+    use super::super::util::{SHRINK_IDLE_FRAMES, Slack};
+    use super::*;
+
+    type Row = [u32; 4];
+    const ROW: usize = std::mem::size_of::<Row>();
+
+    const POLICY: CapacityPolicy = CapacityPolicy {
+        floor: 16,
+        slack: Slack::AtLeast(4),
+    };
+
+    /// A buffer that keeps its bytes, and every replacement and write made to
+    /// it. A new allocation is filled with a byte no row holds, so rows it is
+    /// owed and never sent show up.
+    #[derive(Default)]
+    struct Recorder {
+        bytes: Vec<u8>,
+        replaced: Vec<usize>,
+        writes: Vec<Range<usize>>,
+    }
+
+    const STALE: u8 = 0xEE;
+
+    fn rows(policy: CapacityPolicy) -> RetainedBuffer<Row, Recorder> {
+        let backing = Recorder {
+            bytes: vec![STALE; policy.floor * ROW],
+            ..Recorder::default()
+        };
+        RetainedBuffer::around(backing, policy.floor, policy)
+    }
+
+    /// Rows `range`, each naming its own index. No byte of one is [`STALE`].
+    fn numbered(range: Range<u32>) -> impl Iterator<Item = Row> {
+        range.map(|index| [index, 1, 2, 3])
+    }
+
+    /// Flush through the recorder, check the buffer holds the frame's rows,
+    /// and return what the flush reported with the writes it made.
+    fn flush(
+        buffer: &mut RetainedBuffer<Row, Recorder>,
+        resize: Resize,
+    ) -> (Flushed, Vec<Range<usize>>) {
+        let cell = std::cell::RefCell::new(Vec::new());
+        let flushed = buffer.flush_with(
+            resize,
+            |recorder, capacity| {
+                recorder.bytes = vec![STALE; capacity * ROW];
+                recorder.replaced.push(capacity);
+            },
+            |recorder, offset, bytes| {
+                let start = offset as usize;
+                assert!(
+                    start + bytes.len() <= recorder.bytes.len(),
+                    "write past the buffer"
+                );
+                cell.borrow_mut().push((start, bytes.to_vec()));
+            },
+        );
+        let mut writes = Vec::new();
+        // The recorder is only shared while the flush runs; apply afterwards.
+        let staged = cell.into_inner();
+        let recorder = backing_mut(buffer);
+        for (start, bytes) in staged {
+            recorder.bytes[start..start + bytes.len()].copy_from_slice(&bytes);
+            writes.push(start..start + bytes.len());
+        }
+        recorder.writes.extend(writes.iter().cloned());
+        assert_eq!(
+            flushed.wrote,
+            writes.iter().map(Range::len).sum::<usize>(),
+            "reported bytes are the bytes written"
+        );
+        let held = bytemuck::cast_slice::<Row, u8>(buffer.pending());
+        assert_eq!(
+            &buffer.backing().bytes[..held.len()],
+            held,
+            "the buffer holds the frame's rows"
+        );
+        assert!(buffer.is_current());
+        (flushed, writes)
+    }
+
+    fn backing_mut(buffer: &mut RetainedBuffer<Row, Recorder>) -> &mut Recorder {
+        &mut buffer.backing
+    }
+
+    #[test]
+    fn the_first_flush_writes_every_row_once() {
+        let mut buffer = rows(POLICY);
+        assert_eq!(buffer.push([7; 4]), 0);
+        assert_eq!(buffer.push([8; 4]), 1);
+        buffer.extend(numbered(2..10));
+        assert_eq!(buffer.len(), 10);
+        let (flushed, writes) = flush(&mut buffer, Resize::GrowOnly);
+        assert_eq!(
+            flushed,
+            Flushed {
+                replaced: false,
+                wrote: 10 * ROW
+            }
+        );
+        assert_eq!(writes, vec![0..10 * ROW]);
+        assert_eq!(buffer.capacity(), 16);
+    }
+
+    #[test]
+    fn an_unchanged_frame_writes_nothing() {
+        let mut buffer = rows(POLICY);
+        buffer.extend(numbered(0..12));
+        flush(&mut buffer, Resize::GrowOnly);
+        for _ in 0..3 {
+            buffer.begin_frame();
+            assert!(buffer.is_empty());
+            assert!(!buffer.is_current());
+            buffer.extend(numbered(0..12));
+            assert!(buffer.is_current());
+            let (flushed, writes) = flush(&mut buffer, Resize::GrowOnly);
+            assert_eq!(
+                flushed,
+                Flushed {
+                    replaced: false,
+                    wrote: 0
+                }
+            );
+            assert!(writes.is_empty());
+        }
+        assert_eq!(buffer.generation(), 1);
+    }
+
+    #[test]
+    fn a_buffer_too_small_is_replaced_and_rewritten_whole() {
+        let mut buffer = rows(POLICY);
+        buffer.extend(numbered(0..16));
+        flush(&mut buffer, Resize::GrowOnly);
+        let before = buffer.generation();
+
+        buffer.begin_frame();
+        buffer.extend(numbered(0..17));
+        let (flushed, writes) = flush(&mut buffer, Resize::GrowOnly);
+        // Sixteen of the rows are the ones the old buffer held: the new one
+        // holds nothing, so all seventeen are sent.
+        assert_eq!(
+            flushed,
+            Flushed {
+                replaced: true,
+                wrote: 17 * ROW
+            }
+        );
+        assert_eq!(writes, vec![0..17 * ROW]);
+        assert_eq!(buffer.capacity(), 32);
+        assert_eq!(buffer.backing().replaced, vec![32]);
+        assert_eq!(buffer.generation(), before + 1);
+
+        // Exactly full is not too small.
+        buffer.begin_frame();
+        buffer.extend(numbered(0..32));
+        let (flushed, _) = flush(&mut buffer, Resize::GrowOnly);
+        assert!(!flushed.replaced);
+        assert_eq!(buffer.generation(), before + 1);
+    }
+
+    #[test]
+    fn changes_near_each_other_share_one_write_and_far_ones_do_not() {
+        let policy = CapacityPolicy {
+            floor: 8192,
+            slack: Slack::Never,
+        };
+        let mut buffer = rows(policy);
+        buffer.extend(numbered(0..8192));
+        flush(&mut buffer, Resize::GrowOnly);
+
+        // Rows 10 and 500 are 8 KB apart, inside the gap one write bridges;
+        // row 8000 is 120 KB further on.
+        let rows = buffer.pending_mut();
+        rows[10][1] = 99;
+        rows[500][1] = 99;
+        rows[8000][1] = 99;
+        let (flushed, writes) = flush(&mut buffer, Resize::GrowOnly);
+        assert!(!flushed.replaced);
+        assert_eq!(writes.len(), 2);
+        assert!(writes[0].start <= 10 * ROW && writes[0].end >= 501 * ROW);
+        assert!(writes[0].end < 600 * ROW);
+        assert!(writes[1].start <= 8000 * ROW && writes[1].end >= 8001 * ROW);
+        assert!(writes[1].len() <= 64);
+    }
+
+    #[test]
+    fn a_shorter_frame_writes_nothing_and_the_rows_it_dropped_are_owed_again() {
+        let mut buffer = rows(POLICY);
+        buffer.extend(numbered(0..12));
+        flush(&mut buffer, Resize::GrowOnly);
+
+        buffer.begin_frame();
+        buffer.extend(numbered(0..4));
+        let (flushed, _) = flush(&mut buffer, Resize::GrowOnly);
+        assert_eq!(flushed.wrote, 0);
+
+        buffer.begin_frame();
+        buffer.extend(numbered(0..12));
+        let (flushed, writes) = flush(&mut buffer, Resize::GrowOnly);
+        assert_eq!(flushed.wrote, 8 * ROW);
+        assert_eq!(writes, vec![4 * ROW..12 * ROW]);
+    }
+
+    #[test]
+    fn invalidate_makes_the_next_flush_write_every_row() {
+        let mut buffer = rows(POLICY);
+        buffer.extend(numbered(0..12));
+        flush(&mut buffer, Resize::GrowOnly);
+        let generation = buffer.generation();
+
+        buffer.invalidate();
+        assert!(!buffer.is_current());
+        // What a discarded frame's writes would have left behind.
+        backing_mut(&mut buffer).bytes.fill(STALE);
+        let (flushed, writes) = flush(&mut buffer, Resize::GrowOnly);
+        assert_eq!(
+            flushed,
+            Flushed {
+                replaced: false,
+                wrote: 12 * ROW
+            }
+        );
+        assert_eq!(writes, vec![0..12 * ROW]);
+        // The buffer is the same one.
+        assert_eq!(buffer.generation(), generation);
+        assert!(buffer.backing().replaced.is_empty());
+    }
+
+    fn frame(buffer: &mut RetainedBuffer<Row, Recorder>, count: u32) -> Flushed {
+        buffer.begin_frame();
+        buffer.extend(numbered(0..count));
+        let resize = Resize::shrink_oversized_if(buffer.tick_shrink(false));
+        flush(buffer, resize).0
+    }
+
+    #[test]
+    fn an_oversized_buffer_shrinks_once_its_window_elapses() {
+        let mut buffer = rows(POLICY);
+        assert!(frame(&mut buffer, 1000).replaced);
+        assert_eq!(buffer.capacity(), 1024);
+        let grown = buffer.generation();
+
+        // fit(20) = 32, and 1024 >= 4 * 32.
+        for _ in 0..SHRINK_IDLE_FRAMES - 1 {
+            let flushed = frame(&mut buffer, 20);
+            assert_eq!(
+                flushed,
+                Flushed {
+                    replaced: false,
+                    wrote: 0
+                }
+            );
+            assert_eq!(buffer.capacity(), 1024);
+        }
+        let flushed = frame(&mut buffer, 20);
+        assert_eq!(
+            flushed,
+            Flushed {
+                replaced: true,
+                wrote: 20 * ROW
+            }
+        );
+        assert_eq!(buffer.capacity(), 32);
+        assert_eq!(buffer.backing().replaced, vec![1024, 32]);
+        assert_eq!(buffer.generation(), grown + 1);
+        // The CPU copies gave their room back with it.
+        assert!(buffer.pending.capacity() < 1000);
+        assert!(buffer.uploaded.capacity() < 1000);
+
+        // Settled: no second replacement however long it runs.
+        for _ in 0..2 * SHRINK_IDLE_FRAMES {
+            assert!(!frame(&mut buffer, 20).replaced);
+        }
+    }
+
+    #[test]
+    fn a_frame_that_fills_the_buffer_restarts_the_window() {
+        let mut buffer = rows(POLICY);
+        frame(&mut buffer, 1000);
+        for _ in 0..SHRINK_IDLE_FRAMES - 1 {
+            frame(&mut buffer, 20);
+        }
+        // 1024 < 4 * fit(300) = 2048: not oversized this frame.
+        frame(&mut buffer, 300);
+        for _ in 0..SHRINK_IDLE_FRAMES - 1 {
+            assert!(!frame(&mut buffer, 20).replaced);
+        }
+        assert_eq!(buffer.capacity(), 1024);
+        assert!(frame(&mut buffer, 20).replaced);
+        assert_eq!(buffer.capacity(), 32);
+    }
+
+    #[test]
+    fn a_buffer_inside_its_slack_never_shrinks() {
+        let mut buffer = rows(POLICY);
+        frame(&mut buffer, 100);
+        assert_eq!(buffer.capacity(), 128);
+        // fit(20) = 32, and 128 >= 4 * 32 is the first oversized capacity;
+        // fit(40) = 64 leaves 128 inside the slack.
+        for _ in 0..2 * SHRINK_IDLE_FRAMES {
+            assert!(!frame(&mut buffer, 40).replaced);
+        }
+        assert_eq!(buffer.capacity(), 128);
+    }
+
+    #[test]
+    fn a_shared_window_counts_while_the_other_buffer_is_oversized() {
+        let mut buffer = rows(POLICY);
+        buffer.extend(numbered(0..10));
+        flush(&mut buffer, Resize::GrowOnly);
+        assert!(!buffer.oversized());
+        for _ in 0..SHRINK_IDLE_FRAMES - 1 {
+            assert!(!buffer.tick_shrink(true));
+        }
+        assert!(buffer.tick_shrink(true));
+        // Elapsed for a buffer already at its fit: a shrink replaces nothing,
+        // a snap replaces nothing either.
+        let (flushed, _) = flush(&mut buffer, Resize::ShrinkOversized);
+        assert!(!flushed.replaced);
+        let (flushed, _) = flush(&mut buffer, Resize::SnapToFit);
+        assert!(!flushed.replaced);
+        // On its own it is not counted at all.
+        for _ in 0..2 * SHRINK_IDLE_FRAMES {
+            assert!(!buffer.tick_shrink(false));
+        }
+    }
+
+    #[test]
+    fn a_snap_brings_a_buffer_inside_its_slack_to_its_fit() {
+        let mut buffer = rows(POLICY);
+        frame(&mut buffer, 100);
+        buffer.begin_frame();
+        buffer.extend(numbered(0..40));
+        assert!(!buffer.oversized());
+        let (flushed, writes) = flush(&mut buffer, Resize::SnapToFit);
+        assert_eq!(
+            flushed,
+            Flushed {
+                replaced: true,
+                wrote: 40 * ROW
+            }
+        );
+        assert_eq!(writes, vec![0..40 * ROW]);
+        assert_eq!(buffer.capacity(), 64);
+    }
+
+    #[test]
+    fn an_idle_buffer_returns_to_its_floor_without_a_write() {
+        let mut buffer = rows(POLICY);
+        frame(&mut buffer, 100);
+        let grown = buffer.generation();
+        // Rows stay pending: an idle target is fitted as one needing none.
+        assert!(buffer.above_floor());
+        for _ in 0..SHRINK_IDLE_FRAMES - 1 {
+            assert!(!buffer.tick_idle(false));
+        }
+        assert!(buffer.tick_idle(false));
+        let replaced = buffer.resize_with(0, Resize::SnapToFit, |recorder, capacity| {
+            recorder.bytes = vec![STALE; capacity * ROW];
+            recorder.replaced.push(capacity);
+        });
+        assert!(replaced);
+        assert_eq!(buffer.capacity(), 16);
+        assert_eq!(buffer.generation(), grown + 1);
+        assert_eq!(
+            buffer.backing().writes.len(),
+            1,
+            "only the first frame wrote"
+        );
+        assert!(!buffer.above_floor());
+        for _ in 0..2 * SHRINK_IDLE_FRAMES {
+            assert!(!buffer.tick_idle(false));
+        }
+        // A buffer sharing the window that is still above its floor counts.
+        assert!(!buffer.tick_idle(true));
+        assert_eq!(buffer.shrink.elapsed(), 1);
+
+        // The new buffer holds nothing: the same rows as before are owed.
+        buffer.begin_frame();
+        buffer.extend(numbered(0..10));
+        let (flushed, _) = flush(&mut buffer, Resize::GrowOnly);
+        assert_eq!(
+            flushed,
+            Flushed {
+                replaced: false,
+                wrote: 10 * ROW
+            }
+        );
+    }
+
+    #[test]
+    fn grow_only_leaves_an_oversized_buffer_alone() {
+        let mut buffer = rows(POLICY);
+        frame(&mut buffer, 1000);
+        buffer.begin_frame();
+        buffer.extend(numbered(0..3));
+        assert!(buffer.oversized());
+        let (flushed, _) = flush(&mut buffer, Resize::GrowOnly);
+        assert!(!flushed.replaced);
+        assert_eq!(buffer.capacity(), 1024);
+    }
+
+    /// The same decisions against a real buffer: what the sink counts is what
+    /// the flush reports.
+    #[test]
+    fn a_gpu_buffer_reports_what_the_sink_counts() {
+        let _gpu_guard = crate::test_gpu::lock();
+        let (device, queue) = crate::scene_paint::tests::test_device();
+        const KIND: BufferKind = BufferKind::storage("nana-ui.scene.test.retained", ROW as u64);
+        let mut buffer = RetainedBuffer::<Row>::new(&device, KIND, POLICY, Realloc::Recorded);
+        assert_eq!(buffer.buffer().size(), (16 * ROW) as u64);
+
+        let work = GpuWorkSink::new();
+        buffer.extend(numbered(0..10));
+        let flushed = buffer.flush(&device, &queue, Some(&work), Resize::GrowOnly);
+        assert_eq!(
+            flushed,
+            Flushed {
+                replaced: false,
+                wrote: 10 * ROW
+            }
+        );
+        let flushed = buffer.flush(&device, &queue, Some(&work), Resize::GrowOnly);
+        assert_eq!(
+            flushed,
+            Flushed {
+                replaced: false,
+                wrote: 0
+            }
+        );
+        assert_eq!(work.snapshot().gpu_upload_bytes, 10 * ROW);
+        assert_eq!(work.snapshot().gpu_buffer_reallocations, 0);
+
+        buffer.begin_frame();
+        buffer.extend(numbered(0..40));
+        let flushed = buffer.flush(&device, &queue, Some(&work), Resize::GrowOnly);
+        assert_eq!(
+            flushed,
+            Flushed {
+                replaced: true,
+                wrote: 40 * ROW
+            }
+        );
+        assert_eq!(buffer.buffer().size(), (64 * ROW) as u64);
+        assert_eq!(buffer.generation(), 2);
+        assert_eq!(work.snapshot().gpu_upload_bytes, 50 * ROW);
+        assert_eq!(work.snapshot().gpu_buffer_reallocations, 1);
+
+        // Idle: back to the floor, counted, nothing written.
+        assert!(buffer.resize(&device, Some(&work), 0, Resize::SnapToFit));
+        assert_eq!(buffer.buffer().size(), (16 * ROW) as u64);
+        assert_eq!(buffer.generation(), 3);
+        assert_eq!(work.snapshot().gpu_upload_bytes, 50 * ROW);
+        assert_eq!(work.snapshot().gpu_buffer_reallocations, 2);
+    }
+}
