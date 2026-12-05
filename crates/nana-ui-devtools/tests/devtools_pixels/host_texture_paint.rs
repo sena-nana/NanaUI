@@ -7,7 +7,7 @@
 use nana_ui::runtime::{Avatar, DocumentId, GpuTextureView, RuntimeDocument, Thumbnail};
 use nana_ui::{
     GpuTextureDescriptor, GpuTextureFormat, GpuTextureRegion, GpuTextureUsages, HostTexture,
-    HostTextureAlphaMode, HostTextureRegistry,
+    HostTextureAlphaMode, HostTextureRegistry, HostTextureRgba8Format,
 };
 use nana_ui_devtools::offscreen::{self, OffscreenSnapshots, Size};
 
@@ -394,5 +394,154 @@ fn a_registry_rebuilt_after_device_loss_reaches_an_untouched_view() {
         fill_ratio(&rebuilt) < 0.01,
         "the re-registered texture must replace the old one (red={})",
         fill_ratio(&rebuilt)
+    );
+}
+
+#[test]
+fn uploaded_rgba8_host_texture_renders_updates_and_removes_cleanly() {
+    let Some(mut gpu) = offscreen::optional() else {
+        return;
+    };
+    let registry = HostTextureRegistry::new();
+
+    // 2x2 opaque RGBA8 image: left half red, right half green.
+    let initial_rgba = [
+        255, 0, 0, 255, 0, 255, 0, 255, // row 0
+        255, 0, 0, 255, 0, 255, 0, 255, // row 1
+    ];
+    let first = gpu
+        .upload_rgba8_texture(
+            &registry,
+            SLOT,
+            2,
+            2,
+            HostTextureRgba8Format::SrgbStraight,
+            &initial_rgba,
+        )
+        .expect("upload initial rgba8");
+    assert_eq!(first.alpha_mode, HostTextureAlphaMode::Opaque);
+
+    let id = DocumentId::new(1).unwrap();
+    let mut document = RuntimeDocument::new(id);
+    document
+        .context_mut()
+        .create_component(id, GpuTextureView::new(SLOT))
+        .unwrap();
+    let mut session =
+        nana_ui_devtools::agent::RuntimeAgentSession::new(document, W, H).expect("session");
+    session.flush().expect("flush");
+    let scene = session.document().scene().clone();
+
+    let px_at = |pixels: &[u8], x: u32, y: u32| -> [u8; 4] {
+        let idx = ((y * W + x) * 4) as usize;
+        [
+            pixels[idx],
+            pixels[idx + 1],
+            pixels[idx + 2],
+            pixels[idx + 3],
+        ]
+    };
+
+    let first_frame = paint_with(&mut gpu, &scene, &registry);
+    let left = px_at(&first_frame, 12, H / 2);
+    let right = px_at(&first_frame, W - 12, H / 2);
+    assert!(
+        left[0] > 200 && left[1] < 40 && left[2] < 40,
+        "left pixel should be red, got {left:?}"
+    );
+    assert!(
+        right[1] > 200 && right[0] < 40 && right[2] < 40,
+        "right pixel should be green, got {right:?}"
+    );
+
+    // Same-size in-place update: left half blue, right half yellow.
+    let updated_rgba = [
+        0, 0, 255, 255, 255, 255, 0, 255, // row 0
+        0, 0, 255, 255, 255, 255, 0, 255, // row 1
+    ];
+    let second = gpu
+        .upload_rgba8_texture(
+            &registry,
+            SLOT,
+            2,
+            2,
+            HostTextureRgba8Format::SrgbStraight,
+            &updated_rgba,
+        )
+        .expect("in-place rgba8 update");
+    assert_eq!(second.texture.id(), first.texture.id());
+
+    let second_frame = paint_with(&mut gpu, &scene, &registry);
+    let left2 = px_at(&second_frame, 12, H / 2);
+    let right2 = px_at(&second_frame, W - 12, H / 2);
+    assert!(
+        left2[2] > 200 && left2[0] < 40 && left2[1] < 40,
+        "updated left pixel should be blue, got {left2:?}"
+    );
+    assert!(
+        right2[0] > 200 && right2[1] > 200 && right2[2] < 40,
+        "updated right pixel should be yellow, got {right2:?}"
+    );
+
+    // Resized translucent straight-alpha update over white clear [1, 1, 1, 1]:
+    // left column fully transparent with non-zero RGB (must NOT bleed red!),
+    // right column 50% blue over white.
+    let translucent_rgba = [
+        255, 0, 0, 0, 0, 0, 255, 128, // row 0
+    ];
+    let third = gpu
+        .upload_rgba8_texture(
+            &registry,
+            SLOT,
+            2,
+            1,
+            HostTextureRgba8Format::SrgbStraight,
+            &translucent_rgba,
+        )
+        .expect("resized translucent update");
+    assert_eq!(third.alpha_mode, HostTextureAlphaMode::Premultiplied);
+    assert_ne!(third.texture.id(), first.texture.id());
+
+    let third_frame = paint_with(&mut gpu, &scene, &registry);
+    let transparent_px = px_at(&third_frame, 12, H / 2);
+    assert!(
+        transparent_px[0] > 240 && transparent_px[1] > 240 && transparent_px[2] > 240,
+        "fully transparent texel must not bleed RGB over white clear, got {transparent_px:?}"
+    );
+    let blended_px = px_at(&third_frame, W - 12, H / 2);
+    assert!(
+        blended_px[2] > 220 && blended_px[0] < 200 && blended_px[1] < 200,
+        "50% blue over white should be light blue, got {blended_px:?}"
+    );
+
+    if let Some(dir) = std::env::var_os("NANA_STAGE0_SNAPSHOT_DIR") {
+        let dir = std::path::PathBuf::from(dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let size = Size::new(W, H);
+        offscreen::write_painter_png(&dir.join("host_texture_initial.png"), size, &first_frame)
+            .expect("write host_texture_initial.png");
+        offscreen::write_painter_png(&dir.join("host_texture_updated.png"), size, &second_frame)
+            .expect("write host_texture_updated.png");
+        offscreen::write_painter_png(
+            &dir.join("host_texture_translucent.png"),
+            size,
+            &third_frame,
+        )
+        .expect("write host_texture_translucent.png");
+    }
+
+    // Removing the slot clears it cleanly.
+    assert!(gpu.remove_host_texture(&registry, SLOT).is_some());
+    assert!(registry.get(SLOT).is_none());
+    assert!(
+        gpu.paint_layers_scaled(
+            &[(&scene, true)],
+            Size::new(W, H),
+            1.0,
+            [1.0, 1.0, 1.0, 1.0],
+            Some(&registry),
+            None,
+        )
+        .is_err()
     );
 }

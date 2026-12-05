@@ -10259,6 +10259,128 @@ fn completion_doc_rows_and_hover_overlay_coexist_without_slot_clashes() {
     assert_eq!(content(122).as_deref(), Some("body"));
 }
 
+#[test]
+fn editor_completion_popup_paints_above_following_siblings() {
+    let parent = node(1, None, &[2, 3]);
+    let mut input = node(2, Some(1), &[]);
+    let mut sibling = node(3, Some(1), &[]);
+    style_mut(&mut sibling).background = Some([0.8, 0.2, 0.2, 1.0]);
+    let row_rect = |index: usize| LayoutBox {
+        x: 8.0,
+        y: 8.0 + index as f32 * 14.0,
+        width: 120.0,
+        height: 14.0,
+    };
+    let text_region = |content: &str, bounds: LayoutBox| ComponentTextRegion {
+        bounds,
+        content: nana_ui_runtime::TextValue::from(content),
+        color: Some([0.9, 0.9, 0.9, 1.0]),
+        font_size: 12.0,
+        font_weight: None,
+    };
+    let geometry = nana_ui_runtime::TextInputGeometry {
+        resize_grip: None,
+        character_counter: None,
+        suffix: None,
+        multiline: true,
+        scroll: None,
+        text: text_region("/p", LayoutBox::default()),
+        selection: Vec::new(),
+        caret: None,
+        additional_carets: Vec::new(),
+        additional_caret_color: [0.0; 4],
+        preedit: Vec::new(),
+        diagnostic_markers: Vec::new(),
+        diagnostic_labels: Vec::new(),
+        match_markers: Vec::new(),
+        swatch_markers: Vec::new(),
+        swatch_border_color: [0.0; 4],
+        atom_chips: Vec::new(),
+        caret_line: None,
+        bracket_markers: Vec::new(),
+        drop_indicator: None,
+        indent_guides: Vec::new(),
+        line_labels: Vec::new(),
+        line_labels_color: [0.0; 4],
+        line_labels_font_size: type_scale::HINT,
+        folds: nana_ui_runtime::TextFoldGeometry::default(),
+        git_marks: nana_ui_runtime::TextGitGutterGeometry::default(),
+        completion_popup: Some(nana_ui_runtime::TextCompletionPopup {
+            panel: LayoutBox {
+                x: 4.0,
+                y: -40.0,
+                width: 128.0,
+                height: 36.0,
+            },
+            selected: 0,
+            first_row: 0,
+            rows: vec![nana_ui_runtime::TextCompletionRow {
+                bounds: row_rect(0),
+                label: text_region("/plan", row_rect(0)),
+                detail: None,
+                kind: None,
+                doc: None,
+            }],
+            background: [0.1, 0.1, 0.1, 1.0],
+            border: [0.3, 0.3, 0.3, 1.0],
+            selected_background: [0.2, 0.2, 0.2, 1.0],
+            label_color: [1.0; 4],
+            detail_color: [0.5; 4],
+            kind_color: [0.4; 4],
+        }),
+        hover_popup: None,
+        signature_popup: None,
+        background: None,
+        border: None,
+        border_width: 0.0,
+        focus_ring: None,
+        selection_color: [0.0; 4],
+        caret_color: [0.0; 4],
+        preedit_color: [0.0; 4],
+        occurrence_markers: Vec::new(),
+        whitespace_marks: Vec::new(),
+        whitespace_color: [0.0; 4],
+        wrap_guides: Vec::new(),
+        steppers: None,
+        minimap: None,
+        sticky_line: None,
+    };
+    set_text_input_paint(&mut input, &geometry);
+    let mut scene = UiScene::new();
+    scene.apply_delta([parent, input, sibling], []);
+
+    let ops = scene
+        .visible_operations(SceneRect {
+            x: -100.0,
+            y: -100.0,
+            width: 400.0,
+            height: 400.0,
+        })
+        .unwrap();
+    let sibling_pos = ops
+        .iter()
+        .position(|op| matches!(op, RenderOperation::Draw(prim) if prim.node == id(3)))
+        .expect("following sibling should render");
+    let popup_panel_pos = ops
+        .iter()
+        .position(|op| {
+            matches!(
+                op,
+                RenderOperation::Draw(prim)
+                    if *prim
+                        == PrimitiveId {
+                            node: id(2),
+                            slot: 90,
+                        }
+            )
+        })
+        .expect("completion popup panel should render");
+    assert!(
+        popup_panel_pos > sibling_pos,
+        "completion popup (pos={popup_panel_pos}) must paint after following sibling (pos={sibling_pos})"
+    );
+}
+
 #[cfg(feature = "rich-text")]
 #[path = "markdown_contract_tests.rs"]
 mod markdown_contract_tests;

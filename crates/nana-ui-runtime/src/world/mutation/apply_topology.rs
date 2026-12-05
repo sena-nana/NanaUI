@@ -124,7 +124,12 @@ impl UiWorld {
                 if self.record(*child).mount != parent_mount {
                     self.set_subtree_mount_state(*child, parent_mount);
                     if parent_mount == MountState::Parked {
-                        self.withdraw_parked_hits(*child);
+                        if self.record(*child).hierarchy.children.is_empty() {
+                            self.retire_subtree_from_document(std::slice::from_ref(child));
+                        } else {
+                            let subtree = self.subtree_ids(*child);
+                            self.retire_subtree_from_document(&subtree);
+                        }
                     }
                 }
                 if old_parent.is_some() && old_parent != Some(*parent) {
@@ -1595,7 +1600,9 @@ impl UiWorld {
         // its surface still lands where the record has it. The store keeps
         // those few apart (`NodeSpace::page_bound`), so no other visual is
         // looked at.
-        if self.nodes.has_page_bound() {
+        let has_text_overlays =
+            self.nodes.has_text_inputs() && self.nodes.text_overlay_nodes().next().is_some();
+        if self.nodes.has_page_bound() || has_text_overlays {
             // Whether a box is a moved root or under one, remembered for
             // every box an answer passed.
             let moved_roots: NodeSet = roots.iter().map(|&(root, _)| root).collect();
@@ -1633,6 +1640,13 @@ impl UiWorld {
                 }
                 if space.contains(crate::node_space::NodeSpace::MENU_ROOM) {
                     menus.push(id);
+                }
+            }
+            if has_text_overlays {
+                for id in self.nodes.text_overlay_nodes() {
+                    if below_moves(self, id) {
+                        menus.push(id);
+                    }
                 }
             }
             for id in reread {

@@ -268,6 +268,12 @@ pub const fn is_select_menu_slot(slot: u64) -> bool {
             && slot >> 32 <= SELECT_MENU_IMAGES as u64)
 }
 
+/// Whether `slot` belongs to an attached editor popup (`completion_popup`,
+/// `hover_popup`, `signature_popup` in `TextInputVisual`).
+pub const fn is_editor_overlay_slot(slot: u64) -> bool {
+    matches!(slot, 90..=145)
+}
+
 /// Classification for floating overlay surfaces emitted by a [`WidgetVisual`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WidgetFloatingOverlayKind {
@@ -275,6 +281,16 @@ pub enum WidgetFloatingOverlayKind {
     TriggeredSurface,
     /// Inline trigger node with an attached floating popup list.
     AttachedPopup,
+    /// Inline text editor with attached floating completion, hover, or signature popups.
+    EditorPopup,
+}
+
+impl WidgetFloatingOverlayKind {
+    /// Whether this overlay kind is an attached popup anchored to the node itself
+    /// (`AttachedPopup` or `EditorPopup`).
+    pub const fn is_attached_popup(self) -> bool {
+        matches!(self, Self::AttachedPopup | Self::EditorPopup)
+    }
 }
 
 /// Floating overlay routing metadata carried on [`WidgetPaintOutput`].
@@ -299,6 +315,7 @@ pub fn is_floating_overlay_slot(paint: &WidgetPaintOutput, slot: u64) -> bool {
     match paint.floating_overlay.as_ref().map(|overlay| overlay.kind) {
         Some(WidgetFloatingOverlayKind::TriggeredSurface) => slot == TRIGGERED_OVERLAY_SURFACE_SLOT,
         Some(WidgetFloatingOverlayKind::AttachedPopup) => is_select_menu_slot(slot),
+        Some(WidgetFloatingOverlayKind::EditorPopup) => is_editor_overlay_slot(slot),
         None => false,
     }
 }

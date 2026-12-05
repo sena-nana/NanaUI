@@ -4,15 +4,19 @@
 use std::sync::{Arc, Mutex};
 
 use nana_ui_core::{
-    AlignSpec, ControlSize, Icon, LengthSpec, RadiusTier, SemanticColorRole, SpacingStep, TypeRole,
+    AlignSpec, ControlHeight, ControlSize, Icon, LengthSpec, RadiusTier, SemanticColorRole,
+    SpacingStep, TypeRole,
 };
 
 use super::controls::icon_button;
 use super::node::{IntoView, NodeRef, ViewBuilder, node_ref, widget};
 use super::prop::{IntoProp, PropSource};
-use super::reactive::{Signal, on_mount};
+use super::reactive::{Signal, on_mount, signal};
 use super::structural::when;
-use crate::{Entity, IconGlyph, Stack, TextChanged, TextInput, TextSubmitted};
+use crate::{
+    Entity, FocusWithinChanged, IconGlyph, PointerHoverChanged, SemanticPaint, Stack, TextChanged,
+    TextInput, TextSubmitted,
+};
 
 /// Declarative search field with leading search glyph, conditional clear
 /// action, and Escape-to-clear-then-blur keyboard behavior.
@@ -134,10 +138,37 @@ impl IntoView for SearchInput {
         let leading = widget(leading_icon);
 
         let disabled_field = Arc::clone(&disabled);
+        let disabled_outer = Arc::clone(&disabled);
+        let focus_within = signal(false);
+        let hovered = signal(false);
+
         let mut input_component = TextInput::new(query.get_untracked()).size(size);
+        // Strip the inner TextInput chrome so only the outer Stack paints
+        // the surface, corners, resting/hover border, and focus ring.
+        input_component.style.background = None;
+        input_component.style.border = None;
+        input_component.style.clear_corners();
+        input_component.style.control_height = None;
+        input_component.style.control_padding_x = None;
+        input_component.style.interaction = crate::InteractionStyle {
+            disabled: SemanticPaint {
+                foreground: Some(SemanticColorRole::Faint),
+                ..SemanticPaint::default()
+            },
+            ..crate::InteractionStyle::default()
+        }
+        .into();
+        input_component.style_override = true;
         {
             let l = Arc::make_mut(&mut input_component.style.layout);
+            l.border_width = Some(0.0);
+            l.theme.border_width = None;
+            l.align_self = Some(AlignSpec::Stretch);
+            l.min_height = None;
+            l.padding_left = Some(LengthSpec::Px(0.0));
+            l.padding_right = Some(LengthSpec::Px(0.0));
             l.flex_grow = Some(1.0);
+            l.flex_shrink = Some(1.0);
             l.min_width = Some(LengthSpec::Px(f32::default()));
         }
         let mut field = widget(input_component)
@@ -184,18 +215,39 @@ impl IntoView for SearchInput {
             },
         );
 
-        widget(
-            Stack::row(f32::default())
-                .width(LengthSpec::Fill)
-                .gap_step(SpacingStep::Xs)
-                .align(AlignSpec::Center)
-                .padding_step(SpacingStep::Sm, SpacingStep::Xxs)
-                .radius(RadiusTier::Sm)
-                .surface(SemanticColorRole::Subtle)
-                .border(SemanticColorRole::Border, nana_ui_core::HAIRLINE),
-        )
-        .children((leading, field, clear_button))
-        .build(vb);
+        let mut outer = Stack::row(f32::default())
+            .hittable()
+            .width(LengthSpec::Fill)
+            .gap_step(SpacingStep::Xs)
+            .align(AlignSpec::Center)
+            .padding_step(SpacingStep::Sm, SpacingStep::Xxs)
+            .radius(RadiusTier::Sm)
+            .surface(SemanticColorRole::Subtle)
+            .border(SemanticColorRole::Border, nana_ui_core::HAIRLINE);
+        outer.style_mut().control_height = Some(ControlHeight::Min(size));
+
+        widget(outer)
+            .on(move |focus: &FocusWithinChanged| {
+                focus_within.set(focus.focused);
+            })
+            .on(move |hover: &PointerHoverChanged| {
+                hovered.set(hover.hovered);
+            })
+            .bind(move |stack| {
+                let is_disabled = disabled_outer.lock().unwrap().get();
+                let is_focused = !is_disabled && focus_within.get();
+                let is_hovered = !is_disabled && hovered.get();
+                let border_role = if is_focused {
+                    SemanticColorRole::FocusBorder
+                } else if is_hovered {
+                    SemanticColorRole::BorderStrong
+                } else {
+                    SemanticColorRole::Border
+                };
+                stack.style_mut().border = Some(border_role);
+            })
+            .children((leading, field, clear_button))
+            .build(vb);
     }
 }
 
@@ -246,5 +298,67 @@ mod tests {
         cx.flush_reactive().unwrap();
         assert_eq!(query.get_untracked(), "");
         let _ = root;
+    }
+
+    #[test]
+    fn search_input_strips_inner_chrome_and_paints_single_focus_border_on_outer_stack() {
+        use crate::view::controls::button;
+
+        let document = DocumentId::new(1).unwrap();
+        let mut cx = AppContext::new();
+        let query = signal(String::new());
+        let input_ref = node_ref();
+        let outside_ref = node_ref();
+        let _view = cx
+            .mount_view_root(document, move || {
+                crate::view::controls::column().children((
+                    search_input(query)
+                        .placeholder("Search...")
+                        .node_ref(input_ref)
+                        .into_any(),
+                    button("Outside").node_ref(outside_ref).into_any(),
+                ))
+            })
+            .unwrap();
+        cx.flush_reactive().unwrap();
+        cx.layout_document(document, LayoutViewport::new(320.0, 120.0))
+            .unwrap();
+
+        let inner = input_ref.get_untracked().expect("inner TextInput id");
+        let outer = cx.world().parent_id(inner).expect("outer Stack id");
+        let outside = outside_ref.get_untracked().expect("outside Button id");
+
+        let outer_style = cx.world().node_style(outer).unwrap();
+        assert_eq!(outer_style.border, Some(SemanticColorRole::Border));
+        assert_eq!(
+            outer_style.layout.border_width,
+            Some(nana_ui_core::HAIRLINE)
+        );
+
+        let inner_style = cx.world().node_style(inner).unwrap();
+        assert_eq!(inner_style.background, None);
+        assert_eq!(inner_style.border, None);
+        assert_eq!(inner_style.shape, None);
+        assert_eq!(inner_style.radius, None);
+        assert_eq!(inner_style.layout.border_width, Some(0.0));
+        assert_eq!(inner_style.interaction.hovered.border, None);
+        assert_eq!(inner_style.interaction.focused.border, None);
+        assert_eq!(inner_style.interaction.focused.background_mix, None);
+
+        assert!(cx.focus_node(document, inner).unwrap());
+        cx.flush_reactive().unwrap();
+
+        let outer_focused = cx.world().node_style(outer).unwrap();
+        assert_eq!(outer_focused.border, Some(SemanticColorRole::FocusBorder));
+
+        let inner_focused = cx.world().node_style(inner).unwrap();
+        assert_eq!(inner_focused.border, None);
+        assert_eq!(inner_focused.background, None);
+
+        assert!(cx.focus_node(document, outside).unwrap());
+        cx.flush_reactive().unwrap();
+
+        let outer_blurred = cx.world().node_style(outer).unwrap();
+        assert_eq!(outer_blurred.border, Some(SemanticColorRole::Border));
     }
 }

@@ -649,7 +649,8 @@ impl UiScene {
                 .and_then(|w| w.floating_overlay.as_ref())
             {
                 let base_z = match overlay.kind {
-                    nana_ui_runtime::scene_contract::WidgetFloatingOverlayKind::AttachedPopup => {
+                    nana_ui_runtime::scene_contract::WidgetFloatingOverlayKind::AttachedPopup
+                    | nana_ui_runtime::scene_contract::WidgetFloatingOverlayKind::EditorPopup => {
                         node.z_index.max(nana_ui_runtime::MENU_OVERLAY_Z_INDEX)
                     }
                     nana_ui_runtime::scene_contract::WidgetFloatingOverlayKind::TriggeredSurface => {
@@ -763,7 +764,10 @@ impl UiScene {
                         overlay_visual_z,
                         overlay_visual_opacity.clamp(0.0, 1.0),
                     ),
-                    Some(WidgetFloatingOverlayKind::AttachedPopup) => (
+                    Some(
+                        WidgetFloatingOverlayKind::AttachedPopup
+                        | WidgetFloatingOverlayKind::EditorPopup,
+                    ) => (
                         Arc::clone(parent_clips),
                         overlay_visual_z,
                         (node_local_opacity * overlay_visual_opacity).clamp(0.0, 1.0),

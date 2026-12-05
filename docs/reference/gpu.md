@@ -604,6 +604,7 @@ fn rebuild_gpu(&mut self, context: &RuntimeProgramContext<Self::Message>) {}
 ```
 
 - **槽位是唯一身份**：视图只记槽名（`TextureSlotName`），每帧绘制时按槽名取注册表里当前的绑定。`HostTexture::new` 自己分配 id；往同一个槽登记一个新句柄、`replace_texture` 换纹理对象（`generation` 递增）或 `invalidate` 刷新内容（`version` 递增），宿主都会重绘用到这个槽的窗口，不用改 Runtime 节点。设备重建时宿主先清空注册表，再调 `rebuild_gpu`；程序在新设备上重新登记即可。若 `HostTexture::device_generation()` 与当前 painter 的设备代际不符，整帧会以 `ScenePaintError::StaleHostTexture` 拒绝。
+- **CPU 解码 RGBA8 图像快捷上传**：后台线程解码 PNG 等栅格图后，可直接调用 `HostTextureRegistry::upload_rgba8` / `upload_rgba8_with_stride`（或 `TextureSlot::upload_rgba8`、`ApplicationWindow::upload_rgba8_texture`、`RuntimeApplication::upload_rgba8_texture`，离屏/无头测试对应 `HeadlessHost::upload_rgba8_texture` 与 `OffscreenSnapshots::upload_rgba8_texture`）传入 `HostTextureRgba8Format`（`SrgbStraight` / `SrgbOpaque` / `LinearPremultiplied`）。当 `SrgbStraight` 全像素不透明时直接走 `RGBA8_UNORM_SRGB` + `Opaque`，存在半透明像素时在线性空间预乘后写入 `RGBA8_UNORM` + `Premultiplied`；设备代际、尺寸和格式一致时复用原 `GpuTexture` 原地写入并通知窗口重绘，否则重建并替换槽位。移除槽位统一使用 `remove` / `remove_host_texture`。
 - **线性工作空间要求**：进入 Scene 的 `HostTexture` 采样结果必须处于预乘线性 scRGB 空间——普通不透明/直通 alpha 的 sRGB 图片可使用 `*_SRGB` 纹理格式交由硬件采样器解码；带半透明的预乘内容请使用线性 `UNORM` 或浮点格式，勿将 gamma 空间预乘字节误标为 `SRGB`。绑定 `RGBA16_FLOAT` 的 `HostTexture` 会自动将 SDR 工作目标提升至 `RGBA16_FLOAT` 以保留线性和广色域高光。
 - **离屏 3D 视口接入要点**：在 `wgpu-interop` 下自建 4×MSAA `Rgba16Float` + `Depth32Float` 离屏渲染时，通过 `GpuContext::begin_producer_frame` 提交（避免消耗呈现帧槽），将单采样解析纹理（`RENDER_ATTACHMENT | TEXTURE_BINDING`）包装为 `GpuTexture::from_wgpu` 后登记到 `TextureSlot`（不透明背景用 `HostTextureAlphaMode::Opaque`，透明叠加用 `Premultiplied`）；第 0 帧尚未绘制前 `painted_extent` 为 `None`，回退至 `context.content_geometry().physical_size`；若需要 3D 轨道拖拽或射线拾取，请在 `GpuTextureView` 上显式开启 `.with_pointer_events(true)`，并使用 `GpuTextureView::texture_uv_at` 将命中点映射为 `[0, 1]^2` UV（完整参考见 `viewport-3d-demo` 与 `crates/nana-ui-viewport3d`）。
 
@@ -615,7 +616,7 @@ fn rebuild_gpu(&mut self, context: &RuntimeProgramContext<Self::Message>) {}
 
 | 核心合同类型 | 职责说明 |
 | --- | --- |
-| `GpuContext` | 进程唯一的 GPU 设备句柄：携带 `generation()`、`capabilities()`、粘性丢失状态 `is_lost()`，提供 `create_texture` / `write_texture` / `begin_frame` |
+| `GpuContext` | 进程唯一的 GPU 设备句柄：携带 `generation()`、`capabilities()`、粘性丢失状态 `is_lost()`，提供 `create_texture` / `write_texture` / `upload_rgba8_texture` / `update_rgba8_texture` / `begin_frame` |
 | `FrameContext` | 单帧独占编码器：`submit()` 提交并返回 `GpuSubmission`；drop / `discard()` 立即作废并自动回滚 painter 登记在该帧上的保留目标状态 |
 | `GpuTexture` / `GpuRenderTarget` | 携带 `DeviceGeneration` 的 2D 纹理与渲染目标（跨代际资源在入口即被拒绝） |
 | `GpuTextureFormat` / `GpuTextureUsages` | 后端中立的不透明格式与用途标志 |

@@ -13,7 +13,8 @@ use std::time::{Duration, Instant};
 use nana_gpu::{GpuContext, GpuTextureDescriptor, GpuTextureUsages};
 use nana_ui::runtime::{AccessibilityAction, AccessibilityActionRequest, StableNodeId};
 use nana_ui::{
-    RuntimeProgram, ScenePaintViewport, SceneWgpuPainter, WindowDescriptor,
+    HostTextureBinding, HostTextureRegistry, HostTextureRgba8Format, RuntimeProgram,
+    ScenePaintViewport, SceneWgpuPainter, TextureSlotName, WindowDescriptor,
     commit_image_natural_sizes,
 };
 use nana_ui_platform::{
@@ -167,6 +168,35 @@ impl<P: RuntimeProgram> HeadlessHost<P> {
 
     pub fn runtime(&mut self) -> &mut HeadlessRuntime<P> {
         &mut self.runtime
+    }
+
+    /// Returns the [`HostTextureRegistry`] exposed by the program for `id`, if any.
+    pub fn host_textures(&self, id: WindowId) -> Option<HostTextureRegistry> {
+        self.runtime.host_textures(id)
+    }
+
+    /// Upload or update a CPU-decoded RGBA8 image into `id`'s [`HostTextureRegistry`].
+    pub fn upload_rgba8_texture(
+        &self,
+        id: WindowId,
+        slot: impl Into<TextureSlotName>,
+        width: u32,
+        height: u32,
+        format: HostTextureRgba8Format,
+        bytes: &[u8],
+    ) -> Result<HostTextureBinding, AgentError> {
+        self.runtime
+            .upload_rgba8_texture(id, slot, width, height, format, bytes)
+            .map_err(AgentError)
+    }
+
+    /// Remove a host texture binding from `id`'s [`HostTextureRegistry`].
+    pub fn remove_host_texture(
+        &self,
+        id: WindowId,
+        slot: impl AsRef<str>,
+    ) -> Option<HostTextureBinding> {
+        self.runtime.remove_host_texture(id, slot)
     }
 
     fn apply_clock_sync(&mut self, action: ClockSyncAction) {

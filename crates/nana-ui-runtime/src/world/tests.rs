@@ -12045,6 +12045,64 @@ fn completion_popup_anchors_below_flips_above_and_hit_tests_rows() {
 }
 
 #[test]
+fn completion_popup_uses_document_viewport_to_flip_above_bottom_docked_editor() {
+    let mut world = UiWorld::default();
+    let items: Arc<[crate::TextCompletion]> = (0..6)
+        .map(|index| crate::TextCompletion::new(format!("/cmd{index}"), "cmd"))
+        .collect::<Vec<_>>()
+        .into();
+    let id = overlay_editor(&mut world, "/c", 2, items);
+    world.set_document_viewport(document(1), crate::LayoutViewport::new(400.0, 400.0));
+    let mut layout = MutationQueue::new();
+    let editor_box = box_at(16.0, 340.0, 368.0, 48.0);
+    layout.write_layout(id, editor_box);
+    world.commit(layout).unwrap();
+    world.take_system_work();
+    let mut shaper = FunctionalShaper::default();
+    world.shape_text(&[id], &mut shaper).unwrap();
+
+    let popup = world
+        .text_input_geometry(id)
+        .and_then(|geometry| geometry.completion_popup)
+        .expect("completion popup should flip above bottom-docked editor");
+    assert!(
+        popup.panel.y >= 2.0 && popup.panel.y < editor_box.y,
+        "expected completion popup above bottom-docked editor (y={}), got panel={:?}",
+        editor_box.y,
+        popup.panel
+    );
+    assert!(
+        popup.panel.y + popup.panel.height <= editor_box.y,
+        "flipped popup bottom ({}) should stay above caret line at editor y={}",
+        popup.panel.y + popup.panel.height,
+        editor_box.y
+    );
+
+    let extracted = world.extract_nodes(&[id]);
+    let paint = extracted[0].widget_paint.as_deref().expect("widget paint");
+    let overlay = paint.floating_overlay.expect("editor floating overlay");
+    assert_eq!(overlay.kind, crate::WidgetFloatingOverlayKind::EditorPopup);
+    let local_panel = paint
+        .ops
+        .iter()
+        .find_map(|tagged| match (tagged.slot, &tagged.op) {
+            (90, crate::WidgetPaintOp::Quad(quad)) => {
+                assert!(tagged.in_floating_overlay);
+                Some(quad.rect)
+            }
+            _ => None,
+        })
+        .expect("completion panel op");
+    assert!(
+        (local_panel.y - (popup.panel.y - editor_box.y)).abs() < 1e-3,
+        "local panel y ({}) should match page panel y ({}) minus editor y ({})",
+        local_panel.y,
+        popup.panel.y,
+        editor_box.y
+    );
+}
+
+#[test]
 fn completion_feed_marks_render_once_and_same_list_is_a_short_circuit() {
     let mut world = UiWorld::default();
     let items: Arc<[crate::TextCompletion]> = vec![crate::TextCompletion::new("fn", "")].into();

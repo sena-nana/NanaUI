@@ -705,6 +705,131 @@ impl GpuContext {
         Ok(GpuTexture::wrap(self, texture))
     }
 
+    fn validate_rgba8_upload(
+        &self,
+        width: u32,
+        height: u32,
+        format: GpuTextureFormat,
+        bytes: &[u8],
+        bytes_per_row: u32,
+    ) -> Result<(), GpuError> {
+        let max = self.inner.capabilities.max_texture_dimension_2d;
+        if width == 0 || height == 0 || width > max || height > max {
+            return Err(GpuError::InvalidExtent { width, height, max });
+        }
+        if format != GpuTextureFormat::RGBA8_UNORM && format != GpuTextureFormat::RGBA8_UNORM_SRGB {
+            return Err(GpuError::UnsupportedFormat(format));
+        }
+        let row = width.checked_mul(4).ok_or(GpuError::RegionOutOfBounds)?;
+        if bytes_per_row < row {
+            return Err(GpuError::RowTooShort {
+                needed: row,
+                provided: bytes_per_row,
+            });
+        }
+        let needed = (bytes_per_row as usize)
+            .checked_mul(height as usize - 1)
+            .and_then(|rows| rows.checked_add(row as usize))
+            .ok_or(GpuError::RegionOutOfBounds)?;
+        if bytes.len() < needed {
+            return Err(GpuError::DataTooShort {
+                needed,
+                provided: bytes.len(),
+            });
+        }
+        Ok(())
+    }
+
+    /// Create a 2D `SAMPLED | COPY_DST` RGBA8 texture and queue `bytes` for upload.
+    ///
+    /// Validates dimensions, format (`RGBA8_UNORM` or `RGBA8_UNORM_SRGB`),
+    /// stride, and buffer length before allocating any GPU texture.
+    pub fn create_rgba8_texture(
+        &self,
+        label: Option<&str>,
+        width: u32,
+        height: u32,
+        format: GpuTextureFormat,
+        bytes: &[u8],
+        bytes_per_row: u32,
+    ) -> Result<GpuTexture, GpuError> {
+        self.validate_rgba8_upload(width, height, format, bytes, bytes_per_row)?;
+        let texture = self.create_texture(&GpuTextureDescriptor {
+            label,
+            width,
+            height,
+            format,
+            usage: GpuTextureUsages::SAMPLED | GpuTextureUsages::COPY_DST,
+        })?;
+        self.write_texture(
+            &texture,
+            GpuTextureRegion::full(width, height),
+            bytes,
+            bytes_per_row,
+        )?;
+        Ok(texture)
+    }
+
+    /// Create a 2D `SAMPLED | COPY_DST` RGBA8 texture from tightly-packed pixels
+    /// (`width * height * 4` bytes).
+    ///
+    /// Set `srgb` to `true` for sRGB-encoded bytes (`RGBA8_UNORM_SRGB`) or `false`
+    /// for linear bytes (`RGBA8_UNORM`).
+    pub fn upload_rgba8_texture(
+        &self,
+        label: Option<&str>,
+        width: u32,
+        height: u32,
+        srgb: bool,
+        bytes: &[u8],
+    ) -> Result<GpuTexture, GpuError> {
+        let max = self.inner.capabilities.max_texture_dimension_2d;
+        let bytes_per_row =
+            width
+                .checked_mul(4)
+                .ok_or(GpuError::InvalidExtent { width, height, max })?;
+        let format = if srgb {
+            GpuTextureFormat::RGBA8_UNORM_SRGB
+        } else {
+            GpuTextureFormat::RGBA8_UNORM
+        };
+        self.create_rgba8_texture(label, width, height, format, bytes, bytes_per_row)
+    }
+
+    /// Upload RGBA8 pixels into `existing` when its device generation, size,
+    /// format, and usages (`SAMPLED | COPY_DST`) match, or allocate a
+    /// replacement texture otherwise. Returns `(texture, replaced)`.
+    pub fn update_rgba8_texture(
+        &self,
+        existing: Option<&GpuTexture>,
+        label: Option<&str>,
+        width: u32,
+        height: u32,
+        format: GpuTextureFormat,
+        bytes: &[u8],
+        bytes_per_row: u32,
+    ) -> Result<(GpuTexture, bool), GpuError> {
+        self.validate_rgba8_upload(width, height, format, bytes, bytes_per_row)?;
+        let required = GpuTextureUsages::SAMPLED | GpuTextureUsages::COPY_DST;
+        if let Some(texture) = existing
+            && texture.generation() == self.generation()
+            && texture.size() == (width, height)
+            && texture.format() == format
+            && texture.usage().contains(required)
+        {
+            self.write_texture(
+                texture,
+                GpuTextureRegion::full(width, height),
+                bytes,
+                bytes_per_row,
+            )?;
+            return Ok((texture.clone(), false));
+        }
+        let texture =
+            self.create_rgba8_texture(label, width, height, format, bytes, bytes_per_row)?;
+        Ok((texture, true))
+    }
+
     /// Upload tightly described rows into `region` of `texture`. Validated
     /// before it reaches the queue: a bad upload is an error, never a backend
     /// validation panic.

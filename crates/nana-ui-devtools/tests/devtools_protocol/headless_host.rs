@@ -700,3 +700,167 @@ fn color_field_eyedropper_picks_once_cancels_and_hides_when_unsupported() {
     );
     assert!(host.resolve_target(WindowId::PRIMARY, &eyedropper).is_err());
 }
+
+enum PreviewMessage {
+    Decoded {
+        width: u32,
+        height: u32,
+        rgba: Vec<u8>,
+    },
+}
+
+struct PreviewApp {
+    decoded_frames: usize,
+}
+
+impl nana_ui::ApplicationState for PreviewApp {
+    type Message = PreviewMessage;
+    type Error = String;
+
+    fn initialize(_context: &RuntimeProgramContext<Self::Message>) -> Result<Self, Self::Error> {
+        Ok(Self { decoded_frames: 0 })
+    }
+
+    fn build(
+        &mut self,
+        window: &mut nana_ui::ApplicationWindow,
+        context: &RuntimeProgramContext<Self::Message>,
+    ) -> Result<(), Self::Error> {
+        let doc_id = DocumentId::new(1).unwrap();
+        window
+            .upload_rgba8_texture(
+                context.gpu(),
+                "browser-preview",
+                1,
+                1,
+                nana_ui::HostTextureRgba8Format::SrgbOpaque,
+                &[0, 0, 0, 255],
+            )
+            .map_err(|error| error.to_string())?;
+        window
+            .document
+            .context_mut()
+            .mount_view_root(doc_id, || {
+                widget(nana_ui::runtime::GpuTextureView::new("browser-preview"))
+            })
+            .map_err(|error| error.to_string())?;
+
+        // Simulate background PNG decoding (no UI-thread base64) via run_task.
+        let mut png_bytes = std::io::Cursor::new(Vec::new());
+        image::RgbaImage::from_pixel(4, 4, image::Rgba([0, 220, 60, 255]))
+            .write_to(&mut png_bytes, image::ImageFormat::Png)
+            .map_err(|error| error.to_string())?;
+        let encoded = png_bytes.into_inner();
+        context
+            .run_task(Task::new(async move {
+                let decoded = image::load_from_memory(&encoded)
+                    .expect("decode png on worker")
+                    .into_rgba8();
+                let (width, height) = decoded.dimensions();
+                PreviewMessage::Decoded {
+                    width,
+                    height,
+                    rgba: decoded.into_raw(),
+                }
+            }))
+            .map_err(|error| error.to_string())?;
+        Ok(())
+    }
+
+    fn update(
+        &mut self,
+        message: Self::Message,
+        windows: &mut std::collections::HashMap<WindowId, nana_ui::ApplicationWindow>,
+        context: &RuntimeProgramContext<Self::Message>,
+    ) -> RuntimeProgramUpdate {
+        match message {
+            PreviewMessage::Decoded {
+                width,
+                height,
+                rgba,
+            } => {
+                if let Some(window) = windows.get(&WindowId::PRIMARY) {
+                    window
+                        .upload_rgba8_texture(
+                            context.gpu(),
+                            "browser-preview",
+                            width,
+                            height,
+                            nana_ui::HostTextureRgba8Format::SrgbStraight,
+                            &rgba,
+                        )
+                        .expect("upload decoded rgba8");
+                    self.decoded_frames += 1;
+                }
+                RuntimeProgramUpdate::redraw(WindowId::PRIMARY)
+            }
+        }
+    }
+}
+
+#[test]
+fn runtime_application_in_headless_host_uploads_updates_and_removes_rgba8_textures() {
+    let Some(gpu) = offscreen::optional().map(|offscreen| offscreen.gpu) else {
+        return;
+    };
+    let mut host = HeadlessHost::<nana_ui::RuntimeApplication<PreviewApp>>::new(
+        gpu,
+        WindowDescriptor::new("Preview"),
+        headless_geometry((64.0, 64.0), 1.0),
+        HeadlessOptions::default(),
+    )
+    .expect("headless runtime application");
+
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while host.program().state.decoded_frames == 0 {
+        assert!(
+            Instant::now() < deadline,
+            "timed out waiting for background PNG decode task"
+        );
+        host.turn();
+        std::thread::sleep(Duration::from_millis(5));
+    }
+
+    let (size, pixels) = host
+        .screenshot(WindowId::PRIMARY, [0.0, 0.0, 0.0, 1.0])
+        .expect("screenshot after worker PNG decode");
+    let center = &pixels[((size.height / 2 * size.width + size.width / 2) * 4) as usize..][..4];
+    assert!(
+        center[1] > 180 && center[0] < 40 && center[2] < 80,
+        "decoded PNG should render green in center, got {center:?}"
+    );
+
+    // Direct host-level update through HeadlessHost.
+    let updated = host
+        .upload_rgba8_texture(
+            WindowId::PRIMARY,
+            "browser-preview",
+            4,
+            4,
+            nana_ui::HostTextureRgba8Format::SrgbStraight,
+            &[255, 40, 200, 255].repeat(16),
+        )
+        .expect("headless host texture update");
+    assert_eq!(updated.width, 4);
+    assert_eq!(updated.height, 4);
+
+    let (_, pixels2) = host
+        .screenshot(WindowId::PRIMARY, [0.0, 0.0, 0.0, 1.0])
+        .expect("screenshot after headless update");
+    let center2 = &pixels2[((size.height / 2 * size.width + size.width / 2) * 4) as usize..][..4];
+    assert!(
+        center2[0] > 200 && center2[2] > 160 && center2[1] < 80,
+        "updated RGBA8 texture should render magenta in center, got {center2:?}"
+    );
+
+    assert!(
+        host.remove_host_texture(WindowId::PRIMARY, "browser-preview")
+            .is_some()
+    );
+    assert!(
+        host.host_textures(WindowId::PRIMARY)
+            .expect("registry")
+            .get("browser-preview")
+            .is_none()
+    );
+}

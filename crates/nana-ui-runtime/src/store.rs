@@ -2596,6 +2596,14 @@ impl NodeStore {
     pub fn text_signature(&self, id: StableNodeId) -> Option<&crate::TextSignatureHelp> {
         self.editor_states.get(&id)?.signature.as_ref()
     }
+    pub(crate) fn text_overlay_nodes(&self) -> impl Iterator<Item = StableNodeId> + '_ {
+        self.editor_states.iter().filter_map(|(&id, state)| {
+            (state.completion.as_ref().is_some_and(|c| !c.dismissed)
+                || state.hover.is_some()
+                || state.signature.is_some())
+            .then_some(id)
+        })
+    }
     pub fn set_text_signature(
         &mut self,
         id: StableNodeId,

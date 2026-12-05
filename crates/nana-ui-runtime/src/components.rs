@@ -606,6 +606,16 @@ impl TextCompletion {
     }
 }
 
+/// A completion candidate from [`crate::TextArea::completions`] was accepted
+/// via Enter, Tab, or clicking a popup row. Emitted on the focused
+/// [`crate::TextArea`] after the edit commits, even when the editor text did
+/// not change.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TextCompletionAccepted {
+    pub index: usize,
+    pub item: TextCompletion,
+}
+
 /// 锚定某个偏移的 hover 文档浮窗内容。纯展示：触发与生命周期完全由
 /// 宿主决定（文本编辑时宿主负责撤掉，组件不自动隐藏）。
 #[derive(Debug, Clone, PartialEq, Eq)]

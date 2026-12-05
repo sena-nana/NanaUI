@@ -200,11 +200,18 @@ fn sidebar_row_tools_follow_focus_so_tab_reaches_them() {
             .into_any()
     });
     assert!(f.hidden());
+    assert_eq!(
+        f.cx.world().text(f.row),
+        Some("着色器"),
+        "yielded row tools at rest must not erase SidebarRow label"
+    );
     assert_eq!(f.tab(), Some(f.before));
     assert_eq!(f.tab(), Some(f.row));
     assert!(!f.hidden());
     assert_eq!(f.trailing(), Some(f.tool));
+    assert_eq!(f.cx.world().text(f.row), Some("着色器"));
     assert_eq!(f.tab(), Some(f.tool));
     assert_eq!(f.tab(), Some(f.after));
     assert!(f.hidden());
+    assert_eq!(f.cx.world().text(f.row), Some("着色器"));
 }

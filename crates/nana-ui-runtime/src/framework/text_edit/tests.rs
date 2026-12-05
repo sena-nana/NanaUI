@@ -1022,6 +1022,160 @@ mod completion_tests {
             assert_eq!(context.world().text_input(node).unwrap().value, "fo");
         }
     }
+
+    #[test]
+    fn completion_accepted_event_fires_on_accepts_and_skips_rejects() {
+        let accepted = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let subscribe =
+            |context: &mut AppContext,
+             area: Entity<TextArea>,
+             sink: &Arc<std::sync::Mutex<Vec<crate::TextCompletionAccepted>>>| {
+                let sink = Arc::clone(sink);
+                context
+                    .on(area, move |_, event: &crate::TextCompletionAccepted, _| {
+                        sink.lock().unwrap().push(event.clone());
+                    })
+                    .unwrap();
+            };
+
+        // (a) word-prefix accept (Enter / row: None) & (b) click accept (row: Some(idx)),
+        // plus plain typing does NOT emit TextCompletionAccepted.
+        let candidates = items(&["food", "foobar"]);
+        let (mut context, document, area, _node) = completion_editor("fo", candidates.clone());
+        caret_to(&mut context, area, 2);
+        subscribe(&mut context, area, &accepted);
+        assert!(context.replace_focused_text(document, "x").unwrap());
+        assert!(accepted.lock().unwrap().is_empty());
+        assert!(
+            context
+                .update_component(area, |view, _| {
+                    view.state.value = "fo".into();
+                    view.state.selection = crate::TextSelection::caret(2);
+                })
+                .is_ok()
+        );
+        assert!(
+            context
+                .accept_focused_text_completion(document, None)
+                .unwrap()
+        );
+        assert!(
+            context
+                .accept_focused_text_completion(document, Some(1))
+                .unwrap()
+        );
+
+        // (d) identical-text accept via word-prefix (changed == false: "foobar" -> "foobar")
+        let exact_word = items(&["foobar"]);
+        context
+            .update_component(area, |view, _| {
+                view.completions = Arc::clone(&exact_word);
+            })
+            .unwrap();
+        assert!(
+            !context
+                .accept_focused_text_completion(document, None)
+                .unwrap()
+        );
+
+        // (c) item.edit accept and (d) identical-text item.edit accept ("/clear" -> "/clear")
+        let slash_partial = TextCompletion::new("/clear", "cmd").edit(crate::TextCompletionEdit {
+            snippet: None,
+            variables: Default::default(),
+            source: Arc::from("/cl"),
+            caret: 3,
+            range: 0..3,
+            text: "/clear".into(),
+            additional: vec![],
+            stops: vec![],
+        });
+        let slash_exact = TextCompletion::new("/clear", "cmd").edit(crate::TextCompletionEdit {
+            snippet: None,
+            variables: Default::default(),
+            source: Arc::from("/clear"),
+            caret: 6,
+            range: 0..6,
+            text: "/clear".into(),
+            additional: vec![],
+            stops: vec![],
+        });
+        let slash_stale = TextCompletion::new("/clear", "cmd").edit(crate::TextCompletionEdit {
+            snippet: None,
+            variables: Default::default(),
+            source: Arc::from("/other"),
+            caret: 6,
+            range: 0..6,
+            text: "/clear".into(),
+            additional: vec![],
+            stops: vec![],
+        });
+        context
+            .update_component(area, |view, _| {
+                view.state.value = "/cl".into();
+                view.state.selection = crate::TextSelection::caret(3);
+                view.completions = Arc::from([slash_partial.clone()]);
+            })
+            .unwrap();
+        assert!(
+            context
+                .accept_focused_text_completion(document, None)
+                .unwrap()
+        );
+        context
+            .update_component(area, |view, _| {
+                view.completions = Arc::from([slash_exact.clone()]);
+            })
+            .unwrap();
+        assert!(
+            context
+                .accept_focused_text_completion(document, None)
+                .unwrap()
+        );
+
+        // Stale item.edit and out-of-range row do NOT emit.
+        context
+            .update_component(area, |view, _| {
+                view.completions = Arc::from([slash_stale]);
+            })
+            .unwrap();
+        assert!(
+            !context
+                .accept_focused_text_completion(document, None)
+                .unwrap()
+        );
+        assert!(
+            !context
+                .accept_focused_text_completion(document, Some(99))
+                .unwrap()
+        );
+
+        let log = accepted.lock().unwrap();
+        assert_eq!(
+            *log,
+            vec![
+                crate::TextCompletionAccepted {
+                    index: 0,
+                    item: candidates[0].clone(),
+                },
+                crate::TextCompletionAccepted {
+                    index: 1,
+                    item: candidates[1].clone(),
+                },
+                crate::TextCompletionAccepted {
+                    index: 0,
+                    item: exact_word[0].clone(),
+                },
+                crate::TextCompletionAccepted {
+                    index: 0,
+                    item: slash_partial,
+                },
+                crate::TextCompletionAccepted {
+                    index: 0,
+                    item: slash_exact,
+                },
+            ]
+        );
+    }
 }
 
 #[cfg(test)]

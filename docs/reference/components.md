@@ -250,11 +250,11 @@ Dock 那种从入口上方升起的一列胶囊就是两者合用：入口 `has_
 
 平台文件拖放由宿主降级为 `InputPayload::FileDrag`（`FileDragKind::{Hover, Drop, Cancel}`）。经输入路由交给放置目标。命中目标发 `FileDropEvent::{Hovered, Dropped, Left}`，并画 hover chrome。未登记节点不接收文件拖放。悬停与放下都带 `modifiers`。拖动期间键盘仍归拖动源。宿主在 Windows（`GetAsyncKeyState`）和 macOS（`NSEvent.modifierFlags`）上每次映射都采样系统状态。Linux 退回最近一次跟踪到的修饰键。Windows 的 OLE 循环在按键变化时也会补发位置。所以只按下 Ctrl 不动鼠标也会收到新的悬停。宿主接受 Copy。macOS 另接受 Link（Copy 优先）。因为 AppKit 会把按住 Control 的 Finder 拖动收窄为 Link。只接受 Copy 时系统会拒绝这次松手。松手后取路径失败时发 `Cancel`。拖动不会悬而不决。窗口失焦或关闭也会结束悬停。
 
-`TextArea` 的行号、诊断沟、minimap、git gutter 是视图属性：`line_numbers` / `diagnostics` / `minimap` / `git_gutter`。buffer revision、LSP、git 状态仍由应用喂入。
+`TextArea` 的行号、诊断沟、minimap、git gutter 是视图属性：`line_numbers` / `diagnostics` / `minimap` / `git_gutter`。buffer revision、LSP、git 状态仍由应用喂入。通过 `TextArea::completions` 喂入补全候选后，用户按 Enter/Tab 或点击候选行接受补全时会在编辑提交后向该 `TextArea` 发出 `TextCompletionAccepted { index, item }`（包括文本内容未发生变化时的确认接受）。
 
 `TerminalView` 是保留式网格。应用通过 `sync_terminal_screen` 喂入 `TerminalScreen` 单元格与样式。框架发 `TerminalEvent::Input` / `Resize` / `SelectionChanged`。PTY、submit、interrupt 归应用（通常把 Enter / Ctrl+C 解释成对 PTY 的写入）。它在 Cargo feature `terminal` 后面；关闭时输入路由里终端的键盘、指针、粘贴与 IME 分支也一起不编入。
 
-`DiffView` 展示应用喂入的 hunk。`DiffEvent` 的接受/拒绝只是请求。不改 buffer。`assemble_diff_view` 用现有 `ScrollView` + `Button` + `Text` 装配。只读审阅（提交、工作区改动）用 `.review_actions(false)`：不装配接受/拒绝按钮。增删行以低透明度的成功/危险色铺底。它在 Cargo feature `diff-view` 后面。
+`DiffView` 展示应用喂入的 hunk。`DiffEvent` 的接受/拒绝只是请求。不改 buffer。`assemble_diff_view` 用现有 `ScrollView` + `Button` + `Text` 装配。`review_actions` 接受 `DiffReviewActions`（`None`、`HunkOnly`、`HunkAndLine`）或兼容的 `bool`（`false` 即只读审阅，不装配接受/拒绝按钮），配合 `accept_label` / `reject_label` 与 `allow_accept` / `allow_reject` 控制按钮文案与单边动作；hunk 动作横排右对齐在 hunk 标题行，`DiffLayout::Split` 按 50/50 均分且裁剪溢出。增删行以低透明度的成功/危险色铺底。它在 Cargo feature `diff-view` 后面。
 
 需要开窗、换 GPU、写盘时，在闭包里 `cx.dispatch_program(msg)`。下一帧进入 `RuntimeProgram::update`。不要在指针处理里做重活。
 

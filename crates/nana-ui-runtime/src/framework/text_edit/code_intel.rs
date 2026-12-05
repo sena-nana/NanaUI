@@ -126,7 +126,7 @@ impl AppContext {
             return Ok(false);
         };
         let index = row.unwrap_or(state.selected);
-        let Some(item) = state.items.get(index) else {
+        let Some(item) = state.items.get(index).cloned() else {
             return Ok(false);
         };
         let label = item.label.clone();
@@ -153,6 +153,7 @@ impl AppContext {
                 crate::TextEditOrigin::Structural,
             )?;
             self.dismiss_focused_text_completion(document)?;
+            self.emit_text_completion_accepted(focused.node, index, item)?;
             return Ok(changed);
         }
         if let Some(raw_edit) = &item.edit {
@@ -267,9 +268,10 @@ impl AppContext {
                 mutations.set_text_input_snippet(focused.node, session);
                 self.world.commit(mutations)?;
             }
+            self.emit_text_completion_accepted(focused.node, index, item)?;
             return Ok(changed);
         }
-        self.edit_editor_multi(
+        let changed = self.edit_editor_multi(
             focused.node,
             crate::TextEditOrigin::Structural,
             |value, selection, is_primary| {
@@ -284,7 +286,23 @@ impl AppContext {
                     caret: start + label.len(),
                 }))
             },
-        )
+        )?;
+        self.emit_text_completion_accepted(focused.node, index, item)?;
+        Ok(changed)
+    }
+
+    fn emit_text_completion_accepted(
+        &mut self,
+        node: StableNodeId,
+        index: usize,
+        item: crate::TextCompletion,
+    ) -> Result<(), FrameworkError> {
+        let Some(entity) = self.view_entity::<crate::TextArea>(node) else {
+            return Ok(());
+        };
+        self.update_component(entity, |_, cx| {
+            cx.emit(crate::TextCompletionAccepted { index, item });
+        })
     }
 
     /// Esc 关闭补全弹层。会话数据保留：宿主重喂相同列表不复活弹层，

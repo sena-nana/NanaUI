@@ -293,6 +293,41 @@ impl<P: RuntimeProgram> HeadlessRuntime<P> {
         &self.gpu
     }
 
+    /// Returns the [`HostTextureRegistry`] exposed by the program for `id`, if any.
+    pub fn host_textures(&self, id: WindowId) -> Option<crate::HostTextureRegistry> {
+        self.program.host_textures(id)
+    }
+
+    /// Upload or update a CPU-decoded RGBA8 image into `id`'s [`HostTextureRegistry`].
+    pub fn upload_rgba8_texture(
+        &self,
+        id: WindowId,
+        slot: impl Into<nana_ui_runtime::TextureSlotName>,
+        width: u32,
+        height: u32,
+        format: crate::HostTextureRgba8Format,
+        bytes: &[u8],
+    ) -> Result<crate::HostTextureBinding, String> {
+        let registry = self
+            .program
+            .host_textures(id)
+            .ok_or_else(|| format!("window {} has no HostTextureRegistry", id.0))?;
+        registry
+            .upload_rgba8(&self.gpu, slot, width, height, format, bytes)
+            .map_err(|error| error.to_string())
+    }
+
+    /// Remove a host texture binding from `id`'s [`HostTextureRegistry`].
+    pub fn remove_host_texture(
+        &self,
+        id: WindowId,
+        slot: impl AsRef<str>,
+    ) -> Option<crate::HostTextureBinding> {
+        self.program
+            .host_textures(id)
+            .and_then(|registry| registry.remove(slot))
+    }
+
     /// The clock animations and input are stamped on.
     pub fn clock(&self) -> RuntimeAnimationClock {
         self.clock

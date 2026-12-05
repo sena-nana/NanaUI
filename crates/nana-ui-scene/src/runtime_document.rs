@@ -3065,6 +3065,101 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    fn list_item_leading_text_renders_in_scene() {
+        use nana_ui_core::ControlSize;
+        use nana_ui_runtime::{ListItem, MeasureTextShaper, Text};
+
+        let document = DocumentId::new(1).unwrap();
+        let mut runtime = RuntimeDocument::new(document);
+        runtime
+            .context_mut()
+            .mount_view_root(document, || {
+                widget(ListItem::new("src/main.rs").size(ControlSize::Small))
+                    .leading(widget(Text::new("M")))
+            })
+            .unwrap();
+        let mut shaper = MeasureTextShaper;
+        runtime
+            .flush(LayoutViewport::new(320.0, 80.0), &mut shaper)
+            .unwrap();
+
+        let texts: Vec<&str> = runtime
+            .scene()
+            .primitives()
+            .filter_map(|p| match &p.kind {
+                crate::ScenePrimitiveKind::Text { content, .. } => Some(content.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert!(
+            texts.contains(&"M"),
+            "ListItem::leading(Text) must paint in scene; got texts={texts:?}"
+        );
+        assert!(
+            texts.contains(&"src/main.rs"),
+            "ListItem label must paint in scene; got texts={texts:?}"
+        );
+    }
+
+    #[test]
+    fn keep_alive_stash_retires_descendant_primitives_and_restore_repaints() {
+        use nana_ui_runtime::MeasureTextShaper;
+        use nana_ui_runtime::view::{column, signal, text, when};
+
+        let document = DocumentId::new(1).unwrap();
+        let mut runtime = RuntimeDocument::new(document);
+        let show = std::cell::Cell::new(None);
+        runtime
+            .context_mut()
+            .mount_view_root(document, || {
+                let flag = signal(true);
+                show.set(Some(flag));
+                when(flag, || column().children((text("Alpha"), text("Beta"))))
+                    .otherwise(|| text("Gamma"))
+                    .keep_alive()
+            })
+            .unwrap();
+        let show = show.get().unwrap();
+        let mut shaper = MeasureTextShaper;
+        let viewport = LayoutViewport::new(320.0, 120.0);
+        runtime.flush(viewport, &mut shaper).unwrap();
+
+        let scene_texts = |runtime: &RuntimeDocument| -> Vec<String> {
+            runtime
+                .scene()
+                .primitives()
+                .filter_map(|p| match &p.kind {
+                    crate::ScenePrimitiveKind::Text { content, .. } => Some(content.to_string()),
+                    _ => None,
+                })
+                .collect()
+        };
+
+        let first = scene_texts(&runtime);
+        assert!(first.iter().any(|t| t == "Alpha"), "{first:?}");
+        assert!(first.iter().any(|t| t == "Beta"), "{first:?}");
+        assert!(!first.iter().any(|t| t == "Gamma"), "{first:?}");
+
+        show.set(false);
+        runtime.context_mut().flush_reactive().unwrap();
+        runtime.flush(viewport, &mut shaper).unwrap();
+        let stashed = scene_texts(&runtime);
+        assert!(
+            !stashed.iter().any(|t| t == "Alpha" || t == "Beta"),
+            "stashed keep_alive descendants must be retired from scene; got {stashed:?}"
+        );
+        assert!(stashed.iter().any(|t| t == "Gamma"), "{stashed:?}");
+
+        show.set(true);
+        runtime.context_mut().flush_reactive().unwrap();
+        runtime.flush(viewport, &mut shaper).unwrap();
+        let restored = scene_texts(&runtime);
+        assert!(restored.iter().any(|t| t == "Alpha"), "{restored:?}");
+        assert!(restored.iter().any(|t| t == "Beta"), "{restored:?}");
+        assert!(!restored.iter().any(|t| t == "Gamma"), "{restored:?}");
+    }
 }
 
 #[cfg(test)]

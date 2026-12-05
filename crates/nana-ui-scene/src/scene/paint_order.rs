@@ -57,10 +57,7 @@ fn visual_node_z_and_stops(nodes: &SceneNodes, vn: VisualNode) -> (i32, bool) {
                 .widget_paint
                 .as_deref()
                 .and_then(|w| w.floating_overlay.as_ref())
-                .is_some_and(|overlay| {
-                    overlay.kind
-                        == nana_ui_runtime::scene_contract::WidgetFloatingOverlayKind::AttachedPopup
-                });
+                .is_some_and(|overlay| overlay.kind.is_attached_popup());
             let base_z = if attached_popup {
                 node.z_index.max(nana_ui_runtime::MENU_OVERLAY_Z_INDEX)
             } else {

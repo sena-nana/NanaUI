@@ -5869,9 +5869,20 @@ impl UiWorld {
         document: DocumentId,
         viewport: crate::LayoutViewport,
     ) {
-        self.invalidation
+        let previous = self
+            .invalidation
             .document_viewports
             .insert(document, viewport);
+        if previous != Some(viewport) && self.nodes.has_text_inputs() {
+            let overlays: Vec<_> = self
+                .nodes
+                .text_overlay_nodes()
+                .filter(|&id| self.document_of(id) == Some(document))
+                .collect();
+            for id in overlays {
+                self.mark(id, DirtyMask::RENDER);
+            }
+        }
         self.set_media_viewport(viewport.width, viewport.height);
     }
 

@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use nana_ui_core::{
     AlignSpec, ButtonKind, ControlSize, FlexDirection, LengthSpec, OverflowSpec, PositionSpec,
-    SemanticColorRole,
+    SemanticColorRole, SpacingStep,
 };
 
 use crate::view_components::{Activate, Button, Stack, Text, project_common};
@@ -81,6 +81,38 @@ pub enum DiffLayout {
     Split,
 }
 
+/// Controls which review actions (hunk-level and/or line-level) [`DiffView`] mounts.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum DiffReviewActions {
+    /// Read-only review: omit all hunk and line accept/reject actions.
+    None,
+    /// Show accept/reject actions only on each hunk header row.
+    HunkOnly,
+    /// Show accept/reject actions on both hunk header rows and changed lines.
+    #[default]
+    HunkAndLine,
+}
+
+impl DiffReviewActions {
+    pub const fn shows_hunk(self) -> bool {
+        matches!(self, Self::HunkOnly | Self::HunkAndLine)
+    }
+
+    pub const fn shows_line(self) -> bool {
+        matches!(self, Self::HunkAndLine)
+    }
+}
+
+impl From<bool> for DiffReviewActions {
+    fn from(enabled: bool) -> Self {
+        if enabled {
+            Self::HunkAndLine
+        } else {
+            Self::None
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DiffEvent {
     HunkAccepted { hunk: usize },
@@ -96,8 +128,16 @@ pub struct DiffView {
     pub layout: DiffLayout,
     pub disabled: bool,
     /// Whether hunks and lines carry accept / reject actions. A read-only
-    /// review (a commit, the working tree) leaves them out entirely.
-    pub review_actions: bool,
+    /// review (a commit, the working tree) uses [`DiffReviewActions::None`].
+    pub review_actions: DiffReviewActions,
+    /// Optional custom label for accept actions (defaults to framework strings).
+    pub accept_label: Option<Arc<str>>,
+    /// Optional custom label for reject actions (defaults to framework strings).
+    pub reject_label: Option<Arc<str>>,
+    /// Whether accept buttons are shown when [`Self::review_actions`] enables actions.
+    pub allow_accept: bool,
+    /// Whether reject buttons are shown when [`Self::review_actions`] enables actions.
+    pub allow_reject: bool,
     pub style: NodeStyle,
     wired: Vec<StableNodeId>,
 }
@@ -121,7 +161,11 @@ impl DiffView {
             hunks: hunks.into(),
             layout: DiffLayout::Unified,
             disabled: false,
-            review_actions: true,
+            review_actions: DiffReviewActions::HunkAndLine,
+            accept_label: None,
+            reject_label: None,
+            allow_accept: true,
+            allow_reject: true,
             style,
             wired: Vec::new(),
         }
@@ -132,9 +176,34 @@ impl DiffView {
         self
     }
 
-    /// Show or leave out the accept / reject actions.
-    pub fn review_actions(mut self, review_actions: bool) -> Self {
-        self.review_actions = review_actions;
+    /// Configure whether hunk and/or line accept / reject actions are shown.
+    /// Accepts [`DiffReviewActions`] or a `bool` (`true` = `HunkAndLine`, `false` = `None`).
+    pub fn review_actions(mut self, review_actions: impl Into<DiffReviewActions>) -> Self {
+        self.review_actions = review_actions.into();
+        self
+    }
+
+    /// Override the label used for accept action buttons.
+    pub fn accept_label(mut self, label: impl Into<Arc<str>>) -> Self {
+        self.accept_label = Some(label.into());
+        self
+    }
+
+    /// Override the label used for reject action buttons.
+    pub fn reject_label(mut self, label: impl Into<Arc<str>>) -> Self {
+        self.reject_label = Some(label.into());
+        self
+    }
+
+    /// Enable or omit accept buttons when [`Self::review_actions`] is active.
+    pub fn allow_accept(mut self, allow: bool) -> Self {
+        self.allow_accept = allow;
+        self
+    }
+
+    /// Enable or omit reject buttons when [`Self::review_actions`] is active.
+    pub fn allow_reject(mut self, allow: bool) -> Self {
+        self.allow_reject = allow;
         self
     }
 
@@ -188,10 +257,46 @@ impl ComponentView for DiffView {
     }
 }
 
+#[derive(Clone, Copy)]
+enum DiffActionTarget {
+    Unified,
+    Split,
+    HunkAccept(usize),
+    HunkReject(usize),
+    LineAccept(usize, usize),
+    LineReject(usize, usize),
+}
+
+struct DiffActionConfig<'a> {
+    mode: DiffReviewActions,
+    accept_label: Option<&'a str>,
+    reject_label: Option<&'a str>,
+    allow_accept: bool,
+    allow_reject: bool,
+}
+
+impl DiffActionConfig<'_> {
+    fn shows_hunk(&self) -> bool {
+        self.mode.shows_hunk() && (self.allow_accept || self.allow_reject)
+    }
+
+    fn shows_line(&self) -> bool {
+        self.mode.shows_line() && (self.allow_accept || self.allow_reject)
+    }
+}
+
 impl AppContext {
     pub fn assemble_diff_view(&mut self, diff: Entity<DiffView>) -> Result<bool, FrameworkError> {
         let snapshot = self.read(diff, Clone::clone)?;
         let strings = self.world().framework_strings().clone();
+        let mut action_targets: Vec<(Entity<Button>, DiffActionTarget)> = Vec::new();
+        let cfg = DiffActionConfig {
+            mode: snapshot.review_actions,
+            accept_label: snapshot.accept_label.as_deref(),
+            reject_label: snapshot.reject_label.as_deref(),
+            allow_accept: snapshot.allow_accept,
+            allow_reject: snapshot.allow_reject,
+        };
         self.mount(diff, |ui| {
             let unified = snapshot.layout == DiffLayout::Unified;
             let mut toolbar = NodeStyle::default();
@@ -205,7 +310,7 @@ impl AppContext {
                 "toolbar",
                 Stack::from_layout(toolbar.layout.as_ref().clone()),
                 |ui| {
-                    ui.child(
+                    let unified_btn = ui.child(
                         "layout-unified",
                         Button::new(strings.diff_unified.as_ref())
                             .kind(if unified {
@@ -216,7 +321,8 @@ impl AppContext {
                             .size(ControlSize::Small)
                             .disabled(snapshot.disabled),
                     )?;
-                    ui.child(
+                    action_targets.push((unified_btn, DiffActionTarget::Unified));
+                    let split_btn = ui.child(
                         "layout-split",
                         Button::new(strings.diff_split.as_ref())
                             .kind(if unified {
@@ -227,6 +333,7 @@ impl AppContext {
                             .size(ControlSize::Small)
                             .disabled(snapshot.disabled),
                     )?;
+                    action_targets.push((split_btn, DiffActionTarget::Split));
                     Ok(())
                 },
             )?;
@@ -235,7 +342,10 @@ impl AppContext {
             {
                 let layout = Arc::make_mut(&mut scroll_style.layout);
                 layout.flex_grow = Some(1.0);
+                layout.flex_shrink = Some(1.0);
+                layout.min_width = Some(LengthSpec::Px(0.0));
                 layout.min_height = Some(LengthSpec::Px(0.0));
+                layout.allow_shrink = true;
                 layout.width = Some(LengthSpec::Fill);
             }
             ui.with_child(
@@ -250,7 +360,8 @@ impl AppContext {
                             hunk,
                             snapshot.layout,
                             snapshot.disabled,
-                            snapshot.review_actions,
+                            &cfg,
+                            &mut action_targets,
                         )?;
                     }
                     Ok(())
@@ -258,78 +369,62 @@ impl AppContext {
             )?;
             Ok(())
         })?;
-        self.wire_diff_actions(diff)
+        self.wire_diff_actions(diff, &action_targets)
     }
 
-    fn wire_diff_actions(&mut self, diff: Entity<DiffView>) -> Result<bool, FrameworkError> {
-        let root = diff.stable_id();
-        let strings = self.world().framework_strings().clone();
-        if let Some(unified) = find_labeled_button(self, root, &strings.diff_unified) {
-            self.observe_diff_once(unified, diff, |view, _: &Activate, cx| {
-                if view.disabled || view.layout == DiffLayout::Unified {
-                    return;
+    fn wire_diff_actions(
+        &mut self,
+        diff: Entity<DiffView>,
+        action_targets: &[(Entity<Button>, DiffActionTarget)],
+    ) -> Result<bool, FrameworkError> {
+        for &(button, target) in action_targets {
+            let source = button.stable_id();
+            match target {
+                DiffActionTarget::Unified => {
+                    self.observe_diff_once(source, diff, |view, _: &Activate, cx| {
+                        if view.disabled || view.layout == DiffLayout::Unified {
+                            return;
+                        }
+                        view.layout = DiffLayout::Unified;
+                        cx.emit(DiffEvent::LayoutChanged {
+                            layout: DiffLayout::Unified,
+                        });
+                    })?;
                 }
-                view.layout = DiffLayout::Unified;
-                cx.emit(DiffEvent::LayoutChanged {
-                    layout: DiffLayout::Unified,
-                });
-            })?;
-        }
-        if let Some(split) = find_labeled_button(self, root, &strings.diff_split) {
-            self.observe_diff_once(split, diff, |view, _: &Activate, cx| {
-                if view.disabled || view.layout == DiffLayout::Split {
-                    return;
+                DiffActionTarget::Split => {
+                    self.observe_diff_once(source, diff, |view, _: &Activate, cx| {
+                        if view.disabled || view.layout == DiffLayout::Split {
+                            return;
+                        }
+                        view.layout = DiffLayout::Split;
+                        cx.emit(DiffEvent::LayoutChanged {
+                            layout: DiffLayout::Split,
+                        });
+                    })?;
                 }
-                view.layout = DiffLayout::Split;
-                cx.emit(DiffEvent::LayoutChanged {
-                    layout: DiffLayout::Split,
-                });
-            })?;
-        }
-        let hunks = self.read(diff, |view| view.hunks.len())?;
-        for hunk in 0..hunks {
-            if let Some(accept) =
-                find_labeled_button(self, root, &hunk_label(&strings.diff_accept_hunk, hunk))
-            {
-                self.observe_diff_once(accept, diff, move |view, _: &Activate, cx| {
-                    if !view.disabled {
-                        cx.emit(DiffEvent::HunkAccepted { hunk });
-                    }
-                })?;
-            }
-            if let Some(reject) =
-                find_labeled_button(self, root, &hunk_label(&strings.diff_reject_hunk, hunk))
-            {
-                self.observe_diff_once(reject, diff, move |view, _: &Activate, cx| {
-                    if !view.disabled {
-                        cx.emit(DiffEvent::HunkRejected { hunk });
-                    }
-                })?;
-            }
-            let lines = self.read(diff, |view| {
-                view.hunks
-                    .get(hunk)
-                    .map(|hunk| hunk.lines.len())
-                    .unwrap_or(0)
-            })?;
-            for line in 0..lines {
-                if let Some(accept) = find_labeled_button(
-                    self,
-                    root,
-                    &line_label(&strings.diff_accept_line, hunk, line),
-                ) {
-                    self.observe_diff_once(accept, diff, move |view, _: &Activate, cx| {
+                DiffActionTarget::HunkAccept(hunk) => {
+                    self.observe_diff_once(source, diff, move |view, _: &Activate, cx| {
+                        if !view.disabled {
+                            cx.emit(DiffEvent::HunkAccepted { hunk });
+                        }
+                    })?;
+                }
+                DiffActionTarget::HunkReject(hunk) => {
+                    self.observe_diff_once(source, diff, move |view, _: &Activate, cx| {
+                        if !view.disabled {
+                            cx.emit(DiffEvent::HunkRejected { hunk });
+                        }
+                    })?;
+                }
+                DiffActionTarget::LineAccept(hunk, line) => {
+                    self.observe_diff_once(source, diff, move |view, _: &Activate, cx| {
                         if !view.disabled {
                             cx.emit(DiffEvent::LineAccepted { hunk, line });
                         }
                     })?;
                 }
-                if let Some(reject) = find_labeled_button(
-                    self,
-                    root,
-                    &line_label(&strings.diff_reject_line, hunk, line),
-                ) {
-                    self.observe_diff_once(reject, diff, move |view, _: &Activate, cx| {
+                DiffActionTarget::LineReject(hunk, line) => {
+                    self.observe_diff_once(source, diff, move |view, _: &Activate, cx| {
                         if !view.disabled {
                             cx.emit(DiffEvent::LineRejected { hunk, line });
                         }
@@ -360,6 +455,7 @@ impl AppContext {
     }
 }
 
+#[cfg(test)]
 fn find_labeled_button(
     context: &AppContext,
     root: StableNodeId,
@@ -393,6 +489,7 @@ fn line_label(template: &str, hunk: usize, line: usize) -> String {
     nana_ui_core::framework_strings::fill(template, &[("hunk", &hunk), ("line", &line)])
 }
 
+#[allow(clippy::too_many_arguments)]
 fn mount_hunk(
     ui: &mut crate::framework::AssemblyScope<'_>,
     strings: &nana_ui_core::FrameworkStrings,
@@ -400,137 +497,231 @@ fn mount_hunk(
     hunk: &DiffHunk,
     layout: DiffLayout,
     disabled: bool,
-    actions: bool,
+    cfg: &DiffActionConfig<'_>,
+    action_targets: &mut Vec<(Entity<Button>, DiffActionTarget)>,
 ) -> Result<(), FrameworkError> {
-    let mut hunk_style = NodeStyle::default().surface(SemanticColorRole::Subtle);
-    {
-        let style = Arc::make_mut(&mut hunk_style.layout);
-        style.direction = Some(FlexDirection::Column);
-        style.gap = Some(LengthSpec::Px(nana_ui_core::space::XXS));
-        style.theme.gap = Some(crate::theme_intent::space(nana_ui_core::SpacingStep::Xxs));
-        style.padding = Some(LengthSpec::Px(nana_ui_core::space::MD));
-        style.theme.padding = Some(crate::theme_intent::space(nana_ui_core::SpacingStep::Md));
-        style.border_radius = Some(nana_ui_core::UI_METRICS.radius_sm);
-        style.theme.border_radius =
-            Some(nana_ui_core::ThemeToken::Radius(nana_ui_core::RadiusTier::Sm).into());
-    }
-    ui.with_child(
-        format!("hunk-{hunk_index}"),
-        Stack::from_layout(hunk_style.layout.as_ref().clone()),
-        |ui| {
-            if actions {
-                ui.child(
-                    "accept",
-                    hunk_action(
-                        Button::new(hunk_label(&strings.diff_accept_hunk, hunk_index))
-                            .kind(ButtonKind::Subtle)
-                            .size(ControlSize::Small)
-                            .disabled(disabled),
-                    ),
-                )?;
-                ui.child(
-                    "reject",
-                    hunk_action(
-                        Button::new(hunk_label(&strings.diff_reject_hunk, hunk_index))
-                            .kind(ButtonKind::Subtle)
-                            .size(ControlSize::Small)
-                            .disabled(disabled),
-                    ),
-                )?;
+    let hunk_stack = Stack::column(0.0)
+        .width(LengthSpec::Fill)
+        .min_width(LengthSpec::Px(0.0))
+        .gap_step(SpacingStep::Xxs)
+        .padding_step(SpacingStep::Md, SpacingStep::Md)
+        .radius(nana_ui_core::RadiusTier::Sm)
+        .surface(SemanticColorRole::Subtle)
+        .with_layout(|style| {
+            style.allow_shrink = true;
+            style.overflow_x = OverflowSpec::Hidden;
+        });
+    ui.with_child(format!("hunk-{hunk_index}"), hunk_stack, |ui| {
+        let header_row = Stack::bar(0.0)
+            .gap_step(SpacingStep::Sm)
+            .align(AlignSpec::Center)
+            .min_width(LengthSpec::Px(0.0))
+            .with_layout(|style| {
+                style.allow_shrink = true;
+                style.overflow_x = OverflowSpec::Hidden;
+            });
+        ui.with_child("header-row", header_row, |ui| {
+            let mut header_style = muted_text();
+            {
+                let layout = Arc::make_mut(&mut header_style.layout);
+                layout.flex_grow = Some(1.0);
+                layout.flex_shrink = Some(1.0);
+                layout.min_width = Some(LengthSpec::Px(0.0));
+                layout.allow_shrink = true;
+                layout.overflow_x = OverflowSpec::Hidden;
             }
             ui.child(
                 "header",
-                Text::new(hunk.header.as_ref()).style(muted_text()),
+                Text::new(hunk.header.as_ref())
+                    .truncating()
+                    .style(header_style),
             )?;
-            match layout {
-                DiffLayout::Unified => {
-                    for (line_index, line) in hunk.lines.iter().enumerate() {
-                        mount_line(ui, strings, hunk_index, line_index, line, disabled, actions)?;
+            if cfg.shows_hunk() {
+                let actions_row = Stack::row(0.0)
+                    .gap_step(SpacingStep::Xs)
+                    .align(AlignSpec::Center)
+                    .shrink(0.0);
+                ui.with_child("hunk-actions", actions_row, |ui| {
+                    if cfg.allow_accept {
+                        let label = cfg
+                            .accept_label
+                            .map(str::to_owned)
+                            .unwrap_or_else(|| hunk_label(&strings.diff_accept_hunk, hunk_index));
+                        let btn = ui.child(
+                            "accept",
+                            action_button(
+                                Button::new(label)
+                                    .kind(ButtonKind::Subtle)
+                                    .size(ControlSize::Small)
+                                    .disabled(disabled),
+                            ),
+                        )?;
+                        action_targets.push((btn, DiffActionTarget::HunkAccept(hunk_index)));
                     }
-                }
-                DiffLayout::Split => {
-                    let mut row = NodeStyle::default();
-                    {
-                        let style = Arc::make_mut(&mut row.layout);
-                        style.direction = Some(FlexDirection::Row);
-                        style.gap = Some(LengthSpec::Px(8.0));
+                    if cfg.allow_reject {
+                        let label = cfg
+                            .reject_label
+                            .map(str::to_owned)
+                            .unwrap_or_else(|| hunk_label(&strings.diff_reject_hunk, hunk_index));
+                        let btn = ui.child(
+                            "reject",
+                            action_button(
+                                Button::new(label)
+                                    .kind(ButtonKind::Subtle)
+                                    .size(ControlSize::Small)
+                                    .disabled(disabled),
+                            ),
+                        )?;
+                        action_targets.push((btn, DiffActionTarget::HunkReject(hunk_index)));
                     }
-                    ui.with_child(
-                        "split",
-                        Stack::from_layout(row.layout.as_ref().clone()),
-                        |ui| {
-                            mount_split_column(
-                                ui, strings, hunk_index, hunk, disabled, actions, true,
-                            )?;
-                            mount_split_column(
-                                ui, strings, hunk_index, hunk, disabled, actions, false,
-                            )?;
-                            Ok(())
-                        },
+                    Ok(())
+                })?;
+            }
+            Ok(())
+        })?;
+        match layout {
+            DiffLayout::Unified => {
+                for (line_index, line) in hunk.lines.iter().enumerate() {
+                    mount_line(
+                        ui,
+                        strings,
+                        hunk_index,
+                        line_index,
+                        line,
+                        DiffLineNumbers::Both,
+                        disabled,
+                        cfg,
+                        cfg.shows_line(),
+                        action_targets,
                     )?;
                 }
             }
-            Ok(())
-        },
-    )?;
+            DiffLayout::Split => {
+                let split_row = Stack::bar(0.0)
+                    .gap_step(SpacingStep::Sm)
+                    .align(AlignSpec::Start)
+                    .min_width(LengthSpec::Px(0.0))
+                    .with_layout(|style| {
+                        style.allow_shrink = true;
+                        style.overflow_x = OverflowSpec::Hidden;
+                    });
+                ui.with_child("split", split_row, |ui| {
+                    mount_split_column(
+                        ui,
+                        strings,
+                        hunk_index,
+                        hunk,
+                        disabled,
+                        cfg,
+                        true,
+                        action_targets,
+                    )?;
+                    mount_split_column(
+                        ui,
+                        strings,
+                        hunk_index,
+                        hunk,
+                        disabled,
+                        cfg,
+                        false,
+                        action_targets,
+                    )?;
+                    Ok(())
+                })?;
+            }
+        }
+        Ok(())
+    })?;
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
 fn mount_split_column(
     ui: &mut crate::framework::AssemblyScope<'_>,
     strings: &nana_ui_core::FrameworkStrings,
     hunk_index: usize,
     hunk: &DiffHunk,
     disabled: bool,
-    review_actions: bool,
+    cfg: &DiffActionConfig<'_>,
     old_side: bool,
+    action_targets: &mut Vec<(Entity<Button>, DiffActionTarget)>,
 ) -> Result<(), FrameworkError> {
-    let mut column = NodeStyle::default();
-    {
-        let style = Arc::make_mut(&mut column.layout);
-        style.direction = Some(FlexDirection::Column);
+    let column = Stack::column(0.0).with_layout(|style| {
+        style.align_items = AlignSpec::Stretch;
+        // Zero basis with equal grow enforces a 50/50 split regardless of line lengths.
+        style.width = Some(LengthSpec::Px(0.0));
         style.flex_grow = Some(1.0);
+        style.flex_shrink = Some(1.0);
         style.min_width = Some(LengthSpec::Px(0.0));
-    }
-    ui.with_child(
-        if old_side { "old" } else { "new" },
-        Stack::from_layout(column.layout.as_ref().clone()),
-        |ui| {
-            for (line_index, line) in hunk.lines.iter().enumerate() {
-                let show = match line.kind {
-                    DiffLineKind::Context => true,
-                    DiffLineKind::Removed => old_side,
-                    DiffLineKind::Added => !old_side,
+        style.allow_shrink = true;
+        style.overflow_x = OverflowSpec::Hidden;
+    });
+    ui.with_child(if old_side { "old" } else { "new" }, column, |ui| {
+        for (line_index, line) in hunk.lines.iter().enumerate() {
+            let show = match line.kind {
+                DiffLineKind::Context => true,
+                DiffLineKind::Removed => old_side,
+                DiffLineKind::Added => !old_side,
+            };
+            if show {
+                let show_line_actions = cfg.shows_line()
+                    && match line.kind {
+                        DiffLineKind::Context => false,
+                        DiffLineKind::Removed => old_side,
+                        DiffLineKind::Added => !old_side,
+                    };
+                let line_numbers = if old_side {
+                    DiffLineNumbers::OldOnly
+                } else {
+                    DiffLineNumbers::NewOnly
                 };
-                if show {
-                    let actions = review_actions
-                        && match line.kind {
-                            DiffLineKind::Context => false,
-                            DiffLineKind::Removed => old_side,
-                            DiffLineKind::Added => !old_side,
-                        };
-                    mount_line(ui, strings, hunk_index, line_index, line, disabled, actions)?;
-                } else if matches!(line.kind, DiffLineKind::Added | DiffLineKind::Removed) {
-                    ui.child(
-                        format!("pad-{line_index}"),
-                        Text::new(" ").style(line_style(line.kind)),
-                    )?;
+                mount_line(
+                    ui,
+                    strings,
+                    hunk_index,
+                    line_index,
+                    line,
+                    line_numbers,
+                    disabled,
+                    cfg,
+                    show_line_actions,
+                    action_targets,
+                )?;
+            } else if matches!(line.kind, DiffLineKind::Added | DiffLineKind::Removed) {
+                let mut pad_style = split_spacer_style();
+                {
+                    let style = Arc::make_mut(&mut pad_style.layout);
+                    style.width = Some(LengthSpec::Fill);
+                    style.min_width = Some(LengthSpec::Px(0.0));
+                    style.min_height = Some(LengthSpec::Px(20.0));
                 }
+                ui.child(format!("pad-{line_index}"), Text::new(" ").style(pad_style))?;
             }
-            Ok(())
-        },
-    )?;
+        }
+        Ok(())
+    })?;
     Ok(())
 }
 
+#[derive(Clone, Copy)]
+enum DiffLineNumbers {
+    Both,
+    OldOnly,
+    NewOnly,
+}
+
+#[allow(clippy::too_many_arguments)]
 fn mount_line(
     ui: &mut crate::framework::AssemblyScope<'_>,
     strings: &nana_ui_core::FrameworkStrings,
     hunk_index: usize,
     line_index: usize,
     line: &DiffLine,
+    line_numbers: DiffLineNumbers,
     disabled: bool,
+    cfg: &DiffActionConfig<'_>,
     show_actions: bool,
+    action_targets: &mut Vec<(Entity<Button>, DiffActionTarget)>,
 ) -> Result<(), FrameworkError> {
     let mut row = line_style(line.kind);
     {
@@ -538,6 +729,10 @@ fn mount_line(
         style.direction = Some(FlexDirection::Row);
         style.align_items = AlignSpec::Center;
         style.gap = Some(LengthSpec::Px(8.0));
+        style.width = Some(LengthSpec::Fill);
+        style.min_width = Some(LengthSpec::Px(0.0));
+        style.allow_shrink = true;
+        style.overflow_x = OverflowSpec::Hidden;
         style.min_height = Some(LengthSpec::Px(20.0));
     }
     ui.with_child(
@@ -546,38 +741,69 @@ fn mount_line(
         |ui| {
             let old = line.old_number.map(|n| n.to_string()).unwrap_or_default();
             let new = line.new_number.map(|n| n.to_string()).unwrap_or_default();
-            ui.child("old-no", Text::new(old).style(muted_text()))?;
-            ui.child("new-no", Text::new(new).style(muted_text()))?;
+            match line_numbers {
+                DiffLineNumbers::Both => {
+                    ui.child("old-no", Text::new(old).style(fixed_muted_text()))?;
+                    ui.child("new-no", Text::new(new).style(fixed_muted_text()))?;
+                }
+                DiffLineNumbers::OldOnly => {
+                    ui.child("old-no", Text::new(old).style(fixed_muted_text()))?;
+                }
+                DiffLineNumbers::NewOnly => {
+                    ui.child("new-no", Text::new(new).style(fixed_muted_text()))?;
+                }
+            }
             let marker = match line.kind {
                 DiffLineKind::Added => "+",
                 DiffLineKind::Removed => "-",
                 DiffLineKind::Context => " ",
             };
-            ui.child("mark", Text::new(marker))?;
-            ui.child("text", Text::new(line.text.as_ref()))?;
+            let mut mark = Text::new(marker);
+            Arc::make_mut(&mut mark.style.layout).flex_shrink = Some(0.0);
+            ui.child("mark", mark)?;
+            let mut text_view = Text::new(line.text.as_ref()).truncating();
+            {
+                let layout = Arc::make_mut(&mut text_view.style.layout);
+                layout.flex_grow = Some(1.0);
+                layout.flex_shrink = Some(1.0);
+                layout.min_width = Some(LengthSpec::Px(0.0));
+                layout.allow_shrink = true;
+                layout.overflow_x = OverflowSpec::Hidden;
+            }
+            ui.child("text", text_view)?;
             if show_actions && !matches!(line.kind, DiffLineKind::Context) {
-                ui.child(
-                    "line-accept",
-                    Button::new(line_label(
-                        &strings.diff_accept_line,
-                        hunk_index,
-                        line_index,
-                    ))
-                    .kind(ButtonKind::Text)
-                    .size(ControlSize::Small)
-                    .disabled(disabled),
-                )?;
-                ui.child(
-                    "line-reject",
-                    Button::new(line_label(
-                        &strings.diff_reject_line,
-                        hunk_index,
-                        line_index,
-                    ))
-                    .kind(ButtonKind::Text)
-                    .size(ControlSize::Small)
-                    .disabled(disabled),
-                )?;
+                if cfg.allow_accept {
+                    let label = cfg.accept_label.map(str::to_owned).unwrap_or_else(|| {
+                        line_label(&strings.diff_accept_line, hunk_index, line_index)
+                    });
+                    let btn = ui.child(
+                        "line-accept",
+                        action_button(
+                            Button::new(label)
+                                .kind(ButtonKind::Text)
+                                .size(ControlSize::Small)
+                                .disabled(disabled),
+                        ),
+                    )?;
+                    action_targets
+                        .push((btn, DiffActionTarget::LineAccept(hunk_index, line_index)));
+                }
+                if cfg.allow_reject {
+                    let label = cfg.reject_label.map(str::to_owned).unwrap_or_else(|| {
+                        line_label(&strings.diff_reject_line, hunk_index, line_index)
+                    });
+                    let btn = ui.child(
+                        "line-reject",
+                        action_button(
+                            Button::new(label)
+                                .kind(ButtonKind::Text)
+                                .size(ControlSize::Small)
+                                .disabled(disabled),
+                        ),
+                    )?;
+                    action_targets
+                        .push((btn, DiffActionTarget::LineReject(hunk_index, line_index)));
+                }
             }
             Ok(())
         },
@@ -585,11 +811,16 @@ fn mount_line(
     Ok(())
 }
 
-/// A hunk's review button keeps the width its label gives it at the start
-/// of the hunk, which as a block stretches the lines across its width.
-fn hunk_action(mut button: Button) -> Button {
-    Arc::make_mut(&mut button.style.layout).align_self = Some(AlignSpec::Start);
+fn action_button(mut button: Button) -> Button {
+    let layout = Arc::make_mut(&mut button.style.layout);
+    layout.flex_shrink = Some(0.0);
     button
+}
+
+fn fixed_muted_text() -> NodeStyle {
+    let mut style = muted_text();
+    Arc::make_mut(&mut style.layout).flex_shrink = Some(0.0);
+    style
 }
 
 fn line_style(kind: DiffLineKind) -> NodeStyle {
@@ -602,6 +833,13 @@ fn line_style(kind: DiffLineKind) -> NodeStyle {
         ),
         DiffLineKind::Context => NodeStyle::default(),
     }
+}
+
+fn split_spacer_style() -> NodeStyle {
+    NodeStyle::default().surface_mix(nana_ui_core::SemanticColorMix::alpha(
+        SemanticColorRole::Muted,
+        0.06,
+    ))
 }
 
 fn muted_text() -> NodeStyle {
@@ -633,10 +871,10 @@ mod tests {
 
     /// A hunk and the columns of a split hunk are blocks: every line row,
     /// its highlight with it, fills the hunk (or its column) and the hunk
-    /// fills the body, while a review button stays as wide as its label at
-    /// the hunk's start.
+    /// fills the body, while hunk review buttons sit horizontally and
+    /// right-aligned on the hunk header row.
     #[test]
-    fn line_rows_fill_the_hunk_and_review_buttons_keep_their_width() {
+    fn line_rows_fill_the_hunk_and_hunk_actions_are_horizontal_right_aligned() {
         for layout in [DiffLayout::Unified, DiffLayout::Split] {
             let mut context = AppContext::new();
             let diff = context
@@ -647,25 +885,37 @@ mod tests {
                 .layout_document(document(), LayoutViewport::new(480.0, 240.0))
                 .unwrap();
             let world = context.world();
-            let accept =
+            let accept_id =
                 find_labeled_button(&context, diff.stable_id(), "接受块0").expect("hunk accept");
-            let hunk = world.parent_id(accept).expect("the hunk");
-            let body_content = world.parent_id(hunk).expect("the body");
-            let (accept, hunk, body_content) = (
-                world.layout_box(accept).unwrap(),
-                world.layout_box(hunk).unwrap(),
-                world.layout_box(body_content).unwrap(),
+            let reject_id =
+                find_labeled_button(&context, diff.stable_id(), "拒绝块0").expect("hunk reject");
+            let actions_id = world.parent_id(accept_id).expect("hunk-actions row");
+            assert_eq!(world.parent_id(reject_id), Some(actions_id));
+            let header_row_id = world.parent_id(actions_id).expect("header-row");
+            let hunk_id = world.parent_id(header_row_id).expect("the hunk");
+            let body_content_id = world.parent_id(hunk_id).expect("the body");
+            let (accept, reject, header_row, hunk, body_content) = (
+                world.layout_box(accept_id).unwrap(),
+                world.layout_box(reject_id).unwrap(),
+                world.layout_box(header_row_id).unwrap(),
+                world.layout_box(hunk_id).unwrap(),
+                world.layout_box(body_content_id).unwrap(),
             );
-            let inset = 8.0;
+            let inset = nana_ui_core::space::MD;
             assert!(
                 (hunk.width - body_content.width).abs() < 0.01,
                 "{layout:?}: the hunk {hunk:?} fills the body {body_content:?}"
             );
             assert!(
-                (accept.x - hunk.x - inset).abs() < 0.01
+                (accept.y - reject.y).abs() < 0.01 && reject.x > accept.x,
+                "{layout:?}: hunk actions {accept:?} and {reject:?} must be laid out horizontally"
+            );
+            assert!(
+                (reject.right() - header_row.right()).abs() < 0.01
+                    && accept.x > header_row.x
                     && accept.width < hunk.width / 2.0
                     && accept.width > 0.0,
-                "{layout:?}: the review button {accept:?} keeps its width in {hunk:?}"
+                "{layout:?}: hunk actions must be right-aligned in header row {header_row:?}"
             );
             for label in ["接受行0.1", "接受行0.2"] {
                 let button =
@@ -761,5 +1011,157 @@ mod tests {
                 .is_some()),
             "an added line keeps its success wash"
         );
+    }
+
+    #[test]
+    fn hunk_only_mode_and_reject_only_config_work_in_unified_and_split() {
+        let hunks = Arc::from([
+            DiffHunk::new(
+                "@@ -1,2 +1,2 @@",
+                vec![
+                    DiffLine::removed(
+                        1,
+                        "    let very_long_left_side_identifier = calculate_something_very_long_here(alpha, beta, gamma);",
+                    ),
+                    DiffLine::added(1, "    let x = 2;"),
+                ],
+            ),
+            DiffHunk::new(
+                "@@ -10,1 +10,1 @@",
+                vec![DiffLine::added(10, "    let second_hunk = true;")],
+            ),
+        ]);
+
+        for layout in [DiffLayout::Unified, DiffLayout::Split] {
+            let mut context = AppContext::new();
+            let diff = context
+                .create_component(
+                    document(),
+                    DiffView::new(Arc::clone(&hunks))
+                        .layout(layout)
+                        .review_actions(DiffReviewActions::HunkOnly)
+                        .allow_accept(false)
+                        .allow_reject(true)
+                        .reject_label("Discard"),
+                )
+                .unwrap();
+            assert!(context.assemble_diff_view(diff).unwrap());
+            context
+                .layout_document(document(), LayoutViewport::new(420.0, 280.0))
+                .unwrap();
+
+            assert!(find_labeled_button(&context, diff.stable_id(), "接受块0").is_none());
+            assert!(find_labeled_button(&context, diff.stable_id(), "拒绝块0").is_none());
+            assert!(find_labeled_button(&context, diff.stable_id(), "接受行0.0").is_none());
+            assert!(find_labeled_button(&context, diff.stable_id(), "拒绝行0.0").is_none());
+
+            let mut discards = Vec::new();
+            let mut stack = vec![diff.stable_id()];
+            while let Some(id) = stack.pop() {
+                if let Some(node) = context.world().node(id) {
+                    stack.extend(node.children.iter().rev().copied());
+                }
+                if context.world().text(id) == Some("Discard") {
+                    discards.push(id);
+                }
+            }
+            assert_eq!(
+                discards.len(),
+                2,
+                "{layout:?}: expected one Discard button per hunk"
+            );
+
+            let events = Arc::new(Mutex::new(Vec::new()));
+            let log = Arc::clone(&events);
+            context
+                .on(diff, move |_, event: &DiffEvent, _| {
+                    log.lock().unwrap().push(event.clone());
+                })
+                .unwrap();
+            assert!(context.activate_node(discards[1]).unwrap());
+            assert_eq!(
+                *events.lock().unwrap(),
+                vec![DiffEvent::HunkRejected { hunk: 1 }],
+                "{layout:?}: second hunk Discard must emit HunkRejected {{ hunk: 1 }}"
+            );
+
+            if layout == DiffLayout::Split {
+                let world = context.world();
+                let left_text = find_labeled_button(
+                    &context,
+                    diff.stable_id(),
+                    "    let very_long_left_side_identifier = calculate_something_very_long_here(alpha, beta, gamma);",
+                )
+                .expect("left text");
+                let left_row = world.parent_id(left_text).unwrap();
+                let left_col = world.parent_id(left_row).unwrap();
+                let split_row = world.parent_id(left_col).unwrap();
+                let split_children = &world.node(split_row).unwrap().children;
+                assert_eq!(split_children.len(), 2);
+                let right_col = split_children[1];
+                let left_box = world.layout_box(left_col).unwrap();
+                let right_box = world.layout_box(right_col).unwrap();
+                let split_box = world.layout_box(split_row).unwrap();
+                assert!(
+                    (left_box.width - right_box.width).abs() < 0.5,
+                    "split columns must be 50/50 even with asymmetric long lines: left={left_box:?} right={right_box:?}"
+                );
+                assert!(
+                    left_box.right() <= right_box.x + 0.01,
+                    "left column {left_box:?} must not overlap right column {right_box:?}"
+                );
+                assert!(
+                    right_box.right() <= split_box.right() + 0.01,
+                    "right column {right_box:?} must fit inside split row {split_box:?}"
+                );
+                let left_style = world.node_style(left_col).unwrap();
+                assert_eq!(left_style.layout.min_width, Some(LengthSpec::Px(0.0)));
+                assert!(left_style.layout.allow_shrink);
+                assert_eq!(left_style.layout.overflow_x, OverflowSpec::Hidden);
+
+                let hunk_id = world.parent_id(split_row).unwrap();
+                let hunk_box = world.layout_box(hunk_id).unwrap();
+                let header_row_id = world.node(hunk_id).unwrap().children[0];
+                let header_row_box = world.layout_box(header_row_id).unwrap();
+                assert!(
+                    header_row_box.height <= 48.0,
+                    "split hunk header row must stay compact, got {header_row_box:?}"
+                );
+                assert!(
+                    split_box.bottom() <= hunk_box.bottom() + 0.01,
+                    "split row {split_box:?} must not overflow hunk {hunk_box:?}"
+                );
+                let left_row_children = &world.node(left_row).unwrap().children;
+                assert_eq!(
+                    left_row_children.len(),
+                    3,
+                    "left split line must render single line-number column + mark + text"
+                );
+                assert_eq!(world.text(left_row_children[0]), Some("1"));
+                assert_eq!(world.text(left_row_children[1]), Some("-"));
+                let right_children = &world.node(right_col).unwrap().children;
+                let right_pad_id = right_children[0];
+                assert_eq!(world.text(right_pad_id), Some(" "));
+                assert_eq!(
+                    world
+                        .node_style(right_pad_id)
+                        .and_then(|s| s.interaction.base.background_mix),
+                    Some(nana_ui_core::SemanticColorMix::alpha(
+                        SemanticColorRole::Muted,
+                        0.06,
+                    )),
+                    "opposite-side split spacer must use neutral muted tint, not diff red/green"
+                );
+                let right_added_id = right_children[1];
+                let right_added_children = &world.node(right_added_id).unwrap().children;
+                assert_eq!(
+                    right_added_children.len(),
+                    3,
+                    "right split line must render single line-number column + mark + text"
+                );
+                assert_eq!(world.text(right_added_children[0]), Some("1"));
+                assert_eq!(world.text(right_added_children[1]), Some("+"));
+            }
+        }
     }
 }

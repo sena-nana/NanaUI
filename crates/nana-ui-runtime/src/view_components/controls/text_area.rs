@@ -405,7 +405,8 @@ impl TextArea {
                     .map(|digit| measure.width(&digit.to_string(), label_size, None))
                     .fold(0.0, f32::max)
             };
-            let gutter = 18.0 + digits as f32 * digit_width + 4.0;
+            let gutter_gap = world.node_theme(id).spacing().sm;
+            let gutter = 18.0 + digits as f32 * digit_width + gutter_gap;
             let named = effective_style
                 .control_padding_x
                 .map(|padding| padding.resolve(world.theme_metrics()))

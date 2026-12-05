@@ -17,6 +17,45 @@ impl UiWorld {
         self.invalidation.geometry_frame.set(previous);
         geometry
     }
+
+    pub(crate) fn local_text_overlay_panels(
+        &self,
+        id: StableNodeId,
+    ) -> Option<[Option<LayoutBox>; 3]> {
+        let visual = self.widget_visual_as::<crate::TextInputVisual>(id)?;
+        let style = self.painted_style(id)?;
+        let previous = self.invalidation.geometry_frame.replace(Some(id));
+        let geometry = visual.geometry_for(self, id, &style);
+        self.invalidation.geometry_frame.set(previous);
+        geometry.map(|geometry| {
+            [
+                geometry.completion_popup.map(|popup| popup.panel),
+                geometry.hover_popup.map(|popup| popup.panel),
+                geometry.signature_popup.map(|popup| popup.panel),
+            ]
+        })
+    }
+
+    fn text_overlay_viewport(&self, id: StableNodeId, fallback: LayoutBox) -> LayoutBox {
+        let document = self.node(id).map(|node| node.document);
+        document
+            .and_then(|document| self.invalidation.document_viewports.get(&document).copied())
+            .and_then(|viewport| {
+                let [x, y] = if self.invalidation.geometry_frame.get() == Some(id) {
+                    let [ox, oy] = self.layout_origin_in(id, None)?;
+                    [-ox, -oy]
+                } else {
+                    [0.0, 0.0]
+                };
+                Some(LayoutBox {
+                    x,
+                    y,
+                    width: viewport.width,
+                    height: viewport.height,
+                })
+            })
+            .unwrap_or(fallback)
+    }
 }
 
 impl crate::TextInputVisual {
@@ -37,6 +76,22 @@ impl crate::TextInputVisual {
         bounds: LayoutBox,
         padding: nana_ui_core::PaddingSpec,
         border: f32,
+    ) -> crate::WidgetPaintOutput {
+        Self::paint_with_geometry_with_gutter_gap(
+            geometry,
+            bounds,
+            padding,
+            border,
+            nana_ui_core::space::SM,
+        )
+    }
+
+    fn paint_with_geometry_with_gutter_gap(
+        geometry: &crate::TextInputGeometry,
+        bounds: LayoutBox,
+        padding: nana_ui_core::PaddingSpec,
+        border: f32,
+        gutter_gap: f32,
     ) -> crate::WidgetPaintOutput {
         use crate::{
             ComponentTextRegion, TEXT_ATOM_ICONS_NS, TEXT_ATOM_LABELS_NS,
@@ -320,13 +375,15 @@ impl crate::TextInputVisual {
 
         if !geometry.line_labels.is_empty() {
             let gutter_width = padding.left;
-            if gutter_width > 4.0 {
+            let left_inset = 2.0;
+            let right_gap = gutter_gap.max(2.0);
+            if gutter_width > left_inset + right_gap {
                 for (label_index, label) in geometry.line_labels.iter().enumerate() {
                     let region = ComponentTextRegion {
                         bounds: LayoutBox {
-                            x: bounds.x + border + 2.0,
+                            x: bounds.x + border + left_inset,
                             y: label.y,
-                            width: (gutter_width - 4.0).max(0.0),
+                            width: (gutter_width - left_inset - right_gap).max(0.0),
                             height: label.height,
                         },
                         content: TextValue::from(label.number.to_string().as_str()),
@@ -772,6 +829,16 @@ impl crate::TextInputVisual {
             );
         }
 
+        if geometry.completion_popup.is_some()
+            || geometry.hover_popup.is_some()
+            || geometry.signature_popup.is_some()
+        {
+            out.floating_overlay = Some(crate::WidgetFloatingOverlay {
+                kind: crate::WidgetFloatingOverlayKind::EditorPopup,
+                overlay_mount: nana_ui_core::OverlayMount::NearestModal,
+                trigger_content: None,
+            });
+        }
         let push_overlay_panel = |out: &mut WidgetPaintOutput,
                                   slot: u64,
                                   rect: LayoutBox,
@@ -788,7 +855,7 @@ impl crate::TextInputVisual {
                         ..WidgetQuad::default()
                     }),
                 )
-                .with_parent_clips(),
+                .with_floating_overlay(),
             );
         };
         let push_overlay_text =
@@ -815,7 +882,7 @@ impl crate::TextInputVisual {
                             .with_overlay_chrome(),
                         ),
                     )
-                    .with_parent_clips(),
+                    .with_floating_overlay(),
                 );
             };
 
@@ -837,7 +904,7 @@ impl crate::TextInputVisual {
                             ..WidgetQuad::default()
                         }),
                     )
-                    .with_parent_clips(),
+                    .with_floating_overlay(),
                 );
             }
             for (index, row) in popup.rows.iter().enumerate() {
@@ -902,7 +969,7 @@ impl crate::TextInputVisual {
                             ..WidgetQuad::default()
                         }),
                     )
-                    .with_parent_clips(),
+                    .with_floating_overlay(),
                 );
             }
             push_overlay_text(
@@ -974,7 +1041,13 @@ impl crate::WidgetVisual for crate::TextInputVisual {
         }
         let padding = ctx.world.used_layout_padding(ctx.id);
         let border = ctx.source_style.layout.resolved_border_width();
-        Self::paint_with_geometry(&geometry, ctx.bounds, padding, border)
+        Self::paint_with_geometry_with_gutter_gap(
+            &geometry,
+            ctx.bounds,
+            padding,
+            border,
+            ctx.theme.spacing().sm,
+        )
     }
 }
 
@@ -1679,6 +1752,7 @@ impl UiWorld {
                         .filter(|state| !state.dismissed)
                         .zip(presentation.overlay_metrics.completion.as_ref())
                         .and_then(|(state, metrics)| {
+                            let overlay_viewport = self.text_overlay_viewport(id, bounds);
                             completion_popup_geometry(
                                 state,
                                 metrics,
@@ -1687,7 +1761,7 @@ impl UiWorld {
                                     line_top: line_y + presentation.caret_y,
                                     line_height,
                                 },
-                                bounds,
+                                overlay_viewport,
                                 size.text_size_in(self.node_theme(id).typography()),
                                 &style_model.palette,
                                 self.node_theme(id),
@@ -1704,6 +1778,7 @@ impl UiWorld {
                     .hover_anchor
                     .zip(self.nodes.text_hover_view(id))
                     .and_then(|((hover_x, hover_y), state)| {
+                        let overlay_viewport = self.text_overlay_viewport(id, bounds);
                         hover_popup_geometry(
                             state,
                             OverlayAnchor {
@@ -1711,7 +1786,7 @@ impl UiWorld {
                                 line_top: line_y + hover_y,
                                 line_height,
                             },
-                            bounds,
+                            overlay_viewport,
                             size.text_size_in(self.node_theme(id).typography()),
                             &style_model.palette,
                             self.node_theme(id),
@@ -1723,6 +1798,7 @@ impl UiWorld {
                 // IME 组合期不弹出（与 hover 同一打字态门）。
                 if multiline && !presentation.placeholder && presentation.preedit.is_none() {
                     self.nodes.text_signature(id).and_then(|help| {
+                        let overlay_viewport = self.text_overlay_viewport(id, bounds);
                         signature_popup_geometry(
                             help,
                             OverlayAnchor {
@@ -1730,7 +1806,7 @@ impl UiWorld {
                                 line_top: line_y + presentation.caret_y,
                                 line_height,
                             },
-                            bounds,
+                            overlay_viewport,
                             size.text_size_in(self.node_theme(id).typography()),
                             &style_model.palette,
                             self.node_theme(id),

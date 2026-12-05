@@ -243,6 +243,54 @@ mod hosted_textarea_tests {
     }
 
     #[test]
+    fn textarea_line_number_gutter_has_sm_separation_before_column_zero_text() {
+        let mut context = crate::AppContext::new();
+        let document = DocumentId::new(1).unwrap();
+        let area = context
+            .create_component(document, TextArea::new("# Heading").line_numbers(true))
+            .unwrap();
+        context
+            .layout_document(document, crate::LayoutViewport::new(320.0, 140.0))
+            .unwrap();
+        let work = context.take_system_work();
+        context.world_mut().resolve_styles(&work.style).unwrap();
+        context
+            .world_mut()
+            .shape_text(&work.text, &mut crate::MeasureTextShaper)
+            .unwrap();
+
+        let id = area.stable_id();
+        let geometry = context
+            .world()
+            .text_input_geometry(id)
+            .expect("TextArea geometry");
+        let paint = context
+            .world()
+            .widget_paint(id)
+            .expect("TextArea widget paint");
+        let label_op = paint
+            .ops
+            .iter()
+            .find_map(|op| match &op.op {
+                crate::WidgetPaintOp::Text(text)
+                    if op.slot == crate::widget_collection_slot(crate::TEXT_LINE_LABELS_NS, 0) =>
+                {
+                    Some(text)
+                }
+                _ => None,
+            })
+            .expect("line 1 label op");
+        let label_right = label_op.bounds.x + label_op.bounds.width;
+        let separation = geometry.text.bounds.x - label_right;
+        assert!(
+            (separation - nana_ui_core::space::SM).abs() < 0.01,
+            "expected SpacingStep::Sm ({}) separation between line label ({label_right}) and column-0 text ({}), got {separation}",
+            nana_ui_core::space::SM,
+            geometry.text.bounds.x
+        );
+    }
+
+    #[test]
     fn hosted_textarea_always_requests_the_highlight_presenter() {
         let editor = HostedTextarea::new("fn main() {}", "rs")
             .placeholder("fn main")

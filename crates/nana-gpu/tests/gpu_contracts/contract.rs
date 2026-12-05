@@ -928,3 +928,126 @@ fn a_frame_can_move_to_another_thread() {
     send::<nana_gpu::FrameContext>();
     send::<__framework::FrameUploadHandle>();
 }
+
+#[test]
+fn rgba8_texture_upload_validates_and_reuses_compatible_storage() {
+    let gpu = context();
+    let other = context();
+    let max = gpu.capabilities().max_texture_dimension_2d();
+    let pixels = [255u8; 4 * 2 * 4];
+
+    assert_eq!(
+        gpu.upload_rgba8_texture(Some("empty"), 0, 2, true, &pixels)
+            .unwrap_err(),
+        GpuError::InvalidExtent {
+            width: 0,
+            height: 2,
+            max,
+        }
+    );
+    assert_eq!(
+        gpu.create_rgba8_texture(
+            Some("bad-format"),
+            4,
+            2,
+            GpuTextureFormat::R8_UNORM,
+            &pixels,
+            16,
+        )
+        .unwrap_err(),
+        GpuError::UnsupportedFormat(GpuTextureFormat::R8_UNORM)
+    );
+    assert_eq!(
+        gpu.create_rgba8_texture(
+            Some("short-row"),
+            4,
+            2,
+            GpuTextureFormat::RGBA8_UNORM_SRGB,
+            &pixels,
+            12,
+        )
+        .unwrap_err(),
+        GpuError::RowTooShort {
+            needed: 16,
+            provided: 12,
+        }
+    );
+    assert_eq!(
+        gpu.upload_rgba8_texture(Some("short-data"), 4, 2, true, &pixels[..31])
+            .unwrap_err(),
+        GpuError::DataTooShort {
+            needed: 32,
+            provided: 31,
+        }
+    );
+
+    let uploaded = gpu
+        .upload_rgba8_texture(Some("preview"), 4, 2, true, &pixels)
+        .expect("4x2 rgba8 srgb");
+    assert_eq!(uploaded.size(), (4, 2));
+    assert_eq!(uploaded.format(), GpuTextureFormat::RGBA8_UNORM_SRGB);
+    assert_eq!(
+        uploaded.usage(),
+        GpuTextureUsages::SAMPLED | GpuTextureUsages::COPY_DST
+    );
+
+    // Same device, extent, and format reuses the existing GpuTexture in place.
+    let (reused, replaced) = gpu
+        .update_rgba8_texture(
+            Some(&uploaded),
+            Some("preview"),
+            4,
+            2,
+            GpuTextureFormat::RGBA8_UNORM_SRGB,
+            &pixels,
+            16,
+        )
+        .expect("in-place reuse");
+    assert!(!replaced);
+    assert!(reused.ptr_eq(&uploaded));
+
+    // Resize, format change, or device generation change allocates a replacement.
+    let (resized, replaced) = gpu
+        .update_rgba8_texture(
+            Some(&uploaded),
+            Some("preview"),
+            2,
+            2,
+            GpuTextureFormat::RGBA8_UNORM_SRGB,
+            &pixels[..16],
+            8,
+        )
+        .expect("resized allocation");
+    assert!(replaced);
+    assert!(!resized.ptr_eq(&uploaded));
+    assert_eq!(resized.size(), (2, 2));
+
+    let (reformatted, replaced) = gpu
+        .update_rgba8_texture(
+            Some(&uploaded),
+            Some("preview"),
+            4,
+            2,
+            GpuTextureFormat::RGBA8_UNORM,
+            &pixels,
+            16,
+        )
+        .expect("reformatted allocation");
+    assert!(replaced);
+    assert!(!reformatted.ptr_eq(&uploaded));
+    assert_eq!(reformatted.format(), GpuTextureFormat::RGBA8_UNORM);
+
+    let (rebuilt, replaced) = other
+        .update_rgba8_texture(
+            Some(&uploaded),
+            Some("preview"),
+            4,
+            2,
+            GpuTextureFormat::RGBA8_UNORM_SRGB,
+            &pixels,
+            16,
+        )
+        .expect("cross-device replacement");
+    assert!(replaced);
+    assert_eq!(rebuilt.generation(), other.generation());
+}

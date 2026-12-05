@@ -388,29 +388,6 @@ impl UiWorld {
         }
     }
 
-    /// A commit moved `root` under a parked parent. Parking a subtree takes
-    /// it out of the index; moving one into a parked branch must too.
-    pub(in crate::world) fn withdraw_parked_hits(&mut self, root: StableNodeId) {
-        let document = self.record(root).document;
-        if self
-            .hit_index
-            .hit_test_index
-            .get(&document)
-            .is_none_or(|index| !index.entries.contains_key(&root))
-        {
-            return;
-        }
-        let subtree = self.subtree_ids(root);
-        let index = self
-            .hit_index
-            .hit_test_index
-            .get_mut(&document)
-            .expect("checked above");
-        for id in subtree {
-            retain_hit_tree(index, id);
-        }
-    }
-
     /// A commit turned `id`'s own pointer interaction off. Not inherited, so
     /// only its entry is withdrawn.
     pub(in crate::world) fn withdraw_pointer_interaction(&mut self, id: StableNodeId) {

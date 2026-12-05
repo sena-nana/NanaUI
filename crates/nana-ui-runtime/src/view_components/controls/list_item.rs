@@ -88,6 +88,9 @@ pub struct ListItem {
     pub keep_tools: bool,
     /// Kept by the framework from the pointer and keyboard focus.
     pub tools_presence: RowToolsPresence,
+    /// Extra hidden tools child owned by a wrapper (e.g. `SidebarRow`) so a
+    /// yielded tools node is not mistaken for a custom body child.
+    pub(crate) ignored_trailing_tool: Option<StableNodeId>,
     /// Shown after the pointer rests on the row (not on its slots), like an
     /// [`IconButton`]'s. A [`Self::read_only`] row with one still takes the
     /// pointer for it, without a hover look, focus or activation; a disabled
@@ -361,6 +364,7 @@ impl crate::WidgetVisual for ListItemVisual {
         let mut out = crate::WidgetPaintOutput {
             aligns_child_icon_to_text: true,
             node_text_bounds,
+            child_text_suppression: crate::WidgetChildTextSuppression::Allow,
             ..crate::WidgetPaintOutput::default()
         };
         let meta_size = ctx.theme.typography().meta;
@@ -563,6 +567,7 @@ impl ListItem {
             tools_rest: RowToolsRest::Yield,
             keep_tools: false,
             tools_presence: RowToolsPresence::default(),
+            ignored_trailing_tool: None,
             tooltip: None,
             style: LIST_ITEM_DEFAULT_STYLE.clone(),
         }
@@ -889,6 +894,7 @@ impl ListItem {
         node.children.iter().copied().any(|child| {
             Some(child) != self.slots.leading
                 && Some(child) != self.slots.trailing
+                && Some(child) != self.ignored_trailing_tool
                 && !self.is_inline_atom(child)
                 && !is_list_item_internal(world, child)
         })

@@ -9,9 +9,9 @@ use std::path::{Path, PathBuf};
 use nana_gpu::__framework;
 use nana_ui::runtime::UiScene;
 use nana_ui::{
-    GpuContext, GpuTexture, GpuTextureDescriptor, GpuTextureFormat, GpuTextureUsages,
-    HostTextureRegistry, SceneGpuRendererRegistry, ScenePaintError, ScenePaintViewport,
-    SceneWgpuPainter,
+    GpuContext, GpuError, GpuTexture, GpuTextureDescriptor, GpuTextureFormat, GpuTextureUsages,
+    HostTextureBinding, HostTextureRegistry, HostTextureRgba8Format, SceneGpuRendererRegistry,
+    ScenePaintError, ScenePaintViewport, SceneWgpuPainter, TextureSlotName,
 };
 
 /// Physical pixel size for snapshot PNG encode and GPU readback.
@@ -231,6 +231,7 @@ pub const FORMAT: GpuTextureFormat = GpuTextureFormat::BGRA8_UNORM_SRGB;
 
 pub struct OffscreenSnapshots {
     /// The snapshot device. Upload host textures with
+    /// [`Self::upload_rgba8_texture`], [`HostTextureRegistry::upload_rgba8`], or
     /// [`GpuContext::create_texture`] / [`GpuContext::write_texture`].
     pub gpu: GpuContext,
     painter: SceneWgpuPainter,
@@ -328,6 +329,28 @@ impl OffscreenSnapshots {
     /// content — and cannot tell that from a genuine layout bug.
     pub fn default_gpu_renderers(&self) -> SceneGpuRendererRegistry {
         nana_ui::default_scene_gpu_renderers()
+    }
+
+    /// Upload or update a CPU-decoded RGBA8 image in `registry` on the snapshot device.
+    pub fn upload_rgba8_texture(
+        &self,
+        registry: &HostTextureRegistry,
+        slot: impl Into<TextureSlotName>,
+        width: u32,
+        height: u32,
+        format: HostTextureRgba8Format,
+        bytes: &[u8],
+    ) -> Result<HostTextureBinding, GpuError> {
+        registry.upload_rgba8(&self.gpu, slot, width, height, format, bytes)
+    }
+
+    /// Remove a host texture binding from `registry`.
+    pub fn remove_host_texture(
+        &self,
+        registry: &HostTextureRegistry,
+        slot: impl AsRef<str>,
+    ) -> Option<HostTextureBinding> {
+        registry.remove(slot)
     }
 
     pub fn paint(

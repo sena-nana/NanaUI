@@ -1,7 +1,8 @@
 //! Standard Rust application owner. Custom hosts may still implement
 //! `RuntimeProgram` directly; application business state stays in `State`.
 use crate::{
-    FrameDemand, HostTextureRegistry, RoutedInput, RuntimeProgram, RuntimeProgramContext,
+    FrameDemand, GpuContext, GpuError, HostTextureBinding, HostTextureRegistry,
+    HostTextureRgba8Format, RoutedInput, RuntimeProgram, RuntimeProgramContext,
     RuntimeProgramUpdate, SceneGpuRendererRegistry, SceneResourceProducerRegistry, ThemeAppearance,
 };
 use nana_ui_core::{CompiledTheme, builtin_theme_arc};
@@ -50,6 +51,26 @@ impl ApplicationWindow {
             max_frame_rate: None,
             output: None,
         }
+    }
+
+    /// Upload or update a tightly-packed CPU-decoded RGBA8 image on this window's
+    /// [`HostTextureRegistry`].
+    pub fn upload_rgba8_texture(
+        &self,
+        gpu: &GpuContext,
+        slot: impl Into<nana_ui_runtime::TextureSlotName>,
+        width: u32,
+        height: u32,
+        format: HostTextureRgba8Format,
+        bytes: &[u8],
+    ) -> Result<HostTextureBinding, GpuError> {
+        self.textures
+            .upload_rgba8(gpu, slot, width, height, format, bytes)
+    }
+
+    /// Remove a host texture binding from this window's [`HostTextureRegistry`].
+    pub fn remove_host_texture(&self, slot: impl AsRef<str>) -> Option<HostTextureBinding> {
+        self.textures.remove(slot)
     }
 }
 
@@ -242,6 +263,42 @@ pub trait ApplicationState: Sized + 'static {
 pub struct RuntimeApplication<State: ApplicationState> {
     pub state: State,
     pub windows: HashMap<WindowId, ApplicationWindow>,
+}
+
+impl<State: ApplicationState> RuntimeApplication<State> {
+    /// Returns the [`HostTextureRegistry`] for `id`, if that window is open.
+    pub fn host_textures_for(&self, id: WindowId) -> Option<HostTextureRegistry> {
+        self.windows.get(&id).map(|window| window.textures.clone())
+    }
+
+    /// Upload or update a CPU-decoded RGBA8 image on window `id`'s
+    /// [`HostTextureRegistry`]. Returns `Ok(None)` if window `id` is not open.
+    pub fn upload_rgba8_texture(
+        &self,
+        id: WindowId,
+        gpu: &GpuContext,
+        slot: impl Into<nana_ui_runtime::TextureSlotName>,
+        width: u32,
+        height: u32,
+        format: HostTextureRgba8Format,
+        bytes: &[u8],
+    ) -> Result<Option<HostTextureBinding>, GpuError> {
+        self.windows
+            .get(&id)
+            .map(|window| window.upload_rgba8_texture(gpu, slot, width, height, format, bytes))
+            .transpose()
+    }
+
+    /// Remove a host texture binding from window `id`'s [`HostTextureRegistry`].
+    pub fn remove_host_texture(
+        &self,
+        id: WindowId,
+        slot: impl AsRef<str>,
+    ) -> Option<HostTextureBinding> {
+        self.windows
+            .get(&id)
+            .and_then(|window| window.remove_host_texture(slot))
+    }
 }
 
 impl<State: ApplicationState> RuntimeProgram for RuntimeApplication<State> {

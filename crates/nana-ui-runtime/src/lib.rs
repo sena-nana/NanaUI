@@ -253,16 +253,16 @@ pub use components::{
     MountState, NodeStyle, RangeCaution, RangeValueThumb, ScrollMetrics, ScrollOffset,
     SelectMenuDrag, SelectMenuGeometry, SelectMenuRoom, SelectMenuScroll, SelectOptionData,
     SelectOptionGeometry, SemanticPaint, TextAffinity, TextAtomChip, TextAtomClosed, TextAtomSpan,
-    TextCodeFold, TextColorSwatchSpan, TextCompletion, TextCompletionEdit, TextCompletionPopup,
-    TextCompletionRow, TextCompletionSnapshot, TextContent, TextDiagnosticSeverity,
-    TextDiagnosticSpan, TextEditorRenderOptions, TextFoldGeometry, TextFoldGutter,
-    TextGitGutterGeometry, TextGitMark, TextGitMarkKind, TextHit, TextHorizontalAlignment,
-    TextHover, TextHoverPopup, TextInlay, TextInputCharacterCounter, TextInputGeometry,
-    TextInputScroll, TextInputState, TextInputSuffix, TextInputView, TextInputVisual,
-    TextMatchMarker, TextMatchSpan, TextMetrics, TextMinimapGeometry, TextSelection,
-    TextShapeConstraints, TextShaper, TextShaping, TextSignatureHelp, TextSignaturePopup,
-    TextSnippet, TextStickyLineGeometry, TextValue, TextVerticalAlignment, TextWhitespaceKind,
-    TooltipVisual,
+    TextCodeFold, TextColorSwatchSpan, TextCompletion, TextCompletionAccepted, TextCompletionEdit,
+    TextCompletionPopup, TextCompletionRow, TextCompletionSnapshot, TextContent,
+    TextDiagnosticSeverity, TextDiagnosticSpan, TextEditorRenderOptions, TextFoldGeometry,
+    TextFoldGutter, TextGitGutterGeometry, TextGitMark, TextGitMarkKind, TextHit,
+    TextHorizontalAlignment, TextHover, TextHoverPopup, TextInlay, TextInputCharacterCounter,
+    TextInputGeometry, TextInputScroll, TextInputState, TextInputSuffix, TextInputView,
+    TextInputVisual, TextMatchMarker, TextMatchSpan, TextMetrics, TextMinimapGeometry,
+    TextSelection, TextShapeConstraints, TextShaper, TextShaping, TextSignatureHelp,
+    TextSignaturePopup, TextSnippet, TextStickyLineGeometry, TextValue, TextVerticalAlignment,
+    TextWhitespaceKind, TooltipVisual,
 };
 pub use curve_field::{
     CurveChanged, CurveDragState, CurveDragging, CurveField, CurveInput, CurvePoint,
@@ -284,7 +284,9 @@ pub use data_table::{
 };
 pub use date_picker::{DateChanged, DateCursorMoved, DatePicker, DatePickerSlots};
 #[cfg(feature = "diff-view")]
-pub use diff_view::{DiffEvent, DiffHunk, DiffLayout, DiffLine, DiffLineKind, DiffView};
+pub use diff_view::{
+    DiffEvent, DiffHunk, DiffLayout, DiffLine, DiffLineKind, DiffReviewActions, DiffView,
+};
 #[cfg(feature = "dock")]
 pub use dock::{
     DOCK_DIVIDER_HIT_SIZE, DOCK_SPLIT_KEYBOARD_STEP, Dock, DockAxis, DockBoundsPersist,

@@ -224,8 +224,8 @@ pub use frame_binding::{FrameBinding, MediaFrame, MediaSampleOutcome, MediaTimes
 pub use geometry::{LogicalPoint, LogicalRect, PhysicalRect, RegionRect, WorkspaceGeometry};
 #[cfg(feature = "gpu")]
 pub use gpu_texture::{
-    HostTexture, HostTextureAlphaMode, HostTextureBinding, HostTextureRegistry, TextureSlot,
-    TextureSubscription,
+    HostTexture, HostTextureAlphaMode, HostTextureBinding, HostTextureRegistry,
+    HostTextureRgba8Format, TextureSlot, TextureSubscription,
 };
 #[cfg(feature = "gpu")]
 pub use gpu_view::RenderSlot;

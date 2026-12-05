@@ -6,7 +6,10 @@ use std::{
     },
 };
 
-use nana_gpu::{__framework, DeviceGeneration, GpuTexture};
+use nana_gpu::{
+    __framework, DeviceGeneration, GpuContext, GpuError, GpuTexture, GpuTextureFormat,
+    GpuTextureRegion, GpuTextureUsages,
+};
 use wgpu;
 
 use crate::geometry::PhysicalRect;
@@ -258,6 +261,49 @@ impl HostTexture {
     fn same_handle(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.state, &other.state)
     }
+
+    pub(crate) fn gpu_texture(&self) -> GpuTexture {
+        self.state
+            .texture
+            .state
+            .read()
+            .expect("versioned resource lock")
+            .resource
+            .texture
+            .clone()
+    }
+
+    pub(crate) fn has_retained_lifetime(&self) -> bool {
+        let state = self
+            .state
+            .texture
+            .state
+            .read()
+            .expect("versioned resource lock");
+        state.resource.lifetime.is_some() || state.resource.provenance.is_some()
+    }
+}
+
+/// Pixel colour and alpha encoding of CPU-decoded RGBA8 bytes uploaded to a
+/// [`HostTexture`] slot.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub enum HostTextureRgba8Format {
+    /// sRGB-encoded RGB with straight (unpremultiplied) alpha — the standard
+    /// output of PNG / JPEG / WebP decoders.
+    ///
+    /// When every pixel is opaque (`alpha == 255`), the bytes upload directly
+    /// to `RGBA8_UNORM_SRGB` with [`HostTextureAlphaMode::Opaque`]. When any
+    /// pixel has `alpha < 255`, RGB is linearized and premultiplied by alpha
+    /// into `RGBA8_UNORM` with [`HostTextureAlphaMode::Premultiplied`] so
+    /// translucent edges never bleed unpremultiplied RGB.
+    #[default]
+    SrgbStraight,
+    /// sRGB-encoded RGB whose alpha channel is ignored (treated as opaque).
+    /// Uploads directly to `RGBA8_UNORM_SRGB` with [`HostTextureAlphaMode::Opaque`].
+    SrgbOpaque,
+    /// Linear-light RGB already premultiplied by alpha.
+    /// Uploads directly to `RGBA8_UNORM` with [`HostTextureAlphaMode::Premultiplied`].
+    LinearPremultiplied,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -476,6 +522,41 @@ impl TextureSlot {
     }
     pub fn remove(&self) -> Option<HostTextureBinding> {
         self.registry.remove(&self.name)
+    }
+
+    /// Upload or update a tightly-packed CPU-decoded RGBA8 image in this slot.
+    pub fn upload_rgba8(
+        &self,
+        gpu: &GpuContext,
+        width: u32,
+        height: u32,
+        format: HostTextureRgba8Format,
+        bytes: &[u8],
+    ) -> Result<HostTextureBinding, GpuError> {
+        self.registry
+            .upload_rgba8(gpu, self.name.clone(), width, height, format, bytes)
+    }
+
+    /// Upload or update a CPU-decoded RGBA8 image with an explicit row stride in
+    /// bytes in this slot.
+    pub fn upload_rgba8_with_stride(
+        &self,
+        gpu: &GpuContext,
+        width: u32,
+        height: u32,
+        bytes_per_row: u32,
+        format: HostTextureRgba8Format,
+        bytes: &[u8],
+    ) -> Result<HostTextureBinding, GpuError> {
+        self.registry.upload_rgba8_with_stride(
+            gpu,
+            self.name.clone(),
+            width,
+            height,
+            bytes_per_row,
+            format,
+            bytes,
+        )
     }
 }
 
@@ -882,6 +963,246 @@ impl HostTextureRegistry {
     pub fn is_empty(&self) -> bool {
         self.len() == 0
     }
+
+    /// Upload or update a tightly-packed CPU-decoded RGBA8 image (`width * height * 4`
+    /// bytes) under `slot`.
+    ///
+    /// Safe to call from background decode threads as well as the UI thread;
+    /// observers are notified on registration or in-place update so windows
+    /// sampling `slot` redraw automatically.
+    pub fn upload_rgba8(
+        &self,
+        gpu: &GpuContext,
+        slot: impl Into<TextureSlotName>,
+        width: u32,
+        height: u32,
+        format: HostTextureRgba8Format,
+        bytes: &[u8],
+    ) -> Result<HostTextureBinding, GpuError> {
+        let max = gpu.capabilities().max_texture_dimension_2d();
+        if width == 0 || height == 0 || width > max || height > max {
+            return Err(GpuError::InvalidExtent { width, height, max });
+        }
+        let bytes_per_row =
+            width
+                .checked_mul(4)
+                .ok_or(GpuError::InvalidExtent { width, height, max })?;
+        self.upload_rgba8_with_stride(gpu, slot, width, height, bytes_per_row, format, bytes)
+    }
+
+    /// Upload or update a CPU-decoded RGBA8 image with an explicit row stride in
+    /// bytes under `slot`.
+    ///
+    /// When `slot` already holds a non-retained [`HostTexture`] on `gpu`'s
+    /// device with matching dimensions, pixel format, and usages, pixels are
+    /// written into the existing texture in place and the slot is invalidated.
+    /// Otherwise a new texture is allocated on `gpu` and registered under `slot`.
+    pub fn upload_rgba8_with_stride(
+        &self,
+        gpu: &GpuContext,
+        slot: impl Into<TextureSlotName>,
+        width: u32,
+        height: u32,
+        bytes_per_row: u32,
+        format: HostTextureRgba8Format,
+        bytes: &[u8],
+    ) -> Result<HostTextureBinding, GpuError> {
+        let (gpu_format, alpha_mode, upload_bytes, upload_stride) =
+            prepare_rgba8_upload(gpu, width, height, bytes_per_row, format, bytes)?;
+        let slot = slot.into();
+        let candidate = {
+            let bindings = self.bindings.read().expect("host texture registry");
+            bindings.active.get(&slot).and_then(|entry| {
+                let binding = &entry.binding;
+                if binding.width == width
+                    && binding.height == height
+                    && binding.alpha_mode == alpha_mode
+                    && !binding.texture.has_retained_lifetime()
+                {
+                    let gpu_tex = binding.texture.gpu_texture();
+                    if gpu_tex.generation() == gpu.generation()
+                        && gpu_tex.size() == (width, height)
+                        && gpu_tex.format() == gpu_format
+                        && gpu_tex
+                            .usage()
+                            .contains(GpuTextureUsages::SAMPLED | GpuTextureUsages::COPY_DST)
+                    {
+                        return Some((
+                            binding.texture.clone(),
+                            binding.texture.generation(),
+                            gpu_tex,
+                        ));
+                    }
+                }
+                None
+            })
+        };
+        if let Some((candidate_host, candidate_gen, candidate_gpu_tex)) = candidate {
+            gpu.write_texture(
+                &candidate_gpu_tex,
+                GpuTextureRegion::full(width, height),
+                &upload_bytes,
+                upload_stride,
+            )?;
+            let mut bindings = self.bindings.write().expect("host texture registry");
+            if let Some(entry) = bindings.active.get_mut(&slot)
+                && entry.binding.texture.same_handle(&candidate_host)
+                && entry.binding.texture.generation() == candidate_gen
+                && !entry.binding.texture.has_retained_lifetime()
+            {
+                let version = entry.binding.texture.invalidate();
+                entry.generation = entry.binding.texture.generation();
+                entry.version = version;
+                entry.note_invalidate();
+                let binding = entry.binding.clone();
+                self.revision.fetch_add(1, Ordering::AcqRel);
+                drop(bindings);
+                self.notify(slot.as_str());
+                return Ok(binding);
+            }
+        }
+        let texture = gpu.create_rgba8_texture(
+            Some(slot.as_str()),
+            width,
+            height,
+            gpu_format,
+            &upload_bytes,
+            upload_stride,
+        )?;
+        Ok(self.register(slot, HostTexture::new(&texture), width, height, alpha_mode))
+    }
+}
+
+fn prepare_rgba8_upload<'a>(
+    gpu: &GpuContext,
+    width: u32,
+    height: u32,
+    bytes_per_row: u32,
+    format: HostTextureRgba8Format,
+    bytes: &'a [u8],
+) -> Result<
+    (
+        GpuTextureFormat,
+        HostTextureAlphaMode,
+        std::borrow::Cow<'a, [u8]>,
+        u32,
+    ),
+    GpuError,
+> {
+    let max = gpu.capabilities().max_texture_dimension_2d();
+    if width == 0 || height == 0 || width > max || height > max {
+        return Err(GpuError::InvalidExtent { width, height, max });
+    }
+    let row_bytes = width.checked_mul(4).ok_or(GpuError::RegionOutOfBounds)?;
+    if bytes_per_row < row_bytes {
+        return Err(GpuError::RowTooShort {
+            needed: row_bytes,
+            provided: bytes_per_row,
+        });
+    }
+    let needed = (bytes_per_row as usize)
+        .checked_mul(height as usize - 1)
+        .and_then(|rows| rows.checked_add(row_bytes as usize))
+        .ok_or(GpuError::RegionOutOfBounds)?;
+    if bytes.len() < needed {
+        return Err(GpuError::DataTooShort {
+            needed,
+            provided: bytes.len(),
+        });
+    }
+    match format {
+        HostTextureRgba8Format::SrgbOpaque => Ok((
+            GpuTextureFormat::RGBA8_UNORM_SRGB,
+            HostTextureAlphaMode::Opaque,
+            std::borrow::Cow::Borrowed(bytes),
+            bytes_per_row,
+        )),
+        HostTextureRgba8Format::LinearPremultiplied => Ok((
+            GpuTextureFormat::RGBA8_UNORM,
+            HostTextureAlphaMode::Premultiplied,
+            std::borrow::Cow::Borrowed(bytes),
+            bytes_per_row,
+        )),
+        HostTextureRgba8Format::SrgbStraight => {
+            if rgba8_rows_all_opaque(width, height, bytes_per_row, bytes) {
+                Ok((
+                    GpuTextureFormat::RGBA8_UNORM_SRGB,
+                    HostTextureAlphaMode::Opaque,
+                    std::borrow::Cow::Borrowed(bytes),
+                    bytes_per_row,
+                ))
+            } else {
+                let premul = premultiply_srgb_straight_rgba8(width, height, bytes_per_row, bytes);
+                Ok((
+                    GpuTextureFormat::RGBA8_UNORM,
+                    HostTextureAlphaMode::Premultiplied,
+                    std::borrow::Cow::Owned(premul),
+                    row_bytes,
+                ))
+            }
+        }
+    }
+}
+
+fn rgba8_rows_all_opaque(width: u32, height: u32, bytes_per_row: u32, bytes: &[u8]) -> bool {
+    let row_bytes = width as usize * 4;
+    let stride = bytes_per_row as usize;
+    for y in 0..height as usize {
+        let row = &bytes[y * stride..y * stride + row_bytes];
+        let (chunks, _) = row.as_chunks::<4>();
+        if chunks.iter().any(|px| px[3] != 255) {
+            return false;
+        }
+    }
+    true
+}
+
+fn srgb_u8_to_linear(value: u8) -> f32 {
+    static LUT: std::sync::OnceLock<[f32; 256]> = std::sync::OnceLock::new();
+    let table = LUT.get_or_init(|| {
+        std::array::from_fn(|i| {
+            let u = i as f32 / 255.0;
+            if u <= 0.04045 {
+                u / 12.92
+            } else {
+                ((u + 0.055) / 1.055).powf(2.4)
+            }
+        })
+    });
+    table[value as usize]
+}
+
+fn premultiply_srgb_straight_rgba8(
+    width: u32,
+    height: u32,
+    bytes_per_row: u32,
+    bytes: &[u8],
+) -> Vec<u8> {
+    let row_bytes = width as usize * 4;
+    let stride = bytes_per_row as usize;
+    let mut out = Vec::with_capacity(row_bytes * height as usize);
+    for y in 0..height as usize {
+        let row = &bytes[y * stride..y * stride + row_bytes];
+        let (chunks, _) = row.as_chunks::<4>();
+        for &[r, g, b, a] in chunks {
+            if a == 0 {
+                out.extend_from_slice(&[0, 0, 0, 0]);
+            } else {
+                let alpha = f32::from(a) / 255.0;
+                let pr = (srgb_u8_to_linear(r) * alpha * 255.0)
+                    .round()
+                    .clamp(0.0, 255.0) as u8;
+                let pg = (srgb_u8_to_linear(g) * alpha * 255.0)
+                    .round()
+                    .clamp(0.0, 255.0) as u8;
+                let pb = (srgb_u8_to_linear(b) * alpha * 255.0)
+                    .round()
+                    .clamp(0.0, 255.0) as u8;
+                out.extend_from_slice(&[pr, pg, pb, a]);
+            }
+        }
+    }
+    out
 }
 
 fn next_host_texture_instance_id() -> u64 {
@@ -898,7 +1219,10 @@ fn next_host_texture_instance_id() -> u64 {
 mod tests {
     use std::{sync::Arc, thread};
 
-    use super::{HostTexture, HostTextureAlphaMode, HostTextureRegistry, VersionedResource};
+    use super::{
+        HostTexture, HostTextureAlphaMode, HostTextureRegistry, HostTextureRgba8Format,
+        VersionedResource,
+    };
     use crate::geometry::PhysicalRect;
 
     #[test]
@@ -1081,5 +1405,148 @@ mod tests {
 
     fn test_device() -> (wgpu::Device, wgpu::Queue) {
         crate::test_gpu::device()
+    }
+
+    #[test]
+    fn host_texture_registry_rgba8_upload_reuses_and_notifies_across_threads() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let gpu = crate::test_gpu::context();
+        let registry = HostTextureRegistry::new();
+        let notifications = Arc::new(AtomicUsize::new(0));
+        let notified = Arc::clone(&notifications);
+        let _sub = registry.subscribe(move |slot| {
+            if slot == "browser-preview" {
+                notified.fetch_add(1, Ordering::Relaxed);
+            }
+        });
+
+        // Opaque straight-sRGB pixels stay on RGBA8_UNORM_SRGB + Opaque without conversion.
+        let opaque = [255, 0, 0, 255, 0, 255, 0, 255];
+        let first = registry
+            .upload_rgba8(
+                &gpu,
+                "browser-preview",
+                2,
+                1,
+                HostTextureRgba8Format::SrgbStraight,
+                &opaque,
+            )
+            .expect("initial opaque upload");
+        assert_eq!(first.alpha_mode, HostTextureAlphaMode::Opaque);
+        assert_eq!(
+            first.texture.format(),
+            nana_gpu::GpuTextureFormat::RGBA8_UNORM_SRGB
+        );
+        assert_eq!(notifications.load(Ordering::Relaxed), 1);
+
+        // Background-thread same-size opaque update reuses the HostTexture handle in place.
+        let bg_gpu = gpu.clone();
+        let slot = registry.slot("browser-preview");
+        let second = std::thread::spawn(move || {
+            slot.upload_rgba8(
+                &bg_gpu,
+                2,
+                1,
+                HostTextureRgba8Format::SrgbStraight,
+                &[0, 0, 255, 255, 255, 255, 0, 255],
+            )
+            .expect("background in-place update")
+        })
+        .join()
+        .unwrap();
+        assert_eq!(second.texture.id(), first.texture.id());
+        assert_eq!(second.texture.version(), 1);
+        assert_eq!(notifications.load(Ordering::Relaxed), 2);
+
+        // Translucent straight-sRGB pixels linearize & premultiply into RGBA8_UNORM.
+        let translucent = [255, 0, 0, 128, 255, 0, 0, 0];
+        let third = registry
+            .upload_rgba8(
+                &gpu,
+                "browser-preview",
+                2,
+                1,
+                HostTextureRgba8Format::SrgbStraight,
+                &translucent,
+            )
+            .expect("translucent upload");
+        assert_eq!(third.alpha_mode, HostTextureAlphaMode::Premultiplied);
+        assert_eq!(
+            third.texture.format(),
+            nana_gpu::GpuTextureFormat::RGBA8_UNORM
+        );
+        assert_ne!(third.texture.id(), first.texture.id());
+        assert_eq!(notifications.load(Ordering::Relaxed), 3);
+
+        // Removing the slot clears the binding and notifies subscribers.
+        assert!(registry.remove("browser-preview").is_some());
+        assert!(registry.get("browser-preview").is_none());
+        assert_eq!(notifications.load(Ordering::Relaxed), 4);
+    }
+
+    #[cfg(feature = "hosted")]
+    #[test]
+    fn runtime_application_window_uploads_updates_and_removes_rgba8_slots() {
+        use crate::{ApplicationState, ApplicationWindow, RuntimeApplication};
+
+        struct DummyState;
+        impl ApplicationState for DummyState {
+            type Message = ();
+            type Error = String;
+            fn initialize(_: &crate::RuntimeProgramContext<()>) -> Result<Self, String> {
+                Ok(Self)
+            }
+            fn build(
+                &mut self,
+                _: &mut ApplicationWindow,
+                _: &crate::RuntimeProgramContext<()>,
+            ) -> Result<(), String> {
+                Ok(())
+            }
+        }
+
+        let gpu = crate::test_gpu::context();
+        let window_id = nana_ui_platform::WindowId::PRIMARY;
+        let window = ApplicationWindow::new();
+        let binding = window
+            .upload_rgba8_texture(
+                &gpu,
+                "preview",
+                2,
+                2,
+                HostTextureRgba8Format::SrgbOpaque,
+                &[128u8; 16],
+            )
+            .expect("window upload");
+        assert_eq!(binding.width, 2);
+        assert_eq!(binding.height, 2);
+        assert_eq!(binding.alpha_mode, HostTextureAlphaMode::Opaque);
+
+        let app = RuntimeApplication {
+            state: DummyState,
+            windows: std::collections::HashMap::from([(window_id, window)]),
+        };
+        let updated = app
+            .upload_rgba8_texture(
+                window_id,
+                &gpu,
+                "preview",
+                2,
+                2,
+                HostTextureRgba8Format::SrgbOpaque,
+                &[200u8; 16],
+            )
+            .expect("app update")
+            .expect("primary window open");
+        assert_eq!(updated.texture.id(), binding.texture.id());
+        assert_eq!(updated.texture.version(), 1);
+
+        assert!(app.remove_host_texture(window_id, "preview").is_some());
+        assert!(
+            app.host_textures_for(window_id)
+                .expect("primary registry")
+                .is_empty()
+        );
     }
 }

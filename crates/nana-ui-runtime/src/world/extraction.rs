@@ -1006,24 +1006,50 @@ impl UiWorld {
         let Some(overlay) = paint.floating_overlay.as_ref() else {
             return true;
         };
-        if overlay.kind != crate::WidgetFloatingOverlayKind::AttachedPopup {
-            return true;
+        match overlay.kind {
+            crate::WidgetFloatingOverlayKind::TriggeredSurface => true,
+            crate::WidgetFloatingOverlayKind::AttachedPopup => {
+                let Some(surface) = paint
+                    .ops
+                    .iter()
+                    .find_map(|tagged| {
+                        (tagged.slot == crate::SELECT_MENU_SURFACE_SLOT).then_some(&tagged.op)
+                    })
+                    .and_then(|op| match op {
+                        crate::WidgetPaintOp::Quad(quad) => Some(quad.rect),
+                        _ => None,
+                    })
+                else {
+                    return false;
+                };
+                self.local_select_menu_surface(id)
+                    .is_some_and(|current| same_box(current, surface))
+            }
+            crate::WidgetFloatingOverlayKind::EditorPopup => {
+                let panel = |slot: u64| {
+                    paint
+                        .ops
+                        .iter()
+                        .find_map(|tagged| (tagged.slot == slot).then_some(&tagged.op))
+                        .and_then(|op| match op {
+                            crate::WidgetPaintOp::Quad(quad) => Some(quad.rect),
+                            _ => None,
+                        })
+                };
+                let held_panels = [panel(90), panel(120), panel(140)];
+                let Some(current_panels) = self.local_text_overlay_panels(id) else {
+                    return false;
+                };
+                held_panels
+                    .into_iter()
+                    .zip(current_panels)
+                    .all(|(a, b)| match (a, b) {
+                        (None, None) => true,
+                        (Some(a), Some(b)) => same_box(a, b),
+                        _ => false,
+                    })
+            }
         }
-        let Some(surface) = paint
-            .ops
-            .iter()
-            .find_map(|tagged| {
-                (tagged.slot == crate::SELECT_MENU_SURFACE_SLOT).then_some(&tagged.op)
-            })
-            .and_then(|op| match op {
-                crate::WidgetPaintOp::Quad(quad) => Some(quad.rect),
-                _ => None,
-            })
-        else {
-            return false;
-        };
-        self.local_select_menu_surface(id)
-            .is_some_and(|current| same_box(current, surface))
     }
 
     fn only_moved_since(&self, id: StableNodeId, epoch: u32) -> bool {

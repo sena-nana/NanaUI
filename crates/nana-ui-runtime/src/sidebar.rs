@@ -594,7 +594,11 @@ impl SidebarRow {
         ListItemSlots {
             leading: self.slots.leading,
             content: self.slots.content,
-            trailing: self.visible_tools().or(self.slots.trailing),
+            trailing: if self.slots.trailing.is_some() {
+                self.visible_tools().or(self.slots.trailing)
+            } else {
+                self.tools
+            },
         }
     }
 
@@ -687,6 +691,14 @@ impl ComponentView for SidebarRow {
             .size(self.size)
             .selected(self.selected())
             .disabled(self.disabled());
+        if self.tools.is_some() && self.slots.trailing.is_none() {
+            item.trailing_tools = true;
+            item.tools_rest = self.tools_rest;
+            item.keep_tools = self.keep_tools;
+            item.tools_presence = self.tools_presence;
+        } else {
+            item.ignored_trailing_tool = self.tools;
+        }
         item.style = self.effective_style();
         item.project(id, world, mutations);
         self.project_tools_layout(world, mutations);
