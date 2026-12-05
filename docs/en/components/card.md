@@ -69,7 +69,7 @@ To keep the built-in card and layer decoration on top, call `cx.draw_default()` 
 
 ## Accessibility
 
-Without a title the node text is an empty string, and screen readers do not use the title as the name.
+Without a title the node text is an empty string, and screen readers do not use the title as the name. To name a card without rendering a visible title band, use `.accessible_name(...)` (defaults to `AccessibilityRole::Region`); use `.accessible_role(...)` to choose a specific role such as `AccessibilityRole::Group` or `AccessibilityRole::Region`.
 
 ## Properties
 
@@ -78,6 +78,8 @@ Without a title the node text is an empty string, and screen readers do not use 
 | `Card::new()` | — | Kind is `nana_ui::CardKind::Surface` |
 | `.title` | — | Writes the same title as `.label`. The title becomes the accessible name and reserves a title band above the content |
 | `.label` | — | Writes the same title as `.title` |
+| `.accessible_name` | `impl Into<Arc<str>>` | Accessible container name without rendering a visible title band; defaults the role to `Region` |
+| `.accessible_role` | `AccessibilityRole` | Explicit accessibility role override (for example `Group` or `Region`) |
 | `.kind` | `nana_ui::CardKind` | `Surface` and `Raised` use the surface color, with no border. `Outlined` draws only a border. `Flat` has no background and no border. `Selected` uses the selected background with a soft border. When the style already sets background, border, corner radius or padding, the kind does not override them |
 | `.padding` | — | Switches to the same physical padding on all four sides and clears the panel step |
 | `.height` | — | Fixes the height |
@@ -95,6 +97,23 @@ Without a title the node text is an empty string, and screen readers do not use 
 | Slot | Description |
 | --- | --- |
 | None | Real operations, such as open and delete, go into buttons among the children |
+
+## `SettingsCollapsibleCard` (controlled collapsible card)
+
+`SettingsCollapsibleCard::new(expanded)` provides a controlled collapsible surface (`widget(SettingsCollapsibleCard::new(expanded))`) whose expanded state stays host-owned and toggles via header pointer or keyboard activation:
+
+| Property / Slot | Type | Description |
+| --- | --- | --- |
+| `.expanded` | `bool` | Controlled expanded state; synced to body visibility and accessibility `expanded` / `selected` |
+| `.disabled` | `bool` | Disables header activation and focus |
+| `.header_chrome` | `CollapsibleHeaderChrome` | `Plain` (default, shares card surface and `Panel` padding) or `Band` (full-bleed `SemanticColorRole::Header` band with top radii and bottom hairline divider when expanded, full radii when collapsed, height following `size` density, and fill-height body support) |
+| `.disclosure_placement` | `DisclosurePlacement` | `Trailing` (default, chevron after summary/accessory) or `Leading` (chevron before summary) |
+| `.highlighted` | `bool` | Constant-footprint hairline border highlight (`SemanticColorRole::Accent` vs resting surface border) with zero layout shift |
+| `.accessible_name` | `Option<Arc<str>>` / `impl Into<Arc<str>>` | Accessible name synced to the container (`AccessibilityRole::Button`); an empty string clears it |
+| `.size` | `ControlSize` | Density tier for the disclosure chevron and `Band` header height (default `ControlSize::Small`) |
+| `.summary` / `.accessory` / `.details` | Slots | Always-visible header summary, optional header accessory control, and expanded-only body (body blocks pointer fallthrough so clicks inside `details` never toggle collapse) |
+
+Reactive `El<SettingsCollapsibleCard>` supports bindings on `.expanded`, `.disabled`, `.header_chrome`, `.disclosure_placement`, `.highlighted`, `.accessible_name`, and `.size`.
 
 ## See also
 

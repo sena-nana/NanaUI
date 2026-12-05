@@ -437,48 +437,76 @@ impl AppContext {
                 });
             }
         }
-        let selected_id = selected.map(Entity::stable_id);
+        let raw_selected_id = selected.map(Entity::stable_id);
         let (size, chrome, fill, wrap) = self.read(control, |control| {
             (control.size, control.chrome, control.fill, control.wrap)
         })?;
         let current = self.read(control, |control| {
             (
                 control.options.clone(),
+                control.visible_options.clone(),
                 control.selected,
                 control.focus_target,
             )
         })?;
-        let mut enabled = Vec::new();
+        let mut visible_ids = Vec::with_capacity(options.len());
+        let mut enabled = Vec::with_capacity(options.len());
         for entity in &options {
-            if !self.read(*entity, |option| option.disabled)? {
-                enabled.push(entity.id);
+            let (disabled, hidden) = self.read(*entity, |option| (option.disabled, option.is_hidden()))?;
+            if !hidden {
+                visible_ids.push(entity.id);
+                if !disabled {
+                    enabled.push(entity.id);
+                }
             }
         }
-        let focus_target = self
-            .world
-            .focused(control_node.document)
+        let visible_arc: Arc<[StableNodeId]> = Arc::from(visible_ids.as_slice());
+        let selected_id = raw_selected_id.filter(|id| visible_ids.contains(id));
+        let doc_focused = self.world.focused(control_node.document);
+        let focus_target = doc_focused
             .filter(|id| unique.contains(id) && enabled.contains(id))
             .or_else(|| {
                 selected_id
                     .filter(|id| enabled.contains(id))
                     .or_else(|| enabled.first().copied())
             });
+        let repair_focus = doc_focused.is_some_and(|focused| {
+            (unique.contains(&focused) || control_node.children.contains(&focused))
+                && !enabled.contains(&focused)
+        });
+        let vis_len = u32::try_from(visible_ids.len()).ok();
         let mut surface_stale = false;
         for entity in &options {
+            let vis_pos = visible_ids.iter().position(|id| *id == entity.id);
+            let expected_first = vis_pos == Some(0);
+            let expected_last = vis_pos.is_some_and(|i| i + 1 == visible_ids.len());
+            let expected_pos = vis_pos.and_then(|i| u32::try_from(i + 1).ok());
+            let expected_set = vis_pos.and(vis_len);
             if !self.read(*entity, |option| {
+                let expected_selected = if !option.is_hidden() || selected_id.is_some() {
+                    Some(entity.id) == selected_id
+                } else {
+                    option.selected
+                };
                 option.size == size
                     && option.chrome == chrome
                     && option.fill == fill
                     && option.wrap == (wrap && chrome == crate::SelectionChrome::Segmented)
-                    && option.selected == (Some(entity.id) == selected_id)
+                    && option.selected == expected_selected
+                    && option.track == Some(control.id)
+                    && option.first_in_group == expected_first
+                    && option.last_in_group == expected_last
+                    && option.position_in_set == expected_pos
+                    && option.set_size == expected_set
             })? {
                 surface_stale = true;
                 break;
             }
         }
-        if current == (option_ids.clone(), selected_id, focus_target)
+        if current == (option_ids.clone(), visible_arc.clone(), selected_id, focus_target)
             && control_node.children == option_ids
             && !surface_stale
+            && !repair_focus
         {
             return Ok(false);
         }
@@ -499,8 +527,15 @@ impl AppContext {
         let mut staged_options = Vec::new();
         for option in options {
             let mut next = self.read(option, Clone::clone)?;
-            next.selected = Some(option.id) == selected_id;
+            if !next.is_hidden() || selected_id.is_some() {
+                next.selected = Some(option.id) == selected_id;
+            }
             next.track = Some(control.id);
+            let vis_pos = visible_ids.iter().position(|id| *id == option.id);
+            next.first_in_group = vis_pos == Some(0);
+            next.last_in_group = vis_pos.is_some_and(|i| i + 1 == visible_ids.len());
+            next.position_in_set = vis_pos.and_then(|i| u32::try_from(i + 1).ok());
+            next.set_size = vis_pos.and(vis_len);
             next.synchronize_surface(size, chrome, fill);
             next.apply_wrap(wrap);
             next.project(option.id, &self.world, &mut mutations);
@@ -508,9 +543,13 @@ impl AppContext {
         }
         let mut next_control = self.read(control, Clone::clone)?;
         next_control.options = option_ids;
+        next_control.visible_options = visible_arc;
         next_control.selected = selected_id;
         next_control.focus_target = focus_target;
         next_control.project(control.id, &self.world, &mut mutations);
+        if repair_focus {
+            mutations.request_focus(control_node.document, focus_target);
+        }
         self.commit_mutations(mutations)?;
         for (id, option) in staged_options {
             self.install_view(id, option);
@@ -523,8 +562,8 @@ impl AppContext {
     /// `selected` flag is set as its selection. The view layer runs this
     /// after it builds a control and after a binding changes the control or
     /// one of its options (`TypeBehavior::slot_assembler`), so a view states
-    /// options and selection as data; a hidden option stays a child, and a
-    /// view disables it too. Returns whether anything changed.
+    /// options and selection as data; hidden options exit layout, hit-testing,
+    /// roving focus, and accessibility set counts automatically. Returns whether anything changed.
     pub fn assemble_segmented_control(
         &mut self,
         control: Entity<SegmentedControl>,
@@ -539,10 +578,10 @@ impl AppContext {
         let mut selected = None;
         for id in children {
             let option = Entity::<SegmentedOption>::from_stable_id(id);
-            let Ok(flag) = self.read(option, |option| option.selected) else {
+            let Ok((flag, hidden)) = self.read(option, |option| (option.selected, option.is_hidden())) else {
                 continue;
             };
-            if flag && selected.is_none() {
+            if flag && !hidden && selected.is_none() {
                 selected = Some(option);
             }
             options.push(option);
@@ -632,10 +671,10 @@ impl AppContext {
         let mut enabled = Vec::new();
         for id in &next_control.options {
             let is_enabled = if *id == option.id {
-                !disabled
+                !disabled && !next_option.is_hidden()
             } else {
-                !self.read(Entity::<SegmentedOption>::from_stable_id(*id), |option| {
-                    option.disabled
+                self.read(Entity::<SegmentedOption>::from_stable_id(*id), |option| {
+                    !option.disabled && !option.is_hidden()
                 })?
             };
             if is_enabled {
@@ -663,6 +702,39 @@ impl AppContext {
         self.commit_mutations(mutations)?;
         self.store.views.insert(option.id, Box::new(next_option));
         self.store.views.insert(control.id, Box::new(next_control));
+        Ok(true)
+    }
+
+    /// Show or hide one option, reconciling visible option geometry, dividers,
+    /// selection fallback, roving focus, and AccessKit set indices atomically.
+    pub fn set_segmented_option_visible(
+        &mut self,
+        control: Entity<SegmentedControl>,
+        option: Entity<SegmentedOption>,
+        visible: bool,
+    ) -> Result<bool, FrameworkError> {
+        let control_node = self
+            .world
+            .node(control.id)
+            .ok_or(FrameworkError::MissingView(control.id))?;
+        if !control_node.children.contains(&option.id) {
+            return Err(FrameworkError::InvalidComponentHierarchy {
+                parent: control.id,
+                child: option.id,
+            });
+        }
+        let changed = self.update_component(option, |opt, _| {
+            let currently_visible = !opt.is_hidden();
+            if currently_visible == visible {
+                return false;
+            }
+            Arc::make_mut(&mut opt.style.layout).hidden = !visible;
+            true
+        })?;
+        if !changed {
+            return Ok(false);
+        }
+        self.assemble_segmented_control(control)?;
         Ok(true)
     }
 
@@ -704,7 +776,7 @@ impl AppContext {
                 child: requested.id,
             });
         }
-        if self.read(requested, |option| option.disabled)? {
+        if self.read(requested, |option| option.disabled || option.is_hidden())? {
             return Ok(false);
         }
         let document = self.world.node(control.id).unwrap().document;
@@ -750,6 +822,15 @@ impl AppContext {
             .get(&parent)
             .is_some_and(|view| view.is::<SegmentedControl>())
         {
+            if self
+                .store
+                .views
+                .get(&target)
+                .and_then(|view| view.downcast_ref::<SegmentedOption>())
+                .is_none_or(|option| option.disabled || option.is_hidden())
+            {
+                return Ok(false);
+            }
             let control = Entity::<SegmentedControl>::from_stable_id(parent);
             let mut next = self.read(control, Clone::clone)?;
             let target_changed = next.focus_target != Some(target);
@@ -833,7 +914,7 @@ impl AppContext {
                         .views
                         .get(id)
                         .and_then(|view| view.downcast_ref::<SegmentedOption>())
-                        .is_some_and(|option| !option.disabled),
+                        .is_some_and(|option| !option.disabled && !option.is_hidden()),
                 )
             })
             .collect::<Vec<_>>();

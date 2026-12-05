@@ -2249,6 +2249,7 @@ fn area_layout_chrome_paints_every_frame_and_header() {
         header_background: SemanticColorRole::Surface,
         header_divider: true,
         header_height: Some(28.0),
+        collapsed_width: None,
     };
     context
         .mount_view(root.stable_id(), move || {
@@ -2777,6 +2778,361 @@ fn area_layout_resizes_splits_joins_maximizes_and_keeps_contents() {
         context.world().parent_id(outliner),
         Some(area(&context, "left").2)
     );
+}
+
+#[test]
+#[cfg(feature = "area-layout")]
+fn area_layout_capabilities_gate_hotzones_dividers_cursors_preview_and_actions() {
+    use crate::view::widget;
+    use crate::{
+        AreaAxis, AreaCapabilities, AreaChange, AreaLayout, AreaLayoutChanged, AreaLayoutModel,
+    };
+    use nana_ui_input::{InputPayload, PointerInput, PointerPhase};
+
+    static HEARD: Mutex<Vec<AreaChange>> = Mutex::new(Vec::new());
+    let mut context = AppContext::new();
+    let document = DocumentId::new(1).unwrap();
+    let root = context
+        .create_component(document, crate::Stack::fill_column(0.0))
+        .unwrap();
+    let mut model = AreaLayoutModel::single("left", "outliner");
+    assert!(model.split("left", AreaAxis::Horizontal, 0.25, "right"));
+    context
+        .mount_view(root.stable_id(), move || {
+            widget(
+                AreaLayout::new(model.clone())
+                    .min_size(40.0)
+                    .capabilities(AreaCapabilities::none()),
+            )
+            .on(|e: &AreaLayoutChanged| HEARD.lock().unwrap().push(e.change.clone()))
+            .children((
+                widget(crate::Text::new("outliner")).key("left"),
+                widget(crate::Text::new("viewport")).key("right"),
+            ))
+        })
+        .unwrap();
+    let layout = Entity::<AreaLayout>::from_stable_id(
+        context.world().node(root.stable_id()).unwrap().children[0],
+    );
+    let relayout = |context: &mut AppContext| {
+        context
+            .layout_document(document, crate::LayoutViewport::new(402.0, 300.0))
+            .unwrap();
+        context.rebuild_hit_test(document);
+    };
+    relayout(&mut context);
+    HEARD.lock().unwrap().clear();
+
+    let parts = context
+        .assembled_slot::<crate::area_layout::AreaParts>(layout.stable_id())
+        .cloned()
+        .unwrap();
+    let bar = parts
+        .nodes
+        .iter()
+        .find_map(|p| match p {
+            crate::area_layout::AreaPart::Split { bar, .. } => Some(*bar),
+            _ => None,
+        })
+        .unwrap();
+    let left_corners = parts
+        .nodes
+        .iter()
+        .find_map(|p| match p {
+            crate::area_layout::AreaPart::Area { id, corners, .. } if id == "left" => {
+                Some(*corners)
+            }
+            _ => None,
+        })
+        .unwrap();
+
+    // Corners are hidden & non-interactive; divider has no resize cursor & non-interactive.
+    for corner in left_corners {
+        let style = context.world().node_style(corner).unwrap();
+        assert_eq!(style.layout.display, Some(nana_ui_core::DisplaySpec::None));
+        assert_eq!(style.layout.cursor, None);
+        assert!(!context.world().interaction(corner).unwrap().pointer_events);
+    }
+    let bar_style = context.world().node_style(bar).unwrap();
+    assert_eq!(bar_style.layout.cursor, None);
+    assert!(!context.world().interaction(bar).unwrap().pointer_events);
+
+    // Pointer drags on divider & corner are ignored; no preview, no ratio change, no events.
+    let mut input = crate::HeadlessInput::bind(&mut context, document);
+    let mouse = |phase, (x, y): (f32, f32)| InputPayload::Pointer(PointerInput::mouse(phase, x, y));
+    let bar_box = context.world().component_layout_box(bar).unwrap();
+    let bar_center = (
+        bar_box.x + bar_box.width / 2.0,
+        bar_box.y + bar_box.height / 2.0,
+    );
+    input
+        .route(&mut context, mouse(PointerPhase::Down, bar_center))
+        .unwrap();
+    input
+        .route(&mut context, mouse(PointerPhase::Move, (220.0, bar_center.1)))
+        .unwrap();
+    input
+        .route(&mut context, mouse(PointerPhase::Up, (220.0, bar_center.1)))
+        .unwrap();
+    input
+        .route(&mut context, mouse(PointerPhase::Down, (4.0, 4.0)))
+        .unwrap();
+    input
+        .route(&mut context, mouse(PointerPhase::Move, (40.0, 40.0)))
+        .unwrap();
+    relayout(&mut context);
+    assert_eq!(
+        context
+            .world()
+            .node_style(parts.preview)
+            .unwrap()
+            .layout
+            .display,
+        Some(nana_ui_core::DisplaySpec::None)
+    );
+    input
+        .route(&mut context, mouse(PointerPhase::Up, (40.0, 40.0)))
+        .unwrap();
+
+    // Programmatic actions are also gated by capabilities.
+    assert_eq!(
+        context
+            .split_area(layout, "right", AreaAxis::Vertical, 0.5)
+            .unwrap(),
+        None
+    );
+    assert!(!context.join_areas(layout, "left", "right").unwrap());
+    context
+        .toggle_area_maximized(layout, Some("right"))
+        .unwrap();
+    assert_eq!(
+        context.read(layout, |l| l.model.maximized.clone()).unwrap(),
+        None
+    );
+    assert_eq!(context.read(layout, |l| l.model.leaves().len()).unwrap(), 2);
+    assert!(HEARD.lock().unwrap().is_empty());
+
+    // Enable join only: corner activates, split stays blocked, join into sibling succeeds!
+    context
+        .set_area_capabilities(layout, AreaCapabilities::none().join(true))
+        .unwrap();
+    relayout(&mut context);
+    assert!(
+        context
+            .world()
+            .interaction(left_corners[0])
+            .unwrap()
+            .pointer_events
+    );
+    assert_eq!(
+        context
+            .split_area(layout, "left", AreaAxis::Vertical, 0.5)
+            .unwrap(),
+        None
+    );
+    assert!(context.join_areas(layout, "left", "right").unwrap());
+    assert_eq!(
+        *HEARD.lock().unwrap(),
+        vec![AreaChange::Joined {
+            kept: "left".into(),
+            removed: "right".into()
+        }]
+    );
+}
+
+#[test]
+#[cfg(feature = "area-layout")]
+fn area_layout_collapse_updates_geometry_preserves_ratio_and_hides_content_from_hit_test_and_tab() {
+    use crate::view::widget;
+    use crate::{
+        AreaAxis, AreaChange, AreaChrome, AreaLayout, AreaLayoutChanged, AreaLayoutModel, Button,
+    };
+    use nana_ui_core::{RadiusTier, SemanticColorRole};
+    use nana_ui_input::{InputPayload, KeyInput, KeyState};
+
+    static HEARD: Mutex<Vec<AreaChange>> = Mutex::new(Vec::new());
+    let mut context = AppContext::new();
+    let document = DocumentId::new(1).unwrap();
+    let root = context
+        .create_component(document, crate::Stack::fill_column(0.0))
+        .unwrap();
+    // Horizontal(Vertical(outliner, layers), viewport)
+    let mut model = AreaLayoutModel::single("outliner", "outliner");
+    assert!(model.split("outliner", AreaAxis::Horizontal, 0.25, "viewport"));
+    model.set_editor("viewport", "viewport");
+    assert!(model.split("outliner", AreaAxis::Vertical, 0.5, "layers"));
+    model.set_editor("layers", "layers");
+
+    let chrome = AreaChrome {
+        frame_radius: RadiusTier::Sm,
+        header_background: SemanticColorRole::Header,
+        header_divider: true,
+        header_height: Some(28.0),
+        collapsed_width: Some(32.0),
+    };
+    context
+        .mount_view(root.stable_id(), move || {
+            widget(AreaLayout::new(model.clone()).gap(2.0).chrome(chrome))
+                .on(|e: &AreaLayoutChanged| HEARD.lock().unwrap().push(e.change.clone()))
+                .children((
+                    widget(Button::new("OutlinerHdr")).key("outliner:header"),
+                    widget(Button::new("OutlinerBtn")).key("outliner"),
+                    widget(Button::new("LayersBtn")).key("layers"),
+                    widget(Button::new("VpBtn")).key("viewport"),
+                ))
+        })
+        .unwrap();
+    let layout = Entity::<AreaLayout>::from_stable_id(
+        context.world().node(root.stable_id()).unwrap().children[0],
+    );
+    let relayout = |context: &mut AppContext| {
+        context
+            .layout_document(document, crate::LayoutViewport::new(802.0, 602.0))
+            .unwrap();
+        context.rebuild_hit_test(document);
+    };
+    relayout(&mut context);
+    HEARD.lock().unwrap().clear();
+
+    let keyed = |context: &AppContext, key: &str| {
+        context
+            .assembled_child(layout.stable_id(), key)
+            .expect("keyed child")
+    };
+    let area_frame = |context: &AppContext, id: &str| {
+        context
+            .assembled_slot::<crate::area_layout::AreaParts>(layout.stable_id())
+            .unwrap()
+            .nodes
+            .iter()
+            .find_map(|p| match p {
+                crate::area_layout::AreaPart::Area { id: a, frame, .. } if a == id => Some(*frame),
+                _ => None,
+            })
+            .unwrap()
+    };
+    let box_of = |context: &AppContext, id| context.world().component_layout_box(id).unwrap();
+
+    let expanded_outliner = box_of(&context, area_frame(&context, "outliner"));
+    let expanded_vp = box_of(&context, area_frame(&context, "viewport"));
+    assert_eq!(expanded_outliner.width, 200.0);
+    assert_eq!(expanded_outliner.height, 300.0);
+    assert_eq!(expanded_vp.width, 600.0);
+
+    let outliner_btn = keyed(&context, "outliner");
+    let outliner_hdr_btn = keyed(&context, "outliner:header");
+    let layers_btn = keyed(&context, "layers");
+    let vp_btn = keyed(&context, "viewport");
+
+    // Collapse "outliner" vertically -> 28px header height, layers gets remaining height; ratio kept.
+    assert!(context.set_area_collapsed(layout, "outliner", true).unwrap());
+    assert!(!context.set_area_collapsed(layout, "outliner", true).unwrap());
+    relayout(&mut context);
+    assert_eq!(
+        *HEARD.lock().unwrap(),
+        vec![AreaChange::Collapsed {
+            area: "outliner".into(),
+            collapsed: true
+        }]
+    );
+    let collapsed_outliner = box_of(&context, area_frame(&context, "outliner"));
+    let stretched_layers = box_of(&context, area_frame(&context, "layers"));
+    assert_eq!(collapsed_outliner.height, 28.0);
+    assert_eq!(collapsed_outliner.width, 200.0);
+    assert_eq!(stretched_layers.height, 572.0);
+
+    // Collapsed leaf content is omitted from hit-test, accessibility, and Tab focus traversal!
+    let outliner_btn_box = box_of(&context, outliner_btn);
+    let hit = context
+        .world()
+        .hit_test(document, outliner_btn_box.x + 2.0, outliner_btn_box.y + 2.0);
+    assert_ne!(hit, Some(outliner_btn));
+    let a11y_ids: Vec<_> = context
+        .world()
+        .project_accessibility(document)
+        .into_iter()
+        .map(|n| n.id)
+        .collect();
+    assert!(!a11y_ids.contains(&outliner_btn));
+    assert!(a11y_ids.contains(&outliner_hdr_btn));
+
+    context.focus_node(document, outliner_hdr_btn).unwrap();
+    let mut input = crate::HeadlessInput::bind(&mut context, document);
+    for state in [KeyState::Pressed, KeyState::Released] {
+        input
+            .route(
+                &mut context,
+                InputPayload::Key(KeyInput::named("Tab", "Tab", state, Default::default())),
+            )
+            .unwrap();
+    }
+    assert_ne!(context.world().focused(document), Some(outliner_btn));
+    assert_eq!(context.world().focused(document), Some(layers_btn));
+
+    // Collapse "layers" too -> whole left column subtree propagates collapse to Horizontal split (32px)!
+    assert!(
+        context
+            .set_area_collapsed(layout, "layers", true)
+            .unwrap()
+    );
+    relayout(&mut context);
+    assert_eq!(box_of(&context, area_frame(&context, "outliner")).width, 32.0);
+    assert_eq!(
+        box_of(&context, area_frame(&context, "layers")).width,
+        32.0
+    );
+    assert_eq!(
+        box_of(&context, area_frame(&context, "viewport")).width,
+        768.0
+    );
+
+    // Maximizing a collapsed area shows its content cleanly, and un-maximizing restores collapsed state.
+    context
+        .toggle_area_maximized(layout, Some("outliner"))
+        .unwrap();
+    relayout(&mut context);
+    assert_eq!(box_of(&context, area_frame(&context, "outliner")).width, 802.0);
+    assert!(
+        !context
+            .world()
+            .node_style(context.world().parent_id(outliner_btn).unwrap())
+            .unwrap()
+            .layout
+            .omits_box()
+    );
+    assert_eq!(
+        context
+            .world()
+            .hit_test(document, outliner_btn_box.x + 2.0, outliner_btn_box.y + 2.0),
+        Some(outliner_btn)
+    );
+    context.toggle_area_maximized(layout, None).unwrap();
+    relayout(&mut context);
+    assert_eq!(box_of(&context, area_frame(&context, "outliner")).width, 32.0);
+    assert!(
+        context
+            .world()
+            .node_style(context.world().parent_id(outliner_btn).unwrap())
+            .unwrap()
+            .layout
+            .omits_box()
+    );
+
+    // Expand both back -> exact original geometry restored!
+    assert!(context.set_area_collapsed(layout, "outliner", false).unwrap());
+    assert!(
+        context
+            .set_area_collapsed(layout, "layers", false)
+            .unwrap()
+    );
+    relayout(&mut context);
+    assert_eq!(box_of(&context, area_frame(&context, "outliner")), expanded_outliner);
+    assert_eq!(box_of(&context, area_frame(&context, "viewport")), expanded_vp);
+    let hit_after = context
+        .world()
+        .hit_test(document, outliner_btn_box.x + 2.0, outliner_btn_box.y + 2.0);
+    assert_eq!(hit_after, Some(outliner_btn));
+    assert!(vp_btn != outliner_btn);
 }
 
 #[test]
@@ -4089,6 +4445,8 @@ fn native_toggle_and_slider_state_share_events_visuals_and_accessibility() {
             size: nana_ui_core::ControlSize::Medium,
             ratio: 1.0,
             markers: Arc::from([]),
+            ticks: Arc::from([]),
+            indicator: None,
             invalid: false,
             rail: None,
             track_gradient: None,
@@ -10793,6 +11151,8 @@ fn component_size_kind_and_fallback_geometry_preserve_design_contracts() {
                 size,
                 ratio: 0.7,
                 markers: Arc::from([]),
+                ticks: Arc::from([]),
+                indicator: None,
                 invalid: false,
                 rail: None,
                 track_gradient: None,
@@ -10976,6 +11336,8 @@ fn range_field_can_hide_the_value_readout_and_still_expose_the_numeric_value() {
             size: nana_ui_core::ControlSize::Medium,
             ratio: 0.4,
             markers: Arc::from([]),
+            ticks: Arc::from([]),
+            indicator: None,
             invalid: false,
             rail: None,
             track_gradient: None,

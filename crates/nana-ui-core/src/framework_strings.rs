@@ -308,6 +308,11 @@ framework_strings! {
         en: "Automatic",
         ja: "自動"
     };
+    dynamic_form_about = "dynamic_form.about" => {
+        zh: "说明",
+        en: "About this section",
+        ja: "このセクションについて"
+    };
 
     command_palette_placeholder = "command_palette.placeholder" => {
         zh: "搜索操作",

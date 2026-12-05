@@ -6450,6 +6450,8 @@ fn default_range_geometry(bounds: LayoutBox, track_girth: f32) -> nana_ui_runtim
         track_girth,
         border_width: 1.0,
         thumb_ring: None,
+        indicator_color: None,
+        ticks: Arc::from([]),
         bounds: None,
         value_thumb: None,
     }
@@ -6549,6 +6551,8 @@ fn standard_control_visuals_expand_without_backend_tag_matching() {
         size: nana_ui_core::ControlSize::Medium,
         ratio: 0.25,
         markers: Arc::from([]),
+        ticks: Arc::from([]),
+        indicator: None,
         invalid: false,
         rail: None,
         track_gradient: None,
@@ -6614,6 +6618,8 @@ fn a_rail_range_draws_its_girth_and_shows_the_thumb_only_with_visible_focus() {
         size: nana_ui_core::ControlSize::Small,
         ratio: 0.5,
         markers: Arc::from([]),
+        ticks: Arc::from([]),
+        indicator: None,
         invalid: false,
         rail: Some(2.0),
         track_gradient: None,
@@ -6675,6 +6681,8 @@ fn a_ranges_caution_zone_repaints_the_rail_and_the_fill_past_where_it_begins() {
             size: nana_ui_core::ControlSize::Small,
             ratio,
             markers: Arc::from([0.1, 0.25]),
+            ticks: Arc::from([]),
+            indicator: None,
             invalid: false,
             rail: None,
             track_gradient: None,
@@ -6830,6 +6838,8 @@ fn a_gradient_range_paints_its_stops_and_rings_the_value() {
         size: nana_ui_core::ControlSize::Medium,
         ratio: 0.25,
         markers: Arc::from([]),
+        ticks: Arc::from([]),
+        indicator: None,
         invalid: false,
         rail: None,
         track_gradient: Some(Arc::clone(&stops)),
@@ -6975,6 +6985,9 @@ fn a_picture_xy_pad_strokes_its_frame_over_the_paint_and_rings_the_value() {
         border_width: 1.0,
         thumb_color: [0.2, 0.5, 0.9, 1.0],
         axis_color: [0.4, 0.4, 0.4, 1.0],
+        domain: nana_ui_runtime::XYPadDomain::Rect,
+        backdrop_paint: None,
+        markers: Vec::new(),
     };
     pad.widget_paint = Some(Arc::new(
         layout.to_widget_paint(&pad.style, &pad.source_style),
@@ -7706,6 +7719,8 @@ fn a_focused_range_adds_a_thumb_focus_ring_and_keeps_the_rail_untouched() {
             size: nana_ui_core::ControlSize::Medium,
             ratio: 0.5,
             markers: Arc::from([]),
+            ticks: Arc::from([]),
+            indicator: None,
             invalid: false,
             rail: None,
             track_gradient: None,
@@ -7793,6 +7808,8 @@ fn a_range_marker_paints_on_the_track_under_the_thumb() {
         size: nana_ui_core::ControlSize::Medium,
         ratio: 0.5,
         markers: Arc::from([0.25]),
+        ticks: Arc::from([]),
+        indicator: None,
         invalid: false,
         rail: None,
         track_gradient: None,
@@ -8003,6 +8020,8 @@ fn migrated_components_consume_runtime_subregion_geometry() {
         size: nana_ui_core::ControlSize::Medium,
         ratio: 0.25,
         markers: Arc::from([]),
+        ticks: Arc::from([]),
+        indicator: None,
         invalid: false,
         rail: None,
         track_gradient: None,
@@ -8058,6 +8077,8 @@ fn migrated_components_consume_runtime_subregion_geometry() {
         track_girth: 4.0,
         border_width: 1.0,
         thumb_ring: None,
+        indicator_color: None,
+        ticks: Arc::from([]),
         bounds: None,
         value_thumb: None,
     };
@@ -8488,6 +8509,7 @@ fn graph_canvas_high_slots_stay_in_paint_order_across_incremental_updates() {
                 background: [0.1, 0.1, 0.1, 1.0],
                 grid_color: [0.2, 0.2, 0.2, 0.5],
                 separator_color: [0.2, 0.2, 0.2, 1.0],
+                ..Default::default()
             }
             .to_widget_paint(layout, chrome_radii, &style),
         )
@@ -10679,6 +10701,7 @@ fn large_graph_primitive_families_do_not_overwrite_each_other() {
                 background: [0.1; 4],
                 grid_color: [0.2; 4],
                 separator_color: [0.3; 4],
+                ..Default::default()
             }
             .to_widget_paint(bounds, canvas.chrome_radii, &canvas.style),
         )

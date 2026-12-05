@@ -25,7 +25,10 @@ use std::sync::Arc;
 use super::controls::StyledComponent;
 use super::node::{El, IntoView, widget};
 use super::prop::{FieldWrite, IntoProp};
-use crate::{NodeStyle, SettingsCollapsibleCard, SettingsPage, SettingsRow};
+use crate::{
+    CollapsibleHeaderChrome, DisclosurePlacement, NodeStyle, SettingsCollapsibleCard, SettingsPage,
+    SettingsRow,
+};
 
 /// A row labelled `label`, laid out as the rows the framework assembles:
 /// its control goes under its copy once the row is narrower than they fit.
@@ -123,7 +126,87 @@ impl FieldWrite<SettingsRow, u32> for IndentField {
     }
 }
 
+impl StyledComponent for SettingsCollapsibleCard {
+    fn node_style(&self) -> &NodeStyle {
+        &self.style
+    }
+
+    fn node_style_mut(&mut self) -> &mut NodeStyle {
+        &mut self.style
+    }
+}
+
+/// Bindable fields of [`SettingsCollapsibleCard`].
+#[allow(non_camel_case_types)]
+#[doc(hidden)]
+pub mod settings_collapsible_card {
+    pub struct expanded;
+    pub struct disabled;
+    pub struct header_chrome;
+    pub struct disclosure_placement;
+    pub struct highlighted;
+    pub struct accessible_name;
+    pub struct size;
+}
+
+macro_rules! collapsible_card_fields {
+    ($($field:ident: $ty:ty),* $(,)?) => {
+        $(
+            impl FieldWrite<SettingsCollapsibleCard, $ty> for settings_collapsible_card::$field {
+                const FIELD: &'static str = concat!("SettingsCollapsibleCard.", stringify!($field));
+
+                fn write(target: &mut SettingsCollapsibleCard, value: $ty) {
+                    target.$field = value;
+                }
+
+                fn differs(target: &SettingsCollapsibleCard, value: &$ty) -> bool {
+                    target.$field != *value
+                }
+            }
+        )*
+
+        impl<K> El<SettingsCollapsibleCard, K> {
+            $(
+                #[track_caller]
+                pub fn $field(self, value: impl IntoProp<$ty>) -> Self {
+                    self.prop::<$ty, settings_collapsible_card::$field>(value)
+                }
+            )*
+        }
+    };
+}
+
+collapsible_card_fields! {
+    expanded: bool,
+    disabled: bool,
+    header_chrome: CollapsibleHeaderChrome,
+    disclosure_placement: DisclosurePlacement,
+    highlighted: bool,
+    size: nana_ui_core::ControlSize,
+}
+
+impl FieldWrite<SettingsCollapsibleCard, Option<Arc<str>>>
+    for settings_collapsible_card::accessible_name
+{
+    const FIELD: &'static str = "SettingsCollapsibleCard.accessible_name";
+
+    fn write(target: &mut SettingsCollapsibleCard, value: Option<Arc<str>>) {
+        target.accessible_name = value.filter(|name| !name.is_empty());
+    }
+
+    fn differs(target: &SettingsCollapsibleCard, value: &Option<Arc<str>>) -> bool {
+        let normalized = value.as_ref().filter(|name| !name.is_empty());
+        target.accessible_name.as_ref() != normalized
+    }
+}
+
 impl<K> El<SettingsCollapsibleCard, K> {
+    /// Accessible name synced to the container's AccessKit state.
+    #[track_caller]
+    pub fn accessible_name(self, value: impl IntoProp<Option<Arc<str>>>) -> Self {
+        self.prop::<Option<Arc<str>>, settings_collapsible_card::accessible_name>(value)
+    }
+
     /// What the card shows in its header, collapsed or not.
     pub fn summary(self, view: impl IntoView) -> Self {
         self.slot(view, SettingsCollapsibleCard::summary)

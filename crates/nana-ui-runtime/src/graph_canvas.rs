@@ -17,15 +17,17 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 use nana_ui_core::{
-    GRAPH_NODE_TITLE_HEIGHT, GRAPH_PORT_INSET, GraphCanvasId, GraphEndpoint, GraphModel,
-    GraphNodeId, GraphPoint, GraphPortId, GraphPortKind, GraphPortSide, GraphSelection, GraphSize,
-    GraphTargetDescriptor, GraphViewport, LengthSpec, OverflowSpec, PositionSpec,
-    SemanticColorRole, SemanticPalette, cubic_point, port_tangent,
+    GRAPH_NODE_TITLE_HEIGHT, GRAPH_PORT_INSET, GraphCanvasId, GraphEdgeGeometry, GraphEdgeMarker,
+    GraphEdgeRouting, GraphEdgeStroke, GraphEndpoint, GraphModel, GraphNodeId, GraphPoint,
+    GraphPortId, GraphPortKind, GraphPortSide, GraphSelection, GraphSize, GraphTargetDescriptor,
+    GraphViewport, LengthSpec, OpacityTokens, OverflowSpec, PositionSpec, SemanticColorRole,
+    SemanticPalette, port_tangent,
 };
 
 #[cfg(test)]
 use nana_ui_core::{GRAPH_MAX_ZOOM, GraphEdge, GraphNode, GraphPort};
 
+use crate::custom_paint::{PaintOp, PaintPath, PaintRecording, ResolvedPaint};
 use crate::view_components::project_common;
 use crate::{
     AccessibilityRole, AccessibilityState, AppContext, ComponentTextRegion, ComponentView,
@@ -158,6 +160,7 @@ pub struct GraphNodePaint {
     pub title_height: f32,
     pub selected: bool,
     pub hovered: bool,
+    pub accent: Option<SemanticColorRole>,
 }
 
 /// View-space port disc and label for Scene quads.
@@ -173,24 +176,61 @@ pub struct GraphPortPaint {
     pub hovered: bool,
 }
 
-/// View-space cubic Bézier for an edge or a live connection preview.
+/// View-space edge or live connection preview.
 #[derive(Debug, Clone, PartialEq)]
 pub struct GraphEdgePaint {
     pub curve: [GraphPoint; 4],
+    pub geometry: GraphEdgeGeometry,
+    pub routing: GraphEdgeRouting,
+    pub stroke: GraphEdgeStroke,
+    pub source_marker: GraphEdgeMarker,
+    pub target_marker: GraphEdgeMarker,
+    pub tone: Option<SemanticColorRole>,
     pub selected: bool,
     pub hovered: bool,
     pub connecting: bool,
     pub label: Option<Arc<str>>,
 }
 
-/// Resolved geometry and paint primitives for a [`GraphCanvas`] node.
+impl Default for GraphEdgePaint {
+    fn default() -> Self {
+        Self {
+            curve: [GraphPoint::ZERO; 4],
+            geometry: GraphEdgeGeometry::Bezier([GraphPoint::ZERO; 4]),
+            routing: GraphEdgeRouting::Bezier,
+            stroke: GraphEdgeStroke::Solid,
+            source_marker: GraphEdgeMarker::None,
+            target_marker: GraphEdgeMarker::None,
+            tone: None,
+            selected: false,
+            hovered: false,
+            connecting: false,
+            label: None,
+        }
+    }
+}
+
+/// Resolved endpoint marker primitive for a painted [`GraphEdge`].
 #[derive(Debug, Clone, PartialEq)]
+pub struct GraphEdgeMarkerPaint {
+    pub marker: GraphEdgeMarker,
+    pub anchor: [f32; 2],
+    /// Unit vector pointing toward the endpoint port along the incoming edge segment.
+    pub dir: [f32; 2],
+    pub color: [f32; 4],
+}
+
+/// Resolved geometry and paint primitives for a [`GraphCanvas`] node.
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct GraphCanvasLayout {
     pub nodes: Vec<(LayoutBox, ComponentTextRegion, [f32; 4], Option<[f32; 4]>)>,
+    pub node_accents: Vec<(LayoutBox, [f32; 4])>,
     pub separators: Vec<LayoutBox>,
     pub ports: Vec<(LayoutBox, [f32; 4], [f32; 4], f32)>,
     pub port_labels: Vec<(ComponentTextRegion, TextHorizontalAlignment)>,
     pub edges: Vec<(Vec<[f32; 2]>, [f32; 4])>,
+    pub edge_dashes: Vec<Option<Vec<f32>>>,
+    pub edge_markers: Vec<GraphEdgeMarkerPaint>,
     pub edge_labels: Vec<ComponentTextRegion>,
     pub grid: Vec<LayoutBox>,
     pub background: [f32; 4],
@@ -232,10 +272,97 @@ impl GraphCanvasLayout {
                 }),
             );
         }
+        let mut filled_marker_ops = Vec::new();
+        let mut arrow_marker_count = 0usize;
+        for marker in &self.edge_markers {
+            match marker.marker {
+                GraphEdgeMarker::None => {}
+                GraphEdgeMarker::Arrow => {
+                    let [ax, ay] = marker.anchor;
+                    let [ux, uy] = marker.dir;
+                    let [px, py] = [-uy, ux];
+                    let len = 7.0_f32;
+                    let half_w = 4.0_f32;
+                    let w1 = [ax - ux * len + px * half_w, ay - uy * len + py * half_w];
+                    let w2 = [ax - ux * len - px * half_w, ay - uy * len - py * half_w];
+                    out.push(
+                        graph_slot(1, self.edges.len() + arrow_marker_count),
+                        WidgetPaintOp::Stroke(WidgetStroke {
+                            points: vec![w1, [ax, ay], w2],
+                            width: 1.6,
+                            color: marker.color,
+                            cap: LineCap::Round,
+                            dash: None,
+                            snap_hairline: false,
+                        }),
+                    );
+                    arrow_marker_count += 1;
+                }
+                GraphEdgeMarker::FilledArrow
+                | GraphEdgeMarker::Diamond
+                | GraphEdgeMarker::Circle => {
+                    let ax = marker.anchor[0] - bounds.x;
+                    let ay = marker.anchor[1] - bounds.y;
+                    let [ux, uy] = marker.dir;
+                    let [px, py] = [-uy, ux];
+                    let mut path = PaintPath::new();
+                    match marker.marker {
+                        GraphEdgeMarker::FilledArrow => {
+                            let len = 8.0_f32;
+                            let half_w = 4.2_f32;
+                            path.move_to(ax, ay)
+                                .line_to(ax - ux * len + px * half_w, ay - uy * len + py * half_w)
+                                .line_to(ax - ux * len - px * half_w, ay - uy * len - py * half_w)
+                                .close();
+                        }
+                        GraphEdgeMarker::Diamond => {
+                            let len = 8.5_f32;
+                            let half_w = 4.0_f32;
+                            let cx = ax - ux * (len * 0.5);
+                            let cy = ay - uy * (len * 0.5);
+                            path.move_to(ax, ay)
+                                .line_to(cx + px * half_w, cy + py * half_w)
+                                .line_to(ax - ux * len, ay - uy * len)
+                                .line_to(cx - px * half_w, cy - py * half_w)
+                                .close();
+                        }
+                        GraphEdgeMarker::Circle => {
+                            let r = 3.5_f32;
+                            let cx = ax - ux * r;
+                            let cy = ay - uy * r;
+                            path.ellipse(LayoutBox {
+                                x: cx - r,
+                                y: cy - r,
+                                width: r * 2.0,
+                                height: r * 2.0,
+                            });
+                        }
+                        GraphEdgeMarker::None | GraphEdgeMarker::Arrow => {}
+                    }
+                    filled_marker_ops.push(PaintOp::FillPath {
+                        path: Arc::new(path),
+                        paint: ResolvedPaint::Solid(marker.color),
+                    });
+                }
+            }
+        }
+        if !filled_marker_ops.is_empty() {
+            out.push(
+                100,
+                WidgetPaintOp::Vector {
+                    bounds,
+                    recording: Arc::new(PaintRecording {
+                        behind_children: filled_marker_ops,
+                        over_children: Vec::new(),
+                    }),
+                },
+            );
+        }
         for (index, (points, color)) in self.edges.iter().enumerate() {
             if points.len() < 2 {
                 continue;
             }
+            let dash = self.edge_dashes.get(index).cloned().flatten();
             out.push(
                 graph_slot(1, index),
                 WidgetPaintOp::Stroke(WidgetStroke {
@@ -243,7 +370,7 @@ impl GraphCanvasLayout {
                     width: 1.6,
                     color: *color,
                     cap: LineCap::Round,
-                    dash: None,
+                    dash,
                     snap_hairline: false,
                 }),
             );
@@ -279,6 +406,18 @@ impl GraphCanvasLayout {
                     fill_paint: None,
                     border: None,
                     corner_radius: [0.0; 4],
+                }),
+            );
+        }
+        for (index, (accent_bounds, accent_color)) in self.node_accents.iter().enumerate() {
+            let corner = chrome_radii.sm.min(accent_bounds.width * 0.5);
+            out.push(
+                graph_slot(3, 1 + index),
+                WidgetPaintOp::Quad(WidgetQuad {
+                    rect: *accent_bounds,
+                    fill: Some(*accent_color),
+                    corner_radius: [corner, 0.0, 0.0, corner],
+                    ..WidgetQuad::default()
                 }),
             );
         }
@@ -349,16 +488,61 @@ impl GraphCanvasVisual {
     ) -> GraphCanvasLayout {
         let typography = theme.typography();
         let hairline = theme.border().hairline;
+        let opacity = theme.opacity();
         let mut painted_edges = Vec::new();
+        let mut edge_dashes = Vec::new();
+        let mut has_dashed = false;
+        let mut edge_markers = Vec::new();
         let mut edge_labels = Vec::new();
         for edge in self.edges.iter().chain(self.connecting.as_ref()) {
-            let color = graph_edge_stroke_color(palette, edge);
-            painted_edges.push((sample_curve(bounds, edge.curve), color));
+            let color = graph_edge_stroke_color_in(palette, opacity, edge);
+            let points = match &edge.geometry {
+                GraphEdgeGeometry::Bezier(curve) => sample_curve(bounds, *curve),
+                GraphEdgeGeometry::Polyline(pts) => pts
+                    .iter()
+                    .map(|p| [bounds.x + p.x, bounds.y + p.y])
+                    .collect(),
+            };
+            let dash = match edge.stroke {
+                GraphEdgeStroke::Solid => None,
+                GraphEdgeStroke::Dashed => {
+                    has_dashed = true;
+                    Some(vec![6.0, 4.0])
+                }
+            };
+            edge_dashes.push(dash);
+            if !edge.connecting && points.len() >= 2 {
+                let len = polyline_pixel_length(&points);
+                let pullback = (PORT_RADIUS + 1.5).min(len * 0.25);
+                if edge.source_marker != GraphEdgeMarker::None
+                    && let Some(dir) = edge_endpoint_dir(&edge.geometry, &points, true)
+                {
+                    let start = points[0];
+                    edge_markers.push(GraphEdgeMarkerPaint {
+                        marker: edge.source_marker,
+                        anchor: [start[0] - dir[0] * pullback, start[1] - dir[1] * pullback],
+                        dir,
+                        color,
+                    });
+                }
+                if edge.target_marker != GraphEdgeMarker::None
+                    && let Some(dir) = edge_endpoint_dir(&edge.geometry, &points, false)
+                {
+                    let end = *points.last().expect("points len >= 2");
+                    edge_markers.push(GraphEdgeMarkerPaint {
+                        marker: edge.target_marker,
+                        anchor: [end[0] - dir[0] * pullback, end[1] - dir[1] * pullback],
+                        dir,
+                        color,
+                    });
+                }
+            }
+            painted_edges.push((points, color));
             if !edge.connecting
                 && self.viewport_zoom >= 0.7
                 && let Some(label) = edge.label.as_ref()
             {
-                let center = cubic_point(edge.curve, 0.5);
+                let center = edge.geometry.midpoint();
                 if let Some(label_bounds) = crate::world::intersect_layout_boxes(
                     bounds,
                     LayoutBox {
@@ -378,7 +562,11 @@ impl GraphCanvasVisual {
                 }
             }
         }
+        if !has_dashed {
+            edge_dashes.clear();
+        }
         let mut separators = Vec::new();
+        let mut node_accents = Vec::new();
         let nodes = self
             .nodes
             .iter()
@@ -404,6 +592,26 @@ impl GraphCanvasVisual {
                     )
                 {
                     separators.push(separator);
+                }
+                if let Some(accent_role) = node.accent
+                    && node_bounds.width >= 12.0
+                    && node_bounds.height >= 8.0
+                {
+                    let stripe_w = (3.0 * self.viewport_zoom)
+                        .clamp(2.0, 4.0)
+                        .min(raw.width * 0.25);
+                    if let Some(stripe) = crate::world::intersect_layout_boxes(
+                        bounds,
+                        LayoutBox {
+                            x: raw.x,
+                            y: raw.y,
+                            width: stripe_w,
+                            height: raw.height,
+                        },
+                    ) {
+                        node_accents
+                            .push((stripe, palette.get_in(accent_role, opacity).as_rgba_array()));
+                    }
                 }
                 let label = ComponentTextRegion {
                     bounds: crate::world::intersect_layout_boxes(
@@ -482,10 +690,13 @@ impl GraphCanvasVisual {
             .collect();
         GraphCanvasLayout {
             nodes,
+            node_accents,
             separators,
             ports,
             port_labels,
             edges: painted_edges,
+            edge_dashes,
+            edge_markers,
             edge_labels,
             grid: graph_grid_lines(
                 bounds,
@@ -502,6 +713,52 @@ impl GraphCanvasVisual {
                 color
             },
             separator_color: palette.border_soft.as_rgba_array(),
+        }
+    }
+}
+
+fn polyline_pixel_length(points: &[[f32; 2]]) -> f32 {
+    points
+        .windows(2)
+        .map(|w| (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1]))
+        .sum()
+}
+
+fn unit_vec(dx: f32, dy: f32) -> Option<[f32; 2]> {
+    let len = dx.hypot(dy);
+    (len.is_finite() && len > 1e-4).then_some([dx / len, dy / len])
+}
+
+fn edge_endpoint_dir(
+    geometry: &GraphEdgeGeometry,
+    points: &[[f32; 2]],
+    at_source: bool,
+) -> Option<[f32; 2]> {
+    match geometry {
+        GraphEdgeGeometry::Bezier(c) => {
+            if at_source {
+                unit_vec(c[0].x - c[1].x, c[0].y - c[1].y)
+                    .or_else(|| unit_vec(c[0].x - c[2].x, c[0].y - c[2].y))
+                    .or_else(|| unit_vec(c[0].x - c[3].x, c[0].y - c[3].y))
+            } else {
+                unit_vec(c[3].x - c[2].x, c[3].y - c[2].y)
+                    .or_else(|| unit_vec(c[3].x - c[1].x, c[3].y - c[1].y))
+                    .or_else(|| unit_vec(c[3].x - c[0].x, c[3].y - c[0].y))
+            }
+        }
+        GraphEdgeGeometry::Polyline(_) => {
+            if at_source {
+                let start = points.first()?;
+                points[1..]
+                    .iter()
+                    .find_map(|p| unit_vec(start[0] - p[0], start[1] - p[1]))
+            } else {
+                let end = points.last()?;
+                points[..points.len().saturating_sub(1)]
+                    .iter()
+                    .rev()
+                    .find_map(|p| unit_vec(end[0] - p[0], end[1] - p[1]))
+            }
         }
     }
 }
@@ -532,8 +789,17 @@ impl WidgetVisual for GraphCanvasVisual {
     }
 }
 
+#[cfg(test)]
 pub(crate) fn graph_edge_stroke_color(
     palette: &SemanticPalette,
+    edge: &GraphEdgePaint,
+) -> [f32; 4] {
+    graph_edge_stroke_color_in(palette, OpacityTokens::DARK, edge)
+}
+
+pub(crate) fn graph_edge_stroke_color_in(
+    palette: &SemanticPalette,
+    opacity: OpacityTokens,
     edge: &GraphEdgePaint,
 ) -> [f32; 4] {
     if edge.connecting {
@@ -542,6 +808,8 @@ pub(crate) fn graph_edge_stroke_color(
         accent
     } else if edge.selected {
         palette.text.as_rgba_array()
+    } else if let Some(role) = edge.tone {
+        palette.get_in(role, opacity).as_rgba_array()
     } else if edge.hovered {
         palette.muted.as_rgba_array()
     } else {
@@ -939,6 +1207,7 @@ impl GraphCanvas {
                     title_height,
                     selected,
                     hovered,
+                    accent: node.accent,
                 }
             })
             .collect()
@@ -988,8 +1257,18 @@ impl GraphCanvas {
             .edges()
             .iter()
             .filter_map(|edge| {
+                let geometry = model.edge_geometry(edge, self.viewport)?;
+                let curve = model
+                    .edge_curve(edge, self.viewport)
+                    .unwrap_or([GraphPoint::ZERO; 4]);
                 Some(GraphEdgePaint {
-                    curve: model.edge_curve(edge, self.viewport)?,
+                    curve,
+                    geometry,
+                    routing: edge.routing,
+                    stroke: edge.stroke,
+                    source_marker: edge.source_marker,
+                    target_marker: edge.target_marker,
+                    tone: edge.tone,
                     selected: self.selection.as_ref()
                         == Some(&GraphSelection::Edge(edge.id.clone())),
                     hovered: self.hover.as_ref() == Some(&GraphSelection::Edge(edge.id.clone())),
@@ -2049,13 +2328,20 @@ fn pending_connection_paint(
     let reach = ((end.x - start.x).abs().max((end.y - start.y).abs()) * 0.45).clamp(32.0, 180.0);
     let out = port_tangent(source_side);
     let incoming = GraphPoint::new(-out.x, -out.y);
+    let curve = [
+        start,
+        GraphPoint::new(start.x + out.x * reach, start.y + out.y * reach),
+        GraphPoint::new(end.x + incoming.x * reach, end.y + incoming.y * reach),
+        end,
+    ];
     GraphEdgePaint {
-        curve: [
-            start,
-            GraphPoint::new(start.x + out.x * reach, start.y + out.y * reach),
-            GraphPoint::new(end.x + incoming.x * reach, end.y + incoming.y * reach),
-            end,
-        ],
+        curve,
+        geometry: GraphEdgeGeometry::Bezier(curve),
+        routing: GraphEdgeRouting::Bezier,
+        stroke: GraphEdgeStroke::Solid,
+        source_marker: GraphEdgeMarker::None,
+        target_marker: GraphEdgeMarker::None,
+        tone: None,
         selected: false,
         hovered: false,
         connecting: true,
@@ -2793,5 +3079,166 @@ mod tests {
                 .graph_canvas_hit_at(canvas.stable_id(), 10.0, 10.0)
                 .is_none()
         );
+    }
+
+    #[test]
+    fn edge_markers_routing_dashed_tone_and_node_accent_lower_to_paint_and_hit_test() {
+        let source = GraphNode::new(
+            "source",
+            "Source",
+            GraphPoint::new(10.0, 20.0),
+            GraphSize::new(120.0, 80.0),
+        )
+        .with_accent(SemanticColorRole::Accent)
+        .with_port(GraphPort::new(
+            "out",
+            "Out",
+            GraphPortKind::Output,
+            GraphPortSide::Right,
+        ));
+        let target = GraphNode::new(
+            "target",
+            "Target",
+            GraphPoint::new(270.0, 160.0),
+            GraphSize::new(120.0, 80.0),
+        )
+        .with_port(GraphPort::new(
+            "in",
+            "In",
+            GraphPortKind::Input,
+            GraphPortSide::Left,
+        ));
+        let straight = GraphEdge::new(
+            "straight",
+            GraphEndpoint::new("source", "out"),
+            GraphEndpoint::new("target", "in"),
+        )
+        .with_routing(GraphEdgeRouting::Straight)
+        .with_stroke(GraphEdgeStroke::Dashed)
+        .with_source_marker(GraphEdgeMarker::Circle)
+        .with_target_marker(GraphEdgeMarker::FilledArrow)
+        .with_tone(SemanticColorRole::Warning);
+
+        let ortho = GraphEdge::new(
+            "ortho",
+            GraphEndpoint::new("source", "out"),
+            GraphEndpoint::new("target", "in"),
+        )
+        .with_routing(GraphEdgeRouting::Orthogonal)
+        .with_target_marker(GraphEdgeMarker::Arrow);
+
+        let model = GraphModel::new(vec![source, target], vec![straight, ortho]).expect("valid");
+        let canvas = GraphCanvas::new("canvas", model);
+        let visual = GraphCanvasVisual {
+            nodes: canvas.paint_nodes(),
+            ports: canvas.paint_ports(),
+            edges: canvas.paint_edges(),
+            connecting: None,
+            grid_spacing: canvas.grid_spacing,
+            viewport_offset_x: 0.0,
+            viewport_offset_y: 0.0,
+            viewport_zoom: 1.0,
+        };
+        let bounds = LayoutBox {
+            x: 0.0,
+            y: 0.0,
+            width: 500.0,
+            height: 400.0,
+        };
+        let theme = nana_ui_core::builtin_theme(nana_ui_core::ThemeAppearance::Dark);
+        let palette = &theme.style_model().palette;
+        let layout_data = visual.layout_at_in(bounds, palette, theme);
+
+        assert_eq!(layout_data.node_accents.len(), 1);
+        assert_eq!(
+            layout_data.node_accents[0].1,
+            palette
+                .get_in(SemanticColorRole::Accent, theme.opacity())
+                .as_rgba_array()
+        );
+        // Straight edge has 2 points; orthogonal edge has 4 points.
+        assert_eq!(layout_data.edges[0].0.len(), 2);
+        assert_eq!(
+            layout_data.edges[0].1,
+            palette
+                .get_in(SemanticColorRole::Warning, theme.opacity())
+                .as_rgba_array()
+        );
+        assert_eq!(layout_data.edges[1].0.len(), 4);
+        assert_eq!(layout_data.edge_dashes.len(), 2);
+        assert!(layout_data.edge_dashes[0].is_some());
+        assert!(layout_data.edge_dashes[1].is_none());
+        // Source Circle + Target FilledArrow + Ortho Target Arrow = 3 markers.
+        assert_eq!(layout_data.edge_markers.len(), 3);
+
+        let paint = layout_data.to_widget_paint(
+            bounds,
+            nana_ui_core::ChromeRadii::default(),
+            &ComputedStyle::default(),
+        );
+        // Should contain a Vector op for filled markers (Circle + FilledArrow),
+        // dashed Stroke for straight edge, and a Stroke for open Arrow marker.
+        assert!(paint.ops.iter().any(|op| matches!(
+            &op.op,
+            WidgetPaintOp::Vector { recording, .. } if recording.behind_children.len() == 2
+        )));
+        assert!(paint.ops.iter().any(|op| matches!(
+            &op.op,
+            WidgetPaintOp::Stroke(stroke) if stroke.dash.is_some()
+        )));
+        assert!(paint.ops.iter().any(|op| matches!(
+            &op.op,
+            WidgetPaintOp::Stroke(stroke) if stroke.points.len() == 3
+        )));
+
+        // GraphCanvas::hit_test accurately distinguishes straight and orthogonal segments.
+        // Source port is (130, 69), target port is (270, 209).
+        // Midpoint of straight edge is (200, 139); orthogonal vertical segment runs at x=200 from y=69..209,
+        // so (200, 139) is on BOTH (ortho is last in edges so wins), while (165, 104) is ONLY on straight,
+        // and (165, 69) is ONLY on orthogonal.
+        assert_eq!(
+            canvas.hit_test(GraphPoint::new(165.0, 104.0)),
+            Some(GraphSelection::Edge("straight".into()))
+        );
+        assert_eq!(
+            canvas.hit_test(GraphPoint::new(165.0, 69.0)),
+            Some(GraphSelection::Edge("ortho".into()))
+        );
+    }
+
+    #[test]
+    fn node_accent_is_orthogonal_to_node_content_region() {
+        let mut context = AppContext::new();
+        let content_child = context
+            .create_component(document(), crate::Stack::column(0.0))
+            .unwrap();
+        let source = GraphNode::new(
+            "source",
+            "Source",
+            GraphPoint::new(10.0, 20.0),
+            GraphSize::new(140.0, 90.0),
+        )
+        .with_accent(SemanticColorRole::Success);
+        let model = GraphModel::new(vec![source], Vec::new()).unwrap();
+        let canvas = context
+            .create_component(
+                document(),
+                GraphCanvas::new("gallery", model)
+                    .node_content("source", GraphNodeContent::Region(content_child.stable_id())),
+            )
+            .unwrap();
+        layout(&mut context, canvas.stable_id());
+        let content_rect = context
+            .read(canvas, |c| c.node_content_rect(&"source".into()))
+            .unwrap()
+            .expect("content rect");
+        let layout_data = context
+            .world()
+            .graph_canvas_layout(canvas.stable_id())
+            .expect("graph layout");
+        assert_eq!(layout_data.node_accents.len(), 1);
+        let stripe = layout_data.node_accents[0].0;
+        // Accent stripe sits at the left edge and never overlaps the node content rect.
+        assert!(stripe.x + stripe.width <= content_rect.x);
     }
 }

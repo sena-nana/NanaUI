@@ -1447,6 +1447,7 @@ pub(crate) enum InlineOverride {
     Fill(Option<nana_ui_core::PaintColor>),
     Ink(Option<nana_ui_core::PaintColor>),
     Edge(Option<nana_ui_core::PaintColor>),
+    Ring(Option<nana_ui_core::PaintColor>),
     Elevation(Option<nana_ui_core::ElevationRole>),
     Hidden(bool),
 }
@@ -1521,6 +1522,11 @@ impl InlineOverride {
                     layout.paint_colors.border = *v;
                 }
             }
+            Self::Ring(v) => {
+                if layout.paint_colors.outline != *v {
+                    layout.paint_colors.outline = *v;
+                }
+            }
             Self::Elevation(v) => {
                 if layout.paint.elevation != *v {
                     layout.paint.elevation = *v;
@@ -1555,6 +1561,7 @@ impl PartialEq for InlineOverride {
             (Self::Fill(a), Self::Fill(b)) => a == b,
             (Self::Ink(a), Self::Ink(b)) => a == b,
             (Self::Edge(a), Self::Edge(b)) => a == b,
+            (Self::Ring(a), Self::Ring(b)) => a == b,
             (Self::Elevation(a), Self::Elevation(b)) => a == b,
             (Self::Hidden(a), Self::Hidden(b)) => a == b,
             _ => false,

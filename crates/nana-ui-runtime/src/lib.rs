@@ -211,8 +211,8 @@ pub use animation::{
 pub use app_menu_bar::{AppMenuBar, MenuBarActivated, ShortcutNotation, menu_shortcut_label};
 #[cfg(feature = "area-layout")]
 pub use area_layout::{
-    Area, AreaAxis, AreaChange, AreaChrome, AreaEditorSelect, AreaGeometry, AreaLayout,
-    AreaLayoutChanged, AreaLayoutError, AreaLayoutModel, AreaNode, AreaSplitter,
+    Area, AreaAxis, AreaCapabilities, AreaChange, AreaChrome, AreaEditorSelect, AreaGeometry,
+    AreaLayout, AreaLayoutChanged, AreaLayoutError, AreaLayoutModel, AreaNode, AreaSplitter,
 };
 pub use avatar::{Avatar, DEFAULT_SIZE as AVATAR_DEFAULT_SIZE};
 pub use bars::{StatusBar, ToolGroup, ToolGroupMode, Toolbar};
@@ -301,7 +301,10 @@ pub use drag_overlay::{
     PendingDrop,
 };
 pub use dropdown::{Dropdown, DropdownOption};
-pub use dynamic_form::{DynamicForm, DynamicFormEvent, DynamicFormField, DynamicFormOption};
+pub use dynamic_form::{
+    DynamicForm, DynamicFormEvent, DynamicFormField, DynamicFormOption, DynamicFormPhase,
+    DynamicFormPresentation,
+};
 pub use feedback::{
     EmptyState, EmptyStateGeometry, EmptyStateVisual, LabeledValue, LabeledValueVisual, Progress,
     ProgressCancelled, ProgressMode, ProgressVisual, Spinner, SpinnerVisual, StatusBadge,
@@ -330,8 +333,9 @@ pub use gpu_slots::{
 #[cfg(feature = "graph-canvas")]
 pub use graph_canvas::{
     GRAPH_CANVAS_RENDERER, GraphCanvas, GraphCanvasAdjustment, GraphCanvasEvent, GraphCanvasHit,
-    GraphCanvasLayout, GraphCanvasVisual, GraphEdgePaint, GraphInteraction, GraphNodeContent,
-    GraphNodePaint, GraphPointerButton, GraphPortPaint, GraphScrollDelta, wheel_zoom_factor,
+    GraphCanvasLayout, GraphCanvasVisual, GraphEdgeMarkerPaint, GraphEdgePaint, GraphInteraction,
+    GraphNodeContent, GraphNodePaint, GraphPointerButton, GraphPortPaint, GraphScrollDelta,
+    wheel_zoom_factor,
 };
 #[cfg(feature = "graph-canvas")]
 pub use graph_minimap::{
@@ -403,7 +407,8 @@ pub use nana_ui_core::{
     FontFeatureSetting, FontKerningSpec, FontVariationSetting, FrameStage,
     GRAPH_EDGE_HIT_TOLERANCE, GRAPH_MAX_ZOOM, GRAPH_MIN_ZOOM, GRAPH_NODE_TITLE_HEIGHT,
     GRAPH_PORT_HIT_RADIUS, GRAPH_PORT_INSET, GRAPH_PORT_PITCH, GpuWorkObservation, GraphCanvasId,
-    GraphEdge, GraphEdgeId, GraphEndpoint, GraphModel, GraphModelError, GraphNode, GraphNodeId,
+    GraphEdge, GraphEdgeGeometry, GraphEdgeId, GraphEdgeMarker, GraphEdgeRouting, GraphEdgeStroke,
+    GraphEndpoint, GraphModel, GraphModelError, GraphNode, GraphNodeId,
     GraphPoint, GraphPort, GraphPortId, GraphPortKind, GraphPortSide, GraphRect, GraphSelection,
     GraphSize, GraphTarget, GraphTargetDescriptor, GraphTargetId, GraphTargetKind, GraphViewport,
     GridLine, GridPlacement, GridRepeatAuto, GridStyle, GridTemplateAreas, GridTrack,
@@ -503,14 +508,15 @@ pub use select::{
 };
 pub use selection::{
     RovingEdge, RovingFocusEdge, RovingFocusGroup, RovingFocusIntent, RovingFocusPolicy,
-    SegmentedControl, SegmentedOption, SegmentedOptionChosen, SegmentedSelectionRequested,
-    SelectionChrome, SelectionOptionVisual, SelectionOrientation,
+    SegmentedControl, SegmentedControlVisual, SegmentedOption, SegmentedOptionChosen,
+    SegmentedSelectionRequested, SelectionChrome, SelectionOptionVisual, SelectionOrientation,
 };
 pub use settings::{
     AboutMetadata, AboutSection, AboutSectionAssembly, AppearanceSection,
-    AppearanceSectionAssembly, HintPlacement, SettingsBack, SettingsCard, SettingsCollapsibleCard,
-    SettingsGroup, SettingsPage, SettingsPageAssembly, SettingsRow, SettingsSidebar,
-    SettingsSidebarAssembly, SettingsTabSelected, apply_appearance_event,
+    AppearanceSectionAssembly, CollapsibleHeaderChrome, DisclosurePlacement, HintPlacement,
+    SettingsBack, SettingsCard, SettingsCollapsibleCard, SettingsGroup, SettingsPage,
+    SettingsPageAssembly, SettingsRow, SettingsSidebar, SettingsSidebarAssembly,
+    SettingsTabSelected, apply_appearance_event,
 };
 pub use shell::{AppShell, AppTitleBar, AppTitleBarControls, DesktopShell, WindowChromeAction};
 pub use sidebar::{
@@ -570,7 +576,8 @@ pub use view_components::{
     ListItemVisual, NumberChanged, NumberInput, NumberScrubbing, OverlayChanged, OverlayClosing,
     OverlayHost, PointerDragPhase, PointerDragged, PointerHoverChanged, PointerMoved,
     RANGE_MAXIMUM_SLOT, RANGE_MINIMUM_SLOT, RANGE_THUMB_TEXT_SLOT, RangeAdjustment, RangeChanged,
-    RangeDragState, RangeDragging, RangeField, RangeGeometry, RangeInput, RangeMarker, RangeVisual,
+    RangeDragState, RangeDragging, RangeField, RangeGeometry, RangeGeometryTick, RangeInput,
+    RangeMarker, RangeTick, RangeTickShape, RangeVisual, RangeVisualTick, range_track_inset,
     RowToolsPresence, RowToolsRest, ScrollAnchor, ScrollAxes, ScrollChanged, ScrollLaidOut,
     ScrollView, ScrollViewportChanged, ScrollbarDragState, ScrollbarVisual, SecondaryPress,
     SizeChanged, Stack, Switch, SwitchVisual, Table, TableCell, TableCellFocused, TableRow, Text,
@@ -623,8 +630,9 @@ pub use world::{
     WindowInteractionRegionConfig,
 };
 pub use xy_pad::{
-    XYPad, XYPadAdjustment, XYPadAxisLock, XYPadDragState, XYPadEvent, XYPadLayout, XYPadSurface,
-    XYPadValue, XYPadVisual, xy_pad_height,
+    XYPad, XYPadAdjustment, XYPadAxisLock, XYPadDomain, XYPadDragState, XYPadEvent, XYPadLayout,
+    XYPadMarker, XYPadMarkerPaint, XYPadMarkerShape, XYPadSurface, XYPadValue, XYPadVisual,
+    xy_pad_height,
 };
 
 pub use native_content::{NATIVE_CONTENT_RENDERER, NativeContent};

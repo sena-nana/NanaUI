@@ -592,6 +592,14 @@ impl UiWorld {
                 .filter(|(_, held)| held.measured_text.is_some())
                 .map(|(id, _)| *id),
         );
+        painted.extend(
+            self.invalidation
+                .xy_pad_backdrop_recordings
+                .get_mut()
+                .iter()
+                .filter(|(_, held)| held.measured_text.is_some())
+                .map(|(id, _)| *id),
+        );
         for id in painted {
             self.mark_repaint(id);
         }

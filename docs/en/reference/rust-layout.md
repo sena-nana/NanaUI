@@ -104,6 +104,14 @@ When you need to mix two semantic colors by ratio, or lower only the opacity of 
 - `SemanticColorMix::alpha(role, alpha)`: lowers only the alpha of that surface or border color itself; **it does not lower the opacity of descendant text**.
 - Set the base mix with `NodeStyle::surface_mix(mix)` and `border_mix(mix, width)` (whichever of these and `surface` / `border` is called last wins; the same-named methods are available directly on `Stack`). To change a container's layout inside a `bind` closure, use `Stack::layout_mut()` instead of replacing the whole container. Each `InteractionStyle` state (`base` → `selected` → `hovered` → `pressed` → `focused` → `disabled`) can override the base state in priority order.
 
+### Non-semantic explicit RGBA colors (`*_rgba`)
+
+When a host genuinely needs fixed RGBA colors outside the theme palette (such as color swatches, media annotations, or data series), use the explicit RGBA setters alongside semantic roles:
+
+- `NodeStyle` provides `surface_rgba`, `foreground_rgba`, `border_rgba`, and `ring_rgba` (plus in-place `set_*_rgba` setters that guard `Arc::make_mut` so equal writes keep `Arc<LayoutStyle>` sharing intact).
+- Declarative `El` view builders expose `.surface_rgba(...)`, `.foreground_rgba(...)`, `.border_rgba(...)`, `.ring_rgba(...)`, and `.paint_ring(...)`.
+- Values route through `LayoutStyle::paint_colors` as `PaintColor::Srgb`, so switching themes never overwrites explicit RGBA colors.
+
 ## Key differences from Web CSS defaults
 
 `LayoutStyle` field names follow CSS, but its defaults are **explicitly fail-closed**. Assuming browser CSS initial values will lead you astray:

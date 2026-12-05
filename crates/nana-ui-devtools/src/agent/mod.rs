@@ -276,6 +276,7 @@ fn accessibility_role_name(role: AccessibilityRole) -> &'static str {
         AccessibilityRole::ContentInfo => "contentinfo",
         AccessibilityRole::Complementary => "complementary",
         AccessibilityRole::Region => "region",
+        AccessibilityRole::Group => "group",
         AccessibilityRole::Search => "search",
         AccessibilityRole::Form => "form",
         AccessibilityRole::Generic => "generic",

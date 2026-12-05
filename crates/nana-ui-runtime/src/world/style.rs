@@ -1188,16 +1188,19 @@ impl UiWorld {
 }
 
 impl UiWorld {
-    /// `id`'s [`crate::NodeStyle::ring`] in the installed palette.
+    /// `id`'s [`crate::NodeStyle::ring`] or explicit `paint_colors.outline`.
     pub(super) fn palette_ring_color(
         &self,
         id: StableNodeId,
         model: StyleModelRef,
     ) -> Option<[f32; 4]> {
-        self.record(id)
-            .style
-            .ring
-            .map(|role| self.theme_color(model, role))
+        let record = self.record(id);
+        record
+            .resolved_layout
+            .paint_colors
+            .outline
+            .map(|c| c.resolve_srgb(model))
+            .or_else(|| record.style.ring.map(|role| self.theme_color(model, role)))
     }
 
     pub(super) fn inherited_palette_color(
@@ -1685,6 +1688,16 @@ impl UiWorld {
                 .copied()
                 .collect::<Vec<_>>();
             for id in modal_painted {
+                self.mark_repaint(id);
+            }
+            let xy_pad_painted = self
+                .invalidation
+                .xy_pad_backdrop_recordings
+                .get_mut()
+                .keys()
+                .copied()
+                .collect::<Vec<_>>();
+            for id in xy_pad_painted {
                 self.mark_repaint(id);
             }
         }

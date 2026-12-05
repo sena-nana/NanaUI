@@ -136,6 +136,9 @@ Fields are `value: f64`, `label: Option<Arc<str>>`, `unit: Option<Arc<str>>`, `d
 | `value_thumb` | `bool` | `value_thumb(true)` writes the readout into a wide capsule thumb and draws no right-hand readout; dragging on the capsule does not jump the value, and a click or Enter types. `rail` and `track_gradient` win. In `<Slider>`'s field table, same name on `slider` |
 | `show_bounds` | `bool` | `show_bounds(true)` writes the minimum and the unit-bearing maximum at the track's ends. In `<Slider>`'s field table |
 | `default_value` | `Option<f64>` | `Some(value)` puts a reset-to-default button at the row end, disabled when the value equals it; a non-finite value counts as `None`. In `<Slider>`'s field table, bindable |
+| `indicator` | `Option<f64>` | Read-only live cursor position along the track (paint-only update, never invalidates layout or emits input/change). In `<Slider>`'s field table and on `slider` |
+| `ticks` | `Arc<[RangeTick]>` | Visual-only ticks/markers (`RangeTickShape::Tick` / `Diamond` / `Dot`) painted along the true track geometry with `filled`, `tone` (`SemanticColorRole`), or explicit `color` (`[f32; 4]`); updates remain paint-only. In `<Slider>`'s field table and on `slider` |
+| `track_inset()` / `range_track_inset(size)` | `f32` | Exposes the track end inset (`range_track_inset(size)` for regular mode, `0.0` for `rail`, half the gradient ring for `track_gradient`, half the capsule width once measured for `value_thumb`) for aligning external overlays |
 | `editing` | `bool` | The value-thumb slider is typing. Read-only state, maintained by the start and end of typing |
 
 ## Events

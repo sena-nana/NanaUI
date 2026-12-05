@@ -64,9 +64,14 @@ SegmentedControl::new().size(ControlSize::Small).fill(true)
 
 控件在建好之后，以及绑定改了它或某一项时，自己登记子节点和选中，视图里不要再调 `set_segmented_options`。
 
-## 藏起一项
+## 藏起与动态增删选项
 
-藏起某一项时要连同禁用一起做，节点还在。藏起一项时，禁用和隐藏一起做，节点还在组里。
+选项支持运行时动态绑定 `.visible(...)`、`.disabled(...)` 以及增删子节点：
+
+- 隐藏项（`.visible(false)`）退出布局、命中测试和键盘方向键焦点漫游；`AppContext::set_segmented_option_visible` 也可直接切换显隐。
+- 外侧圆角自动迁移到当前第一个和最后一个可见选项，分隔线仅画在相邻可见选项之间（同排且未换行断开处）。
+- 读屏的 `position_in_set` 与 `set_size` 仅统计当前可见选项。
+- 藏起当前选中的选项时，控件将 `selected` 清空为 `None`；恢复可见且响应式 `.selected` 仍为 `true` 时，自动恢复选中。
 
 ## 激活
 
@@ -84,7 +89,8 @@ SegmentedControl::new().size(ControlSize::Small).fill(true)
 | `.wrap` | `bool` | 横向分段选项在宽度不够时换行，默认开启；与 fill 组合时同行均分 |
 | 选项 `label` | — | `segmented_option(label)` |
 | `.selected` | — | 这一项是不是当前选择。控件不替你保存产品状态，下一次绑定按你写的再说一遍 |
-| `.disabled` | — | 禁掉这一项。藏起时要连同禁用，节点还在 |
+| `.disabled` | — | 禁掉这一项。键盘焦点漫游会跳过禁用项，布局仍占位 |
+| `.visible` | `bool` | 动态显示/隐藏这一项；隐藏后退出布局、命中、焦点漫游和读屏集合计数，外圆角与分隔线自动重算 |
 
 ## 事件
 

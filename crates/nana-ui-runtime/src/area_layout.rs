@@ -74,8 +74,66 @@ pub enum AreaChange {
     Maximized(Option<String>),
     /// `area` shows another editor.
     Editor { area: String },
+    /// `area` was collapsed or expanded.
+    Collapsed { area: String, collapsed: bool },
     /// The application set a whole new layout.
     Replaced,
+}
+
+/// Which interactive or programmatic layout operations an [`AreaLayout`]
+/// permits. All are enabled by default.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AreaCapabilities {
+    pub split: bool,
+    pub join: bool,
+    pub resize: bool,
+    pub maximize: bool,
+}
+
+impl Default for AreaCapabilities {
+    fn default() -> Self {
+        Self::all()
+    }
+}
+
+impl AreaCapabilities {
+    pub const fn all() -> Self {
+        Self {
+            split: true,
+            join: true,
+            resize: true,
+            maximize: true,
+        }
+    }
+
+    pub const fn none() -> Self {
+        Self {
+            split: false,
+            join: false,
+            resize: false,
+            maximize: false,
+        }
+    }
+
+    pub const fn split(mut self, split: bool) -> Self {
+        self.split = split;
+        self
+    }
+
+    pub const fn join(mut self, join: bool) -> Self {
+        self.join = join;
+        self
+    }
+
+    pub const fn resize(mut self, resize: bool) -> Self {
+        self.resize = resize;
+        self
+    }
+
+    pub const fn maximize(mut self, maximize: bool) -> Self {
+        self.maximize = maximize;
+        self
+    }
 }
 
 /// The layout changed; `model` is the new one, to keep or save.
@@ -144,6 +202,8 @@ pub struct AreaLayout {
     pub style: NodeStyle,
     /// How every area's frame and header are painted.
     pub chrome: AreaChrome,
+    /// Which layout mutations are permitted; all enabled by default.
+    pub capabilities: AreaCapabilities,
     /// What assistive technology calls an area, by its editor type id, in the
     /// interface's language (#350). An editor without one is called by its id.
     /// Not part of [`AreaLayoutModel`], which stays language-free data.
@@ -175,6 +235,9 @@ pub struct AreaChrome {
     /// nothing around them. A taller header leaves room for controls grouped
     /// on a track, or a band that reads as the area's title bar.
     pub header_height: Option<f32>,
+    /// Collapsed width in logical pixels when an area collapses along a
+    /// horizontal split. `None` defaults to the effective header height.
+    pub collapsed_width: Option<f32>,
 }
 
 impl Default for AreaChrome {
@@ -184,8 +247,23 @@ impl Default for AreaChrome {
             header_background: SemanticColorRole::Subtle,
             header_divider: false,
             header_height: None,
+            collapsed_width: None,
         }
     }
+}
+
+fn effective_header_height(chrome: AreaChrome, default_height: f32) -> f32 {
+    chrome
+        .header_height
+        .filter(|height| height.is_finite() && *height > 0.0)
+        .unwrap_or(default_height)
+}
+
+fn effective_collapsed_width(chrome: AreaChrome, default_height: f32) -> f32 {
+    chrome
+        .collapsed_width
+        .filter(|width| width.is_finite() && *width > 0.0)
+        .unwrap_or_else(|| effective_header_height(chrome, default_height))
 }
 
 /// The editor types an area's header select offers, in order, named by
@@ -223,6 +301,7 @@ impl AreaLayout {
             min_size: 48.0,
             style: layout_style(),
             chrome: AreaChrome::default(),
+            capabilities: AreaCapabilities::default(),
             labels: Default::default(),
             editor_select: None,
             hosts: Default::default(),
@@ -272,6 +351,36 @@ impl AreaLayout {
         self.min_size = min_size.max(0.0);
         self
     }
+
+    /// See [`AreaCapabilities`].
+    pub fn capabilities(mut self, capabilities: AreaCapabilities) -> Self {
+        self.capabilities = capabilities;
+        self
+    }
+
+    /// Permit or forbid splitting areas (both corner-drag and [`AppContext::split_area`]).
+    pub fn allow_split(mut self, allow: bool) -> Self {
+        self.capabilities.split = allow;
+        self
+    }
+
+    /// Permit or forbid joining sibling areas (both corner-drag and [`AppContext::join_areas`]).
+    pub fn allow_join(mut self, allow: bool) -> Self {
+        self.capabilities.join = allow;
+        self
+    }
+
+    /// Permit or forbid dragging dividers to resize areas.
+    pub fn allow_resize(mut self, allow: bool) -> Self {
+        self.capabilities.resize = allow;
+        self
+    }
+
+    /// Permit or forbid maximizing an area ([`AppContext::toggle_area_maximized`]).
+    pub fn allow_maximize(mut self, allow: bool) -> Self {
+        self.capabilities.maximize = allow;
+        self
+    }
 }
 
 impl ComponentView for AreaLayout {
@@ -294,7 +403,11 @@ impl ComponentView for AreaLayout {
         // means to replace it calls `set_area_layout`
         next.model = std::mem::replace(&mut self.model, next.model);
         next.hosts = std::mem::take(&mut self.hosts);
-        next.drag = self.drag.take();
+        next.drag = if next.capabilities.split || next.capabilities.join {
+            self.drag.take()
+        } else {
+            None
+        };
         *self = next;
     }
 
@@ -371,6 +484,7 @@ pub(crate) struct AreaBar {
     axis: AreaAxis,
     style: NodeStyle,
     dragging: bool,
+    resizable: bool,
 }
 
 impl ComponentView for AreaBar {
@@ -378,6 +492,10 @@ impl ComponentView for AreaBar {
         pointer: Some(&BAR_POINTER),
         ..crate::TypeBehavior::NONE
     };
+
+    fn share_layouts(&mut self, share: &mut dyn FnMut(&mut Arc<nana_ui_core::LayoutStyle>)) {
+        share(&mut self.style.layout);
+    }
 
     fn node_kind(&self) -> NodeKind {
         NodeKind::Element {
@@ -387,7 +505,7 @@ impl ComponentView for AreaBar {
 
     fn project(&self, id: StableNodeId, world: &UiWorld, mutations: &mut MutationQueue) {
         let mut style = self.style.clone();
-        if self.dragging {
+        if self.dragging && self.resizable {
             style.background = Some(SemanticColorRole::Accent);
         }
         project_common(
@@ -396,7 +514,7 @@ impl ComponentView for AreaBar {
             mutations,
             &style,
             InteractionState {
-                pointer_events: true,
+                pointer_events: self.resizable,
                 focusable: false,
             },
             AccessibilityState {
@@ -417,6 +535,7 @@ pub(crate) struct AreaCorner {
     layout: StableNodeId,
     area: String,
     style: NodeStyle,
+    active: bool,
 }
 
 impl ComponentView for AreaCorner {
@@ -424,6 +543,10 @@ impl ComponentView for AreaCorner {
         pointer: Some(&CORNER_POINTER),
         ..crate::TypeBehavior::NONE
     };
+
+    fn share_layouts(&mut self, share: &mut dyn FnMut(&mut Arc<nana_ui_core::LayoutStyle>)) {
+        share(&mut self.style.layout);
+    }
 
     fn node_kind(&self) -> NodeKind {
         NodeKind::Element {
@@ -438,7 +561,7 @@ impl ComponentView for AreaCorner {
             mutations,
             &self.style,
             InteractionState {
-                pointer_events: true,
+                pointer_events: self.active,
                 focusable: false,
             },
             AccessibilityState {
@@ -447,6 +570,12 @@ impl ComponentView for AreaCorner {
             },
         );
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum SideSizing {
+    Grow(f32),
+    Collapsed(f32),
 }
 
 fn layout_style() -> NodeStyle {
@@ -462,62 +591,78 @@ fn layout_style() -> NodeStyle {
 }
 
 /// A split's container, or a frame, as one side of its parent split.
-fn side_style(mut style: NodeStyle, grow: f32, shown: bool) -> NodeStyle {
+fn side_style(mut style: NodeStyle, sizing: SideSizing, shown: bool) -> NodeStyle {
     let layout = Arc::make_mut(&mut style.layout);
-    layout.flex_grow = Some(grow);
-    layout.flex_shrink = Some(1.0);
+    match sizing {
+        SideSizing::Grow(grow) => {
+            layout.flex_grow = Some(grow);
+            layout.flex_shrink = Some(1.0);
+            layout.flex_basis = Some(LengthSpec::Px(0.0));
+        }
+        SideSizing::Collapsed(extent) => {
+            layout.flex_grow = Some(0.0);
+            layout.flex_shrink = Some(1.0);
+            layout.flex_basis = Some(LengthSpec::Px(extent.max(0.0)));
+        }
+    }
     layout.align_self = Some(AlignSpec::Stretch);
-    layout.flex_basis = Some(LengthSpec::Px(0.0));
     layout.min_width = Some(LengthSpec::Px(0.0));
     layout.min_height = Some(LengthSpec::Px(0.0));
     layout.display = (!shown).then_some(DisplaySpec::None);
     style
 }
 
-fn container_style(axis: AreaAxis, grow: f32, shown: bool) -> NodeStyle {
+fn container_style(axis: AreaAxis, sizing: SideSizing, shown: bool) -> NodeStyle {
     let mut style = NodeStyle::default();
     Arc::make_mut(&mut style.layout).direction = Some(match axis {
         AreaAxis::Horizontal => FlexDirection::Row,
         AreaAxis::Vertical => FlexDirection::Column,
     });
-    side_style(style, grow, shown)
+    side_style(style, sizing, shown)
 }
 
-fn bar_style(axis: AreaAxis, gap: f32, shown: bool) -> NodeStyle {
+fn bar_style(axis: AreaAxis, gap: f32, shown: bool, resizable: bool) -> NodeStyle {
     let mut style = NodeStyle::default();
     {
         let layout = Arc::make_mut(&mut style.layout);
-        // a thin seam still grabs GRIP px: the bar reaches over the areas'
-        // edges by negative margins and stays above them
-        let grip = gap.max(GRIP);
-        let reach = Some(LengthSpec::Px(-(grip - gap) / 2.0));
-        match axis {
-            AreaAxis::Horizontal => {
-                layout.width = Some(LengthSpec::Px(grip));
-                layout.margin_left = reach;
-                layout.margin_right = reach;
+        if resizable {
+            // a thin seam still grabs GRIP px: the bar reaches over the areas'
+            // edges by negative margins and stays above them
+            let grip = gap.max(GRIP);
+            let reach = Some(LengthSpec::Px(-(grip - gap) / 2.0));
+            match axis {
+                AreaAxis::Horizontal => {
+                    layout.width = Some(LengthSpec::Px(grip));
+                    layout.margin_left = reach;
+                    layout.margin_right = reach;
+                }
+                AreaAxis::Vertical => {
+                    layout.height = Some(LengthSpec::Px(grip));
+                    layout.margin_top = reach;
+                    layout.margin_bottom = reach;
+                }
             }
-            AreaAxis::Vertical => {
-                layout.height = Some(LengthSpec::Px(grip));
-                layout.margin_top = reach;
-                layout.margin_bottom = reach;
+            layout.cursor = Some(match axis {
+                AreaAxis::Horizontal => CursorSpec::EwResize,
+                AreaAxis::Vertical => CursorSpec::NsResize,
+            });
+            style.interaction.hovered.background = Some(SemanticColorRole::BorderStrong);
+        } else {
+            match axis {
+                AreaAxis::Horizontal => layout.width = Some(LengthSpec::Px(gap)),
+                AreaAxis::Vertical => layout.height = Some(LengthSpec::Px(gap)),
             }
         }
         layout.position = PositionSpec::Relative;
         layout.z_index = Some(1);
         layout.flex_shrink = Some(0.0);
         layout.align_self = Some(AlignSpec::Stretch);
-        layout.cursor = Some(match axis {
-            AreaAxis::Horizontal => CursorSpec::EwResize,
-            AreaAxis::Vertical => CursorSpec::NsResize,
-        });
         layout.display = (!shown).then_some(DisplaySpec::None);
     }
-    style.interaction.hovered.background = Some(SemanticColorRole::BorderStrong);
     style
 }
 
-fn frame_style(grow: f32, shown: bool, chrome: AreaChrome) -> NodeStyle {
+fn frame_style(sizing: SideSizing, shown: bool, chrome: AreaChrome) -> NodeStyle {
     let mut style = NodeStyle::default();
     {
         let layout = Arc::make_mut(&mut style.layout);
@@ -528,18 +673,20 @@ fn frame_style(grow: f32, shown: bool, chrome: AreaChrome) -> NodeStyle {
     }
     style.background = Some(SemanticColorRole::Surface);
     style.radius = Some(chrome.frame_radius);
-    side_style(style, grow, shown)
+    side_style(style, sizing, shown)
 }
 
-fn header_style(chrome: AreaChrome) -> NodeStyle {
+fn header_style(chrome: AreaChrome, horizontal_collapsed: bool) -> NodeStyle {
     let mut style = NodeStyle::default();
     {
         let layout = Arc::make_mut(&mut style.layout);
         layout.direction = Some(FlexDirection::Row);
         layout.align_items = AlignSpec::Center;
         layout.gap = Some(LengthSpec::Px(nana_ui_core::space::XS));
-        layout.padding_left = Some(LengthSpec::Px(CORNER));
-        layout.padding_right = Some(LengthSpec::Px(CORNER));
+        let pad_x = if horizontal_collapsed { 0.0 } else { CORNER };
+        layout.padding_left = Some(LengthSpec::Px(pad_x));
+        layout.padding_right = Some(LengthSpec::Px(pad_x));
+        layout.min_width = Some(LengthSpec::Px(0.0));
         layout.flex_shrink = Some(0.0);
         layout.align_self = Some(AlignSpec::Stretch);
         if chrome.header_divider {
@@ -572,7 +719,7 @@ fn header_style(chrome: AreaChrome) -> NodeStyle {
     style
 }
 
-fn content_style() -> NodeStyle {
+fn content_style(shown: bool) -> NodeStyle {
     let mut style = NodeStyle::default();
     {
         let layout = Arc::make_mut(&mut style.layout);
@@ -584,11 +731,12 @@ fn content_style() -> NodeStyle {
         layout.align_self = Some(AlignSpec::Stretch);
         layout.overflow_x = OverflowSpec::Hidden;
         layout.overflow_y = OverflowSpec::Hidden;
+        layout.display = (!shown).then_some(DisplaySpec::None);
     }
     style
 }
 
-fn corner_style(right: bool) -> NodeStyle {
+fn corner_style(right: bool, active: bool) -> NodeStyle {
     let mut style = NodeStyle::default();
     {
         let layout = Arc::make_mut(&mut style.layout);
@@ -601,10 +749,16 @@ fn corner_style(right: bool) -> NodeStyle {
         }
         layout.width = Some(LengthSpec::Px(CORNER));
         layout.height = Some(LengthSpec::Px(CORNER));
-        layout.cursor = Some(CursorSpec::Crosshair);
         layout.z_index = Some(1);
+        if active {
+            layout.cursor = Some(CursorSpec::Crosshair);
+        } else {
+            layout.display = Some(DisplaySpec::None);
+        }
     }
-    style.interaction.hovered.background = Some(SemanticColorRole::Hover);
+    if active {
+        style.interaction.hovered.background = Some(SemanticColorRole::Hover);
+    }
     style
 }
 
@@ -673,19 +827,21 @@ const BAR_POINTER: NodePointerHooks<AreaBar> = NodePointerHooks {
     moved: bar_moved,
     left: |_, _| Ok(()),
     pressed: |cx, bar, pointer| {
-        if pointer.button != 0 {
+        if pointer.button != 0 || !cx.read(bar, |bar| bar.resizable)? {
             return Ok(false);
         }
         cx.update_component(bar, |bar, _| bar.dragging = true)?;
         Ok(true)
     },
     released: |cx, bar, _| {
-        let layout = cx.read(bar, |bar| bar.layout)?;
-        cx.update_component(bar, |bar, _| bar.dragging = false)?;
-        if let Some(layout) = cx.view_entity::<AreaLayout>(layout) {
-            cx.emit_area_change(layout, AreaChange::Resized)?;
+        let (layout, was_dragging) = cx.read(bar, |bar| (bar.layout, bar.dragging))?;
+        if was_dragging {
+            cx.update_component(bar, |bar, _| bar.dragging = false)?;
+            if let Some(layout) = cx.view_entity::<AreaLayout>(layout) {
+                cx.emit_area_change(layout, AreaChange::Resized)?;
+            }
         }
-        Ok(true)
+        Ok(was_dragging)
     },
     wheel: no_wheel,
 };
@@ -726,7 +882,7 @@ fn bar_moved(
     bar: Entity<AreaBar>,
     pointer: NodePointer,
 ) -> Result<bool, FrameworkError> {
-    if !pointer.captured {
+    if !pointer.captured || !cx.read(bar, |bar| bar.resizable)? {
         return Ok(false);
     }
     let (layout, path, axis) = cx.read(bar, |bar| (bar.layout, bar.path.clone(), bar.axis))?;
@@ -762,13 +918,24 @@ fn corner_pressed(
     if pointer.button != 0 {
         return Ok(false);
     }
-    let (layout, area) = cx.read(corner, |corner| (corner.layout, corner.area.clone()))?;
+    let (layout, area, active) =
+        cx.read(corner, |corner| (corner.layout, corner.area.clone(), corner.active))?;
+    if !active {
+        return Ok(false);
+    }
     let (Some(layout), Some(origin)) = (
         cx.view_entity::<AreaLayout>(layout),
         absolute(cx, corner.stable_id(), &pointer),
     ) else {
         return Ok(false);
     };
+    let permitted = cx.read(layout, |layout| {
+        (layout.capabilities.split || layout.capabilities.join)
+            && !layout.model.area(&area).is_some_and(|a| a.collapsed)
+    })?;
+    if !permitted {
+        return Ok(false);
+    }
     cx.update_component(layout, |layout, _| {
         layout.drag = Some(CornerDrag {
             area,
@@ -817,18 +984,20 @@ fn corner_released(
     let Some(layout) = cx.view_entity::<AreaLayout>(layout) else {
         return Ok(false);
     };
-    let Some(drag) = cx.read(layout, |layout| layout.drag.clone())? else {
+    let (drag, capabilities) =
+        cx.read(layout, |layout| (layout.drag.clone(), layout.capabilities))?;
+    let Some(drag) = drag else {
         return Ok(true);
     };
     cx.update_component(layout, |layout, _| layout.drag = None)?;
     match drag.action {
-        Some(CornerAction::Split { axis, ratio }) => {
+        Some(CornerAction::Split { axis, ratio }) if capabilities.split => {
             cx.split_area(layout, &drag.area, axis, ratio)?;
         }
-        Some(CornerAction::Join { remove }) => {
+        Some(CornerAction::Join { remove }) if capabilities.join => {
             cx.join_areas(layout, &drag.area, &remove)?;
         }
-        None => {}
+        _ => {}
     }
     Ok(true)
 }
@@ -892,8 +1061,13 @@ impl AppContext {
         else {
             return Ok(None);
         };
-        let (model, min) = self.read(layout, |layout| (layout.model.clone(), layout.min_size))?;
+        let (model, min, capabilities) = self.read(layout, |layout| {
+            (layout.model.clone(), layout.min_size, layout.capabilities)
+        })?;
         if over == drag.area {
+            if !capabilities.split {
+                return Ok(None);
+            }
             let (axis, ratio, extent) = if dx.abs() >= dy.abs() {
                 (
                     AreaAxis::Horizontal,
@@ -913,8 +1087,7 @@ impl AppContext {
             }
             return Ok(Some(CornerAction::Split { axis, ratio }));
         }
-        Ok(model
-            .can_join(&drag.area, &over)
+        Ok((capabilities.join && model.can_join(&drag.area, &over))
             .then_some(CornerAction::Join { remove: over }))
     }
 
@@ -930,7 +1103,7 @@ impl AppContext {
     }
 
     /// Cut `area` along `axis`, the first half `ratio` of it. Answers the
-    /// new area's id.
+    /// new area's id. Returns `None` if [`AreaCapabilities::split`] is false.
     pub fn split_area(
         &mut self,
         layout: Entity<AreaLayout>,
@@ -939,6 +1112,9 @@ impl AppContext {
         ratio: f32,
     ) -> Result<Option<String>, FrameworkError> {
         let new = self.update_component(layout, |layout, _| {
+            if !layout.capabilities.split {
+                return None;
+            }
             let new = layout.model.fresh_id();
             layout
                 .model
@@ -957,14 +1133,17 @@ impl AppContext {
         Ok(new)
     }
 
-    /// Join `remove` into `keep`, the two halves of one split.
+    /// Join `remove` into `keep`, the two halves of one split. Returns `false`
+    /// if [`AreaCapabilities::join`] is false.
     pub fn join_areas(
         &mut self,
         layout: Entity<AreaLayout>,
         keep: &str,
         remove: &str,
     ) -> Result<bool, FrameworkError> {
-        let joined = self.update_component(layout, |layout, _| layout.model.join(keep, remove))?;
+        let joined = self.update_component(layout, |layout, _| {
+            layout.capabilities.join && layout.model.join(keep, remove)
+        })?;
         if joined {
             self.emit_area_change(
                 layout,
@@ -978,17 +1157,57 @@ impl AppContext {
     }
 
     /// Maximize `area` over the whole layout, or restore when it already is
-    /// (`None` restores).
+    /// (`None` restores). No-op if [`AreaCapabilities::maximize`] is false.
     pub fn toggle_area_maximized(
         &mut self,
         layout: Entity<AreaLayout>,
         area: Option<&str>,
     ) -> Result<(), FrameworkError> {
+        if !self.read(layout, |layout| layout.capabilities.maximize)? {
+            return Ok(());
+        }
         let maximized = self.update_component(layout, |layout, _| {
             layout.model.toggle_maximized(area);
             layout.model.maximized.clone()
         })?;
         self.emit_area_change(layout, AreaChange::Maximized(maximized))
+    }
+
+    /// Collapse or expand `area`. Emits [`AreaChange::Collapsed`] and returns
+    /// `true` when the state changed.
+    pub fn set_area_collapsed(
+        &mut self,
+        layout: Entity<AreaLayout>,
+        area: &str,
+        collapsed: bool,
+    ) -> Result<bool, FrameworkError> {
+        let changed =
+            self.update_component(layout, |layout, _| layout.model.set_collapsed(area, collapsed))?;
+        if changed {
+            self.emit_area_change(
+                layout,
+                AreaChange::Collapsed {
+                    area: area.to_owned(),
+                    collapsed,
+                },
+            )?;
+        }
+        Ok(changed)
+    }
+
+    /// Update [`AreaLayout::capabilities`]; clears any in-progress corner drag
+    /// if splitting and joining are both disabled.
+    pub fn set_area_capabilities(
+        &mut self,
+        layout: Entity<AreaLayout>,
+        capabilities: AreaCapabilities,
+    ) -> Result<(), FrameworkError> {
+        self.update_component(layout, |layout, _| {
+            layout.capabilities = capabilities;
+            if !capabilities.split && !capabilities.join {
+                layout.drag = None;
+            }
+        })
     }
 
     /// Show `editor` in `area`. Its `editor:` content moves there; a content
@@ -1188,12 +1407,32 @@ impl AppContext {
             }
         }
 
-        // sizes, the maximized area, the preview
+        // sizes, the maximized area, collapsed subtrees, the preview
         let maximized = model.maximized.as_deref();
-        let mut shown = Vec::new();
-        collect_shown(&model.root, maximized, true, 1.0, &mut shown);
-        let mut index = 0;
+        let default_header_height = self
+            .world()
+            .node_theme(layout.stable_id())
+            .metrics()
+            .small_control_height();
+        let collapsed_height = effective_header_height(snapshot.chrome, default_header_height);
+        let collapsed_width = effective_collapsed_width(snapshot.chrome, default_header_height);
         let gap = snapshot.gap;
+        let mut shown = Vec::new();
+        collect_shown(
+            model,
+            &model.root,
+            maximized,
+            true,
+            SideSizing::Grow(1.0),
+            None,
+            gap,
+            collapsed_width,
+            collapsed_height,
+            snapshot.capabilities.resize,
+            &mut shown,
+        );
+        let mut index = 0;
+        let corner_capability = snapshot.capabilities.split || snapshot.capabilities.join;
         for part in &parts.nodes {
             match part {
                 AreaPart::Split {
@@ -1202,22 +1441,43 @@ impl AppContext {
                     bar,
                     ..
                 } => {
-                    let (visible, grow, both) = shown[index];
+                    let info = shown[index];
                     index += 1;
                     let axis = *axis;
-                    self.update_component(
-                        Entity::<AreaBox>::from_stable_id(*container),
-                        |container, _| container.style = container_style(axis, grow, visible),
-                    )?;
-                    self.update_component(Entity::<AreaBar>::from_stable_id(*bar), |bar, _| {
-                        bar.style = bar_style(axis, gap, visible && both);
-                    })?;
+                    let next_container = container_style(axis, info.sizing, info.visible);
+                    let container_entity = Entity::<AreaBox>::from_stable_id(*container);
+                    if self.read(container_entity, |c| c.style != next_container)? {
+                        self.update_component(container_entity, |container, _| {
+                            container.style = next_container;
+                        })?;
+                    }
+                    let next_bar =
+                        bar_style(axis, gap, info.visible && info.both_visible, info.bar_resizable);
+                    let bar_entity = Entity::<AreaBar>::from_stable_id(*bar);
+                    if self.read(bar_entity, |b| {
+                        b.style != next_bar || b.resizable != info.bar_resizable
+                    })? {
+                        self.update_component(bar_entity, |bar, _| {
+                            bar.style = next_bar;
+                            bar.resizable = info.bar_resizable;
+                            if !info.bar_resizable {
+                                bar.dragging = false;
+                            }
+                        })?;
+                    }
                 }
                 AreaPart::Area {
-                    id, frame, header, ..
+                    id,
+                    frame,
+                    header,
+                    content,
+                    corners,
+                    ..
                 } => {
-                    let (visible, grow, _) = shown[index];
+                    let info = shown[index];
                     index += 1;
+                    let collapsed = maximized != Some(id.as_str())
+                        && model.area(id).is_some_and(|area| area.collapsed);
                     let editor = model.area(id).map(|area| {
                         snapshot
                             .labels
@@ -1225,31 +1485,69 @@ impl AppContext {
                             .cloned()
                             .unwrap_or_else(|| Arc::from(area.editor.as_str()))
                     });
-                    self.update_component(
-                        Entity::<AreaBox>::from_stable_id(*frame),
-                        |frame, _| {
-                            frame.style = frame_style(grow, visible, snapshot.chrome);
-                            frame.accessibility = AccessibilityState {
-                                role: AccessibilityRole::Region,
-                                label: editor,
-                                ..AccessibilityState::default()
-                            };
-                        },
-                    )?;
-                    self.update_component(
-                        Entity::<AreaBox>::from_stable_id(*header),
-                        |header, _| header.style = header_style(snapshot.chrome),
-                    )?;
+                    let next_frame = frame_style(info.sizing, info.visible, snapshot.chrome);
+                    let next_a11y = AccessibilityState {
+                        role: AccessibilityRole::Region,
+                        label: editor,
+                        ..AccessibilityState::default()
+                    };
+                    let frame_entity = Entity::<AreaBox>::from_stable_id(*frame);
+                    if self.read(frame_entity, |f| {
+                        f.style != next_frame || f.accessibility != next_a11y
+                    })? {
+                        self.update_component(frame_entity, |frame, _| {
+                            frame.style = next_frame;
+                            frame.accessibility = next_a11y;
+                        })?;
+                    }
+                    let next_header = header_style(snapshot.chrome, info.horizontal_collapsed);
+                    let header_entity = Entity::<AreaBox>::from_stable_id(*header);
+                    if self.read(header_entity, |h| h.style != next_header)? {
+                        self.update_component(header_entity, |header, _| {
+                            header.style = next_header;
+                        })?;
+                    }
+                    let next_content = content_style(!collapsed);
+                    let next_content_a11y = AccessibilityState {
+                        hidden: collapsed,
+                        ..AccessibilityState::default()
+                    };
+                    let content_entity = Entity::<AreaBox>::from_stable_id(*content);
+                    if self.read(content_entity, |c| {
+                        c.style != next_content || c.accessibility != next_content_a11y
+                    })? {
+                        self.update_component(content_entity, |content, _| {
+                            content.style = next_content;
+                            content.accessibility = next_content_a11y;
+                        })?;
+                    }
+                    let corner_active = !collapsed && corner_capability;
+                    for (corner_index, corner_id) in corners.iter().enumerate() {
+                        let next_corner = corner_style(corner_index == 1, corner_active);
+                        let corner_entity = Entity::<AreaCorner>::from_stable_id(*corner_id);
+                        if self.read(corner_entity, |c| {
+                            c.style != next_corner || c.active != corner_active
+                        })? {
+                            self.update_component(corner_entity, |corner, _| {
+                                corner.style = next_corner;
+                                corner.active = corner_active;
+                            })?;
+                        }
+                    }
                 }
             }
         }
         let preview = self.area_preview(layout, &snapshot)?;
-        self.update_component(Entity::<AreaBox>::from_stable_id(parts.preview), |p, _| {
-            p.style = preview_style(
-                preview.map(|(rect, _)| rect),
-                preview.is_some_and(|(_, j)| j),
-            );
-        })?;
+        let next_preview = preview_style(
+            preview.map(|(rect, _)| rect),
+            preview.is_some_and(|(_, j)| j),
+        );
+        let preview_entity = Entity::<AreaBox>::from_stable_id(parts.preview);
+        if self.read(preview_entity, |p| p.style != next_preview)? {
+            self.update_component(preview_entity, |p, _| {
+                p.style = next_preview;
+            })?;
+        }
 
         self.append_children(layout.stable_id(), &[parts.top, parts.preview, parts.stash])?;
         if !gone.is_empty() {
@@ -1292,19 +1590,22 @@ impl AppContext {
                 let frame = self
                     .create_detached_component(
                         document,
-                        AreaBox::new("area", frame_style(1.0, true, AreaChrome::default())),
+                        AreaBox::new(
+                            "area",
+                            frame_style(SideSizing::Grow(1.0), true, AreaChrome::default()),
+                        ),
                     )?
                     .stable_id();
                 let header = self
                     .create_detached_component(
                         document,
-                        AreaBox::new("area-header", header_style(AreaChrome::default())),
+                        AreaBox::new("area-header", header_style(AreaChrome::default(), false)),
                     )?
                     .stable_id();
                 let content = self
                     .create_detached_component(
                         document,
-                        AreaBox::new("area-content", content_style()),
+                        AreaBox::new("area-content", content_style(true)),
                     )?
                     .stable_id();
                 let mut corners = [frame; 2];
@@ -1315,7 +1616,8 @@ impl AppContext {
                             AreaCorner {
                                 layout,
                                 area: id.clone(),
-                                style: corner_style(index == 1),
+                                style: corner_style(index == 1, true),
+                                active: true,
                             },
                         )?
                         .stable_id();
@@ -1340,7 +1642,10 @@ impl AppContext {
                 let container = self
                     .create_detached_component(
                         document,
-                        AreaBox::new("area-split", container_style(*axis, 1.0, true)),
+                        AreaBox::new(
+                            "area-split",
+                            container_style(*axis, SideSizing::Grow(1.0), true),
+                        ),
                     )?
                     .stable_id();
                 let bar = self
@@ -1352,6 +1657,7 @@ impl AppContext {
                             axis: *axis,
                             style: NodeStyle::default(),
                             dragging: false,
+                            resizable: true,
                         },
                     )?
                     .stable_id();
@@ -1403,7 +1709,7 @@ impl AppContext {
             ..b
         };
         Ok(match action {
-            CornerAction::Split { axis, ratio } => {
+            CornerAction::Split { axis, ratio } if snapshot.capabilities.split => {
                 boxes.iter().find(|(id, _)| *id == drag.area).map(|(_, b)| {
                     let line = match axis {
                         AreaAxis::Horizontal => LayoutBox {
@@ -1420,10 +1726,11 @@ impl AppContext {
                     (local(line), false)
                 })
             }
-            CornerAction::Join { remove } => boxes
+            CornerAction::Join { remove } if snapshot.capabilities.join => boxes
                 .iter()
                 .find(|(id, _)| id == remove)
                 .map(|(_, b)| (local(*b), true)),
+            _ => None,
         })
     }
 
@@ -1610,33 +1917,135 @@ type ReusedAreas = std::collections::HashMap<
     ),
 >;
 
-/// For each tree node in build order: whether it shows, how much it grows
-/// within its parent, and (for a split) whether both its sides show.
+#[derive(Debug, Clone, Copy)]
+struct NodeLayoutInfo {
+    visible: bool,
+    sizing: SideSizing,
+    both_visible: bool,
+    bar_resizable: bool,
+    horizontal_collapsed: bool,
+}
+
+/// For each tree node in build order: whether it shows, how it sizes within
+/// its parent, whether both sides of a split show, whether its divider drags,
+/// and whether a collapsed leaf is constrained horizontally.
+#[allow(clippy::too_many_arguments)]
 fn collect_shown(
+    model: &AreaLayoutModel,
     node: &AreaNode,
     maximized: Option<&str>,
     visible: bool,
-    grow: f32,
-    out: &mut Vec<(bool, f32, bool)>,
+    sizing: SideSizing,
+    constrained_axis: Option<AreaAxis>,
+    gap: f32,
+    collapsed_width: f32,
+    collapsed_height: f32,
+    can_resize: bool,
+    out: &mut Vec<NodeLayoutInfo>,
 ) {
     match node {
-        AreaNode::Area { .. } => out.push((visible, grow, false)),
+        AreaNode::Area { id } => {
+            let collapsed = model.area(id).is_some_and(|a| a.collapsed);
+            out.push(NodeLayoutInfo {
+                visible,
+                sizing,
+                both_visible: false,
+                bar_resizable: false,
+                horizontal_collapsed: collapsed && constrained_axis == Some(AreaAxis::Horizontal),
+            });
+        }
         AreaNode::Split {
+            axis,
             ratio,
             first,
             second,
-            ..
         } => {
             let one = visible && holds(first, maximized);
             let two = visible && holds(second, maximized);
-            out.push((visible, grow, one && two));
-            let (g1, g2) = if one && two {
-                (*ratio, 1.0 - *ratio)
+            let c1 = model::collapsed_extent(
+                model,
+                first,
+                *axis,
+                gap,
+                collapsed_width,
+                collapsed_height,
+            );
+            let c2 = model::collapsed_extent(
+                model,
+                second,
+                *axis,
+                gap,
+                collapsed_width,
+                collapsed_height,
+            );
+            let bar_resizable = can_resize && c1.is_none() && c2.is_none();
+            out.push(NodeLayoutInfo {
+                visible,
+                sizing,
+                both_visible: one && two,
+                bar_resizable,
+                horizontal_collapsed: false,
+            });
+            let (s1, s2, fc, sc) = if one && two {
+                match (c1, c2) {
+                    (Some(e1), None) => (
+                        SideSizing::Collapsed(e1),
+                        SideSizing::Grow(1.0),
+                        Some(*axis),
+                        None,
+                    ),
+                    (None, Some(e2)) => (
+                        SideSizing::Grow(1.0),
+                        SideSizing::Collapsed(e2),
+                        None,
+                        Some(*axis),
+                    ),
+                    (Some(e1), Some(e2)) if constrained_axis == Some(*axis) => {
+                        let total = e1 + e2;
+                        let g1 = if total > 0.0 { e1 / total } else { 0.5 };
+                        (
+                            SideSizing::Grow(g1),
+                            SideSizing::Grow(1.0 - g1),
+                            Some(*axis),
+                            Some(*axis),
+                        )
+                    }
+                    _ => (
+                        SideSizing::Grow(*ratio),
+                        SideSizing::Grow(1.0 - *ratio),
+                        constrained_axis,
+                        constrained_axis,
+                    ),
+                }
             } else {
-                (1.0, 1.0)
+                (SideSizing::Grow(1.0), SideSizing::Grow(1.0), None, None)
             };
-            collect_shown(first, maximized, one, g1, out);
-            collect_shown(second, maximized, two, g2, out);
+            collect_shown(
+                model,
+                first,
+                maximized,
+                one,
+                s1,
+                fc,
+                gap,
+                collapsed_width,
+                collapsed_height,
+                can_resize,
+                out,
+            );
+            collect_shown(
+                model,
+                second,
+                maximized,
+                two,
+                s2,
+                sc,
+                gap,
+                collapsed_width,
+                collapsed_height,
+                can_resize,
+                out,
+            );
         }
     }
 }

@@ -1,0 +1,93 @@
+component: dynamic-form
+mode: dark
+state: rest
+  target: 20.00,20.00 420.00x953.54
+  a11y: role=Form disabled=false checked=None selected=None mixed=false
+  quad #3/0 20.00,20.00 420.00x621.00 opacity=1.00 bg=#202020ff border=none border_width=0.00 radius=10.00/10.00/10.00/10.00 shadow=none
+  text #3/2 36.00,34.00 388.00x18.00 opacity=1.00 color=#ddddddff size=13.00 weight=600 line_height=Absolute(18.0) tracking=0.00 italic=false underline=false line_through=false spans=0 shadow=false
+  text #25/2 36.00,68.00 388.00x13.00 opacity=1.00 color=#ddddddff size=13.00 weight=500 line_height=Absolute(13.0) tracking=0.00 italic=false underline=false line_through=false spans=0 shadow=false
+  text #26/2 36.00,85.00 388.00x16.00 opacity=1.00 color=#a3a3a3ff size=12.00 weight=400 line_height=Absolute(16.0) tracking=0.00 italic=false underline=false line_through=false spans=0 shadow=false
+  quad #6/0 36.00,109.00 388.00x32.00 opacity=1.00 bg=#181818ff border=#2a2a2aff border_width=1.00 radius=6.00/6.00/6.00/6.00 shadow=none
+  text #6/2 47.00,117.00 101.22x16.00 opacity=1.00 color=#ddddddff size=13.00 weight=500 line_height=Absolute(16.0) tracking=0.00 italic=false underline=false line_through=false spans=0 shadow=false
+  text #28/2 36.00,167.00 388.00x13.00 opacity=1.00 color=#ddddddff size=13.00 weight=500 line_height=Absolute(13.0) tracking=0.00 italic=false underline=false line_through=false spans=0 shadow=false
+  quad #8/0 36.00,208.00 388.00x32.00 opacity=1.00 bg=#181818ff border=#2a2a2aff border_width=1.00 radius=6.00/6.00/6.00/6.00 shadow=none
+  text #8/2 47.00,209.00 350.00x30.00 opacity=1.00 color=#ddddddff size=13.00 weight=inherit line_height=Absolute(13.0) tracking=0.00 italic=false underline=false line_through=false spans=0 shadow=false
+  quad #8/3 401.00,222.50 8.00x1.00 opacity=1.00 bg=#a3a3a3ff border=none border_width=0.00 radius=0.00/0.00/0.00/0.00 shadow=none
+  quad #8/4 402.00,223.50 6.00x1.00 opacity=1.00 bg=#a3a3a3ff border=none border_width=0.00 radius=0.00/0.00/0.00/0.00 shadow=none
+  quad #8/5 403.00,224.50 4.00x1.00 opacity=1.00 bg=#a3a3a3ff border=none border_width=0.00 radius=0.00/0.00/0.00/0.00 shadow=none
+  quad #8/6 404.00,225.50 2.00x1.00 opacity=1.00 bg=#a3a3a3ff border=none border_width=0.00 radius=0.00/0.00/0.00/0.00 shadow=none
+  text #31/2 36.00,266.00 388.00x13.00 opacity=1.00 color=#ddddddff size=13.00 weight=500 line_height=Absolute(13.0) tracking=0.00 italic=false underline=false line_through=false spans=0 shadow=false
+  quad #10/0 36.00,307.00 388.00x32.00 opacity=1.00 bg=#1c1c1cff border=#2a2a2aff border_width=1.00 radius=6.00/6.00/6.00/6.00 shadow=none
+  text #47/2 43.00,316.50 53.53x13.00 opacity=1.00 color=#ddddddff size=13.00 weight=500 line_height=Absolute(13.0) tracking=0.00 italic=false underline=false line_through=false spans=0 shadow=false
+  text #34/2 36.00,365.00 388.00x13.00 opacity=1.00 color=#ddddddff size=13.00 weight=500 line_height=Absolute(13.0) tracking=0.00 italic=false underline=false line_through=false spans=0 shadow=false
+  quad #12/0 36.00,406.00 388.00x32.00 opacity=1.00 bg=#1c1c1cff border=#2a2a2aff border_width=1.00 radius=6.00/6.00/6.00/6.00 shadow=none
+  text #50/2 43.00,415.50 7.41x13.00 opacity=1.00 color=#ddddddff size=13.00 weight=500 line_height=Absolute(13.0) tracking=0.00 italic=false underline=false line_through=false spans=0 shadow=false
+  text #37/2 36.00,464.00 388.00x13.00 opacity=1.00 color=#ddddddff size=13.00 weight=500 line_height=Absolute(13.0) tracking=0.00 italic=false underline=false line_through=false spans=0 shadow=false
+  quad #14/0 36.00,505.00 388.00x32.00 opacity=1.00 bg=#181818ff border=#2a2a2aff border_width=1.00 radius=6.00/6.00/6.00/6.00 shadow=none
+  quad #52/0 40.00,509.00 24.00x24.00 opacity=1.00 bg=#3380ffff border=#2a2a2aff border_width=1.00 radius=4.50/4.50/4.50/4.50 shadow=none
+  text #53/2 74.00,513.00 45.85x16.00 opacity=1.00 color=#ddddddff size=13.00 weight=500 line_height=Absolute(16.0) tracking=0.00 italic=false underline=false line_through=false spans=0 shadow=false
+  text #40/2 36.00,563.00 388.00x13.00 opacity=1.00 color=#ddddddff size=13.00 weight=500 line_height=Absolute(13.0) tracking=0.00 italic=false underline=false line_through=false spans=0 shadow=false
+  text #16/2 36.00,604.00 388.00x13.00 opacity=1.00 color=#ddddddff size=13.00 weight=500 line_height=Absolute(13.0) tracking=0.00 italic=false underline=false line_through=false spans=0 shadow=false
+  quad #17/0 20.00,647.00 420.00x326.54 opacity=1.00 bg=#202020ff border=none border_width=0.00 radius=10.00/10.00/10.00/10.00 shadow=none
+  text #17/2 36.00,661.00 388.00x18.00 opacity=1.00 color=#ddddddff size=13.00 weight=600 line_height=Absolute(18.0) tracking=0.00 italic=false underline=false line_through=false spans=0 shadow=false
+  quad #19/0 36.00,685.00 388.00x32.00 opacity=1.00 bg=none border=none border_width=0.00 radius=6.00/6.00/6.00/6.00 shadow=none
+  text #19/2 46.00,685.00 330.00x32.00 opacity=1.00 color=#ddddddff size=13.00 weight=500 line_height=Absolute(32.0) tracking=0.00 italic=false underline=false line_through=false spans=0 shadow=false
+  quad #19/4 384.00,693.00 30.00x16.00 opacity=1.00 bg=#7bb9f0ff border=#7bb9f0ff border_width=1.00 radius=8.00/8.00/8.00/8.00 shadow=none
+  quad #19/5 401.00,696.00 10.00x10.00 opacity=1.00 bg=#0d1622ff border=none border_width=0.00 radius=5.00/5.00/5.00/5.00 shadow=none
+  text #43/2 36.00,733.00 388.00x13.00 opacity=1.00 color=#ddddddff size=13.00 weight=500 line_height=Absolute(13.0) tracking=0.00 italic=false underline=false line_through=false spans=0 shadow=false
+  quad #21/0 36.00,774.00 388.00x96.00 opacity=1.00 bg=#181818ff border=#2a2a2aff border_width=1.00 radius=6.00/6.00/6.00/6.00 shadow=none
+  text #21/2 47.00,785.00 366.00x74.00 opacity=1.00 color=#ddddddff size=13.00 weight=500 line_height=Relative(1.45) tracking=0.00 italic=false underline=false line_through=false spans=0 shadow=false
+  text #22/2 36.00,886.00 388.00x16.00 opacity=1.00 color=#ddddddff size=13.00 weight=400 line_height=Relative(1.2307693) tracking=0.00 italic=false underline=false line_through=false spans=0 shadow=false
+  text #23/2 52.00,908.00 372.00x13.54 opacity=1.00 color=#f47174ff size=11.00 weight=400 line_height=Relative(1.2307693) tracking=0.00 italic=false underline=false line_through=false spans=0 shadow=false
+  quad #23/3 39.50,912.27 5.00x5.00 opacity=1.00 bg=none border=#f47174ff border_width=1.00 radius=999.00/999.00/999.00/999.00 shadow=none
+  quad #24/0 36.00,927.54 388.00x32.00 opacity=1.00 bg=none border=none border_width=0.00 radius=6.00/6.00/6.00/6.00 shadow=none
+  text #24/2 194.41,928.54 71.19x30.00 opacity=1.00 color=#f47174ff size=13.00 weight=500 line_height=Absolute(16.0) tracking=0.00 italic=false underline=false line_through=false spans=0 shadow=false
+state: inspector
+  target: 20.00,20.00 320.00x429.00
+  a11y: role=Form disabled=false checked=None selected=None mixed=false
+  quad #3/0 20.00,20.00 320.00x225.00 opacity=1.00 bg=#202020ff border=#202020ff border_width=1.00 radius=10.00/10.00/10.00/10.00 shadow=none
+  quad #78/0 21.00,21.00 318.00x29.00 opacity=1.00 bg=#1c1c1cff border=#232323ff border_width=1.00 radius=10.00/10.00/0.00/0.00 shadow=none
+  icon #79/3 43.00,27.00 16.00x16.00 opacity=1.00 icon=Icon("chevron-down") color=#a3a3a3ff
+  text #5/2 73.00,27.00 63.78x16.00 opacity=1.00 color=#ddddddff size=13.00 weight=500 line_height=Relative(1.2307693) tracking=0.00 italic=false underline=false line_through=false spans=0 shadow=false
+  quad #6/0 299.00,23.00 24.00x24.00 opacity=1.00 bg=#7bb9f024 border=none border_width=0.00 radius=6.00/6.00/6.00/6.00 shadow=none
+  icon #6/3 304.50,28.50 13.00x13.00 opacity=1.00 icon=Icon("help-circle") color=#7bb9f0ff
+  text #8/2 37.00,64.00 286.00x16.00 opacity=1.00 color=#a3a3a3ff size=13.00 weight=400 line_height=Relative(1.2307693) tracking=0.00 italic=false underline=false line_through=false spans=0 shadow=false
+  text #39/2 37.00,89.50 96.00x13.00 opacity=1.00 color=#a3a3a3ff size=13.00 weight=400 line_height=Absolute(13.0) tracking=0.00 italic=false underline=false line_through=false spans=0 shadow=false
+  quad #11/0 137.00,82.00 186.00x28.00 opacity=1.00 bg=#1c1c1cff border=#2a2a2aff border_width=1.00 radius=6.00/6.00/6.00/6.00 shadow=none
+  text #88/2 144.00,89.50 43.73x13.00 opacity=1.00 color=#ddddddff size=13.00 weight=500 line_height=Absolute(13.0) tracking=0.00 italic=false underline=false line_through=false spans=0 shadow=false
+  text #43/2 37.00,119.50 96.00x13.00 opacity=1.00 color=#a3a3a3ff size=13.00 weight=400 line_height=Absolute(13.0) tracking=0.00 italic=false underline=false line_through=false spans=0 shadow=false
+  quad #13/0 137.00,112.00 186.00x28.00 opacity=1.00 bg=#1c1c1cff border=#2a2a2aff border_width=1.00 radius=6.00/6.00/6.00/6.00 shadow=none
+  text #91/2 144.00,119.50 48.37x13.00 opacity=1.00 color=#ddddddff size=13.00 weight=500 line_height=Absolute(13.0) tracking=0.00 italic=false underline=false line_through=false spans=0 shadow=false
+  text #47/2 37.00,149.50 34.06x13.00 opacity=1.00 color=#a3a3a3ff size=13.00 weight=400 line_height=Absolute(13.0) tracking=0.00 italic=false underline=false line_through=false spans=0 shadow=false
+  quad #50/0 69.56,144.00 24.00x24.00 opacity=1.00 bg=none border=none border_width=0.00 radius=6.00/6.00/6.00/6.00 shadow=none
+  icon #50/3 75.06,149.50 13.00x13.00 opacity=1.00 icon=Icon("help-circle") color=#a3a3a3ff
+  quad #15/0 137.00,142.00 186.00x28.00 opacity=1.00 bg=#1c1c1cff border=#2a2a2aff border_width=1.00 radius=6.00/6.00/6.00/6.00 shadow=none
+  text #94/2 144.00,149.50 22.76x13.00 opacity=1.00 color=#ddddddff size=13.00 weight=500 line_height=Absolute(13.0) tracking=0.00 italic=false underline=false line_through=false spans=0 shadow=false
+  text #54/2 37.00,179.50 96.00x13.00 opacity=1.00 color=#a3a3a3ff size=13.00 weight=400 line_height=Absolute(13.0) tracking=0.00 italic=false underline=false line_through=false spans=0 shadow=false
+  quad #17/3 137.00,179.00 14.00x14.00 opacity=1.00 bg=#7bb9f0ff border=#7bb9f0ff border_width=1.00 radius=6.00/6.00/6.00/6.00 shadow=none
+  text #17/4 137.00,179.00 14.00x14.00 opacity=1.00 color=#0d1622ff size=10.50 weight=700 line_height=normal tracking=0.00 italic=false underline=false line_through=false spans=0 shadow=false
+  text #58/2 37.00,209.50 96.00x13.00 opacity=1.00 color=#a3a3a3ff size=13.00 weight=400 line_height=Absolute(13.0) tracking=0.00 italic=false underline=false line_through=false spans=0 shadow=false
+  quad #19/0 137.00,202.00 186.00x28.00 opacity=1.00 bg=#181818ff border=#2a2a2aff border_width=1.00 radius=6.00/6.00/6.00/6.00 shadow=none
+  text #19/2 146.00,203.00 152.00x26.00 opacity=1.00 color=#ddddddff size=12.00 weight=inherit line_height=Absolute(13.0) tracking=0.00 italic=false underline=false line_through=false spans=0 shadow=false
+  quad #19/3 302.00,214.50 8.00x1.00 opacity=1.00 bg=#a3a3a3ff border=none border_width=0.00 radius=0.00/0.00/0.00/0.00 shadow=none
+  quad #19/4 303.00,215.50 6.00x1.00 opacity=1.00 bg=#a3a3a3ff border=none border_width=0.00 radius=0.00/0.00/0.00/0.00 shadow=none
+  quad #19/5 304.00,216.50 4.00x1.00 opacity=1.00 bg=#a3a3a3ff border=none border_width=0.00 radius=0.00/0.00/0.00/0.00 shadow=none
+  quad #19/6 305.00,217.50 2.00x1.00 opacity=1.00 bg=#a3a3a3ff border=none border_width=0.00 radius=0.00/0.00/0.00/0.00 shadow=none
+  quad #20/0 20.00,251.00 320.00x162.00 opacity=1.00 bg=#202020ff border=#202020ff border_width=1.00 radius=10.00/10.00/10.00/10.00 shadow=none
+  quad #81/0 21.00,252.00 318.00x29.00 opacity=1.00 bg=#1c1c1cff border=#232323ff border_width=1.00 radius=10.00/10.00/0.00/0.00 shadow=none
+  icon #82/3 43.00,258.00 16.00x16.00 opacity=1.00 icon=Icon("chevron-down") color=#a3a3a3ff
+  text #22/2 73.00,258.00 18.84x16.00 opacity=1.00 color=#ddddddff size=13.00 weight=500 line_height=Relative(1.2307693) tracking=0.00 italic=false underline=false line_through=false spans=0 shadow=false
+  text #62/2 37.00,302.50 96.00x13.00 opacity=1.00 color=#a3a3a3ff size=13.00 weight=400 line_height=Absolute(13.0) tracking=0.00 italic=false underline=false line_through=false spans=0 shadow=false
+  quad #26/0 137.00,295.00 186.00x28.00 opacity=1.00 bg=#181818ff border=#2a2a2aff border_width=1.00 radius=6.00/6.00/6.00/6.00 shadow=none
+  quad #96/0 141.00,299.00 20.00x20.00 opacity=1.00 bg=#3380ffff border=#2a2a2aff border_width=1.00 radius=4.29/4.29/4.29/4.29 shadow=none
+  text #97/2 169.00,301.00 42.32x16.00 opacity=1.00 color=#ddddddff size=12.00 weight=500 line_height=Absolute(16.0) tracking=0.00 italic=false underline=false line_through=false spans=0 shadow=false
+  text #66/2 37.00,332.50 96.00x13.00 opacity=1.00 color=#a3a3a3ff size=13.00 weight=400 line_height=Absolute(13.0) tracking=0.00 italic=false underline=false line_through=false spans=0 shadow=false
+  text #28/2 137.00,332.50 186.00x13.00 opacity=1.00 color=#ddddddff size=13.00 weight=500 line_height=Absolute(13.0) tracking=0.00 italic=false underline=false line_through=false spans=0 shadow=false
+  text #70/2 37.00,355.00 286.00x13.00 opacity=1.00 color=#a3a3a3ff size=13.00 weight=400 line_height=Absolute(13.0) tracking=0.00 italic=false underline=false line_through=false spans=0 shadow=false
+  quad #30/0 37.00,370.00 286.00x28.00 opacity=1.00 bg=#181818ff border=#2a2a2aff border_width=1.00 radius=6.00/6.00/6.00/6.00 shadow=none
+  text #30/2 46.00,376.00 108.28x16.00 opacity=1.00 color=#ddddddff size=12.00 weight=500 line_height=Absolute(16.0) tracking=0.00 italic=false underline=false line_through=false spans=0 shadow=false
+  quad #31/0 20.00,419.00 320.00x30.00 opacity=1.00 bg=#202020ff border=#202020ff border_width=1.00 radius=10.00/10.00/10.00/10.00 shadow=none
+  quad #84/0 21.00,420.00 318.00x28.00 opacity=1.00 bg=#1c1c1cff border=none border_width=0.00 radius=10.00/10.00/10.00/10.00 shadow=none
+  icon #85/3 43.00,426.00 16.00x16.00 opacity=1.00 icon=Icon("chevron-right") color=#a3a3a3ff
+  text #33/2 73.00,426.00 40.76x16.00 opacity=1.00 color=#ddddddff size=13.00 weight=500 line_height=Relative(1.2307693) tracking=0.00 italic=false underline=false line_through=false spans=0 shadow=false
+  text #34/2 119.76,426.00 53.33x16.00 opacity=1.00 color=#a3a3a3ff size=13.00 weight=400 line_height=Relative(1.2307693) tracking=0.00 italic=false underline=false line_through=false spans=0 shadow=false

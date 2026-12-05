@@ -4,6 +4,8 @@
 
 This type is behind the Cargo feature `property-grid` (included in `components`).
 
+`PropertyGrid` owns only rows, labels, and sections; the application supplies each row's control as a child. When a panel can be expressed as a list of field descriptions (numbers, text, toggles, choices, colours), the inspector presentation of [DynamicForm](dynamic-form.md) is less work: it creates the controls from the descriptions and relays their events, with the same minimum row height and default label column width as here. Use `PropertyGrid` for custom controls, a draggable label column, or mixed values.
+
 ## Basic usage
 
 ```rust

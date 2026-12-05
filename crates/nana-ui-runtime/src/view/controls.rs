@@ -13,9 +13,10 @@ use super::reactive::{Signal, on_mount, signal};
 use super::style::InlineOverride;
 use crate::{
     ActionMenu, ActionMenuItem, ColorChanged, ColorField, ColorSubmitted, HoverCard,
-    IconButtonTooltip, InlineContent, ListItemRole, MenuItemMark, SegmentedControl, SizeField,
-    SizeFieldChanged, SizeFieldSubmitted, SizePreset, TabsEvent, TextSelection, ThumbnailState,
-    TreeNode, TreeSelection, TreeSelectionRequested, TreeView,
+    IconButtonTooltip, InlineContent, ListItemRole, MenuItemMark, RangeTick, ScrubChanged,
+    ScrubDragging, ScrubField, ScrubInput, SegmentedControl, SizeField, SizeFieldChanged,
+    SizeFieldSubmitted, SizePreset, TabsEvent, TextSelection, ThumbnailState, TreeNode,
+    TreeSelection, TreeSelectionRequested, TreeView,
 };
 use crate::{
     Activate, AppContext, Avatar, Button, Card, Checkbox, Chip, CurveChanged, CurveField,
@@ -216,6 +217,56 @@ impl<C: StyledComponent> FieldWrite<C, Option<nana_ui_core::style_model::PaintCo
     }
 }
 
+/// Direct paint outline/ring color (`style.layout.paint_colors.outline`).
+pub struct Ring;
+
+impl<C: StyledComponent> FieldWrite<C, Option<nana_ui_core::style_model::PaintColor>> for Ring {
+    const FIELD: &'static str = "style.layout.paint_colors.outline";
+
+    fn write(target: &mut C, value: Option<nana_ui_core::style_model::PaintColor>) {
+        let style = target.node_style_mut();
+        if style.layout.paint_colors.outline != value {
+            Arc::make_mut(&mut style.layout).paint_colors.outline = value;
+        }
+    }
+
+    fn differs(target: &C, value: &Option<nana_ui_core::style_model::PaintColor>) -> bool {
+        target.node_style().layout.paint_colors.outline != *value
+    }
+}
+
+macro_rules! rgba_color_writers {
+    ($($writer:ident: $slot:ident, $field_name:literal;)*) => {$(
+        /// Explicit non-semantic sRGB `[r, g, b, a]` color writer routed
+        /// through `PaintColor::Srgb` on `layout.paint_colors`.
+        pub struct $writer;
+
+        impl<C: StyledComponent> FieldWrite<C, Option<[f32; 4]>> for $writer {
+            const FIELD: &'static str = $field_name;
+
+            fn write(target: &mut C, value: Option<[f32; 4]>) {
+                let pc = value.map(nana_ui_core::style_model::PaintColor::srgb);
+                let style = target.node_style_mut();
+                if style.layout.paint_colors.$slot != pc {
+                    Arc::make_mut(&mut style.layout).paint_colors.$slot = pc;
+                }
+            }
+
+            fn differs(target: &C, value: &Option<[f32; 4]>) -> bool {
+                let pc = value.map(nana_ui_core::style_model::PaintColor::srgb);
+                target.node_style().layout.paint_colors.$slot != pc
+            }
+        }
+    )*};
+}
+
+rgba_color_writers! {
+    SurfaceRgba: background, "style.layout.paint_colors.background";
+    ForegroundRgba: color, "style.layout.paint_colors.color";
+    BorderRgba: border, "style.layout.paint_colors.border";
+    RingRgba: outline, "style.layout.paint_colors.outline";
+}
+
 macro_rules! layout_field_writers {
     ($($writer:ident: $field:ident: $ty:ty;)*) => {$(
         pub struct $writer;
@@ -403,6 +454,54 @@ impl<C: StyledComponent + crate::ComponentView, K> El<C, K> {
             value,
             InlineOverride::Edge,
         )
+    }
+
+    /// Static or reactive outline/ring paint color (`style.layout.paint_colors.outline`).
+    #[track_caller]
+    pub fn paint_ring(
+        self,
+        value: impl IntoProp<Option<nana_ui_core::style_model::PaintColor>>,
+    ) -> Self {
+        self.layout_prop::<Option<nana_ui_core::style_model::PaintColor>, Ring>(
+            value,
+            InlineOverride::Ring,
+        )
+    }
+
+    /// Static or reactive non-semantic sRGB background color (`[r, g, b, a]`),
+    /// unaffected by theme switches.
+    #[track_caller]
+    pub fn surface_rgba(self, value: impl IntoProp<Option<[f32; 4]>>) -> Self {
+        self.layout_prop::<Option<[f32; 4]>, SurfaceRgba>(value, |rgba| {
+            InlineOverride::Fill(rgba.map(nana_ui_core::style_model::PaintColor::srgb))
+        })
+    }
+
+    /// Static or reactive non-semantic sRGB foreground/text color (`[r, g, b, a]`),
+    /// unaffected by theme switches.
+    #[track_caller]
+    pub fn foreground_rgba(self, value: impl IntoProp<Option<[f32; 4]>>) -> Self {
+        self.layout_prop::<Option<[f32; 4]>, ForegroundRgba>(value, |rgba| {
+            InlineOverride::Ink(rgba.map(nana_ui_core::style_model::PaintColor::srgb))
+        })
+    }
+
+    /// Static or reactive non-semantic sRGB border color (`[r, g, b, a]`),
+    /// unaffected by theme switches.
+    #[track_caller]
+    pub fn border_rgba(self, value: impl IntoProp<Option<[f32; 4]>>) -> Self {
+        self.layout_prop::<Option<[f32; 4]>, BorderRgba>(value, |rgba| {
+            InlineOverride::Edge(rgba.map(nana_ui_core::style_model::PaintColor::srgb))
+        })
+    }
+
+    /// Static or reactive non-semantic sRGB outline/ring color (`[r, g, b, a]`),
+    /// unaffected by theme switches.
+    #[track_caller]
+    pub fn ring_rgba(self, value: impl IntoProp<Option<[f32; 4]>>) -> Self {
+        self.layout_prop::<Option<[f32; 4]>, RingRgba>(value, |rgba| {
+            InlineOverride::Ring(rgba.map(nana_ui_core::style_model::PaintColor::srgb))
+        })
     }
 
     /// Static or reactive uniform padding (`style.layout.padding`).
@@ -1139,6 +1238,12 @@ pub fn color_field() -> El<ColorField> {
     widget(ColorField::new([0.0, 0.0, 0.0, 1.0]))
 }
 
+/// A dense drag-to-scrub number field; bind `.value(..)`, `.continuous(..)`, or `.model(..)`.
+#[track_caller]
+pub fn scrub_field(value: f64) -> El<ScrubField> {
+    widget(ScrubField::new(value))
+}
+
 /// A menu behind a text trigger. Its items are its children, fixed ones
 /// and keyed lists (`each`) alike; an empty label hides the trigger. Not a
 /// template tag (a control there is a leaf): templates write
@@ -1227,9 +1332,10 @@ impl<K> El<EmptyState, K> {
 pub mod fields {
     pub use super::generated::*;
     pub use super::{
-        Background, Blank, Border, Edge, Elevation, Fill, Foreground, FromOptionalString,
-        FromString, GuardedText, GuardedTextArea, HiddenWhenEmpty, Ink, InteractiveIdle, Localized,
-        NonEmpty, NonEmptyString, Opacity, Radius, Transform, Visible, WhileIdle,
+        Background, Blank, Border, BorderRgba, Edge, Elevation, Fill, Foreground, ForegroundRgba,
+        FromOptionalString, FromString, GuardedText, GuardedTextArea, HiddenWhenEmpty, Ink,
+        InteractiveIdle, Localized, NonEmpty, NonEmptyString, Opacity, Radius, Ring, RingRgba,
+        SurfaceRgba, Transform, Visible, WhileIdle,
     };
 
     /// Responsive layout [`FieldWrite`](crate::view::FieldWrite)s for any
@@ -1252,6 +1358,23 @@ pub mod fields {
     pub mod segmented_control {
         /// Accessible label for a segmented control.
         pub struct label;
+    }
+
+    /// [`crate::ScrubField`] fields.
+    #[allow(non_camel_case_types)]
+    pub mod scrub_field {
+        /// Numeric value of a scrub field.
+        pub struct value;
+        /// Continuous (unquantized) commit and fine-drag mode.
+        pub struct continuous;
+        /// Mixed multi-selection state.
+        pub struct mixed;
+        /// Prefix label text.
+        pub struct label;
+        /// Suffix unit text.
+        pub struct unit;
+        /// Disabled state.
+        pub struct disabled;
     }
 
     /// [`crate::Toolbar`] fields.
@@ -1342,6 +1465,151 @@ impl InteractiveIdle for ColorField {
 impl InteractiveIdle for NumberInput {
     fn is_idle(&self) -> bool {
         self.state.value == self.formatted_value()
+    }
+}
+
+impl InteractiveIdle for ScrubField {
+    fn is_idle(&self) -> bool {
+        self.drag.is_none() && !self.editing
+    }
+}
+
+impl StyledComponent for ScrubField {
+    fn node_style(&self) -> &NodeStyle {
+        &self.style
+    }
+
+    fn node_style_mut(&mut self) -> &mut NodeStyle {
+        &mut self.style
+    }
+}
+
+impl FieldWrite<ScrubField, f64> for fields::scrub_field::value {
+    const FIELD: &'static str = "ScrubField.value";
+
+    fn write(target: &mut ScrubField, value: f64) {
+        if target.drag.is_none() && !target.editing {
+            target.value = target.normalize(value);
+        }
+    }
+
+    fn differs(target: &ScrubField, value: &f64) -> bool {
+        target.drag.is_none() && !target.editing && target.value != target.normalize(*value)
+    }
+}
+
+impl FieldWrite<ScrubField, bool> for fields::scrub_field::continuous {
+    const FIELD: &'static str = "ScrubField.continuous";
+
+    fn write(target: &mut ScrubField, value: bool) {
+        if target.continuous != value {
+            target.continuous = value;
+            if target.drag.is_none() && !target.editing {
+                target.value = target.normalize(target.value);
+            }
+        }
+    }
+
+    fn differs(target: &ScrubField, value: &bool) -> bool {
+        target.continuous != *value
+    }
+}
+
+impl FieldWrite<ScrubField, bool> for fields::scrub_field::mixed {
+    const FIELD: &'static str = "ScrubField.mixed";
+
+    fn write(target: &mut ScrubField, value: bool) {
+        target.mixed = value;
+    }
+
+    fn differs(target: &ScrubField, value: &bool) -> bool {
+        target.mixed != *value
+    }
+}
+
+impl FieldWrite<ScrubField, Option<Arc<str>>> for fields::scrub_field::label {
+    const FIELD: &'static str = "ScrubField.label";
+
+    fn write(target: &mut ScrubField, value: Option<Arc<str>>) {
+        target.label = value;
+    }
+
+    fn differs(target: &ScrubField, value: &Option<Arc<str>>) -> bool {
+        target.label != *value
+    }
+}
+
+impl FieldWrite<ScrubField, Option<Arc<str>>> for fields::scrub_field::unit {
+    const FIELD: &'static str = "ScrubField.unit";
+
+    fn write(target: &mut ScrubField, value: Option<Arc<str>>) {
+        target.unit = value;
+    }
+
+    fn differs(target: &ScrubField, value: &Option<Arc<str>>) -> bool {
+        target.unit != *value
+    }
+}
+
+impl FieldWrite<ScrubField, bool> for fields::scrub_field::disabled {
+    const FIELD: &'static str = "ScrubField.disabled";
+
+    fn write(target: &mut ScrubField, value: bool) {
+        target.disabled = value;
+    }
+
+    fn differs(target: &ScrubField, value: &bool) -> bool {
+        target.disabled != *value
+    }
+}
+
+impl<K> El<ScrubField, K> {
+    #[track_caller]
+    pub fn value(self, value: impl IntoProp<f64>) -> Self {
+        self.prop::<f64, fields::scrub_field::value>(value)
+    }
+
+    #[track_caller]
+    pub fn continuous(self, value: impl IntoProp<bool>) -> Self {
+        self.prop::<bool, fields::scrub_field::continuous>(value)
+    }
+
+    #[track_caller]
+    pub fn mixed(self, value: impl IntoProp<bool>) -> Self {
+        self.prop::<bool, fields::scrub_field::mixed>(value)
+    }
+
+    #[track_caller]
+    pub fn label(self, value: impl IntoProp<Option<Arc<str>>>) -> Self {
+        self.prop::<Option<Arc<str>>, fields::scrub_field::label>(value)
+    }
+
+    #[track_caller]
+    pub fn unit(self, value: impl IntoProp<Option<Arc<str>>>) -> Self {
+        self.prop::<Option<Arc<str>>, fields::scrub_field::unit>(value)
+    }
+
+    #[track_caller]
+    pub fn disabled(self, value: impl IntoProp<bool>) -> Self {
+        self.prop::<bool, fields::scrub_field::disabled>(value)
+    }
+
+    #[track_caller]
+    pub fn model(self, value: impl Writable<f64>) -> Self {
+        self.value(value)
+            .on(move |event: &ScrubChanged| value.write_back(event.value))
+    }
+
+    pub fn on_input(self, handler: impl FnMut(&ScrubInput) + Send + 'static) -> Self {
+        self.on(handler)
+    }
+
+    pub fn on_change(self, handler: impl FnMut(&ScrubChanged) + Send + 'static) -> Self {
+        self.on(handler)
+    }
+
+    pub fn on_dragging(self, handler: impl FnMut(&ScrubDragging) + Send + 'static) -> Self {
+        self.on(handler)
     }
 }
 
@@ -1948,6 +2216,7 @@ edited_in_code!(
     ListItemRole,
     MenuItemMark,
     RangeSpanOrientation,
+    Arc<[RangeTick]>,
     [f32; 4],
     [f64; 2],
     Vec<SizePreset>,
@@ -2352,5 +2621,107 @@ mod tests {
         assert!(cx.submit_focused_text_input(doc).unwrap());
         assert_eq!(*seen_doc.lock().unwrap(), Some(doc));
         assert_eq!(cx.world().focused(doc), None);
+    }
+
+    #[test]
+    fn scrub_field_view_builder_supports_continuous_binding() {
+        let mut cx = AppContext::new();
+        let doc = DocumentId::new(1).unwrap();
+        let scrub_ref = node_ref();
+        let is_continuous = signal(true);
+        cx.mount_view_root(doc, move || {
+            widget(crate::ScrubField::continuous(1.2345).precision(1))
+                .continuous(move || is_continuous.get())
+                .node_ref(scrub_ref)
+        })
+        .unwrap();
+        cx.flush_reactive().unwrap();
+        let id = scrub_ref.get_untracked().unwrap();
+        let entity = Entity::<crate::ScrubField>::from_stable_id(id);
+        assert_eq!(cx.read(entity, |f| (f.continuous, f.value)).unwrap(), (true, 1.2345));
+
+        is_continuous.set(false);
+        cx.flush_reactive().unwrap();
+        assert!(!cx.read(entity, |f| f.continuous).unwrap());
+    }
+
+    #[test]
+    fn non_semantic_rgba_setters_survive_theme_switch_and_preserve_style_sharing() {
+        let bg = [0.12, 0.34, 0.56, 1.0];
+        let fg = [0.88, 0.77, 0.11, 1.0];
+        let border = [0.45, 0.25, 0.65, 1.0];
+        let ring = [0.95, 0.2, 0.4, 1.0];
+
+        // NodeStyle preserves Arc<LayoutStyle> sharing on no-op writes.
+        let mut style = NodeStyle::default()
+            .surface_rgba(bg)
+            .foreground_rgba(fg)
+            .border_rgba(border, 1.0)
+            .ring_rgba(ring, 2.0);
+        let shared = Arc::clone(&style.layout);
+        style.set_surface_rgba(Some(bg));
+        style.set_foreground_rgba(Some(fg));
+        style.set_border_rgba(Some(border));
+        style.set_ring_rgba(Some(ring));
+        assert!(
+            Arc::ptr_eq(&style.layout, &shared),
+            "no-op RGBA write must keep Arc<LayoutStyle> sharing intact"
+        );
+
+        // El view setters survive preset theme switches while semantic siblings update.
+        let mut cx = AppContext::new();
+        let doc = DocumentId::new(1).unwrap();
+        cx.set_preset_theme(nana_ui_core::ThemeAppearance::Light)
+            .unwrap();
+        let rgba_ref = node_ref();
+        let semantic_ref = node_ref();
+        let styled_ring_ref = node_ref();
+        cx.mount_view_root(doc, move || {
+            column().children((
+                column()
+                    .surface_rgba(bg)
+                    .foreground_rgba(fg)
+                    .border_rgba(border)
+                    .ring_rgba(ring)
+                    .node_ref(rgba_ref),
+                widget(
+                    Stack::column(0.0)
+                        .surface(SemanticColorRole::Surface)
+                        .ring(SemanticColorRole::Warning, 2.0),
+                )
+                .node_ref(semantic_ref),
+                widget(Button::new("Styled").style(NodeStyle::default().ring_rgba(ring, 2.0)))
+                    .node_ref(styled_ring_ref),
+            ))
+        })
+        .unwrap();
+        cx.layout_document(doc, LayoutViewport::new(320.0, 200.0))
+            .unwrap();
+
+        let rgba_id = rgba_ref.get_untracked().unwrap();
+        let semantic_id = semantic_ref.get_untracked().unwrap();
+        let styled_id = styled_ring_ref.get_untracked().unwrap();
+        let before = cx.world().extract_nodes(&[rgba_id, semantic_id, styled_id]);
+        assert_eq!(before[0].style.background, Some(bg));
+        assert_eq!(before[0].style.color, Some(fg));
+        assert_eq!(before[0].style.border_color, Some(border));
+        assert_eq!(before[0].style.ring_color, Some(ring));
+        assert_eq!(before[2].style.ring_color, Some(ring));
+        let light_semantic_bg = before[1].style.background;
+
+        cx.set_preset_theme(nana_ui_core::ThemeAppearance::Dark)
+            .unwrap();
+        cx.layout_document(doc, LayoutViewport::new(320.0, 200.0))
+            .unwrap();
+        let after = cx.world().extract_nodes(&[rgba_id, semantic_id, styled_id]);
+        assert_eq!(after[0].style.background, Some(bg));
+        assert_eq!(after[0].style.color, Some(fg));
+        assert_eq!(after[0].style.border_color, Some(border));
+        assert_eq!(after[0].style.ring_color, Some(ring));
+        assert_eq!(after[2].style.ring_color, Some(ring));
+        assert_ne!(
+            after[1].style.background, light_semantic_bg,
+            "semantic sibling must re-resolve on theme switch"
+        );
     }
 }

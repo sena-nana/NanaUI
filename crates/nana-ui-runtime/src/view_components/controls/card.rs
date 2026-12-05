@@ -27,6 +27,13 @@ use super::button::{
 #[derive(Debug, Clone, PartialEq)]
 pub struct Card {
     pub title: Option<Arc<str>>,
+    /// Accessible name exposed to assistive technology without rendering a
+    /// visible title band; falls back to [`Self::title`] when `None`.
+    pub accessible_name: Option<Arc<str>>,
+    /// Explicit accessibility role override. When `None`, defaults to
+    /// [`AccessibilityRole::Region`] if [`Self::accessible_name`] is set,
+    /// otherwise [`AccessibilityRole::Generic`].
+    pub accessible_role: Option<AccessibilityRole>,
     pub kind: nana_ui_core::CardKind,
     pub loading: bool,
     pub(crate) loading_phase: f32,
@@ -37,6 +44,8 @@ impl Card {
     pub fn new() -> Self {
         Self {
             title: None,
+            accessible_name: None,
+            accessible_role: None,
             kind: nana_ui_core::CardKind::Surface,
             loading: false,
             loading_phase: 0.0,
@@ -56,6 +65,19 @@ impl Card {
     }
     pub fn title(self, title: impl Into<Arc<str>>) -> Self {
         self.label(title)
+    }
+    /// Set the card's accessible name without adding a visible title header.
+    /// An empty name clears it.
+    pub fn accessible_name(mut self, name: impl Into<Arc<str>>) -> Self {
+        let name = name.into();
+        self.accessible_name = (!name.is_empty()).then_some(name);
+        self
+    }
+    /// Override the accessibility role projected for this card (for example
+    /// [`AccessibilityRole::Group`] or [`AccessibilityRole::Region`]).
+    pub fn accessible_role(mut self, role: AccessibilityRole) -> Self {
+        self.accessible_role = Some(role);
+        self
     }
     pub fn kind(mut self, kind: nana_ui_core::CardKind) -> Self {
         self.kind = kind;
@@ -92,6 +114,87 @@ impl Card {
         self.style.painter = Some(painter.into());
         self
     }
+
+    pub(crate) fn resolved_style(&self) -> NodeStyle {
+        let mut effective_style = self.style.clone();
+        effective_style.text_vertical_alignment = TextVerticalAlignment::Center;
+        let (kind_background, kind_border, kind_border_width) = match self.kind {
+            nana_ui_core::CardKind::Surface | nana_ui_core::CardKind::Raised => {
+                (Some(nana_ui_core::SemanticColorRole::Surface), None, 0.0)
+            }
+            nana_ui_core::CardKind::Outlined => {
+                (None, Some(nana_ui_core::SemanticColorRole::Border), 1.0)
+            }
+            nana_ui_core::CardKind::Flat => (None, None, 0.0),
+            nana_ui_core::CardKind::Selected => (
+                Some(nana_ui_core::SemanticColorRole::Selected),
+                Some(nana_ui_core::SemanticColorRole::BorderSoft),
+                1.0,
+            ),
+        };
+        if effective_style.background.is_none() {
+            effective_style.background = kind_background;
+        }
+        if effective_style.border.is_none() {
+            effective_style.border = kind_border;
+        }
+        if effective_style.radius.is_none() && effective_style.layout.border_radius.is_none() {
+            effective_style.radius = Some(nana_ui_core::RadiusTier::Md);
+        }
+        if effective_style.surface_padding.is_none() && effective_style.layout.padding.is_none() {
+            effective_style.surface_padding = Some(nana_ui_core::SurfacePadding::Panel);
+        }
+        if effective_style.layout.border_width.is_none() {
+            Arc::make_mut(&mut effective_style.layout).border_width = Some(kind_border_width);
+        }
+        effective_style
+    }
+
+    pub(crate) fn project_visuals(
+        &self,
+        id: StableNodeId,
+        world: &UiWorld,
+        mutations: &mut MutationQueue,
+    ) {
+        // An untitled card's node text is empty, not absent: comparing the
+        // `Option` would rewrite "" on every projection.
+        if world.text(id) != Some(self.title.as_deref().unwrap_or_default()) {
+            mutations.set_text(
+                id,
+                TextContent {
+                    value: self.title.as_deref().unwrap_or_default().to_owned().into(),
+                },
+            );
+        }
+        let visual = CardVisual {
+            title: self.title.clone(),
+            kind: self.kind,
+            loading: self.loading,
+            loading_phase: self.loading_phase,
+        };
+        if world.widget_visual_as::<CardVisual>(id) != Some(&visual) {
+            mutations.set_widget_visual(id, Some(visual));
+        }
+    }
+
+    pub(crate) fn resolved_accessibility(&self) -> AccessibilityState {
+        let role = self.accessible_role.unwrap_or_else(|| {
+            if self.accessible_name.is_some() {
+                AccessibilityRole::Region
+            } else {
+                AccessibilityRole::Generic
+            }
+        });
+        AccessibilityState {
+            role,
+            label: self
+                .accessible_name
+                .clone()
+                .or_else(|| self.title.clone()),
+            busy: self.loading,
+            ..AccessibilityState::default()
+        }
+    }
 }
 
 impl Default for Card {
@@ -125,70 +228,15 @@ impl ComponentView for Card {
     }
 
     fn project(&self, id: StableNodeId, world: &UiWorld, mutations: &mut MutationQueue) {
-        // An untitled card's node text is empty, not absent: comparing the
-        // `Option` would rewrite "" on every projection.
-        if world.text(id) != Some(self.title.as_deref().unwrap_or_default()) {
-            mutations.set_text(
-                id,
-                TextContent {
-                    value: self.title.as_deref().unwrap_or_default().to_owned().into(),
-                },
-            );
-        }
-        let visual = CardVisual {
-            title: self.title.clone(),
-            kind: self.kind,
-            loading: self.loading,
-            loading_phase: self.loading_phase,
-        };
-        if world.widget_visual_as::<CardVisual>(id) != Some(&visual) {
-            mutations.set_widget_visual(id, Some(visual));
-        }
-        let mut effective_style = self.style.clone();
-        effective_style.text_vertical_alignment = TextVerticalAlignment::Center;
-        let (kind_background, kind_border, kind_border_width) = match self.kind {
-            nana_ui_core::CardKind::Surface | nana_ui_core::CardKind::Raised => {
-                (Some(nana_ui_core::SemanticColorRole::Surface), None, 0.0)
-            }
-            nana_ui_core::CardKind::Outlined => {
-                (None, Some(nana_ui_core::SemanticColorRole::Border), 1.0)
-            }
-            nana_ui_core::CardKind::Flat => (None, None, 0.0),
-            nana_ui_core::CardKind::Selected => (
-                Some(nana_ui_core::SemanticColorRole::Selected),
-                Some(nana_ui_core::SemanticColorRole::BorderSoft),
-                1.0,
-            ),
-        };
-        if effective_style.background.is_none() {
-            effective_style.background = kind_background;
-        }
-        if effective_style.border.is_none() {
-            effective_style.border = kind_border;
-        }
-        if effective_style.radius.is_none() && effective_style.layout.border_radius.is_none() {
-            effective_style.radius = Some(nana_ui_core::RadiusTier::Md);
-        }
-        if effective_style.surface_padding.is_none() && effective_style.layout.padding.is_none() {
-            effective_style.surface_padding = Some(nana_ui_core::SurfacePadding::Panel);
-        }
-        {
-            let layout = Arc::make_mut(&mut effective_style.layout);
-            if layout.border_width.is_none() {
-                layout.border_width = Some(kind_border_width);
-            }
-        }
+        self.project_visuals(id, world, mutations);
+        let effective_style = self.resolved_style();
         project_common(
             id,
             world,
             mutations,
             &effective_style,
             InteractionState::default(),
-            AccessibilityState {
-                label: self.title.clone(),
-                busy: self.loading,
-                ..AccessibilityState::default()
-            },
+            self.resolved_accessibility(),
         );
     }
 }

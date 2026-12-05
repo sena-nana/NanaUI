@@ -59,7 +59,13 @@ widget(
 
 `inactive` is true when disabled or loading. The vertical axis increases upward: the top of the pad is `y_max` and the bottom is `y_min`. When dragging with Shift held, the axis that moves first is locked (`|dx| >= |dy|` locks the horizontal axis) and the other axis keeps its value from the press. Keyboard steps are `XYPadAdjustment`'s `Left`, `Right`, `Up`, `Down`; each step commits `Change` directly.
 
-Previews during a drag read `Input`. Only release or arrow keys produce `Change`. A canceled drag does not commit. `value_at` converts pad-local coordinates to a clamped, quantized value, so you can check a hit yourself. Each axis's range clamps separately. After you narrow a range, the current value moves into the new interval. When `step` is `0`, non-finite, or not positive, the pad treats values as continuous. Shift locks whichever axis dominates first in the drag; the other axis stays at its value from the press. Height is decided by `.size`: small 40, medium 48, large 64; `.height` can override it.
+Previews during a drag read `Input`. Only release or arrow keys produce `Change`. A canceled drag does not commit. `XYPad::plot_rect(bounds)`, `value_to_point(value, bounds)`, `point_to_value(point, bounds)`, and `value_at` share the same coordinate and domain transforms. Each axis's range clamps separately. After you narrow a range, the current value moves into the new interval. When `step` is `0`, non-finite, or not positive, the pad treats values as continuous. Shift locks whichever axis dominates first in the drag; the other axis stays at its value from the press. Height is decided by `.size`: small 40, medium 48, large 64; `.height` can override it.
+
+## 2D domain, backdrop painting, and read-only markers
+
+- `.domain(XYPadDomain::Ellipse)` confines the interactive domain, clipping, hit testing, and border stroke to the inscribed ellipse (a disk when square): drags outside radially project onto the ellipse boundary, Shift axis locking tightens the other axis along the active chord, arrow keys step inside the boundary, and the accessibility description notes the elliptical domain. The default `XYPadDomain::Rect` is unchanged.
+- `.backdrop_painter(painter)` attaches a custom `Painter` rendered above the pad background and below the center axes / markers / border / current value indicator, honoring the `paint_key()` dirty-check and caching contract.
+- `.markers(...)` places read-only reference markers (`XYPadMarker` with position, `XYPadMarkerShape::{Dot, Diamond, Crosshair, Ring}`, semantic `tone` or explicit `color`); pair with `.snap_radius(px)` to snap drags and `point_to_value` to nearby in-domain markers.
 
 The saturation/value picker assembled by `ColorField` is also this pad, with the vertical axis likewise increasing upward.
 
@@ -74,6 +80,10 @@ The saturation/value picker assembled by `ColorField` is also this pad, with the
 | `.size` | — | Height: small 40, medium 48, large 64, taller than single-line controls |
 | `.height` | `f32` | Replaces the height given by `.size`. Ignored when not a finite positive number |
 | `.surface` | `XYPadSurface` | Default `Plain`: neutral background, crosshair, accent-colored dot. `Picture`: the pad's own background color and background layers are the picture, no crosshair, the value marked with a contrasting ring, and the border stroked above the picture |
+| `.domain` | `XYPadDomain` | Default `Rect`: rectangular domain. `Ellipse`: inscribed ellipse/disk domain (radial boundary projection, ellipse clip and stroke, ellipse a11y description) |
+| `.backdrop_painter` | `impl Painter + 'static` | Custom `Painter` backdrop layer rendered between the pad background and the crosshair / markers / value indicator, cached by `paint_key` |
+| `.markers` | `Arc<[XYPadMarker]>` | In-domain read-only reference markers (position, `XYPadMarkerShape`, `tone` / `color`) |
+| `.snap_radius` | `Option<f32>` | Snap radius in logical px for nearby in-domain markers; non-finite or non-positive values disable snapping |
 | `.label` | — | Accessible name |
 | `.disabled` | — | Like other fields. `inactive` is true when disabled |
 | `.loading` | — | Like other fields. `inactive` is true when loading |

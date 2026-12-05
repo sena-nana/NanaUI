@@ -91,6 +91,15 @@ You write the viewport from the event back with `set_viewport`, and you also com
 | `.grid_spacing` | — | Only accepts a finite spacing no less than 8 |
 | `.node_content` | — | `.node_content(node, content)` binds an inner region or host texture to a node; unknown ids are kept until `set_model` prunes them |
 
+## Model appearance options (`GraphNode` / `GraphEdge`)
+
+- `GraphNode::with_accent(SemanticColorRole)` (field `accent: Option<SemanticColorRole>`): paints a semantic accent bar along the node's left edge, orthogonal to and non-overlapping with the title and `GraphNodeContent` region.
+- `GraphEdge` supports backward-compatible `#[serde(default)]` fields and builders:
+  - `.with_source_marker` / `.with_target_marker(GraphEdgeMarker)`: `None | Arrow | FilledArrow | Diamond | Circle`
+  - `.with_routing(GraphEdgeRouting)`: `Bezier` (default) | `Straight` | `Orthogonal` (`GraphModel::hit_test`, `GraphCanvas::hit_test`, and `target_descriptors` hit-test along the active routed geometry)
+  - `.with_stroke(GraphEdgeStroke)`: `Solid` (default) | `Dashed`
+  - `.with_tone(SemanticColorRole)`: semantic edge tone when unselected
+
 ## Events
 
 The event type is `GraphCanvasEvent`: `SelectionChanged`, `NodePositionInput` during a drag, the committed `NodePositionChanged`, `ConnectionRequested`, `ViewportInput` during a drag, and `ViewportChanged` produced by release, wheel, or keyboard.

@@ -59,7 +59,13 @@ widget(
 
 `inactive` 在禁用或加载时为真。纵轴向上增大：垫子顶部是 `y_max`，底部是 `y_min`。按住 Shift 拖动时，先出现的那一轴锁定（`|dx| >= |dy|` 锁横轴），另一轴保持按下时的值。键盘步进是 `XYPadAdjustment` 的 `Left`、`Right`、`Up`、`Down`，步进之后直接提交 `Change`。
 
-拖动中的预览读 `Input`。只有抬起，或方向键，才是 `Change`。取消的拖动不提交。`value_at` 把垫子局部坐标换成夹紧并量化后的值，供你自己对一下命中。两轴的范围各自夹紧。你把范围收窄之后，当前值会跟着进新区间。`step` 为 `0` 或非有限、非正数时，垫子按连续值处理。Shift 锁定的是拖动里先占优的那一轴，另一轴停在按下时的数。高度由 `.size` 决定：小 40、中 48、大 64；`.height` 可以另给。
+拖动中的预览读 `Input`。只有抬起，或方向键，才是 `Change`。取消的拖动不提交。`XYPad::plot_rect(bounds)`、`value_to_point(value, bounds)`、`point_to_value(point, bounds)` 和 `value_at` 共用同一套坐标与域转换。两轴的范围各自夹紧。你把范围收窄之后，当前值会跟着进新区间。`step` 为 `0` 或非有限、非正数时，垫子按连续值处理。Shift 锁定的是拖动里先占优的那一轴，另一轴停在按下时的数。高度由 `.size` 决定：小 40、中 48、大 64；`.height` 可以另给。
+
+## 2D 域、背景绘制与只读标记
+
+- `.domain(XYPadDomain::Ellipse)` 将交互域和裁剪、命中、边框收进内切椭圆（正方形时为圆盘）：域外拖拽按中心径向投影到椭圆边界，Shift 轴锁沿着当前弦收紧另一轴，方向键按步长在边界内滑动，无障碍描述会标明椭圆域。默认 `XYPadDomain::Rect` 不变。
+- `.backdrop_painter(painter)` 挂上实现 `Painter` 的背景层，画在垫子底色之上、中心十字轴 / 标记 / 边框与当前值指示器之下，遵循 `paint_key()` 脏检查与缓存契约。
+- `.markers(...)` 放入只读参考标记 `XYPadMarker`（位置、形状 `Dot | Diamond | Crosshair | Ring`、语义色 `tone` 或自定义 `color`）；配合 `.snap_radius(px)` 在拖动或 `point_to_value` 靠近域内标记时吸附到标记坐标。
 
 `ColorField` 装配出来的饱和度/明度选择也是这块垫子，纵轴同样向上增大。
 
@@ -74,6 +80,10 @@ widget(
 | `.size` | — | 高度：小 40、中 48、大 64，比单行控件更高 |
 | `.height` | `f32` | 换掉 `.size` 给的高度。不是有限正数时忽略 |
 | `.surface` | `XYPadSurface` | 默认 `Plain`：中性底、十字轴、强调色圆点。`Picture`：垫子自己的背景色和背景图层是画面，不画十字轴，值用对比色圆环标出，边框描在画面之上 |
+| `.domain` | `XYPadDomain` | 默认 `Rect`：矩形域。`Ellipse`：内切椭圆/圆盘域（径向投影、椭圆裁剪与描边、椭圆 a11y 描述） |
+| `.backdrop_painter` | `impl Painter + 'static` | 垫底图层的自定义 `Painter`，在底色与十字轴/标记/值指示器之间绘制，按 `paint_key` 复用录制 |
+| `.markers` | `Arc<[XYPadMarker]>` | 域内只读参考标记（位置、`XYPadMarkerShape`、`tone` / `color`） |
+| `.snap_radius` | `Option<f32>` | 逻辑像素吸附半径；靠近域内标记时吸附过去，非有限或非正数关闭 |
 | `.label` | — | 可访问名 |
 | `.disabled` | — | 跟别的字段一样。禁用时 `inactive` 为真 |
 | `.loading` | — | 跟别的字段一样。加载时 `inactive` 为真 |

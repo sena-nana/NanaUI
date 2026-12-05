@@ -31,6 +31,7 @@ fn graph_canvas_large_families_survive_gpu_updates_and_shrink() {
             background: [0.0, 0.0, 1.0, 1.0],
             grid_color: [0.0, 0.0, 0.0, 0.0],
             separator_color: [0.0, 0.0, 0.0, 0.0],
+            ..Default::default()
         };
         for index in 0..count {
             let y = index as f32 * 4.0;

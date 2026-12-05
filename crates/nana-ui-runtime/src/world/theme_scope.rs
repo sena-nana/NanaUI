@@ -1249,11 +1249,16 @@ impl UiWorld {
             {
                 self.mark_repaint(id);
             }
-            if self
+            if (self
                 .invalidation
                 .modal_surface_recordings
                 .get_mut()
                 .contains_key(&id)
+                || self
+                    .invalidation
+                    .xy_pad_backdrop_recordings
+                    .get_mut()
+                    .contains_key(&id))
                 && changed.intersects(
                     ThemeDependencyMask::PALETTE
                         .union(ThemeDependencyMask::ACCENT)

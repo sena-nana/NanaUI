@@ -1060,6 +1060,16 @@ pub(super) const FIXTURE_REGISTRY: &[Fixture] = &[
         "under the compact example metrics the rows are 20 px and the panel denser",
     ),
     f(
+        Component::DynamicForm,
+        "rest",
+        "two sections holding every kind of row: text, choice, two numbers with and without a unit, a colour, a read-only value; then a switch, a multi-line text, a paragraph, an error and a danger action",
+    ),
+    f(
+        Component::DynamicForm,
+        "inspector",
+        "the inspector presentation: names in one 96 px column, small controls from its edge to the row's end; a section with its description shown, holding three numbers, a checkbox and a select; a section with a colour, a read-only value and a text stacked under its name; and a folded section showing its summary",
+    ),
+    f(
         Component::TimelineEditor,
         "rest",
         "a dope sheet: ruler in frames with the playhead at frame 18, a head branch over Angle X / Y and Eye Blink, two keys selected",

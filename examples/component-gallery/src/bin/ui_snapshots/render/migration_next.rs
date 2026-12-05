@@ -118,6 +118,7 @@ enum Component {
     AppMenuBar,
     AreaLayout,
     PropertyGrid,
+    DynamicForm,
     TimelineEditor,
     SegmentedControl,
     Tabs,
@@ -204,6 +205,7 @@ impl Component {
             Self::AppMenuBar => component_ids::APP_MENU_BAR,
             Self::AreaLayout => component_ids::AREA_LAYOUT,
             Self::PropertyGrid => component_ids::PROPERTY_GRID,
+            Self::DynamicForm => component_ids::DYNAMIC_FORM,
             Self::TimelineEditor => component_ids::TIMELINE_EDITOR,
             Self::SegmentedControl => component_ids::SEGMENTED_CONTROL,
             Self::Tabs => component_ids::TABS,
@@ -464,6 +466,8 @@ fn fixture_size(fixture: Fixture) -> Size<u32> {
         (Component::AppMenuBar, _) => Size::new(420, 220),
         (Component::AreaLayout, _) => Size::new(520, 280),
         (Component::PropertyGrid, _) => Size::new(360, 240),
+        (Component::DynamicForm, "inspector") => Size::new(360, 470),
+        (Component::DynamicForm, _) => Size::new(460, 1000),
         (Component::TimelineEditor, _) => Size::new(560, 220),
         (Component::QrCode, _) => Size::new(280, 280),
         (Component::Select, "opened") => Size::new(420, 220),
@@ -1112,6 +1116,90 @@ fn runtime_fixture(
                 })?;
             grid.stable_id()
         }
+        Component::DynamicForm if fixture.state == "inspector" => {
+            use nana_ui::runtime::{
+                DynamicForm, DynamicFormField, DynamicFormOption, DynamicFormPresentation,
+            };
+            // a shape's properties, as a tool's side panel shows them
+            let mut component = DynamicForm::new([
+                DynamicFormField::section("transform", "Transform")
+                    .collapsible(true)
+                    .description("Position and rotation in the parent's space.")
+                    .description_open(true),
+                DynamicFormField::number("x", "X", 12.5).precision(1).unit("px"),
+                DynamicFormField::number("y", "Y", -40.0).precision(1).unit("px"),
+                DynamicFormField::number("angle", "Angle", 15.0)
+                    .range(-180.0, 180.0)
+                    .unit("°")
+                    .hint("Clockwise, around the anchor"),
+                DynamicFormField::toggle("visible", "Visible", true),
+                DynamicFormField::choice(
+                    "blend",
+                    "Blend",
+                    "normal",
+                    [
+                        DynamicFormOption::new("normal", "Normal"),
+                        DynamicFormOption::new("multiply", "Multiply"),
+                    ],
+                ),
+                DynamicFormField::section("fill", "Fill").collapsible(true),
+                DynamicFormField::color("color", "Colour", [0.2, 0.5, 1.0, 1.0]),
+                DynamicFormField::readout("size", "Size", "128 × 96 px"),
+                DynamicFormField::field("name", "Name", "Rounded rectangle")
+                    .commit_on_submit(true)
+                    .stacked(true),
+                DynamicFormField::section("export", "Export")
+                    .expanded(false)
+                    .summary("PNG, 2×"),
+                DynamicFormField::field("suffix", "Suffix", "@2x"),
+            ])
+            .presentation(DynamicFormPresentation::Inspector)
+            .label("Shape properties");
+            set_full_width(&mut component.style);
+            let context = document.context_mut();
+            let form = context.create_component(document_id, component)?;
+            context.assemble_dynamic_form(form)?;
+            form.stable_id()
+        }
+        Component::DynamicForm => {
+            use nana_ui::runtime::{DynamicForm, DynamicFormField, DynamicFormOption};
+            // every kind of row, in the two sections of a document's settings
+            let mut component = DynamicForm::new([
+                DynamicFormField::section("document", "Document"),
+                DynamicFormField::field("title", "Title", "Quarterly report")
+                    .commit_on_submit(true)
+                    .hint("Shown in the window title"),
+                DynamicFormField::choice(
+                    "paper",
+                    "Paper",
+                    "a4",
+                    [
+                        DynamicFormOption::new("a4", "A4"),
+                        DynamicFormOption::new("letter", "Letter"),
+                    ],
+                ),
+                DynamicFormField::number("margin", "Margin", 12.5)
+                    .range(0.0, 50.0)
+                    .step(0.5)
+                    .precision(1)
+                    .unit("mm"),
+                DynamicFormField::number("copies", "Copies", 2.0).range(1.0, 99.0),
+                DynamicFormField::color("accent", "Accent", [0.2, 0.5, 1.0, 1.0]),
+                DynamicFormField::readout("size", "File size", "1.4 MB"),
+                DynamicFormField::section("sharing", "Sharing"),
+                DynamicFormField::toggle("public", "Anyone with the link", true),
+                DynamicFormField::field("note", "Note", "Draft for review").multiline(true),
+                DynamicFormField::text("about", "Viewers can comment and cannot edit."),
+                DynamicFormField::error("expired", "The link expired yesterday."),
+                DynamicFormField::action("revoke", "Revoke link").danger(true),
+            ])
+            .label("Document settings");
+            set_full_width(&mut component.style);
+            let context = document.context_mut();
+            let form = context.create_component(document_id, component)?;
+            context.assemble_dynamic_form(form)?;
+            form.stable_id()
+        }
         Component::TimelineEditor => {
             use nana_ui::runtime::{
                 TimelineKey, TimelineKeyRef, TimelineMode, TimelineTrack, TimelineView,
@@ -1222,6 +1310,7 @@ fn runtime_fixture(
                                     header_background: SemanticColorRole::Surface,
                                     header_divider: true,
                                     header_height: Some(34.0),
+                                    collapsed_width: None,
                                 }),
                         )
                         .entity_ref(layout)

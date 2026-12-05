@@ -58,10 +58,10 @@ widget(AreaLayout::new(model).editor_select(AreaEditorSelect::new(["outliner", "
 `AreaLayoutModel` is plain data with the following parts:
 
 - `root`: the area tree. `AreaNode::Area { id }` is a leaf. `AreaNode::Split { axis, ratio, first, second }` cuts the rectangle in two. `AreaAxis::Horizontal` places them side by side, `AreaAxis::Vertical` stacks them top to bottom. `ratio` is the first half's share.
-- `areas`: each area's `editor` (the application's editor type id) and `state` (a key the application uses to save the area's own state). NanaUI only stores these two values; what an area shows after switching editors is up to the application.
+- `areas`: each area's `editor` (the application's editor type id), `state` (a key the application uses to save the area's own state), and `collapsed` (whether the area is collapsed to its header / collapsed width, `#[serde(default)]`). NanaUI only stores these fields; what an area shows after switching editors is up to the application.
 - `maximized`: the maximized area.
 
-`split`, `join`, `can_join`, `set_editor`, `set_ratio`, `toggle_maximized` and `fresh_id` modify the model directly. `geometry(bounds, gap, min_size)` computes each area's and each divider's position without a document. `to_json` / `from_json` serialize it, and `from_json` checks with `validate` first: the tree and the areas correspond one to one, ids are unique, and the maximized area exists.
+`split`, `join`, `can_join`, `set_editor`, `set_ratio`, `set_collapsed`, `toggle_maximized` and `fresh_id` modify the model directly. `geometry(bounds, gap, min_size)` and `geometry_with_collapsed(...)` compute each area's and each divider's position without a document: a collapsed leaf shrinks to effective header height in vertical splits or `collapsed_width` (defaulting to header height) in horizontal splits, all-collapsed subtrees propagate collapsed state upward, and `Split::ratio` is preserved. `to_json` / `from_json` serialize it, and `from_json` checks with `validate` first: the tree and the areas correspond one to one, ids are unique, and the maximized area exists.
 
 ## Pointer
 
@@ -78,6 +78,8 @@ widget(AreaLayout::new(model).editor_select(AreaEditorSelect::new(["outliner", "
 | `join_areas(layout, kept, removed)` | Joins the two halves of the same split |
 | `toggle_area_maximized(layout, Some(area))` | Maximizes; calling it again on an already maximized area restores it, and passing `None` also restores |
 | `set_area_editor(layout, area, editor)` | Switches the editor type; content placed by type moves along, while the application switches content given by area id itself |
+| `set_area_collapsed(layout, area, collapsed)` | Collapses or expands the area while preserving split ratios and hiding collapsed content from paint, hit-testing and Tab; emits `AreaChange::Collapsed` on change |
+| `set_area_capabilities(layout, capabilities)` | Updates permitted user and programmatic layout operations |
 | `set_area_layout(layout, model)` | Replaces the whole layout, for example a workspace preset |
 | `set_area_labels(layout, [(editor, name)])` | Changes each editor's name for screen readers and in the header dropdown, for example after the UI language changes; the layout does not change |
 | `set_area_editor_select(layout, Some(dropdown) / None)` | Replaces the header's editor type dropdown or removes it; the layout does not change |
@@ -115,7 +117,8 @@ Use Dock when there are many panels and you need tabs and floating windows. Use 
 | `AreaLayout::new(model)` | `AreaLayoutModel` | Initial layout |
 | `.gap(px)` | `f32` | Gap between areas, which is also the divider width; default 2 |
 | `.min_size(px)` | `f32` | Minimum size on each side of a divider and of each half after a split; default 48 |
-| `.chrome(appearance)` | `AreaChrome` | Each area's appearance: `frame_radius` is the area frame's radius tier (default `RadiusTier::Sm`), `header_background` is the header's background color role (default `Subtle`; the area frame itself is `Surface`; use `Header` to make the header a separate color band), and `header_divider` draws a thin line between header and content (off by default). `header_height` is the header height (default `None`, meaning small control height, which only fits one row of compact controls); set it taller than a control and the header content centers vertically, fits tool groups with bottom slots, and looks more like the area's title bar. With a larger gap, a `Surface` header, the divider line on and `Lg` corners, the areas become separate panels floating over the background |
+| `.chrome(appearance)` | `AreaChrome` | Each area's appearance: `frame_radius` is the area frame's radius tier (default `RadiusTier::Sm`), `header_background` is the header's background color role (default `Subtle`; the area frame itself is `Surface`; use `Header` to make the header a separate color band), and `header_divider` draws a thin line between header and content (off by default). `header_height` is the header height (default `None`, meaning small control height, which only fits one row of compact controls); set it taller than a control and the header content centers vertically, fits tool groups with bottom slots, and looks more like the area's title bar. `collapsed_width` is the width when collapsed along a horizontal split (default `None`, matching the effective header height). With a larger gap, a `Surface` header, the divider line on and `Lg` corners, the areas become separate panels floating over the background |
+| `.capabilities(capabilities)` | `AreaCapabilities` | Permitted mutations: `split`, `join`, `resize`, `maximize` (all true by default), with `.allow_split`, `.allow_join`, `.allow_resize`, `.allow_maximize` builders; disables corner hotzones, divider drag/cursors, preview overlays and `AppContext` actions |
 | `.labels([(editor, name)])` | `(String, Arc<str>)` | Screen reader names for areas of each editor, also the option names in the header dropdown, keyed by editor type id; types not given use the id |
 | `.editor_select(dropdown)` | `AreaEditorSelect` | The editor type dropdown at the far left of each area header: `editors` are the options (type ids, in order), `label` is the screen reader name |
 | `.style(style)` | `NodeStyle` | Root node style; fills the parent by default |
@@ -124,7 +127,7 @@ Use Dock when there are many panels and you need tabs and floating windows. Use 
 
 | Event | Payload | Description |
 | --- | --- | --- |
-| `AreaLayoutChanged` | `change: AreaChange`, `model: AreaLayoutModel` | `Resized`, `Split`, `Joined`, `Maximized`, `Editor`, `Replaced` |
+| `AreaLayoutChanged` | `change: AreaChange`, `model: AreaLayoutModel` | `Resized`, `Split`, `Joined`, `Maximized`, `Editor`, `Collapsed`, `Replaced` |
 
 ## Slots
 

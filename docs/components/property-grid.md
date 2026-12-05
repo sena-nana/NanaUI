@@ -4,6 +4,8 @@
 
 这个类型在 Cargo feature `property-grid` 后面（`components` 包含它）。
 
+`PropertyGrid` 只管行、标签和分组，每一行的控件由应用作为子节点提供。如果面板可以用一份字段描述表达（数值、文本、开关、单选、颜色），用 [DynamicForm](https://github.com/sena-nana/NanaUI/blob/main/docs/components/dynamic-form.md) 的检查器式呈现更省事：它按描述创建控件并转发事件，行的最小高度和默认标签列宽与这里一致。需要自定义控件、拖拽标签列宽或混合值时用 `PropertyGrid`。
+
 ## 基本用法
 
 ```rust
