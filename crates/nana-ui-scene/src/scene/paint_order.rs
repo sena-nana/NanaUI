@@ -19,20 +19,14 @@ pub(super) struct SceneOrderKey {
     pub(super) node: StableNodeId,
 }
 
-fn is_stacking_group(nodes: &SceneNodes, node: &ExtractedNode) -> bool {
+fn is_stacking_group(nodes: &SceneNodes, node: &KeptNode) -> bool {
     // A painted node keeps its children between its two paint phases, so it
     // has to own their order the way a stacking context does. Modal frames
     // establish a stacking boundary for overlays mounted with
     // `OverlayMount::NearestModal`.
     node.custom_paint.is_some()
         || is_opacity_group(nodes, node)
-        || super::traits::shadow(
-            node,
-            SceneTraits::STACKING_BOUNDARY,
-            node.widget_paint
-                .as_deref()
-                .is_some_and(|w| w.modal_frame.is_some()),
-        )
+        || SceneTraits::has(node, SceneTraits::STACKING_BOUNDARY)
         || (has_extracted_child(nodes, node)
             && (node.source_style.layout.creates_paint_stacking_context()
                 // Its bars paint over everything it holds: see
@@ -100,7 +94,7 @@ fn visual_node_z_and_stops(nodes: &SceneNodes, vn: VisualNode) -> (i32, bool) {
                     nana_ui_runtime::scene_contract::VisualParent::Node(_)
                     | nana_ui_runtime::scene_contract::VisualParent::Overlay(_),
                 ) => (node.z_index, false),
-                None => (node.z_index, super::traits::is_fixed(node)),
+                None => (node.z_index, SceneTraits::has(node, SceneTraits::FIXED)),
             }
         }
     }
@@ -363,7 +357,7 @@ fn splits_paint(
                     .widget_paint
                     .as_deref()
                     .is_some_and(|w| w.floating_overlay.is_some())
-                || is_triggered_menu(node)
+                || SceneTraits::has(node, SceneTraits::SPLITS_CHILDREN)
         })
 }
 

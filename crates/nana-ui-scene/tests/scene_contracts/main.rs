@@ -29,3 +29,4 @@ mod sidebar_row_label_paints_once;
 mod sticky_scroll;
 mod turned_container;
 mod viewport_frames;
+mod workspace_resize_handle;

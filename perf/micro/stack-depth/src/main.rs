@@ -32,6 +32,8 @@
 //!                                          # turn the rows' column by another angle each edit
 //!                                          # (`scale`: scale it); a plain page turns its root
 //! cargo run --release -- edits 200,2000   # one edit a product frame: layout and frame time
+//! PRINT_COUNTERS=1 cargo run --release -- edits 2000 height
+//!                                          # also what the scene did for the last edit
 //! RUNS=240 /usr/bin/time -l target/release/nana-stack-depth edits 2000 height
 //!                                          # 240 edits; less RUNS=40, over 200: one edit's instructions
 //! cargo run --release -- stages 250,500    # a deep frame's least time per stage
@@ -527,9 +529,26 @@ fn nana_edits(rows: usize, cells: usize, edit: &str, runs: usize) -> (f64, f64) 
         }
         cx.commit_mutations(queue).unwrap();
         let start = Instant::now();
-        runtime.flush(viewport, &mut FixedShaper).unwrap();
+        let update = runtime.flush(viewport, &mut FixedShaper).unwrap();
         whole = whole.min(start.elapsed().as_secs_f64() * 1e6);
         cull(&runtime);
+        if run + 1 == runs && std::env::var_os("PRINT_COUNTERS").is_some() {
+            let scene = &update.scene;
+            eprintln!(
+                "{edit}: {} passes, scene updated {} removed {} rebuilt {} of {} primitives, \
+                 order rebuilt {}, {} added, {} transforms, {} clips, {} paint",
+                update.passes,
+                scene.updated_nodes,
+                scene.removed_nodes,
+                scene.rebuilt_primitives,
+                scene.primitive_count,
+                scene.order_rebuilt,
+                scene.added.len(),
+                scene.transforms.len(),
+                scene.clips.len(),
+                scene.paint.len(),
+            );
+        }
         let stage: f64 = runtime
             .context()
             .last_frame_profile()

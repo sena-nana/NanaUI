@@ -923,7 +923,7 @@ impl VisibilityIndex {
                 .or_insert(NodeSlots::One(offset, id));
             let scroll_parent = |id| {
                 scene.nodes.get(&id).and_then(|node| {
-                    (!super::traits::is_fixed(node))
+                    (!SceneTraits::has(node, SceneTraits::FIXED))
                         .then_some(node.parent)
                         .flatten()
                 })

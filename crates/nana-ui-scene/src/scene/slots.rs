@@ -85,26 +85,6 @@ pub(super) fn is_triggered_overlay_surface(id: PrimitiveId) -> bool {
     id.slot == TRIGGERED_OVERLAY_SURFACE_SLOT
 }
 
-/// Whether `node` is a triggered menu. Its node is the trigger, and its
-/// presentation layers are the hanging surface's: they fade the surface and
-/// the items it places, and move them about the surface's pivot
-/// ([`UiScene::hanging_transform`]); the trigger and its trigger content keep
-/// their logical opacity and transform.
-#[track_caller]
-pub(super) fn is_triggered_menu(node: &ExtractedNode) -> bool {
-    super::traits::shadow(
-        node,
-        SceneTraits::SPLITS_CHILDREN,
-        node.widget_paint
-            .as_deref()
-            .and_then(|w| w.floating_overlay.as_ref())
-            .is_some_and(|overlay| {
-                overlay.kind
-                    == nana_ui_runtime::scene_contract::WidgetFloatingOverlayKind::TriggeredSurface
-            }),
-    )
-}
-
 /// Whether `child` draws the trigger of the triggered menu `menu`.
 pub(super) fn is_trigger_content(menu: &ExtractedNode, child: StableNodeId) -> bool {
     menu.widget_paint
@@ -147,16 +127,6 @@ pub(super) fn primitive_visual_node(nodes: &SceneNodes, primitive: &ScenePrimiti
     }
 }
 
-fn is_modal_frame_node(node: &ExtractedNode) -> bool {
-    super::traits::shadow(
-        node,
-        SceneTraits::STACKING_BOUNDARY,
-        node.widget_paint
-            .as_deref()
-            .is_some_and(|w| w.modal_frame.is_some()),
-    )
-}
-
 fn resolve_scene_overlay_mount(
     nodes: &SceneNodes,
     node: &ExtractedNode,
@@ -177,7 +147,7 @@ fn resolve_scene_overlay_mount(
                 let Some(ancestor) = nodes.get(&ancestor_id) else {
                     break;
                 };
-                if is_modal_frame_node(ancestor) {
+                if SceneTraits::has(ancestor, SceneTraits::STACKING_BOUNDARY) {
                     return nana_ui_runtime::scene_contract::VisualParent::Modal(ancestor_id);
                 }
                 cursor = ancestor.parent;
@@ -191,7 +161,9 @@ fn resolve_scene_overlay_mount(
             let Some(parent) = nodes.get(&parent_id) else {
                 return nana_ui_runtime::scene_contract::VisualParent::Root;
             };
-            if is_triggered_menu(parent) && !is_trigger_content(parent, node.id) {
+            if SceneTraits::has(parent, SceneTraits::SPLITS_CHILDREN)
+                && !is_trigger_content(parent, node.id)
+            {
                 nana_ui_runtime::scene_contract::VisualParent::Overlay(parent_id)
             } else {
                 nana_ui_runtime::scene_contract::VisualParent::Node(parent_id)
@@ -207,9 +179,11 @@ pub(super) fn effective_visual_parent(
     node.visual_parent.or_else(|| {
         let parent_id = node.parent?;
         let parent = nodes.get(&parent_id)?;
-        (is_triggered_menu(parent) && !is_trigger_content(parent, node.id)).then_some(
-            nana_ui_runtime::scene_contract::VisualParent::Overlay(parent_id),
-        )
+        (SceneTraits::has(parent, SceneTraits::SPLITS_CHILDREN)
+            && !is_trigger_content(parent, node.id))
+        .then_some(nana_ui_runtime::scene_contract::VisualParent::Overlay(
+            parent_id,
+        ))
     })
 }
 
@@ -266,7 +240,7 @@ pub(super) fn visual_parent_of(nodes: &SceneNodes, vn: VisualNode) -> Option<Vis
 pub(super) fn visual_ancestor_nodes(
     nodes: &SceneNodes,
     start: VisualNode,
-) -> impl Iterator<Item = (VisualNode, &ExtractedNode)> {
+) -> impl Iterator<Item = (VisualNode, &KeptNode)> {
     let mut current = Some(start);
     let mut depth = 0usize;
     std::iter::from_fn(move || {

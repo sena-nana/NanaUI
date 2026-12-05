@@ -128,7 +128,7 @@ impl UiScene {
     /// page (when it or a box above it moves, [`Self::origin_bound`]).
     pub(super) fn icon_y_aligned_to_adjacent_text(
         &self,
-        node: &ExtractedNode,
+        node: &KeptNode,
         icon_bounds: SceneRect,
         extent: f32,
     ) -> (f32, PlacementRead) {

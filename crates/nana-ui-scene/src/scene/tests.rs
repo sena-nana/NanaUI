@@ -11266,7 +11266,7 @@ fn every_opacity_group_is_a_dest_group_candidate() {
         let nodes: SceneNodes = [(id(1), Arc::new(parent.clone())), (id(2), Arc::new(child))]
             .into_iter()
             .collect();
-        assert!(is_opacity_group(&nodes, &parent));
+        assert!(is_opacity_group(&nodes, &nodes[&id(1)]));
         assert!(may_be_dest_group(&parent));
     }
 }
@@ -14291,11 +14291,14 @@ fn a_move_that_changes_the_clip_parent_classifies_the_kept_record_again() {
         [node(1, None, &[2]), node(2, Some(1), &[3]), child.clone()],
         [],
     );
-    assert!(scene.nodes.traits(id(3)).is_empty());
-    assert!(scene.nodes.traits.is_empty(), "no record has a trait");
+    let escapes = |scene: &UiScene| {
+        SceneTraits::has(scene.nodes.get(&id(3)).unwrap(), SceneTraits::ESCAPES_CLIP)
+    };
+    assert!(!escapes(&scene));
 
     // The move gives the kept record another result, which names another
-    // clip parent: the record now escapes its parent's clips.
+    // clip parent: the record now escapes its parent's clips. The move
+    // writes the kept record in place, which classifies it again.
     let moved = |clip_parent: u64| nana_ui_runtime::scene_contract::ExtractedMove {
         id: id(3),
         layout: child.layout,
@@ -14304,28 +14307,264 @@ fn a_move_that_changes_the_clip_parent_classifies_the_kept_record_again() {
         extracted_layout: result(clip_parent),
     };
     scene.apply_delta_with_moves([], [moved(1)], []);
-    assert_eq!(scene.nodes.traits(id(3)), SceneTraits::ESCAPES_CLIP);
+    assert!(escapes(&scene));
     scene.apply_delta_with_moves([], [moved(2)], []);
-    assert!(scene.nodes.traits(id(3)).is_empty());
-    assert!(
-        scene.nodes.traits.is_empty(),
-        "an empty classification is not kept"
+    assert!(!escapes(&scene));
+}
+
+/// Where `node`'s first primitive is drawn on the page, and the clips that
+/// cut it there. The scenes asking have no transform.
+fn drawn(scene: &UiScene, node: u64) -> (SceneRect, Vec<SceneRect>) {
+    let primitive = scene
+        .primitives()
+        .find(|primitive| primitive.node == id(node))
+        .expect("the node paints")
+        .id;
+    let draw = scene.draw_primitive(primitive).unwrap();
+    assert_eq!(draw.transform, AffineTransform::IDENTITY);
+    (
+        offset_rect(draw.bounds, draw.origin),
+        draw.clips.iter().map(|clip| clip.bounds).collect(),
+    )
+}
+
+#[test]
+fn a_record_that_becomes_a_resize_handle_is_no_longer_cut_by_its_parent() {
+    let mut region = node(1, None, &[2]);
+    region.layout = LayoutBox {
+        x: 200.0,
+        y: 0.0,
+        width: 180.0,
+        height: 400.0,
+    };
+    let layout = Arc::make_mut(&mut region.source_style.layout);
+    layout.overflow_x = nana_ui_core::OverflowSpec::Hidden;
+    layout.overflow_y = nana_ui_core::OverflowSpec::Hidden;
+    let mut bar = node(2, Some(1), &[]);
+    bar.layout = LayoutBox {
+        x: 196.0,
+        y: 0.0,
+        width: 8.0,
+        height: 400.0,
+    };
+    style_mut(&mut bar).background = Some([0.5, 0.5, 0.5, 1.0]);
+
+    let mut scene = UiScene::new();
+    scene.apply_delta([region, bar.clone()], []);
+    assert_eq!(
+        drawn(&scene, 2).1.len(),
+        1,
+        "a plain box is cut by the region"
+    );
+
+    // Nothing of the record changes but what it is: the old record and the
+    // new one differ only in their classification.
+    let plain = Arc::clone(&bar.kind);
+    bar.kind = Arc::new(NodeKind::Element {
+        tag: "workspace-resize-handle".into(),
+    });
+    let delta = scene.apply_delta([bar.clone()], []);
+    assert!(delta.clips.contains(&id(2)), "its clips are derived again");
+    assert!(drawn(&scene, 2).1.is_empty(), "a handle straddles the edge");
+
+    bar.kind = plain;
+    let delta = scene.apply_delta([bar], []);
+    assert!(delta.clips.contains(&id(2)));
+    assert_eq!(drawn(&scene, 2).1.len(), 1, "a plain box is cut again");
+}
+
+#[test]
+fn a_modal_frame_whose_record_goes_on_the_page_cuts_its_children_where_the_record_says() {
+    // The frame's box is away from the page's origin, so a surface given in
+    // the frame's own coordinates and the same numbers given on the page are
+    // two different rectangles.
+    let surface = LayoutBox {
+        x: 10.0,
+        y: 20.0,
+        width: 200.0,
+        height: 100.0,
+    };
+    let frame_paint = |on_page: bool| {
+        Some(Arc::new(
+            nana_ui_runtime::scene_contract::WidgetPaintOutput {
+                geometry_on_page: on_page,
+                modal_frame: Some(nana_ui_runtime::scene_contract::WidgetModalFrame {
+                    surface,
+                    body: surface,
+                    body_root: None,
+                    scrim_slot: None,
+                }),
+                ..Default::default()
+            },
+        ))
+    };
+    let mut frame = node(1, None, &[2]);
+    frame.layout = LayoutBox {
+        x: 300.0,
+        y: 40.0,
+        width: 400.0,
+        height: 300.0,
+    };
+    frame.widget_paint = frame_paint(false);
+    let mut child = node(2, Some(1), &[]);
+    child.layout = LayoutBox {
+        x: 320.0,
+        y: 70.0,
+        width: 50.0,
+        height: 20.0,
+    };
+    style_mut(&mut child).background = Some([0.5, 0.5, 0.5, 1.0]);
+
+    let mut scene = UiScene::new();
+    scene.apply_delta([frame.clone(), child], []);
+    let own = SceneRect {
+        x: 310.0,
+        y: 60.0,
+        width: 200.0,
+        height: 100.0,
+    };
+    assert_eq!(
+        drawn(&scene, 2).1,
+        [own],
+        "the surface, from the frame's box"
+    );
+
+    // Only the frame is extracted again; the child is cut by what the frame
+    // hands down, which reads whether the frame's record is on the page.
+    frame.widget_paint = frame_paint(true);
+    let delta = scene.apply_delta([frame.clone()], []);
+    assert!(delta.clips.contains(&id(1)));
+    assert_eq!(
+        drawn(&scene, 2).1,
+        [scene_rect(surface)],
+        "the surface, on the page"
+    );
+
+    frame.widget_paint = frame_paint(false);
+    scene.apply_delta([frame], []);
+    assert_eq!(drawn(&scene, 2).1, [own]);
+}
+
+#[test]
+fn a_record_on_the_page_that_moves_is_built_again() {
+    // A record in its own coordinates that only moved keeps its primitives;
+    // one on the page has its box in them.
+    let moved = |on_page: bool| {
+        let mut host = node(1, None, &[]);
+        host.layout.x = 10.0;
+        host.local_layout = host.layout;
+        host.widget_paint = Some(Arc::new(
+            nana_ui_runtime::scene_contract::WidgetPaintOutput {
+                geometry_on_page: on_page,
+                ..Default::default()
+            },
+        ));
+        style_mut(&mut host).background = Some([0.5, 0.5, 0.5, 1.0]);
+        let mut scene = UiScene::new();
+        scene.apply_delta([host.clone()], []);
+        host.layout.x = 30.0;
+        host.local_layout = host.layout;
+        let delta = scene.apply_delta([host], []);
+        let primitive = scene.primitives().next().unwrap();
+        (
+            delta.stats.rebuilt_primitives,
+            drawn(&scene, 1).0.x,
+            scene.primitive_layout_bounds(primitive).x,
+        )
+    };
+    assert_eq!(moved(false), (0, 30.0, 30.0), "its primitives move with it");
+    assert_eq!(
+        moved(true),
+        (1, 30.0, 30.0),
+        "its primitives are built where it is"
+    );
+}
+
+/// A bare modal frame: a record that says where its surface and body are and
+/// paints nothing of its own.
+fn modal_frame_paint() -> Option<Arc<nana_ui_runtime::scene_contract::WidgetPaintOutput>> {
+    let whole = LayoutBox {
+        x: 0.0,
+        y: 0.0,
+        width: 100.0,
+        height: 80.0,
+    };
+    Some(Arc::new(
+        nana_ui_runtime::scene_contract::WidgetPaintOutput {
+            modal_frame: Some(nana_ui_runtime::scene_contract::WidgetModalFrame {
+                surface: whole,
+                body: whole,
+                body_root: None,
+                scrim_slot: None,
+            }),
+            ..Default::default()
+        },
+    ))
+}
+
+#[test]
+fn a_modal_frame_keeps_a_high_z_child_from_painting_over_a_later_sibling() {
+    let painted = |value: u64, parent: Option<u64>, children: &[u64], z_index: i32| {
+        let mut node = node(value, parent, children);
+        node.z_index = z_index;
+        node.source_style = NodeStyle {
+            layout: Arc::new(nana_ui_core::LayoutStyle {
+                paint_colors: nana_ui_core::PaintColorSlots {
+                    background: Some(nana_ui_core::PaintColor::srgb([0.0, 0.0, 1.0, 1.0])),
+                    ..Default::default()
+                }
+                .into(),
+                z_index: (z_index != 0).then_some(z_index),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        node
+    };
+    let order = |frame: bool| {
+        let mut parent = painted(1, None, &[2], 0);
+        if frame {
+            parent.widget_paint = modal_frame_paint();
+        }
+        let mut scene = UiScene::new();
+        scene.apply_delta(
+            [
+                parent,
+                painted(2, Some(1), &[], 10),
+                painted(3, None, &[], 0),
+            ],
+            [],
+        );
+        scene
+            .primitives()
+            .map(|primitive| primitive.node.get())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        order(false),
+        [1, 3, 2],
+        "a plain parent lets its high-z child out"
+    );
+    assert_eq!(
+        order(true),
+        [1, 2, 3],
+        "a modal frame bounds the stacking of what it holds"
     );
 }
 
 #[test]
-fn removing_a_record_drops_the_classification_kept_for_it() {
-    let mut fixed = node(2, Some(1), &[]);
-    Arc::make_mut(&mut fixed.source_style.layout).position = nana_ui_core::PositionSpec::Fixed;
-    let mut scene = UiScene::new();
-    scene.apply_delta([node(1, None, &[2]), fixed], []);
-    assert_eq!(scene.nodes.traits(id(2)), SceneTraits::FIXED);
-    assert_eq!(scene.nodes.classified().collect::<Vec<_>>(), [id(2)]);
-
-    scene.apply_delta([node(1, None, &[])], [id(2)]);
-    assert!(!scene.nodes.contains_key(&id(2)));
-    assert!(
-        scene.nodes.classified().next().is_none(),
-        "nothing is kept for a record the scene no longer holds"
-    );
+fn an_overlay_without_a_mount_of_its_own_hangs_from_the_nearest_modal_frame() {
+    use nana_ui_runtime::scene_contract::VisualParent;
+    let mount = |frame: bool| {
+        let mut outer = node(1, None, &[2]);
+        if frame {
+            outer.widget_paint = modal_frame_paint();
+        }
+        let mut scene = UiScene::new();
+        scene.apply_delta([outer, node(2, Some(1), &[3]), node(3, Some(2), &[])], []);
+        let item = Arc::clone(scene.nodes.get(&id(3)).unwrap());
+        effective_overlay_visual_parent(&scene.nodes, &item)
+    };
+    assert_eq!(mount(false), VisualParent::Root);
+    assert_eq!(mount(true), VisualParent::Modal(id(1)));
 }

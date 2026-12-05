@@ -312,10 +312,10 @@ pub(super) fn may_be_dest_group(node: &ExtractedNode) -> bool {
         || has_scroll_edge_fade(node)
 }
 
-pub(super) fn is_opacity_group(nodes: &SceneNodes, node: &ExtractedNode) -> bool {
+pub(super) fn is_opacity_group(nodes: &SceneNodes, node: &KeptNode) -> bool {
     let translucent = is_translucent(node) && has_extracted_child(nodes, node);
     ((nodes.opacity_motion.contains(&node.id) || nodes.filter_motion.contains(&node.id))
-        && !is_triggered_menu(node))
+        && !SceneTraits::has(node, SceneTraits::SPLITS_CHILDREN))
         || translucent
         || dest_filter_applies(nodes, node)
         || !node.source_style.layout.paint.mix_blend.is_normal()
@@ -329,7 +329,9 @@ pub(super) fn visual_is_opacity_group(nodes: &SceneNodes, vn: VisualNode) -> boo
             .is_some_and(|node| is_opacity_group(nodes, node)),
         VisualNode::Overlay(id) => {
             (nodes.opacity_motion.contains(&id) || nodes.filter_motion.contains(&id))
-                && nodes.get(&id).is_some_and(|node| is_triggered_menu(node))
+                && nodes
+                    .get(&id)
+                    .is_some_and(|node| SceneTraits::has(node, SceneTraits::SPLITS_CHILDREN))
         }
     }
 }
@@ -438,8 +440,8 @@ pub(super) fn is_filter_group(nodes: &SceneNodes, node: &ExtractedNode) -> bool 
 /// Whether `node`'s group composites a presented filter (Issue #312), which
 /// stands for its whole filter, or an open shutter's streak (Issue #323):
 /// its own quad then draws unfiltered.
-pub(super) fn presents_filter(nodes: &SceneNodes, node: &ExtractedNode) -> bool {
-    nodes.filter_motion.contains(&node.id) && !is_triggered_menu(node)
+pub(super) fn presents_filter(nodes: &SceneNodes, node: &KeptNode) -> bool {
+    nodes.filter_motion.contains(&node.id) && !SceneTraits::has(node, SceneTraits::SPLITS_CHILDREN)
 }
 
 /// `groups`, inherited by `child_vn` from `parent_vn`: floating overlay
@@ -461,7 +463,7 @@ pub(super) fn inherited_visual_opacity_groups(
     let Some(child) = nodes.get(&child_id) else {
         return empty_opacity_groups();
     };
-    if super::traits::is_fixed(child) {
+    if SceneTraits::has(child, SceneTraits::FIXED) {
         return without_edge_fades(groups, |_| false);
     }
     if let VisualNode::Node(parent_id) = parent_vn

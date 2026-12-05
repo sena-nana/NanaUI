@@ -734,7 +734,7 @@ impl UiScene {
     #[allow(clippy::too_many_arguments)]
     fn emit_widget_paint(
         &mut self,
-        node: &ExtractedNode,
+        node: &KeptNode,
         paint: &nana_ui_runtime::scene_contract::WidgetPaintOutput,
         page_origin: [f32; 2],
         clips: &Arc<[ClipRegion]>,

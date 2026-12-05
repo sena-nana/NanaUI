@@ -345,7 +345,7 @@ impl UiScene {
     /// local transform and opacity active at `draw_default()`.
     pub(super) fn emit_custom_paint(
         &mut self,
-        node: &ExtractedNode,
+        node: &KeptNode,
         built: &BuiltPaint,
         clips: &Arc<[ClipRegion]>,
         opacity: f32,
@@ -380,7 +380,7 @@ impl UiScene {
     #[allow(clippy::too_many_arguments)]
     pub(super) fn emit_widget_vector_paint(
         &mut self,
-        node: &ExtractedNode,
+        node: &KeptNode,
         vectors: &[(u64, nana_ui_runtime::LayoutBox, Arc<PaintRecording>)],
         clips: &Arc<[ClipRegion]>,
         opacity: f32,
@@ -441,7 +441,7 @@ impl UiScene {
     #[allow(clippy::too_many_arguments)]
     fn emit_built_ops(
         &mut self,
-        node: &ExtractedNode,
+        node: &KeptNode,
         built: &BuiltPaint,
         placement: PaintPlacement,
         clips: &Arc<[ClipRegion]>,

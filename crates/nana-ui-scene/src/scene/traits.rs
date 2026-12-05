@@ -1,33 +1,40 @@
 //! What the scene's generic passes have to know about a record that is not
-//! how it is drawn, classified once.
+//! how it is drawn, each defined once.
 //!
 //! Ancestor state, projection, clip chains, paint order and groups keep
 //! asking the same few questions of a record: do its children hang from
 //! different visual branches, does its parent's overflow cut it, does it clip
 //! each child differently, does it bound the stacking of what mounts on it,
 //! is its record on the page, is it `fixed`, does its clip chain leave its
-//! parent. They answer by recognising components (a triggered menu, a modal
-//! frame, a workspace resize handle) and by reading styles where they stand.
-//! [`SceneTraits`] is those answers, computed from the record itself by
-//! [`SceneTraits::of`] and kept beside the scene's nodes
-//! ([`super::SceneNodes::traits`]), which brings it up to date wherever a
-//! record is written: an insert, a removal, a move given to a kept record.
+//! parent. Each answer is one of [`SceneTraits`]' bits, and the one place
+//! that knows which component or style gives it is [`SceneTraits::of`]: a
+//! triggered menu, a modal frame, a workspace resize handle are recognised
+//! there and nowhere else in those passes.
+//!
+//! The bits are a function of the record alone, and are kept with it: the
+//! scene holds each record as a [`KeptNode`], the record and its bits in one
+//! allocation, so whoever holds the record holds its classification and
+//! asking is one byte read. A `KeptNode` is made by classifying
+//! ([`KeptNode::new`]) and its record is written only through
+//! [`KeptNode::edit`], which classifies again: there is no way to leave the
+//! bits behind the record. A delta wraps the record it was handed before it
+//! compares it with the one it holds, so both sides answer the same way.
 //!
 //! Like the runtime's `NodeSpace`, only what a node's own record decides is
-//! here: nothing a change above it could alter, so no write visits a
-//! subtree. It is a type of the scene's own rather than more bits of
-//! `NodeSpace`: that one classifies a `NodeRecord` (resolved style, the
-//! visual handle) for hit testing and accessibility and never leaves the
-//! runtime, where this classifies the extracted record (source style, the
-//! visual's paint output, the layout result's clip parent), which the scene
-//! also takes from producers that are no `UiWorld`.
+//! here: nothing a change above it could alter. It is a type of the scene's
+//! own rather than more bits of `NodeSpace`: that one classifies a
+//! `NodeRecord` (resolved style, the visual handle) for hit testing and
+//! accessibility and never leaves the runtime, where this classifies the
+//! extracted record (source style, the visual's paint output, the layout
+//! result's clip parent), which the scene also takes from producers that are
+//! no `UiWorld`.
 //!
-//! This is the shadow run. The predicates decide as they did; where one is
-//! consulted, [`shadow`] asserts in a debug build that the classification of
-//! the very record it was asked about says the same, and
-//! [`super::UiScene::check_scene_traits`] asserts after each delta that what
-//! is kept for every record the delta wrote is its classification. Together
-//! they say that the kept bit answers as the predicate does.
+//! What draws a record goes on reading more of it than a bit says: where its
+//! boxes are ([`super::placement::record_on_page`]), which child is a menu's
+//! trigger, the boxes a modal frame cuts to. So does
+//! [`super::ancestors::clip_link`], which names the node a clip chain hangs
+//! from where [`SceneTraits::ESCAPES_CLIP`] only says that it is not the
+//! parent.
 
 use nana_ui_runtime::NodeKind;
 use nana_ui_runtime::scene_contract::{ExtractedNode, WidgetFloatingOverlayKind};
@@ -60,10 +67,17 @@ impl SceneTraits {
     pub(super) const FIXED: Self = Self(1 << 5);
     /// It is not `fixed`, and takes clips and scroll from a node other than
     /// its parent (an absolute box escaping to the clip parent its layout
-    /// result names). A move replaces that result, so it classifies again.
+    /// result names).
     pub(super) const ESCAPES_CLIP: Self = Self(1 << 6);
 
-    /// The classification of `node`, from its own record.
+    /// What keeps a node from taking what its parent hands a plain child
+    /// ([`Self::inherits_plain`]).
+    pub(super) const LEAVES_PARENT: Self =
+        Self(Self::FIXED.0 | Self::ESCAPES_CLIP.0 | Self::DROPS_PARENT_CLIP.0);
+
+    /// What `node`'s own record makes it: the one definition of every bit.
+    /// A record the scene holds has this kept with it ([`KeptNode`]); this
+    /// is for asking of one it does not hold yet.
     pub(super) fn of(node: &ExtractedNode) -> Self {
         let mut bits = 0;
         if let Some(paint) = node.widget_paint.as_deref() {
@@ -99,82 +113,86 @@ impl SceneTraits {
         Self(bits)
     }
 
+    /// The bits of `mask` that `node` has.
+    #[inline]
+    pub(super) fn among(node: &KeptNode, mask: Self) -> Self {
+        Self(node.traits.0 & mask.0)
+    }
+
+    /// Whether `node` has every bit of `bit`.
+    #[inline]
+    pub(super) fn has(node: &KeptNode, bit: Self) -> bool {
+        node.traits.contains(bit)
+    }
+
+    /// Whether `old` and `new` -- the record a delta holds and the one
+    /// replacing it -- differ in `bit`.
+    #[inline]
+    pub(super) fn differ(old: &KeptNode, new: &KeptNode, bit: Self) -> bool {
+        Self::has(old, bit) != Self::has(new, bit)
+    }
+
     /// Whether every bit of `other` is set.
     pub(super) const fn contains(self, other: Self) -> bool {
         self.0 & other.0 == other.0
     }
 
-    /// No bit is set: what most records are, and what is not kept.
-    pub(super) const fn is_empty(self) -> bool {
-        self.0 == 0
+    /// Whether any bit of `mask` is set.
+    pub(super) const fn intersects(self, mask: Self) -> bool {
+        self.0 & mask.0 != 0
+    }
+
+    /// Whether a node so classified, below a parent classified as `parent`,
+    /// takes what that parent hands a plain child: it is in flow under it
+    /// (not `fixed`), its clip chain hangs from it, the parent's overflow
+    /// cuts it, and the parent hangs all its children from one branch.
+    ///
+    /// Only what the two classifications decide: `self` has to say the
+    /// node's [`Self::LEAVES_PARENT`] bits and `parent` the parent's
+    /// [`Self::SPLITS_CHILDREN`]. That the node hangs from no other visual
+    /// parent, that the parent is held, and that the parent has an answer to
+    /// hand down are each caller's to ask.
+    pub(super) const fn inherits_plain(self, parent: Self) -> bool {
+        !self.intersects(Self::LEAVES_PARENT) && !parent.contains(Self::SPLITS_CHILDREN)
     }
 }
 
-/// `legacy`, the answer a predicate gave of `node`, having checked that
-/// `bit` of `node`'s classification agrees.
-#[inline]
-#[track_caller]
-pub(super) fn shadow(node: &ExtractedNode, bit: SceneTraits, legacy: bool) -> bool {
-    debug_assert!(
-        SceneTraits::of(node).contains(bit) == legacy,
-        "{:?}: its classification {:?} disagrees with the predicate for {bit:?}, which says {legacy}",
-        node.id,
-        SceneTraits::of(node)
-    );
-    legacy
+/// A record as the scene holds it: the record and its [`SceneTraits`], which
+/// are always that record's ([module docs](self)).
+///
+/// It reads as the record it wraps. It cannot be written as one: the fields
+/// are this module's, [`Self::new`] classifies and [`Self::edit`] classifies
+/// again, so no pass can change a record and keep the bits of the old one.
+#[derive(Clone, Debug)]
+pub(crate) struct KeptNode {
+    node: ExtractedNode,
+    traits: SceneTraits,
 }
 
-/// Whether `node` is `position: fixed`.
-#[inline]
-#[track_caller]
-pub(super) fn is_fixed(node: &ExtractedNode) -> bool {
-    shadow(
-        node,
-        SceneTraits::FIXED,
-        node.source_style.layout.position == nana_ui_core::PositionSpec::Fixed,
-    )
+impl KeptNode {
+    pub(super) fn new(node: ExtractedNode) -> Self {
+        let traits = SceneTraits::of(&node);
+        Self { node, traits }
+    }
+
+    /// The record's classification.
+    #[inline]
+    pub(super) fn traits(&self) -> SceneTraits {
+        self.traits
+    }
+
+    /// Changes the record in place and classifies what `edit` left.
+    pub(super) fn edit<R>(&mut self, edit: impl FnOnce(&mut ExtractedNode) -> R) -> R {
+        let result = edit(&mut self.node);
+        self.traits = SceneTraits::of(&self.node);
+        result
+    }
 }
 
-impl super::UiScene {
-    /// What the scene keeps as the classification of each of `written` --
-    /// the records a delta inserted, moved or removed -- is what
-    /// [`SceneTraits::of`] makes of the record it now holds, and nothing is
-    /// kept for one it no longer holds. Every delta, whatever the scene's
-    /// size: it costs what the delta wrote.
-    ///
-    /// A scene small enough to audit ([`super::audit::RETAINED_AUDIT_LIMIT`])
-    /// is checked whole as well: every record's classification is the one
-    /// kept, and nothing is kept for an id the scene holds no record of,
-    /// whether or not this delta wrote it.
-    #[cfg(debug_assertions)]
-    pub(super) fn check_scene_traits(&self, written: &[nana_ui_runtime::StableNodeId]) {
-        for &id in written {
-            let derived = self
-                .nodes
-                .get(&id)
-                .map(|node| SceneTraits::of(node))
-                .unwrap_or_default();
-            assert_eq!(
-                self.nodes.traits(id),
-                derived,
-                "{id:?}: the classification kept for it is not its record's"
-            );
-        }
-        if self.nodes.len() > super::audit::RETAINED_AUDIT_LIMIT {
-            return;
-        }
-        for (&id, node) in self.nodes.iter() {
-            assert_eq!(
-                self.nodes.traits(id),
-                SceneTraits::of(node),
-                "{id:?}: the classification kept for it is not its record's"
-            );
-        }
-        for id in self.nodes.classified() {
-            assert!(
-                self.nodes.contains_key(&id),
-                "{id:?}: a classification is kept for a record the scene does not hold"
-            );
-        }
+impl std::ops::Deref for KeptNode {
+    type Target = ExtractedNode;
+
+    fn deref(&self) -> &ExtractedNode {
+        &self.node
     }
 }

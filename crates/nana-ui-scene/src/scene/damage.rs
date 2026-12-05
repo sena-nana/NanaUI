@@ -1096,4 +1096,81 @@ mod tests {
         }
         assert_eq!(with_outline.opaque_solid_cover_color(1.0), None);
     }
+
+    #[test]
+    fn a_node_that_starts_cutting_its_children_damages_what_it_holds() {
+        use nana_ui_runtime::scene_contract::{WidgetModalFrame, WidgetPaintOutput};
+        // The two records differ in nothing but the frame: with it the node
+        // cuts each child to its surface. The child is away from the node's
+        // box and is not extracted again. The node is a stacking context
+        // either way, so that the frame does not also change the order of
+        // what it holds.
+        let host = |frame: bool| {
+            let mut host = quad_node(
+                2,
+                Some(1),
+                &[3],
+                20.0,
+                30.0,
+                60.0,
+                40.0,
+                [1.0, 0.0, 0.0, 1.0],
+            );
+            let surface = LayoutBox {
+                x: 0.0,
+                y: 0.0,
+                width: 60.0,
+                height: 40.0,
+            };
+            let layout = Arc::make_mut(&mut host.source_style.layout);
+            layout.position = nana_ui_core::PositionSpec::Relative;
+            layout.z_index = Some(0);
+            host.widget_paint = Some(Arc::new(WidgetPaintOutput {
+                modal_frame: frame.then_some(WidgetModalFrame {
+                    surface,
+                    body: surface,
+                    body_root: None,
+                    scrim_slot: None,
+                }),
+                ..Default::default()
+            }));
+            host
+        };
+        let held = SceneRect {
+            x: 400.0,
+            y: 300.0,
+            width: 80.0,
+            height: 50.0,
+        };
+        let mut scene = UiScene::new();
+        let stream = scene.scene_stream_id();
+        scene.apply_delta(
+            [
+                doc_node(1, &[2]),
+                host(false),
+                quad_node(
+                    3,
+                    Some(2),
+                    &[],
+                    held.x,
+                    held.y,
+                    held.width,
+                    held.height,
+                    [0.0, 0.0, 1.0, 1.0],
+                ),
+            ],
+            [],
+        );
+        prime_visibility(&scene);
+        let before = scene.damage_revision();
+        scene.apply_delta([host(true)], []);
+        assert!(scene.damage_revision() > before);
+        // Everything, or a rectangle that takes in what the node holds.
+        if let Some(damage) = scene.damage_since(stream, before) {
+            assert!(
+                contains_rect(damage, held),
+                "{damage:?} leaves out the child at {held:?}"
+            );
+        }
+    }
 }

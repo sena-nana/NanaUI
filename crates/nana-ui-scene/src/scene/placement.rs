@@ -63,8 +63,8 @@ impl UiScene {
     /// Where `node`'s primitives, component geometry and own clips are drawn
     /// from: its page origin, or the page's for a record that is on the page
     /// ([`record_on_page`]).
-    pub(super) fn paint_origin(&self, node: &ExtractedNode) -> [f32; 2] {
-        if record_on_page(node) {
+    pub(super) fn paint_origin(&self, node: &KeptNode) -> [f32; 2] {
+        if SceneTraits::has(node, SceneTraits::ON_PAGE) {
             [0.0, 0.0]
         } else {
             self.placed_origin(node)
@@ -127,15 +127,14 @@ pub(super) fn offset_rect(rect: SceneRect, [x, y]: [f32; 2]) -> SceneRect {
 
 /// Whether `node`'s record -- its component geometry and so its primitives
 /// -- is on the page rather than in its own coordinates.
-#[track_caller]
+///
+/// The record's own answer, for what draws from a record whoever holds it
+/// ([`UiScene::record_box`], a component's text); [`SceneTraits::ON_PAGE`]
+/// is this, kept.
 pub(super) fn record_on_page(node: &ExtractedNode) -> bool {
-    super::traits::shadow(
-        node,
-        super::SceneTraits::ON_PAGE,
-        node.widget_paint
-            .as_deref()
-            .is_some_and(|w| w.geometry_on_page),
-    )
+    node.widget_paint
+        .as_deref()
+        .is_some_and(|w| w.geometry_on_page)
 }
 
 /// Uncached `placed_origin` respecting `placement_live`: returns the

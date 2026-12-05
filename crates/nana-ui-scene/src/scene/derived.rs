@@ -9,16 +9,13 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use super::ancestors::{
-    Ancestor3d, AncestorState, MAX_ANCESTOR_DEPTH, clip_link, is_workspace_resize_handle,
-};
+use super::ancestors::{Ancestor3d, AncestorState, MAX_ANCESTOR_DEPTH, clip_link};
 use super::attributes::compose_world_local;
 use super::groups::{
     dest_group, empty_opacity_groups, inherited_visual_opacity_groups, is_opacity_group,
     visual_is_opacity_group,
 };
 use super::order::collect_preorder_nodes;
-use super::placement::record_on_page;
 use super::visibility::VisibilityIndex;
 use super::*;
 
@@ -327,7 +324,7 @@ impl UiScene {
         let n = ordered_ids.len();
         let mut node_index = NodeMap::default();
         node_index.reserve(n);
-        let mut nodes_by_idx: Vec<&ExtractedNode> = Vec::with_capacity(n);
+        let mut nodes_by_idx: Vec<&KeptNode> = Vec::with_capacity(n);
         for (idx, &id) in ordered_ids.iter().enumerate() {
             node_index.insert(id, idx);
             nodes_by_idx.push(self.nodes[&id].as_ref());
@@ -410,7 +407,7 @@ impl UiScene {
 
     fn compute_placed_origins(
         &self,
-        nodes_by_idx: &[&ExtractedNode],
+        nodes_by_idx: &[&KeptNode],
         node_index: &NodeMap<usize>,
     ) -> Vec<[f32; 2]> {
         let n = nodes_by_idx.len();
@@ -488,7 +485,7 @@ impl UiScene {
 
     fn compute_draw_states(
         &self,
-        nodes_by_idx: &[&ExtractedNode],
+        nodes_by_idx: &[&KeptNode],
         node_index: &NodeMap<usize>,
         placed_origins: &[[f32; 2]],
         empty_clips: &Arc<[ClipRegion]>,
@@ -515,22 +512,16 @@ impl UiScene {
         let precomputed = Some((node_index, placed_origins));
 
         for (idx, &node) in nodes_by_idx.iter().enumerate() {
-            let fixed = super::traits::is_fixed(node);
+            let fixed = SceneTraits::has(node, SceneTraits::FIXED);
             let visual_parent = effective_visual_parent(&self.nodes, node);
             let parent_idx = node.parent.and_then(|id| node_index.get(&id).copied());
             let parent_node = parent_idx.map(|pi| nodes_by_idx[pi]);
 
             // Fast path: plain child inherits its parent's precomputed `handed_down` in O(1).
             let (state, node_dependent) = if let (Some(pi), Some(pnode)) = (parent_idx, parent_node)
-                && !fixed
                 && visual_parent.is_none()
-                && !is_triggered_menu(pnode)
-                && !super::traits::shadow(
-                    node,
-                    SceneTraits::ESCAPES_CLIP,
-                    clip_link(node) != Some(pnode.id),
-                )
-                && !is_workspace_resize_handle(node)
+                && SceneTraits::among(node, SceneTraits::LEAVES_PARENT)
+                    .inherits_plain(SceneTraits::among(pnode, SceneTraits::SPLITS_CHILDREN))
                 && let Some(handed) = handed_down[pi].as_ref()
             {
                 (handed.clone(), false)
@@ -554,13 +545,10 @@ impl UiScene {
             let child_follows = if fixed {
                 clip_link(node).is_none()
             } else {
-                !super::traits::shadow(
-                    node,
-                    SceneTraits::ESCAPES_CLIP,
-                    clip_link(node) != node.parent,
-                )
+                !SceneTraits::has(node, SceneTraits::ESCAPES_CLIP)
             };
-            if visual_parent.is_none() && !is_triggered_menu(node) {
+            let splits = SceneTraits::has(node, SceneTraits::SPLITS_CHILDREN);
+            if visual_parent.is_none() && !splits {
                 if !(node_dependent && !fixed) {
                     handed_down[idx] = if child_follows {
                         self.fold_node_for_child(
@@ -576,13 +564,13 @@ impl UiScene {
                         self.handed_down_non_following(node, true, precomputed)
                     };
                 }
-            } else if super::is_triggered_menu(node)
+            } else if splits
                 && let Some(hanging) = self.hanging_transform_with(node.id, precomputed)
             {
                 hanging_transforms.insert(node.id, hanging);
             }
 
-            let origin = if record_on_page(node) {
+            let origin = if SceneTraits::has(node, SceneTraits::ON_PAGE) {
                 [0.0, 0.0]
             } else {
                 placed_origins[idx]
@@ -672,7 +660,7 @@ impl UiScene {
     #[allow(clippy::type_complexity)]
     fn compute_visual_tables(
         &self,
-        nodes_by_idx: &[&ExtractedNode],
+        nodes_by_idx: &[&KeptNode],
         node_index: &NodeMap<usize>,
         placed_origins: &[[f32; 2]],
         draw_parent_states: &[AncestorState],
@@ -759,7 +747,7 @@ impl UiScene {
         // Precompute `Node` transform IDs directly from `draw_parent_states`.
         if has_presentation {
             for (idx, &node) in nodes_by_idx.iter().enumerate() {
-                let mut transform_id = if super::is_triggered_menu(node) {
+                let mut transform_id = if SceneTraits::has(node, SceneTraits::SPLITS_CHILDREN) {
                     0
                 } else {
                     self.gpu_motion_id_for(node.id, 0)
@@ -789,7 +777,7 @@ impl UiScene {
             // Skip `Overlay(idx)` unless triggered menu or referenced by an overlay/opacity motion.
             if start >= n {
                 let node = nodes_by_idx[start - n];
-                if !super::is_triggered_menu(node)
+                if !SceneTraits::has(node, SceneTraits::SPLITS_CHILDREN)
                     && !self.nodes.opacity_motion.contains(&node.id)
                     && !self.nodes.filter_motion.contains(&node.id)
                     && self.compositor_layer(node.id).is_none()
@@ -939,7 +927,7 @@ impl UiScene {
                         ..candidate.layout
                     };
                     let mut group = dest_group(&self.nodes, id, candidate, placed);
-                    let presents = !super::is_triggered_menu(candidate);
+                    let presents = !SceneTraits::has(candidate, SceneTraits::SPLITS_CHILDREN);
                     let filter_motion_id = if presents {
                         self.gpu_motion_id_for(id, 6)
                     } else {
@@ -973,8 +961,8 @@ impl UiScene {
         }
     }
 
-    fn own_gpu_opacity_pair(&self, vn: VisualNode, node: &ExtractedNode) -> (u32, Option<f32>) {
-        let triggered = super::is_triggered_menu(node);
+    fn own_gpu_opacity_pair(&self, vn: VisualNode, node: &KeptNode) -> (u32, Option<f32>) {
+        let triggered = SceneTraits::has(node, SceneTraits::SPLITS_CHILDREN);
         let id = match vn {
             VisualNode::Node(id) if !triggered => self.gpu_motion_id_for(id, 1),
             VisualNode::Overlay(id) if triggered => self.gpu_motion_id_for(id, 1),

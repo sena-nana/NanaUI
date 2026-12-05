@@ -16,7 +16,7 @@ use nana_ui_core::{ColorFilter, PaintTransform};
 use nana_ui_runtime::scene_contract::ExtractedNode;
 use nana_ui_runtime::{NodeMap, NodeSet, StableNodeId};
 
-use super::{AffineTransform, UiScene, local_opacity, node_scene_transform};
+use super::{AffineTransform, KeptNode, UiScene, local_opacity, node_scene_transform};
 
 /// Candidate must stay compositor-eligible this long before a layer is created.
 /// Sub-frame overlay flashes never promote.
@@ -878,7 +878,7 @@ impl UiScene {
 
     pub(super) fn resolved_local_transform_at(
         &self,
-        node: &ExtractedNode,
+        node: &KeptNode,
         placed_origin: [f32; 2],
         block_3d: bool,
         parent_perspective: Option<nana_ui_core::ParentPerspective>,
@@ -894,7 +894,7 @@ impl UiScene {
 
     pub(super) fn resolved_page_transform_at(
         &self,
-        node: &ExtractedNode,
+        node: &KeptNode,
         placed: nana_ui_runtime::LayoutBox,
         block_3d: bool,
         parent_perspective: Option<nana_ui_core::ParentPerspective>,
@@ -918,7 +918,7 @@ impl UiScene {
         let transform = self
             .compositor
             .transform(node.id)
-            .filter(|_| !super::is_triggered_menu(node))
+            .filter(|_| !super::SceneTraits::has(node, super::SceneTraits::SPLITS_CHILDREN))
             .unwrap_or_else(|| {
                 node_scene_transform(
                     node.source_style.layout.as_ref(),
@@ -938,7 +938,7 @@ impl UiScene {
         let node = self
             .nodes
             .get(&menu)
-            .filter(|node| super::is_triggered_menu(node))?;
+            .filter(|node| super::SceneTraits::has(node, super::SceneTraits::SPLITS_CHILDREN))?;
         let presented = self.compositor.transform(menu)?;
         let placed = match precomputed {
             Some((idx_map, origins)) if self.placement_live => {
@@ -980,8 +980,8 @@ impl UiScene {
             .unwrap_or(AffineTransform::IDENTITY)
     }
 
-    pub(super) fn resolved_local_opacity(&self, node: &ExtractedNode) -> f32 {
-        if super::is_triggered_menu(node) {
+    pub(super) fn resolved_local_opacity(&self, node: &KeptNode) -> f32 {
+        if super::SceneTraits::has(node, super::SceneTraits::SPLITS_CHILDREN) {
             return local_opacity(node);
         }
         self.compositor
@@ -1032,7 +1032,8 @@ impl UiScene {
         let Some(extracted) = self.nodes.get(&id) else {
             return 1.0;
         };
-        let triggered_menu = super::is_triggered_menu(extracted);
+        let triggered_menu =
+            super::SceneTraits::has(extracted, super::SceneTraits::SPLITS_CHILDREN);
         match vn {
             super::VisualNode::Node(_) if triggered_menu => return 1.0,
             super::VisualNode::Overlay(_) if !triggered_menu => return 1.0,
@@ -1061,14 +1062,14 @@ impl UiScene {
         {
             match vn {
                 super::VisualNode::Node(id) => {
-                    if !super::is_triggered_menu(extracted)
+                    if !super::SceneTraits::has(extracted, super::SceneTraits::SPLITS_CHILDREN)
                         && let Some(presented) = self.compositor.opacity(id)
                     {
                         opacity *= presented;
                     }
                 }
                 super::VisualNode::Overlay(id) => {
-                    if super::is_triggered_menu(extracted)
+                    if super::SceneTraits::has(extracted, super::SceneTraits::SPLITS_CHILDREN)
                         && let Some(presented) = self.compositor.opacity(id)
                     {
                         let logical = local_opacity(extracted);

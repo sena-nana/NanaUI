@@ -57,23 +57,19 @@ pub(super) fn node_scene_transform(
 }
 
 impl UiScene {
-    pub(super) fn ancestor_state_mut(&mut self, node: &ExtractedNode) -> AncestorState {
+    pub(super) fn ancestor_state_mut(&mut self, node: &KeptNode) -> AncestorState {
         if self.rebuild_scratch.active {
-            let fixed = super::traits::is_fixed(node);
+            let traits = SceneTraits::among(node, SceneTraits::LEAVES_PARENT);
+            let fixed = traits.contains(SceneTraits::FIXED);
             let visual_parent = effective_visual_parent(&self.nodes, node);
             if let Some(parent) = node.parent
-                && !fixed
                 && visual_parent.is_none()
-                && self
-                    .nodes
-                    .get(&parent)
-                    .is_some_and(|parent_node| !is_triggered_menu(parent_node))
-                && !super::traits::shadow(
-                    node,
-                    SceneTraits::ESCAPES_CLIP,
-                    clip_link(node) != Some(parent),
-                )
-                && !is_workspace_resize_handle(node)
+                && self.nodes.get(&parent).is_some_and(|parent_node| {
+                    traits.inherits_plain(SceneTraits::among(
+                        parent_node,
+                        SceneTraits::SPLITS_CHILDREN,
+                    ))
+                })
                 && let Some(state) = self.handed_down_mut(parent)
             {
                 return state;
@@ -95,16 +91,16 @@ impl UiScene {
             }
             return state;
         }
-        self.compute_ancestor_state(node, false, super::traits::is_fixed(node))
-            .0
+        let fixed = SceneTraits::has(node, SceneTraits::FIXED);
+        self.compute_ancestor_state(node, false, fixed).0
     }
 
-    pub(super) fn draw_ancestor_state(&self, node: &ExtractedNode) -> AncestorState {
+    pub(super) fn draw_ancestor_state(&self, node: &KeptNode) -> AncestorState {
         self.derived_projection()
             .draw_parent_state(node.id)
             .cloned()
             .unwrap_or_else(|| {
-                let fixed = super::traits::is_fixed(node);
+                let fixed = SceneTraits::has(node, SceneTraits::FIXED);
                 self.compute_ancestor_state(node, true, fixed).0
             })
     }
@@ -115,7 +111,7 @@ impl UiScene {
     /// handle drops its parent's overflow clip. Neither is cacheable by parent.
     pub(super) fn compute_ancestor_state(
         &self,
-        node: &ExtractedNode,
+        node: &KeptNode,
         visual: bool,
         fixed: bool,
     ) -> (AncestorState, bool) {
@@ -133,7 +129,7 @@ impl UiScene {
 
     pub(super) fn compute_ancestor_state_with_origins(
         &self,
-        node: &ExtractedNode,
+        node: &KeptNode,
         visual: bool,
         fixed: bool,
         node_index: &NodeMap<usize>,
@@ -182,9 +178,9 @@ impl UiScene {
     /// gets — in flow, hanging from it, neither fixed nor a resize handle.
     fn fold_ancestor_chain(
         &self,
-        ancestors: Vec<&ExtractedNode>,
+        ancestors: Vec<&KeptNode>,
         hung: &[StableNodeId],
-        node: Option<&ExtractedNode>,
+        node: Option<&KeptNode>,
         fixed: bool,
         visual: bool,
     ) -> (AncestorState, bool) {
@@ -194,9 +190,9 @@ impl UiScene {
     #[allow(clippy::too_many_arguments)]
     pub(super) fn fold_ancestor_chain_with_origins(
         &self,
-        ancestors: Vec<&ExtractedNode>,
+        ancestors: Vec<&KeptNode>,
         hung: &[StableNodeId],
-        node: Option<&ExtractedNode>,
+        node: Option<&KeptNode>,
         fixed: bool,
         visual: bool,
         node_index: &NodeMap<usize>,
@@ -214,14 +210,15 @@ impl UiScene {
 
     fn fold_ancestor_chain_inner(
         &self,
-        mut ancestors: Vec<&ExtractedNode>,
+        mut ancestors: Vec<&KeptNode>,
         hung: &[StableNodeId],
-        node: Option<&ExtractedNode>,
+        node: Option<&KeptNode>,
         fixed: bool,
         visual: bool,
         precomputed: Option<(&NodeMap<usize>, &[[f32; 2]])>,
     ) -> (AncestorState, bool) {
-        let mut node_dependent = node.is_some_and(is_workspace_resize_handle);
+        let mut node_dependent =
+            node.is_some_and(|node| SceneTraits::has(node, SceneTraits::DROPS_PARENT_CLIP));
         ancestors.reverse();
         // Layout resolves fixed boxes against the viewport even below a
         // transformed ancestor. Keep structural opacity, but begin geometry at
@@ -232,7 +229,7 @@ impl UiScene {
         } else {
             ancestors
                 .iter()
-                .rposition(|ancestor| super::traits::is_fixed(ancestor))
+                .rposition(|ancestor| SceneTraits::has(ancestor, SceneTraits::FIXED))
                 .unwrap_or(0)
         };
         // The items a triggered menu places hang with its surface: their
@@ -243,7 +240,7 @@ impl UiScene {
             ancestors
                 .get(geometry_start)
                 .copied()
-                .filter(|ancestor| super::traits::is_fixed(ancestor))
+                .filter(|ancestor| SceneTraits::has(ancestor, SceneTraits::FIXED))
         };
         let transform = match fixed_root {
             Some(root) if visual => {
@@ -254,7 +251,9 @@ impl UiScene {
                     && node
                         .and_then(|node| node.parent)
                         .and_then(|parent| self.nodes.get(&parent))
-                        .is_some_and(|parent| is_triggered_menu(parent));
+                        .is_some_and(|parent| {
+                            SceneTraits::has(parent, SceneTraits::SPLITS_CHILDREN)
+                        });
                 self.hanging_branch_transform_with(root, precomputed)
             }
             _ => AffineTransform::IDENTITY,
@@ -293,6 +292,7 @@ impl UiScene {
         for (index, ancestor) in ancestors.into_iter().enumerate() {
             let reaches = hung.next_if(|id| **id == ancestor.id).is_some();
             if index >= geometry_start {
+                let on_page = SceneTraits::has(ancestor, SceneTraits::ON_PAGE);
                 let (layout, geometry_origin) = match precomputed {
                     Some((node_index, placed_origins)) => {
                         let [x, y] = node_index
@@ -300,11 +300,7 @@ impl UiScene {
                             .map_or([ancestor.layout.x, ancestor.layout.y], |&i| {
                                 placed_origins[i]
                             });
-                        let origin = if record_on_page(ancestor) {
-                            [0.0, 0.0]
-                        } else {
-                            [x, y]
-                        };
+                        let origin = if on_page { [0.0, 0.0] } else { [x, y] };
                         (
                             LayoutBox {
                                 x,
@@ -322,11 +318,7 @@ impl UiScene {
                         );
                         (
                             origin.into_layout(ancestor),
-                            if record_on_page(ancestor) {
-                                [0.0, 0.0]
-                            } else {
-                                origin
-                            },
+                            if on_page { [0.0, 0.0] } else { origin },
                         )
                     }
                 };
@@ -350,8 +342,8 @@ impl UiScene {
     pub(super) fn fold_ancestor_at(
         &self,
         fold: &mut AncestorFold,
-        ancestor: &ExtractedNode,
-        node: Option<&ExtractedNode>,
+        ancestor: &KeptNode,
+        node: Option<&KeptNode>,
         visual: bool,
         geometry: bool,
         reaches: bool,
@@ -425,7 +417,8 @@ impl UiScene {
             },
             transform,
         ) && !node.is_some_and(|node| {
-            is_workspace_resize_handle(node) && Some(ancestor.id) == node.parent
+            Some(ancestor.id) == node.parent
+                && SceneTraits::has(node, SceneTraits::DROPS_PARENT_CLIP)
         }) {
             clips.push(region);
         }
@@ -444,12 +437,14 @@ impl UiScene {
                 transform,
             ));
         }
-        let modal = ancestor
-            .widget_paint
-            .as_deref()
-            .and_then(|w| w.modal_frame.as_ref());
-        super::traits::shadow(ancestor, SceneTraits::CLIPS_PER_CHILD, modal.is_some());
-        if let Some(modal) = modal {
+        // Whether it clips each child differently is its classification; the
+        // boxes it cuts to are its record's.
+        if SceneTraits::has(ancestor, SceneTraits::CLIPS_PER_CHILD)
+            && let Some(modal) = ancestor
+                .widget_paint
+                .as_deref()
+                .and_then(|w| w.modal_frame.as_ref())
+        {
             node_dependent = true;
             let surface = offset_rect(scene_rect(modal.surface), geometry_origin);
             let focus_inset = if node.is_some_and(|node| node.focused) {
@@ -552,18 +547,16 @@ impl UiScene {
                 break held.clone();
             }
             let node = self.nodes.get(&cursor)?;
-            if effective_visual_parent(&self.nodes, node).is_some() || is_triggered_menu(node) {
+            if effective_visual_parent(&self.nodes, node).is_some()
+                || SceneTraits::has(node, SceneTraits::SPLITS_CHILDREN)
+            {
                 break None;
             }
-            let fixed = super::traits::is_fixed(node);
+            let fixed = SceneTraits::has(node, SceneTraits::FIXED);
             let follows = if fixed {
                 clip_link(node).is_none()
             } else {
-                !super::traits::shadow(
-                    node,
-                    SceneTraits::ESCAPES_CLIP,
-                    clip_link(node) != node.parent,
-                )
+                !SceneTraits::has(node, SceneTraits::ESCAPES_CLIP)
             };
             if !follows {
                 let state = self.handed_down_non_following(node, visual, None);
@@ -584,7 +577,7 @@ impl UiScene {
             }
         };
         for ancestor in chain.into_iter().rev() {
-            let fixed = super::traits::is_fixed(ancestor);
+            let fixed = SceneTraits::has(ancestor, SceneTraits::FIXED);
             let placed_origin =
                 super::placement::placed_origin_live(&self.nodes, self.placement_live, ancestor);
             handed = handed.and_then(|parent_state| {
@@ -628,7 +621,7 @@ impl UiScene {
     pub(super) fn fold_node_for_child(
         &self,
         parent_state: AncestorState,
-        node: &ExtractedNode,
+        node: &KeptNode,
         visual: bool,
         is_fixed: bool,
         placed_origin: [f32; 2],
@@ -659,7 +652,7 @@ impl UiScene {
             clips: Vec::new(),
             ctx_3d,
         };
-        let geometry_origin = if record_on_page(node) {
+        let geometry_origin = if SceneTraits::has(node, SceneTraits::ON_PAGE) {
             [0.0, 0.0]
         } else {
             placed_origin
@@ -734,18 +727,6 @@ impl UiScene {
         }
         false
     }
-}
-
-#[track_caller]
-pub(super) fn is_workspace_resize_handle(node: &ExtractedNode) -> bool {
-    super::traits::shadow(
-        node,
-        SceneTraits::DROPS_PARENT_CLIP,
-        matches!(
-            node.kind.as_ref(),
-            NodeKind::Element { tag } if tag == "workspace-resize-handle"
-        ),
-    )
 }
 
 fn is_descendant_of_rasterized_svg(nodes: &SceneNodes, node: &ExtractedNode) -> bool {
@@ -884,7 +865,7 @@ pub(super) fn ancestor_ids(
 pub(super) fn clip_link(node: &ExtractedNode) -> Option<StableNodeId> {
     match node.extracted_layout {
         Some(layout) => layout.clip_parent,
-        None if super::traits::is_fixed(node) => None,
+        None if node.source_style.layout.position == nana_ui_core::PositionSpec::Fixed => None,
         None => node.parent,
     }
 }
@@ -906,7 +887,7 @@ pub(super) fn clip_chain_parents(nodes: &SceneNodes, node: &ExtractedNode) -> Ve
 pub(super) fn ancestor_nodes(
     nodes: &SceneNodes,
     node: StableNodeId,
-) -> impl Iterator<Item = (StableNodeId, &ExtractedNode)> {
+) -> impl Iterator<Item = (StableNodeId, &KeptNode)> {
     let mut current = Some(node);
     let mut depth = 0usize;
     std::iter::from_fn(move || {
