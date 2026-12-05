@@ -694,6 +694,7 @@ pub(super) fn write_evidence(
             | Component::AreaLayout
             | Component::AppMenuBar
             | Component::PropertyGrid
+            | Component::DynamicForm
             | Component::TimelineEditor
     ) {
         hit.is_none_or(is_descendant)
@@ -811,6 +812,7 @@ pub(super) fn write_evidence(
             | Component::AppMenuBar
             | Component::ScrubField
             | Component::PropertyGrid
+            | Component::DynamicForm
             | Component::TimelineEditor
     ) || geometry.is_some()
         || target_paint.is_some();

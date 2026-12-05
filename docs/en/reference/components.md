@@ -124,7 +124,7 @@ Selection position: `UiWorld::text_selection_bounds(id)` answers the bounding re
 
 ### DynamicForm
 
-`DynamicForm` (`nana.dynamic-form`, alias `property-surface`) keeps dynamic `Switch`, `Dropdown`, `TextInput`, `TextArea` and action controls by stable field key. `DynamicFormField::Section` groups with `SettingsCard`, and text fields support `multiline`, `secure` and `binding_identity`. Values, validation, product labels and persistence are still maintained by the application; `DynamicFormEvent` only sends the key and value back to the host.
+`DynamicForm` (`nana.dynamic-form`, alias `property-surface`) keeps dynamic `Switch`, `Dropdown`, `TextInput`, `TextArea`, `ScrubField`, `ColorField` and action controls by stable field key. `DynamicFormField::Section` groups with `SettingsCard`, and text fields support `multiline`, `secure`, `binding_identity` and `commit_on_submit`. Number and colour events carry a `DynamicFormPhase` (`Preview` / `Commit`); a value the user is changing belongs to the control, and once committed the description is the value again. Values, validation, product labels and persistence are still maintained by the application; `DynamicFormEvent` only sends the key and value back to the host.
 
 ### InteractionRequestCard
 

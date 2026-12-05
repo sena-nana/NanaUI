@@ -125,7 +125,7 @@ inactive overlay 与关闭菜单属于结构性隐藏。`ComputedStyle::box_visi
 
 ### DynamicForm
 
-`DynamicForm`（`nana.dynamic-form`，别名 `property-surface`）按稳定字段键保留动态的 `Switch`、`Dropdown`、`TextInput`、`TextArea` 和动作控件。`DynamicFormField::Section` 使用 `SettingsCard` 分组，文本字段支持 `multiline`、`secure` 和 `binding_identity`。值、校验、产品标签和持久化仍由应用维护；`DynamicFormEvent` 只把键和值送回宿主。
+`DynamicForm`（`nana.dynamic-form`，别名 `property-surface`）按稳定字段键保留动态的 `Switch`、`Dropdown`、`TextInput`、`TextArea`、`ScrubField`、`ColorField` 和动作控件。`DynamicFormField::Section` 使用 `SettingsCard` 分组，文本字段支持 `multiline`、`secure`、`binding_identity` 和 `commit_on_submit`。数值和颜色事件带 `DynamicFormPhase`（`Preview` / `Commit`）；用户正在改的值归控件，提交后以描述为准。值、校验、产品标签和持久化仍由应用维护；`DynamicFormEvent` 只把键和值送回宿主。
 
 ### InteractionRequestCard
 

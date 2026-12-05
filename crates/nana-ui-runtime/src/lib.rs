@@ -299,7 +299,9 @@ pub use drag_overlay::{
     PendingDrop,
 };
 pub use dropdown::{Dropdown, DropdownOption};
-pub use dynamic_form::{DynamicForm, DynamicFormEvent, DynamicFormField, DynamicFormOption};
+pub use dynamic_form::{
+    DynamicForm, DynamicFormEvent, DynamicFormField, DynamicFormOption, DynamicFormPhase,
+};
 pub use feedback::{
     EmptyState, EmptyStateGeometry, EmptyStateVisual, LabeledValue, LabeledValueVisual, Progress,
     ProgressCancelled, ProgressMode, ProgressVisual, Spinner, SpinnerVisual, StatusBadge,
