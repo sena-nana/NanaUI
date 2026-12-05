@@ -9,7 +9,7 @@ pub(super) const WGPU: &str = "30.0.1-nana.1";
 pub(super) const DXC: &str = "1.9 (4950, b106a961)";
 
 pub(in crate::scene_paint) const QUAD: Family = Family {
-    wgsl: 0x7b2097a98041e095,
+    wgsl: 0x8d312b01625dfe8b,
     layout: 0x2cec81ab9701c664,
     stages: &[
         Stage {
@@ -26,7 +26,7 @@ pub(in crate::scene_paint) const QUAD: Family = Family {
 };
 
 pub(in crate::scene_paint) const MESH: Family = Family {
-    wgsl: 0x16c6131b1c249827,
+    wgsl: 0xa275f092284d8dc3,
     layout: 0x9a4b9b6fd888b993,
     stages: &[
         Stage {
@@ -58,7 +58,7 @@ pub(in crate::scene_paint) const MESH: Family = Family {
 };
 
 pub(in crate::scene_paint) const TEXT: Family = Family {
-    wgsl: 0x5898672f75e8f601,
+    wgsl: 0x614e4e1ec852d3ac,
     layout: 0x450f13a7cbe74288,
     stages: &[
         Stage {
@@ -75,7 +75,7 @@ pub(in crate::scene_paint) const TEXT: Family = Family {
 };
 
 pub(in crate::scene_paint) const TEXT_DUAL_SOURCE: Family = Family {
-    wgsl: 0xedea6cf21c643434,
+    wgsl: 0x1f033b822dc2d1c3,
     layout: 0x450f13a7cbe74288,
     stages: &[
         Stage {
@@ -92,7 +92,7 @@ pub(in crate::scene_paint) const TEXT_DUAL_SOURCE: Family = Family {
 };
 
 pub(in crate::scene_paint) const GROUP: Family = Family {
-    wgsl: 0xc8e09591d946a644,
+    wgsl: 0xedbf76bab9a546cb,
     layout: 0xa7a61981405c615b,
     stages: &[
         Stage {
@@ -109,7 +109,7 @@ pub(in crate::scene_paint) const GROUP: Family = Family {
 };
 
 pub(in crate::scene_paint) const GROUP_BLEND: Family = Family {
-    wgsl: 0xdc626d114bb68c11,
+    wgsl: 0x2b825c0759b0890c,
     layout: 0x91700efa3733085d,
     stages: &[
         Stage {
@@ -126,7 +126,7 @@ pub(in crate::scene_paint) const GROUP_BLEND: Family = Family {
 };
 
 pub(in crate::scene_paint) const ICON: Family = Family {
-    wgsl: 0x236fe4f6b720d6d6,
+    wgsl: 0x4b5a55202f7f4cc3,
     layout: 0x525820bf9f1c9830,
     stages: &[
         Stage {
@@ -143,7 +143,7 @@ pub(in crate::scene_paint) const ICON: Family = Family {
 };
 
 pub(in crate::scene_paint) const HOST_TEXTURE: Family = Family {
-    wgsl: 0x884d0ec86cf5e851,
+    wgsl: 0xac79739fc6e9b44a,
     layout: 0xe89dcfa4272423d6,
     stages: &[
         Stage {
