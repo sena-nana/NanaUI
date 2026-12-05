@@ -15,7 +15,7 @@ use nana_ui_core::{
 use crate::{AppContext, DocumentId, FrameworkError, LayoutBox, MutationQueue, StableNodeId};
 
 /// Preferred placement of a [`CursorFollower`] relative to the pointer.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub enum CursorFollowerPlacement {
     /// Bottom-right of the pointer by `(dx, dy)`, flipping to the opposite side
     /// of the pointer whenever the overlay would overflow the viewport.
@@ -26,13 +26,8 @@ pub enum CursorFollowerPlacement {
     /// Fixed offset from the pointer, clamped inside the viewport safe margin.
     Offset { dx: f32, dy: f32 },
     /// Centered directly on the pointer, clamped inside the viewport safe margin.
+    #[default]
     Centered,
-}
-
-impl Default for CursorFollowerPlacement {
-    fn default() -> Self {
-        Self::Centered
-    }
 }
 
 /// Pure viewport-clamped cursor-following overlay positioner.

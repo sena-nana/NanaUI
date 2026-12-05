@@ -17,11 +17,7 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
     /// HDR metadata and resolve the surface profile against it. A move within
     /// one display (Windows sends one per step of a drag) does neither.
     pub(super) fn refresh_surface_display(&mut self, id: WindowId) {
-        let Some(geometry) = self
-            .window_contexts
-            .get(&id)
-            .map(|host| host.geometry.clone())
-        else {
+        let Some(geometry) = self.window_contexts.get(&id).map(|host| host.geometry) else {
             return;
         };
         let Some((monitor, refresh_rate_millihertz)) = self.window(id).map(|window| {
@@ -1096,7 +1092,7 @@ mod cursor_tests {
         assert_eq!((vec_2x.width, vec_2x.height), (32, 32));
         assert_eq!(vec_2x.hotspot, [16, 8]);
         assert_eq!((vec_2x.logical_width, vec_2x.logical_height), (16, 16));
-        assert!(vec_2x.rgba.chunks_exact(4).any(|px| px[3] > 0));
+        assert!(vec_2x.rgba.as_chunks::<4>().0.iter().any(|px| px[3] > 0));
     }
 
     #[test]
@@ -1113,7 +1109,7 @@ mod cursor_tests {
             let bmp = bitmap.expect("svg cursor should rasterize when svg feature is enabled");
             assert_eq!((bmp.width, bmp.height), (24, 24));
             assert_eq!(bmp.hotspot, [3, 4]);
-            assert!(bmp.rgba.chunks_exact(4).any(|px| px[3] > 0));
+            assert!(bmp.rgba.as_chunks::<4>().0.iter().any(|px| px[3] > 0));
         } else {
             assert!(bitmap.is_none());
             assert_eq!(spec.fallback(), SystemCursor::Crosshair);

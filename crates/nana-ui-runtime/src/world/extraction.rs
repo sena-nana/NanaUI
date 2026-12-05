@@ -88,7 +88,7 @@ impl UiWorld {
                 slots.color = Some(nana_ui_core::PaintColor::srgb(c));
             }
             slots.resolve_theme(model);
-            if &*style.paint_colors != &slots {
+            if *style.paint_colors != slots {
                 Arc::make_mut(style).paint_colors = slots.into();
             }
         }

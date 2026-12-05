@@ -1180,6 +1180,7 @@ impl Default for ComponentStore {
 }
 
 /// Cross-frame layout memo, slice budget, and layout/frame profiling state.
+#[derive(Default)]
 struct LayoutDriver {
     frame_profiler: FrameProfiler,
     last_profile: FrameProfile,
@@ -1205,24 +1206,6 @@ struct LayoutDriver {
     /// stage, which the 13 `FrameStage`s report as one number.
     #[cfg(feature = "benchmark")]
     layout_substage_totals: [Duration; 4],
-}
-
-impl Default for LayoutDriver {
-    fn default() -> Self {
-        Self {
-            frame_profiler: FrameProfiler::new(),
-            last_profile: FrameProfile::default(),
-            profiling: false,
-            layout_slice_budget: None,
-            frame_layout_spent: (0, None),
-            layout_cache: crate::RetainedLayoutCache::default(),
-            last_layout_scope: Vec::new(),
-            layout_full_invocations: 0,
-            layout_invocations: 0,
-            #[cfg(feature = "benchmark")]
-            layout_substage_totals: [Duration::ZERO; 4],
-        }
-    }
 }
 
 /// Event listeners, actions, extensions, focus-within, layout/size/clamp

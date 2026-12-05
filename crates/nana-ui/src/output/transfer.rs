@@ -139,7 +139,7 @@ impl OutputTransferCache {
 }
 
 impl OutputTransfer {
-    #[cfg(test)]
+    #[cfg(all(test, target_vendor = "apple"))]
     pub(crate) fn new(gpu: &GpuContext, format: GpuTextureFormat, op: TransferOp) -> Self {
         Self::try_new(gpu, format, op).expect("output transfer test pipeline")
     }

@@ -12,9 +12,10 @@ use nana_ui_core::{ElevationRole, RadiusTier, SemanticColorRole};
 use crate::{FillRule, LayoutBox, PaintContext, PaintPath, Painter, StrokeStyle};
 
 /// Geometric cutout shape for a [`SpotlightHole`].
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub enum SpotlightHoleShape {
     /// Sharp-cornered rectangle.
+    #[default]
     Rect,
     /// Rounded rectangle with uniform corner radius in logical px.
     RoundedRect(f32),
@@ -22,12 +23,6 @@ pub enum SpotlightHoleShape {
     Pill,
     /// Inscribed ellipse / circle.
     Ellipse,
-}
-
-impl Default for SpotlightHoleShape {
-    fn default() -> Self {
-        Self::Rect
-    }
 }
 
 /// One illuminated target region carved out of a [`SpotlightScrim`].

@@ -223,10 +223,10 @@ impl AppContext {
         // Skip hidden or inert subtrees (e.g., cached/offscreen views).
         let mut cursor = Some(entity.id);
         while let Some(node_id) = cursor {
-            if let Some(style) = self.world.node_style(node_id) {
-                if style.layout.hidden || style.layout.inert {
-                    return Ok(false);
-                }
+            if let Some(style) = self.world.node_style(node_id)
+                && (style.layout.hidden || style.layout.inert)
+            {
+                return Ok(false);
             }
             cursor = self.world.parent_id(node_id);
         }

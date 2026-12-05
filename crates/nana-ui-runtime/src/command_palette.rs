@@ -749,8 +749,6 @@ fn item_matches(item: &CommandPaletteItem, query: &str) -> bool {
             .is_some_and(|category| query_matches(category, query))
 }
 
-/// The router reaches this picker's keyboard only once one exists.
-
 #[cfg(test)]
 mod tests {
     use super::*;

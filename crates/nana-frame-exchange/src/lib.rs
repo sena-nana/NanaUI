@@ -2073,7 +2073,7 @@ mod tests {
         rx.recv().unwrap().unwrap();
         let data = readback.slice(..).get_mapped_range().unwrap();
         let expected = [51u8, 102, 153, 204];
-        for actual in data[0..16].chunks_exact(4) {
+        for actual in data[0..16].as_chunks::<4>().0 {
             for (a, e) in actual.iter().zip(expected.iter()) {
                 assert!(
                     a.abs_diff(*e) <= 1,

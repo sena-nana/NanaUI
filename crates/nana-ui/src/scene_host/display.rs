@@ -422,7 +422,7 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
         let geometry = self
             .window_contexts
             .get(&id)
-            .map(|host| host.geometry.clone())
+            .map(|host| host.geometry)
             .unwrap_or_default();
         let (monitor, refresh_rate_millihertz) =
             resolve_window_monitor(window.as_ref(), &geometry, &self.last_displays);
@@ -709,7 +709,7 @@ mod tests {
         ));
         assert!(displays_topology_changed(
             &[primary.clone(), secondary],
-            &[primary.clone()],
+            std::slice::from_ref(&primary),
         ));
 
         let remaining = vec![primary.logical_bounds(1.0).unwrap()];

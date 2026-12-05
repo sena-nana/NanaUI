@@ -177,7 +177,9 @@ impl TransferProvider for WinClipboardLazyReader {
             WinReadKind::UnicodeText => {
                 let raw = unsafe { read_hglobal_bytes(handle, self.max_bytes.saturating_mul(2))? };
                 let units: Vec<u16> = raw
-                    .chunks_exact(2)
+                    .as_chunks::<2>()
+                    .0
+                    .iter()
                     .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
                     .collect();
                 let text = decode_utf16_nul(&units).into_bytes();

@@ -256,7 +256,7 @@ pub(crate) fn uti_to_custom_mime(uti: &str) -> Option<DataFormat> {
     }
     let bytes = hex.as_bytes();
     let mut raw = Vec::with_capacity(bytes.len() / 2);
-    for pair in bytes.chunks_exact(2) {
+    for pair in bytes.as_chunks::<2>().0 {
         let hi = from_hex_digit(pair[0])?;
         let lo = from_hex_digit(pair[1])?;
         raw.push((hi << 4) | lo);

@@ -967,6 +967,10 @@ pub(super) struct BuiltClip {
     erase: OnceLock<Option<Arc<PathMesh>>>,
 }
 
+/// Fold each stretch of two or more solid quads that can share a primitive
+/// into a [`BuiltOp::QuadRun`]: a canvas of thousands of boxes then costs
+/// the scene and the painter one primitive, not one each. Order is kept —
+/// a run only ever holds quads that were adjacent.
 pub(super) fn run_quads(built: Vec<BuiltOp>) -> Vec<BuiltOp> {
     fn solid(op: &BuiltOp) -> Option<(SceneRect, [f32; 4], [f32; 4], Affine)> {
         match op {

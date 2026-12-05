@@ -1147,7 +1147,8 @@ mod tests {
     #[test]
     fn uri_list_and_rgba8_round_trip_without_disk_io() {
         let missing = PathBuf::from("/nonexistent-dir-120/hello world.png");
-        let transfer = DataTransfer::from_files(TransferOrigin::External, &[missing.clone()]);
+        let transfer =
+            DataTransfer::from_files(TransferOrigin::External, std::slice::from_ref(&missing));
         let uris = transfer.read_uri_list().unwrap().unwrap();
         assert_eq!(uris, vec!["file:///nonexistent-dir-120/hello%20world.png"]);
         assert_eq!(transfer.read_file_paths().unwrap(), Some(vec![missing]));

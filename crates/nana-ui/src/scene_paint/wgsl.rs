@@ -119,6 +119,7 @@ const fn replace_motion_group_digit<const N: usize>(src: &[u8], digit: u8) -> [u
 
 const MOTION_LEN: usize = MOTION.len();
 #[allow(long_running_const_eval)]
+#[allow(clippy::large_const_arrays)]
 const MOTION_G2_BYTES: [u8; MOTION_LEN] =
     replace_motion_group_digit::<MOTION_LEN>(MOTION.as_bytes(), b'2');
 pub(super) const MOTION_G2: &str = match ::core::str::from_utf8(&MOTION_G2_BYTES) {
@@ -785,7 +786,7 @@ impl Program {
         }
     }
 
-    #[cfg(any(test, feature = "runtime-wgsl"))]
+    #[cfg(all(target_vendor = "apple", any(test, feature = "runtime-wgsl")))]
     fn try_stage_wgsl(
         &self,
         device: &wgpu::Device,

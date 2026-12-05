@@ -17,6 +17,7 @@ impl<Program: RuntimeProgram> Drop for WindowManager<Program> {
     }
 }
 
+#[allow(clippy::type_complexity)]
 pub(super) fn replace_image_target_index(
     targets: &mut HashMap<Arc<str>, HashSet<WindowId>>,
     window_keys: &mut HashMap<WindowId, (u64, Arc<[Arc<str>]>)>,
@@ -42,6 +43,7 @@ pub(super) fn replace_image_target_index(
     }
 }
 
+#[allow(clippy::type_complexity)]
 pub(super) fn remove_image_target_index(
     targets: &mut HashMap<Arc<str>, HashSet<WindowId>>,
     window_keys: &mut HashMap<WindowId, (u64, Arc<[Arc<str>]>)>,

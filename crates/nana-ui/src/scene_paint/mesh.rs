@@ -1648,6 +1648,7 @@ impl MeshPipeline {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn upload(
         &self,
         target: &mut MeshPipelineTarget,
@@ -4262,6 +4263,7 @@ impl MeshPipelineTarget {
     ///
     /// `node_mask` is the painted node's `mask-image`, evaluated at each
     /// fragment's node-local position.
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn push_path(
         &mut self,
         mesh: &Arc<nana_ui_scene::PathMesh>,

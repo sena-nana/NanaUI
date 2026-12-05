@@ -353,10 +353,8 @@ mod tests {
                             }
                         }
                     }
-                    crate::nlog::Entry::Marker { text, .. } => {
-                        if text.contains("secret") {
-                            *text = "[REDACTED]".into();
-                        }
+                    crate::nlog::Entry::Marker { text, .. } if text.contains("secret") => {
+                        *text = "[REDACTED]".into();
                     }
                     _ => {}
                 }

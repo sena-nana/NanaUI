@@ -1261,6 +1261,7 @@ pub(crate) struct PendingPrimarySurface {
 
 impl PendingPrimarySurface {
     /// Creates the surface target and the surface on the window's thread.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn begin_with_policy(
         window: Arc<dyn winit::window::Window>,
         required_features: wgpu::Features,
@@ -1688,11 +1689,11 @@ fn instance_descriptor(backends: wgpu::Backends) -> wgpu::InstanceDescriptor {
 /// DX12's shader compiler. Every scene pipeline is compiled at startup, and
 /// DXC does that roughly twice as fast as FXC (and unlocks SM 6.x capabilities
 /// such as `SHADER_F16` and `SUBGROUP`), but DXC is a DLL pair (`dxcompiler.dll`
-/// + `dxil.dll`) the application ships: a `dxcompiler.dll` beside the executable
-/// or under its nested `runtime/` directory is used by its full path, so neither
-/// `PATH` nor the working directory can substitute another one. Without it the
-/// compiler is FXC, which Windows always has. `WGPU_DX12_COMPILER` still decides
-/// when it is set.
+/// and `dxil.dll`) the application ships: a `dxcompiler.dll` beside the
+/// executable or under its nested `runtime/` directory is used by its full
+/// path, so neither `PATH` nor the working directory can substitute another
+/// one. Without it the compiler is FXC, which Windows always has.
+/// `WGPU_DX12_COMPILER` still decides when it is set.
 #[cfg(target_os = "windows")]
 fn dx12_shader_compiler(
     from_env: Option<wgpu::Dx12Compiler>,

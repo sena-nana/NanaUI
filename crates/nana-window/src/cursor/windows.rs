@@ -51,7 +51,7 @@ pub(super) fn capabilities() -> CustomCursorCapabilities {
 
 pub(super) fn create_cursor(bitmap: &CursorBitmap) -> Result<WindowsCursorHandle, String> {
     let mut bgra = bitmap.rgba.to_vec();
-    for pixel in bgra.chunks_exact_mut(4) {
+    for pixel in bgra.as_chunks_mut::<4>().0 {
         pixel.swap(0, 2);
     }
     let w = i32::from(bitmap.width);

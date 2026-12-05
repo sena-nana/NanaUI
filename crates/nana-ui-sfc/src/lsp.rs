@@ -122,15 +122,15 @@ impl LspBridge {
                     | "textDocument/documentHighlight"
                     | "textDocument/signatureHelp"
                     | "textDocument/prepareRename"
-                    | "textDocument/rename" => {
-                        if !self.rewrite_client_position_request(uri, &mut msg) {
-                            actions.to_client.push(json!({
-                                "jsonrpc": "2.0",
-                                "id": id,
-                                "result": Value::Null,
-                            }));
-                            return actions;
-                        }
+                    | "textDocument/rename"
+                        if !self.rewrite_client_position_request(uri, &mut msg) =>
+                    {
+                        actions.to_client.push(json!({
+                            "jsonrpc": "2.0",
+                            "id": id,
+                            "result": Value::Null,
+                        }));
+                        return actions;
                     }
                     _ => {}
                 }
@@ -421,7 +421,7 @@ impl LspBridge {
 
     fn sorted_sources(&self) -> Vec<(String, String)> {
         let mut entries: Vec<(&PathBuf, &VueDocument)> = self.docs.iter().collect();
-        entries.sort_by(|(a, _), (b, _)| a.cmp(b));
+        entries.sort_by_key(|(a, _)| *a);
         entries
             .into_iter()
             .map(|(path, doc)| (path.display().to_string(), doc.text.clone()))
@@ -558,7 +558,7 @@ impl LspBridge {
 
         let mut sources = Vec::new();
         let mut entries: Vec<(&PathBuf, &VueDocument)> = self.docs.iter().collect();
-        entries.sort_by(|(a, _), (b, _)| a.cmp(b));
+        entries.sort_by_key(|(a, _)| *a);
         for (path, doc) in entries {
             if *path == doc_path {
                 sources.push((path.display().to_string(), patched.clone()));
@@ -1228,7 +1228,7 @@ pub fn discover_generated_views(views_dir: &Path) -> (Option<PathBuf>, Option<St
             }
         }
     }
-    candidates.sort_by(|a, b| b.0.cmp(&a.0));
+    candidates.sort_by_key(|b| std::cmp::Reverse(b.0));
     let Some((_, best)) = candidates.into_iter().next() else {
         return (None, None);
     };

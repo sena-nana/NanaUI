@@ -997,6 +997,7 @@ impl HostTextureRegistry {
     /// device with matching dimensions, pixel format, and usages, pixels are
     /// written into the existing texture in place and the slot is invalidated.
     /// Otherwise a new texture is allocated on `gpu` and registered under `slot`.
+    #[allow(clippy::too_many_arguments)]
     pub fn upload_rgba8_with_stride(
         &self,
         gpu: &GpuContext,
@@ -1073,6 +1074,7 @@ impl HostTextureRegistry {
     }
 }
 
+#[allow(clippy::type_complexity)]
 fn prepare_rgba8_upload<'a>(
     gpu: &GpuContext,
     width: u32,

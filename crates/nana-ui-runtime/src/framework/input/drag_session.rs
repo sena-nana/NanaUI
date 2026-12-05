@@ -257,7 +257,7 @@ impl AppContext {
             return Err(FrameworkError::InvalidInput);
         }
         if self.input.active_internal_drag.is_some() {
-            let _ = self.abort_active_internal_drag(DragCancelReason::Programmatic, false)?;
+            self.abort_active_internal_drag(DragCancelReason::Programmatic, false)?;
         }
         let session = self.next_drag_session_id();
         self.register_source_transfer_lifetime(source, transfer.lifetime().clone());

@@ -641,12 +641,10 @@ fn lower_select(
         out.push('}');
     }
 
-    if !has_other {
-        if let Some(fallback) = default_body {
-            out.push_str(" other {");
-            out.push_str(&fallback);
-            out.push('}');
-        }
+    if !has_other && let Some(fallback) = default_body {
+        out.push_str(" other {");
+        out.push_str(&fallback);
+        out.push('}');
     }
     out.push('}');
     Ok(())

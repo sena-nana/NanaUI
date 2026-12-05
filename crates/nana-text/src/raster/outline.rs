@@ -1216,6 +1216,7 @@ impl ClipMask {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn rasterize_clip_mask(
     points: &[zeno::Point],
     verbs: &[zeno::Verb],
@@ -1261,10 +1262,10 @@ fn rasterize_clip_mask(
         let sy = (y0 + row as i32 - rel_y) as usize;
         let dst_row = &mut alpha[row * w..(row + 1) * w];
         let src_row = &coverage_buf[sy * pw..sy * pw + pw];
-        for col in 0..w {
+        for (col, dst) in dst_row.iter_mut().enumerate() {
             let sx = (x0 + col as i32 - rel_x) as usize;
             let cov = src_row[sx];
-            dst_row[col] = match parent {
+            *dst = match parent {
                 Some(p) => {
                     ((u32::from(cov) * u32::from(p.coverage_at(x0 + col as i32, y0 + row as i32))
                         + 127)

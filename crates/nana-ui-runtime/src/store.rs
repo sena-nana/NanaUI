@@ -2068,10 +2068,10 @@ impl NodeStore {
             if let Some(record) = self.nodes.get_mut(id) {
                 record.attachments.clear(NodePresenceBits::SCROLL);
             }
-        } else if !is_zero || self.scroll.contains_key(&id) {
-            if let Some(record) = self.nodes.get_mut(id) {
-                record.attachments.set(NodePresenceBits::SCROLL, true);
-            }
+        } else if (!is_zero || self.scroll.contains_key(&id))
+            && let Some(record) = self.nodes.get_mut(id)
+        {
+            record.attachments.set(NodePresenceBits::SCROLL, true);
         }
     }
 
@@ -2383,8 +2383,8 @@ impl NodeStore {
     );
 
     fn ensure_editor_state(&mut self, id: StableNodeId) -> &mut EditorState {
-        if !self.editor_states.contains_key(&id) {
-            self.editor_states.insert(id, Box::default());
+        if let std::collections::hash_map::Entry::Vacant(e) = self.editor_states.entry(id) {
+            e.insert(Box::default());
             if let Some(record) = self.nodes.get_mut(id) {
                 record.attachments.set(NodePresenceBits::EDITOR, true);
             }
@@ -2873,11 +2873,10 @@ impl NodeStore {
         id: StableNodeId,
         style: &crate::ComputedStyle,
     ) -> Option<(&nana_text::TextSource, bool)> {
-        if let Some(record) = self.nodes.get_mut(id) {
-            record.attachments.set(NodePresenceBits::TEXT_NODE, true);
-        } else {
-            return None;
-        }
+        self.nodes
+            .get_mut(id)?
+            .attachments
+            .set(NodePresenceBits::TEXT_NODE, true);
         let text = self.texts.get(&id).unwrap_or(&DEFAULT_TEXT_CONTENT);
         let rich = self.rich_texts.get(&id);
         Some(

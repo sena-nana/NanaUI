@@ -93,8 +93,10 @@ mod tests {
         height: f32,
         bg: [f32; 4],
     ) -> ExtractedNode {
-        let mut style = ComputedStyle::default();
-        style.background = Some(bg);
+        let style = ComputedStyle {
+            background: Some(bg),
+            ..Default::default()
+        };
         let layout = LayoutBox {
             x,
             y,
@@ -850,6 +852,7 @@ mod tests {
         nana_text::NativeTextEngine::new(fonts)
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn text_node_with_layout(
         engine: &mut nana_text::NativeTextEngine,
         id: u64,

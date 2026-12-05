@@ -1028,15 +1028,14 @@ impl AppContext {
                 }
             })
             .unwrap_or_else(|| if reverse { candidates.len() - 1 } else { 0 });
-        if self.world.focused(document) != Some(candidates[next]) {
-            if self.focus_node(document, candidates[next])?
-                && let Some(select_entry) = self
-                    .behavior(candidates[next])
-                    .and_then(|b| b.pointer_ops)
-                    .and_then(|p| p.select_on_focus_entry)
-            {
-                select_entry(self, document, candidates[next], None)?;
-            }
+        if self.world.focused(document) != Some(candidates[next])
+            && self.focus_node(document, candidates[next])?
+            && let Some(select_entry) = self
+                .behavior(candidates[next])
+                .and_then(|b| b.pointer_ops)
+                .and_then(|p| p.select_on_focus_entry)
+        {
+            select_entry(self, document, candidates[next], None)?;
         }
         Ok(true)
     }

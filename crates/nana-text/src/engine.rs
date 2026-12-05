@@ -412,7 +412,7 @@ impl NativeTextEngine {
             let Some(data) = self.fonts.face_data(placed.instance.font) else {
                 continue;
             };
-            let font_key = u64::from(placed.instance.font.index()) | (u64::from(generation) << 32);
+            let font_key = u64::from(placed.instance.font.index()) | (generation << 32);
             let mut adapter = GlyphAdapter {
                 sink,
                 origin: placed.position,

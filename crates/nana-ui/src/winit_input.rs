@@ -134,6 +134,7 @@ impl WinitInputAdapter {
         self.pointer.cancel_mouse(screen_origin)
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn pointer_event(
         &self,
         descriptor: PointerDescriptor,

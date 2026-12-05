@@ -322,6 +322,7 @@ mod hosted_textarea_tests {
 }
 
 #[cfg(test)]
+#[allow(clippy::module_inception)]
 mod tests {
     use super::*;
     use crate::DocumentId;

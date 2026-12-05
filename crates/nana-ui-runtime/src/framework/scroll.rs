@@ -183,7 +183,7 @@ impl AppContext {
             self.update_scroll_view_visual(scroll, |view, _| view.pending_offset = None)?;
         }
         // A user scroll reveals auto-hiding bars even without subscribers.
-        let _ = self.hold_scrollbars(scroll.id)?;
+        self.hold_scrollbars(scroll.id)?;
         if !self.has_scroll_listener::<crate::UserScroll>(scroll.id) {
             return Ok(());
         }

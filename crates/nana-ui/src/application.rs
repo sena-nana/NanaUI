@@ -273,6 +273,7 @@ impl<State: ApplicationState> RuntimeApplication<State> {
 
     /// Upload or update a CPU-decoded RGBA8 image on window `id`'s
     /// [`HostTextureRegistry`]. Returns `Ok(None)` if window `id` is not open.
+    #[allow(clippy::too_many_arguments)]
     pub fn upload_rgba8_texture(
         &self,
         id: WindowId,

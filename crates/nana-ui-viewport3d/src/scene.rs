@@ -182,7 +182,7 @@ impl Scene3d {
             {
                 continue;
             }
-            for tri in mesh.indices.chunks_exact(3) {
+            for tri in mesh.indices.as_chunks::<3>().0 {
                 let v0 = Vec3::from_array(mesh.vertices[tri[0] as usize].position);
                 let v1 = Vec3::from_array(mesh.vertices[tri[1] as usize].position);
                 let v2 = Vec3::from_array(mesh.vertices[tri[2] as usize].position);

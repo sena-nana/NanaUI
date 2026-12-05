@@ -229,7 +229,7 @@ impl UiScene {
             .get_mut()
             .expect("scene derived")
             .take()
-            .map(|arc| Arc::unwrap_or_clone(arc))
+            .map(Arc::unwrap_or_clone)
     }
 
     pub(super) fn store_derived(&mut self, derived: SceneDerived) {

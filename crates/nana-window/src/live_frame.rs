@@ -295,11 +295,10 @@ fn clamp_live_move_y(x: f64, y: f64, width: f64, work_areas: &[[f64; 4]]) -> f64
         .iter()
         .filter(|area| overlap_for(area) > 0.0)
         .collect();
-    let candidates: &[&[f64; 4]];
     let all_refs: Vec<&[f64; 4]>;
-    if overlapping.is_empty() {
+    let candidates: &[&[f64; 4]] = if overlapping.is_empty() {
         all_refs = work_areas.iter().collect();
-        candidates = &all_refs;
+        &all_refs
     } else {
         if overlapping
             .iter()
@@ -307,8 +306,8 @@ fn clamp_live_move_y(x: f64, y: f64, width: f64, work_areas: &[[f64; 4]]) -> f64
         {
             return y;
         }
-        candidates = &overlapping;
-    }
+        &overlapping
+    };
 
     let best = candidates
         .iter()

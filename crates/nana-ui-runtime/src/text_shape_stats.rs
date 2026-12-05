@@ -85,10 +85,12 @@ pub(crate) fn note_clone(bytes: usize) {
     STRING_CLONE_BYTES.with(|cell| cell.set(cell.get().saturating_add(bytes)));
 }
 
+#[allow(dead_code)]
 pub(crate) fn note_key_build() {
     KEY_BUILDS.with(|cell| cell.set(cell.get().saturating_add(1)));
 }
 
+#[allow(dead_code)]
 pub(crate) fn note_lookup() {
     CACHE_LOOKUPS.with(|cell| cell.set(cell.get().saturating_add(1)));
 }
@@ -107,11 +109,13 @@ pub(crate) fn timed_clone<T>(work: impl FnOnce() -> T) -> T {
 }
 
 #[inline]
+#[allow(dead_code)]
 pub(crate) fn timed_key<T>(work: impl FnOnce() -> T) -> T {
     timed(&KEY_NS, work)
 }
 
 #[inline]
+#[allow(dead_code)]
 pub(crate) fn timed_lookup<T>(work: impl FnOnce() -> T) -> T {
     timed(&LOOKUP_NS, work)
 }

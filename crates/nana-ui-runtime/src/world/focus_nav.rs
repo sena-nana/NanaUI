@@ -145,8 +145,8 @@ impl SpatialFocusIndex {
                     crate::FocusDirection::Up | crate::FocusDirection::Down => (c, p),
                 };
                 if let Some(bucket) = self.cells.get(&key) {
-                    for i in 0..bucket.len() {
-                        evaluate(bucket[i], &mut best, &mut candidates_considered);
+                    for &entry_idx in bucket {
+                        evaluate(entry_idx, &mut best, &mut candidates_considered);
                     }
                 }
             }
@@ -170,8 +170,8 @@ impl SpatialFocusIndex {
                         crate::FocusDirection::Up | crate::FocusDirection::Down => (low, p),
                     };
                     if let Some(bucket) = self.cells.get(&key) {
-                        for i in 0..bucket.len() {
-                            evaluate(bucket[i], &mut best, &mut candidates_considered);
+                        for &entry_idx in bucket {
+                            evaluate(entry_idx, &mut best, &mut candidates_considered);
                         }
                     }
                 }
@@ -181,8 +181,8 @@ impl SpatialFocusIndex {
                         crate::FocusDirection::Up | crate::FocusDirection::Down => (high, p),
                     };
                     if let Some(bucket) = self.cells.get(&key) {
-                        for i in 0..bucket.len() {
-                            evaluate(bucket[i], &mut best, &mut candidates_considered);
+                        for &entry_idx in bucket {
+                            evaluate(entry_idx, &mut best, &mut candidates_considered);
                         }
                     }
                 }

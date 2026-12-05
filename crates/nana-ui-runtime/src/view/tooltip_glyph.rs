@@ -106,7 +106,7 @@ impl super::prop::FieldWrite<crate::IconButton, Arc<str>> for IconButtonTooltipW
         let config = target
             .tooltip
             .as_ref()
-            .map(|t| t.config.clone())
+            .map(|t| t.config)
             .unwrap_or_default();
         target.tooltip = Some(crate::IconButtonTooltip {
             label: value,

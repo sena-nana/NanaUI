@@ -2122,7 +2122,7 @@ fn wrap_drawn_with_clip_dests(
         uniforms.push(GroupSlot::clip(clip.for_physical_pixels(scale)));
         commands.push(DrawCommand::PushGroup { layer, slot });
     }
-    commands.extend(drained.drain(..));
+    commands.append(drained);
     for _ in clips {
         *depth = depth.saturating_sub(1);
         commands.push(DrawCommand::PopGroup);

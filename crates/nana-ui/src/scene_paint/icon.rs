@@ -869,6 +869,7 @@ impl IconPipeline {
     /// maximal atlas cannot hold this frame's glyphs, which is also the one
     /// case where the icon does not paint.
     #[cfg_attr(not(test), allow(dead_code))]
+    #[allow(clippy::too_many_arguments)]
     fn insert(
         &self,
         target: &mut IconPipelineTarget,

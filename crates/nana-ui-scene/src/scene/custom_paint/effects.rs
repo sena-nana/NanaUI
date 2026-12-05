@@ -1091,11 +1091,6 @@ pub(super) fn build_ops(ops: &[PaintOp], masked: bool, reuse: &mut MeshReuse) ->
     run_quads(built)
 }
 
-/// Fold each stretch of two or more solid quads that can share a primitive
-/// into a [`BuiltOp::QuadRun`]: a canvas of thousands of boxes then costs
-/// the scene and the painter one primitive, not one each. Order is kept —
-/// a run only ever holds quads that were adjacent.
-
 /// Maps a node-local shadow into local quad space when `t` is a similarity
 /// transform (uniform scale + rotation/reflection). Returns `None` under
 /// non-uniform scale or shear, or when any shadow length is non-finite.

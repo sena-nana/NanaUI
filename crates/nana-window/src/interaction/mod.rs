@@ -53,6 +53,7 @@ impl Default for WindowInteractionState {
             last_revision: 0,
             last_mode: MousePassthroughMode::Off,
             pointer_captured: false,
+            #[allow(clippy::default_constructed_unit_structs)]
             backend: imp::BackendState::default(),
         }
     }

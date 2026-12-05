@@ -1117,9 +1117,9 @@ pub(super) fn recover_window_surfaces<T, E>(
 ) -> Vec<WindowId> {
     let mut recovered = Vec::new();
     for (id, surface, retry, generation, document) in windows {
-        if retry_surface(*surface, *retry, now, |surface| rebind(*id, surface)) {
+        if retry_surface(*surface, retry, now, |surface| rebind(*id, surface)) {
             let doc_gen = document.scene().surface_generation();
-            let next = super::schedule::advance_surface_generation(*generation, doc_gen);
+            let next = super::schedule::advance_surface_generation(generation, doc_gen);
             document.set_surface_generation(next);
             recovered.push(*id);
         }

@@ -543,7 +543,7 @@ fn live_gap_grid_2d_shifts_and_external_drag() {
         .overlays()
         .find_map(|overlay| {
             (overlay.track.target == target3)
-                .then(|| match overlay.track.to {
+                .then_some(match overlay.track.to {
                     crate::MotionTo::Value(MotionValue::Transform(to)) => Some([to.e, to.f]),
                     _ => None,
                 })
@@ -784,7 +784,7 @@ fn live_gap_transfer_group_drop_zone_and_outside_drag_event() {
         .overlays()
         .find_map(|o| {
             (o.track.target == target_a1)
-                .then(|| match o.track.to {
+                .then_some(match o.track.to {
                     crate::MotionTo::Value(MotionValue::Transform(to)) => Some(to.f),
                     _ => None,
                 })

@@ -986,9 +986,6 @@ impl RuntimeLayoutEngine {
     }
 }
 
-/// `ids`' boxes on the page, from what `local` reads for each box: its
-/// local box and frame. Each origin is its frame's plus its local one,
-
 impl Size {
     pub(crate) fn new(width: f32, height: f32) -> Self {
         Self {
@@ -1436,9 +1433,6 @@ fn cross_end_margin(margin: nana_ui_core::PaddingSpec, direction: FlexDirection)
 fn cross_margin(margin: nana_ui_core::PaddingSpec, direction: FlexDirection) -> f32 {
     cross_start_margin(margin, direction) + cross_end_margin(margin, direction)
 }
-
-/// Drop a repeated child row. Plans store one entry per direct participant;
-/// a later record for the same child replaces the stale one.
 
 fn finite_extent(value: f32) -> f32 {
     if value.is_finite() {

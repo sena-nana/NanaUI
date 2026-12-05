@@ -1028,6 +1028,7 @@ impl QuadPipeline {
         Some(index)
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn upload(
         &self,
         target: &mut QuadPipelineTarget,

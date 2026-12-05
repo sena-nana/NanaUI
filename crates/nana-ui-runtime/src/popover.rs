@@ -3518,7 +3518,7 @@ mod tests {
                     .toggle_on_activate(false),
             )
             .unwrap();
-        cx.on(p1, move |_, _: &crate::Activate, _| {
+        let _ = cx.on(p1, move |_, _: &crate::Activate, _| {
             clicks_cb.fetch_add(1, Ordering::Relaxed);
         });
         let p1_item = cx
@@ -3680,8 +3680,8 @@ mod tests {
             world: cx.world(),
             bounds,
             content: bounds,
-            style: &style,
-            source_style: &source_style,
+            style,
+            source_style,
             style_model: theme.style_model(),
             theme,
             chrome_radii: nana_ui_core::ChromeRadii::default(),

@@ -2361,15 +2361,14 @@ impl AppContext {
             }
             return Ok(());
         }
-        if let Some(parent) = self.world().parent_id(flash) {
-            if let Some(mut assembled) =
+        if let Some(parent) = self.world().parent_id(flash)
+            && let Some(mut assembled) =
                 self.assembled_slot::<SettingsRowAssembled>(parent).copied()
-                && assembled.flash_slot == Some(flash)
-            {
-                assembled.flash_slot = None;
-                self.set_assembled_slot(parent, assembled);
-                self.reproject_component(Entity::<SettingsRow>::from_stable_id(parent))?;
-            }
+            && assembled.flash_slot == Some(flash)
+        {
+            assembled.flash_slot = None;
+            self.set_assembled_slot(parent, assembled);
+            self.reproject_component(Entity::<SettingsRow>::from_stable_id(parent))?;
         }
         self.remove_view(entity)?;
         Ok(())

@@ -5,13 +5,13 @@
 //! calling `SetWindowRgn`:
 //!
 //! - A: Shaped click-through launcher (`MousePassthroughMode::Forward`) with a
-//!      `Client` interactive pill over a `PassThrough` transparent backdrop.
+//!   `Client` interactive pill over a `PassThrough` transparent backdrop.
 //! - B: Custom chrome `Drag` bar with a foreground `Client` button inside the
-//!      top-right edge (`Client` overrides `Drag` and `Resize(NorthEast)`).
+//!   top-right edge (`Client` overrides `Drag` and `Resize(NorthEast)`).
 //! - C: Dynamic layout move + resize (`snapshot().revision` advances on
-//!      geometry change and stays constant on static frames).
+//!   geometry change and stays constant on static frames).
 //! - D: Hidden / `pointer-events: none` / overflow-clipped `Drag` handle never
-//!      surfaces into `InputRegionSnapshot`.
+//!   surfaces into `InputRegionSnapshot`.
 //!
 //! Prints one JSON line per fixture and exits within `MAX_TICKS` (12 s wall
 //! clock cap). Pass `--hold <seconds>` (at most 8) to keep the window up after

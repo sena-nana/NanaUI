@@ -263,6 +263,7 @@ struct WindowManager<Program: RuntimeProgram> {
     material_redraws: Arc<std::sync::atomic::AtomicBool>,
     material_waker: Option<Arc<dyn Fn() + Send + Sync>>,
     image_targets: Arc<Mutex<HashMap<Arc<str>, HashSet<WindowId>>>>,
+    #[allow(clippy::type_complexity)]
     image_window_keys: HashMap<WindowId, (u64, Arc<[Arc<str>]>)>,
     occluded: HashSet<WindowId>,
     native_content: HashMap<WindowId, crate::native_content::NativeContentMirror>,

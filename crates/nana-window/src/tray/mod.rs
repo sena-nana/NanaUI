@@ -167,54 +167,48 @@ pub fn install_tray_with_outcome(
     #[cfg(target_os = "macos")]
     {
         match macos::install(tray) {
-            Ok(()) => {
-                return TrayOutcome {
-                    support: TraySupport::MenuBarExtra,
-                    unavailable_reason: None,
-                };
-            }
+            Ok(()) => TrayOutcome {
+                support: TraySupport::MenuBarExtra,
+                unavailable_reason: None,
+            },
             Err(reason) => {
                 clear_wake();
-                return TrayOutcome {
+                TrayOutcome {
                     support: TraySupport::Unavailable,
                     unavailable_reason: Some(reason),
-                };
+                }
             }
         }
     }
     #[cfg(target_os = "windows")]
     {
         match windows::install(tray) {
-            Ok(()) => {
-                return TrayOutcome {
-                    support: TraySupport::NotificationArea,
-                    unavailable_reason: None,
-                };
-            }
+            Ok(()) => TrayOutcome {
+                support: TraySupport::NotificationArea,
+                unavailable_reason: None,
+            },
             Err(reason) => {
                 clear_wake();
-                return TrayOutcome {
+                TrayOutcome {
                     support: TraySupport::Unavailable,
                     unavailable_reason: Some(reason),
-                };
+                }
             }
         }
     }
     #[cfg(target_os = "linux")]
     {
         match linux::install(tray) {
-            Ok(()) => {
-                return TrayOutcome {
-                    support: TraySupport::StatusNotifierItem,
-                    unavailable_reason: None,
-                };
-            }
+            Ok(()) => TrayOutcome {
+                support: TraySupport::StatusNotifierItem,
+                unavailable_reason: None,
+            },
             Err(reason) => {
                 clear_wake();
-                return TrayOutcome {
+                TrayOutcome {
                     support: TraySupport::Unavailable,
                     unavailable_reason: Some(reason),
-                };
+                }
             }
         }
     }
@@ -356,7 +350,7 @@ pub(crate) fn encode_rgba_png(width: u32, height: u32, rgba: &[u8]) -> Option<Ve
 pub(crate) fn monochrome_mask_png(bytes: &[u8], light_foreground: bool) -> Option<Vec<u8>> {
     let (width, height, mut rgba) = decode_png_rgba(bytes)?;
     let channel = if light_foreground { 255 } else { 0 };
-    for px in rgba.chunks_exact_mut(4) {
+    for px in rgba.as_chunks_mut::<4>().0 {
         px[0] = channel;
         px[1] = channel;
         px[2] = channel;
@@ -442,7 +436,7 @@ pub(crate) fn resize_rgba_square(
 #[cfg_attr(not(any(target_os = "linux", test)), allow(dead_code))]
 pub(crate) fn rgba_to_sni_argb32(rgba: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(rgba.len());
-    for px in rgba.chunks_exact(4) {
+    for px in rgba.as_chunks::<4>().0 {
         out.extend_from_slice(&[px[3], px[0], px[1], px[2]]);
     }
     out

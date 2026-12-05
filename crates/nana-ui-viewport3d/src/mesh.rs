@@ -348,12 +348,16 @@ fn decode_gltf_image(img: &gltf::image::Data) -> Option<(u32, u32, Vec<u8>)> {
         Format::R8G8B8A8 => img.pixels.clone(),
         Format::R8G8B8 => img
             .pixels
-            .chunks_exact(3)
+            .as_chunks::<3>()
+            .0
+            .iter()
             .flat_map(|rgb| [rgb[0], rgb[1], rgb[2], 255])
             .collect(),
         Format::R8G8 => img
             .pixels
-            .chunks_exact(2)
+            .as_chunks::<2>()
+            .0
+            .iter()
             .flat_map(|la| [la[0], la[0], la[0], la[1]])
             .collect(),
         Format::R8 => img.pixels.iter().flat_map(|&l| [l, l, l, 255]).collect(),

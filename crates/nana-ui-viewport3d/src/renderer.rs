@@ -773,7 +773,7 @@ mod tests {
         let mapped = slice.get_mapped_range().expect("mapped");
         let mut pixels = Vec::with_capacity((width * height * 4) as usize);
         for line in mapped.chunks_exact(row as usize) {
-            for bgra in line[..(width * 4) as usize].chunks_exact(4) {
+            for bgra in line[..(width * 4) as usize].as_chunks::<4>().0 {
                 pixels.extend_from_slice(&[bgra[2], bgra[1], bgra[0], bgra[3]]);
             }
         }

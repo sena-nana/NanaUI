@@ -297,12 +297,12 @@ pub(crate) fn validate_request(request: &NotificationRequest) -> Result<(), Noti
             ));
         }
     }
-    if let Some(bytes) = request.image_png.as_deref() {
-        if bytes.is_empty() || bytes.len() > MAX_NOTIFICATION_IMAGE_BYTES {
-            return Err(NotificationError::InvalidRequest(
-                "notification PNG image exceeds size bounds".into(),
-            ));
-        }
+    if let Some(bytes) = request.image_png.as_deref()
+        && (bytes.is_empty() || bytes.len() > MAX_NOTIFICATION_IMAGE_BYTES)
+    {
+        return Err(NotificationError::InvalidRequest(
+            "notification PNG image exceeds size bounds".into(),
+        ));
     }
     Ok(())
 }
@@ -376,6 +376,7 @@ pub(crate) fn build_windows_toast_xml(
 /// Decodes a PNG image into freedesktop `image-data` tuple fields:
 /// `(width, height, rowstride, has_alpha, bits_per_sample, channels, rgba)`.
 #[cfg_attr(not(any(target_os = "linux", test)), allow(dead_code))]
+#[allow(clippy::type_complexity)]
 pub(crate) fn decode_png_freedesktop_image_data(
     bytes: &[u8],
 ) -> Result<(i32, i32, i32, bool, i32, i32, Vec<u8>), NotificationError> {

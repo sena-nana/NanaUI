@@ -379,7 +379,7 @@ fn clicked(hwnd: HWND, primary_button: bool) {
 
 fn icon_from_rgba(width: usize, height: usize, rgba: &[u8]) -> Option<HICON> {
     let mut bgra = Vec::with_capacity(width * height * 4);
-    for px in rgba.chunks_exact(4) {
+    for px in rgba.as_chunks::<4>().0 {
         bgra.extend_from_slice(&[px[2], px[1], px[0], px[3]]);
     }
     // One bit per pixel, rows padded to 16 bits; alpha carries the shape.

@@ -986,7 +986,7 @@ mod tests {
         });
         let motion_only = Arc::new(
             motion_patch
-                .apply_to_compiled(&builtin_theme(ThemeAppearance::Light))
+                .apply_to_compiled(builtin_theme(ThemeAppearance::Light))
                 .unwrap(),
         );
         context.set_theme_tokens(motion_only).unwrap();

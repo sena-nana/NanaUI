@@ -799,6 +799,7 @@ impl GpuContext {
     /// Upload RGBA8 pixels into `existing` when its device generation, size,
     /// format, and usages (`SAMPLED | COPY_DST`) match, or allocate a
     /// replacement texture otherwise. Returns `(texture, replaced)`.
+    #[allow(clippy::too_many_arguments)]
     pub fn update_rgba8_texture(
         &self,
         existing: Option<&GpuTexture>,

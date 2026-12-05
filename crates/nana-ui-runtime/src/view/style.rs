@@ -2973,7 +2973,7 @@ mod site_tests {
                 query: None,
             },
         ];
-        static MEDIA_GUARDS: [(usize, &'static SheetMediaQuery); 5] = [
+        static MEDIA_GUARDS: [(usize, &SheetMediaQuery); 5] = [
             (1, &MQ_WIDE),
             (2, &MQ_LIGHT),
             (3, &MQ_REDUCED),
