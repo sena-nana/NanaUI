@@ -311,9 +311,13 @@ fn host_has(tool: &str) -> bool {
 
 /// A real detached GPG signature of the built `.deb`, made and verified by
 /// the host's gpg with a throwaway key, where gpg exists.
+///
+/// Not on Windows: the gpg found there is the MSYS one Git ships, which
+/// reads a `C:\` home directory as a path relative to where it runs, so the
+/// throwaway keyring cannot be handed to it.
 #[test]
 fn linux_package_signs_the_deb_with_real_gpg() {
-    if !host_has("gpg") {
+    if cfg!(windows) || !host_has("gpg") {
         return;
     }
     let dir = scratch("gpg");
