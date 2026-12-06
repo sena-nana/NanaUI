@@ -3005,8 +3005,10 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
         }
         self.sync_window_visibility(event_loop, id);
         if visible {
-            self.refresh_surface_display(id);
-            self.sync_window_mode(event_loop, id);
+            let observed_display = self.sync_window_mode(event_loop, id);
+            if !observed_display {
+                self.refresh_surface_display(id);
+            }
         }
     }
 

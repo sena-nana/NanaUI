@@ -2,15 +2,18 @@
 //!
 //! - macOS observes `NSApplicationDidChangeScreenParametersNotification` and
 //!   sets the change flag + wakes the host event loop.
-//! - Windows records `WM_DISPLAYCHANGE` and `WM_SETTINGCHANGE` (`SPI_SETWORKAREA`)
-//!   inside [`crate::win32_hooks`] and sets the change flag.
+//! - Windows records `WM_DISPLAYCHANGE`, `WM_DPICHANGED`, and `WM_SETTINGCHANGE`
+//!   (`SPI_SETWORKAREA` / `SPI_SETLOGICALDPIOVERRIDE`) inside [`crate::win32_hooks`]
+//!   and sets the change flag.
 //! - Linux relies on winit / Wayland output announcements checked during the
 //!   host event loop's `about_to_wait` pass.
 
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 static CHANGED: AtomicBool = AtomicBool::new(false);
+#[cfg(any(target_os = "windows", test))]
+static WIN32_OBSERVERS: AtomicUsize = AtomicUsize::new(0);
 type Waker = Box<dyn Fn() + Send + Sync>;
 static WAKER: Mutex<Option<Waker>> = Mutex::new(None);
 
@@ -28,6 +31,41 @@ pub fn set_display_topology_waker(waker: impl Fn() + Send + Sync + 'static) {
 pub fn take_display_topology_change() -> bool {
     ensure_observer();
     CHANGED.swap(false, Ordering::AcqRel)
+}
+
+/// Returns whether a platform-native display topology change observer is
+/// currently active and delivering notifications.
+pub fn has_native_display_topology_observer() -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        ensure_observer();
+        true
+    }
+    #[cfg(target_os = "windows")]
+    {
+        WIN32_OBSERVERS.load(Ordering::Acquire) > 0
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    {
+        false
+    }
+}
+
+#[cfg(any(target_os = "windows", test))]
+pub(crate) fn register_win32_observer() {
+    let prev = WIN32_OBSERVERS.fetch_add(1, Ordering::AcqRel);
+    if prev == 0 {
+        // A gap with zero hooked windows could have missed native display messages;
+        // mark dirty so the next sync reconciles without forcing a spurious wake.
+        CHANGED.store(true, Ordering::Release);
+    }
+}
+
+#[cfg(any(target_os = "windows", test))]
+pub(crate) fn unregister_win32_observer() {
+    let _ = WIN32_OBSERVERS.try_update(Ordering::AcqRel, Ordering::Acquire, |count| {
+        Some(count.saturating_sub(1))
+    });
 }
 
 #[cfg_attr(
@@ -128,5 +166,44 @@ mod tests {
         let _ = take_display_topology_change();
         macos::post_change_for_test();
         assert!(take_display_topology_change());
+    }
+
+    #[test]
+    fn win32_observer_registration_tracks_active_count_and_marks_dirty_on_first_attach() {
+        let _serial = crate::test_serial_lock();
+        while WIN32_OBSERVERS.load(Ordering::Acquire) > 0 {
+            unregister_win32_observer();
+        }
+        let _ = take_display_topology_change();
+
+        let wakes = Arc::new(AtomicUsize::new(0));
+        let wakes_copy = Arc::clone(&wakes);
+        set_display_topology_waker(move || {
+            wakes_copy.fetch_add(1, Ordering::SeqCst);
+        });
+
+        #[cfg(target_os = "windows")]
+        assert!(!has_native_display_topology_observer());
+
+        register_win32_observer();
+        #[cfg(target_os = "windows")]
+        assert!(has_native_display_topology_observer());
+        assert!(take_display_topology_change());
+        assert_eq!(wakes.load(Ordering::SeqCst), 0);
+
+        register_win32_observer();
+        assert!(!take_display_topology_change());
+
+        unregister_win32_observer();
+        #[cfg(target_os = "windows")]
+        assert!(has_native_display_topology_observer());
+
+        unregister_win32_observer();
+        #[cfg(target_os = "windows")]
+        assert!(!has_native_display_topology_observer());
+
+        // Saturating decrement does not underflow past 0.
+        unregister_win32_observer();
+        assert_eq!(WIN32_OBSERVERS.load(Ordering::Acquire), 0);
     }
 }

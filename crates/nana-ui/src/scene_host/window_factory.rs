@@ -190,7 +190,7 @@ impl WindowSessionBuilder {
         };
         let skip_taskbar_report = windows::descriptor_skip_taskbar(window.as_ref(), &self.settings);
         let (monitor, refresh_rate_millihertz) =
-            display::resolve_window_monitor(window.as_ref(), &self.geometry, displays);
+            display::resolve_window_monitor(window.as_ref(), (None, None), &self.geometry, displays);
         let pending_fullscreen = self.settings.fullscreen;
         let control_visible = self.settings.visible;
         let reported_hidden = !control_visible || window.is_minimized() == Some(true);

@@ -87,7 +87,9 @@ pub use color_sampler::{
 pub use contrast_preference::{
     force_high_contrast, system_high_contrast, take_high_contrast_change,
 };
-pub use display_topology::{set_display_topology_waker, take_display_topology_change};
+pub use display_topology::{
+    has_native_display_topology_observer, set_display_topology_waker, take_display_topology_change,
+};
 pub use file_dialog::{
     FileDialogError, FileDialogHandle, FileDialogKind, FileDialogRequest, FileDialogResult,
     FileDialogSupport, FileFilter, describe_configured_dialog, file_dialog_support,

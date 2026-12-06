@@ -39,6 +39,7 @@ use crate::win32::WindowProp;
 const NANA_WINDOW_SUBCLASS_ID: usize = 0x4E_41_57_48; // "NAWH"
 const SIZE_MOVE_WAKE_TIMER: usize = 0x4E_41_53_4D; // "NASM"
 const SIZE_MOVE_WAKE_INTERVAL_MS: u32 = 16;
+const SPI_SETLOGICALDPIOVERRIDE: u32 = 0x009F;
 
 static HOOKS_PROP: WindowProp = WindowProp::new("NanaUI.WindowHooks");
 
@@ -176,6 +177,7 @@ impl Win32WindowHooks {
             }
             return Err("SetPropW failed for Win32WindowHooks".into());
         }
+        crate::display_topology::register_win32_observer();
         Ok(hooks)
     }
 
@@ -257,6 +259,7 @@ unsafe extern "system" fn window_hooks_proc(
         hooks.destroyed.set(true);
         // SAFETY: detach before forwarding, matching the documented Win32 order.
         unsafe { RemoveWindowSubclass(hwnd, Some(window_hooks_proc), id) };
+        crate::display_topology::unregister_win32_observer();
 
         if hooks.size_move.borrow().is_some() {
             unsafe { KillTimer(hwnd, SIZE_MOVE_WAKE_TIMER) };
@@ -504,15 +507,14 @@ unsafe extern "system" fn window_hooks_proc(
         splash.layout_splash();
     }
 
-    if matches!(message, WM_SETTINGCHANGE | WM_DISPLAYCHANGE)
-        && (message != WM_SETTINGCHANGE || wparam as u32 == SPI_SETWORKAREA)
+    if matches!(message, WM_DISPLAYCHANGE | WM_DPICHANGED)
+        || (message == WM_SETTINGCHANGE
+            && matches!(wparam as u32, SPI_SETWORKAREA | SPI_SETLOGICALDPIOVERRIDE))
     {
         crate::display_topology::mark_changed();
         if hooks.work_area_placement.get().is_some() {
             crate::work_area::refit_active(hwnd);
         }
-    } else if message == WM_DPICHANGED && hooks.work_area_placement.get().is_some() {
-        crate::work_area::refit_active(hwnd);
     }
 
     result

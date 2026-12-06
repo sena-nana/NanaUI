@@ -41,19 +41,6 @@ fn find_monitor(event_loop: &dyn ActiveEventLoop, display: DisplayId) -> Option<
         .find(|monitor| monitor.id() == display.0)
 }
 
-pub(super) fn observe_window_monitor(
-    window: &dyn winit::window::Window,
-) -> (Option<u128>, Option<u32>) {
-    let Some(monitor) = window.current_monitor() else {
-        return (None, None);
-    };
-    let refresh_rate_millihertz = monitor
-        .current_video_mode()
-        .and_then(|mode| mode.refresh_rate_millihertz())
-        .map(std::num::NonZeroU32::get);
-    (Some(monitor.id()), refresh_rate_millihertz)
-}
-
 fn display_contains_point(display: &DisplayInfo, cx: i64, cy: i64) -> bool {
     let (Some((dx, dy)), Some((dw, dh))) = (display.physical_position, display.physical_size)
     else {
@@ -154,25 +141,29 @@ pub(super) fn should_poll_display_topology(
     !has_native_observer || native_notified || last_displays_empty
 }
 
-pub(super) fn resolve_cached_window_monitor(
+/// Resolves a window's active display id and refresh rate using `displays`
+/// (`self.last_displays`) as the single source of truth, falling back to
+/// `fallback_host` when the display record omits a refresh rate, and finally to
+/// `query_refresh_rate` when the monitor is not yet in `displays`.
+pub(super) fn resolve_monitor_from_displays(
     observed_monitor_id: Option<u128>,
-    current_host: (Option<u128>, Option<u32>),
+    fallback_host: (Option<u128>, Option<u32>),
     geometry: &WindowGeometry,
     displays: &[DisplayInfo],
     query_refresh_rate: impl FnOnce() -> Option<u32>,
 ) -> (Option<u128>, Option<u32>) {
     match observed_monitor_id {
         Some(id) => {
-            if current_host.0 == Some(id) && current_host.1.is_some() {
-                return current_host;
-            }
-            let cached_rate = displays
+            if let Some(rate) = displays
                 .iter()
                 .find(|display| display.id.0 == id)
                 .and_then(|display| display.refresh_rate_millihertz)
-                .map(std::num::NonZeroU32::get);
-            if let Some(rate) = cached_rate {
+                .map(std::num::NonZeroU32::get)
+            {
                 return (Some(id), Some(rate));
+            }
+            if fallback_host.0 == Some(id) && fallback_host.1.is_some() {
+                return fallback_host;
             }
             (Some(id), query_refresh_rate())
         }
@@ -180,29 +171,21 @@ pub(super) fn resolve_cached_window_monitor(
     }
 }
 
-pub(super) fn resolve_window_monitor_cached(
+pub(super) fn resolve_window_monitor(
     window: &dyn winit::window::Window,
-    current_host: (Option<u128>, Option<u32>),
+    fallback_host: (Option<u128>, Option<u32>),
     geometry: &WindowGeometry,
     displays: &[DisplayInfo],
 ) -> (Option<u128>, Option<u32>) {
     let monitor = window.current_monitor();
     let observed_id = monitor.as_ref().map(|m| m.id());
-    resolve_cached_window_monitor(observed_id, current_host, geometry, displays, || {
+    resolve_monitor_from_displays(observed_id, fallback_host, geometry, displays, || {
         monitor
             .as_ref()
             .and_then(|m| m.current_video_mode())
             .and_then(|mode| mode.refresh_rate_millihertz())
             .map(std::num::NonZeroU32::get)
     })
-}
-
-pub(super) fn resolve_window_monitor(
-    window: &dyn winit::window::Window,
-    geometry: &WindowGeometry,
-    displays: &[DisplayInfo],
-) -> (Option<u128>, Option<u32>) {
-    resolve_display_monitor(observe_window_monitor(window), geometry, displays)
 }
 
 pub(super) fn winit_level(level: WindowLevel) -> winit::window::WindowLevel {
@@ -436,13 +419,15 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
     }
 
     /// Observe the window, apply a deferred fullscreen request once the window
-    /// can take it, and deliver `ModeChanged` when the mode differs.
-    pub(super) fn sync_window_mode(&mut self, event_loop: &dyn ActiveEventLoop, id: WindowId) {
+    /// can take it, and deliver `ModeChanged` when the mode differs. Returns
+    /// whether the platform reported an active monitor (`current_monitor().is_some()`),
+    /// meaning monitor/HDR state for this window has already been synchronized.
+    pub(super) fn sync_window_mode(&mut self, event_loop: &dyn ActiveEventLoop, id: WindowId) -> bool {
         let Some(window) = self.window(id).cloned() else {
-            return;
+            return false;
         };
         let Some(host) = self.window_contexts.get(&id) else {
-            return;
+            return false;
         };
         let (level, previous) = (host.level, host.mode);
         let mut observed = observe_mode(window.as_ref(), level);
@@ -475,7 +460,7 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
             .get(&id)
             .map(|host| (host.geometry, (host.monitor, host.refresh_rate_millihertz)))
             .unwrap_or_default();
-        let (monitor, refresh_rate_millihertz) = resolve_cached_window_monitor(
+        let (monitor, refresh_rate_millihertz) = resolve_monitor_from_displays(
             observed.display.map(|display| display.0),
             current_host,
             &geometry,
@@ -502,7 +487,7 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
             self.refresh_surface_hdr_info(id);
         }
         let Some(mode) = mode_change(previous, observed) else {
-            return;
+            return observed.display.is_some();
         };
         // Fullscreen and level changes; underlays follow.
         self.sync_underlays_of(id);
@@ -536,17 +521,27 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
             .window_event(WindowEvent::ModeChanged { id, mode }, &self.context_for(id));
         self.apply_update(event_loop, update, None);
         self.sync_window_visibility(event_loop, id);
+        observed.display.is_some()
     }
 
     pub(super) fn sync_display_topology(&mut self, event_loop: &dyn ActiveEventLoop) {
+        self.sync_display_topology_inner(event_loop, false);
+    }
+
+    pub(super) fn refresh_display_topology(&mut self, event_loop: &dyn ActiveEventLoop) {
+        self.sync_display_topology_inner(event_loop, true);
+    }
+
+    fn sync_display_topology_inner(&mut self, event_loop: &dyn ActiveEventLoop, force: bool) {
         let native_notified = nana_window::take_display_topology_change();
-        let has_native_observer = cfg!(target_os = "macos")
-            || (cfg!(target_os = "windows") && !self.window_contexts.is_empty());
-        if !should_poll_display_topology(
-            has_native_observer,
-            native_notified,
-            self.last_displays.is_empty(),
-        ) {
+        let has_native_observer = nana_window::has_native_display_topology_observer();
+        if !force
+            && !should_poll_display_topology(
+                has_native_observer,
+                native_notified,
+                self.last_displays.is_empty(),
+            )
+        {
             return;
         }
         let current = display_infos(event_loop);
@@ -951,7 +946,7 @@ mod tests {
     }
 
     #[test]
-    fn cached_window_monitor_avoids_os_video_mode_query_when_monitor_unchanged_or_in_displays() {
+    fn resolve_monitor_from_displays_uses_displays_as_single_source_of_truth() {
         let primary = DisplayInfo {
             id: DisplayId(1),
             name: Some("Primary".into()),
@@ -970,14 +965,18 @@ mod tests {
             refresh_rate_millihertz: std::num::NonZeroU32::new(240_000),
             primary: false,
         };
-        let displays = [primary, secondary];
+        let secondary_none = DisplayInfo {
+            refresh_rate_millihertz: None,
+            ..secondary.clone()
+        };
+        let displays = [primary.clone(), secondary];
         let geometry = WindowGeometry::default();
 
-        // Same monitor with cached refresh rate skips OS query.
+        // 1) Authoritative `displays` rate overrides stale `fallback_host` without OS query.
         let mut queried = false;
-        let same = resolve_cached_window_monitor(
+        let same = resolve_monitor_from_displays(
             Some(1),
-            (Some(1), Some(144_000)),
+            (Some(1), Some(60_000)),
             &geometry,
             &displays,
             || {
@@ -988,8 +987,22 @@ mod tests {
         assert_eq!(same, (Some(1), Some(144_000)));
         assert!(!queried);
 
-        // Moving to another monitor present in `displays` resolves from cache without OS query.
-        let moved = resolve_cached_window_monitor(
+        // 2) If `displays` entry omits refresh rate, fall back to `fallback_host` without OS query.
+        let omitted = resolve_monitor_from_displays(
+            Some(2),
+            (Some(2), Some(165_000)),
+            &geometry,
+            &[primary, secondary_none],
+            || {
+                queried = true;
+                Some(60_000)
+            },
+        );
+        assert_eq!(omitted, (Some(2), Some(165_000)));
+        assert!(!queried);
+
+        // 3) Moving to another monitor present in `displays` resolves from `displays` without OS query.
+        let moved = resolve_monitor_from_displays(
             Some(2),
             (Some(1), Some(144_000)),
             &geometry,
@@ -1002,8 +1015,8 @@ mod tests {
         assert_eq!(moved, (Some(2), Some(240_000)));
         assert!(!queried);
 
-        // Unknown monitor falls back to querying OS refresh rate.
-        let unknown = resolve_cached_window_monitor(
+        // 4) Unknown monitor falls back to querying OS refresh rate.
+        let unknown = resolve_monitor_from_displays(
             Some(99),
             (Some(1), Some(144_000)),
             &geometry,

@@ -25,7 +25,7 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
             return;
         };
         let Some((monitor, refresh_rate_millihertz)) = self.window(id).map(|window| {
-            display::resolve_window_monitor_cached(
+            display::resolve_window_monitor(
                 window.as_ref(),
                 current_host,
                 &geometry,
@@ -263,18 +263,19 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
             // leaving fullscreen) records the mode first, so the frame is
             // persisted and reported knowing whether it is a fullscreen one.
             WinitWindowEvent::Moved(_) => {
-                self.sync_window_mode(event_loop, id);
+                let observed_display = self.sync_window_mode(event_loop, id);
                 self.sync_geometry(id);
                 // A Windows companion follows its owner inside the owner's
                 // window procedure; record those moves as they land.
                 if let Some(host) = self.window_contexts.get_mut(&id) {
                     crate::window_shadow::report_work(&host.shadow, &mut host.shadow_reported);
                 }
-                // Moving a window can put it on another display, with other
-                // HDR metadata and formats. Only a display change re-reads
-                // them; presentation parameters refresh without rebuilding
-                // the application or Scene state.
-                self.refresh_surface_display(id);
+                // `sync_window_mode` already synced monitor/HDR when the OS
+                // reported `current_monitor()`; fall back to geometry/primary
+                // resolution only when `current_monitor()` returned `None`.
+                if !observed_display {
+                    self.refresh_surface_display(id);
+                }
                 self.forward_window_event(event_loop, id, &event);
                 self.place_popups_of(event_loop, id);
             }
@@ -297,6 +298,10 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
                                 &host.shadow,
                                 &mut host.shadow_reported,
                             );
+                        }
+                        self.refresh_display_topology(event_loop);
+                        if !self.window_contexts.contains_key(&id) {
+                            return;
                         }
                     }
                     _ => nana_diagnostics::metric!(nana_diagnostics::framework::window::RESIZES),
