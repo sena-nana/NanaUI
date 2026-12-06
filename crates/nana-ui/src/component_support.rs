@@ -187,7 +187,8 @@ component_catalog! {
     ABOUT_SECTION => { id: "about-section", name: "AboutSection", family: Workspace, feature: None, compiled: true, capabilities: [Render, Accessibility] },
     SETTINGS_COLLAPSIBLE_CARD => { id: "settings-collapsible-card", name: "SettingsCollapsibleCard", family: Workspace, feature: None, compiled: true, capabilities: [Render, Pointer, Keyboard, Focus, Accessibility, Persistence] },
     GPU_VIEW => { id: "gpu-view", name: "GpuView", family: Gpu, feature: Some("gpu"), compiled: cfg!(feature = "gpu"), capabilities: [Render, Pointer, Gpu] },
-    GPU_TEXTURE_VIEW => { id: "gpu-texture-view", name: "GpuTextureView", family: Gpu, feature: Some("gpu"), compiled: cfg!(feature = "gpu"), capabilities: [Render, Gpu] },
+    GPU_TEXTURE_VIEW => { id: "gpu-texture-view", name: "GpuTextureView", family: Gpu, feature: Some("gpu"), compiled: cfg!(feature = "gpu"), capabilities: [Render, Pointer, Focus, Accessibility, Gpu] },
+    HOST_SURFACE => { id: "host-surface", name: "HostSurface", family: Gpu, feature: Some("gpu"), compiled: cfg!(feature = "gpu"), capabilities: [Render, Pointer, Keyboard, Focus, Accessibility, Gpu] },
 }
 
 /// Complete catalog for this NanaUI build.
@@ -291,6 +292,7 @@ mod tests {
             component_ids::GRAPH_CANVAS,
             component_ids::GPU_VIEW,
             component_ids::GPU_TEXTURE_VIEW,
+            component_ids::HOST_SURFACE,
             component_ids::TOOLTIP,
             component_ids::DIALOG,
             component_ids::CONFIRM_DIALOG,

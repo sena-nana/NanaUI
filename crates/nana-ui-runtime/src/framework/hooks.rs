@@ -770,6 +770,23 @@ pub(crate) struct CurveCapabilities {
 }
 
 #[derive(Clone, Copy)]
+pub(crate) struct HostSurfaceCapabilities {
+    pub(crate) focused_node: fn(&AppContext, DocumentId) -> Option<StableNodeId>,
+    pub(crate) accepts_text_input: fn(&AppContext, DocumentId) -> bool,
+    pub(crate) bounds: fn(&AppContext, DocumentId) -> Option<LayoutBox>,
+    pub(crate) pointer_move:
+        fn(&mut AppContext, DocumentId, StableNodeId, u64, f32, f32, InputModifiers) -> Handled,
+    pub(crate) key: fn(
+        &mut AppContext,
+        DocumentId,
+        &nana_ui_input::KeyInput,
+    ) -> Result<Option<nana_ui_input::InputDisposition>, FrameworkError>,
+    pub(crate) text: fn(&mut AppContext, DocumentId, &str) -> Handled,
+    pub(crate) composition:
+        fn(&mut AppContext, DocumentId, &CompositionInput) -> Result<Option<bool>, FrameworkError>,
+}
+
+#[derive(Clone, Copy)]
 pub(crate) struct TerminalCapabilities {
     pub(crate) pointer:
         fn(&mut AppContext, DocumentId, Option<StableNodeId>, u64, u8, f32, f32) -> Handled,
@@ -872,6 +889,7 @@ pub(crate) struct Capabilities {
     pub(crate) reorder_list: Option<&'static ReorderListCapabilities>,
     pub(crate) range_span: Option<&'static RangeSpanCapabilities>,
     pub(crate) curve_field: Option<&'static CurveCapabilities>,
+    pub(crate) host_surface: Option<&'static HostSurfaceCapabilities>,
     pub(crate) terminal: Option<&'static TerminalCapabilities>,
     pub(crate) rich_editor: Option<&'static RichEditorCapabilities>,
     pub(crate) menu_bar: Option<&'static MenuBarCapabilities>,

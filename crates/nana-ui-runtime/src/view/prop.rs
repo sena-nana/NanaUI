@@ -420,6 +420,11 @@ const_props! {
     Vec<Arc<str>> => Vec<Arc<str>>, |v| v;
     Option<(u32, u32)> => Option<(u32, u32)>, |v| v;
     (u32, u32) => Option<(u32, u32)>, |v| Some(v);
+    Option<[u32; 2]> => Option<[u32; 2]>, |v| v;
+    [u32; 2] => Option<[u32; 2]>, |v| Some(v);
+    nana_ui_core::ContentFit => nana_ui_core::ContentFit, |v| v;
+    nana_ui_core::ImageSampling => nana_ui_core::ImageSampling, |v| v;
+    crate::AccessibilityRole => crate::AccessibilityRole, |v| v;
     [f32; 4] => [f32; 4], |v| v;
     Vec<nana_ui_core::TreeNode<Arc<str>>> => Vec<nana_ui_core::TreeNode<Arc<str>>>, |v| v;
     crate::LocalizedText => crate::LocalizedText, |v| v;

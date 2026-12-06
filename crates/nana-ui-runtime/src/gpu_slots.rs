@@ -308,6 +308,10 @@ pub struct GpuTextureView {
     pub fit: nana_ui_core::ContentFit,
     pub style: NodeStyle,
     pub pointer_events: bool,
+    /// Opts this texture node into keyboard focus (default `false`).
+    pub focusable: bool,
+    /// Accessibility role projected for this texture node (default [`AccessibilityRole::Image`]).
+    pub accessibility_role: AccessibilityRole,
     /// 在纹理下方绘制 alpha 棋盘底，凸显透明区域。
     pub checkerboard: bool,
     /// 纹理缩放系数（1.0 为适配大小，>1 放大居中）。
@@ -334,6 +338,10 @@ impl GpuTextureView {
         if texture_size.contains(&0)
             || !point.x.is_finite()
             || !point.y.is_finite()
+            || !bounds.x.is_finite()
+            || !bounds.y.is_finite()
+            || !bounds.width.is_finite()
+            || !bounds.height.is_finite()
             || bounds.width <= 0.0
             || bounds.height <= 0.0
             || point.x < bounds.x
@@ -369,6 +377,8 @@ impl GpuTextureView {
             fit: nana_ui_core::ContentFit::Fill,
             style: NodeStyle::default(),
             pointer_events: false,
+            focusable: false,
+            accessibility_role: AccessibilityRole::Image,
             checkerboard: false,
             zoom: 1.0,
             sampling: nana_ui_core::ImageSampling::Resample,
@@ -449,6 +459,26 @@ impl GpuTextureView {
     /// Opts this instance into hit-testing without changing the product default.
     pub const fn with_pointer_events(mut self, pointer_events: bool) -> Self {
         self.pointer_events = pointer_events;
+        self
+    }
+
+    /// Opts this instance into keyboard focus without changing the product default.
+    pub const fn focusable(mut self, focusable: bool) -> Self {
+        self.focusable = focusable;
+        self
+    }
+
+    /// Opts this instance into both hit-testing (`pointer_events`) and keyboard
+    /// focus (`focusable`), without changing the product default.
+    pub const fn interactive(mut self, interactive: bool) -> Self {
+        self.pointer_events = interactive;
+        self.focusable = interactive;
+        self
+    }
+
+    /// Overrides the projected [`AccessibilityRole`] (defaults to [`AccessibilityRole::Image`]).
+    pub const fn accessibility_role(mut self, role: AccessibilityRole) -> Self {
+        self.accessibility_role = role;
         self
     }
 
@@ -556,10 +586,10 @@ impl ComponentView for GpuTextureView {
             &self.effective_style(),
             InteractionState {
                 pointer_events: self.pointer_events,
-                focusable: false,
+                focusable: self.focusable,
             },
             AccessibilityState {
-                role: AccessibilityRole::Image,
+                role: self.accessibility_role,
                 label: self.label.clone(),
                 description: self.description.clone(),
                 ..AccessibilityState::default()
@@ -676,6 +706,14 @@ mod tests {
         assert!(
             view.texture_uv_at(bounds, [400, 200], LogicalPoint::new(210.0, 120.0))
                 .is_none()
+        );
+        assert!(
+            view.texture_uv_at(
+                LogicalRect::new(0.0, 0.0, f32::NAN, 200.0),
+                [400, 200],
+                LogicalPoint::new(100.0, 100.0),
+            )
+            .is_none()
         );
         let fill = GpuTextureView::new("preview");
         assert_eq!(

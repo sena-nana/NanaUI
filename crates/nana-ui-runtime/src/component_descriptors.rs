@@ -121,6 +121,7 @@ descriptors! {
     SIDEBAR_SECTION => { type_id: "nana.sidebar-section", tags: &["sidebar-section"] },
     SIDEBAR_FOOTER => { type_id: "nana.sidebar-footer", tags: &["sidebar-footer"] },
     GPU_TEXTURE_VIEW => { type_id: "nana.gpu", tags: &["gpu"] },
+    HOST_SURFACE => { type_id: "nana.host-surface", tags: &["host-surface"] },
     GPU_VIEW => { type_id: "nana.gpu-view", tags: &["gpu-view"] },
     VIDEO => { type_id: "nana.video", tags: &["video"] },
     BROWSER_VIEW => { type_id: "nana.browser-view", tags: &["browser-view"] },

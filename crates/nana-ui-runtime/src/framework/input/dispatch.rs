@@ -235,6 +235,19 @@ impl AppContext {
                 } else if self.update_active_drag(document, *pointer_id, false, *x, *y, now)? {
                     true
                 } else {
+                    if let Some(target) = target
+                        && let Some(surface) = self.capabilities.host_surface
+                    {
+                        let _ = (surface.pointer_move)(
+                            self,
+                            document,
+                            target,
+                            *pointer_id,
+                            *x,
+                            *y,
+                            *modifiers,
+                        )?;
+                    }
                     let mut hovered = false;
                     for i in 0..self.capabilities.hover_moves.len() {
                         hovered |= (self.capabilities.hover_moves[i])(
@@ -888,6 +901,25 @@ impl AppContext {
         {
             return Ok(CONSUMED);
         }
+        // A focused interactive HostSurface receives key presses, key releases,
+        // and committed text through NanaUI's canonical key chain.
+        if !keyboard_barrier
+            && let Some(surface) = self.capabilities.host_surface
+            && (surface.focused_node)(self, document).is_some()
+        {
+            if let Some(text) = text {
+                let handled = (surface.text)(self, document, text)?;
+                return Ok(InputDisposition {
+                    handled,
+                    prevent_default: handled,
+                });
+            }
+            if let Some(canonical) = canonical
+                && let Some(disposition) = (surface.key)(self, document, canonical)?
+            {
+                return Ok(disposition);
+            }
+        }
         // Past the application's policy, only presses act.
         if !pressed {
             return Ok(InputDisposition {
@@ -1430,6 +1462,15 @@ impl AppContext {
         composition: &CompositionInput,
     ) -> Result<InputDisposition, FrameworkError> {
         let overlay_blocks = self.has_blocking_runtime_overlay(document);
+        if !overlay_blocks
+            && let Some(surface) = self.capabilities.host_surface
+            && let Some(handled) = (surface.composition)(self, document, composition)?
+        {
+            return Ok(InputDisposition {
+                handled,
+                prevent_default: true,
+            });
+        }
         if !overlay_blocks
             && let Some(term) = self.capabilities.terminal
             && (term.focused_node)(self, document).is_some()

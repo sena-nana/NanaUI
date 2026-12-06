@@ -62,6 +62,7 @@ mod transition;
 pub use theme::theme_signal;
 
 pub use crate::VirtualAlignment;
+pub use crate::host_surface::host_surface;
 pub use capsule_bar::{
     CapsuleBar, CapsuleItem, CapsuleOrientation, ExpandingTabBar, WorkbenchSlots, capsule_bar,
     expanding_tab_bar, next_capsule_selection, workbench_slots,

@@ -63,6 +63,7 @@ mod gpu_slots;
 mod graph_canvas;
 #[cfg(feature = "graph-canvas")]
 mod graph_minimap;
+mod host_surface;
 mod hover_card;
 #[cfg(feature = "image-viewer")]
 mod image_viewer;
@@ -341,6 +342,7 @@ pub use graph_canvas::{
 pub use graph_minimap::{
     GraphMinimap, GraphMinimapDrag, GraphMinimapEvent, GraphMinimapLayout, GraphMinimapVisual,
 };
+pub use host_surface::{HostSurface, HostSurfaceEvent, PointerButton, host_surface};
 pub use hover_card::HoverCard;
 #[cfg(feature = "image-viewer")]
 pub use image_viewer::{
@@ -415,34 +417,37 @@ pub use nana_ui_core::{
     HitTestBehavior, I18nCounters, Icon, IconData, IconPathCommand, IconShape, ImageSampling,
     InputRegionOutcome, InputRegionRect, InputRegionSnapshot, InternalPayloadToken, JustifySpec,
     KeyContext, LayoutStyle, LazyFnProvider, LengthAtom, LengthSpec, LineBreakSpec, LineHeightSpec,
-    NativeHitTestClass, OutputWorkObservation, OverflowSpec, OverlayMount, PaintTransform,
-    PhysicalEdge, PointerEventsSpec, PopoverAlignment, PopoverPlacement, PositionSpec, RadiusTier,
-    ScopeGeneration, SemanticColorMix, SemanticColorRole, ShapeRecipe, ShapeRole, SharedElementKey,
-    SharedElementSizeMode, SharedElementSnapshot, SharedElementTransition, SplitPaneModel,
-    SplitPaneMutation, StatusTone, SwitchControlPosition, SystemCursor, TITLE_BAR_HEIGHT,
-    TabDragGroup, TabDragLease, TabDragRect, TabDragSurface, TabDropIndicator, TabStripPaint,
-    TableCursor, TableNavigation, TextAlignSpec, TextShadowSpec, ThemeAppearance,
-    ThemeCategoryGenerations, ThemeDependencyMask, ThemeId, ThemeMetricsPatch, ThemePackage,
-    ThemePackageError, ThemePatch, ThemeRecipeFamily, ThemeRegistry, ThemeScopeId,
-    ThemeWorkCounters, TransferAction, TransferCachePolicy, TransferEntryMeta, TransferError,
-    TransferImage, TransferLifetime, TransferOrigin, TransferProvider, TransformOrigin,
-    TreeNavigation, TreeNode, TreeOrder, TreeViewEvent, UserSelectSpec, ValidationIntent,
-    VerticalAlignSpec, ViewportAxis, VirtualAlignment, VirtualFrozenWindow, VirtualListLayout,
-    VirtualListMaterialization, VirtualListMaterializationError, VirtualListMaterializer,
-    VirtualListMount, VirtualListWindow, VirtualScrollAnchor, VirtualTableFrozenWindow,
-    VirtualTableLayout, VirtualTableMaterialization, VirtualTableMaterializer, VirtualTableWindow,
-    VirtualTreeLayout, VirtualTreeRow, VirtualTreeWindow, VirtualViewport, VisibilitySpec,
-    WINDOW_CONTROL_GAP, WINDOW_CONTROL_WIDTH, WORKSPACE_REGION_TRANSITION_DURATION, WhiteSpaceSpec,
-    WindowInteractionCapabilities, WindowResizeEdge, WordBreakSpec, WorkCounters, WorkspaceModel,
-    WorkspaceMutation, WritingContext, WritingModeSpec, custom_window_controls_width,
-    file_uri_to_path, format_uri_list, graph_node_fitted_height, parse_uri_list, path_to_file_uri,
-    port_tangent, space, tree_navigation_event, type_scale,
+    LogicalPoint, LogicalRect, NativeHitTestClass, OutputWorkObservation, OverflowSpec,
+    OverlayMount, PaintTransform, PhysicalEdge, PointerEventsSpec, PopoverAlignment,
+    PopoverPlacement, PositionSpec, RadiusTier, ScopeGeneration, SemanticColorMix,
+    SemanticColorRole, ShapeRecipe, ShapeRole, SharedElementKey, SharedElementSizeMode,
+    SharedElementSnapshot, SharedElementTransition, SplitPaneModel, SplitPaneMutation, StatusTone,
+    SwitchControlPosition, SystemCursor, TITLE_BAR_HEIGHT, TabDragGroup, TabDragLease, TabDragRect,
+    TabDragSurface, TabDropIndicator, TabStripPaint, TableCursor, TableNavigation, TextAlignSpec,
+    TextShadowSpec, ThemeAppearance, ThemeCategoryGenerations, ThemeDependencyMask, ThemeId,
+    ThemeMetricsPatch, ThemePackage, ThemePackageError, ThemePatch, ThemeRecipeFamily,
+    ThemeRegistry, ThemeScopeId, ThemeWorkCounters, TransferAction, TransferCachePolicy,
+    TransferEntryMeta, TransferError, TransferImage, TransferLifetime, TransferOrigin,
+    TransferProvider, TransformOrigin, TreeNavigation, TreeNode, TreeOrder, TreeViewEvent,
+    UserSelectSpec, ValidationIntent, VerticalAlignSpec, ViewportAxis, VirtualAlignment,
+    VirtualFrozenWindow, VirtualListLayout, VirtualListMaterialization,
+    VirtualListMaterializationError, VirtualListMaterializer, VirtualListMount, VirtualListWindow,
+    VirtualScrollAnchor, VirtualTableFrozenWindow, VirtualTableLayout, VirtualTableMaterialization,
+    VirtualTableMaterializer, VirtualTableWindow, VirtualTreeLayout, VirtualTreeRow,
+    VirtualTreeWindow, VirtualViewport, VisibilitySpec, WINDOW_CONTROL_GAP, WINDOW_CONTROL_WIDTH,
+    WORKSPACE_REGION_TRANSITION_DURATION, WhiteSpaceSpec, WindowInteractionCapabilities,
+    WindowResizeEdge, WordBreakSpec, WorkCounters, WorkspaceModel, WorkspaceMutation,
+    WritingContext, WritingModeSpec, custom_window_controls_width, file_uri_to_path,
+    format_uri_list, graph_node_fitted_height, parse_uri_list, path_to_file_uri, port_tangent,
+    space, tree_navigation_event, type_scale,
 };
 pub use nana_ui_core::{
     KeyedOrder, SelectionGesture, SelectionMode, SelectionModifiers, SelectionMove, SelectionOrder,
     SelectionState, SelectionStep, SingleSelection, TableColumn, keyed_order,
 };
-pub use nana_ui_input::{FocusDirection, NavigationInput, NavigationIntent, NavigationSource};
+pub use nana_ui_input::{
+    FocusDirection, InputModifiers, LogicalKey, NavigationInput, NavigationIntent, NavigationSource,
+};
 pub use overlay_surfaces::{
     ConfirmDialog, ConfirmIntent, ConfirmSlots, Drawer, ModalBackdrop, ModalBackdropVisual,
     ModalBehavior, ModalFrameGeometry, ModalFrameVisual, ModalInitialFocus, ModalSlots,

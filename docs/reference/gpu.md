@@ -606,7 +606,8 @@ fn rebuild_gpu(&mut self, context: &RuntimeProgramContext<Self::Message>) {}
 - **槽位是唯一身份**：视图只记槽名（`TextureSlotName`），每帧绘制时按槽名取注册表里当前的绑定。`HostTexture::new` 自己分配 id；往同一个槽登记一个新句柄、`replace_texture` 换纹理对象（`generation` 递增）或 `invalidate` 刷新内容（`version` 递增），宿主都会重绘用到这个槽的窗口，不用改 Runtime 节点。设备重建时宿主先清空注册表，再调 `rebuild_gpu`；程序在新设备上重新登记即可。若 `HostTexture::device_generation()` 与当前 painter 的设备代际不符，整帧会以 `ScenePaintError::StaleHostTexture` 拒绝。
 - **CPU 解码 RGBA8 图像快捷上传**：后台线程解码 PNG 等栅格图后，可直接调用 `HostTextureRegistry::upload_rgba8` / `upload_rgba8_with_stride`（或 `TextureSlot::upload_rgba8`、`ApplicationWindow::upload_rgba8_texture`、`RuntimeApplication::upload_rgba8_texture`，离屏/无头测试对应 `HeadlessHost::upload_rgba8_texture` 与 `OffscreenSnapshots::upload_rgba8_texture`）传入 `HostTextureRgba8Format`（`SrgbStraight` / `SrgbOpaque` / `LinearPremultiplied`）。当 `SrgbStraight` 全像素不透明时直接走 `RGBA8_UNORM_SRGB` + `Opaque`，存在半透明像素时在线性空间预乘后写入 `RGBA8_UNORM` + `Premultiplied`；设备代际、尺寸和格式一致时复用原 `GpuTexture` 原地写入并通知窗口重绘，否则重建并替换槽位。移除槽位统一使用 `remove` / `remove_host_texture`。
 - **线性工作空间要求**：进入 Scene 的 `HostTexture` 采样结果必须处于预乘线性 scRGB 空间——普通不透明/直通 alpha 的 sRGB 图片可使用 `*_SRGB` 纹理格式交由硬件采样器解码；带半透明的预乘内容请使用线性 `UNORM` 或浮点格式，勿将 gamma 空间预乘字节误标为 `SRGB`。绑定 `RGBA16_FLOAT` 的 `HostTexture` 会自动将 SDR 工作目标提升至 `RGBA16_FLOAT` 以保留线性和广色域高光。
-- **离屏 3D 视口接入要点**：在 `wgpu-interop` 下自建 4×MSAA `Rgba16Float` + `Depth32Float` 离屏渲染时，通过 `GpuContext::begin_producer_frame` 提交（避免消耗呈现帧槽），将单采样解析纹理（`RENDER_ATTACHMENT | TEXTURE_BINDING`）包装为 `GpuTexture::from_wgpu` 后登记到 `TextureSlot`（不透明背景用 `HostTextureAlphaMode::Opaque`，透明叠加用 `Premultiplied`）；第 0 帧尚未绘制前 `painted_extent` 为 `None`，回退至 `context.content_geometry().physical_size`；若需要 3D 轨道拖拽或射线拾取，请在 `GpuTextureView` 上显式开启 `.with_pointer_events(true)`，并使用 `GpuTextureView::texture_uv_at` 将命中点映射为 `[0, 1]^2` UV（完整参考见 `viewport-3d-demo` 与 `crates/nana-ui-viewport3d`）。
+- **离屏 3D 视口接入要点**：在 `wgpu-interop` 下自建 4×MSAA `Rgba16Float` + `Depth32Float` 离屏渲染时，通过 `GpuContext::begin_producer_frame` 提交（避免消耗呈现帧槽），将单采样解析纹理（`RENDER_ATTACHMENT | TEXTURE_BINDING`）包装为 `GpuTexture::from_wgpu` 后登记到 `TextureSlot`（不透明背景用 `HostTextureAlphaMode::Opaque`，透明叠加用 `Premultiplied`）；第 0 帧尚未绘制前 `painted_extent` 为 `None`，回退至 `context.content_geometry().physical_size`；若需要 3D 轨道拖拽或射线拾取，请在 `GpuTextureView` 上显式开启 `.with_pointer_events(true)`（或 `.focusable(true)` / `.interactive(true)` 同时开启指针与键盘焦点），并使用 `GpuTextureView::texture_uv_at` 将命中点映射为 `[0, 1]^2` UV（完整参考见 `viewport-3d-demo` 与 `crates/nana-ui-viewport3d`）。
+- **通用交互式宿主纹理表面（`HostSurface` / `host_surface`）**：对于任意需要接收指针、滚轮、键盘与文本/IME 输入的宿主渲染内容（如 3D 视口、无头 `WebSurface` 画面、远程桌面/VNC、视频/画布编辑器、模拟器），可直接挂载声明式组件 `host_surface(slot)`（底层仍走唯一 `"nana.host-texture"` 槽位与单一 `UiWorld -> UiScene` 路径）。点击时自动获得焦点，通过 `.texture_size(...)` 或 `.texture_size_fn(...)` 结合 `ContentFit` 与 `zoom` 计算 `[0, 1]^2` UV（留白黑边区域返回 `None`），并按标准输入路由发出类型化的 `HostSurfaceEvent`（`PointerDown` / `PointerUp` / `PointerMove` / `PointerLeave` / `Wheel` / `KeyDown` / `KeyUp` / `TextInput`）；开启 `.capture_wheel(true)`（默认开启）可防止外层 `ScrollView` 抢占表面滚轮，`.accepts_text_input(bool)` 控制聚焦时是否启用宿主文本/IME 输入。
 
 ### GPU 合同与 wgpu 逃生口
 
@@ -687,7 +688,8 @@ let mut binding = FrameBinding::new(
 
 | 节点 / 接口 | 底层槽位合同 | 行为说明 |
 | --- | --- | --- |
-| `GpuTextureView` | `"nana.host-texture"` + 宿主登记的槽位名 | 标准宿主纹理节点 |
+| `GpuTextureView` | `"nana.host-texture"` + 宿主登记的槽位名 | 标准宿主纹理节点（默认不响应指针与焦点，支持 `.with_pointer_events(true)` / `.focusable(true)` / `.interactive(true)` / `.accessibility_role(...)` 按需开启） |
+| `HostSurface` | `"nana.host-texture"` + 宿主登记的槽位名 | 包装 `GpuTextureView` 的通用交互式宿主纹理表面，通过标准输入路由发出 `HostSurfaceEvent`（指针 + UV、滚轮、键盘、文本/IME） |
 | `GpuView` | `"gpu-view"` + 十进制 `slot_id` | 宿主需注册对应 `SceneGpuRenderer` |
 | `Video` | `"nana.host-texture"` + `video:{id}` | 宿主推帧（有槽位时节点不画 `poster` 图片，槽从未有帧时由 `FrameBinding::set_poster` 显示 poster；无槽位仅显示静态 `poster` 图片，不解码音频/视频）；`media_time` 映射按呈现时间取帧 |
 | `BrowserView` | Runtime 布局锚点 + 宿主原生子视图 | 仅 macOS `WKWebView`（Windows/Linux 返回 `Unsupported`），见下节 |

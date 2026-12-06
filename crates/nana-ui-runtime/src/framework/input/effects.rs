@@ -22,6 +22,10 @@ const HANDLE_PROBE_INTERVAL: Duration = Duration::from_millis(8);
 /// these tells whether the host must hear about a change.
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum TextInputKey {
+    HostSurface {
+        node: StableNodeId,
+        bounds: Option<LayoutBox>,
+    },
     Terminal {
         node: Option<StableNodeId>,
         caret: Option<LayoutBox>,
@@ -62,7 +66,7 @@ impl SourceEffects {
         match self.text_input.flatten()? {
             TextInputKey::Editor { node, .. } => Some(node),
             TextInputKey::RichEditor { node, .. } => node,
-            TextInputKey::Terminal { .. } => None,
+            TextInputKey::HostSurface { .. } | TextInputKey::Terminal { .. } => None,
         }
     }
 
@@ -220,6 +224,15 @@ impl AppContext {
     }
 
     fn text_input_key(&self, document: DocumentId) -> Option<TextInputKey> {
+        if let Some(surface) = self.capabilities.host_surface
+            && (surface.accepts_text_input)(self, document)
+            && let Some(node) = (surface.focused_node)(self, document)
+        {
+            return Some(TextInputKey::HostSurface {
+                node,
+                bounds: self.projected_host_surface_bounds(document),
+            });
+        }
         if self
             .capabilities
             .terminal
@@ -250,6 +263,19 @@ impl AppContext {
     /// purpose, where the IME anchors its candidates, and at most
     /// [`SurroundingText::MAX_BYTES`] of the text around the selection.
     pub(super) fn text_input_context(&self, document: DocumentId) -> Option<TextInputContext> {
+        if let Some(surface) = self.capabilities.host_surface
+            && (surface.accepts_text_input)(self, document)
+            && let Some(node) = (surface.focused_node)(self, document)
+        {
+            return Some(TextInputContext {
+                owner: node.get(),
+                purpose: TextInputPurpose::Normal,
+                cursor_area: self
+                    .projected_host_surface_bounds(document)
+                    .map(logical_rect),
+                surrounding: None,
+            });
+        }
         if self
             .capabilities
             .terminal
@@ -316,6 +342,18 @@ impl AppContext {
             self.world
                 .project_input_bounds(node, caret)
                 .unwrap_or(caret),
+        )
+    }
+
+    /// The focused host surface's bounds where it shows in the window.
+    fn projected_host_surface_bounds(&self, document: DocumentId) -> Option<LayoutBox> {
+        let surface = self.capabilities.host_surface?;
+        let node = (surface.focused_node)(self, document)?;
+        let bounds = (surface.bounds)(self, document)?;
+        Some(
+            self.world
+                .project_input_bounds(node, bounds)
+                .unwrap_or(bounds),
         )
     }
 
