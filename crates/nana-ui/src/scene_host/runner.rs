@@ -120,7 +120,10 @@ impl<Program: RuntimeProgram> ApplicationHandler for SceneRunner<Program> {
         let started = self.block_started();
         match self {
             Self::Starting(_) => self.poll_startup(event_loop),
-            Self::Ready(ready) => ready.proxy_wake_up(event_loop),
+            Self::Ready(ready) => {
+                ready.turn_dirty = true;
+                ready.proxy_wake_up(event_loop);
+            }
             Self::Loading(_) | Self::Finished { .. } => {}
         }
         self.note_block(started);

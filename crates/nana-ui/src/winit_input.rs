@@ -171,6 +171,25 @@ impl WinitInputAdapter {
             .unwrap_or(self.pointer.modifiers)
     }
 
+    /// Whether [`Self::map`] handles `event`.
+    pub(crate) fn accepts(event: &WinitWindowEvent) -> bool {
+        match event {
+            WinitWindowEvent::PointerMoved { .. }
+            | WinitWindowEvent::PointerEntered { .. }
+            | WinitWindowEvent::PointerButton { .. }
+            | WinitWindowEvent::PointerLeft { .. }
+            | WinitWindowEvent::MouseWheel { .. }
+            | WinitWindowEvent::Ime(_) => true,
+            WinitWindowEvent::KeyboardInput {
+                event,
+                is_synthetic: true,
+                ..
+            } if event.state == ElementState::Pressed => false,
+            WinitWindowEvent::KeyboardInput { .. } => true,
+            _ => false,
+        }
+    }
+
     /// Lower one native event to canonical input, or `None` for events that
     /// are not input.
     pub(crate) fn map(

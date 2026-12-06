@@ -807,6 +807,8 @@ pub(super) fn complete_startup<Program: RuntimeProgram>(
         pending_icons,
         notifications,
         last_displays,
+        scratch_window_ids: Vec::new(),
+        turn_dirty: true,
         popup_focus: popup::LightDismissTimers::default(),
         startup_messages: std::collections::VecDeque::new(),
     };
@@ -1374,6 +1376,7 @@ pub(super) fn window_geometry_with_reference_scale(
     let physical_size = window.surface_size();
     let physical_position = window.outer_position().ok();
     let desktop = desktop_scale(f64::from(scale_factor), reference_scale);
+    let covers = covers_display(window);
     WindowGeometry {
         physical_position: physical_position.map(|position| (position.x, position.y)),
         physical_size: (physical_size.width, physical_size.height),
@@ -1386,18 +1389,23 @@ pub(super) fn window_geometry_with_reference_scale(
             physical_size.height as f32 / scale_factor,
         ),
         scale_factor,
-        maximized: geometry_maximized(window),
+        maximized: geometry_maximized_with_covers(window, covers),
         chrome_controls_inset: nana_window::native_window_controls_inset(
             window,
             system_caption,
-            covers_display(window),
+            covers,
         ),
     }
 }
 
 #[cfg(target_os = "macos")]
 pub(super) fn geometry_maximized(window: &dyn winit::window::Window) -> bool {
-    if covers_display(window) {
+    geometry_maximized_with_covers(window, covers_display(window))
+}
+
+#[cfg(target_os = "macos")]
+fn geometry_maximized_with_covers(window: &dyn winit::window::Window, covers: bool) -> bool {
+    if covers {
         false
     } else {
         nana_window::native_window_maximized(window).unwrap_or(false)
@@ -1406,7 +1414,12 @@ pub(super) fn geometry_maximized(window: &dyn winit::window::Window) -> bool {
 
 #[cfg(not(target_os = "macos"))]
 pub(super) fn geometry_maximized(window: &dyn winit::window::Window) -> bool {
-    !covers_display(window) && window.is_maximized()
+    geometry_maximized_with_covers(window, covers_display(window))
+}
+
+#[cfg(not(target_os = "macos"))]
+fn geometry_maximized_with_covers(window: &dyn winit::window::Window, covers: bool) -> bool {
+    !covers && window.is_maximized()
 }
 
 pub(super) fn covers_display(window: &dyn winit::window::Window) -> bool {

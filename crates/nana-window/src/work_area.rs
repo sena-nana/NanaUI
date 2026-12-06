@@ -81,10 +81,12 @@ fn fill_rect(
 #[cfg(target_os = "windows")]
 pub(crate) use imp::active as hwnd_active;
 #[cfg(target_os = "windows")]
-pub(crate) use imp::{fill_maximized, refit_active};
+pub(crate) use imp::{fill_maximized, forget_hwnd, refit_active};
 
 #[cfg(target_os = "windows")]
 mod imp {
+    use std::cell::RefCell;
+
     use raw_window_handle::HasWindowHandle;
     use windows_sys::Win32::Foundation::{HWND, POINT, RECT};
     use windows_sys::Win32::Graphics::Gdi::{
@@ -102,12 +104,26 @@ mod imp {
 
     use crate::win32_hooks::Win32WindowHooks;
 
+    thread_local! {
+        // Track work-area fullscreen HWNDs locally on their UI thread so `active` avoids `GetPropW`.
+        static ACTIVE_HWNDS: RefCell<Vec<isize>> = const { RefCell::new(Vec::new()) };
+    }
+
     pub(super) fn hwnd<W: HasWindowHandle + ?Sized>(window: &W) -> Option<HWND> {
         crate::win32::hwnd(window)
     }
 
     pub(crate) fn active(hwnd: HWND) -> bool {
-        Win32WindowHooks::get(hwnd).is_some_and(|hooks| hooks.work_area_placement.get().is_some())
+        let key = hwnd as isize;
+        ACTIVE_HWNDS.with(|list| {
+            let list = list.borrow();
+            !list.is_empty() && list.contains(&key)
+        })
+    }
+
+    pub(crate) fn forget_hwnd(hwnd: HWND) {
+        let key = hwnd as isize;
+        ACTIVE_HWNDS.with(|list| list.borrow_mut().retain(|&id| id != key));
     }
 
     pub(super) fn enter(hwnd: HWND, display_origin: Option<(i32, i32)>) -> bool {
@@ -131,6 +147,13 @@ mod imp {
             return false;
         };
         hooks.work_area_placement.set(Some(placement));
+        let key = hwnd as isize;
+        ACTIVE_HWNDS.with(|list| {
+            let mut list = list.borrow_mut();
+            if !list.contains(&key) {
+                list.push(key);
+            }
+        });
         // A maximized window keeps its maximized frame through SetWindowPos.
         // SAFETY: plain state queries and a show command on the live window.
         unsafe {
@@ -149,11 +172,14 @@ mod imp {
 
     pub(super) fn leave(hwnd: HWND) -> bool {
         let Some(hooks) = Win32WindowHooks::get(hwnd) else {
+            forget_hwnd(hwnd);
             return false;
         };
         let Some(placement) = hooks.work_area_placement.take() else {
+            forget_hwnd(hwnd);
             return false;
         };
+        forget_hwnd(hwnd);
         crate::chrome::reapply_window_shape(hwnd);
         // SAFETY: placement came from GetWindowPlacement on this window.
         unsafe { SetWindowPlacement(hwnd, &placement) };
@@ -272,5 +298,18 @@ mod tests {
     #[test]
     fn without_a_taskbar_the_whole_monitor_is_filled() {
         assert_eq!(fill_rect(MONITOR, MONITOR, [false; 4]), MONITOR);
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn active_hwnd_tracking_updates_and_clears_without_window_properties() {
+        use std::ptr::NonNull;
+        use windows_sys::Win32::Foundation::HWND;
+
+        let fake = NonNull::<core::ffi::c_void>::dangling().as_ptr() as HWND;
+        super::imp::forget_hwnd(fake);
+        assert!(!super::hwnd_active(fake));
+        super::imp::forget_hwnd(fake);
+        assert!(!super::hwnd_active(fake));
     }
 }

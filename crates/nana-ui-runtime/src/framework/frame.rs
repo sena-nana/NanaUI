@@ -863,39 +863,41 @@ impl AppContext {
     /// mapped through its presentation clock, and the framework's own
     /// wall-clock timers (tooltips, wheel and touch scrolling, caret blink).
     pub fn next_animation_deadline(&self) -> Option<Duration> {
-        self.world
-            .next_presentation_wakeup()
-            .into_iter()
-            .chain(
-                self.component_lifecycle
-                    .tooltips
-                    .iter()
-                    .filter_map(|(target, tooltip)| {
-                        let show_at = tooltip.show_at?;
-                        (self.world.is_mounted(*target)
-                            && self.world.is_overlay_reachable(*target))
-                        .then_some(show_at)
-                    }),
-            )
-            .chain(
-                self.component_lifecycle
-                    .hover_cards
-                    .iter()
-                    .filter_map(|(target, lifecycle)| {
-                        let deadline = lifecycle.show_at.or(lifecycle.close_at)?;
-                        self.world.is_mounted(*target).then_some(deadline)
-                    }),
-            )
-            .chain(self.auto_overlay_deadline())
-            .chain(self.scrollbar_hold_deadline())
-            .chain(self.menu_aim_deadline())
-            .chain(self.wheel_scroll_deadline())
-            .chain(self.menu_wheel_glide_deadline())
-            .chain(self.touch_scroll_deadline())
-            .chain(self.caret_blink_deadline())
-            .chain(self.rich_drag_deadline())
-            .chain(self.plain_drag_deadline())
-            .min()
+        let mut earliest = self.world.next_presentation_wakeup();
+        let mut merge = |candidate: Option<Duration>| {
+            if let Some(d) = candidate {
+                earliest = Some(earliest.map_or(d, |cur| cur.min(d)));
+            }
+        };
+        if !self.component_lifecycle.tooltips.is_empty() {
+            for (target, tooltip) in &self.component_lifecycle.tooltips {
+                if let Some(show_at) = tooltip.show_at
+                    && self.world.is_mounted(*target)
+                    && self.world.is_overlay_reachable(*target)
+                {
+                    merge(Some(show_at));
+                }
+            }
+        }
+        if !self.component_lifecycle.hover_cards.is_empty() {
+            for (target, lifecycle) in &self.component_lifecycle.hover_cards {
+                if let Some(deadline) = lifecycle.show_at.or(lifecycle.close_at)
+                    && self.world.is_mounted(*target)
+                {
+                    merge(Some(deadline));
+                }
+            }
+        }
+        merge(self.auto_overlay_deadline());
+        merge(self.scrollbar_hold_deadline());
+        merge(self.menu_aim_deadline());
+        merge(self.wheel_scroll_deadline());
+        merge(self.menu_wheel_glide_deadline());
+        merge(self.touch_scroll_deadline());
+        merge(self.caret_blink_deadline());
+        merge(self.rich_drag_deadline());
+        merge(self.plain_drag_deadline());
+        earliest
     }
 
     /// Whether a split handle hover probe may run now for this document;

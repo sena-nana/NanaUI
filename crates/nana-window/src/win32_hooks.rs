@@ -57,6 +57,7 @@ pub(crate) struct AuxiliaryLevelGuard {
 
 pub(crate) struct SizeMoveHookState {
     pub active: AtomicBool,
+    pub resized: AtomicBool,
     pub wake: Option<Arc<dyn Fn() + Send + Sync>>,
     pub aspect: Cell<Option<AspectLock>>,
     pub basis: Cell<Option<SizingBasis>>,
@@ -267,6 +268,7 @@ unsafe extern "system" fn window_hooks_proc(
         *hooks.size_move.borrow_mut() = None;
         *hooks.pen.borrow_mut() = None;
         hooks.work_area_placement.set(None);
+        crate::work_area::forget_hwnd(hwnd);
         *hooks.splash_self.borrow_mut() = None;
         *hooks.splash_owner.borrow_mut() = None;
         *hooks.underlay_self.borrow_mut() = None;
@@ -398,6 +400,13 @@ unsafe extern "system" fn window_hooks_proc(
         (pen.wake)();
     }
 
+    if matches!(message, WM_SIZING | WM_SIZE)
+        && let Some(sm) = hooks.size_move.borrow().as_ref()
+        && sm.active.load(Ordering::Acquire)
+    {
+        sm.resized.store(true, Ordering::Release);
+    }
+
     // Forward to the rest of the subclass chain / winit WndProc.
     // For pen frames, keep the frame active only during `DefSubclassProc`.
     let result = if let Some(pen) = &pen_state
@@ -426,6 +435,12 @@ unsafe extern "system" fn window_hooks_proc(
                 sm.active.load(Ordering::Acquire),
             );
             sm.active.store(active, Ordering::Release);
+            let was_resized = if active {
+                sm.resized.store(false, Ordering::Release);
+                false
+            } else {
+                sm.resized.swap(false, Ordering::AcqRel)
+            };
             let basis = if active && sm.aspect.get().is_some() {
                 crate::size_move::measure_basis(hwnd)
             } else {
@@ -442,7 +457,9 @@ unsafe extern "system" fn window_hooks_proc(
                 }
                 wake();
             }
-            unsafe { InvalidateRect(hwnd, ptr::null(), 0) };
+            if !active && was_resized {
+                unsafe { InvalidateRect(hwnd, ptr::null(), 0) };
+            }
         } else if message == WM_TIMER && wparam == SIZE_MOVE_WAKE_TIMER {
             if sm.active.load(Ordering::Acquire)
                 && let Some(wake) = &sm.wake

@@ -64,6 +64,17 @@ impl LiveSizeMove {
         }
     }
 
+    pub fn is_resizing(&self) -> bool {
+        #[cfg(target_os = "windows")]
+        {
+            self.inner.is_resizing()
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            false
+        }
+    }
+
     /// Keep the client area at `ratio` (width over height, finite and
     /// positive) while the user drags a frame edge, never below the window's
     /// minimum size on either edge. `None` releases the lock. Covers both the
@@ -111,6 +122,7 @@ mod windows_hook {
             let hooks = Win32WindowHooks::install_or_get(hwnd)?;
             let state = Rc::new(SizeMoveHookState {
                 active: AtomicBool::new(false),
+                resized: AtomicBool::new(false),
                 wake,
                 aspect: Cell::new(None),
                 basis: Cell::new(None),
@@ -125,6 +137,10 @@ mod windows_hook {
 
         pub(super) fn is_active(&self) -> bool {
             self.state.active.load(Ordering::Acquire)
+        }
+
+        pub(super) fn is_resizing(&self) -> bool {
+            self.state.active.load(Ordering::Acquire) && self.state.resized.load(Ordering::Acquire)
         }
 
         pub(super) fn set_aspect(&self, lock: Option<AspectLock>) {
@@ -328,6 +344,9 @@ mod tests {
         // SAFETY: these carry no pointer payload and target the fixture window.
         unsafe { SendMessageW(window.0, WM_ENTERSIZEMOVE, 0, 0) };
         assert!(hook.is_active());
+        assert!(!hook.is_resizing());
+        unsafe { SendMessageW(window.0, 0x0005 /* WM_SIZE */, 0, 0) };
+        assert!(hook.is_resizing());
         let entered = count.load(Ordering::Relaxed);
         pump(window.0);
         assert!(
@@ -337,6 +356,7 @@ mod tests {
         // SAFETY: same fixture and pointer-free native message.
         unsafe { SendMessageW(window.0, WM_EXITSIZEMOVE, 0, 0) };
         assert!(!hook.is_active());
+        assert!(!hook.is_resizing());
         let exited = count.load(Ordering::Relaxed);
         pump(window.0);
         assert_eq!(count.load(Ordering::Relaxed), exited, "no timer after exit");

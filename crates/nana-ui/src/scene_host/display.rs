@@ -420,14 +420,17 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
 
     /// Observe the window, apply a deferred fullscreen request once the window
     /// can take it, and deliver `ModeChanged` when the mode differs. Returns
-    /// whether the platform reported an active monitor (`current_monitor().is_some()`),
-    /// meaning monitor/HDR state for this window has already been synchronized.
-    pub(super) fn sync_window_mode(&mut self, event_loop: &dyn ActiveEventLoop, id: WindowId) -> bool {
+    /// `(observed_display, mode_or_monitor_changed)`.
+    pub(super) fn sync_window_mode(
+        &mut self,
+        event_loop: &dyn ActiveEventLoop,
+        id: WindowId,
+    ) -> (bool, bool) {
         let Some(window) = self.window(id).cloned() else {
-            return false;
+            return (false, false);
         };
         let Some(host) = self.window_contexts.get(&id) else {
-            return false;
+            return (false, false);
         };
         let (level, previous) = (host.level, host.mode);
         let mut observed = observe_mode(window.as_ref(), level);
@@ -487,7 +490,7 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
             self.refresh_surface_hdr_info(id);
         }
         let Some(mode) = mode_change(previous, observed) else {
-            return observed.display.is_some();
+            return (observed.display.is_some(), monitor_changed);
         };
         // Fullscreen and level changes; underlays follow.
         self.sync_underlays_of(id);
@@ -521,18 +524,18 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
             .window_event(WindowEvent::ModeChanged { id, mode }, &self.context_for(id));
         self.apply_update(event_loop, update, None);
         self.sync_window_visibility(event_loop, id);
-        observed.display.is_some()
+        (observed.display.is_some(), true)
     }
 
-    pub(super) fn sync_display_topology(&mut self, event_loop: &dyn ActiveEventLoop) {
-        self.sync_display_topology_inner(event_loop, false);
+    pub(super) fn sync_display_topology(&mut self, event_loop: &dyn ActiveEventLoop) -> bool {
+        self.sync_display_topology_inner(event_loop, false)
     }
 
     pub(super) fn refresh_display_topology(&mut self, event_loop: &dyn ActiveEventLoop) {
-        self.sync_display_topology_inner(event_loop, true);
+        let _ = self.sync_display_topology_inner(event_loop, true);
     }
 
-    fn sync_display_topology_inner(&mut self, event_loop: &dyn ActiveEventLoop, force: bool) {
+    fn sync_display_topology_inner(&mut self, event_loop: &dyn ActiveEventLoop, force: bool) -> bool {
         let native_notified = nana_window::take_display_topology_change();
         let has_native_observer = nana_window::has_native_display_topology_observer();
         if !force
@@ -542,7 +545,7 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
                 self.last_displays.is_empty(),
             )
         {
-            return;
+            return false;
         }
         let current = display_infos(event_loop);
         if !displays_topology_changed(&self.last_displays, &current) {
@@ -551,13 +554,13 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
             if native_notified {
                 self.place_all_popups(event_loop);
             }
-            return;
+            return native_notified;
         }
         self.last_displays = current.clone();
         let desktop = scene_desktop(event_loop, true);
         for id in self.known_window_ids() {
             if self.shutting_down || event_loop.exiting() {
-                return;
+                return true;
             }
             let should_reclamp = self.window_contexts.get(&id).is_some_and(|host| {
                 let window = host.surface.window();
@@ -613,6 +616,7 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
             self.apply_update(event_loop, update, None);
         }
         self.place_all_popups(event_loop);
+        true
     }
 }
 

@@ -31,6 +31,9 @@ impl HostWorkWake {
             self.proxy.wake_up();
         }
     }
+    pub(super) fn is_pending(&self) -> bool {
+        self.pending.load(std::sync::atomic::Ordering::Acquire)
+    }
     fn take_pending(&self) -> bool {
         self.pending
             .swap(false, std::sync::atomic::Ordering::AcqRel)
@@ -57,6 +60,7 @@ pub(super) fn drain_host_batch(
 
 impl<Program: RuntimeProgram> WindowManager<Program> {
     pub(super) fn proxy_wake_up(&mut self, event_loop: &dyn ActiveEventLoop) {
+        self.turn_dirty = true;
         self.drain_host_work(event_loop);
         // Windows' native move/resize loop dispatches proxy messages but never
         // reaches winit's outer AboutToWait. Serve all windows and hidden GPU
@@ -141,15 +145,15 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
         self.apply_update(event_loop, update, None);
     }
     /// Deliver a system reduce-motion change recorded by the window subclass.
-    fn sync_reduced_motion(&mut self, event_loop: &dyn ActiveEventLoop) {
+    fn sync_reduced_motion(&mut self, event_loop: &dyn ActiveEventLoop) -> bool {
         if !nana_window::take_reduced_motion_change() {
-            return;
+            return false;
         }
         let Some(reduced) = nana_window::system_reduced_motion() else {
-            return;
+            return false;
         };
         if reduced == self.reduced_motion {
-            return;
+            return false;
         }
         self.reduced_motion = reduced;
         for id in self.known_window_ids() {
@@ -160,6 +164,7 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
             );
             self.apply_update(event_loop, update, None);
         }
+        true
     }
 
     /// Report the system reduce-motion preference to `id`'s document, so its
@@ -172,15 +177,15 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
     }
 
     /// Deliver a system high-contrast change recorded by the window subclass.
-    fn sync_high_contrast(&mut self, event_loop: &dyn ActiveEventLoop) {
+    fn sync_high_contrast(&mut self, event_loop: &dyn ActiveEventLoop) -> bool {
         if !nana_window::take_high_contrast_change() {
-            return;
+            return false;
         }
         let Some(high_contrast) = nana_window::system_high_contrast() else {
-            return;
+            return false;
         };
         if high_contrast == self.high_contrast {
-            return;
+            return false;
         }
         self.high_contrast = high_contrast;
         for id in self.known_window_ids() {
@@ -191,18 +196,19 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
             );
             self.apply_update(event_loop, update, None);
         }
+        true
     }
 
     /// Deliver a system reduce-transparency change (macOS display options).
-    fn sync_reduced_transparency(&mut self, event_loop: &dyn ActiveEventLoop) {
+    fn sync_reduced_transparency(&mut self, event_loop: &dyn ActiveEventLoop) -> bool {
         if !nana_window::take_reduced_transparency_change() {
-            return;
+            return false;
         }
         let Some(reduced) = nana_window::system_reduced_transparency() else {
-            return;
+            return false;
         };
         if reduced == self.reduced_transparency {
-            return;
+            return false;
         }
         self.reduced_transparency = reduced;
         for id in self.known_window_ids() {
@@ -212,18 +218,19 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
             );
             self.apply_update(event_loop, update, None);
         }
+        true
     }
 
     /// Deliver a system text-size change (Windows `TextScaleFactorChanged`).
-    fn sync_text_scale(&mut self, event_loop: &dyn ActiveEventLoop) {
+    fn sync_text_scale(&mut self, event_loop: &dyn ActiveEventLoop) -> bool {
         if !nana_window::take_text_scale_change() {
-            return;
+            return false;
         }
         let Some(scale) = nana_window::system_text_scale() else {
-            return;
+            return false;
         };
         if self.text_scale == Some(scale) {
-            return;
+            return false;
         }
         self.text_scale = Some(scale);
         for id in self.known_window_ids() {
@@ -233,6 +240,7 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
             );
             self.apply_update(event_loop, update, None);
         }
+        true
     }
 
     /// Hand the window's document the system high-contrast setting: while it
@@ -250,7 +258,39 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
         }
     }
 
+    fn about_to_wait_has_external_work(&mut self, event_loop: &dyn ActiveEventLoop) -> bool {
+        let now = Instant::now();
+        let has_signal = self.embedded
+            || self.shutting_down
+            || event_loop.exiting()
+            || self.host_work.is_pending()
+            || self
+                .material_redraws
+                .load(std::sync::atomic::Ordering::Acquire)
+            || self.graphics.is_device_lost()
+            || self
+                .texture_redraws
+                .lock()
+                .is_ok_and(|pending| !pending.is_empty());
+        external_work_due(self.wake_deadline, now, has_signal)
+            || self
+                .program
+                .next_wakeup()
+                .is_some_and(|deadline| self.wake_deadline.is_none_or(|cur| deadline < cur))
+    }
+
     pub(super) fn about_to_wait(&mut self, event_loop: &dyn ActiveEventLoop) {
+        if !self.turn_dirty && !self.about_to_wait_has_external_work(event_loop) {
+            let os_changed = self.sync_reduced_motion(event_loop)
+                | self.sync_high_contrast(event_loop)
+                | self.sync_reduced_transparency(event_loop)
+                | self.sync_text_scale(event_loop)
+                | self.sync_display_topology(event_loop);
+            if !os_changed {
+                return;
+            }
+        }
+        self.turn_dirty = true;
         // Pointer moves and wheel deltas merged through this turn route once.
         self.drain_deferred_input(event_loop);
         let now = Instant::now();
@@ -292,10 +332,17 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
         self.sync_text_scale(event_loop);
         self.sync_display_topology(event_loop);
         let now = Instant::now().max(now);
-        if self.next_wakeup().is_some_and(|deadline| now >= deadline) {
+        let mut wakeup = self.next_wakeup();
+        let woke = if wakeup.is_some_and(|deadline| now >= deadline) {
             self.wake(event_loop, now);
+            true
+        } else {
+            false
+        };
+        let (frame_deadline, presented) = self.schedule_presentations(event_loop, now);
+        if woke || presented {
+            wakeup = self.next_wakeup();
         }
-        let frame_deadline = self.schedule_presentations(event_loop, now);
         // Last: routing and the frames above recorded what the IME should
         // show (a frame moves the caret it anchors to).
         self.apply_window_ime();
@@ -319,7 +366,7 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
                         .min()
                 })
                 .flatten(),
-            self.next_wakeup(),
+            wakeup,
             frame_deadline,
             self.host_work_deadline,
             self.passthrough_forward_wakeup(),
@@ -340,6 +387,27 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
                 event_loop.set_control_flow(ControlFlow::Poll);
             }
         }
+        #[cfg(target_os = "macos")]
+        let has_pending_live_resize =
+            !self.present_transaction_pinned.is_empty() || !self.live_resize_commit.is_empty();
+        #[cfg(not(target_os = "macos"))]
+        let has_pending_live_resize = false;
+        self.turn_dirty = needs_next_turn_poll(
+            self.embedded,
+            self.shutting_down,
+            event_loop.exiting(),
+            self.host_work_deadline.is_some(),
+            self.next_gpu_retry.is_some(),
+            self.startup_painter.is_some(),
+            startup_latch.is_some(),
+            self.popup_focus.next().is_some(),
+            self.passthrough_forward_wakeup().is_some(),
+            self.surface_handoff_wakeup().is_some(),
+            has_pending_live_resize,
+            self.window_contexts
+                .values()
+                .any(|host| host.surface_retry.is_some() || !host.input_source.endpoint.is_empty()),
+        );
     }
     pub(super) fn can_present(&self, id: WindowId) -> bool {
         let Some(host) = self.window_contexts.get(&id) else {
@@ -360,9 +428,15 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
         &mut self,
         event_loop: &dyn ActiveEventLoop,
         now: Instant,
-    ) -> Option<Instant> {
-        let mut changed =
-            std::mem::take(&mut *self.texture_redraws.lock().expect("texture redraws"));
+    ) -> (Option<Instant>, bool) {
+        let mut changed = {
+            let mut pending = self.texture_redraws.lock().expect("texture redraws");
+            if pending.is_empty() {
+                Default::default()
+            } else {
+                std::mem::take(&mut *pending)
+            }
+        };
         // The startup painter arrived: the frames held for it are due.
         if self.startup_painter.is_some() && self.take_startup_painter(false) {
             changed.extend(self.known_window_ids());
@@ -373,13 +447,17 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
         {
             changed.extend(self.known_window_ids());
         }
+        let mut presented = !changed.is_empty();
         for id in changed {
             if self.can_present(id) && !self.startup_holds(id) {
                 self.request_redraw(id);
             }
         }
+        let mut ids = std::mem::take(&mut self.scratch_window_ids);
+        ids.clear();
+        ids.extend(self.window_contexts.keys().copied());
         let mut next = None;
-        for id in self.known_window_ids() {
+        for &id in &ids {
             // `redraw` and `tick_hidden_gpu` below can close another window
             // still in this snapshot, or exit the process. The id was copied
             // out before that, so indexing it panics once it is gone.
@@ -398,13 +476,17 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
                 self.frame_schedules.remove(&id);
                 continue;
             }
-            let demand = self.window_frame_demand(id);
+            let can_present = self.can_present(id);
+            let demand = self.window_frame_demand_with_present(id, can_present);
+            if demand == FrameDemand::OnDemand && !self.frame_schedules.contains_key(&id) {
+                continue;
+            }
             let drawable = drawable_surface(self.geometry_of(id).physical_size);
             let due = self.frame_schedules.entry(id).or_default().due(demand, now);
             // A primary window held under its splash gets no periodic frames:
             // nothing it drew could be seen. Explicit redraws still flush it,
             // and the takeover request draws the frame that ends the hold.
-            let presents = self.can_present(id) && !self.startup_holds(id);
+            let presents = can_present && !self.startup_holds(id);
             let tick = frame_tick(presents, due, drawable);
             let (deadline, armed_at) = match tick {
                 FrameTick::Present => {
@@ -433,6 +515,7 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
                             nana_diagnostics::metric!(
                                 nana_diagnostics::framework::host::FRAMES_SERVED_WITHOUT_PAINT
                             );
+                            presented = true;
                             self.redraw(event_loop, id);
                             if !self.window_contexts.contains_key(&id) {
                                 continue;
@@ -472,6 +555,9 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
                 }
                 FrameTick::GpuOnly => {
                     let served = self.tick_hidden_gpu(event_loop, id);
+                    if served {
+                        presented = true;
+                    }
                     let armed_at = Instant::now();
                     let demand = self.window_frame_demand(id);
                     let schedule = self.frame_schedules.entry(id).or_default();
@@ -504,6 +590,7 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
                             nana_diagnostics::metric!(
                                 nana_diagnostics::framework::host::FRAMES_SERVED_WITHOUT_PAINT
                             );
+                            presented = true;
                             self.redraw(event_loop, id);
                             if !self.window_contexts.contains_key(&id) {
                                 continue;
@@ -526,12 +613,14 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
                 next = Some(next.map_or(deadline, |old: Instant| old.min(deadline)));
             }
         }
-        next
+        self.scratch_window_ids = ids;
+        (next, presented)
     }
 
     pub(super) fn animation_deadline(&mut self) -> Option<Instant> {
-        self.known_window_ids()
-            .into_iter()
+        self.window_contexts
+            .keys()
+            .copied()
             .filter_map(|id| {
                 self.program
                     .read_document(id, |document| {
@@ -643,6 +732,14 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
     }
 
     pub(super) fn window_frame_demand(&mut self, id: WindowId) -> FrameDemand {
+        self.window_frame_demand_with_present(id, self.can_present(id))
+    }
+
+    fn window_frame_demand_with_present(
+        &mut self,
+        id: WindowId,
+        can_present: bool,
+    ) -> FrameDemand {
         let program = self.program.frame_demand(id);
         // A sliced layout left subtrees out of view to place: each frame's
         // flush continues it, so frames keep coming until it is done.
@@ -652,7 +749,6 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
                 document.compositor_needs_tick() || document.layout_pending()
             })
             .unwrap_or(false);
-        let can_present = self.can_present(id);
         let max_rate = self.program.max_frame_rate(id);
         merge_frame_demand(
             window_present_demand(program, compositor, can_present, max_rate),
@@ -1926,5 +2022,67 @@ mod queue_fairness_tests {
     #[test]
     fn empty_or_stopped_queue_does_not_schedule_another_wake() {
         assert!(!drain_host_batch(|| false, Instant::now));
+    }
+}
+
+fn external_work_due(wake_deadline: Option<Instant>, now: Instant, has_signal: bool) -> bool {
+    has_signal || wake_deadline.is_some_and(|deadline| now >= deadline)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn needs_next_turn_poll(
+    embedded: bool,
+    shutting_down: bool,
+    exiting: bool,
+    has_host_work_deadline: bool,
+    has_gpu_retry: bool,
+    has_startup_painter: bool,
+    has_startup_latch: bool,
+    has_popup_focus: bool,
+    has_passthrough_wakeup: bool,
+    has_handoff_wakeup: bool,
+    has_pending_live_resize: bool,
+    has_window_retry_or_input: bool,
+) -> bool {
+    embedded
+        || shutting_down
+        || exiting
+        || has_host_work_deadline
+        || has_gpu_retry
+        || has_startup_painter
+        || has_startup_latch
+        || has_popup_focus
+        || has_passthrough_wakeup
+        || has_handoff_wakeup
+        || has_pending_live_resize
+        || has_window_retry_or_input
+}
+
+#[cfg(test)]
+mod turn_boundary_tests {
+    use super::{external_work_due, needs_next_turn_poll};
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn clean_quiescent_turn_skips_redundant_poll_until_deadline_or_signal() {
+        assert!(!needs_next_turn_poll(
+            false, false, false, false, false, false, false, false, false, false, false, false
+        ));
+        assert!(needs_next_turn_poll(
+            true, false, false, false, false, false, false, false, false, false, false, false
+        ));
+        assert!(needs_next_turn_poll(
+            false, false, false, false, false, false, false, false, false, false, true, false
+        ));
+        assert!(needs_next_turn_poll(
+            false, false, false, false, false, false, false, false, false, false, false, true
+        ));
+
+        let now = Instant::now();
+        let future = now + Duration::from_millis(16);
+        assert!(!external_work_due(None, now, false));
+        assert!(!external_work_due(Some(future), now, false));
+        assert!(external_work_due(Some(future), now, true));
+        assert!(external_work_due(Some(now), now, false));
     }
 }

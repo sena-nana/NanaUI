@@ -303,6 +303,8 @@ struct WindowManager<Program: RuntimeProgram> {
     pending_icons: Option<Receiver<SceneIcons>>,
     notifications: nana_window::NotificationHost,
     last_displays: Vec<nana_ui_platform::DisplayInfo>,
+    scratch_window_ids: Vec<WindowId>,
+    pub(super) turn_dirty: bool,
     popup_focus: popup::LightDismissTimers,
     startup_messages: std::collections::VecDeque<Program::Message>,
 }

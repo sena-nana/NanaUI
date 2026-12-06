@@ -1947,6 +1947,9 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
         let Some(host) = self.window_contexts.get(&id) else {
             return;
         };
+        if host.settings.persist_key.is_none() {
+            return;
+        }
         let fullscreen = host
             .mode
             .as_ref()
@@ -2000,7 +2003,7 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
         // Native macOS drags coalesce to the refresh interval and present the
         // window's real size. They do not take the latency-2 policy: leaving
         // it would reconfigure the swapchain again when the gesture ends.
-        let live = self.size_move_active(id) || self.custom_frame_resize_active(id);
+        let live = self.size_move_resizing(id) || self.custom_frame_resize_active(id);
         // The program's own cadence or steady external-producer presentation:
         // a compositor motion or a window output turns demand continuous for a
         // moment, and following it would reconfigure the swapchain at each
@@ -2019,7 +2022,7 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
     /// Windows size-move, a host-driven frame drag, or AppKit's live-resize
     /// tracking loop. The native macOS loop does not set [`LiveSizeMove`].
     pub(super) fn is_live_resize(&self, id: WindowId) -> bool {
-        self.size_move_active(id)
+        self.size_move_resizing(id)
             || self.custom_frame_resize_active(id)
             || self.native_live_resize_gesture(id)
     }
@@ -2113,10 +2116,10 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
             self.request_redraw_urgent(id);
         }
     }
-    pub(super) fn size_move_active(&self, id: WindowId) -> bool {
+    pub(super) fn size_move_resizing(&self, id: WindowId) -> bool {
         self.window_contexts
             .get(&id)
-            .is_some_and(|host| host.size_move.is_active())
+            .is_some_and(|host| host.size_move.is_resizing())
     }
     /// Restore the native cursor after the pointer leaves this window. This
     /// must not probe the document: the last in-window target may have had
@@ -3005,7 +3008,7 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
         }
         self.sync_window_visibility(event_loop, id);
         if visible {
-            let observed_display = self.sync_window_mode(event_loop, id);
+            let (observed_display, _) = self.sync_window_mode(event_loop, id);
             if !observed_display {
                 self.refresh_surface_display(id);
             }

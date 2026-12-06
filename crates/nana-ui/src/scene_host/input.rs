@@ -67,6 +67,10 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
         id: WindowId,
         event: WinitWindowEvent,
     ) {
+        if !matches!(&event, WinitWindowEvent::Moved(_)) {
+            self.turn_dirty = true;
+        }
+        let mut moved_dirty = false;
         #[cfg(not(target_os = "android"))]
         if let Some(window) = self.window(id).cloned()
             && let Some(accessibility) = self.accessibility_mut(id)
@@ -75,6 +79,7 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
         }
         #[cfg(not(target_os = "android"))]
         for request in self.take_accessibility_actions(id) {
+            moved_dirty = true;
             let update = match self
                 .program
                 .accessibility_action(id, request, &self.context_for(id))
@@ -98,7 +103,9 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
         #[cfg(not(target_os = "android"))]
         self.drain_color_pick_requests(event_loop, id);
         // A pen that left goes before whatever this event is.
-        self.deliver_pen_leave(event_loop, id);
+        if self.deliver_pen_leave(event_loop, id) {
+            moved_dirty = true;
+        }
         if !self.window_contexts.contains_key(&id) {
             return;
         }
@@ -166,82 +173,89 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
             self.reset_window_cursor(id);
             return;
         }
-        let scale = self.scale_factor(id);
-        let origin = self
-            .window(id)
-            .and_then(|window| window_screen_origin(window.as_ref(), self.content_zoom_of(id)));
-        let now = self.animation_clock.runtime_time(Instant::now());
-        let pen_frame = self
-            .window_contexts
-            .get(&id)
-            .and_then(|host| host.pen.current_frame());
-        if let Some(mut lowered) = self.input_mut(id).map(&event, scale, origin, now) {
-            apply_pen_frame(&mut lowered.payload, pen_frame);
-            let drag_press_pos = match lowered.payload {
-                InputPayload::Pointer(PointerInput {
-                    phase: PointerPhase::Down,
-                    button: 0,
-                    is_primary: true,
-                    x,
-                    y,
-                    ..
-                }) => Some((x, y)),
-                _ => None,
-            };
-            let resample_cursor = !forward_pointer_event(&event);
-            if self.consume_frame_move(event_loop, id, &lowered.payload)
-                || self.consume_frame_resize(event_loop, id, &lowered.payload)
-            {
+        if crate::winit_input::WinitInputAdapter::accepts(&event) {
+            let scale = self.scale_factor(id);
+            let cached_scale = cached_reference_scale(&self.last_displays);
+            let origin = self.window(id).and_then(|window| {
+                window_screen_origin_with_reference_scale(
+                    window.as_ref(),
+                    self.content_zoom_of(id),
+                    cached_scale.or_else(|| window_reference_scale(window.as_ref())),
+                )
+            });
+            let now = self.animation_clock.runtime_time(Instant::now());
+            let pen_frame = self
+                .window_contexts
+                .get(&id)
+                .and_then(|host| host.pen.current_frame());
+            if let Some(mut lowered) = self.input_mut(id).map(&event, scale, origin, now) {
+                apply_pen_frame(&mut lowered.payload, pen_frame);
+                let drag_press_pos = match lowered.payload {
+                    InputPayload::Pointer(PointerInput {
+                        phase: PointerPhase::Down,
+                        button: 0,
+                        is_primary: true,
+                        x,
+                        y,
+                        ..
+                    }) => Some((x, y)),
+                    _ => None,
+                };
+                let resample_cursor = !forward_pointer_event(&event);
+                if self.consume_frame_move(event_loop, id, &lowered.payload)
+                    || self.consume_frame_resize(event_loop, id, &lowered.payload)
+                {
+                    self.sync_pointer_capture(id);
+                    self.settle_forward_passthrough_after_gesture(
+                        event_loop,
+                        id,
+                        gesture_was_active,
+                        resample_cursor,
+                    );
+                    return;
+                }
+                let disposition = self.deliver_input(event_loop, id, lowered);
+                if !self.window_contexts.contains_key(&id) {
+                    return;
+                }
                 self.sync_pointer_capture(id);
+                if !disposition.handled
+                    && !disposition.prevent_default
+                    && let Some((x, y)) = drag_press_pos
+                    && !self.frame_move_active(id)
+                    && !self.frame_resize_active(id)
+                    && !self
+                        .chrome
+                        .get(&id)
+                        .is_some_and(|session| session.drag.is_pressed())
+                    && self.window_contexts.get(&id).is_some_and(|host| {
+                        let snap = host.interaction_regions.snapshot();
+                        snap.revision > 0
+                            && snap.classify(x, y) == nana_ui_platform::NativeHitTestClass::Drag
+                    })
+                {
+                    let _ = self.begin_window_move(event_loop, id);
+                    self.sync_pointer_capture(id);
+                }
                 self.settle_forward_passthrough_after_gesture(
                     event_loop,
                     id,
                     gesture_was_active,
                     resample_cursor,
                 );
-                return;
-            }
-            let disposition = self.deliver_input(event_loop, id, lowered);
-            if !self.window_contexts.contains_key(&id) {
-                return;
-            }
-            self.sync_pointer_capture(id);
-            if !disposition.handled
-                && !disposition.prevent_default
-                && let Some((x, y)) = drag_press_pos
-                && !self.frame_move_active(id)
-                && !self.frame_resize_active(id)
-                && !self
-                    .chrome
-                    .get(&id)
-                    .is_some_and(|session| session.drag.is_pressed())
-                && self.window_contexts.get(&id).is_some_and(|host| {
-                    let snap = host.interaction_regions.snapshot();
-                    snap.revision > 0
-                        && snap.classify(x, y) == nana_ui_platform::NativeHitTestClass::Drag
-                })
-            {
-                let _ = self.begin_window_move(event_loop, id);
-                self.sync_pointer_capture(id);
-            }
-            self.settle_forward_passthrough_after_gesture(
-                event_loop,
-                id,
-                gesture_was_active,
-                resample_cursor,
-            );
-            if !self.window_contexts.contains_key(&id) {
-                return;
-            }
-            if pointer_left {
-                // The host shows its own cursor once the pointer is gone;
-                // `cursor: none` must not leak outside the window.
-                self.reset_window_cursor(id);
-                self.request_redraw(id);
-                return;
-            }
-            if disposition.prevent_default || event_loop.exiting() {
-                return;
+                if !self.window_contexts.contains_key(&id) {
+                    return;
+                }
+                if pointer_left {
+                    // The host shows its own cursor once the pointer is gone;
+                    // `cursor: none` must not leak outside the window.
+                    self.reset_window_cursor(id);
+                    self.request_redraw(id);
+                    return;
+                }
+                if disposition.prevent_default || event_loop.exiting() {
+                    return;
+                }
             }
         }
         match &event {
@@ -257,14 +271,18 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
             }
             // The program decides whether and when the window goes away; an
             // exit that first saves state answers with `Close` or `exit` later.
-            WinitWindowEvent::CloseRequested => self.forward_window_event(event_loop, id, &event),
+            WinitWindowEvent::CloseRequested => {
+                self.forward_window_event(event_loop, id, &event);
+            }
             WinitWindowEvent::Destroyed => self.close_window(event_loop, id),
             // A frame change that comes with a mode change (entering or
             // leaving fullscreen) records the mode first, so the frame is
             // persisted and reported knowing whether it is a fullscreen one.
             WinitWindowEvent::Moved(_) => {
-                let observed_display = self.sync_window_mode(event_loop, id);
+                let (observed_display, mode_changed) = self.sync_window_mode(event_loop, id);
+                let prev_maximized = self.geometry_of(id).maximized;
                 self.sync_geometry(id);
+                let maximized_changed = self.geometry_of(id).maximized != prev_maximized;
                 // A Windows companion follows its owner inside the owner's
                 // window procedure; record those moves as they land.
                 if let Some(host) = self.window_contexts.get_mut(&id) {
@@ -276,8 +294,17 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
                 if !observed_display {
                     self.refresh_surface_display(id);
                 }
-                self.forward_window_event(event_loop, id, &event);
-                self.place_popups_of(event_loop, id);
+                let forwarded_dirty = self.forward_window_event(event_loop, id, &event);
+                let popups_moved = self.place_popups_of(event_loop, id);
+                if moved_dirty
+                    || !observed_display
+                    || mode_changed
+                    || maximized_changed
+                    || forwarded_dirty
+                    || popups_moved
+                {
+                    self.turn_dirty = true;
+                }
             }
             WinitWindowEvent::SurfaceResized(_) | WinitWindowEvent::ScaleFactorChanged { .. } => {
                 match &event {
@@ -446,12 +473,14 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
         event_loop: &dyn ActiveEventLoop,
         id: WindowId,
         event: &WinitWindowEvent,
-    ) {
+    ) -> bool {
         if let Some(window_event) = platform_window_event(event, id, self.geometry_of(id)) {
             let update = self
                 .program
                 .window_event(window_event, &self.context_for(id));
-            self.apply_update(event_loop, update, None);
+            self.apply_update(event_loop, update, None)
+        } else {
+            false
         }
     }
     pub(super) fn handle_file_dnd(
@@ -756,13 +785,13 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
 
     /// Report a pen that left the window or its sensing range, which the
     /// backend does not deliver (see [`nana_window::PenInput`]).
-    pub(super) fn deliver_pen_leave(&mut self, event_loop: &dyn ActiveEventLoop, id: WindowId) {
+    pub(super) fn deliver_pen_leave(&mut self, event_loop: &dyn ActiveEventLoop, id: WindowId) -> bool {
         if !self
             .window_contexts
             .get(&id)
             .is_some_and(|host| host.pen.take_leave())
         {
-            return;
+            return false;
         }
         self.deliver_host_input(
             event_loop,
@@ -771,6 +800,7 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
                 pointer_id: nana_ui_platform::PointerId(pen_pointer_id()),
             },
         );
+        true
     }
 
     pub(super) fn deliver_pen_leaves(&mut self, event_loop: &dyn ActiveEventLoop) {

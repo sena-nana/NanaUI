@@ -156,10 +156,13 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
         event_loop: &dyn ActiveEventLoop,
         update: RuntimeProgramUpdate,
         painting: Option<WindowId>,
-    ) {
+    ) -> bool {
         if self.shutting_down {
-            return;
+            return false;
         }
+        let mut dirty = update.exit
+            || !update.window_commands.is_empty()
+            || !matches!(update.redraw, RuntimeRedraw::None);
         if update.exit {
             self.shutting_down = true;
             self.window_requests.take();
@@ -174,12 +177,12 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
             if !self.embedded {
                 event_loop.exit();
             }
-            return;
+            return true;
         }
         for command in update.window_commands {
             self.apply_window_command(event_loop, command);
             if event_loop.exiting() {
-                return;
+                return true;
             }
         }
         self.reconcile_browser_lifetimes();
@@ -193,10 +196,14 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
             }
             self.request_redraw(id);
         }
-        self.request_reactive_redraws(painting);
+        if self.request_reactive_redraws(painting) {
+            dirty = true;
+        }
+        dirty
     }
 
-    pub(super) fn request_reactive_redraws(&mut self, painting: Option<WindowId>) {
+    pub(super) fn request_reactive_redraws(&mut self, painting: Option<WindowId>) -> bool {
+        let mut requested = false;
         for id in self.known_window_ids() {
             if painting != Some(id)
                 && self
@@ -205,8 +212,10 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
                     .unwrap_or(false)
             {
                 self.request_redraw(id);
+                requested = true;
             }
         }
+        requested
     }
 
     pub(super) fn known_window_ids(&self) -> Vec<WindowId> {
@@ -874,8 +883,16 @@ pub(super) fn window_screen_origin(
     window: &dyn winit::window::Window,
     content_zoom: f32,
 ) -> Option<ScreenSpace> {
+    window_screen_origin_with_reference_scale(window, content_zoom, window_reference_scale(window))
+}
+
+pub(super) fn window_screen_origin_with_reference_scale(
+    window: &dyn winit::window::Window,
+    content_zoom: f32,
+    reference_scale: Option<f64>,
+) -> Option<ScreenSpace> {
     let own = window.scale_factor().max(0.01);
-    let scale = desktop_scale(own, window_reference_scale(window));
+    let scale = desktop_scale(own, reference_scale);
     window.outer_position().ok().map(|outer| {
         let surface = window.surface_position();
         let position = winit::dpi::PhysicalPosition::new(outer.x + surface.x, outer.y + surface.y);

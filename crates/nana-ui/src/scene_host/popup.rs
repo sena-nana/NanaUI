@@ -283,7 +283,17 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
 
     /// Place every popup anchored to `owner` again: the owner moved, resized,
     /// changed scale or zoom, or came back from being minimized.
-    pub(super) fn place_popups_of(&mut self, event_loop: &dyn ActiveEventLoop, owner: WindowId) {
+    pub(super) fn place_popups_of(&mut self, event_loop: &dyn ActiveEventLoop, owner: WindowId) -> bool {
+        let has_popups = self.window_contexts.values().any(|host| {
+            host.settings.parent == Some(owner)
+                && host
+                    .popup
+                    .as_ref()
+                    .is_some_and(|popup| popup.anchor.needs_owner())
+        });
+        if !has_popups {
+            return false;
+        }
         let popups: Vec<WindowId> = self
             .window_contexts
             .iter()
@@ -299,6 +309,7 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
         for id in popups {
             self.place_popup(event_loop, id);
         }
+        true
     }
 
     /// Place every popup again: the displays or their work areas changed.
