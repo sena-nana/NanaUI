@@ -997,6 +997,15 @@ pub(super) fn desktop_scale(own_scale: f64, primary_scale: Option<f64>) -> f64 {
         .unwrap_or(own_scale)
 }
 
+pub(super) fn cached_reference_scale(displays: &[nana_ui_platform::DisplayInfo]) -> Option<f64> {
+    displays
+        .iter()
+        .find(|display| display.primary)
+        .or_else(|| displays.first())
+        .map(|display| display.scale_factor)
+        .filter(|scale| scale.is_finite() && *scale > 0.0)
+}
+
 pub(super) fn window_reference_scale(window: &dyn winit::window::Window) -> Option<f64> {
     window
         .primary_monitor()
@@ -1353,10 +1362,18 @@ pub(super) fn window_geometry(
     window: &dyn winit::window::Window,
     system_caption: bool,
 ) -> WindowGeometry {
+    window_geometry_with_reference_scale(window, system_caption, window_reference_scale(window))
+}
+
+pub(super) fn window_geometry_with_reference_scale(
+    window: &dyn winit::window::Window,
+    system_caption: bool,
+    reference_scale: Option<f64>,
+) -> WindowGeometry {
     let scale_factor = normalized_scale_factor(window.scale_factor() as f32);
     let physical_size = window.surface_size();
     let physical_position = window.outer_position().ok();
-    let desktop = desktop_scale(f64::from(scale_factor), window_reference_scale(window));
+    let desktop = desktop_scale(f64::from(scale_factor), reference_scale);
     WindowGeometry {
         physical_position: physical_position.map(|position| (position.x, position.y)),
         physical_size: (physical_size.width, physical_size.height),
@@ -1398,4 +1415,45 @@ pub(super) fn covers_display(window: &dyn winit::window::Window) -> bool {
         return true;
     }
     window.fullscreen().is_some() || nana_window::work_area_fullscreen(window)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::cached_reference_scale;
+    use nana_ui_platform::{DisplayId, DisplayInfo};
+
+    #[test]
+    fn cached_reference_scale_picks_primary_then_first_and_rejects_invalid_values() {
+        let secondary = DisplayInfo {
+            id: DisplayId(2),
+            name: None,
+            physical_position: None,
+            physical_size: None,
+            scale_factor: 2.0,
+            refresh_rate_millihertz: None,
+            primary: false,
+        };
+        let primary = DisplayInfo {
+            id: DisplayId(1),
+            scale_factor: 1.5,
+            primary: true,
+            ..secondary.clone()
+        };
+        assert_eq!(
+            cached_reference_scale(&[secondary.clone(), primary.clone()]),
+            Some(1.5)
+        );
+        assert_eq!(cached_reference_scale(&[secondary]), Some(2.0));
+        assert_eq!(cached_reference_scale(&[]), None);
+        let invalid = DisplayInfo {
+            scale_factor: f64::NAN,
+            ..primary.clone()
+        };
+        assert_eq!(cached_reference_scale(&[invalid]), None);
+        let zero = DisplayInfo {
+            scale_factor: 0.0,
+            ..primary
+        };
+        assert_eq!(cached_reference_scale(&[zero]), None);
+    }
 }

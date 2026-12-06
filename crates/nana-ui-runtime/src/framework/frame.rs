@@ -870,17 +870,21 @@ impl AppContext {
                 self.component_lifecycle
                     .tooltips
                     .iter()
-                    .filter(|(target, _)| {
-                        self.world.is_mounted(**target) && self.world.is_overlay_reachable(**target)
-                    })
-                    .filter_map(|(_, tooltip)| tooltip.show_at),
+                    .filter_map(|(target, tooltip)| {
+                        let show_at = tooltip.show_at?;
+                        (self.world.is_mounted(*target)
+                            && self.world.is_overlay_reachable(*target))
+                        .then_some(show_at)
+                    }),
             )
             .chain(
                 self.component_lifecycle
                     .hover_cards
                     .iter()
-                    .filter(|(target, _)| self.world.is_mounted(**target))
-                    .filter_map(|(_, lifecycle)| lifecycle.show_at.or(lifecycle.close_at)),
+                    .filter_map(|(target, lifecycle)| {
+                        let deadline = lifecycle.show_at.or(lifecycle.close_at)?;
+                        self.world.is_mounted(*target).then_some(deadline)
+                    }),
             )
             .chain(self.auto_overlay_deadline())
             .chain(self.scrollbar_hold_deadline())

@@ -17,11 +17,20 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
     /// HDR metadata and resolve the surface profile against it. A move within
     /// one display (Windows sends one per step of a drag) does neither.
     pub(super) fn refresh_surface_display(&mut self, id: WindowId) {
-        let Some(geometry) = self.window_contexts.get(&id).map(|host| host.geometry) else {
+        let Some((geometry, current_host)) = self
+            .window_contexts
+            .get(&id)
+            .map(|host| (host.geometry, (host.monitor, host.refresh_rate_millihertz)))
+        else {
             return;
         };
         let Some((monitor, refresh_rate_millihertz)) = self.window(id).map(|window| {
-            display::resolve_window_monitor(window.as_ref(), &geometry, &self.last_displays)
+            display::resolve_window_monitor_cached(
+                window.as_ref(),
+                current_host,
+                &geometry,
+                &self.last_displays,
+            )
         }) else {
             return;
         };

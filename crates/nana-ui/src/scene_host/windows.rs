@@ -1897,9 +1897,15 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
         self.sync_auxiliary_window(id);
         self.sync_auxiliaries_of(id);
         let previous = self.geometry_of(id);
+        let cached_scale = cached_reference_scale(&self.last_displays);
         if let Some(host) = self.window_contexts.get_mut(&id) {
-            host.geometry =
-                window_geometry(host.surface.window().as_ref(), host.settings.system_caption);
+            let window = host.surface.window().as_ref();
+            let ref_scale = cached_scale.or_else(|| window_reference_scale(window));
+            host.geometry = window_geometry_with_reference_scale(
+                window,
+                host.settings.system_caption,
+                ref_scale,
+            );
             if super::schedule::drawable_surface(host.geometry.physical_size) {
                 host.drawable_geometry = host.geometry;
             }
