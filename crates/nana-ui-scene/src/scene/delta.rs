@@ -498,10 +498,16 @@ impl UiScene {
                     subtree_rebuild.push(node.id);
                     carried.visibility = None;
                 } else {
-                    let dx = old.scroll_offset.x - node.scroll_offset.x;
-                    let dy = old.scroll_offset.y - node.scroll_offset.y;
+                    let dx = f64::from(old.scroll_offset.x) - f64::from(node.scroll_offset.x);
+                    let dy = f64::from(old.scroll_offset.y) - f64::from(node.scroll_offset.y);
                     let [a, b, c, d, _, _] = transform.0;
-                    scroll_translations.push((node.id, [a * dx + c * dy, b * dx + d * dy]));
+                    scroll_translations.push((
+                        node.id,
+                        [
+                            f64::from(a) * dx + f64::from(c) * dy,
+                            f64::from(b) * dx + f64::from(d) * dy,
+                        ],
+                    ));
                 }
                 self.epochs.attribute = self.epochs.attribute.wrapping_add(1);
             }
@@ -645,12 +651,12 @@ impl UiScene {
         };
         // How far each root moved, less what the nearest moved root above it
         // already moves it by in the culling index.
-        let layout_shifts: Vec<(StableNodeId, Option<[f32; 2]>)> = {
-            let total: NodeMap<[f32; 2]> = stood
+        let layout_shifts: Vec<(StableNodeId, Option<[f64; 2]>)> = {
+            let total: NodeMap<[f64; 2]> = stood
                 .iter()
                 .filter_map(|(&id, &stood)| {
                     let [x, y] = self.placed_origin_mut(id)?;
-                    Some((id, [x - stood[0], y - stood[1]]))
+                    Some((id, [f64::from(x) - f64::from(stood[0]), f64::from(y) - f64::from(stood[1])]))
                 })
                 .collect();
             total
@@ -661,7 +667,7 @@ impl UiScene {
                             .then_some(node.parent)
                             .flatten()
                     });
-                    let mut above = [0.0, 0.0];
+                    let mut above = [0.0f64, 0.0];
                     while let Some(at) = cursor {
                         if let Some(&shift) = total.get(&at) {
                             above = shift;
@@ -694,7 +700,10 @@ impl UiScene {
                     let shift = if [a, b, c, d] == [1.0, 0.0, 0.0, 1.0] {
                         [dx, dy]
                     } else {
-                        [a * dx + c * dy, b * dx + d * dy]
+                        [
+                            f64::from(a) * dx + f64::from(c) * dy,
+                            f64::from(b) * dx + f64::from(d) * dy,
+                        ]
                     };
                     (id, Some(shift))
                 })

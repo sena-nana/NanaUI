@@ -5,9 +5,9 @@ use super::*;
 #[derive(Debug, Clone)]
 pub(super) struct VisibilityIndex {
     plan: Arc<FramePlan>,
-    bounds: Vec<Option<Bounds>>,
+    bounds: Vec<Option<IndexBounds>>,
     leaf: usize,
-    shifts: Vec<[f32; 2]>,
+    shifts: Vec<[f64; 2]>,
     has_shifts: bool,
     descendants: NodeMap<Vec<std::ops::Range<usize>>>,
     nodes: NodeMap<NodeSlots>,
@@ -15,6 +15,11 @@ pub(super) struct VisibilityIndex {
     /// re-deriving them, for [`UiScene::audit_retained_projection`].
     #[cfg(debug_assertions)]
     translated: bool,
+    /// Largest edge magnitude when each leaf was derived from the scene, so
+    /// [`Self::placed_mismatch`] accounts for quantization at the build offset
+    /// after scrolling back near zero.
+    #[cfg(debug_assertions)]
+    build_scale: Vec<f32>,
 }
 
 /// Where one node's primitives sit in the operation list.
@@ -73,7 +78,66 @@ impl Bounds {
         }
     }
 
-    fn translated(self, offset: [f32; 2]) -> Self {
+    #[cfg(debug_assertions)]
+    fn max_abs_edge(self) -> f32 {
+        self.left
+            .abs()
+            .max(self.top.abs())
+            .max(self.right.abs())
+            .max(self.bottom.abs())
+    }
+}
+
+/// High-precision bounds held by [`VisibilityIndex`] so repeated incremental
+/// scroll and layout shifts telescope without accumulating `f32` drift.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct IndexBounds {
+    left: f64,
+    top: f64,
+    right: f64,
+    bottom: f64,
+}
+
+impl IndexBounds {
+    fn from_bounds(bounds: Bounds) -> Self {
+        Self {
+            left: f64::from(bounds.left),
+            top: f64::from(bounds.top),
+            right: f64::from(bounds.right),
+            bottom: f64::from(bounds.bottom),
+        }
+    }
+
+    fn from_rect(rect: SceneRect) -> Self {
+        let x = f64::from(rect.x);
+        let y = f64::from(rect.y);
+        Self {
+            left: x,
+            top: y,
+            right: x + f64::from(rect.width),
+            bottom: y + f64::from(rect.height),
+        }
+    }
+
+    fn to_bounds(self) -> Bounds {
+        Bounds {
+            left: self.left as f32,
+            top: self.top as f32,
+            right: self.right as f32,
+            bottom: self.bottom as f32,
+        }
+    }
+
+    fn to_rect(self) -> SceneRect {
+        SceneRect {
+            x: self.left as f32,
+            y: self.top as f32,
+            width: (self.right - self.left) as f32,
+            height: (self.bottom - self.top) as f32,
+        }
+    }
+
+    fn translated(self, offset: [f64; 2]) -> Self {
         Self {
             left: self.left + offset[0],
             top: self.top + offset[1],
@@ -91,14 +155,26 @@ fn union(a: Option<Bounds>, b: Option<Bounds>) -> Option<Bounds> {
         bottom: a.bottom.max(b.bottom),
     })
 }
+fn union_index(a: Option<IndexBounds>, b: Option<IndexBounds>) -> Option<IndexBounds> {
+    a.zip(b).map(|(a, b)| IndexBounds {
+        left: a.left.min(b.left),
+        top: a.top.min(b.top),
+        right: a.right.max(b.right),
+        bottom: a.bottom.max(b.bottom),
+    })
+}
 #[cfg(test)]
 fn intersects_bounds(a: Bounds, b: SceneRect) -> bool {
     intersects_box(a, Bounds::from_rect(b))
 }
+#[cfg(test)]
 fn intersects_box(a: Bounds, b: Bounds) -> bool {
     a.left <= b.right && a.right >= b.left && a.top <= b.bottom && a.bottom >= b.top
 }
-fn contains_bounds(outer: Bounds, inner: Bounds) -> bool {
+fn intersects_index_box(a: IndexBounds, b: IndexBounds) -> bool {
+    a.left <= b.right && a.right >= b.left && a.top <= b.bottom && a.bottom >= b.top
+}
+fn contains_index_bounds(outer: IndexBounds, inner: IndexBounds) -> bool {
     inner.left >= outer.left
         && inner.right <= outer.right
         && inner.top >= outer.top
@@ -776,8 +852,17 @@ fn first_difference_nodes<V: std::fmt::Debug + PartialEq>(
 /// from the origin, and rounds at that scale. An edge a turn brings near
 /// zero is the difference of such terms, so its own ulps would read their
 /// rounding as drift.
-#[cfg(debug_assertions)]
+#[cfg(test)]
 fn bounds_match(retained: Option<Bounds>, fresh: Option<Bounds>) -> bool {
+    bounds_match_at_scale(retained, fresh, 0.0)
+}
+
+#[cfg(any(test, debug_assertions))]
+fn bounds_match_at_scale(
+    retained: Option<Bounds>,
+    fresh: Option<Bounds>,
+    extra_scale: f32,
+) -> bool {
     match (retained, fresh) {
         (None, None) => true,
         (Some(retained), Some(fresh)) => {
@@ -790,7 +875,7 @@ fn bounds_match(retained: Option<Bounds>, fresh: Option<Bounds>) -> bool {
             let scale = edges
                 .iter()
                 .map(|(_, fresh)| fresh.abs())
-                .fold(0.0_f32, f32::max);
+                .fold(extra_scale.abs(), f32::max);
             // The spacing of `f32` at the box's scale.
             let ulp = f32::from_bits(scale.to_bits() + 1) - scale;
             edges.into_iter().all(|(retained, fresh)| {
@@ -817,13 +902,20 @@ impl VisibilityIndex {
             nodes: NodeMap::default(),
             #[cfg(debug_assertions)]
             translated: false,
+            #[cfg(debug_assertions)]
+            build_scale: vec![0.0; leaf],
         };
         for (offset, operation) in index.plan.operations.iter().enumerate() {
             let id = match operation {
                 RenderOperation::Draw(id) | RenderOperation::InvokeCustom(id) => *id,
                 RenderOperation::PrepareExternal(_) => continue,
             };
-            index.bounds[leaf + offset] = primitive_bounds(scene, id);
+            let leaf_bound = primitive_bounds(scene, id);
+            #[cfg(debug_assertions)]
+            {
+                index.build_scale[offset] = leaf_bound.map_or(0.0, Bounds::max_abs_edge);
+            }
+            index.bounds[leaf + offset] = leaf_bound.map(IndexBounds::from_bounds);
             index
                 .nodes
                 .entry(id.node)
@@ -854,7 +946,8 @@ impl VisibilityIndex {
             }
         }
         for offset in (1..leaf).rev() {
-            index.bounds[offset] = union(index.bounds[offset * 2], index.bounds[offset * 2 + 1]);
+            index.bounds[offset] =
+                union_index(index.bounds[offset * 2], index.bounds[offset * 2 + 1]);
         }
         index
     }
@@ -876,6 +969,7 @@ impl VisibilityIndex {
         #[cfg(debug_assertions)]
         {
             self.translated = false;
+            self.build_scale.fill(0.0);
         }
         let plan = Arc::clone(&self.plan);
         for (offset, operation) in plan.operations.iter().enumerate() {
@@ -883,14 +977,19 @@ impl VisibilityIndex {
                 RenderOperation::Draw(id) | RenderOperation::InvokeCustom(id) => *id,
                 RenderOperation::PrepareExternal(_) => continue,
             };
-            self.bounds[self.leaf + offset] = primitive_bounds(scene, id);
+            let leaf_bound = primitive_bounds(scene, id);
+            #[cfg(debug_assertions)]
+            {
+                self.build_scale[offset] = leaf_bound.map_or(0.0, Bounds::max_abs_edge);
+            }
+            self.bounds[self.leaf + offset] = leaf_bound.map(IndexBounds::from_bounds);
         }
         for offset in (1..self.leaf).rev() {
-            self.bounds[offset] = union(self.bounds[offset * 2], self.bounds[offset * 2 + 1]);
+            self.bounds[offset] = union_index(self.bounds[offset * 2], self.bounds[offset * 2 + 1]);
         }
     }
 
-    fn shift(&mut self, at: usize, offset: [f32; 2]) {
+    fn shift(&mut self, at: usize, offset: [f64; 2]) {
         if offset != [0.0, 0.0] {
             self.has_shifts = true;
         }
@@ -914,7 +1013,7 @@ impl VisibilityIndex {
         start: usize,
         end: usize,
         range: &std::ops::Range<usize>,
-        offset: [f32; 2],
+        offset: [f64; 2],
     ) {
         if start >= range.end || end <= range.start {
             return;
@@ -927,7 +1026,7 @@ impl VisibilityIndex {
         let mid = (start + end) / 2;
         self.translate_range(at * 2, start, mid, range, offset);
         self.translate_range(at * 2 + 1, mid, end, range, offset);
-        self.bounds[at] = union(self.bounds[at * 2], self.bounds[at * 2 + 1]);
+        self.bounds[at] = union_index(self.bounds[at * 2], self.bounds[at * 2 + 1]);
     }
     /// Whether anything under `root` paints: a subtree with nothing to cull
     /// has no bounds to move.
@@ -935,7 +1034,7 @@ impl VisibilityIndex {
         self.descendants.contains_key(&root)
     }
 
-    fn leaf_bounds(&self, offset: usize) -> Option<Bounds> {
+    fn leaf_bounds(&self, offset: usize) -> Option<IndexBounds> {
         let at = self.leaf + offset;
         let mut bounds = self.bounds.get(at).copied().flatten()?;
         if !self.has_shifts {
@@ -958,8 +1057,8 @@ impl VisibilityIndex {
         start: usize,
         end: usize,
         range: &std::ops::Range<usize>,
-        pending_shift: [f32; 2],
-    ) -> Option<Bounds> {
+        pending_shift: [f64; 2],
+    ) -> Option<IndexBounds> {
         if start >= range.start && end <= range.end {
             let bounds = self.bounds[at]?;
             return Some(if pending_shift != [0.0, 0.0] {
@@ -985,7 +1084,7 @@ impl VisibilityIndex {
             (true, true) => {
                 let left = self.query_range_bounds(at * 2, start, mid, range, next_shift)?;
                 let right = self.query_range_bounds(at * 2 + 1, mid, end, range, next_shift)?;
-                union(Some(left), Some(right))
+                union_index(Some(left), Some(right))
             }
             (false, false) => unreachable!("empty visibility range query"),
         }
@@ -1033,7 +1132,7 @@ impl VisibilityIndex {
         Some(combined)
     }
 
-    pub(super) fn translate_subtree(&mut self, root: StableNodeId, offset: [f32; 2]) {
+    pub(super) fn translate_subtree(&mut self, root: StableNodeId, offset: [f64; 2]) {
         if let Some(ranges) = self.descendants.get(&root).cloned() {
             #[cfg(debug_assertions)]
             {
@@ -1078,12 +1177,19 @@ impl VisibilityIndex {
             return;
         }
         if end - start == 1 {
-            self.bounds[at] = match plan.operations.get(start) {
+            let leaf_bound = match plan.operations.get(start) {
                 Some(RenderOperation::Draw(id) | RenderOperation::InvokeCustom(id)) => {
                     primitive_bounds(scene, *id)
                 }
                 _ => None,
             };
+            #[cfg(debug_assertions)]
+            {
+                if start < self.build_scale.len() {
+                    self.build_scale[start] = leaf_bound.map_or(0.0, Bounds::max_abs_edge);
+                }
+            }
+            self.bounds[at] = leaf_bound.map(IndexBounds::from_bounds);
             self.shifts[at] = [0.0, 0.0];
             return;
         }
@@ -1097,7 +1203,7 @@ impl VisibilityIndex {
         let mid = (start + end) / 2;
         self.refresh_range(scene, plan, at * 2, start, mid, range);
         self.refresh_range(scene, plan, at * 2 + 1, mid, end, range);
-        self.bounds[at] = union(self.bounds[at * 2], self.bounds[at * 2 + 1]);
+        self.bounds[at] = union_index(self.bounds[at * 2], self.bounds[at * 2 + 1]);
     }
 
     /// Recompute the bounds of the primitives `changed` owns.
@@ -1158,7 +1264,7 @@ impl VisibilityIndex {
     /// refresh.
     #[cfg(debug_assertions)]
     pub(super) fn mismatch(&self, other: &Self) -> Option<String> {
-        fn rect_bits(rect: &Option<Bounds>) -> Option<[u32; 4]> {
+        fn rect_bits(rect: &Option<IndexBounds>) -> Option<[u64; 4]> {
             rect.map(|rect| {
                 [
                     rect.left.to_bits(),
@@ -1197,7 +1303,7 @@ impl VisibilityIndex {
             }
         }
         for (at, (retained, fresh)) in self.shifts.iter().zip(&other.shifts).enumerate() {
-            if (*retained).map(f32::to_bits) != (*fresh).map(f32::to_bits) {
+            if (*retained).map(f64::to_bits) != (*fresh).map(f64::to_bits) {
                 let origin = self.slot_origin(at);
                 return Some(format!(
                     "shifts[{at}] {origin}: retained {retained:?} vs fresh {fresh:?}"
@@ -1216,7 +1322,7 @@ impl VisibilityIndex {
     /// bound, placed the same way, must still cover its children.
     #[cfg(debug_assertions)]
     pub(super) fn placed_mismatch(&self, fresh: &Self) -> Option<String> {
-        let mut owed = vec![[0.0f32, 0.0]; self.bounds.len()];
+        let mut owed = vec![[0.0f64, 0.0]; self.bounds.len()];
         for at in 2..self.bounds.len() {
             let parent = at / 2;
             owed[at] = [
@@ -1227,14 +1333,16 @@ impl VisibilityIndex {
         let placed = |at: usize| self.bounds[at].map(|bounds| bounds.translated(owed[at]));
         for offset in 0..self.plan.operations.len() {
             let at = self.leaf + offset;
-            if !bounds_match(placed(at), fresh.bounds[at]) {
+            let retained = placed(at).map(IndexBounds::to_bounds);
+            let fresh_leaf = fresh.bounds[at].map(IndexBounds::to_bounds);
+            if !bounds_match_at_scale(retained, fresh_leaf, self.build_scale[offset]) {
                 let origin = self.slot_origin(at);
                 return Some(format!(
                     "leaf bounds[{at}] {origin}: retained {:?} (held {:?}, owed {:?}) vs fresh {:?}",
-                    placed(at),
-                    self.bounds[at],
+                    retained,
+                    self.bounds[at].map(IndexBounds::to_bounds),
                     owed[at],
-                    fresh.bounds[at]
+                    fresh_leaf
                 ));
             }
         }
@@ -1245,7 +1353,7 @@ impl VisibilityIndex {
             for child in [at * 2, at * 2 + 1] {
                 let covered = match placed(child) {
                     Some(inner) => {
-                        let slack = |a: f32| a.abs().max(1.0) * 1e-5;
+                        let slack = |a: f64| a.abs().max(1.0) * 1e-5;
                         cover.left <= inner.left + slack(inner.left)
                             && cover.top <= inner.top + slack(inner.top)
                             && cover.right >= inner.right - slack(inner.right)
@@ -1296,20 +1404,20 @@ impl VisibilityIndex {
         at: usize,
         start: usize,
         end: usize,
-        viewport: Bounds,
+        viewport: IndexBounds,
         out: &mut Vec<RenderOperation>,
     ) {
         if start >= self.plan.operations.len() {
             return;
         }
         if let Some(bounds) = self.bounds[at] {
-            if !intersects_box(bounds, viewport) {
+            if !intersects_index_box(bounds, viewport) {
                 return;
             }
             // Any tree slot with `Some(bounds)` has no padding leaves and no
             // unbounded children, so full containment proves every operation
             // in `start..end` is visible.
-            if contains_bounds(viewport, bounds) {
+            if contains_index_bounds(viewport, bounds) {
                 out.extend_from_slice(&self.plan.operations[start..end]);
                 return;
             }
@@ -1321,7 +1429,7 @@ impl VisibilityIndex {
         let viewport = if self.has_shifts {
             let shift = self.shifts[at];
             if shift != [0.0, 0.0] {
-                Bounds {
+                IndexBounds {
                     left: viewport.left - shift[0],
                     top: viewport.top - shift[1],
                     right: viewport.right - shift[0],
@@ -1345,7 +1453,7 @@ impl VisibilityIndex {
             return self.plan.operations.to_vec();
         }
         let mut out = Vec::with_capacity(self.plan.operations.len());
-        self.visit(1, 0, self.leaf, Bounds::from_rect(viewport), &mut out);
+        self.visit(1, 0, self.leaf, IndexBounds::from_rect(viewport), &mut out);
         out
     }
 }

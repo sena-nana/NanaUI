@@ -11850,6 +11850,214 @@ fn subpixel_scroll_return_near_build_offset_keeps_visibility_audit_in_sync() {
     );
 }
 
+#[test]
+fn retained_visibility_survives_many_smooth_scroll_frames_with_sibling_updates() {
+    let mut scroller = node(2, Some(1), &[3, 5]);
+    scroller.layout = LayoutBox {
+        x: 0.0,
+        y: 0.0,
+        width: 400.0,
+        height: 400.0,
+    };
+    scroller.scroll_offset.y = 317.3;
+    scroller.source_style = NodeStyle {
+        layout: Arc::new(nana_ui_core::LayoutStyle {
+            overflow_y: nana_ui_core::OverflowSpec::Scroll,
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+
+    let mut child = node(3, Some(2), &[]);
+    child.layout = LayoutBox {
+        x: 81.338524,
+        y: 55.004475,
+        width: 40.15985,
+        height: 28.231415,
+    };
+    child.source_style = NodeStyle {
+        layout: Arc::new(nana_ui_core::LayoutStyle {
+            paint_colors: nana_ui_core::PaintColorSlots {
+                background: Some(nana_ui_core::PaintColor::srgb([1.0, 0.0, 0.0, 1.0])),
+                ..Default::default()
+            }
+            .into(),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+
+    let mut scrolled_sibling = node(5, Some(2), &[]);
+    scrolled_sibling.layout = LayoutBox {
+        x: 81.338524,
+        y: 90.0,
+        width: 40.0,
+        height: 20.0,
+    };
+    scrolled_sibling.source_style = child.source_style.clone();
+
+    let mut thumb = node(4, Some(1), &[]);
+    thumb.layout = LayoutBox {
+        x: 392.0,
+        y: 20.0,
+        width: 6.0,
+        height: 40.0,
+    };
+    thumb.source_style = child.source_style.clone();
+
+    let mut scene = UiScene::new();
+    scene.apply_delta(
+        [
+            node(1, None, &[2, 4]),
+            scroller.clone(),
+            child,
+            scrolled_sibling.clone(),
+            thumb.clone(),
+        ],
+        [],
+    );
+
+    let viewport = SceneRect {
+        x: 0.0,
+        y: 0.0,
+        width: 800.0,
+        height: 600.0,
+    };
+    let _ = scene.visible_operations(viewport).expect("initial visibility");
+
+    let mut step = 0usize;
+    for target in [800.0_f32, 1400.0, 2200.0, 1100.0, 400.0, 374.622] {
+        for _ in 0..45 {
+            step += 1;
+            scroller.scroll_offset.y += (target - scroller.scroll_offset.y) * 0.18;
+            let shade = ((step % 16) as f32) / 16.0;
+            let updated_style = NodeStyle {
+                layout: Arc::new(nana_ui_core::LayoutStyle {
+                    paint_colors: nana_ui_core::PaintColorSlots {
+                        background: Some(nana_ui_core::PaintColor::srgb([shade, 0.2, 0.4, 1.0])),
+                        ..Default::default()
+                    }
+                    .into(),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            };
+            thumb.source_style = updated_style.clone();
+            scrolled_sibling.source_style = updated_style;
+            scene.apply_delta(
+                [scroller.clone(), scrolled_sibling.clone(), thumb.clone()],
+                [],
+            );
+        }
+    }
+
+    assert!(
+        scene.has_visibility_index(),
+        "scroll fast path must keep and translate the retained visibility index across many frames"
+    );
+    let visible = scene.visible_operations(viewport).expect("visible operations");
+    assert!(
+        !visible.is_empty(),
+        "visible operations should remain populated after smooth scroll"
+    );
+}
+
+#[test]
+fn retained_visibility_built_at_large_scroll_offset_survives_scroll_back_near_zero() {
+    let mut scroller = node(2, Some(1), &[3, 5]);
+    scroller.layout = LayoutBox {
+        x: 0.0,
+        y: 0.0,
+        width: 400.0,
+        height: 400.0,
+    };
+    scroller.scroll_offset.y = 5000.1234;
+    scroller.source_style = NodeStyle {
+        layout: Arc::new(nana_ui_core::LayoutStyle {
+            overflow_y: nana_ui_core::OverflowSpec::Scroll,
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+
+    let mut child = node(3, Some(2), &[]);
+    child.layout = LayoutBox {
+        x: 81.338524,
+        y: 55.004475,
+        width: 40.15985,
+        height: 28.231415,
+    };
+    child.source_style = NodeStyle {
+        layout: Arc::new(nana_ui_core::LayoutStyle {
+            paint_colors: nana_ui_core::PaintColorSlots {
+                background: Some(nana_ui_core::PaintColor::srgb([1.0, 0.0, 0.0, 1.0])),
+                ..Default::default()
+            }
+            .into(),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+
+    let mut scrolled_sibling = node(5, Some(2), &[]);
+    scrolled_sibling.layout = LayoutBox {
+        x: 81.338524,
+        y: 90.0,
+        width: 40.0,
+        height: 20.0,
+    };
+    scrolled_sibling.source_style = child.source_style.clone();
+
+    let mut thumb = node(4, Some(1), &[]);
+    thumb.layout = LayoutBox {
+        x: 392.0,
+        y: 20.0,
+        width: 6.0,
+        height: 40.0,
+    };
+    thumb.source_style = child.source_style.clone();
+
+    let mut scene = UiScene::new();
+    scene.apply_delta(
+        [
+            node(1, None, &[2, 4]),
+            scroller.clone(),
+            child,
+            scrolled_sibling.clone(),
+            thumb.clone(),
+        ],
+        [],
+    );
+
+    let viewport = SceneRect {
+        x: 0.0,
+        y: 0.0,
+        width: 800.0,
+        height: 600.0,
+    };
+    let _ = scene.visible_operations(viewport).expect("initial visibility");
+
+    scroller.scroll_offset.y = 57.322266;
+    scrolled_sibling.source_style = NodeStyle {
+        layout: Arc::new(nana_ui_core::LayoutStyle {
+            paint_colors: nana_ui_core::PaintColorSlots {
+                background: Some(nana_ui_core::PaintColor::srgb([0.2, 0.8, 0.4, 1.0])),
+                ..Default::default()
+            }
+            .into(),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    thumb.source_style = scrolled_sibling.source_style.clone();
+    scene.apply_delta([scroller, scrolled_sibling, thumb], []);
+
+    assert!(
+        scene.has_visibility_index(),
+        "scroll fast path must keep and translate the retained visibility index when scrolling back near zero"
+    );
+}
+
 // ---------------------------------------------------------------------------
 // Issue #217: custom paint
 // ---------------------------------------------------------------------------
