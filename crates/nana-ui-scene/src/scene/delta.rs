@@ -37,6 +37,17 @@ pub(super) struct DeltaChanges {
 }
 
 impl UiScene {
+    /// Keeps [`Self::escaped_nodes`] the index of the kept records
+    /// classified [`SceneTraits::ESCAPES_CLIP`]: every write of a kept
+    /// record, extracted again or edited by a move, ends here.
+    fn index_escaping(escaped: &mut NodeSet, id: StableNodeId, escapes: bool) {
+        if escapes {
+            escaped.insert(id);
+        } else {
+            escaped.remove(&id);
+        }
+    }
+
     /// Apply Runtime's dirty extraction and tombstone stream atomically.
     /// Updating or removing nodes refreshes [`Self::instance_id`]; an empty
     /// no-op keeps the current instance.
@@ -317,10 +328,14 @@ impl UiScene {
             if resized {
                 changed.push(id);
             }
+            let follows = node.layout_frame == nana_ui_runtime::LayoutFrame::Parent
+                && node.source_style.layout.position != nana_ui_core::PositionSpec::Sticky;
+            let escapes = SceneTraits::has(node, SceneTraits::ESCAPES_CLIP);
+            // As for a record extracted again: the boxes a scroll derives
+            // again are the ones classified as escaping.
+            Self::index_escaping(&mut self.escaped_nodes, id, escapes);
             if frame_changed {
-                if node.layout_frame == nana_ui_runtime::LayoutFrame::Parent
-                    && node.source_style.layout.position != nana_ui_core::PositionSpec::Sticky
-                {
+                if follows {
                     self.unfollowing.remove(&id);
                 } else {
                     self.unfollowing.insert(id);
@@ -447,11 +462,11 @@ impl UiScene {
                     || old.source_style.layout.position != node.source_style.layout.position
                     || clip_link(old) != clip_link(&node)
             });
-            if SceneTraits::has(&node, SceneTraits::ESCAPES_CLIP) {
-                self.escaped_nodes.insert(node.id);
-            } else {
-                self.escaped_nodes.remove(&node.id);
-            }
+            Self::index_escaping(
+                &mut self.escaped_nodes,
+                node.id,
+                SceneTraits::has(&node, SceneTraits::ESCAPES_CLIP),
+            );
             let scroll_changed =
                 previous.is_some_and(|old| old.scroll_offset != node.scroll_offset);
             // A node's z_index and whether it opens a group are part of every

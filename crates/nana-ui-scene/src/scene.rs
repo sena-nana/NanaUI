@@ -111,6 +111,8 @@ pub struct UiScene {
     sticky_nodes: nana_ui_runtime::StickyDependencies,
     /// Nodes that hang from a clip parent other than their parent (#201): a
     /// scroll above them that they escape must not move their culling bounds.
+    /// The index of the kept records classified as escaping, which is what
+    /// says so: a scroll walks this instead of every record.
     escaped_nodes: NodeSet,
     /// Set by the first layout move the scene keeps ([`ExtractedMove`]):
     /// from then on a record may stand elsewhere than where it was

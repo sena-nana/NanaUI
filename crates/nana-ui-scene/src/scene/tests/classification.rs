@@ -483,3 +483,78 @@ fn a_sticky_box_is_bound_to_nothing_above_the_fixed_box_that_holds_it() {
     assert!(scene.sticky_nodes.has_dependents(id(2)));
     assert!(!scene.sticky_nodes.has_dependents(id(1)));
 }
+
+/// A scroller holding a box whose clip chain hangs from the scroller, or
+/// from the root past it.
+fn scrolled_tree(clip_parent: u64, scroll: f32) -> [ExtractedNode; 3] {
+    let mut scroller = clipping(boxed(2, Some(1), &[3], [0.0, 0.0, 100.0, 80.0]));
+    scroller.scroll_offset.y = scroll;
+    [
+        boxed(1, None, &[2], [0.0, 0.0, 800.0, 600.0]),
+        scroller,
+        hung_from(
+            boxed(3, Some(2), &[], [10.0, 40.0, 20.0, 20.0]),
+            clip_parent,
+        ),
+    ]
+}
+
+/// What a painter culling to each thin strip of the page draws, in the scene
+/// a delta left and in one built from `nodes`.
+fn assert_culls_like_cold(scene: &UiScene, nodes: impl IntoIterator<Item = ExtractedNode>) {
+    let cold = scene_of(nodes);
+    for row in -8..20 {
+        let strip = SceneRect {
+            x: 0.0,
+            y: row as f32 * 5.0,
+            width: 800.0,
+            height: 5.0,
+        };
+        assert_eq!(
+            scene.visible_operations(strip).unwrap(),
+            cold.visible_operations(strip).unwrap(),
+            "a painter culling to {strip:?} draws other primitives than in a cold scene"
+        );
+    }
+}
+
+#[test]
+fn a_box_a_move_lets_out_of_its_scroller_stays_put_when_the_scroller_scrolls() {
+    let escapes = |scene: &UiScene| {
+        let kept = SceneTraits::has(scene.nodes.get(&id(3)).unwrap(), SceneTraits::ESCAPES_CLIP);
+        assert_eq!(
+            scene.escaped_nodes.contains(&id(3)),
+            kept,
+            "the boxes a scroll derives again are the ones classified as escaping"
+        );
+        kept
+    };
+    for lets_out in [true, false] {
+        let (before, after) = if lets_out { (2, 1) } else { (1, 2) };
+        let mut scene = scene_of(scrolled_tree(before, 0.0));
+        assert_eq!(escapes(&scene), !lets_out);
+
+        // The move only gives the kept record another layout result, which
+        // names another clip parent: nothing is extracted again.
+        let [_, _, held] = scrolled_tree(after, 0.0);
+        scene.apply_delta_with_moves(
+            [],
+            [nana_ui_runtime::scene_contract::ExtractedMove {
+                id: held.id,
+                layout: held.layout,
+                // Measured from the page, as the record's frame says.
+                local_layout: held.layout,
+                layout_frame: held.layout_frame,
+                extracted_layout: held.extracted_layout,
+            }],
+            [],
+        );
+        assert_eq!(escapes(&scene), lets_out);
+        prime(&scene);
+
+        let [_, scroller, _] = scrolled_tree(after, 30.0);
+        scene.apply_delta([scroller], []);
+        assert_draws_like_cold(&scene, scrolled_tree(after, 30.0));
+        assert_culls_like_cold(&scene, scrolled_tree(after, 30.0));
+    }
+}
