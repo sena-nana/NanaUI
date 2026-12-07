@@ -369,19 +369,13 @@ impl<T: Pod, B> RotatedBuffer<T, B> {
 
     /// Forget what the buffer holds, so the next send writes every row,
     /// whether this frame's rows were already sent or not.
-    pub(super) fn invalidate(&mut self) {
+    ///
+    /// Text, the one family rotating its buffers, has no call for it yet:
+    /// what it means is held by this module's tests until one does.
+    #[cfg(test)]
+    fn invalidate(&mut self) {
         self.rows.invalidate();
         self.sent = false;
-    }
-
-    /// [`RetainedBuffer::resize_with`].
-    pub(super) fn resize_with(
-        &mut self,
-        needed: usize,
-        resize: Resize,
-        replace: impl FnOnce(&mut B, usize),
-    ) -> bool {
-        self.rows.resize_with(needed, resize, replace)
     }
 
     /// Send what differs between the buffer and the frame's rows, as
@@ -1010,10 +1004,12 @@ mod tests {
     /// Returns the writes.
     fn send(buffer: &mut RotatedBuffer<Row, Recorder>) -> Vec<Range<usize>> {
         let needed = buffer.len();
-        buffer.resize_with(needed, Resize::GrowOnly, |recorder, capacity| {
-            recorder.bytes = vec![STALE; capacity * ROW];
-            recorder.replaced.push(capacity);
-        });
+        buffer
+            .rows
+            .resize_with(needed, Resize::GrowOnly, |recorder, capacity| {
+                recorder.bytes = vec![STALE; capacity * ROW];
+                recorder.replaced.push(capacity);
+            });
         let mut staged = Vec::new();
         let wrote = buffer.send_with(|_, previous, next| {
             upload_changed(previous, next, |offset, bytes| {
