@@ -1,24 +1,42 @@
 //! What a delta changed, said once per record as a set of bits, and what each
 //! derived artifact of the scene reads of it.
 //!
-//! [`super::delta`] decides what a delta costs by comparing the record it
-//! holds with the one replacing it, field by field, where each consumer
-//! stands. This module says the same thing in two tables. A *fact group* is
-//! what one consumer reads off a record: two records that agree in it are the
-//! same to that consumer. Comparing a pair group by group gives a
-//! [`ChangeSet`], and each derived artifact names the bits that void it
-//! ([`reads`]).
+//! [`super::delta`] decides what a delta costs from two tables. A *fact
+//! group* is what one consumer reads off a record: two records that agree in
+//! it are the same to that consumer. Comparing the record the scene holds
+//! with the one replacing it, group by group, gives a [`ChangeSet`]
+//! ([`ChangeSet::between`]), and each derived artifact names the bits that
+//! void it ([`reads`]). The delta gathers the sets of its records and what
+//! its stages find, and sets an artifact aside exactly if its row meets what
+//! was gathered.
 //!
-//! It is a shadow for now: `apply_delta` still decides by its own
-//! comparisons, and in a debug build each of them is held against the bit
-//! that stands for it ([`Shadow::agrees`], [`Seen::voids`]). Nothing here is
-//! compiled into a build without debug assertions.
+//! The bits are of four kinds, said at each:
 //!
-//! The fact groups read a record through [`Read`] and nothing else, and the
-//! records beside it through [`Nodes`], which answers by name and hands no
-//! record out. What the two expose is the list of what a delta's
-//! classification may depend on; a judgement that needs another field of a
-//! record's style needs a read added there first.
+//! - a bit a row of [`reads`] names voids an artifact;
+//! - a *rebuild-set* bit says which primitives are built again
+//!   ([`ChangeSet::CONTENT`], [`ChangeSet::RECLASSIFIED`],
+//!   [`ChangeSet::BAKED_OPACITY`]);
+//! - an *output* bit goes into what the delta reports
+//!   ([`ChangeSet::CLIP`]);
+//! - a *stage* bit is not about a record but about what a later stage of
+//!   the delta found ([`ChangeSet::STAGES`]).
+//!
+//! The rows say when an artifact is *dropped*. Two things beside them void
+//! projection tables and are not in the table: the placement and attribute
+//! epochs in the tables' key ([`reads::PLACEMENT_EPOCH`],
+//! [`reads::ATTRIBUTE_EPOCH`]). Every change that advances either also
+//! meets the tables' row today, so the audit that holds kept tables against
+//! a fresh build cannot see a condition missing from the row while the
+//! epoch covers for it: what a record hands down
+//! ([`ChangeSet::HANDS_DOWN`]), where it stands ([`ChangeSet::PLACEMENT`]),
+//! and a presentation that moves what is inherited, which advances the
+//! attribute epoch beside dropping the tables.
+//!
+//! The fact groups read a record through [`Read`] and nothing else, and what
+//! the scene holds beside the pair through [`Context`], which answers by
+//! name and hands no record out. What the two expose is the list of what a
+//! delta's classification may depend on; a judgement that needs another
+//! field of a record's style needs a read added there first.
 //!
 //! Four of the reads are wider than a field, each because the comparison it
 //! stands for in `apply_delta` was: [`Read::same_style_but_opacity`] and
@@ -29,11 +47,8 @@
 //! reads sets a bit once more than it had to; none of them can leave a bit
 //! unset that a narrower read would set.
 //!
-//! Three judgements depend on what the scene holds beside the two records
-//! ([`Context`]): whether a sticky box is bound under the node, whether the
-//! node paints anything, and whether a motion composes it as a group. And a
-//! few bits are not about a record at all but about what a later stage of the
-//! delta found ([`ChangeSet::STAGES`]).
+//! For one stage the comparisons the delta decided by before stay beside
+//! the table as its shadow, in debug builds ([`super::old_chain`]).
 
 use super::*;
 
@@ -58,7 +73,7 @@ bits! {
     /// What places and projects the record's own primitives.
     OWN_PROJECTION = 1;
     /// What the record hands whatever it holds, whether or not it holds
-    /// anything.
+    /// anything. In no row: it is read through [`Self::HANDS_DOWN`].
     HANDED = 2;
     /// The record holds something, and what that inherits changed: its own
     /// projection or what it hands down.
@@ -66,7 +81,8 @@ bits! {
     /// As [`Self::HANDS_DOWN`], and the change is one that moves a
     /// descendant's projected transform, so its culling bounds.
     HANDS_DOWN_TRANSFORM = 4;
-    /// What the record's clip chain is made from.
+    /// Output bit: what the record's clip chain is made from, which is
+    /// what puts it in [`SceneDelta::clips`]. In no row.
     CLIP = 5;
     /// Whether the record clips at all.
     CLIP_PRESENCE = 6;
@@ -74,8 +90,9 @@ bits! {
     HIERARCHY = 7;
     /// What the record puts into the paint-order keys under it.
     STACKING = 8;
-    /// Which branch the record's children hang from, or whether it bounds
-    /// their stacking.
+    /// Rebuild-set bit: which branch the record's children hang from, or
+    /// whether it bounds their stacking. What hangs under it is built
+    /// again. In no row.
     RECLASSIFIED = 9;
     /// Whether the record may be composed as a group.
     GROUP_CANDIDACY = 10;
@@ -88,15 +105,17 @@ bits! {
     STICKY_GEOMETRY = 13;
     /// The record's scroll offset.
     SCROLL = 14;
-    /// What the record's descendants bake into their primitives: the
-    /// opacity it hands them, the branch they hang from.
+    /// Rebuild-set bit: what the record's descendants bake into their
+    /// primitives, the opacity it hands them and the branch they hang
+    /// from. They are built again. In no row.
     BAKED_OPACITY = 15;
     /// Whether the record has a painter.
     PAINTER_PRESENCE = 16;
     /// What the projection tables hold of the record beside its place: its
     /// opacity, its layers, what kinds of primitive it owns.
     PROJECTED = 17;
-    /// What the record paints.
+    /// Rebuild-set bit: what the record paints. Its primitives are built
+    /// again. In no row: a rebuild says what it changed by the stage bits.
     CONTENT = 18;
     /// The scene did not hold the record.
     ADDED = 19;
@@ -107,9 +126,14 @@ bits! {
     /// Stage: a rebuild changed which primitives there are.
     PRIMITIVE_STRUCTURE = 22;
     /// Stage: a rebuild changed how many primitives a clipping box owns.
+    /// The delta dropped the projection tables for it before the table
+    /// did, and the row keeps it; whether the tables need it is not
+    /// verified.
     CLIP_PRIMITIVES = 23;
     /// Stage: a box scrolled under a projection, where no offset moves the
-    /// bounds of what it holds.
+    /// bounds of what it holds. The culling index is dropped where this is
+    /// found, ahead of the other rows: the damage of what the box holds is
+    /// read after it, and reads that there is no index.
     SCROLL_PROJECTIVE = 24;
     /// Stage: a primitive was built again.
     REBUILT = 25;
@@ -119,6 +143,7 @@ impl ChangeSet {
     pub(super) const EMPTY: Self = Self(0);
 
     /// The bits a stage of the delta reports, rather than a pair of records.
+    #[cfg(debug_assertions)]
     pub(super) const STAGES: Self = Self::PRIMITIVE_STRUCTURE
         .or(Self::CLIP_PRIMITIVES)
         .or(Self::SCROLL_PROJECTIVE)
@@ -136,6 +161,7 @@ impl ChangeSet {
         self.0 |= bits.0;
     }
 
+    #[inline]
     fn when(&mut self, bit: Self, changed: bool) {
         if changed {
             self.insert(bit);
@@ -168,9 +194,10 @@ impl std::fmt::Debug for ChangeSet {
 /// means the artifact the scene held before it is not the one it would build
 /// after it.
 ///
-/// A set names the changes that *drop* the artifact. The culling index is
-/// also patched in place by a delta that keeps it, and how is not said here.
-/// Nor is the presentation epoch: what advances it tells a painter to draw
+/// A set names the changes that *drop* the artifact, and the delta drops it
+/// exactly if the set meets what it changed. The culling index is also
+/// patched in place by a delta that keeps it, and how is not said here. Nor
+/// is the presentation epoch: what advances it tells a painter to draw
 /// again, and voids nothing a delta holds.
 pub(super) mod reads {
     use super::ChangeSet as C;
@@ -179,9 +206,12 @@ pub(super) mod reads {
     pub(in super::super) const NODE_ORDER: C = C::HIERARCHY.or(C::ADDED).or(C::REMOVED);
     /// The primitives sorted again as a whole.
     pub(in super::super) const PAINT_ORDER: C = NODE_ORDER.or(C::STACKING);
-    /// The placement epoch.
+    /// The placement epoch, which is in the key of the projection tables.
     pub(in super::super) const PLACEMENT_EPOCH: C = C::PLACEMENT.or(C::MOVED).or(C::REMOVED);
-    /// The attribute epoch.
+    /// The attribute epoch, which is in the key of the projection tables.
+    /// The delta advances it where it finds each of these, and this row
+    /// is what a debug build holds that against.
+    #[cfg(debug_assertions)]
     pub(in super::super) const ATTRIBUTE_EPOCH: C = C::HANDS_DOWN.or(C::MOVED).or(C::SCROLL);
     /// The extended-colour answer.
     pub(in super::super) const EXTENDED_COLOR: C = C::REBUILT.or(C::REMOVED);
@@ -206,17 +236,6 @@ pub(super) mod reads {
         .or(C::CLIP_PRIMITIVES);
 }
 
-/// What the scene holds beside the two records, asked once for the node.
-pub(super) struct Context<'a> {
-    pub(super) nodes: Nodes<'a>,
-    /// A sticky box at or under the node is bound to it.
-    pub(super) sticky_dependents: bool,
-    /// The node owns no primitive.
-    pub(super) paints_nothing: bool,
-    /// A motion composes the node as a group.
-    pub(super) group_motion: bool,
-}
-
 mod read {
     use super::super::*;
 
@@ -228,16 +247,34 @@ mod read {
         node: &'a KeptNode,
     }
 
-    /// The records the scene holds beside the pair, as a fact group may
-    /// ask of them: by the reads that take it, never a record.
-    #[derive(Clone, Copy)]
-    pub(in super::super) struct Nodes<'a> {
-        nodes: &'a SceneNodes,
+    /// What the scene holds beside the two records, as a fact group may ask
+    /// of it: by these names, never a record. Each is asked when a fact
+    /// group gets to it.
+    pub(in super::super) struct Context<'a> {
+        scene: &'a UiScene,
+        id: StableNodeId,
     }
 
-    impl<'a> Nodes<'a> {
-        pub(in super::super) fn of(nodes: &'a SceneNodes) -> Self {
-            Self { nodes }
+    impl<'a> Context<'a> {
+        /// Of the scene as it holds the record `id` is replacing.
+        pub(in super::super) fn of(scene: &'a UiScene, id: StableNodeId) -> Self {
+            Self { scene, id }
+        }
+
+        /// A sticky box at or under the node is bound to it.
+        pub(in super::super) fn sticky_dependents(&self) -> bool {
+            self.scene.sticky_nodes.has_dependents(self.id)
+        }
+
+        /// The node owns no primitive.
+        pub(in super::super) fn paints_nothing(&self) -> bool {
+            self.scene.node_primitive_count(self.id) == 0
+        }
+
+        /// A motion composes the node as a group.
+        pub(in super::super) fn group_motion(&self) -> bool {
+            self.scene.nodes.opacity_motion.contains(&self.id)
+                || self.scene.nodes.filter_motion.contains(&self.id)
         }
     }
 
@@ -258,7 +295,8 @@ mod read {
             self.node.parent
         }
 
-        pub(in super::super) fn children(self) -> &'a [StableNodeId] {
+        /// The children, held so that the same list is the same at once.
+        pub(in super::super) fn children(self) -> impl PartialEq + 'a {
             &self.node.children
         }
 
@@ -439,8 +477,8 @@ mod read {
 
         /// The opacity the record multiplies into what it holds, which is
         /// none while the scene composes it as a group.
-        pub(in super::super) fn handed_opacity(self, nodes: Nodes<'_>) -> u32 {
-            inherited_opacity(nodes.nodes, self.node).to_bits()
+        pub(in super::super) fn handed_opacity(self, context: &Context<'_>) -> u32 {
+            inherited_opacity(&context.scene.nodes, self.node).to_bits()
         }
 
         /// What of the record's paint style is in a paint-order key.
@@ -516,7 +554,7 @@ mod read {
     }
 }
 
-pub(super) use read::{Nodes, Read};
+pub(super) use read::{Context, Read};
 
 impl ChangeSet {
     /// A record the scene did not hold.
@@ -535,139 +573,150 @@ impl ChangeSet {
 
     /// What differs between the record the scene holds and the one
     /// replacing it, fact group by fact group.
+    ///
+    /// What several groups read is compared once, first; each group is then
+    /// the comparisons it reads, and a comparison only one group reads is
+    /// made where that group gets to it.
     pub(super) fn between<'a>(old: Read<'a>, new: Read<'a>, context: &Context<'_>) -> Self {
+        use SceneTraits as T;
         let mut set = Self::EMPTY;
-        let on_page = |read: Read<'_>| read.has(SceneTraits::ON_PAGE);
-        let splits = |read: Read<'_>| read.has(SceneTraits::SPLITS_CHILDREN);
+        let parent = old.parent() != new.parent();
+        let children = old.children() != new.children();
+        let layout = old.layout() != new.layout();
+        let position = old.position() != new.position();
+        let clip_link = old.clip_link() != new.clip_link();
+        let scroll = old.scroll_offset() != new.scroll_offset();
+        let visual = old.visual_parents() != new.visual_parents();
+        let splits = old.has(T::SPLITS_CHILDREN) != new.has(T::SPLITS_CHILDREN);
+        let on_page = (old.has(T::ON_PAGE), new.has(T::ON_PAGE));
+        let paged = on_page.0 != on_page.1;
+        let unclipped = old.has(T::DROPS_PARENT_CLIP) != new.has(T::DROPS_PARENT_CLIP);
+        let focused = old.focused() != new.focused();
+        let z_index = old.z_index() != new.z_index();
+        let painter = old.has_painter() != new.has_painter();
+        let style = !old.same_style_but_opacity(new);
+        let component_clip = old.component_clip() != new.component_clip();
+        let fades = (old.edge_fade(), new.edge_fade());
+        let sticky_dependents = context.sticky_dependents();
 
         set.when(
             Self::PLACEMENT,
-            (old.parent(), old.children(), old.layout())
-                != (new.parent(), new.children(), new.layout())
-                || old.local_frame() != new.local_frame()
-                || old.scroll_offset() != new.scroll_offset(),
+            parent || children || layout || scroll || old.local_frame() != new.local_frame(),
         );
-        set.when(
-            Self::HIERARCHY,
-            (
-                old.parent(),
-                old.children(),
-                old.position(),
-                old.clip_link(),
-            ) != (
-                new.parent(),
-                new.children(),
-                new.position(),
-                new.clip_link(),
-            ),
-        );
+        set.when(Self::HIERARCHY, parent || children || position || clip_link);
         set.when(
             Self::STICKY_BINDING,
-            (old.parent(), old.position()) != (new.parent(), new.position())
-                || old.overflow() != new.overflow(),
+            parent || position || old.overflow() != new.overflow(),
         );
-        let sticky_geometry = context.sticky_dependents && old.sticky_boxes() != new.sticky_boxes();
+        let sticky_geometry = sticky_dependents && old.sticky_boxes() != new.sticky_boxes();
         set.when(Self::STICKY_GEOMETRY, sticky_geometry);
-        set.when(Self::SCROLL, old.scroll_offset() != new.scroll_offset());
+        set.when(Self::SCROLL, scroll);
 
         // A sticky box is placed by its edges and by what they resolve
         // against; what is bound under a box, by what that box resolves
         // them against.
         let sticky_self = old.is_sticky() || new.is_sticky();
-        let sticky_context = old.sticky_context() != new.sticky_context();
-        let sticky_style = (sticky_self
-            && (sticky_context || old.sticky_edges() != new.sticky_edges()))
-            || (context.sticky_dependents && sticky_context);
+        let sticky_style = (sticky_self || sticky_dependents) && {
+            let sticky_context = old.sticky_context() != new.sticky_context();
+            (sticky_self && (sticky_context || old.sticky_edges() != new.sticky_edges()))
+                || (sticky_dependents && sticky_context)
+        };
         let own_projection = sticky_geometry
             || sticky_style
-            || (old.parent(), old.clip_link(), old.layout(), old.position())
-                != (new.parent(), new.clip_link(), new.layout(), new.position())
+            || parent
+            || clip_link
+            || layout
+            || position
+            || visual
+            || splits
+            || paged
             || old.transforms() != new.transforms()
-            || old.content_box_turn() != new.content_box_turn()
-            || old.visual_parents() != new.visual_parents()
-            || (splits(old), on_page(old)) != (splits(new), on_page(new));
+            || old.content_box_turn() != new.content_box_turn();
         set.when(Self::OWN_PROJECTION, own_projection);
 
-        let handed = old.layout() != new.layout()
-            || !old.same_style_but_opacity(new)
-            || old.component_clip() != new.component_clip()
-            || old.visual_parents() != new.visual_parents()
-            || splits(old) != splits(new);
+        let handed = layout || style || component_clip || visual || splits;
         set.when(Self::HANDED, handed);
         let hands_down = (old.holds() || new.holds()) && (own_projection || handed);
         set.when(Self::HANDS_DOWN, hands_down);
-        // What a descendant's projected transform is built from: where the
-        // chain starts, whether it closes a 3D context, the box under a
-        // perspective, where a sticky box is put, and the transform itself.
-        let transform_handed = (old.parent(), old.position()) != (new.parent(), new.position())
-            || old.perspective() != new.perspective()
-            || (old.has_perspective().then(|| old.layout())
-                != new.has_perspective().then(|| new.layout()))
-            || (new.is_sticky()
-                && (old.sticky_edges() != new.sticky_edges()
-                    || old.sticky_writing() != new.sticky_writing()))
-            || old.scene_transforms() != new.scene_transforms();
+        // What a descendant's projected transform is built from, which is
+        // the only way one record's change reaches another's culling
+        // bounds: where the chain starts, whether it closes a 3D context,
+        // the box under a perspective, where a sticky box is put, and the
+        // transform itself. Everything else a style carries still hands
+        // down, because the clip chain paint reads is wider than this; it
+        // does not move a bound. Where the record stands is not part of it
+        // either: what it holds is drawn at its own origin, and a box that
+        // moved carries the bounds under it along.
         set.when(
             Self::HANDS_DOWN_TRANSFORM,
             hands_down
                 && (sticky_geometry
-                    || (context.sticky_dependents && own_projection)
-                    || transform_handed),
+                    || (sticky_dependents && own_projection)
+                    || parent
+                    || position
+                    || old.perspective() != new.perspective()
+                    || (old.has_perspective().then(|| old.layout())
+                        != new.has_perspective().then(|| new.layout()))
+                    || (new.is_sticky()
+                        && (old.sticky_edges() != new.sticky_edges()
+                            || old.sticky_writing() != new.sticky_writing()))
+                    || old.scene_transforms() != new.scene_transforms()),
         );
 
         set.when(
             Self::CLIP,
-            (old.parent(), old.clip_link(), old.layout(), old.focused())
-                != (new.parent(), new.clip_link(), new.layout(), new.focused())
-                || !old.same_style_but_opacity(new)
-                || old.component_clip() != new.component_clip()
-                || on_page(old) != on_page(new)
-                || old.has(SceneTraits::DROPS_PARENT_CLIP)
-                    != new.has(SceneTraits::DROPS_PARENT_CLIP),
+            parent
+                || clip_link
+                || layout
+                || focused
+                || style
+                || component_clip
+                || paged
+                || unclipped,
         );
         set.when(Self::CLIP_PRESENCE, old.own_clip() != new.own_clip());
 
+        // A record's z_index and whether it opens a group are in the
+        // paint-order key of everything under it, none of which has to be
+        // extracted with it. The value of its opacity is not: only whether
+        // it is translucent at all, so a fade re-sorts nothing.
         set.when(
             Self::STACKING,
-            (old.z_index(), old.translucent(), old.has_painter())
-                != (new.z_index(), new.translucent(), new.has_painter())
-                || old.paint_order() != new.paint_order()
-                || (old.scrollbar_chrome(), old.edge_fade())
-                    != (new.scrollbar_chrome(), new.edge_fade())
-                || old.visual_parents() != new.visual_parents(),
+            z_index
+                || painter
+                || visual
+                || fades.0 != fades.1
+                || old.translucent() != new.translucent()
+                || old.scrollbar_chrome() != new.scrollbar_chrome()
+                || old.paint_order() != new.paint_order(),
         );
         set.when(
             Self::RECLASSIFIED,
-            (splits(old), old.has(SceneTraits::STACKING_BOUNDARY))
-                != (splits(new), new.has(SceneTraits::STACKING_BOUNDARY)),
+            splits || old.has(T::STACKING_BOUNDARY) != new.has(T::STACKING_BOUNDARY),
         );
         set.when(
             Self::BAKED_OPACITY,
-            old.handed_opacity(context.nodes) != new.handed_opacity(context.nodes)
-                || old.visual_parents() != new.visual_parents(),
+            visual || old.handed_opacity(context) != new.handed_opacity(context),
         );
-        set.when(
-            Self::PAINTER_PRESENCE,
-            old.has_painter() != new.has_painter(),
-        );
+        set.when(Self::PAINTER_PRESENCE, painter);
 
         let candidates = (old.group_candidate(), new.group_candidate());
         set.when(Self::GROUP_CANDIDACY, candidates.0 != candidates.1);
         set.when(
             Self::GROUP_STYLE,
-            (candidates.0 || candidates.1 || context.group_motion)
+            (candidates.0 || candidates.1 || context.group_motion())
                 && old.group_style() != new.group_style(),
         );
         set.when(
             Self::PROJECTED,
-            (old.opacity_bits(), old.focused(), old.z_index(), old.owns())
-                != (new.opacity_bits(), new.focused(), new.z_index(), new.owns())
+            focused
+                || z_index
+                || paged
+                || unclipped
+                || old.opacity_bits() != new.opacity_bits()
+                || old.owns() != new.owns()
                 || old.layers() != new.layers()
-                || on_page(old) != on_page(new)
-                || old.has(SceneTraits::DROPS_PARENT_CLIP)
-                    != new.has(SceneTraits::DROPS_PARENT_CLIP)
-                || ((old.edge_fade() || new.edge_fade())
-                    && old.scroll_metrics() != new.scroll_metrics()),
+                || ((fades.0 || fades.1) && old.scroll_metrics() != new.scroll_metrics()),
         );
 
         // A record that only moved paints what it painted: its primitives
@@ -675,13 +724,11 @@ impl ChangeSet {
         // the result that publishes it is another. One that paints nothing
         // has nothing to build again whichever result moved it.
         let size = |read: Read<'_>| [read.layout().width, read.layout().height].map(f32::to_bits);
-        let moved_only =
-            old.layout() != new.layout() && size(old) == size(new) && new.same_but_placement(old);
-        let kept_as_moved =
-            moved_only && !on_page(old) && !on_page(new) && old.result() == new.result();
+        let moved_only = layout && size(old) == size(new) && new.same_but_placement(old);
+        let kept_as_moved = moved_only && !on_page.0 && !on_page.1 && old.result() == new.result();
         set.when(
             Self::CONTENT,
-            !kept_as_moved && !(context.paints_nothing && moved_only),
+            !kept_as_moved && !(moved_only && context.paints_nothing()),
         );
         set
     }
@@ -716,67 +763,14 @@ fn say(said: impl FnOnce(&mut Said)) {
     }
 }
 
-/// One record's [`ChangeSet`], held against the comparisons `apply_delta`
-/// makes of the same pair.
-pub(super) struct Shadow {
-    id: StableNodeId,
-    pub(super) set: ChangeSet,
-    added: bool,
+/// A delta gave the record of `id` `set`.
+#[cfg(test)]
+pub(super) fn said_of(id: StableNodeId, set: ChangeSet) {
+    say(|said| said.records.push((id, set)));
 }
 
-impl Shadow {
-    pub(super) fn of(old: Option<&KeptNode>, new: &KeptNode, context: &Context<'_>) -> Self {
-        let set = old.map_or_else(
-            || ChangeSet::added(Read::of(new)),
-            |old| ChangeSet::between(Read::of(old), Read::of(new), context),
-        );
-        assert!(
-            !set.intersects(ChangeSet::STAGES),
-            "a pair of records says nothing of what a stage finds"
-        );
-        #[cfg(test)]
-        say(|said| said.records.push((new.id, set)));
-        Self {
-            id: new.id,
-            set,
-            added: old.is_none(),
-        }
-    }
-
-    /// `apply_delta` decided `decided` where the table says `bit`.
-    #[track_caller]
-    pub(super) fn agrees(&self, bit: ChangeSet, decided: bool) {
-        assert_eq!(
-            self.set.intersects(bit),
-            decided,
-            "{:?}{}: the delta decided {decided} where the change set says {bit:?} of {:?}",
-            self.id,
-            if self.added { " (added)" } else { "" },
-            self.set,
-        );
-    }
-}
-
-/// Everything a delta changed, held against what it did to each derived
-/// artifact.
-#[derive(Default)]
-pub(super) struct Seen(pub(super) ChangeSet);
-
-impl Seen {
-    /// The delta is over: what it saw is what it said.
-    pub(super) fn said(&self) {
-        #[cfg(test)]
-        say(|said| said.seen.insert(self.0));
-    }
-
-    /// The delta voided `artifact`, or advanced it, exactly if `voided`.
-    #[track_caller]
-    pub(super) fn voids(&self, artifact: &str, reads: ChangeSet, voided: bool) {
-        assert_eq!(
-            self.0.intersects(reads),
-            voided,
-            "the delta decided {voided} for {artifact}, which reads {reads:?}, having changed {:?}",
-            self.0,
-        );
-    }
+/// A delta is over, having seen `seen`.
+#[cfg(test)]
+pub(super) fn said(seen: ChangeSet) {
+    say(|said| said.seen.insert(seen));
 }

@@ -123,7 +123,9 @@ impl SceneTraits {
     }
 
     /// Whether `old` and `new` -- the record a delta holds and the one
-    /// replacing it -- differ in `bit`.
+    /// replacing it -- differ in `bit`: how the old chain of a delta reads
+    /// a pair ([`super::old_chain`]).
+    #[cfg(debug_assertions)]
     #[inline]
     pub(super) fn differ(old: &KeptNode, new: &KeptNode, bit: Self) -> bool {
         Self::has(old, bit) != Self::has(new, bit)
@@ -211,7 +213,9 @@ impl KeptNode {
         self.traits
     }
 
-    /// The record and its classification, to hand on together.
+    /// The record and its classification, to hand on together: read by
+    /// the old chain of a delta alone ([`super::old_chain`]).
+    #[cfg(debug_assertions)]
     #[inline]
     pub(super) fn classified(&self) -> Classified<'_> {
         Classified {

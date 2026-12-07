@@ -42,7 +42,6 @@ use crate::{
 
 mod ancestors;
 mod audit;
-#[cfg(debug_assertions)]
 mod change;
 mod component_text;
 mod damage;
@@ -53,6 +52,8 @@ mod derived_counts;
 mod geometry;
 mod groups;
 mod kinds;
+#[cfg(debug_assertions)]
+mod old_chain;
 mod paint_order;
 mod presentation;
 mod retained;
