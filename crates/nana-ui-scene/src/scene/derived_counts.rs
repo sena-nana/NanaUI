@@ -945,15 +945,15 @@ mod tests {
         ]);
     }
 
-    /// The one way these artifacts are voided with nothing set aside: a
-    /// reveal of glyphs reaches its end, which moves the presentation epoch
+    /// A reveal of glyphs that reaches its end moves the presentation epoch
     /// (so a painter draws the finished frame) from a presentation that
-    /// never takes the artifacts. The tables the scene holds are then of
-    /// another epoch. A read finds them void and builds over them; a host
-    /// that flushes again without reading hands them, void, to the next
-    /// delta.
+    /// never takes the artifacts. That epoch is not in the key of the
+    /// projection tables, so the tables the scene holds stay the ones a
+    /// read finds, whether or not the host reads on that frame, and the
+    /// next delta is handed them whole. Before the key lost that epoch
+    /// this was the one way the tables were voided with nothing set aside.
     #[test]
-    fn a_reveal_that_ends_voids_the_projection_tables_by_their_key_alone() {
+    fn a_reveal_that_ends_leaves_the_projection_tables_whole() {
         use nana_text::NativeTextEngine;
         use nana_text::font::{
             FaceDescriptor, FallbackPolicy, FontSystem, GenericFamily, font_blob,
@@ -1025,7 +1025,7 @@ mod tests {
                 ended.lazy_projection,
                 LazyProjection {
                     from_nothing: 0,
-                    over_void: u64::from(read_the_end),
+                    over_void: 0,
                 }
             );
 
@@ -1041,8 +1041,8 @@ mod tests {
             runtime.context_mut().commit_mutations(queue).unwrap();
             runtime.flush(viewport, &mut shaper).unwrap();
             let edited = take().delta.projection;
-            assert_eq!(edited.void_at_entry, u64::from(!read_the_end));
-            assert_eq!(edited.dropped, u64::from(read_the_end));
+            assert_eq!(edited.void_at_entry, 0);
+            assert_eq!(edited.dropped, 1);
             assert_eq!(edited.voided_by_epoch, 0);
         }
     }

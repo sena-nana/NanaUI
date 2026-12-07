@@ -830,6 +830,14 @@ impl UiScene {
             // Opacity-only compositor frames keep the visibility index hot;
             // projection or topology changes re-derive its retained bounds.
             if let Some(mut visibility) = carried.visibility.take() {
+                // Dropped by hand, beside whatever the key says. Whether
+                // every frame that reaches here needs the tables built
+                // again has not been verified. One that refreshes bounds
+                // because a layer moved has advanced the attribute epoch
+                // above, which voids them anyway, so the audit of kept
+                // tables cannot tell while this line stands; one that
+                // comes only because a delta left the compositor's
+                // projection dirty has not.
                 carried.projection = None;
                 self.store_derived(carried);
                 Arc::make_mut(&mut visibility).refresh_bounds(self);
@@ -4050,7 +4058,6 @@ mod tests {
         let vis = scene.derived_visibility().expect("visibility retained");
         let proj = scene.derived_projection();
         assert_eq!(proj.key.attribute_epoch, scene.epochs.attribute);
-        assert_eq!(proj.key.presentation_epoch, scene.epochs.presentation);
         assert_eq!(
             vis.visible(crate::SceneRect {
                 x: 0.0,

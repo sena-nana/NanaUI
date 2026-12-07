@@ -4,7 +4,9 @@
 //! one `Arc<SceneDerived>` guarded by a single mutex. Projection tables are
 //! populated in one iterative pre-order pass over the node tree (safe up to
 //! `MAX_TREE_DEPTH` on small thread stacks) and keyed by
-//! `(placement_epoch, attribute_epoch, presentation_epoch)`.
+//! `(placement_epoch, attribute_epoch)`. The presentation epoch is not in
+//! the key: what advances it alone tells a painter to draw again and
+//! changes nothing the tables read.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -32,7 +34,6 @@ impl SceneEpochs {
         SceneDerivedKey {
             placement_epoch: self.placement,
             attribute_epoch: self.attribute,
-            presentation_epoch: self.presentation,
         }
     }
 }
@@ -42,7 +43,6 @@ impl SceneEpochs {
 pub(super) struct SceneDerivedKey {
     pub(super) placement_epoch: u64,
     pub(super) attribute_epoch: u64,
-    pub(super) presentation_epoch: u64,
 }
 
 #[derive(Debug, Clone, Copy, Default)]
