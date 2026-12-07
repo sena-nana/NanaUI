@@ -623,10 +623,9 @@ struct PathSlot {
 /// Separate from the stroke instances, but drawn with the same globals and
 /// clip palette.
 pub(super) struct PathBuffers {
-    gradients: ManagedBuffer,
-    gradient_capacity: usize,
-    pending_gradients: Vec<GpuGradient>,
-    uploaded_gradients: Vec<GpuGradient>,
+    /// The gradient table. Keeps the shrink window it shares with
+    /// `instances`.
+    gradients: RetainedBuffer<GpuGradient>,
     /// Gradients already queued this frame, by the resolved gradient they
     /// came from: a mesh repainted every frame shares one.
     gradient_intern: HashMap<usize, u32>,
@@ -649,12 +648,8 @@ pub(super) struct PathBuffers {
     unwritten: Vec<u64>,
     /// Every slot must be written again: the arena was compacted or replaced.
     rewrite: bool,
-    instances: ManagedBuffer,
-    instance_capacity: usize,
-    pending_instances: Vec<GpuPathInstance>,
-    uploaded_instances: Vec<GpuPathInstance>,
+    instances: RetainedBuffer<GpuPathInstance>,
     arena_shrink: IdleDecay,
-    buffer_shrink: IdleDecay,
     scratch_vertices: Vec<GpuPathVertex>,
     scratch_indices: Vec<u32>,
     /// [`MeshPipeline::transform_paths_on_cpu`]: this frame's moved copies.
@@ -665,10 +660,12 @@ pub(super) struct PathBuffers {
 impl PathBuffers {
     fn new(device: &wgpu::Device) -> Self {
         Self {
-            gradients: PATH_GRADIENTS.create(device, INITIAL_GRADIENTS),
-            gradient_capacity: INITIAL_GRADIENTS,
-            pending_gradients: Vec::new(),
-            uploaded_gradients: Vec::new(),
+            gradients: RetainedBuffer::new(
+                device,
+                PATH_GRADIENTS,
+                PATH_GRADIENT_CAPACITY,
+                Realloc::Recorded,
+            ),
             gradient_intern: HashMap::new(),
             vertices: PATH_VERTICES.create(device, INITIAL_PATH_VERTICES),
             vertex_capacity: INITIAL_PATH_VERTICES,
@@ -685,12 +682,13 @@ impl PathBuffers {
             frame: 0,
             unwritten: Vec::new(),
             rewrite: false,
-            instances: PATH_INSTANCES.create(device, INITIAL_PATH_INSTANCES),
-            instance_capacity: INITIAL_PATH_INSTANCES,
-            pending_instances: Vec::new(),
-            uploaded_instances: Vec::new(),
+            instances: RetainedBuffer::new(
+                device,
+                PATH_INSTANCES,
+                PATH_INSTANCE_CAPACITY,
+                Realloc::Recorded,
+            ),
             arena_shrink: IdleDecay::default(),
-            buffer_shrink: IdleDecay::default(),
             scratch_vertices: Vec::new(),
             scratch_indices: Vec::new(),
             #[cfg(test)]
@@ -722,9 +720,9 @@ impl PathBuffers {
         if let Some(kept) = self.cpu_transformed.as_mut() {
             kept.clear();
         }
-        self.pending_gradients.clear();
+        self.gradients.begin_frame();
         self.gradient_intern.clear();
-        self.pending_instances.clear();
+        self.instances.begin_frame();
         self.frame += 1;
         let frame = self.frame;
         let over_budget = self.live_bytes() > PATH_ARENA_BUDGET;
@@ -879,13 +877,12 @@ impl PathBuffers {
     /// Queue `instance`, sharing the last one when it is the same draw state:
     /// the meshes of one node then draw as one.
     fn instance(&mut self, instance: GpuPathInstance) -> u32 {
-        if let Some(last) = self.pending_instances.last()
+        if let Some(last) = self.instances.pending().last()
             && last.same(&instance)
         {
-            return self.pending_instances.len() as u32 - 1;
+            return self.instances.len() as u32 - 1;
         }
-        self.pending_instances.push(instance);
-        self.pending_instances.len() as u32 - 1
+        self.instances.push(instance)
     }
 
     /// Returns whether the gradient buffer was replaced, which invalidates
@@ -896,68 +893,19 @@ impl PathBuffers {
         queue: &wgpu::Queue,
         gpu_work: Option<&crate::gpu_work::GpuWorkSink>,
     ) -> bool {
-        let mut rebind = false;
-        let (gradients, instances) = (self.pending_gradients.len(), self.pending_instances.len());
-        let shrink_buffers = self.buffer_shrink.tick_while(
-            PATH_GRADIENT_CAPACITY.oversized(self.gradient_capacity, gradients)
-                || PATH_INSTANCE_CAPACITY.oversized(self.instance_capacity, instances),
-        );
+        let (gradients, instances) = (self.gradients.len(), self.instances.len());
+        let shrink_buffers = self.gradients.tick_shrink(self.instances.oversized());
         let resize = Resize::shrink_oversized_if(shrink_buffers);
-        if let Some(capacity) =
-            PATH_GRADIENT_CAPACITY.plan(self.gradient_capacity, gradients, resize)
-        {
-            self.uploaded_gradients.clear();
-            self.gradient_capacity = capacity;
-            PATH_GRADIENTS.replace(
-                device,
-                gpu_work,
-                &mut self.gradients,
-                capacity,
-                Realloc::Recorded,
-            );
-            if shrink_buffers {
-                self.pending_gradients.shrink_to(self.gradient_capacity);
-                self.uploaded_gradients.shrink_to(self.gradient_capacity);
-            }
-            rebind = true;
-        }
-        if self.pending_gradients != self.uploaded_gradients {
-            super::buffer_upload::upload_changed_with_work(
-                queue,
-                &self.gradients,
-                bytemuck::cast_slice(&self.uploaded_gradients),
-                bytemuck::cast_slice(&self.pending_gradients),
-                gpu_work,
-            );
-            self.uploaded_gradients.clone_from(&self.pending_gradients);
+        let rebind = self.gradients.resize(device, gpu_work, gradients, resize);
+        // Each table by its rows' own equality, as it always was: a zero
+        // that changed sign is not sent.
+        if self.gradients.pending() != self.gradients.uploaded() {
+            self.gradients.upload(queue, gpu_work);
         }
         self.upload_arena(device, queue, gpu_work);
-        if let Some(capacity) =
-            PATH_INSTANCE_CAPACITY.plan(self.instance_capacity, instances, resize)
-        {
-            self.uploaded_instances.clear();
-            self.instance_capacity = capacity;
-            PATH_INSTANCES.replace(
-                device,
-                gpu_work,
-                &mut self.instances,
-                capacity,
-                Realloc::Recorded,
-            );
-            if shrink_buffers {
-                self.pending_instances.shrink_to(self.instance_capacity);
-                self.uploaded_instances.shrink_to(self.instance_capacity);
-            }
-        }
-        if self.pending_instances != self.uploaded_instances {
-            super::buffer_upload::upload_changed_with_work(
-                queue,
-                &self.instances,
-                bytemuck::cast_slice(&self.uploaded_instances),
-                bytemuck::cast_slice(&self.pending_instances),
-                gpu_work,
-            );
-            self.uploaded_instances.clone_from(&self.pending_instances);
+        self.instances.resize(device, gpu_work, instances, resize);
+        if self.instances.pending() != self.instances.uploaded() {
+            self.instances.upload(queue, gpu_work);
         }
         rebind
     }
@@ -1549,7 +1497,7 @@ impl MeshPipeline {
                 &self.bind_layout,
                 uniforms.buffer(),
                 clips.buffer(),
-                &paths.gradients,
+                paths.gradients.buffer(),
             ),
             paths,
             uniforms,
@@ -1578,7 +1526,7 @@ impl MeshPipeline {
             .unwrap_or(&self.pattern_fallback_group);
         pass.set_bind_group(2, pat_group, &[]);
         pass.set_vertex_buffer(0, target.paths.vertices.slice(..));
-        pass.set_vertex_buffer(1, target.paths.instances.slice(..));
+        pass.set_vertex_buffer(1, target.paths.instances.buffer().slice(..));
         pass.set_index_buffer(target.paths.indices.slice(..), wgpu::IndexFormat::Uint32);
     }
 
@@ -1698,7 +1646,7 @@ impl MeshPipeline {
         // The stroke instances keep the shrink window the two share.
         let shrink_now = target.instances.tick_shrink(target.clips.oversized());
 
-        if target.instances.is_empty() && target.paths.pending_instances.is_empty() {
+        if target.instances.is_empty() && target.paths.instances.is_empty() {
             if shrink_now {
                 // A target drawing nothing goes back to its floors, the clip
                 // table whatever rows are still pending in it.
@@ -1713,7 +1661,7 @@ impl MeshPipeline {
                     &self.bind_layout,
                     target.uniforms.buffer(),
                     target.clips.buffer(),
-                    &target.paths.gradients,
+                    target.paths.gradients.buffer(),
                 );
             }
             // Nothing was sent, and the next frame's rows are compared with
@@ -1734,7 +1682,7 @@ impl MeshPipeline {
                     &self.bind_layout,
                     target.uniforms.buffer(),
                     target.clips.buffer(),
-                    &target.paths.gradients,
+                    target.paths.gradients.buffer(),
                 );
             }
             return;
@@ -1749,7 +1697,7 @@ impl MeshPipeline {
                 &self.bind_layout,
                 target.uniforms.buffer(),
                 target.clips.buffer(),
-                &target.paths.gradients,
+                target.paths.gradients.buffer(),
             );
         }
         target.instances.upload(queue, gpu_work);
@@ -4213,12 +4161,9 @@ impl MeshPipelineTarget {
             .into_owned();
             self.pending_patterns.insert(key.clone());
             pattern_key = Some(key);
-            self.paths.pending_gradients.push(GpuGradient::from_pattern(
-                resolved_pattern,
-                tex_w,
-                tex_h,
-            ));
-            self.paths.pending_gradients.len() as u32 - 1
+            self.paths
+                .gradients
+                .push(GpuGradient::from_pattern(resolved_pattern, tex_w, tex_h))
         } else {
             match mesh.gradient.as_ref() {
                 None => NO_GRADIENT,
@@ -4228,10 +4173,7 @@ impl MeshPipelineTarget {
                         .gradient_intern
                         .entry(Arc::as_ptr(resolved) as usize)
                         .or_insert_with(|| {
-                            paths
-                                .pending_gradients
-                                .push(GpuGradient::from_resolved(resolved));
-                            paths.pending_gradients.len() as u32 - 1
+                            paths.gradients.push(GpuGradient::from_resolved(resolved))
                         })
                 }
             }
@@ -4248,10 +4190,7 @@ impl MeshPipelineTarget {
         let mask = node_mask
             .zip(super::clip::invert_affine(affine))
             .and_then(|(mask, to_layout)| GpuGradient::from_node_mask(mask, to_layout, origin))
-            .map_or(NO_GRADIENT, |gradient| {
-                self.paths.pending_gradients.push(gradient);
-                self.paths.pending_gradients.len() as u32 - 1
-            });
+            .map_or(NO_GRADIENT, |gradient| self.paths.gradients.push(gradient));
         #[cfg(test)]
         if let Some(kept) = self.paths.cpu_transformed.as_mut() {
             // How every frame drew paths before they were retained: each
