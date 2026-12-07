@@ -290,7 +290,16 @@ pub(crate) fn block_drawing(block: &MarkdownBlock) -> Option<MarkdownDrawing> {
 }
 
 pub(crate) fn document(blocks: &[MarkdownBlock], bounds: LayoutBox) -> MarkdownDrawing {
-    let geometry = crate::rich_text::layout_markdown(blocks, bounds);
+    document_with_options(blocks, bounds, false)
+}
+
+pub(crate) fn document_with_options(
+    blocks: &[MarkdownBlock],
+    bounds: LayoutBox,
+    code_actions: bool,
+) -> MarkdownDrawing {
+    let geometry =
+        crate::rich_text::layout_markdown_with_options(blocks, bounds, None, 0, code_actions);
     let theme = nana_ui_core::builtin_theme(nana_ui_core::ThemeAppearance::Light);
     let strings = nana_ui_core::FrameworkStrings::default();
     document_with_geometry(
@@ -303,6 +312,8 @@ pub(crate) fn document(blocks: &[MarkdownBlock], bounds: LayoutBox) -> MarkdownD
             color: &|role| theme.style_model().color(role).as_rgba_array(),
             strings: &strings,
             code_spans: &|_, _| None,
+            copy_label: "Copy",
+            preview_label: "Preview",
         },
     )
 }
@@ -317,6 +328,8 @@ pub(crate) struct MarkdownPaint<'a> {
     pub strings: &'a nana_ui_core::FrameworkStrings,
     /// Spans the code presenter gives a fence `(language, source)`.
     pub code_spans: &'a dyn Fn(&str, &str) -> Option<Arc<[crate::TextSpan]>>,
+    pub copy_label: &'a str,
+    pub preview_label: &'a str,
 }
 
 /// How a laid-out diagram becomes a recording: against the world's theme,
@@ -375,6 +388,65 @@ pub(crate) fn document_with_geometry(
                 radius: nana_ui_core::RadiusTier::Sm.resolve(metrics),
                 color: None,
             });
+            if g.copy_button.is_some() {
+                let muted = (paint.color)(nana_ui_core::SemanticColorRole::Muted);
+                let border = (paint.color)(nana_ui_core::SemanticColorRole::BorderSoft);
+                let header_bottom = g.bounds.y + crate::rich_text::CODE_HEADER_HEIGHT;
+                output.commands.push(MarkdownDrawingCommand::Line {
+                    points: vec![
+                        [g.bounds.x, header_bottom],
+                        [g.bounds.x + g.bounds.width, header_bottom],
+                    ],
+                    width: 1.0,
+                    color: Some(border),
+                });
+                let lang_text = g.language.as_deref().unwrap_or("code");
+                output.commands.push(MarkdownDrawingCommand::Text {
+                    bounds: LayoutBox {
+                        x: g.bounds.x + crate::rich_text::CODE_PANEL_PADDING_X,
+                        y: g.bounds.y + 6.0,
+                        width: (g.bounds.width - crate::rich_text::CODE_PANEL_PADDING_X * 2.0)
+                            .max(1.0),
+                        height: 16.0,
+                    },
+                    text: Arc::from(lang_text),
+                    size: 12.0,
+                    weight: 500,
+                    italic: false,
+                    line_through: false,
+                    underline: false,
+                    code: false,
+                    color: Some(muted),
+                });
+                for (btn_bounds, label) in [
+                    (g.preview_button, paint.preview_label),
+                    (g.copy_button, paint.copy_label),
+                ] {
+                    if let Some(btn) = btn_bounds {
+                        output.commands.push(MarkdownDrawingCommand::Panel {
+                            bounds: btn,
+                            radius: nana_ui_core::RadiusTier::Xs.resolve(metrics),
+                            color: None,
+                        });
+                        output.commands.push(MarkdownDrawingCommand::Text {
+                            bounds: LayoutBox {
+                                x: btn.x + 8.0,
+                                y: btn.y + 3.0,
+                                width: (btn.width - 16.0).max(1.0),
+                                height: 14.0,
+                            },
+                            text: Arc::from(label),
+                            size: 11.0,
+                            weight: 500,
+                            italic: false,
+                            line_through: false,
+                            underline: false,
+                            code: false,
+                            color: Some(muted),
+                        });
+                    }
+                }
+            }
         }
         if matches!(block, MarkdownBlock::Rule) {
             output.line(
@@ -797,6 +869,8 @@ mod tests {
                 color: &|role| theme.style_model().color(role).as_rgba_array(),
                 strings: &strings,
                 code_spans: &|_, _| None,
+                copy_label: "Copy",
+                preview_label: "Preview",
             },
         );
         let MarkdownDrawingCommand::Text { bounds: before, .. } = &drawing.commands[0] else {

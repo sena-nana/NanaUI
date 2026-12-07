@@ -93,6 +93,25 @@ impl ScrollView {
         }
     }
 
+    /// Scroll container filling its parent flex slot (`width/height: Fill`,
+    /// `flex_grow: 1`, `flex_shrink: 1`, `min_width/height: 0`, `allow_shrink: true`).
+    pub fn fill(axes: ScrollAxes) -> Self {
+        Self::new(axes).with_layout(|layout| {
+            layout.width = Some(nana_ui_core::LengthSpec::Fill);
+            layout.height = Some(nana_ui_core::LengthSpec::Fill);
+            layout.min_width = Some(nana_ui_core::LengthSpec::Px(0.0));
+            layout.min_height = Some(nana_ui_core::LengthSpec::Px(0.0));
+            layout.flex_grow = Some(1.0);
+            layout.flex_shrink = Some(1.0);
+            layout.allow_shrink = true;
+        })
+    }
+
+    /// [`Self::fill`] paired with [`Self::gutter_theme`].
+    pub fn fill_gutter(axes: ScrollAxes, gutter: impl Into<nana_ui_core::ThemeExpr>) -> Self {
+        Self::fill(axes).gutter_theme(gutter)
+    }
+
     /// Edit the layout in place (size, flex), keeping the rest of the style.
     pub fn with_layout(mut self, f: impl FnOnce(&mut nana_ui_core::LayoutStyle)) -> Self {
         f(Arc::make_mut(&mut self.style.layout));

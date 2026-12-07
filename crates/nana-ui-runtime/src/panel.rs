@@ -1,10 +1,17 @@
 //! Nonmodal surfaces use ordinary Card rendering and OverlayHost presence.
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use crate::{
-    AccessibilityRole, AccessibilityState, Card, ComponentView, InteractionState, LayoutBox,
-    LengthSpec, MutationQueue, NodeKind, NodeStyle, StableNodeId, UiWorld,
+    AccessibilityRole, AccessibilityState, AppContext, Card, ComponentView, Entity, FrameworkError,
+    InteractionState, LayoutBox, LengthSpec, MutationQueue, NodeKind, NodeStyle, PointerDragPhase,
+    PointerDragged, PositionSpec, SemanticColorRole, StableNodeId, Stack, UiWorld,
 };
+
+/// Emitted on [`Panel`] when the user drags its inner resize edge.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PanelResized {
+    pub width: f32,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum PanelEdge {
@@ -65,6 +72,9 @@ pub struct Panel {
     /// 外框类型，与 [`Card`] 相同。[`CardKind::Flat`](nana_ui_core::CardKind)
     /// 不画底色和边框，适合交给 painter 自绘或做透明外框。
     pub kind: nana_ui_core::CardKind,
+    pub edge: PanelEdge,
+    pub resize_bounds: Option<(f32, f32)>,
+    pub(crate) resize_handle: Option<StableNodeId>,
     pub close_on_escape: bool,
     pub focus_on_open: bool,
     pub style: NodeStyle,
@@ -77,10 +87,57 @@ impl Panel {
         Self {
             label: label.into(),
             kind: nana_ui_core::CardKind::Surface,
+            edge: PanelEdge::Right,
+            resize_bounds: None,
+            resize_handle: None,
             close_on_escape: true,
             focus_on_open: true,
             style,
         }
+    }
+
+    /// Elevated floating side-panel card with `BorderSoft` hairline, `RadiusTier::Lg`,
+    /// `ElevationRole::Overlay`, and `OverflowSpec::Hidden` (0 outer padding).
+    pub fn floating(label: impl Into<Arc<str>>, edge: PanelEdge) -> Self {
+        let mut style = crate::Stack::fill_column(0.0)
+            .border(SemanticColorRole::BorderSoft, nana_ui_core::HAIRLINE)
+            .radius(nana_ui_core::RadiusTier::Lg)
+            .elevation(nana_ui_core::ElevationRole::Overlay)
+            .node_style();
+        {
+            let layout = Arc::make_mut(&mut style.layout);
+            layout.z_index = Some(100);
+            layout.overflow_x = nana_ui_core::OverflowSpec::Hidden;
+            layout.overflow_y = nana_ui_core::OverflowSpec::Hidden;
+            layout.padding_top = Some(LengthSpec::Px(0.0));
+            layout.padding_right = Some(LengthSpec::Px(0.0));
+            layout.padding_bottom = Some(LengthSpec::Px(0.0));
+            layout.padding_left = Some(LengthSpec::Px(0.0));
+        }
+        Self {
+            label: label.into(),
+            kind: nana_ui_core::CardKind::Surface,
+            edge,
+            resize_bounds: None,
+            resize_handle: None,
+            close_on_escape: true,
+            focus_on_open: true,
+            style,
+        }
+    }
+
+    /// Allow resizing the panel's inner edge between `min_width` and `max_width`,
+    /// emitting [`PanelResized`] as the user drags.
+    pub fn resizable(mut self, min_width: f32, max_width: f32) -> Self {
+        let min_w = min_width.max(1.0);
+        let max_w = max_width.max(min_w);
+        self.resize_bounds = Some((min_w, max_w));
+        self
+    }
+
+    pub fn edge(mut self, edge: PanelEdge) -> Self {
+        self.edge = edge;
+        self
     }
 
     pub fn style(mut self, style: NodeStyle) -> Self {
@@ -120,6 +177,7 @@ impl Panel {
         width: f32,
         insets: PanelInsets,
     ) -> Self {
+        self.edge = edge;
         let bounds = Self::bounds(viewport, edge, width, insets);
         let layout = Arc::make_mut(&mut self.style.layout);
         layout.position = crate::PositionSpec::Absolute;
@@ -162,6 +220,11 @@ impl Panel {
 impl ComponentView for Panel {
     const TYPE_ID: Option<&'static str> = Some(crate::component_descriptors::PANEL.type_id);
 
+    const BEHAVIOR: crate::TypeBehavior<Self> = crate::TypeBehavior {
+        slot_assembler: Some(AppContext::assemble_panel),
+        ..crate::TypeBehavior::NONE
+    };
+
     fn share_layouts(
         &mut self,
         share: &mut dyn FnMut(&mut std::sync::Arc<nana_ui_core::LayoutStyle>),
@@ -197,6 +260,135 @@ impl ComponentView for Panel {
                 ..AccessibilityState::default()
             },
         );
+    }
+}
+
+impl AppContext {
+    /// Mounts or syncs the optional inner-edge resize handle on a [`Panel`].
+    pub fn assemble_panel(&mut self, panel: Entity<Panel>) -> Result<bool, FrameworkError> {
+        let panel_id = panel.stable_id();
+        let Some(document) = self.world().node(panel_id).map(|node| node.document) else {
+            return Err(FrameworkError::MissingView(panel_id));
+        };
+        let (edge, resize_bounds, existing_handle) =
+            self.read(panel, |p| (p.edge, p.resize_bounds, p.resize_handle))?;
+        let Some(_) = resize_bounds else {
+            if let Some(handle_id) = existing_handle
+                && self.world().contains(handle_id)
+            {
+                let mut mutations = MutationQueue::new();
+                mutations.park_subtree(handle_id);
+                self.commit_mutations(mutations)?;
+                self.update_component(panel, |p, _| p.resize_handle = None)?;
+                return Ok(true);
+            }
+            return Ok(false);
+        };
+
+        let handle_stack = Stack::column(0.0).hittable().with_layout(|layout| {
+            layout.position = PositionSpec::Absolute;
+            layout.offset_top = Some(LengthSpec::Px(0.0));
+            layout.offset_bottom = Some(LengthSpec::Px(0.0));
+            layout.width = Some(LengthSpec::Px(6.0));
+            layout.z_index = Some(20);
+            layout.cursor = Some(nana_ui_core::CursorSpec::EwResize);
+            match edge {
+                PanelEdge::Right => {
+                    layout.offset_left = Some(LengthSpec::Px(0.0));
+                    layout.offset_right = None;
+                }
+                PanelEdge::Left => {
+                    layout.offset_right = Some(LengthSpec::Px(0.0));
+                    layout.offset_left = None;
+                }
+            }
+        });
+        let handle_id = if let Some(id) = existing_handle.filter(|id| self.world().contains(*id)) {
+            let entity = Entity::<Stack>::from_stable_id(id);
+            self.update_component(entity, |stack, _| {
+                *stack = handle_stack;
+            })?;
+            id
+        } else {
+            let entity = self.create_detached_component(document, handle_stack)?;
+            let id = entity.stable_id();
+            let drag_start: Arc<Mutex<Option<(f32, f32)>>> = Arc::new(Mutex::new(None));
+            self.observe(
+                entity,
+                panel,
+                move |panel_state, drag: &PointerDragged, cx| {
+                    let Some((min_w, max_w)) = panel_state.resize_bounds else {
+                        return;
+                    };
+                    match drag.phase {
+                        PointerDragPhase::Started => {
+                            let start_w = panel_state
+                                .style
+                                .layout
+                                .width
+                                .and_then(|w| match w {
+                                    LengthSpec::Px(px) => Some(px),
+                                    _ => None,
+                                })
+                                .unwrap_or(min_w);
+                            let start_left = panel_state
+                                .style
+                                .layout
+                                .offset_left
+                                .and_then(|l| match l {
+                                    LengthSpec::Px(px) => Some(px),
+                                    _ => None,
+                                })
+                                .unwrap_or(0.0);
+                            if let Ok(mut guard) = drag_start.lock() {
+                                *guard = Some((start_w, start_left));
+                            }
+                        }
+                        PointerDragPhase::Moved | PointerDragPhase::Ended => {
+                            let start = drag_start.lock().ok().and_then(|g| *g);
+                            let Some((start_w, start_left)) = start else {
+                                return;
+                            };
+                            let current_edge = panel_state.edge;
+                            let next_w = match current_edge {
+                                PanelEdge::Right => (start_w - drag.dx).clamp(min_w, max_w),
+                                PanelEdge::Left => (start_w + drag.dx).clamp(min_w, max_w),
+                            };
+                            let layout = Arc::make_mut(&mut panel_state.style.layout);
+                            layout.width = Some(LengthSpec::Px(next_w));
+                            if current_edge == PanelEdge::Right && layout.offset_left.is_some() {
+                                layout.offset_left =
+                                    Some(LengthSpec::Px(start_left + (start_w - next_w)));
+                            }
+                            cx.emit(PanelResized { width: next_w });
+                            if drag.phase == PointerDragPhase::Ended
+                                && let Ok(mut guard) = drag_start.lock()
+                            {
+                                *guard = None;
+                            }
+                        }
+                        PointerDragPhase::Cancelled => {
+                            if let Ok(mut guard) = drag_start.lock() {
+                                *guard = None;
+                            }
+                        }
+                    }
+                },
+            )?;
+            self.update_component(panel, |p, _| p.resize_handle = Some(id))?;
+            id
+        };
+
+        let is_last = self
+            .world()
+            .node(panel_id)
+            .is_some_and(|n| n.children.last() == Some(&handle_id));
+        if !is_last {
+            let mut mutations = MutationQueue::new();
+            mutations.insert(panel_id, handle_id, None);
+            self.commit_mutations(mutations)?;
+        }
+        Ok(true)
     }
 }
 
@@ -524,5 +716,70 @@ mod tests {
             Some(nana_ui_core::SemanticColorRole::Surface)
         );
         assert_eq!(background(flat.stable_id()), None);
+    }
+
+    #[test]
+    fn floating_panel_and_resizable_drag_update_width_and_emit_event() {
+        let mut cx = AppContext::new();
+        let doc = DocumentId::new(1).unwrap();
+        let mut style = Panel::floating("Inspector", PanelEdge::Right).style;
+        Arc::make_mut(&mut style.layout).width = Some(LengthSpec::Px(360.0));
+        let panel = cx
+            .create_component(
+                doc,
+                Panel::floating("Inspector", PanelEdge::Right)
+                    .resizable(280.0, 560.0)
+                    .style(style),
+            )
+            .unwrap();
+        assert!(cx.assemble_panel(panel).unwrap());
+        let handle_id = cx
+            .read(panel, |p| p.resize_handle)
+            .unwrap()
+            .expect("resize handle assembled");
+        let panel_style = cx.world().node_style(panel.stable_id()).unwrap();
+        assert_eq!(panel_style.border, Some(SemanticColorRole::BorderSoft));
+        assert_eq!(
+            panel_style.elevation_role(),
+            Some(nana_ui_core::ElevationRole::Overlay)
+        );
+
+        let resized = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let seen = std::sync::Arc::clone(&resized);
+        cx.on(panel, move |_, ev: &PanelResized, _| {
+            seen.lock().unwrap().push(ev.width);
+        })
+        .unwrap();
+
+        let handle_entity = Entity::<Stack>::from_stable_id(handle_id);
+        cx.update_component(handle_entity, |_, view_cx| {
+            view_cx.emit(PointerDragged {
+                phase: PointerDragPhase::Started,
+                x: 100.0,
+                y: 20.0,
+                dx: 0.0,
+                dy: 0.0,
+                modifiers: nana_ui_input::InputModifiers::default(),
+            });
+            view_cx.emit(PointerDragged {
+                phase: PointerDragPhase::Moved,
+                x: 40.0,
+                y: 20.0,
+                dx: -60.0,
+                dy: 0.0,
+                modifiers: nana_ui_input::InputModifiers::default(),
+            });
+        })
+        .unwrap();
+
+        assert_eq!(resized.lock().unwrap().as_slice(), &[420.0]);
+        assert_eq!(
+            cx.world()
+                .node_style(panel.stable_id())
+                .unwrap()
+                .layout
+                .width,
+            Some(LengthSpec::Px(420.0))
+        );
     }
 }

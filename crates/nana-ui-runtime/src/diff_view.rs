@@ -72,6 +72,127 @@ impl DiffHunk {
             lines: lines.into(),
         }
     }
+
+    /// Parses a single unified hunk body using start line numbers from
+    /// `header` (`@@ -a,b +c,d @@`).
+    pub fn from_unified<'a>(
+        header: impl Into<Arc<str>>,
+        lines: impl IntoIterator<Item = &'a str>,
+    ) -> Self {
+        let header: Arc<str> = header.into();
+        let (mut old_line, mut new_line) = parse_unified_hunk_starts(&header).unwrap_or((1, 1));
+        let mut parsed = Vec::new();
+        for raw_line in lines {
+            let line = raw_line.strip_suffix('\r').unwrap_or(raw_line);
+            if line.starts_with('\\') {
+                continue;
+            }
+            if let Some(added) = line.strip_prefix('+') {
+                parsed.push(DiffLine::added(new_line, added));
+                new_line = new_line.saturating_add(1);
+            } else if let Some(removed) = line.strip_prefix('-') {
+                parsed.push(DiffLine::removed(old_line, removed));
+                old_line = old_line.saturating_add(1);
+            } else {
+                let context = line.strip_prefix(' ').unwrap_or(line);
+                parsed.push(DiffLine::context(old_line, new_line, context));
+                old_line = old_line.saturating_add(1);
+                new_line = new_line.saturating_add(1);
+            }
+        }
+        Self::new(header, parsed)
+    }
+
+    /// Parses a unified diff patch string into [`DiffHunk`] values.
+    pub fn parse_unified(raw: &str) -> Vec<Self> {
+        let mut hunks = Vec::new();
+        let mut current_header: Option<String> = None;
+        let mut current_lines: Vec<&str> = Vec::new();
+        let mut in_hunk = false;
+        let mut saw_diff_marker = false;
+
+        let flush = |hunks: &mut Vec<Self>, header: &mut Option<String>, lines: &mut Vec<&str>| {
+            if !lines.is_empty() {
+                let h = header.take().unwrap_or_default();
+                hunks.push(Self::from_unified(h, lines.drain(..)));
+            } else {
+                *header = None;
+            }
+        };
+
+        for raw_line in raw.lines() {
+            let line = raw_line.strip_suffix('\r').unwrap_or(raw_line);
+            if let Some(rest) = line.strip_prefix("@@")
+                && (rest.is_empty() || rest.starts_with(' ') || rest.starts_with('-'))
+            {
+                flush(&mut hunks, &mut current_header, &mut current_lines);
+                saw_diff_marker = true;
+                in_hunk = true;
+                current_header = Some(line.to_owned());
+                continue;
+            }
+            if line.starts_with("diff --git ")
+                || line.starts_with("index ")
+                || line.starts_with("new file mode ")
+                || line.starts_with("deleted file mode ")
+                || line.starts_with("--- ")
+                || line.starts_with("+++ ")
+            {
+                if in_hunk {
+                    flush(&mut hunks, &mut current_header, &mut current_lines);
+                    in_hunk = false;
+                }
+                if line.starts_with("diff --git ")
+                    || line.starts_with("--- ")
+                    || line.starts_with("+++ ")
+                {
+                    saw_diff_marker = true;
+                }
+                if let Some(path) = line
+                    .strip_prefix("+++ ")
+                    .or_else(|| line.strip_prefix("--- "))
+                {
+                    let cleaned = path
+                        .trim_start_matches("b/")
+                        .trim_start_matches("a/")
+                        .trim();
+                    if !cleaned.is_empty() && cleaned != "/dev/null" {
+                        current_header = Some(cleaned.to_owned());
+                    }
+                }
+                continue;
+            }
+            if !saw_diff_marker {
+                continue;
+            }
+            if in_hunk || line.starts_with('+') || line.starts_with('-') {
+                in_hunk = true;
+                current_lines.push(line);
+            }
+        }
+
+        flush(&mut hunks, &mut current_header, &mut current_lines);
+        if saw_diff_marker { hunks } else { Vec::new() }
+    }
+}
+
+fn parse_unified_hunk_starts(header: &str) -> Option<(u32, u32)> {
+    let rest = header.strip_prefix("@@")?;
+    let (old_part, new_part) = rest.split_once('+')?;
+    let old_start = old_part
+        .trim()
+        .trim_start_matches('-')
+        .split(',')
+        .next()?
+        .parse::<u32>()
+        .ok()?;
+    let new_start = new_part
+        .trim()
+        .split(|c: char| !c.is_ascii_digit())
+        .next()?
+        .parse::<u32>()
+        .ok()?;
+    Some((old_start, new_start))
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -1163,5 +1284,27 @@ mod tests {
                 assert_eq!(world.text(right_added_children[1]), Some("+"));
             }
         }
+    }
+
+    #[test]
+    fn unified_patch_parses_headers_hunks_crlf_and_no_newline_markers() {
+        let patch = concat!(
+            "diff --git a/src/lib.rs b/src/lib.rs\r\n",
+            "index 1111111..2222222 100644\r\n",
+            "--- a/src/lib.rs\r\n",
+            "+++ b/src/lib.rs\r\n",
+            "@@ -10,3 +10,3 @@ fn demo()\r\n",
+            " line1\r\n",
+            "-old\r\n",
+            "\\ No newline at end of file\r\n",
+            "+new\r\n",
+        );
+        let hunks = DiffHunk::parse_unified(patch);
+        assert_eq!(hunks.len(), 1);
+        assert_eq!(&*hunks[0].header, "@@ -10,3 +10,3 @@ fn demo()");
+        assert_eq!(hunks[0].lines.len(), 3);
+        assert_eq!(hunks[0].lines[0], DiffLine::context(10, 10, "line1"));
+        assert_eq!(hunks[0].lines[1], DiffLine::removed(11, "old"));
+        assert_eq!(hunks[0].lines[2], DiffLine::added(11, "new"));
     }
 }

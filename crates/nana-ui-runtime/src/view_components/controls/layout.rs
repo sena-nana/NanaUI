@@ -537,6 +537,14 @@ impl Stack {
         self
     }
 
+    /// Allow this container to shrink below intrinsic content size along both
+    /// axes (`flex_shrink: 1.0`, `min_width: 0`, `min_height: 0`, `allow_shrink: true`).
+    pub fn shrinkable(self) -> Self {
+        self.shrink(1.0)
+            .min_width(nana_ui_core::LengthSpec::Px(0.0))
+            .min_height(nana_ui_core::LengthSpec::Px(0.0))
+    }
+
     /// 四边统一内边距，覆盖先前物理及逻辑边声明。
     pub fn padding(self, padding: f32) -> Self {
         self.padding_xy(padding, padding)

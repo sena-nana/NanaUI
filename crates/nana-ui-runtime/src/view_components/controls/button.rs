@@ -954,6 +954,9 @@ pub struct IconButton {
     /// tells assistive technology whether it is shown now. See
     /// [`AccessibilityState::expanded`].
     pub expanded: Option<bool>,
+    /// Circular button geometry: full-pill radius, zero horizontal padding,
+    /// `flex_shrink: 0`.
+    pub round: bool,
     pub style: NodeStyle,
 }
 
@@ -1023,8 +1026,15 @@ impl IconButton {
             colors_from_style: false,
             has_popup: false,
             expanded: None,
+            round: false,
             style,
         }
+    }
+
+    /// Circular button geometry (`RadiusTier::Full`, symmetric square, `flex_shrink: 0`).
+    pub fn round(mut self, round: bool) -> Self {
+        self.round = round;
+        self
     }
 
     pub fn kind(mut self, kind: nana_ui_core::ButtonKind) -> Self {
@@ -1206,6 +1216,17 @@ impl ComponentView for IconButton {
         } else {
             self.style.clone()
         };
+        if self.round {
+            effective_style.clear_corners();
+            if !self.compact {
+                effective_style.square = Some(nana_ui_core::SquareSize::Control(self.size));
+            }
+            let layout = Arc::make_mut(&mut effective_style.layout);
+            layout.border_radius = Some(nana_ui_core::FULL_RADIUS);
+            layout.flex_shrink = Some(0.0);
+            layout.padding_left = Some(nana_ui_core::LengthSpec::Px(0.0));
+            layout.padding_right = Some(nana_ui_core::LengthSpec::Px(0.0));
+        }
         if !self.colors_from_style {
             kind_colors(self.kind, selected, &mut effective_style);
             if self.disabled {

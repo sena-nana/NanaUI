@@ -2133,4 +2133,39 @@ mod path_hint_tests {
         assert!(cx.read(Entity::<Text>::from_stable_id(id), |_| ()).is_ok());
         assert!(!cx.world().contains(tooltip.stable_id()));
     }
+
+    #[test]
+    fn settings_card_appearance_and_about_raised_use_raised_surface_painter() {
+        let mut cx = AppContext::new();
+        let doc = DocumentId::new(1).unwrap();
+        let card = cx
+            .create_component(doc, SettingsCard::new("Security").raised(true))
+            .unwrap();
+        let appearance = cx
+            .create_component(
+                doc,
+                AppearanceSection::new(
+                    nana_ui_core::ThemeAppearance::Dark,
+                    nana_ui_core::AppearanceSettings::default(),
+                )
+                .raised(true),
+            )
+            .unwrap();
+        let about = cx
+            .create_component(
+                doc,
+                AboutSection::new(AboutMetadata::new("LiliaCode", "0.1.0")).raised(true),
+            )
+            .unwrap();
+
+        for id in [card.stable_id(), appearance.stable_id(), about.stable_id()] {
+            let style = cx.world().node_style(id).unwrap();
+            assert_eq!(style.radius, Some(nana_ui_core::RadiusTier::Lg));
+            assert!(style.painter.is_some());
+            assert_eq!(
+                style.surface_padding,
+                Some(nana_ui_core::SurfacePadding::Panel)
+            );
+        }
+    }
 }

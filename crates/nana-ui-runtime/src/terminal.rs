@@ -10,7 +10,103 @@ use crate::{
 };
 use nana_ui_core::{
     LengthSpec, LineHeightSpec, OverflowSpec, PositionSpec, SemanticColorRole, TextDecorationLine,
+    ThemeAppearance,
 };
+
+/// Theme-aware 16-color ANSI + xterm-256 terminal color palette.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TerminalPalette {
+    pub ansi16: [[f32; 4]; 16],
+}
+
+impl TerminalPalette {
+    /// Returns the built-in ANSI 16 palette tuned for `appearance`.
+    pub const fn for_appearance(appearance: ThemeAppearance) -> Self {
+        match appearance {
+            ThemeAppearance::Light => Self {
+                ansi16: [
+                    [0.10, 0.11, 0.14, 1.0],
+                    [0.76, 0.16, 0.14, 1.0],
+                    [0.08, 0.46, 0.22, 1.0],
+                    [0.56, 0.36, 0.02, 1.0],
+                    [0.05, 0.39, 0.78, 1.0],
+                    [0.54, 0.19, 0.68, 1.0],
+                    [0.04, 0.44, 0.54, 1.0],
+                    [0.32, 0.35, 0.41, 1.0],
+                    [0.38, 0.42, 0.48, 1.0],
+                    [0.69, 0.12, 0.12, 1.0],
+                    [0.06, 0.40, 0.18, 1.0],
+                    [0.48, 0.30, 0.00, 1.0],
+                    [0.03, 0.31, 0.67, 1.0],
+                    [0.44, 0.15, 0.58, 1.0],
+                    [0.02, 0.36, 0.46, 1.0],
+                    [0.12, 0.14, 0.18, 1.0],
+                ],
+            },
+            ThemeAppearance::Dark | ThemeAppearance::Custom => Self {
+                ansi16: [
+                    [0.15, 0.16, 0.19, 1.0],
+                    [0.88, 0.35, 0.35, 1.0],
+                    [0.34, 0.78, 0.48, 1.0],
+                    [0.89, 0.72, 0.30, 1.0],
+                    [0.35, 0.62, 0.94, 1.0],
+                    [0.76, 0.46, 0.88, 1.0],
+                    [0.30, 0.78, 0.82, 1.0],
+                    [0.84, 0.86, 0.90, 1.0],
+                    [0.46, 0.49, 0.54, 1.0],
+                    [0.96, 0.48, 0.48, 1.0],
+                    [0.48, 0.88, 0.59, 1.0],
+                    [0.96, 0.84, 0.44, 1.0],
+                    [0.52, 0.75, 0.98, 1.0],
+                    [0.87, 0.62, 0.96, 1.0],
+                    [0.48, 0.89, 0.92, 1.0],
+                    [0.97, 0.98, 0.99, 1.0],
+                ],
+            },
+        }
+    }
+
+    /// Resolves a base ANSI color index (`0..=7`) with optional `bright` flag.
+    pub const fn basic(&self, index: u8, bright: bool) -> [f32; 4] {
+        let idx = (index & 0x07) as usize + if bright { 8 } else { 0 };
+        self.ansi16[idx]
+    }
+
+    /// Resolves an xterm-256 indexed color (`0..=255`).
+    pub fn indexed(&self, code: u8) -> [f32; 4] {
+        match code {
+            0..=15 => self.ansi16[usize::from(code)],
+            16..=231 => {
+                let v = code - 16;
+                let r = v / 36;
+                let g = (v % 36) / 6;
+                let b = v % 6;
+                let scale = |c: u8| {
+                    if c == 0 {
+                        0.0
+                    } else {
+                        (55.0 + f32::from(c) * 40.0) / 255.0
+                    }
+                };
+                [scale(r), scale(g), scale(b), 1.0]
+            }
+            232..=255 => {
+                let gray = (8.0 + f32::from(code - 232) * 10.0) / 255.0;
+                [gray, gray, gray, 1.0]
+            }
+        }
+    }
+
+    /// Converts 8-bit sRGB channels to normalized `[r, g, b, 1.0]`.
+    pub fn rgb(r: u8, g: u8, b: u8) -> [f32; 4] {
+        [
+            f32::from(r) / 255.0,
+            f32::from(g) / 255.0,
+            f32::from(b) / 255.0,
+            1.0,
+        ]
+    }
+}
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct TerminalCell {
@@ -1037,5 +1133,19 @@ mod tests {
             terminal_key_bytes("ArrowLeft", None, true, false, false, false),
             b"\x1b[1;5D"
         );
+    }
+
+    #[test]
+    fn terminal_palette_resolves_light_dark_ansi_256_and_rgb() {
+        let light = TerminalPalette::for_appearance(ThemeAppearance::Light);
+        let dark = TerminalPalette::for_appearance(ThemeAppearance::Dark);
+        assert_ne!(light.basic(4, false), dark.basic(4, false));
+        assert_eq!(dark.indexed(9), dark.basic(1, true));
+        assert_eq!(dark.indexed(16), [0.0, 0.0, 0.0, 1.0]);
+        assert_eq!(dark.indexed(231), [1.0, 1.0, 1.0, 1.0]);
+        let gray = dark.indexed(232);
+        assert!((gray[0] - gray[1]).abs() < f32::EPSILON && gray[0] > 0.0);
+        assert_eq!(TerminalPalette::rgb(255, 0, 128)[0], 1.0);
+        assert_eq!(TerminalPalette::rgb(255, 0, 128)[1], 0.0);
     }
 }

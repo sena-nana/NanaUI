@@ -90,6 +90,9 @@ pub struct Dropdown {
     /// Resting field has no fill and no border, like a toolbar picker. Hover
     /// and the open state still wash it so the hit target stays visible.
     pub bare_trigger: bool,
+    /// Size intrinsic (`Shrink`) triggers to fit the options and trailing chevron
+    /// rather than truncating at the label width alone.
+    pub fit_options: bool,
     /// Visual mounting scope for the open dropdown menu (defaults to
     /// [`nana_ui_core::OverlayMount::NearestModal`]). The closed field
     /// remains inside its ancestor chain.
@@ -131,6 +134,7 @@ impl Dropdown {
             highlighted: None,
             menu_scroll: SelectMenuScroll::default(),
             bare_trigger: false,
+            fit_options: false,
             overlay_mount: nana_ui_core::OverlayMount::NearestModal,
             style: crate::select::field_style_for_size(ControlSize::Medium),
         }
@@ -188,6 +192,13 @@ impl Dropdown {
     /// still wash it; the option list is unchanged.
     pub fn bare_trigger(mut self, bare: bool) -> Self {
         self.bare_trigger = bare;
+        self
+    }
+
+    /// Size intrinsic (`Shrink`) triggers to fit option labels and the dropdown
+    /// chevron without clipping.
+    pub fn fit_options(mut self, fit: bool) -> Self {
+        self.fit_options = fit;
         self
     }
 
@@ -536,7 +547,7 @@ impl ComponentView for Dropdown {
             menu_scroll: self.menu_scroll,
             menu_room: crate::select::menu_room(self.opened && !self.inactive(), id, world),
             checkable: matches!(self.selection, DropdownSelection::Multiple(_)),
-            fit_options: false,
+            fit_options: self.fit_options,
             overlay_mount: self.overlay_mount,
         };
         if world.widget_visual_as::<SelectVisual>(id) != Some(&visual) {
@@ -789,5 +800,23 @@ mod tests {
         let event = dropdown.select_index(1).expect("select");
         assert_eq!(event, DropdownEvent::Select(Arc::from("preview")));
         assert!(!dropdown.opened);
+    }
+
+    #[test]
+    fn fit_options_propagates_to_select_visual() {
+        let mut context = AppContext::new();
+        let dropdown = context
+            .create_component(
+                document(),
+                Dropdown::single(Some("a"))
+                    .options([DropdownOption::new("a", "A long option label")])
+                    .fit_options(true),
+            )
+            .unwrap();
+        let visual = context
+            .world()
+            .widget_visual_as::<crate::SelectVisual>(dropdown.stable_id())
+            .expect("select visual");
+        assert!(visual.fit_options);
     }
 }

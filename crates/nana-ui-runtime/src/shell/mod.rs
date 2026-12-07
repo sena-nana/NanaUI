@@ -15,8 +15,8 @@ use crate::{
 };
 
 pub(super) const SLOT_PADDING: f32 = nana_ui_core::space::SM;
-pub(super) const OVERLAY_Z_INDEX: i32 = 1;
-pub(super) const STATUS_OVERLAY_Z_INDEX: i32 = 2;
+pub(super) const OVERLAY_Z_INDEX: i32 = 1_000;
+pub(super) const STATUS_OVERLAY_Z_INDEX: i32 = 2_000;
 
 pub(super) fn document_of(
     context: &AppContext,

@@ -359,9 +359,9 @@ pub use intrinsic_cache::{
 pub use key_layers::{
     ActionDescriptor, ActionMatch, ActionRegistry, ActionRegistryError, CONTEXT_IME_COMPOSING,
     CONTEXT_MODAL, CONTEXT_SURFACE_INPUT, CONTEXT_TEXT_INPUT, CapturedStroke, KeyBinding,
-    KeyCaptureEvent, KeyCaptureLayer, KeyCaptureLayerLayout, KeyCaptureLayerVisual,
-    KeyModifiers, Keymap, KeymapLayer, KeymapLayerLayout, KeymapLayerVisual, KeymapMatch,
-    KeymapState, MenuActionMap, MenuActionMapError,
+    KeyCaptureEvent, KeyCaptureLayer, KeyCaptureLayerLayout, KeyCaptureLayerVisual, KeyModifiers,
+    Keymap, KeymapLayer, KeymapLayerLayout, KeymapLayerVisual, KeymapMatch, KeymapState,
+    MenuActionMap, MenuActionMapError,
 };
 pub use layout_engine::{
     LayoutSliceBudget, LayoutViewport, RetainedLayoutCache, RuntimeLayoutEngine, StyleLayoutNode,
@@ -498,11 +498,12 @@ pub use reorder_list::{
 };
 #[cfg(feature = "rich-text")]
 pub use rich_text::{
-    ALERT_BAR_WIDTH, ALERT_TITLE_HEIGHT, MarkdownAlertKind, MarkdownBlock, MarkdownBlockKind,
-    MarkdownDiagram, MarkdownDiagramPlacement, MarkdownImage, MarkdownImageResource, MarkdownSpan,
-    MarkdownTable, MarkdownTableAlignment, NativeMarkdown, NativeMarkdownLayout,
-    NativeMarkdownVisual, RichSpan, RichTextEvent, SelectableRichText, SelectableRichTextLayout,
-    SelectableRichTextVisual, TextSelectionGroup, TextSelectionGroupId, TextSelectionSnapshot,
+    ALERT_BAR_WIDTH, ALERT_TITLE_HEIGHT, CODE_HEADER_HEIGHT, MarkdownAlertKind, MarkdownBlock,
+    MarkdownBlockKind, MarkdownDiagram, MarkdownDiagramPlacement, MarkdownImage,
+    MarkdownImageResource, MarkdownSpan, MarkdownTable, MarkdownTableAlignment, NativeMarkdown,
+    NativeMarkdownLayout, NativeMarkdownVisual, RichSpan, RichTextEvent, SelectableRichText,
+    SelectableRichTextLayout, SelectableRichTextVisual, TextSelectionGroup, TextSelectionGroupId,
+    TextSelectionSnapshot,
 };
 pub use schedule::SystemWork;
 pub use scrub_field::{ScrubChanged, ScrubDragging, ScrubField, ScrubInput};
@@ -538,7 +539,7 @@ pub use tabs::{TabOption, Tabs, TabsEvent};
 #[cfg(feature = "terminal")]
 pub use terminal::{
     MAX_TERMINAL_CELLS, TerminalCell, TerminalCursor, TerminalCursorShape, TerminalEvent,
-    TerminalPosition, TerminalScreen, TerminalSelection, TerminalView,
+    TerminalPalette, TerminalPosition, TerminalScreen, TerminalSelection, TerminalView,
 };
 pub use text_editing::{
     TextCaretIntent, TextLineDirection, TextSearchOptions, expanded_selection, find_matches,
@@ -640,7 +641,7 @@ pub use xy_pad::{
 };
 
 pub use native_content::{NATIVE_CONTENT_RENDERER, NativeContent};
-pub use panel::{Panel, PanelEdge, PanelInsets};
+pub use panel::{Panel, PanelEdge, PanelInsets, PanelResized};
 
 /// Reported when Enter confirms an editable [`NumberInput`], after any
 /// pending draft has been committed (or reverted if unparseable) and

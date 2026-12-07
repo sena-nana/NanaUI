@@ -25,6 +25,8 @@ pub struct AppearanceSection {
     pub platform_hint: Option<Arc<str>>,
     /// Native materials the host is willing to offer besides 实色 / 透明.
     pub available_materials: Vec<WindowMaterialMode>,
+    /// Renders the card with the raised `SettingsGroup` surface styling.
+    pub raised: bool,
     pub assembly: Option<AppearanceSectionAssembly>,
 }
 
@@ -76,6 +78,7 @@ impl AppearanceSection {
             material_status: None,
             platform_hint: None,
             available_materials: Vec::new(),
+            raised: false,
             assembly: None,
         }
     }
@@ -88,6 +91,7 @@ impl AppearanceSection {
             material_status: None,
             platform_hint: None,
             available_materials: Vec::new(),
+            raised: false,
             assembly: None,
         }
     }
@@ -112,6 +116,13 @@ impl AppearanceSection {
         self.available_materials = modes.into();
         self
     }
+
+    /// Uses the raised `SettingsGroup` surface styling (`RadiusTier::Lg` +
+    /// `RaisedSurfacePainter` + `SurfacePadding::Panel`).
+    pub fn raised(mut self, raised: bool) -> Self {
+        self.raised = raised;
+        self
+    }
 }
 
 impl ComponentView for AppearanceSection {
@@ -127,7 +138,9 @@ impl ComponentView for AppearanceSection {
     }
 
     fn project(&self, id: StableNodeId, world: &UiWorld, mutations: &mut MutationQueue) {
-        SettingsCard::new("").project(id, world, mutations);
+        SettingsCard::new("")
+            .raised(self.raised)
+            .project(id, world, mutations);
     }
 }
 
@@ -157,6 +170,8 @@ impl AboutMetadata {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AboutSection {
     pub metadata: AboutMetadata,
+    /// Renders the card with the raised `SettingsGroup` surface styling.
+    pub raised: bool,
     pub assembly: Option<AboutSectionAssembly>,
 }
 
@@ -174,8 +189,16 @@ impl AboutSection {
     pub fn new(metadata: AboutMetadata) -> Self {
         Self {
             metadata,
+            raised: false,
             assembly: None,
         }
+    }
+
+    /// Uses the raised `SettingsGroup` surface styling (`RadiusTier::Lg` +
+    /// `RaisedSurfacePainter` + `SurfacePadding::Panel`).
+    pub fn raised(mut self, raised: bool) -> Self {
+        self.raised = raised;
+        self
     }
 }
 
@@ -192,7 +215,9 @@ impl ComponentView for AboutSection {
     }
 
     fn project(&self, id: StableNodeId, world: &UiWorld, mutations: &mut MutationQueue) {
-        SettingsCard::new("").project(id, world, mutations);
+        SettingsCard::new("")
+            .raised(self.raised)
+            .project(id, world, mutations);
         let accessibility = AccessibilityState {
             role: AccessibilityRole::Generic,
             label: Some(Arc::clone(&self.metadata.product_title)),

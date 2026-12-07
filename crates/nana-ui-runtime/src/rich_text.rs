@@ -50,6 +50,12 @@ pub const BLOCK_GAP: f32 = 9.0;
 /// Inset of a fenced code block's text from its panel edge.
 pub const CODE_PANEL_PADDING_X: f32 = nana_ui_core::space::LG;
 pub const CODE_PANEL_PADDING_Y: f32 = nana_ui_core::space::MD;
+/// Height of the optional header strip above a fenced code block when
+/// [`NativeMarkdown::code_actions`] is enabled.
+pub const CODE_HEADER_HEIGHT: f32 = 28.0;
+const CODE_ACTION_BTN_WIDTH: f32 = 44.0;
+const CODE_ACTION_BTN_HEIGHT: f32 = 20.0;
+const CODE_ACTION_BTN_GAP: f32 = nana_ui_core::space::XS;
 const LIST_INDENT: f32 = nana_ui_core::space::XXL;
 const QUOTE_INDENT: f32 = nana_ui_core::space::XL;
 /// The title line above a GFM alert's first paragraph.
@@ -182,6 +188,10 @@ pub struct NativeMarkdownVisual {
     pub selection: Option<(usize, usize)>,
     /// Registered [`crate::TextPresenter`] that colors fenced code.
     pub code_presenter: Arc<str>,
+    /// Whether fenced code blocks render a header bar with copy/preview actions.
+    pub code_actions: bool,
+    pub copy_label: Arc<str>,
+    pub preview_label: Arc<str>,
 }
 
 /// Resolved geometry and selection highlights for a [`SelectableRichText`] component.
@@ -258,6 +268,8 @@ impl NativeMarkdownVisual {
                     code_spans: &|language, source| {
                         world.code_presentation(&self.code_presenter, language, source)
                     },
+                    copy_label: self.copy_label.as_ref(),
+                    preview_label: self.preview_label.as_ref(),
                 },
             ),
             text,
@@ -722,10 +734,13 @@ impl UiWorld {
         blocks: &[MarkdownBlock],
         bounds: LayoutBox,
     ) -> MarkdownGeometry {
+        let code_actions = self
+            .widget_visual_as::<NativeMarkdownVisual>(id)
+            .is_some_and(|v| v.code_actions);
         let (Some(style), Some(engine)) =
             (self.computed_style(id), self.paint_text_engine.as_ref())
         else {
-            return layout_markdown(blocks, bounds);
+            return layout_markdown_with_options(blocks, bounds, None, 0, code_actions);
         };
         // What the advances depend on besides the text: the engine, its face
         // set and the node's family and spacing. Diagrams cache under it.
@@ -744,7 +759,7 @@ impl UiWorld {
             style.letter_spacing.to_bits().hash(&mut hasher);
             hasher.finish()
         };
-        layout_markdown_measured(
+        layout_markdown_with_options(
             blocks,
             bounds,
             Some(&|text, size, weight, italic| {
@@ -757,6 +772,7 @@ impl UiWorld {
                 crate::text_engine_shaper::grapheme_advances(engine, text, &measured)
             }),
             key,
+            code_actions,
         )
     }
 
@@ -896,6 +912,9 @@ pub struct NativeMarkdown {
     selection: TextSelectionGroup,
     fence_children: Vec<StableNodeId>,
     code_presenter: Arc<str>,
+    pub code_actions: bool,
+    pub copy_label: Arc<str>,
+    pub preview_label: Arc<str>,
     pub style: NodeStyle,
 }
 
@@ -909,6 +928,9 @@ impl PartialEq for NativeMarkdown {
             && self.selection.id == other.selection.id
             && self.fence_children == other.fence_children
             && self.code_presenter == other.code_presenter
+            && self.code_actions == other.code_actions
+            && self.copy_label == other.copy_label
+            && self.preview_label == other.preview_label
             && self.style == other.style
     }
 }
@@ -932,6 +954,9 @@ impl NativeMarkdown {
             selection: TextSelectionGroup::new(),
             fence_children: Vec::new(),
             code_presenter: Arc::from(crate::HIGHLIGHT_PRESENTER),
+            code_actions: false,
+            copy_label: Arc::from("Copy"),
+            preview_label: Arc::from("Preview"),
             style: NodeStyle::default(),
         }
     }
@@ -943,6 +968,9 @@ impl NativeMarkdown {
             selection: TextSelectionGroup::new(),
             fence_children: Vec::new(),
             code_presenter: Arc::from(crate::HIGHLIGHT_PRESENTER),
+            code_actions: false,
+            copy_label: Arc::from("Copy"),
+            preview_label: Arc::from("Preview"),
             style: NodeStyle::default(),
         }
     }
@@ -1013,6 +1041,25 @@ impl NativeMarkdown {
     /// The presenter [`Self::code_presenter`] named.
     pub fn code_presenter_name(&self) -> &str {
         &self.code_presenter
+    }
+
+    /// Show a compact header strip on fenced code blocks with Copy (and
+    /// Preview for previewable languages like mermaid/svg/html) buttons.
+    pub fn code_actions(mut self, enabled: bool) -> Self {
+        self.code_actions = enabled;
+        self
+    }
+
+    /// Label shown on fenced code block copy buttons when [`Self::code_actions`] is true.
+    pub fn copy_label(mut self, label: impl Into<Arc<str>>) -> Self {
+        self.copy_label = label.into();
+        self
+    }
+
+    /// Label shown on fenced code block preview buttons when [`Self::code_actions`] is true.
+    pub fn preview_label(mut self, label: impl Into<Arc<str>>) -> Self {
+        self.preview_label = label.into();
+        self
     }
 
     pub fn plain_text(&self) -> String {
@@ -1110,11 +1157,11 @@ impl NativeMarkdown {
     }
 
     pub fn layout(&self, bounds: LayoutBox) -> MarkdownGeometry {
-        layout_markdown(&self.blocks, bounds)
+        layout_markdown_with_options(&self.blocks, bounds, None, 0, self.code_actions)
     }
 
     pub fn drawing(&self, bounds: LayoutBox) -> crate::MarkdownDrawing {
-        crate::markdown_drawing::document(&self.blocks, bounds)
+        crate::markdown_drawing::document_with_options(&self.blocks, bounds, self.code_actions)
     }
 
     pub fn pointer_down(&self, x: f32, y: f32, bounds: LayoutBox) -> bool {
@@ -1128,6 +1175,9 @@ impl NativeMarkdown {
         y: f32,
         geometry: &MarkdownGeometry,
     ) -> bool {
+        if geometry.code_action_at(x, y).is_some() {
+            return true;
+        }
         self.selection
             .begin_with_diagram(&geometry.run, x, y, geometry.diagram_block_at(x, y))
     }
@@ -1157,6 +1207,22 @@ impl NativeMarkdown {
         y: f32,
         geometry: &MarkdownGeometry,
     ) -> Option<RichTextEvent> {
+        if let Some((block_index, action)) = geometry.code_action_at(x, y)
+            && let Some(MarkdownBlock::Code { language, source }) = self.blocks.get(block_index)
+        {
+            return Some(match action {
+                CodeHeaderAction::Copy => RichTextEvent::CodeCopyRequested {
+                    block_index,
+                    language: language.as_deref().map(Arc::from),
+                    source: Arc::from(source.as_str()),
+                },
+                CodeHeaderAction::Preview => RichTextEvent::CodePreviewRequested {
+                    block_index,
+                    language: language.as_deref().map(Arc::from),
+                    source: Arc::from(source.as_str()),
+                },
+            });
+        }
         let (event, activated_diagram) = self.selection.finish_with_diagram(
             &geometry.run,
             x,
@@ -1683,6 +1749,9 @@ impl ComponentView for NativeMarkdown {
             text: Arc::from(plain),
             selection: projected_selection(&self.selection),
             code_presenter: Arc::clone(&self.code_presenter),
+            code_actions: self.code_actions,
+            copy_label: Arc::clone(&self.copy_label),
+            preview_label: Arc::clone(&self.preview_label),
         };
         if world.widget_visual_as::<NativeMarkdownVisual>(id) != Some(&visual) {
             mutations.set_widget_visual(id, Some(visual));
@@ -2166,6 +2235,20 @@ pub enum RichTextEvent {
     /// `NativeMarkdown::from_blocks([MarkdownBlock::Mermaid(source)])`
     /// wide enough for its natural size.
     DiagramActivated(MarkdownDiagram),
+    /// A click on a fenced code block's copy button (when
+    /// [`NativeMarkdown::code_actions`] is enabled).
+    CodeCopyRequested {
+        block_index: usize,
+        language: Option<Arc<str>>,
+        source: Arc<str>,
+    },
+    /// A click on a fenced code block's preview button (when
+    /// [`NativeMarkdown::code_actions`] is enabled on a previewable fence).
+    CodePreviewRequested {
+        block_index: usize,
+        language: Option<Arc<str>>,
+        source: Arc<str>,
+    },
 }
 
 #[derive(Clone, Debug)]
@@ -2397,8 +2480,16 @@ pub struct MarkdownBlockGeometry {
     pub language: Option<Arc<str>>,
     pub label: Option<Arc<str>>,
     pub graphemes: Vec<GraphemeGeometry>,
+    pub copy_button: Option<LayoutBox>,
+    pub preview_button: Option<LayoutBox>,
     /// What draws the block when it is not text, computed once per layout.
     pub(crate) art: BlockArt,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum CodeHeaderAction {
+    Copy,
+    Preview,
 }
 
 /// A block drawn as a picture rather than as its text.
@@ -2499,6 +2590,22 @@ pub struct MarkdownGeometry {
 }
 
 impl MarkdownGeometry {
+    pub(crate) fn code_action_at(&self, x: f32, y: f32) -> Option<(usize, CodeHeaderAction)> {
+        for block in &self.blocks {
+            if let Some(preview) = block.preview_button
+                && preview.contains(x, y)
+            {
+                return Some((block.index, CodeHeaderAction::Preview));
+            }
+            if let Some(copy) = block.copy_button
+                && copy.contains(x, y)
+            {
+                return Some((block.index, CodeHeaderAction::Copy));
+            }
+        }
+        None
+    }
+
     pub(crate) fn diagram_block_at(&self, x: f32, y: f32) -> Option<usize> {
         self.blocks
             .iter()
@@ -2848,6 +2955,16 @@ pub(crate) fn layout_markdown_measured(
     measure: Option<&MarkdownMeasure<'_>>,
     measure_key: u64,
 ) -> MarkdownGeometry {
+    layout_markdown_with_options(blocks, bounds, measure, measure_key, false)
+}
+
+pub(crate) fn layout_markdown_with_options(
+    blocks: &[MarkdownBlock],
+    bounds: LayoutBox,
+    measure: Option<&MarkdownMeasure<'_>>,
+    measure_key: u64,
+    code_actions: bool,
+) -> MarkdownGeometry {
     let mut run = DocumentRun::empty(bounds);
     let mut block_geometry = Vec::with_capacity(blocks.len());
     let mut y = bounds.y;
@@ -2864,6 +2981,7 @@ pub(crate) fn layout_markdown_measured(
             &mut run,
             measure,
             measure_key,
+            code_actions,
         );
         y = geometry.bounds.y + geometry.bounds.height;
         block_geometry.push(geometry);
@@ -2936,6 +3054,7 @@ fn layout_block(
     run: &mut DocumentRun,
     measure: Option<&MarkdownMeasure<'_>>,
     measure_key: u64,
+    code_actions: bool,
 ) -> MarkdownBlockGeometry {
     match block {
         MarkdownBlock::Text { kind, spans } => {
@@ -2984,14 +3103,16 @@ fn layout_block(
         MarkdownBlock::Code { language, source } => {
             // A fence is a panel: its text is inset from the block edge, and
             // the drawing paints the panel behind it.
+            let header_height = if code_actions {
+                CODE_HEADER_HEIGHT
+            } else {
+                0.0
+            };
+            let text_top = y + header_height + CODE_PANEL_PADDING_Y;
             let inner_width = (usable_width(width) - CODE_PANEL_PADDING_X * 2.0).max(1.0);
-            let mut cursor = LayoutCursor::new(
-                x + CODE_PANEL_PADDING_X,
-                y + CODE_PANEL_PADDING_Y,
-                inner_width,
-                LINE_HEIGHT,
-            )
-            .markdown(measure, 13.0, 400);
+            let mut cursor =
+                LayoutCursor::new(x + CODE_PANEL_PADDING_X, text_top, inner_width, LINE_HEIGHT)
+                    .markdown(measure, 13.0, 400);
             let start = run.graphemes.len();
             push_source(
                 run,
@@ -3000,19 +3121,46 @@ fn layout_block(
                 source,
                 if start == 0 { "" } else { "\n\n" },
             );
-            labeled_block(
+            let mut geometry = labeled_block(
                 index,
                 x,
                 y,
                 width,
-                cursor.height_from(y + CODE_PANEL_PADDING_Y) + CODE_PANEL_PADDING_Y * 2.0,
+                header_height + cursor.height_from(text_top) + CODE_PANEL_PADDING_Y * 2.0,
                 language
                     .as_deref()
                     .filter(|value| !value.is_empty())
                     .map(Arc::from),
                 None,
                 run.graphemes[start..].to_vec(),
-            )
+            );
+            if code_actions {
+                let block_width = usable_width(width);
+                let btn_y = y + (CODE_HEADER_HEIGHT - CODE_ACTION_BTN_HEIGHT) * 0.5;
+                let copy_x =
+                    (x + block_width - CODE_PANEL_PADDING_X - CODE_ACTION_BTN_WIDTH).max(x);
+                geometry.copy_button = Some(LayoutBox {
+                    x: copy_x,
+                    y: btn_y,
+                    width: CODE_ACTION_BTN_WIDTH.min(block_width),
+                    height: CODE_ACTION_BTN_HEIGHT,
+                });
+                let previewable = language.as_deref().is_some_and(|lang| {
+                    matches!(
+                        lang.to_ascii_lowercase().as_str(),
+                        "mermaid" | "mmd" | "svg" | "html"
+                    )
+                });
+                if previewable && copy_x - CODE_ACTION_BTN_GAP - CODE_ACTION_BTN_WIDTH > x {
+                    geometry.preview_button = Some(LayoutBox {
+                        x: copy_x - CODE_ACTION_BTN_GAP - CODE_ACTION_BTN_WIDTH,
+                        y: btn_y,
+                        width: CODE_ACTION_BTN_WIDTH,
+                        height: CODE_ACTION_BTN_HEIGHT,
+                    });
+                }
+            }
+            geometry
         }
         MarkdownBlock::DisplayMath(source) | MarkdownBlock::Mermaid(source) => {
             let art = match block {
@@ -3037,8 +3185,17 @@ fn layout_block(
                     language: Some("mermaid".into()),
                     source: source.clone(),
                 };
-                let mut geometry =
-                    layout_block(index, &fallback, x, y, width, run, measure, measure_key);
+                let mut geometry = layout_block(
+                    index,
+                    &fallback,
+                    x,
+                    y,
+                    width,
+                    run,
+                    measure,
+                    measure_key,
+                    code_actions,
+                );
                 geometry.art = BlockArt::Code;
                 return geometry;
             }
@@ -3166,6 +3323,8 @@ fn labeled_block(
         language,
         label,
         graphemes,
+        copy_button: None,
+        preview_button: None,
         art: BlockArt::None,
     }
 }
@@ -3756,6 +3915,9 @@ mod tests {
                 text: Arc::from("Title\n\nBody"),
                 selection: None,
                 code_presenter: Arc::from(crate::HIGHLIGHT_PRESENTER),
+                code_actions: false,
+                copy_label: Arc::from("Copy"),
+                preview_label: Arc::from("Preview"),
             })
         );
         assert!(context.world().highlight_request(id).is_none());
@@ -3815,6 +3977,9 @@ mod tests {
                 text: Arc::from("Hello\n\nWorld"),
                 selection: Some((0, 10)),
                 code_presenter: Arc::from(crate::HIGHLIGHT_PRESENTER),
+                code_actions: false,
+                copy_label: Arc::from("Copy"),
+                preview_label: Arc::from("Preview"),
             })
         );
         assert_eq!(context.world().text(id), Some("Hello\n\nWorld"));
@@ -4160,6 +4325,46 @@ mod tests {
                 .world()
                 .widget_visual_as::<NativeMarkdownVisual>(markdown.stable_id())
                 .is_some()
+        );
+    }
+
+    #[test]
+    fn code_actions_copy_and_preview_click_emit_events_without_starting_selection() {
+        let md = NativeMarkdown::parse("```html\n<div>hi</div>\n```")
+            .code_actions(true)
+            .copy_label("Copy")
+            .preview_label("Preview");
+        let view_bounds = bounds(480.0, 200.0);
+        let geom = md.layout(view_bounds);
+        let copy_btn = geom.blocks[0].copy_button.expect("copy button geometry");
+        let preview_btn = geom.blocks[0]
+            .preview_button
+            .expect("preview button geometry for html fence");
+
+        let copy_cx = copy_btn.x + copy_btn.width * 0.5;
+        let copy_cy = copy_btn.y + copy_btn.height * 0.5;
+        assert!(md.pointer_down(copy_cx, copy_cy, view_bounds));
+        assert!(!md.selection().has_selection());
+        assert_eq!(
+            md.pointer_up(copy_cx, copy_cy, view_bounds),
+            Some(RichTextEvent::CodeCopyRequested {
+                block_index: 0,
+                language: Some(Arc::from("html")),
+                source: Arc::from("<div>hi</div>"),
+            })
+        );
+
+        let prev_cx = preview_btn.x + preview_btn.width * 0.5;
+        let prev_cy = preview_btn.y + preview_btn.height * 0.5;
+        assert!(md.pointer_down(prev_cx, prev_cy, view_bounds));
+        assert!(!md.selection().has_selection());
+        assert_eq!(
+            md.pointer_up(prev_cx, prev_cy, view_bounds),
+            Some(RichTextEvent::CodePreviewRequested {
+                block_index: 0,
+                language: Some(Arc::from("html")),
+                source: Arc::from("<div>hi</div>"),
+            })
         );
     }
 }

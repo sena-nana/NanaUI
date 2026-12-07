@@ -283,9 +283,9 @@ mod hosted_textarea_tests {
         let label_right = label_op.bounds.x + label_op.bounds.width;
         let separation = geometry.text.bounds.x - label_right;
         assert!(
-            (separation - nana_ui_core::space::SM).abs() < 0.01,
-            "expected SpacingStep::Sm ({}) separation between line label ({label_right}) and column-0 text ({}), got {separation}",
-            nana_ui_core::space::SM,
+            (separation - nana_ui_core::space::XL).abs() < 0.01,
+            "expected SpacingStep::Xl ({}) separation between line label ({label_right}) and column-0 text ({}), got {separation}",
+            nana_ui_core::space::XL,
             geometry.text.bounds.x
         );
     }
@@ -1007,5 +1007,76 @@ mod stack_preset_tests {
             crate::AccessibilityRole::Generic
         );
         assert_eq!(world.accessibility(id).unwrap().label, None);
+    }
+
+    #[test]
+    fn textarea_bare_iconbutton_round_scroll_fill_stack_shrinkable_and_utf16_diagnostics() {
+        use crate::{ScrollAxes, TextDiagnosticSeverity, TextDiagnosticSpan};
+        use nana_ui_core::{
+            FULL_RADIUS, FlexDirection, Icon, LengthSpec, OverflowSpec, SpacingStep, SquareSize,
+            ThemeToken,
+        };
+
+        let (world, bare_id) = project_one(&TextArea::new("hello").bare(true));
+        let bare_style = world.node_style(bare_id).unwrap();
+        assert_eq!(bare_style.background, None);
+        assert_eq!(bare_style.border, None);
+        assert_eq!(bare_style.control_padding_x, None);
+        assert_eq!(bare_style.control_padding_y, None);
+        assert_eq!(bare_style.layout.border_width, Some(0.0));
+        assert!(bare_style.interaction.focused.is_empty());
+
+        let (world, round_id) = project_one(&IconButton::new(Icon::ArrowUp, "send").round(true));
+        let round_style = world.node_style(round_id).unwrap();
+        assert_eq!(
+            round_style.square,
+            Some(SquareSize::Control(nana_ui_core::ControlSize::Medium))
+        );
+        assert_eq!(round_style.layout.border_radius, Some(FULL_RADIUS));
+        assert_eq!(round_style.layout.flex_shrink, Some(0.0));
+        assert_eq!(round_style.layout.padding_left, Some(LengthSpec::Px(0.0)));
+
+        let (world, scroll_id) = project_one(&ScrollView::fill(ScrollAxes::Vertical));
+        let scroll_layout = &world.node_style(scroll_id).unwrap().layout;
+        assert_eq!(scroll_layout.width, Some(LengthSpec::Fill));
+        assert_eq!(scroll_layout.height, Some(LengthSpec::Fill));
+        assert_eq!(scroll_layout.flex_grow, Some(1.0));
+        assert_eq!(scroll_layout.min_height, Some(LengthSpec::Px(0.0)));
+
+        let (world, gutter_id) = project_one(&ScrollView::fill_gutter(
+            ScrollAxes::Vertical,
+            ThemeToken::Space(SpacingStep::Md),
+        ));
+        assert_eq!(
+            world
+                .node_style(gutter_id)
+                .unwrap()
+                .layout
+                .theme
+                .scrollbar_room,
+            Some(ThemeToken::Space(SpacingStep::Md).into())
+        );
+
+        let (world, stack_id) = project_one(&Stack::row(4.0).shrinkable());
+        let stack_layout = &world.node_style(stack_id).unwrap().layout;
+        assert_eq!(stack_layout.direction, Some(FlexDirection::Row));
+        assert_eq!(stack_layout.flex_shrink, Some(1.0));
+        assert_eq!(stack_layout.min_width, Some(LengthSpec::Px(0.0)));
+        assert_eq!(stack_layout.overflow_x, OverflowSpec::Visible);
+
+        let sample = "fn a() {\n  let x = \"😀\";\n}";
+        let span = TextDiagnosticSpan::at_utf16_position(
+            sample,
+            1,
+            11,
+            1,
+            13,
+            TextDiagnosticSeverity::Warning,
+            "emoji",
+        );
+        let emoji_start = sample.find('😀').unwrap();
+        assert_eq!(span.offset, emoji_start);
+        assert_eq!(span.length, '😀'.len_utf8());
+        assert_eq!(span.message, "emoji");
     }
 }

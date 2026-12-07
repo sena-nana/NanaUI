@@ -691,6 +691,12 @@ impl AppContext {
         self.sync_toast_timer(toast.stable_id())?;
         Ok(true)
     }
+
+    /// Returns the assembled dismiss [`IconButton`] node id for `toast`, if assembled.
+    pub fn toast_close_button(&self, toast: Entity<Toast>) -> Option<StableNodeId> {
+        self.assembled_slot::<ToastParts>(toast.stable_id())
+            .map(|parts| parts.close)
+    }
 }
 
 impl ComponentView for Toast {
@@ -2326,5 +2332,13 @@ mod tests {
         assert_eq!(dismissals(&dismissed), 1);
         context.advance_animations(seconds(40));
         assert_eq!(dismissals(&dismissed), 1, "once");
+    }
+
+    #[test]
+    fn toast_close_button_returns_assembled_dismiss_control() {
+        let mut context = AppContext::new();
+        let toast = assembled(&mut context, Toast::new("Ready", ToastTone::Info));
+        let expected = parts_of(&context, toast).close;
+        assert_eq!(context.toast_close_button(toast), Some(expected));
     }
 }

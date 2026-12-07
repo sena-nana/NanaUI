@@ -229,6 +229,53 @@ impl TextDiagnosticSpan {
         self.message = message.into();
         self
     }
+
+    /// Converts 0-based LSP `(line, utf16_col)` coordinates into a clamped byte
+    /// offset within `text`.
+    pub fn utf16_position_to_byte_offset(text: &str, line: u32, utf16_col: u32) -> usize {
+        let mut cur_line = 0u32;
+        let mut line_start = 0usize;
+        for (idx, ch) in text.char_indices() {
+            if cur_line == line {
+                break;
+            }
+            if ch == '\n' {
+                cur_line += 1;
+                line_start = idx + 1;
+            }
+        }
+        if cur_line < line {
+            return text.len();
+        }
+        let rest = &text[line_start..];
+        let line_end = rest.find('\n').map_or(text.len(), |rel| line_start + rel);
+        let slice = &text[line_start..line_end];
+        let mut utf16_acc = 0u32;
+        for (rel, ch) in slice.char_indices() {
+            if utf16_acc >= utf16_col {
+                return line_start + rel;
+            }
+            utf16_acc = utf16_acc.saturating_add(ch.len_utf16() as u32);
+        }
+        line_end
+    }
+
+    /// Constructs a [`TextDiagnosticSpan`] from 0-based LSP UTF-16 line/column
+    /// coordinates.
+    pub fn at_utf16_position(
+        text: &str,
+        start_line: u32,
+        start_utf16_col: u32,
+        end_line: u32,
+        end_utf16_col: u32,
+        severity: TextDiagnosticSeverity,
+        message: impl Into<String>,
+    ) -> Self {
+        let start = Self::utf16_position_to_byte_offset(text, start_line, start_utf16_col);
+        let end = Self::utf16_position_to_byte_offset(text, end_line, end_utf16_col);
+        let length = end.saturating_sub(start).max(1);
+        Self::new(start, length, severity).with_message(message)
+    }
 }
 
 /// git gutter 标记种类：新增行（绿）、修改行（黄）、删除行（红）。

@@ -82,7 +82,7 @@ impl crate::TextInputVisual {
             bounds,
             padding,
             border,
-            nana_ui_core::space::SM,
+            nana_ui_core::space::XL,
         )
     }
 
@@ -1046,7 +1046,7 @@ impl crate::WidgetVisual for crate::TextInputVisual {
             ctx.bounds,
             padding,
             border,
-            ctx.theme.spacing().sm,
+            ctx.theme.spacing().xl,
         )
     }
 }

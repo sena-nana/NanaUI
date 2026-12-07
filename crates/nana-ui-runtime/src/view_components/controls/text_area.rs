@@ -46,7 +46,12 @@ impl CodeEditing {
 
     /// Language-appropriate comment prefix and indentation preset inferred from file extension.
     pub fn for_extension(ext: &str) -> Self {
-        match ext.trim().trim_start_matches('.').to_ascii_lowercase().as_str() {
+        match ext
+            .trim()
+            .trim_start_matches('.')
+            .to_ascii_lowercase()
+            .as_str()
+        {
             "py" | "pyi" | "sh" | "bash" | "zsh" | "fish" | "ps1" | "psm1" | "toml" | "yaml"
             | "yml" | "rb" | "pl" | "r" | "conf" | "ini" | "dockerfile" => Self::new("#", "    "),
             "sql" | "lua" | "hs" | "elm" => Self::new("--", "    "),
@@ -198,6 +203,9 @@ pub struct TextArea {
     /// 钉最内层。区间头自然滚回视口时钉住行消失。折叠语义不改变钉住
     /// 逻辑；钉住行是纯装饰只读渲染。仅多行编辑器生效。默认 `false`。
     pub sticky_scroll: bool,
+    /// Chromeless embedded mode: removes background, border, corners, focus/hover
+    /// borders, and default field padding so the editor aligns flush inside a parent card.
+    pub bare: bool,
     pub(crate) style_override: bool,
 }
 
@@ -240,8 +248,16 @@ impl TextArea {
             wrap_guides: Arc::from([]),
             minimap: false,
             sticky_scroll: false,
+            bare: false,
             style_override: false,
         }
+    }
+
+    /// Remove field surface chrome (background, border, corners, focus wash, and
+    /// default field padding) for embedding directly inside a custom card.
+    pub fn bare(mut self, bare: bool) -> Self {
+        self.bare = bare;
+        self
     }
 
     /// Size to shaped wrapped content, bounded by visual text rows (at least one).
@@ -296,6 +312,21 @@ impl TextArea {
             self.style_override,
             node_theme,
         );
+        if self.bare {
+            effective_style.background = None;
+            effective_style.border = None;
+            effective_style.clear_corners();
+            effective_style.control_padding_x = None;
+            effective_style.control_padding_y = None;
+            effective_style.interaction.hovered.border = None;
+            effective_style.interaction.pressed.border = None;
+            effective_style.interaction.focused = crate::SemanticPaint::default();
+            effective_style.interaction.disabled.background = None;
+            effective_style.interaction.disabled.border = None;
+            let layout = Arc::make_mut(&mut effective_style.layout);
+            layout.border_width = Some(0.0);
+            layout.theme.border_width = None;
+        }
         let expanded_footer = self.uses_expanded_footer();
         let footer_extent = if expanded_footer {
             text_area_footer_extent(
@@ -341,7 +372,11 @@ impl TextArea {
                 || layout.border_width.unwrap_or(0.0),
                 |border| border.resolve(theme),
             );
-            let chrome = (size.height_in(world.theme_metrics()) - line).max(2.0 * border);
+            let chrome = if self.bare {
+                0.0
+            } else {
+                (size.height_in(world.theme_metrics()) - line).max(2.0 * border)
+            };
             effective_style.control_padding_y = None;
             effective_style.control_height = None;
             let layout = Arc::make_mut(&mut effective_style.layout);
@@ -352,7 +387,11 @@ impl TextArea {
             layout.max_height = Some(nana_ui_core::LengthSpec::Px(
                 max_rows as f32 * line + chrome + footer_band,
             ));
-            layout.padding_top = Some(nana_ui_core::LengthSpec::Px((chrome - 2.0 * border) / 2.0));
+            layout.padding_top = Some(nana_ui_core::LengthSpec::Px(if self.bare {
+                0.0
+            } else {
+                (chrome - 2.0 * border) / 2.0
+            }));
             layout.padding_bottom = layout.padding_top;
             layout.text_ext.word_break = Some(nana_ui_core::WordBreakSpec::BreakAll);
             layout.white_space = nana_ui_core::WhiteSpaceSpec::Normal;
@@ -425,7 +464,7 @@ impl TextArea {
                     .map(|digit| measure.width(&digit.to_string(), label_size, None))
                     .fold(0.0, f32::max)
             };
-            let gutter_gap = world.node_theme(id).spacing().sm;
+            let gutter_gap = world.node_theme(id).spacing().xl;
             let gutter = 18.0 + digits as f32 * digit_width + gutter_gap;
             let named = effective_style
                 .control_padding_x

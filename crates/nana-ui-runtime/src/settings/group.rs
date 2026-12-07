@@ -26,6 +26,9 @@ pub struct SettingsCard {
     /// Where the hints of the rows inside go; see
     /// [`SettingsGroup::hint_placement`](field@SettingsGroup::hint_placement).
     pub hint_placement: Option<HintPlacement>,
+    /// Renders the card with the raised `SettingsGroup` surface painter and
+    /// panel padding so standalone cards match grouped settings cards visually.
+    pub raised: bool,
 }
 
 impl SettingsCard {
@@ -34,6 +37,7 @@ impl SettingsCard {
             title: title.into(),
             style: NodeStyle::default(),
             hint_placement: None,
+            raised: false,
         }
     }
 
@@ -43,17 +47,36 @@ impl SettingsCard {
         self
     }
 
+    /// Uses the raised `SettingsGroup` surface styling (`RadiusTier::Lg` +
+    /// `RaisedSurfacePainter` + `SurfacePadding::Panel`).
+    pub fn raised(mut self, raised: bool) -> Self {
+        self.raised = raised;
+        self
+    }
+
     pub fn style(mut self, style: NodeStyle) -> Self {
         self.style = style;
         self
     }
 
     fn card(&self) -> Card {
-        let mut card = Card::new().kind(CardKind::Surface);
+        let mut card = if self.raised {
+            Card::new().kind(CardKind::Flat)
+        } else {
+            Card::new().kind(CardKind::Surface)
+        };
         if !self.title.is_empty() {
             card = card.title(Arc::clone(&self.title));
         }
         let mut style = self.style.clone();
+        if self.raised {
+            style = style.radius(nana_ui_core::RadiusTier::Lg).painter(
+                crate::view::RaisedSurfacePainter(nana_ui_core::RadiusTier::Lg),
+            );
+            style
+                .surface_padding
+                .get_or_insert(nana_ui_core::SurfacePadding::Panel);
+        }
         Arc::make_mut(&mut style.layout)
             .width
             .get_or_insert(LengthSpec::Fill);

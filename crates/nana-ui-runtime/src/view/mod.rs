@@ -43,6 +43,7 @@ mod prop;
 pub(crate) mod reactive;
 mod relations;
 mod resource;
+pub mod reveal;
 pub mod scroll_context;
 pub mod search_input;
 mod selection;
@@ -141,6 +142,7 @@ pub use reactive::{
     on_cleanup, on_mount, provide, reactive_stats, signal, untrack, use_context, watch_effect,
 };
 pub use resource::{Resource, Suspense, resource, suspense};
+pub use reveal::{RevealState, reveal_within};
 pub use scroll_context::{
     NearestScrollContext, ScrollContextScope, nearest_scroll_context, provide_scroll_context,
     scroll_context,
