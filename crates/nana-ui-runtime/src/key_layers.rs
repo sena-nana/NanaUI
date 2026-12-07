@@ -31,6 +31,10 @@ pub const CONTEXT_MODAL: &str = "modal";
 /// when an editable text field holds document focus.
 pub const CONTEXT_TEXT_INPUT: &str = "text-input";
 /// Focus-scope tag inserted by [`AppContext::document_key_context`](crate::AppContext::document_key_context)
+/// when a text-accepting [`HostSurface`](crate::HostSurface) (e.g. embedded browser or terminal canvas)
+/// holds document focus.
+pub const CONTEXT_SURFACE_INPUT: &str = "surface-input";
+/// Focus-scope tag inserted by [`AppContext::document_key_context`](crate::AppContext::document_key_context)
 /// when the focused node has an active IME preedit composition.
 pub const CONTEXT_IME_COMPOSING: &str = "ime-composing";
 

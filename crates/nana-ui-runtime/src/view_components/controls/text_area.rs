@@ -43,6 +43,26 @@ impl CodeEditing {
     pub fn wgsl() -> Self {
         Self::new("//", "\t")
     }
+
+    /// Language-appropriate comment prefix and indentation preset inferred from file extension.
+    pub fn for_extension(ext: &str) -> Self {
+        match ext.trim().trim_start_matches('.').to_ascii_lowercase().as_str() {
+            "py" | "pyi" | "sh" | "bash" | "zsh" | "fish" | "ps1" | "psm1" | "toml" | "yaml"
+            | "yml" | "rb" | "pl" | "r" | "conf" | "ini" | "dockerfile" => Self::new("#", "    "),
+            "sql" | "lua" | "hs" | "elm" => Self::new("--", "    "),
+            "html" | "htm" | "xml" | "svg" => Self::new("<!--", "  "),
+            "css" | "scss" | "less" => Self::new("//", "  "),
+            "json" | "jsonc" => Self::new("//", "  "),
+            "md" | "markdown" | "mdx" => Self::new("<!--", "  "),
+            "js" | "jsx" | "mjs" | "cjs" | "ts" | "tsx" | "mts" | "cts" | "vue" | "svelte" => {
+                Self::new("//", "  ")
+            }
+            "go" => Self::new("//", "\t"),
+            "wgsl" => Self::wgsl(),
+            "rs" | "c" | "cpp" | "cc" | "cxx" | "h" | "hpp" | "java" | "kt" | "kts" | "swift"
+            | "cs" | "dart" | "zig" | "proto" | _ => Self::new("//", "    "),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -458,6 +478,12 @@ impl TextArea {
     /// 注释切换。软折行保持组件原有样式。
     pub fn code_editor(mut self, enabled: bool) -> Self {
         self.code_editing = enabled.then(CodeEditing::wgsl);
+        self
+    }
+
+    /// Configures code-editor comment prefix and indent unit directly (or clears it when `None`).
+    pub fn code_editing(mut self, editing: Option<CodeEditing>) -> Self {
+        self.code_editing = editing;
         self
     }
 

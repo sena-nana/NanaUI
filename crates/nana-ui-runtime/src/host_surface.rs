@@ -110,6 +110,11 @@ pub enum HostSurfaceEvent {
     TextInput {
         text: String,
     },
+    CompositionUpdate {
+        preedit: String,
+        cursor: Option<(usize, usize)>,
+    },
+    CompositionEnd,
 }
 
 #[derive(Clone)]
@@ -643,10 +648,23 @@ impl AppContext {
                 })?;
                 Ok(Some(true))
             }
+            CompositionInput::Update { text, selection } => {
+                self.update_component(entity, |_, view_cx| {
+                    view_cx.emit(HostSurfaceEvent::CompositionUpdate {
+                        preedit: text.clone(),
+                        cursor: *selection,
+                    });
+                })?;
+                Ok(Some(true))
+            }
+            CompositionInput::End => {
+                self.update_component(entity, |_, view_cx| {
+                    view_cx.emit(HostSurfaceEvent::CompositionEnd);
+                })?;
+                Ok(Some(true))
+            }
             CompositionInput::Start
-            | CompositionInput::Update { .. }
             | CompositionInput::Commit(_)
-            | CompositionInput::End
             | CompositionInput::Disabled
             | CompositionInput::Enabled
             | CompositionInput::DeleteSurrounding { .. } => Ok(Some(false)),
@@ -1375,6 +1393,25 @@ mod tests {
         let enter_outcome = input.route(&mut cx, InputPayload::Key(enter)).unwrap();
         assert!(enter_outcome.handled);
 
+        // Document key context tags focused text-accepting HostSurface with CONTEXT_SURFACE_INPUT.
+        let key_ctx = cx.document_key_context(document(), nana_ui_core::KeyContext::default());
+        assert!(key_ctx.contains(crate::CONTEXT_SURFACE_INPUT));
+        assert!(!key_ctx.contains(crate::CONTEXT_TEXT_INPUT));
+
+        // IME preedit update & end followed by commit
+        let preedit_outcome = input
+            .composition(
+                &mut cx,
+                CompositionInput::Update {
+                    text: "ni".to_owned(),
+                    selection: Some((2, 2)),
+                },
+            )
+            .unwrap();
+        assert!(preedit_outcome.handled);
+        let end_outcome = input.composition(&mut cx, CompositionInput::End).unwrap();
+        assert!(end_outcome.handled);
+
         // IME composition commit
         let ime_outcome = input
             .composition(&mut cx, CompositionInput::Commit("你好".to_owned()))
@@ -1405,6 +1442,11 @@ mod tests {
                     modifiers: InputModifiers::empty().with_shift(),
                     repeat: true,
                 },
+                HostSurfaceEvent::CompositionUpdate {
+                    preedit: "ni".to_owned(),
+                    cursor: Some((2, 2)),
+                },
+                HostSurfaceEvent::CompositionEnd,
                 HostSurfaceEvent::TextInput {
                     text: "你好".to_owned(),
                 },

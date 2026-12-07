@@ -415,6 +415,9 @@ impl AppContext {
         if self.editable_focused_text_input(document).is_some() {
             base.insert(crate::CONTEXT_TEXT_INPUT);
         }
+        if self.host_surface_accepts_text_input(document) {
+            base.insert(crate::CONTEXT_SURFACE_INPUT);
+        }
         if self
             .world
             .focused(document)

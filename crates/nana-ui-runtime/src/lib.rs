@@ -358,10 +358,10 @@ pub use intrinsic_cache::{
 };
 pub use key_layers::{
     ActionDescriptor, ActionMatch, ActionRegistry, ActionRegistryError, CONTEXT_IME_COMPOSING,
-    CONTEXT_MODAL, CONTEXT_TEXT_INPUT, CapturedStroke, KeyBinding, KeyCaptureEvent,
-    KeyCaptureLayer, KeyCaptureLayerLayout, KeyCaptureLayerVisual, KeyModifiers, Keymap,
-    KeymapLayer, KeymapLayerLayout, KeymapLayerVisual, KeymapMatch, KeymapState, MenuActionMap,
-    MenuActionMapError,
+    CONTEXT_MODAL, CONTEXT_SURFACE_INPUT, CONTEXT_TEXT_INPUT, CapturedStroke, KeyBinding,
+    KeyCaptureEvent, KeyCaptureLayer, KeyCaptureLayerLayout, KeyCaptureLayerVisual,
+    KeyModifiers, Keymap, KeymapLayer, KeymapLayerLayout, KeymapLayerVisual, KeymapMatch,
+    KeymapState, MenuActionMap, MenuActionMapError,
 };
 pub use layout_engine::{
     LayoutSliceBudget, LayoutViewport, RetainedLayoutCache, RuntimeLayoutEngine, StyleLayoutNode,
