@@ -4999,3 +4999,214 @@ fn shrinking_runs_buffer_reuploads_runs_and_resets_idle_decay() {
         "shrinking runs buffer must preserve painted pixels without dropping runs"
     );
 }
+
+/// One frame for [`text_table_events`]: `labels` one-glyph labels, each under
+/// a shear of its own, so with a presentation row of its own, the first
+/// `waved` of them under a glyph presentation, so with words in the fx table.
+#[derive(Clone, Copy)]
+struct TableFrame {
+    labels: usize,
+    waved: usize,
+    /// Added to the first label's shear.
+    shear: f32,
+    wave: f32,
+}
+
+/// Prepare, flush and upload `frame` through a sink; returns what the sink
+/// was asked to do to the target's buffers, in order. A write names its
+/// buffer by usage and byte size: the replacements say which label each size
+/// is, and the run table is the storage buffer that starts 3072 bytes long,
+/// the presentation table 1408, the fx table 256.
+fn text_table_events(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    pipeline: &mut TextPipeline,
+    frame: TableFrame,
+) -> Vec<String> {
+    use crate::gpu_work::{BufferEvent, GpuWorkSink};
+
+    let waved = presentation(
+        vec![nana_ui_core::GlyphEffect::wave(frame.wave)],
+        vec![0; 1],
+        None,
+    );
+    pipeline.begin_frame([512, 256]);
+    for index in 0..frame.labels {
+        pipeline.set_glyph_presentation((index < frame.waved).then_some(&waved));
+        let shear = index as f32 / 256.0 + if index == 0 { frame.shear } else { 0.0 };
+        pipeline
+            .prepare(
+                device,
+                LogicalRect::from_xywh(0.0, 0.0, 480.0, 32.0),
+                LogicalRect::from_xywh(0.0, 0.0, 512.0, 256.0),
+                1.0,
+                "A",
+                Some([1.0, 1.0, 1.0, 1.0]),
+                16.0,
+                None,
+                None,
+                None,
+                false,
+                nana_ui_core::TextWrapBreak::Word,
+                false,
+                false,
+                None,
+                TextShaping::Auto,
+                TextHorizontalAlignment::Start,
+                TextVerticalAlignment::Top,
+                &[],
+                0.0,
+                &[],
+                &SceneTextOpenType::default(),
+                [1.0, 0.0, shear, 1.0, 0.0, 0.0],
+                [0.0; 2],
+                clip::FragmentClip::PASS,
+                1.0,
+                [0.0; 2],
+                EntryKey {
+                    node: index as u64 + 1,
+                    slot: 0,
+                    pass: 0,
+                },
+                UNTRACKED_REVISION,
+                None,
+                true,
+            )
+            .expect("label must prepare");
+    }
+    pipeline.set_glyph_presentation(None);
+    pipeline.flush_runs();
+    let work = GpuWorkSink::new();
+    pipeline.upload(device, queue, Some(&work));
+    work.buffer_events()
+        .into_iter()
+        .map(|event| match event {
+            BufferEvent::Replace { label, size } => format!("replace {label} {size}"),
+            BufferEvent::Write {
+                usage,
+                size,
+                offset,
+                len,
+            } => {
+                let kind = if usage.contains(wgpu::BufferUsages::STORAGE) {
+                    "storage"
+                } else if usage.contains(wgpu::BufferUsages::UNIFORM) {
+                    "uniform"
+                } else {
+                    "other"
+                };
+                format!("write {kind}/{size} {offset}+{len}")
+            }
+        })
+        .collect()
+}
+
+/// The trace of a scenario: each frame's events, runs of identical frames
+/// folded.
+fn text_table_trace(frames: &[(&str, TableFrame, usize)]) -> Vec<String> {
+    let (device, queue) = test_device();
+    let mut pipeline = TextPipeline::new(&device, &queue, wgpu::TextureFormat::Rgba8Unorm);
+    let mut trace = Vec::new();
+    for (name, frame, times) in frames {
+        let mut last: Option<(Vec<String>, usize)> = None;
+        let flush = |last: &mut Option<(Vec<String>, usize)>, trace: &mut Vec<String>| {
+            if let Some((events, count)) = last.take() {
+                trace.push(format!("{name} x{count}: {}", events.join("; ")));
+            }
+        };
+        for _ in 0..*times {
+            let events = text_table_events(&device, &queue, &mut pipeline, *frame);
+            match &mut last {
+                Some((same, count)) if *same == events => *count += 1,
+                _ => {
+                    flush(&mut last, &mut trace);
+                    last = Some((events, 1));
+                }
+            }
+        }
+        flush(&mut last, &mut trace);
+    }
+    trace
+}
+
+/// Every replacement and write the presentation and fx tables cost, frame
+/// by frame, beside the run table whose shrink window they share: growth,
+/// one row or a few words changed, frames with no fx word past the leading
+/// zero, frames with no text, and the window elapsing with one, two or all
+/// three tables past their slack. The offsets and lengths are the record.
+#[test]
+fn the_presentation_and_fx_tables_are_replaced_and_written_only_as_frames_need() {
+    use crate::scene_paint::util::SHRINK_IDLE_FRAMES;
+
+    let idle = SHRINK_IDLE_FRAMES as usize;
+    let frame = |labels, waved| TableFrame {
+        labels,
+        waved,
+        shear: 0.0,
+        wave: 4.0,
+    };
+    let trace = text_table_trace(&[
+        ("grow", frame(40, 4), 2),
+        (
+            "sheared",
+            TableFrame {
+                shear: 0.5,
+                ..frame(40, 4)
+            },
+            2,
+        ),
+        (
+            "waved harder",
+            TableFrame {
+                shear: 0.5,
+                wave: 5.0,
+                ..frame(40, 4)
+            },
+            2,
+        ),
+        ("no fx", frame(40, 0), 2),
+        ("fx again", frame(40, 4), 2),
+        ("empty", frame(0, 0), 2),
+        ("again", frame(40, 4), 2),
+        ("fewer", frame(2, 0), idle + 1),
+        ("grow again", frame(40, 4), 2),
+        ("no fx, long", frame(40, 0), idle + 1),
+        ("idle", frame(0, 0), idle + 1),
+        ("after idle", frame(2, 1), 2),
+    ]);
+    assert_eq!(
+        trace,
+        [
+            "grow x1: write storage/16 0+16; write uniform/128 0+128; replace nana-ui.scene.text.staging 131072; write storage/3072 0+1920; replace nana-ui.scene.text.presentations 11264; write storage/11264 0+7040; replace nana-ui.scene.text.glyph-fx 1024; write storage/1024 0+644",
+            "grow x1: ",
+            "sheared x1: write storage/3072 0+48; write storage/11264 0+64",
+            "sheared x1: ",
+            "waved harder x1: write storage/1024 128+512",
+            "waved harder x1: ",
+            "no fx x1: write storage/3072 0+192; write storage/11264 0+64",
+            "no fx x1: ",
+            "fx again x1: write storage/3072 0+192; write storage/1024 0+644",
+            "fx again x1: ",
+            "empty x2: ",
+            "again x1: write storage/11264 0+7040; write storage/1024 0+644",
+            "again x1: ",
+            "fewer x1: write storage/3072 0+96",
+            "fewer x105: ",
+            "fewer x1: replace nana-ui.scene.text.staging 65536",
+            "fewer x12: ",
+            "fewer x1: replace nana-ui.scene.text.presentations 1408; write storage/1408 0+352; replace nana-ui.scene.text.glyph-fx 256",
+            "fewer x1: ",
+            "grow again x1: write storage/3072 0+96; replace nana-ui.scene.text.presentations 11264; write storage/11264 0+7040; replace nana-ui.scene.text.glyph-fx 1024; write storage/1024 0+644",
+            "grow again x1: ",
+            "no fx, long x1: write storage/3072 0+192",
+            "no fx, long x118: ",
+            "no fx, long x1: replace nana-ui.scene.text.glyph-fx 256",
+            "no fx, long x1: ",
+            "idle x119: ",
+            "idle x1: replace nana-ui.scene.text.presentations 1408",
+            "idle x1: ",
+            "after idle x1: write storage/3072 0+48; write storage/1408 0+352; write storage/256 0+164",
+            "after idle x1: ",
+        ]
+    );
+}
