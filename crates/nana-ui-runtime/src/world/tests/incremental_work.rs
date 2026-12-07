@@ -6590,3 +6590,656 @@ mod batch_child_removal {
         assert_eq!(children(&world), before);
     }
 }
+
+mod kept_records {
+    //! What a renderer that keeps its records holds after a style write.
+    //!
+    //! `UiWorld::extract_nodes_reusing` hands back a node in full, as a
+    //! move, or not at all, and the renderer keeps the record it has for the
+    //! last two. The record carries the node's whole style
+    //! (`ExtractedNode::source_style`), which a renderer reads for more than
+    //! pixels: how the box is positioned says whether it follows a scroll,
+    //! its overflow what it clips, and the insets of a sticky box where it
+    //! sticks. So a write of one of those hands the node back in full,
+    //! whether it moves the box or leaves it where it stood. A write of any
+    //! other field only layout resolves does not -- the insets of a box
+    //! that is not sticky among them, which is how a box is moved frame by
+    //! frame: the record keeps that field as it was extracted, and a node
+    //! whose style was not written is still kept.
+
+    use std::collections::{BTreeMap, BTreeSet};
+    use std::sync::Arc;
+
+    use nana_ui_core::{
+        AlignSpec, CursorSpec, DisplaySpec, FlexDirection, GridAutoFlow, LayoutStyle, LengthSpec,
+        OverflowSpec, PositionSpec,
+    };
+
+    use crate::world::reflow_oracle::{column, node, styled};
+    use crate::world::{DocumentId, NodeKind, StableNodeId};
+    use crate::{AppContext, ExtractedNode, LayoutViewport, MutationQueue};
+
+    const COLUMN: u64 = 2;
+    const ROWS: u64 = 3;
+
+    fn row(index: u64) -> StableNodeId {
+        node(COLUMN + 1 + index)
+    }
+
+    /// A 240px column of [`ROWS`] fixed 200x20 rows, the middle one styled
+    /// by `middle`.
+    fn page(middle: impl FnOnce(&mut LayoutStyle)) -> (AppContext, DocumentId) {
+        let mut context = AppContext::new();
+        let document = DocumentId::new(1).unwrap();
+        let mut queue = MutationQueue::new();
+        queue.create(node(1), document, NodeKind::Document);
+        queue.create(
+            node(COLUMN),
+            document,
+            NodeKind::Element { tag: "div".into() },
+        );
+        queue.insert(node(1), node(COLUMN), None);
+        queue.set_style(node(COLUMN), styled(column(Some(240.0))));
+        let mut middle = Some(middle);
+        for index in 0..ROWS {
+            let mut layout = LayoutStyle {
+                width: Some(LengthSpec::Px(200.0)),
+                height: Some(LengthSpec::Px(20.0)),
+                ..LayoutStyle::default()
+            };
+            if index == 1 {
+                middle.take().unwrap()(&mut layout);
+            }
+            queue.create(
+                row(index),
+                document,
+                NodeKind::Element { tag: "div".into() },
+            );
+            queue.insert(node(COLUMN), row(index), None);
+            queue.set_style(row(index), styled(layout));
+        }
+        context.world_mut().commit(queue).unwrap();
+        (context, document)
+    }
+
+    fn write(context: &mut AppContext, id: StableNodeId, edit: impl FnOnce(&mut LayoutStyle)) {
+        let mut next = context.world().node_style(id).unwrap().clone();
+        edit(Arc::make_mut(&mut next.layout));
+        let mut queue = MutationQueue::new();
+        queue.set_style(id, next);
+        context.world_mut().commit(queue).unwrap();
+    }
+
+    /// What a renderer reads of a sticky box alone: its insets, its
+    /// margins and its logical edges.
+    type Edges = ([Option<LengthSpec>; 9], nana_ui_core::LogicalBoxEdges);
+
+    fn edges(layout: &LayoutStyle) -> Edges {
+        (
+            [
+                layout.offset_top,
+                layout.offset_right,
+                layout.offset_bottom,
+                layout.offset_left,
+                layout.margin,
+                layout.margin_top,
+                layout.margin_right,
+                layout.margin_bottom,
+                layout.margin_left,
+            ],
+            (*layout.logical_edges).clone(),
+        )
+    }
+
+    /// The physical padding, and whether the box is inline.
+    fn within(layout: &LayoutStyle) -> ([Option<LengthSpec>; 5], bool) {
+        (
+            [
+                layout.padding,
+                layout.padding_top,
+                layout.padding_right,
+                layout.padding_bottom,
+                layout.padding_left,
+            ],
+            layout.display == Some(DisplaySpec::Inline),
+        )
+    }
+
+    /// The records a renderer keeps, and what the last frame gave it.
+    #[derive(Default)]
+    struct Renderer {
+        held: BTreeMap<StableNodeId, ExtractedNode>,
+        extracted: Vec<StableNodeId>,
+        moved: Vec<StableNodeId>,
+    }
+
+    impl Renderer {
+        /// Run the frame to rest, then take what it marked for render the
+        /// way a renderer does: a record in full replaces the one held, a
+        /// move changes where the held one is measured from.
+        fn frame(&mut self, context: &mut AppContext, document: DocumentId) {
+            let viewport = LayoutViewport::new(320.0, 240.0);
+            let mut dirty = BTreeSet::new();
+            for _ in 0..8 {
+                let work = context.take_system_work();
+                if work.is_empty() {
+                    break;
+                }
+                dirty.extend(work.render_extraction.iter().copied());
+                context.resolve_styles(&work.style).unwrap();
+                let mut seeds = work.layout_frontier_seeds.clone();
+                seeds.extend(context.take_layout_frontier_seeds(document));
+                if !seeds.is_empty() {
+                    context
+                        .layout_document_with_frontier(document, viewport, &seeds)
+                        .unwrap();
+                }
+            }
+            let dirty: Vec<_> = dirty.into_iter().collect();
+            let (extracted, moved) = context
+                .world()
+                .extract_nodes_reusing(&dirty, |id| self.held.get(&id));
+            self.extracted = extracted.iter().map(|record| record.id).collect();
+            self.moved = moved.iter().map(|moved| moved.id).collect();
+            for record in extracted {
+                self.held.insert(record.id, record);
+            }
+            for moved in moved {
+                let held = self.held.get_mut(&moved.id).unwrap();
+                held.local_layout = moved.local_layout;
+                held.layout_frame = moved.layout_frame;
+                held.extracted_layout = moved.extracted_layout;
+            }
+        }
+
+        /// Every record held is the one a cold extraction gives, but for the
+        /// page box it was extracted at.
+        fn assert_cold(&self, context: &AppContext, frame: &str) {
+            self.assert_read_alike(context, frame, true);
+        }
+
+        /// Every record held is the one a cold extraction gives in what a
+        /// renderer reads of it: how the box is positioned, its overflow,
+        /// its padding, whether it is inline and, sticky, its insets and
+        /// margins are the style's now, and so is everything outside the
+        /// style. `whole`: the rest of the style is too.
+        fn assert_read_alike(&self, context: &AppContext, frame: &str, whole: bool) {
+            for (&id, held) in &self.held {
+                let cold = &context.world().extract_nodes(&[id])[0];
+                let read = |record: &ExtractedNode| {
+                    let layout = &record.source_style.layout;
+                    (
+                        layout.position,
+                        (layout.position == PositionSpec::Sticky).then(|| edges(layout)),
+                        within(layout),
+                        [layout.overflow_x, layout.overflow_y],
+                    )
+                };
+                assert_eq!(
+                    read(held),
+                    read(cold),
+                    "{frame}: the record kept for {id:?} is positioned or clips as it did"
+                );
+                let mut held = held.clone();
+                held.layout = cold.layout;
+                if !whole {
+                    held.source_style = cold.source_style.clone();
+                }
+                assert_eq!(
+                    &held, cold,
+                    "{frame}: the record kept for {id:?} is not a cold extraction"
+                );
+            }
+        }
+    }
+
+    /// A box moved by its inset, frame after frame, comes back as a move:
+    /// no renderer reads the inset of a box that is not sticky, so the
+    /// record keeps the one it was extracted with.
+    #[test]
+    fn a_box_moved_by_its_inset_is_kept() {
+        for position in [
+            PositionSpec::Relative,
+            PositionSpec::Absolute,
+            PositionSpec::Fixed,
+        ] {
+            let (mut context, document) = page(|layout| {
+                layout.position = position;
+                layout.offset_top = Some(LengthSpec::Px(10.0));
+            });
+            let mut renderer = Renderer::default();
+            renderer.frame(&mut context, document);
+            renderer.assert_cold(&context, "built");
+            for top in [40.0, 25.0, 10.0] {
+                let frame = format!("{position:?} {top}");
+                let before = context.world().layout_box(row(1)).unwrap();
+                write(&mut context, row(1), |layout| {
+                    layout.offset_top = Some(LengthSpec::Px(top));
+                });
+                renderer.frame(&mut context, document);
+                assert_ne!(
+                    context.world().layout_box(row(1)).unwrap(),
+                    before,
+                    "{frame}: the box moved"
+                );
+                renderer.assert_read_alike(&context, &frame, false);
+                assert_eq!(renderer.moved, [row(1)], "{frame}");
+                let rows: Vec<_> = (0..ROWS)
+                    .map(row)
+                    .filter(|id| renderer.extracted.contains(id))
+                    .collect();
+                assert_eq!(rows, [], "{frame}: {:?}", renderer.extracted);
+                assert_eq!(
+                    renderer.held[&row(1)].source_style.layout.offset_top,
+                    Some(LengthSpec::Px(10.0)),
+                    "{frame}: the record keeps the inset it was extracted with"
+                );
+            }
+        }
+    }
+
+    /// A sticky box given another inset or margin is extracted with it:
+    /// where it sticks, and how far from the edges of what holds it, is
+    /// read off the record.
+    #[test]
+    fn a_sticky_box_given_another_inset_is_extracted_with_the_insets_it_has() {
+        type Edit = (&'static str, fn(&mut LayoutStyle, f32));
+        let edits: [Edit; 9] = [
+            ("margin", |layout, px| {
+                layout.margin = Some(LengthSpec::Px(px))
+            }),
+            ("margin top", |layout, px| {
+                layout.margin_top = Some(LengthSpec::Px(px))
+            }),
+            ("margin left", |layout, px| {
+                layout.margin_left = Some(LengthSpec::Px(px))
+            }),
+            ("margin block end", |layout, px| {
+                layout.logical_edges.margin.block_end = Some(LengthSpec::Px(px));
+            }),
+            ("top", |layout, px| {
+                layout.offset_top = Some(LengthSpec::Px(px))
+            }),
+            ("right", |layout, px| {
+                layout.offset_right = Some(LengthSpec::Px(px))
+            }),
+            ("bottom", |layout, px| {
+                layout.offset_bottom = Some(LengthSpec::Px(px))
+            }),
+            ("left", |layout, px| {
+                layout.offset_left = Some(LengthSpec::Px(px))
+            }),
+            ("block start", |layout, px| {
+                layout.logical_edges.inset.block_start = Some(LengthSpec::Px(px));
+            }),
+        ];
+        for (name, edit) in edits {
+            let (mut context, document) = page(|layout| {
+                layout.position = PositionSpec::Sticky;
+                layout.offset_top = Some(LengthSpec::Px(2.0));
+            });
+            let mut renderer = Renderer::default();
+            renderer.frame(&mut context, document);
+            renderer.assert_cold(&context, "built");
+            for px in [8.0, 16.0, 8.0] {
+                let frame = format!("{name} {px}");
+                write(&mut context, row(1), |layout| edit(layout, px));
+                renderer.frame(&mut context, document);
+                assert_eq!(
+                    edges(&renderer.held[&row(1)].source_style.layout),
+                    edges(&context.world().node_style(row(1)).unwrap().layout),
+                    "{frame}: the record carries the insets written"
+                );
+                renderer.assert_cold(&context, &frame);
+                let rows: Vec<_> = (0..ROWS)
+                    .map(row)
+                    .filter(|id| renderer.extracted.contains(id))
+                    .collect();
+                assert_eq!(rows, [row(1)], "{frame}: {:?}", renderer.extracted);
+                assert!(!renderer.moved.contains(&row(1)), "{frame}");
+            }
+        }
+    }
+
+    /// A box that becomes sticky is extracted then, with the insets it has
+    /// -- those it was built with, and those written while it was not
+    /// sticky and its record kept the ones before.
+    #[test]
+    fn a_box_made_sticky_is_extracted_with_the_insets_it_has() {
+        for from in [PositionSpec::Static, PositionSpec::Relative] {
+            let (mut context, document) = page(|layout| {
+                layout.position = from;
+                layout.offset_top = Some(LengthSpec::Px(2.0));
+            });
+            let mut renderer = Renderer::default();
+            renderer.frame(&mut context, document);
+
+            // Built with the inset: sticky, the record has it.
+            write(&mut context, row(1), |layout| {
+                layout.position = PositionSpec::Sticky;
+            });
+            renderer.frame(&mut context, document);
+            let held = &renderer.held[&row(1)].source_style.layout;
+            assert_eq!(held.position, PositionSpec::Sticky, "{from:?}");
+            assert_eq!(held.offset_top, Some(LengthSpec::Px(2.0)), "{from:?}");
+            renderer.assert_cold(&context, "sticky");
+            assert!(renderer.extracted.contains(&row(1)), "{from:?}");
+
+            // Back, and another inset written while it is not sticky: the
+            // record keeps the one before.
+            write(&mut context, row(1), |layout| layout.position = from);
+            renderer.frame(&mut context, document);
+            write(&mut context, row(1), |layout| {
+                layout.offset_top = Some(LengthSpec::Px(12.0));
+                layout.logical_edges.inset.inline_start = Some(LengthSpec::Px(3.0));
+                layout.margin_bottom = Some(LengthSpec::Px(5.0));
+            });
+            renderer.frame(&mut context, document);
+            assert!(!renderer.extracted.contains(&row(1)), "{from:?}");
+            let held = &renderer.held[&row(1)].source_style.layout;
+            assert_eq!(held.offset_top, Some(LengthSpec::Px(2.0)), "{from:?}");
+            renderer.assert_read_alike(&context, "written", false);
+
+            // Sticky again: the record has what was written meanwhile.
+            write(&mut context, row(1), |layout| {
+                layout.position = PositionSpec::Sticky;
+            });
+            renderer.frame(&mut context, document);
+            assert_eq!(
+                edges(&renderer.held[&row(1)].source_style.layout),
+                edges(&context.world().node_style(row(1)).unwrap().layout),
+                "{from:?}: the record carries the insets the box has"
+            );
+            assert_eq!(
+                renderer.held[&row(1)].source_style.layout.offset_top,
+                Some(LengthSpec::Px(12.0)),
+                "{from:?}"
+            );
+            renderer.assert_cold(&context, "sticky again");
+            assert!(renderer.extracted.contains(&row(1)), "{from:?}");
+
+            // And made sticky in the write that gives it another inset.
+            write(&mut context, row(1), |layout| layout.position = from);
+            renderer.frame(&mut context, document);
+            write(&mut context, row(1), |layout| {
+                layout.position = PositionSpec::Sticky;
+                layout.offset_top = Some(LengthSpec::Px(20.0));
+            });
+            renderer.frame(&mut context, document);
+            assert_eq!(
+                renderer.held[&row(1)].source_style.layout.offset_top,
+                Some(LengthSpec::Px(20.0)),
+                "{from:?}"
+            );
+            renderer.assert_cold(&context, "sticky with another inset");
+        }
+    }
+
+    #[test]
+    fn a_box_positioned_another_way_where_it_stood_is_extracted_with_the_style_it_has() {
+        let (mut context, document) = page(|layout| layout.position = PositionSpec::Relative);
+        let mut renderer = Renderer::default();
+        renderer.frame(&mut context, document);
+        for (frame, position) in [
+            ("static", PositionSpec::Static),
+            ("relative", PositionSpec::Relative),
+        ] {
+            let before = context.world().layout_box(row(1)).unwrap();
+            write(&mut context, row(1), |layout| layout.position = position);
+            renderer.frame(&mut context, document);
+            assert_eq!(
+                context.world().layout_box(row(1)).unwrap(),
+                before,
+                "{frame}: the box stands where it stood"
+            );
+            assert_eq!(
+                renderer.held[&row(1)].source_style.layout.position,
+                position,
+                "{frame}: the record says how the box is positioned now"
+            );
+            renderer.assert_cold(&context, frame);
+            assert_eq!(renderer.extracted, [row(1)], "{frame}");
+            assert_eq!(renderer.moved, [], "{frame}");
+        }
+    }
+
+    /// One write of every field a renderer reads off the record's style:
+    /// each leaves the record the renderer keeps a cold extraction, and of
+    /// the rows extracts the written one only.
+    #[test]
+    fn a_write_of_a_field_a_renderer_reads_extracts_the_written_node_alone() {
+        type Edit = (&'static str, fn(&mut LayoutStyle, bool));
+        let edits: [Edit; 7] = [
+            ("inline", |layout, on| {
+                layout.display = on.then_some(DisplaySpec::Inline);
+            }),
+            ("padding", |layout, on| {
+                layout.padding = on.then_some(LengthSpec::Px(2.0));
+            }),
+            ("padding top", |layout, on| {
+                layout.padding_top = on.then_some(LengthSpec::Px(2.0));
+            }),
+            ("position", |layout, on| {
+                layout.position = if on {
+                    PositionSpec::Relative
+                } else {
+                    PositionSpec::Static
+                };
+            }),
+            ("sticky", |layout, on| {
+                layout.position = if on {
+                    PositionSpec::Sticky
+                } else {
+                    PositionSpec::Static
+                };
+            }),
+            ("overflow x", |layout, on| {
+                // Both clip: the box and what it publishes stay as they were.
+                layout.overflow_x = if on {
+                    OverflowSpec::Hidden
+                } else {
+                    OverflowSpec::Scroll
+                };
+            }),
+            ("overflow y", |layout, on| {
+                // Both clip: the box and what it publishes stay as they were.
+                layout.overflow_y = if on {
+                    OverflowSpec::Hidden
+                } else {
+                    OverflowSpec::Scroll
+                };
+            }),
+        ];
+        for (name, edit) in edits {
+            let (mut context, document) = page(|_| {});
+            let mut renderer = Renderer::default();
+            renderer.frame(&mut context, document);
+            renderer.assert_cold(&context, name);
+            for on in [true, false, true] {
+                let frame = format!("{name} {on}");
+                write(&mut context, row(1), |layout| edit(layout, on));
+                renderer.frame(&mut context, document);
+                renderer.assert_cold(&context, &frame);
+                let rows: Vec<_> = (0..ROWS)
+                    .map(row)
+                    .filter(|id| renderer.extracted.contains(id))
+                    .collect();
+                assert_eq!(rows, [row(1)], "{frame}: {:?}", renderer.extracted);
+                assert!(
+                    !renderer.moved.contains(&row(1)),
+                    "{frame}: {:?}",
+                    renderer.moved
+                );
+            }
+        }
+    }
+
+    /// One write of each other kind of field layout alone resolves, none of
+    /// which a renderer reads off the record. A write that leaves the box
+    /// its size extracts no row in full -- the written one comes back as a
+    /// move, or not at all -- and the record keeps the field as it was
+    /// extracted; what a renderer does read of it is still the style's.
+    #[test]
+    fn a_write_of_a_field_no_renderer_reads_keeps_the_record() {
+        type Edit = (&'static str, fn(&mut LayoutStyle, bool));
+        let edits: [Edit; 9] = [
+            ("inset", |layout, on| {
+                // Static: nothing reads the inset.
+                layout.offset_left = on.then_some(LengthSpec::Px(7.0));
+            }),
+            ("logical inset", |layout, on| {
+                layout.logical_edges.inset.block_start = on.then_some(LengthSpec::Px(7.0));
+            }),
+            ("margin", |layout, on| {
+                layout.margin_top = on.then_some(LengthSpec::Px(6.0));
+            }),
+            ("gap", |layout, on| {
+                layout.gap = on.then_some(LengthSpec::Px(4.0));
+            }),
+            ("min width", |layout, on| {
+                layout.min_width = on.then_some(LengthSpec::Px(10.0));
+            }),
+            ("flex shrink", |layout, on| {
+                layout.flex_shrink = on.then_some(0.0);
+            }),
+            ("align self", |layout, on| {
+                layout.align_self = on.then_some(AlignSpec::End);
+            }),
+            ("justify self", |layout, on| {
+                layout.justify_self = on.then_some(AlignSpec::End);
+            }),
+            ("grid flow", |layout, on| {
+                layout.grid.auto_flow = on.then_some(GridAutoFlow::Column);
+            }),
+        ];
+        for (name, edit) in edits {
+            let (mut context, document) = page(|_| {});
+            let mut renderer = Renderer::default();
+            renderer.frame(&mut context, document);
+            let built = renderer.held[&row(1)].source_style.clone();
+            for on in [true, false] {
+                let frame = format!("{name} {on}");
+                write(&mut context, row(1), |layout| edit(layout, on));
+                renderer.frame(&mut context, document);
+                renderer.assert_read_alike(&context, &frame, false);
+                let rows: Vec<_> = (0..ROWS)
+                    .map(row)
+                    .filter(|id| renderer.extracted.contains(id))
+                    .collect();
+                assert_eq!(rows, [], "{frame}: {:?}", renderer.extracted);
+                assert_eq!(
+                    renderer.held[&row(1)].source_style,
+                    built,
+                    "{frame}: the record keeps the style it was extracted with"
+                );
+            }
+        }
+    }
+
+    /// A write equal in effect -- the column axis spelled out -- marks
+    /// nothing, so the record keeps the spelling it was extracted with, by
+    /// itself and when the row is moved in the same frame. The checks of
+    /// what a renderer keeps read the two spellings as one style.
+    #[test]
+    fn a_write_equal_in_effect_extracts_nothing() {
+        let (mut context, document) = page(|_| {});
+        let mut renderer = Renderer::default();
+        renderer.frame(&mut context, document);
+        write(&mut context, row(1), |layout| {
+            layout.direction = Some(FlexDirection::Column);
+        });
+        renderer.frame(&mut context, document);
+        assert_eq!(renderer.extracted, []);
+        assert_eq!(renderer.moved, []);
+        assert_eq!(renderer.held[&row(1)].source_style.layout.direction, None);
+
+        let mut queue = MutationQueue::new();
+        for (id, height) in [(row(0), 30.0), (row(1), 20.0)] {
+            let mut next = context.world().node_style(id).unwrap().clone();
+            let layout = Arc::make_mut(&mut next.layout);
+            layout.height = Some(LengthSpec::Px(height));
+            layout.direction = None;
+            queue.set_style(id, next);
+        }
+        context.world_mut().commit(queue).unwrap();
+        renderer.frame(&mut context, document);
+        assert_eq!(renderer.moved, [row(1), row(2)]);
+        assert_eq!(
+            renderer.held[&row(1)].source_style.layout.direction,
+            None,
+            "the record was not extracted again"
+        );
+    }
+
+    /// A write to a box that holds others extracts the box, not what it
+    /// holds: the column, as tall as its rows, clips another way.
+    #[test]
+    fn a_write_to_a_box_does_not_extract_what_it_holds() {
+        let (mut context, document) = page(|_| {});
+        let mut renderer = Renderer::default();
+        renderer.frame(&mut context, document);
+        write(&mut context, node(COLUMN), |layout| {
+            layout.overflow_x = OverflowSpec::Hidden;
+        });
+        renderer.frame(&mut context, document);
+        for (frame, overflow) in [
+            ("scroll", OverflowSpec::Scroll),
+            ("hidden", OverflowSpec::Hidden),
+        ] {
+            write(&mut context, node(COLUMN), |layout| {
+                layout.overflow_x = overflow
+            });
+            renderer.frame(&mut context, document);
+            renderer.assert_cold(&context, frame);
+            assert_eq!(renderer.extracted, [node(COLUMN)], "{frame}");
+            assert_eq!(renderer.moved, [], "{frame}");
+        }
+    }
+
+    /// The cursor and inertness are nothing a renderer reads: a write of
+    /// either extracts nothing, and the record keeps the one it was
+    /// extracted with.
+    #[test]
+    fn the_cursor_and_inertness_leave_the_record_kept() {
+        let (mut context, document) = page(|_| {});
+        let mut renderer = Renderer::default();
+        renderer.frame(&mut context, document);
+        write(&mut context, row(1), |layout| {
+            layout.cursor = Some(CursorSpec::Pointer);
+        });
+        renderer.frame(&mut context, document);
+        assert_eq!(renderer.extracted, []);
+        write(&mut context, row(1), |layout| layout.inert = true);
+        renderer.frame(&mut context, document);
+        assert_eq!(renderer.extracted, []);
+        assert_eq!(renderer.moved, []);
+        let held = &renderer.held[&row(1)].source_style.layout;
+        assert_eq!((&held.cursor, held.inert), (&None, false));
+    }
+
+    /// A row whose style nobody wrote is kept when a row above it grows:
+    /// it comes back as a move, and the rows above the write not at all.
+    #[test]
+    fn a_node_whose_style_was_not_written_is_still_kept() {
+        let (mut context, document) = page(|_| {});
+        let mut renderer = Renderer::default();
+        renderer.frame(&mut context, document);
+        for (frame, height) in [("taller", 30.0), ("back", 20.0)] {
+            write(&mut context, row(0), |layout| {
+                layout.height = Some(LengthSpec::Px(height));
+            });
+            renderer.frame(&mut context, document);
+            renderer.assert_cold(&context, frame);
+            assert_eq!(
+                renderer.extracted,
+                [node(1), node(COLUMN), row(0)],
+                "{frame}"
+            );
+            assert_eq!(renderer.moved, [row(1), row(2)], "{frame}");
+        }
+        // A frame nothing was written in gives the renderer nothing.
+        renderer.frame(&mut context, document);
+        assert_eq!(renderer.extracted, []);
+        assert_eq!(renderer.moved, []);
+    }
+}

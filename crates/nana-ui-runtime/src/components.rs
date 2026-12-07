@@ -4774,6 +4774,22 @@ pub struct ExtractedNode {
     /// What [`Self::local_layout`] is measured from.
     pub layout_frame: crate::LayoutFrame,
     pub scroll_offset: ScrollOffset,
+    /// The node's style, its layout the resolved one.
+    ///
+    /// A renderer that keeps its records
+    /// ([`crate::UiWorld::extract_nodes_reusing`]) may read here, of the
+    /// fields only layout resolves, exactly these: `position`,
+    /// `overflow_x` / `overflow_y`, whether `display` is `Inline`, the
+    /// physical padding (`padding` and its four sides), and of a sticky box
+    /// its insets (`offset_*`), its margins (`margin` and its four sides)
+    /// and its `logical_edges`. A write of any other such field (sizes and
+    /// their limits, gaps, alignment, flow, grid, writing, `anchor`, the
+    /// insets and margins of a box that is not sticky) does not hand the
+    /// node back unless its box changes size, so a kept record holds that
+    /// field as it was before the write. Reading one of them off a record
+    /// is a stale read until `record_style_read_differs` (`world.rs`) and
+    /// the check beside it (`record_style_read`, `world/extraction.rs`)
+    /// name it. The cursor and `inert` are not handed back either.
     pub source_style: NodeStyle,
     /// Shared with `UiWorld` resolved style. Copy-on-write when a dirty node mutates.
     pub style: Arc<ComputedStyle>,

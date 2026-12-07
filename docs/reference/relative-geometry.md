@@ -133,6 +133,8 @@ abs(child) = abs(frame) + local(child)
 - 结果投影出新几何（`layout_result_projects_new_geometry`：自身盒子、内边距盒、内容盒、基线、溢出、滚动、裁剪、参与方式、自己的片段与部件，）时标 INPUT | RENDER | ACCESSIBILITY；变化超出滚动范围、溢出与基线（`layout_result_reshapes`）时另标 `DirtyMask::RESHAPED`，进 `SystemWork::layout_reshaped`，无障碍据此判断裁剪盒是否还按原来的盒子裁剪。
 - 子节点只在父级盒子里挪动（固定高度的列里首行加高）时父级的结果不变：结果不记子节点放置，`layout_result_geometry_current` 只核对被覆盖的子节点仍是本节点的、参照系是本节点、盒子仍在 `overflow` 之内，成立就沿用上一份，不重建、不标脏。子节点伸出或缩回时 `overflow` 变，按上一条投影。结果重建了却投影不出自己的新东西时仍**只标 RENDER**：提取给它的记录带着结果，否则 Scene 会一直留着旧的那份。
 
+样式写入时（`restyle`）：只由布局解析的字段里，渲染器会从记录带的样式（`ExtractedNode::source_style`）读的全集由 `record_style_read_differs` 列出：`position`（是否跟随滚动、固定在窗口或吸顶，是否脱离流）；`overflow_x` / `overflow_y`（裁什么、是否滚动、吸顶盒向上找滚动口到哪为止）；`display` 是否为 `Inline`（吸顶盒与滚动口之间的行内盒不作它的包含块）；物理 padding（`padding` 与四边：文字画在盒内何处、绕内容盒变换的支点）；以及吸顶盒（`position: sticky`）自己的 inset（`offset_*`）、margin（`margin` 与四边）和 `logical_edges`（吸在哪、离包含块边缘多远）。写入改了其中一项，就给被写的节点标 RENDER，不论盒子动没动；只标这一个节点，不标子树。非吸顶盒的 inset 与 margin 没有渲染器读——布局已经把它们解析成盒子的位置——所以逐帧写 inset 挪盒子只按移动交回，不重建图元；盒子变成吸顶时 `position` 变了，记录在那一刻带着当前的 inset 与 margin 重新提取。其余只由布局解析的字段（尺寸与约束、gap、对齐、流、网格、书写方向、`anchor`）照旧不标：盒子因此变了尺寸会在发布时另标，只挪了位置按移动沿用记录，没变就什么都不交回，记录里这些字段留着提取时的值。光标与 `inert` 同样不标 RENDER，效果相同的写入（同一布局换一种写法）什么都不标。渲染器（Scene、painter）要从记录里读名单外的布局字段时，必须先把它加进 `record_style_read_differs`，否则读到的可能是上次写入之前的值。测试与 `layout-verify` 构建里，`check_records_kept_unmarked` 把渲染器留着、这次没交回的每条记录与冷提取比对：样式逐字段比，只放行名单外的布局字段、光标、`inert`，以及 `KEPT_RECORD_UNCHECKED` 列出的字段。
+
 行盒记忆（「这个盒子有没有流内行盒」，`holds_line_box_in`，存在 `DocumentLayoutCache::line_boxes`）跨帧保留，按种子的改动类别清：`may_move_line_boxes`（`layout_engine.rs`）对只改尺寸、间距、对齐、滚动、变换或指针输入、原因也不涉及流的种子答「不清」；依赖边带进前沿、自己没变的节点也不清。结构性种子（拓扑、可见性、原因未知，`moves_line_boxes_below`）照旧沿所有受影响节点往上清到根，因为祖先派生的隐藏会让整棵子树的答案变。
 
 ### 3.3 改变换

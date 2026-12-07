@@ -8218,18 +8218,101 @@ fn style_excluding_transform_and_cursor_eq(
             .is_empty()
 }
 
-/// True when the write changes only fields layout resolves into a box: a
-/// field paint also reads off the style (border widths and styles, how text
+/// Whether two layouts differ in a layout field a renderer reads off the
+/// style its record carries (`ExtractedNode::source_style`). A write that
+/// changes one hands the node back in full whether or not its box moves for
+/// it; a write of any other field only layout resolves leaves the record
+/// with that field as it was extracted.
+///
+/// The whole of what a renderer reads there, of the fields only layout
+/// resolves (`LayoutStyleChange::GEOMETRY`):
+///
+/// - `position`: whether the box follows a scroll, stays with the window,
+///   or sticks, and whether it is taken out of flow;
+/// - `overflow_x`, `overflow_y`: what the box clips, whether it scrolls,
+///   and where a sticky box below it stops looking for its scrollport;
+/// - whether `display` is `Inline`: an inline box between a sticky box and
+///   its scrollport is not what the sticky box is held within;
+/// - the physical padding (`padding` and its four sides): where the text
+///   of the box is painted within it, and the pivot of a transform about
+///   the content box;
+/// - of a sticky box, its insets (`offset_top`, `offset_right`,
+///   `offset_bottom`, `offset_left`), its margins (`margin` and its four
+///   sides) and its `logical_edges`: where it sticks and how far it stays
+///   from the edges of what holds it. A sticky box above another is read
+///   the same way, being sticky itself.
+///
+/// Of a box that is not sticky no renderer reads the insets or the margins
+/// -- layout has already resolved them into where the box is -- so a frame
+/// that moves a box by writing its inset hands it back as a move. A box
+/// that becomes sticky changes `position`, so its record is extracted then
+/// with the insets and margins it has.
+///
+/// A renderer that comes to read another such field off the record (sizes
+/// and their limits, gaps, alignment, flow, grid, writing, `anchor`, the
+/// insets or margins of a box that is not sticky) adds it here first:
+/// until it does, the record may hold that field as it was before the last
+/// write. The check of what a renderer keeps (`record_style_read` in
+/// `world/extraction.rs`) lists the same fields a second time, so that one
+/// dropped here is found; the two change together.
+pub(crate) fn record_style_read_differs(
+    a: &nana_ui_core::LayoutStyle,
+    b: &nana_ui_core::LayoutStyle,
+) -> bool {
+    let inline = |layout: &nana_ui_core::LayoutStyle| {
+        layout.display == Some(nana_ui_core::DisplaySpec::Inline)
+    };
+    a.position != b.position
+        || a.overflow_x != b.overflow_x
+        || a.overflow_y != b.overflow_y
+        || inline(a) != inline(b)
+        || a.padding != b.padding
+        || a.padding_top != b.padding_top
+        || a.padding_right != b.padding_right
+        || a.padding_bottom != b.padding_bottom
+        || a.padding_left != b.padding_left
+        || (b.position == nana_ui_core::PositionSpec::Sticky
+            && (a.offset_top != b.offset_top
+                || a.offset_right != b.offset_right
+                || a.offset_bottom != b.offset_bottom
+                || a.offset_left != b.offset_left
+                || a.margin != b.margin
+                || a.margin_top != b.margin_top
+                || a.margin_right != b.margin_right
+                || a.margin_bottom != b.margin_bottom
+                || a.margin_left != b.margin_left
+                || a.logical_edges != b.logical_edges))
+}
+
+/// The kinds of change [`record_style_read_differs`] can be true of: a
+/// write of no field of these kinds does not ask.
+const RECORD_STYLE_READ_KINDS: nana_ui_core::LayoutStyleChange =
+    nana_ui_core::LayoutStyleChange::POSITION
+        .union(nana_ui_core::LayoutStyleChange::SCROLL)
+        .union(nana_ui_core::LayoutStyleChange::FLOW_STRUCTURE)
+        .union(nana_ui_core::LayoutStyleChange::SPACING);
+
+/// True when the write leaves the node's extracted record as a renderer
+/// reads it: it changes only fields layout resolves into a box, and none a
+/// renderer reads off the record ([`record_style_read_differs`]). A field
+/// paint also reads off the style (border widths and styles, how text
 /// breaks, aligns and ends) is not one, since changing it alone may leave
-/// every box in place and still change the pixels. Transforms and the
-/// cursor ride along without counting. `presentation_eq` is
-/// `node_presentation_eq` of the two styles.
-fn style_change_is_layout_geometry_only(
+/// every box in place and still change the pixels. The record then holds
+/// those fields as they were when it was extracted, until something else
+/// hands the node back. Transforms and the cursor ride along without
+/// counting. `presentation_eq` is `node_presentation_eq` of the two styles,
+/// `previous` and `next` their resolved layouts.
+fn style_change_keeps_extracted_record(
     presentation_eq: bool,
     changed: nana_ui_core::LayoutStyleChange,
+    previous: &nana_ui_core::LayoutStyle,
+    next: &nana_ui_core::LayoutStyle,
 ) -> bool {
     use nana_ui_core::LayoutStyleChange as Change;
-    if !presentation_eq {
+    if !presentation_eq
+        || (changed.intersects(RECORD_STYLE_READ_KINDS)
+            && record_style_read_differs(previous, next))
+    {
         return false;
     }
     changed.intersects(Change::LAYOUT)

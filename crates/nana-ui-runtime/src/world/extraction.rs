@@ -998,6 +998,15 @@ impl UiWorld {
         }
         #[cfg(any(test, feature = "layout-verify"))]
         self.check_records_kept_under_moves(ids, &previous);
+        #[cfg(any(test, feature = "layout-verify"))]
+        self.check_records_kept_unmarked(
+            &extracted
+                .iter()
+                .map(|record| record.id)
+                .chain(moved.iter().map(|moved| moved.id))
+                .collect(),
+            &previous,
+        );
         // Marks from here on say why the next call's nodes are dirty.
         let next_epoch = epoch.wrapping_add(1);
         self.invalidation
@@ -1060,6 +1069,49 @@ impl UiWorld {
                      cold extraction in {differs:?}"
                 );
             }
+        }
+    }
+
+    /// The cold check of what no mark keeps: every record the renderer
+    /// holds for a node this call does not hand back (`handed`: in full or
+    /// as a move) -- one not asked for, one asked for that the call found
+    /// nothing to say of, or one kept below a move -- is what a cold
+    /// extraction gives, but for the
+    /// page box it was extracted at and the fields of
+    /// [`KEPT_RECORD_UNCHECKED`]. A write that changes a node's record
+    /// without marking it for render fails here, whichever test makes it.
+    ///
+    /// A node that no longer extracts is the renderer's to drop from the
+    /// removals of the frame, and is not looked at. Linear in the world, so
+    /// it runs on worlds the size tests build ([`KEPT_RECORD_AUDIT_LIMIT`]).
+    #[cfg(any(test, feature = "layout-verify"))]
+    fn check_records_kept_unmarked<'a>(
+        &self,
+        handed: &NodeSet,
+        previous: &impl Fn(StableNodeId) -> Option<&'a ExtractedNode>,
+    ) {
+        if self.nodes.len() > KEPT_RECORD_AUDIT_LIMIT {
+            return;
+        }
+        for id in self.nodes.keys() {
+            if handed.contains(&id) {
+                continue;
+            }
+            let Some(held) = previous(id) else {
+                continue;
+            };
+            let Some(mut cold) = self.extract_node_memo(id, &mut AncestorMemo::default()) else {
+                continue;
+            };
+            cold.layout.x = held.layout.x;
+            cold.layout.y = held.layout.y;
+            let mut differs = extracted_fields_differ(held, &cold);
+            differs.retain(|field| !KEPT_RECORD_UNCHECKED.contains(field));
+            assert!(
+                differs.is_empty(),
+                "{id:?}: not marked for render, its record differs from a cold extraction in \
+                 {differs:?}"
+            );
         }
     }
 
@@ -1188,8 +1240,108 @@ impl UiWorld {
 #[cfg(any(test, feature = "layout-verify"))]
 const KEPT_RECORD_AUDIT_LIMIT: usize = 1024;
 
+/// The fields [`UiWorld::check_records_kept_unmarked`] leaves out: each is
+/// known to go stale on a node nothing marks, and none is the node's own
+/// style.
+///
+/// - `style`: what the node inherits. An ancestor's opacity is not carried
+///   to the records below it by design (`UiWorld::restyle`), and a language
+///   named above a box that holds no text is not either.
+/// - `extracted_layout`: a box that loses its layout result keeps the one
+///   its record has.
+/// - `compositor`: a row kept under a move while it presents keeps the
+///   bindings it was extracted with.
+#[cfg(any(test, feature = "layout-verify"))]
+const KEPT_RECORD_UNCHECKED: [&str; 3] = ["style", "extracted_layout", "compositor"];
+
+/// Whether two records carry the same style as far as a renderer reads it:
+/// equal, or apart only by fields no write marks the node for render for
+/// (`UiWorld::restyle`), which the record keeps as it was extracted:
+///
+/// - a spelling layout and paint read alike (an axis left unset for a
+///   column): a write equal in effect marks nothing;
+/// - a field only layout resolves that no renderer reads off the record
+///   ([`record_style_read_differs`](super::record_style_read_differs)) --
+///   sizes and their limits, gaps, alignment, flow, grid, writing, and
+///   the insets and margins of a box that is not sticky;
+/// - the cursor, which the host reads off the resolved style, and
+///   inertness, which hit testing, focus and accessibility read.
+///
+/// Every other field compares, and so does everything a renderer reads
+/// ([`record_style_read`]): the position, the overflow, an inline display,
+/// the padding, and a sticky box's insets and margins. A renderer that comes to read one of the fields let
+/// through here adds it to `record_style_read_differs`.
+#[cfg(any(test, feature = "layout-verify"))]
+type RecordStyleRead = (
+    nana_ui_core::PositionSpec,
+    [nana_ui_core::OverflowSpec; 2],
+    bool,
+    [Option<nana_ui_core::LengthSpec>; 5],
+    Option<(
+        [Option<nana_ui_core::LengthSpec>; 9],
+        nana_ui_core::LogicalBoxEdges,
+    )>,
+);
+
+/// The layout fields a renderer reads off a record's style, written out a
+/// second time rather than asked of
+/// [`record_style_read_differs`](super::record_style_read_differs), so that
+/// a field dropped there is a record this check finds stale. The two say
+/// the same thing and change together.
+#[cfg(any(test, feature = "layout-verify"))]
+fn record_style_read(layout: &LayoutStyle) -> RecordStyleRead {
+    (
+        layout.position,
+        [layout.overflow_x, layout.overflow_y],
+        layout.display == Some(nana_ui_core::DisplaySpec::Inline),
+        [
+            layout.padding,
+            layout.padding_top,
+            layout.padding_right,
+            layout.padding_bottom,
+            layout.padding_left,
+        ],
+        (layout.position == nana_ui_core::PositionSpec::Sticky).then(|| {
+            (
+                [
+                    layout.offset_top,
+                    layout.offset_right,
+                    layout.offset_bottom,
+                    layout.offset_left,
+                    layout.margin,
+                    layout.margin_top,
+                    layout.margin_right,
+                    layout.margin_bottom,
+                    layout.margin_left,
+                ],
+                nana_ui_core::LogicalBoxEdges::clone(&layout.logical_edges),
+            )
+        }),
+    )
+}
+
+#[cfg(any(test, feature = "layout-verify"))]
+fn same_source_style(a: &crate::NodeStyle, b: &crate::NodeStyle) -> bool {
+    if a == b {
+        return true;
+    }
+    let mut layout = LayoutStyle::clone(&a.layout);
+    layout.cursor.clone_from(&b.layout.cursor);
+    layout.inert = b.layout.inert;
+    record_style_read(&layout) == record_style_read(&b.layout)
+        && layout
+            .changed_fields(&b.layout)
+            .difference(LayoutStyleChange::GEOMETRY)
+            .is_empty()
+        && crate::NodeStyle {
+            layout: Arc::clone(&b.layout),
+            ..a.clone()
+        } == *b
+}
+
 /// The fields of two records that are not equal, by name. Layout boxes
-/// compare to the bit.
+/// compare to the bit, and the style by what it says
+/// ([`same_source_style`]).
 #[cfg(any(test, feature = "layout-verify"))]
 fn extracted_fields_differ(a: &ExtractedNode, b: &ExtractedNode) -> Vec<&'static str> {
     let ExtractedNode {
@@ -1248,7 +1400,10 @@ fn extracted_fields_differ(a: &ExtractedNode, b: &ExtractedNode) -> Vec<&'static
     check("local_layout", bits(local_layout) == bits(&b.local_layout));
     check("layout_frame", *layout_frame == b.layout_frame);
     check("scroll_offset", *scroll_offset == b.scroll_offset);
-    check("source_style", *source_style == b.source_style);
+    check(
+        "source_style",
+        same_source_style(source_style, &b.source_style),
+    );
     check("style", *style == b.style);
     check("text", *text == b.text);
     check("text_metrics", *text_metrics == b.text_metrics);

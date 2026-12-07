@@ -259,7 +259,15 @@ impl UiWorld {
 
         if !style_excluding_transform_and_cursor_eq(presentation_eq, changed) {
             self.mark(id, DirtyMask::STYLE);
-            if !style_change_is_layout_geometry_only(presentation_eq, changed) {
+            // Which layout fields a renderer reads off the record is
+            // `record_style_read_differs`: a write of any other leaves the
+            // record as it was extracted.
+            if !style_change_keeps_extracted_record(
+                presentation_eq,
+                changed,
+                &previous_resolved,
+                &resolved,
+            ) {
                 self.mark(id, DirtyMask::RENDER);
             }
         }
