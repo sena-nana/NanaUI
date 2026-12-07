@@ -8,6 +8,7 @@ use nana_ui_scene::StrokeCap;
 use super::{
     clip::{FragmentClip, LogicalRect},
     color::{orthographic_scaled, pack_linear, pack_paint_color, with_opacity},
+    retained_buffer::RetainedBuffer,
     util::{BufferKind, CapacityPolicy, IdleDecay, Realloc, Resize, ShadowUniform, Slack},
 };
 use crate::{PhysicalRect, gpu_work::ManagedBuffer};
@@ -1540,33 +1541,26 @@ impl MeshPipeline {
 
     pub(super) fn new_target(&self, device: &wgpu::Device) -> MeshPipelineTarget {
         let uniforms = ShadowUniform::new(device, "nana.target.mesh.uniforms");
-        let clips = CLIPS.create(device, INITIAL_CLIPS);
+        let clips = RetainedBuffer::new(device, CLIPS, CLIP_CAPACITY, Realloc::Recorded);
         let paths = PathBuffers::new(device);
         MeshPipelineTarget {
             bind_group: mesh_bind_group(
                 device,
                 &self.bind_layout,
                 uniforms.buffer(),
-                &clips,
+                clips.buffer(),
                 &paths.gradients,
             ),
             paths,
             uniforms,
             clips,
-            clip_capacity: INITIAL_CLIPS,
-            instances: INSTANCES.create(device, INITIAL_INSTANCES),
-            instance_capacity: INITIAL_INSTANCES,
-            pending_instances: Vec::new(),
-            uploaded_instances: Vec::new(),
-            pending_clips: Vec::new(),
-            uploaded_clips: Vec::new(),
+            instances: RetainedBuffer::new(device, INSTANCES, INSTANCE_CAPACITY, Realloc::Recorded),
             clip_intern: HashMap::new(),
             pattern_bind_groups: HashMap::new(),
             pending_patterns: std::collections::HashSet::new(),
             corner_exponent: 2.0,
             motion_ids: [0, 0],
             motion_origin: [0.0, 0.0],
-            shrink: IdleDecay::default(),
         }
     }
 
@@ -1701,102 +1695,65 @@ impl MeshPipeline {
             .pattern_bind_groups
             .retain(|key, _| url_cache.contains_retained(key));
 
-        let (instances, clips) = (target.pending_instances.len(), target.pending_clips.len());
-        let shrink_now = target.shrink.tick_while(
-            INSTANCE_CAPACITY.oversized(target.instance_capacity, instances)
-                || CLIP_CAPACITY.oversized(target.clip_capacity, clips),
-        );
+        // The stroke instances keep the shrink window the two share.
+        let shrink_now = target.instances.tick_shrink(target.clips.oversized());
 
-        if target.pending_instances.is_empty() && target.paths.pending_instances.is_empty() {
+        if target.instances.is_empty() && target.paths.pending_instances.is_empty() {
             if shrink_now {
                 // A target drawing nothing goes back to its floors, the clip
                 // table whatever rows are still pending in it.
-                if INSTANCE_CAPACITY.above_floor(target.instance_capacity) {
-                    target.replace_instance_buffer(device, INITIAL_INSTANCES, gpu_work);
-                }
-                if CLIP_CAPACITY.above_floor(target.clip_capacity) {
-                    target.replace_clip_buffer(device, INITIAL_CLIPS, gpu_work);
-                    rebind = true;
-                }
-                target.pending_instances.shrink_to(INITIAL_INSTANCES);
-                target.uploaded_instances.shrink_to(INITIAL_INSTANCES);
-                target.pending_clips.shrink_to(INITIAL_CLIPS);
-                target.uploaded_clips.shrink_to(INITIAL_CLIPS);
+                target
+                    .instances
+                    .resize(device, gpu_work, 0, Resize::SnapToFit);
+                rebind |= target.clips.resize(device, gpu_work, 0, Resize::SnapToFit);
             }
             if rebind {
                 target.bind_group = mesh_bind_group(
                     device,
                     &self.bind_layout,
                     target.uniforms.buffer(),
-                    &target.clips,
+                    target.clips.buffer(),
                     &target.paths.gradients,
                 );
             }
-            target.uploaded_instances.clear();
-            target.uploaded_clips.clear();
+            // Nothing was sent, and the next frame's rows are compared with
+            // none of these.
+            target.instances.invalidate();
+            target.clips.invalidate();
             return;
         }
+        // The instances by their own equality, as they always were: a zero
+        // that changed sign is no change, a NaN always one.
         if !shrink_now
-            && target.pending_instances == target.uploaded_instances
-            && clips_bit_eq(&target.pending_clips, &target.uploaded_clips)
+            && target.instances.pending() == target.instances.uploaded()
+            && target.clips.is_current()
         {
             if rebind {
                 target.bind_group = mesh_bind_group(
                     device,
                     &self.bind_layout,
                     target.uniforms.buffer(),
-                    &target.clips,
+                    target.clips.buffer(),
                     &target.paths.gradients,
                 );
             }
             return;
         }
         let resize = Resize::shrink_oversized_if(shrink_now);
-        if let Some(capacity) = INSTANCE_CAPACITY.plan(target.instance_capacity, instances, resize)
-        {
-            target.replace_instance_buffer(device, capacity, gpu_work);
-            if shrink_now {
-                target.pending_instances.shrink_to(capacity);
-                target.uploaded_instances.shrink_to(capacity);
-            }
-        }
-        if let Some(capacity) = CLIP_CAPACITY.plan(target.clip_capacity, clips, resize) {
-            target.replace_clip_buffer(device, capacity, gpu_work);
-            if shrink_now {
-                target.pending_clips.shrink_to(capacity);
-                target.uploaded_clips.shrink_to(capacity);
-            }
-            rebind = true;
-        }
+        let (instances, clips) = (target.instances.len(), target.clips.len());
+        target.instances.resize(device, gpu_work, instances, resize);
+        rebind |= target.clips.resize(device, gpu_work, clips, resize);
         if rebind {
             target.bind_group = mesh_bind_group(
                 device,
                 &self.bind_layout,
                 target.uniforms.buffer(),
-                &target.clips,
+                target.clips.buffer(),
                 &target.paths.gradients,
             );
         }
-        let instance_bytes = bytemuck::cast_slice(&target.pending_instances);
-        super::buffer_upload::upload_changed_with_work(
-            queue,
-            &target.instances,
-            bytemuck::cast_slice(&target.uploaded_instances),
-            instance_bytes,
-            gpu_work,
-        );
-        let clip_bytes = bytemuck::cast_slice(&target.pending_clips);
-        super::buffer_upload::upload_changed_with_work(
-            queue,
-            &target.clips,
-            bytemuck::cast_slice(&target.uploaded_clips),
-            clip_bytes,
-            gpu_work,
-        );
-        target
-            .uploaded_instances
-            .clone_from(&target.pending_instances);
-        target.uploaded_clips.clone_from(&target.pending_clips);
+        target.instances.upload(queue, gpu_work);
+        target.clips.upload(queue, gpu_work);
         if let Some(work) = gpu_work {
             work.record_batch_rebuild();
         }
@@ -1819,7 +1776,7 @@ impl MeshPipeline {
         pass.set_bind_group(0, &target.bind_group, &[]);
         pass.set_bind_group(1, motion, &[]);
         pass.set_bind_group(2, &self.pattern_fallback_group, &[]);
-        pass.set_vertex_buffer(0, target.instances.slice(..));
+        pass.set_vertex_buffer(0, target.instances.buffer().slice(..));
         pass.set_scissor_rect(scissor.x, scissor.y, scissor.width, scissor.height);
         pass.draw(
             0..6,
@@ -2567,11 +2524,6 @@ fn stamp_motion_to_instances(
         instance.motion_ids = motion_ids;
         instance.motion_origin = motion_origin;
     }
-}
-
-fn clips_bit_eq(a: &[GpuClip], b: &[GpuClip]) -> bool {
-    a.len() == b.len()
-        && bytemuck::cast_slice::<GpuClip, u8>(a) == bytemuck::cast_slice::<GpuClip, u8>(b)
 }
 
 fn intern_clip(
@@ -4177,58 +4129,19 @@ pub(super) struct MeshPipelineTarget {
     paths: PathBuffers,
     bind_group: wgpu::BindGroup,
     uniforms: ShadowUniform<{ std::mem::size_of::<Uniforms>() }>,
-    clips: ManagedBuffer,
-    clip_capacity: usize,
-    instances: ManagedBuffer,
-    instance_capacity: usize,
-    pending_instances: Vec<MeshInstance>,
-    uploaded_instances: Vec<MeshInstance>,
-    pending_clips: Vec<GpuClip>,
+    /// The stroke instances. Keeps the shrink window the two share.
+    instances: RetainedBuffer<MeshInstance>,
+    clips: RetainedBuffer<GpuClip>,
     clip_intern: HashMap<ClipInternKey, u32>,
-    uploaded_clips: Vec<GpuClip>,
     pattern_bind_groups: HashMap<String, wgpu::BindGroup>,
     pending_patterns: std::collections::HashSet<String>,
     /// The scene's corner curve exponent, set each frame before upload.
     corner_exponent: f32,
     motion_ids: [u32; 2],
     motion_origin: [f32; 2],
-    shrink: IdleDecay,
 }
 
 impl MeshPipelineTarget {
-    fn replace_instance_buffer(
-        &mut self,
-        device: &wgpu::Device,
-        capacity: usize,
-        gpu_work: Option<&crate::gpu_work::GpuWorkSink>,
-    ) {
-        self.uploaded_instances.clear();
-        self.instance_capacity = capacity;
-        INSTANCES.replace(
-            device,
-            gpu_work,
-            &mut self.instances,
-            capacity,
-            Realloc::Recorded,
-        );
-    }
-
-    fn replace_clip_buffer(
-        &mut self,
-        device: &wgpu::Device,
-        capacity: usize,
-        gpu_work: Option<&crate::gpu_work::GpuWorkSink>,
-    ) {
-        self.uploaded_clips.clear();
-        self.clip_capacity = capacity;
-        CLIPS.replace(
-            device,
-            gpu_work,
-            &mut self.clips,
-            capacity,
-            Realloc::Recorded,
-        );
-    }
     /// The scene's corner curve exponent, for the clips of the meshes and
     /// paths pushed this frame.
     pub(super) fn set_corner_exponent(&mut self, exponent: f32) {
@@ -4241,8 +4154,8 @@ impl MeshPipelineTarget {
     }
 
     pub(super) fn begin_frame(&mut self) {
-        self.pending_instances.clear();
-        self.pending_clips.clear();
+        self.instances.begin_frame();
+        self.clips.begin_frame();
         self.clip_intern.clear();
         self.pending_patterns.clear();
         self.motion_ids = [0, 0];
@@ -4324,7 +4237,7 @@ impl MeshPipelineTarget {
             }
         };
         let clip_index = intern_clip(
-            &mut self.pending_clips,
+            self.clips.pending_mut(),
             &mut self.clip_intern,
             fragment_clip,
         );
@@ -4417,7 +4330,7 @@ impl MeshPipelineTarget {
         if points.len() < 2 || style.width <= 0.0 {
             return None;
         }
-        let start = self.pending_instances.len() as u32;
+        let start = self.instances.len() as u32;
         let packed_color = pack_linear(with_opacity(color, opacity));
         let packed_colors: Vec<[f32; 4]> = if style.colors.len() == points.len() {
             style
@@ -4429,7 +4342,7 @@ impl MeshPipelineTarget {
             Vec::new()
         };
         emit_stroke_instances(
-            &mut self.pending_instances,
+            self.instances.pending_mut(),
             points,
             StrokeStyle {
                 colors: &packed_colors,
@@ -4438,21 +4351,21 @@ impl MeshPipelineTarget {
             packed_color,
             path_length,
         );
-        apply_affine_to_instances(&mut self.pending_instances, start as usize, affine);
+        apply_affine_to_instances(self.instances.pending_mut(), start as usize, affine);
         stamp_fragment_clip(
-            &mut self.pending_instances,
-            &mut self.pending_clips,
+            self.instances.pending_mut(),
+            self.clips.pending_mut(),
             &mut self.clip_intern,
             start as usize,
             fragment_clip,
         );
         stamp_motion_to_instances(
-            &mut self.pending_instances,
+            self.instances.pending_mut(),
             start as usize,
             self.motion_ids,
             self.motion_origin,
         );
-        let instance_count = self.pending_instances.len() as u32 - start;
+        let instance_count = self.instances.len() as u32 - start;
         (instance_count > 0).then_some(MeshRange {
             first_instance: start,
             instance_count,
@@ -4479,7 +4392,7 @@ impl MeshPipelineTarget {
             bounds.x + bounds.width / 2.0,
             bounds.y + bounds.height / 2.0,
         ];
-        let start = self.pending_instances.len() as u32;
+        let start = self.instances.len() as u32;
         let radius = 2.2 * scale * 0.5;
         for index in 0..8_u8 {
             let angle = f32::from(index) * std::f32::consts::FRAC_PI_4;
@@ -4496,7 +4409,7 @@ impl MeshPipelineTarget {
             let mut packed = color;
             packed[3] *= alpha;
             push_segment(
-                &mut self.pending_instances,
+                self.instances.pending_mut(),
                 from,
                 to,
                 radius,
@@ -4506,21 +4419,21 @@ impl MeshPipelineTarget {
                 packed,
             );
         }
-        apply_affine_to_instances(&mut self.pending_instances, start as usize, affine);
+        apply_affine_to_instances(self.instances.pending_mut(), start as usize, affine);
         stamp_fragment_clip(
-            &mut self.pending_instances,
-            &mut self.pending_clips,
+            self.instances.pending_mut(),
+            self.clips.pending_mut(),
             &mut self.clip_intern,
             start as usize,
             fragment_clip,
         );
         stamp_motion_to_instances(
-            &mut self.pending_instances,
+            self.instances.pending_mut(),
             start as usize,
             self.motion_ids,
             self.motion_origin,
         );
-        let instance_count = self.pending_instances.len() as u32 - start;
+        let instance_count = self.instances.len() as u32 - start;
         (instance_count > 0).then_some(MeshRange {
             first_instance: start,
             instance_count,

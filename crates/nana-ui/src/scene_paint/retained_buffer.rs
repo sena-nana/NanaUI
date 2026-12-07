@@ -133,6 +133,13 @@ impl<T: Pod, B> RetainedBuffer<T, B> {
         &mut self.pending
     }
 
+    /// The rows the buffer holds, from its first; none when nothing in it can
+    /// be relied on. For a family that asks by its rows' own equality, not
+    /// their bytes, whether a frame changed anything: see [`Self::is_current`].
+    pub(super) fn uploaded(&self) -> &[T] {
+        &self.uploaded
+    }
+
     pub(super) fn len(&self) -> usize {
         self.pending.len()
     }
@@ -841,5 +848,28 @@ mod tests {
         assert!(buffer.generation() > grown);
         assert_eq!(work.snapshot().gpu_upload_bytes, 50 * ROW);
         assert_eq!(work.snapshot().gpu_buffer_reallocations, 2);
+    }
+
+    /// A family that asks by its rows' own equality reads what the buffer
+    /// holds: the rows last sent, and none once they cannot be relied on.
+    #[test]
+    fn the_rows_the_buffer_holds_are_those_last_sent_until_it_holds_none() {
+        let mut buffer = rows(POLICY);
+        buffer.extend(numbered(0..10));
+        assert!(buffer.uploaded().is_empty());
+        flush(&mut buffer, Resize::GrowOnly);
+        buffer.begin_frame();
+        buffer.extend(numbered(5..8));
+        assert_eq!(buffer.uploaded(), numbered(0..10).collect::<Vec<_>>());
+        buffer.invalidate();
+        assert!(buffer.uploaded().is_empty());
+        flush(&mut buffer, Resize::GrowOnly);
+        assert_eq!(buffer.uploaded(), numbered(5..8).collect::<Vec<_>>());
+        assert!(
+            buffer.resize_with(40, Resize::GrowOnly, |recorder, capacity| {
+                recorder.bytes = vec![STALE; capacity * ROW];
+            })
+        );
+        assert!(buffer.uploaded().is_empty());
     }
 }
