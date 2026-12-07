@@ -140,6 +140,7 @@ pub fn serial_lock() -> MutexGuard<'static, ()> {
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
+mod cold_delta_working_memory;
 mod first_layout_working_memory;
 #[cfg(feature = "benchmark")]
 mod inline_cost;
