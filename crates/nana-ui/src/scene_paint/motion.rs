@@ -2532,4 +2532,193 @@ mod tests {
             "device/surface generation change must reupload descriptors"
         );
     }
+
+    /// What one sync cost the two tables and the clock: every replacement
+    /// and write through the sink, in order, then the bytes the sink counted
+    /// and the live rows and bytes the sync reported. `ordered` syncs as a
+    /// paint that follows another in its frame does, copying in an encoder
+    /// that is then dropped, as a discarded frame's is.
+    fn motion_sync_events(
+        motion: &mut MotionGpuResources,
+        scene: &UiScene,
+        ordered: bool,
+    ) -> String {
+        use crate::gpu_work::{BufferEvent, GpuWorkSink};
+
+        let (device, queue) = test_device();
+        let work = GpuWorkSink::new();
+        let mut encoder = device.create_command_encoder(&Default::default());
+        motion.set_follows_in_frame(ordered);
+        motion.sync_with_work(&device, &queue, scene, Some(&work), Some(&mut encoder));
+        motion.set_follows_in_frame(false);
+        let mut events: Vec<String> = work
+            .buffer_events()
+            .into_iter()
+            .map(|event| match event {
+                BufferEvent::Replace { label, size } => format!("replace {label} {size}"),
+                BufferEvent::Write {
+                    usage,
+                    size,
+                    offset,
+                    len,
+                } => {
+                    let kind = if usage.contains(wgpu::BufferUsages::STORAGE) {
+                        "storage"
+                    } else {
+                        "uniform"
+                    };
+                    format!("write {kind}/{size} {offset}+{len}")
+                }
+            })
+            .collect();
+        let last = motion.last_work();
+        events.push(format!(
+            "sink {} bytes, {} live rows in {} bytes{}",
+            work.snapshot().gpu_upload_bytes,
+            last.motion_descriptors_uploaded,
+            last.motion_descriptor_bytes_uploaded,
+            if motion.take_ordered_uploads() {
+                ", in the encoder"
+            } else {
+                ""
+            }
+        ));
+        events.join("; ")
+    }
+
+    /// Every replacement and write the descriptor and keyframe tables cost,
+    /// sync by sync: another document's rows, a rollback
+    /// ([`MotionGpuResources::invalidate_uploads`]) after which the next sync
+    /// writes everything whatever it had sent, a table outgrown, copies made
+    /// in a frame's encoder and that frame discarded, a lost surface.
+    #[test]
+    fn the_motion_tables_are_replaced_and_written_only_as_syncs_need() {
+        let (device, _) = test_device();
+        let layout = motion_bind_layout(&device);
+        let mut motion = MotionGpuResources::new(&device, &layout);
+        let now = Duration::from_millis(16);
+        let (world, mut first, _) = animated_opacity_scene(now);
+        let (_, second, _, _) = compositor_motion_scene(
+            opacity_spec(
+                MotionCurve::Easing(Easing::Linear),
+                MotionTo::Value(MotionValue::Scalar(0.25)),
+            ),
+            now,
+        );
+        let (_, keyed, _, _) = compositor_motion_scene(
+            opacity_spec(
+                MotionCurve::Easing(Easing::Linear),
+                MotionTo::Keyframes(
+                    [0.0, 0.3, 0.6, 1.0]
+                        .into_iter()
+                        .map(|offset| Keyframe {
+                            offset,
+                            value: MotionValue::Scalar(offset),
+                            easing: None,
+                        })
+                        .collect(),
+                ),
+            ),
+            now,
+        );
+        // Two animated nodes, the second through keyframes: more rows than
+        // either table has held.
+        let both = {
+            let keyed = AnimationSpec::new(
+                AnimationId::new(2).unwrap(),
+                id(2),
+                Duration::ZERO,
+                Duration::from_millis(400),
+                Duration::from_millis(16),
+                Easing::Linear,
+            )
+            .with_property(AnimatableProperty::Opacity)
+            .with_range(
+                MotionValue::Scalar(0.0),
+                MotionTo::Keyframes(
+                    [0.0, 0.2, 0.4, 0.6, 0.8, 1.0]
+                        .into_iter()
+                        .map(|offset| Keyframe {
+                            offset,
+                            value: MotionValue::Scalar(offset),
+                            easing: None,
+                        })
+                        .collect(),
+                ),
+            );
+            let mut world = UiWorld::new();
+            let mut queue = MutationQueue::new();
+            queue.create(id(1), DocumentId::new(1).unwrap(), NodeKind::Document);
+            queue.create(id(2), DocumentId::new(1).unwrap(), NodeKind::Document);
+            queue.start_animation(opacity_spec(
+                MotionCurve::Easing(Easing::Linear),
+                MotionTo::Value(MotionValue::Scalar(1.0)),
+            ));
+            queue.start_animation(keyed);
+            world.commit(queue).unwrap();
+            world.advance_animations(Duration::ZERO);
+            let mut scene = UiScene::new();
+            scene.apply_delta(world.extract_nodes(&[id(1), id(2)]), []);
+            scene.apply_presentation(
+                world.presentation_store(),
+                now,
+                Some(world.motion_descriptors()),
+            );
+            assert!(scene.motion_gpu_descriptors().len() > 1);
+            assert!(scene.motion_gpu_keyframes().len() > 4);
+            scene
+        };
+        let mut trace = Vec::new();
+        let mut step = |name: &str, motion: &mut MotionGpuResources, scene: &UiScene, ordered| {
+            trace.push(format!(
+                "{name}: {}",
+                motion_sync_events(motion, scene, ordered)
+            ));
+        };
+        step("first", &mut motion, &first, false);
+        step("steady", &mut motion, &first, false);
+        step("another document", &mut motion, &second, false);
+        step("back", &mut motion, &first, false);
+        motion.invalidate_uploads();
+        step("rolled back", &mut motion, &first, false);
+        step("steady", &mut motion, &first, false);
+        step("keyframes", &mut motion, &keyed, false);
+        step("back", &mut motion, &first, false);
+        step("following in frame", &mut motion, &second, true);
+        step("following, steady", &mut motion, &second, true);
+        motion.invalidate_uploads();
+        step("that frame discarded", &mut motion, &second, false);
+        first.set_surface_generation(first.surface_generation().wrapping_add(1));
+        first.apply_presentation(
+            world.presentation_store(),
+            now,
+            Some(world.motion_descriptors()),
+        );
+        step("surface lost", &mut motion, &first, false);
+        step("steady", &mut motion, &first, false);
+        step("both tables outgrown", &mut motion, &both, false);
+        step("steady", &mut motion, &both, false);
+        step("back", &mut motion, &first, false);
+        assert_eq!(
+            trace,
+            [
+                "first: write storage/384 0+384; write storage/112 0+112; write uniform/16 0+16; sink 512 bytes, 1 live rows in 384 bytes",
+                "steady: sink 0 bytes, 0 live rows in 0 bytes",
+                "another document: write storage/384 192+64; sink 64 bytes, 1 live rows in 64 bytes",
+                "back: write storage/384 192+64; sink 64 bytes, 1 live rows in 64 bytes",
+                "rolled back: write storage/384 0+384; write storage/112 0+112; write uniform/16 0+16; sink 512 bytes, 1 live rows in 384 bytes",
+                "steady: sink 0 bytes, 0 live rows in 0 bytes",
+                "keyframes: replace nana-ui.scene.motion.keyframes 448; write storage/384 320+64; write storage/448 0+448; sink 512 bytes, 1 live rows in 64 bytes",
+                "back: write storage/384 320+64; write storage/448 64+384; sink 448 bytes, 1 live rows in 64 bytes",
+                "following in frame: sink 64 bytes, 1 live rows in 64 bytes, in the encoder",
+                "following, steady: sink 0 bytes, 0 live rows in 0 bytes",
+                "that frame discarded: write storage/384 0+384; write storage/448 0+448; write uniform/16 0+16; sink 848 bytes, 1 live rows in 384 bytes",
+                "surface lost: write storage/384 0+384; write storage/448 0+448; sink 832 bytes, 1 live rows in 384 bytes",
+                "steady: sink 0 bytes, 0 live rows in 0 bytes",
+                "both tables outgrown: replace nana-ui.scene.motion.descriptors 768; replace nana-ui.scene.motion.keyframes 896; write storage/768 0+768; write storage/896 0+896; sink 1664 bytes, 2 live rows in 768 bytes",
+                "steady: sink 0 bytes, 0 live rows in 0 bytes",
+                "back: write storage/768 0+768; write storage/896 0+896; sink 1664 bytes, 1 live rows in 768 bytes",
+            ]
+        );
+    }
 }
