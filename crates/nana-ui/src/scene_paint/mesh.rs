@@ -4853,3 +4853,72 @@ fn path_instances_shrink_through_the_window_the_gradient_table_keeps() {
         ]
     );
 }
+
+/// The target's bind group names the clip table and the gradient table: a
+/// frame that replaces either rebuilds it, drawing or not, and no other
+/// frame does.
+#[cfg(test)]
+#[test]
+fn the_bind_group_follows_the_clip_and_gradient_buffers() {
+    use super::util::SHRINK_IDLE_FRAMES;
+
+    let (device, queue) = crate::test_gpu::device();
+    let pipeline =
+        MeshPipeline::new_with_policy(&device, wgpu::TextureFormat::Rgba8Unorm, None, false);
+    let mut target = pipeline.new_target(&device);
+    let mut rebound = |frame: &MeshTraceFrame| {
+        let before = target.bind_group.clone();
+        let events = mesh_buffer_events(&pipeline, &mut target, &device, &queue, frame);
+        (target.bind_group != before, events.join("; "))
+    };
+    let strokes = |strokes, clips| MeshTraceFrame {
+        strokes,
+        clips,
+        ..Default::default()
+    };
+    let paths: Vec<_> = (0..40)
+        .map(|index| (trace_path(index as f32 / 64.0), 1.0))
+        .collect();
+    let with_paths = MeshTraceFrame {
+        paths: paths.clone(),
+        ..strokes(300, 100)
+    };
+
+    assert!(!rebound(&strokes(10, 1)).0);
+    // The instances alone are replaced.
+    let (group, events) = rebound(&strokes(300, 1));
+    assert!(!group && events.contains("replace nana-ui.scene.triangle.instances"));
+    let (group, events) = rebound(&strokes(300, 100));
+    assert!(group && events.contains("replace nana-ui.scene.triangle.clips"));
+    assert!(!rebound(&strokes(300, 100)).0);
+    // Frames that draw nothing give the clip table back when the window
+    // elapses, the gradient table still at its floor.
+    for _ in 1..SHRINK_IDLE_FRAMES {
+        assert!(!rebound(&strokes(0, 1)).0);
+    }
+    let (group, events) = rebound(&strokes(0, 1));
+    assert!(
+        group
+            && events.contains("replace nana-ui.scene.triangle.clips")
+            && !events.contains("gradients"),
+        "{events}"
+    );
+    assert!(!rebound(&strokes(0, 1)).0);
+    let (group, events) = rebound(&with_paths);
+    assert!(group && events.contains("replace nana-ui.scene.mesh.gradients"));
+    assert!(!rebound(&with_paths).0);
+    // And a gradient table shrinking under strokes that still draw.
+    rebound(&with_paths);
+    let few = MeshTraceFrame {
+        paths: paths[..1].to_vec(),
+        ..strokes(300, 100)
+    };
+    for _ in 1..SHRINK_IDLE_FRAMES {
+        assert!(!rebound(&few).0);
+    }
+    let (group, events) = rebound(&few);
+    assert!(
+        group && events.contains("replace nana-ui.scene.mesh.gradients"),
+        "{events}"
+    );
+}
