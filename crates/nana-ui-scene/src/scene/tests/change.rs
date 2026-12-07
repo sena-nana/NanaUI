@@ -255,6 +255,39 @@ fn a_sticky_box_that_holds_something_is_placed_again_for_its_font_size() {
 }
 
 #[test]
+fn what_sticks_under_a_scroller_is_placed_again_for_the_scroller_s_font_size() {
+    let scroller = |font_size: f32| {
+        let mut record = styled(
+            node(3, Some(1), &[4]),
+            LayoutStyle {
+                overflow_y: OverflowSpec::Scroll,
+                ..LayoutStyle::default()
+            },
+        );
+        Arc::make_mut(&mut style_mut(&mut record).inherited).font_size = font_size;
+        record
+    };
+    let sticky = painted(styled(
+        node(4, Some(3), &[]),
+        LayoutStyle {
+            position: PositionSpec::Sticky,
+            ..LayoutStyle::default()
+        },
+    ));
+    let mut scene = page(3, scroller(16.0), sticky);
+    let did = edit(&mut scene, [scroller(20.0)], []);
+    // The scroller is not sticky and nothing of its own box changed: it is
+    // projected again only because what is bound under it resolves its
+    // edges against the scroller's font size.
+    did.is(
+        3,
+        C::OWN_PROJECTION | C::HANDS_DOWN | C::HANDS_DOWN_TRANSFORM | C::CONTENT,
+        Some(C::REBUILT),
+        fates(Dropped, Kept, Patched, Dropped),
+    );
+}
+
+#[test]
 fn what_a_box_holds_is_projected_again_for_its_perspective_and_for_where_it_stands_under_one() {
     let holder = |perspective: f32, x: f32| {
         let mut record = styled(
