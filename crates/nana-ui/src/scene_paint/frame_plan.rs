@@ -1456,6 +1456,9 @@ pub(super) fn prepare_or_reuse_batch(
     ) {
         scratch.batching.close_all();
     }
+    // From here to the text upload below nothing may return an error: the
+    // run rows this stages are written only by that upload, and a frame
+    // leaving in between would lose them.
     core.text.flush_runs(&mut target_res.text);
     #[cfg(feature = "charts")]
     target_res.charts.finish_frame();
