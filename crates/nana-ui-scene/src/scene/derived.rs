@@ -86,6 +86,91 @@ pub(super) struct SceneDerived {
 }
 
 impl SceneProjectionTables {
+    /// The first table in which `self` and `fresh` differ, for
+    /// [`UiScene::audit_retained_projection`].
+    ///
+    /// A placed clip chain is read only while its primitive is at the build
+    /// the chain was placed for (`live_build`), and a primitive with no chain
+    /// has one placed as it is drawn: so the chains held for a build no
+    /// primitive is at, and the ones not held, are in no draw.
+    #[cfg(debug_assertions)]
+    pub(super) fn mismatch(
+        &self,
+        fresh: &Self,
+        live_build: impl Fn(PrimitiveId) -> Option<u64>,
+    ) -> Option<&'static str> {
+        let placed_clips_differ = self.placed_clips.iter().any(|(&id, held)| {
+            live_build(id) == Some(held.0) && fresh.placed_clips.get(&id) != Some(held)
+        });
+        let motion = |tables: &Self| {
+            tables
+                .gpu_motion
+                .iter()
+                .map(|motion| {
+                    (
+                        motion.transform_id,
+                        motion.node_opacity,
+                        motion.scrim_opacity,
+                        motion.overlay_opacity,
+                    )
+                })
+                .collect::<Vec<_>>()
+        };
+        [
+            ("key", self.key != fresh.key),
+            ("node_index", self.node_index != fresh.node_index),
+            (
+                "placed_origins",
+                self.placed_origins != fresh.placed_origins,
+            ),
+            ("paint_origins", self.paint_origins != fresh.paint_origins),
+            (
+                "draw_parent_states",
+                self.draw_parent_states != fresh.draw_parent_states,
+            ),
+            (
+                "node_world_transforms",
+                self.node_world_transforms != fresh.node_world_transforms,
+            ),
+            (
+                "hanging_transforms",
+                self.hanging_transforms != fresh.hanging_transforms,
+            ),
+            ("placed_clips", placed_clips_differ),
+            (
+                "node_opacity_groups",
+                self.node_opacity_groups != fresh.node_opacity_groups,
+            ),
+            (
+                "inherited_node_opacity_groups",
+                self.inherited_node_opacity_groups != fresh.inherited_node_opacity_groups,
+            ),
+            (
+                "overlay_opacity_groups",
+                self.overlay_opacity_groups != fresh.overlay_opacity_groups,
+            ),
+            (
+                "node_layer_factor",
+                self.node_layer_factor != fresh.node_layer_factor,
+            ),
+            (
+                "node_inherited_layer_factor",
+                self.node_inherited_layer_factor != fresh.node_inherited_layer_factor,
+            ),
+            (
+                "overlay_layer_factor",
+                self.overlay_layer_factor != fresh.overlay_layer_factor,
+            ),
+            (
+                "overlay_inherited_layer_factor",
+                self.overlay_inherited_layer_factor != fresh.overlay_inherited_layer_factor,
+            ),
+            ("gpu_motion", motion(self) != motion(fresh)),
+        ]
+        .into_iter()
+        .find_map(|(table, differs)| differs.then_some(table))
+    }
+
     pub(super) fn node_idx(&self, id: StableNodeId) -> Option<usize> {
         self.node_index.get(&id).copied()
     }
@@ -250,6 +335,20 @@ impl UiScene {
             .is_some_and(|d| d.visibility.is_some())
     }
 
+    /// The projection tables the scene holds for the epochs it is at, if it
+    /// holds any: never built here, unlike [`Self::derived_projection`].
+    #[cfg(debug_assertions)]
+    pub(super) fn held_projection(&self) -> Option<Arc<SceneProjectionTables>> {
+        let key = self.epochs.derived_key();
+        self.derived
+            .lock()
+            .expect("scene derived")
+            .as_ref()
+            .and_then(|d| d.projection.as_ref())
+            .filter(|tables| tables.key == key)
+            .map(Arc::clone)
+    }
+
     pub(super) fn derived_frame_plan(&self) -> Option<Arc<FramePlan>> {
         self.derived
             .lock()
@@ -321,7 +420,7 @@ impl UiScene {
     }
 
     /// Build all per-node and per-primitive tables in one iterative pre-order pass.
-    fn build_projection_tables(&self, key: SceneDerivedKey) -> SceneProjectionTables {
+    pub(super) fn build_projection_tables(&self, key: SceneDerivedKey) -> SceneProjectionTables {
         let ordered_ids = collect_preorder_nodes(&self.nodes);
         let n = ordered_ids.len();
         let mut node_index = NodeMap::default();

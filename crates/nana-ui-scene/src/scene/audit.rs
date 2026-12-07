@@ -79,6 +79,16 @@ impl UiScene {
                 .all(|held| self.ordered.contains(&held.key)),
             "a retained primitive is filed under a key the order does not hold"
         );
+        // The tables a draw reads its place, clips and groups from. Kept
+        // across a delta they are a judgement like the others: that nothing
+        // the delta changed is in them.
+        if let Some(held) = self.held_projection()
+            && let Some(table) = held.mismatch(&self.build_projection_tables(held.key), |id| {
+                self.primitives.get(&id).map(|held| held.build)
+            })
+        {
+            panic!("retained projection tables disagree with a fresh build in {table}");
+        }
         let Some(plan) = self.derived_frame_plan() else {
             return;
         };
