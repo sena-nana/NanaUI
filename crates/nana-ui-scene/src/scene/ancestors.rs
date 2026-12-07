@@ -15,6 +15,13 @@ pub(super) struct Ancestor3d {
     pub(super) backface_hidden: bool,
 }
 
+#[cfg(test)]
+thread_local! {
+    /// How many times this thread folded a whole ancestor chain: what the
+    /// state a parent hands down saves a plain child.
+    pub(super) static CHAIN_FOLDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 pub(super) fn child_parent_perspective(
     style: &nana_ui_core::LayoutStyle,
     layout: LayoutBox,
@@ -217,6 +224,8 @@ impl UiScene {
         visual: bool,
         precomputed: Option<(&NodeMap<usize>, &[[f32; 2]])>,
     ) -> (AncestorState, bool) {
+        #[cfg(test)]
+        CHAIN_FOLDS.with(|folds| folds.set(folds.get() + 1));
         let mut node_dependent =
             node.is_some_and(|node| SceneTraits::has(node, SceneTraits::DROPS_PARENT_CLIP));
         ancestors.reverse();

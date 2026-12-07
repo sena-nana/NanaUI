@@ -399,3 +399,87 @@ fn a_delta_names_the_box_that_starts_or_stops_cutting_each_child() {
         assert_draws_like_cold(&scene, tree(starts));
     }
 }
+
+/// `rows` rows under one root, each a chain `depth` deep: nothing in it
+/// leaves its parent, so every box is a plain child.
+fn plain_tree(rows: u64, depth: u64, red: f32) -> Vec<ExtractedNode> {
+    let row_root = |row: u64| 2 + row * depth;
+    let mut nodes = vec![boxed(
+        1,
+        None,
+        &(0..rows).map(row_root).collect::<Vec<_>>(),
+        [0.0, 0.0, 800.0, 600.0],
+    )];
+    for row in 0..rows {
+        for level in 0..depth {
+            let value = row_root(row) + level;
+            let parent = if level == 0 { 1 } else { value - 1 };
+            let children: &[u64] = if level + 1 < depth { &[value + 1] } else { &[] };
+            nodes.push(tinted(
+                boxed(value, Some(parent), children, [0.0, row as f32, 10.0, 1.0]),
+                red,
+            ));
+        }
+    }
+    nodes
+}
+
+/// The whole chains folded while `work` runs on this thread.
+fn chain_folds(work: impl FnOnce()) -> usize {
+    use super::super::ancestors::CHAIN_FOLDS;
+    let before = CHAIN_FOLDS.with(std::cell::Cell::get);
+    work();
+    CHAIN_FOLDS.with(std::cell::Cell::get) - before
+}
+
+#[test]
+fn plain_children_take_what_their_parent_hands_down_instead_of_folding_their_chain() {
+    // Past the size the debug audits rebuild a scene at, so that what is
+    // counted is the scene's own work. A plain child is handed its state in
+    // one step, whatever is above it: building the tree, projecting it and
+    // rebuilding all of it fold no more chains for four times the boxes.
+    let folds = |rows: u64| {
+        let nodes = plain_tree(rows, 40, 0.5);
+        assert!(nodes.len() > super::super::RETAINED_AUDIT_LIMIT);
+        let mut scene = UiScene::new();
+        let build = chain_folds(|| {
+            scene.apply_delta(nodes, []);
+        });
+        let project = chain_folds(|| {
+            let first = scene.primitives().next().expect("a primitive").id;
+            scene.draw_primitive(first).expect("the projection builds");
+        });
+        let rebuild = chain_folds(|| {
+            scene.apply_delta(plain_tree(rows, 40, 0.9).into_iter().skip(1), []);
+        });
+        let project_again = chain_folds(|| {
+            let first = scene.primitives().next().expect("a primitive").id;
+            scene.draw_primitive(first).expect("the projection builds");
+        });
+        [build, project, rebuild, project_again]
+    };
+    let small = folds(30);
+    assert_eq!(small, folds(120), "folds grow with the tree");
+    assert!(
+        small.iter().all(|&folds| folds <= 2),
+        "a tree of plain children folds whole chains: {small:?}"
+    );
+}
+
+#[test]
+fn a_sticky_box_is_bound_to_nothing_above_the_fixed_box_that_holds_it() {
+    // Layout places the fixed box against the viewport, so nothing above it
+    // moves what sticks inside it: a scroll of the outer box has no sticky
+    // branch to derive again.
+    let mut sticky = boxed(3, Some(2), &[], [300.0, 320.0, 40.0, 20.0]);
+    let layout = Arc::make_mut(&mut sticky.source_style.layout);
+    layout.position = nana_ui_core::PositionSpec::Sticky;
+    layout.offset_top = Some(nana_ui_core::LengthSpec::Px(10.0));
+    let scene = scene_of([
+        clipping(boxed(1, None, &[2], [0.0, 0.0, 800.0, 600.0])),
+        fixed(boxed(2, Some(1), &[3], [300.0, 300.0, 100.0, 100.0])),
+        sticky,
+    ]);
+    assert!(scene.sticky_nodes.has_dependents(id(2)));
+    assert!(!scene.sticky_nodes.has_dependents(id(1)));
+}
