@@ -71,12 +71,7 @@ impl UiScene {
             let visual_parent = effective_visual_parent(&self.nodes, node);
             if let Some(parent) = node.parent
                 && visual_parent.is_none()
-                && self.nodes.get(&parent).is_some_and(|parent_node| {
-                    traits.inherits_plain(SceneTraits::among(
-                        parent_node,
-                        SceneTraits::SPLITS_CHILDREN,
-                    ))
-                })
+                && traits.inherits_plain()
                 && let Some(state) = self.handed_down_mut(parent)
             {
                 return state;

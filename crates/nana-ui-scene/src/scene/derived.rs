@@ -515,13 +515,11 @@ impl UiScene {
             let fixed = SceneTraits::has(node, SceneTraits::FIXED);
             let visual_parent = effective_visual_parent(&self.nodes, node);
             let parent_idx = node.parent.and_then(|id| node_index.get(&id).copied());
-            let parent_node = parent_idx.map(|pi| nodes_by_idx[pi]);
 
             // Fast path: plain child inherits its parent's precomputed `handed_down` in O(1).
-            let (state, node_dependent) = if let (Some(pi), Some(pnode)) = (parent_idx, parent_node)
+            let (state, node_dependent) = if let Some(pi) = parent_idx
                 && visual_parent.is_none()
-                && SceneTraits::among(node, SceneTraits::LEAVES_PARENT)
-                    .inherits_plain(SceneTraits::among(pnode, SceneTraits::SPLITS_CHILDREN))
+                && SceneTraits::among(node, SceneTraits::LEAVES_PARENT).inherits_plain()
                 && let Some(handed) = handed_down[pi].as_ref()
             {
                 (handed.clone(), false)

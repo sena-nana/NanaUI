@@ -142,18 +142,19 @@ impl SceneTraits {
         self.0 & mask.0 != 0
     }
 
-    /// Whether a node so classified, below a parent classified as `parent`,
-    /// takes what that parent hands a plain child: it is in flow under it
-    /// (not `fixed`), its clip chain hangs from it, the parent's overflow
-    /// cuts it, and the parent hangs all its children from one branch.
+    /// Whether a node so classified takes what its parent hands a plain
+    /// child: it is laid out with it (not `fixed`), its clip chain hangs
+    /// from it, and the parent's overflow cuts it.
     ///
-    /// Only what the two classifications decide: `self` has to say the
-    /// node's [`Self::LEAVES_PARENT`] bits and `parent` the parent's
-    /// [`Self::SPLITS_CHILDREN`]. That the node hangs from no other visual
-    /// parent, that the parent is held, and that the parent has an answer to
-    /// hand down are each caller's to ask.
-    pub(super) const fn inherits_plain(self, parent: Self) -> bool {
-        !self.intersects(Self::LEAVES_PARENT) && !parent.contains(Self::SPLITS_CHILDREN)
+    /// Only what its own classification decides: `self` has to say the
+    /// node's [`Self::LEAVES_PARENT`] bits. That the node hangs from no
+    /// other visual parent and that the parent has an answer to hand down
+    /// are each caller's to ask. A triggered menu has none: what it places
+    /// hangs from its surface, and its trigger content is folded from its
+    /// own chain ([`UiScene::resolve_handed_down`], and the pass that builds
+    /// the projection).
+    pub(super) const fn inherits_plain(self) -> bool {
+        !self.intersects(Self::LEAVES_PARENT)
     }
 }
 
