@@ -100,6 +100,16 @@ impl GpuTexturePipeline {
         target.textures.clear();
     }
 
+    /// The bind groups `target` holds for the textures it prepared.
+    #[cfg(test)]
+    pub(super) fn target_image_bindings(target: &GpuTextureTarget) -> Vec<wgpu::BindGroup> {
+        target
+            .textures
+            .values()
+            .map(|prepared| prepared.bind_group.clone())
+            .collect()
+    }
+
     #[cfg(test)]
     pub(crate) fn new(
         device: &wgpu::Device,

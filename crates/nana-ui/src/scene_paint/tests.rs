@@ -14373,6 +14373,92 @@ fn frames_targets_and_host_textures_from_another_device_are_refused() {
 
 /// Rebuilding a rolled-back window is not closing it: the fetch host the host
 /// installed once keeps serving the window's remote images.
+/// When the bindings a target holds for images are dropped: after an image
+/// is published and after the painted document's egress changes, for the
+/// quads' and the host textures' alike, and not otherwise.
+#[test]
+fn a_targets_image_bindings_go_with_a_published_image_or_another_egress() {
+    let (device, queue) = test_device();
+    let format = wgpu::TextureFormat::Rgba8Unorm;
+    let mut painter = SceneWgpuPainter::for_test(format);
+    let mut masked = UiScene::new();
+    masked.apply_delta(
+        [paint_surface_quad_node(
+            1,
+            0.0,
+            0.0,
+            64.0,
+            64.0,
+            [1.0, 0.0, 0.0, 1.0],
+            nana_ui_scene::QuadSurfacePaint {
+                mask: Some(nana_ui_core::MaskImage::Url(alpha_split_mask_png_data_url())),
+                ..Default::default()
+            },
+        )],
+        [],
+    );
+    let (hosted, registry, _layer, _) =
+        runtime_button_over_host_texture_scene(&device, &queue, format);
+    let viewport = ScenePaintViewport {
+        logical_size: [64.0, 64.0],
+        physical_size: [64, 64],
+        scale_factor: 1.0,
+        scene_origin: [0.0, 0.0],
+        target_origin: [0.0, 0.0],
+        clear_color: [0.0, 0.0, 0.0, 1.0],
+        clear: true,
+    };
+    let (_texture, view) = test_copy_target(&device, format, 64, 64);
+    let (quads, textures) = (RenderTargetId(11), RenderTargetId(12));
+    let mut held: [Vec<wgpu::BindGroup>; 2] = [Vec::new(), Vec::new()];
+    let mut frame = |painter: &mut SceneWgpuPainter| {
+        for (id, scene, registry) in [(quads, &masked, None), (textures, &hosted, Some(&registry))]
+        {
+            let mut encoder = device.create_command_encoder(&Default::default());
+            painter
+                .paint_target_encoder(id, scene, &mut encoder, &view, viewport, registry, None)
+                .unwrap();
+            queue.submit([encoder.finish()]);
+        }
+        let now = [
+            painter.targets[&quads].quads.image_bindings(),
+            GpuTexturePipeline::target_image_bindings(&painter.targets[&textures].host_textures),
+        ];
+        let say = |was: &Vec<wgpu::BindGroup>, is: &Vec<wgpu::BindGroup>| {
+            if is.is_empty() {
+                "none"
+            } else if was == is {
+                "kept"
+            } else {
+                "new"
+            }
+        };
+        let line = format!(
+            "quad image {}, host texture {}",
+            say(&held[0], &now[0]),
+            say(&held[1], &now[1])
+        );
+        held = now;
+        line
+    };
+    let mut trace = vec![frame(&mut painter), frame(&mut painter)];
+    painter.core.image_revision = painter.core.image_revision.wrapping_add(1);
+    trace.extend([frame(&mut painter), frame(&mut painter)]);
+    painter.set_resource_fetch_host(Some(super::image_url::loopback_fetch_host()));
+    trace.extend([frame(&mut painter), frame(&mut painter)]);
+    assert_eq!(
+        trace,
+        [
+            "quad image new, host texture new",
+            "quad image kept, host texture kept",
+            "quad image new, host texture new",
+            "quad image kept, host texture kept",
+            "quad image new, host texture new",
+            "quad image kept, host texture kept",
+        ]
+    );
+}
+
 #[test]
 fn a_rolled_back_target_keeps_the_fetch_host() {
     let probe = FrameProbe::new();

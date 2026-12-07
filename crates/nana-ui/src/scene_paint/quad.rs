@@ -2735,6 +2735,116 @@ fn image_bind_groups_follow_the_paint_buffer_and_the_published_images() {
     assert_eq!(frame(&mut target, 20), grown);
 }
 
+/// When a target's image bind groups are dropped and built again, frame by
+/// frame: with the paint buffer they name or the image they sample, and
+/// with nothing else.
+#[cfg(test)]
+#[test]
+fn image_bind_groups_are_rebuilt_only_with_the_paint_buffer_or_a_published_image() {
+    use crate::scene_paint::util::SHRINK_IDLE_FRAMES;
+
+    let idle = SHRINK_IDLE_FRAMES as usize;
+    let (device, queue) = quad_paint_test_device();
+    let mut pipeline = QuadPipeline::new(&device, wgpu::TextureFormat::Rgba8Unorm);
+    let mut target = pipeline.new_target(&device);
+    let url_cache = UrlTextureCache::default();
+    let mut held: (Option<wgpu::BindGroup>, Option<wgpu::BindGroup>) = (None, None);
+    // (name, plain quads, gradients, an image was published first, frames)
+    let steps = [
+        ("first", 1, 3, false, 2),
+        ("published", 1, 3, true, 1),
+        ("after it", 1, 3, false, 1),
+        ("grown", 1, 200, false, 2),
+        ("fewer", 1, 3, false, idle + 1),
+        ("grown again", 1, 200, false, 2),
+        ("no image", 0, 0, false, idle + 1),
+        ("published, no image", 0, 0, true, 1),
+        ("again", 1, 3, false, 2),
+    ];
+    let mut trace: Vec<String> = Vec::new();
+    for (name, plain, gradients, published, frames) in steps {
+        let mut last: Option<(String, usize)> = None;
+        for _ in 0..frames {
+            if published {
+                target.invalidate_image_bindings();
+            }
+            quad_buffer_events(
+                &mut pipeline,
+                &mut target,
+                &device,
+                &queue,
+                plain,
+                gradients,
+                None,
+                None,
+            );
+            if plain + gradients > 0 {
+                // Name an image on the frame's first quad and bind it.
+                target.pending_urls[0] = Some("tile.png".to_string());
+                pipeline.upload(
+                    &mut target,
+                    &device,
+                    &queue,
+                    &url_cache,
+                    [4096, 4096],
+                    1.0,
+                    None,
+                );
+            }
+            let now = (
+                target.fallback_bind_group.clone(),
+                target.url_bind_groups.get("tile.png").cloned(),
+            );
+            let say = |was: &Option<wgpu::BindGroup>, is: &Option<wgpu::BindGroup>| match (was, is)
+            {
+                (_, None) => "none",
+                (Some(was), Some(is)) if was == is => "kept",
+                _ => "new",
+            };
+            let line = format!(
+                "fallback {}, image {}",
+                say(&held.0, &now.0),
+                say(&held.1, &now.1)
+            );
+            held = now;
+            match &mut last {
+                Some((same, count)) if *same == line => *count += 1,
+                _ => {
+                    if let Some((line, count)) = last.take() {
+                        trace.push(format!("{name} x{count}: {line}"));
+                    }
+                    last = Some((line, 1));
+                }
+            }
+        }
+        if let Some((line, count)) = last {
+            trace.push(format!("{name} x{count}: {line}"));
+        }
+    }
+    assert_eq!(
+        trace,
+        [
+            "first x1: fallback new, image new",
+            "first x1: fallback kept, image kept",
+            "published x1: fallback kept, image new",
+            "after it x1: fallback kept, image kept",
+            "grown x1: fallback new, image new",
+            "grown x1: fallback kept, image kept",
+            "fewer x59: fallback kept, image kept",
+            "fewer x1: fallback new, image new",
+            "fewer x61: fallback kept, image kept",
+            "grown again x1: fallback new, image new",
+            "grown again x1: fallback kept, image kept",
+            "no image x119: fallback kept, image kept",
+            "no image x1: fallback new, image none",
+            "no image x1: fallback kept, image none",
+            "published, no image x1: fallback kept, image none",
+            "again x1: fallback kept, image new",
+            "again x1: fallback kept, image kept",
+        ]
+    );
+}
+
 #[cfg(test)]
 #[test]
 fn plain_rounded_uniform_border_and_outer_shadow_quads_share_slot_zero() {
@@ -3662,6 +3772,12 @@ impl QuadPipelineTarget {
     /// a target sampling the fallback or a previous resource generation.
     pub(super) fn invalidate_image_bindings(&mut self) {
         self.url_bind_groups.clear();
+    }
+
+    /// The bind groups held for images by name.
+    #[cfg(test)]
+    pub(super) fn image_bindings(&self) -> Vec<wgpu::BindGroup> {
+        self.url_bind_groups.values().cloned().collect()
     }
 
     pub(super) fn pending_len(&self) -> u32 {
