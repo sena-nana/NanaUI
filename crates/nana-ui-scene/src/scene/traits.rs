@@ -182,6 +182,15 @@ impl KeptNode {
         self.traits
     }
 
+    /// The record and its classification, to hand on together.
+    #[inline]
+    pub(super) fn classified(&self) -> Classified<'_> {
+        Classified {
+            node: &self.node,
+            traits: self.traits,
+        }
+    }
+
     /// Changes the record in place and classifies what `edit` left.
     pub(super) fn edit<R>(&mut self, edit: impl FnOnce(&mut ExtractedNode) -> R) -> R {
         let result = edit(&mut self.node);
@@ -195,5 +204,39 @@ impl std::ops::Deref for KeptNode {
 
     fn deref(&self) -> &ExtractedNode {
         &self.node
+    }
+}
+
+/// A record with its classification, borrowed: one the scene holds
+/// ([`KeptNode::classified`]), or one a delta brings that the scene does not
+/// hold yet ([`Self::of`]). A pass that compares two records' bits takes
+/// these, so it cannot be handed one record and another's bits.
+#[derive(Clone, Copy)]
+pub(super) struct Classified<'a> {
+    node: &'a ExtractedNode,
+    traits: SceneTraits,
+}
+
+impl<'a> Classified<'a> {
+    /// Classifies a record the scene does not hold.
+    pub(super) fn of(node: &'a ExtractedNode) -> Self {
+        Self {
+            node,
+            traits: SceneTraits::of(node),
+        }
+    }
+
+    /// The record's classification.
+    #[inline]
+    pub(super) fn traits(self) -> SceneTraits {
+        self.traits
+    }
+}
+
+impl std::ops::Deref for Classified<'_> {
+    type Target = ExtractedNode;
+
+    fn deref(&self) -> &ExtractedNode {
+        self.node
     }
 }

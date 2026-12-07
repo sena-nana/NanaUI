@@ -171,7 +171,7 @@ impl UiScene {
                     } else {
                         // Not kept yet, so asked what it will be.
                         let affects_subtree =
-                            subtree_inheritance_changed(old, node, SceneTraits::of(node));
+                            subtree_inheritance_changed(old, Classified::of(node));
                         let bounds = if affects_subtree {
                             push_post_subtree(node.id, &mut post_subtrees, &mut post_subtrees_set);
                             pre_vis.subtree_bounds(node.id)
@@ -404,7 +404,7 @@ impl UiScene {
             let inherited_changed = previous.map_or(!node.children.is_empty(), |old| {
                 (!old.children.is_empty() || !node.children.is_empty())
                     && (own_projection_layout_changed
-                        || subtree_inheritance_changed(old, &node, node.traits()))
+                        || subtree_inheritance_changed(old, node.classified()))
             });
             if inherited_changed {
                 // Retained descendants may not be extracted when an ancestor's
@@ -431,8 +431,7 @@ impl UiScene {
                     || clip_link(old) != clip_link(&node)
                     || old.layout != node.layout
                     || inherited_layout_changed(&old.source_style.layout, &node.source_style.layout)
-                    || inherited_component_clip(old, old.traits())
-                        != inherited_component_clip(&node, node.traits())
+                    || inherited_component_clip(old) != inherited_component_clip(&node)
                     || old.focused != node.focused
                     || SceneTraits::differ(old, &node, SceneTraits::ON_PAGE)
                     || SceneTraits::differ(old, &node, SceneTraits::DROPS_PARENT_CLIP)
@@ -1122,17 +1121,14 @@ pub(super) enum InheritedComponentClip {
     },
 }
 
-/// Whether `node` clips each child differently is its classification; the
-/// boxes compared are its record's.
-fn inherited_component_clip(
-    node: &ExtractedNode,
-    traits: SceneTraits,
-) -> Option<InheritedComponentClip> {
-    if traits.contains(SceneTraits::CLIPS_PER_CHILD)
-        && let Some(modal) = node
-            .widget_paint
-            .as_deref()
-            .and_then(|w| w.modal_frame.as_ref())
+/// The clip `node`'s component cuts what it holds to. A record with a modal
+/// frame is the one classified as clipping each child differently
+/// ([`SceneTraits::of`]), so the frame is asked of the record itself.
+fn inherited_component_clip(node: &ExtractedNode) -> Option<InheritedComponentClip> {
+    if let Some(modal) = node
+        .widget_paint
+        .as_deref()
+        .and_then(|w| w.modal_frame.as_ref())
     {
         return Some(InheritedComponentClip::ModalFrame {
             surface: modal.surface,
@@ -1344,18 +1340,14 @@ fn inherited_layout_changed(
 /// Whether `new` hands its subtree something `old` did not: a box, a
 /// style a descendant's projection inherits, a component clip, the branch
 /// its children hang from.
-fn subtree_inheritance_changed(
-    old: &KeptNode,
-    new: &ExtractedNode,
-    new_traits: SceneTraits,
-) -> bool {
+fn subtree_inheritance_changed(old: &KeptNode, new: Classified<'_>) -> bool {
     old.layout != new.layout
         || inherited_layout_changed(&old.source_style.layout, &new.source_style.layout)
-        || inherited_component_clip(old, old.traits()) != inherited_component_clip(new, new_traits)
+        || inherited_component_clip(old) != inherited_component_clip(&new)
         || old.visual_parent != new.visual_parent
         || old.overlay_visual_parent != new.overlay_visual_parent
         || old.traits().contains(SceneTraits::SPLITS_CHILDREN)
-            != new_traits.contains(SceneTraits::SPLITS_CHILDREN)
+            != new.traits().contains(SceneTraits::SPLITS_CHILDREN)
 }
 
 /// The opacity this node multiplies into every descendant's primitive.

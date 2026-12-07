@@ -56,7 +56,7 @@ mod slots;
 mod text_effects;
 mod text_primitives;
 mod traits;
-use traits::{KeptNode, SceneTraits};
+use traits::{Classified, KeptNode, SceneTraits};
 mod visual_quads;
 
 use ancestors::*;
