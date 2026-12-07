@@ -290,6 +290,29 @@ fn what_a_box_holds_is_projected_again_for_its_perspective_and_for_where_it_stan
 }
 
 #[test]
+fn what_a_box_holds_is_handed_another_radius() {
+    let holder = |radius: f32| {
+        styled(
+            node(3, Some(1), &[4]),
+            LayoutStyle {
+                border_radius: Some(radius),
+                ..LayoutStyle::default()
+            },
+        )
+    };
+    let mut scene = page(3, holder(4.0), painted(node(4, Some(3), &[])));
+    let did = edit(&mut scene, [holder(9.0)], []);
+    // Nothing of the box's own place or projection changed: the tables are
+    // dropped for what it hands down alone.
+    did.is(
+        3,
+        C::HANDED | C::HANDS_DOWN | C::CLIP | C::CONTENT,
+        Some(C::REBUILT),
+        fates(Dropped, Kept, Patched, Dropped),
+    );
+}
+
+#[test]
 fn a_scroller_given_an_edge_fade_opens_a_group() {
     let scroller = |fade: Option<ScrollEdgeFade>| {
         let mut style = LayoutStyle {
