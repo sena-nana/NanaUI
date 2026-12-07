@@ -494,6 +494,13 @@ impl UiScene {
                     != inherited_opacity(&self.nodes, &node).to_bits()
                     || old.visual_parent != node.visual_parent
                     || old.overlay_visual_parent != node.overlay_visual_parent
+                    // Which branch its children hang from, and whether it
+                    // bounds the stacking of what it holds, are in the
+                    // paint-order key of everything under it, and what is
+                    // under it is not extracted again with it: built again,
+                    // each enters the order at the key it has now.
+                    || SceneTraits::differ(old, &node, SceneTraits::SPLITS_CHILDREN)
+                    || SceneTraits::differ(old, &node, SceneTraits::STACKING_BOUNDARY)
             }) {
                 subtree_rebuild.push(node.id);
             }

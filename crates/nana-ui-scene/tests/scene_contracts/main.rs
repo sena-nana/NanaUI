@@ -15,6 +15,7 @@ mod modal_surface_paint;
 mod moved_extraction;
 mod popover_trigger_style;
 mod quiet_text_beside_labels;
+mod reclassified_paint_order;
 #[cfg(feature = "controls")]
 mod reorder_preview_stacking;
 mod retained_text_node;

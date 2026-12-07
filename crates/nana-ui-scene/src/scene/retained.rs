@@ -113,12 +113,13 @@ impl UiScene {
             changes.frame_plan_resources_changed |=
                 super::composition::primitive_has_summary_resource(&held.primitive.kind)
                     || super::composition::primitive_has_summary_resource(&primitive.kind);
-            // A painter moving `draw_default()` to the other side of the
-            // children re-keys the same slots with nothing else changing: the
-            // plan has to hear it (Issue #217).
-            changes.structure_changed |= moved
-                && !self.custom_paint.is_empty()
-                && has_custom_paint(&self.nodes, primitive.node);
+            // A primitive kept at another place in the order is a change to
+            // the plan with nothing else changing: a painter moving
+            // `draw_default()` to the other side of the children re-keys the
+            // same slots (Issue #217), and so does a box under one that
+            // starts hanging its children from a floating surface, or
+            // bounding their stacking, when it is built again.
+            changes.structure_changed |= moved;
             held.primitive = primitive;
             held.build = build;
             held.inherited_clips = inherited_clips;
