@@ -314,6 +314,8 @@ impl UiScene {
             return Arc::clone(existing);
         }
         let derived = Arc::make_mut(guard.get_or_insert_with(|| Arc::new(SceneDerived::default())));
+        #[cfg(test)]
+        super::derived_counts::projection_built(derived.projection.is_some());
         derived.projection = Some(Arc::clone(&built));
         built
     }

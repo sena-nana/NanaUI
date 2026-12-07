@@ -77,7 +77,11 @@ impl UiScene {
         let mut changes = DeltaChanges::default();
         let mut carried = self.take_derived().unwrap_or_default();
         #[cfg(test)]
-        let entered = super::derived_counts::Entered::of(&carried, self.epochs.derived_key());
+        let entered = super::derived_counts::Entered::of(
+            super::derived_counts::Pass::Delta,
+            &carried,
+            self.epochs.derived_key(),
+        );
         let removals: Vec<StableNodeId> = removals.into_iter().collect();
         let moved: Vec<ExtractedMove> = moved.into_iter().collect();
         let extracted: Vec<ExtractedNode> = extracted.into_iter().collect();

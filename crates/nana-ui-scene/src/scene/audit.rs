@@ -24,6 +24,8 @@ impl UiScene {
     /// is why the index carries the flag. Order and plan are still checked.
     #[cfg(debug_assertions)]
     pub(super) fn audit_retained_projection(&self) {
+        #[cfg(test)]
+        let _quiet = super::derived_counts::quiet();
         if self.nodes.len() > RETAINED_AUDIT_LIMIT {
             return;
         }
@@ -121,6 +123,8 @@ impl UiScene {
     /// Rebuilds the whole scene, so it runs on the trees unit tests build.
     #[cfg(debug_assertions)]
     pub(super) fn audit_moved_primitives(&self, roots: &[StableNodeId]) {
+        #[cfg(test)]
+        let _quiet = super::derived_counts::quiet();
         if self.nodes.len() > RETAINED_AUDIT_LIMIT {
             return;
         }

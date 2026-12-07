@@ -764,6 +764,12 @@ impl UiScene {
             .copied()
             .collect();
         let mut carried = self.take_derived().unwrap_or_default();
+        #[cfg(test)]
+        let entered = super::derived_counts::Entered::of(
+            super::derived_counts::Pass::Presentation,
+            &carried,
+            self.epochs.derived_key(),
+        );
         let groups_changed = !changed_groups.is_empty();
         if groups_changed {
             self.nodes.opacity_motion = opacity_groups;
@@ -836,6 +842,8 @@ impl UiScene {
         }
         self.compositor.last_store_revision = Some(store.compositor_revision());
         self.compositor_projection_dirty = false;
+        #[cfg(test)]
+        entered.left(self);
         #[cfg(debug_assertions)]
         self.audit_retained_projection();
     }
