@@ -14457,6 +14457,34 @@ fn a_targets_image_bindings_go_with_a_published_image_or_another_egress() {
             "quad image kept, host texture kept",
         ]
     );
+
+    // The one way they go drops all three kinds, a mesh's patterns included.
+    let bound = |painter: &SceneWgpuPainter, id| {
+        let target = &painter.targets[&id];
+        [
+            target.quads.image_bindings().len(),
+            target.meshes.image_bindings(),
+            GpuTexturePipeline::target_image_bindings(&target.host_textures).len(),
+        ]
+    };
+    for id in [quads, textures] {
+        super::mesh::bind_pattern_for_test(
+            &painter.core.meshes,
+            &mut painter.targets.get_mut(&id).unwrap().meshes,
+            &device,
+            "pattern.png",
+        );
+    }
+    assert_eq!(bound(&painter, quads), [1, 1, 0]);
+    assert_eq!(bound(&painter, textures), [0, 1, 1]);
+    for id in [quads, textures] {
+        painter
+            .targets
+            .get_mut(&id)
+            .unwrap()
+            .invalidate_image_bindings();
+        assert_eq!(bound(&painter, id), [0, 0, 0]);
+    }
 }
 
 #[test]

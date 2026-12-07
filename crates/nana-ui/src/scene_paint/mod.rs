@@ -855,6 +855,18 @@ struct TargetResources {
     bound_fetch_host: Option<SharedFetchHost>,
 }
 
+impl TargetResources {
+    /// Drop every binding the target built against an image: a quad's URL
+    /// image, a mesh's pattern, a host texture's URL mask. The one way they
+    /// go when the images they name are no longer the ones to sample,
+    /// whether one was published or the document's egress is another.
+    fn invalidate_image_bindings(&mut self) {
+        self.quads.invalidate_image_bindings();
+        self.meshes.invalidate_image_bindings();
+        GpuTexturePipeline::invalidate_target_image_bindings(&mut self.host_textures);
+    }
+}
+
 #[derive(Default)]
 struct EncodeScratch {
     commands: Vec<DrawCommand>,
@@ -1821,9 +1833,7 @@ impl SceneWgpuPainter {
         if target_res.image_revision != core.image_revision {
             target_res.image_revision = core.image_revision;
             target_res.cache.invalidate_pixels();
-            target_res.quads.invalidate_image_bindings();
-            target_res.meshes.invalidate_image_bindings();
-            GpuTexturePipeline::invalidate_target_image_bindings(&mut target_res.host_textures);
+            target_res.invalidate_image_bindings();
         }
         if target_res.material_revision != core.material_revision {
             target_res.material_revision = core.material_revision;
@@ -1834,9 +1844,7 @@ impl SceneWgpuPainter {
         if egress_of(core.fetch_host.as_ref()) != egress_of(target_res.bound_fetch_host.as_ref()) {
             target_res.bound_fetch_host = core.fetch_host.clone();
             target_res.cache.invalidate_all();
-            target_res.quads.invalidate_image_bindings();
-            target_res.meshes.invalidate_image_bindings();
-            GpuTexturePipeline::invalidate_target_image_bindings(&mut target_res.host_textures);
+            target_res.invalidate_image_bindings();
         }
         target_res.text.set_subpixel(&core.device, options.text_aa);
         let corner_exponent = scene.corner_shape().exponent();

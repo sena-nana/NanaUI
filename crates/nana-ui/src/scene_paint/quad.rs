@@ -484,6 +484,7 @@ impl QuadPipeline {
         ));
         QuadPipelineTarget {
             uniforms,
+            bound_paint: paint.generation(),
             paint,
             fallback_bind_group,
             url_bind_groups: HashMap::new(),
@@ -1076,6 +1077,13 @@ impl QuadPipeline {
         device: &wgpu::Device,
         url_cache: &UrlTextureCache,
     ) {
+        // Every image bind group names the paint buffer, so none outlives it.
+        let paint = target.paint.generation();
+        if target.bound_paint != paint {
+            target.bound_paint = paint;
+            target.fallback_bind_group = None;
+            target.url_bind_groups.clear();
+        }
         if target.fallback_bind_group.is_none() {
             target.fallback_bind_group =
                 Some(self.create_url_bind_group(target, device, url_cache, None));
@@ -3714,6 +3722,8 @@ pub(super) struct QuadPipelineTarget {
     paint: RetainedBuffer<QuadPaintData>,
     fallback_bind_group: Option<wgpu::BindGroup>,
     url_bind_groups: HashMap<String, wgpu::BindGroup>,
+    /// The generation of the paint buffer those bind groups name.
+    bound_paint: u64,
     /// Keeps the shrink window it shares with `paint`.
     instances: RetainedBuffer<SolidInstance>,
     paint_intern: HashMap<PaintInternKey, u32>,
@@ -3770,6 +3780,10 @@ impl QuadPipelineTarget {
     /// Drop target-local URL bindings after the shared cache publishes a new
     /// image. Bind groups capture a texture view, so retaining them would keep
     /// a target sampling the fallback or a previous resource generation.
+    ///
+    /// The other thing they capture is the paint buffer: a replaced one is
+    /// seen where they are built, by its generation, and takes the fallback
+    /// with them.
     pub(super) fn invalidate_image_bindings(&mut self) {
         self.url_bind_groups.clear();
     }
@@ -3807,9 +3821,8 @@ impl QuadPipelineTarget {
     }
 
     /// Bring each buffer to what a frame needing `instances` and `paint`
-    /// rows is given under `resize`. Whatever names a replaced paint buffer
-    /// goes with it; on a snap, so does the room the vectors beside each
-    /// buffer hold past its new capacity.
+    /// rows is given under `resize`. On a snap, the room the vectors beside
+    /// each buffer hold past its new capacity goes with it.
     fn resize_buffers(
         &mut self,
         device: &wgpu::Device,
@@ -3824,13 +3837,9 @@ impl QuadPipelineTarget {
             self.pending_urls.shrink_to(capacity);
             self.pending_materials.shrink_to(capacity);
         }
-        if self.paint.resize(device, gpu_work, paint, resize) {
-            self.fallback_bind_group = None;
-            self.url_bind_groups.clear();
-            if resize == Resize::SnapToFit {
-                self.paint_intern.clear();
-                self.paint_intern.shrink_to(self.paint.capacity());
-            }
+        if self.paint.resize(device, gpu_work, paint, resize) && resize == Resize::SnapToFit {
+            self.paint_intern.clear();
+            self.paint_intern.shrink_to(self.paint.capacity());
         }
     }
 }

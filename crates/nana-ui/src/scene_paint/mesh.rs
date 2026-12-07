@@ -1737,6 +1737,26 @@ impl MeshPipeline {
     }
 }
 
+/// Bind the fallback pattern under `key`, as a frame painting that pattern
+/// before it loaded would.
+#[cfg(test)]
+pub(super) fn bind_pattern_for_test(
+    pipeline: &MeshPipeline,
+    target: &mut MeshPipelineTarget,
+    device: &wgpu::Device,
+    key: &str,
+) {
+    target.pattern_bind_groups.insert(
+        key.to_owned(),
+        create_pattern_bind_group(
+            device,
+            &pipeline.pattern_layout,
+            &pipeline.pattern_fallback_view,
+            &pipeline.pattern_sampler_linear,
+        ),
+    );
+}
+
 fn create_pattern_bind_group(
     device: &wgpu::Device,
     layout: &wgpu::BindGroupLayout,
@@ -4113,6 +4133,12 @@ impl MeshPipelineTarget {
 
     pub(super) fn invalidate_image_bindings(&mut self) {
         self.pattern_bind_groups.clear();
+    }
+
+    /// How many pattern images the target holds a bind group for.
+    #[cfg(test)]
+    pub(super) fn image_bindings(&self) -> usize {
+        self.pattern_bind_groups.len()
     }
 
     /// Queue a custom-paint path mesh (Issue #217). `origin` places the
