@@ -426,6 +426,7 @@ impl UiScene {
                     || old.layout != node.layout
                     || old.source_style.layout.position != node.source_style.layout.position
                     || old.source_style.layout.transforms != node.source_style.layout.transforms
+                    || transform_pivot_changed(old, &node)
                     || old.visual_parent != node.visual_parent
                     || old.overlay_visual_parent != node.overlay_visual_parent
                     || SceneTraits::differ(old, &node, SceneTraits::SPLITS_CHILDREN)
@@ -1304,6 +1305,12 @@ fn inherited_transform_changed(old: &ExtractedNode, node: &ExtractedNode) -> boo
             return true;
         }
     }
+    scene_transform_differs(old, node)
+}
+
+/// Whether the two records turn their boxes differently, read either way a
+/// 3D context can be closed above them.
+fn scene_transform_differs(old: &ExtractedNode, node: &ExtractedNode) -> bool {
     [false, true].into_iter().any(|blocks_3d| {
         node_scene_transform(
             old.source_style.layout.as_ref(),
@@ -1317,6 +1324,18 @@ fn inherited_transform_changed(old: &ExtractedNode, node: &ExtractedNode) -> boo
             None,
         )
     })
+}
+
+/// Whether a transform written the same over a box of the same size turns it
+/// about another point. A transform about the content box pivots on what the
+/// border and the padding leave of the box, and neither is in the box or in
+/// the transform. Asked of a box with a transform only, so a box without one
+/// pays a test of whether it has any.
+fn transform_pivot_changed(old: &ExtractedNode, node: &ExtractedNode) -> bool {
+    let transforms = &node.source_style.layout.transforms;
+    !transforms.is_shared_default()
+        && transforms.transform_box.uses_content_box()
+        && scene_transform_differs(old, node)
 }
 
 /// What a node's own paint style contributes to the paint-order keys of its

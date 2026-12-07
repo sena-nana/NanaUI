@@ -1910,6 +1910,115 @@ fn a_sticky_box_given_another_inset_or_margin_paints_like_a_cold_scene() {
     write_sticky(&mut runtime, sticky(2), "margin 30");
 }
 
+/// A box of a set size turned a quarter about its content box, and written
+/// each of `styles` in turn: every frame paints and culls as a cold scene
+/// does, holding a chip or nothing, and every write turns the box about
+/// another point than the first style did.
+fn turned_about_its_content_box(what: &str, styles: [&dyn Fn(&mut LayoutStyle); 3]) {
+    use nana_ui_core::{PaintTransform, TransformBox};
+    let turned = |edit: &dyn Fn(&mut LayoutStyle)| {
+        let mut layout = LayoutStyle {
+            width: px(120.0),
+            height: px(40.0),
+            ..LayoutStyle::default()
+        };
+        layout.transforms.transform = Some(PaintTransform {
+            a: 0.0,
+            b: 1.0,
+            c: -1.0,
+            d: 0.0,
+            e: 0.0,
+            f: 0.0,
+        });
+        layout.transforms.transform_box = TransformBox::ContentBox;
+        edit(&mut layout);
+        boxed(layout, Some(SemanticColorRole::Accent))
+    };
+    for holds_a_chip in [false, true] {
+        let document_id = DocumentId::new(1).unwrap();
+        let mut runtime = document();
+        let mut queue = MutationQueue::new();
+        let mut create = |node: u64, parent: u64, style: NodeStyle| {
+            queue.create(
+                id(node),
+                document_id,
+                NodeKind::Element { tag: "div".into() },
+            );
+            queue.insert(id(parent), id(node), None);
+            queue.set_style(id(node), style);
+        };
+        create(800, COLUMN, turned(styles[0]));
+        if holds_a_chip {
+            create(801, 800, chip_style(SemanticColorRole::Danger));
+        }
+        runtime.context_mut().commit_mutations(queue).unwrap();
+        flush(&mut runtime);
+        assert_scene_is_cold(&runtime, "first frame");
+        let chrome = nana_ui_scene::PrimitiveId {
+            node: id(800),
+            slot: 0,
+        };
+        let at = |runtime: &RuntimeDocument| {
+            let draw = runtime.scene().draw_primitive(chrome).unwrap();
+            drawn(draw.placed_bounds(), draw.transform)
+        };
+        let first = at(&runtime);
+        for (step, style) in styles[1..].iter().enumerate() {
+            let frame = format!("{what} {step}, chip {holds_a_chip}");
+            let mut queue = MutationQueue::new();
+            queue.set_style(id(800), turned(*style));
+            runtime.context_mut().commit_mutations(queue).unwrap();
+            flush(&mut runtime);
+            assert_scene_is_cold(&runtime, &frame);
+            assert_scene_culls_like_cold(&runtime, &frame);
+            assert!(
+                !near(at(&runtime), first),
+                "{frame}: the box turns about the point it did, so nothing here reads the {what}"
+            );
+        }
+    }
+}
+
+/// A transform about the content box pivots on what the border and the
+/// padding leave of the box. A write of the padding alone, in a box whose
+/// size is set, moves no box and leaves the transform as written, and still
+/// turns the box about another point: with nothing under it to hand that to,
+/// the box's own place is what has to be derived again.
+#[test]
+fn a_box_turned_about_its_content_box_given_other_padding_paints_like_a_cold_scene() {
+    let padded = |pad: f32| {
+        move |layout: &mut LayoutStyle| {
+            layout.padding_left = px(pad);
+            layout.padding_top = px(pad / 2.0);
+        }
+    };
+    turned_about_its_content_box("padding", [&padded(0.0), &padded(30.0), &padded(8.0)]);
+}
+
+/// The border takes from the content box as the padding does.
+#[test]
+fn a_box_turned_about_its_content_box_given_another_border_paints_like_a_cold_scene() {
+    let bordered = |width: f32| {
+        move |layout: &mut LayoutStyle| {
+            layout.border_width = Some(2.0);
+            layout.border_sides.left_width = Some(width);
+        }
+    };
+    turned_about_its_content_box("border", [&bordered(2.0), &bordered(30.0), &bordered(8.0)]);
+}
+
+/// A padding in `em` is as wide as the box's font size makes it.
+#[test]
+fn a_box_turned_about_its_content_box_given_another_font_size_paints_like_a_cold_scene() {
+    let sized = |font: f32| {
+        move |layout: &mut LayoutStyle| {
+            layout.padding_left = Some(LengthSpec::Em(1.0));
+            layout.font_size = Some(font);
+        }
+    };
+    turned_about_its_content_box("font size", [&sized(10.0), &sized(30.0), &sized(14.0)]);
+}
+
 /// Where the sticky box itself draws.
 fn sticky_top(runtime: &RuntimeDocument) -> f32 {
     let chrome = nana_ui_scene::PrimitiveId {
