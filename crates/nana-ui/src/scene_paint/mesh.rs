@@ -4817,3 +4817,39 @@ fn the_gradient_and_path_instance_buffers_are_replaced_and_written_only_as_frame
         ]
     );
 }
+
+/// Path instances past their slack beside a gradient table at its floor: the
+/// window the gradient table keeps is counted for them too.
+#[cfg(test)]
+#[test]
+fn path_instances_shrink_through_the_window_the_gradient_table_keeps() {
+    use super::util::SHRINK_IDLE_FRAMES;
+
+    let plain: Vec<_> = (0..40)
+        .map(|index| {
+            let mesh = nana_ui_scene::PathMesh {
+                gradient: None,
+                ..(*trace_path(0.0)).clone()
+            };
+            (Arc::new(mesh), 1.0 - index as f32 / 128.0)
+        })
+        .collect();
+    let with = |paths: &[(Arc<nana_ui_scene::PathMesh>, f32)]| MeshTraceFrame {
+        paths: paths.to_vec(),
+        ..Default::default()
+    };
+    let trace = mesh_trace(&[
+        ("grow", with(&plain), 2),
+        ("fewer", with(&plain[..2]), SHRINK_IDLE_FRAMES as usize + 1),
+    ]);
+    assert_eq!(
+        trace,
+        [
+            "grow x1: write uniform/80 0+80; write vertex/11264 0+132; write index/3072 0+12; replace nana-ui.scene.mesh.path_instances 4096; write vertex/4096 0+2560; write storage/1792 0+112; batch rebuilt",
+            "grow x1: ",
+            "fewer x119: ",
+            "fewer x1: replace nana-ui.scene.mesh.path_instances 1024; write vertex/1024 0+128",
+            "fewer x1: "
+        ]
+    );
+}
