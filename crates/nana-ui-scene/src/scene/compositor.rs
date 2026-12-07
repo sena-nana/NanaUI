@@ -1923,6 +1923,54 @@ mod tests {
         assert!(!scene.compositor_needs_tick());
     }
 
+    /// A painter keys a frame by the scene's instance and its presentation
+    /// epoch, and plans a frame with motion in it differently from one at
+    /// rest. Removing the last moving box leaves the scene saying motion is
+    /// live until the next presentation, which has no box left to look at:
+    /// that presentation is still a new frame, or the painter keeps the plan
+    /// it made for a scene in motion.
+    #[test]
+    fn the_presentation_after_the_last_moving_box_is_removed_is_a_new_frame() {
+        let mut scene = UiScene::new();
+        scene.apply_delta([node(1, None, &[])], []);
+        let mut store = PresentationStore::new();
+        store.insert(
+            transform_track(
+                1,
+                1,
+                0,
+                100,
+                PaintTransform {
+                    e: 200.0,
+                    ..Default::default()
+                },
+                PaintTransform::default(),
+            ),
+            MotionValue::Transform(PaintTransform::default()),
+        );
+        scene.apply_presentation(&store, Duration::ZERO, None);
+        assert!(scene.compositor_gpu_motion_active());
+
+        scene.apply_delta([], [id(1)]);
+        assert!(
+            scene.compositor_gpu_motion_active(),
+            "a delta samples no motion: the scene still says what the last presentation saw"
+        );
+        let painted = (scene.instance_id(), scene.presentation_epoch());
+        scene.apply_presentation(&PresentationStore::new(), Duration::from_millis(8), None);
+        assert!(!scene.compositor_gpu_motion_active());
+        assert_ne!(
+            (scene.instance_id(), scene.presentation_epoch()),
+            painted,
+            "a frame painted before this presentation was planned for a scene in motion"
+        );
+
+        // At rest, a presentation with nothing to look at is the same frame.
+        let painted = (scene.instance_id(), scene.presentation_epoch());
+        scene.apply_presentation(&PresentationStore::new(), Duration::from_millis(16), None);
+        assert_eq!((scene.instance_id(), scene.presentation_epoch()), painted);
+    }
+
     #[test]
     fn opacity_overlay_promotes_after_hold_and_keeps_logical_style() {
         let mut scene = UiScene::new();
