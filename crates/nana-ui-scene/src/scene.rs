@@ -42,6 +42,8 @@ use crate::{
 
 mod ancestors;
 mod audit;
+#[cfg(debug_assertions)]
+mod change;
 mod component_text;
 mod damage;
 mod delta;

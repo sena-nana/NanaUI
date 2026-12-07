@@ -225,10 +225,30 @@ impl UiScene {
         let mut inherited_roots = HashSet::new();
         let mut custom_paint_changed = false;
         let mut rebind_sticky = Vec::new();
+        // The shadow of this pass ([`change`]): what the delta changed, said
+        // as bits, held against each decision below where it is made.
+        #[cfg(debug_assertions)]
+        let mut seen = change::Seen::default();
+        #[cfg(debug_assertions)]
+        let attribute_entered = self.epochs.attribute;
         for id in removals {
             if let Some(old) = self.nodes.remove(&id) {
                 placement_changed = true;
                 projection_changed = true;
+                #[cfg(debug_assertions)]
+                {
+                    use change::ChangeSet as C;
+                    seen.0.insert(C::REMOVED);
+                    if !old.children.is_empty() {
+                        seen.0.insert(C::HANDS_DOWN.or(C::HANDS_DOWN_TRANSFORM));
+                    }
+                    if old.parent.is_some() || !old.children.is_empty() {
+                        seen.0.insert(C::HIERARCHY);
+                    }
+                    if self.sticky_nodes.affected(id).into_iter().next().is_some() {
+                        seen.0.insert(C::STICKY_BINDING);
+                    }
+                }
                 self.dest_group_candidates -= usize::from(may_be_dest_group(&old));
                 delta.removed.push(id);
                 self.origin_bound.remove(&id);
@@ -319,8 +339,12 @@ impl UiScene {
             {
                 continue;
             }
+            #[cfg(debug_assertions)]
+            seen.0.insert(change::ChangeSet::MOVED);
             if !same_result && self.sticky_nodes.has_dependents(id) {
                 any_sticky_geometry_changed = true;
+                #[cfg(debug_assertions)]
+                seen.0.insert(change::ChangeSet::STICKY_GEOMETRY);
             }
             // A record of another size or result paints other primitives.
             let resized = held.layout.width.to_bits() != moved.layout.width.to_bits()
@@ -373,12 +397,27 @@ impl UiScene {
             // the delta was handed are never held twice over.
             let node = KeptNode::new(node);
             let previous = self.nodes.get(&node.id);
-            if previous.is_none_or(|old| {
+            #[cfg(debug_assertions)]
+            let shadow = change::Shadow::of(
+                previous.map(|old| &**old),
+                &node,
+                &change::Context {
+                    nodes: &self.nodes,
+                    sticky_dependents: self.sticky_nodes.has_dependents(node.id),
+                    paints_nothing: self.node_primitive_count(node.id) == 0,
+                    group_motion: self.nodes.opacity_motion.contains(&node.id)
+                        || self.nodes.filter_motion.contains(&node.id),
+                },
+            );
+            let rebinds = previous.is_none_or(|old| {
                 old.parent != node.parent
                     || old.source_style.layout.position != node.source_style.layout.position
                     || old.source_style.layout.overflow_x != node.source_style.layout.overflow_x
                     || old.source_style.layout.overflow_y != node.source_style.layout.overflow_y
-            }) {
+            });
+            #[cfg(debug_assertions)]
+            shadow.agrees(change::ChangeSet::STICKY_BINDING, rebinds);
+            if rebinds {
                 rebind_sticky.extend(self.sticky_nodes.affected(node.id));
                 rebind_sticky.push(node.id);
             }
@@ -388,8 +427,11 @@ impl UiScene {
             // recording on the same painter is ordinary: the node is rebuilt
             // below and `VisibilityIndex::update` re-derives its slots from
             // the new primitives, keeping the index for everything else.
-            custom_paint_changed |= previous
+            let painter_flipped = previous
                 .is_some_and(|old| old.custom_paint.is_some() != node.custom_paint.is_some());
+            custom_paint_changed |= painter_flipped;
+            #[cfg(debug_assertions)]
+            shadow.agrees(change::ChangeSet::PAINTER_PRESENCE, painter_flipped);
             let sticky_geometry_changed = self.sticky_nodes.has_dependents(node.id)
                 && previous.is_some_and(|old| {
                     let facts = |node: &ExtractedNode| {
@@ -398,6 +440,8 @@ impl UiScene {
                     facts(old) != facts(&node)
                 });
             any_sticky_geometry_changed |= sticky_geometry_changed;
+            #[cfg(debug_assertions)]
+            shadow.agrees(change::ChangeSet::STICKY_GEOMETRY, sticky_geometry_changed);
             // A node extracted again that only moved keeps its primitives,
             // as a move the runtime sent would: they are in its own
             // coordinates.
@@ -447,16 +491,37 @@ impl UiScene {
                     && (own_projection_layout_changed
                         || subtree_inheritance_changed(old, node.classified()))
             });
+            #[cfg(debug_assertions)]
+            {
+                use change::ChangeSet as C;
+                shadow.agrees(C::OWN_PROJECTION, own_projection_layout_changed);
+                if let Some(old) = previous {
+                    shadow.agrees(
+                        C::HANDED,
+                        subtree_inheritance_changed(old, node.classified()),
+                    );
+                }
+                shadow.agrees(C::HANDS_DOWN, inherited_changed);
+            }
+            let mut hands_down_transform = false;
             if inherited_changed {
                 // Retained descendants may not be extracted when an ancestor's
                 // clip or transform changes. Refresh their inherited projection
                 // without rebuilding invertible retained geometry.
                 self.epochs.attribute = self.epochs.attribute.wrapping_add(1);
-                inherited_geometry_changed |= sticky_geometry_changed
+                hands_down_transform = sticky_geometry_changed
                     || (self.sticky_nodes.has_dependents(node.id) && own_projection_layout_changed)
                     || previous.is_none_or(|old| inherited_transform_changed(old, &node));
+                inherited_geometry_changed |= hands_down_transform;
                 inherited_roots.insert(node.id);
             }
+            #[cfg(debug_assertions)]
+            shadow.agrees(
+                change::ChangeSet::HANDS_DOWN_TRANSFORM,
+                hands_down_transform,
+            );
+            #[cfg(not(debug_assertions))]
+            let _ = hands_down_transform;
             if previous.is_none() {
                 delta.added.push(node.id);
             }
@@ -467,7 +532,7 @@ impl UiScene {
             }
             // Layout/style can affect inherited clips; consumers resolve the
             // changed attribute roots rather than guessing from paint counts.
-            if previous.is_none_or(|old| {
+            let clip_chain_changed = previous.is_none_or(|old| {
                 old.parent != node.parent
                     || clip_link(old) != clip_link(&node)
                     || old.layout != node.layout
@@ -476,18 +541,25 @@ impl UiScene {
                     || old.focused != node.focused
                     || SceneTraits::differ(old, &node, SceneTraits::ON_PAGE)
                     || SceneTraits::differ(old, &node, SceneTraits::DROPS_PARENT_CLIP)
-            }) {
+            });
+            if clip_chain_changed {
                 delta.clips.push(node.id);
             }
             delta.paint.push(node.id);
             // Where the clip chain hangs a node is part of the culling
             // index's structure: which scrolls move its bounds (#201).
-            hierarchy_changed |= previous.is_none_or(|old| {
+            let hangs_elsewhere = previous.is_none_or(|old| {
                 old.parent != node.parent
                     || old.children != node.children
                     || old.source_style.layout.position != node.source_style.layout.position
                     || clip_link(old) != clip_link(&node)
             });
+            hierarchy_changed |= hangs_elsewhere;
+            #[cfg(debug_assertions)]
+            {
+                shadow.agrees(change::ChangeSet::CLIP, clip_chain_changed);
+                shadow.agrees(change::ChangeSet::HIERARCHY, hangs_elsewhere);
+            }
             Self::index_escaping(
                 &mut self.escaped_nodes,
                 node.id,
@@ -498,8 +570,14 @@ impl UiScene {
             // A node's z_index and whether it opens a group are part of every
             // descendant's paint-order key, and descendants do not have to be
             // re-extracted with it, so such a change costs a full reorder.
-            stacking_changed |=
+            let restacked =
                 previous.is_some_and(|old| paint_order_facts(old) != paint_order_facts(&node));
+            stacking_changed |= restacked;
+            #[cfg(debug_assertions)]
+            {
+                shadow.agrees(change::ChangeSet::SCROLL, scroll_changed);
+                shadow.agrees(change::ChangeSet::STACKING, restacked);
+            }
             // Of what a node hands down, its opacity is the one a descendant
             // bakes into its primitive rather than re-deriving at draw time. A
             // group isolates it, so the number that reaches descendants is 1.0
@@ -516,27 +594,33 @@ impl UiScene {
             if reclassified {
                 reclassified_roots.push(node.id);
             }
-            if reclassified
-                || previous.is_some_and(|old| {
-                    inherited_opacity(&self.nodes, old).to_bits()
-                        != inherited_opacity(&self.nodes, &node).to_bits()
-                        || old.visual_parent != node.visual_parent
-                        || old.overlay_visual_parent != node.overlay_visual_parent
-                })
+            let baked_changed = previous.is_some_and(|old| {
+                inherited_opacity(&self.nodes, old).to_bits()
+                    != inherited_opacity(&self.nodes, &node).to_bits()
+                    || old.visual_parent != node.visual_parent
+                    || old.overlay_visual_parent != node.overlay_visual_parent
+            });
+            #[cfg(debug_assertions)]
             {
+                shadow.agrees(change::ChangeSet::RECLASSIFIED, reclassified);
+                shadow.agrees(change::ChangeSet::BAKED_OPACITY, baked_changed);
+            }
+            if reclassified || baked_changed {
                 subtree_rebuild.push(node.id);
             }
             // What it hands its children is derived from the node map, not
             // from its primitives, and its projection is read only to draw
             // primitives of its own: a box that only moved and has none keeps
             // nothing a rebuild would change.
-            if self.node_primitive_count(node.id) == 0
-                && previous.is_some_and(|old| moved_only(old, &node))
-            {
+            let paintless_move = self.node_primitive_count(node.id) == 0
+                && previous.is_some_and(|old| moved_only(old, &node));
+            if paintless_move {
                 paintless_moves.push(node.id);
             } else if !kept_move {
                 changed.push(node.id);
             }
+            #[cfg(debug_assertions)]
+            shadow.agrees(change::ChangeSet::CONTENT, !paintless_move && !kept_move);
             if node.layout_frame == nana_ui_runtime::LayoutFrame::Parent
                 && node.source_style.layout.position != nana_ui_core::PositionSpec::Sticky
             {
@@ -558,6 +642,8 @@ impl UiScene {
                 if transform.is_projective() || old.source_style.layout.has_css_perspective() {
                     subtree_rebuild.push(node.id);
                     carried.visibility = None;
+                    #[cfg(debug_assertions)]
+                    seen.0.insert(change::ChangeSet::SCROLL_PROJECTIVE);
                 } else {
                     let dx = f64::from(old.scroll_offset.x) - f64::from(node.scroll_offset.x);
                     let dy = f64::from(old.scroll_offset.y) - f64::from(node.scroll_offset.y);
@@ -579,14 +665,15 @@ impl UiScene {
             #[cfg(debug_assertions)]
             fresh.push(node.id);
             let candidate = may_be_dest_group(&node);
-            if previous.is_none_or(|old| {
+            let placed_elsewhere = previous.is_none_or(|old| {
                 old.parent != node.parent
                     || old.children != node.children
                     || old.layout != node.layout
                     || old.local_layout != node.local_layout
                     || old.layout_frame != node.layout_frame
                     || old.scroll_offset != node.scroll_offset
-            }) {
+            });
+            if placed_elsewhere {
                 placement_changed = true;
             }
             let old_has_own_clip = previous.is_some_and(|old| {
@@ -598,13 +685,11 @@ impl UiScene {
                 || node.source_style.layout.overflow_y.clips()
                 || node.source_style.layout.paint.clip_path.is_some();
             let was_dest_group_candidate = previous.is_some_and(|old| may_be_dest_group(old));
-            if placement_changed
-                || own_projection_layout_changed
-                || inherited_changed
-                || custom_paint_changed
-                || candidate != was_dest_group_candidate
-                || old_has_own_clip != new_has_own_clip
-                || previous.is_some_and(|old| {
+            // What the tables hold of the node beside its place, and what a
+            // group draws its edge with: each asked only if nothing before
+            // it has already dropped the tables.
+            let projected_changed = || {
+                previous.is_some_and(|old| {
                     old.source_style.layout.opacity.map(f32::to_bits)
                         != node.source_style.layout.opacity.map(f32::to_bits)
                         || old.focused != node.focused
@@ -619,19 +704,42 @@ impl UiScene {
                         || old.widget_paint.is_some() != node.widget_paint.is_some()
                         || old.text.as_ref().is_some_and(|t| !t.value.is_empty())
                             != node.text.as_ref().is_some_and(|t| !t.value.is_empty())
-                        || ((candidate
-                            || was_dest_group_candidate
-                            || self.nodes.opacity_motion.contains(&node.id)
-                            || self.nodes.filter_motion.contains(&node.id))
-                            && dest_group_style_changed(
-                                &old.source_style.layout,
-                                &node.source_style.layout,
-                            ))
                         || ((groups::has_scroll_edge_fade(old)
                             || groups::has_scroll_edge_fade(&node))
                             && old.extracted_layout.and_then(|l| l.scroll_metrics)
                                 != node.extracted_layout.and_then(|l| l.scroll_metrics))
                 })
+            };
+            let group_style_changed = || {
+                previous.is_some_and(|old| {
+                    (candidate
+                        || was_dest_group_candidate
+                        || self.nodes.opacity_motion.contains(&node.id)
+                        || self.nodes.filter_motion.contains(&node.id))
+                        && dest_group_style_changed(
+                            &old.source_style.layout,
+                            &node.source_style.layout,
+                        )
+                })
+            };
+            #[cfg(debug_assertions)]
+            {
+                use change::ChangeSet as C;
+                shadow.agrees(C::PLACEMENT, placed_elsewhere);
+                shadow.agrees(C::CLIP_PRESENCE, old_has_own_clip != new_has_own_clip);
+                shadow.agrees(C::GROUP_CANDIDACY, candidate != was_dest_group_candidate);
+                shadow.agrees(C::GROUP_STYLE, group_style_changed());
+                shadow.agrees(C::PROJECTED, projected_changed());
+                seen.0.insert(shadow.set);
+            }
+            if placement_changed
+                || own_projection_layout_changed
+                || inherited_changed
+                || custom_paint_changed
+                || candidate != was_dest_group_candidate
+                || old_has_own_clip != new_has_own_clip
+                || projected_changed()
+                || group_style_changed()
             {
                 projection_changed = true;
             }
@@ -908,6 +1016,8 @@ impl UiScene {
                     })
                 {
                     projection_changed = true;
+                    #[cfg(debug_assertions)]
+                    seen.0.insert(change::ChangeSet::CLIP_PRIMITIVES);
                 }
                 rebuilt_primitives += after_count;
             }
@@ -927,6 +1037,65 @@ impl UiScene {
             // only needed when keys the delta did not touch also moved.
             if order_rebuilt || stacking_changed {
                 self.sort_primitives();
+            }
+            // Each decision below, against the artifact's row of the table.
+            #[cfg(debug_assertions)]
+            {
+                use change::{ChangeSet as C, reads};
+                if !rebuild.is_empty() {
+                    seen.0.insert(C::REBUILT);
+                }
+                if changes.structure_changed {
+                    seen.0.insert(C::PRIMITIVE_STRUCTURE);
+                }
+                let replanned = order_rebuilt
+                    || stacking_changed
+                    || removed_nodes != 0
+                    || changes.structure_changed;
+                seen.voids("the node order", reads::NODE_ORDER, order_rebuilt);
+                seen.voids(
+                    "the order of the primitives",
+                    reads::PAINT_ORDER,
+                    order_rebuilt || stacking_changed,
+                );
+                seen.voids(
+                    "the placement epoch",
+                    reads::PLACEMENT_EPOCH,
+                    placement_changed,
+                );
+                seen.voids(
+                    "the attribute epoch",
+                    reads::ATTRIBUTE_EPOCH,
+                    self.epochs.attribute != attribute_entered,
+                );
+                seen.voids(
+                    "the extended-colour answer",
+                    reads::EXTENDED_COLOR,
+                    !rebuild.is_empty() || removed_nodes != 0,
+                );
+                seen.voids("the frame plan", reads::FRAME_PLAN, replanned);
+                seen.voids(
+                    "the culling index",
+                    reads::CULLING_INDEX,
+                    replanned || custom_paint_changed || seen.0.intersects(C::SCROLL_PROJECTIVE),
+                );
+                seen.voids(
+                    "the projection tables",
+                    reads::PROJECTION_TABLES,
+                    placement_changed
+                        || projection_changed
+                        || order_rebuilt
+                        || stacking_changed
+                        || sticky_rebound
+                        || any_sticky_geometry_changed
+                        || inherited_geometry_changed,
+                );
+                seen.voids("the sticky bindings", C::STICKY_BINDING, sticky_rebound);
+                seen.voids(
+                    "the culling bounds under what hands a transform down",
+                    C::HANDS_DOWN_TRANSFORM,
+                    inherited_geometry_changed,
+                );
             }
             if !rebuild.is_empty() || removed_nodes != 0 {
                 carried.extended_color = None;
@@ -1240,7 +1409,7 @@ pub(super) enum InheritedComponentClip {
 /// The clip `node`'s component cuts what it holds to. A record with a modal
 /// frame is the one classified as clipping each child differently
 /// ([`SceneTraits::of`]), so the frame is asked of the record itself.
-fn inherited_component_clip(node: &ExtractedNode) -> Option<InheritedComponentClip> {
+pub(super) fn inherited_component_clip(node: &ExtractedNode) -> Option<InheritedComponentClip> {
     if let Some(modal) = node
         .widget_paint
         .as_deref()
@@ -1492,7 +1661,7 @@ fn subtree_inheritance_changed(old: &KeptNode, new: Classified<'_>) -> bool {
 ///
 /// A group composites its subtree as one layer, so its own opacity is applied
 /// there once and never reaches a descendant's primitive.
-fn inherited_opacity(nodes: &SceneNodes, node: &KeptNode) -> f32 {
+pub(super) fn inherited_opacity(nodes: &SceneNodes, node: &KeptNode) -> f32 {
     if is_opacity_group(nodes, node) {
         1.0
     } else {
