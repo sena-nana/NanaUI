@@ -667,10 +667,20 @@ enum Host {
     Menu,
 }
 
+/// How the box outside the host of [`hung_tree`] hangs from it: by its own
+/// visual parent, or as a menu whose floating surface, with the box it
+/// places, mounts there.
+#[derive(Clone, Copy)]
+enum Hung {
+    Itself(VisualParent),
+    ItsSurface(VisualParent),
+}
+
 /// A host (2) holding a box (3) that holds a raised one (7), beside a raised
 /// sibling (5) that overlaps them, and a raised box (6) that is not under the
-/// host in the tree and names `hangs_from` as its visual parent.
-fn hung_tree(host: Host, hangs_from: VisualParent) -> Vec<ExtractedNode> {
+/// host in the tree and hangs from it as `hung` says. One more (9) hangs from
+/// that box, from outside it as well.
+fn hung_tree(host: Host, hung: Hung) -> Vec<ExtractedNode> {
     let surface = LayoutBox {
         x: 0.0,
         y: 0.0,
@@ -692,13 +702,22 @@ fn hung_tree(host: Host, hangs_from: VisualParent) -> Vec<ExtractedNode> {
         }),
         ..Default::default()
     }));
-    let mut outside = raised(
-        tinted(boxed(6, Some(1), &[], [22.0, 32.0, 30.0, 20.0]), 0.7),
+    let outside = raised(
+        tinted(boxed(6, Some(1), &[8], [22.0, 32.0, 30.0, 20.0]), 0.7),
         3,
     );
-    outside.visual_parent = Some(hangs_from);
+    let outside = match hung {
+        Hung::Itself(parent) => ExtractedNode {
+            visual_parent: Some(parent),
+            ..outside
+        },
+        Hung::ItsSurface(parent) => ExtractedNode {
+            overlay_visual_parent: Some(parent),
+            ..menu(outside, None)
+        },
+    };
     vec![
-        boxed(1, None, &[2, 5, 6], [0.0, 0.0, 800.0, 600.0]),
+        boxed(1, None, &[2, 5, 6, 9], [0.0, 0.0, 800.0, 600.0]),
         frame,
         tinted(boxed(3, Some(2), &[7], [25.0, 35.0, 30.0, 20.0]), 0.5),
         raised(
@@ -706,9 +725,20 @@ fn hung_tree(host: Host, hangs_from: VisualParent) -> Vec<ExtractedNode> {
             1,
         ),
         outside,
+        ExtractedNode {
+            visual_parent: Some(VisualParent::Node(id(6))),
+            ..raised(
+                tinted(boxed(9, Some(1), &[], [23.0, 33.0, 10.0, 10.0]), 0.2),
+                4,
+            )
+        },
         raised(
             tinted(boxed(7, Some(3), &[], [26.0, 36.0, 10.0, 10.0]), 0.3),
             5,
+        ),
+        raised(
+            tinted(boxed(8, Some(6), &[], [24.0, 34.0, 10.0, 10.0]), 0.4),
+            2,
         ),
     ]
 }
@@ -716,23 +746,27 @@ fn hung_tree(host: Host, hangs_from: VisualParent) -> Vec<ExtractedNode> {
 /// A box hung from a host by a visual parent of its own is keyed through the
 /// host like what the host holds, without being under it in the tree: when
 /// only the host is extracted again, as a modal frame or a menu or no longer
-/// one, the box is sorted where a cold scene sorts it.
+/// one, the box and what it holds are sorted where a cold scene sorts them.
 #[test]
 fn what_hangs_from_a_box_from_outside_it_is_sorted_again_when_the_box_is_reclassified() {
     let cases = [
-        (Host::ModalFrame, VisualParent::Node(id(2))),
-        (Host::ModalFrame, VisualParent::Modal(id(2))),
-        (Host::ModalFrame, VisualParent::Node(id(3))),
-        (Host::Menu, VisualParent::Node(id(3))),
-        (Host::Menu, VisualParent::Node(id(7))),
+        (Host::ModalFrame, Hung::Itself(VisualParent::Node(id(2)))),
+        (Host::ModalFrame, Hung::Itself(VisualParent::Modal(id(2)))),
+        (Host::ModalFrame, Hung::Itself(VisualParent::Node(id(3)))),
+        (
+            Host::ModalFrame,
+            Hung::ItsSurface(VisualParent::Modal(id(2))),
+        ),
+        (Host::Menu, Hung::Itself(VisualParent::Node(id(3)))),
+        (Host::Menu, Hung::Itself(VisualParent::Node(id(7)))),
     ];
-    for (becomes, hangs_from) in cases {
+    for (becomes, hung) in cases {
         for (before, after) in [(Host::Plain, becomes), (becomes, Host::Plain)] {
-            let mut scene = scene_of(hung_tree(before, hangs_from));
-            let host = hung_tree(after, hangs_from).remove(1);
+            let mut scene = scene_of(hung_tree(before, hung));
+            let host = hung_tree(after, hung).remove(1);
             scene.apply_delta([host], []);
-            assert_draws_like_cold(&scene, hung_tree(after, hangs_from));
-            assert_culls_like_cold(&scene, hung_tree(after, hangs_from));
+            assert_draws_like_cold(&scene, hung_tree(after, hung));
+            assert_culls_like_cold(&scene, hung_tree(after, hung));
         }
     }
 }
