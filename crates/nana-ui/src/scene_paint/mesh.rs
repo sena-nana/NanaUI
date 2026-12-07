@@ -4569,3 +4569,399 @@ mod gradient_space_tests {
         assert_eq!(explicit.colors[1], [2.0, 2.0, 2.0, 1.0]);
     }
 }
+
+/// One frame of a mesh target, for [`mesh_buffer_events`].
+#[cfg(test)]
+#[derive(Clone)]
+struct MeshTraceFrame {
+    /// One-segment strokes, the first of them `tint` red.
+    strokes: usize,
+    tint: f32,
+    /// The strokes go round this many clips, the first of them `clip_width`
+    /// wide.
+    clips: usize,
+    clip_width: f32,
+    /// The translation every stroke is drawn under.
+    stroke_shift: f32,
+    /// Path meshes, each drawn once at its opacity.
+    paths: Vec<(Arc<nana_ui_scene::PathMesh>, f32)>,
+    /// The layout origin every path is drawn at.
+    path_origin: f32,
+    size: [u32; 2],
+}
+
+#[cfg(test)]
+impl Default for MeshTraceFrame {
+    fn default() -> Self {
+        Self {
+            strokes: 0,
+            tint: 0.25,
+            clips: 1,
+            clip_width: 50.0,
+            stroke_shift: 0.0,
+            paths: Vec::new(),
+            path_origin: 0.0,
+            size: [4096, 4096],
+        }
+    }
+}
+
+/// A triangle painted with a gradient of its own, whose first stop is `red`.
+#[cfg(test)]
+fn trace_path(red: f32) -> Arc<nana_ui_scene::PathMesh> {
+    use nana_ui_runtime::{GradientColorSpace, GradientExtend, GradientShape, ResolvedGradient};
+    let vertex = |x: f32, y: f32| nana_ui_scene::PathVertex {
+        position: [x, y],
+        extrude: [0.0, 0.0],
+        coverage: 1.0,
+        color: [1.0; 4],
+        paint_pos: [x, y],
+    };
+    Arc::new(nana_ui_scene::PathMesh {
+        vertices: vec![vertex(0.0, 0.0), vertex(8.0, 0.0), vertex(0.0, 8.0)],
+        indices: vec![0, 1, 2],
+        bounds: nana_ui_scene::SceneRect {
+            x: 0.0,
+            y: 0.0,
+            width: 8.0,
+            height: 8.0,
+        },
+        gradient: Some(Arc::new(ResolvedGradient {
+            shape: GradientShape::Linear {
+                start: [0.0, 0.0],
+                end: [8.0, 0.0],
+            },
+            stops: vec![(0.0, [red, 0.0, 0.0, 1.0]), (1.0, [0.0, 0.0, 1.0, 1.0])],
+            linear_stops: None,
+            extend: GradientExtend::Pad,
+            transform: nana_ui_runtime::AFFINE_IDENTITY,
+            color_space: GradientColorSpace::PremulSrgb,
+        })),
+        ..Default::default()
+    })
+}
+
+/// Push `frame` and upload it through a sink; returns what the sink was asked
+/// to do to the target's buffers, in order, and whether the frame counted a
+/// rebuilt batch. A write names its buffer by usage and byte size: the
+/// replacements say which label each size is.
+#[cfg(test)]
+fn mesh_buffer_events(
+    pipeline: &MeshPipeline,
+    target: &mut MeshPipelineTarget,
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    frame: &MeshTraceFrame,
+) -> Vec<String> {
+    use crate::gpu_work::{BufferEvent, GpuWorkSink};
+
+    target.begin_frame();
+    for index in 0..frame.strokes {
+        let (x, y) = ((index % 64) as f32 * 8.0, (index / 64) as f32 * 8.0);
+        let clip = index % frame.clips;
+        let width = if clip == 0 {
+            frame.clip_width
+        } else {
+            100.0 + clip as f32
+        };
+        target
+            .push_stroke_with_path_length(
+                &[[x, y], [x + 4.0, y]],
+                StrokeStyle {
+                    width: 2.0,
+                    widths: &[],
+                    cap: StrokeCap::Round,
+                    dash: &[],
+                    dash_offset: 0.0,
+                    colors: &[],
+                },
+                [1.0, 0.0, 0.0, 1.0, frame.stroke_shift, 0.0],
+                [if index == 0 { frame.tint } else { 0.5 }, 0.5, 0.5, 1.0],
+                1.0,
+                FragmentClip {
+                    rect: [0.0, 0.0, width, 4096.0],
+                    ..FragmentClip::PASS
+                },
+                0.0,
+            )
+            .expect("stroke pushed");
+    }
+    for (mesh, opacity) in &frame.paths {
+        target
+            .push_path(
+                mesh,
+                [frame.path_origin, 0.0],
+                super::clip::IDENTITY_AFFINE,
+                *opacity,
+                FragmentClip::PASS,
+                None,
+                None,
+            )
+            .expect("path pushed");
+    }
+    let sink = GpuWorkSink::new();
+    let url_cache = super::url_texture_cache::UrlTextureCache::default();
+    pipeline.upload(
+        target,
+        device,
+        queue,
+        &url_cache,
+        frame.size,
+        1.0,
+        Some(&sink),
+    );
+    let mut events: Vec<String> = sink
+        .buffer_events()
+        .into_iter()
+        .map(|event| match event {
+            BufferEvent::Replace { label, size } => format!("replace {label} {size}"),
+            BufferEvent::Write {
+                usage,
+                size,
+                offset,
+                len,
+            } => {
+                let kind = if usage.contains(wgpu::BufferUsages::VERTEX) {
+                    "vertex"
+                } else if usage.contains(wgpu::BufferUsages::INDEX) {
+                    "index"
+                } else if usage.contains(wgpu::BufferUsages::STORAGE) {
+                    "storage"
+                } else {
+                    "uniform"
+                };
+                format!("write {kind}/{size} {offset}+{len}")
+            }
+        })
+        .collect();
+    if sink.snapshot().batch_rebuilds > 0 {
+        events.push("batch rebuilt".to_owned());
+    }
+    events
+}
+
+/// Records the trace of a scenario: each frame's events, with runs of
+/// identical frames folded.
+#[cfg(test)]
+fn mesh_trace(frames: &[(&str, MeshTraceFrame, usize)]) -> Vec<String> {
+    let (device, queue) = crate::test_gpu::device();
+    let pipeline =
+        MeshPipeline::new_with_policy(&device, wgpu::TextureFormat::Rgba8Unorm, None, false);
+    let mut target = pipeline.new_target(&device);
+    let mut trace = Vec::new();
+    for (name, frame, times) in frames {
+        let mut last: Option<(Vec<String>, usize)> = None;
+        let flush = |last: &mut Option<(Vec<String>, usize)>, trace: &mut Vec<String>| {
+            if let Some((events, count)) = last.take() {
+                trace.push(format!("{name} x{count}: {}", events.join("; ")));
+            }
+        };
+        for _ in 0..*times {
+            let events = mesh_buffer_events(&pipeline, &mut target, &device, &queue, frame);
+            match &mut last {
+                Some((same, count)) if *same == events => *count += 1,
+                _ => {
+                    flush(&mut last, &mut trace);
+                    last = Some((events, 1));
+                }
+            }
+        }
+        flush(&mut last, &mut trace);
+    }
+    trace
+}
+
+/// Every replacement and write the stroke instances and the clip table cost,
+/// frame by frame: growth, one row changed in either, a frame equal to the
+/// last under `==` (a zero that changed sign) and one never equal to itself
+/// (a NaN), frames that draw nothing, and the shrink window the two share.
+/// The offsets and lengths are the record.
+#[cfg(test)]
+#[test]
+fn the_stroke_and_clip_buffers_are_replaced_and_written_only_as_frames_need() {
+    use super::util::SHRINK_IDLE_FRAMES;
+
+    let idle = SHRINK_IDLE_FRAMES as usize;
+    let strokes = |strokes, clips| MeshTraceFrame {
+        strokes,
+        clips,
+        ..Default::default()
+    };
+    let changed = MeshTraceFrame {
+        tint: 0.75,
+        clip_width: 60.0,
+        size: [640, 480],
+        ..strokes(2000, 100)
+    };
+    let trace = mesh_trace(&[
+        ("grow", strokes(2000, 100), 2),
+        (
+            "tint",
+            MeshTraceFrame {
+                tint: 0.75,
+                ..strokes(2000, 100)
+            },
+            2,
+        ),
+        (
+            "clip",
+            MeshTraceFrame {
+                size: [4096, 4096],
+                ..changed.clone()
+            },
+            2,
+        ),
+        ("resized", changed.clone(), 2),
+        (
+            "minus zero",
+            MeshTraceFrame {
+                stroke_shift: -0.0,
+                ..changed.clone()
+            },
+            2,
+        ),
+        ("plus zero", changed, 1),
+        (
+            "nan",
+            MeshTraceFrame {
+                stroke_shift: f32::NAN,
+                ..strokes(2000, 100)
+            },
+            3,
+        ),
+        ("empty", strokes(0, 1), 2),
+        ("again", strokes(2000, 100), 2),
+        ("fewer clips", strokes(2000, 1), idle + 1),
+        ("fewer strokes", strokes(10, 1), idle + 1),
+        ("grow again", strokes(2000, 100), 1),
+        ("idle", strokes(0, 1), idle + 1),
+        ("after idle", strokes(10, 1), 2),
+    ]);
+    assert_eq!(
+        trace,
+        [
+            "grow x1: write uniform/80 0+80; replace nana-ui.scene.triangle.instances 180224; replace nana-ui.scene.triangle.clips 14336; write vertex/180224 0+176000; write storage/14336 0+11200; batch rebuilt",
+            "grow x1: ",
+            "tint x1: write vertex/180224 0+64; batch rebuilt",
+            "tint x1: ",
+            "clip x1: write storage/14336 0+64; batch rebuilt",
+            "clip x1: ",
+            "resized x1: write uniform/80 0+80",
+            "resized x1: ",
+            "minus zero x2: ",
+            "plus zero x1: ",
+            "nan x1: write uniform/80 0+80; write vertex/180224 0+176000; write storage/14336 0+64; batch rebuilt",
+            "nan x2: batch rebuilt",
+            "empty x2: ",
+            "again x1: write vertex/180224 0+176000; write storage/14336 0+11200; batch rebuilt",
+            "again x1: ",
+            "fewer clips x1: write vertex/180224 128+175872; batch rebuilt",
+            "fewer clips x118: ",
+            "fewer clips x1: replace nana-ui.scene.triangle.clips 1792; write storage/1792 0+112; batch rebuilt",
+            "fewer clips x1: ",
+            "fewer strokes x1: batch rebuilt",
+            "fewer strokes x118: ",
+            "fewer strokes x1: replace nana-ui.scene.triangle.instances 22528; write vertex/22528 0+880; batch rebuilt",
+            "fewer strokes x1: ",
+            "grow again x1: replace nana-ui.scene.triangle.instances 180224; replace nana-ui.scene.triangle.clips 14336; write vertex/180224 0+176000; write storage/14336 0+11200; batch rebuilt",
+            "idle x119: ",
+            "idle x1: replace nana-ui.scene.triangle.instances 22528; replace nana-ui.scene.triangle.clips 1792",
+            "idle x1: ",
+            "after idle x1: write vertex/22528 0+880; write storage/1792 0+112; batch rebuilt",
+            "after idle x1: ",
+        ]
+    );
+}
+
+/// The same record for the gradient table and the path instances, which
+/// share another window and are each written only when `!=` the last frame's.
+#[cfg(test)]
+#[test]
+fn the_gradient_and_path_instance_buffers_are_replaced_and_written_only_as_frames_need() {
+    use super::util::SHRINK_IDLE_FRAMES;
+
+    let idle = SHRINK_IDLE_FRAMES as usize;
+    let paths: Vec<_> = (0..40)
+        .map(|index| (trace_path(index as f32 / 64.0), 1.0 - index as f32 / 128.0))
+        .collect();
+    let with = |paths: &[(Arc<nana_ui_scene::PathMesh>, f32)]| MeshTraceFrame {
+        paths: paths.to_vec(),
+        ..Default::default()
+    };
+    let mut faded = paths.clone();
+    faded[3].1 = 0.125;
+    let mut recoloured = faded.clone();
+    recoloured[5].0 = trace_path(0.9);
+    let mut zero_stop = recoloured.clone();
+    zero_stop[0].0 = trace_path(-0.0);
+    let trace = mesh_trace(&[
+        ("grow", with(&paths), 2),
+        ("fade", with(&faded), 2),
+        ("recolour", with(&recoloured), 2),
+        (
+            "minus zero origin",
+            MeshTraceFrame {
+                path_origin: -0.0,
+                ..with(&recoloured)
+            },
+            2,
+        ),
+        ("plus zero origin", with(&recoloured), 1),
+        ("minus zero stop", with(&zero_stop), 2),
+        ("plus zero stop", with(&recoloured), 1),
+        (
+            "nan origin",
+            MeshTraceFrame {
+                path_origin: f32::NAN,
+                ..with(&recoloured)
+            },
+            3,
+        ),
+        (
+            "with strokes",
+            MeshTraceFrame {
+                strokes: 300,
+                clips: 20,
+                ..with(&recoloured)
+            },
+            2,
+        ),
+        ("empty", with(&[]), 2),
+        ("again", with(&recoloured), 2),
+        ("fewer", with(&recoloured[..2]), idle + 1),
+        ("grow again", with(&recoloured), 1),
+        ("idle", with(&[]), idle + 1),
+        ("after idle", with(&recoloured[..2]), 2),
+    ]);
+    assert_eq!(
+        trace,
+        [
+            "grow x1: write uniform/80 0+80; replace nana-ui.scene.mesh.gradients 25600; write storage/25600 0+16000; write vertex/11264 0+132; write index/3072 0+12; replace nana-ui.scene.mesh.path_instances 4096; write vertex/4096 0+2560; write storage/1792 0+112; batch rebuilt",
+            "grow x1: ",
+            "fade x1: write vertex/4096 192+64",
+            "fade x1: ",
+            "recolour x1: write storage/25600 2112+64",
+            "recolour x1: ",
+            "minus zero origin x2: ",
+            "plus zero origin x1: ",
+            "minus zero stop x2: ",
+            "plus zero stop x1: ",
+            "nan origin x1: write vertex/4096 0+2560",
+            "nan origin x2: ",
+            "with strokes x1: write vertex/4096 0+2560; replace nana-ui.scene.triangle.instances 45056; replace nana-ui.scene.triangle.clips 3584; write vertex/45056 0+26400; write storage/3584 0+2352; batch rebuilt",
+            "with strokes x1: ",
+            "empty x2: ",
+            "again x1: write storage/25600 0+16000; write vertex/4096 0+2560; write storage/3584 0+112; batch rebuilt",
+            "again x1: ",
+            "fewer x119: ",
+            "fewer x1: replace nana-ui.scene.mesh.gradients 1600; write storage/1600 0+800; replace nana-ui.scene.mesh.path_instances 1024; write vertex/1024 0+128",
+            "fewer x1: ",
+            "grow again x1: replace nana-ui.scene.mesh.gradients 25600; write storage/25600 0+16000; replace nana-ui.scene.mesh.path_instances 4096; write vertex/4096 0+2560",
+            "idle x119: ",
+            "idle x1: replace nana-ui.scene.mesh.gradients 1600; replace nana-ui.scene.mesh.path_instances 1024",
+            "idle x1: ",
+            "after idle x1: write storage/1600 0+800; write vertex/11264 0+132; write index/3072 0+12; write vertex/1024 0+128; write storage/3584 0+112; batch rebuilt",
+            "after idle x1: ",
+        ]
+    );
+}
