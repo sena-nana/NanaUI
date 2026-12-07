@@ -300,11 +300,50 @@ fn assert_scene_is_cold(runtime: &RuntimeDocument, frame: &str) {
         );
         let mut held = held.clone();
         held.layout = cold.layout;
+        held.source_style.layout =
+            with_what_a_scene_reads(&cold.source_style.layout, &held.source_style.layout);
         assert_eq!(
             &held, cold,
             "{frame}: the scene's record for {node:?} is not a cold extraction"
         );
     }
+}
+
+/// `cold` with the layout fields a scene reads off a kept record taken from
+/// `held`: the position, the overflow, whether the display is inline, the
+/// physical padding, and of a sticky box its insets, margins and logical
+/// edges. A kept record holds those as a cold extraction does; every other
+/// field only layout resolves it may hold as it was before the last write
+/// (`ExtractedNode::source_style`), so comparing the result with the cold
+/// record compares exactly the fields that have to agree.
+fn with_what_a_scene_reads(cold: &Arc<LayoutStyle>, held: &Arc<LayoutStyle>) -> Arc<LayoutStyle> {
+    use nana_ui_core::{DisplaySpec, PositionSpec};
+    let inline = |layout: &LayoutStyle| layout.display == Some(DisplaySpec::Inline);
+    let mut read = LayoutStyle::clone(cold);
+    read.position = held.position;
+    read.overflow_x = held.overflow_x;
+    read.overflow_y = held.overflow_y;
+    if inline(held) != inline(cold) {
+        read.display = held.display;
+    }
+    read.padding = held.padding;
+    read.padding_top = held.padding_top;
+    read.padding_right = held.padding_right;
+    read.padding_bottom = held.padding_bottom;
+    read.padding_left = held.padding_left;
+    if held.position == PositionSpec::Sticky || cold.position == PositionSpec::Sticky {
+        read.offset_top = held.offset_top;
+        read.offset_right = held.offset_right;
+        read.offset_bottom = held.offset_bottom;
+        read.offset_left = held.offset_left;
+        read.margin = held.margin;
+        read.margin_top = held.margin_top;
+        read.margin_right = held.margin_right;
+        read.margin_bottom = held.margin_bottom;
+        read.margin_left = held.margin_left;
+        read.logical_edges = held.logical_edges.clone();
+    }
+    Arc::new(read)
 }
 
 #[test]
@@ -1730,5 +1769,204 @@ fn layout_length_animation_moving_subtree_keeps_descendants_cold_and_constant() 
             .map(|n| (n.id, n))
             .collect();
         assert_eq!(incremental_a11y, cold_a11y);
+    }
+}
+
+/// A scroller, scrolled by `scroll`, holding a box 200 tall between a short
+/// box and a tall one; the first thing in that box sticks to the scroller's
+/// top, as far down as the box that holds it reaches (to 230, less the
+/// sticking box's own height and bottom margin). `sticky(step)` is the
+/// sticking box's style at one step of `edit`.
+fn sticky_page(
+    scroll: f32,
+    edit: impl Fn(&mut LayoutStyle, usize) + Copy,
+) -> (RuntimeDocument, impl Fn(usize) -> NodeStyle) {
+    use nana_ui_core::{OverflowSpec, PositionSpec};
+    let document_id = DocumentId::new(1).unwrap();
+    let mut runtime = document();
+    let filler = |height: f32| {
+        boxed(
+            LayoutStyle {
+                width: px(50.0),
+                height: px(height),
+                ..LayoutStyle::default()
+            },
+            Some(SemanticColorRole::Danger),
+        )
+    };
+    let sticky = move |step: usize| {
+        let mut layout = LayoutStyle {
+            position: PositionSpec::Sticky,
+            offset_top: px(0.0),
+            width: px(120.0),
+            height: px(20.0),
+            ..LayoutStyle::default()
+        };
+        edit(&mut layout, step);
+        boxed(layout, Some(SemanticColorRole::Accent))
+    };
+    let mut queue = MutationQueue::new();
+    for (node, parent, style) in [
+        (
+            800,
+            COLUMN,
+            boxed(
+                LayoutStyle {
+                    width: px(200.0),
+                    height: px(100.0),
+                    direction: Some(FlexDirection::Column),
+                    overflow_y: OverflowSpec::Scroll,
+                    ..LayoutStyle::default()
+                },
+                Some(SemanticColorRole::Surface),
+            ),
+        ),
+        (801, 800, filler(30.0)),
+        (
+            805,
+            800,
+            boxed(
+                LayoutStyle {
+                    width: px(150.0),
+                    height: px(200.0),
+                    direction: Some(FlexDirection::Column),
+                    ..LayoutStyle::default()
+                },
+                None,
+            ),
+        ),
+        (802, 805, sticky(0)),
+        (804, 802, chip_style(SemanticColorRole::Danger)),
+        (803, 800, filler(600.0)),
+    ] {
+        queue.create(
+            id(node),
+            document_id,
+            NodeKind::Element { tag: "div".into() },
+        );
+        queue.insert(id(parent), id(node), None);
+        queue.set_style(id(node), style);
+    }
+    queue.set_scroll_offset(id(800), nana_ui_runtime::ScrollOffset { x: 0.0, y: scroll });
+    runtime.context_mut().commit_mutations(queue).unwrap();
+    flush(&mut runtime);
+    assert_scene_is_cold(&runtime, "scrolled");
+    (runtime, sticky)
+}
+
+fn write_sticky(runtime: &mut RuntimeDocument, style: NodeStyle, frame: &str) {
+    let mut queue = MutationQueue::new();
+    queue.set_style(id(802), style);
+    runtime.context_mut().commit_mutations(queue).unwrap();
+    flush(runtime);
+    assert_scene_is_cold(runtime, frame);
+    assert_scene_culls_like_cold(runtime, frame);
+}
+
+/// Where a sticky box sticks is read off its record by the scene, not
+/// resolved into its box by layout: a write of its inset alone, or of the
+/// margin that keeps it from the end of what holds it (scrolled to where
+/// that end is what stops it), moves nothing layout places, and the box and
+/// what it holds still paint where a cold scene paints them.
+#[test]
+fn a_sticky_box_given_another_inset_or_margin_paints_like_a_cold_scene() {
+    let (mut runtime, sticky) = sticky_page(60.0, |layout, step| {
+        layout.offset_top = px([0.0, 12.0, 30.0][step])
+    });
+    write_sticky(&mut runtime, sticky(1), "inset 12");
+    write_sticky(&mut runtime, sticky(2), "inset 30");
+    write_sticky(&mut runtime, sticky(0), "inset 0");
+
+    let (mut runtime, sticky) = sticky_page(200.0, |layout, step| {
+        layout.margin_bottom = px([0.0, 12.0, 30.0][step])
+    });
+    let top = |runtime: &RuntimeDocument| {
+        let chrome = nana_ui_scene::PrimitiveId {
+            node: id(802),
+            slot: 0,
+        };
+        let draw = runtime.scene().draw_primitive(chrome).unwrap();
+        drawn(draw.placed_bounds(), draw.transform)[1]
+    };
+    let unpushed = top(&runtime);
+    write_sticky(&mut runtime, sticky(1), "margin 12");
+    assert!(
+        top(&runtime) < unpushed,
+        "the margin did not push the box up, so nothing here reads it"
+    );
+    write_sticky(&mut runtime, sticky(2), "margin 30");
+}
+
+/// A box that becomes sticky is read with the inset it has then, one that
+/// stops being sticky is placed by layout alone whatever its inset becomes,
+/// and sticky again it is read with the inset written in between.
+#[test]
+fn a_box_that_starts_and_stops_sticking_paints_like_a_cold_scene() {
+    use nana_ui_core::PositionSpec;
+    let (mut runtime, sticky) = sticky_page(60.0, |layout, step| {
+        layout.position = [
+            PositionSpec::Relative,
+            PositionSpec::Sticky,
+            PositionSpec::Relative,
+            PositionSpec::Sticky,
+        ][step];
+        layout.offset_top = px([0.0, 0.0, 14.0, 14.0][step]);
+    });
+    write_sticky(&mut runtime, sticky(1), "sticky");
+    write_sticky(&mut runtime, sticky(2), "relative with an inset");
+    write_sticky(&mut runtime, sticky(3), "sticky again");
+}
+
+/// A box that is not sticky is where layout put it, inset and all, so a
+/// write of its inset alone comes to the scene as a move: the record the
+/// scene keeps holds the inset as it was, and everything a scene reads off
+/// it, and where the box and what it holds paint, are a cold scene's.
+#[test]
+fn a_fixed_box_moved_by_its_inset_paints_like_a_cold_scene() {
+    use nana_ui_core::PositionSpec;
+    let document_id = DocumentId::new(1).unwrap();
+    let mut runtime = document();
+    let style = |top: f32| {
+        boxed(
+            LayoutStyle {
+                position: PositionSpec::Fixed,
+                offset_top: px(top),
+                offset_left: px(10.0),
+                width: px(80.0),
+                height: px(40.0),
+                ..LayoutStyle::default()
+            },
+            Some(SemanticColorRole::Accent),
+        )
+    };
+    let mut queue = MutationQueue::new();
+    for (node, parent, style) in [
+        (800, COLUMN, style(10.0)),
+        (801, 800, chip_style(SemanticColorRole::Danger)),
+    ] {
+        queue.create(
+            id(node),
+            document_id,
+            NodeKind::Element { tag: "div".into() },
+        );
+        queue.insert(id(parent), id(node), None);
+        queue.set_style(id(node), style);
+    }
+    runtime.context_mut().commit_mutations(queue).unwrap();
+    flush(&mut runtime);
+    assert_scene_is_cold(&runtime, "first frame");
+    for (frame, top) in [("moved", 40.0), ("moved back", 5.0)] {
+        let mut queue = MutationQueue::new();
+        queue.set_style(id(800), style(top));
+        runtime.context_mut().commit_mutations(queue).unwrap();
+        flush(&mut runtime);
+        let held = runtime.scene().extracted_node(id(800)).unwrap();
+        assert_ne!(
+            held.source_style.layout.offset_top,
+            px(top),
+            "{frame}: the box was extracted again, so this is not a kept record"
+        );
+        assert_scene_is_cold(&runtime, frame);
+        assert_scene_culls_like_cold(&runtime, frame);
     }
 }

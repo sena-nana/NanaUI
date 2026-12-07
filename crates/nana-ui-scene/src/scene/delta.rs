@@ -1283,23 +1283,16 @@ fn inherited_transform_changed(old: &ExtractedNode, node: &ExtractedNode) -> boo
     if node.source_style.layout.position == nana_ui_core::PositionSpec::Sticky {
         let before = &old.source_style.layout;
         let after = &node.source_style.layout;
-        if (
-            before.offset_top,
-            before.offset_right,
-            before.offset_bottom,
-            before.offset_left,
-            before.dir,
-            before.writing_mode,
-            old.style.font_size,
-        ) != (
-            after.offset_top,
-            after.offset_right,
-            after.offset_bottom,
-            after.offset_left,
-            after.dir,
-            after.writing_mode,
-            node.style.font_size,
-        ) {
+        // `dir` and `writing_mode` are not among the fields a kept record
+        // holds fresh ([`KeptNode`]), and need not be: where the box sticks
+        // is resolved with `style.writing_context()`, and a write that
+        // changes that hands the node back for its computed style. Read here
+        // off the two records, a stale one can only answer that the
+        // transform changed once more than it did.
+        if sticky_edges_differ(before, after)
+            || (before.dir, before.writing_mode, old.style.font_size)
+                != (after.dir, after.writing_mode, node.style.font_size)
+        {
             return true;
         }
     }
@@ -1403,17 +1396,28 @@ fn sticky_projection_style_changed(
     }
     let sticky_context_changed = old.style.font_size.to_bits() != new.style.font_size.to_bits()
         || old.style.writing_context() != new.style.writing_context();
-    if sticky_self
-        && (sticky_context_changed
-            || o.offset_top != n.offset_top
-            || o.offset_right != n.offset_right
-            || o.offset_bottom != n.offset_bottom
-            || o.offset_left != n.offset_left
-            || o.logical_edges != n.logical_edges)
-    {
+    if sticky_self && (sticky_context_changed || sticky_edges_differ(o, n)) {
         return true;
     }
     has_sticky_dependents && sticky_context_changed
+}
+
+/// Whether two layout styles differ in what places a sticky box that its
+/// box does not already say: the insets it sticks at, the margins that keep
+/// it from the edges of what holds it, and the logical spellings of both.
+/// These are the fields a kept record holds fresh for a sticky box
+/// ([`KeptNode`]).
+fn sticky_edges_differ(a: &nana_ui_core::LayoutStyle, b: &nana_ui_core::LayoutStyle) -> bool {
+    a.offset_top != b.offset_top
+        || a.offset_right != b.offset_right
+        || a.offset_bottom != b.offset_bottom
+        || a.offset_left != b.offset_left
+        || a.margin != b.margin
+        || a.margin_top != b.margin_top
+        || a.margin_right != b.margin_right
+        || a.margin_bottom != b.margin_bottom
+        || a.margin_left != b.margin_left
+        || a.logical_edges != b.logical_edges
 }
 
 fn dest_group_style_changed(

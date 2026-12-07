@@ -161,6 +161,38 @@ impl SceneTraits {
 /// It reads as the record it wraps. It cannot be written as one: the fields
 /// are this module's, [`Self::new`] classifies and [`Self::edit`] classifies
 /// again, so no pass can change a record and keep the bits of the old one.
+///
+/// # What may be read off a kept record's `source_style`
+///
+/// The Runtime hands a record back only when something the scene reads off
+/// it changed. Of the fields only layout resolves, the scene reads off
+/// `source_style.layout` exactly these, and the Runtime's list
+/// (`record_style_read_differs` in `nana-ui-runtime`'s `world.rs`, and the
+/// check beside it, `record_style_read` in `world/extraction.rs`) names
+/// the same ones:
+///
+/// - `position`;
+/// - `overflow_x` and `overflow_y`;
+/// - whether `display` is `Inline`;
+/// - the physical padding: `padding` and its four sides;
+/// - of a sticky box, its insets (`offset_*`), its margins (`margin` and its
+///   four sides) and its `logical_edges`.
+///
+/// Every other such field (sizes and their limits, gaps, alignment, flow,
+/// grid, writing, `anchor`, the insets and margins of a box that is not
+/// sticky) may be, in a kept record, what it was before the last write: the
+/// box layout resolved them into is in `layout`, and that is what to read.
+/// A pass that comes to read one of them off the record is reading a stale
+/// value until the Runtime's list and its check name the field too; the
+/// three change together. What paint reads off the style (borders, radii,
+/// transforms, filters, opacity, how text breaks and aligns) is not such a
+/// field: a write of one hands the node back.
+///
+/// The reads are not gathered behind one accessor. The scene reads the style
+/// in some hundred and fifty places, most of them paint fields, and many
+/// pass the whole `LayoutStyle` to a `nana-ui-core` helper
+/// (`node_scene_transform`, `sticky_translation`, `overflow_clip_box`), so a
+/// narrower view would have to be threaded through those too.
 #[derive(Clone, Debug)]
 pub(crate) struct KeptNode {
     node: ExtractedNode,
