@@ -535,7 +535,10 @@ fn a_box_a_move_lets_out_of_its_scroller_stays_put_when_the_scroller_scrolls() {
         assert_eq!(escapes(&scene), !lets_out);
 
         // The move only gives the kept record another layout result, which
-        // names another clip parent: nothing is extracted again.
+        // names another clip parent: nothing is extracted again. Such a move
+        // has only been made by hand, here: where a style change gives a
+        // box another clip parent (relative to static, say) the runtime
+        // extracts the box again rather than moving it.
         let [_, _, held] = scrolled_tree(after, 0.0);
         scene.apply_delta_with_moves(
             [],
@@ -556,5 +559,86 @@ fn a_box_a_move_lets_out_of_its_scroller_stays_put_when_the_scroller_scrolls() {
         scene.apply_delta([scroller], []);
         assert_draws_like_cold(&scene, scrolled_tree(after, 30.0));
         assert_culls_like_cold(&scene, scrolled_tree(after, 30.0));
+    }
+}
+
+/// `nodes`, each measured from its parent's origin as layout publishes a
+/// box in flow; a root and a `fixed` box are measured from the page.
+fn framed<const N: usize>(mut nodes: [ExtractedNode; N]) -> [ExtractedNode; N] {
+    let origins: Vec<(StableNodeId, [f32; 2])> = nodes
+        .iter()
+        .map(|node| (node.id, [node.layout.x, node.layout.y]))
+        .collect();
+    for node in &mut nodes {
+        let from = node
+            .parent
+            .filter(|_| node.source_style.layout.position != nana_ui_core::PositionSpec::Fixed)
+            .and_then(|parent| origins.iter().find(|(id, _)| *id == parent));
+        node.local_layout = node.layout;
+        node.layout_frame = match from {
+            Some((_, origin)) => {
+                node.local_layout.x -= origin[0];
+                node.local_layout.y -= origin[1];
+                nana_ui_runtime::LayoutFrame::Parent
+            }
+            None => nana_ui_runtime::LayoutFrame::Page,
+        };
+    }
+    nodes
+}
+
+/// A box (2) holding a box (3) that holds a box (4) with a box of its own
+/// (5): 2 stands `outer` down the page, 4 stands `inner` down the box that
+/// holds it. `holder_fixed` and `inner_fixed` take 3 and 4 out of the flow.
+fn nested_tree(
+    outer: f32,
+    inner: f32,
+    holder_fixed: bool,
+    inner_fixed: bool,
+) -> [ExtractedNode; 5] {
+    // A `fixed` box stays where it is when the box that holds it moves.
+    let holder_at = 10.0 + if holder_fixed { 0.0 } else { outer };
+    let inner_at = if inner_fixed { 15.0 } else { holder_at + 5.0 } + inner;
+    let holder = boxed(3, Some(2), &[4], [20.0, holder_at, 60.0, 40.0]);
+    let innermost = boxed(4, Some(3), &[5], [30.0, inner_at, 20.0, 10.0]);
+    framed([
+        boxed(1, None, &[2], [0.0, 0.0, 800.0, 600.0]),
+        boxed(2, Some(1), &[3], [0.0, outer, 100.0, 60.0]),
+        if holder_fixed { fixed(holder) } else { holder },
+        if inner_fixed {
+            fixed(innermost)
+        } else {
+            innermost
+        },
+        // A moved root's own bounds are derived again; what it holds is
+        // what its shift carries.
+        boxed(5, Some(4), &[], [32.0, inner_at + 2.0, 6.0, 6.0]),
+    ])
+}
+
+#[test]
+fn a_box_moved_under_a_moved_box_is_culled_where_both_moves_leave_it() {
+    // A move shifts the culling bounds of everything that follows its root,
+    // so a root moved under another is shifted by its own move alone: by
+    // what the two leave it at, less what the root above already moved it.
+    // What stands between them is whatever the flow, or a `fixed` box that
+    // follows no root, puts there.
+    for (holder_fixed, inner_fixed) in [(false, false), (true, false), (false, true)] {
+        let mut scene = scene_of(nested_tree(0.0, 0.0, holder_fixed, inner_fixed));
+        let after = || nested_tree(15.0, 5.0, holder_fixed, inner_fixed);
+        let [_, outer, _, inner, _] = after();
+        scene.apply_delta_with_moves(
+            [],
+            [outer, inner].map(|node| nana_ui_runtime::scene_contract::ExtractedMove {
+                id: node.id,
+                layout: node.layout,
+                local_layout: node.local_layout,
+                layout_frame: node.layout_frame,
+                extracted_layout: node.extracted_layout,
+            }),
+            [],
+        );
+        assert_draws_like_cold(&scene, after());
+        assert_culls_like_cold(&scene, after());
     }
 }
