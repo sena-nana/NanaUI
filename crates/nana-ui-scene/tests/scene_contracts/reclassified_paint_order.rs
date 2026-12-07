@@ -4,12 +4,14 @@
 //! it. What it holds is not extracted again with it, so the scene has to
 //! sort the kept records again itself.
 //!
-//! No component does this today: a popover publishes its floating surface
-//! and a dialog its frame for as long as the node lives, and no frame of
-//! this harness's runtime-driven tests reclassifies a kept node. The deltas
-//! here are a runtime's first frame with one record rewritten by hand, which
-//! is what another producer, or a component that swapped its visual, would
-//! send.
+//! A component does reclassify a kept node: a popover is a triggered menu
+//! only while it has a trigger, and an application gives or takes one with
+//! `set_component` at any time. In the frames observed so far the Runtime
+//! extracts what the popover holds again with it, because their own visual
+//! parents change in the same frame, so the test through the Runtime at the
+//! end of this file does not reach the case where the held records are kept.
+//! The other deltas do: a runtime's first frame with one record rewritten by
+//! hand, which is also what another producer would send.
 
 use std::sync::Arc;
 
@@ -20,7 +22,7 @@ use nana_ui_runtime::scene_contract::{
 };
 use nana_ui_runtime::{
     DocumentId, LayoutBox, LayoutViewport, MeasureTextShaper, MutationQueue, NodeKind, NodeStyle,
-    StableNodeId,
+    Popover, StableNodeId, Stack,
 };
 use nana_ui_scene::{RenderOperation, RuntimeDocument, SceneRect, UiScene};
 
@@ -288,4 +290,94 @@ fn what_a_box_holds_stacks_inside_it_once_it_is_a_modal_frame_and_not_after() {
         plain,
         (false, true),
     );
+}
+
+fn popover(trigger: bool, open: bool) -> Popover {
+    let popover = Popover::new().open(open);
+    if trigger {
+        popover.trigger_icon(nana_ui_core::Icon::Add, "More")
+    } else {
+        popover
+    }
+}
+
+/// Whether the record `scene` keeps for `node` publishes a floating surface.
+fn places_its_children(scene: &UiScene, node: StableNodeId) -> bool {
+    scene
+        .extracted_node(node)
+        .expect("the popover is kept")
+        .widget_paint
+        .as_deref()
+        .is_some_and(|paint| paint.floating_overlay.is_some())
+}
+
+/// A popover holding two boxes, between two others, has its trigger given or
+/// taken by `set_component`: the scene the Runtime keeps paints what a scene
+/// built cold from the same world, presenting the same motion, paints.
+fn assert_a_trigger_given_or_taken_paints_like_cold(had_trigger: bool, open: bool) {
+    let document = DocumentId::new(1).unwrap();
+    let viewport = LayoutViewport::new(320.0, 240.0);
+    let mut runtime = RuntimeDocument::new(document);
+    let labelled = |name: &str| Popover::new().trigger_icon(nana_ui_core::Icon::Add, name);
+    let context = runtime.context_mut();
+    let root = context
+        .create_component(document, Stack::column(0.0))
+        .unwrap();
+    let before = context
+        .create_component(document, labelled("Before"))
+        .unwrap();
+    context.append_child(root, before).unwrap();
+    let toggled = context
+        .create_component(document, popover(had_trigger, open))
+        .unwrap();
+    context.append_child(root, toggled).unwrap();
+    for name in ["A", "B"] {
+        let held = context.create_component(document, labelled(name)).unwrap();
+        context.append_child(toggled, held).unwrap();
+    }
+    let after = context
+        .create_component(document, labelled("After"))
+        .unwrap();
+    context.append_child(root, after).unwrap();
+    runtime.flush(viewport, &mut MeasureTextShaper).unwrap();
+    let _ = painted(runtime.scene());
+    assert_eq!(
+        places_its_children(runtime.scene(), toggled.stable_id()),
+        had_trigger
+    );
+
+    runtime
+        .context_mut()
+        .set_component(toggled, popover(!had_trigger, open))
+        .unwrap();
+    runtime.flush(viewport, &mut MeasureTextShaper).unwrap();
+    assert_eq!(
+        places_its_children(runtime.scene(), toggled.stable_id()),
+        !had_trigger,
+        "the kept popover was not reclassified"
+    );
+
+    // An opening popover fades in, and a fading box is a group: the cold
+    // scene presents the same store at the same time, or it would sort what
+    // the popover holds outside it.
+    let world = runtime.context().world();
+    let mut cold = UiScene::new();
+    cold.apply_delta(world.extract_document(document), []);
+    cold.set_presentation_frame_interval(world.presentation_frame_interval());
+    cold.apply_presentation(
+        world.presentation_store(),
+        world.animation_now(),
+        Some(world.motion_descriptors()),
+    );
+    assert_eq!(painted(runtime.scene()), painted(&cold));
+    assert_eq!(drawn(runtime.scene()), drawn(&cold));
+}
+
+#[test]
+fn a_popover_given_or_taken_its_trigger_paints_like_a_cold_scene() {
+    for had_trigger in [true, false] {
+        for open in [true, false] {
+            assert_a_trigger_given_or_taken_paints_like_cold(had_trigger, open);
+        }
+    }
 }

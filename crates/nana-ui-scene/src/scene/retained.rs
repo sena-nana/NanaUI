@@ -114,12 +114,18 @@ impl UiScene {
                 super::composition::primitive_has_summary_resource(&held.primitive.kind)
                     || super::composition::primitive_has_summary_resource(&primitive.kind);
             // A primitive kept at another place in the order is a change to
-            // the plan with nothing else changing: a painter moving
-            // `draw_default()` to the other side of the children re-keys the
-            // same slots (Issue #217), and so does a box under one that
-            // starts hanging its children from a floating surface, or
-            // bounding their stacking, when it is built again.
-            changes.structure_changed |= moved;
+            // the plan with nothing else changing in two cases. A painter
+            // moving `draw_default()` to the other side of the children
+            // re-keys the same slots (Issue #217). And a box that starts
+            // hanging its children from a floating surface, or bounding
+            // their stacking, re-keys what is built again under it. Every
+            // other re-key comes with a change that reaches the plan by
+            // itself: a reorder, a removal, or a group forming or dissolving
+            // under a presentation.
+            changes.structure_changed |= moved
+                && (changes.order_reclassified
+                    || (!self.custom_paint.is_empty()
+                        && has_custom_paint(&self.nodes, primitive.node)));
             held.primitive = primitive;
             held.build = build;
             held.inherited_clips = inherited_clips;

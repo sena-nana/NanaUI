@@ -3499,6 +3499,34 @@ mod tests {
         scene.audit_retained_projection();
     }
 
+    /// The fade keyed everything under the ancestor when it began, so a box
+    /// repainting under it before it is a layer enters the order where it
+    /// already is: the frame plan and the culling index hold what they held.
+    #[test]
+    fn a_repaint_pending_promotion_keeps_the_frame_plan_and_the_culling_index() {
+        let mut scene = UiScene::new();
+        let parent = node(1, None, &[2, 3]);
+        let mut child = node(2, Some(1), &[]);
+        scene.apply_delta([parent, child.clone(), node(3, Some(1), &[])], []);
+        let mut store = PresentationStore::new();
+        store.insert(
+            opacity_track(1, 1, 0, 100, 0.0, 1.0),
+            MotionValue::Scalar(1.0),
+        );
+        scene.apply_presentation(&store, Duration::ZERO, None);
+        scene.apply_presentation(&store, Duration::from_millis(8), None);
+        assert_eq!(scene.compositor_layer_count(), 0);
+        let visible = everything(&scene);
+        let plan = scene.frame_plan().unwrap();
+
+        Arc::make_mut(&mut child.style).background = Some([0.8, 0.2, 0.3, 1.0]);
+        scene.apply_delta([child], []);
+        assert!(Arc::ptr_eq(&plan, &scene.frame_plan().unwrap()));
+        assert!(scene.has_visibility_index());
+        assert_eq!(everything(&scene), visible);
+        scene.audit_retained_projection();
+    }
+
     /// Where the shader draws a primitive's origin: the base the painter
     /// encodes, carrying the overlay only while its track applies at the
     /// GPU's clock, as `motion_compose_projective` does.

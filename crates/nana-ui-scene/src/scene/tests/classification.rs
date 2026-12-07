@@ -2,8 +2,8 @@
 //! built cold, and again after a delta that re-extracts only part of the tree.
 
 use nana_ui_runtime::scene_contract::{
-    ExtractedLayout, WidgetFloatingOverlay, WidgetFloatingOverlayKind, WidgetModalFrame,
-    WidgetPaintOutput,
+    ExtractedLayout, VisualParent, WidgetFloatingOverlay, WidgetFloatingOverlayKind,
+    WidgetModalFrame, WidgetPaintOutput,
 };
 
 use super::*;
@@ -322,7 +322,6 @@ fn a_fixed_box_keeps_painting_when_what_holds_it_turns_its_back() {
 
 #[test]
 fn an_inline_overlay_a_menu_places_hangs_from_the_menus_surface() {
-    use nana_ui_runtime::scene_contract::VisualParent;
     // A select in a menu: its own floating layer is mounted inline, which is
     // on the surface for an item the menu places and on the trigger for the
     // trigger content.
@@ -648,5 +647,92 @@ fn a_box_moved_under_a_moved_box_is_culled_where_both_moves_leave_it() {
         );
         assert_draws_like_cold(&scene, after());
         assert_culls_like_cold(&scene, after());
+    }
+}
+
+fn raised(mut node: ExtractedNode, z_index: i32) -> ExtractedNode {
+    let layout = Arc::make_mut(&mut node.source_style.layout);
+    layout.position = nana_ui_core::PositionSpec::Relative;
+    layout.z_index = Some(z_index);
+    node.z_index = z_index;
+    node
+}
+
+/// What the host of [`hung_tree`] is: its widget paint is there either way,
+/// so only what it says changes.
+#[derive(Clone, Copy, PartialEq)]
+enum Host {
+    Plain,
+    ModalFrame,
+    Menu,
+}
+
+/// A host (2) holding a box (3) that holds a raised one (7), beside a raised
+/// sibling (5) that overlaps them, and a raised box (6) that is not under the
+/// host in the tree and names `hangs_from` as its visual parent.
+fn hung_tree(host: Host, hangs_from: VisualParent) -> Vec<ExtractedNode> {
+    let surface = LayoutBox {
+        x: 0.0,
+        y: 0.0,
+        width: 60.0,
+        height: 40.0,
+    };
+    let mut frame = boxed(2, Some(1), &[3], [20.0, 30.0, 60.0, 40.0]);
+    frame.widget_paint = Some(Arc::new(WidgetPaintOutput {
+        modal_frame: (host == Host::ModalFrame).then_some(WidgetModalFrame {
+            surface,
+            body: surface,
+            body_root: None,
+            scrim_slot: None,
+        }),
+        floating_overlay: (host == Host::Menu).then_some(WidgetFloatingOverlay {
+            kind: WidgetFloatingOverlayKind::TriggeredSurface,
+            overlay_mount: nana_ui_core::OverlayMount::TopLayer,
+            trigger_content: None,
+        }),
+        ..Default::default()
+    }));
+    let mut outside = raised(
+        tinted(boxed(6, Some(1), &[], [22.0, 32.0, 30.0, 20.0]), 0.7),
+        3,
+    );
+    outside.visual_parent = Some(hangs_from);
+    vec![
+        boxed(1, None, &[2, 5, 6], [0.0, 0.0, 800.0, 600.0]),
+        frame,
+        tinted(boxed(3, Some(2), &[7], [25.0, 35.0, 30.0, 20.0]), 0.5),
+        raised(
+            tinted(boxed(5, Some(1), &[], [20.0, 30.0, 60.0, 40.0]), 0.1),
+            1,
+        ),
+        outside,
+        raised(
+            tinted(boxed(7, Some(3), &[], [26.0, 36.0, 10.0, 10.0]), 0.3),
+            5,
+        ),
+    ]
+}
+
+/// A box hung from a host by a visual parent of its own is keyed through the
+/// host like what the host holds, without being under it in the tree: when
+/// only the host is extracted again, as a modal frame or a menu or no longer
+/// one, the box is sorted where a cold scene sorts it.
+#[test]
+fn what_hangs_from_a_box_from_outside_it_is_sorted_again_when_the_box_is_reclassified() {
+    let cases = [
+        (Host::ModalFrame, VisualParent::Node(id(2))),
+        (Host::ModalFrame, VisualParent::Modal(id(2))),
+        (Host::ModalFrame, VisualParent::Node(id(3))),
+        (Host::Menu, VisualParent::Node(id(3))),
+        (Host::Menu, VisualParent::Node(id(7))),
+    ];
+    for (becomes, hangs_from) in cases {
+        for (before, after) in [(Host::Plain, becomes), (becomes, Host::Plain)] {
+            let mut scene = scene_of(hung_tree(before, hangs_from));
+            let host = hung_tree(after, hangs_from).remove(1);
+            scene.apply_delta([host], []);
+            assert_draws_like_cold(&scene, hung_tree(after, hangs_from));
+            assert_culls_like_cold(&scene, hung_tree(after, hangs_from));
+        }
     }
 }

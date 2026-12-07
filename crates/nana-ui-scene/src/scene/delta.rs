@@ -34,6 +34,11 @@ pub struct SceneDeltaStats {
 pub(super) struct DeltaChanges {
     pub(super) structure_changed: bool,
     pub(super) frame_plan_resources_changed: bool,
+    /// A kept box started or stopped hanging its children from a floating
+    /// surface, or bounding their stacking, in this delta: what is built
+    /// again under it may enter the order somewhere else with nothing else
+    /// of it changing.
+    pub(super) order_reclassified: bool,
 }
 
 impl UiScene {
@@ -245,6 +250,9 @@ impl UiScene {
         // re-projected, and a group that stops isolating hands its opacity
         // down to primitives that baked it.
         let mut subtree_rebuild = Vec::new();
+        // The ones among them whose own classification moved keys: what
+        // hangs from their subtrees from outside it is found from these.
+        let mut reclassified_roots = Vec::new();
         // Boxes that only moved and paint nothing: a rebuild would give them
         // no primitive again.
         let mut paintless_moves = Vec::new();
@@ -489,19 +497,26 @@ impl UiScene {
             // bakes into its primitive rather than re-deriving at draw time. A
             // group isolates it, so the number that reaches descendants is 1.0
             // until the node stops being a group.
-            if previous.is_some_and(|old| {
-                inherited_opacity(&self.nodes, old).to_bits()
-                    != inherited_opacity(&self.nodes, &node).to_bits()
-                    || old.visual_parent != node.visual_parent
-                    || old.overlay_visual_parent != node.overlay_visual_parent
-                    // Which branch its children hang from, and whether it
-                    // bounds the stacking of what it holds, are in the
-                    // paint-order key of everything under it, and what is
-                    // under it is not extracted again with it: built again,
-                    // each enters the order at the key it has now.
-                    || SceneTraits::differ(old, &node, SceneTraits::SPLITS_CHILDREN)
+            // Which branch its children hang from, and whether it bounds the
+            // stacking of what it holds, are in the paint-order key of
+            // everything that hangs under it, and none of that is extracted
+            // again with it: built again, each enters the order at the key it
+            // has now.
+            let reclassified = previous.is_some_and(|old| {
+                SceneTraits::differ(old, &node, SceneTraits::SPLITS_CHILDREN)
                     || SceneTraits::differ(old, &node, SceneTraits::STACKING_BOUNDARY)
-            }) {
+            });
+            if reclassified {
+                reclassified_roots.push(node.id);
+            }
+            if reclassified
+                || previous.is_some_and(|old| {
+                    inherited_opacity(&self.nodes, old).to_bits()
+                        != inherited_opacity(&self.nodes, &node).to_bits()
+                        || old.visual_parent != node.visual_parent
+                        || old.overlay_visual_parent != node.overlay_visual_parent
+                })
+            {
                 subtree_rebuild.push(node.id);
             }
             // What it hands its children is derived from the node map, not
@@ -803,6 +818,14 @@ impl UiScene {
                 }
             }
             let mut rebuild = changed;
+            if !reclassified_roots.is_empty() {
+                changes.order_reclassified = true;
+                // Not extracted in this delta, or it would not be kept as it
+                // was: each is built again itself, and so is what it holds.
+                let hung = subtree_rebuild.len();
+                collect_visual_dependents(&self.nodes, &reclassified_roots, &mut subtree_rebuild);
+                rebuild.extend_from_slice(&subtree_rebuild[hung..]);
+            }
             if !subtree_rebuild.is_empty() {
                 if exact_damage {
                     if let Some(pre_vis) = carried.visibility.as_ref() {
@@ -1152,6 +1175,46 @@ fn collect_unextracted_descendants(
             out.push(child);
         }
         collect_unextracted_descendants(nodes, child, extracted, out);
+    }
+}
+
+/// The kept boxes outside the subtrees of `roots` that hang, by a visual
+/// parent of their own, from somewhere inside one: `VisualParent::Modal` of a
+/// frame, a node or an overlay under it. Their paint-order keys run through
+/// the same boxes as the keys of what the subtrees hold.
+///
+/// One pass over the node table and, for each box that names a visual parent,
+/// one walk up its visual ancestors: the table size plus the named links times
+/// their depth. It runs only in a delta that reclassified a kept box, so a
+/// delta that did not pays nothing for it.
+fn collect_visual_dependents(
+    nodes: &SceneNodes,
+    roots: &[StableNodeId],
+    out: &mut Vec<StableNodeId>,
+) {
+    let mut inside = NodeSet::default();
+    let mut pending = roots.to_vec();
+    while let Some(id) = pending.pop() {
+        if inside.insert(id)
+            && let Some(node) = nodes.get(&id)
+        {
+            pending.extend(node.children.iter().copied());
+        }
+    }
+    for (&id, node) in nodes.iter() {
+        if inside.contains(&id) {
+            continue;
+        }
+        let hangs_inside = [node.visual_parent, node.overlay_visual_parent]
+            .into_iter()
+            .flatten()
+            .filter_map(visual_parent_to_node)
+            .any(|start| {
+                visual_ancestor_nodes(nodes, start).any(|(vn, _)| inside.contains(&vn.node_id()))
+            });
+        if hangs_inside {
+            out.push(id);
+        }
     }
 }
 
