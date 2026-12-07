@@ -658,6 +658,18 @@ fn raised(mut node: ExtractedNode, z_index: i32) -> ExtractedNode {
     node
 }
 
+fn nearest_modal_menu(mut node: ExtractedNode) -> ExtractedNode {
+    node.widget_paint = Some(Arc::new(WidgetPaintOutput {
+        floating_overlay: Some(WidgetFloatingOverlay {
+            kind: WidgetFloatingOverlayKind::TriggeredSurface,
+            overlay_mount: nana_ui_core::OverlayMount::NearestModal,
+            trigger_content: None,
+        }),
+        ..Default::default()
+    }));
+    node
+}
+
 /// What the host of [`hung_tree`] is: its widget paint is there either way,
 /// so only what it says changes.
 #[derive(Clone, Copy, PartialEq)]
@@ -679,7 +691,8 @@ enum Hung {
 /// A host (2) holding a box (3) that holds a raised one (7), beside a raised
 /// sibling (5) that overlaps them, and a raised box (6) that is not under the
 /// host in the tree and hangs from it as `hung` says. One more (9) hangs from
-/// that box, from outside it as well.
+/// that box, from outside it as well. The host also holds a menu (10) whose
+/// surface mounts in the nearest modal frame: the host, while it is one.
 fn hung_tree(host: Host, hung: Hung) -> Vec<ExtractedNode> {
     let surface = LayoutBox {
         x: 0.0,
@@ -687,7 +700,7 @@ fn hung_tree(host: Host, hung: Hung) -> Vec<ExtractedNode> {
         width: 60.0,
         height: 40.0,
     };
-    let mut frame = boxed(2, Some(1), &[3], [20.0, 30.0, 60.0, 40.0]);
+    let mut frame = boxed(2, Some(1), &[3, 10], [20.0, 30.0, 60.0, 40.0]);
     frame.widget_paint = Some(Arc::new(WidgetPaintOutput {
         modal_frame: (host == Host::ModalFrame).then_some(WidgetModalFrame {
             surface,
@@ -740,6 +753,7 @@ fn hung_tree(host: Host, hung: Hung) -> Vec<ExtractedNode> {
             tinted(boxed(8, Some(6), &[], [24.0, 34.0, 10.0, 10.0]), 0.4),
             2,
         ),
+        nearest_modal_menu(boxed(10, Some(2), &[], [21.0, 31.0, 10.0, 10.0])),
     ]
 }
 
@@ -756,6 +770,10 @@ fn what_hangs_from_a_box_from_outside_it_is_sorted_again_when_the_box_is_reclass
         (
             Host::ModalFrame,
             Hung::ItsSurface(VisualParent::Modal(id(2))),
+        ),
+        (
+            Host::ModalFrame,
+            Hung::Itself(VisualParent::Overlay(id(10))),
         ),
         (Host::Menu, Hung::Itself(VisualParent::Node(id(3)))),
         (Host::Menu, Hung::Itself(VisualParent::Node(id(7)))),
