@@ -62,6 +62,24 @@ impl DerefMut for ManagedBuffer {
     }
 }
 
+/// What a sink was asked to do to a renderer's buffer, in the order it was
+/// asked: what a test compares frame against frame when the bytes alone
+/// would not tell two writes from one.
+#[cfg(test)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum BufferEvent {
+    /// A persistent buffer was replaced by one `size` bytes long.
+    Replace { label: &'static str, size: u64 },
+    /// `len` bytes were written at `offset` of a buffer with this usage and
+    /// size.
+    Write {
+        usage: wgpu::BufferUsages,
+        size: u64,
+        offset: u64,
+        len: usize,
+    },
+}
+
 /// Shared accumulator for one Scene/WGPU frame.
 #[derive(Debug, Default)]
 pub struct GpuWorkSink {
@@ -72,6 +90,8 @@ pub struct GpuWorkSink {
     /// The frame's upload recorder. Without one (tests, offscreen encoders)
     /// writes go straight to the queue.
     uploads: Option<nana_gpu::__framework::FrameUploadHandle>,
+    #[cfg(test)]
+    buffer_events: RefCell<Vec<BufferEvent>>,
 }
 
 impl GpuWorkSink {
@@ -86,6 +106,8 @@ impl GpuWorkSink {
             gpu: None,
             transient_registry: None,
             uploads: None,
+            #[cfg(test)]
+            buffer_events: RefCell::default(),
         }
     }
 
@@ -96,6 +118,8 @@ impl GpuWorkSink {
             gpu: Some(gpu.clone()),
             transient_registry: None,
             uploads: None,
+            #[cfg(test)]
+            buffer_events: RefCell::default(),
         }
     }
 
@@ -111,6 +135,8 @@ impl GpuWorkSink {
             gpu: Some(gpu.clone()),
             transient_registry,
             uploads,
+            #[cfg(test)]
+            buffer_events: RefCell::default(),
         }
     }
 
@@ -125,6 +151,10 @@ impl GpuWorkSink {
         usage: wgpu::BufferUsages,
         label: &'static str,
     ) {
+        #[cfg(test)]
+        self.buffer_events
+            .borrow_mut()
+            .push(BufferEvent::Replace { label, size });
         // The slot owns the buffer through Option, so a failed allocation or
         // unwind can never leave an uninitialized WGPU object behind.
         let old = slot.take();
@@ -189,6 +219,13 @@ impl GpuWorkSink {
         offset: u64,
         bytes: &[u8],
     ) {
+        #[cfg(test)]
+        self.buffer_events.borrow_mut().push(BufferEvent::Write {
+            usage: target.usage(),
+            size: target.size(),
+            offset,
+            len: bytes.len(),
+        });
         if let Some(uploads) = &self.uploads {
             uploads.write_buffer(target, offset, bytes);
         } else if bytes
@@ -339,6 +376,12 @@ impl GpuWorkSink {
 
     pub fn snapshot(&self) -> GpuWorkObservation {
         *self.work.borrow()
+    }
+
+    /// Every buffer replacement and write so far, oldest first.
+    #[cfg(test)]
+    pub(crate) fn buffer_events(&self) -> Vec<BufferEvent> {
+        self.buffer_events.borrow().clone()
     }
 }
 

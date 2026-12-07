@@ -2360,6 +2360,302 @@ fn stable_frames_reuse_bind_groups_and_storage_growth_rebinds() {
     assert_ne!(target.fallback_bind_group.as_ref(), Some(&initial));
 }
 
+/// One frame of `plain` solid quads, then `gradients` quads each with a
+/// paint row of its own, uploaded through a sink; returns what the sink was
+/// asked to do to the target's buffers, in order. `tinted` gives one plain
+/// quad another color (one instance changes), `turned` gives one gradient
+/// another angle (one paint row changes).
+#[cfg(test)]
+#[allow(clippy::too_many_arguments)]
+fn quad_buffer_events(
+    pipeline: &mut QuadPipeline,
+    target: &mut QuadPipelineTarget,
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    plain: usize,
+    gradients: usize,
+    tinted: Option<usize>,
+    turned: Option<usize>,
+) -> Vec<String> {
+    use crate::gpu_work::{BufferEvent, GpuWorkSink};
+    use nana_ui_core::{CssGradient, GradientStop, LinearGradient, PaintColor};
+
+    let mut url_cache = UrlTextureCache::default();
+    let clip = LogicalRect::from_xywh(0.0, 0.0, 4096.0, 4096.0);
+    target.begin_frame(1.0);
+    for index in 0..plain + gradients {
+        let bounds = LogicalRect::from_xywh(
+            (index % 64) as f32 * 8.0,
+            (index / 64) as f32 * 8.0,
+            6.0,
+            6.0,
+        );
+        let gradient = index.checked_sub(plain);
+        let surface =
+            gradient.map_or_else(QuadSurfacePaint::default, |gradient| QuadSurfacePaint {
+                background_image: Some(BackgroundImage::Gradient(CssGradient::Linear(
+                    LinearGradient {
+                        angle_deg: gradient as f32
+                            + if turned == Some(gradient) { 0.5 } else { 0.0 },
+                        stops: vec![
+                            GradientStop {
+                                position: 0.0,
+                                color: [1.0, 0.0, 0.0, 1.0].into(),
+                            },
+                            GradientStop {
+                                position: 1.0,
+                                color: [0.0, 0.0, 1.0, 1.0].into(),
+                            },
+                        ],
+                    },
+                ))),
+                ..Default::default()
+            });
+        let blue = if tinted == Some(index) { 0.1 } else { 0.8 };
+        let background = gradient
+            .is_none()
+            .then(|| PaintColor::srgb([0.2, 0.4, blue, 1.0]));
+        pipeline
+            .push(
+                target,
+                device,
+                queue,
+                &mut url_cache,
+                bounds,
+                clip,
+                super::clip::FragmentClip::PASS,
+                super::clip::IDENTITY_AFFINE,
+                [0.0, 0.0],
+                background,
+                None,
+                0.0,
+                [0.0; 4],
+                None,
+                1.0,
+                &surface,
+            )
+            .expect("quad pushed");
+    }
+    let sink = GpuWorkSink::new();
+    pipeline.upload(
+        target,
+        device,
+        queue,
+        &url_cache,
+        [4096, 4096],
+        1.0,
+        Some(&sink),
+    );
+    sink.buffer_events()
+        .into_iter()
+        .map(|event| match event {
+            BufferEvent::Replace { label, size } => format!("replace {label} {size}"),
+            BufferEvent::Write {
+                usage,
+                size,
+                offset,
+                len,
+            } => {
+                let buffer = if usage.contains(wgpu::BufferUsages::VERTEX) {
+                    "instances"
+                } else if usage.contains(wgpu::BufferUsages::STORAGE) {
+                    "paint"
+                } else {
+                    "uniforms"
+                };
+                format!("write {buffer}/{size} {offset}+{len}")
+            }
+        })
+        .collect()
+}
+
+/// Every replacement and write the two buffers cost, frame by frame, across
+/// growth, both shrink windows and frames that change one row. The offsets
+/// and lengths are the record: two writes are not one write of their sum.
+#[cfg(test)]
+#[test]
+fn the_instance_and_paint_buffers_are_replaced_and_written_only_as_frames_need() {
+    use super::util::SHRINK_IDLE_FRAMES;
+
+    let (device, queue) = quad_paint_test_device();
+    let mut pipeline = QuadPipeline::new(&device, wgpu::TextureFormat::Rgba8Unorm);
+    let mut target = pipeline.new_target(&device);
+    let mut frame = |plain, gradients, tinted, turned| {
+        quad_buffer_events(
+            &mut pipeline,
+            &mut target,
+            &device,
+            &queue,
+            plain,
+            gradients,
+            tinted,
+            turned,
+        )
+    };
+    let nothing: [&str; 0] = [];
+    let mut log = Vec::new();
+    let mut step = |name: &str, events: Vec<String>| {
+        log.push(format!("{name}: {}", events.join("; ")));
+    };
+
+    step("first", frame(10, 3, None, None));
+    step("same", frame(10, 3, None, None));
+    step("one instance", frame(10, 3, Some(5), None));
+    step("one paint row", frame(10, 3, Some(5), Some(1)));
+    step("empty", frame(0, 0, None, None));
+    step("after empty", frame(10, 3, Some(5), Some(1)));
+    step("instances grow", frame(300, 3, None, None));
+    step("paint grows", frame(300, 20, None, None));
+    step("both grow", frame(2000, 40, None, None));
+    // 2048 instances are oversized for 103; 64 paint rows are oversized for
+    // 21 only from 128 up. The window is the pair's.
+    step("smaller", frame(100, 20, None, None));
+    for idle in 2..SHRINK_IDLE_FRAMES {
+        assert_eq!(
+            frame(100, 20, None, None),
+            nothing,
+            "oversized frame {idle}"
+        );
+    }
+    step("window elapsed", frame(100, 20, None, None));
+    step("settled", frame(100, 20, None, None));
+    for _ in 0..2 * SHRINK_IDLE_FRAMES {
+        assert_eq!(frame(100, 20, None, None), nothing);
+    }
+    // A target that stops drawing: instances above their floor, paint rows
+    // above theirs.
+    step("grown again", frame(300, 20, None, None));
+    for idle in 1..SHRINK_IDLE_FRAMES {
+        assert_eq!(frame(0, 0, None, None), nothing, "idle frame {idle}");
+    }
+    step("idle window elapsed", frame(0, 0, None, None));
+    for _ in 0..2 * SHRINK_IDLE_FRAMES {
+        assert_eq!(frame(0, 0, None, None), nothing);
+    }
+    step("after idle", frame(10, 3, None, None));
+
+    // One window for the pair: sixty frames in which only the instances are
+    // oversized, then sixty in which only the paint rows are, and it elapses.
+    step("both grow again", frame(2000, 40, None, None));
+    step("instances oversized", frame(100, 40, None, None));
+    for _ in 1..SHRINK_IDLE_FRAMES / 2 {
+        assert_eq!(frame(100, 40, None, None), nothing);
+    }
+    step("paint oversized", frame(1500, 3, None, None));
+    for _ in 2..SHRINK_IDLE_FRAMES / 2 {
+        assert_eq!(frame(1500, 3, None, None), nothing);
+    }
+    step("shared window elapsed", frame(1500, 3, None, None));
+    // And one idle window: the instances settled at their floor, the paint
+    // rows above theirs.
+    step("paint grows alone", frame(10, 20, None, None));
+    for _ in 2..SHRINK_IDLE_FRAMES {
+        assert_eq!(frame(10, 20, None, None), nothing);
+    }
+    step("instances settle", frame(10, 20, None, None));
+    for _ in 1..SHRINK_IDLE_FRAMES {
+        assert_eq!(frame(0, 0, None, None), nothing);
+    }
+    step("shared idle window elapsed", frame(0, 0, None, None));
+
+    // 204-byte instances in buffers of 256, 512 and 2048; 544-byte paint
+    // rows in buffers of 16, 32 and 64, the first row the reserved one.
+    let expected = [
+        "first: write uniforms/80 0+80; write instances/52224 0+2652; write paint/8704 0+2176",
+        "same: ",
+        "one instance: write instances/52224 1024+64",
+        "one paint row: write paint/8704 1088+64",
+        // A frame without quads writes nothing and forgets nothing.
+        "empty: ",
+        "after empty: ",
+        "instances grow: replace nana-ui.scene.quad.instances 104448; \
+         write instances/104448 0+61812; write paint/8704 1088+64",
+        "paint grows: replace nana-ui.scene.quad.paint 17408; \
+         write instances/104448 61760+3520; write paint/17408 0+11424",
+        "both grow: replace nana-ui.scene.quad.instances 417792; \
+         replace nana-ui.scene.quad.paint 34816; \
+         write instances/417792 0+416160; write paint/34816 0+22304",
+        "smaller: write instances/417792 20352+4096",
+        // Both are brought to their fit: the paint buffer too, which at 64
+        // rows for 21 was inside its slack.
+        "window elapsed: replace nana-ui.scene.quad.instances 52224; \
+         replace nana-ui.scene.quad.paint 17408; \
+         write instances/52224 0+24480; write paint/17408 0+11424",
+        "settled: ",
+        "grown again: replace nana-ui.scene.quad.instances 104448; \
+         write instances/104448 0+65280",
+        // Back to both floors, without a write.
+        "idle window elapsed: replace nana-ui.scene.quad.instances 52224; \
+         replace nana-ui.scene.quad.paint 8704",
+        "after idle: write instances/52224 0+2652; write paint/8704 0+2176",
+        "both grow again: replace nana-ui.scene.quad.instances 417792; \
+         replace nana-ui.scene.quad.paint 34816; \
+         write instances/417792 0+416160; write paint/34816 0+22304",
+        "instances oversized: write instances/417792 20352+8192",
+        "paint oversized: write instances/417792 20352+286260",
+        // Only the paint buffer is off its fit by now, and it was the
+        // instances that started the count.
+        "shared window elapsed: replace nana-ui.scene.quad.paint 8704; \
+         write paint/8704 0+2176",
+        "paint grows alone: replace nana-ui.scene.quad.paint 17408; \
+         write instances/417792 1984+4096; write paint/17408 0+11424",
+        "instances settle: replace nana-ui.scene.quad.instances 52224; \
+         write instances/52224 0+6120",
+        "shared idle window elapsed: replace nana-ui.scene.quad.paint 8704",
+    ];
+    assert_eq!(log, expected, "\n{}\n", log.join("\n"));
+}
+
+/// The bind groups a target keeps per image name its paint buffer and the
+/// image's view: they go when either is replaced, and stay otherwise.
+#[cfg(test)]
+#[test]
+fn image_bind_groups_follow_the_paint_buffer_and_the_published_images() {
+    let (device, queue) = quad_paint_test_device();
+    let mut pipeline = QuadPipeline::new(&device, wgpu::TextureFormat::Rgba8Unorm);
+    let mut target = pipeline.new_target(&device);
+    let url_cache = UrlTextureCache::default();
+    let mut frame = |target: &mut QuadPipelineTarget, gradients: usize| {
+        quad_buffer_events(
+            &mut pipeline,
+            target,
+            &device,
+            &queue,
+            1,
+            gradients,
+            None,
+            None,
+        );
+        // Name an image on the frame's first quad and bind it.
+        target.pending_urls[0] = Some("tile.png".to_string());
+        pipeline.upload(target, &device, &queue, &url_cache, [4096, 4096], 1.0, None);
+        (
+            target.url_bind_groups["tile.png"].clone(),
+            target.fallback_bind_group.clone().expect("fallback bound"),
+        )
+    };
+    let first = frame(&mut target, 3);
+    assert_eq!(
+        frame(&mut target, 3),
+        first,
+        "a stable frame keeps its bindings"
+    );
+
+    target.invalidate_image_bindings();
+    let republished = frame(&mut target, 3);
+    assert_ne!(republished.0, first.0, "a published image is bound anew");
+    assert_eq!(republished.1, first.1, "the fallback names no image");
+
+    // Seventeen paint rows outgrow the first sixteen.
+    let grown = frame(&mut target, 20);
+    assert_ne!(
+        grown.0, republished.0,
+        "the image binding names the new paint buffer"
+    );
+    assert_ne!(grown.1, republished.1, "and so does the fallback");
+    assert_eq!(frame(&mut target, 20), grown);
+}
+
 #[cfg(test)]
 #[test]
 fn plain_rounded_uniform_border_and_outer_shadow_quads_share_slot_zero() {
