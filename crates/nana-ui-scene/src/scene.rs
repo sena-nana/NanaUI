@@ -46,6 +46,8 @@ mod component_text;
 mod damage;
 mod delta;
 mod derived;
+#[cfg(test)]
+mod derived_counts;
 mod geometry;
 mod groups;
 mod kinds;

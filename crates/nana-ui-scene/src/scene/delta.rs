@@ -76,6 +76,8 @@ impl UiScene {
         let mut delta = SceneDelta::default();
         let mut changes = DeltaChanges::default();
         let mut carried = self.take_derived().unwrap_or_default();
+        #[cfg(test)]
+        let entered = super::derived_counts::Entered::of(&carried, self.epochs.derived_key());
         let removals: Vec<StableNodeId> = removals.into_iter().collect();
         let moved: Vec<ExtractedMove> = moved.into_iter().collect();
         let extracted: Vec<ExtractedNode> = extracted.into_iter().collect();
@@ -1074,6 +1076,8 @@ impl UiScene {
         } else {
             self.store_derived(carried);
         }
+        #[cfg(test)]
+        entered.left(self);
         #[cfg(debug_assertions)]
         if !layout_moves.is_empty() {
             self.audit_moved_primitives(&layout_moves);

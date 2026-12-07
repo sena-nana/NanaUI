@@ -891,6 +891,8 @@ fn bounds_match_at_scale(
 
 impl VisibilityIndex {
     pub(super) fn new(scene: &UiScene, plan: Arc<FramePlan>) -> Self {
+        #[cfg(test)]
+        super::derived_counts::culling_write(|writes| writes.built += 1);
         let leaf = plan.operations.len().max(1).next_power_of_two();
         let mut index = Self {
             plan,
@@ -961,6 +963,8 @@ impl VisibilityIndex {
     /// frame plan and this index with it. That is worth skipping: those two
     /// maps cost an ancestor walk and a `Vec` per operation.
     pub(super) fn refresh_bounds(&mut self, scene: &UiScene) {
+        #[cfg(test)]
+        super::derived_counts::culling_write(|writes| writes.refresh_bounds += 1);
         // Every internal bound below is re-derived from the leaves, so nothing
         // is left owing a scroll offset.
         self.shifts.fill([0.0, 0.0]);
@@ -1133,6 +1137,8 @@ impl VisibilityIndex {
     }
 
     pub(super) fn translate_subtree(&mut self, root: StableNodeId, offset: [f64; 2]) {
+        #[cfg(test)]
+        super::derived_counts::culling_write(|writes| writes.translate_subtree += 1);
         if let Some(ranges) = self.descendants.get(&root).cloned() {
             #[cfg(debug_assertions)]
             {
@@ -1155,6 +1161,8 @@ impl VisibilityIndex {
     /// skipping them right: layout resolves them against the viewport, so an
     /// ancestor's transform never reached them in the first place.
     pub(super) fn refresh_subtree(&mut self, scene: &UiScene, root: StableNodeId) {
+        #[cfg(test)]
+        super::derived_counts::culling_write(|writes| writes.refresh_subtree += 1);
         let Some(ranges) = self.descendants.get(&root).cloned() else {
             return;
         };
@@ -1214,6 +1222,10 @@ impl VisibilityIndex {
     /// run against one per primitive is the difference between O(n) and
     /// O(n log n) on the frame where everything changed.
     pub(super) fn update(&mut self, scene: &UiScene, changed: &[StableNodeId]) {
+        #[cfg(test)]
+        if !changed.is_empty() {
+            super::derived_counts::culling_write(|writes| writes.update += 1);
+        }
         // Collected first, and into one `Vec` for the whole update rather than
         // one per node: the descent below needs `&mut self`, and the offsets
         // have to be sorted before they can be read as runs.
