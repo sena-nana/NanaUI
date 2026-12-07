@@ -14568,3 +14568,5 @@ fn an_overlay_without_a_mount_of_its_own_hangs_from_the_nearest_modal_frame() {
     assert_eq!(mount(false), VisualParent::Root);
     assert_eq!(mount(true), VisualParent::Modal(id(1)));
 }
+
+mod classification;

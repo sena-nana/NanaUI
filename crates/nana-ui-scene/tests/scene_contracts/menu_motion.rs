@@ -176,3 +176,107 @@ fn a_popovers_trigger_stays_put_while_its_surface_fades_and_scales() {
     advance(&mut runtime, 2030);
     check(&runtime, "closing", false);
 }
+
+/// A translucent popover is a group on its own: its trigger and trigger
+/// content composite at the popover's opacity. That group is the trigger's,
+/// so the fade its surface opens with is not on it, and neither is any layer
+/// of the popover's: the fade is on the surface's group alone.
+#[test]
+fn a_translucent_popovers_trigger_keeps_its_opacity_while_its_surface_fades() {
+    let id = DocumentId::new(1).unwrap();
+    let mut runtime = RuntimeDocument::new(id);
+    let root = runtime
+        .context_mut()
+        .create_component(id, Stack::column(0.0))
+        .unwrap();
+    let (_, (popover, mark, item)) = runtime
+        .context_mut()
+        .mount_view(root.stable_id(), || {
+            let popover = entity_ref::<Popover>();
+            let mark = entity_ref::<nana_ui_runtime::Text>();
+            let item = entity_ref::<nana_ui_runtime::Button>();
+            let translucent = nana_ui_runtime::NodeStyle {
+                layout: std::sync::Arc::new(nana_ui_core::LayoutStyle {
+                    opacity: Some(0.5),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            };
+            let view = widget(Popover::new().trigger("收藏").trigger_style(translucent))
+                .entity_ref(popover)
+                .trigger(row().children(text("1800").entity_ref(mark)))
+                .children(row().children(button("加入收藏夹").entity_ref(item)));
+            with_refs(view, (popover, mark, item))
+        })
+        .unwrap();
+    advance(&mut runtime, 1000);
+    let menu = popover.stable_id();
+    runtime
+        .context_mut()
+        .update_component(popover, |popover, _| popover.open = true)
+        .unwrap();
+
+    for (label, millis) in [("pending promotion", 1008), ("promoted", 1030)] {
+        advance(&mut runtime, millis);
+        let scene = runtime.scene();
+        let mut fading = 0;
+        for primitive in scene.primitives() {
+            let groups = scene.primitive_opacity_groups(primitive);
+            let trigger = primitive.node == mark.stable_id()
+                || (primitive.node == menu && primitive.id.slot != SURFACE_SLOT);
+            let own = groups
+                .iter()
+                .find(|group| group.node == menu && group.opacity_motion_id == 0);
+            if trigger {
+                assert_eq!(groups.len(), 1, "{label}: {:?}", primitive.id);
+                let own = own.unwrap_or_else(|| panic!("{label}: {:?} fades", primitive.id));
+                assert_eq!(own.opacity, 0.5, "{label}: {:?}", primitive.id);
+                assert_eq!(own.filter_motion_id, 0, "{label}: {:?}", primitive.id);
+            } else {
+                let surface = groups.last().expect("the surface's group");
+                assert_eq!(surface.node, menu, "{label}: {:?}", primitive.id);
+                let shown = presented_opacity(&runtime, surface);
+                assert!(
+                    shown > 0.0 && shown < 0.5,
+                    "{label}: {:?} mid-fade, not {shown}",
+                    primitive.id
+                );
+                fading += 1;
+            }
+        }
+        assert!(fading > 0, "{label}: the surface paints");
+        // What an item holds hangs with the surface as the item does.
+        let surface = scene
+            .draw_primitive(PrimitiveId {
+                node: menu,
+                slot: SURFACE_SLOT,
+            })
+            .unwrap()
+            .transform;
+        assert!(
+            surface.0[0] > 0.9 && surface.0[0] < 1.0,
+            "{label}: mid-scale, not {:?}",
+            surface.0
+        );
+        for primitive in scene.primitives().filter(|p| p.node == item.stable_id()) {
+            assert_eq!(
+                scene.draw_primitive(primitive.id).unwrap().transform,
+                surface,
+                "{label}: {:?} moves with the surface",
+                primitive.id
+            );
+        }
+        // The layers above each, multiplied out: none of the popover's is
+        // above its trigger content, and the surface's is above its items.
+        assert_eq!(
+            scene.composed_layer_opacity(mark.stable_id()),
+            1.0,
+            "{label}"
+        );
+        let above_item = scene.composed_layer_opacity(item.stable_id());
+        assert!(
+            above_item > 0.0 && above_item < 1.0,
+            "{label}: the item is under the surface's fade, not {above_item}"
+        );
+    }
+}

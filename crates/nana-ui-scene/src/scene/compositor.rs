@@ -3536,6 +3536,62 @@ mod tests {
         }
     }
 
+    /// A triggered menu's presentation moves its hanging surface and leaves
+    /// the trigger where layout put it. A box that becomes one while a track
+    /// moves it, or stops being one, is drawn that way from the delta on:
+    /// what it projects is derived again, though nothing about where it
+    /// stands changed.
+    #[test]
+    fn a_box_that_turns_into_a_menu_while_it_slides_stops_sliding_its_trigger() {
+        use nana_ui_runtime::scene_contract::{
+            WidgetFloatingOverlay, WidgetFloatingOverlayKind, WidgetPaintOutput,
+        };
+        let slide = transform_track(
+            7,
+            1,
+            0,
+            100,
+            PaintTransform::default(),
+            PaintTransform {
+                f: 100.0,
+                ..PaintTransform::default()
+            },
+        );
+        let host = |places: bool| {
+            let mut host = node(1, None, &[]);
+            host.compositor.bindings = vec![slide.id];
+            host.widget_paint = Some(Arc::new(WidgetPaintOutput {
+                floating_overlay: places.then_some(WidgetFloatingOverlay {
+                    kind: WidgetFloatingOverlayKind::TriggeredSurface,
+                    overlay_mount: nana_ui_core::OverlayMount::TopLayer,
+                    trigger_content: None,
+                }),
+                ..Default::default()
+            }));
+            host
+        };
+        let mut store = PresentationStore::new();
+        store.insert(
+            slide.clone(),
+            MotionValue::Transform(PaintTransform::default()),
+        );
+        let drawn_y = |scene: &UiScene| scene.draw_node_bounds(id(1)).expect("bounds").y;
+        for starts in [true, false] {
+            let mut scene = UiScene::new();
+            scene.apply_delta([host(!starts)], []);
+            scene.apply_presentation(&store, Duration::from_millis(50), None);
+            let (slid, put) = if starts { (50.0, 0.0) } else { (0.0, 50.0) };
+            assert!((drawn_y(&scene) - slid).abs() < 0.5, "starts: {starts}");
+
+            scene.apply_delta([host(starts)], []);
+            assert!(
+                (drawn_y(&scene) - put).abs() < 0.5,
+                "starts: {starts}, drawn at {}",
+                drawn_y(&scene)
+            );
+        }
+    }
+
     /// A node resting on a transform of its own (a highlight that slid to
     /// its place) keeps it once the slide ends, while the ended track is
     /// still bound: the shader, handed the slide's id, would draw the node

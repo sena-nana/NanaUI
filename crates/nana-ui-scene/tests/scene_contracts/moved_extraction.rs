@@ -614,6 +614,142 @@ fn a_moved_subtree_that_reads_the_page_paints_like_a_cold_scene() {
     }
 }
 
+/// What a painter culls to, strip by strip across the viewport: thin strips
+/// are the point, since a viewport covering everything returns every
+/// operation whatever the retained bounds say.
+fn assert_scene_culls_like_cold(runtime: &RuntimeDocument, frame: &str) {
+    let mut cold = UiScene::new();
+    cold.apply_delta(
+        runtime
+            .context()
+            .world()
+            .extract_document(DocumentId::new(1).unwrap()),
+        [],
+    );
+    let scene = runtime.scene();
+    let strips = (0..80)
+        .map(|row| SceneRect {
+            x: 0.0,
+            y: row as f32 * 10.0,
+            width: 300.0,
+            height: 10.0,
+        })
+        .chain((0..30).map(|column| SceneRect {
+            x: column as f32 * 10.0,
+            y: 0.0,
+            width: 10.0,
+            height: 800.0,
+        }));
+    for strip in strips {
+        assert_eq!(
+            scene.visible_operations(strip).unwrap(),
+            cold.visible_operations(strip).unwrap(),
+            "{frame}: a painter culling to {strip:?} draws other primitives than in a cold scene"
+        );
+    }
+}
+
+/// A `fixed` box under a scaled column whose rows move. The box holds a
+/// block and a chip in it, none of them extracted again by a move. The box
+/// stays put while the rows move; it moves on its own while they move too,
+/// by another distance; the block in it moves while the box does not; and
+/// the box scrolls the block. Each time the culling bounds of what the box
+/// holds move by the box's own distance on the page: not by the rows', and
+/// not through the column's scale.
+#[test]
+fn what_a_fixed_box_holds_is_culled_where_a_cold_scene_culls_it_through_moves() {
+    use nana_ui_core::{OverflowSpec, PaintTransform, PositionSpec};
+    use nana_ui_runtime::ScrollOffset;
+    let document_id = DocumentId::new(1).unwrap();
+    let mut runtime = document();
+    let column_style = |padding: f32| {
+        let mut style = self::column_style(padding);
+        Arc::make_mut(&mut style.layout).transforms.transform = Some(PaintTransform {
+            a: 1.5,
+            d: 1.5,
+            ..PaintTransform::default()
+        });
+        style
+    };
+    // The box is painted another colour whenever it moves, so that it is
+    // extracted again: only a full record carries its new offsets.
+    let fixed_style = |top: f32, padding: f32| {
+        let background = if (top + padding) % 20.0 == 0.0 {
+            SemanticColorRole::Danger
+        } else {
+            SemanticColorRole::Accent
+        };
+        boxed(
+            LayoutStyle {
+                position: PositionSpec::Fixed,
+                offset_top: px(top),
+                offset_left: px(40.0),
+                width: px(120.0),
+                height: px(100.0),
+                direction: Some(FlexDirection::Column),
+                overflow_y: OverflowSpec::Scroll,
+                padding_top: px(padding),
+                ..LayoutStyle::default()
+            },
+            Some(background),
+        )
+    };
+    let mut queue = MutationQueue::new();
+    queue.set_style(id(COLUMN), column_style(0.0));
+    for (node, parent, style) in [
+        (700, row_id(2), fixed_style(200.0, 0.0)),
+        (
+            701,
+            id(700),
+            boxed(
+                LayoutStyle {
+                    width: px(60.0),
+                    height: px(300.0),
+                    ..LayoutStyle::default()
+                },
+                Some(SemanticColorRole::Accent),
+            ),
+        ),
+        (702, id(701), chip_style(SemanticColorRole::Danger)),
+    ] {
+        queue.create(
+            id(node),
+            document_id,
+            NodeKind::Element { tag: "div".into() },
+        );
+        queue.insert(parent, id(node), None);
+        queue.set_style(id(node), style);
+    }
+    runtime.context_mut().commit_mutations(queue).unwrap();
+    flush(&mut runtime);
+    assert_scene_is_cold(&runtime, "first frame");
+    assert_scene_culls_like_cold(&runtime, "first frame");
+    for (frame, padding, top, inner, scroll) in [
+        ("the rows moved", 30.0, 200.0, 0.0, 0.0),
+        ("the rows and the box moved", 50.0, 250.0, 0.0, 0.0),
+        ("the box scrolled", 50.0, 250.0, 0.0, 40.0),
+        (
+            "the rows and the block in the box moved",
+            70.0,
+            250.0,
+            20.0,
+            40.0,
+        ),
+        ("the box moved and scrolled", 70.0, 300.0, 20.0, 90.0),
+        ("the block in the box moved", 70.0, 300.0, 50.0, 90.0),
+        ("back", 0.0, 200.0, 0.0, 0.0),
+    ] {
+        let mut queue = MutationQueue::new();
+        queue.set_style(id(COLUMN), column_style(padding));
+        queue.set_style(id(700), fixed_style(top, inner));
+        queue.set_scroll_offset(id(700), ScrollOffset { x: 0.0, y: scroll });
+        runtime.context_mut().commit_mutations(queue).unwrap();
+        flush(&mut runtime);
+        assert_scene_is_cold(&runtime, frame);
+        assert_scene_culls_like_cold(&runtime, frame);
+    }
+}
+
 /// Controls whose geometry reads little of the page move with their rows and
 /// keep everything: a closed select (its menu, fitted to the viewport, is
 /// the part that reads the page), a closed popover (its items are placed on
