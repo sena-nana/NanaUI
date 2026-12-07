@@ -50,10 +50,6 @@ pub(crate) fn precompiled_host_texture(
 }
 mod presentation_color;
 mod quad;
-// The primitive families move onto it one at a time, and each uses part of
-// it (the ordered writer is motion's, the generation quad's): the allowance
-// stays until the last of them has moved.
-#[allow(dead_code)]
 mod retained_buffer;
 mod surface_cursor;
 mod text;

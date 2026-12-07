@@ -13,6 +13,12 @@
 //! [`RetainedBuffer::tick_shrink`] for it; buffers that share one window ask
 //! the one that keeps it, passing whether the others are oversized.
 //!
+//! A family may instead rotate its frames: [`RetainedBuffer::rotate_frame`]
+//! starts a frame by taking the rows of the frame before as what the buffer
+//! holds, exchanging the two copies, and [`RetainedBuffer::send`] writes what
+//! differs without copying the rows it sent. A buffer is driven one way or
+//! the other, never both.
+//!
 //! Whatever names the buffer itself (a bind group, another target's binding)
 //! remembers the [`RetainedBuffer::generation`] it was built against.
 
@@ -21,7 +27,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use bytemuck::Pod;
 
 use super::{
-    buffer_upload::{upload_changed, upload_changed_with_work},
+    buffer_upload::upload_changed_with_work,
     util::{BufferKind, CapacityPolicy, IdleDecay, Realloc, Resize},
 };
 use crate::gpu_work::{GpuWorkSink, ManagedBuffer};
@@ -133,10 +139,6 @@ impl<T: Pod, B> RetainedBuffer<T, B> {
         self.pending.len() as u32 - 1
     }
 
-    pub(super) fn extend(&mut self, rows: impl IntoIterator<Item = T>) {
-        self.pending.extend(rows);
-    }
-
     /// The frame's rows so far.
     pub(super) fn pending(&self) -> &[T] {
         &self.pending
@@ -164,10 +166,6 @@ impl<T: Pod, B> RetainedBuffer<T, B> {
 
     pub(super) const fn capacity(&self) -> usize {
         self.capacity
-    }
-
-    pub(super) const fn backing(&self) -> &B {
-        &self.backing
     }
 
     /// Which allocation the buffer is: a new value every time it is
@@ -268,24 +266,6 @@ impl<T: Pod, B> RetainedBuffer<T, B> {
             bytemuck::cast_slice(&self.pending),
         )
     }
-
-    /// [`Self::resize_with`] for the frame's rows, then [`Self::upload_with`]
-    /// through `write(buffer, byte offset, bytes)`: for a family whose writes
-    /// must go somewhere other than the queue.
-    pub(super) fn flush_with(
-        &mut self,
-        resize: Resize,
-        replace: impl FnOnce(&mut B, usize),
-        mut write: impl FnMut(&B, u64, &[u8]),
-    ) -> Flushed {
-        let replaced = self.resize_with(self.pending.len(), resize, replace);
-        let wrote = self.upload_with(|backing, previous, next| {
-            upload_changed(previous, next, |offset, bytes| {
-                write(backing, offset, bytes)
-            })
-        });
-        Flushed { replaced, wrote }
-    }
 }
 
 impl<T: Pod> RetainedBuffer<T> {
@@ -358,6 +338,7 @@ impl<T: Pod> RetainedBuffer<T> {
 mod tests {
     use std::ops::Range;
 
+    use super::super::buffer_upload::upload_changed;
     use super::super::util::{SHRINK_IDLE_FRAMES, Slack};
     use super::*;
 
@@ -401,21 +382,22 @@ mod tests {
         resize: Resize,
     ) -> (Flushed, Vec<Range<usize>>) {
         let cell = std::cell::RefCell::new(Vec::new());
-        let flushed = buffer.flush_with(
-            resize,
-            |recorder, capacity| {
-                recorder.bytes = vec![STALE; capacity * ROW];
-                recorder.replaced.push(capacity);
-            },
-            |recorder, offset, bytes| {
+        let needed = buffer.len();
+        let replaced = buffer.resize_with(needed, resize, |recorder, capacity| {
+            recorder.bytes = vec![STALE; capacity * ROW];
+            recorder.replaced.push(capacity);
+        });
+        let wrote = buffer.upload_with(|recorder, previous, next| {
+            upload_changed(previous, next, |offset, bytes| {
                 let start = offset as usize;
                 assert!(
                     start + bytes.len() <= recorder.bytes.len(),
                     "write past the buffer"
                 );
                 cell.borrow_mut().push((start, bytes.to_vec()));
-            },
-        );
+            })
+        });
+        let flushed = Flushed { replaced, wrote };
         let mut writes = Vec::new();
         // The recorder is only shared while the flush runs; apply afterwards.
         let staged = cell.into_inner();
@@ -432,7 +414,7 @@ mod tests {
         );
         let held = bytemuck::cast_slice::<Row, u8>(buffer.pending());
         assert_eq!(
-            &buffer.backing().bytes[..held.len()],
+            &buffer.backing.bytes[..held.len()],
             held,
             "the buffer holds the frame's rows"
         );
@@ -449,7 +431,7 @@ mod tests {
         let mut buffer = rows(POLICY);
         assert_eq!(buffer.push([7; 4]), 0);
         assert_eq!(buffer.push([8; 4]), 1);
-        buffer.extend(numbered(2..10));
+        buffer.pending_mut().extend(numbered(2..10));
         assert_eq!(buffer.len(), 10);
         let (flushed, writes) = flush(&mut buffer, Resize::GrowOnly);
         assert_eq!(
@@ -466,14 +448,14 @@ mod tests {
     #[test]
     fn an_unchanged_frame_writes_nothing() {
         let mut buffer = rows(POLICY);
-        buffer.extend(numbered(0..12));
+        buffer.pending_mut().extend(numbered(0..12));
         flush(&mut buffer, Resize::GrowOnly);
         let generation = buffer.generation();
         for _ in 0..3 {
             buffer.begin_frame();
             assert!(buffer.is_empty());
             assert!(!buffer.is_current());
-            buffer.extend(numbered(0..12));
+            buffer.pending_mut().extend(numbered(0..12));
             assert!(buffer.is_current());
             let (flushed, writes) = flush(&mut buffer, Resize::GrowOnly);
             assert_eq!(
@@ -491,12 +473,12 @@ mod tests {
     #[test]
     fn a_buffer_too_small_is_replaced_and_rewritten_whole() {
         let mut buffer = rows(POLICY);
-        buffer.extend(numbered(0..16));
+        buffer.pending_mut().extend(numbered(0..16));
         flush(&mut buffer, Resize::GrowOnly);
         let before = buffer.generation();
 
         buffer.begin_frame();
-        buffer.extend(numbered(0..17));
+        buffer.pending_mut().extend(numbered(0..17));
         let (flushed, writes) = flush(&mut buffer, Resize::GrowOnly);
         // Sixteen of the rows are the ones the old buffer held: the new one
         // holds nothing, so all seventeen are sent.
@@ -509,13 +491,13 @@ mod tests {
         );
         assert_eq!(writes, vec![0..17 * ROW]);
         assert_eq!(buffer.capacity(), 32);
-        assert_eq!(buffer.backing().replaced, vec![32]);
+        assert_eq!(buffer.backing.replaced, vec![32]);
         let replaced = buffer.generation();
         assert!(replaced > before);
 
         // Exactly full is not too small.
         buffer.begin_frame();
-        buffer.extend(numbered(0..32));
+        buffer.pending_mut().extend(numbered(0..32));
         let (flushed, _) = flush(&mut buffer, Resize::GrowOnly);
         assert!(!flushed.replaced);
         assert_eq!(buffer.generation(), replaced);
@@ -528,7 +510,7 @@ mod tests {
             slack: Slack::Never,
         };
         let mut buffer = rows(policy);
-        buffer.extend(numbered(0..8192));
+        buffer.pending_mut().extend(numbered(0..8192));
         flush(&mut buffer, Resize::GrowOnly);
 
         // Rows 10 and 500 are 8 KB apart, inside the gap one write bridges;
@@ -549,16 +531,16 @@ mod tests {
     #[test]
     fn a_shorter_frame_writes_nothing_and_the_rows_it_dropped_are_owed_again() {
         let mut buffer = rows(POLICY);
-        buffer.extend(numbered(0..12));
+        buffer.pending_mut().extend(numbered(0..12));
         flush(&mut buffer, Resize::GrowOnly);
 
         buffer.begin_frame();
-        buffer.extend(numbered(0..4));
+        buffer.pending_mut().extend(numbered(0..4));
         let (flushed, _) = flush(&mut buffer, Resize::GrowOnly);
         assert_eq!(flushed.wrote, 0);
 
         buffer.begin_frame();
-        buffer.extend(numbered(0..12));
+        buffer.pending_mut().extend(numbered(0..12));
         let (flushed, writes) = flush(&mut buffer, Resize::GrowOnly);
         assert_eq!(flushed.wrote, 8 * ROW);
         assert_eq!(writes, vec![4 * ROW..12 * ROW]);
@@ -567,7 +549,7 @@ mod tests {
     #[test]
     fn invalidate_makes_the_next_flush_write_every_row() {
         let mut buffer = rows(POLICY);
-        buffer.extend(numbered(0..12));
+        buffer.pending_mut().extend(numbered(0..12));
         flush(&mut buffer, Resize::GrowOnly);
         let generation = buffer.generation();
 
@@ -586,12 +568,12 @@ mod tests {
         assert_eq!(writes, vec![0..12 * ROW]);
         // The buffer is the same one.
         assert_eq!(buffer.generation(), generation);
-        assert!(buffer.backing().replaced.is_empty());
+        assert!(buffer.backing.replaced.is_empty());
     }
 
     fn frame(buffer: &mut RetainedBuffer<Row, Recorder>, count: u32) -> Flushed {
         buffer.begin_frame();
-        buffer.extend(numbered(0..count));
+        buffer.pending_mut().extend(numbered(0..count));
         let resize = Resize::shrink_oversized_if(buffer.tick_shrink(false));
         flush(buffer, resize).0
     }
@@ -624,7 +606,7 @@ mod tests {
             }
         );
         assert_eq!(buffer.capacity(), 32);
-        assert_eq!(buffer.backing().replaced, vec![1024, 32]);
+        assert_eq!(buffer.backing.replaced, vec![1024, 32]);
         assert!(buffer.generation() > grown);
         // The CPU copies gave their room back with it.
         assert!(buffer.pending.capacity() < 1000);
@@ -669,7 +651,7 @@ mod tests {
     #[test]
     fn a_shared_window_counts_while_the_other_buffer_is_oversized() {
         let mut buffer = rows(POLICY);
-        buffer.extend(numbered(0..10));
+        buffer.pending_mut().extend(numbered(0..10));
         flush(&mut buffer, Resize::GrowOnly);
         assert!(!buffer.oversized());
         for _ in 0..SHRINK_IDLE_FRAMES - 1 {
@@ -693,7 +675,7 @@ mod tests {
         let mut buffer = rows(POLICY);
         frame(&mut buffer, 100);
         buffer.begin_frame();
-        buffer.extend(numbered(0..40));
+        buffer.pending_mut().extend(numbered(0..40));
         assert!(!buffer.oversized());
         let (flushed, writes) = flush(&mut buffer, Resize::SnapToFit);
         assert_eq!(
@@ -725,11 +707,7 @@ mod tests {
         assert!(replaced);
         assert_eq!(buffer.capacity(), 16);
         assert!(buffer.generation() > grown);
-        assert_eq!(
-            buffer.backing().writes.len(),
-            1,
-            "only the first frame wrote"
-        );
+        assert_eq!(buffer.backing.writes.len(), 1, "only the first frame wrote");
         assert!(!buffer.above_floor());
         for _ in 0..2 * SHRINK_IDLE_FRAMES {
             assert!(!buffer.tick_idle(false));
@@ -740,7 +718,7 @@ mod tests {
 
         // The new buffer holds nothing: the same rows as before are owed.
         buffer.begin_frame();
-        buffer.extend(numbered(0..10));
+        buffer.pending_mut().extend(numbered(0..10));
         let (flushed, _) = flush(&mut buffer, Resize::GrowOnly);
         assert_eq!(
             flushed,
@@ -756,7 +734,7 @@ mod tests {
     #[test]
     fn rows_of_the_same_length_are_current_only_when_their_bytes_are() {
         let mut buffer = rows(POLICY);
-        buffer.extend(numbered(0..12));
+        buffer.pending_mut().extend(numbered(0..12));
         flush(&mut buffer, Resize::GrowOnly);
         assert!(buffer.is_current());
 
@@ -769,9 +747,9 @@ mod tests {
 
         // Rebuilt from nothing to the same length with one other row.
         buffer.begin_frame();
-        buffer.extend(numbered(0..5));
+        buffer.pending_mut().extend(numbered(0..5));
         buffer.push([5, 1, 2, 4]);
-        buffer.extend(numbered(6..12));
+        buffer.pending_mut().extend(numbered(6..12));
         assert_eq!(buffer.len(), 12);
         assert!(!buffer.is_current());
         let (flushed, _) = flush(&mut buffer, Resize::GrowOnly);
@@ -780,7 +758,7 @@ mod tests {
         // Shorter and longer frames are not current either.
         buffer.pending_mut().pop();
         assert!(!buffer.is_current());
-        buffer.extend(numbered(11..13));
+        buffer.pending_mut().extend(numbered(11..13));
         assert!(!buffer.is_current());
     }
 
@@ -790,7 +768,7 @@ mod tests {
     fn a_grow_only_replacement_leaves_the_cpu_copies_their_room() {
         let mut buffer = rows(POLICY);
         buffer.pending_mut().reserve(10_000);
-        buffer.extend(numbered(0..100));
+        buffer.pending_mut().extend(numbered(0..100));
         let (flushed, _) = flush(&mut buffer, Resize::GrowOnly);
         assert!(flushed.replaced);
         assert_eq!(buffer.capacity(), 128);
@@ -819,7 +797,7 @@ mod tests {
         let mut buffer = rows(POLICY);
         frame(&mut buffer, 1000);
         buffer.begin_frame();
-        buffer.extend(numbered(0..3));
+        buffer.pending_mut().extend(numbered(0..3));
         assert!(buffer.oversized());
         let (flushed, _) = flush(&mut buffer, Resize::GrowOnly);
         assert!(!flushed.replaced);
@@ -838,7 +816,7 @@ mod tests {
 
         let work = GpuWorkSink::new();
         let first = buffer.generation();
-        buffer.extend(numbered(0..10));
+        buffer.pending_mut().extend(numbered(0..10));
         let flushed = buffer.flush(&device, &queue, Some(&work), Resize::GrowOnly);
         assert_eq!(
             flushed,
@@ -859,7 +837,7 @@ mod tests {
         assert_eq!(work.snapshot().gpu_buffer_reallocations, 0);
 
         buffer.begin_frame();
-        buffer.extend(numbered(0..40));
+        buffer.pending_mut().extend(numbered(0..40));
         let flushed = buffer.flush(&device, &queue, Some(&work), Resize::GrowOnly);
         assert_eq!(
             flushed,
@@ -887,11 +865,11 @@ mod tests {
     #[test]
     fn the_rows_the_buffer_holds_are_those_last_sent_until_it_holds_none() {
         let mut buffer = rows(POLICY);
-        buffer.extend(numbered(0..10));
+        buffer.pending_mut().extend(numbered(0..10));
         assert!(buffer.uploaded().is_empty());
         flush(&mut buffer, Resize::GrowOnly);
         buffer.begin_frame();
-        buffer.extend(numbered(5..8));
+        buffer.pending_mut().extend(numbered(5..8));
         assert_eq!(buffer.uploaded(), numbered(0..10).collect::<Vec<_>>());
         buffer.invalidate();
         assert!(buffer.uploaded().is_empty());
@@ -928,7 +906,7 @@ mod tests {
         assert_eq!(wrote, writes.iter().map(Range::len).sum::<usize>());
         let held = bytemuck::cast_slice::<Row, u8>(buffer.pending());
         assert_eq!(
-            &buffer.backing().bytes[..held.len()],
+            &buffer.backing.bytes[..held.len()],
             held,
             "the buffer holds the frame's rows"
         );
@@ -941,7 +919,7 @@ mod tests {
     #[test]
     fn a_rotated_frame_is_compared_with_the_frame_before_it_without_a_copy() {
         let mut buffer = rows(POLICY);
-        buffer.extend(numbered(0..10));
+        buffer.pending_mut().extend(numbered(0..10));
         assert_eq!(send(&mut buffer, Resize::GrowOnly), [0..10 * ROW]);
         let sent = buffer.pending().as_ptr();
         buffer.rotate_frame();
@@ -949,23 +927,23 @@ mod tests {
         assert_eq!(buffer.uploaded().as_ptr(), sent, "exchanged, not copied");
         assert_eq!(buffer.uploaded(), numbered(0..10).collect::<Vec<_>>());
 
-        buffer.extend(numbered(0..10));
+        buffer.pending_mut().extend(numbered(0..10));
         assert_eq!(send(&mut buffer, Resize::GrowOnly), []);
         buffer.rotate_frame();
-        buffer.extend(numbered(0..5));
+        buffer.pending_mut().extend(numbered(0..5));
         buffer.push([9; 4]);
-        buffer.extend(numbered(6..10));
+        buffer.pending_mut().extend(numbered(6..10));
         // The 64-byte block holding row 5.
         assert_eq!(send(&mut buffer, Resize::GrowOnly), [4 * ROW..8 * ROW]);
 
         // The frame before is the one compared with, not an older one.
         buffer.rotate_frame();
-        buffer.extend(numbered(0..10));
+        buffer.pending_mut().extend(numbered(0..10));
         assert_eq!(send(&mut buffer, Resize::GrowOnly), [4 * ROW..8 * ROW]);
 
         buffer.rotate_frame();
-        buffer.extend(numbered(0..40));
+        buffer.pending_mut().extend(numbered(0..40));
         assert_eq!(send(&mut buffer, Resize::GrowOnly), [0..40 * ROW]);
-        assert_eq!(buffer.backing().replaced, [64]);
+        assert_eq!(buffer.backing.replaced, [64]);
     }
 }
