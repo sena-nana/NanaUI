@@ -4656,11 +4656,17 @@ fn place_triggered_menu_items(
         item_sizes.push(size);
     }
     let surface_height = overlay.padding * 2.0 + content_height;
+    let raw_inset = if overlay.viewport_inset.is_finite() {
+        overlay.viewport_inset.max(0.0)
+    } else {
+        0.0
+    };
+    let inset = raw_inset.min((viewport.width.min(viewport.height) * 0.5).max(0.0));
     let viewport_box = LayoutBox {
-        x: 0.0,
-        y: 0.0,
-        width: viewport.width,
-        height: viewport.height,
+        x: inset,
+        y: inset,
+        width: (viewport.width - 2.0 * inset).max(0.0),
+        height: (viewport.height - 2.0 * inset).max(0.0),
     };
     // The items are viewport-fixed, so they hang off where the trigger shows:
     // its box through the scroll offsets and transforms above it, not the

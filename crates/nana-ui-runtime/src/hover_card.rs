@@ -322,6 +322,7 @@ impl ComponentView for HoverCard {
                 width: self.width.max(crate::popover::MENU_MIN_WIDTH),
                 padding: 0.0,
                 gap: self.gap,
+                viewport_inset: 0.0,
                 trigger_content: None,
                 trigger_label_gap: None,
                 overlay_mount: self.overlay_mount,

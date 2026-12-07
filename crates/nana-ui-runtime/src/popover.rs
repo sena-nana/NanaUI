@@ -124,6 +124,9 @@ pub struct Popover {
     /// Omit the outer popup card fill, border, and shadow so child items can
     /// float as independent capsules directly over the scene.
     pub bare_surface: bool,
+    /// Minimum margin between the hanging surface and the viewport edges when
+    /// anchored (default `0.0`).
+    pub viewport_inset: f32,
 }
 
 impl Popover {
@@ -157,6 +160,7 @@ impl Popover {
             hover_suppressed: false,
             toggle_on_activate: true,
             bare_surface: false,
+            viewport_inset: 0.0,
         }
     }
 
@@ -329,6 +333,16 @@ impl Popover {
         self.bare_surface = bare;
         self
     }
+
+    /// Keep anchored surfaces at least `inset` px inside the viewport edges.
+    pub fn viewport_inset(mut self, inset: f32) -> Self {
+        self.viewport_inset = if inset.is_finite() {
+            inset.max(0.0)
+        } else {
+            0.0
+        };
+        self
+    }
 }
 
 impl Default for Popover {
@@ -429,6 +443,7 @@ impl crate::ComponentView for Popover {
             self.overlay_mount,
             self.hover_open_delay.is_some(),
             self.bare_surface,
+            self.viewport_inset,
         );
     }
 }
@@ -539,6 +554,12 @@ impl ActionMenu {
         self.popover = self.popover.overlay_mount(mount);
         self
     }
+
+    /// Keep anchored surfaces at least `inset` px inside the viewport edges.
+    pub fn viewport_inset(mut self, inset: f32) -> Self {
+        self.popover = self.popover.viewport_inset(inset);
+        self
+    }
 }
 
 impl Default for ActionMenu {
@@ -623,6 +644,7 @@ impl crate::ComponentView for ActionMenu {
             self.popover.overlay_mount,
             false,
             false,
+            self.popover.viewport_inset,
         );
     }
 }
@@ -635,6 +657,7 @@ pub(crate) struct TriggerTool {
     pub(crate) labelled: bool,
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn project_menu_surface(
     id: StableNodeId,
     world: &UiWorld,
@@ -660,6 +683,7 @@ pub(crate) fn project_menu_surface(
     overlay_mount: nana_ui_core::OverlayMount,
     hover_bridge: bool,
     bare_surface: bool,
+    viewport_inset: f32,
 ) {
     let open = world.project_menu_presence(id, open && !disabled, mutations);
     // A child that draws the trigger only counts while it is one.
@@ -706,6 +730,7 @@ pub(crate) fn project_menu_surface(
                 overlay_mount,
                 hover_bridge,
                 bare_surface,
+                viewport_inset,
             }),
             query: None,
             rows: Arc::from([]),
@@ -2717,6 +2742,7 @@ mod tests {
                         overlay_mount: nana_ui_core::OverlayMount::NearestModal,
                         hover_bridge: false,
                         bare_surface: false,
+                        viewport_inset: 0.0,
                     }),
                     query: None,
                     rows: Arc::from([]),
@@ -3699,6 +3725,117 @@ mod tests {
         assert!(
             item_box.y + item_box.height <= bounds.y,
             "child item must still be anchored above trigger: item={item_box:?} trigger={bounds:?}"
+        );
+    }
+
+    #[test]
+    fn popover_viewport_inset_keeps_clamped_surface_off_edges_and_preserves_unclamped_alignment() {
+        use crate::{LayoutViewport, Stack};
+
+        let mut cx = AppContext::new();
+        let doc = crate::DocumentId::new(1).unwrap();
+        let root = cx
+            .create_component(
+                doc,
+                Stack::row(0.0)
+                    .width(LengthSpec::Fill)
+                    .height(LengthSpec::Fill),
+            )
+            .unwrap();
+
+        let spacer = cx
+            .create_component(doc, Stack::row(0.0).width(LengthSpec::Px(360.0)))
+            .unwrap();
+        let pop_edge = cx
+            .create_detached_component(
+                doc,
+                Popover::new()
+                    .trigger("Edge")
+                    .open(true)
+                    .placement(PopoverPlacement::Bottom)
+                    .alignment(PopoverAlignment::Start)
+                    .width(200.0)
+                    .gap(6.0)
+                    .padding(1.0)
+                    .viewport_inset(8.0),
+            )
+            .unwrap();
+        let edge_item = cx
+            .create_detached_component(
+                doc,
+                Stack::column(0.0)
+                    .width(LengthSpec::Fill)
+                    .height(LengthSpec::Px(40.0)),
+            )
+            .unwrap();
+        cx.append_child(pop_edge, edge_item).unwrap();
+        cx.append_child(root, spacer).unwrap();
+        cx.append_child(root, pop_edge).unwrap();
+        cx.layout_document(doc, LayoutViewport::new(400.0, 300.0))
+            .unwrap();
+
+        let edge_surface =
+            hanging_surface(cx.world(), pop_edge.stable_id()).expect("clamped surface bounds");
+        assert!(edge_surface.x >= 8.0, "edge surface x={edge_surface:?}");
+        assert!(
+            edge_surface.x + edge_surface.width <= 400.0 - 8.0 + 0.01,
+            "clamped surface must keep 8px right margin: {edge_surface:?}"
+        );
+
+        let mut cx2 = AppContext::new();
+        let doc2 = crate::DocumentId::new(2).unwrap();
+        let root2 = cx2
+            .create_component(
+                doc2,
+                Stack::row(0.0)
+                    .width(LengthSpec::Fill)
+                    .height(LengthSpec::Fill),
+            )
+            .unwrap();
+        let lead = cx2
+            .create_component(doc2, Stack::row(0.0).width(LengthSpec::Px(60.0)))
+            .unwrap();
+        let pop_mid = cx2
+            .create_detached_component(
+                doc2,
+                Popover::new()
+                    .trigger("Mid")
+                    .open(true)
+                    .placement(PopoverPlacement::Bottom)
+                    .alignment(PopoverAlignment::Start)
+                    .width(180.0)
+                    .gap(6.0)
+                    .padding(1.0)
+                    .viewport_inset(8.0),
+            )
+            .unwrap();
+        let mid_item = cx2
+            .create_detached_component(
+                doc2,
+                Stack::column(0.0)
+                    .width(LengthSpec::Fill)
+                    .height(LengthSpec::Px(40.0)),
+            )
+            .unwrap();
+        cx2.append_child(pop_mid, mid_item).unwrap();
+        cx2.append_child(root2, lead).unwrap();
+        cx2.append_child(root2, pop_mid).unwrap();
+        cx2.layout_document(doc2, LayoutViewport::new(500.0, 300.0))
+            .unwrap();
+
+        let trig_box = cx2
+            .world()
+            .canonical_layout_box(pop_mid.stable_id())
+            .unwrap();
+        let mid_surface =
+            hanging_surface(cx2.world(), pop_mid.stable_id()).expect("mid surface bounds");
+        assert!(
+            (mid_surface.x - trig_box.x).abs() <= 0.01,
+            "unclamped popover must align with trigger x: surface={mid_surface:?} trig={trig_box:?}"
+        );
+        assert!(
+            (mid_surface.y - (trig_box.y + trig_box.height + 6.0)).abs() <= 0.01,
+            "unclamped popover must preserve exact gap below trigger: surface={mid_surface:?} trig={trig_box:?}"
         );
     }
 }

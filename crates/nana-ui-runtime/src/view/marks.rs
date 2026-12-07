@@ -886,6 +886,7 @@ pub fn settings_group(title: Option<String>, rows: Vec<GroupRow>) -> SettingsGro
         rows,
         container: ContainerStyle::default(),
         inset: false,
+        divided: true,
         footer: None,
         hint_placement: None,
     }
@@ -897,6 +898,7 @@ pub struct SettingsGroupView {
     rows: Vec<GroupRow>,
     container: ContainerStyle,
     inset: bool,
+    divided: bool,
     footer: Option<AnyView>,
     hint_placement: Option<crate::HintPlacement>,
 }
@@ -931,6 +933,12 @@ impl SettingsGroupView {
         self.hint_placement = Some(placement);
         self
     }
+
+    /// Whether to insert inset hairlines between rows (default `true`).
+    pub fn divided(mut self, divided: bool) -> Self {
+        self.divided = divided;
+        self
+    }
 }
 
 impl IntoView for SettingsGroupView {
@@ -940,12 +948,13 @@ impl IntoView for SettingsGroupView {
             rows,
             container,
             inset,
+            divided,
             footer,
             hint_placement,
         } = self;
         let mut members: Vec<AnyView> = Vec::new();
         for (i, GroupRow { view, visible }) in rows.into_iter().enumerate() {
-            if i > 0 {
+            if divided && i > 0 {
                 members.push(if inset {
                     widget(crate::Divider::horizontal()).into_any()
                 } else {
@@ -958,7 +967,7 @@ impl IntoView for SettingsGroupView {
                 None => row.into_any(),
             });
         }
-        let mut group = Stack::column(0.0);
+        let mut group = Stack::column(0.0).width(LengthSpec::Fill);
         if title.is_some() || footer.is_some() {
             group = group.gap_step(if inset {
                 SpacingRole::Attach.step()
@@ -980,13 +989,16 @@ impl IntoView for SettingsGroupView {
         } else {
             let mut group = crate::SettingsGroup::new();
             group.hint_placement = hint_placement;
-            widget(
-                Stack::column(0.0)
-                    .radius(RadiusTier::Lg)
-                    .painter(RaisedSurfacePainter(RadiusTier::Lg)),
-            )
-            .children(widget(group).children(members))
-            .into_any()
+            let mut frame = Stack::column(0.0)
+                .width(LengthSpec::Fill)
+                .radius(RadiusTier::Lg)
+                .painter(RaisedSurfacePainter(RadiusTier::Lg));
+            if !divided {
+                frame = frame.padding_xy(0.0, nana_ui_core::space::XS);
+            }
+            widget(frame)
+                .children(widget(group).children(members))
+                .into_any()
         };
         container
             .apply(widget(group))

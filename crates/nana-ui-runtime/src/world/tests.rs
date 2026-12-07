@@ -8642,6 +8642,7 @@ pub(super) fn open_menu_overlay_visual() -> crate::MenuSurfaceVisual {
             width: 240.0,
             padding: 0.0,
             gap: 6.0,
+            viewport_inset: 0.0,
             trigger_content: None,
             trigger_label_gap: None,
             overlay_mount: nana_ui_core::OverlayMount::NearestModal,

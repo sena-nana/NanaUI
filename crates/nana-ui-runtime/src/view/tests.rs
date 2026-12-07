@@ -6797,6 +6797,52 @@ fn an_inset_settings_group_attaches_its_title_and_footer() {
     assert!((rect(first).x - (block_box.x + nana_ui_core::space::XL)).abs() < 0.5);
 }
 
+#[test]
+fn settings_group_divided_false_omits_dividers_and_pads_card() {
+    let (mut cx_div, doc_div, parent_div) = setup();
+    let v_div = cx_div
+        .mount_view(parent_div, || {
+            settings_group(
+                None,
+                vec![
+                    group_row(widget(fixed(None, 28.0))),
+                    group_row(widget(fixed(None, 28.0))),
+                ],
+            )
+        })
+        .unwrap();
+    let root_div = v_div.roots()[0];
+    cx_div
+        .layout_document(doc_div, LayoutViewport::new(320.0, 200.0))
+        .unwrap();
+    let card_div = children(&cx_div, root_div)[0];
+    let group_div = children(&cx_div, card_div)[0];
+    assert_eq!(children(&cx_div, group_div).len(), 3);
+
+    let (mut cx_plain, doc_plain, parent_plain) = setup();
+    let v_plain = cx_plain
+        .mount_view(parent_plain, || {
+            settings_group(
+                None,
+                vec![
+                    group_row(widget(fixed(None, 28.0))),
+                    group_row(widget(fixed(None, 28.0))),
+                ],
+            )
+            .divided(false)
+        })
+        .unwrap();
+    let root_plain = v_plain.roots()[0];
+    cx_plain
+        .layout_document(doc_plain, LayoutViewport::new(320.0, 200.0))
+        .unwrap();
+    let card_plain = children(&cx_plain, root_plain)[0];
+    let group_plain = children(&cx_plain, card_plain)[0];
+    assert_eq!(children(&cx_plain, group_plain).len(), 2);
+    let card_box = cx_plain.world().layout_box(card_plain).unwrap();
+    assert!((card_box.height - (28.0 * 2.0 + 2.0 * nana_ui_core::space::XS)).abs() < 0.5);
+}
+
 /// A footer bar: a hairline over its buttons, which stand a button's gap
 /// apart; an expansion body stands its content on the lead it is given.
 #[test]
