@@ -623,6 +623,14 @@ fn a_box_moved_under_a_moved_box_is_culled_where_both_moves_leave_it() {
     // what the two leave it at, less what the root above already moved it.
     // What stands between them is whatever the flow, or a `fixed` box that
     // follows no root, puts there.
+    //
+    // The two `fixed` shapes pass whether or not the walk for the root above
+    // stops at a `fixed` box. That rests on the runtime's contract that a
+    // `fixed` box is measured from the page (`framed` lays them out so): it
+    // is then one of the boxes that follow no root, and every bound under it
+    // is derived again after the shifts. Only for a `fixed` box a producer
+    // measures from its parent does stopping the walk decide the answer,
+    // and no test here builds one.
     for (holder_fixed, inner_fixed) in [(false, false), (true, false), (false, true)] {
         let mut scene = scene_of(nested_tree(0.0, 0.0, holder_fixed, inner_fixed));
         let after = || nested_tree(15.0, 5.0, holder_fixed, inner_fixed);
