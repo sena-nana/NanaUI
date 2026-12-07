@@ -920,7 +920,7 @@ mod tests {
     fn a_rotated_frame_is_compared_with_the_frame_before_it_without_a_copy() {
         let mut buffer = rows(POLICY);
         buffer.pending_mut().extend(numbered(0..10));
-        assert_eq!(send(&mut buffer, Resize::GrowOnly), [0..10 * ROW]);
+        assert_eq!(send(&mut buffer, Resize::GrowOnly), vec![0..10 * ROW]);
         let sent = buffer.pending().as_ptr();
         buffer.rotate_frame();
         assert!(buffer.is_empty());
@@ -934,16 +934,16 @@ mod tests {
         buffer.push([9; 4]);
         buffer.pending_mut().extend(numbered(6..10));
         // The 64-byte block holding row 5.
-        assert_eq!(send(&mut buffer, Resize::GrowOnly), [4 * ROW..8 * ROW]);
+        assert_eq!(send(&mut buffer, Resize::GrowOnly), vec![4 * ROW..8 * ROW]);
 
         // The frame before is the one compared with, not an older one.
         buffer.rotate_frame();
         buffer.pending_mut().extend(numbered(0..10));
-        assert_eq!(send(&mut buffer, Resize::GrowOnly), [4 * ROW..8 * ROW]);
+        assert_eq!(send(&mut buffer, Resize::GrowOnly), vec![4 * ROW..8 * ROW]);
 
         buffer.rotate_frame();
         buffer.pending_mut().extend(numbered(0..40));
-        assert_eq!(send(&mut buffer, Resize::GrowOnly), [0..40 * ROW]);
+        assert_eq!(send(&mut buffer, Resize::GrowOnly), vec![0..40 * ROW]);
         assert_eq!(buffer.backing.replaced, [64]);
     }
 }
