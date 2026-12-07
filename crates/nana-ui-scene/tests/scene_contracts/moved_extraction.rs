@@ -1781,6 +1781,16 @@ fn sticky_page(
     scroll: f32,
     edit: impl Fn(&mut LayoutStyle, usize) + Copy,
 ) -> (RuntimeDocument, impl Fn(usize) -> NodeStyle) {
+    sticky_page_holding(scroll, edit, true)
+}
+
+/// [`sticky_page`], whose sticky box holds a chip or, without `chip`, nothing:
+/// a box that hands nothing down is refreshed for what it draws itself only.
+fn sticky_page_holding(
+    scroll: f32,
+    edit: impl Fn(&mut LayoutStyle, usize) + Copy,
+    chip: bool,
+) -> (RuntimeDocument, impl Fn(usize) -> NodeStyle) {
     use nana_ui_core::{OverflowSpec, PositionSpec};
     let document_id = DocumentId::new(1).unwrap();
     let mut runtime = document();
@@ -1839,6 +1849,9 @@ fn sticky_page(
         (804, 802, chip_style(SemanticColorRole::Danger)),
         (803, 800, filler(600.0)),
     ] {
+        if node == 804 && !chip {
+            continue;
+        }
         queue.create(
             id(node),
             document_id,
@@ -1895,6 +1908,65 @@ fn a_sticky_box_given_another_inset_or_margin_paints_like_a_cold_scene() {
         "the margin did not push the box up, so nothing here reads it"
     );
     write_sticky(&mut runtime, sticky(2), "margin 30");
+}
+
+/// Where the sticky box itself draws.
+fn sticky_top(runtime: &RuntimeDocument) -> f32 {
+    let chrome = nana_ui_scene::PrimitiveId {
+        node: id(802),
+        slot: 0,
+    };
+    let draw = runtime.scene().draw_primitive(chrome).unwrap();
+    drawn(draw.placed_bounds(), draw.transform)[1]
+}
+
+/// A sticky box that holds nothing hands nothing down, so nothing under it
+/// asks for its place again: the margin that stops it is what says its own
+/// place changed.
+#[test]
+fn a_sticky_box_holding_nothing_given_another_margin_paints_like_a_cold_scene() {
+    let (mut runtime, sticky) = sticky_page_holding(
+        200.0,
+        |layout, step| layout.margin_bottom = px([0.0, 12.0, 30.0][step]),
+        false,
+    );
+    let unpushed = sticky_top(&runtime);
+    write_sticky(&mut runtime, sticky(1), "margin 12");
+    assert!(
+        sticky_top(&runtime) < unpushed,
+        "the margin did not push the box up, so nothing here reads it"
+    );
+    write_sticky(&mut runtime, sticky(2), "margin 30");
+    write_sticky(&mut runtime, sticky(0), "margin 0");
+}
+
+/// An inset written by its logical name is not among the physical ones: it
+/// is resolved where the box is placed, and a write of it alone moves the
+/// box and what it holds as a write of `top` does.
+#[test]
+fn a_sticky_box_given_another_logical_inset_paints_like_a_cold_scene() {
+    use nana_ui_core::LogicalEdge;
+    for chip in [true, false] {
+        let (mut runtime, sticky) = sticky_page_holding(
+            60.0,
+            |layout, step| {
+                layout.offset_top = None;
+                layout
+                    .logical_edges
+                    .inset
+                    .set(LogicalEdge::BlockStart, px([0.0, 12.0, 30.0][step]));
+            },
+            chip,
+        );
+        let stuck = sticky_top(&runtime);
+        write_sticky(&mut runtime, sticky(1), "inset-block-start 12");
+        assert!(
+            sticky_top(&runtime) > stuck,
+            "the logical inset did not move the box, so nothing here reads it"
+        );
+        write_sticky(&mut runtime, sticky(2), "inset-block-start 30");
+        write_sticky(&mut runtime, sticky(0), "inset-block-start 0");
+    }
 }
 
 /// A box that becomes sticky is read with the inset it has then, one that
