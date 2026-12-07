@@ -5210,3 +5210,54 @@ fn the_presentation_and_fx_tables_are_replaced_and_written_only_as_frames_need()
         ]
     );
 }
+
+/// A table replaced is an allocation the frame reports and a bind group
+/// rebuilt, each table for itself; a frame that replaces none is neither.
+#[test]
+fn a_replaced_presentation_or_fx_table_is_counted_and_rebound() {
+    let (device, queue) = test_device();
+    let mut pipeline = TextPipeline::new(&device, &queue, wgpu::TextureFormat::Rgba8Unorm);
+    let mut step = |labels, waved| {
+        let before = pipeline.target.gpu.globals_bind_group().cloned();
+        let events = text_table_events(
+            &device,
+            &queue,
+            &mut pipeline,
+            TableFrame {
+                labels,
+                waved,
+                shear: 0.0,
+                wave: 4.0,
+            },
+        );
+        let replaced: Vec<String> = events
+            .into_iter()
+            .filter(|event| event.starts_with("replace"))
+            .collect();
+        (
+            replaced.join("; "),
+            pipeline.target.frame_gpu_allocations,
+            pipeline.target.gpu.globals_bind_group().cloned() != before,
+        )
+    };
+    step(2, 0);
+    assert_eq!(step(2, 0), (String::new(), 0, false));
+    assert_eq!(
+        step(40, 0),
+        (
+            "replace nana-ui.scene.text.presentations 11264".to_owned(),
+            1,
+            true
+        )
+    );
+    assert_eq!(step(40, 0), (String::new(), 0, false));
+    assert_eq!(
+        step(40, 4),
+        (
+            "replace nana-ui.scene.text.glyph-fx 1024".to_owned(),
+            1,
+            true
+        )
+    );
+    assert_eq!(step(40, 4), (String::new(), 0, false));
+}

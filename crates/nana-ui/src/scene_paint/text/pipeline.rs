@@ -1851,6 +1851,12 @@ impl TextTargetGpu {
         self.run_capacity
     }
 
+    /// The bind group naming the three tables, as the last upload left it.
+    #[cfg(test)]
+    pub(super) fn globals_bind_group(&self) -> Option<&wgpu::BindGroup> {
+        self.globals_bind_group.as_ref()
+    }
+
     #[cfg(test)]
     pub(super) fn table_shrink_elapsed(&self) -> u32 {
         self.table_shrink.elapsed()
