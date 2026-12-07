@@ -89,6 +89,9 @@ impl SceneProjectionTables {
     /// The first table in which `self` and `fresh` differ, for
     /// [`UiScene::audit_retained_projection`].
     ///
+    /// Every field is named here, compared or set aside with its reason: a
+    /// table added to the struct and not to this list does not compile.
+    ///
     /// A placed clip chain is read only while its primitive is at the build
     /// the chain was placed for (`live_build`), and a primitive with no chain
     /// has one placed as it is drawn: so the chains held for a build no
@@ -99,73 +102,61 @@ impl SceneProjectionTables {
         fresh: &Self,
         live_build: impl Fn(PrimitiveId) -> Option<u64>,
     ) -> Option<&'static str> {
-        let placed_clips_differ = self.placed_clips.iter().any(|(&id, held)| {
-            live_build(id) == Some(held.0) && fresh.placed_clips.get(&id) != Some(held)
-        });
-        let motion = |tables: &Self| {
-            tables
-                .gpu_motion
-                .iter()
-                .map(|motion| {
+        macro_rules! whole {
+            ($($table:ident),* $(,)?) => {{
+                let Self {
+                    $($table,)*
+                    // The empty chain, the same in every build.
+                    empty_clips: _,
+                    placed_clips,
+                    gpu_motion,
+                } = self;
+                [
+                    $((stringify!($table), *$table != fresh.$table),)*
                     (
-                        motion.transform_id,
-                        motion.node_opacity,
-                        motion.scrim_opacity,
-                        motion.overlay_opacity,
-                    )
-                })
-                .collect::<Vec<_>>()
-        };
-        [
-            ("key", self.key != fresh.key),
-            ("node_index", self.node_index != fresh.node_index),
-            (
-                "placed_origins",
-                self.placed_origins != fresh.placed_origins,
-            ),
-            ("paint_origins", self.paint_origins != fresh.paint_origins),
-            (
-                "draw_parent_states",
-                self.draw_parent_states != fresh.draw_parent_states,
-            ),
-            (
-                "node_world_transforms",
-                self.node_world_transforms != fresh.node_world_transforms,
-            ),
-            (
-                "hanging_transforms",
-                self.hanging_transforms != fresh.hanging_transforms,
-            ),
-            ("placed_clips", placed_clips_differ),
-            (
-                "node_opacity_groups",
-                self.node_opacity_groups != fresh.node_opacity_groups,
-            ),
-            (
-                "inherited_node_opacity_groups",
-                self.inherited_node_opacity_groups != fresh.inherited_node_opacity_groups,
-            ),
-            (
-                "overlay_opacity_groups",
-                self.overlay_opacity_groups != fresh.overlay_opacity_groups,
-            ),
-            (
-                "node_layer_factor",
-                self.node_layer_factor != fresh.node_layer_factor,
-            ),
-            (
-                "node_inherited_layer_factor",
-                self.node_inherited_layer_factor != fresh.node_inherited_layer_factor,
-            ),
-            (
-                "overlay_layer_factor",
-                self.overlay_layer_factor != fresh.overlay_layer_factor,
-            ),
-            (
-                "overlay_inherited_layer_factor",
-                self.overlay_inherited_layer_factor != fresh.overlay_inherited_layer_factor,
-            ),
-            ("gpu_motion", motion(self) != motion(fresh)),
+                        "placed_clips",
+                        placed_clips.iter().any(|(&id, held)| {
+                            live_build(id) == Some(held.0)
+                                && fresh.placed_clips.get(&id) != Some(held)
+                        }),
+                    ),
+                    (
+                        "gpu_motion",
+                        gpu_motion.len() != fresh.gpu_motion.len()
+                            || gpu_motion.iter().zip(&fresh.gpu_motion).any(|(held, fresh)| {
+                                let NodeGpuMotion {
+                                    transform_id,
+                                    node_opacity,
+                                    scrim_opacity,
+                                    overlay_opacity,
+                                } = *held;
+                                (transform_id, node_opacity, scrim_opacity, overlay_opacity)
+                                    != (
+                                        fresh.transform_id,
+                                        fresh.node_opacity,
+                                        fresh.scrim_opacity,
+                                        fresh.overlay_opacity,
+                                    )
+                            }),
+                    ),
+                ]
+            }};
+        }
+        whole![
+            key,
+            node_index,
+            placed_origins,
+            paint_origins,
+            draw_parent_states,
+            node_world_transforms,
+            hanging_transforms,
+            node_opacity_groups,
+            inherited_node_opacity_groups,
+            overlay_opacity_groups,
+            node_layer_factor,
+            node_inherited_layer_factor,
+            overlay_layer_factor,
+            overlay_inherited_layer_factor,
         ]
         .into_iter()
         .find_map(|(table, differs)| differs.then_some(table))
