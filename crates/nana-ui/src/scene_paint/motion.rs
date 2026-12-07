@@ -14,9 +14,9 @@ use nana_ui_scene::UiScene;
 
 use super::{
     buffer_upload::upload_changed,
+    retained_buffer::RetainedBuffer,
     util::{BufferKind, CapacityPolicy, Realloc, Resize, ShadowUniform, Slack},
 };
-use crate::gpu_work::ManagedBuffer;
 
 const DESCRIPTORS: BufferKind = BufferKind::storage(
     "nana-ui.scene.motion.descriptors",
@@ -37,6 +37,9 @@ const _: () = assert!(
     (MOTION_GPU_DESCRIPTOR_SIZE as u64).is_multiple_of(wgpu::COPY_BUFFER_ALIGNMENT)
         && (MOTION_GPU_KEYFRAME_SIZE as u64).is_multiple_of(wgpu::COPY_BUFFER_ALIGNMENT)
 );
+/// One row of a table, as the bytes the scene packs it into.
+type DescriptorRow = [[u8; 4]; MOTION_GPU_DESCRIPTOR_SIZE / 4];
+type KeyframeRow = [[u8; 4]; MOTION_GPU_KEYFRAME_SIZE / 4];
 
 /// Pick a format for the private motion-evaluation target. The target is
 /// never presented, so it may use the best float format exposed by the
@@ -79,8 +82,10 @@ pub(crate) fn eval_format_for_gpu(gpu: &nana_gpu::GpuContext) -> wgpu::TextureFo
 /// The eval pipeline and readback serve only the CPU/GPU parity tests, so
 /// they are dead outside test builds.
 pub(super) struct MotionGpuResources {
-    descriptors: ManagedBuffer,
-    keyframes: ManagedBuffer,
+    /// Each table's rows are the scene's and then zeroes to the buffer's
+    /// capacity, so the whole buffer is what a sync compares and sends.
+    descriptors: RetainedBuffer<DescriptorRow>,
+    keyframes: RetainedBuffer<KeyframeRow>,
     time: ShadowUniform<MOTION_GPU_TIME_SIZE>,
     follows_in_frame: bool,
     ordered_uploads: bool,
@@ -100,10 +105,6 @@ pub(super) struct MotionGpuResources {
     /// portable fallback and Rgba8Unorm is the final safety net.
     #[cfg_attr(not(test), allow(dead_code))]
     eval_format: wgpu::TextureFormat,
-    descriptor_capacity: usize,
-    keyframe_capacity: usize,
-    uploaded_descriptors: Vec<u8>,
-    uploaded_keyframes: Vec<u8>,
     /// Hosts share one painter across windows, and each window document has
     /// its own descriptor store whose epochs count independently.
     last_source: u64,
@@ -128,16 +129,15 @@ impl MotionGpuResources {
         eval_format: wgpu::TextureFormat,
     ) -> Self {
         let bind_layout = layout.clone();
-        let descriptor_capacity = TABLE_CAPACITY.floor;
-        let keyframe_capacity = TABLE_CAPACITY.floor;
-        let descriptors = DESCRIPTORS.create(device, descriptor_capacity);
-        let keyframes = KEYFRAMES.create(device, keyframe_capacity);
+        let descriptors =
+            RetainedBuffer::new(device, DESCRIPTORS, TABLE_CAPACITY, Realloc::Unrecorded);
+        let keyframes = RetainedBuffer::new(device, KEYFRAMES, TABLE_CAPACITY, Realloc::Unrecorded);
         let time = ShadowUniform::new(device, "nana-ui.scene.motion.time");
         let bind_group = motion_bind_group(
             device,
             &bind_layout,
-            &descriptors,
-            &keyframes,
+            descriptors.buffer(),
+            keyframes.buffer(),
             time.buffer(),
         );
         let dummy_bind_group =
@@ -156,10 +156,6 @@ impl MotionGpuResources {
             eval: None,
             policy: policy.cloned(),
             eval_format,
-            descriptor_capacity,
-            keyframe_capacity,
-            uploaded_descriptors: Vec::new(),
-            uploaded_keyframes: Vec::new(),
             last_source: 0,
             last_structure_epoch: u64::MAX,
             last_surface_generation: 0,
@@ -201,8 +197,8 @@ impl MotionGpuResources {
     /// Encoder copies disappear on discard, unlike frame-batch uploads.
     pub(super) fn invalidate_uploads(&mut self) {
         self.uploads_invalidated = true;
-        self.uploaded_descriptors.clear();
-        self.uploaded_keyframes.clear();
+        self.descriptors.invalidate();
+        self.keyframes.invalidate();
         self.time.mark_dirty();
     }
 
@@ -247,42 +243,31 @@ impl MotionGpuResources {
         if lost {
             self.last_surface_generation = surface;
             self.last_structure_epoch = u64::MAX;
-            self.uploaded_descriptors.clear();
-            self.uploaded_keyframes.clear();
+            self.descriptors.invalidate();
+            self.keyframes.invalidate();
         }
         let need_descriptors = lost
             || source != self.last_source
             || epoch != self.last_structure_epoch
             || self.uploads_invalidated
-            || descriptors.len() > self.descriptor_capacity
-            || keyframes.len() > self.keyframe_capacity;
+            || descriptors.len() > self.descriptors.capacity()
+            || keyframes.len() > self.keyframes.capacity();
         if need_descriptors {
             self.ensure_capacity(device, descriptors.len(), keyframes.len(), gpu_work);
-            let desc_bytes = pad_copy(
-                motion_gpu_as_bytes(descriptors),
-                self.descriptor_capacity * MOTION_GPU_DESCRIPTOR_SIZE,
-            );
-            let kf_bytes = pad_copy(
-                motion_gpu_as_bytes(keyframes),
-                self.keyframe_capacity * MOTION_GPU_KEYFRAME_SIZE,
-            );
-            let uploaded = if self.uploaded_descriptors.len() == desc_bytes.len() {
-                upload_changed(&self.uploaded_descriptors, &desc_bytes, |offset, bytes| {
-                    write(&self.descriptors, offset, bytes)
+            fill_table(&mut self.descriptors, motion_gpu_as_bytes(descriptors));
+            fill_table(&mut self.keyframes, motion_gpu_as_bytes(keyframes));
+            // A table that holds nothing (new, replaced, rolled back) is
+            // sent whole, as one write; otherwise the blocks that changed.
+            let uploaded = self.descriptors.upload_with(|rows, held, next| {
+                upload_changed(held, next, |offset, bytes| {
+                    write(rows.buffer(), offset, bytes)
                 })
-            } else {
-                write(&self.descriptors, 0, &desc_bytes);
-                desc_bytes.len()
-            };
-            if self.uploaded_keyframes.len() == kf_bytes.len() {
-                let _ = upload_changed(&self.uploaded_keyframes, &kf_bytes, |offset, bytes| {
-                    write(&self.keyframes, offset, bytes)
-                });
-            } else {
-                write(&self.keyframes, 0, &kf_bytes);
-            }
-            self.uploaded_descriptors = desc_bytes;
-            self.uploaded_keyframes = kf_bytes;
+            });
+            self.keyframes.upload_with(|rows, held, next| {
+                upload_changed(held, next, |offset, bytes| {
+                    write(rows.buffer(), offset, bytes)
+                })
+            });
             self.last_source = source;
             self.last_structure_epoch = epoch;
             self.uploads_invalidated = false;
@@ -376,41 +361,19 @@ impl MotionGpuResources {
         keyframes: usize,
         gpu_work: Option<&crate::gpu_work::GpuWorkSink>,
     ) {
-        let mut grew = false;
-        if let Some(capacity) =
-            TABLE_CAPACITY.plan(self.descriptor_capacity, descriptors, Resize::GrowOnly)
-        {
-            self.descriptor_capacity = capacity;
-            DESCRIPTORS.replace(
-                device,
-                gpu_work,
-                &mut self.descriptors,
-                capacity,
-                Realloc::Unrecorded,
-            );
-            self.uploaded_descriptors.clear();
-            grew = true;
-        }
-        if let Some(capacity) =
-            TABLE_CAPACITY.plan(self.keyframe_capacity, keyframes, Resize::GrowOnly)
-        {
-            self.keyframe_capacity = capacity;
-            KEYFRAMES.replace(
-                device,
-                gpu_work,
-                &mut self.keyframes,
-                capacity,
-                Realloc::Unrecorded,
-            );
-            self.uploaded_keyframes.clear();
-            grew = true;
-        }
+        // Both, whether or not the first grew.
+        let grew = self
+            .descriptors
+            .resize(device, gpu_work, descriptors, Resize::GrowOnly)
+            | self
+                .keyframes
+                .resize(device, gpu_work, keyframes, Resize::GrowOnly);
         if grew {
             self.bind_group = motion_bind_group(
                 device,
                 &self.bind_layout,
-                &self.descriptors,
-                &self.keyframes,
+                self.descriptors.buffer(),
+                self.keyframes.buffer(),
                 self.time.buffer(),
             );
         }
@@ -426,12 +389,14 @@ pub(super) fn pack_motion_snap(pixel_snap: u32, transform_id: u32, opacity_id: u
     (pixel_snap & 1) | ((transform_id & 0x7fff) << 1) | ((opacity_id & 0xffff) << 16)
 }
 
-fn pad_copy(bytes: &[u8], size: usize) -> Vec<u8> {
-    let align = wgpu::COPY_BUFFER_ALIGNMENT as usize;
-    let size = size.max(bytes.len()).div_ceil(align) * align;
-    let mut out = vec![0u8; size];
-    out[..bytes.len()].copy_from_slice(bytes);
-    out
+/// Make `bytes`, then zeroes to the buffer's capacity, the frame's rows of
+/// `table`. The buffer must already have room for them.
+fn fill_table<T: bytemuck::Pod>(table: &mut RetainedBuffer<T>, bytes: &[u8]) {
+    table.begin_frame();
+    let capacity = table.capacity();
+    let rows = table.pending_mut();
+    rows.resize(capacity, T::zeroed());
+    bytemuck::cast_slice_mut::<T, u8>(rows)[..bytes.len()].copy_from_slice(bytes);
 }
 
 #[cfg(test)]
