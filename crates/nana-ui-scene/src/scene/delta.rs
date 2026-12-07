@@ -697,12 +697,14 @@ impl UiScene {
                 .iter()
                 .map(|(&id, &[dx, dy])| {
                     // A fixed box stands where no root above it moves it.
-                    // The index would give the same answer without asking:
-                    // a fixed box is on the page's frame, so it is in
-                    // `unfollowing`, its bounds are derived again rather
-                    // than shifted, and the shift of a subtree leaves fixed
-                    // branches out. The walk stops here so that it does not
-                    // rest on that.
+                    // The index gives the same answer without asking, for a
+                    // box the runtime laid out: a fixed box is measured from
+                    // the page, so it is in `unfollowing`; under a moved
+                    // root it is in `unfollowing_moved`, and every bound
+                    // under it is derived again after the shifts, whatever
+                    // a root below it was shifted by. The walk stops here so
+                    // that a fixed box a producer measures from its parent
+                    // is not shifted with the root above it.
                     let mut cursor = self.nodes.get(&id).and_then(|node| {
                         (!SceneTraits::has(node, SceneTraits::FIXED))
                             .then_some(node.parent)

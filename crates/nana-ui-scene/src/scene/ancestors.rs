@@ -252,19 +252,11 @@ impl UiScene {
                 .filter(|ancestor| SceneTraits::has(ancestor, SceneTraits::FIXED))
         };
         let transform = match fixed_root {
-            Some(root) if visual => {
-                // Whether a fixed node starts its menu's branch depends on
-                // whether it is the menu's trigger content, which its
-                // siblings do not share.
-                node_dependent |= fixed
-                    && node
-                        .and_then(|node| node.parent)
-                        .and_then(|parent| self.nodes.get(&parent))
-                        .is_some_and(|parent| {
-                            SceneTraits::has(parent, SceneTraits::SPLITS_CHILDREN)
-                        });
-                self.hanging_branch_transform_with(root, precomputed)
-            }
+            // Whether a fixed node starts its menu's branch depends on
+            // whether it is the menu's trigger content, which its siblings
+            // do not share. No caller shares a fixed node's state with its
+            // siblings, so the answer is not marked as the node's own.
+            Some(root) if visual => self.hanging_branch_transform_with(root, precomputed),
             _ => AffineTransform::IDENTITY,
         };
         let opacity = if let Some(node) = node {
