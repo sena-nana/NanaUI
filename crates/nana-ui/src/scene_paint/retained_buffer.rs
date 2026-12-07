@@ -13,11 +13,19 @@
 //! [`RetainedBuffer::tick_shrink`] for it; buffers that share one window ask
 //! the one that keeps it, passing whether the others are oversized.
 //!
-//! A family may instead rotate its frames: [`RetainedBuffer::rotate_frame`]
-//! starts a frame by taking the rows of the frame before as what the buffer
-//! holds, exchanging the two copies, and [`RetainedBuffer::send`] writes what
-//! differs without copying the rows it sent. A buffer is driven one way or
-//! the other, never both.
+//! A [`RotatedBuffer`] is the same buffer driven the other way, for rows
+//! that change little from frame to frame: [`RotatedBuffer::rotate_frame`]
+//! starts a frame by taking the rows the frame before sent as what the
+//! buffer holds, exchanging the two copies, and [`RotatedBuffer::send`]
+//! writes what differs without copying the rows it sent. The two are
+//! separate types, so a buffer is driven one way and cannot be driven both.
+//!
+//! How much room the CPU copies give back is not one rule. A replacement in
+//! a frame allowed to shrink lets both copies shrink to the new capacity;
+//! beyond that each family keeps what it did before it moved here: quad
+//! also shrinks the vectors beside its buffers, and its paint intern table,
+//! on a snap; icon shrinks its frame slots when an idle target returns to
+//! its floor; mesh, path, text and motion shrink nothing else.
 //!
 //! Whatever names the buffer itself (a bind group, another target's binding)
 //! remembers the [`RetainedBuffer::generation`] it was built against.
@@ -116,20 +124,6 @@ impl<T: Pod, B> RetainedBuffer<T, B> {
 
     /// Start a frame's rows from nothing. What the buffer holds is kept.
     pub(super) fn begin_frame(&mut self) {
-        self.pending.clear();
-    }
-
-    /// Start a frame's rows from nothing, and take the rows of the frame
-    /// before for what the buffer holds, by exchanging the two instead of
-    /// copying one. For a buffer every frame of which is sent with
-    /// [`Self::send`], never [`Self::upload`]: between a `send` and the next
-    /// `rotate_frame`, what [`Self::uploaded`] says is a frame old.
-    ///
-    /// A frame the family chose not to send still becomes what the next one
-    /// is compared with, so a family may only skip a frame that could not
-    /// cover a row the buffer holds differently.
-    pub(super) fn rotate_frame(&mut self) {
-        std::mem::swap(&mut self.pending, &mut self.uploaded);
         self.pending.clear();
     }
 
@@ -255,17 +249,6 @@ impl<T: Pod, B> RetainedBuffer<T, B> {
         self.uploaded.clone_from(&self.pending);
         wrote
     }
-
-    /// [`Self::upload_with`] without remembering the rows sent: the next
-    /// [`Self::rotate_frame`] does that.
-    pub(super) fn send_with(&self, send: impl FnOnce(&B, &[u8], &[u8]) -> usize) -> usize {
-        debug_assert!(self.pending.len() <= self.capacity);
-        send(
-            &self.backing,
-            bytemuck::cast_slice(&self.uploaded),
-            bytemuck::cast_slice(&self.pending),
-        )
-    }
 }
 
 impl<T: Pod> RetainedBuffer<T> {
@@ -312,13 +295,6 @@ impl<T: Pod> RetainedBuffer<T> {
         })
     }
 
-    /// [`Self::send_with`] through the frame's queue and sink.
-    pub(super) fn send(&self, queue: &wgpu::Queue, work: Option<&GpuWorkSink>) -> usize {
-        self.send_with(|rows, previous, next| {
-            upload_changed_with_work(queue, rows.buffer(), previous, next, work)
-        })
-    }
-
     /// Bring the buffer to the frame's rows: [`Self::resize`] for them under
     /// `resize`, then [`Self::upload`].
     pub(super) fn flush(
@@ -331,6 +307,139 @@ impl<T: Pod> RetainedBuffer<T> {
         let replaced = self.resize(device, work, self.pending.len(), resize);
         let wrote = self.upload(queue, work);
         Flushed { replaced, wrote }
+    }
+}
+
+/// A [`RetainedBuffer`]'s rows driven by rotation: a frame's rows are sent
+/// with [`Self::send`], and the next [`Self::rotate_frame`] takes them as
+/// what the buffer holds by exchanging the two CPU copies, so no frame
+/// copies its rows to remember them.
+///
+/// Only a frame that was sent becomes what the next is compared with. One
+/// that never reached its send (the painter gave up on it) leaves the buffer,
+/// and what is known of it, as the last sent frame left them.
+pub(super) struct RotatedBuffer<T, B = GpuRows> {
+    rows: RetainedBuffer<T, B>,
+    /// The frame's rows are in the buffer, from its first: the next rotation
+    /// may take them for what it holds.
+    sent: bool,
+}
+
+impl<T: Pod, B> RotatedBuffer<T, B> {
+    #[cfg(test)]
+    fn around(backing: B, capacity: usize, policy: CapacityPolicy) -> Self {
+        Self {
+            rows: RetainedBuffer::around(backing, capacity, policy),
+            sent: false,
+        }
+    }
+
+    /// Start a frame's rows from nothing. If the frame before was sent, its
+    /// rows become what the buffer holds; otherwise that stays as it was.
+    pub(super) fn rotate_frame(&mut self) {
+        if std::mem::take(&mut self.sent) {
+            std::mem::swap(&mut self.rows.pending, &mut self.rows.uploaded);
+        }
+        self.rows.pending.clear();
+    }
+
+    /// Append one row and return its index.
+    pub(super) fn push(&mut self, row: T) -> u32 {
+        self.rows.push(row)
+    }
+
+    /// The frame's rows so far.
+    pub(super) fn pending(&self) -> &[T] {
+        self.rows.pending()
+    }
+
+    /// The frame's rows, for a family that appends several at once.
+    pub(super) fn pending_mut(&mut self) -> &mut Vec<T> {
+        self.rows.pending_mut()
+    }
+
+    pub(super) fn len(&self) -> usize {
+        self.rows.len()
+    }
+
+    /// Whether the buffer is past its policy's slack for the frame's rows.
+    pub(super) fn oversized(&self) -> bool {
+        self.rows.oversized()
+    }
+
+    /// Forget what the buffer holds, so the next send writes every row,
+    /// whether this frame's rows were already sent or not.
+    pub(super) fn invalidate(&mut self) {
+        self.rows.invalidate();
+        self.sent = false;
+    }
+
+    /// [`RetainedBuffer::resize_with`].
+    pub(super) fn resize_with(
+        &mut self,
+        needed: usize,
+        resize: Resize,
+        replace: impl FnOnce(&mut B, usize),
+    ) -> bool {
+        self.rows.resize_with(needed, resize, replace)
+    }
+
+    /// Send what differs between the buffer and the frame's rows, as
+    /// [`RetainedBuffer::upload_with`] does, without copying the rows sent:
+    /// the next [`Self::rotate_frame`] takes them over.
+    pub(super) fn send_with(&mut self, send: impl FnOnce(&B, &[u8], &[u8]) -> usize) -> usize {
+        debug_assert!(self.rows.pending.len() <= self.rows.capacity);
+        let wrote = send(
+            &self.rows.backing,
+            bytemuck::cast_slice(&self.rows.uploaded),
+            bytemuck::cast_slice(&self.rows.pending),
+        );
+        self.sent = true;
+        wrote
+    }
+
+    /// Take the frame's rows as sent without a write. Only for rows the
+    /// buffer cannot hold otherwise, such as a leading zero no frame ever
+    /// writes anything else over.
+    pub(super) fn assume_sent(&mut self) {
+        self.sent = true;
+    }
+}
+
+impl<T: Pod> RotatedBuffer<T> {
+    /// A buffer at its policy's floor, holding nothing.
+    pub(super) fn new(
+        device: &wgpu::Device,
+        kind: BufferKind,
+        policy: CapacityPolicy,
+        realloc: Realloc,
+    ) -> Self {
+        Self {
+            rows: RetainedBuffer::new(device, kind, policy, realloc),
+            sent: false,
+        }
+    }
+
+    pub(super) fn buffer(&self) -> &wgpu::Buffer {
+        self.rows.buffer()
+    }
+
+    /// [`RetainedBuffer::resize`].
+    pub(super) fn resize(
+        &mut self,
+        device: &wgpu::Device,
+        work: Option<&GpuWorkSink>,
+        needed: usize,
+        resize: Resize,
+    ) -> bool {
+        self.rows.resize(device, work, needed, resize)
+    }
+
+    /// [`Self::send_with`] through the frame's queue and sink.
+    pub(super) fn send(&mut self, queue: &wgpu::Queue, work: Option<&GpuWorkSink>) -> usize {
+        self.send_with(|rows, previous, next| {
+            upload_changed_with_work(queue, rows.buffer(), previous, next, work)
+        })
     }
 }
 
@@ -883,11 +992,25 @@ mod tests {
         assert!(buffer.uploaded().is_empty());
     }
 
-    /// Resize for the frame's rows and send them through the recorder, as a
-    /// family that rotates its frames does. Returns the writes.
-    fn send(buffer: &mut RetainedBuffer<Row, Recorder>, resize: Resize) -> Vec<Range<usize>> {
+    fn rotated(policy: CapacityPolicy) -> RotatedBuffer<Row, Recorder> {
+        let backing = Recorder {
+            bytes: vec![STALE; policy.floor * ROW],
+            ..Recorder::default()
+        };
+        RotatedBuffer::around(backing, policy.floor, policy)
+    }
+
+    /// Start a frame of `rows`, without sending it.
+    fn rotate_to(buffer: &mut RotatedBuffer<Row, Recorder>, rows: impl Iterator<Item = Row>) {
+        buffer.rotate_frame();
+        buffer.pending_mut().extend(rows);
+    }
+
+    /// Resize for the frame's rows and send them through the recorder.
+    /// Returns the writes.
+    fn send(buffer: &mut RotatedBuffer<Row, Recorder>) -> Vec<Range<usize>> {
         let needed = buffer.len();
-        buffer.resize_with(needed, resize, |recorder, capacity| {
+        buffer.resize_with(needed, Resize::GrowOnly, |recorder, capacity| {
             recorder.bytes = vec![STALE; capacity * ROW];
             recorder.replaced.push(capacity);
         });
@@ -898,7 +1021,7 @@ mod tests {
             })
         });
         let mut writes = Vec::new();
-        let recorder = backing_mut(buffer);
+        let recorder = &mut buffer.rows.backing;
         for (start, bytes) in staged {
             recorder.bytes[start..start + bytes.len()].copy_from_slice(&bytes);
             writes.push(start..start + bytes.len());
@@ -906,44 +1029,107 @@ mod tests {
         assert_eq!(wrote, writes.iter().map(Range::len).sum::<usize>());
         let held = bytemuck::cast_slice::<Row, u8>(buffer.pending());
         assert_eq!(
-            &buffer.backing.bytes[..held.len()],
+            &buffer.rows.backing.bytes[..held.len()],
             held,
             "the buffer holds the frame's rows"
         );
         writes
     }
 
-    /// A family that rotates its frames is compared with the frame before
-    /// by exchanging the two copies, never by copying one; a replaced buffer
-    /// is owed every row whatever that frame held.
+    /// Rows 0..10 with row 5 replaced.
+    fn changed() -> impl Iterator<Item = Row> {
+        numbered(0..5).chain([[9; 4]]).chain(numbered(6..10))
+    }
+
+    /// The 64-byte block holding row 5.
+    const BLOCK: Range<usize> = 4 * ROW..8 * ROW;
+
+    /// A rotated frame is compared with the frame before it by exchanging
+    /// the two copies, never by copying one; a replaced buffer is owed every
+    /// row whatever that frame held.
     #[test]
     fn a_rotated_frame_is_compared_with_the_frame_before_it_without_a_copy() {
-        let mut buffer = rows(POLICY);
-        buffer.pending_mut().extend(numbered(0..10));
-        assert_eq!(send(&mut buffer, Resize::GrowOnly), vec![0..10 * ROW]);
+        let mut buffer = rotated(POLICY);
+        rotate_to(&mut buffer, numbered(0..10));
+        assert_eq!(send(&mut buffer), vec![0..10 * ROW]);
         let sent = buffer.pending().as_ptr();
         buffer.rotate_frame();
-        assert!(buffer.is_empty());
-        assert_eq!(buffer.uploaded().as_ptr(), sent, "exchanged, not copied");
-        assert_eq!(buffer.uploaded(), numbered(0..10).collect::<Vec<_>>());
+        assert_eq!(buffer.len(), 0);
+        assert_eq!(
+            buffer.rows.uploaded().as_ptr(),
+            sent,
+            "exchanged, not copied"
+        );
+        assert_eq!(buffer.rows.uploaded(), numbered(0..10).collect::<Vec<_>>());
 
         buffer.pending_mut().extend(numbered(0..10));
-        assert_eq!(send(&mut buffer, Resize::GrowOnly), []);
-        buffer.rotate_frame();
-        buffer.pending_mut().extend(numbered(0..5));
-        buffer.push([9; 4]);
-        buffer.pending_mut().extend(numbered(6..10));
-        // The 64-byte block holding row 5.
-        assert_eq!(send(&mut buffer, Resize::GrowOnly), vec![4 * ROW..8 * ROW]);
+        assert_eq!(send(&mut buffer), vec![]);
+        rotate_to(&mut buffer, changed());
+        assert_eq!(send(&mut buffer), vec![BLOCK]);
 
         // The frame before is the one compared with, not an older one.
-        buffer.rotate_frame();
-        buffer.pending_mut().extend(numbered(0..10));
-        assert_eq!(send(&mut buffer, Resize::GrowOnly), vec![4 * ROW..8 * ROW]);
+        rotate_to(&mut buffer, numbered(0..10));
+        assert_eq!(send(&mut buffer), vec![BLOCK]);
 
-        buffer.rotate_frame();
-        buffer.pending_mut().extend(numbered(0..40));
-        assert_eq!(send(&mut buffer, Resize::GrowOnly), vec![0..40 * ROW]);
-        assert_eq!(buffer.backing.replaced, [64]);
+        rotate_to(&mut buffer, numbered(0..40));
+        assert_eq!(send(&mut buffer), vec![0..40 * ROW]);
+        assert_eq!(buffer.rows.backing.replaced, [64]);
+    }
+
+    /// A frame that never reached its send put nothing in the buffer: the
+    /// frame after it is compared with the last frame that was sent.
+    #[test]
+    fn a_frame_never_sent_is_not_what_the_next_is_compared_with() {
+        let mut buffer = rotated(POLICY);
+        rotate_to(&mut buffer, numbered(0..10));
+        send(&mut buffer);
+        // Dropped before its send, twice over.
+        rotate_to(&mut buffer, changed());
+        rotate_to(&mut buffer, changed());
+        // The same rows again are still owed the block that changed.
+        rotate_to(&mut buffer, changed());
+        assert_eq!(send(&mut buffer), vec![BLOCK]);
+        // And the rows the buffer really holds are owed nothing.
+        rotate_to(&mut buffer, numbered(0..3));
+        rotate_to(&mut buffer, changed());
+        assert_eq!(send(&mut buffer), vec![]);
+    }
+
+    /// Unlike a frame dropped, a frame taken as sent without a write is what
+    /// the next is compared with.
+    #[test]
+    fn a_frame_assumed_sent_is_what_the_next_is_compared_with() {
+        let mut buffer = rotated(POLICY);
+        rotate_to(&mut buffer, numbered(0..10));
+        send(&mut buffer);
+        rotate_to(&mut buffer, numbered(0..1));
+        buffer.assume_sent();
+        rotate_to(&mut buffer, numbered(0..10));
+        // The one row assumed does not cover a block, so every row is owed;
+        // compared with the frame sent before it, none would be.
+        assert_eq!(send(&mut buffer), vec![0..10 * ROW]);
+    }
+
+    /// Invalidating forgets what the buffer holds whether the frame's rows
+    /// were already sent or not: the next send writes every row, and a
+    /// rotation in between does not bring them back.
+    #[test]
+    fn invalidating_a_rotated_buffer_makes_the_next_send_write_every_row() {
+        // After the frame's send, as a rollback of that frame is.
+        let mut buffer = rotated(POLICY);
+        rotate_to(&mut buffer, numbered(0..10));
+        send(&mut buffer);
+        buffer.invalidate();
+        rotate_to(&mut buffer, numbered(0..10));
+        assert_eq!(send(&mut buffer), vec![0..10 * ROW]);
+        rotate_to(&mut buffer, numbered(0..10));
+        assert_eq!(send(&mut buffer), vec![]);
+
+        // Before it, in the same frame.
+        rotate_to(&mut buffer, numbered(0..10));
+        buffer.invalidate();
+        assert_eq!(send(&mut buffer), vec![0..10 * ROW]);
+        rotate_to(&mut buffer, numbered(0..10));
+        assert_eq!(send(&mut buffer), vec![]);
     }
 }

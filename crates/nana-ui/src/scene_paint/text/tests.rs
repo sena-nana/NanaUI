@@ -5012,19 +5012,9 @@ struct TableFrame {
     wave: f32,
 }
 
-/// Prepare, flush and upload `frame` through a sink; returns what the sink
-/// was asked to do to the target's buffers, in order. A write names its
-/// buffer by usage and byte size: the replacements say which label each size
-/// is, and the run table is the storage buffer that starts 3072 bytes long,
-/// the presentation table 1408, the fx table 256.
-fn text_table_events(
-    device: &wgpu::Device,
-    queue: &wgpu::Queue,
-    pipeline: &mut TextPipeline,
-    frame: TableFrame,
-) -> Vec<String> {
-    use crate::gpu_work::{BufferEvent, GpuWorkSink};
-
+/// Begin a frame and prepare `frame`'s labels in it, as far as a frame gets
+/// before it is uploaded.
+fn prepare_table_frame(device: &wgpu::Device, pipeline: &mut TextPipeline, frame: TableFrame) {
     let waved = presentation(
         vec![nana_ui_core::GlyphEffect::wave(frame.wave)],
         vec![0; 1],
@@ -5076,6 +5066,22 @@ fn text_table_events(
     }
     pipeline.set_glyph_presentation(None);
     pipeline.flush_runs();
+}
+
+/// Prepare, flush and upload `frame` through a sink; returns what the sink
+/// was asked to do to the target's buffers, in order. A write names its
+/// buffer by usage and byte size: the replacements say which label each size
+/// is, and the run table is the storage buffer that starts 3072 bytes long,
+/// the presentation table 1408, the fx table 256.
+fn text_table_events(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    pipeline: &mut TextPipeline,
+    frame: TableFrame,
+) -> Vec<String> {
+    use crate::gpu_work::{BufferEvent, GpuWorkSink};
+
+    prepare_table_frame(device, pipeline, frame);
     let work = GpuWorkSink::new();
     pipeline.upload(device, queue, Some(&work));
     work.buffer_events()
@@ -5260,4 +5266,56 @@ fn a_replaced_presentation_or_fx_table_is_counted_and_rebound() {
         )
     );
     assert_eq!(step(40, 4), (String::new(), 0, false));
+}
+
+/// A frame that was built and never uploaded (the painter returned an error
+/// before it got there) left nothing on the GPU, so the frame after it is
+/// compared with the last one that was sent, not with it.
+#[test]
+fn a_frame_never_uploaded_is_not_what_the_next_one_is_compared_with() {
+    let (device, queue) = test_device();
+    let mut pipeline = TextPipeline::new(&device, &queue, wgpu::TextureFormat::Rgba8Unorm);
+    let frame = |shear, wave| TableFrame {
+        labels: 2,
+        waved: 2,
+        shear,
+        wave,
+    };
+    let tables = |events: Vec<String>| -> Vec<String> {
+        events
+            .into_iter()
+            .filter(|event| event.contains("/1408 ") || event.contains("/512 "))
+            .collect()
+    };
+    text_table_events(&device, &queue, &mut pipeline, frame(0.0, 4.0));
+    assert_eq!(
+        tables(text_table_events(
+            &device,
+            &queue,
+            &mut pipeline,
+            frame(0.0, 4.0)
+        )),
+        [""; 0]
+    );
+    // Sheared and waved harder, but the frame is dropped before its upload.
+    prepare_table_frame(&device, &mut pipeline, frame(0.5, 5.0));
+    // The same frame again owes both tables what the dropped one changed.
+    assert_eq!(
+        tables(text_table_events(
+            &device,
+            &queue,
+            &mut pipeline,
+            frame(0.5, 5.0)
+        )),
+        ["write storage/1408 0+64", "write storage/512 128+192"]
+    );
+    assert_eq!(
+        tables(text_table_events(
+            &device,
+            &queue,
+            &mut pipeline,
+            frame(0.5, 5.0)
+        )),
+        [""; 0]
+    );
 }

@@ -36,7 +36,7 @@ use super::atlas::GlyphAtlasManager;
 use super::gamma::TextContrast;
 use crate::scene_paint::clip;
 use crate::scene_paint::color::orthographic;
-use crate::scene_paint::retained_buffer::RetainedBuffer;
+use crate::scene_paint::retained_buffer::RotatedBuffer;
 use crate::scene_paint::util::{
     BufferKind, CapacityPolicy, IdleDecay, Realloc, Resize, ShadowUniform, Slack,
 };
@@ -651,13 +651,13 @@ pub(super) struct TextTargetGpu {
     runs: ManagedBuffer,
     run_capacity: usize,
     /// One row per distinct run presentation. A frame's rows are rotated in,
-    /// see [`RetainedBuffer::rotate_frame`]; the three tables' shrink window
+    /// see [`RotatedBuffer::rotate_frame`]; the three tables' shrink window
     /// is `table_shrink`.
-    pub(super) presentations: RetainedBuffer<TextPresentationGpu>,
+    pub(super) presentations: RotatedBuffer<TextPresentationGpu>,
     /// The per-glyph presentation table, in words, word 0 reserved so an
     /// offset of zero means none.
     /// Rotated like `presentations`.
-    pub(super) fx: RetainedBuffer<u32>,
+    pub(super) fx: RotatedBuffer<u32>,
     motion_seen: Option<MotionClock>,
     last_globals: Option<Globals>,
     globals: ShadowUniform<{ std::mem::size_of::<Globals>() }>,
@@ -1306,6 +1306,8 @@ fn shade(input:VsOut)->TextShade {
         // The leading zero alone is what a new buffer already holds.
         if words > 1 {
             bytes.presentation += target.fx.send(queue, work);
+        } else {
+            target.fx.assume_sent();
         }
         if rebind {
             target.globals_bind_group = Some(target.bind(device, &self.globals_layout));
@@ -1780,7 +1782,7 @@ impl TextTargetGpu {
     }
 
     fn new(device: &wgpu::Device, globals_layout: &wgpu::BindGroupLayout) -> Self {
-        let mut fx = RetainedBuffer::new(device, FX, FX_CAPACITY, Realloc::Unrecorded);
+        let mut fx = RotatedBuffer::new(device, FX, FX_CAPACITY, Realloc::Unrecorded);
         fx.push(0);
         let globals = ShadowUniform::new(device, "nana-ui.scene.text.globals");
         let mut target = Self {
@@ -1793,7 +1795,7 @@ impl TextTargetGpu {
             staging_cursor: 0,
             runs: RUNS.create(device, INITIAL_RUNS),
             run_capacity: INITIAL_RUNS,
-            presentations: RetainedBuffer::new(
+            presentations: RotatedBuffer::new(
                 device,
                 PRESENTATIONS,
                 PRESENTATION_CAPACITY,
