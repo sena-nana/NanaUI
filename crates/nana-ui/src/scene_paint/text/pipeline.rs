@@ -36,6 +36,7 @@ use super::atlas::GlyphAtlasManager;
 use super::gamma::TextContrast;
 use crate::scene_paint::clip;
 use crate::scene_paint::color::orthographic;
+use crate::scene_paint::retained_buffer::RetainedBuffer;
 use crate::scene_paint::util::{
     BufferKind, CapacityPolicy, IdleDecay, Realloc, Resize, ShadowUniform, Slack,
 };
@@ -649,11 +650,14 @@ pub(super) struct TextTargetGpu {
     staging_cursor: u64,
     runs: ManagedBuffer,
     run_capacity: usize,
-    presentations: ManagedBuffer,
-    presentation_capacity: usize,
-    /// The per-glyph presentation table, in words.
-    fx: ManagedBuffer,
-    fx_capacity: usize,
+    /// One row per distinct run presentation. A frame's rows are rotated in,
+    /// see [`RetainedBuffer::rotate_frame`]; the three tables' shrink window
+    /// is `table_shrink`.
+    pub(super) presentations: RetainedBuffer<TextPresentationGpu>,
+    /// The per-glyph presentation table, in words, word 0 reserved so an
+    /// offset of zero means none.
+    /// Rotated like `presentations`.
+    pub(super) fx: RetainedBuffer<u32>,
     motion_seen: Option<MotionClock>,
     last_globals: Option<Globals>,
     globals: ShadowUniform<{ std::mem::size_of::<Globals>() }>,
@@ -1255,9 +1259,8 @@ fn shade(input:VsOut)->TextShade {
         // shrunk, so every row of it is owed.
         let shrink_tables = target.table_shrink.tick_while(
             RUN_CAPACITY.oversized(target.run_capacity, frame.runs.len())
-                || PRESENTATION_CAPACITY
-                    .oversized(target.presentation_capacity, frame.presentations.len())
-                || FX_CAPACITY.oversized(target.fx_capacity, frame.fx.len()),
+                || target.presentations.oversized()
+                || target.fx.oversized(),
         );
         let resize = Resize::shrink_oversized_if(shrink_tables);
         let mut runs_replaced = false;
@@ -1287,45 +1290,22 @@ fn shade(input:VsOut)->TextShade {
                 }
             }
         }
-        let mut presentations_replaced = false;
-        if let Some(capacity) = PRESENTATION_CAPACITY.plan(
-            target.presentation_capacity,
-            frame.presentations.len(),
-            resize,
-        ) {
-            target.replace_presentations_buffer(device, capacity, work);
-            presentations_replaced = true;
+        // Rows the frame before did not have, or had otherwise; with no row
+        // there is nothing to send.
+        let rows = target.presentations.len();
+        if target.presentations.resize(device, work, rows, resize) {
+            target.allocations += 1;
             rebind = true;
         }
-        if !frame.presentations.is_empty() {
-            let previous: &[TextPresentationGpu] = if presentations_replaced {
-                &[]
-            } else {
-                frame.uploaded_presentations
-            };
-            bytes.presentation += crate::scene_paint::buffer_upload::upload_changed_with_work(
-                queue,
-                &target.presentations,
-                bytemuck::cast_slice(previous),
-                bytemuck::cast_slice(frame.presentations),
-                work,
-            );
-        }
-        let mut fx_replaced = false;
-        if let Some(capacity) = FX_CAPACITY.plan(target.fx_capacity, frame.fx.len(), resize) {
-            target.replace_fx_buffer(device, capacity, work);
-            fx_replaced = true;
+        bytes.presentation += target.presentations.send(queue, work);
+        let words = target.fx.len();
+        if target.fx.resize(device, work, words, resize) {
+            target.allocations += 1;
             rebind = true;
         }
-        if frame.fx.len() > 1 {
-            let previous: &[u32] = if fx_replaced { &[] } else { frame.uploaded_fx };
-            bytes.presentation += crate::scene_paint::buffer_upload::upload_changed_with_work(
-                queue,
-                &target.fx,
-                bytemuck::cast_slice(previous),
-                bytemuck::cast_slice(frame.fx),
-                work,
-            );
+        // The leading zero alone is what a new buffer already holds.
+        if words > 1 {
+            bytes.presentation += target.fx.send(queue, work);
         }
         if rebind {
             target.globals_bind_group = Some(target.bind(device, &self.globals_layout));
@@ -1440,11 +1420,7 @@ pub(super) struct FrameUpload<'a> {
     pub runs: &'a [TextRunGpu],
     /// Rows that changed, as one span.
     pub run_dirty: Option<Range<u32>>,
-    pub presentations: &'a [TextPresentationGpu],
-    pub uploaded_presentations: &'a [TextPresentationGpu],
     /// The per-glyph presentation table this frame, word 0 reserved.
-    pub fx: &'a [u32],
-    pub uploaded_fx: &'a [u32],
     /// The scene's corner curve exponent, for rounded clips.
     pub corner_exponent: f32,
 }
@@ -1803,35 +1779,9 @@ impl TextTargetGpu {
         self.allocations += 1;
     }
 
-    fn replace_presentations_buffer(
-        &mut self,
-        device: &wgpu::Device,
-        capacity: usize,
-        work: Option<&GpuWorkSink>,
-    ) {
-        self.presentation_capacity = capacity;
-        PRESENTATIONS.replace(
-            device,
-            work,
-            &mut self.presentations,
-            capacity,
-            Realloc::Unrecorded,
-        );
-        self.allocations += 1;
-    }
-
-    fn replace_fx_buffer(
-        &mut self,
-        device: &wgpu::Device,
-        capacity: usize,
-        work: Option<&GpuWorkSink>,
-    ) {
-        self.fx_capacity = capacity;
-        FX.replace(device, work, &mut self.fx, capacity, Realloc::Unrecorded);
-        self.allocations += 1;
-    }
-
     fn new(device: &wgpu::Device, globals_layout: &wgpu::BindGroupLayout) -> Self {
+        let mut fx = RetainedBuffer::new(device, FX, FX_CAPACITY, Realloc::Unrecorded);
+        fx.push(0);
         let globals = ShadowUniform::new(device, "nana-ui.scene.text.globals");
         let mut target = Self {
             instances: INSTANCES.create(device, INITIAL_INSTANCES),
@@ -1843,10 +1793,13 @@ impl TextTargetGpu {
             staging_cursor: 0,
             runs: RUNS.create(device, INITIAL_RUNS),
             run_capacity: INITIAL_RUNS,
-            presentations: PRESENTATIONS.create(device, INITIAL_PRESENTATIONS),
-            presentation_capacity: INITIAL_PRESENTATIONS,
-            fx: FX.create(device, INITIAL_FX_WORDS),
-            fx_capacity: INITIAL_FX_WORDS,
+            presentations: RetainedBuffer::new(
+                device,
+                PRESENTATIONS,
+                PRESENTATION_CAPACITY,
+                Realloc::Unrecorded,
+            ),
+            fx,
             motion_seen: None,
             last_globals: None,
             // Replaced below, once the buffers the real layout needs exist.
@@ -1879,7 +1832,7 @@ impl TextTargetGpu {
                 },
                 wgpu::BindGroupEntry {
                     binding: 2,
-                    resource: self.presentations.as_entire_binding(),
+                    resource: self.presentations.buffer().as_entire_binding(),
                 },
                 wgpu::BindGroupEntry {
                     binding: 3,
@@ -1887,7 +1840,7 @@ impl TextTargetGpu {
                 },
                 wgpu::BindGroupEntry {
                     binding: 4,
-                    resource: self.fx.as_entire_binding(),
+                    resource: self.fx.buffer().as_entire_binding(),
                 },
             ],
         })

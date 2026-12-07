@@ -231,12 +231,6 @@ pub(super) struct TextPipelineTarget {
     /// and far cheaper than comparing the whole table.
     run_dirty: Option<Range<u32>>,
     run_slots: RunSlots,
-    presentations: Vec<TextPresentationGpu>,
-    uploaded_presentations: Vec<TextPresentationGpu>,
-    /// This frame's per-glyph presentation table, word 0 reserved so an
-    /// offset of zero means none; and what the GPU holds.
-    fx: Vec<u32>,
-    uploaded_fx: Vec<u32>,
     presentation_index: HashMap<[u32; 44], u32>,
     /// The presentation the label before this one asked for, by the values it
     /// was derived from. See [`TextPipeline::presentation_index`].
@@ -333,10 +327,6 @@ impl TextPipelineTarget {
             run_table: Vec::new(),
             run_dirty: None,
             run_slots: RunSlots::default(),
-            presentations: Vec::new(),
-            uploaded_presentations: Vec::new(),
-            fx: vec![0],
-            uploaded_fx: Vec::new(),
             presentation_index: HashMap::new(),
             last_presentation: None,
             arena: SlotArena::default(),
@@ -823,14 +813,9 @@ impl TextPipeline {
         target.segments.clear();
         // What the GPU holds is last frame's table, so it becomes the
         // comparison baseline by swapping rather than by copying.
-        std::mem::swap(
-            &mut target.presentations,
-            &mut target.uploaded_presentations,
-        );
-        target.presentations.clear();
-        std::mem::swap(&mut target.fx, &mut target.uploaded_fx);
-        target.fx.clear();
-        target.fx.push(0);
+        target.gpu.presentations.rotate_frame();
+        target.gpu.fx.rotate_frame();
+        target.gpu.fx.push(0);
         target.presentation_index.clear();
         target.last_presentation = None;
         target.writes.clear();
@@ -1432,7 +1417,7 @@ impl TextPipeline {
                     bounds.height.min(clip.height),
                 ));
             }
-            pack_glyph_fx(&mut target.fx, &presentation)
+            pack_glyph_fx(target.gpu.fx.pending_mut(), &presentation)
         });
         run.presentation = RunPresentation {
             origin: whole,
@@ -1499,10 +1484,10 @@ impl TextPipeline {
             motion_origin,
         );
         let bits = row.to_bits();
-        if let Some(last) = target.presentations.last()
+        if let Some(last) = target.gpu.presentations.pending().last()
             && *last == row
         {
-            let index = (target.presentations.len() - 1) as u32;
+            let index = (target.gpu.presentations.len() - 1) as u32;
             target.last_presentation = Some((inputs, index));
             return index;
         }
@@ -1511,8 +1496,7 @@ impl TextPipeline {
             target.last_presentation = Some((inputs, index));
             return index;
         }
-        let index = target.presentations.len() as u32;
-        target.presentations.push(row);
+        let index = target.gpu.presentations.push(row);
         target.presentation_index.insert(bits, index);
         target.last_presentation = Some((inputs, index));
         index
@@ -2467,10 +2451,6 @@ impl TextPipeline {
                 index_staging: &target.index_staging,
                 runs: &target.run_table,
                 run_dirty: target.run_dirty.clone(),
-                presentations: &target.presentations,
-                uploaded_presentations: &target.uploaded_presentations,
-                fx: &target.fx,
-                uploaded_fx: &target.uploaded_fx,
                 corner_exponent: target.corner_exponent,
             },
             work,
