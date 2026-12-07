@@ -1,5 +1,4 @@
 use std::collections::{HashMap, HashSet};
-use std::sync::atomic::{AtomicU64, Ordering};
 
 use bytemuck::{Pod, Zeroable};
 use nana_gpu::{__framework, LogicalBinding, LogicalBindingType, ResourceTable, ShaderStage};
@@ -13,10 +12,11 @@ use nana_ui_scene::QuadSurfacePaint;
 use super::{
     clip::LogicalRect,
     color::{orthographic, pack_linear, pack_paint_color},
+    retained_buffer::RetainedBuffer,
     url_texture_cache::{Demand, LayerDemand, UrlTextureCache, cache_key},
-    util::{BufferKind, CapacityPolicy, IdleDecay, Realloc, Resize, ShadowUniform, Slack},
+    util::{BufferKind, CapacityPolicy, Realloc, Resize, ShadowUniform, Slack},
 };
-use crate::{PhysicalRect, gpu_work::ManagedBuffer};
+use crate::PhysicalRect;
 
 /// The quad program, joined from its files.
 #[cfg(any(test, feature = "runtime-wgsl"))]
@@ -472,28 +472,22 @@ impl QuadPipeline {
 
     pub(super) fn new_target(&self, device: &wgpu::Device) -> QuadPipelineTarget {
         let uniforms = ShadowUniform::new(device, "nana.target.quad.uniforms");
-        let paint_buffer = PAINT.create(device, INITIAL_PAINT_CAPACITY);
-        let instances = INSTANCES.create(device, INITIAL_INSTANCES);
+        let paint = RetainedBuffer::new(device, PAINT, PAINT_CAPACITY, Realloc::Recorded);
+        let instances =
+            RetainedBuffer::new(device, INSTANCES, INSTANCE_CAPACITY, Realloc::Recorded);
         let fallback_bind_group = Some(self.create_url_bind_group_with(
             device,
             uniforms.buffer(),
-            &paint_buffer,
+            paint.buffer(),
             &self.url_view,
             &self.url_sampler,
         ));
         QuadPipelineTarget {
             uniforms,
-            paint_buffer,
-            paint_buffer_epoch: NEXT_QUAD_PAINT_EPOCH.fetch_add(1, Ordering::Relaxed),
-            paint_capacity: INITIAL_PAINT_CAPACITY,
+            paint,
             fallback_bind_group,
             url_bind_groups: HashMap::new(),
             instances,
-            instance_capacity: INITIAL_INSTANCES,
-            pending: Vec::new(),
-            uploaded: Vec::new(),
-            pending_paint: Vec::new(),
-            uploaded_paint: Vec::new(),
             paint_intern: HashMap::new(),
             pending_urls: Vec::new(),
             pending_materials: Vec::new(),
@@ -503,7 +497,6 @@ impl QuadPipeline {
             filter_room: true,
             grid_scale: 1.0,
             corner_exponent: 2.0,
-            shrink: IdleDecay::default(),
         }
     }
 
@@ -660,7 +653,7 @@ impl QuadPipeline {
         };
         let snap =
             super::motion::pack_motion_snap(pixel_snap, target.motion_ids.0, target.motion_ids.1);
-        let index = target.pending.len() as u32;
+        let index = target.instances.len() as u32;
         let shadows = collect_shadows(shadow, surface);
         let split_shadows = shadows.len() > 1 || shadows.iter().any(|layer| layer.inset);
         let outsets = shadows
@@ -735,7 +728,7 @@ impl QuadPipeline {
                 );
             }
         }
-        let material_index = target.pending.len();
+        let material_index = target.instances.len();
         let masked = !surface.presentation_masks.is_empty();
         let first = surface
             .presentation_masks
@@ -1018,7 +1011,7 @@ impl QuadPipeline {
         }
         target
             .pending_materials
-            .resize(target.pending.len(), (0, 0, false));
+            .resize(target.instances.len(), (0, 0, false));
         target.last_surface_paint_index = target.paint_index_of(material_index as u32);
         if masked {
             target.pending_materials[material_index..].fill(pair);
@@ -1052,52 +1045,25 @@ impl QuadPipeline {
         target
             .uniforms
             .write_if_changed(queue, gpu_work, uniform_bytes);
-        if target.pending.is_empty() {
+        // The instance buffer keeps the shrink window the two share.
+        if target.instances.is_empty() {
             // A target drawing no quad is fitted as one needing no row of
             // either buffer, whatever paint rows are still pending.
-            if target.shrink.tick_while(
-                INSTANCE_CAPACITY.above_floor(target.instance_capacity)
-                    || PAINT_CAPACITY.above_floor(target.paint_capacity),
-            ) {
-                target.snap_buffers(device, 0, 0, gpu_work);
+            if target.instances.tick_idle(target.paint.above_floor()) {
+                target.resize_buffers(device, 0, 0, Resize::SnapToFit, gpu_work);
                 self.rebuild_url_bind_groups(target, device, url_cache);
             }
             return;
         }
-        let (instances, paint) = (target.pending.len(), target.pending_paint.len());
-        if target.shrink.tick_while(
-            INSTANCE_CAPACITY.oversized(target.instance_capacity, instances)
-                || PAINT_CAPACITY.oversized(target.paint_capacity, paint),
-        ) {
-            target.snap_buffers(device, instances, paint, gpu_work);
+        let (instances, paint) = (target.instances.len(), target.paint.len());
+        let resize = if target.instances.tick_shrink(target.paint.oversized()) {
+            Resize::SnapToFit
         } else {
-            if let Some(capacity) =
-                INSTANCE_CAPACITY.plan(target.instance_capacity, instances, Resize::GrowOnly)
-            {
-                target.replace_instance_buffer(device, capacity, gpu_work);
-            }
-            if let Some(capacity) =
-                PAINT_CAPACITY.plan(target.paint_capacity, paint, Resize::GrowOnly)
-            {
-                target.replace_paint_buffer(device, capacity, gpu_work);
-            }
-        }
-        super::buffer_upload::upload_changed_with_work(
-            queue,
-            &target.instances,
-            bytemuck::cast_slice(&target.uploaded),
-            bytemuck::cast_slice(&target.pending),
-            gpu_work,
-        );
-        super::buffer_upload::upload_changed_with_work(
-            queue,
-            &target.paint_buffer,
-            bytemuck::cast_slice(&target.uploaded_paint),
-            bytemuck::cast_slice(&target.pending_paint),
-            gpu_work,
-        );
-        target.uploaded.clone_from(&target.pending);
-        target.uploaded_paint.clone_from(&target.pending_paint);
+            Resize::GrowOnly
+        };
+        target.resize_buffers(device, instances, paint, resize, gpu_work);
+        target.instances.upload(queue, gpu_work);
+        target.paint.upload(queue, gpu_work);
         self.rebuild_url_bind_groups(target, device, url_cache);
         if let Some(work) = gpu_work {
             work.record_batch_rebuild();
@@ -1144,7 +1110,7 @@ impl QuadPipeline {
         self.create_url_bind_group_with(
             device,
             target.uniforms.buffer(),
-            &target.paint_buffer,
+            target.paint.buffer(),
             url_view,
             sampler,
         )
@@ -1195,7 +1161,7 @@ impl QuadPipeline {
             return;
         }
         pass.set_pipeline(&self.pipeline);
-        pass.set_vertex_buffer(0, target.instances.slice(..));
+        pass.set_vertex_buffer(0, target.instances.buffer().slice(..));
         pass.set_bind_group(1, motion, &[]);
         pass.set_scissor_rect(scissor.x, scissor.y, scissor.width, scissor.height);
         let start = range.start as usize;
@@ -1250,7 +1216,7 @@ impl QuadPipeline {
             ) {
                 // The batch's area in device pixels, at most its scissor.
                 let scale = f64::from(target.grid_scale);
-                let area: f64 = target.pending[batch_start..index]
+                let area: f64 = target.instances.pending()[batch_start..index]
                     .iter()
                     .map(|q| f64::from(q.size[0]) * f64::from(q.size[1]) * scale * scale)
                     .sum();
@@ -1424,10 +1390,10 @@ fn push_solid_instance(
     let paint_index = if is_plain {
         0
     } else {
-        intern_paint(&mut target.pending_paint, &mut target.paint_intern, paint)
+        intern_paint(target.paint.pending_mut(), &mut target.paint_intern, paint)
     };
     target.pending_urls.push(paint_url);
-    target.pending.push(SolidInstance {
+    target.instances.push(SolidInstance {
         color: pack_color(background, opacity),
         position,
         size,
@@ -2329,8 +2295,8 @@ fn stable_frames_reuse_bind_groups_and_storage_growth_rebinds() {
     let initial = target.fallback_bind_group.as_ref().unwrap().clone();
     for _ in 0..3 {
         target.begin_frame(1.0);
-        target.pending.push(SolidInstance::zeroed());
-        target.pending_paint.push(QuadPaintData::zeroed());
+        target.instances.push(SolidInstance::zeroed());
+        target.paint.push(QuadPaintData::zeroed());
         target.pending_urls.push(None);
         pipeline.upload(
             &mut target,
@@ -2344,9 +2310,15 @@ fn stable_frames_reuse_bind_groups_and_storage_growth_rebinds() {
         assert_eq!(target.fallback_bind_group.as_ref(), Some(&initial));
     }
     target.begin_frame(1.0);
-    let count = target.paint_capacity + 1;
-    target.pending.resize(count, SolidInstance::zeroed());
-    target.pending_paint.resize(count, QuadPaintData::zeroed());
+    let count = target.paint.capacity() + 1;
+    target
+        .instances
+        .pending_mut()
+        .resize(count, SolidInstance::zeroed());
+    target
+        .paint
+        .pending_mut()
+        .resize(count, QuadPaintData::zeroed());
     target.pending_urls.resize(count, None);
     pipeline.upload(
         &mut target,
@@ -2665,7 +2637,7 @@ fn plain_rounded_uniform_border_and_outer_shadow_quads_share_slot_zero() {
     let mut pipeline = QuadPipeline::new(&device, wgpu::TextureFormat::Rgba8Unorm);
     let mut target = pipeline.new_target(&device);
     let mut url_cache = UrlTextureCache::default();
-    assert_eq!(target.paint_capacity, INITIAL_PAINT_CAPACITY);
+    assert_eq!(target.paint.capacity(), INITIAL_PAINT_CAPACITY);
 
     target.begin_frame(1.0);
     for i in 0..1000u32 {
@@ -2714,7 +2686,7 @@ fn plain_rounded_uniform_border_and_outer_shadow_quads_share_slot_zero() {
         assert_eq!(target.paint_index_of(idx), 0);
     }
     assert_eq!(target.pending_len(), 1000);
-    assert_eq!(target.pending_paint.len(), 1);
+    assert_eq!(target.paint.len(), 1);
     pipeline.upload(
         &mut target,
         &device,
@@ -2724,7 +2696,7 @@ fn plain_rounded_uniform_border_and_outer_shadow_quads_share_slot_zero() {
         1.0,
         None,
     );
-    assert_eq!(target.paint_capacity, INITIAL_PAINT_CAPACITY);
+    assert_eq!(target.paint.capacity(), INITIAL_PAINT_CAPACITY);
 }
 
 #[cfg(test)]
@@ -2794,7 +2766,7 @@ fn identical_extended_quads_intern_and_materials_never_use_slot_zero() {
             .unwrap();
         assert_eq!(target.paint_index_of(idx), 1);
     }
-    assert_eq!(target.pending_paint.len(), 2);
+    assert_eq!(target.paint.len(), 2);
 
     let dashed_surface = QuadSurfacePaint {
         border_styles: [1, 1, 1, 1],
@@ -2823,7 +2795,7 @@ fn identical_extended_quads_intern_and_materials_never_use_slot_zero() {
             .unwrap();
         assert_eq!(target.paint_index_of(idx), 2);
     }
-    assert_eq!(target.pending_paint.len(), 3);
+    assert_eq!(target.paint.len(), 3);
 
     // Per-side border colors, outline, and motion opacity must allocate non-zero slots.
     let per_side_surface = QuadSurfacePaint {
@@ -2909,7 +2881,7 @@ fn identical_extended_quads_intern_and_materials_never_use_slot_zero() {
     target.set_motion((0, 0), [0.0, 0.0]);
     let opacity_paint = target.paint_index_of(opacity_idx);
     assert_ne!(opacity_paint, 0);
-    assert_eq!(target.pending_paint[opacity_paint as usize]._pad_tail1, 7);
+    assert_eq!(target.paint.pending()[opacity_paint as usize]._pad_tail1, 7);
 
     // Custom background_material, border_material, and presentation_masks must never use slot 0.
     let mat = MaterialRef::new(MaterialProgram::new(
@@ -3022,11 +2994,11 @@ fn identical_extended_quads_intern_and_materials_never_use_slot_zero() {
     assert_ne!(masked_paint, 0);
     assert_eq!(target.paint_index_of(masked_b), masked_paint);
     assert_eq!(
-        target.pending_paint[masked_paint as usize].presentation0,
+        target.paint.pending()[masked_paint as usize].presentation0,
         [0.4, 1.0, 0.0, 0.0]
     );
     assert_eq!(
-        target.pending_paint[masked_paint as usize].target0,
+        target.paint.pending()[masked_paint as usize].target0,
         [4.0, 4.0, 40.0, 24.0]
     );
 }
@@ -3091,9 +3063,10 @@ fn plain_fast_path_matches_extended_path_pixel_for_pixel() {
                 border_color_left: border,
                 ..Default::default()
             };
-            let paint_idx = intern_paint(&mut target.pending_paint, &mut target.paint_intern, slot);
+            let paint_idx =
+                intern_paint(target.paint.pending_mut(), &mut target.paint_intern, slot);
             assert_eq!(paint_idx, 1);
-            target.pending[idx as usize].snap_paint[1] = paint_idx;
+            target.instances.pending_mut()[idx as usize].snap_paint[1] = paint_idx;
         }
         pipeline.upload(
             &mut target,
@@ -3519,21 +3492,13 @@ fn alpha_split_png_data_url() -> String {
     )
 }
 
-static NEXT_QUAD_PAINT_EPOCH: AtomicU64 = AtomicU64::new(1);
-
 pub(super) struct QuadPipelineTarget {
     uniforms: ShadowUniform<{ std::mem::size_of::<Uniforms>() }>,
-    paint_buffer: ManagedBuffer,
-    paint_buffer_epoch: u64,
-    paint_capacity: usize,
+    paint: RetainedBuffer<QuadPaintData>,
     fallback_bind_group: Option<wgpu::BindGroup>,
     url_bind_groups: HashMap<String, wgpu::BindGroup>,
-    instances: ManagedBuffer,
-    instance_capacity: usize,
-    pending: Vec<SolidInstance>,
-    uploaded: Vec<SolidInstance>,
-    pending_paint: Vec<QuadPaintData>,
-    uploaded_paint: Vec<QuadPaintData>,
+    /// Keeps the shrink window it shares with `paint`.
+    instances: RetainedBuffer<SolidInstance>,
     paint_intern: HashMap<PaintInternKey, u32>,
     pending_urls: Vec<Option<String>>,
     pending_materials: Vec<(u64, u64, bool)>,
@@ -3548,7 +3513,6 @@ pub(super) struct QuadPipelineTarget {
     grid_scale: f32,
     /// The scene's corner curve exponent, set each frame before upload.
     corner_exponent: f32,
-    shrink: IdleDecay,
 }
 
 impl QuadPipelineTarget {
@@ -3560,9 +3524,9 @@ impl QuadPipelineTarget {
 
     pub(super) fn begin_frame(&mut self, scale: f32) {
         self.grid_scale = scale;
-        self.pending.clear();
-        self.pending_paint.clear();
-        self.pending_paint.push(QuadPaintData::zeroed());
+        self.instances.begin_frame();
+        self.paint.begin_frame();
+        self.paint.push(QuadPaintData::zeroed());
         self.paint_intern.clear();
         self.pending_urls.clear();
         self.pending_materials.clear();
@@ -3594,11 +3558,12 @@ impl QuadPipelineTarget {
     }
 
     pub(super) fn pending_len(&self) -> u32 {
-        self.pending.len() as u32
+        self.instances.len() as u32
     }
 
     pub(super) fn paint_index_of(&self, quad_index: u32) -> u32 {
-        self.pending
+        self.instances
+            .pending()
             .get(quad_index as usize)
             .map_or(0, |instance| instance.snap_paint[1])
     }
@@ -3608,74 +3573,41 @@ impl QuadPipelineTarget {
     }
 
     pub(super) fn paint_buffer(&self) -> &wgpu::Buffer {
-        &self.paint_buffer
+        self.paint.buffer()
     }
 
-    pub(super) fn paint_buffer_epoch(&self) -> u64 {
-        self.paint_buffer_epoch
+    /// Which allocation [`Self::paint_buffer`] is: what a binding built
+    /// against it remembers. No other buffer in the process is ever given
+    /// the same one, a rebuilt target's included.
+    pub(super) fn paint_buffer_generation(&self) -> u64 {
+        self.paint.generation()
     }
 
-    fn replace_instance_buffer(
-        &mut self,
-        device: &wgpu::Device,
-        capacity: usize,
-        gpu_work: Option<&crate::gpu_work::GpuWorkSink>,
-    ) {
-        self.uploaded.clear();
-        self.instance_capacity = capacity;
-        INSTANCES.replace(
-            device,
-            gpu_work,
-            &mut self.instances,
-            capacity,
-            Realloc::Recorded,
-        );
-    }
-
-    fn replace_paint_buffer(
-        &mut self,
-        device: &wgpu::Device,
-        capacity: usize,
-        gpu_work: Option<&crate::gpu_work::GpuWorkSink>,
-    ) {
-        self.uploaded_paint.clear();
-        self.fallback_bind_group = None;
-        self.url_bind_groups.clear();
-        self.paint_buffer_epoch = NEXT_QUAD_PAINT_EPOCH.fetch_add(1, Ordering::Relaxed);
-        self.paint_capacity = capacity;
-        PAINT.replace(
-            device,
-            gpu_work,
-            &mut self.paint_buffer,
-            capacity,
-            Realloc::Recorded,
-        );
-    }
-
-    /// Bring each buffer, and the CPU vectors that mirror it, to exactly the
-    /// fit of a frame needing `instances` and `paint` rows.
-    fn snap_buffers(
+    /// Bring each buffer to what a frame needing `instances` and `paint`
+    /// rows is given under `resize`. Whatever names a replaced paint buffer
+    /// goes with it; on a snap, so does the room the vectors beside each
+    /// buffer hold past its new capacity.
+    fn resize_buffers(
         &mut self,
         device: &wgpu::Device,
         instances: usize,
         paint: usize,
+        resize: Resize,
         gpu_work: Option<&crate::gpu_work::GpuWorkSink>,
     ) {
-        if let Some(capacity) =
-            INSTANCE_CAPACITY.plan(self.instance_capacity, instances, Resize::SnapToFit)
+        if self.instances.resize(device, gpu_work, instances, resize) && resize == Resize::SnapToFit
         {
-            self.replace_instance_buffer(device, capacity, gpu_work);
-            self.uploaded.shrink_to(capacity);
-            self.pending.shrink_to(capacity);
+            let capacity = self.instances.capacity();
             self.pending_urls.shrink_to(capacity);
             self.pending_materials.shrink_to(capacity);
         }
-        if let Some(capacity) = PAINT_CAPACITY.plan(self.paint_capacity, paint, Resize::SnapToFit) {
-            self.replace_paint_buffer(device, capacity, gpu_work);
-            self.uploaded_paint.shrink_to(capacity);
-            self.pending_paint.shrink_to(capacity);
-            self.paint_intern.clear();
-            self.paint_intern.shrink_to(capacity);
+        if self.paint.resize(device, gpu_work, paint, resize) {
+            self.fallback_bind_group = None;
+            self.url_bind_groups.clear();
+            if resize == Resize::SnapToFit {
+                self.paint_intern.clear();
+                self.paint_intern.shrink_to(self.paint.capacity());
+            }
         }
     }
 }

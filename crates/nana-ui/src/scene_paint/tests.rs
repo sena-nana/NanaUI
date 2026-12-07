@@ -20129,6 +20129,114 @@ fn sparse_plain_quads_slash_gpu_upload_bytes_and_intern_extended_quads() {
     );
 }
 
+/// A backdrop's composite pass reads the quad's paint row from the quad
+/// target's paint buffer, through a bind group it keeps. A frame that
+/// outgrows that buffer replaces it, and the pass has to follow: the buffer
+/// it was bound to still holds the last frame's rows.
+#[test]
+fn a_backdrop_reads_the_paint_buffer_that_replaced_the_one_it_was_bound_to() {
+    use nana_ui_core::{
+        BackdropFilter, CssGradient, GradientStop, LayoutStyle, LinearGradient, MaskImage,
+        PaintStyle,
+    };
+
+    let (device, queue) = test_device();
+    let format = wgpu::TextureFormat::Rgba8Unorm;
+    // A mask opaque on one side of the seam and clear on the other.
+    let mask = |angle_deg: f32| {
+        Some(MaskImage::Gradient(CssGradient::Linear(LinearGradient {
+            angle_deg,
+            stops: vec![
+                GradientStop {
+                    position: 0.0,
+                    color: [1.0, 1.0, 1.0, 1.0].into(),
+                },
+                GradientStop {
+                    position: 0.45,
+                    color: [1.0, 1.0, 1.0, 1.0].into(),
+                },
+                GradientStop {
+                    position: 0.55,
+                    color: [1.0, 1.0, 1.0, 0.0].into(),
+                },
+                GradientStop {
+                    position: 1.0,
+                    color: [1.0, 1.0, 1.0, 0.0].into(),
+                },
+            ],
+        })))
+    };
+    // `masked_quads` more quads each need a paint row of their own.
+    let scene = |backdrop_angle: f32, masked_quads: u64| {
+        let mut nodes = vec![
+            colored_quad_node(1, 0.0, 0.0, 32.0, 64.0, [1.0, 0.0, 0.0, 1.0]),
+            colored_quad_node(2, 32.0, 0.0, 32.0, 64.0, [0.0, 0.0, 1.0, 1.0]),
+            extracted_div(
+                3,
+                &[],
+                8.0,
+                8.0,
+                48.0,
+                48.0,
+                LayoutStyle {
+                    paint: PaintStyle {
+                        backdrop_filter: Some(BackdropFilter {
+                            blur_radius: 6.0,
+                            saturate: 1.0,
+                        }),
+                        mask: mask(backdrop_angle),
+                        ..Default::default()
+                    }
+                    .into(),
+                    ..Default::default()
+                },
+                None,
+            ),
+        ];
+        for index in 0..masked_quads {
+            nodes.push(extracted_div(
+                10 + index,
+                &[],
+                index as f32 * 2.0,
+                62.0,
+                2.0,
+                2.0,
+                LayoutStyle {
+                    paint: PaintStyle {
+                        mask: mask(10.0 + index as f32),
+                        ..Default::default()
+                    }
+                    .into(),
+                    ..Default::default()
+                },
+                Some([0.0, 1.0, 0.0, 1.0]),
+            ));
+        }
+        let mut scene = UiScene::new();
+        scene.apply_delta(nodes, []);
+        scene
+    };
+    let paint = |painter: &mut SceneWgpuPainter, scene: &UiScene| {
+        paint_scene_rgba(&device, &queue, painter, scene, [64.0, 64.0], [64, 64], 1.0)
+    };
+
+    let mut painter = SceneWgpuPainter::for_test(format);
+    let first = paint(&mut painter, &scene(90.0, 0));
+    // The mask turned around, and thirty more rows than the buffer held.
+    let grown = scene(270.0, 30);
+    let retained = paint(&mut painter, &grown);
+    let fresh = paint(&mut SceneWgpuPainter::for_test(format), &grown);
+    assert_ne!(
+        pixel(&first, 64, 28, 32),
+        pixel(&fresh, 64, 28, 32),
+        "turning the mask moves the blur to the other side of the seam"
+    );
+    assert_eq!(
+        retained, fresh,
+        "the backdrop must composite with the rows of the buffer the frame wrote"
+    );
+}
+
 #[test]
 fn masked_backdrop_uses_sparse_paint_index_after_plain_quads() {
     use nana_ui_core::{

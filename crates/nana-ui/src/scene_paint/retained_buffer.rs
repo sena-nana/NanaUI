@@ -290,8 +290,18 @@ impl<T: Pod> RetainedBuffer<T> {
         })
     }
 
-    /// Bring the buffer to the frame's rows: fit its capacity under `resize`,
-    /// write the byte ranges that differ, and remember what it now holds.
+    /// Write the byte ranges in which the buffer differs from the frame's
+    /// rows, and remember what it now holds. Returns the bytes written. The
+    /// buffer must already have room: [`Self::resize`] comes first, and
+    /// buffers resized together are resized before either is written.
+    pub(super) fn upload(&mut self, queue: &wgpu::Queue, work: Option<&GpuWorkSink>) -> usize {
+        self.upload_with(|rows, previous, next| {
+            upload_changed_with_work(queue, rows.buffer(), previous, next, work)
+        })
+    }
+
+    /// Bring the buffer to the frame's rows: [`Self::resize`] for them under
+    /// `resize`, then [`Self::upload`].
     pub(super) fn flush(
         &mut self,
         device: &wgpu::Device,
@@ -300,9 +310,7 @@ impl<T: Pod> RetainedBuffer<T> {
         resize: Resize,
     ) -> Flushed {
         let replaced = self.resize(device, work, self.pending.len(), resize);
-        let wrote = self.upload_with(|rows, previous, next| {
-            upload_changed_with_work(queue, rows.buffer(), previous, next, work)
-        });
+        let wrote = self.upload(queue, work);
         Flushed { replaced, wrote }
     }
 }

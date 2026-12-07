@@ -514,7 +514,7 @@ impl BackdropPipeline {
             uniform_slab_passes: initial_passes,
             uploaded_slots: Vec::new(),
             dest_color_epoch: 0,
-            paint_buffer_epoch: 0,
+            paint_buffer_generation: 0,
             copy_bind: None,
             blur_h_bind: None,
             blur_v_bind: None,
@@ -990,7 +990,7 @@ impl BackdropPipeline {
         target_view: &wgpu::TextureView,
         request: &BackdropRequest,
         paint_buffer: &wgpu::Buffer,
-        paint_buffer_epoch: u64,
+        paint_buffer_generation: u64,
         gpu_work: Option<&crate::gpu_work::GpuWorkSink>,
         backdrop_passes: &mut u32,
         scissor: Option<PhysicalRect>,
@@ -1014,9 +1014,9 @@ impl BackdropPipeline {
             target.copy_bind = None;
             target.dest_color_epoch = dest_color_epoch;
         }
-        if target.paint_buffer_epoch != paint_buffer_epoch {
+        if target.paint_buffer_generation != paint_buffer_generation {
             target.composite_bind = None;
-            target.paint_buffer_epoch = paint_buffer_epoch;
+            target.paint_buffer_generation = paint_buffer_generation;
         }
         let ping = target.ping.as_ref().expect("backdrop ping");
         let pong = target.pong.as_ref().expect("backdrop pong");
@@ -1239,7 +1239,9 @@ pub(super) struct BackdropPipelineTarget {
     uniform_slab_passes: u64,
     uploaded_slots: Vec<UploadedBackdropSlot>,
     dest_color_epoch: u64,
-    paint_buffer_epoch: u64,
+    /// The quad paint buffer `composite_bind` names, by its generation; zero,
+    /// which no buffer is ever at, until one was bound.
+    paint_buffer_generation: u64,
     copy_bind: Option<wgpu::BindGroup>,
     blur_h_bind: Option<wgpu::BindGroup>,
     blur_v_bind: Option<wgpu::BindGroup>,
