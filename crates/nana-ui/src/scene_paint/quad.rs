@@ -2578,6 +2578,113 @@ fn the_instance_and_paint_buffers_are_replaced_and_written_only_as_frames_need()
     assert_eq!(log, expected, "\n{}\n", log.join("\n"));
 }
 
+/// A target drawing no quad still learns its size: the uniforms are written
+/// before the frame is found empty, and nothing else is.
+#[cfg(test)]
+#[test]
+fn an_empty_frame_at_a_new_size_writes_the_uniforms_alone() {
+    use crate::gpu_work::{BufferEvent, GpuWorkSink};
+
+    let (device, queue) = quad_paint_test_device();
+    let mut pipeline = QuadPipeline::new(&device, wgpu::TextureFormat::Rgba8Unorm);
+    let mut target = pipeline.new_target(&device);
+    let first = quad_buffer_events(
+        &mut pipeline,
+        &mut target,
+        &device,
+        &queue,
+        4,
+        0,
+        None,
+        None,
+    );
+    assert_eq!(first.len(), 3, "{first:?}");
+    let url_cache = UrlTextureCache::default();
+    let mut empty_frame = |size: [u32; 2]| {
+        target.begin_frame(1.0);
+        let sink = GpuWorkSink::new();
+        pipeline.upload(
+            &mut target,
+            &device,
+            &queue,
+            &url_cache,
+            size,
+            1.0,
+            Some(&sink),
+        );
+        sink.buffer_events()
+    };
+    assert_eq!(empty_frame([4096, 4096]), []);
+    let resized = empty_frame([640, 480]);
+    assert!(
+        matches!(
+            resized[..],
+            [BufferEvent::Write {
+                usage,
+                offset: 0,
+                len,
+                ..
+            }] if usage.contains(wgpu::BufferUsages::UNIFORM)
+                && len == std::mem::size_of::<Uniforms>()
+        ),
+        "{resized:?}"
+    );
+    assert_eq!(empty_frame([640, 480]), []);
+}
+
+/// What sits beside each buffer is sized by the busiest frame too: the
+/// per-instance vectors, and the table that interns paint rows. A snap that
+/// replaces a buffer gives their room back with it, and not before.
+#[cfg(test)]
+#[test]
+fn a_snap_gives_back_the_room_beside_each_buffer() {
+    use super::util::SHRINK_IDLE_FRAMES;
+
+    let (device, queue) = quad_paint_test_device();
+    let mut pipeline = QuadPipeline::new(&device, wgpu::TextureFormat::Rgba8Unorm);
+    let mut target = pipeline.new_target(&device);
+    let mut frame = |target: &mut QuadPipelineTarget, plain, gradients| {
+        quad_buffer_events(
+            &mut pipeline,
+            target,
+            &device,
+            &queue,
+            plain,
+            gradients,
+            None,
+            None,
+        )
+    };
+    // A buffer that grows leaves them the room they have.
+    frame(&mut target, 100, 0);
+    target.pending_urls.reserve(5000);
+    frame(&mut target, 2000, 100);
+    assert!(target.pending_urls.capacity() >= 5000);
+    target.pending_materials.reserve(2000);
+    let interned = target.paint_intern.capacity();
+    assert!(interned >= 100);
+    for _ in 1..SHRINK_IDLE_FRAMES {
+        frame(&mut target, 100, 3);
+        assert!(target.pending_urls.capacity() >= 2000);
+        assert!(target.pending_materials.capacity() >= 2000);
+        assert_eq!(target.paint_intern.capacity(), interned);
+        assert_eq!(target.paint_intern.len(), 3);
+    }
+    // The window elapses: 256 instances, 16 paint rows.
+    let snapped = frame(&mut target, 100, 3);
+    assert_eq!(
+        snapped
+            .iter()
+            .filter(|event| event.starts_with("replace"))
+            .count(),
+        2
+    );
+    assert_eq!(target.pending_urls.capacity(), 256);
+    assert_eq!(target.pending_materials.capacity(), 256);
+    assert!(target.paint_intern.is_empty());
+    assert!(target.paint_intern.capacity() < interned);
+}
+
 /// The bind groups a target keeps per image name its paint buffer and the
 /// image's view: they go when either is replaced, and stay otherwise.
 #[cfg(test)]
