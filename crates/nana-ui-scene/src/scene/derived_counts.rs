@@ -223,6 +223,13 @@ pub(super) fn projection_built(void: bool) {
     }
 }
 
+/// Whether an audit is running: what it does to the scene it builds is its
+/// own.
+#[cfg(debug_assertions)]
+pub(super) fn in_audit() -> bool {
+    matches!(RUNNING.with(Cell::get), Running::Audit)
+}
+
 /// While it lives, writes of a culling index are an audit's and not tallied.
 pub(super) struct Quiet(Running);
 

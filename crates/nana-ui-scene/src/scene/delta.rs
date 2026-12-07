@@ -231,6 +231,10 @@ impl UiScene {
         let mut seen = change::Seen::default();
         #[cfg(debug_assertions)]
         let attribute_entered = self.epochs.attribute;
+        // Said where the culling index is dropped for it, apart from the
+        // bit: the two are held against each other at the end.
+        #[cfg(debug_assertions)]
+        let mut scrolled_under_projection = false;
         for id in removals {
             if let Some(old) = self.nodes.remove(&id) {
                 placement_changed = true;
@@ -402,7 +406,7 @@ impl UiScene {
                 previous.map(|old| &**old),
                 &node,
                 &change::Context {
-                    nodes: &self.nodes,
+                    nodes: change::Nodes::of(&self.nodes),
                     sticky_dependents: self.sticky_nodes.has_dependents(node.id),
                     paints_nothing: self.node_primitive_count(node.id) == 0,
                     group_motion: self.nodes.opacity_motion.contains(&node.id)
@@ -643,7 +647,10 @@ impl UiScene {
                     subtree_rebuild.push(node.id);
                     carried.visibility = None;
                     #[cfg(debug_assertions)]
-                    seen.0.insert(change::ChangeSet::SCROLL_PROJECTIVE);
+                    {
+                        scrolled_under_projection = true;
+                        seen.0.insert(change::ChangeSet::SCROLL_PROJECTIVE);
+                    }
                 } else {
                     let dx = f64::from(old.scroll_offset.x) - f64::from(node.scroll_offset.x);
                     let dy = f64::from(old.scroll_offset.y) - f64::from(node.scroll_offset.y);
@@ -1077,7 +1084,7 @@ impl UiScene {
                 seen.voids(
                     "the culling index",
                     reads::CULLING_INDEX,
-                    replanned || custom_paint_changed || seen.0.intersects(C::SCROLL_PROJECTIVE),
+                    replanned || custom_paint_changed || scrolled_under_projection,
                 );
                 seen.voids(
                     "the projection tables",
@@ -1252,6 +1259,8 @@ impl UiScene {
         }
         #[cfg(test)]
         entered.left(self);
+        #[cfg(debug_assertions)]
+        seen.said();
         #[cfg(debug_assertions)]
         if !layout_moves.is_empty() {
             self.audit_moved_primitives(&layout_moves);

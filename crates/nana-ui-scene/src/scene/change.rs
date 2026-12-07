@@ -14,10 +14,20 @@
 //! that stands for it ([`Shadow::agrees`], [`Seen::voids`]). Nothing here is
 //! compiled into a build without debug assertions.
 //!
-//! The fact groups read a record through [`Read`] and nothing else. What it
-//! exposes is the list of what a delta's classification may depend on; a
-//! judgement that needs another field of a record's style needs a read added
-//! there first.
+//! The fact groups read a record through [`Read`] and nothing else, and the
+//! records beside it through [`Nodes`], which answers by name and hands no
+//! record out. What the two expose is the list of what a delta's
+//! classification may depend on; a judgement that needs another field of a
+//! record's style needs a read added there first.
+//!
+//! Four of the reads are wider than a field, each because the comparison it
+//! stands for in `apply_delta` was: [`Read::same_style_but_opacity`] and
+//! [`Read::same_but_placement`] compare a whole style and a whole record,
+//! and [`Read::sticky_writing`] reads `dir` and `writing_mode` as the style
+//! writes them, where what a sticky box is placed by is the resolved writing
+//! context ([`Read::sticky_context`]). A value they see that no consumer
+//! reads sets a bit once more than it had to; none of them can leave a bit
+//! unset that a narrower read would set.
 //!
 //! Three judgements depend on what the scene holds beside the two records
 //! ([`Context`]): whether a sticky box is bound under the node, whether the
@@ -133,6 +143,14 @@ impl ChangeSet {
     }
 }
 
+impl std::ops::BitOr for ChangeSet {
+    type Output = Self;
+
+    fn bitor(self, other: Self) -> Self {
+        self.or(other)
+    }
+}
+
 impl std::fmt::Debug for ChangeSet {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_set()
@@ -190,7 +208,7 @@ pub(super) mod reads {
 
 /// What the scene holds beside the two records, asked once for the node.
 pub(super) struct Context<'a> {
-    pub(super) nodes: &'a SceneNodes,
+    pub(super) nodes: Nodes<'a>,
     /// A sticky box at or under the node is bound to it.
     pub(super) sticky_dependents: bool,
     /// The node owns no primitive.
@@ -208,6 +226,19 @@ mod read {
     #[derive(Clone, Copy)]
     pub(in super::super) struct Read<'a> {
         node: &'a KeptNode,
+    }
+
+    /// The records the scene holds beside the pair, as a fact group may
+    /// ask of them: by the reads that take it, never a record.
+    #[derive(Clone, Copy)]
+    pub(in super::super) struct Nodes<'a> {
+        nodes: &'a SceneNodes,
+    }
+
+    impl<'a> Nodes<'a> {
+        pub(in super::super) fn of(nodes: &'a SceneNodes) -> Self {
+            Self { nodes }
+        }
     }
 
     type Visual = Option<nana_ui_runtime::scene_contract::VisualParent>;
@@ -325,7 +356,7 @@ mod read {
         }
 
         /// Whether `self` is `other` in everything but where its box
-        /// stands.
+        /// stands: the whole record, as `moved_in_place` compares it.
         pub(in super::super) fn same_but_placement(self, other: Self) -> bool {
             self.node.eq_ignoring_placement(other.node)
         }
@@ -406,9 +437,10 @@ mod read {
             has_scroll_edge_fade(self.node)
         }
 
-        /// The opacity the record multiplies into what it holds.
-        pub(in super::super) fn handed_opacity(self, nodes: &SceneNodes) -> u32 {
-            inherited_opacity(nodes, self.node).to_bits()
+        /// The opacity the record multiplies into what it holds, which is
+        /// none while the scene composes it as a group.
+        pub(in super::super) fn handed_opacity(self, nodes: Nodes<'_>) -> u32 {
+            inherited_opacity(nodes.nodes, self.node).to_bits()
         }
 
         /// What of the record's paint style is in a paint-order key.
@@ -462,7 +494,8 @@ mod read {
         }
 
         /// What a sticky box's edges are resolved in, as its style writes
-        /// it.
+        /// it: wider than [`Self::sticky_context`], which is what resolving
+        /// them reads.
         pub(in super::super) fn sticky_writing(self) -> impl PartialEq + 'a {
             (
                 self.style().dir,
@@ -471,7 +504,8 @@ mod read {
             )
         }
 
-        /// Whether the two styles are the same but for their opacity.
+        /// Whether the two styles are the same but for their opacity: the
+        /// whole style, as `inherited_layout_changed` compares it.
         pub(in super::super) fn same_style_but_opacity(self, other: Self) -> bool {
             let (a, b) = (
                 &self.node.source_style.layout,
@@ -482,7 +516,7 @@ mod read {
     }
 }
 
-pub(super) use read::Read;
+pub(super) use read::{Nodes, Read};
 
 impl ChangeSet {
     /// A record the scene did not hold.
@@ -653,6 +687,35 @@ impl ChangeSet {
     }
 }
 
+/// What the deltas of this thread said, for tests: each extracted record's
+/// set in the order they were applied, and everything the deltas saw, stage
+/// bits and all. A delta an audit runs on the scene it builds to compare
+/// against says nothing here.
+#[cfg(test)]
+#[derive(Default)]
+pub(crate) struct Said {
+    pub(crate) records: Vec<(StableNodeId, ChangeSet)>,
+    pub(crate) seen: ChangeSet,
+}
+
+#[cfg(test)]
+thread_local! {
+    static SAID: std::cell::RefCell<Said> = std::cell::RefCell::default();
+}
+
+/// What was said since the last call.
+#[cfg(test)]
+pub(crate) fn take_said() -> Said {
+    SAID.with(std::cell::RefCell::take)
+}
+
+#[cfg(test)]
+fn say(said: impl FnOnce(&mut Said)) {
+    if !super::derived_counts::in_audit() {
+        SAID.with(|log| said(&mut log.borrow_mut()));
+    }
+}
+
 /// One record's [`ChangeSet`], held against the comparisons `apply_delta`
 /// makes of the same pair.
 pub(super) struct Shadow {
@@ -671,6 +734,8 @@ impl Shadow {
             !set.intersects(ChangeSet::STAGES),
             "a pair of records says nothing of what a stage finds"
         );
+        #[cfg(test)]
+        say(|said| said.records.push((new.id, set)));
         Self {
             id: new.id,
             set,
@@ -698,6 +763,12 @@ impl Shadow {
 pub(super) struct Seen(pub(super) ChangeSet);
 
 impl Seen {
+    /// The delta is over: what it saw is what it said.
+    pub(super) fn said(&self) {
+        #[cfg(test)]
+        say(|said| said.seen.insert(self.0));
+    }
+
     /// The delta voided `artifact`, or advanced it, exactly if `voided`.
     #[track_caller]
     pub(super) fn voids(&self, artifact: &str, reads: ChangeSet, voided: bool) {
