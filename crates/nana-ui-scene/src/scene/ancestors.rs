@@ -93,6 +93,8 @@ impl UiScene {
             }
             return state;
         }
+        // Outside a rebuild pass: only the debug audits of a delta ask
+        // here.
         let fixed = SceneTraits::has(node, SceneTraits::FIXED);
         self.compute_ancestor_state(node, false, fixed).0
     }
@@ -101,6 +103,9 @@ impl UiScene {
         self.derived_projection()
             .draw_parent_state(node.id)
             .cloned()
+            // The projection holds a parent state for every node the
+            // scene keeps, so this is for a record it does not: no kept
+            // node comes here.
             .unwrap_or_else(|| {
                 let fixed = SceneTraits::has(node, SceneTraits::FIXED);
                 self.compute_ancestor_state(node, true, fixed).0
@@ -441,13 +446,12 @@ impl UiScene {
                 transform,
             ));
         }
-        // Whether it clips each child differently is its classification; the
-        // boxes it cuts to are its record's.
-        if SceneTraits::has(ancestor, SceneTraits::CLIPS_PER_CHILD)
-            && let Some(modal) = ancestor
-                .widget_paint
-                .as_deref()
-                .and_then(|w| w.modal_frame.as_ref())
+        // A modal frame cuts each child differently, to the boxes its record
+        // gives.
+        if let Some(modal) = ancestor
+            .widget_paint
+            .as_deref()
+            .and_then(|w| w.modal_frame.as_ref())
         {
             node_dependent = true;
             let surface = offset_rect(scene_rect(modal.surface), geometry_origin);
@@ -551,11 +555,21 @@ impl UiScene {
                 break held.clone();
             }
             let node = self.nodes.get(&cursor)?;
+            // A menu hands nothing down. Without this its fold gives what
+            // the chain fold gives for each child, since this pass is not
+            // the visual one and places nothing by the hanging surface: the
+            // guard keeps the memo from holding an answer the visual pass
+            // (`compute_draw_states`, which refuses the same way) could not
+            // share.
             if effective_visual_parent(&self.nodes, node).is_some()
                 || SceneTraits::has(node, SceneTraits::SPLITS_CHILDREN)
             {
                 break None;
             }
+            // A fixed box is never classified as escaping, and its layout
+            // result names no clip parent (the runtime's contract), so both
+            // arms say it is followed. The fixed arm is for a producer that
+            // names one all the same.
             let fixed = SceneTraits::has(node, SceneTraits::FIXED);
             let follows = if fixed {
                 clip_link(node).is_none()
@@ -656,6 +670,10 @@ impl UiScene {
             clips: Vec::new(),
             ctx_3d,
         };
+        // Where the node's component clips are measured from. The only
+        // component clip a fold reads is a modal frame's, and a modal frame
+        // answers per child, so this fold returns nothing for it below: no
+        // state handed down depends on this origin today.
         let geometry_origin = if SceneTraits::has(node, SceneTraits::ON_PAGE) {
             [0.0, 0.0]
         } else {

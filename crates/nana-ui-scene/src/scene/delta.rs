@@ -387,6 +387,12 @@ impl UiScene {
             // A node extracted again that only moved keeps its primitives,
             // as a move the runtime sent would: they are in its own
             // coordinates.
+            //
+            // Either side alone gives this answer: `moved_in_place` compares
+            // the two records' widget paint, which is where a record says it
+            // is on the page, so a pair that gets past it agrees on the bit.
+            // Both are read so that neither rests on what that comparison
+            // happens to cover.
             let kept_move = previous
                 .filter(|old| {
                     !SceneTraits::has(old, SceneTraits::ON_PAGE)
@@ -409,6 +415,11 @@ impl UiScene {
                     || old.visual_parent != node.visual_parent
                     || old.overlay_visual_parent != node.overlay_visual_parent
                     || SceneTraits::differ(old, &node, SceneTraits::SPLITS_CHILDREN)
+                    // A record that goes on or off the page is also built
+                    // again by the paint comparison below (the other read of
+                    // this pair), which is why dropping either one alone
+                    // changes no frame. This one moves the node's projection,
+                    // that one repaints it: each is its own pass's reason.
                     || SceneTraits::differ(old, &node, SceneTraits::ON_PAGE)
                     || sticky_projection_style_changed(
                         old,
@@ -568,6 +579,8 @@ impl UiScene {
                     old.source_style.layout.opacity.map(f32::to_bits)
                         != node.source_style.layout.opacity.map(f32::to_bits)
                         || old.focused != node.focused
+                        // The other read of the pair above: the projection
+                        // comparison names the same change.
                         || SceneTraits::differ(old, &node, SceneTraits::ON_PAGE)
                         || SceneTraits::differ(old, &node, SceneTraits::DROPS_PARENT_CLIP)
                         || old.compositor.request_layer != node.compositor.request_layer
@@ -683,6 +696,13 @@ impl UiScene {
             total
                 .iter()
                 .map(|(&id, &[dx, dy])| {
+                    // A fixed box stands where no root above it moves it.
+                    // The index would give the same answer without asking:
+                    // a fixed box is on the page's frame, so it is in
+                    // `unfollowing`, its bounds are derived again rather
+                    // than shifted, and the shift of a subtree leaves fixed
+                    // branches out. The walk stops here so that it does not
+                    // rest on that.
                     let mut cursor = self.nodes.get(&id).and_then(|node| {
                         (!SceneTraits::has(node, SceneTraits::FIXED))
                             .then_some(node.parent)

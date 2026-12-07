@@ -3,10 +3,9 @@
 //!
 //! Ancestor state, projection, clip chains, paint order and groups keep
 //! asking the same few questions of a record: do its children hang from
-//! different visual branches, does its parent's overflow cut it, does it clip
-//! each child differently, does it bound the stacking of what mounts on it,
-//! is its record on the page, is it `fixed`, does its clip chain leave its
-//! parent. Each answer is one of [`SceneTraits`]' bits, and the one place
+//! different visual branches, does its parent's overflow cut it, does it
+//! bound the stacking of what mounts on it, is its record on the page, is it
+//! `fixed`, does its clip chain leave its parent. Each answer is one of [`SceneTraits`]' bits, and the one place
 //! that knows which component or style gives it is [`SceneTraits::of`]: a
 //! triggered menu, a modal frame, a workspace resize handle are recognised
 //! there and nowhere else in those passes.
@@ -31,7 +30,9 @@
 //!
 //! What draws a record goes on reading more of it than a bit says: where its
 //! boxes are ([`super::placement::record_on_page`]), which child is a menu's
-//! trigger, the boxes a modal frame cuts to. So does
+//! trigger, the boxes a modal frame cuts each child to (a pass that cuts to
+//! them has to read them, and that they are there is all "it clips each
+//! child differently" would say, so that is no bit). So does
 //! [`super::ancestors::clip_link`], which names the node a clip chain hangs
 //! from where [`SceneTraits::ESCAPES_CLIP`] only says that it is not the
 //! parent.
@@ -52,10 +53,6 @@ impl SceneTraits {
     /// Its parent's overflow does not cut it (a workspace resize handle,
     /// which straddles the edge of the region it resizes).
     pub(super) const DROPS_PARENT_CLIP: Self = Self(1 << 1);
-    /// The clip it hands a child depends on which child it is (a modal
-    /// frame: its body's subtree is cut to the body, the rest to the
-    /// surface). Only whether: the boxes it cuts to are the record's.
-    pub(super) const CLIPS_PER_CHILD: Self = Self(1 << 2);
     /// It bounds the stacking of overlays mounted on it
     /// (`OverlayMount::NearestModal` resolves to it), so it owns the order
     /// of what it holds as a stacking context does (a modal frame).
@@ -89,7 +86,7 @@ impl SceneTraits {
                 bits |= Self::SPLITS_CHILDREN.0;
             }
             if paint.modal_frame.is_some() {
-                bits |= Self::CLIPS_PER_CHILD.0 | Self::STACKING_BOUNDARY.0;
+                bits |= Self::STACKING_BOUNDARY.0;
             }
             if paint.geometry_on_page {
                 bits |= Self::ON_PAGE.0;

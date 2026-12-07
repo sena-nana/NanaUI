@@ -440,6 +440,10 @@ pub(super) fn is_filter_group(nodes: &SceneNodes, node: &ExtractedNode) -> bool 
 /// Whether `node`'s group composites a presented filter (Issue #312), which
 /// stands for its whole filter, or an open shutter's streak (Issue #323):
 /// its own quad then draws unfiltered.
+///
+/// A triggered menu's filter motion is its hanging surface's. Its own quad
+/// would draw unfiltered either way: a menu draws through widget paint, and
+/// a widget node with a filter is a filter group already.
 pub(super) fn presents_filter(nodes: &SceneNodes, node: &KeptNode) -> bool {
     nodes.filter_motion.contains(&node.id) && !SceneTraits::has(node, SceneTraits::SPLITS_CHILDREN)
 }
@@ -463,6 +467,8 @@ pub(super) fn inherited_visual_opacity_groups(
     let Some(child) = nodes.get(&child_id) else {
         return empty_opacity_groups();
     };
+    // A fixed box hangs from no clip chain, so the walk below would strip
+    // the same fades: this answers without the walk.
     if SceneTraits::has(child, SceneTraits::FIXED) {
         return without_edge_fades(groups, |_| false);
     }

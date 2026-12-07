@@ -540,6 +540,10 @@ impl UiScene {
             };
 
             // Compute what `node` hands down to its plain children using the shared fold.
+            // As in `resolve_handed_down`: a fixed box never escapes and
+            // names no clip parent, so both arms say it is followed. A node
+            // that does escape has its own state folded from its clip chain
+            // above, and what it hands down is folded from that either way.
             let child_follows = if fixed {
                 clip_link(node).is_none()
             } else {

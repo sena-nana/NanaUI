@@ -357,7 +357,6 @@ fn splits_paint(
                     .widget_paint
                     .as_deref()
                     .is_some_and(|w| w.floating_overlay.is_some())
-                || SceneTraits::has(node, SceneTraits::SPLITS_CHILDREN)
         })
 }
 
