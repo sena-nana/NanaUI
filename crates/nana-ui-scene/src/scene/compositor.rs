@@ -4099,6 +4099,8 @@ mod tests {
         let published = super::super::change::ChangeSet::PRESENTED
             .or(super::super::change::ChangeSet::PRESENTED_PROJECTION);
         let before = (scene.change_revision(), scene.change_mark());
+        #[allow(deprecated)]
+        let pair = scene.projection_revision();
 
         let mut track = MotionTrack::transition(
             nana_ui_core::motion::MotionTrackId::new(9).unwrap(),
@@ -4123,6 +4125,11 @@ mod tests {
         let pending = (scene.change_revision(), scene.change_mark());
         assert_eq!(pending.0, before.0 + 1);
         assert_eq!(pending.1.changes_since(&before.1).set(), published);
+        // The accessor kept from before says it in its second half.
+        #[allow(deprecated)]
+        let presented = scene.projection_revision();
+        assert_eq!(presented.0, pair.0);
+        assert!(presented.1 > pair.1);
 
         scene.apply_presentation(&store, Duration::from_millis(16), None);
         assert_eq!(scene.change_revision(), pending.0 + 1);
