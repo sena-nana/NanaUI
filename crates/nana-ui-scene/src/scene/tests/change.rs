@@ -57,8 +57,6 @@ enum Left {
     Patched,
     /// The delta set it aside.
     Dropped,
-    /// The tables that went in, of an epoch the scene has left.
-    Voided,
 }
 
 /// [`Left`] of the projection tables, the frame plan, the culling index and
@@ -136,9 +134,11 @@ fn edit_moving(
     };
     let left = Fates {
         tables: one(&[
-            (counts.projection.kept, Left::Kept),
+            (
+                counts.projection.kept + counts.projection.kept_past_epoch,
+                Left::Kept,
+            ),
             (counts.projection.dropped, Left::Dropped),
-            (counts.projection.voided_by_epoch, Left::Voided),
         ]),
         plan: one(&[
             (counts.frame_plan.kept, Left::Kept),
@@ -355,13 +355,10 @@ fn what_a_box_holds_is_handed_another_radius() {
     let mut scene = page(3, holder(4.0), painted(node(4, Some(3), &[])));
     let did = edit(&mut scene, [holder(9.0)], []);
     // Nothing of the box's own place or projection changed: of the row of
-    // the tables, the record gives `HANDS_DOWN` alone. That the tables go is
-    // not that bit's doing alone, though, and nothing here can tell: what a
-    // record hands down also advances the attribute epoch, which voids the
-    // tables, and the patch of the culling index builds them again within
-    // the delta, which counts as dropped either way. While the attribute
-    // epoch is in the tables' key, a row that left `HANDS_DOWN` out would
-    // leave this test as it is; what it holds is the record's set.
+    // the tables, the record gives `HANDS_DOWN` alone, and the tables go
+    // for it: nothing else voids them. A row that left `HANDS_DOWN` out
+    // keeps them, and the audit of kept tables finds the clip the child
+    // was handed before.
     did.is(
         3,
         C::HANDED | C::HANDS_DOWN | C::CLIP | C::CONTENT,
@@ -1370,4 +1367,57 @@ fn a_box_the_runtime_moves_with_what_sticks_in_it_comes_as_a_move() {
         assert_ne!(runtime.scene().nodes[&id(4)].local_layout, stood);
         assert!(runtime.scene().sticky_nodes.has_dependents(id(4)));
     }
+}
+
+/// What an answer read off the scene's projection stays valid for
+/// ([`UiScene::projection_revision`]) is another after every delta that
+/// writes or removes a record -- one that moves a box, scrolls one, changes
+/// what one hands down, or takes away a box that held another -- and the
+/// one it was after a delta that writes nothing.
+#[test]
+fn the_revision_of_the_projection_is_another_after_every_delta_that_writes() {
+    let scrolled = |y| scroller(LayoutStyle::default(), y);
+    let mut leaf = painted(node(4, Some(3), &[]));
+    leaf.local_layout = leaf.layout;
+    leaf.extracted_layout = Some(result(Some(3), 1, WHOLE));
+    let mut scene = page(3, scrolled(0.0), leaf.clone());
+    let mut revision = scene.projection_revision();
+    let another = |scene: &UiScene, revision: &mut (u64, u64), what: &str| {
+        let now = scene.projection_revision();
+        assert_ne!(now, *revision, "{what}");
+        *revision = now;
+    };
+
+    let to = moved_to(&leaf, 12.0, 100.0, leaf.extracted_layout);
+    let did = edit_moving(&mut scene, [], [to.clone()], []);
+    assert_eq!(did.of(4), C::MOVED.or(C::CLIP));
+    another(&scene, &mut revision, "a box moved");
+
+    // Sent again where it stands: nothing is written.
+    let did = edit_moving(&mut scene, [], [to], []);
+    assert_eq!(did.seen, C::EMPTY);
+    assert_eq!(scene.projection_revision(), revision);
+    let did = edit(&mut scene, [], []);
+    assert_eq!(did.seen, C::EMPTY);
+    assert_eq!(scene.projection_revision(), revision);
+
+    let did = edit(&mut scene, [scrolled(30.0)], []);
+    assert!(did.of(3).intersects(C::SCROLL));
+    another(&scene, &mut revision, "a box scrolled");
+
+    let rounded = scroller(
+        LayoutStyle {
+            border_radius: Some(9.0),
+            ..LayoutStyle::default()
+        },
+        30.0,
+    );
+    let did = edit(&mut scene, [rounded], []);
+    assert!(did.of(3).intersects(C::HANDS_DOWN));
+    another(&scene, &mut revision, "a box hands down another clip");
+
+    // The box that held the leaf goes, and the leaf with it.
+    let did = edit(&mut scene, [node(1, None, &[2])], [3, 4]);
+    assert!(did.seen.intersects(C::REMOVED));
+    another(&scene, &mut revision, "a box that held another was removed");
 }

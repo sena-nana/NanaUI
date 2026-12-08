@@ -14,14 +14,14 @@
 //! they ran in, or as lazy when a read of the scene outside both built the
 //! index. What an audit builds to compare against is not tallied.
 //!
-//! A read that builds projection tables says whether the scene held none or
-//! held void ones: the second is the only trace of tables voided by their
-//! key alone, outside any pass.
+//! Projection tables left a pass as they entered it are tallied apart when
+//! the attribute epoch, which their key once held, moved inside the pass:
+//! those are the ones the key voided, and nothing voids now.
 
 use std::cell::Cell;
 use std::sync::Arc;
 
-use super::derived::{SceneDerived, SceneDerivedKey};
+use super::derived::{SceneDerived, SceneEpochs};
 use super::{FramePlan, UiScene};
 
 /// What passes did to an artifact that is either there or not.
@@ -35,21 +35,20 @@ pub(crate) struct Fate {
     pub(crate) dropped: u64,
 }
 
-/// What passes did to the projection tables, which are also void whenever
-/// their key is not the scene's epochs.
+/// What passes did to the projection tables.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct ProjectionFate {
     /// The pass began with no tables.
     pub(crate) absent: u64,
-    /// The pass began with tables an earlier epoch bump had already voided.
-    pub(crate) void_at_entry: u64,
-    /// Current tables entered and the same ones, still current, left.
+    /// Tables entered and the same ones left, with the attribute epoch
+    /// where it was.
     pub(crate) kept: u64,
-    /// Current tables entered and the pass set them aside.
+    /// Tables entered and the pass set them aside.
     pub(crate) dropped: u64,
-    /// Current tables entered and the same ones left, held but no longer
-    /// current: nothing set them aside, an epoch moved under them.
-    pub(crate) voided_by_epoch: u64,
+    /// Tables entered and the same ones left, and the attribute epoch
+    /// moved inside the pass: kept all the same, where a key of that epoch
+    /// voided them.
+    pub(crate) kept_past_epoch: u64,
     /// Tables were built inside the pass, whatever it began with.
     pub(crate) built_inside: u64,
 }
@@ -112,9 +111,6 @@ pub(crate) struct DerivedCounts {
 pub(crate) struct LazyProjection {
     /// The scene held none: a pass had set them aside, or none were built.
     pub(crate) from_nothing: u64,
-    /// The scene held tables of other epochs: nothing had set them aside,
-    /// and only their key said they were void.
-    pub(crate) over_void: u64,
 }
 
 /// Where a write of the culling index is tallied.
@@ -147,10 +143,9 @@ const NO_PASS: PassCounts = PassCounts {
     runs: 0,
     projection: ProjectionFate {
         absent: 0,
-        void_at_entry: 0,
         kept: 0,
         dropped: 0,
-        voided_by_epoch: 0,
+        kept_past_epoch: 0,
         built_inside: 0,
     },
     frame_plan: NO_FATE,
@@ -171,7 +166,7 @@ thread_local! {
             delta: NO_PASS,
             presentation: NO_PASS,
             lazy_writes: NO_WRITES,
-            lazy_projection: LazyProjection { from_nothing: 0, over_void: 0 },
+            lazy_projection: LazyProjection { from_nothing: 0 },
         })
     };
     static RUNNING: Cell<Running> = const { Cell::new(Running::Lazy) };
@@ -208,18 +203,12 @@ pub(super) fn culling_write(write: impl FnOnce(&mut CullingWrites)) {
     }
 }
 
-/// Projection tables were built where the scene held `void` ones or none.
-/// Tallied when a read built them; inside a pass they are the pass's
+/// Projection tables were built where the scene held none. Tallied when a
+/// read built them; inside a pass they are the pass's
 /// [`ProjectionFate::built_inside`].
-pub(super) fn projection_built(void: bool) {
+pub(super) fn projection_built() {
     if matches!(RUNNING.with(Cell::get), Running::Lazy) {
-        tally(|counts| {
-            if void {
-                counts.lazy_projection.over_void += 1;
-            } else {
-                counts.lazy_projection.from_nothing += 1;
-            }
-        });
+        tally(|counts| counts.lazy_projection.from_nothing += 1);
     }
 }
 
@@ -248,7 +237,8 @@ impl Drop for Quiet {
 pub(super) struct Entered {
     pass: Pass,
     before: Running,
-    projection: Option<(Arc<super::derived::SceneProjectionTables>, bool)>,
+    projection: Option<Arc<super::derived::SceneProjectionTables>>,
+    epochs: SceneEpochs,
     frame_plan: Option<Arc<FramePlan>>,
     culling: bool,
     extended_color: bool,
@@ -262,7 +252,7 @@ impl Drop for Entered {
 }
 
 impl Entered {
-    pub(super) fn of(pass: Pass, carried: &SceneDerived, key: SceneDerivedKey) -> Self {
+    pub(super) fn of(pass: Pass, carried: &SceneDerived, epochs: SceneEpochs) -> Self {
         let before = RUNNING.with(Cell::get);
         if !matches!(before, Running::Audit) {
             RUNNING.with(|running| running.set(Running::In(pass)));
@@ -270,10 +260,8 @@ impl Entered {
         Self {
             pass,
             before,
-            projection: carried
-                .projection
-                .as_ref()
-                .map(|tables| (Arc::clone(tables), tables.key == key)),
+            projection: carried.projection.clone(),
+            epochs,
             frame_plan: carried.frame_plan.clone(),
             culling: carried.visibility.is_some(),
             extended_color: carried.extended_color.is_some(),
@@ -286,7 +274,7 @@ impl Entered {
         if matches!(self.before, Running::Audit) {
             return;
         }
-        let key = scene.epochs.derived_key();
+        let stood = self.epochs.attribute == scene.epochs.attribute;
         let guard = scene.derived.lock().expect("scene derived");
         let left = guard.as_deref();
         let projection = left.and_then(|derived| derived.projection.as_ref());
@@ -299,15 +287,14 @@ impl Entered {
             let same = |entered: &Arc<_>| projection.is_some_and(|left| Arc::ptr_eq(left, entered));
             match &self.projection {
                 None => counts.projection.absent += 1,
-                Some((_, false)) => counts.projection.void_at_entry += 1,
-                Some((entered, true)) if !same(entered) => counts.projection.dropped += 1,
-                Some((entered, true)) if entered.key == key => counts.projection.kept += 1,
-                Some(_) => counts.projection.voided_by_epoch += 1,
+                Some(entered) if !same(entered) => counts.projection.dropped += 1,
+                Some(_) if stood => counts.projection.kept += 1,
+                Some(_) => counts.projection.kept_past_epoch += 1,
             }
             if projection.is_some_and(|left| {
                 self.projection
                     .as_ref()
-                    .is_none_or(|(entered, _)| !Arc::ptr_eq(left, entered))
+                    .is_none_or(|entered| !Arc::ptr_eq(left, entered))
             }) {
                 counts.projection.built_inside += 1;
             }
@@ -663,13 +650,13 @@ mod tests {
     }
 
     /// A pass's tally as rows, in the order the fields are declared: runs,
-    /// then the projection tables (absent, void at entry, kept, dropped,
-    /// voided by epoch, built inside), the frame plan (absent, kept,
+    /// then the projection tables (absent, kept, dropped, kept past an
+    /// epoch, built inside), the frame plan (absent, kept,
     /// dropped), the culling index (absent, kept, patched, rebuilt, dropped),
     /// the extended-colour answer (absent, kept, dropped) and the culling
     /// index's writes inside the pass (built, refresh_bounds,
     /// translate_subtree, refresh_subtree, update).
-    type Rows = (u64, [u64; 6], [u64; 3], [u64; 5], [u64; 3], [u64; 5]);
+    type Rows = (u64, [u64; 5], [u64; 3], [u64; 5], [u64; 3], [u64; 5]);
 
     fn writes(w: CullingWrites) -> [u64; 5] {
         [
@@ -694,10 +681,9 @@ mod tests {
             runs,
             [
                 p.absent,
-                p.void_at_entry,
                 p.kept,
                 p.dropped,
-                p.voided_by_epoch,
+                p.kept_past_epoch,
                 p.built_inside,
             ],
             [f.absent, f.kept, f.dropped],
@@ -708,19 +694,15 @@ mod tests {
     }
 
     /// A tally: the deltas, the presentations, the culling index's writes
-    /// outside both, and the projection tables reads built (from nothing,
-    /// over void ones).
-    type Tally = (Rows, Rows, [u64; 5], [u64; 2]);
+    /// outside both, and the projection tables reads built from nothing.
+    type Tally = (Rows, Rows, [u64; 5], [u64; 1]);
 
     fn tally_of(counts: DerivedCounts) -> Tally {
         (
             rows(counts.delta),
             rows(counts.presentation),
             writes(counts.lazy_writes),
-            [
-                counts.lazy_projection.from_nothing,
-                counts.lazy_projection.over_void,
-            ],
+            [counts.lazy_projection.from_nothing],
         )
     }
 
@@ -743,94 +725,94 @@ mod tests {
     fn the_benchmarks_edit_pages() {
         check(&[
             ("height No", Run::new("height", Read::No), (
-                (8, [8, 0, 0, 0, 0, 0], [8, 0, 0], [8, 0, 0, 0, 0], [8, 0, 0], [0, 0, 0, 0, 0]),
-                (0, [0, 0, 0, 0, 0, 0], [0, 0, 0], [0, 0, 0, 0, 0], [0, 0, 0], [0, 0, 0, 0, 0]),
-                [0, 0, 0, 0, 0], [0, 0],
+                (8, [8, 0, 0, 0, 0], [8, 0, 0], [8, 0, 0, 0, 0], [8, 0, 0], [0, 0, 0, 0, 0]),
+                (0, [0, 0, 0, 0, 0], [0, 0, 0], [0, 0, 0, 0, 0], [0, 0, 0], [0, 0, 0, 0, 0]),
+                [0, 0, 0, 0, 0], [0],
             )),
             ("width No", Run::new("width", Read::No), (
-                (8, [8, 0, 0, 0, 0, 0], [8, 0, 0], [8, 0, 0, 0, 0], [8, 0, 0], [0, 0, 0, 0, 0]),
-                (0, [0, 0, 0, 0, 0, 0], [0, 0, 0], [0, 0, 0, 0, 0], [0, 0, 0], [0, 0, 0, 0, 0]),
-                [0, 0, 0, 0, 0], [0, 0],
+                (8, [8, 0, 0, 0, 0], [8, 0, 0], [8, 0, 0, 0, 0], [8, 0, 0], [0, 0, 0, 0, 0]),
+                (0, [0, 0, 0, 0, 0], [0, 0, 0], [0, 0, 0, 0, 0], [0, 0, 0], [0, 0, 0, 0, 0]),
+                [0, 0, 0, 0, 0], [0],
             )),
             ("transform No", Run::new("transform", Read::No), (
-                (8, [8, 0, 0, 0, 0, 0], [8, 0, 0], [8, 0, 0, 0, 0], [8, 0, 0], [0, 0, 0, 0, 0]),
-                (0, [0, 0, 0, 0, 0, 0], [0, 0, 0], [0, 0, 0, 0, 0], [0, 0, 0], [0, 0, 0, 0, 0]),
-                [0, 0, 0, 0, 0], [0, 0],
+                (8, [8, 0, 0, 0, 0], [8, 0, 0], [8, 0, 0, 0, 0], [8, 0, 0], [0, 0, 0, 0, 0]),
+                (0, [0, 0, 0, 0, 0], [0, 0, 0], [0, 0, 0, 0, 0], [0, 0, 0], [0, 0, 0, 0, 0]),
+                [0, 0, 0, 0, 0], [0],
             )),
             ("scale No", Run::new("scale", Read::No), (
-                (8, [8, 0, 0, 0, 0, 0], [8, 0, 0], [8, 0, 0, 0, 0], [8, 0, 0], [0, 0, 0, 0, 0]),
-                (0, [0, 0, 0, 0, 0, 0], [0, 0, 0], [0, 0, 0, 0, 0], [0, 0, 0], [0, 0, 0, 0, 0]),
-                [0, 0, 0, 0, 0], [0, 0],
+                (8, [8, 0, 0, 0, 0], [8, 0, 0], [8, 0, 0, 0, 0], [8, 0, 0], [0, 0, 0, 0, 0]),
+                (0, [0, 0, 0, 0, 0], [0, 0, 0], [0, 0, 0, 0, 0], [0, 0, 0], [0, 0, 0, 0, 0]),
+                [0, 0, 0, 0, 0], [0],
             )),
             ("scrolled No", Run { scrolled: true, ..Run::new("height", Read::No) }, (
-                (8, [8, 0, 0, 0, 0, 0], [8, 0, 0], [8, 0, 0, 0, 0], [8, 0, 0], [0, 0, 0, 0, 0]),
-                (0, [0, 0, 0, 0, 0, 0], [0, 0, 0], [0, 0, 0, 0, 0], [0, 0, 0], [0, 0, 0, 0, 0]),
-                [0, 0, 0, 0, 0], [0, 0],
+                (8, [8, 0, 0, 0, 0], [8, 0, 0], [8, 0, 0, 0, 0], [8, 0, 0], [0, 0, 0, 0, 0]),
+                (0, [0, 0, 0, 0, 0], [0, 0, 0], [0, 0, 0, 0, 0], [0, 0, 0], [0, 0, 0, 0, 0]),
+                [0, 0, 0, 0, 0], [0],
             )),
             ("open_select No", Run { controls: true, ..Run::new("height", Read::No) }, (
-                (8, [8, 0, 0, 0, 0, 0], [8, 0, 0], [8, 0, 0, 0, 0], [8, 0, 0], [0, 0, 0, 0, 0]),
-                (0, [0, 0, 0, 0, 0, 0], [0, 0, 0], [0, 0, 0, 0, 0], [0, 0, 0], [0, 0, 0, 0, 0]),
-                [0, 0, 0, 0, 0], [0, 0],
+                (8, [8, 0, 0, 0, 0], [8, 0, 0], [8, 0, 0, 0, 0], [8, 0, 0], [0, 0, 0, 0, 0]),
+                (0, [0, 0, 0, 0, 0], [0, 0, 0], [0, 0, 0, 0, 0], [0, 0, 0], [0, 0, 0, 0, 0]),
+                [0, 0, 0, 0, 0], [0],
             )),
             ("height Culled", Run::new("height", Read::Culled), (
-                (8, [7, 0, 0, 1, 0, 0], [0, 8, 0], [0, 0, 8, 0, 0], [0, 0, 8], [0, 0, 0, 0, 16]),
-                (0, [0, 0, 0, 0, 0, 0], [0, 0, 0], [0, 0, 0, 0, 0], [0, 0, 0], [0, 0, 0, 0, 0]),
-                [0, 0, 0, 0, 0], [0, 0],
+                (8, [7, 0, 1, 0, 0], [0, 8, 0], [0, 0, 8, 0, 0], [0, 0, 8], [0, 0, 0, 0, 16]),
+                (0, [0, 0, 0, 0, 0], [0, 0, 0], [0, 0, 0, 0, 0], [0, 0, 0], [0, 0, 0, 0, 0]),
+                [0, 0, 0, 0, 0], [0],
             )),
             ("width Culled", Run::new("width", Read::Culled), (
-                (8, [7, 0, 0, 1, 0, 0], [0, 8, 0], [0, 0, 8, 0, 0], [0, 0, 8], [0, 0, 0, 0, 16]),
-                (0, [0, 0, 0, 0, 0, 0], [0, 0, 0], [0, 0, 0, 0, 0], [0, 0, 0], [0, 0, 0, 0, 0]),
-                [0, 0, 0, 0, 0], [0, 0],
+                (8, [7, 0, 1, 0, 0], [0, 8, 0], [0, 0, 8, 0, 0], [0, 0, 8], [0, 0, 0, 0, 16]),
+                (0, [0, 0, 0, 0, 0], [0, 0, 0], [0, 0, 0, 0, 0], [0, 0, 0], [0, 0, 0, 0, 0]),
+                [0, 0, 0, 0, 0], [0],
             )),
             ("transform Culled", Run::new("transform", Read::Culled), (
-                (8, [7, 0, 0, 1, 0, 0], [0, 8, 0], [0, 0, 8, 0, 0], [0, 0, 8], [0, 0, 0, 8, 8]),
-                (0, [0, 0, 0, 0, 0, 0], [0, 0, 0], [0, 0, 0, 0, 0], [0, 0, 0], [0, 0, 0, 0, 0]),
-                [0, 0, 0, 0, 0], [0, 0],
+                (8, [7, 0, 1, 0, 0], [0, 8, 0], [0, 0, 8, 0, 0], [0, 0, 8], [0, 0, 0, 8, 8]),
+                (0, [0, 0, 0, 0, 0], [0, 0, 0], [0, 0, 0, 0, 0], [0, 0, 0], [0, 0, 0, 0, 0]),
+                [0, 0, 0, 0, 0], [0],
             )),
             ("scale Culled", Run::new("scale", Read::Culled), (
-                (8, [7, 0, 0, 1, 0, 0], [0, 8, 0], [0, 0, 8, 0, 0], [0, 0, 8], [0, 0, 0, 8, 8]),
-                (0, [0, 0, 0, 0, 0, 0], [0, 0, 0], [0, 0, 0, 0, 0], [0, 0, 0], [0, 0, 0, 0, 0]),
-                [0, 0, 0, 0, 0], [0, 0],
+                (8, [7, 0, 1, 0, 0], [0, 8, 0], [0, 0, 8, 0, 0], [0, 0, 8], [0, 0, 0, 8, 8]),
+                (0, [0, 0, 0, 0, 0], [0, 0, 0], [0, 0, 0, 0, 0], [0, 0, 0], [0, 0, 0, 0, 0]),
+                [0, 0, 0, 0, 0], [0],
             )),
             ("scrolled Culled", Run { scrolled: true, ..Run::new("height", Read::Culled) }, (
-                (8, [7, 0, 0, 1, 0, 0], [0, 8, 0], [0, 0, 8, 0, 0], [0, 0, 8], [0, 0, 0, 0, 16]),
-                (0, [0, 0, 0, 0, 0, 0], [0, 0, 0], [0, 0, 0, 0, 0], [0, 0, 0], [0, 0, 0, 0, 0]),
-                [0, 0, 0, 0, 0], [0, 0],
+                (8, [7, 0, 1, 0, 0], [0, 8, 0], [0, 0, 8, 0, 0], [0, 0, 8], [0, 0, 0, 0, 16]),
+                (0, [0, 0, 0, 0, 0], [0, 0, 0], [0, 0, 0, 0, 0], [0, 0, 0], [0, 0, 0, 0, 0]),
+                [0, 0, 0, 0, 0], [0],
             )),
             ("open_select Culled", Run { controls: true, ..Run::new("height", Read::Culled) }, (
-                (8, [0, 0, 0, 8, 0, 8], [0, 8, 0], [0, 0, 8, 0, 0], [0, 0, 8], [0, 0, 1016, 0, 16]),
-                (0, [0, 0, 0, 0, 0, 0], [0, 0, 0], [0, 0, 0, 0, 0], [0, 0, 0], [0, 0, 0, 0, 0]),
-                [0, 0, 0, 0, 0], [0, 0],
+                (8, [0, 0, 8, 0, 8], [0, 8, 0], [0, 0, 8, 0, 0], [0, 0, 8], [0, 0, 1016, 0, 16]),
+                (0, [0, 0, 0, 0, 0], [0, 0, 0], [0, 0, 0, 0, 0], [0, 0, 0], [0, 0, 0, 0, 0]),
+                [0, 0, 0, 0, 0], [0],
             )),
             ("height Drawn", Run::new("height", Read::Drawn), (
-                (8, [0, 0, 0, 8, 0, 0], [0, 8, 0], [0, 0, 8, 0, 0], [0, 0, 8], [0, 0, 0, 0, 16]),
-                (0, [0, 0, 0, 0, 0, 0], [0, 0, 0], [0, 0, 0, 0, 0], [0, 0, 0], [0, 0, 0, 0, 0]),
-                [0, 0, 0, 0, 0], [8, 0],
+                (8, [0, 0, 8, 0, 0], [0, 8, 0], [0, 0, 8, 0, 0], [0, 0, 8], [0, 0, 0, 0, 16]),
+                (0, [0, 0, 0, 0, 0], [0, 0, 0], [0, 0, 0, 0, 0], [0, 0, 0], [0, 0, 0, 0, 0]),
+                [0, 0, 0, 0, 0], [8],
             )),
             ("width Drawn", Run::new("width", Read::Drawn), (
-                (8, [0, 0, 0, 8, 0, 0], [0, 8, 0], [0, 0, 8, 0, 0], [0, 0, 8], [0, 0, 0, 0, 16]),
-                (0, [0, 0, 0, 0, 0, 0], [0, 0, 0], [0, 0, 0, 0, 0], [0, 0, 0], [0, 0, 0, 0, 0]),
-                [0, 0, 0, 0, 0], [8, 0],
+                (8, [0, 0, 8, 0, 0], [0, 8, 0], [0, 0, 8, 0, 0], [0, 0, 8], [0, 0, 0, 0, 16]),
+                (0, [0, 0, 0, 0, 0], [0, 0, 0], [0, 0, 0, 0, 0], [0, 0, 0], [0, 0, 0, 0, 0]),
+                [0, 0, 0, 0, 0], [8],
             )),
             ("transform Drawn", Run::new("transform", Read::Drawn), (
-                (8, [0, 0, 0, 8, 0, 0], [0, 8, 0], [0, 0, 8, 0, 0], [0, 0, 8], [0, 0, 0, 8, 8]),
-                (0, [0, 0, 0, 0, 0, 0], [0, 0, 0], [0, 0, 0, 0, 0], [0, 0, 0], [0, 0, 0, 0, 0]),
-                [0, 0, 0, 0, 0], [8, 0],
+                (8, [0, 0, 8, 0, 0], [0, 8, 0], [0, 0, 8, 0, 0], [0, 0, 8], [0, 0, 0, 8, 8]),
+                (0, [0, 0, 0, 0, 0], [0, 0, 0], [0, 0, 0, 0, 0], [0, 0, 0], [0, 0, 0, 0, 0]),
+                [0, 0, 0, 0, 0], [8],
             )),
             ("scale Drawn", Run::new("scale", Read::Drawn), (
-                (8, [0, 0, 0, 8, 0, 0], [0, 8, 0], [0, 0, 8, 0, 0], [0, 0, 8], [0, 0, 0, 8, 8]),
-                (0, [0, 0, 0, 0, 0, 0], [0, 0, 0], [0, 0, 0, 0, 0], [0, 0, 0], [0, 0, 0, 0, 0]),
-                [0, 0, 0, 0, 0], [8, 0],
+                (8, [0, 0, 8, 0, 0], [0, 8, 0], [0, 0, 8, 0, 0], [0, 0, 8], [0, 0, 0, 8, 8]),
+                (0, [0, 0, 0, 0, 0], [0, 0, 0], [0, 0, 0, 0, 0], [0, 0, 0], [0, 0, 0, 0, 0]),
+                [0, 0, 0, 0, 0], [8],
             )),
             ("scrolled Drawn", Run { scrolled: true, ..Run::new("height", Read::Drawn) }, (
-                (8, [0, 0, 0, 8, 0, 0], [0, 8, 0], [0, 0, 8, 0, 0], [0, 0, 8], [0, 0, 0, 0, 16]),
-                (0, [0, 0, 0, 0, 0, 0], [0, 0, 0], [0, 0, 0, 0, 0], [0, 0, 0], [0, 0, 0, 0, 0]),
-                [0, 0, 0, 0, 0], [8, 0],
+                (8, [0, 0, 8, 0, 0], [0, 8, 0], [0, 0, 8, 0, 0], [0, 0, 8], [0, 0, 0, 0, 16]),
+                (0, [0, 0, 0, 0, 0], [0, 0, 0], [0, 0, 0, 0, 0], [0, 0, 0], [0, 0, 0, 0, 0]),
+                [0, 0, 0, 0, 0], [8],
             )),
             ("open_select Drawn", Run { controls: true, ..Run::new("height", Read::Drawn) }, (
-                (8, [0, 0, 0, 8, 0, 8], [0, 8, 0], [0, 0, 8, 0, 0], [0, 0, 8], [0, 0, 1016, 0, 16]),
-                (0, [0, 0, 0, 0, 0, 0], [0, 0, 0], [0, 0, 0, 0, 0], [0, 0, 0], [0, 0, 0, 0, 0]),
-                [0, 0, 0, 0, 0], [0, 0],
+                (8, [0, 0, 8, 0, 8], [0, 8, 0], [0, 0, 8, 0, 0], [0, 0, 8], [0, 0, 1016, 0, 16]),
+                (0, [0, 0, 0, 0, 0], [0, 0, 0], [0, 0, 0, 0, 0], [0, 0, 0], [0, 0, 0, 0, 0]),
+                [0, 0, 0, 0, 0], [0],
             )),
         ]);
     }
@@ -841,19 +823,19 @@ mod tests {
     fn a_scrolled_column_scrolled_further() {
         check(&[
             ("scroll No", Run { scrolled: true, ..Run::new("scroll", Read::No) }, (
-                (8, [8, 0, 0, 0, 0, 0], [8, 0, 0], [8, 0, 0, 0, 0], [8, 0, 0], [0, 0, 0, 0, 0]),
-                (0, [0, 0, 0, 0, 0, 0], [0, 0, 0], [0, 0, 0, 0, 0], [0, 0, 0], [0, 0, 0, 0, 0]),
-                [0, 0, 0, 0, 0], [0, 0],
+                (8, [8, 0, 0, 0, 0], [8, 0, 0], [8, 0, 0, 0, 0], [8, 0, 0], [0, 0, 0, 0, 0]),
+                (0, [0, 0, 0, 0, 0], [0, 0, 0], [0, 0, 0, 0, 0], [0, 0, 0], [0, 0, 0, 0, 0]),
+                [0, 0, 0, 0, 0], [0],
             )),
             ("scroll Culled", Run { scrolled: true, ..Run::new("scroll", Read::Culled) }, (
-                (8, [7, 0, 0, 1, 0, 0], [0, 8, 0], [0, 0, 8, 0, 0], [0, 0, 8], [0, 0, 8, 0, 8]),
-                (0, [0, 0, 0, 0, 0, 0], [0, 0, 0], [0, 0, 0, 0, 0], [0, 0, 0], [0, 0, 0, 0, 0]),
-                [0, 0, 0, 0, 0], [0, 0],
+                (8, [7, 0, 1, 0, 0], [0, 8, 0], [0, 0, 8, 0, 0], [0, 0, 8], [0, 0, 8, 0, 8]),
+                (0, [0, 0, 0, 0, 0], [0, 0, 0], [0, 0, 0, 0, 0], [0, 0, 0], [0, 0, 0, 0, 0]),
+                [0, 0, 0, 0, 0], [0],
             )),
             ("scroll Drawn", Run { scrolled: true, ..Run::new("scroll", Read::Drawn) }, (
-                (8, [0, 0, 0, 8, 0, 0], [0, 8, 0], [0, 0, 8, 0, 0], [0, 0, 8], [0, 0, 8, 0, 8]),
-                (0, [0, 0, 0, 0, 0, 0], [0, 0, 0], [0, 0, 0, 0, 0], [0, 0, 0], [0, 0, 0, 0, 0]),
-                [0, 0, 0, 0, 0], [8, 0],
+                (8, [0, 0, 8, 0, 0], [0, 8, 0], [0, 0, 8, 0, 0], [0, 0, 8], [0, 0, 8, 0, 8]),
+                (0, [0, 0, 0, 0, 0], [0, 0, 0], [0, 0, 0, 0, 0], [0, 0, 0], [0, 0, 0, 0, 0]),
+                [0, 0, 0, 0, 0], [8],
             )),
         ]);
     }
@@ -868,79 +850,79 @@ mod tests {
     fn a_row_fading_while_the_page_is_edited() {
         check(&[
             ("edit in fade No", Run { fade: Some(10_000), ..Run::new("height", Read::No) }, (
-                (8, [8, 0, 0, 0, 0, 0], [8, 0, 0], [8, 0, 0, 0, 0], [8, 0, 0], [0, 0, 0, 0, 0]),
-                (8, [0, 0, 0, 8, 0, 0], [8, 0, 0], [8, 0, 0, 0, 0], [8, 0, 0], [0, 0, 0, 0, 0]),
-                [0, 0, 0, 0, 0], [8, 0],
+                (8, [8, 0, 0, 0, 0], [8, 0, 0], [8, 0, 0, 0, 0], [8, 0, 0], [0, 0, 0, 0, 0]),
+                (8, [0, 0, 8, 0, 0], [8, 0, 0], [8, 0, 0, 0, 0], [8, 0, 0], [0, 0, 0, 0, 0]),
+                [0, 0, 0, 0, 0], [8],
             )),
             ("fade alone No", Run { fade: Some(10_000), ..Run::new("none", Read::No) }, (
-                (0, [0, 0, 0, 0, 0, 0], [0, 0, 0], [0, 0, 0, 0, 0], [0, 0, 0], [0, 0, 0, 0, 0]),
-                (8, [8, 0, 0, 0, 0, 0], [8, 0, 0], [8, 0, 0, 0, 0], [8, 0, 0], [0, 0, 0, 0, 0]),
-                [0, 0, 0, 0, 0], [0, 0],
+                (0, [0, 0, 0, 0, 0], [0, 0, 0], [0, 0, 0, 0, 0], [0, 0, 0], [0, 0, 0, 0, 0]),
+                (8, [8, 0, 0, 0, 0], [8, 0, 0], [8, 0, 0, 0, 0], [8, 0, 0], [0, 0, 0, 0, 0]),
+                [0, 0, 0, 0, 0], [0],
             )),
             ("edit through fade No", Run { fade: Some(48), frames: 16, ..Run::new("height", Read::No) }, (
-                (16, [9, 0, 0, 7, 0, 0], [16, 0, 0], [16, 0, 0, 0, 0], [16, 0, 0], [0, 0, 0, 0, 0]),
-                (12, [0, 0, 7, 5, 0, 0], [12, 0, 0], [12, 0, 0, 0, 0], [12, 0, 0], [0, 0, 0, 0, 0]),
-                [0, 0, 0, 0, 0], [12, 0],
+                (16, [9, 0, 7, 0, 0], [16, 0, 0], [16, 0, 0, 0, 0], [16, 0, 0], [0, 0, 0, 0, 0]),
+                (12, [0, 7, 5, 0, 0], [12, 0, 0], [12, 0, 0, 0, 0], [12, 0, 0], [0, 0, 0, 0, 0]),
+                [0, 0, 0, 0, 0], [12],
             )),
             ("edit through fade, read every second No", Run { fade: Some(48), frames: 16, every: 2, ..Run::new("height", Read::No) }, (
-                (8, [5, 0, 0, 3, 0, 0], [8, 0, 0], [8, 0, 0, 0, 0], [8, 0, 0], [0, 0, 0, 0, 0]),
-                (12, [0, 0, 7, 5, 0, 0], [12, 0, 0], [12, 0, 0, 0, 0], [12, 0, 0], [0, 0, 0, 0, 0]),
-                [0, 0, 0, 0, 0], [8, 0],
+                (8, [5, 0, 3, 0, 0], [8, 0, 0], [8, 0, 0, 0, 0], [8, 0, 0], [0, 0, 0, 0, 0]),
+                (12, [0, 7, 5, 0, 0], [12, 0, 0], [12, 0, 0, 0, 0], [12, 0, 0], [0, 0, 0, 0, 0]),
+                [0, 0, 0, 0, 0], [8],
             )),
             ("edit above open select in fade No", Run { controls: true, fade: Some(10_000), ..Run::new("height", Read::No) }, (
-                (8, [8, 0, 0, 0, 0, 0], [8, 0, 0], [8, 0, 0, 0, 0], [8, 0, 0], [0, 0, 0, 0, 0]),
-                (8, [0, 0, 0, 8, 0, 0], [8, 0, 0], [8, 0, 0, 0, 0], [8, 0, 0], [0, 0, 0, 0, 0]),
-                [0, 0, 0, 0, 0], [8, 0],
+                (8, [8, 0, 0, 0, 0], [8, 0, 0], [8, 0, 0, 0, 0], [8, 0, 0], [0, 0, 0, 0, 0]),
+                (8, [0, 0, 8, 0, 0], [8, 0, 0], [8, 0, 0, 0, 0], [8, 0, 0], [0, 0, 0, 0, 0]),
+                [0, 0, 0, 0, 0], [8],
             )),
             ("edit in fade Culled", Run { fade: Some(10_000), ..Run::new("height", Read::Culled) }, (
-                (8, [6, 0, 0, 2, 0, 0], [0, 8, 0], [0, 0, 8, 0, 0], [0, 0, 8], [0, 0, 0, 0, 16]),
-                (8, [0, 0, 0, 8, 0, 1], [0, 7, 1], [0, 0, 7, 1, 0], [8, 0, 0], [1, 7, 0, 0, 0]),
-                [0, 0, 0, 0, 0], [8, 0],
+                (8, [6, 0, 2, 0, 0], [0, 8, 0], [0, 0, 8, 0, 0], [0, 0, 8], [0, 0, 0, 0, 16]),
+                (8, [0, 0, 8, 0, 1], [0, 7, 1], [0, 0, 7, 1, 0], [8, 0, 0], [1, 7, 0, 0, 0]),
+                [0, 0, 0, 0, 0], [8],
             )),
             ("fade alone Culled", Run { fade: Some(10_000), ..Run::new("none", Read::Culled) }, (
-                (0, [0, 0, 0, 0, 0, 0], [0, 0, 0], [0, 0, 0, 0, 0], [0, 0, 0], [0, 0, 0, 0, 0]),
-                (8, [6, 0, 0, 2, 0, 1], [0, 7, 1], [0, 6, 1, 1, 0], [0, 8, 0], [1, 1, 0, 0, 0]),
-                [0, 0, 0, 0, 0], [0, 0],
+                (0, [0, 0, 0, 0, 0], [0, 0, 0], [0, 0, 0, 0, 0], [0, 0, 0], [0, 0, 0, 0, 0]),
+                (8, [6, 0, 2, 0, 1], [0, 7, 1], [0, 6, 1, 1, 0], [0, 8, 0], [1, 1, 0, 0, 0]),
+                [0, 0, 0, 0, 0], [0],
             )),
             ("edit through fade Culled", Run { fade: Some(48), frames: 16, ..Run::new("height", Read::Culled) }, (
-                (16, [13, 0, 0, 3, 0, 0], [0, 16, 0], [0, 0, 16, 0, 0], [0, 0, 16], [0, 0, 0, 0, 32]),
-                (12, [0, 0, 0, 12, 0, 2], [0, 10, 2], [0, 0, 10, 2, 0], [12, 0, 0], [2, 10, 0, 0, 0]),
-                [0, 0, 0, 0, 0], [12, 0],
+                (16, [13, 0, 3, 0, 0], [0, 16, 0], [0, 0, 16, 0, 0], [0, 0, 16], [0, 0, 0, 0, 32]),
+                (12, [0, 0, 12, 0, 2], [0, 10, 2], [0, 0, 10, 2, 0], [12, 0, 0], [2, 10, 0, 0, 0]),
+                [0, 0, 0, 0, 0], [12],
             )),
             ("edit through fade, read every second Culled", Run { fade: Some(48), frames: 16, every: 2, ..Run::new("height", Read::Culled) }, (
-                (8, [3, 0, 0, 5, 0, 0], [0, 8, 0], [0, 0, 8, 0, 0], [0, 0, 8], [0, 0, 0, 0, 16]),
-                (12, [0, 0, 3, 9, 0, 2], [0, 10, 2], [0, 3, 7, 2, 0], [6, 6, 0], [2, 7, 0, 0, 0]),
-                [0, 0, 0, 0, 0], [11, 0],
+                (8, [3, 0, 5, 0, 0], [0, 8, 0], [0, 0, 8, 0, 0], [0, 0, 8], [0, 0, 0, 0, 16]),
+                (12, [0, 3, 9, 0, 2], [0, 10, 2], [0, 3, 7, 2, 0], [6, 6, 0], [2, 7, 0, 0, 0]),
+                [0, 0, 0, 0, 0], [11],
             )),
             ("edit above open select in fade Culled", Run { controls: true, fade: Some(10_000), ..Run::new("height", Read::Culled) }, (
-                (8, [0, 0, 0, 8, 0, 8], [0, 8, 0], [0, 0, 8, 0, 0], [0, 0, 8], [0, 0, 1016, 0, 16]),
-                (8, [0, 0, 0, 8, 0, 8], [0, 7, 1], [0, 0, 7, 1, 0], [8, 0, 0], [1, 7, 0, 0, 0]),
-                [0, 0, 0, 0, 0], [0, 0],
+                (8, [0, 0, 8, 0, 8], [0, 8, 0], [0, 0, 8, 0, 0], [0, 0, 8], [0, 0, 1016, 0, 16]),
+                (8, [0, 0, 8, 0, 8], [0, 7, 1], [0, 0, 7, 1, 0], [8, 0, 0], [1, 7, 0, 0, 0]),
+                [0, 0, 0, 0, 0], [0],
             )),
             ("edit in fade Drawn", Run { fade: Some(10_000), ..Run::new("height", Read::Drawn) }, (
-                (8, [0, 0, 0, 8, 0, 0], [0, 8, 0], [0, 0, 8, 0, 0], [0, 0, 8], [0, 0, 0, 0, 16]),
-                (8, [0, 0, 0, 8, 0, 1], [0, 7, 1], [0, 0, 7, 1, 0], [8, 0, 0], [1, 7, 0, 0, 0]),
-                [0, 0, 0, 0, 0], [15, 0],
+                (8, [0, 0, 8, 0, 0], [0, 8, 0], [0, 0, 8, 0, 0], [0, 0, 8], [0, 0, 0, 0, 16]),
+                (8, [0, 0, 8, 0, 1], [0, 7, 1], [0, 0, 7, 1, 0], [8, 0, 0], [1, 7, 0, 0, 0]),
+                [0, 0, 0, 0, 0], [15],
             )),
             ("fade alone Drawn", Run { fade: Some(10_000), ..Run::new("none", Read::Drawn) }, (
-                (0, [0, 0, 0, 0, 0, 0], [0, 0, 0], [0, 0, 0, 0, 0], [0, 0, 0], [0, 0, 0, 0, 0]),
-                (8, [0, 0, 0, 8, 0, 1], [0, 7, 1], [0, 6, 1, 1, 0], [0, 8, 0], [1, 1, 0, 0, 0]),
-                [0, 0, 0, 0, 0], [7, 0],
+                (0, [0, 0, 0, 0, 0], [0, 0, 0], [0, 0, 0, 0, 0], [0, 0, 0], [0, 0, 0, 0, 0]),
+                (8, [0, 0, 8, 0, 1], [0, 7, 1], [0, 6, 1, 1, 0], [0, 8, 0], [1, 1, 0, 0, 0]),
+                [0, 0, 0, 0, 0], [7],
             )),
             ("edit through fade Drawn", Run { fade: Some(48), frames: 16, ..Run::new("height", Read::Drawn) }, (
-                (16, [0, 0, 0, 16, 0, 0], [0, 16, 0], [0, 0, 16, 0, 0], [0, 0, 16], [0, 0, 0, 0, 32]),
-                (12, [0, 0, 0, 12, 0, 2], [0, 10, 2], [0, 0, 10, 2, 0], [12, 0, 0], [2, 10, 0, 0, 0]),
-                [0, 0, 0, 0, 0], [26, 0],
+                (16, [0, 0, 16, 0, 0], [0, 16, 0], [0, 0, 16, 0, 0], [0, 0, 16], [0, 0, 0, 0, 32]),
+                (12, [0, 0, 12, 0, 2], [0, 10, 2], [0, 0, 10, 2, 0], [12, 0, 0], [2, 10, 0, 0, 0]),
+                [0, 0, 0, 0, 0], [26],
             )),
             ("edit through fade, read every second Drawn", Run { fade: Some(48), frames: 16, every: 2, ..Run::new("height", Read::Drawn) }, (
-                (8, [2, 0, 0, 6, 0, 0], [0, 8, 0], [0, 0, 8, 0, 0], [0, 0, 8], [0, 0, 0, 0, 16]),
-                (12, [0, 0, 3, 9, 0, 2], [0, 10, 2], [0, 3, 7, 2, 0], [6, 6, 0], [2, 7, 0, 0, 0]),
-                [0, 0, 0, 0, 0], [13, 0],
+                (8, [2, 0, 6, 0, 0], [0, 8, 0], [0, 0, 8, 0, 0], [0, 0, 8], [0, 0, 0, 0, 16]),
+                (12, [0, 3, 9, 0, 2], [0, 10, 2], [0, 3, 7, 2, 0], [6, 6, 0], [2, 7, 0, 0, 0]),
+                [0, 0, 0, 0, 0], [13],
             )),
             ("edit above open select in fade Drawn", Run { controls: true, fade: Some(10_000), ..Run::new("height", Read::Drawn) }, (
-                (8, [0, 0, 0, 8, 0, 8], [0, 8, 0], [0, 0, 8, 0, 0], [0, 0, 8], [0, 0, 1016, 0, 16]),
-                (8, [0, 0, 0, 8, 0, 8], [0, 7, 1], [0, 0, 7, 1, 0], [8, 0, 0], [1, 7, 0, 0, 0]),
-                [0, 0, 0, 0, 0], [0, 0],
+                (8, [0, 0, 8, 0, 8], [0, 8, 0], [0, 0, 8, 0, 0], [0, 0, 8], [0, 0, 1016, 0, 16]),
+                (8, [0, 0, 8, 0, 8], [0, 7, 1], [0, 0, 7, 1, 0], [8, 0, 0], [1, 7, 0, 0, 0]),
+                [0, 0, 0, 0, 0], [0],
             )),
         ]);
     }
@@ -1021,13 +1003,7 @@ mod tests {
             }
             let ended = take();
             assert_eq!((ended.delta.runs, ended.presentation.runs), (0, 0));
-            assert_eq!(
-                ended.lazy_projection,
-                LazyProjection {
-                    from_nothing: 0,
-                    over_void: 0,
-                }
-            );
+            assert_eq!(ended.lazy_projection, LazyProjection { from_nothing: 0 });
 
             let mut style = runtime
                 .context()
@@ -1041,9 +1017,8 @@ mod tests {
             runtime.context_mut().commit_mutations(queue).unwrap();
             runtime.flush(viewport, &mut shaper).unwrap();
             let edited = take().delta.projection;
-            assert_eq!(edited.void_at_entry, 0);
             assert_eq!(edited.dropped, 1);
-            assert_eq!(edited.voided_by_epoch, 0);
+            assert_eq!(edited.kept_past_epoch, 0);
         }
     }
 }

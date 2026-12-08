@@ -35,14 +35,12 @@ impl UiScene {
         if !self.placement_live {
             return Some([node.layout.x, node.layout.y]);
         }
-        let key = self.epochs.derived_key();
         if let Some(origin) = self
             .derived
             .get_mut()
             .expect("scene derived")
             .as_ref()
             .and_then(|d| d.projection.as_ref())
-            .filter(|t| t.key == key)
             .and_then(|t| t.placed_origin(id))
         {
             return Some(origin);

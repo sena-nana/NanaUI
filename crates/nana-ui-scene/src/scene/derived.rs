@@ -3,10 +3,11 @@
 //! Replaces the six per-scene `Mutex` caches and three `OnceLock` fields with
 //! one `Arc<SceneDerived>` guarded by a single mutex. Projection tables are
 //! populated in one iterative pre-order pass over the node tree (safe up to
-//! `MAX_TREE_DEPTH` on small thread stacks) and keyed by
-//! `(placement_epoch, attribute_epoch)`. The presentation epoch is not in
-//! the key: what advances it alone tells a painter to draw again and
-//! changes nothing the tables read.
+//! `MAX_TREE_DEPTH` on small thread stacks). They carry no key: the tables
+//! the scene holds are the tables of the scene as it is, and a pass that
+//! changes something they read sets them aside by name -- a delta by their
+//! row of [`super::change::reads`], a presentation where it moves what
+//! nodes inherit. No epoch voids them.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -24,25 +25,8 @@ use super::*;
 /// Consolidated epoch counters tracked on [`UiScene`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(super) struct SceneEpochs {
-    pub(super) placement: u64,
     pub(super) attribute: u64,
     pub(super) presentation: u64,
-}
-
-impl SceneEpochs {
-    pub(super) const fn derived_key(self) -> SceneDerivedKey {
-        SceneDerivedKey {
-            placement_epoch: self.placement,
-            attribute_epoch: self.attribute,
-        }
-    }
-}
-
-/// Version key for [`SceneProjectionTables`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub(super) struct SceneDerivedKey {
-    pub(super) placement_epoch: u64,
-    pub(super) attribute_epoch: u64,
 }
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -54,10 +38,9 @@ pub(super) struct NodeGpuMotion {
 }
 
 /// Immutable per-node & per-primitive tables derived in one iterative pre-order
-/// pass over `UiScene::nodes` for [`Self::key`].
+/// pass over `UiScene::nodes`.
 #[derive(Debug, Clone)]
 pub(super) struct SceneProjectionTables {
-    pub(super) key: SceneDerivedKey,
     pub(super) node_index: NodeMap<usize>,
     pub(super) placed_origins: Vec<[f32; 2]>,
     pub(super) paint_origins: Vec<[f32; 2]>,
@@ -143,7 +126,6 @@ impl SceneProjectionTables {
             }};
         }
         whole![
-            key,
             node_index,
             placed_origins,
             paint_origins,
@@ -326,17 +308,15 @@ impl UiScene {
             .is_some_and(|d| d.visibility.is_some())
     }
 
-    /// The projection tables the scene holds for the epochs it is at, if it
-    /// holds any: never built here, unlike [`Self::derived_projection`].
+    /// The projection tables the scene holds, if it holds any: never built
+    /// here, unlike [`Self::derived_projection`].
     #[cfg(debug_assertions)]
     pub(super) fn held_projection(&self) -> Option<Arc<SceneProjectionTables>> {
-        let key = self.epochs.derived_key();
         self.derived
             .lock()
             .expect("scene derived")
             .as_ref()
             .and_then(|d| d.projection.as_ref())
-            .filter(|tables| tables.key == key)
             .map(Arc::clone)
     }
 
@@ -383,35 +363,26 @@ impl UiScene {
     }
 
     pub(super) fn derived_projection(&self) -> Arc<SceneProjectionTables> {
-        let key = self.epochs.derived_key();
         {
             let guard = self.derived.lock().expect("scene derived");
-            if let Some(tables) = guard
-                .as_ref()
-                .and_then(|d| d.projection.as_ref())
-                .filter(|t| t.key == key)
-            {
+            if let Some(tables) = guard.as_ref().and_then(|d| d.projection.as_ref()) {
                 return Arc::clone(tables);
             }
         }
-        let built = Arc::new(self.build_projection_tables(key));
+        let built = Arc::new(self.build_projection_tables());
         let mut guard = self.derived.lock().expect("scene derived");
-        if let Some(existing) = guard
-            .as_ref()
-            .and_then(|d| d.projection.as_ref())
-            .filter(|t| t.key == key)
-        {
+        if let Some(existing) = guard.as_ref().and_then(|d| d.projection.as_ref()) {
             return Arc::clone(existing);
         }
         let derived = Arc::make_mut(guard.get_or_insert_with(|| Arc::new(SceneDerived::default())));
         #[cfg(test)]
-        super::derived_counts::projection_built(derived.projection.is_some());
+        super::derived_counts::projection_built();
         derived.projection = Some(Arc::clone(&built));
         built
     }
 
     /// Build all per-node and per-primitive tables in one iterative pre-order pass.
-    pub(super) fn build_projection_tables(&self, key: SceneDerivedKey) -> SceneProjectionTables {
+    pub(super) fn build_projection_tables(&self) -> SceneProjectionTables {
         let ordered_ids = collect_preorder_nodes(&self.nodes);
         let n = ordered_ids.len();
         let mut node_index = NodeMap::default();
@@ -477,7 +448,6 @@ impl UiScene {
         };
 
         SceneProjectionTables {
-            key,
             node_index,
             placed_origins,
             paint_origins,

@@ -331,13 +331,13 @@ impl OldChain {
         }
     }
 
-    /// Every record is in place, and the table decided whether the
-    /// placement epoch moves.
+    /// Every record is in place, and the table decided whether any stands
+    /// elsewhere.
     #[track_caller]
     pub(super) fn placed(&self, seen: C) {
         same(
-            "the placement epoch",
-            reads::PLACEMENT_EPOCH,
+            "where records stand",
+            reads::PLACED,
             seen,
             self.placement_changed,
         );

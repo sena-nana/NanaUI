@@ -21,16 +21,12 @@
 //! - a *stage* bit is not about a record but about what a later stage of
 //!   the delta found ([`ChangeSet::STAGES`]).
 //!
-//! The rows say when an artifact is *dropped*. Two things beside them void
-//! projection tables and are not in the table: the placement and attribute
-//! epochs in the tables' key ([`reads::PLACEMENT_EPOCH`],
-//! [`reads::ATTRIBUTE_EPOCH`]). Every change that advances either also
-//! meets the tables' row today, so the audit that holds kept tables against
-//! a fresh build cannot see a condition missing from the row while the
-//! epoch covers for it: what a record hands down
-//! ([`ChangeSet::HANDS_DOWN`]), where it stands ([`ChangeSet::PLACEMENT`]),
-//! and a presentation that moves what is inherited, which advances the
-//! attribute epoch beside dropping the tables.
+//! The rows say when an artifact is *dropped*, and nothing beside them
+//! voids one a delta holds: the projection tables carry no key. A
+//! condition missing from their row leaves tables that are not the ones a
+//! fresh build makes, which the audit of kept tables
+//! ([`super::UiScene::audit_retained_projection`]) reads at the end of
+//! every delta and presentation.
 //!
 //! The fact groups read a record through [`Read`] and nothing else, and what
 //! the scene holds beside the pair through [`Context`], which answers by
@@ -219,11 +215,12 @@ pub(super) mod reads {
     pub(in super::super) const NODE_ORDER: C = C::HIERARCHY.or(C::ADDED).or(C::REMOVED);
     /// The primitives sorted again as a whole.
     pub(in super::super) const PAINT_ORDER: C = NODE_ORDER.or(C::STACKING);
-    /// The placement epoch, which is in the key of the projection tables.
-    pub(in super::super) const PLACEMENT_EPOCH: C = C::PLACEMENT.or(C::MOVED).or(C::REMOVED);
-    /// The attribute epoch, which is in the key of the projection tables.
-    /// The delta advances it where it finds each of these, and this row
-    /// is what a debug build holds that against.
+    /// Where records stand: a term of the projection tables' row, apart
+    /// because the old chain's placement comparisons are held against it.
+    pub(in super::super) const PLACED: C = C::PLACEMENT.or(C::MOVED).or(C::REMOVED);
+    /// The attribute epoch, which a delta advances where it finds each of
+    /// these and nothing of the scene's own reads: this row is what a
+    /// debug build holds those advances against.
     #[cfg(debug_assertions)]
     pub(in super::super) const ATTRIBUTE_EPOCH: C = C::HANDS_DOWN.or(C::MOVED).or(C::SCROLL);
     /// The extended-colour answer.
@@ -234,7 +231,7 @@ pub(super) mod reads {
     pub(in super::super) const CULLING_INDEX: C =
         FRAME_PLAN.or(C::PAINTER_PRESENCE).or(C::SCROLL_PROJECTIVE);
     /// The projection tables.
-    pub(in super::super) const PROJECTION_TABLES: C = PLACEMENT_EPOCH
+    pub(in super::super) const PROJECTION_TABLES: C = PLACED
         .or(PAINT_ORDER)
         .or(C::OWN_PROJECTION)
         .or(C::HANDS_DOWN)

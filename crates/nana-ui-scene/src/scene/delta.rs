@@ -168,11 +168,17 @@ struct Standing {
     escapes: bool,
 }
 
+/// Whether a record is measured from its parent and does not stick:
+/// what [`UiScene::unfollowing`] is the index of, said once.
+pub(super) fn follows_parent(node: &ExtractedNode) -> bool {
+    node.layout_frame == nana_ui_runtime::LayoutFrame::Parent
+        && node.source_style.layout.position != nana_ui_core::PositionSpec::Sticky
+}
+
 impl Standing {
     fn of(node: &KeptNode) -> Self {
         Self {
-            follows: node.layout_frame == nana_ui_runtime::LayoutFrame::Parent
-                && node.source_style.layout.position != nana_ui_core::PositionSpec::Sticky,
+            follows: follows_parent(node),
             escapes: SceneTraits::has(node, SceneTraits::ESCAPES_CLIP),
         }
     }
@@ -231,11 +237,13 @@ impl UiScene {
         removals: impl IntoIterator<Item = StableNodeId>,
     ) -> SceneDelta {
         let mut carried = self.take_derived().unwrap_or_default();
+        #[cfg(debug_assertions)]
+        let instance_entered = self.instance;
         #[cfg(test)]
         let entered = super::derived_counts::Entered::of(
             super::derived_counts::Pass::Delta,
             &carried,
-            self.epochs.derived_key(),
+            self.epochs,
         );
         let removals: Vec<StableNodeId> = removals.into_iter().collect();
         let moved: Vec<ExtractedMove> = moved.into_iter().collect();
@@ -251,7 +259,7 @@ impl UiScene {
         let stood = self.stood(&carried, &moved, &extracted);
         self.apply_moves(&mut pass, moved);
         self.replace_records(&mut pass, &mut carried, extracted);
-        self.place_records(&mut pass, &mut carried);
+        self.place_records(&mut pass);
         let settled = self.settle_moves(&mut pass, &stood, track_shifts);
         let sticky_rebound = self.bind_sticky(&mut pass);
         let order_rebuilt = pass.seen.intersects(reads::NODE_ORDER);
@@ -278,6 +286,16 @@ impl UiScene {
         entered.left(self);
         #[cfg(test)]
         change::said(pass.seen);
+        // What an answer derived from the scene's projection stays valid
+        // for ([`Self::projection_revision`]) moves with every delta that
+        // wrote or removed a record, whatever the record changed: it is
+        // the scene's instance that says so, not the attribute epoch.
+        #[cfg(debug_assertions)]
+        debug_assert!(
+            (pass.updated_nodes == 0 && pass.removed_nodes == 0)
+                || self.instance != instance_entered,
+            "a delta wrote a record and published no new instance of the scene"
+        );
         #[cfg(debug_assertions)]
         if !pass.layout_moves.is_empty() {
             self.audit_moved_primitives(&pass.layout_moves);
@@ -499,8 +517,7 @@ impl UiScene {
         extracted: &[ExtractedNode],
     ) -> NodeMap<[f32; 2]> {
         if let Some(visibility) = carried.visibility.as_ref() {
-            let key = self.epochs.derived_key();
-            let valid_proj = carried.projection.as_ref().filter(|p| p.key == key);
+            let valid_proj = carried.projection.as_ref();
             moved
                 .iter()
                 .map(|moved| moved.id)
@@ -747,17 +764,21 @@ impl UiScene {
     }
 
     /// Every record is in place: placements read from here on see them.
-    fn place_records(&mut self, pass: &mut DeltaPass, carried: &mut SceneDerived) {
+    fn place_records(
+        &mut self,
+        #[cfg_attr(not(debug_assertions), allow(unused_variables))] pass: &mut DeltaPass,
+    ) {
+        // The tables that entered the delta are in `carried`, and no read
+        // builds others before this: tables built from records half
+        // written would be held for the rest of the pass, and nothing
+        // voids them.
+        #[cfg(debug_assertions)]
+        debug_assert!(
+            self.held_projection().is_none(),
+            "projection tables were built before the delta's records were in place"
+        );
         #[cfg(debug_assertions)]
         pass.old.placed(pass.seen);
-        if pass.seen.intersects(reads::PLACEMENT_EPOCH) {
-            self.epochs.placement = self.epochs.placement.wrapping_add(1);
-            // Dropped where the epoch that voids them advances, and again
-            // by their row, which holds this one. Dropping them only there
-            // gives every delta of the suite the same output: the tables
-            // of the epoch before answer nothing in between.
-            carried.projection = None;
-        }
         // A fresh record stands where its frames place it, to the bit, or a
         // move kept above it would place it off by the difference.
         #[cfg(debug_assertions)]

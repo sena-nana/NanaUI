@@ -79,11 +79,23 @@ impl UiScene {
                 .all(|held| self.ordered.contains(&held.key)),
             "a retained primitive is filed under a key the order does not hold"
         );
+        // The index of what a move above does not carry along is written
+        // record by record, and by a move only when it gives the record
+        // another frame: whole, it is what the records say.
+        assert!(
+            self.nodes.iter().all(|(id, node)| {
+                self.unfollowing.contains(id) != super::delta::follows_parent(node)
+            }) && self
+                .unfollowing
+                .iter()
+                .all(|id| self.nodes.contains_key(id)),
+            "the index of the records that do not follow their parent drifted from the node map"
+        );
         // The tables a draw reads its place, clips and groups from. Kept
         // across a delta they are a judgement like the others: that nothing
         // the delta changed is in them.
         if let Some(held) = self.held_projection()
-            && let Some(table) = held.mismatch(&self.build_projection_tables(held.key), |id| {
+            && let Some(table) = held.mismatch(&self.build_projection_tables(), |id| {
                 self.primitives.get(&id).map(|held| held.build)
             })
         {

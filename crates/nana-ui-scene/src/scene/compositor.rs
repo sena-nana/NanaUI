@@ -807,7 +807,7 @@ impl UiScene {
         let entered = super::derived_counts::Entered::of(
             super::derived_counts::Pass::Presentation,
             &carried,
-            self.epochs.derived_key(),
+            self.epochs,
         );
         let groups_changed = !changed_groups.is_empty();
         if groups_changed {
@@ -910,8 +910,8 @@ impl UiScene {
     ///
     /// The attribute epoch moves with the presentation epoch, so an answer
     /// derived from the scene's projection ([`Self::projection_revision`]) is
-    /// derived again, and the projection tables `carried` holds, built at the
-    /// epochs before, are dropped rather than stored back.
+    /// derived again, and the projection tables `carried` holds are set
+    /// aside here: no key voids them.
     fn presented_projection_changed(&mut self, carried: &mut super::derived::SceneDerived) {
         self.epochs.attribute = self.epochs.attribute.wrapping_add(1);
         self.presentation_changed();
@@ -4030,7 +4030,7 @@ mod tests {
     }
 
     #[test]
-    fn derived_visibility_shares_arc_and_pure_paint_delta_preserves_placement_epoch() {
+    fn derived_visibility_shares_arc_and_pure_paint_delta_keeps_the_tables() {
         let mut scene = UiScene::new();
         scene.apply_delta([node(1, None, &[2]), node(2, Some(1), &[])], []);
         let _ = scene
@@ -4047,7 +4047,6 @@ mod tests {
         drop(vis_a);
         drop(vis_b);
 
-        let placement_before = scene.epochs.placement;
         let attr_before = scene.epochs.attribute;
         let proj_before = scene.derived_projection();
 
@@ -4055,7 +4054,6 @@ mod tests {
         Arc::make_mut(&mut recolored.style).background = Some([0.9, 0.1, 0.2, 1.0]);
         scene.apply_delta([recolored], []);
 
-        assert_eq!(scene.epochs.placement, placement_before);
         assert_eq!(scene.epochs.attribute, attr_before);
         assert!(Arc::ptr_eq(&proj_before, &scene.derived_projection()));
     }
@@ -4104,8 +4102,6 @@ mod tests {
         assert_eq!(scene.epochs.attribute, attr_after_pending + 1);
         assert_eq!(scene.epochs.presentation, pres_after_pending + 1);
         let vis = scene.derived_visibility().expect("visibility retained");
-        let proj = scene.derived_projection();
-        assert_eq!(proj.key.attribute_epoch, scene.epochs.attribute);
         assert_eq!(
             vis.visible(crate::SceneRect {
                 x: 0.0,
