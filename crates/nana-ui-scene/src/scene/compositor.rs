@@ -228,16 +228,8 @@ impl CompositorRegistry {
     }
 
     /// Packs the store's descriptors again if it has others, and says
-    /// whether a slot a layer is bound to holds another descriptor for
-    /// it: one of another property, or one that is live where the other
-    /// was not. That is what [`UiScene::gpu_motion_id_for`] reads of the
-    /// pack, binding by binding, so what was derived from it, the motion
-    /// ids in the projection tables, is derived from another pack.
-    ///
-    /// A store that binds or frees a track gives its layer other bindings
-    /// in the same frame, which says as much on its own; this is the store
-    /// that puts another descriptor in a slot under the same track and
-    /// generation.
+    /// whether a slot a layer is bound to then holds another descriptor
+    /// for it ([`Self::pack_again`]).
     fn sync_gpu_pack(&mut self, store: &MotionDescriptorStore, now: Duration) -> bool {
         self.gpu.now = now;
         if self.gpu.source == store.source()
@@ -246,6 +238,25 @@ impl CompositorRegistry {
         {
             return false;
         }
+        self.pack_again(store)
+    }
+
+    /// Whether a slot a layer is bound to holds another descriptor for it
+    /// in the new pack: one of another property, or one that is live
+    /// where the other was not. That is what
+    /// [`UiScene::gpu_motion_id_for`] reads of the pack, binding by
+    /// binding, so what was derived from it, the motion ids in the
+    /// projection tables, is derived from another pack.
+    ///
+    /// A store that binds or frees a track gives its layer other bindings
+    /// in the same frame, which says as much on its own; this is the store
+    /// that puts another descriptor in a slot under the same track and
+    /// generation.
+    ///
+    /// Out of line: a frame whose pack is the one held runs none of it.
+    #[cold]
+    #[inline(never)]
+    fn pack_again(&mut self, store: &MotionDescriptorStore) -> bool {
         let (descriptors, keyframes) = store.pack_gpu();
         let read = |pack: &[MotionGpuDescriptor], binding: &CompositorMotionBinding| {
             pack.get(binding.index as usize)
