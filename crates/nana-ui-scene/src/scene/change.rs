@@ -419,6 +419,8 @@ mod read {
 
         /// Whether the result that published the record is the one the
         /// move comes under.
+        // Inlined with `UiScene::record_changed`, for the same readings.
+        #[inline(always)]
         pub(in super::super) fn same_result_as(self, to: &ExtractedMove) -> bool {
             self.node.extracted_layout == to.extracted_layout
         }

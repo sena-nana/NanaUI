@@ -199,6 +199,17 @@ impl UiScene {
         }
     }
 
+    /// Keeps [`Self::unfollowing`] the index of the kept records that do
+    /// not follow their parent: a record extracted again is put where it
+    /// says, and a record a move gives another frame.
+    fn index_following(unfollowing: &mut NodeSet, id: StableNodeId, follows: bool) {
+        if follows {
+            unfollowing.remove(&id);
+        } else {
+            unfollowing.insert(id);
+        }
+    }
+
     /// Apply Runtime's dirty extraction and tombstone stream atomically.
     /// Updating or removing nodes refreshes [`Self::instance_id`]; an empty
     /// no-op keeps the current instance.
@@ -535,6 +546,12 @@ impl UiScene {
             }
             #[cfg(test)]
             change::said_of(id, set);
+            // A move gives the record another frame or leaves it the one
+            // it had, and nothing else `Standing::follows` reads: its
+            // style is the one held. Every write of a kept record leaves
+            // `unfollowing` saying what the record says, so a record moved
+            // under the frame it had is in the set, or out of it, already.
+            let reframed = held.layout_frame != moved.layout_frame;
             // The result names the clip parent, so the record is classified
             // again with it.
             let node = Arc::make_mut(self.nodes.get_mut(&id).expect("held above"));
@@ -548,6 +565,14 @@ impl UiScene {
             });
             let standing = Standing::of(node);
             self.record_changed(pass, id, set, true, standing);
+            if reframed {
+                Self::index_following(&mut self.unfollowing, id, standing.follows);
+            }
+            debug_assert_eq!(
+                self.unfollowing.contains(&id),
+                !standing.follows,
+                "{id:?} moved under the frame it had, and the index of what does not follow says otherwise"
+            );
         }
     }
 
@@ -555,6 +580,10 @@ impl UiScene {
     /// off the record's set: the same whether the record was extracted
     /// again or sent where it moved. `stands_elsewhere` if the scene held
     /// it and its box is another, or the runtime sent it as moved.
+    // Inlined for what `apply_moves` costs a move: out of line, a page of
+    // 2000 moves ran 5-16e4 instructions an edit over 0843f77ce (lldb
+    // stage readings, reviewer-read-after-codegen.md, 2026-12-08).
+    #[inline(always)]
     fn record_changed(
         &mut self,
         pass: &mut DeltaPass,
@@ -624,11 +653,6 @@ impl UiScene {
         if set.intersects(C::CONTENT) {
             pass.changed.push(id);
         }
-        if standing.follows {
-            self.unfollowing.remove(&id);
-        } else {
-            self.unfollowing.insert(id);
-        }
         pass.updated_nodes += 1;
     }
 
@@ -666,7 +690,9 @@ impl UiScene {
                 pass.kept_unpainted.push(node.id);
             }
             let stands_elsewhere = previous.is_some_and(|old| old.layout != node.layout);
-            self.record_changed(pass, node.id, set, stands_elsewhere, Standing::of(&node));
+            let standing = Standing::of(&node);
+            self.record_changed(pass, node.id, set, stands_elsewhere, standing);
+            Self::index_following(&mut self.unfollowing, node.id, standing.follows);
             if set.intersects(C::SCROLL) {
                 pass.inherited_roots.insert(node.id);
                 let old = self.nodes.get(&node.id).expect("scrolling retained node");
@@ -815,7 +841,13 @@ impl UiScene {
                 .iter()
                 .filter_map(|(&id, &stood)| {
                     let [x, y] = self.placed_origin_mut(id)?;
-                    Some((id, [f64::from(x) - f64::from(stood[0]), f64::from(y) - f64::from(stood[1])]))
+                    Some((
+                        id,
+                        [
+                            f64::from(x) - f64::from(stood[0]),
+                            f64::from(y) - f64::from(stood[1]),
+                        ],
+                    ))
                 })
                 .collect();
             total
