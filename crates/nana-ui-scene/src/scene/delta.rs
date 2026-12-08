@@ -231,13 +231,11 @@ impl UiScene {
         let mut carried = self.take_derived().unwrap_or_default();
         #[cfg(debug_assertions)]
         let instance_entered = self.instance;
-        #[cfg(debug_assertions)]
-        let mark_entered = self.change_mark();
         #[cfg(test)]
         let entered = super::derived_counts::Entered::of(
             super::derived_counts::Pass::Delta,
             &carried,
-            self.epochs,
+            self.change_revision(),
         );
         let removals: Vec<StableNodeId> = removals.into_iter().collect();
         let moved: Vec<ExtractedMove> = moved.into_iter().collect();
@@ -284,10 +282,6 @@ impl UiScene {
                 || self.instance != instance_entered,
             "a delta wrote a record and published no new instance of the scene"
         );
-        // What a reader that last looked before this delta is told now, held
-        // against the counters it compared before.
-        #[cfg(debug_assertions)]
-        let _ = self.change_mark().changes_since(&mark_entered);
         #[cfg(debug_assertions)]
         if !pass.layout_moves.is_empty() {
             self.audit_moved_primitives(&pass.layout_moves);

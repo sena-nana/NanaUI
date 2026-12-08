@@ -156,45 +156,6 @@ impl ChangeLog {
     }
 }
 
-/// The counters a reader compared before the reasons crossed the boundary,
-/// kept beside them in debug builds so that every answer given from the
-/// reasons is held against the one the counters gave.
-#[cfg(debug_assertions)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Counters {
-    instance: u64,
-    attribute: u64,
-    presentation: u64,
-}
-
-#[cfg(debug_assertions)]
-impl Counters {
-    /// Whether the counters say a reader of `row` keeps what it has between
-    /// `self` and `other`; `None` for a row no counter stood for.
-    fn same(&self, other: &Self, row: ChangeSet) -> Option<bool> {
-        let drawn = self.instance == other.instance;
-        let presented = self.presentation == other.presentation;
-        let projected = drawn && self.attribute == other.attribute;
-        if row == reads::DRAWN {
-            Some(drawn)
-        } else if row == reads::PRESENTATION_RESTARTED {
-            Some(presented)
-        } else if row == reads::PROJECTION {
-            Some(projected)
-        } else if row == reads::DRAWN.or(reads::PRESENTATION_RESTARTED) {
-            Some(drawn && presented)
-        } else if row
-            == reads::DRAWN
-                .or(reads::PRESENTATION_RESTARTED)
-                .or(reads::PROJECTION)
-        {
-            Some(projected && presented)
-        } else {
-            None
-        }
-    }
-}
-
 /// Where a scene's record of its changes stands at one moment.
 ///
 /// Kept by a reader beside what it made from the scene, and asked later
@@ -204,8 +165,6 @@ impl Counters {
 pub struct SceneChangeMark {
     stream: u64,
     log: ChangeLog,
-    #[cfg(debug_assertions)]
-    counters: Counters,
 }
 
 impl SceneChangeMark {
@@ -223,21 +182,7 @@ impl SceneChangeMark {
         } else {
             (earlier, self)
         };
-        let since = later.log.since(earlier.log.revision);
-        #[cfg(debug_assertions)]
-        for row in [
-            reads::DRAWN,
-            reads::PRESENTATION_RESTARTED,
-            reads::PROJECTION,
-        ] {
-            debug_assert_eq!(
-                Some(!since.intersects(row)),
-                later.counters.same(&earlier.counters, row),
-                "the reasons since a mark ({since:?}) and the counters a reader \
-                 compared before them disagree about {row:?}"
-            );
-        }
-        SceneChanges(since)
+        SceneChanges(later.log.since(earlier.log.revision))
     }
 
     /// Where the reasons of `row` last happened: equal between two marks
@@ -247,8 +192,6 @@ impl SceneChangeMark {
             stream: self.stream,
             row: row.0,
             revision: self.log.last_of(row.0),
-            #[cfg(debug_assertions)]
-            shadow: self.counters,
         }
     }
 }
@@ -275,27 +218,11 @@ pub struct SceneChangeStamp {
     stream: u64,
     row: ChangeSet,
     revision: u64,
-    #[cfg(debug_assertions)]
-    shadow: Counters,
 }
 
 impl PartialEq for SceneChangeStamp {
     fn eq(&self, other: &Self) -> bool {
-        if self.row != other.row {
-            return false;
-        }
-        let same = self.stream == other.stream && self.revision == other.revision;
-        #[cfg(debug_assertions)]
-        if self.stream == other.stream
-            && let Some(counted) = self.shadow.same(&other.shadow, self.row)
-        {
-            debug_assert_eq!(
-                same, counted,
-                "a stamp of {:?} and the counters a reader compared before it disagree",
-                self.row
-            );
-        }
-        same
+        self.row == other.row && self.stream == other.stream && self.revision == other.revision
     }
 }
 
@@ -325,8 +252,6 @@ impl UiScene {
         SceneChangeMark {
             stream: self.stream_id,
             log: self.changes,
-            #[cfg(debug_assertions)]
-            counters: self.counters(),
         }
     }
 
@@ -337,18 +262,20 @@ impl UiScene {
             stream: self.stream_id,
             row: row.0,
             revision: self.changes.last_of(row.0),
-            #[cfg(debug_assertions)]
-            shadow: self.counters(),
         }
     }
 
-    #[cfg(debug_assertions)]
-    fn counters(&self) -> Counters {
-        Counters {
-            instance: self.instance,
-            attribute: self.epochs.attribute,
-            presentation: self.epochs.presentation,
-        }
+    /// How many times the scene has recorded any reason, for the tests of
+    /// this crate that say a pass publishes once.
+    #[cfg(test)]
+    pub(crate) fn change_revision(&self) -> u64 {
+        self.changes.revision
+    }
+
+    /// Every reason recorded after the scene stood at `revision`.
+    #[cfg(test)]
+    pub(super) fn changes_recorded_since(&self, revision: u64) -> ChangeSet {
+        self.changes.since(revision)
     }
 
     /// The scene changed for `reasons`. Called where a change is published

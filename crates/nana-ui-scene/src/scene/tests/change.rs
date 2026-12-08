@@ -126,6 +126,10 @@ fn edit_moving(
     let counts = derived_counts::take().delta;
     let said = change::take_said();
     assert_eq!(counts.runs, 1);
+    assert_eq!(
+        counts.projection.kept_past_row, 0,
+        "the tables were kept through a reason their row reads"
+    );
     let one = |fates: &[(u64, Left)]| {
         let mut left = fates.iter().filter(|(count, _)| *count != 0);
         let (_, fate) = left.next().expect("the artifact was held going in");
@@ -134,10 +138,7 @@ fn edit_moving(
     };
     let left = Fates {
         tables: one(&[
-            (
-                counts.projection.kept + counts.projection.kept_past_epoch,
-                Left::Kept,
-            ),
+            (counts.projection.kept, Left::Kept),
             (counts.projection.dropped, Left::Dropped),
         ]),
         plan: one(&[

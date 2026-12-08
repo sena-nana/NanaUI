@@ -536,8 +536,6 @@ impl UiScene {
         now: Duration,
         descriptors: Option<&MotionDescriptorStore>,
     ) {
-        #[cfg(debug_assertions)]
-        let mark_entered = self.change_mark();
         let before = self.compositor.gpu.now;
         let rebound = if let Some(store) = descriptors {
             self.compositor.sync_gpu_pack(store, now)
@@ -629,8 +627,6 @@ impl UiScene {
             }
             self.present_inline_objects(now);
             self.compositor.last_store_revision = Some(store.compositor_revision());
-            #[cfg(debug_assertions)]
-            let _ = self.change_mark().changes_since(&mark_entered);
             return;
         }
 
@@ -638,7 +634,7 @@ impl UiScene {
         // A slot bound under the same track and generation that holds
         // another descriptor changes what is presented like any other
         // change of a layer: the tables that name the slots are dropped
-        // below, with the epochs a painter keys its encodings by.
+        // below, and the change is published to whoever painted from it.
         let mut changed = motion_live_before != self.compositor.motion_live || rebound;
         let mut needs_bounds_refresh = false;
         let mut opacity_groups = NodeSet::default();
@@ -830,7 +826,7 @@ impl UiScene {
         let entered = super::derived_counts::Entered::of(
             super::derived_counts::Pass::Presentation,
             &carried,
-            self.epochs,
+            self.change_revision(),
         );
         let groups_changed = !changed_groups.is_empty();
         if groups_changed {
@@ -915,10 +911,6 @@ impl UiScene {
         self.compositor_projection_dirty = false;
         #[cfg(test)]
         entered.left(self);
-        // What a reader that last looked before this presentation is told
-        // now, held against the counters it compared before.
-        #[cfg(debug_assertions)]
-        let _ = self.change_mark().changes_since(&mark_entered);
         #[cfg(debug_assertions)]
         self.audit_retained_projection();
     }
@@ -927,12 +919,11 @@ impl UiScene {
     /// moved what the nodes under it inherit, with no extraction: their
     /// transform, their opacity, the group they draw into.
     ///
-    /// The attribute epoch moves with the presentation epoch, so an answer
-    /// derived from the scene's projection ([`Self::projection_revision`]) is
-    /// derived again, and the projection tables `carried` holds are set
-    /// aside here: no key voids them.
+    /// It is published as its own reason beside the restart of
+    /// presentation, so an answer derived from the scene's projection
+    /// ([`SceneChanges::PROJECTION`]) is derived again, and the projection
+    /// tables `carried` holds are set aside here: no key voids them.
     fn presented_projection_changed(&mut self, carried: &mut super::derived::SceneDerived) {
-        self.attribute_counter_advanced();
         self.presentation_changed(super::change::ChangeSet::PRESENTED_PROJECTION);
         carried.projection = None;
     }
@@ -4073,19 +4064,28 @@ mod tests {
         drop(vis_a);
         drop(vis_b);
 
-        let attr_before = scene.epochs.attribute;
+        let mark = scene.change_mark();
         let proj_before = scene.derived_projection();
 
         let mut recolored = node(2, Some(1), &[]);
         Arc::make_mut(&mut recolored.style).background = Some([0.9, 0.1, 0.2, 1.0]);
         scene.apply_delta([recolored], []);
 
-        assert_eq!(scene.epochs.attribute, attr_before);
+        // Drawn anew, with nothing said that the tables read.
+        let told = scene.change_mark().changes_since(&mark);
+        assert!(told.intersects(crate::SceneChanges::DRAWN));
+        assert!(
+            !told
+                .set()
+                .intersects(super::super::change::reads::PROJECTION_TABLES),
+            "{:?}",
+            told.set()
+        );
         assert!(Arc::ptr_eq(&proj_before, &scene.derived_projection()));
     }
 
     #[test]
-    fn group_membership_change_bumps_epochs_once_and_rebuilds_consistent_visibility() {
+    fn group_membership_change_is_published_once_and_rebuilds_consistent_visibility() {
         let mut scene = UiScene::new();
         scene.apply_delta([node(1, None, &[2]), node(2, Some(1), &[])], []);
         let _ = scene
@@ -4096,8 +4096,9 @@ mod tests {
                 height: 200.0,
             })
             .expect("visibility index");
-        let attr_before = scene.epochs.attribute;
-        let pres_before = scene.epochs.presentation;
+        let published = super::super::change::ChangeSet::PRESENTED
+            .or(super::super::change::ChangeSet::PRESENTED_PROJECTION);
+        let before = (scene.change_revision(), scene.change_mark());
 
         let mut track = MotionTrack::transition(
             nana_ui_core::motion::MotionTrackId::new(9).unwrap(),
@@ -4119,14 +4120,16 @@ mod tests {
 
         // Crossing promotion hold while changing opacity group membership.
         scene.apply_presentation(&store, Duration::from_millis(0), None);
-        let attr_after_pending = scene.epochs.attribute;
-        let pres_after_pending = scene.epochs.presentation;
-        assert_eq!(attr_after_pending, attr_before + 1);
-        assert_eq!(pres_after_pending, pres_before + 1);
+        let pending = (scene.change_revision(), scene.change_mark());
+        assert_eq!(pending.0, before.0 + 1);
+        assert_eq!(pending.1.changes_since(&before.1).set(), published);
 
         scene.apply_presentation(&store, Duration::from_millis(16), None);
-        assert_eq!(scene.epochs.attribute, attr_after_pending + 1);
-        assert_eq!(scene.epochs.presentation, pres_after_pending + 1);
+        assert_eq!(scene.change_revision(), pending.0 + 1);
+        assert_eq!(
+            scene.change_mark().changes_since(&pending.1).set(),
+            published
+        );
         let vis = scene.derived_visibility().expect("visibility retained");
         assert_eq!(
             vis.visible(crate::SceneRect {

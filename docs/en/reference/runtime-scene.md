@@ -116,7 +116,7 @@ let repaint = changed.intersects(SceneChanges::DRAWN | SceneChanges::PRESENTATIO
 let geometry = scene.change_stamp(SceneChanges::PROJECTION);
 ```
 
-`UiScene::presentation_epoch()` and `UiScene::projection_revision()` stay for one release, marked `#[deprecated]`. They are read off the same record and change exactly when they did, but their values mean something else: the first is no longer a count, and the second half of the pair no longer moves with a delta (the first half does). `instance_id()` is unchanged: it is an identity and still serves as a tag or a hash key. In debug builds every answer is checked against what the old counters would have said.
+`UiScene::presentation_epoch()` and `UiScene::projection_revision()` stay for one release, marked `#[deprecated]`. They are read off the same record and change exactly when they did, but their values mean something else: the first is no longer a count, and the second half of the pair no longer moves with a delta (the first half does). `instance_id()` is unchanged: it is an identity and still serves as a tag or a hash key.
 
 ## 4. Chart presentation clock
 

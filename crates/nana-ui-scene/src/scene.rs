@@ -112,11 +112,6 @@ struct RetainedPrimitive {
 #[derive(Debug)]
 pub struct UiScene {
     derived: std::sync::Mutex<Option<Arc<SceneDerived>>>,
-    /// The counters readers compared before the reasons crossed the
-    /// boundary ([`changes`]): kept where something still holds an answer
-    /// against them, and absent from a release build.
-    #[cfg(any(debug_assertions, test))]
-    epochs: SceneEpochs,
     changes: changes::ChangeLog,
     sticky_nodes: nana_ui_runtime::StickyDependencies,
     /// Nodes that hang from a clip parent other than their parent (#201): a
@@ -231,8 +226,6 @@ impl Default for UiScene {
     fn default() -> Self {
         Self {
             derived: std::sync::Mutex::new(None),
-            #[cfg(any(debug_assertions, test))]
-            epochs: SceneEpochs::default(),
             changes: changes::ChangeLog::default(),
             sticky_nodes: nana_ui_runtime::StickyDependencies::default(),
             escaped_nodes: NodeSet::default(),
@@ -271,8 +264,6 @@ impl Clone for UiScene {
     fn clone(&self) -> Self {
         Self {
             derived: std::sync::Mutex::new(self.derived.lock().expect("scene derived").clone()),
-            #[cfg(any(debug_assertions, test))]
-            epochs: self.epochs,
             changes: self.changes,
             sticky_nodes: self.sticky_nodes.clone(),
             escaped_nodes: self.escaped_nodes.clone(),
@@ -393,22 +384,7 @@ impl UiScene {
     /// As [`Self::presentation_changed`], for the one change that leaves
     /// the damage history standing: whether any motion is still live.
     fn presentation_restarted(&mut self, why: change::ChangeSet) {
-        #[cfg(any(debug_assertions, test))]
-        {
-            self.epochs.presentation = self.epochs.presentation.wrapping_add(1);
-        }
         self.record_changes(why.or(change::ChangeSet::PRESENTED));
-    }
-
-    /// A delta, or what is presented, moved what nodes inherit: the counter
-    /// a reader of [`Self::projection_revision`] compared. Nothing reads it
-    /// but the debug comparison of the reasons with the counters.
-    #[inline]
-    fn attribute_counter_advanced(&mut self) {
-        #[cfg(any(debug_assertions, test))]
-        {
-            self.epochs.attribute = self.epochs.attribute.wrapping_add(1);
-        }
     }
 
     /// Mutation-unique identity. Clone and in-place node-changing

@@ -116,7 +116,7 @@ let repaint = changed.intersects(SceneChanges::DRAWN | SceneChanges::PRESENTATIO
 let geometry = scene.change_stamp(SceneChanges::PROJECTION);
 ```
 
-`UiScene::presentation_epoch()` 与 `UiScene::projection_revision()` 保留一个版本并标了 `#[deprecated]`。它们由同一份记录导出，「变 / 不变」的时机与以前相同，但数值含义变了：前者不再是次数，后者的第二个分量不再随 delta 变化（第一个分量会）。`instance_id()` 不变：它是身份，可以继续当标签或哈希键用。debug 构建里每一次回答都会与旧计数器的判定逐次对照。
+`UiScene::presentation_epoch()` 与 `UiScene::projection_revision()` 保留一个版本并标了 `#[deprecated]`。它们由同一份记录导出，「变 / 不变」的时机与以前相同，但数值含义变了：前者不再是次数，后者的第二个分量不再随 delta 变化（第一个分量会）。`instance_id()` 不变：它是身份，
 
 ## 4. 图表专用呈现时钟（Chart Presentation Clock）
 

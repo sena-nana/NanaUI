@@ -21,7 +21,7 @@
 use std::cell::Cell;
 use std::sync::Arc;
 
-use super::derived::{SceneDerived, SceneEpochs};
+use super::derived::SceneDerived;
 use super::{FramePlan, UiScene};
 
 /// What passes did to an artifact that is either there or not.
@@ -40,15 +40,16 @@ pub(crate) struct Fate {
 pub(crate) struct ProjectionFate {
     /// The pass began with no tables.
     pub(crate) absent: u64,
-    /// Tables entered and the same ones left, with the attribute epoch
-    /// where it was.
+    /// Tables entered and the same ones left, and the pass said no reason
+    /// their row reads.
     pub(crate) kept: u64,
     /// Tables entered and the pass set them aside.
     pub(crate) dropped: u64,
-    /// Tables entered and the same ones left, and the attribute epoch
-    /// moved inside the pass: kept all the same, where a key of that epoch
-    /// voided them.
-    pub(crate) kept_past_epoch: u64,
+    /// Tables entered and the same ones left, though the pass said a
+    /// reason their row reads, or that what is presented moved what nodes
+    /// inherit: kept where they were to be set aside. Never, if the row
+    /// decides.
+    pub(crate) kept_past_row: u64,
     /// Tables were built inside the pass, whatever it began with.
     pub(crate) built_inside: u64,
 }
@@ -145,7 +146,7 @@ const NO_PASS: PassCounts = PassCounts {
         absent: 0,
         kept: 0,
         dropped: 0,
-        kept_past_epoch: 0,
+        kept_past_row: 0,
         built_inside: 0,
     },
     frame_plan: NO_FATE,
@@ -238,7 +239,8 @@ pub(super) struct Entered {
     pass: Pass,
     before: Running,
     projection: Option<Arc<super::derived::SceneProjectionTables>>,
-    epochs: SceneEpochs,
+    /// How many times the scene had recorded a change as the pass began.
+    revision: u64,
     frame_plan: Option<Arc<FramePlan>>,
     culling: bool,
     extended_color: bool,
@@ -252,7 +254,7 @@ impl Drop for Entered {
 }
 
 impl Entered {
-    pub(super) fn of(pass: Pass, carried: &SceneDerived, epochs: SceneEpochs) -> Self {
+    pub(super) fn of(pass: Pass, carried: &SceneDerived, revision: u64) -> Self {
         let before = RUNNING.with(Cell::get);
         if !matches!(before, Running::Audit) {
             RUNNING.with(|running| running.set(Running::In(pass)));
@@ -261,7 +263,7 @@ impl Entered {
             pass,
             before,
             projection: carried.projection.clone(),
-            epochs,
+            revision,
             frame_plan: carried.frame_plan.clone(),
             culling: carried.visibility.is_some(),
             extended_color: carried.extended_color.is_some(),
@@ -274,7 +276,10 @@ impl Entered {
         if matches!(self.before, Running::Audit) {
             return;
         }
-        let stood = self.epochs.attribute == scene.epochs.attribute;
+        let stood = !scene.changes_recorded_since(self.revision).intersects(
+            super::change::reads::PROJECTION_TABLES
+                .or(super::change::ChangeSet::PRESENTED_PROJECTION),
+        );
         let guard = scene.derived.lock().expect("scene derived");
         let left = guard.as_deref();
         let projection = left.and_then(|derived| derived.projection.as_ref());
@@ -289,7 +294,7 @@ impl Entered {
                 None => counts.projection.absent += 1,
                 Some(entered) if !same(entered) => counts.projection.dropped += 1,
                 Some(_) if stood => counts.projection.kept += 1,
-                Some(_) => counts.projection.kept_past_epoch += 1,
+                Some(_) => counts.projection.kept_past_row += 1,
             }
             if projection.is_some_and(|left| {
                 self.projection
@@ -679,13 +684,7 @@ mod tests {
         } = counts;
         (
             runs,
-            [
-                p.absent,
-                p.kept,
-                p.dropped,
-                p.kept_past_epoch,
-                p.built_inside,
-            ],
+            [p.absent, p.kept, p.dropped, p.kept_past_row, p.built_inside],
             [f.absent, f.kept, f.dropped],
             [v.absent, v.kept, v.patched, v.rebuilt, v.dropped],
             [e.absent, e.kept, e.dropped],
@@ -1018,7 +1017,7 @@ mod tests {
             runtime.flush(viewport, &mut shaper).unwrap();
             let edited = take().delta.projection;
             assert_eq!(edited.dropped, 1);
-            assert_eq!(edited.kept_past_epoch, 0);
+            assert_eq!(edited.kept_past_row, 0);
         }
     }
 }
