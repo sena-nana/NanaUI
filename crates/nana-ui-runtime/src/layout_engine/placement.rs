@@ -434,15 +434,13 @@ fn replay_sequential_children(
         {
             return Ok(None);
         }
-        // A newly arrived auto margin or exotic alignment makes this container
-        // no longer sequential; the caller must relayout it properly.
-        let auto_main = match direction {
-            FlexDirection::Row => child_style.margin_auto_left() || child_style.margin_auto_right(),
-            FlexDirection::Column => {
-                child_style.margin_auto_top() || child_style.margin_auto_bottom()
-            }
-        };
-        if auto_main {
+        // Any auto margin couples child placement to free space distribution,
+        // which sequential replay does not recompute; fall back to full layout.
+        if child_style.margin_auto_left()
+            || child_style.margin_auto_right()
+            || child_style.margin_auto_top()
+            || child_style.margin_auto_bottom()
+        {
             return Ok(None);
         }
         let align = child_style.resolved_align_self(container_align);
@@ -2814,8 +2812,17 @@ fn lay_out_children(
                 // still equals the intrinsic, no free space was
                 // redistributed.
                 let align = child_style.resolved_align_self(style.child_align_items());
+                let auto_cross = match direction {
+                    FlexDirection::Row => {
+                        child_style.margin_auto_top() || child_style.margin_auto_bottom()
+                    }
+                    FlexDirection::Column => {
+                        child_style.margin_auto_left() || child_style.margin_auto_right()
+                    }
+                };
                 plan_sequential &= line_count == 1
                     && lines[item.line].auto_main == 0
+                    && !auto_cross
                     && main_extent(child_size, direction) == main_extent(child_intrinsic, direction)
                     // `used == intrinsic` proves no space was distributed
                     // THIS pass. A child that can grow may still start
