@@ -13,7 +13,7 @@
 //! The bits are a function of the record alone, and are kept with it: the
 //! scene holds each record as a [`KeptNode`], the record and its bits in one
 //! allocation, so whoever holds the record holds its classification and
-//! asking is one byte read. A `KeptNode` is made by classifying
+//! asking is one read. A `KeptNode` is made by classifying
 //! ([`KeptNode::new`]) and its record is written only through
 //! [`KeptNode::edit`], which classifies again: there is no way to leave the
 //! bits behind the record. A delta wraps the record it was handed before it
@@ -42,7 +42,7 @@ use nana_ui_runtime::scene_contract::{ExtractedNode, WidgetFloatingOverlayKind};
 
 /// The classification ([module docs](self)): a set of bits.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-pub(super) struct SceneTraits(u8);
+pub(super) struct SceneTraits(u16);
 
 impl SceneTraits {
     /// Its children hang from different visual branches: some draw its own
@@ -66,6 +66,20 @@ impl SceneTraits {
     /// its parent (an absolute box escaping to the clip parent its layout
     /// result names).
     pub(super) const ESCAPES_CLIP: Self = Self(1 << 6);
+
+    /// It is a vector drawn as a texture, which paints over everything it
+    /// holds (an `svg` element rendered as a host texture).
+    pub(super) const PAINTS_OVER_ALL: Self = Self(1 << 8);
+    /// Its visual paints over what it holds in flow (an icon's glyph, over
+    /// the markup it came from).
+    pub(super) const PAINTS_OVER_FLOW: Self = Self(1 << 9);
+    /// `absolute` or `fixed`, by its source style: out of the flow of what
+    /// holds it, so a glyph that paints over its flow stops above it.
+    pub(super) const OUT_OF_FLOW: Self = Self(1 << 10);
+
+    /// What a record says of a glyph painting over what it holds.
+    pub(super) const GLYPH: Self =
+        Self(Self::PAINTS_OVER_ALL.0 | Self::PAINTS_OVER_FLOW.0 | Self::OUT_OF_FLOW.0);
 
     /// What keeps a node from taking what its parent hands a plain child
     /// ([`Self::inherits_plain`]).
@@ -91,6 +105,23 @@ impl SceneTraits {
             if paint.geometry_on_page {
                 bits |= Self::ON_PAGE.0;
             }
+            if paint.suppresses_in_flow_descendants {
+                bits |= Self::PAINTS_OVER_FLOW.0;
+            }
+        }
+        if node
+            .custom_render
+            .as_ref()
+            .is_some_and(|custom| custom.renderer.as_ref() == "nana.host-texture")
+            && matches!(
+                node.kind.as_ref(),
+                NodeKind::Element { tag } if tag.eq_ignore_ascii_case("svg")
+            )
+        {
+            bits |= Self::PAINTS_OVER_ALL.0;
+        }
+        if node.source_style.layout.is_out_of_flow() {
+            bits |= Self::OUT_OF_FLOW.0;
         }
         if matches!(
             node.kind.as_ref(),

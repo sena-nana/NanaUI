@@ -466,6 +466,11 @@ mod read {
             SceneTraits::has(self.node, bit)
         }
 
+        /// The bits of `mask` the record has.
+        pub(in super::super) fn among(self, mask: SceneTraits) -> SceneTraits {
+            SceneTraits::among(self.node, mask)
+        }
+
         /// The clip the record's component cuts what it holds to.
         pub(in super::super) fn component_clip(self) -> impl PartialEq + 'a {
             inherited_component_clip(self.node)
@@ -594,6 +599,7 @@ mod read {
         /// holds: that it is a vector drawn as a texture, and whether an
         /// icon above stops at it, with which answer.
         pub(in super::super) fn paints_over(self) -> (bool, Option<bool>) {
+            // Read off the record's classification, where it is defined.
             (
                 rasterized_svg_decides(self.node).is_some(),
                 icon_visual_decides(self.node),
@@ -854,9 +860,10 @@ impl ChangeSet {
         // each of those is built, off the records above it. It is another
         // when the record says another thing of it, or hangs from another
         // parent: asked of the parents only then.
-        let painted_over = (old.holds() || new.holds()) && {
+        let says = (old.among(T::GLYPH), new.among(T::GLYPH));
+        let painted_over = (parent || says.0 != says.1) && {
             let over = (old.paints_over(), new.paints_over());
-            (parent || over.0 != over.1) && {
+            (old.holds() || new.holds()) && {
                 let handed = |own: (bool, Option<bool>), parent| {
                     let (vector, icon) = context.glyphs_above(parent)?;
                     Some((own.0 || vector, own.1.unwrap_or(icon)))

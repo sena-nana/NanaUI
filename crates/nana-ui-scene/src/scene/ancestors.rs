@@ -776,28 +776,16 @@ fn is_descendant_of_icon_visual(nodes: &SceneNodes, node: &ExtractedNode) -> boo
 
 /// Whether a rasterized SVG at or above `ancestor` paints over its subtree;
 /// see [`is_descendant_of_rasterized_svg`].
-pub(super) fn rasterized_svg_decides(ancestor: &ExtractedNode) -> Option<bool> {
-    (ancestor
-        .custom_render
-        .as_ref()
-        .is_some_and(|custom| custom.renderer.as_ref() == "nana.host-texture")
-        && matches!(
-            ancestor.kind.as_ref(),
-            NodeKind::Element { tag } if tag.eq_ignore_ascii_case("svg")
-        ))
-    .then_some(true)
+pub(super) fn rasterized_svg_decides(ancestor: &KeptNode) -> Option<bool> {
+    SceneTraits::has(ancestor, SceneTraits::PAINTS_OVER_ALL).then_some(true)
 }
 
 /// Whether the walk for [`is_descendant_of_icon_visual`] ends at `ancestor`,
 /// and with which answer.
-pub(super) fn icon_visual_decides(ancestor: &ExtractedNode) -> Option<bool> {
-    if ancestor
-        .widget_paint
-        .as_deref()
-        .is_some_and(|w| w.suppresses_in_flow_descendants)
-    {
+pub(super) fn icon_visual_decides(ancestor: &KeptNode) -> Option<bool> {
+    if SceneTraits::has(ancestor, SceneTraits::PAINTS_OVER_FLOW) {
         Some(true)
-    } else if ancestor.source_style.layout.is_out_of_flow() {
+    } else if SceneTraits::has(ancestor, SceneTraits::OUT_OF_FLOW) {
         Some(false)
     } else {
         None
@@ -817,7 +805,7 @@ pub(super) fn ancestor_answer(
     memo: &mut NodeMap<bool>,
     passed: &mut Vec<StableNodeId>,
     start: StableNodeId,
-    decides: fn(&ExtractedNode) -> Option<bool>,
+    decides: fn(&KeptNode) -> Option<bool>,
 ) -> bool {
     passed.clear();
     let mut cursor = Some(start);
