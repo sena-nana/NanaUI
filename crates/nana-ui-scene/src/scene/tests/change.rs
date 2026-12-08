@@ -1993,3 +1993,76 @@ fn a_scroller_presenting_a_transform_moves_its_culling_bounds_by_what_is_drawn()
 fn a_scroller_under_a_presented_transform_moves_its_culling_bounds_by_what_is_drawn() {
     scrolls_under_a_presented_transform(1);
 }
+
+/// A scroller (3) that fades its edges holds a painted leaf (4), and is
+/// culled through while the fade is all its group does. An opacity it
+/// presents ends that with the groups the scene already had: from the
+/// first sample that is not one, what it holds is drawn wherever the
+/// window is, as in a scene built now.
+#[test]
+fn a_fading_scroller_that_comes_to_present_an_opacity_is_culled_through_no_more() {
+    use nana_ui_core::motion::{
+        AnimatableProperty, AnimationPlayback, Easing, MotionCurve, MotionTargetId, MotionTiming,
+        MotionTrack, MotionTrackId, MotionValue, PresentationStore,
+    };
+    use std::time::Duration;
+
+    let records = || {
+        let mut style = LayoutStyle::default();
+        style.paint.scroll_edge_fade = Some(ScrollEdgeFade::new(8.0, 8.0));
+        [
+            node(1, None, &[2, 3]),
+            node(2, Some(1), &[]),
+            scroller(style, 0.0),
+            painted(node(4, Some(3), &[])),
+        ]
+    };
+    let mut store = PresentationStore::new();
+    store.insert(
+        MotionTrack::transition(
+            MotionTrackId::new(1).unwrap(),
+            MotionTargetId::new(3).unwrap(),
+            AnimatableProperty::Opacity,
+            MotionValue::Scalar(1.0),
+            MotionValue::Scalar(0.0),
+            MotionTiming::new(
+                Duration::ZERO,
+                Duration::from_millis(400),
+                Duration::from_millis(16),
+            ),
+            MotionCurve::Easing(Easing::Linear),
+            AnimationPlayback::default(),
+        ),
+        MotionValue::Scalar(1.0),
+    );
+    // Below everything on the page.
+    let away = SceneRect {
+        x: 0.0,
+        y: 400.0,
+        width: 100.0,
+        height: 10.0,
+    };
+    let built_at = |now| {
+        let mut scene = UiScene::new();
+        scene.apply_delta(records(), []);
+        scene.apply_presentation(&store, now, None);
+        scene.visible_operations(away).unwrap()
+    };
+    let mut scene = UiScene::new();
+    scene.apply_delta(records(), []);
+    // The first sample is the value it starts from: the group forms, and
+    // the fade is still all it does.
+    scene.apply_presentation(&store, Duration::ZERO, None);
+    let culled = scene.visible_operations(away).unwrap();
+    assert_eq!(culled, built_at(Duration::ZERO));
+    // Before any layer is promoted for it, the next sample is not one.
+    let now = Duration::from_millis(4);
+    scene.apply_presentation(&store, now, None);
+    assert!(scene.compositor_layer(id(3)).is_none());
+    let drawn = scene.visible_operations(away).unwrap();
+    assert_eq!(drawn, built_at(now));
+    assert!(
+        drawn.len() > culled.len(),
+        "what the group holds is still culled: {drawn:?}"
+    );
+}

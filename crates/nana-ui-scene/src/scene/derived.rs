@@ -969,6 +969,12 @@ impl UiScene {
         )
     }
 
+    /// The group `id` itself is composed as, if it is one: as the tables
+    /// hold it, but for where its masks are placed.
+    pub(super) fn own_opacity_group(&self, id: StableNodeId) -> Option<OpacityGroup> {
+        self.visual_node_own_opacity_group_at(VisualNode::Node(id), [0.0, 0.0])
+    }
+
     fn visual_node_own_opacity_group_at(
         &self,
         vn: VisualNode,

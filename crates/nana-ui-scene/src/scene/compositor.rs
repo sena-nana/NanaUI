@@ -524,6 +524,28 @@ impl UiScene {
         self.presentation_changed(super::change::ChangeSet::SURFACE);
     }
 
+    /// The boxes a motion composes as a group that fade their scroll edges
+    /// and, as presented now, do nothing else: the ones whose groups the
+    /// visibility index culls through ([`OpacityGroup::is_edge_fade_only`]).
+    /// In the order of the sets, which a frame that keeps its groups keeps.
+    fn faded_groups_culled_through(&self) -> Vec<StableNodeId> {
+        let motion = (&self.nodes.opacity_motion, &self.nodes.filter_motion);
+        motion
+            .0
+            .iter()
+            .chain(motion.1.iter().filter(|id| !motion.0.contains(id)))
+            .copied()
+            .filter(|id| {
+                self.nodes
+                    .get(id)
+                    .is_some_and(|node| super::groups::has_scroll_edge_fade(node))
+                    && self
+                        .own_opacity_group(*id)
+                        .is_some_and(|group| group.is_edge_fade_only())
+            })
+            .collect()
+    }
+
     /// Bind compositor overlays from B's presentation store. Does not rebuild
     /// primitives on motion timestamp advance.
     ///
@@ -536,6 +558,7 @@ impl UiScene {
         now: Duration,
         descriptors: Option<&MotionDescriptorStore>,
     ) {
+        let culled_before = self.faded_groups_culled_through();
         let before = self.compositor.gpu.now;
         let rebound = if let Some(store) = descriptors {
             self.compositor.sync_gpu_pack(store, now)
@@ -888,6 +911,11 @@ impl UiScene {
             }
         } else if needs_bounds_refresh
             || (self.compositor_projection_dirty && self.compositor.has_presentation())
+            // What a group that fades its scroll edges holds is culled only
+            // while the fade is all the group does. A sample can end that,
+            // or bring it back, with the same groups as before: the bounds
+            // are the index's to say again.
+            || culled_before != self.faded_groups_culled_through()
         {
             // Opacity-only compositor frames keep the visibility index hot;
             // projection or topology changes re-derive its retained bounds.

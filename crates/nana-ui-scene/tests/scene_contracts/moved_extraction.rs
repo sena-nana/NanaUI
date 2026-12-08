@@ -2331,3 +2331,80 @@ fn a_row_given_a_glyph_over_what_it_holds_paints_like_a_cold_scene() {
         assert_eq!(chip, usize::from(!over), "step {step}: the chip's paint");
     }
 }
+
+/// The column fades its scroll edges and starts to fade out. For the frames
+/// before a layer is promoted for it the scene holds the same groups, and
+/// the column's is no longer only an edge fade: what it holds is drawn
+/// wherever the window is, as a scene built now from the same records and
+/// the same presentation draws it.
+#[test]
+fn a_fading_column_that_starts_to_fade_out_is_culled_like_a_cold_scene() {
+    use std::time::Duration;
+
+    use nana_ui_core::{OverflowSpec, ScrollEdgeFade};
+    use nana_ui_runtime::{
+        AnimatableProperty, AnimationId, AnimationSpec, Easing, MotionTo, MotionValue,
+    };
+    // Below everything the column holds.
+    let away = SceneRect {
+        x: 0.0,
+        y: 600.0,
+        width: 300.0,
+        height: 10.0,
+    };
+    let mut runtime = document();
+    let mut queue = MutationQueue::new();
+    let mut scroller = column_style(0.0);
+    let layout = Arc::make_mut(&mut scroller.layout);
+    layout.height = Some(LengthSpec::Px(90.0));
+    layout.overflow_y = OverflowSpec::Auto;
+    layout.paint.scroll_edge_fade = Some(ScrollEdgeFade::new(8.0, 8.0));
+    queue.set_style(id(COLUMN), scroller);
+    queue.start_animation(
+        AnimationSpec::new(
+            AnimationId::new(1).unwrap(),
+            id(COLUMN),
+            Duration::ZERO,
+            Duration::from_secs(1),
+            Duration::from_millis(16),
+            Easing::Linear,
+        )
+        .with_property(AnimatableProperty::Opacity)
+        .with_range(
+            MotionValue::Scalar(1.0),
+            MotionTo::Value(MotionValue::Scalar(0.0)),
+        ),
+    );
+    runtime.context_mut().commit_mutations(queue).unwrap();
+    let mut drawn = Vec::new();
+    for ms in [0, 4, 8] {
+        runtime
+            .context_mut()
+            .advance_animations(Duration::from_millis(ms));
+        flush(&mut runtime);
+        let world = runtime.context().world();
+        let scene = runtime.scene();
+        assert!(
+            scene.compositor_layer(id(COLUMN)).is_none(),
+            "{ms} ms: a layer is promoted already"
+        );
+        let mut cold = UiScene::new();
+        cold.apply_delta(world.extract_document(DocumentId::new(1).unwrap()), []);
+        cold.apply_presentation(
+            world.presentation_store(),
+            world.animation_now(),
+            Some(world.motion_descriptors()),
+        );
+        let visible = scene.visible_operations(away).unwrap();
+        assert_eq!(
+            visible,
+            cold.visible_operations(away).unwrap(),
+            "{ms} ms: away from the column"
+        );
+        drawn.push(visible.len());
+    }
+    assert!(
+        drawn[0] < drawn[1] && drawn[1] == drawn[2],
+        "the first sample is the value the fade starts from, and culls: {drawn:?}"
+    );
+}
