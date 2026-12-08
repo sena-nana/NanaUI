@@ -709,8 +709,17 @@ impl UiScene {
                     // set beside it ([`C::SCROLL_PROJECTIVE`]).
                     carried.visibility = None;
                     pass.seen.insert(C::SCROLL_PROJECTIVE);
-                    // What holds the index to be dropped here is the test
-                    // of a scroll under a perspective (`tests::change`).
+                    // This drop and one term of `damage_before` cover for
+                    // each other: `old.scroll_offset != node.scroll_offset`
+                    // there has already made the damage of this delta
+                    // inexact, so neither reader of the damage gets to the
+                    // index between here and the row. Without this drop,
+                    // or without that term, every delta of the suite gives
+                    // what it gives now; without both, the damage of a
+                    // scroll under a perspective is read off bounds no
+                    // offset moved. `a_scroll_under_a_perspective_drops_
+                    // the_culling_index` (`tests::change`) holds the two
+                    // together, by the damage it reads, and neither alone.
                 } else {
                     let dx = f64::from(old.scroll_offset.x) - f64::from(node.scroll_offset.x);
                     let dy = f64::from(old.scroll_offset.y) - f64::from(node.scroll_offset.y);
