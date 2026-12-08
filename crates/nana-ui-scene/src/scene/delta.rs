@@ -539,7 +539,6 @@ impl UiScene {
                 &moved,
                 &change::Context::of(self, id),
             );
-            #[cfg(debug_assertions)]
             debug_assert!(
                 !set.intersects(C::STAGES),
                 "a move says nothing of what a stage finds"
@@ -680,7 +679,6 @@ impl UiScene {
             };
             #[cfg(test)]
             change::said_of(node.id, set);
-            #[cfg(debug_assertions)]
             debug_assert!(
                 !set.intersects(C::STAGES),
                 "a pair of records says nothing of what a stage finds"

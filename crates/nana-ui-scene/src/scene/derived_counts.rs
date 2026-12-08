@@ -15,8 +15,8 @@
 //! index. What an audit builds to compare against is not tallied.
 //!
 //! Projection tables left a pass as they entered it are tallied apart when
-//! the attribute epoch, which their key once held, moved inside the pass:
-//! those are the ones the key voided, and nothing voids now.
+//! the pass recorded a reason of their row: those are tables kept past what
+//! voids them, and a pass that tallies one is wrong.
 
 use std::cell::Cell;
 use std::sync::Arc;
@@ -926,13 +926,12 @@ mod tests {
         ]);
     }
 
-    /// A reveal of glyphs that reaches its end moves the presentation epoch
-    /// (so a painter draws the finished frame) from a presentation that
-    /// never takes the artifacts. That epoch is not in the key of the
+    /// A reveal of glyphs that reaches its end says the presentation
+    /// restarted (so a painter draws the finished frame) from a presentation
+    /// that never takes the artifacts. That is no reason in the row of the
     /// projection tables, so the tables the scene holds stay the ones a
     /// read finds, whether or not the host reads on that frame, and the
-    /// next delta is handed them whole. Before the key lost that epoch
-    /// this was the one way the tables were voided with nothing set aside.
+    /// next delta is handed them whole.
     #[test]
     fn a_reveal_that_ends_leaves_the_projection_tables_whole() {
         use nana_text::NativeTextEngine;

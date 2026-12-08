@@ -567,10 +567,11 @@ mod tests {
             "a refused 3D transform was still handed to the child"
         );
 
-        // The same answer on the way back through a bumped attribute epoch,
-        // which re-derives the leaf's projection from the *presented* walk
-        // instead of reading the one baked into its primitive. The two have to
-        // refuse the same transform or the delta between them moves the leaf.
+        // The same answer after a delta that writes the holder and not the
+        // leaf, which re-derives the leaf's projection from the *presented*
+        // walk instead of reading the one baked into its primitive. The two
+        // have to refuse the same transform or the delta between them moves
+        // the leaf.
         let mut recoloured = node(1, None, &[2]);
         Arc::make_mut(&mut recoloured.source_style.layout)
             .transforms

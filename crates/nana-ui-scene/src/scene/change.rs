@@ -190,7 +190,6 @@ impl ChangeSet {
     }
 
     /// The bits a stage of the delta reports, rather than a pair of records.
-    #[cfg(debug_assertions)]
     pub(super) const STAGES: Self = Self::PRIMITIVE_STRUCTURE
         .or(Self::SCROLL_PROJECTIVE)
         .or(Self::REBUILT);
@@ -243,8 +242,8 @@ impl std::fmt::Debug for ChangeSet {
 /// A set names the changes that *drop* the artifact, and the delta drops it
 /// exactly if the set meets what it changed. The culling index is also
 /// patched in place by a delta that keeps it, and how is not said here. Nor
-/// is the presentation epoch: what advances it tells a painter to draw
-/// again, and voids nothing a delta holds.
+/// is what a presentation publishes: that tells a painter to draw again,
+/// and voids nothing a delta holds.
 pub(super) mod reads {
     use super::ChangeSet as C;
 
