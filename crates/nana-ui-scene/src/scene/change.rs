@@ -10,7 +10,7 @@
 //! its stages find, and sets an artifact aside exactly if its row meets what
 //! was gathered.
 //!
-//! The bits are of four kinds, said at each:
+//! The bits are of five kinds, said at each:
 //!
 //! - a bit a row of [`reads`] names voids an artifact;
 //! - a *rebuild-set* bit says which primitives are built again
@@ -19,7 +19,17 @@
 //! - an *output* bit goes into what the delta reports
 //!   ([`ChangeSet::CLIP`]);
 //! - a *stage* bit is not about a record but about what a later stage of
-//!   the delta found ([`ChangeSet::STAGES`]).
+//!   the delta found ([`ChangeSet::STAGES`]);
+//! - a *publication* bit is not about a record either, nor set by a pair of
+//!   them: it says what the scene published, to whoever outside it keeps
+//!   something made from it ([`ChangeSet::DRAWN`] and the bits after it).
+//!   No row of the scene's own artifacts names one.
+//!
+//! What a delta gathered crosses the scene's boundary as it is, with the
+//! publication bits beside it ([`super::changes`]): a painter or a host
+//! reads the same bits the scene decided by, through rows of its own
+//! ([`reads::DRAWN`], [`reads::PRESENTATION_RESTARTED`],
+//! [`reads::PROJECTION`]).
 //!
 //! The rows say when an artifact is *dropped*, and nothing beside them
 //! voids one a delta holds: the projection tables carry no key. A
@@ -141,10 +151,46 @@ bits! {
     SCROLL_PROJECTIVE = 24;
     /// Stage: a primitive was built again.
     REBUILT = 25;
+    /// Publication: what every primitive is drawn with changed, with no
+    /// record written: the corner shape, the focus ring, the effect tokens.
+    SCENE_STYLE = 23;
+    /// Publication: a primitive's kind was written from outside a delta.
+    PRIMITIVE_WRITTEN = 26;
+    /// Publication: presenting the inline objects moved a primitive.
+    INLINE_PRESENTED = 27;
+    /// Publication: what the scene draws is not what it drew, whatever the
+    /// reason beside this bit. Set wherever a new instance is published
+    /// ([`UiScene::drawn_content_changed`]) and nowhere else.
+    DRAWN = 28;
+    /// Publication: what is presented over unchanged content changed in a
+    /// way no damage describes ([`UiScene::presentation_changed`]).
+    PRESENTED = 29;
+    /// Publication: as [`Self::PRESENTED`], and what a layer, a pending
+    /// promotion or a group presents moved what the nodes under it inherit.
+    PRESENTED_PROJECTION = 30;
+    /// Publication: the surface generation is another.
+    SURFACE = 31;
 }
 
 impl ChangeSet {
     pub(super) const EMPTY: Self = Self(0);
+    /// Every bit, named or not: what a reader with nothing to measure from
+    /// is told.
+    pub(super) const ALL: Self = Self(u32::MAX);
+    /// How many bits a set has room for.
+    pub(super) const WIDTH: usize = u32::BITS as usize;
+
+    pub(super) const fn bits(self) -> u32 {
+        self.0
+    }
+
+    pub(super) const fn from_bits(bits: u32) -> Self {
+        Self(bits)
+    }
+
+    pub(super) const fn is_empty(self) -> bool {
+        self.0 == 0
+    }
 
     /// The bits a stage of the delta reports, rather than a pair of records.
     #[cfg(debug_assertions)]
@@ -224,6 +270,20 @@ pub(super) mod reads {
     /// The culling index.
     pub(in super::super) const CULLING_INDEX: C =
         FRAME_PLAN.or(C::PAINTER_PRESENCE).or(C::SCROLL_PROJECTIVE);
+    /// Read outside the scene: what it draws. A batch recorded from the
+    /// scene, pixels painted from it, a list made of what its primitives
+    /// name are what they were while nothing here happened.
+    pub(in super::super) const DRAWN: C = C::DRAWN;
+    /// Read outside the scene: presentation restarted in a way no damage
+    /// describes, so pixels kept from before are no base to repaint onto.
+    pub(in super::super) const PRESENTATION_RESTARTED: C = C::PRESENTED;
+    /// Read outside the scene: an answer made from where its nodes stand,
+    /// how they are transformed and what clips them. Every delta that
+    /// writes or removes a record is in it, whatever the record changed,
+    /// because that is what such an answer was derived again for before
+    /// the bits crossed the boundary; a row that names fewer of them is a
+    /// narrower promise, to be made one reader at a time.
+    pub(in super::super) const PROJECTION: C = C::DRAWN.or(C::PRESENTED_PROJECTION);
     /// The projection tables.
     pub(in super::super) const PROJECTION_TABLES: C = PLACED
         .or(PAINT_ORDER)

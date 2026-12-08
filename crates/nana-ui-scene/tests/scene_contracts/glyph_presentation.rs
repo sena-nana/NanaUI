@@ -143,21 +143,30 @@ fn the_frame_that_ends_a_reveal_is_painted_again() {
         at(&mut runtime, &mut shaper, Duration::from_millis(2190));
         let (instance, epoch) = (
             runtime.scene().instance_id(),
-            runtime.scene().presentation_epoch(),
+            runtime
+                .scene()
+                .change_stamp(nana_ui_scene::SceneChanges::PRESENTATION_RESTARTED),
         );
         assert!(runtime.compositor_needs_tick());
         at(&mut runtime, &mut shaper, Duration::from_millis(2350));
         assert!(!runtime.compositor_needs_tick());
         assert!(
             runtime.scene().instance_id() != instance
-                || runtime.scene().presentation_epoch() != epoch,
+                || runtime
+                    .scene()
+                    .change_stamp(nana_ui_scene::SceneChanges::PRESENTATION_RESTARTED)
+                    != epoch,
             "the painter keys the frame it keeps on these: unchanged, the \
              finished reveal would never be drawn"
         );
-        let epoch = runtime.scene().presentation_epoch();
+        let epoch = runtime
+            .scene()
+            .change_stamp(nana_ui_scene::SceneChanges::PRESENTATION_RESTARTED);
         at(&mut runtime, &mut shaper, Duration::from_millis(2500));
         assert_eq!(
-            runtime.scene().presentation_epoch(),
+            runtime
+                .scene()
+                .change_stamp(nana_ui_scene::SceneChanges::PRESENTATION_RESTARTED),
             epoch,
             "and a scene at rest stays painted"
         );

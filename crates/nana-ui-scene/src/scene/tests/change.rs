@@ -1370,7 +1370,7 @@ fn a_box_the_runtime_moves_with_what_sticks_in_it_comes_as_a_move() {
 }
 
 /// What an answer read off the scene's projection stays valid for
-/// ([`UiScene::projection_revision`]) is another after every delta that
+/// ([`SceneChanges::PROJECTION`]) is another after every delta that
 /// writes or removes a record -- one that moves a box, scrolls one, changes
 /// what one hands down, or takes away a box that held another -- and the
 /// one it was after a delta that writes nothing.
@@ -1381,9 +1381,9 @@ fn the_revision_of_the_projection_is_another_after_every_delta_that_writes() {
     leaf.local_layout = leaf.layout;
     leaf.extracted_layout = Some(result(Some(3), 1, WHOLE));
     let mut scene = page(3, scrolled(0.0), leaf.clone());
-    let mut revision = scene.projection_revision();
-    let another = |scene: &UiScene, revision: &mut (u64, u64), what: &str| {
-        let now = scene.projection_revision();
+    let mut revision = scene.change_stamp(SceneChanges::PROJECTION);
+    let another = |scene: &UiScene, revision: &mut SceneChangeStamp, what: &str| {
+        let now = scene.change_stamp(SceneChanges::PROJECTION);
         assert_ne!(now, *revision, "{what}");
         *revision = now;
     };
@@ -1396,10 +1396,10 @@ fn the_revision_of_the_projection_is_another_after_every_delta_that_writes() {
     // Sent again where it stands: nothing is written.
     let did = edit_moving(&mut scene, [], [to], []);
     assert_eq!(did.seen, C::EMPTY);
-    assert_eq!(scene.projection_revision(), revision);
+    assert_eq!(scene.change_stamp(SceneChanges::PROJECTION), revision);
     let did = edit(&mut scene, [], []);
     assert_eq!(did.seen, C::EMPTY);
-    assert_eq!(scene.projection_revision(), revision);
+    assert_eq!(scene.change_stamp(SceneChanges::PROJECTION), revision);
 
     let did = edit(&mut scene, [scrolled(30.0)], []);
     assert!(did.of(3).intersects(C::SCROLL));
@@ -1489,4 +1489,124 @@ fn a_box_that_held_something_hands_down_as_the_last_of_it_goes() {
         did.of(3),
         C::PLACEMENT | C::HANDED | C::HANDS_DOWN | C::CLIP | C::HIERARCHY | C::CONTENT
     );
+}
+
+/// What a delta gathered is what a reader outside the scene is told, with
+/// the bit that says the scene was drawn anew beside it. A reader that
+/// skipped a delta is told the union of what it skipped; one that looked in
+/// between is told only what came after; neither takes anything from the
+/// other.
+#[test]
+fn a_reader_is_told_what_each_delta_gathered_since_it_last_looked() {
+    let scrolled = |y| scroller(LayoutStyle::default(), y);
+    let mut leaf = painted(node(4, Some(3), &[]));
+    leaf.local_layout = leaf.layout;
+    leaf.extracted_layout = Some(result(Some(3), 1, WHOLE));
+    let mut scene = page(3, scrolled(0.0), leaf.clone());
+    let skipping = scene.change_mark();
+    let mut following = scene.change_mark();
+    assert!(scene.change_mark().changes_since(&following).is_empty());
+
+    let to = moved_to(&leaf, 12.0, 100.0, leaf.extracted_layout);
+    let moved = edit_moving(&mut scene, [], [to.clone()], []).seen;
+    assert_eq!(moved, C::MOVED.or(C::CLIP));
+    let told = scene.change_mark().changes_since(&following);
+    assert_eq!(told.set(), moved.or(C::DRAWN));
+    assert!(told.intersects(SceneChanges::DRAWN));
+    assert!(told.intersects(SceneChanges::PROJECTION));
+    assert!(!told.intersects(SceneChanges::PRESENTATION_RESTARTED));
+    following = scene.change_mark();
+
+    // Sent again where it stands: nothing is written, and nothing is told.
+    assert_eq!(edit_moving(&mut scene, [], [to], []).seen, C::EMPTY);
+    assert_eq!(
+        scene.change_mark().changes_since(&following),
+        SceneChanges::NONE
+    );
+
+    let scroll = edit(&mut scene, [scrolled(30.0)], []).seen;
+    assert!(scroll.intersects(C::SCROLL) && !scroll.intersects(C::MOVED));
+    assert_eq!(
+        scene.change_mark().changes_since(&following).set(),
+        scroll.or(C::DRAWN)
+    );
+    assert_eq!(
+        scene.change_mark().changes_since(&skipping).set(),
+        moved.or(scroll).or(C::DRAWN)
+    );
+    // Whichever of the two marks the reader holds.
+    assert_eq!(
+        skipping.changes_since(&scene.change_mark()),
+        scene.change_mark().changes_since(&skipping)
+    );
+}
+
+/// What changes with no record written is told by its own reason, and what
+/// is presented over unchanged content is not told as drawn. A mark of
+/// another scene, a clone included, measures nothing.
+#[test]
+fn a_reader_is_told_what_was_published_with_no_record_written() {
+    let mut scene = page(3, node(3, Some(1), &[4]), painted(node(4, Some(3), &[])));
+    let mark = scene.change_mark();
+    let drawn = scene.change_stamp(SceneChanges::DRAWN);
+    let projection = scene.change_stamp(SceneChanges::PROJECTION);
+    let restarted = scene.change_stamp(SceneChanges::PRESENTATION_RESTARTED);
+
+    scene.set_surface_generation(scene.surface_generation() + 1);
+    let told = scene.change_mark().changes_since(&mark);
+    assert_eq!(told.set(), C::SURFACE.or(C::PRESENTED));
+    assert!(told.intersects(SceneChanges::PRESENTATION_RESTARTED));
+    assert!(!told.intersects(SceneChanges::DRAWN.union(SceneChanges::PROJECTION)));
+    assert_eq!(scene.change_stamp(SceneChanges::DRAWN), drawn);
+    assert_eq!(scene.change_stamp(SceneChanges::PROJECTION), projection);
+    assert_ne!(
+        scene.change_stamp(SceneChanges::PRESENTATION_RESTARTED),
+        restarted
+    );
+
+    let mark = scene.change_mark();
+    let restarted = scene.change_stamp(SceneChanges::PRESENTATION_RESTARTED);
+    scene.set_corner_shape(nana_ui_core::CornerShape::Superellipse(2.0));
+    let told = scene.change_mark().changes_since(&mark);
+    assert_eq!(told.set(), C::SCENE_STYLE.or(C::DRAWN));
+    assert_ne!(scene.change_stamp(SceneChanges::DRAWN), drawn);
+    assert_ne!(scene.change_stamp(SceneChanges::PROJECTION), projection);
+    assert_eq!(
+        scene.change_stamp(SceneChanges::PRESENTATION_RESTARTED),
+        restarted
+    );
+    // Set to what it is: nothing is published.
+    let mark = scene.change_mark();
+    scene.set_corner_shape(nana_ui_core::CornerShape::Superellipse(2.0));
+    assert!(scene.change_mark().changes_since(&mark).is_empty());
+
+    let copy = scene.clone();
+    assert_eq!(
+        copy.change_mark().changes_since(&mark),
+        SceneChanges::EVERYTHING
+    );
+    assert_ne!(
+        copy.change_stamp(SceneChanges::DRAWN),
+        scene.change_stamp(SceneChanges::DRAWN)
+    );
+    assert_eq!(
+        UiScene::new().change_mark().changes_since(&mark),
+        SceneChanges::EVERYTHING
+    );
+}
+
+/// The two accessors kept from before the reasons crossed the boundary are
+/// another value exactly when their row happened.
+#[test]
+#[allow(deprecated)]
+fn the_accessors_kept_from_before_move_with_their_rows() {
+    let mut scene = page(3, node(3, Some(1), &[4]), painted(node(4, Some(3), &[])));
+    let before = (scene.presentation_epoch(), scene.projection_revision());
+    scene.set_surface_generation(scene.surface_generation() + 1);
+    assert_ne!(scene.presentation_epoch(), before.0);
+    assert_eq!(scene.projection_revision(), before.1);
+    let before = (scene.presentation_epoch(), scene.projection_revision());
+    scene.set_corner_shape(nana_ui_core::CornerShape::Superellipse(2.0));
+    assert_eq!(scene.presentation_epoch(), before.0);
+    assert_ne!(scene.projection_revision(), before.1);
 }

@@ -43,6 +43,7 @@ use crate::{
 mod ancestors;
 mod audit;
 mod change;
+mod changes;
 mod component_text;
 mod damage;
 mod delta;
@@ -76,6 +77,7 @@ use slots::*;
 use text_primitives::*;
 use visual_quads::*;
 
+pub use changes::{SceneChangeMark, SceneChangeStamp, SceneChanges};
 pub use delta::{SceneDelta, SceneDeltaStats};
 pub use geometry::{AffineTransform, ClipRegion, ClipShape, SceneRect};
 pub use groups::{EdgeFadeMask, FilterGroup, InsetShadowOverlay, OpacityGroup};
@@ -112,7 +114,12 @@ struct RetainedPrimitive {
 #[derive(Debug)]
 pub struct UiScene {
     derived: std::sync::Mutex<Option<Arc<SceneDerived>>>,
+    /// The counters readers compared before the reasons crossed the
+    /// boundary ([`changes`]): kept where something still holds an answer
+    /// against them, and absent from a release build.
+    #[cfg(any(debug_assertions, test))]
     epochs: SceneEpochs,
+    changes: changes::ChangeLog,
     sticky_nodes: nana_ui_runtime::StickyDependencies,
     /// Nodes that hang from a clip parent other than their parent (#201): a
     /// scroll above them that they escape must not move their culling bounds.
@@ -226,7 +233,9 @@ impl Default for UiScene {
     fn default() -> Self {
         Self {
             derived: std::sync::Mutex::new(None),
+            #[cfg(any(debug_assertions, test))]
             epochs: SceneEpochs::default(),
+            changes: changes::ChangeLog::default(),
             sticky_nodes: nana_ui_runtime::StickyDependencies::default(),
             escaped_nodes: NodeSet::default(),
             placement_live: false,
@@ -264,7 +273,9 @@ impl Clone for UiScene {
     fn clone(&self) -> Self {
         Self {
             derived: std::sync::Mutex::new(self.derived.lock().expect("scene derived").clone()),
+            #[cfg(any(debug_assertions, test))]
             epochs: self.epochs,
+            changes: self.changes,
             sticky_nodes: self.sticky_nodes.clone(),
             escaped_nodes: self.escaped_nodes.clone(),
             placement_live: self.placement_live,
@@ -348,8 +359,14 @@ impl UiScene {
     /// not a change to this one, and does not come through here. What the
     /// compositor presents over unchanged content goes through
     /// [`Self::presentation_changed`] instead.
-    fn drawn_content_changed(&mut self, extent: DrawnExtent) {
+    ///
+    /// `why` is what changed, as the delta gathered it or as the caller
+    /// names it. It is recorded with [`change::ChangeSet::DRAWN`] beside it,
+    /// here and nowhere else: a reader told that the scene was drawn anew is
+    /// told so exactly when the instance is another.
+    fn drawn_content_changed(&mut self, extent: DrawnExtent, why: change::ChangeSet) {
         self.instance = next_scene_instance();
+        self.record_changes(why.or(change::ChangeSet::DRAWN));
         match extent {
             DrawnExtent::Within(rect) => self.damage_history.record(Some(rect)),
             DrawnExtent::Everything => self.damage_history.invalidate_full(),
@@ -361,17 +378,39 @@ impl UiScene {
     /// losing members, a per-glyph or payload presentation reaching its end
     /// or its clock running backwards, the surface generation.
     ///
-    /// Publishes a new [`Self::presentation_epoch`] with a full invalidation
-    /// of the damage history. No rect describes such a change, so a frame
-    /// kept from before it is never a base to repaint onto. The instance is
-    /// kept on purpose, so that work keyed on which nodes and resources the
-    /// scene holds is not redone for a compositor tick. It does not mean the
-    /// primitives stood still: a change of group membership rewrites the
-    /// ones it reaches. A consumer deciding whether a painted frame still
-    /// shows this scene therefore compares both counters.
-    fn presentation_changed(&mut self) {
-        self.epochs.presentation = self.epochs.presentation.wrapping_add(1);
+    /// Records [`SceneChanges::PRESENTATION_RESTARTED`], with `why` beside
+    /// it, and invalidates the damage history in full. No rect describes
+    /// such a change, so a frame kept from before it is never a base to
+    /// repaint onto. The instance is kept on purpose, and
+    /// [`SceneChanges::DRAWN`] is not recorded, so that work keyed on which
+    /// nodes and resources the scene holds is not redone for a compositor
+    /// tick. It does not mean the primitives stood still: a change of group
+    /// membership rewrites the ones it reaches. A consumer deciding whether
+    /// a painted frame still shows this scene therefore reads both rows.
+    fn presentation_changed(&mut self, why: change::ChangeSet) {
+        self.presentation_restarted(why);
         self.damage_history.invalidate_full();
+    }
+
+    /// As [`Self::presentation_changed`], for the one change that leaves
+    /// the damage history standing: whether any motion is still live.
+    fn presentation_restarted(&mut self, why: change::ChangeSet) {
+        #[cfg(any(debug_assertions, test))]
+        {
+            self.epochs.presentation = self.epochs.presentation.wrapping_add(1);
+        }
+        self.record_changes(why.or(change::ChangeSet::PRESENTED));
+    }
+
+    /// A delta, or what is presented, moved what nodes inherit: the counter
+    /// a reader of [`Self::projection_revision`] compared. Nothing reads it
+    /// but the debug comparison of the reasons with the counters.
+    #[inline]
+    fn attribute_counter_advanced(&mut self) {
+        #[cfg(any(debug_assertions, test))]
+        {
+            self.epochs.attribute = self.epochs.attribute.wrapping_add(1);
+        }
     }
 
     /// Mutation-unique identity. Clone and in-place node-changing
@@ -410,14 +449,19 @@ impl UiScene {
     /// What an answer derived from this scene's projections, transforms and
     /// clip chains stays valid for.
     ///
-    /// `instance` moves whenever the scene's nodes do, `attribute_epoch`
-    /// whenever what a node inherits does — including a compositor
-    /// presentation tick, which moves geometry without touching the node set.
-    /// An idle flush moves neither, which is what lets a host mirroring this
-    /// geometry into a platform compositor skip the scan entirely rather than
-    /// rebuilding the same answer every frame.
+    /// The pair is equal between two moments exactly if
+    /// [`SceneChanges::PROJECTION`] did not happen between them, as it was
+    /// before the reasons crossed the boundary. Its second half is now where
+    /// what is presented last moved what nodes inherit, and no longer moves
+    /// with a delta: the first half does, with every delta that writes.
+    #[deprecated(
+        note = "keep `change_stamp(SceneChanges::PROJECTION)` and compare it, or ask                 `change_mark().changes_since(..)` for `SceneChanges::PROJECTION`"
+    )]
     pub const fn projection_revision(&self) -> (u64, u64) {
-        (self.instance, self.epochs.attribute)
+        (
+            self.instance,
+            self.last_change_of(change::ChangeSet::PRESENTED_PROJECTION),
+        )
     }
 
     /// How every rounded corner in this scene is shaped. Primitives carry
@@ -433,7 +477,7 @@ impl UiScene {
     pub fn set_corner_shape(&mut self, shape: nana_ui_core::CornerShape) {
         if self.corner_shape != shape {
             self.corner_shape = shape;
-            self.drawn_content_changed(DrawnExtent::Everything);
+            self.drawn_content_changed(DrawnExtent::Everything, change::ChangeSet::SCENE_STYLE);
         }
     }
 
@@ -449,7 +493,7 @@ impl UiScene {
     pub fn set_focus_ring(&mut self, ring: nana_ui_core::FocusRingMetrics) {
         if self.focus_ring != ring {
             self.focus_ring = ring;
-            self.drawn_content_changed(DrawnExtent::Everything);
+            self.drawn_content_changed(DrawnExtent::Everything, change::ChangeSet::SCENE_STYLE);
         }
     }
 
@@ -464,7 +508,7 @@ impl UiScene {
     pub fn set_effects(&mut self, effects: nana_ui_core::EffectTokens) {
         if self.effects != effects {
             self.effects = effects;
-            self.drawn_content_changed(DrawnExtent::Everything);
+            self.drawn_content_changed(DrawnExtent::Everything, change::ChangeSet::SCENE_STYLE);
         }
     }
 
@@ -549,7 +593,10 @@ impl UiScene {
         // rebuild that wrote it, and this is a write.
         held.build = build;
         self.invalidate_derived_all();
-        self.drawn_content_changed(DrawnExtent::Everything);
+        self.drawn_content_changed(
+            DrawnExtent::Everything,
+            change::ChangeSet::PRIMITIVE_WRITTEN,
+        );
         true
     }
 

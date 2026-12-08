@@ -119,7 +119,10 @@ impl UiScene {
         }
         if moved {
             // Painters key what they recorded on the instance.
-            self.drawn_content_changed(DrawnExtent::Everything);
+            self.drawn_content_changed(
+                DrawnExtent::Everything,
+                super::change::ChangeSet::INLINE_PRESENTED,
+            );
         }
     }
 

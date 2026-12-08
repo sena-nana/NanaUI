@@ -428,10 +428,21 @@ impl UiScene {
         self.compositor.requested.contains(&node)
     }
 
-    /// Cache key fragment for painters: presentation may change without
-    /// [`Self::instance_id`].
+    /// Where presentation last restarted: another value exactly when
+    /// [`SceneChanges::PRESENTATION_RESTARTED`] happened, as it was before
+    /// the reasons crossed the boundary. No longer a count of them.
+    #[deprecated(
+        note = "keep `change_stamp(SceneChanges::PRESENTATION_RESTARTED)` and compare it, or                 ask `change_mark().changes_since(..)` for it"
+    )]
     pub fn presentation_epoch(&self) -> u64 {
-        self.epochs.presentation
+        self.last_change_of(super::change::ChangeSet::PRESENTED)
+    }
+
+    /// Where presentation last restarted, for the tests of this crate that
+    /// say when it does.
+    #[cfg(test)]
+    pub(crate) fn presentation_revision(&self) -> u64 {
+        self.last_change_of(super::change::ChangeSet::PRESENTED)
     }
 
     pub fn surface_generation(&self) -> u64 {
@@ -509,7 +520,7 @@ impl UiScene {
         for layer in self.compositor.layers.values_mut() {
             layer.surface_generation = generation;
         }
-        self.presentation_changed();
+        self.presentation_changed(super::change::ChangeSet::SURFACE);
     }
 
     /// Bind compositor overlays from B's presentation store. Does not rebuild
@@ -524,6 +535,8 @@ impl UiScene {
         now: Duration,
         descriptors: Option<&MotionDescriptorStore>,
     ) {
+        #[cfg(debug_assertions)]
+        let mark_entered = self.change_mark();
         let before = self.compositor.gpu.now;
         let rebound = if let Some(store) = descriptors {
             self.compositor.sync_gpu_pack(store, now)
@@ -551,7 +564,7 @@ impl UiScene {
                 .any(|until| until.is_some_and(ended))
             || self.gpu_payload_live.values().any(|until| ended(*until))
         {
-            self.presentation_changed();
+            self.presentation_changed(super::change::ChangeSet::EMPTY);
         }
         self.compositor.last_promoted = 0;
         self.compositor.last_demoted = 0;
@@ -611,10 +624,12 @@ impl UiScene {
             && self.nodes.filter_motion.is_empty()
         {
             if motion_live_before != self.compositor.motion_live {
-                self.epochs.presentation = self.epochs.presentation.wrapping_add(1);
+                self.presentation_restarted(super::change::ChangeSet::EMPTY);
             }
             self.present_inline_objects(now);
             self.compositor.last_store_revision = Some(store.compositor_revision());
+            #[cfg(debug_assertions)]
+            let _ = self.change_mark().changes_since(&mark_entered);
             return;
         }
 
@@ -899,6 +914,10 @@ impl UiScene {
         self.compositor_projection_dirty = false;
         #[cfg(test)]
         entered.left(self);
+        // What a reader that last looked before this presentation is told
+        // now, held against the counters it compared before.
+        #[cfg(debug_assertions)]
+        let _ = self.change_mark().changes_since(&mark_entered);
         #[cfg(debug_assertions)]
         self.audit_retained_projection();
     }
@@ -912,8 +931,8 @@ impl UiScene {
     /// derived again, and the projection tables `carried` holds are set
     /// aside here: no key voids them.
     fn presented_projection_changed(&mut self, carried: &mut super::derived::SceneDerived) {
-        self.epochs.attribute = self.epochs.attribute.wrapping_add(1);
-        self.presentation_changed();
+        self.attribute_counter_advanced();
+        self.presentation_changed(super::change::ChangeSet::PRESENTED_PROJECTION);
         carried.projection = None;
     }
 
@@ -1838,7 +1857,7 @@ mod tests {
         );
         let primitive_count = scene.primitive_count();
         for ms in [0, 8, 16] {
-            let previous_epoch = scene.presentation_epoch();
+            let previous_epoch = scene.presentation_revision();
             scene.apply_presentation(&store, Duration::from_millis(ms), None);
             assert_eq!(scene.compositor_layer_count(), usize::from(ms >= 16));
             assert!((scene.compositor_paint_opacity(id(1), 1.0) - ms as f32 / 100.0).abs() < 1e-5);
@@ -1847,7 +1866,7 @@ mod tests {
                     .abs()
                     < 1e-5
             );
-            assert!(scene.presentation_epoch() > previous_epoch);
+            assert!(scene.presentation_revision() > previous_epoch);
             assert_eq!(scene.primitive_count(), primitive_count);
             assert_eq!(scene.nodes[&id(1)].source_style.layout.opacity, None);
         }
@@ -1936,12 +1955,12 @@ mod tests {
             assert!((scene.composed_layer_opacity(id(2)) - expected).abs() < 1e-5);
             assert_eq!(scene.compositor_layer_count(), 0);
         }
-        let epoch = scene.presentation_epoch();
+        let epoch = scene.presentation_revision();
         scene.apply_presentation(&PresentationStore::new(), Duration::from_millis(9), None);
         assert_eq!(scene.compositor_paint_opacity(id(2), 1.0), 1.0);
         assert_eq!(scene.compositor_layer_count(), 0);
         assert!(!scene.compositor_needs_tick());
-        assert!(scene.presentation_epoch() > epoch);
+        assert!(scene.presentation_revision() > epoch);
     }
 
     #[test]
@@ -2011,19 +2030,22 @@ mod tests {
             scene.compositor_gpu_motion_active(),
             "a delta samples no motion: the scene still says what the last presentation saw"
         );
-        let painted = (scene.instance_id(), scene.presentation_epoch());
+        let painted = (scene.instance_id(), scene.presentation_revision());
         scene.apply_presentation(&PresentationStore::new(), Duration::from_millis(8), None);
         assert!(!scene.compositor_gpu_motion_active());
         assert_ne!(
-            (scene.instance_id(), scene.presentation_epoch()),
+            (scene.instance_id(), scene.presentation_revision()),
             painted,
             "a frame painted before this presentation was planned for a scene in motion"
         );
 
         // At rest, a presentation with nothing to look at is the same frame.
-        let painted = (scene.instance_id(), scene.presentation_epoch());
+        let painted = (scene.instance_id(), scene.presentation_revision());
         scene.apply_presentation(&PresentationStore::new(), Duration::from_millis(16), None);
-        assert_eq!((scene.instance_id(), scene.presentation_epoch()), painted);
+        assert_eq!(
+            (scene.instance_id(), scene.presentation_revision()),
+            painted
+        );
     }
 
     #[test]
@@ -2292,7 +2314,7 @@ mod tests {
         let counters = |scene: &UiScene| {
             (
                 scene.instance_id(),
-                scene.presentation_epoch(),
+                scene.presentation_revision(),
                 scene.damage_revision(),
             )
         };
@@ -2303,7 +2325,11 @@ mod tests {
                 before.0,
                 "{what}: the content is the same"
             );
-            assert_ne!(scene.presentation_epoch(), before.1, "{what}: a new epoch");
+            assert_ne!(
+                scene.presentation_revision(),
+                before.1,
+                "{what}: a new epoch"
+            );
             assert!(
                 scene.damage_revision() > before.2,
                 "{what}: a new epoch without damage"
@@ -3833,7 +3859,7 @@ mod tests {
             .primitives()
             .map(|p| (p.id, scene.draw_primitive(p.id).unwrap().revision))
             .collect();
-        let mut epoch = scene.presentation_epoch();
+        let mut epoch = scene.presentation_revision();
         for ms in [8, 16, 50, 100, 140] {
             scene.apply_presentation(&store, Duration::from_millis(ms), None);
             let progress = (ms as f32 / 100.0).min(1.0);
@@ -3853,11 +3879,11 @@ mod tests {
             assert_eq!(scene.nodes[&id(1)].source_style.layout.paint.filter, None);
             if ms <= 100 {
                 assert!(
-                    scene.presentation_epoch() > epoch,
+                    scene.presentation_revision() > epoch,
                     "{ms} ms: uniform not new"
                 );
             }
-            epoch = scene.presentation_epoch();
+            epoch = scene.presentation_revision();
         }
         // The held end samples the same value: nothing left to tick.
         assert!(!scene.compositor_needs_tick());
@@ -4264,12 +4290,12 @@ mod tests {
             .insert(id(1), Some(Duration::from_millis(200)));
         let store = PresentationStore::new();
         glyph_scene.apply_presentation(&store, Duration::from_millis(500), None);
-        let epoch_at_500 = glyph_scene.presentation_epoch();
+        let epoch_at_500 = glyph_scene.presentation_revision();
         let dmg_rev_at_500 = glyph_scene.damage_revision();
 
         glyph_scene.apply_presentation(&store, Duration::from_millis(100), None);
         assert!(
-            glyph_scene.presentation_epoch() > epoch_at_500,
+            glyph_scene.presentation_revision() > epoch_at_500,
             "backward seek onto active glyph_live must bump presentation_epoch"
         );
         assert_eq!(
@@ -4285,12 +4311,12 @@ mod tests {
             .gpu_payload_live
             .insert(id(1), Duration::from_millis(200));
         payload_scene.apply_presentation(&store, Duration::from_millis(500), None);
-        let payload_epoch = payload_scene.presentation_epoch();
+        let payload_epoch = payload_scene.presentation_revision();
         let payload_dmg_rev = payload_scene.damage_revision();
 
         payload_scene.apply_presentation(&store, Duration::from_millis(100), None);
         assert!(
-            payload_scene.presentation_epoch() > payload_epoch,
+            payload_scene.presentation_revision() > payload_epoch,
             "backward seek onto active gpu_payload_live must bump presentation_epoch"
         );
         assert_eq!(
@@ -4403,7 +4429,10 @@ mod tests {
         scene.apply_presentation(&store, Duration::from_millis(40), Some(&descriptors));
         let bound = scene.compositor_layer(id(1)).unwrap().bindings.clone();
         assert_eq!(scene.compositor_gpu_motion_ids(id(1)), (1, 0));
-        let epochs = (scene.presentation_epoch(), scene.projection_revision());
+        let epochs = (
+            scene.presentation_revision(),
+            scene.change_stamp(crate::SceneChanges::PROJECTION),
+        );
 
         descriptors
             .bind(&opacity_track(7, 1, 0, 180, 0.0, 1.0))
@@ -4411,16 +4440,25 @@ mod tests {
         scene.apply_presentation(&store, Duration::from_millis(40), Some(&descriptors));
         assert_eq!(scene.compositor_layer(id(1)).unwrap().bindings, bound);
         assert_eq!(scene.compositor_gpu_motion_ids(id(1)), (0, 1));
-        assert_ne!(scene.presentation_epoch(), epochs.0);
-        assert_ne!(scene.projection_revision(), epochs.1);
+        assert_ne!(scene.presentation_revision(), epochs.0);
+        assert_ne!(
+            scene.change_stamp(crate::SceneChanges::PROJECTION),
+            epochs.1
+        );
         let _ = scene.take_derived();
         assert_eq!(scene.compositor_gpu_motion_ids(id(1)), (0, 1));
 
         // The same store again, as it is: nothing is presented anew.
-        let epochs = (scene.presentation_epoch(), scene.projection_revision());
+        let epochs = (
+            scene.presentation_revision(),
+            scene.change_stamp(crate::SceneChanges::PROJECTION),
+        );
         scene.apply_presentation(&store, Duration::from_millis(40), Some(&descriptors));
         assert_eq!(
-            (scene.presentation_epoch(), scene.projection_revision()),
+            (
+                scene.presentation_revision(),
+                scene.change_stamp(crate::SceneChanges::PROJECTION)
+            ),
             epochs
         );
     }
@@ -4457,7 +4495,10 @@ mod tests {
         let bound = scene.compositor_layer(id(1)).unwrap().bindings.clone();
         assert_eq!(scene.compositor_gpu_motion_ids(id(1)), (1, 0));
         let tables = scene.derived_projection();
-        let epochs = (scene.presentation_epoch(), scene.projection_revision());
+        let epochs = (
+            scene.presentation_revision(),
+            scene.change_stamp(crate::SceneChanges::PROJECTION),
+        );
 
         // A track of a target the scene holds no layer for.
         let other = opacity_track(8, 2, 0, 180, 0.0, 1.0);
@@ -4472,7 +4513,10 @@ mod tests {
             assert_eq!(scene.compositor_layer(id(1)).unwrap().bindings, bound);
             assert_eq!(scene.compositor_gpu_motion_ids(id(1)), (1, 0));
             assert_eq!(
-                (scene.presentation_epoch(), scene.projection_revision()),
+                (
+                    scene.presentation_revision(),
+                    scene.change_stamp(crate::SceneChanges::PROJECTION)
+                ),
                 epochs
             );
             assert!(Arc::ptr_eq(&tables, &scene.derived_projection()));

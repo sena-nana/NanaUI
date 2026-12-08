@@ -239,6 +239,8 @@ impl UiScene {
         let mut carried = self.take_derived().unwrap_or_default();
         #[cfg(debug_assertions)]
         let instance_entered = self.instance;
+        #[cfg(debug_assertions)]
+        let mark_entered = self.change_mark();
         #[cfg(test)]
         let entered = super::derived_counts::Entered::of(
             super::derived_counts::Pass::Delta,
@@ -287,7 +289,7 @@ impl UiScene {
         #[cfg(test)]
         change::said(pass.seen);
         // What an answer derived from the scene's projection stays valid
-        // for ([`Self::projection_revision`]) moves with every delta that
+        // for ([`SceneChanges::PROJECTION`]) moves with every delta that
         // wrote or removed a record, whatever the record changed: it is
         // the scene's instance that says so, not the attribute epoch.
         #[cfg(debug_assertions)]
@@ -296,6 +298,10 @@ impl UiScene {
                 || self.instance != instance_entered,
             "a delta wrote a record and published no new instance of the scene"
         );
+        // What a reader that last looked before this delta is told now, held
+        // against the counters it compared before.
+        #[cfg(debug_assertions)]
+        let _ = self.change_mark().changes_since(&mark_entered);
         #[cfg(debug_assertions)]
         if !pass.layout_moves.is_empty() {
             self.audit_moved_primitives(&pass.layout_moves);
@@ -494,7 +500,7 @@ impl UiScene {
                 self.sticky_nodes.remove(id);
                 self.escaped_nodes.remove(&id);
                 if !old.children.is_empty() {
-                    self.epochs.attribute = self.epochs.attribute.wrapping_add(1);
+                    self.attribute_counter_advanced();
                     pass.inherited_roots.insert(id);
                 }
                 pass.removed_nodes += 1;
@@ -624,12 +630,12 @@ impl UiScene {
             // Retained descendants may not be extracted when an ancestor's
             // clip or transform changes. Refresh their inherited projection
             // without rebuilding invertible retained geometry.
-            self.epochs.attribute = self.epochs.attribute.wrapping_add(1);
+            self.attribute_counter_advanced();
             pass.inherited_roots.insert(id);
         }
         if set.intersects(C::MOVED) {
             // What it holds is where it stands, and none of it is extracted.
-            self.epochs.attribute = self.epochs.attribute.wrapping_add(1);
+            self.attribute_counter_advanced();
         }
         if set.intersects(C::ADDED) {
             pass.delta.added.push(id);
@@ -746,7 +752,7 @@ impl UiScene {
                         ],
                     ));
                 }
-                self.epochs.attribute = self.epochs.attribute.wrapping_add(1);
+                self.attribute_counter_advanced();
             }
             // The primitives stay where they are: every extracted node is
             // rebuilt below, and that rebuild overwrites the slots it still
@@ -1275,11 +1281,15 @@ impl UiScene {
                 }
             }
         }
-        self.drawn_content_changed(if pass.damage.exact {
-            DrawnExtent::Within(pass.damage.rect)
-        } else {
-            DrawnExtent::Everything
-        });
+        // What the delta gathered is what a reader outside is told changed.
+        self.drawn_content_changed(
+            if pass.damage.exact {
+                DrawnExtent::Within(pass.damage.rect)
+            } else {
+                DrawnExtent::Everything
+            },
+            pass.seen,
+        );
     }
 
     fn node_primitive_bounds_exact(&self, id: StableNodeId) -> Option<SceneRect> {

@@ -706,7 +706,7 @@ mod tests {
         (
             scene.instance_id(),
             scene.damage_revision(),
-            scene.presentation_epoch(),
+            scene.presentation_revision(),
         )
     }
 
@@ -725,7 +725,7 @@ mod tests {
             "{what}: the damage since must cover the change"
         );
         assert_eq!(
-            scene.presentation_epoch(),
+            scene.presentation_revision(),
             before.2,
             "{what}: content, not presentation"
         );

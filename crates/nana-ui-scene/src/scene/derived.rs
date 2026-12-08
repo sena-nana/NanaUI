@@ -22,7 +22,9 @@ use super::order::collect_preorder_nodes;
 use super::visibility::VisibilityIndex;
 use super::*;
 
-/// Consolidated epoch counters tracked on [`UiScene`].
+/// The counters [`UiScene`] moved before its changes were said as reasons
+/// ([`super::changes`]), kept for what still holds an answer against them.
+#[cfg(any(debug_assertions, test))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(super) struct SceneEpochs {
     pub(super) attribute: u64,
