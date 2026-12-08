@@ -449,6 +449,34 @@ fn a_translucent_box_that_holds_nothing_and_is_given_another_radius_is_in_the_ta
 }
 
 #[test]
+fn a_filtered_box_that_holds_nothing_and_is_given_text_opens_a_group() {
+    // A filter that only recolours composites what the box draws or holds,
+    // and a box that does neither opens no group for it.
+    let leaf = |text: bool| {
+        let mut style = LayoutStyle::default();
+        style.paint.filter = Some(nana_ui_core::ColorFilter {
+            brightness: 0.5,
+            saturate: 1.0,
+            contrast: 1.0,
+            ..Default::default()
+        });
+        let mut record = styled(node(4, Some(2), &[]), style);
+        record.text = text.then(|| TextContent { value: "a".into() });
+        record
+    };
+    let mut scene = page(2, node(3, Some(1), &[]), leaf(false));
+    for text in [true, false] {
+        let did = edit(&mut scene, [leaf(text)], []);
+        did.is(
+            4,
+            C::PROJECTED | C::CONTENT,
+            Some(C::PRIMITIVE_STRUCTURE | C::REBUILT),
+            fates(Dropped, Dropped, Dropped, Dropped),
+        );
+    }
+}
+
+#[test]
 fn a_painted_box_that_holds_nothing_and_is_given_a_clip_path_is_in_the_tables_again() {
     let leaf = |clip: bool| {
         let mut style = LayoutStyle::default();

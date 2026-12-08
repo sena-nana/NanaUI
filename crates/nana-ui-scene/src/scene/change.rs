@@ -124,7 +124,7 @@ bits! {
     /// Whether the record has a painter.
     PAINTER_PRESENCE = 16;
     /// What the projection tables hold of the record beside its place: its
-    /// opacity, its layers, what kinds of primitive it owns.
+    /// opacity, what kinds of primitive it owns.
     PROJECTED = 17;
     /// Rebuild-set bit: what the record paints. Its primitives are built
     /// again. In no row: a rebuild says what it changed by the stage bits.
@@ -416,14 +416,6 @@ mod read {
                     .as_ref()
                     .is_some_and(|text| !text.value.is_empty()),
             ]
-        }
-
-        /// What the compositor is asked of the record.
-        pub(in super::super) fn layers(self) -> impl PartialEq + 'a {
-            (
-                self.node.compositor.request_layer,
-                &self.node.compositor.bindings,
-            )
         }
 
         pub(in super::super) fn has(self, bit: SceneTraits) -> bool {
@@ -825,7 +817,6 @@ impl ChangeSet {
                 || unclipped
                 || old.opacity_bits() != new.opacity_bits()
                 || old.owns() != new.owns()
-                || old.layers() != new.layers()
                 || ((fades.0 || fades.1) && old.scroll_metrics() != new.scroll_metrics()),
         );
 
