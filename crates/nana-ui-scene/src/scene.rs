@@ -455,7 +455,8 @@ impl UiScene {
     /// what is presented last moved what nodes inherit, and no longer moves
     /// with a delta: the first half does, with every delta that writes.
     #[deprecated(
-        note = "keep `change_stamp(SceneChanges::PROJECTION)` and compare it, or ask                 `change_mark().changes_since(..)` for `SceneChanges::PROJECTION`"
+        note = "keep `change_stamp(SceneChanges::PROJECTION)` and compare it, or ask \
+                `change_mark().changes_since(..)` for `SceneChanges::PROJECTION`"
     )]
     pub const fn projection_revision(&self) -> (u64, u64) {
         (

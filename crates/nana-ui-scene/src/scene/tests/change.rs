@@ -1595,6 +1595,56 @@ fn a_reader_is_told_what_was_published_with_no_record_written() {
     );
 }
 
+/// Stamps of two rows are not equal though both rows last happened at the
+/// same revision, as they did where one delta built the scene; in a set
+/// each keeps its own place. Asked of one row, a stamp taken from a mark and
+/// one taken from the scene are the same stamp.
+#[test]
+fn stamps_of_two_rows_are_never_equal() {
+    let mut scene = page(3, node(3, Some(1), &[4]), painted(node(4, Some(3), &[])));
+    let drawn = scene.change_stamp(SceneChanges::DRAWN);
+    let projection = scene.change_stamp(SceneChanges::PROJECTION);
+    assert_ne!(drawn, projection);
+    assert_ne!(projection, drawn);
+    assert_ne!(
+        scene.change_stamp(SceneChanges::NONE),
+        UiScene::new().change_stamp(SceneChanges::PRESENTATION_RESTARTED),
+    );
+    assert_eq!(scene.change_mark().stamp(SceneChanges::DRAWN), drawn);
+    assert_eq!(
+        scene.change_mark().stamp(SceneChanges::PROJECTION),
+        projection
+    );
+    let kept = std::collections::HashSet::from([drawn, projection]);
+    assert_eq!(kept.len(), 2);
+
+    // Nothing of either row happens, and each still equals only itself.
+    scene.set_surface_generation(scene.surface_generation() + 1);
+    assert!(kept.contains(&scene.change_stamp(SceneChanges::DRAWN)));
+    assert!(kept.contains(&scene.change_stamp(SceneChanges::PROJECTION)));
+    assert!(!kept.contains(&scene.change_stamp(SceneChanges::PRESENTATION_RESTARTED)));
+}
+
+/// A set is printed as the rows it has a reason of, which are the names a
+/// reader outside the scene can write.
+#[test]
+fn a_set_of_reasons_prints_the_rows_it_touches() {
+    let mut scene = page(3, node(3, Some(1), &[4]), painted(node(4, Some(3), &[])));
+    let mark = scene.change_mark();
+    assert_eq!(format!("{:?}", SceneChanges::NONE), "{}");
+    assert_eq!(format!("{:?}", SceneChanges::EVERYTHING), "EVERYTHING");
+    scene.set_surface_generation(scene.surface_generation() + 1);
+    assert_eq!(
+        format!("{:?}", scene.change_mark().changes_since(&mark)),
+        "{PRESENTATION_RESTARTED}"
+    );
+    scene.set_corner_shape(nana_ui_core::CornerShape::Superellipse(2.0));
+    assert_eq!(
+        format!("{:?}", scene.change_mark().changes_since(&mark)),
+        "{DRAWN, PRESENTATION_RESTARTED, PROJECTION}"
+    );
+}
+
 /// The two accessors kept from before the reasons crossed the boundary are
 /// another value exactly when their row happened.
 #[test]

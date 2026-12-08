@@ -432,7 +432,8 @@ impl UiScene {
     /// [`SceneChanges::PRESENTATION_RESTARTED`] happened, as it was before
     /// the reasons crossed the boundary. No longer a count of them.
     #[deprecated(
-        note = "keep `change_stamp(SceneChanges::PRESENTATION_RESTARTED)` and compare it, or                 ask `change_mark().changes_since(..)` for it"
+        note = "keep `change_stamp(SceneChanges::PRESENTATION_RESTARTED)` and compare it, or \
+                ask `change_mark().changes_since(..)` for it"
     )]
     pub fn presentation_epoch(&self) -> u64 {
         self.last_change_of(super::change::ChangeSet::PRESENTED)

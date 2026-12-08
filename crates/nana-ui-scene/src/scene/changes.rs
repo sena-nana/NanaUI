@@ -35,8 +35,8 @@ use super::*;
 ///
 /// A reader does not test single bits but a *row*: the reasons that void
 /// what it keeps. Three rows are named here, one for each judgement the
-/// painter and the hosts make; [`std::fmt::Debug`] prints every reason of a
-/// set by name.
+/// painter and the hosts make. The reasons themselves have no public names:
+/// [`std::fmt::Debug`] prints the rows a set has a reason of.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct SceneChanges(ChangeSet);
 
@@ -96,7 +96,17 @@ impl std::fmt::Debug for SceneChanges {
         if *self == Self::EVERYTHING {
             return f.write_str("EVERYTHING");
         }
-        self.0.fmt(f)
+        let mut rows = f.debug_set();
+        for (row, name) in [
+            (Self::DRAWN, "DRAWN"),
+            (Self::PRESENTATION_RESTARTED, "PRESENTATION_RESTARTED"),
+            (Self::PROJECTION, "PROJECTION"),
+        ] {
+            if self.intersects(row) {
+                rows.entry(&format_args!("{name}"));
+            }
+        }
+        rows.finish()
     }
 }
 
@@ -235,9 +245,10 @@ impl SceneChangeMark {
     pub fn stamp(&self, row: SceneChanges) -> SceneChangeStamp {
         SceneChangeStamp {
             stream: self.stream,
+            row: row.0,
             revision: self.log.last_of(row.0),
             #[cfg(debug_assertions)]
-            shadow: (row.0, self.counters),
+            shadow: self.counters,
         }
     }
 }
@@ -257,28 +268,32 @@ impl std::fmt::Debug for SceneChangeMark {
 ///
 /// Two stamps of the same row are equal exactly if they are of the same
 /// scene and no reason of the row happened between them. Stamps of
-/// different rows are not to be compared.
+/// different rows are never equal, in any build: where one row last
+/// happened says nothing of another, though the two numbers may agree.
 #[derive(Clone, Copy)]
 pub struct SceneChangeStamp {
     stream: u64,
+    row: ChangeSet,
     revision: u64,
     #[cfg(debug_assertions)]
-    shadow: (ChangeSet, Counters),
+    shadow: Counters,
 }
 
 impl PartialEq for SceneChangeStamp {
     fn eq(&self, other: &Self) -> bool {
+        if self.row != other.row {
+            return false;
+        }
         let same = self.stream == other.stream && self.revision == other.revision;
         #[cfg(debug_assertions)]
-        if self.stream == other.stream {
-            let (row, counters) = self.shadow;
-            debug_assert_eq!(row, other.shadow.0, "stamps of two rows compared");
-            if let Some(counted) = counters.same(&other.shadow.1, row) {
-                debug_assert_eq!(
-                    same, counted,
-                    "a stamp of {row:?} and the counters a reader compared before it disagree"
-                );
-            }
+        if self.stream == other.stream
+            && let Some(counted) = self.shadow.same(&other.shadow, self.row)
+        {
+            debug_assert_eq!(
+                same, counted,
+                "a stamp of {:?} and the counters a reader compared before it disagree",
+                self.row
+            );
         }
         same
     }
@@ -289,6 +304,7 @@ impl Eq for SceneChangeStamp {}
 impl std::hash::Hash for SceneChangeStamp {
     fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
         self.stream.hash(state);
+        self.row.bits().hash(state);
         self.revision.hash(state);
     }
 }
@@ -297,6 +313,7 @@ impl std::fmt::Debug for SceneChangeStamp {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("SceneChangeStamp")
             .field("stream", &self.stream)
+            .field("row", &SceneChanges(self.row))
             .field("revision", &self.revision)
             .finish()
     }
@@ -318,9 +335,10 @@ impl UiScene {
     pub fn change_stamp(&self, row: SceneChanges) -> SceneChangeStamp {
         SceneChangeStamp {
             stream: self.stream_id,
+            row: row.0,
             revision: self.changes.last_of(row.0),
             #[cfg(debug_assertions)]
-            shadow: (row.0, self.counters()),
+            shadow: self.counters(),
         }
     }
 
