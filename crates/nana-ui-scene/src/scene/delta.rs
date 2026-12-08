@@ -106,10 +106,6 @@ struct DeltaPass {
     /// the subtree projects is rebased, and its culling bounds move by the
     /// root's shift.
     layout_moves: Vec<StableNodeId>,
-    /// The comparisons the delta decided by before the table did, made
-    /// again beside it ([`old_chain`]).
-    #[cfg(debug_assertions)]
-    old: old_chain::OldChain,
     #[cfg(debug_assertions)]
     fresh: Vec<StableNodeId>,
     /// The records kept as they were that own no primitive: a rebuild
@@ -119,9 +115,7 @@ struct DeltaPass {
 }
 
 impl DeltaPass {
-    fn entering(scene: &UiScene, carried: &SceneDerived) -> Self {
-        #[cfg(not(debug_assertions))]
-        let _ = scene;
+    fn entering(carried: &SceneDerived) -> Self {
         Self {
             delta: SceneDelta::default(),
             changes: DeltaChanges::default(),
@@ -147,8 +141,6 @@ impl DeltaPass {
             reclassified_roots: Vec::new(),
             scroll_translations: Vec::new(),
             layout_moves: Vec::new(),
-            #[cfg(debug_assertions)]
-            old: old_chain::OldChain::entering(scene),
             #[cfg(debug_assertions)]
             fresh: Vec::new(),
             #[cfg(debug_assertions)]
@@ -251,7 +243,7 @@ impl UiScene {
         let moved: Vec<ExtractedMove> = moved.into_iter().collect();
         let extracted: Vec<ExtractedNode> = extracted.into_iter().collect();
 
-        let mut pass = DeltaPass::entering(self, &carried);
+        let mut pass = DeltaPass::entering(&carried);
         self.damage_before(&mut pass, &carried, &removals, &moved, &extracted);
         self.remove_records(&mut pass, removals);
         // Where each record that may move stands before anything in this
@@ -265,12 +257,6 @@ impl UiScene {
         let settled = self.settle_moves(&mut pass, &stood, track_shifts);
         let sticky_rebound = self.bind_sticky(&mut pass);
         let order_rebuilt = pass.seen.intersects(reads::NODE_ORDER);
-        #[cfg(debug_assertions)]
-        pass.old.ordered(
-            self,
-            pass.seen,
-            pass.updated_nodes != 0 || pass.removed_nodes != 0,
-        );
         if pass.updated_nodes != 0 || pass.removed_nodes != 0 {
             let rebuild = self.rebuild_primitives(
                 &mut pass,
@@ -279,7 +265,7 @@ impl UiScene {
                 order_rebuilt,
                 sticky_rebound,
             );
-            self.void_derived(&mut pass, &mut carried, &rebuild, sticky_rebound);
+            self.void_derived(&mut pass, &mut carried, &rebuild);
             self.patch_culling(&mut pass, carried, &settled, &rebuild);
         } else {
             self.store_derived(carried);
@@ -485,8 +471,6 @@ impl UiScene {
                 if old.parent.is_some() || !old.children.is_empty() {
                     pass.seen.insert(C::HIERARCHY);
                 }
-                #[cfg(debug_assertions)]
-                pass.old.removed(&old);
                 self.dest_group_candidates -= usize::from(may_be_dest_group(&old));
                 pass.delta.removed.push(id);
                 self.origin_bound.remove(&id);
@@ -500,7 +484,6 @@ impl UiScene {
                 self.sticky_nodes.remove(id);
                 self.escaped_nodes.remove(&id);
                 if !old.children.is_empty() {
-                    self.attribute_counter_advanced();
                     pass.inherited_roots.insert(id);
                 }
                 pass.removed_nodes += 1;
@@ -563,7 +546,10 @@ impl UiScene {
                 &change::Context::of(self, id),
             );
             #[cfg(debug_assertions)]
-            pass.old.moved(self, held, &moved, set);
+            debug_assert!(
+                !set.intersects(C::STAGES),
+                "a move says nothing of what a stage finds"
+            );
             if set == ChangeSet::EMPTY {
                 continue;
             }
@@ -630,12 +616,7 @@ impl UiScene {
             // Retained descendants may not be extracted when an ancestor's
             // clip or transform changes. Refresh their inherited projection
             // without rebuilding invertible retained geometry.
-            self.attribute_counter_advanced();
             pass.inherited_roots.insert(id);
-        }
-        if set.intersects(C::MOVED) {
-            // What it holds is where it stands, and none of it is extracted.
-            self.attribute_counter_advanced();
         }
         if set.intersects(C::ADDED) {
             pass.delta.added.push(id);
@@ -706,8 +687,10 @@ impl UiScene {
             #[cfg(test)]
             change::said_of(node.id, set);
             #[cfg(debug_assertions)]
-            pass.old
-                .record(self, previous.map(|old| &**old), &node, set);
+            debug_assert!(
+                !set.intersects(C::STAGES),
+                "a pair of records says nothing of what a stage finds"
+            );
             #[cfg(debug_assertions)]
             if !set.intersects(C::CONTENT) && self.node_primitive_count(node.id) == 0 {
                 pass.kept_unpainted.push(node.id);
@@ -733,13 +716,8 @@ impl UiScene {
                     // set beside it ([`C::SCROLL_PROJECTIVE`]).
                     carried.visibility = None;
                     pass.seen.insert(C::SCROLL_PROJECTIVE);
-                    // The same branch says it to the shadow, so the shadow's
-                    // row of the culling index cannot disagree with the bit
-                    // about this: what holds the index to be dropped here is
-                    // the test of a scroll under a perspective
-                    // (`tests::change`).
-                    #[cfg(debug_assertions)]
-                    pass.old.scrolled_under_projection();
+                    // What holds the index to be dropped here is the test
+                    // of a scroll under a perspective (`tests::change`).
                 } else {
                     let dx = f64::from(old.scroll_offset.x) - f64::from(node.scroll_offset.x);
                     let dy = f64::from(old.scroll_offset.y) - f64::from(node.scroll_offset.y);
@@ -752,7 +730,6 @@ impl UiScene {
                         ],
                     ));
                 }
-                self.attribute_counter_advanced();
             }
             // The primitives stay where they are: every extracted node is
             // rebuilt below, and that rebuild overwrites the slots it still
@@ -783,8 +760,6 @@ impl UiScene {
             self.held_projection().is_none(),
             "projection tables were built before the delta's records were in place"
         );
-        #[cfg(debug_assertions)]
-        pass.old.placed(pass.seen);
         // A fresh record stands where its frames place it, to the bit, or a
         // move kept above it would place it off by the difference.
         #[cfg(debug_assertions)]
@@ -1109,7 +1084,6 @@ impl UiScene {
         pass: &mut DeltaPass,
         carried: &mut SceneDerived,
         rebuild: &[StableNodeId],
-        #[cfg_attr(not(debug_assertions), allow(unused_variables))] sticky_rebound: bool,
     ) {
         if !rebuild.is_empty() {
             pass.seen.insert(C::REBUILT);
@@ -1118,15 +1092,6 @@ impl UiScene {
             pass.seen.insert(C::PRIMITIVE_STRUCTURE);
         }
         let seen = pass.seen;
-        #[cfg(debug_assertions)]
-        pass.old.voided(
-            self,
-            seen,
-            !rebuild.is_empty(),
-            pass.removed_nodes != 0,
-            pass.changes.structure_changed,
-            sticky_rebound,
-        );
         if seen.intersects(reads::EXTENDED_COLOR) {
             carried.extended_color = None;
         }

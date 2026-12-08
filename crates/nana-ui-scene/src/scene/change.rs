@@ -52,9 +52,6 @@
 //! context ([`Read::sticky_context`]). A value they see that no consumer
 //! reads sets a bit once more than it had to; none of them can leave a bit
 //! unset that a narrower read would set.
-//!
-//! For one stage the comparisons the delta decided by before stay beside
-//! the table as its shadow, in debug builds ([`super::old_chain`]).
 
 use super::*;
 
@@ -255,14 +252,8 @@ pub(super) mod reads {
     pub(in super::super) const NODE_ORDER: C = C::HIERARCHY.or(C::ADDED).or(C::REMOVED);
     /// The primitives sorted again as a whole.
     pub(in super::super) const PAINT_ORDER: C = NODE_ORDER.or(C::STACKING);
-    /// Where records stand: a term of the projection tables' row, apart
-    /// because the old chain's placement comparisons are held against it.
+    /// Where records stand: a term of the projection tables' row.
     pub(in super::super) const PLACED: C = C::PLACEMENT.or(C::MOVED).or(C::REMOVED);
-    /// The attribute epoch, which a delta advances where it finds each of
-    /// these and nothing of the scene's own reads: this row is what a
-    /// debug build holds those advances against.
-    #[cfg(debug_assertions)]
-    pub(in super::super) const ATTRIBUTE_EPOCH: C = C::HANDS_DOWN.or(C::MOVED).or(C::SCROLL);
     /// The extended-colour answer.
     pub(in super::super) const EXTENDED_COLOR: C = C::REBUILT.or(C::REMOVED);
     /// The frame plan.

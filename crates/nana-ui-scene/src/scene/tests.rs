@@ -11588,14 +11588,15 @@ fn a_scrolled_virtualised_list_small_enough_to_audit_answers_like_a_fresh_build(
     a_scrolled_list_answers_like_a_fresh_build(200, 1_000.0, 140.0);
 }
 
-/// Bumping `attribute_epoch` re-bases every node that was not re-extracted,
-/// and re-basing goes through `inverse`, which divides by the determinant. For
+/// A delta re-bases the nodes it did not re-extract under a record whose
+/// hand-down it takes as changed, and re-basing goes through `inverse`,
+/// which divides by the determinant. For
 /// a rotation that round trip does not land back on the identity, so a node
 /// that did not move would drift by an ulp — enough to cull a primitive a
 /// pixel early, and enough for a self clip to stop matching its own bound.
 ///
-/// A colour change on a parent is enough to bump the epoch, so the invariant
-/// is worth stating directly: it must not move a descendant at all.
+/// A colour change on a parent has been enough to start one, so the
+/// invariant is worth stating directly: it must not move a descendant at all.
 #[test]
 fn a_colour_change_on_a_rotated_parent_does_not_move_its_descendants() {
     let angle = 0.5f32;

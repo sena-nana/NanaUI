@@ -53,8 +53,6 @@ mod derived_counts;
 mod geometry;
 mod groups;
 mod kinds;
-#[cfg(debug_assertions)]
-mod old_chain;
 mod paint_order;
 mod presentation;
 mod retained;
