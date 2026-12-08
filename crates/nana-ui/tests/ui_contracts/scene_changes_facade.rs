@@ -39,11 +39,16 @@ fn the_names_of_what_a_scene_says_changed_are_the_facades() {
     );
     assert_eq!(kept.at.stamp(SceneChanges::PROJECTION), kept.projection);
 
-    // The same names through the host module and the adapters' escape hatch.
+    // The same three names through the host module and through the
+    // adapters' escape hatch, each one written out.
+    let another = UiScene::new().change_mark().changes_since(&kept.at);
     let _: nana_ui::runtime::host::SceneChangeStamp = kept.projection;
+    let _: nana_ui::runtime::host::SceneChangeMark = kept.at;
+    assert_eq!(nana_ui::runtime::host::SceneChanges::EVERYTHING, another);
+    let _: nana_ui::runtime::internal::SceneChangeStamp = kept.projection;
     let _: nana_ui::runtime::internal::SceneChangeMark = kept.at;
     assert_eq!(
-        nana_ui::runtime::host::SceneChanges::EVERYTHING,
-        UiScene::new().change_mark().changes_since(&kept.at)
+        nana_ui::runtime::internal::SceneChanges::EVERYTHING,
+        another
     );
 }
