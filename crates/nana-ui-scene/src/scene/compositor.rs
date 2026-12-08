@@ -227,20 +227,43 @@ impl CompositorRegistry {
         !self.layers.is_empty() || !self.pending.is_empty()
     }
 
-    fn sync_gpu_pack(&mut self, store: &MotionDescriptorStore, now: Duration) {
+    /// Packs the store's descriptors again if it has others, and says
+    /// whether a slot a layer is bound to holds another descriptor for
+    /// it: one of another property, or one that is live where the other
+    /// was not. That is what [`UiScene::gpu_motion_id_for`] reads of the
+    /// pack, binding by binding, so what was derived from it, the motion
+    /// ids in the projection tables, is derived from another pack.
+    ///
+    /// A store that binds or frees a track gives its layer other bindings
+    /// in the same frame, which says as much on its own; this is the store
+    /// that puts another descriptor in a slot under the same track and
+    /// generation.
+    fn sync_gpu_pack(&mut self, store: &MotionDescriptorStore, now: Duration) -> bool {
         self.gpu.now = now;
         if self.gpu.source == store.source()
             && self.gpu.structure_epoch == store.structure_epoch()
             && self.gpu.slot_capacity == store.slot_capacity()
         {
-            return;
+            return false;
         }
         let (descriptors, keyframes) = store.pack_gpu();
+        let read = |pack: &[MotionGpuDescriptor], binding: &CompositorMotionBinding| {
+            pack.get(binding.index as usize)
+                .filter(|descriptor| {
+                    descriptor.generation == binding.generation && descriptor.is_live()
+                })
+                .map(|descriptor| descriptor.property)
+        };
+        let rebound = (self.layers.values())
+            .flat_map(|layer| &layer.bindings)
+            .filter(|binding| binding.generation != 0)
+            .any(|binding| read(&self.gpu.descriptors, binding) != read(&descriptors, binding));
         self.gpu.source = store.source();
         self.gpu.structure_epoch = store.structure_epoch();
         self.gpu.slot_capacity = store.slot_capacity();
         self.gpu.descriptors = descriptors;
         self.gpu.keyframes = keyframes;
+        rebound
     }
 }
 
@@ -491,11 +514,12 @@ impl UiScene {
         descriptors: Option<&MotionDescriptorStore>,
     ) {
         let before = self.compositor.gpu.now;
-        if let Some(store) = descriptors {
-            self.compositor.sync_gpu_pack(store, now);
+        let rebound = if let Some(store) = descriptors {
+            self.compositor.sync_gpu_pack(store, now)
         } else {
             self.compositor.gpu.now = now;
-        }
+            false
+        };
         // Glyph and chart presentation is live only while the clock is short
         // of its end, and the frame that reaches the end is the one that
         // shows it finished. Nothing else of the scene changes on that frame,
@@ -584,7 +608,11 @@ impl UiScene {
         }
 
         let surface_generation = self.compositor.surface_generation;
-        let mut changed = motion_live_before != self.compositor.motion_live;
+        // A slot bound under the same track and generation that holds
+        // another descriptor changes what is presented like any other
+        // change of a layer: the tables that name the slots are dropped
+        // below, with the epochs a painter keys its encodings by.
+        let mut changed = motion_live_before != self.compositor.motion_live || rebound;
         let mut needs_bounds_refresh = false;
         let mut opacity_groups = NodeSet::default();
         let mut filter_groups = NodeSet::default();
@@ -4337,5 +4365,57 @@ mod tests {
 
         check(1.0, true);
         check(0.5, false);
+    }
+
+    /// A store that binds a track again, under the id and in the slot it
+    /// had, as a track of another property: the layer's binding is the one
+    /// it was, and the slot it names now samples something else. The
+    /// motion ids the scene answers are the ones a scene derived afresh
+    /// answers, and the frame is another to a painter.
+    #[test]
+    fn a_track_bound_again_as_another_property_is_presented_from_its_slot_as_that() {
+        let mut scene = UiScene::new();
+        let mut host = node(1, None, &[]);
+        let slide = transform_track(
+            7,
+            1,
+            0,
+            180,
+            PaintTransform::default(),
+            PaintTransform {
+                f: 100.0,
+                ..PaintTransform::default()
+            },
+        );
+        host.compositor.bindings = vec![slide.id];
+        scene.apply_delta([host], []);
+        let mut descriptors = MotionDescriptorStore::new();
+        descriptors.bind(&slide).expect("descriptor slot");
+        scene.request_compositor_layer(id(1));
+        let store = PresentationStore::new();
+        scene.apply_presentation(&store, Duration::from_millis(20), Some(&descriptors));
+        scene.apply_presentation(&store, Duration::from_millis(40), Some(&descriptors));
+        let bound = scene.compositor_layer(id(1)).unwrap().bindings.clone();
+        assert_eq!(scene.compositor_gpu_motion_ids(id(1)), (1, 0));
+        let epochs = (scene.presentation_epoch(), scene.projection_revision());
+
+        descriptors
+            .bind(&opacity_track(7, 1, 0, 180, 0.0, 1.0))
+            .expect("the slot it had");
+        scene.apply_presentation(&store, Duration::from_millis(40), Some(&descriptors));
+        assert_eq!(scene.compositor_layer(id(1)).unwrap().bindings, bound);
+        assert_eq!(scene.compositor_gpu_motion_ids(id(1)), (0, 1));
+        assert_ne!(scene.presentation_epoch(), epochs.0);
+        assert_ne!(scene.projection_revision(), epochs.1);
+        let _ = scene.take_derived();
+        assert_eq!(scene.compositor_gpu_motion_ids(id(1)), (0, 1));
+
+        // The same store again, as it is: nothing is presented anew.
+        let epochs = (scene.presentation_epoch(), scene.projection_revision());
+        scene.apply_presentation(&store, Duration::from_millis(40), Some(&descriptors));
+        assert_eq!(
+            (scene.presentation_epoch(), scene.projection_revision()),
+            epochs
+        );
     }
 }
