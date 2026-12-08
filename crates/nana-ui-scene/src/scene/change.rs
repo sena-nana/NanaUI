@@ -84,11 +84,14 @@ bits! {
     /// Output bit: what the record's clip chain is made from, which is
     /// what puts it in [`SceneDelta::clips`]. In no row.
     ///
-    /// Nothing in this repository reads that list but tests: no painter,
-    /// host or tool. A record the scene did not hold is given the bit
-    /// ([`Self::added`]) because the comparison before the table put every
-    /// added record in the list; with no reader to say whether an added
-    /// record belongs there, no test holds that it does.
+    /// Nothing in this repository reads which records are in that list
+    /// but tests: no painter and no host. One tool reads its length:
+    /// `perf/micro/stack-depth` prints it, beside the lengths of the
+    /// other lists, under `PRINT_COUNTERS`. A record the scene did not
+    /// hold is given the bit ([`Self::added`]) because the comparison
+    /// before the table put every added record in the list; with no
+    /// reader to say whether an added record belongs there, no test holds
+    /// that it does.
     CLIP = 5;
     /// Whether the record clips at all.
     CLIP_PRESENCE = 6;

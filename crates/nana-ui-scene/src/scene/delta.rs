@@ -12,7 +12,16 @@ pub struct SceneDelta {
     pub added: Vec<StableNodeId>,
     pub removed: Vec<StableNodeId>,
     pub paint: Vec<StableNodeId>,
+    /// The records that stand or scroll somewhere else: one the scene did
+    /// not hold, one whose box or scroll offset is another, and one the
+    /// runtime sent as moved.
+    ///
+    /// Nothing in this repository reads which records are in it but
+    /// tests: no painter and no host. One tool reads its length:
+    /// `perf/micro/stack-depth` prints it under `PRINT_COUNTERS`.
     pub transforms: Vec<StableNodeId>,
+    /// The records whose clip chain is made from something else
+    /// (`ChangeSet::CLIP`, which says who reads it).
     pub clips: Vec<StableNodeId>,
     pub order_changed: bool,
     pub stats: SceneDeltaStats,

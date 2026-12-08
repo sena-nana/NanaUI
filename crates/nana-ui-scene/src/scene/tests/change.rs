@@ -1055,12 +1055,48 @@ fn a_record_the_scene_did_not_hold_is_reported_added_with_what_it_brings() {
     // The box they were put under was held, and is not one of them.
     assert!(!did.of(3).intersects(C::ADDED));
     assert_eq!(did.delta.added, [6, 7, 8, 9, 10].map(id));
+    // Each is somewhere it was not, which the box it was put under is not.
+    assert_eq!(did.delta.transforms, [6, 7, 8, 9, 10].map(id));
     assert_eq!(did.left, fates(Dropped, Dropped, Dropped, Dropped));
 
     // Sent again as it is, one of them is extracted and not added.
     let did = edit(&mut scene, [painted(node(6, Some(3), &[]))], []);
     assert_eq!(did.of(6), C::CONTENT);
     assert!(did.delta.added.is_empty());
+    assert!(did.delta.transforms.is_empty());
+}
+
+/// [`SceneDelta::transforms`] names the records that stand or scroll
+/// somewhere else, however they came, and no other.
+#[test]
+fn the_delta_names_each_record_whose_box_or_scroll_offset_is_another() {
+    let scroller = |y| scroller(LayoutStyle::default(), y);
+    let leaf = |x: f32, role: f32| {
+        let mut leaf = painted(node(4, Some(3), &[]));
+        leaf.layout.x = x;
+        leaf.local_layout = leaf.layout;
+        style_mut(&mut leaf).background = Some([role, 0.2, 0.3, 1.0]);
+        leaf
+    };
+    let mut scene = page(3, scroller(0.0), leaf(0.0, 0.8));
+
+    // Scrolled, its box where it was.
+    let did = edit(&mut scene, [scroller(30.0)], []);
+    assert_eq!(did.of(3), C::PLACEMENT | C::SCROLL | C::CONTENT);
+    assert_eq!(did.delta.transforms, [id(3)]);
+
+    // Extracted again with another box.
+    let did = edit(&mut scene, [leaf(12.0, 0.8)], []);
+    assert!(did.of(4).intersects(C::PLACEMENT));
+    assert!(!did.of(4).intersects(C::SCROLL.or(C::ADDED).or(C::MOVED)));
+    assert_eq!(did.delta.transforms, [id(4)]);
+
+    // Extracted again where it stands, painting something else; and with
+    // it the scroller, as it is.
+    let did = edit(&mut scene, [scroller(30.0), leaf(12.0, 0.4)], []);
+    assert_eq!(did.of(4), C::CONTENT);
+    assert_eq!(did.delta.paint, [id(3), id(4)]);
+    assert!(did.delta.transforms.is_empty());
 }
 
 /// Where the runtime says the record of `node` moved to: `x` along, at
@@ -1201,5 +1237,137 @@ fn a_box_sent_where_it_moved_with_what_sticks_in_it_damages_the_page() {
         assert_eq!(did.delta.updated_nodes, 1);
         assert_eq!(did.damage, None);
         assert!(!did.delta.order_changed);
+    }
+}
+
+/// A box sent as moved whose box and result are the ones held, and only
+/// the frame it is measured from another: it stands somewhere else, and
+/// keeps what it painted.
+#[test]
+fn a_box_sent_where_it_moved_measured_from_another_frame_stands_elsewhere() {
+    use nana_ui_runtime::LayoutFrame;
+    let mut leaf = painted(node(4, Some(2), &[]));
+    leaf.local_layout = leaf.layout;
+    leaf.extracted_layout = Some(result(Some(2), 1, WHOLE));
+    let mut scene = page(2, node(3, Some(1), &[]), leaf.clone());
+    // Measured from the page, it does not follow its parent.
+    assert!(scene.unfollowing.contains(&id(4)));
+    for (frame, follows) in [
+        (LayoutFrame::Parent, true),
+        (LayoutFrame::Block(id(1)), false),
+    ] {
+        let to = ExtractedMove {
+            layout_frame: frame,
+            ..moved_to(&leaf, 0.0, 100.0, leaf.extracted_layout)
+        };
+        let did = edit_moving(&mut scene, [], [to.clone()], []);
+        assert_eq!(did.of(4), C::MOVED.or(C::CLIP));
+        assert_eq!(did.seen, did.of(4));
+        assert_eq!(did.left, fates(Dropped, Kept, Patched, Kept));
+        assert_eq!(
+            (did.delta.updated_nodes, did.delta.rebuilt_primitives),
+            (1, 0)
+        );
+        for list in [&did.delta.transforms, &did.delta.clips, &did.delta.paint] {
+            assert_eq!(list, &[id(4)]);
+        }
+        assert_eq!(scene.nodes[&id(4)].layout_frame, frame);
+        assert_eq!(!scene.unfollowing.contains(&id(4)), follows);
+
+        // Sent again under the frame it now has, nothing moved.
+        let did = edit_moving(&mut scene, [], [to], []);
+        assert_eq!(did.seen, C::EMPTY);
+        assert_eq!(did.delta.updated_nodes, 0);
+    }
+}
+
+/// The runtime sends a box that holds a sticking box, moved by layout
+/// under the scroller the box sticks to, as a move: the scene classifies
+/// it as one, with what sticks bound through it. (That such a page then
+/// paints like a cold scene is `moved_extraction` in `scene_contracts`.)
+#[test]
+fn a_box_the_runtime_moves_with_what_sticks_in_it_comes_as_a_move() {
+    use nana_ui_core::{FlexDirection, LengthSpec};
+    use nana_ui_runtime::{DocumentId, LayoutViewport, MeasureTextShaper, MutationQueue};
+    let px = |value: f32| Some(LengthSpec::Px(value));
+    let boxed = |layout: LayoutStyle| NodeStyle {
+        layout: Arc::new(layout),
+        background: Some(nana_ui_core::SemanticColorRole::Accent),
+        ..NodeStyle::default()
+    };
+    let sized = |width: f32, height: f32| LayoutStyle {
+        width: px(width),
+        height: px(height),
+        ..LayoutStyle::default()
+    };
+    let column = |width: f32, height: f32| LayoutStyle {
+        direction: Some(FlexDirection::Column),
+        ..sized(width, height)
+    };
+    let sticky = |height: f32| {
+        boxed(LayoutStyle {
+            position: PositionSpec::Sticky,
+            offset_top: px(0.0),
+            ..sized(120.0, height)
+        })
+    };
+    let document = DocumentId::new(1).unwrap();
+    let mut runtime = crate::RuntimeDocument::new(document);
+    let mut queue = MutationQueue::new();
+    queue.create(id(1), document, NodeKind::Document);
+    // A scroller (2) holding a box (3), a box (4) that holds a sticking
+    // box (5), and a tall box (6).
+    for (node, parent, style) in [
+        (
+            2,
+            1,
+            boxed(LayoutStyle {
+                overflow_y: OverflowSpec::Scroll,
+                ..column(200.0, 100.0)
+            }),
+        ),
+        (3, 2, boxed(sized(50.0, 30.0))),
+        (
+            4,
+            2,
+            NodeStyle {
+                layout: Arc::new(column(150.0, 200.0)),
+                ..NodeStyle::default()
+            },
+        ),
+        (5, 4, sticky(20.0)),
+        (6, 2, boxed(sized(50.0, 600.0))),
+    ] {
+        queue.create(id(node), document, NodeKind::Element { tag: "div".into() });
+        queue.insert(id(parent), id(node), None);
+        queue.set_style(id(node), style);
+    }
+    runtime.context_mut().commit_mutations(queue).unwrap();
+    let flush = |runtime: &mut crate::RuntimeDocument| {
+        runtime
+            .flush(LayoutViewport::new(300.0, 800.0), &mut MeasureTextShaper)
+            .unwrap()
+    };
+    flush(&mut runtime);
+    assert!(runtime.scene().sticky_nodes.has_dependents(id(4)));
+
+    for (before, stuck) in [(42.5, 26.5), (17.25, 20.0)] {
+        let stood = runtime.scene().nodes[&id(4)].local_layout;
+        let mut queue = MutationQueue::new();
+        queue.set_style(id(3), boxed(sized(50.0, before)));
+        queue.set_style(id(5), sticky(stuck));
+        runtime.context_mut().commit_mutations(queue).unwrap();
+        let _ = change::take_said();
+        flush(&mut runtime);
+        let said = change::take_said();
+        let sets: Vec<C> = (said.records.iter())
+            .filter(|(record, _)| *record == id(4))
+            .map(|(_, set)| *set)
+            .collect();
+        // Not extracted again: a record extracted again is never given
+        // `MOVED`.
+        assert_eq!(sets, [C::MOVED.or(C::CLIP)]);
+        assert_ne!(runtime.scene().nodes[&id(4)].local_layout, stood);
+        assert!(runtime.scene().sticky_nodes.has_dependents(id(4)));
     }
 }
