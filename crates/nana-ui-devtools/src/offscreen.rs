@@ -829,6 +829,62 @@ pub fn write_painter_png(
     write_png_with_metadata(path, &image)
 }
 
+/// Write an SDR sRGB lossless WebP from a buffer with an explicit colour
+/// contract.
+///
+/// WebP export is accepted only for straight-alpha sRGB bytes.
+#[cfg(feature = "capture")]
+pub fn write_webp_with_metadata(
+    path: &Path,
+    image: &SnapshotImage,
+) -> Result<(), Box<dyn std::error::Error>> {
+    use std::io::BufWriter;
+    if !image.color.is_png_srgb() {
+        return Err(format!(
+            "WebP export requires straight-alpha sRGB metadata, got {:?}",
+            image.color
+        )
+        .into());
+    }
+    let expected = rgba8_len(image.size)?;
+    if image.pixels.len() != expected {
+        return Err(format!(
+            "SDR RGBA8 WebP expects {expected} bytes, got {}",
+            image.pixels.len()
+        )
+        .into());
+    }
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let file = fs::File::create(path)?;
+    let encoder = image::codecs::webp::WebPEncoder::new_lossless(BufWriter::new(file));
+    encoder.encode(
+        &image.pixels,
+        image.size.width,
+        image.size.height,
+        image::ExtendedColorType::Rgba8,
+    )?;
+    Ok(())
+}
+
+/// Convert the offscreen painter's premultiplied readback into straight-alpha
+/// sRGB and write a lossless WebP.
+#[cfg(feature = "capture")]
+pub fn write_painter_webp(
+    path: &Path,
+    size: Size<u32>,
+    pixels: &[u8],
+) -> Result<(), Box<dyn std::error::Error>> {
+    let image = SnapshotImage::new(
+        size,
+        pixels.to_vec(),
+        SnapshotColorMetadata::PAINTER_READBACK,
+    )?
+    .into_png_srgb()?;
+    write_webp_with_metadata(path, &image)
+}
+
 /// Read an SDR PNG as RGBA8 sRGB bytes with an explicit metadata contract.
 /// Unsupported ICC, cICP/HDR, gamma, and chromaticity chunks are rejected;
 /// untagged PNGs are rejected by this typed API because their colour meaning
@@ -1001,6 +1057,27 @@ mod tests {
         let error = write_png_with_metadata(&path, &image).unwrap_err();
         assert!(error.to_string().contains("straight-alpha sRGB"));
         assert!(!path.exists());
+    }
+
+    #[cfg(feature = "capture")]
+    #[test]
+    fn lossless_webp_round_trips_straight_alpha_srgb() {
+        let path = std::env::temp_dir().join(format!(
+            "nana-ui-devtools-webp-{}-{}.webp",
+            std::process::id(),
+            unique_test_suffix()
+        ));
+        // Premultiplied readback pixels: opaque red, 50% red, transparent zeroed.
+        let raw = vec![255, 0, 0, 255, 188, 0, 0, 128, 0, 0, 0, 0];
+        let size = Size::new(3, 1);
+        write_painter_webp(&path, size, &raw).unwrap();
+        let decoded = image::open(&path).expect("WebP must decode").into_rgba8();
+        assert_eq!((decoded.width(), decoded.height()), (3, 1));
+        let px = decoded.into_raw();
+        assert_eq!(&px[0..4], &[255, 0, 0, 255]);
+        assert!(px[4] >= 254 && px[7] == 128);
+        assert_eq!(&px[8..12], &[0, 0, 0, 0]);
+        let _ = std::fs::remove_file(path);
     }
 
     #[test]

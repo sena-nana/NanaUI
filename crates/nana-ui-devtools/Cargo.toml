@@ -56,6 +56,8 @@ runtime-agent = [
 # A whole RuntimeProgram offscreen: its hooks driven by the framework's
 # headless host, its windows painted and read back.
 headless-host = ["runtime-agent", "nana-ui/hosted"]
+# Declarative batch capture recorder + lossless straight-alpha WebP encoding.
+capture = ["runtime-agent", "image/webp"]
 # Live inspection overlay draw data for a development host window: box
 # model under the pointer, relayout highlights, bindings. Runtime only, no
 # GPU; the host paints the data. Off, it costs product frames nothing.

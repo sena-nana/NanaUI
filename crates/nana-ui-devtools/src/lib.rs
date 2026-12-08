@@ -14,6 +14,8 @@
 
 #[cfg(feature = "runtime-agent")]
 pub mod agent;
+#[cfg(feature = "capture")]
+pub mod capture;
 #[cfg(feature = "headless-host")]
 pub mod headless;
 #[cfg(feature = "inspect-overlay")]

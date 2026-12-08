@@ -36,7 +36,46 @@ fn main() -> ExitCode {
         return ExitCode::SUCCESS;
     }
 
-    let name = flag(&args.rest, "--fixture").unwrap_or_else(|| "counter".to_owned());
+    let default_fixture = flag(&args.rest, "--fixture").unwrap_or_else(|| "counter".to_owned());
+
+    #[cfg(feature = "capture")]
+    if let Some(batch_path) = flag(&args.rest, "--capture") {
+        let mut adapter = nana_ui_devtools::capture::RuntimeDocumentCaptureAdapter::new(|shot| {
+            let name = shot
+                .setup
+                .as_ref()
+                .and_then(|v| v.get("fixture"))
+                .and_then(|v| v.as_str())
+                .unwrap_or(&default_fixture);
+            let doc = fixtures::build(name).ok_or_else(|| {
+                nana_ui_devtools::agent::AgentError(format!("unknown fixture {name}"))
+            })?;
+            nana_ui_devtools::agent::RuntimeAgentSession::new_scaled(
+                doc,
+                shot.width,
+                shot.height,
+                shot.scale,
+            )
+        });
+        return match nana_ui_devtools::capture::run_batch_file(
+            &mut adapter,
+            std::path::Path::new(&batch_path),
+        ) {
+            Ok(report) => {
+                println!(
+                    "{}",
+                    serde_json::to_string(&report).expect("serialize batch report")
+                );
+                ExitCode::SUCCESS
+            }
+            Err(error) => {
+                eprintln!("nana-runtime-agent: capture failed: {error}");
+                ExitCode::from(1)
+            }
+        };
+    }
+
+    let name = default_fixture;
     let Some(document) = fixtures::build(&name) else {
         eprintln!("nana-runtime-agent: unknown fixture {name}; try --list-fixtures");
         return ExitCode::from(2);
@@ -50,7 +89,8 @@ fn usage() {
          Usage: nana-runtime-agent [--fixture <name>] [options]\n\n\
          Runtime options:\n\
          \x20 --fixture <name>      built-in document to drive (default counter)\n\
-         \x20 --list-fixtures       print the available fixtures\n\n\
+         \x20 --list-fixtures       print the available fixtures\n\
+         \x20 --capture <batch.json> run a schema-2 batch capture manifest (needs `capture` feature)\n\n\
          Common options:\n{COMMON_USAGE}"
     );
 }
