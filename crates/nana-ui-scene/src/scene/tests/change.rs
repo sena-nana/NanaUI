@@ -1995,15 +1995,43 @@ fn a_scroller_under_a_presented_transform_moves_its_culling_bounds_by_what_is_dr
 }
 
 /// A scroller (3) that fades its edges holds a painted leaf (4), and is
-/// culled through while the fade is all its group does. An opacity it
-/// presents ends that with the groups the scene already had: from the
-/// first sample that is not one, what it holds is drawn wherever the
-/// window is, as in a scene built now.
+/// culled through while the fade is all its group does. An opacity or a
+/// filter it presents ends that with the groups the scene already had:
+/// from the first sample that is not where it starts, what it holds is
+/// drawn wherever the window is, as in a scene built now.
 #[test]
 fn a_fading_scroller_that_comes_to_present_an_opacity_is_culled_through_no_more() {
+    use nana_ui_core::motion::{AnimatableProperty, MotionValue};
+    a_fading_scroller_comes_to_present(
+        AnimatableProperty::Opacity,
+        MotionValue::Scalar(1.0),
+        MotionValue::Scalar(0.0),
+    );
+}
+
+#[test]
+fn a_fading_scroller_that_comes_to_present_a_filter_is_culled_through_no_more() {
+    use nana_ui_core::motion::{AnimatableProperty, MotionValue};
+    let dimmed = |brightness| {
+        MotionValue::Filter(
+            nana_ui_core::ColorFilter {
+                brightness,
+                ..Default::default()
+            }
+            .into(),
+        )
+    };
+    a_fading_scroller_comes_to_present(AnimatableProperty::Filter, dimmed(1.0), dimmed(0.0));
+}
+
+fn a_fading_scroller_comes_to_present(
+    property: nana_ui_core::motion::AnimatableProperty,
+    from: nana_ui_core::motion::MotionValue,
+    to: nana_ui_core::motion::MotionValue,
+) {
     use nana_ui_core::motion::{
-        AnimatableProperty, AnimationPlayback, Easing, MotionCurve, MotionTargetId, MotionTiming,
-        MotionTrack, MotionTrackId, MotionValue, PresentationStore,
+        AnimationPlayback, Easing, MotionCurve, MotionTargetId, MotionTiming, MotionTrack,
+        MotionTrackId, PresentationStore,
     };
     use std::time::Duration;
 
@@ -2022,9 +2050,9 @@ fn a_fading_scroller_that_comes_to_present_an_opacity_is_culled_through_no_more(
         MotionTrack::transition(
             MotionTrackId::new(1).unwrap(),
             MotionTargetId::new(3).unwrap(),
-            AnimatableProperty::Opacity,
-            MotionValue::Scalar(1.0),
-            MotionValue::Scalar(0.0),
+            property,
+            from.clone(),
+            to,
             MotionTiming::new(
                 Duration::ZERO,
                 Duration::from_millis(400),
@@ -2033,7 +2061,7 @@ fn a_fading_scroller_that_comes_to_present_an_opacity_is_culled_through_no_more(
             MotionCurve::Easing(Easing::Linear),
             AnimationPlayback::default(),
         ),
-        MotionValue::Scalar(1.0),
+        from,
     );
     // Below everything on the page.
     let away = SceneRect {
