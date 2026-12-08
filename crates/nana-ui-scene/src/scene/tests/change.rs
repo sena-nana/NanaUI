@@ -1447,3 +1447,46 @@ fn a_clipping_box_painted_where_it_was_not_keeps_the_projection_tables() {
     assert_eq!(did.left.tables, Kept);
     assert_eq!(did.left.plan, Dropped);
 }
+
+/// A box extracted again where it stands, measured from another frame:
+/// its box is the one held and only the frame its local box is in is
+/// another. It is placed again all the same.
+#[test]
+fn a_box_extracted_where_it_stands_measured_from_another_frame_is_placed_again() {
+    use nana_ui_runtime::LayoutFrame;
+    let leaf = |frame| {
+        let mut leaf = painted(node(4, Some(3), &[]));
+        leaf.local_layout = leaf.layout;
+        leaf.layout_frame = frame;
+        leaf
+    };
+    let mut scene = page(3, node(3, Some(1), &[4]), leaf(LayoutFrame::Parent));
+    let did = edit(&mut scene, [leaf(LayoutFrame::Block(id(1)))], []);
+    did.is(
+        4,
+        C::PLACEMENT | C::CONTENT,
+        Some(C::REBUILT),
+        fates(Dropped, Kept, Patched, Dropped),
+    );
+}
+
+/// A box that held another and holds nothing now, handed another radius in
+/// the same delta: it hands down for what it held.
+#[test]
+fn a_box_that_held_something_hands_down_as_the_last_of_it_goes() {
+    let holder = |radius: f32, children: &[u64]| {
+        styled(
+            node(3, Some(1), children),
+            LayoutStyle {
+                border_radius: Some(radius),
+                ..LayoutStyle::default()
+            },
+        )
+    };
+    let mut scene = page(3, holder(4.0, &[4]), painted(node(4, Some(3), &[])));
+    let did = edit(&mut scene, [holder(9.0, &[])], [4]);
+    assert_eq!(
+        did.of(3),
+        C::PLACEMENT | C::HANDED | C::HANDS_DOWN | C::CLIP | C::HIERARCHY | C::CONTENT
+    );
+}
