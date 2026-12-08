@@ -838,6 +838,10 @@ impl UiScene {
         // next one.
         self.present_inline_objects(now);
 
+        debug_assert!(
+            changed || !needs_bounds_refresh,
+            "bounds are refreshed for a layer that moved, and the tables that place it are kept"
+        );
         if changed {
             self.presented_projection_changed(&mut carried);
         }
@@ -869,24 +873,12 @@ impl UiScene {
             // Opacity-only compositor frames keep the visibility index hot;
             // projection or topology changes re-derive its retained bounds.
             if let Some(mut visibility) = carried.visibility.take() {
-                // Dropped by hand, beside whatever the key says. Whether
-                // every frame that reaches here needs the tables built
-                // again has not been verified. One that refreshes bounds
-                // because a layer moved has advanced the attribute epoch
-                // above, which voids them anyway, so the audit of kept
-                // tables cannot tell while this line stands; one that
-                // comes only because a delta left the compositor's
-                // projection dirty has not.
-                //
-                // What is known: with this line taken out, the audit of
-                // kept tables ran 37 times in the suite on tables it would
-                // have dropped and agreed every time, and the one test
-                // that went red counts the drops. What it costs: while
-                // something is presented and the page is edited, each
-                // frame builds the tables once more than the key asks.
-                // Kept this stage; whether it goes is decided with the
-                // tables' key.
-                carried.projection = None;
+                // The tables are stored back as they are. A frame that
+                // refreshes bounds because a layer, a pending promotion or
+                // a binding moved has `changed`, and set them aside above;
+                // one that comes only because a delta left the
+                // compositor's projection dirty has written nothing they
+                // read here, and holds the ones the delta's row left.
                 self.store_derived(carried);
                 Arc::make_mut(&mut visibility).refresh_bounds(self);
                 self.set_derived_visibility(visibility);
