@@ -127,7 +127,8 @@ bits! {
     ADDED = 19;
     /// The scene held the record and holds it no more.
     REMOVED = 20;
-    /// The record was not extracted again: the runtime sent where it moved.
+    /// The record was not extracted again: the runtime sent where it moved
+    /// ([`Self::moved`]).
     MOVED = 21;
     /// Stage: a rebuild changed which primitives there are.
     PRIMITIVE_STRUCTURE = 22;
@@ -402,6 +403,29 @@ mod read {
             )
         }
 
+        /// Whether the record stands where the runtime says it moved to,
+        /// under the same result: a move that moves nothing.
+        pub(in super::super) fn stands_at(self, to: &ExtractedMove) -> bool {
+            let bits = |layout: &LayoutBox| {
+                [layout.x, layout.y, layout.width, layout.height].map(f32::to_bits)
+            };
+            bits(&self.node.local_layout) == bits(&to.local_layout)
+                && self.node.layout_frame == to.layout_frame
+                && self.same_result_as(to)
+        }
+
+        /// Whether the result that published the record is the one the
+        /// move comes under.
+        pub(in super::super) fn same_result_as(self, to: &ExtractedMove) -> bool {
+            self.node.extracted_layout == to.extracted_layout
+        }
+
+        /// Whether the record's box is the size the move gives it.
+        pub(in super::super) fn same_size_as(self, to: &ExtractedMove) -> bool {
+            self.node.layout.width.to_bits() == to.layout.width.to_bits()
+                && self.node.layout.height.to_bits() == to.layout.height.to_bits()
+        }
+
         /// Whether `self` is `other` in everything but where its box
         /// stands: the whole record, as `moved_in_place` compares it.
         pub(in super::super) fn same_but_placement(self, other: Self) -> bool {
@@ -580,6 +604,37 @@ impl ChangeSet {
         set
     }
 
+    /// What the runtime sending where a record moved, in place of the
+    /// record, changes of the one the scene holds: nothing, if it stands
+    /// there already under the same result.
+    ///
+    /// The record is the one held but for its box and its result, so the
+    /// move says less than a pair of records would. Where it stands is
+    /// [`Self::MOVED`], not [`Self::PLACEMENT`]: what it holds moves with
+    /// it unextracted, which is why a move also advances the attribute
+    /// epoch and a placement does not. Its clip chain is made from its
+    /// box, so it is reported ([`Self::CLIP`]). It paints what it painted,
+    /// in its own coordinates, unless its size or the result that
+    /// publishes it is another ([`Self::CONTENT`]). And what sticks under
+    /// it has other boxes to stick within if its result is another: the
+    /// whole result is compared, wider than the boxes
+    /// [`Self::between`] reads for the same bit.
+    ///
+    /// A result may also name another clip parent. A move has never said
+    /// so ([`Self::HIERARCHY`], [`Self::OWN_PROJECTION`]), and does not
+    /// here: the runtime extracts a box again when its result changes, and
+    /// no move it sends comes under another.
+    pub(super) fn moved(old: Read<'_>, to: &ExtractedMove, context: &Context<'_>) -> Self {
+        if old.stands_at(to) {
+            return Self::EMPTY;
+        }
+        let mut set = Self::MOVED.or(Self::CLIP);
+        let result = !old.same_result_as(to);
+        set.when(Self::STICKY_GEOMETRY, result && context.sticky_dependents());
+        set.when(Self::CONTENT, result || !old.same_size_as(to));
+        set
+    }
+
     /// What differs between the record the scene holds and the one
     /// replacing it, fact group by fact group.
     ///
@@ -743,9 +798,9 @@ impl ChangeSet {
     }
 }
 
-/// What the deltas of this thread said, for tests: each extracted record's
-/// set in the order they were applied, and everything the deltas saw, stage
-/// bits and all. A delta an audit runs on the scene it builds to compare
+/// What the deltas of this thread said, for tests: the set of each record
+/// extracted or moved, in the order they were applied, and everything the
+/// deltas saw, stage bits and all. A delta an audit runs on the scene it builds to compare
 /// against says nothing here.
 #[cfg(test)]
 #[derive(Default)]

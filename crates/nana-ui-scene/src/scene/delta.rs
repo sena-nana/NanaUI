@@ -58,6 +58,32 @@ struct Damage {
     children_only: NodeSet,
 }
 
+impl Damage {
+    /// Adds where what the delta marked to be read again draws now: each
+    /// node by `node`, then each subtree by `subtree`. A bound that cannot
+    /// be read leaves the damage inexact.
+    fn read_after(
+        &mut self,
+        node: impl Fn(StableNodeId) -> Option<SceneRect>,
+        subtree: impl Fn(StableNodeId) -> Option<SceneRect>,
+    ) {
+        if !self.exact {
+            return;
+        }
+        let bounds = (self.post_nodes.iter().map(|&id| node(id)))
+            .chain(self.post_subtrees.iter().map(|&root| subtree(root)));
+        for bound in bounds {
+            match bound {
+                Some(rect) => self.rect = damage::union_scene_rect(self.rect, rect),
+                None => {
+                    self.exact = false;
+                    break;
+                }
+            }
+        }
+    }
+}
+
 fn push_once(id: StableNodeId, vec: &mut Vec<StableNodeId>, set: &mut NodeSet) {
     if set.insert(id) {
         vec.push(id);
@@ -103,6 +129,10 @@ struct DeltaPass {
     old: old_chain::OldChain,
     #[cfg(debug_assertions)]
     fresh: Vec<StableNodeId>,
+    /// The records kept as they were that own no primitive: a rebuild
+    /// would give them none again, which a debug build holds it to.
+    #[cfg(debug_assertions)]
+    kept_unpainted: Vec<StableNodeId>,
 }
 
 impl DeltaPass {
@@ -138,6 +168,29 @@ impl DeltaPass {
             old: old_chain::OldChain::entering(scene),
             #[cfg(debug_assertions)]
             fresh: Vec::new(),
+            #[cfg(debug_assertions)]
+            kept_unpainted: Vec::new(),
+        }
+    }
+}
+
+/// Where a record the delta wrote stands among the others, as the scene's
+/// indexes of that keep it.
+#[derive(Clone, Copy)]
+struct Standing {
+    /// It is measured from its parent and does not stick: it moves by
+    /// what its parent moves by.
+    follows: bool,
+    /// [`SceneTraits::ESCAPES_CLIP`].
+    escapes: bool,
+}
+
+impl Standing {
+    fn of(node: &KeptNode) -> Self {
+        Self {
+            follows: node.layout_frame == nana_ui_runtime::LayoutFrame::Parent
+                && node.source_style.layout.position != nana_ui_core::PositionSpec::Sticky,
+            escapes: SceneTraits::has(node, SceneTraits::ESCAPES_CLIP),
         }
     }
 }
@@ -301,9 +354,6 @@ impl UiScene {
                     pass.damage.exact = false;
                 }
             }
-            let layout_bits = |layout: &LayoutBox| {
-                [layout.x, layout.y, layout.width, layout.height].map(f32::to_bits)
-            };
             for m in moved {
                 if !pass.damage.exact {
                     break;
@@ -311,10 +361,7 @@ impl UiScene {
                 let Some(old) = self.nodes.get(&m.id) else {
                     continue;
                 };
-                if layout_bits(&old.local_layout) == layout_bits(&m.local_layout)
-                    && old.layout_frame == m.layout_frame
-                    && old.extracted_layout == m.extracted_layout
-                {
+                if change::Read::of(old).stands_at(m) {
                     continue;
                 }
                 if matches!(*old.kind, NodeKind::Document) {
@@ -493,28 +540,18 @@ impl UiScene {
                 debug_assert!(false, "{id:?} moved, but the scene holds no record of it");
                 continue;
             };
-            let bits = |layout: &LayoutBox| {
-                [layout.x, layout.y, layout.width, layout.height].map(f32::to_bits)
-            };
-            let same_result = held.extracted_layout == moved.extracted_layout;
-            if bits(&held.local_layout) == bits(&moved.local_layout)
-                && held.layout_frame == moved.layout_frame
-                && same_result
-            {
+            let set = ChangeSet::moved(
+                change::Read::of(held),
+                &moved,
+                &change::Context::of(self, id),
+            );
+            #[cfg(debug_assertions)]
+            pass.old.moved(self, held, &moved, set);
+            if set == ChangeSet::EMPTY {
                 continue;
             }
-            pass.seen.insert(C::MOVED);
-            let sticky_geometry = !same_result && self.sticky_nodes.has_dependents(id);
-            if sticky_geometry {
-                pass.seen.insert(C::STICKY_GEOMETRY);
-            }
-            #[cfg(debug_assertions)]
-            pass.old.moved(sticky_geometry);
-            // A record of another size or result paints other primitives.
-            let resized = held.layout.width.to_bits() != moved.layout.width.to_bits()
-                || held.layout.height.to_bits() != moved.layout.height.to_bits()
-                || !same_result;
-            let frame_changed = held.layout_frame != moved.layout_frame;
+            #[cfg(test)]
+            change::said_of(id, set);
             // The result names the clip parent, so the record is classified
             // again with it.
             let node = Arc::make_mut(self.nodes.get_mut(&id).expect("held above"));
@@ -522,35 +559,94 @@ impl UiScene {
                 node.local_layout = moved.local_layout;
                 node.layout_frame = moved.layout_frame;
                 node.extracted_layout = moved.extracted_layout;
-                if resized {
-                    node.layout.width = moved.layout.width;
-                    node.layout.height = moved.layout.height;
-                }
+                // The size it has unless the move gives it another.
+                node.layout.width = moved.layout.width;
+                node.layout.height = moved.layout.height;
             });
-            if resized {
-                pass.changed.push(id);
-            }
-            let follows = node.layout_frame == nana_ui_runtime::LayoutFrame::Parent
-                && node.source_style.layout.position != nana_ui_core::PositionSpec::Sticky;
-            let escapes = SceneTraits::has(node, SceneTraits::ESCAPES_CLIP);
-            // As for a record extracted again: the boxes a scroll derives
-            // again are the ones classified as escaping.
-            Self::index_escaping(&mut self.escaped_nodes, id, escapes);
-            if frame_changed {
-                if follows {
-                    self.unfollowing.remove(&id);
-                } else {
-                    self.unfollowing.insert(id);
-                }
-            }
-            self.placement_live = true;
-            self.epochs.attribute = self.epochs.attribute.wrapping_add(1);
-            pass.delta.transforms.push(id);
-            pass.delta.clips.push(id);
-            pass.delta.paint.push(id);
-            pass.layout_moves.push(id);
-            pass.updated_nodes += 1;
+            let standing = Standing::of(node);
+            self.record_changed(pass, id, set, true, standing);
         }
+    }
+
+    /// What a delta does for a record it wrote, beside writing it, read
+    /// off the record's set: the same whether the record was extracted
+    /// again or sent where it moved. `stands_elsewhere` if the scene held
+    /// it and its box is another, or the runtime sent it as moved.
+    fn record_changed(
+        &mut self,
+        pass: &mut DeltaPass,
+        id: StableNodeId,
+        set: ChangeSet,
+        stands_elsewhere: bool,
+        standing: Standing,
+    ) {
+        pass.seen.insert(set);
+        if set.intersects(C::STICKY_BINDING) {
+            pass.rebind_sticky.extend(self.sticky_nodes.affected(id));
+            pass.rebind_sticky.push(id);
+        }
+        // Whatever else changed, what it holds and was not extracted moves
+        // with it.
+        if stands_elsewhere {
+            self.placement_live = true;
+            pass.layout_moves.push(id);
+        }
+        if set.intersects(C::HANDS_DOWN) {
+            // Retained descendants may not be extracted when an ancestor's
+            // clip or transform changes. Refresh their inherited projection
+            // without rebuilding invertible retained geometry.
+            self.epochs.attribute = self.epochs.attribute.wrapping_add(1);
+            pass.inherited_roots.insert(id);
+        }
+        if set.intersects(C::MOVED) {
+            // What it holds is where it stands, and none of it is extracted.
+            self.epochs.attribute = self.epochs.attribute.wrapping_add(1);
+        }
+        if set.intersects(C::ADDED) {
+            pass.delta.added.push(id);
+        }
+        if stands_elsewhere || set.intersects(C::ADDED.or(C::SCROLL)) {
+            pass.delta.transforms.push(id);
+        }
+        // Layout/style can affect inherited clips; consumers resolve the
+        // changed attribute roots rather than guessing from paint counts.
+        if set.intersects(C::CLIP) {
+            pass.delta.clips.push(id);
+        }
+        pass.delta.paint.push(id);
+        // Every write of a kept record ends here: the boxes a scroll
+        // derives again are the ones classified as escaping.
+        Self::index_escaping(&mut self.escaped_nodes, id, standing.escapes);
+        // Of what a node hands down, its opacity is the one a descendant
+        // bakes into its primitive rather than re-deriving at draw time. A
+        // group isolates it, so the number that reaches descendants is 1.0
+        // until the node stops being a group.
+        // Which branch its children hang from, and whether it bounds the
+        // stacking of what it holds, are in the paint-order key of
+        // everything that hangs under it, and none of that is extracted
+        // again with it: built again, each enters the order at the key it
+        // has now.
+        if set.intersects(C::RECLASSIFIED) {
+            pass.reclassified_roots.push(id);
+        }
+        if set.intersects(C::RECLASSIFIED.or(C::BAKED_OPACITY)) {
+            pass.subtree_rebuild.push(id);
+        }
+        // A record that only moved keeps its primitives, whichever way it
+        // came: they are in its own coordinates. And what a box hands its
+        // children is derived from the node map, not from its primitives,
+        // and its projection is read only to draw primitives of its own: a
+        // box that only moved and has none keeps nothing a rebuild would
+        // change.
+        if set.intersects(C::CONTENT) {
+            pass.changed.push(id);
+        }
+        if standing.follows {
+            self.unfollowing.remove(&id);
+        } else {
+            self.unfollowing.insert(id);
+        }
+        pass.updated_nodes += 1;
     }
 
     /// Classifies each extracted record against the one held for it and
@@ -582,76 +678,12 @@ impl UiScene {
             #[cfg(debug_assertions)]
             pass.old
                 .record(self, previous.map(|old| &**old), &node, set);
-            pass.seen.insert(set);
-            if set.intersects(C::STICKY_BINDING) {
-                pass.rebind_sticky
-                    .extend(self.sticky_nodes.affected(node.id));
-                pass.rebind_sticky.push(node.id);
+            #[cfg(debug_assertions)]
+            if !set.intersects(C::CONTENT) && self.node_primitive_count(node.id) == 0 {
+                pass.kept_unpainted.push(node.id);
             }
-            // Whatever else changed, what it holds and was not extracted moves
-            // with it, as under a move the runtime sent.
-            if previous.is_some_and(|old| old.layout != node.layout) {
-                self.placement_live = true;
-                pass.layout_moves.push(node.id);
-            }
-            if set.intersects(C::HANDS_DOWN) {
-                // Retained descendants may not be extracted when an ancestor's
-                // clip or transform changes. Refresh their inherited projection
-                // without rebuilding invertible retained geometry.
-                self.epochs.attribute = self.epochs.attribute.wrapping_add(1);
-                pass.inherited_roots.insert(node.id);
-            }
-            if previous.is_none() {
-                pass.delta.added.push(node.id);
-            }
-            if previous.is_none_or(|old| {
-                old.layout != node.layout || old.scroll_offset != node.scroll_offset
-            }) {
-                pass.delta.transforms.push(node.id);
-            }
-            // Layout/style can affect inherited clips; consumers resolve the
-            // changed attribute roots rather than guessing from paint counts.
-            if set.intersects(C::CLIP) {
-                pass.delta.clips.push(node.id);
-            }
-            pass.delta.paint.push(node.id);
-            Self::index_escaping(
-                &mut self.escaped_nodes,
-                node.id,
-                SceneTraits::has(&node, SceneTraits::ESCAPES_CLIP),
-            );
-            // Of what a node hands down, its opacity is the one a descendant
-            // bakes into its primitive rather than re-deriving at draw time. A
-            // group isolates it, so the number that reaches descendants is 1.0
-            // until the node stops being a group.
-            // Which branch its children hang from, and whether it bounds the
-            // stacking of what it holds, are in the paint-order key of
-            // everything that hangs under it, and none of that is extracted
-            // again with it: built again, each enters the order at the key it
-            // has now.
-            if set.intersects(C::RECLASSIFIED) {
-                pass.reclassified_roots.push(node.id);
-            }
-            if set.intersects(C::RECLASSIFIED.or(C::BAKED_OPACITY)) {
-                pass.subtree_rebuild.push(node.id);
-            }
-            // A node extracted again that only moved keeps its primitives,
-            // as a move the runtime sent would: they are in its own
-            // coordinates. And what a box hands its children is derived
-            // from the node map, not from its primitives, and its
-            // projection is read only to draw primitives of its own: a box
-            // that only moved and has none keeps nothing a rebuild would
-            // change.
-            if set.intersects(C::CONTENT) {
-                pass.changed.push(node.id);
-            }
-            if node.layout_frame == nana_ui_runtime::LayoutFrame::Parent
-                && node.source_style.layout.position != nana_ui_core::PositionSpec::Sticky
-            {
-                self.unfollowing.remove(&node.id);
-            } else {
-                self.unfollowing.insert(node.id);
-            }
+            let stands_elsewhere = previous.is_some_and(|old| old.layout != node.layout);
+            self.record_changed(pass, node.id, set, stands_elsewhere, Standing::of(&node));
             if set.intersects(C::SCROLL) {
                 pass.inherited_roots.insert(node.id);
                 let old = self.nodes.get(&node.id).expect("scrolling retained node");
@@ -702,7 +734,6 @@ impl UiScene {
             self.dest_group_candidates -=
                 usize::from(replaced.is_some_and(|old| may_be_dest_group(&old)));
             self.dest_group_candidates += usize::from(candidate);
-            pass.updated_nodes += 1;
         }
     }
 
@@ -1021,7 +1052,7 @@ impl UiScene {
         #[cfg(debug_assertions)]
         if self.nodes.len() <= RETAINED_AUDIT_LIMIT {
             let mut audit_changes = DeltaChanges::default();
-            for &id in &pass.old.paintless_moves {
+            for &id in &pass.kept_unpainted {
                 assert_eq!(
                     self.rebuild_node_primitives(id, &mut audit_changes),
                     0,
@@ -1160,61 +1191,17 @@ impl UiScene {
                 }
             }
             visibility.update(self, rebuild);
-            if pass.damage.exact {
-                for &id in &pass.damage.post_nodes {
-                    match visibility.node_bounds(id) {
-                        Some(rect) => {
-                            pass.damage.rect = damage::union_scene_rect(pass.damage.rect, rect)
-                        }
-                        None => {
-                            pass.damage.exact = false;
-                            break;
-                        }
-                    }
-                }
-                if pass.damage.exact {
-                    for &root in &pass.damage.post_subtrees {
-                        match visibility.subtree_bounds(root) {
-                            Some(rect) => {
-                                pass.damage.rect = damage::union_scene_rect(pass.damage.rect, rect);
-                            }
-                            None => {
-                                pass.damage.exact = false;
-                                break;
-                            }
-                        }
-                    }
-                }
-            }
+            pass.damage.read_after(
+                |id| visibility.node_bounds(id),
+                |root| visibility.subtree_bounds(root),
+            );
             self.set_derived_visibility(visibility_arc);
         } else {
             self.store_derived(carried);
-            if pass.damage.exact {
-                for &id in &pass.damage.post_nodes {
-                    match self.node_primitive_bounds_exact(id) {
-                        Some(rect) => {
-                            pass.damage.rect = damage::union_scene_rect(pass.damage.rect, rect)
-                        }
-                        None => {
-                            pass.damage.exact = false;
-                            break;
-                        }
-                    }
-                }
-                if pass.damage.exact {
-                    for &root in &pass.damage.post_subtrees {
-                        match self.subtree_primitive_bounds_exact(root) {
-                            Some(rect) => {
-                                pass.damage.rect = damage::union_scene_rect(pass.damage.rect, rect);
-                            }
-                            None => {
-                                pass.damage.exact = false;
-                                break;
-                            }
-                        }
-                    }
-                }
-            }
+            pass.damage.read_after(
+                |id| self.node_primitive_bounds_exact(id),
+                |root| self.subtree_primitive_bounds_exact(root),
+            );
         }
         self.drawn_content_changed(if pass.damage.exact {
             DrawnExtent::Within(pass.damage.rect)

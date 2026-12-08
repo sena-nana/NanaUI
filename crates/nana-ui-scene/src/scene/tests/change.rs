@@ -1064,6 +1064,8 @@ fn a_box_sent_where_it_moved_keeps_what_it_painted_under_the_same_result_at_the_
 
     // Moved: what it paints is in its own coordinates, and stays.
     let did = edit_moving(&mut scene, [], [moved_to(&leaf, 12.0, 100.0, same)], []);
+    assert_eq!(did.of(4), C::MOVED.or(C::CLIP));
+    assert_eq!(did.seen, did.of(4));
     assert_eq!(did.left, fates(Dropped, Kept, Patched, Kept));
     assert_eq!(
         (did.delta.updated_nodes, did.delta.rebuilt_primitives),
@@ -1079,6 +1081,7 @@ fn a_box_sent_where_it_moved_keeps_what_it_painted_under_the_same_result_at_the_
     for (x, width, generation) in [(24.0, 100.0, 2), (24.0, 140.0, 2)] {
         let to = Some(result(Some(2), generation, WHOLE));
         let did = edit_moving(&mut scene, [], [moved_to(&leaf, x, width, to)], []);
+        assert_eq!(did.of(4), C::MOVED.or(C::CLIP).or(C::CONTENT));
         assert_eq!(did.left, fates(Dropped, Kept, Patched, Dropped));
         assert_eq!(
             (did.delta.updated_nodes, did.delta.rebuilt_primitives),
@@ -1131,11 +1134,19 @@ fn a_box_sent_where_it_moved_with_what_sticks_in_it_damages_the_page() {
         height: 120.0,
         ..WHOLE
     };
-    for (x, to) in [
-        (12.0, result(Some(2), 1, WHOLE)),
-        (24.0, result(Some(2), 2, taller)),
+    let moved = C::MOVED.or(C::CLIP);
+    for (x, to, set, stages) in [
+        (12.0, result(Some(2), 1, WHOLE), moved, C::EMPTY),
+        (
+            24.0,
+            result(Some(2), 2, taller),
+            moved.or(C::STICKY_GEOMETRY).or(C::CONTENT),
+            C::REBUILT,
+        ),
     ] {
         let did = edit_moving(&mut scene, [], [moved_to(&holder, x, 100.0, Some(to))], []);
+        assert_eq!(did.of(4), set);
+        assert_eq!(did.seen, set.or(stages));
         assert_eq!(did.left.tables, Dropped);
         assert_eq!((did.left.plan, did.left.culling), (Kept, Patched));
         assert_eq!(did.delta.updated_nodes, 1);

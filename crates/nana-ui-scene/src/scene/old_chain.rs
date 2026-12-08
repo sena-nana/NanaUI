@@ -30,9 +30,6 @@ pub(super) struct OldChain {
     /// cannot disagree: this checks nothing of that bit.
     scrolled_under_projection: bool,
     attribute_entered: u64,
-    /// Boxes that only moved and paint nothing: a rebuild would give them
-    /// no primitive again.
-    pub(super) paintless_moves: Vec<StableNodeId>,
 }
 
 /// The table decided `decided` for what the old chain decided `old`.
@@ -58,7 +55,6 @@ impl OldChain {
             order_rebuilt: false,
             scrolled_under_projection: false,
             attribute_entered: scene.epochs.attribute,
-            paintless_moves: Vec::new(),
         }
     }
 
@@ -70,12 +66,50 @@ impl OldChain {
         self.inherited_geometry_changed |= !old.children.is_empty();
     }
 
-    /// The runtime sent where a record moved; `sticky_geometry` if what
-    /// sticks under it has other boxes to stick within.
-    pub(super) fn moved(&mut self, sticky_geometry: bool) {
-        self.any_sticky_geometry_changed |= sticky_geometry;
-        self.placement_changed = true;
-        self.projection_changed = true;
+    /// The runtime sent where the record `held` moved, and the table gave
+    /// the move `set`: the comparisons the delta made of a move, against
+    /// the whole set.
+    pub(super) fn moved(
+        &mut self,
+        scene: &UiScene,
+        held: &KeptNode,
+        moved: &ExtractedMove,
+        set: C,
+    ) {
+        let bits = |layout: &LayoutBox| {
+            [layout.x, layout.y, layout.width, layout.height].map(f32::to_bits)
+        };
+        let same_result = held.extracted_layout == moved.extracted_layout;
+        let old = if bits(&held.local_layout) == bits(&moved.local_layout)
+            && held.layout_frame == moved.layout_frame
+            && same_result
+        {
+            C::EMPTY
+        } else {
+            let sticky_geometry = !same_result && scene.sticky_nodes.has_dependents(moved.id);
+            // A record of another size or result paints other primitives.
+            let resized = held.layout.width.to_bits() != moved.layout.width.to_bits()
+                || held.layout.height.to_bits() != moved.layout.height.to_bits()
+                || !same_result;
+            self.any_sticky_geometry_changed |= sticky_geometry;
+            self.placement_changed = true;
+            self.projection_changed = true;
+            // It was reported moved, clipped again and painted, whatever
+            // else: the move and its clips are the two bits of that.
+            let mut old = C::MOVED.or(C::CLIP);
+            if sticky_geometry {
+                old.insert(C::STICKY_GEOMETRY);
+            }
+            if resized {
+                old.insert(C::CONTENT);
+            }
+            old
+        };
+        assert_eq!(
+            set, old,
+            "{:?} (moved): the old chain decided {old:?} where the change set says {set:?}",
+            moved.id,
+        );
     }
 
     /// A box scrolled under a projection.
@@ -229,9 +263,6 @@ impl OldChain {
         // nothing a rebuild would change.
         let paintless_move = scene.node_primitive_count(node.id) == 0
             && previous.is_some_and(|old| moved_only(old, node));
-        if paintless_move {
-            self.paintless_moves.push(node.id);
-        }
         agrees(C::CONTENT, !paintless_move && !kept_move);
         let candidate = may_be_dest_group(node);
         let placed_elsewhere = previous.is_none_or(|old| {
