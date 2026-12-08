@@ -4429,4 +4429,60 @@ mod tests {
             epochs
         );
     }
+
+    /// A store packed again because another track was bound in it, and
+    /// again because that one was freed, with the layer's own track in the
+    /// slot it had as the property it was: the scene holds another pack,
+    /// and what it derived from the one before says the same of this one.
+    /// Nothing is presented anew and the projection tables are the ones
+    /// held.
+    #[test]
+    fn a_pack_made_again_with_a_layers_track_where_it_was_presents_nothing_anew() {
+        let mut scene = UiScene::new();
+        let mut host = node(1, None, &[]);
+        let slide = transform_track(
+            7,
+            1,
+            0,
+            180,
+            PaintTransform::default(),
+            PaintTransform {
+                f: 100.0,
+                ..PaintTransform::default()
+            },
+        );
+        host.compositor.bindings = vec![slide.id];
+        scene.apply_delta([host], []);
+        let mut descriptors = MotionDescriptorStore::new();
+        descriptors.bind(&slide).expect("descriptor slot");
+        scene.request_compositor_layer(id(1));
+        let store = PresentationStore::new();
+        scene.apply_presentation(&store, Duration::from_millis(20), Some(&descriptors));
+        scene.apply_presentation(&store, Duration::from_millis(40), Some(&descriptors));
+        let bound = scene.compositor_layer(id(1)).unwrap().bindings.clone();
+        assert_eq!(scene.compositor_gpu_motion_ids(id(1)), (1, 0));
+        let tables = scene.derived_projection();
+        let epochs = (scene.presentation_epoch(), scene.projection_revision());
+
+        // A track of a target the scene holds no layer for.
+        let other = opacity_track(8, 2, 0, 180, 0.0, 1.0);
+        let handle = descriptors.bind(&other).expect("another slot");
+        let mut packs = vec![scene.compositor.gpu.structure_epoch];
+        for freed in [false, true] {
+            if freed {
+                assert!(descriptors.cancel_handle(handle));
+            }
+            scene.apply_presentation(&store, Duration::from_millis(40), Some(&descriptors));
+            packs.push(scene.compositor.gpu.structure_epoch);
+            assert_eq!(scene.compositor_layer(id(1)).unwrap().bindings, bound);
+            assert_eq!(scene.compositor_gpu_motion_ids(id(1)), (1, 0));
+            assert_eq!(
+                (scene.presentation_epoch(), scene.projection_revision()),
+                epochs
+            );
+            assert!(Arc::ptr_eq(&tables, &scene.derived_projection()));
+        }
+        // The pack the scene holds was made again each time.
+        assert!(packs[0] != packs[1] && packs[1] != packs[2]);
+    }
 }
