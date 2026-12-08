@@ -1,16 +1,17 @@
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use nana_ui_core::{
-    AlignSpec, ControlSize, FlexDirection, JustifySpec, LengthSpec, OverflowSpec, PositionSpec,
-    SemanticColorRole,
+    AlignSpec, BorderWidth, ControlSize, ElevationRole, FlexDirection, HAIRLINE, JustifySpec,
+    LengthSpec, OverflowSpec, PositionSpec, RadiusTier, SemanticColorRole, ThemeToken, space,
 };
 
 use super::DOCK_CAPABILITIES;
 use super::model::{
     DEFAULT_FLOATING_HEIGHT, DEFAULT_FLOATING_WIDTH, DEFAULT_FLOATING_X, DEFAULT_FLOATING_Y,
-    DOCK_DIVIDER_HIT_SIZE, DockAxis, DockDropZone, DockFloatingSurface, DockNode, can_hide_id,
-    clamp_ratio, collect_contents, effective_active, extract_item, filter_hidden, finite, hide_id,
-    insert_dock_item, is_hidden, reorder_dock_tab, show_id, visible_branch,
+    DOCK_DIVIDER_HIT_SIZE, DockAxis, DockDropZone, DockFloatingSurface, DockNode,
+    activate_runtime_dock_tab, can_hide_id, clamp_ratio, collect_contents, effective_active,
+    extract_item, filter_hidden, finite, hide_id, insert_dock_item, is_hidden, reorder_dock_tab,
+    show_id, visible_branch,
 };
 use crate::tabs::Tabs;
 use crate::view_components::project_common;
@@ -77,7 +78,12 @@ pub(super) fn chrome_has_strip(chrome: &DockChrome, strip: StableNodeId) -> bool
 
 pub(super) fn chrome_has_title(chrome: &DockChrome, title: StableNodeId) -> bool {
     match chrome {
-        DockChrome::Item { title: current, .. } => *current == title,
+        DockChrome::Item {
+            header,
+            title: current,
+            close,
+            ..
+        } => *close != Some(title) && (*current == Some(title) || *header == Some(title)),
         DockChrome::Split { first, second, .. } => {
             chrome_has_title(first, title) || chrome_has_title(second, title)
         }
@@ -122,9 +128,15 @@ pub(super) fn title_item_id(
     title: StableNodeId,
 ) -> Option<Arc<str>> {
     match (chrome, node) {
-        (DockChrome::Item { title: current, .. }, DockNode::Item { id, .. })
-            if *current == title =>
-        {
+        (
+            DockChrome::Item {
+                header,
+                title: current,
+                close,
+                ..
+            },
+            DockNode::Item { id, .. },
+        ) if *close != Some(title) && (*current == Some(title) || *header == Some(title)) => {
             Some(Arc::clone(id))
         }
         (
@@ -236,16 +248,31 @@ pub(super) fn drop_zone_at(bounds: LayoutBox, x: f32, y: f32) -> Option<DockDrop
     })
 }
 
+#[derive(Debug, Clone)]
+pub(super) struct CloseTarget(pub(super) Arc<Mutex<Arc<str>>>);
+
+impl PartialEq for CloseTarget {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub(super) enum DockChrome {
     Item {
         frame: StableNodeId,
-        title: StableNodeId,
+        header: Option<StableNodeId>,
+        title: Option<StableNodeId>,
+        close: Option<StableNodeId>,
+        close_target: Option<CloseTarget>,
         overlay: Option<StableNodeId>,
     },
     Tabs {
         frame: StableNodeId,
+        header: Option<StableNodeId>,
         strip: StableNodeId,
+        close: Option<StableNodeId>,
+        close_target: Option<CloseTarget>,
         overlay: Option<StableNodeId>,
     },
     Split {
@@ -255,6 +282,14 @@ pub(super) enum DockChrome {
         first: Box<DockChrome>,
         second: Box<DockChrome>,
     },
+}
+
+/// Emitted by [`Dock`] when user interaction changes pane visibility, active tab, or split/tab layout.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DockEvent {
+    Hidden(Arc<str>),
+    Activated(Arc<str>),
+    LayoutChanged,
 }
 
 impl DockChrome {
@@ -302,6 +337,10 @@ pub struct Dock {
     pub root: DockNode,
     pub drop_target: Option<(Arc<str>, DockDropZone)>,
     pub locked: bool,
+    pub hide_primary_title: bool,
+    pub closable: bool,
+    pub allow_float: bool,
+    pub card_panes: bool,
     pub titles: Vec<(Arc<str>, Arc<str>)>,
     pub style: NodeStyle,
     /// Items omitted from assemble / flatten until [`Self::show`].
@@ -320,6 +359,10 @@ impl Dock {
             root,
             drop_target: None,
             locked: false,
+            hide_primary_title: false,
+            closable: false,
+            allow_float: true,
+            card_panes: false,
             titles: Vec::new(),
             style: NodeStyle::default(),
             hidden: Vec::new(),
@@ -331,6 +374,26 @@ impl Dock {
 
     pub fn primary(mut self, id: impl Into<Arc<str>>) -> Self {
         self.primary = Some(id.into());
+        self
+    }
+
+    pub fn hide_primary_title(mut self, hide: bool) -> Self {
+        self.hide_primary_title = hide;
+        self
+    }
+
+    pub fn closable(mut self, closable: bool) -> Self {
+        self.closable = closable;
+        self
+    }
+
+    pub fn allow_float(mut self, allow: bool) -> Self {
+        self.allow_float = allow;
+        self
+    }
+
+    pub fn card_panes(mut self, card_panes: bool) -> Self {
+        self.card_panes = card_panes;
         self
     }
 
@@ -393,6 +456,15 @@ impl Dock {
 
     pub fn is_visible(&self, id: &str) -> bool {
         self.contains(id) && !is_hidden(&self.hidden, id)
+    }
+
+    /// Make `id` the active tab in its enclosing `Tabs` container, returning whether active changed.
+    pub fn activate(&mut self, id: impl AsRef<str>) -> bool {
+        let id = id.as_ref();
+        if node_already_active(&self.root, id) {
+            return false;
+        }
+        activate_runtime_dock_tab(&mut self.root, id)
     }
 
     /// Move a tab before or after a sibling in the same strip. Locked docks refuse.
@@ -566,13 +638,13 @@ impl Dock {
         let visible = visible_branch(&self.root, &self.hidden);
         let root = visible.as_deref().unwrap_or(&self.root);
         if let Some(chrome) = chrome {
-            project_chrome(self, chrome, root, world, mutations);
+            project_chrome(self, chrome, root, None, world, mutations);
         } else {
             project_common(
                 id,
                 world,
                 mutations,
-                &dock_root_style(root, &self.style),
+                &dock_root_style(root, &self.style, self.card_panes),
                 InteractionState {
                     pointer_events: false,
                     focusable: false,
@@ -584,8 +656,11 @@ impl Dock {
     }
 }
 
-pub(super) fn dock_root_style(root: &DockNode, base: &NodeStyle) -> NodeStyle {
+pub(super) fn dock_root_style(root: &DockNode, base: &NodeStyle, transparent: bool) -> NodeStyle {
     let mut style = fill_surface(base.clone());
+    if transparent {
+        style.background = None;
+    }
     let layout = Arc::make_mut(&mut style.layout);
     match root {
         DockNode::Split { axis, .. } => {
@@ -638,6 +713,7 @@ fn project_chrome(
     dock: &Dock,
     chrome: &DockChrome,
     node: &DockNode,
+    parent_axis: Option<DockAxis>,
     world: &UiWorld,
     mutations: &mut MutationQueue,
 ) {
@@ -645,26 +721,51 @@ fn project_chrome(
         (
             DockChrome::Item {
                 frame,
+                header,
                 title,
+                close,
                 overlay,
+                ..
             },
             DockNode::Item { id, content },
         ) => {
-            let label = dock.title_for(id);
-            DockTitle {
-                label: Arc::clone(&label),
-                locked: dock.locked,
+            let is_primary = dock.primary.as_deref() == Some(id.as_ref());
+            let transparent = dock.card_panes && is_primary && dock.hide_primary_title;
+            let card = dock.card_panes && !transparent;
+            if let Some(header) = header {
+                DockHeader {
+                    in_card: dock.card_panes,
+                }
+                .project(*header, world, mutations);
             }
-            .project(*title, world, mutations);
-            DockItemFrame { id: Arc::clone(id) }.project(*frame, world, mutations);
+            if let Some(title) = title {
+                let label = dock.title_for(id);
+                DockTitle {
+                    label: Arc::clone(&label),
+                    locked: dock.locked,
+                    in_header: header.is_some(),
+                }
+                .project(*title, world, mutations);
+            }
+            let _ = close;
+            DockItemFrame {
+                id: Arc::clone(id),
+                card,
+                transparent,
+                split_axis: parent_axis,
+            }
+            .project(*frame, world, mutations);
             project_content_slots(node, *content, *frame, world, mutations);
             project_overlay(*overlay, dock.node_drop(node), world, mutations);
         }
         (
             DockChrome::Tabs {
                 frame,
+                header,
                 strip,
+                close,
                 overlay,
+                ..
             },
             DockNode::Tabs {
                 tabs,
@@ -672,9 +773,22 @@ fn project_chrome(
                 contents,
             },
         ) => {
-            DockTabsFrame.project(*frame, world, mutations);
+            if let Some(header) = header {
+                DockHeader {
+                    in_card: dock.card_panes,
+                }
+                .project(*header, world, mutations);
+            }
+            let _ = close;
+            DockTabsFrame {
+                card: dock.card_panes,
+                split_axis: parent_axis,
+            }
+            .project(*frame, world, mutations);
             if let Some(style) = world.node_style(*strip).cloned() {
-                let mut tabs_view = Tabs::new(effective_active(tabs, active)).fill(true);
+                let mut tabs_view = Tabs::new(effective_active(tabs, active))
+                    .label("Dock tabs")
+                    .fill(true);
                 tabs_view.style = style;
                 tabs_view.project(*strip, world, mutations);
             }
@@ -697,15 +811,24 @@ fn project_chrome(
             },
         ) => {
             let ratio = clamp_ratio(*ratio);
-            DockSplitFrame { axis: *axis }.project(*frame, world, mutations);
+            DockSplitFrame {
+                axis: *axis,
+                transparent: dock.card_panes,
+            }
+            .project(*frame, world, mutations);
             DockHandle {
                 axis: *axis,
                 locked: dock.locked,
+                subtle: dock.card_panes,
             }
             .project(*handle, world, mutations);
-            DockHandleMark { axis: *axis }.project(*indicator, world, mutations);
-            project_chrome(dock, first, first_node, world, mutations);
-            project_chrome(dock, second, second_node, world, mutations);
+            DockHandleMark {
+                axis: *axis,
+                pill: dock.card_panes,
+            }
+            .project(*indicator, world, mutations);
+            project_chrome(dock, first, first_node, Some(*axis), world, mutations);
+            project_chrome(dock, second, second_node, Some(*axis), world, mutations);
             apply_split_grow(first.frame(), ratio, world, mutations);
             apply_split_grow(second.frame(), 1.0 - ratio, world, mutations);
         }
@@ -854,9 +977,41 @@ fn project_overlay(
     }
 }
 
+fn apply_card_frame_style(style: &mut NodeStyle, split_axis: Option<DockAxis>) {
+    style.background = Some(SemanticColorRole::Raised);
+    style.border = Some(SemanticColorRole::BorderSoft);
+    style.radius = Some(RadiusTier::Lg);
+    style.set_elevation(Some(ElevationRole::Surface));
+    let layout = Arc::make_mut(&mut style.layout);
+    layout.border_width = Some(HAIRLINE);
+    layout.overflow_x = OverflowSpec::Hidden;
+    layout.overflow_y = OverflowSpec::Hidden;
+    layout.margin_top = Some(LengthSpec::Px(space::SM));
+    layout.margin_right = Some(LengthSpec::Px(space::MD));
+    layout.margin_bottom = Some(LengthSpec::Px(space::MD));
+    layout.margin_left = Some(LengthSpec::Px(space::XS));
+    match split_axis {
+        Some(DockAxis::Horizontal) => {
+            layout.width = Some(LengthSpec::Px(0.0));
+            layout.height = None;
+        }
+        Some(DockAxis::Vertical) => {
+            layout.width = None;
+            layout.height = Some(LengthSpec::Px(0.0));
+        }
+        None => {
+            layout.width = Some(LengthSpec::Fill);
+            layout.height = Some(LengthSpec::Fill);
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct DockItemFrame {
     pub(super) id: Arc<str>,
+    pub(super) card: bool,
+    pub(super) transparent: bool,
+    pub(super) split_axis: Option<DockAxis>,
 }
 
 impl ComponentView for DockItemFrame {
@@ -875,6 +1030,9 @@ impl ComponentView for DockItemFrame {
                 world
                     .node_style(id)
                     .and_then(|style| style.layout.flex_grow),
+                self.card,
+                self.transparent,
+                self.split_axis,
             ),
             InteractionState {
                 pointer_events: false,
@@ -889,14 +1047,86 @@ impl ComponentView for DockItemFrame {
     }
 }
 
-fn item_frame_style(grow: Option<f32>) -> NodeStyle {
+fn item_frame_style(
+    grow: Option<f32>,
+    card: bool,
+    transparent: bool,
+    split_axis: Option<DockAxis>,
+) -> NodeStyle {
     let mut style = fill_surface(NodeStyle::default());
+    {
+        let layout = Arc::make_mut(&mut style.layout);
+        layout.direction = Some(FlexDirection::Column);
+        layout.align_items = AlignSpec::Stretch;
+        layout.position = PositionSpec::Relative;
+        layout.flex_grow = grow;
+        layout.flex_shrink = Some(1.0);
+    }
+    if transparent {
+        style.background = None;
+    } else if card {
+        apply_card_frame_style(&mut style, split_axis);
+    }
+    style
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct DockHeader {
+    pub(super) in_card: bool,
+}
+
+impl ComponentView for DockHeader {
+    fn node_kind(&self) -> NodeKind {
+        NodeKind::Element {
+            tag: "dock-header".into(),
+        }
+    }
+
+    fn project(&self, id: StableNodeId, world: &UiWorld, mutations: &mut MutationQueue) {
+        project_common(
+            id,
+            world,
+            mutations,
+            &header_style(self.in_card),
+            InteractionState {
+                pointer_events: false,
+                focusable: false,
+            },
+            AccessibilityState {
+                role: AccessibilityRole::Generic,
+                ..AccessibilityState::default()
+            },
+        );
+    }
+}
+
+fn header_style(in_card: bool) -> NodeStyle {
+    let mut style = NodeStyle::default();
+    if !in_card {
+        style.background = Some(SemanticColorRole::Header);
+    }
+    style.border = Some(SemanticColorRole::BorderSoft);
+    let height = if in_card {
+        DOCK_TITLE_BAR_HEIGHT + space::XS
+    } else {
+        DOCK_TITLE_BAR_HEIGHT
+    };
     let layout = Arc::make_mut(&mut style.layout);
-    layout.direction = Some(FlexDirection::Column);
-    layout.align_items = AlignSpec::Stretch;
-    layout.position = PositionSpec::Relative;
-    layout.flex_grow = grow;
-    layout.flex_shrink = Some(1.0);
+    layout.direction = Some(FlexDirection::Row);
+    layout.align_items = AlignSpec::Center;
+    layout.width = Some(LengthSpec::Fill);
+    layout.height = Some(LengthSpec::Px(height));
+    layout.min_height = Some(LengthSpec::Px(height));
+    layout.flex_grow = Some(0.0);
+    layout.flex_shrink = Some(0.0);
+    if in_card {
+        layout.padding_left = Some(LengthSpec::Px(space::SM));
+        layout.padding_right = Some(LengthSpec::Px(space::SM));
+    } else {
+        layout.padding_right = Some(LengthSpec::Px(space::XS));
+    }
+    layout.border_sides.bottom_width = Some(HAIRLINE);
+    layout.theme.border_bottom_width = Some(ThemeToken::Border(BorderWidth::Hairline).into());
     style
 }
 
@@ -904,6 +1134,7 @@ fn item_frame_style(grow: Option<f32>) -> NodeStyle {
 pub(super) struct DockTitle {
     pub(super) label: Arc<str>,
     pub(super) locked: bool,
+    pub(super) in_header: bool,
 }
 
 impl ComponentView for DockTitle {
@@ -926,7 +1157,7 @@ impl ComponentView for DockTitle {
             id,
             world,
             mutations,
-            &title_style(),
+            &title_style(self.in_header),
             InteractionState {
                 pointer_events: !self.locked,
                 focusable: false,
@@ -940,17 +1171,25 @@ impl ComponentView for DockTitle {
     }
 }
 
-fn title_style() -> NodeStyle {
+fn title_style(in_header: bool) -> NodeStyle {
     let mut style = NodeStyle::default();
-    style.background = Some(SemanticColorRole::Surface);
+    if !in_header {
+        style.background = Some(SemanticColorRole::Surface);
+    }
     style.foreground = Some(SemanticColorRole::Muted);
     style.text_vertical_alignment = TextVerticalAlignment::Center;
     let layout = Arc::make_mut(&mut style.layout);
-    layout.width = Some(LengthSpec::Fill);
+    if in_header {
+        layout.flex_grow = Some(1.0);
+        layout.flex_shrink = Some(1.0);
+        layout.min_width = Some(LengthSpec::Px(0.0));
+    } else {
+        layout.width = Some(LengthSpec::Fill);
+        layout.flex_grow = Some(0.0);
+        layout.flex_shrink = Some(0.0);
+    }
     layout.height = Some(LengthSpec::Px(DOCK_TITLE_BAR_HEIGHT));
     layout.min_height = Some(LengthSpec::Px(DOCK_TITLE_BAR_HEIGHT));
-    layout.flex_grow = Some(0.0);
-    layout.flex_shrink = Some(0.0);
     layout.padding_left = Some(LengthSpec::Px(TITLE_PADDING_X));
     layout.padding_right = Some(LengthSpec::Px(TITLE_PADDING_X));
     crate::theme_intent::font(layout, nana_ui_core::TypeRole::Hint);
@@ -960,8 +1199,23 @@ fn title_style() -> NodeStyle {
     style
 }
 
+fn node_already_active(node: &DockNode, id: &str) -> bool {
+    match node {
+        DockNode::Item { .. } => false,
+        DockNode::Tabs { tabs, active, .. } => {
+            tabs.iter().any(|t| t.as_ref() == id) && active.as_ref() == id
+        }
+        DockNode::Split { first, second, .. } => {
+            node_already_active(first, id) || node_already_active(second, id)
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
-pub(super) struct DockTabsFrame;
+pub(super) struct DockTabsFrame {
+    pub(super) card: bool,
+    pub(super) split_axis: Option<DockAxis>,
+}
 
 impl ComponentView for DockTabsFrame {
     fn node_kind(&self) -> NodeKind {
@@ -972,14 +1226,19 @@ impl ComponentView for DockTabsFrame {
 
     fn project(&self, id: StableNodeId, world: &UiWorld, mutations: &mut MutationQueue) {
         let mut style = fill_surface(NodeStyle::default());
-        let layout = Arc::make_mut(&mut style.layout);
-        layout.direction = Some(FlexDirection::Column);
-        layout.align_items = AlignSpec::Stretch;
-        layout.position = PositionSpec::Relative;
-        layout.flex_grow = world
-            .node_style(id)
-            .and_then(|style| style.layout.flex_grow);
-        layout.flex_shrink = Some(1.0);
+        {
+            let layout = Arc::make_mut(&mut style.layout);
+            layout.direction = Some(FlexDirection::Column);
+            layout.align_items = AlignSpec::Stretch;
+            layout.position = PositionSpec::Relative;
+            layout.flex_grow = world
+                .node_style(id)
+                .and_then(|style| style.layout.flex_grow);
+            layout.flex_shrink = Some(1.0);
+        }
+        if self.card {
+            apply_card_frame_style(&mut style, self.split_axis);
+        }
         project_common(
             id,
             world,
@@ -1000,6 +1259,7 @@ impl ComponentView for DockTabsFrame {
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct DockSplitFrame {
     pub(super) axis: DockAxis,
+    pub(super) transparent: bool,
 }
 
 impl ComponentView for DockSplitFrame {
@@ -1019,6 +1279,7 @@ impl ComponentView for DockSplitFrame {
                 world
                     .node_style(id)
                     .and_then(|style| style.layout.flex_grow),
+                self.transparent,
             ),
             InteractionState {
                 pointer_events: false,
@@ -1032,8 +1293,11 @@ impl ComponentView for DockSplitFrame {
     }
 }
 
-fn split_frame_style(axis: DockAxis, grow: Option<f32>) -> NodeStyle {
+fn split_frame_style(axis: DockAxis, grow: Option<f32>, transparent: bool) -> NodeStyle {
     let mut style = fill_surface(NodeStyle::default());
+    if transparent {
+        style.background = None;
+    }
     let layout = Arc::make_mut(&mut style.layout);
     layout.direction = Some(split_direction(axis));
     layout.align_items = AlignSpec::Stretch;
@@ -1046,6 +1310,7 @@ fn split_frame_style(axis: DockAxis, grow: Option<f32>) -> NodeStyle {
 pub(super) struct DockHandle {
     pub(super) axis: DockAxis,
     pub(super) locked: bool,
+    pub(super) subtle: bool,
 }
 
 impl ComponentView for DockHandle {
@@ -1060,7 +1325,7 @@ impl ComponentView for DockHandle {
             id,
             world,
             mutations,
-            &handle_style(self.axis),
+            &handle_style(self.axis, self.subtle),
             handle_interaction(self.locked),
             AccessibilityState {
                 role: AccessibilityRole::Generic,
@@ -1071,13 +1336,17 @@ impl ComponentView for DockHandle {
     }
 }
 
-fn handle_style(axis: DockAxis) -> NodeStyle {
+fn handle_style(axis: DockAxis, subtle: bool) -> NodeStyle {
     let mut style = NodeStyle::default();
     style.interaction = InteractionStyle {
         focused: SemanticPaint::FOCUS_SURFACE,
-        hovered: SemanticPaint {
-            background: Some(SemanticColorRole::Hover),
-            ..SemanticPaint::default()
+        hovered: if subtle {
+            SemanticPaint::default()
+        } else {
+            SemanticPaint {
+                background: Some(SemanticColorRole::Hover),
+                ..SemanticPaint::default()
+            }
         },
         ..InteractionStyle::default()
     }
@@ -1113,6 +1382,7 @@ fn handle_interaction(locked: bool) -> InteractionState {
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct DockHandleMark {
     pub(super) axis: DockAxis,
+    pub(super) pill: bool,
 }
 
 impl ComponentView for DockHandleMark {
@@ -1127,7 +1397,7 @@ impl ComponentView for DockHandleMark {
             id,
             world,
             mutations,
-            &handle_mark_style(self.axis),
+            &handle_mark_style(self.axis, self.pill),
             InteractionState {
                 pointer_events: false,
                 focusable: false,
@@ -1137,8 +1407,26 @@ impl ComponentView for DockHandleMark {
     }
 }
 
-fn handle_mark_style(axis: DockAxis) -> NodeStyle {
+fn handle_mark_style(axis: DockAxis, pill: bool) -> NodeStyle {
     let mut style = NodeStyle::default();
+    if pill {
+        style.background = Some(SemanticColorRole::BorderSoft);
+        style.radius = Some(RadiusTier::Full);
+        let layout = Arc::make_mut(&mut style.layout);
+        layout.flex_grow = Some(0.0);
+        layout.flex_shrink = Some(0.0);
+        match axis {
+            DockAxis::Horizontal => {
+                layout.width = Some(LengthSpec::Px(3.0));
+                layout.height = Some(LengthSpec::Px(36.0));
+            }
+            DockAxis::Vertical => {
+                layout.height = Some(LengthSpec::Px(3.0));
+                layout.width = Some(LengthSpec::Px(36.0));
+            }
+        }
+        return style;
+    }
     style.background = Some(SemanticColorRole::BorderStrong);
     let layout = Arc::make_mut(&mut style.layout);
     layout.flex_grow = Some(0.0);

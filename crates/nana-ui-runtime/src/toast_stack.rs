@@ -51,6 +51,8 @@ pub struct ToastStack {
     /// The region's accessible name; `None` says the framework's
     /// (`toast.region`).
     pub label: Option<Arc<str>>,
+    /// Whether the stack is anchored to the top edge (set by [`Self::place_top_in`]).
+    pub anchor_top: bool,
 }
 
 impl Default for ToastStack {
@@ -65,6 +67,7 @@ impl ToastStack {
             style: NodeStyle::default(),
             max_visible: 3,
             label: None,
+            anchor_top: false,
         }
     }
 
@@ -98,6 +101,7 @@ impl ToastStack {
         insets: PanelInsets,
         max_height: f32,
     ) {
+        self.anchor_top = false;
         let insets = insets.clamp_into(viewport);
         let free = positive(viewport.width) - insets.left - insets.right;
         let free_height = positive(viewport.height) - insets.top - insets.bottom;
@@ -113,6 +117,41 @@ impl ToastStack {
         layout.offset_right = None;
         layout.offset_top = None;
         layout.offset_bottom = Some(LengthSpec::Px(insets.bottom));
+        layout.width = Some(LengthSpec::Px(width));
+        layout.max_height = Some(LengthSpec::Px(positive(max_height).min(free_height)));
+        layout.align_items = match align {
+            PopoverAlignment::Start => AlignSpec::Start,
+            PopoverAlignment::Center => AlignSpec::Center,
+            PopoverAlignment::End => AlignSpec::End,
+        };
+    }
+
+    /// Pin the stack below `insets.top` in `viewport` (`align` places it across
+    /// the free width), growing downwards from the top edge.
+    pub fn place_top_in(
+        &mut self,
+        viewport: LayoutBox,
+        align: PopoverAlignment,
+        max_width: f32,
+        insets: PanelInsets,
+        max_height: f32,
+    ) {
+        self.anchor_top = true;
+        let insets = insets.clamp_into(viewport);
+        let free = positive(viewport.width) - insets.left - insets.right;
+        let free_height = positive(viewport.height) - insets.top - insets.bottom;
+        let width = positive(max_width).min(free);
+        let leading = match align {
+            PopoverAlignment::Start => 0.0,
+            PopoverAlignment::Center => (free - width) / 2.0,
+            PopoverAlignment::End => free - width,
+        };
+        let layout = Arc::make_mut(&mut self.style.layout);
+        layout.position = PositionSpec::Absolute;
+        layout.offset_left = Some(LengthSpec::Px(origin(viewport.x) + insets.left + leading));
+        layout.offset_right = None;
+        layout.offset_top = Some(LengthSpec::Px(origin(viewport.y) + insets.top));
+        layout.offset_bottom = None;
         layout.width = Some(LengthSpec::Px(width));
         layout.max_height = Some(LengthSpec::Px(positive(max_height).min(free_height)));
         layout.align_items = match align {
@@ -146,8 +185,12 @@ impl ToastStack {
         if !layout.position.establishes_containing_block() {
             layout.position = PositionSpec::Relative;
         }
-        // Resting on its bottom edge: what does not fit spills upwards.
-        layout.justify_content = JustifySpec::End;
+        // Resting on its anchored edge: spill away from the anchor.
+        layout.justify_content = if self.anchor_top {
+            JustifySpec::Start
+        } else {
+            JustifySpec::End
+        };
         layout.gap = Some(LengthSpec::Px(recipe.stack_gap));
         style
     }
@@ -743,6 +786,11 @@ impl AppContext {
         let Some(stack_box) = self.world().layout_box(stack) else {
             return slides;
         };
+        let anchor_top = self
+            .read(Entity::<ToastStack>::from_stable_id(stack), |s| {
+                s.anchor_top
+            })
+            .unwrap_or(false);
         let bottom = stack_box.y + stack_box.height;
         let moves = !self.reduced_motion();
         let stack_move = self.world().theme().recipes().toast().motion.stack_move;
@@ -755,7 +803,11 @@ impl AppContext {
             let Some(last) = self.flip_first(entry.slot) else {
                 continue;
             };
-            let rest = bottom - (last.y + last.height);
+            let rest = if anchor_top {
+                last.y - stack_box.y
+            } else {
+                bottom - (last.y + last.height)
+            };
             let previous = entry.rest.replace(rest);
             let Some(previous) = previous.filter(|previous| (rest - previous).abs() > 0.5) else {
                 continue;
@@ -788,8 +840,13 @@ impl AppContext {
             {
                 slides.stop_animation(enter);
             }
+            let delta = if anchor_top {
+                previous - rest
+            } else {
+                rest - previous
+            };
             let first = nana_ui_core::FlipRect {
-                y: last.y + rest - previous + sliding,
+                y: last.y + delta + sliding,
                 ..last
             };
             slides.start_layout_flip(
@@ -2121,5 +2178,38 @@ mod tests {
             Some(older.stable_id()),
             "the toast takes its own"
         );
+    }
+
+    #[test]
+    fn place_top_in_anchors_stack_below_top_inset_and_starts_flex_at_top() {
+        let mut stack = ToastStack::new();
+        let viewport = LayoutBox {
+            x: 0.0,
+            y: 0.0,
+            width: 1200.0,
+            height: 800.0,
+        };
+        let insets = PanelInsets {
+            top: 44.0,
+            right: 16.0,
+            bottom: 44.0,
+            left: 16.0,
+        };
+        stack.place_top_in(viewport, PopoverAlignment::Center, 380.0, insets, 320.0);
+        assert!(stack.anchor_top);
+        assert_eq!(stack.style.layout.offset_top, Some(LengthSpec::Px(44.0)));
+        assert_eq!(stack.style.layout.offset_bottom, None);
+        assert_eq!(stack.style.layout.align_items, AlignSpec::Center);
+
+        let mut context = AppContext::new();
+        let entity = context.create_component(document(), stack).unwrap();
+        let style = context
+            .read(entity, |view| {
+                view.effective_style(entity.stable_id(), context.world())
+                    .layout
+                    .justify_content
+            })
+            .unwrap();
+        assert_eq!(style, JustifySpec::Start);
     }
 }

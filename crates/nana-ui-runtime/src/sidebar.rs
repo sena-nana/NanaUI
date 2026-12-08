@@ -522,10 +522,9 @@ impl SidebarRow {
                 nana_ui_core::TextWeight::Medium
             },
         );
-        // Only the default: an author who set an explicit px radius keeps it.
-        let unset_radius = layout.border_radius.is_none();
-        if unset_radius {
-            style.radius = Some(nana_ui_core::RadiusTier::Sm);
+        // Only the default: an author who set an explicit px radius or shape keeps it.
+        if layout.border_radius.is_none() && style.radius.is_none() && style.shape.is_none() {
+            style.shape = Some(nana_ui_core::ShapeRole::ListItem);
         }
         style.control_height = Some(nana_ui_core::ControlHeight::Exact(self.size));
         // Default rows share Text; the Selected plate marks the current route.
@@ -1026,10 +1025,9 @@ impl SidebarSection {
         layout.direction = Some(FlexDirection::Column);
         layout.width = Some(LengthSpec::Fill);
         layout.align_items = AlignSpec::Stretch;
-        // Only the default: an author who set an explicit px radius keeps it.
-        let unset_radius = layout.border_radius.is_none();
-        if unset_radius {
-            style.radius = Some(nana_ui_core::RadiusTier::Sm);
+        // Only the default: an author who set an explicit px radius or shape keeps it.
+        if layout.border_radius.is_none() && style.radius.is_none() && style.shape.is_none() {
+            style.shape = Some(nana_ui_core::ShapeRole::ListItem);
         }
         style.foreground = Some(SemanticColorRole::Faint);
         style.interaction = if self.toggleable() {
@@ -3181,5 +3179,31 @@ mod tests {
             )
             .unwrap();
         assert!(!context.activate_sidebar_footer_button(disabled).unwrap());
+    }
+
+    #[test]
+    fn sidebar_row_uses_theme_list_item_shape_role() {
+        let mut context = AppContext::new();
+        let capsule = nana_ui_core::ThemeDefinition::NANA_DARK
+            .with_shape(nana_ui_core::ShapeRecipe {
+                list_item: nana_ui_core::RadiusTier::Full,
+                ..nana_ui_core::ShapeRecipe::DEFAULT
+            })
+            .compile()
+            .unwrap();
+        let _ = context.set_document_theme(document(), Some(Arc::new(capsule)));
+
+        let row = context
+            .create_component(document(), SidebarRow::new("Session"))
+            .unwrap();
+        let node = context.world().node_style(row.stable_id()).unwrap();
+        assert_eq!(node.shape, Some(nana_ui_core::ShapeRole::ListItem));
+        assert_eq!(node.radius, None);
+
+        let extracted = &context.world().extract_nodes(&[row.stable_id()])[0].source_style;
+        assert_eq!(
+            extracted.layout.border_radius,
+            Some(nana_ui_core::RadiusTier::Full.resolve(context.world().theme_metrics()))
+        );
     }
 }

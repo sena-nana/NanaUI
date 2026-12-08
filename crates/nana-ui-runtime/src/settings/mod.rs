@@ -2168,4 +2168,66 @@ mod path_hint_tests {
             );
         }
     }
+
+    #[test]
+    fn settings_page_content_max_width_centers_body_and_sidebar_groups_render() {
+        let mut cx = AppContext::new();
+        let doc = DocumentId::new(1).unwrap();
+        let model = nana_ui_core::SettingsModel::new(
+            "general",
+            [
+                nana_ui_core::SettingsTab::new("general", "通用").group("基础"),
+                nana_ui_core::SettingsTab::new("appearance", "外观").group("基础"),
+                nana_ui_core::SettingsTab::new("providers", "提供商").group("模型"),
+            ],
+        )
+        .unwrap();
+        let state = nana_ui_core::SettingsState::new(&model);
+        let sidebar = cx
+            .create_component(doc, SettingsSidebar::new(model.clone(), state.clone()))
+            .unwrap();
+        cx.assemble_settings_sidebar(sidebar).unwrap();
+        let sidebar_assembly = cx.read(sidebar, |s| s.assembly.clone().unwrap()).unwrap();
+        assert_eq!(sidebar_assembly.group_headers.len(), 2);
+
+        let content = cx.create_component(doc, Text::new("配置")).unwrap();
+        let page = cx
+            .create_component(
+                doc,
+                SettingsPage::new(model, state)
+                    .content(content.stable_id())
+                    .content_max_width(720.0),
+            )
+            .unwrap();
+        cx.assemble_settings_page(page).unwrap();
+        cx.layout_document(doc, crate::LayoutViewport::new(1200.0, 800.0))
+            .unwrap();
+
+        let assembly = cx.read(page, |p| p.assembly.clone().unwrap()).unwrap();
+        let body_box = cx.world().layout_box(assembly.body.unwrap()).unwrap();
+        assert!(
+            body_box.width <= 720.5,
+            "body should respect content_max_width: {body_box:?}"
+        );
+        assert!(
+            body_box.x > 100.0,
+            "body should center inside 1200px viewport: {body_box:?}"
+        );
+
+        cx.update_component(content, |text, _| {
+            *text = Text::new("更新后的设置内容，触发增量重排以验证居中保留");
+        })
+        .unwrap();
+        cx.layout_document(doc, crate::LayoutViewport::new(1200.0, 800.0))
+            .unwrap();
+        let body_box_after = cx.world().layout_box(assembly.body.unwrap()).unwrap();
+        assert!(
+            body_box_after.width <= 720.5,
+            "body should still respect content_max_width after incremental relayout: {body_box_after:?}"
+        );
+        assert!(
+            body_box_after.x > 100.0,
+            "body should remain centered after incremental relayout: {body_box_after:?}"
+        );
+    }
 }

@@ -4815,18 +4815,25 @@ impl AppContext {
                 continue;
             }
             let followed = match self.reprojector(observer.type_id) {
-                Some(reproject) => reproject(
-                    self,
-                    observer.id,
+                Some(reproject) => {
+                    let result = reproject(
+                        self,
+                        observer.id,
+                        if observer.reassemble {
+                            Projection::Always
+                        } else {
+                            Projection::ProjectOnly
+                        },
+                        None,
+                    );
                     if observer.reassemble {
-                        Projection::Always
+                        result.and(self.run_slot_assembler(observer.id, observer.type_id))
                     } else {
-                        Projection::ProjectOnly
-                    },
-                    None,
-                ),
+                        result
+                    }
+                }
                 None if observer.reassemble => {
-                    self.run_component_assembler(observer.id, observer.type_id)
+                    self.run_built_assembler(observer.id, observer.type_id)
                 }
                 None => Ok(()),
             };

@@ -1079,4 +1079,125 @@ mod stack_preset_tests {
         assert_eq!(span.length, '😀'.len_utf8());
         assert_eq!(span.message, "emoji");
     }
+
+    #[test]
+    fn checkbox_caps_corner_radius_for_rounded_square_look_under_large_radius_sm() {
+        let mut context = crate::AppContext::new();
+        let document = DocumentId::new(1).unwrap();
+        let theme = nana_ui_core::ThemeDefinition::NANA_DARK
+            .with_metrics(nana_ui_core::ThemeMetrics {
+                radius_sm: 8.0,
+                ..nana_ui_core::UI_METRICS
+            })
+            .compile()
+            .unwrap();
+        context.set_theme_tokens(Arc::new(theme)).unwrap();
+        let cb = context
+            .create_component(document, Checkbox::new("Allow", true))
+            .unwrap();
+        context
+            .layout_document(document, crate::LayoutViewport::new(200.0, 80.0))
+            .unwrap();
+        let paint = context.world().widget_paint(cb.stable_id()).unwrap();
+        let radius = match &paint.ops.iter().find(|op| op.slot == 3).unwrap().op {
+            crate::WidgetPaintOp::Quad(quad) => quad.corner_radius[0],
+            other => panic!("expected quad for checkbox indicator, got {other:?}"),
+        };
+        assert!(
+            radius <= 4.5,
+            "checkbox indicator must stay a rounded square rather than a circle (got {radius})"
+        );
+    }
+
+    #[test]
+    fn borderless_button_variants_omit_disabled_border() {
+        let mut context = crate::AppContext::new();
+        let document = DocumentId::new(1).unwrap();
+        let mut def = nana_ui_core::ThemeDefinition::NANA_DARK;
+        def.components.button = def
+            .components
+            .button
+            .with(
+                nana_ui_core::ButtonKind::Subtle,
+                nana_ui_core::ButtonVariantDraft {
+                    foreground: Some(nana_ui_core::SemanticColorRole::Text),
+                    background: Some(Some(nana_ui_core::SemanticColorRole::Selected)),
+                    border: Some(None),
+                    hovered_background: Some(nana_ui_core::SemanticColorRole::SelectedHover),
+                    pressed_background: Some(nana_ui_core::SemanticColorRole::SelectedPressed),
+                },
+            )
+            .with(
+                nana_ui_core::ButtonKind::Danger,
+                nana_ui_core::ButtonVariantDraft {
+                    foreground: Some(nana_ui_core::SemanticColorRole::AccentText),
+                    background: Some(Some(nana_ui_core::SemanticColorRole::Danger)),
+                    border: Some(Some(nana_ui_core::SemanticColorRole::Danger)),
+                    hovered_background: Some(nana_ui_core::SemanticColorRole::Danger),
+                    pressed_background: Some(nana_ui_core::SemanticColorRole::Danger),
+                },
+            );
+        let theme = def
+            .with_id(nana_ui_core::ThemeId::new("test.borderless"))
+            .bump()
+            .compile()
+            .unwrap();
+        context.set_theme_tokens(Arc::new(theme)).unwrap();
+
+        let primary = context
+            .create_component(
+                document,
+                Button::new("Save")
+                    .kind(nana_ui_core::ButtonKind::Primary)
+                    .disabled(true),
+            )
+            .unwrap();
+        let subtle = context
+            .create_component(
+                document,
+                Button::new("Export")
+                    .kind(nana_ui_core::ButtonKind::Subtle)
+                    .disabled(true),
+            )
+            .unwrap();
+        let bordered = context
+            .create_component(
+                document,
+                Button::new("Delete")
+                    .kind(nana_ui_core::ButtonKind::Danger)
+                    .disabled(true),
+            )
+            .unwrap();
+
+        assert_eq!(
+            context
+                .world()
+                .node_style(primary.stable_id())
+                .unwrap()
+                .interaction
+                .disabled
+                .border,
+            None
+        );
+        assert_eq!(
+            context
+                .world()
+                .node_style(subtle.stable_id())
+                .unwrap()
+                .interaction
+                .disabled
+                .border,
+            None
+        );
+        assert!(
+            context
+                .world()
+                .node_style(bordered.stable_id())
+                .unwrap()
+                .interaction
+                .disabled
+                .border
+                .is_some()
+        );
+    }
 }

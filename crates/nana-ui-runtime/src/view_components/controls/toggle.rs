@@ -368,6 +368,7 @@ impl crate::WidgetVisual for CheckboxVisual {
             node_text_bounds: Some(label_bounds),
             ..crate::WidgetPaintOutput::new()
         };
+        let box_radius = ctx.chrome_radii.sm.min((extent * 0.28).round());
         out.push(
             3,
             crate::WidgetPaintOp::Quad(crate::WidgetQuad {
@@ -379,7 +380,7 @@ impl crate::WidgetVisual for CheckboxVisual {
                     .border_color
                     .map(|color| (color, ctx.theme.border().hairline)),
                 border_paint: ctx.style.paint_colors.border,
-                corner_radius: [ctx.chrome_radii.sm; 4],
+                corner_radius: [box_radius; 4],
                 ..crate::WidgetQuad::default()
             }),
         );

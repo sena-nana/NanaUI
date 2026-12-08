@@ -7,7 +7,7 @@ mod model;
 
 pub(crate) use assemble::DOCK_CAPABILITIES;
 pub use commands::{DockCommand, DockCommandOutcome, DockItemLimits};
-pub use component::{Dock, DockPanel};
+pub use component::{Dock, DockEvent, DockPanel};
 pub use model::{
     DOCK_DIVIDER_HIT_SIZE, DOCK_SPLIT_KEYBOARD_STEP, DockAxis, DockBoundsPersist, DockDropZone,
     DockFloatingSurface, DockNode, DockSurfaceSpec, DockWorkspace, DockWorkspaceEvent,

@@ -8633,6 +8633,7 @@ pub(super) fn open_menu_overlay_visual() -> crate::MenuSurfaceVisual {
         open: true,
         trigger: Some(Arc::from("Open")),
         trigger_icon: None,
+        trigger_trailing_icon: None,
         trigger_image: None,
         gap: 0.0,
         overlay: Some(crate::TriggeredMenuOverlay {

@@ -66,7 +66,10 @@ pub struct Popover {
     pub trigger: Arc<str>,
     /// Spoken name when [`Self::trigger`] is too short. Empty keeps the trigger.
     pub accessible_name: Arc<str>,
+    /// Leading glyph before the trigger label (centered when unlabelled).
     pub trigger_icon: Option<Icon>,
+    /// Trailing glyph after [`Self::trigger`] on a labelled trigger (for example `Icon::ChevronDown`).
+    pub trigger_trailing_icon: Option<Icon>,
     /// A child that draws the trigger. It stays shown while the surface is
     /// closed and is not one of the surface's items; it is display only (the
     /// press goes to the popover), so it holds no control of its own.
@@ -135,6 +138,7 @@ impl Popover {
             trigger: Arc::from(""),
             accessible_name: Arc::from(""),
             trigger_icon: None,
+            trigger_trailing_icon: None,
             trigger_content: None,
             open: false,
             placement: PopoverPlacement::Bottom,
@@ -280,6 +284,29 @@ impl Popover {
         self.trigger_kind = Some(kind);
         self.trigger_labelled = true;
         self.compact_trigger = true;
+        self
+    }
+
+    /// Picker trigger: optional leading icon, `label`, and a trailing
+    /// `Icon::ChevronDown` in a compact button painted as `kind`.
+    pub fn trigger_picker(
+        mut self,
+        leading_icon: Option<Icon>,
+        label: impl Into<Arc<str>>,
+        kind: nana_ui_core::ButtonKind,
+    ) -> Self {
+        self.trigger = label.into();
+        self.trigger_icon = leading_icon;
+        self.trigger_trailing_icon = Some(Icon::ChevronDown);
+        self.trigger_kind = Some(kind);
+        self.trigger_labelled = true;
+        self.compact_trigger = true;
+        self
+    }
+
+    /// Trailing glyph drawn after [`Self::trigger`] on a labelled trigger.
+    pub fn trigger_trailing_icon(mut self, icon: Option<Icon>) -> Self {
+        self.trigger_trailing_icon = icon;
         self
     }
 
@@ -438,6 +465,7 @@ impl crate::ComponentView for Popover {
             TriggerTool {
                 kind: self.trigger_kind,
                 labelled: self.trigger_labelled,
+                trailing_icon: self.trigger_trailing_icon,
             },
             false,
             self.overlay_mount,
@@ -509,6 +537,11 @@ impl ActionMenu {
         self
     }
 
+    pub fn alignment(mut self, alignment: PopoverAlignment) -> Self {
+        self.popover = self.popover.alignment(alignment);
+        self
+    }
+
     pub fn width(mut self, width: f32) -> Self {
         self.popover = self.popover.width(width);
         self
@@ -545,6 +578,26 @@ impl ActionMenu {
         kind: nana_ui_core::ButtonKind,
     ) -> Self {
         self.popover = self.popover.trigger_tool(icon, label, kind);
+        self
+    }
+
+    /// Compact picker trigger: optional leading icon, `label`, and trailing
+    /// `Icon::ChevronDown`, painted as [`nana_ui_core::ButtonKind::Menu`]
+    /// by default (use [`Self::trigger_kind`] to override).
+    pub fn picker_trigger(
+        mut self,
+        leading_icon: Option<Icon>,
+        label: impl Into<Arc<str>>,
+    ) -> Self {
+        self.popover =
+            self.popover
+                .trigger_picker(leading_icon, label, nana_ui_core::ButtonKind::Menu);
+        self
+    }
+
+    /// Trailing glyph drawn after the label on a labelled trigger.
+    pub fn trigger_trailing_icon(mut self, icon: Option<Icon>) -> Self {
+        self.popover = self.popover.trigger_trailing_icon(icon);
         self
     }
 
@@ -639,6 +692,7 @@ impl crate::ComponentView for ActionMenu {
             TriggerTool {
                 kind: self.popover.trigger_kind,
                 labelled: self.popover.trigger_labelled,
+                trailing_icon: self.popover.trigger_trailing_icon,
             },
             self.disabled,
             self.popover.overlay_mount,
@@ -655,6 +709,7 @@ impl crate::ComponentView for ActionMenu {
 pub(crate) struct TriggerTool {
     pub(crate) kind: Option<nana_ui_core::ButtonKind>,
     pub(crate) labelled: bool,
+    pub(crate) trailing_icon: Option<Icon>,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -693,10 +748,12 @@ pub(crate) fn project_menu_surface(
     if world.overlay_mount(id) != desired_mount {
         mutations.set_overlay_mount(id, desired_mount);
     }
-    let labelled = tool.labelled
-        && trigger_icon.is_some()
-        && trigger_content.is_none()
-        && trigger.as_deref().is_some_and(|label| !label.is_empty());
+    let has_label =
+        trigger_content.is_none() && trigger.as_deref().is_some_and(|label| !label.is_empty());
+    let has_leading = trigger_icon.is_some() && tool.labelled && has_label;
+    let has_trailing = tool.trailing_icon.is_some() && has_label;
+    let labelled = has_leading || has_trailing;
+    let trigger_trailing_icon = tool.trailing_icon.filter(|_| has_trailing);
     // A labelled tool's glyph is an icon tool's, at the medium step, unless
     // set: at the small step its strokes read paler than the label.
     let node_theme = world.node_theme(id);
@@ -716,6 +773,7 @@ pub(crate) fn project_menu_surface(
             // The label is the accessible name only while content draws it.
             trigger: trigger.clone().filter(|_| trigger_content.is_none()),
             trigger_icon,
+            trigger_trailing_icon,
             trigger_image: None,
             gap,
             overlay: has_trigger.then_some(TriggeredMenuOverlay {
@@ -725,7 +783,8 @@ pub(crate) fn project_menu_surface(
                 padding,
                 gap,
                 trigger_content,
-                trigger_icon_size: trigger_icon_size.filter(|_| trigger_icon.is_some()),
+                trigger_icon_size: trigger_icon_size
+                    .filter(|_| trigger_icon.is_some() || trigger_trailing_icon.is_some()),
                 trigger_label_gap: labelled_gap,
                 overlay_mount,
                 hover_bridge,
@@ -771,19 +830,23 @@ pub(crate) fn project_menu_surface(
             padding,
         )
     };
-    let style = if let (true, Some(gap), Some(glyph)) =
-        (compact_trigger, labelled_gap, trigger_icon_size)
-    {
-        // The label is measured as text; the glyph and its gap ride in the
-        // leading inset.
-        let mut style = crate::view_components::tool_box(trigger_button_style());
+    let style = if let (Some(gap), Some(glyph)) = (labelled_gap, trigger_icon_size) {
+        // The label is measured as text; leading/trailing glyphs and their gaps
+        // ride inside the horizontal insets.
+        let mut style = if compact_trigger {
+            crate::view_components::tool_box(trigger_button_style())
+        } else {
+            style
+        };
         let inset = node_theme.metrics().small_control_padding_x();
         let layout = Arc::make_mut(&mut style.layout);
-        layout.padding_left = Some(LengthSpec::Px(inset + glyph + gap));
-        layout.padding_right = Some(LengthSpec::Px(inset));
+        layout.padding_left = Some(LengthSpec::Px(
+            inset + if has_leading { glyph + gap } else { 0.0 },
+        ));
+        layout.padding_right = Some(LengthSpec::Px(
+            inset + if has_trailing { glyph + gap } else { 0.0 },
+        ));
         style.control_padding_x = None;
-        style
-    } else if labelled {
         style
     } else if compact_trigger && trigger_icon.is_some() && trigger_content.is_none() {
         crate::view_components::compact_icon_style(style)
@@ -1118,6 +1181,7 @@ pub(crate) fn project_anchored_menu(
             open,
             trigger: None,
             trigger_icon: None,
+            trigger_trailing_icon: None,
             trigger_image: None,
             gap: 0.0,
             overlay: None,
@@ -1158,7 +1222,10 @@ pub struct MenuSurfaceVisual {
     pub kind: MenuSurfaceKind,
     pub open: bool,
     pub trigger: Option<Arc<str>>,
+    /// Leading glyph before the trigger label (centered when unlabelled).
     pub trigger_icon: Option<Icon>,
+    /// Trailing glyph after [`Self::trigger`] on a labelled trigger (for example `Icon::ChevronDown`).
+    pub trigger_trailing_icon: Option<Icon>,
     /// Host-texture trigger (hover-card avatar). Painted by the node's own
     /// custom render slot; the label never becomes a text region.
     pub trigger_image: Option<Arc<str>>,
@@ -1176,6 +1243,7 @@ pub struct MenuSurfaceVisual {
 pub struct MenuSurfaceGeometry {
     pub trigger: Option<ComponentTextRegion>,
     pub trigger_icon: Option<(Icon, LayoutBox)>,
+    pub trigger_trailing_icon: Option<(Icon, LayoutBox)>,
     /// Image trigger (hover-card avatar): the chrome is circular and the
     /// texture rides the node's own custom render slot.
     pub trigger_image: Option<Arc<str>>,
@@ -1200,6 +1268,7 @@ impl MenuSurfaceVisual {
     pub(crate) fn has_trigger(&self) -> bool {
         self.trigger.is_some()
             || self.trigger_icon.is_some()
+            || self.trigger_trailing_icon.is_some()
             || self.trigger_image.is_some()
             || self.overlay.is_some_and(|o| o.trigger_content.is_some())
     }
@@ -1243,6 +1312,7 @@ impl MenuSurfaceVisual {
             bounds,
             self.trigger.as_ref(),
             self.trigger_icon,
+            self.trigger_trailing_icon,
             self.trigger_image.as_ref(),
             trigger_content.is_some(),
             self.overlay
@@ -1352,10 +1422,10 @@ impl WidgetVisual for MenuSurfaceVisual {
         _own_frame: bool,
     ) -> Option<crate::layout_engine::parts::ContentParts> {
         use crate::layout_engine::parts::{NO_CONTENT_PARTS, content_parts};
-        if let (Some(_), Some(gap)) = (
-            self.trigger_icon,
-            self.overlay.and_then(|overlay| overlay.trigger_label_gap),
-        ) {
+        if let Some(gap) = self.overlay.and_then(|overlay| overlay.trigger_label_gap)
+            && self.trigger.as_ref().is_some_and(|label| !label.is_empty())
+            && (self.trigger_icon.is_some() || self.trigger_trailing_icon.is_some())
+        {
             let padding = world.used_layout_padding(id);
             let extent = self
                 .overlay
@@ -1363,24 +1433,38 @@ impl WidgetVisual for MenuSurfaceVisual {
                 .unwrap_or(TRIGGER_ICON_SIZE)
                 .min(bounds.height);
             let lane = bounds.x + padding.left;
+            let text_w = (bounds.width - padding.left - padding.right).max(0.0);
             return Some(content_parts([
-                Some(crate::LayoutPart::new(
-                    crate::LayoutPartKind::LeadingContent,
-                    LayoutBox {
-                        x: lane - gap - extent,
-                        y: bounds.y + (bounds.height - extent) / 2.0,
-                        width: extent,
-                        height: extent,
-                    },
-                )),
+                self.trigger_icon.map(|_| {
+                    crate::LayoutPart::new(
+                        crate::LayoutPartKind::LeadingContent,
+                        LayoutBox {
+                            x: lane - gap - extent,
+                            y: bounds.y + (bounds.height - extent) / 2.0,
+                            width: extent,
+                            height: extent,
+                        },
+                    )
+                }),
                 Some(crate::LayoutPart::new(
                     crate::LayoutPartKind::TextContent,
                     LayoutBox {
                         x: lane,
-                        width: (bounds.width - padding.left - padding.right).max(0.0),
+                        width: text_w,
                         ..bounds
                     },
                 )),
+                self.trigger_trailing_icon.map(|_| {
+                    crate::LayoutPart::new(
+                        crate::LayoutPartKind::TrailingContent,
+                        LayoutBox {
+                            x: lane + text_w + gap,
+                            y: bounds.y + (bounds.height - extent) / 2.0,
+                            width: extent,
+                            height: extent,
+                        },
+                    )
+                }),
             ]));
         }
         if self.trigger_icon.is_some() {
@@ -1564,8 +1648,31 @@ impl MenuSurfaceVisual {
                     font_weight: trigger.font_weight,
                     horizontal_alignment: TextHorizontalAlignment::Start,
                     vertical_alignment: TextVerticalAlignment::Center,
-                    ellipsis: false,
+                    ellipsis: geometry.trigger_trailing_icon.is_some(),
                     ..WidgetText::default()
+                }),
+            );
+        }
+        if let Some((icon, icon_bounds)) = geometry.trigger_trailing_icon {
+            let (color, paint_color) = if let Some(ref label) = geometry.trigger {
+                let fallback = label.color.or(style.color);
+                let paint = style
+                    .paint_colors
+                    .color
+                    .filter(|paint| label.color.is_none_or(|c| c == paint.to_srgb()));
+                (fallback, paint)
+            } else {
+                let muted = style_model.color(SemanticColorRole::Muted).as_rgba_array();
+                (Some(muted), matching_text_paint(muted))
+            };
+            out.push(
+                4,
+                WidgetPaintOp::Icon(WidgetIcon {
+                    bounds: icon_bounds,
+                    glyph: WidgetGlyph::Icon(icon),
+                    color,
+                    paint_color,
+                    align_to_adjacent_text: true,
                 }),
             );
         }
@@ -1705,6 +1812,7 @@ pub(crate) fn menu_surface_geometry(
     bounds: LayoutBox,
     trigger: Option<&Arc<str>>,
     trigger_icon: Option<Icon>,
+    trigger_trailing_icon: Option<Icon>,
     trigger_image: Option<&Arc<str>>,
     trigger_content: bool,
     trigger_labelled: bool,
@@ -1718,8 +1826,11 @@ pub(crate) fn menu_surface_geometry(
     use crate::layout_engine::parts::part_bounds;
     let palette = &style_model.palette;
     let menu = theme.recipes().menu();
-    let has_trigger =
-        trigger.is_some() || trigger_icon.is_some() || trigger_image.is_some() || trigger_content;
+    let has_trigger = trigger.is_some()
+        || trigger_icon.is_some()
+        || trigger_trailing_icon.is_some()
+        || trigger_image.is_some()
+        || trigger_content;
     let trigger_h = if has_trigger { bounds.height } else { 0.0 };
     // In icon and image modes the trigger text is only the accessible name, so
     // no text region is emitted and the chrome owns the visuals.
@@ -1745,6 +1856,8 @@ pub(crate) fn menu_surface_geometry(
                 font_weight: None,
             }),
         trigger_icon: trigger_icon.zip(part_bounds(parts, LayoutPartKind::LeadingContent)),
+        trigger_trailing_icon: trigger_trailing_icon
+            .zip(part_bounds(parts, LayoutPartKind::TrailingContent)),
         trigger_image: trigger_image.cloned(),
         // Hover and press already resolved into the computed style, so the
         // trigger reads its chrome from there rather than the raw palette.
@@ -2385,6 +2498,7 @@ mod tests {
                 open: false,
                 trigger: Some(Arc::from("Actions")),
                 trigger_icon: None,
+                trigger_trailing_icon: None,
                 trigger_image: None,
                 gap: 0.0,
                 overlay: None,
@@ -2558,6 +2672,7 @@ mod tests {
                 open: false,
                 trigger: None,
                 trigger_icon: Some(Icon::Add),
+                trigger_trailing_icon: None,
                 trigger_image: None,
                 gap: 0.0,
                 overlay: None,
@@ -2663,6 +2778,7 @@ mod tests {
                 open: false,
                 trigger: None,
                 trigger_icon: Some(Icon::Add),
+                trigger_trailing_icon: None,
                 trigger_image: None,
                 gap: 0.0,
                 overlay: None,
@@ -2728,6 +2844,7 @@ mod tests {
                     open: false,
                     trigger: None,
                     trigger_icon: Some(Icon::Add),
+                    trigger_trailing_icon: None,
                     trigger_image: None,
                     gap: 0.0,
                     overlay: Some(crate::TriggeredMenuOverlay {
@@ -3138,6 +3255,7 @@ mod tests {
                 open: false,
                 trigger: Some(Arc::from("Actions")),
                 trigger_icon: None,
+                trigger_trailing_icon: None,
                 trigger_image: None,
                 gap: 0.0,
                 overlay: None,
@@ -3837,5 +3955,59 @@ mod tests {
             (mid_surface.y - (trig_box.y + trig_box.height + 6.0)).abs() <= 0.01,
             "unclamped popover must preserve exact gap below trigger: surface={mid_surface:?} trig={trig_box:?}"
         );
+    }
+
+    #[test]
+    fn picker_trigger_places_leading_label_and_trailing_chevron_inside_bounds() {
+        let mut context = AppContext::new();
+        let root = context
+            .create_component(document(), crate::Stack::row(8.0))
+            .unwrap();
+        let with_icon = context
+            .create_detached_component(
+                document(),
+                ActionMenu::new().picker_trigger(Some(Icon::Search), "Claude Sonnet"),
+            )
+            .unwrap();
+        let without_icon = context
+            .create_detached_component(document(), ActionMenu::new().picker_trigger(None, "默认"))
+            .unwrap();
+        context.append_child(root, with_icon).unwrap();
+        context.append_child(root, without_icon).unwrap();
+        context
+            .layout_document(document(), LayoutViewport::new(400.0, 200.0))
+            .unwrap();
+
+        let trig_a = context
+            .world()
+            .canonical_layout_box(with_icon.stable_id())
+            .unwrap();
+        let geom_a = context
+            .world()
+            .menu_surface_geometry(with_icon.stable_id())
+            .expect("with_icon geometry");
+        let (_, lead_a) = geom_a.trigger_icon.expect("leading icon");
+        let label_a = geom_a.trigger.expect("label");
+        let (trail_icon_a, trail_a) = geom_a.trigger_trailing_icon.expect("trailing icon");
+        assert_eq!(trail_icon_a, Icon::ChevronDown);
+        assert!(lead_a.x >= trig_a.x);
+        assert!(lead_a.x + lead_a.width < label_a.bounds.x);
+        assert!(label_a.bounds.x + label_a.bounds.width < trail_a.x);
+        assert!(trail_a.x + trail_a.width <= trig_a.x + trig_a.width + 0.5);
+
+        let trig_b = context
+            .world()
+            .canonical_layout_box(without_icon.stable_id())
+            .unwrap();
+        let geom_b = context
+            .world()
+            .menu_surface_geometry(without_icon.stable_id())
+            .expect("without_icon geometry");
+        assert!(geom_b.trigger_icon.is_none());
+        let label_b = geom_b.trigger.expect("label_b");
+        let (_, trail_b) = geom_b.trigger_trailing_icon.expect("trailing_b");
+        assert!(label_b.bounds.x >= trig_b.x);
+        assert!(label_b.bounds.x + label_b.bounds.width < trail_b.x);
+        assert!(trail_b.x + trail_b.width <= trig_b.x + trig_b.width + 0.5);
     }
 }

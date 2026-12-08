@@ -41,6 +41,7 @@ pub struct SettingsSidebarAssembly {
     pub back_row: Option<StableNodeId>,
     pub back_icon: Option<StableNodeId>,
     pub body: Option<StableNodeId>,
+    pub group_headers: HashMap<String, StableNodeId>,
     pub tab_rows: HashMap<SettingsTabId, StableNodeId>,
     pub tab_leadings: HashMap<SettingsTabId, StableNodeId>,
 }
@@ -108,6 +109,8 @@ pub struct SettingsPage {
     /// Insets of the internal scrolling body; None uses the standard page frame.
     pub content_padding: Option<PaddingSpec>,
     pub content_gap: Option<f32>,
+    /// Optional reading measure limit (centered inside the scroll area).
+    pub content_max_width: Option<f32>,
     /// Font size of the page title; `None` is the settings title size.
     pub title_size: Option<f32>,
     /// Font weight of the page title; `None` is semibold.
@@ -131,6 +134,7 @@ impl SettingsPage {
             content: None,
             content_padding: None,
             content_gap: None,
+            content_max_width: None,
             title_size: None,
             title_weight: None,
             assembly: None,
@@ -162,6 +166,12 @@ impl SettingsPage {
 
     pub fn content_gap(mut self, gap: f32) -> Self {
         self.content_gap = Some(gap.max(0.0));
+        self
+    }
+
+    /// Limit the scrolling content column to `width` px and center it horizontally.
+    pub fn content_max_width(mut self, width: f32) -> Self {
+        self.content_max_width = (width.is_finite() && width > 0.0).then_some(width.max(1.0));
         self
     }
 
@@ -292,6 +302,7 @@ impl ComponentView for SettingsSidebarLeading {
 struct SettingsPageBody {
     padding: Option<PaddingSpec>,
     gap: Option<f32>,
+    max_width: Option<f32>,
 }
 
 impl SettingsPageBody {
@@ -301,6 +312,11 @@ impl SettingsPageBody {
         layout.direction = Some(FlexDirection::Column);
         layout.align_items = AlignSpec::Stretch;
         layout.width = Some(LengthSpec::Fill);
+        if let Some(max_width) = self.max_width {
+            layout.max_width = Some(LengthSpec::Px(max_width));
+            layout.margin_left = Some(LengthSpec::Auto);
+            layout.margin_right = Some(LengthSpec::Auto);
+        }
         layout.gap = Some(LengthSpec::Px(self.gap.unwrap_or(SETTINGS_PAGE_GAP)));
         if self.gap.is_none() {
             layout.theme.gap = Some(crate::theme_intent::space(nana_ui_core::SpacingStep::Xxxl));
@@ -509,7 +525,32 @@ impl AppContext {
         };
 
         let mut tab_children = Vec::new();
+        let mut last_group: Option<&str> = None;
         for tab in model.tabs() {
+            if let Some(group) = tab.group_value()
+                && last_group != Some(group)
+            {
+                let mut header_slot = assembly.group_headers.get(group).copied();
+                let mut header = styled_text(
+                    group,
+                    SemanticColorRole::Muted,
+                    nana_ui_core::TypeRole::Meta,
+                    nana_ui_core::TextWeight::Semibold,
+                );
+                {
+                    let layout = Arc::make_mut(&mut header.style.layout);
+                    layout.padding_left = Some(LengthSpec::Px(nana_ui_core::space::SM));
+                    layout.padding_bottom = Some(LengthSpec::Px(nana_ui_core::space::XXS));
+                    if !tab_children.is_empty() {
+                        layout.margin_top = Some(LengthSpec::Px(nana_ui_core::space::MD));
+                    }
+                }
+                let header_entity = sync_text(self, document, &mut header_slot, header)?;
+                let header_id = header_entity.stable_id();
+                assembly.group_headers.insert(group.to_owned(), header_id);
+                tab_children.push(header_id);
+                last_group = Some(group);
+            }
             let selected = state.active_tab() == tab.id();
             let row_state = if selected {
                 SidebarRowState::Active
@@ -563,14 +604,15 @@ impl AppContext {
         page: Entity<SettingsPage>,
     ) -> Result<bool, FrameworkError> {
         let document = document_of(self, page.stable_id())?;
-        let (model, state, content, padding, gap, title_font, mut assembly) =
-            self.read(page, |page| {
+        let (model, state, content, padding, gap, max_width, title_font, mut assembly) = self
+            .read(page, |page| {
                 (
                     page.model.clone(),
                     page.state.clone(),
                     page.content,
                     page.content_padding,
                     page.content_gap,
+                    page.content_max_width,
                     (page.title_size, page.title_weight),
                     page.assembly.clone().unwrap_or_default(),
                 )
@@ -596,7 +638,11 @@ impl AppContext {
             return reconcile_children(self, page, &ordered);
         }
 
-        let body_style = SettingsPageBody { padding, gap };
+        let body_style = SettingsPageBody {
+            padding,
+            gap,
+            max_width,
+        };
         let body = if let Some(id) = assembly.body {
             let entity = Entity::<SettingsPageBody>::from_stable_id(id);
             self.update_component(entity, |body, _| *body = body_style)?;

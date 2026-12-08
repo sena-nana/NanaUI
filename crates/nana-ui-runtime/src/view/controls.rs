@@ -1293,6 +1293,10 @@ menu_fields! {
         "What a screen reader says for the trigger when its text is ambiguous.",
         |target, value| target.popover.accessible_name = value,
         |menu| menu.popover.accessible_name;
+    leading_icon: Option<Icon>,
+        "Optional leading glyph beside the trigger's label.",
+        |target, value| target.popover.trigger_icon = value,
+        |menu| menu.popover.trigger_icon;
     open: bool,
         "Whether the menu is open; it also opens and closes itself.",
         |target, value| target.popover.open = value,
@@ -1413,6 +1417,8 @@ pub mod fields {
         pub struct label;
         /// The trigger's spoken name.
         pub struct accessible_name;
+        /// Optional leading glyph beside the trigger's label.
+        pub struct leading_icon;
         /// Whether the menu is open.
         pub struct open;
         /// Where the floating menu surface mounts visually.

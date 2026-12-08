@@ -974,6 +974,7 @@ fn a_menu_surface_paints_the_radius_it_was_handed_not_the_constant() {
             kind: nana_ui_runtime::scene_contract::MenuSurfaceKind::ContextMenu,
             trigger: None,
             trigger_icon: None,
+            trigger_trailing_icon: None,
             gap: 0.0,
             overlay: None,
             query: None,
@@ -985,6 +986,7 @@ fn a_menu_surface_paints_the_radius_it_was_handed_not_the_constant() {
             trigger_surface: None,
             trigger: None,
             trigger_icon: None,
+            trigger_trailing_icon: None,
             surface,
             search: None,
             search_field: None,
@@ -1060,6 +1062,7 @@ fn a_menu_trigger_paints_the_corners_its_style_resolved_to() {
             kind: nana_ui_runtime::scene_contract::MenuSurfaceKind::Popover,
             trigger: None,
             trigger_icon: Some(nana_ui_core::Icon::Add),
+            trigger_trailing_icon: None,
             gap: 0.0,
             overlay: None,
             query: None,
@@ -1075,6 +1078,7 @@ fn a_menu_trigger_paints_the_corners_its_style_resolved_to() {
             }),
             trigger: None,
             trigger_icon: None,
+            trigger_trailing_icon: None,
             surface: LayoutBox::default(),
             search: None,
             search_field: None,
@@ -1139,6 +1143,7 @@ fn menu_surface_paints_row_icon_and_iconless_labels() {
         kind: nana_ui_runtime::scene_contract::MenuSurfaceKind::ContextMenu,
         trigger: None,
         trigger_icon: None,
+        trigger_trailing_icon: None,
         gap: 0.0,
         overlay: None,
         query: None,
@@ -1175,6 +1180,7 @@ fn menu_surface_paints_row_icon_and_iconless_labels() {
         trigger_surface: None,
         trigger: None,
         trigger_icon: None,
+        trigger_trailing_icon: None,
         surface: LayoutBox {
             x: 8.0,
             y: 12.0,
@@ -7626,6 +7632,7 @@ fn an_icon_trigger_paints_a_centered_glyph_instead_of_label_text() {
         kind: nana_ui_runtime::scene_contract::MenuSurfaceKind::ActionMenu,
         trigger: None,
         trigger_icon: Some(nana_ui_core::Icon::Add),
+        trigger_trailing_icon: None,
         gap: 0.0,
         overlay: None,
         query: None,
@@ -7654,6 +7661,7 @@ fn an_icon_trigger_paints_a_centered_glyph_instead_of_label_text() {
                 height: 13.0,
             },
         )),
+        trigger_trailing_icon: None,
         surface: LayoutBox {
             x: 0.0,
             y: 0.0,
@@ -11923,7 +11931,9 @@ fn retained_visibility_survives_many_smooth_scroll_frames_with_sibling_updates()
         width: 800.0,
         height: 600.0,
     };
-    let _ = scene.visible_operations(viewport).expect("initial visibility");
+    let _ = scene
+        .visible_operations(viewport)
+        .expect("initial visibility");
 
     let mut step = 0usize;
     for target in [800.0_f32, 1400.0, 2200.0, 1100.0, 400.0, 374.622] {
@@ -11955,7 +11965,9 @@ fn retained_visibility_survives_many_smooth_scroll_frames_with_sibling_updates()
         scene.has_visibility_index(),
         "scroll fast path must keep and translate the retained visibility index across many frames"
     );
-    let visible = scene.visible_operations(viewport).expect("visible operations");
+    let visible = scene
+        .visible_operations(viewport)
+        .expect("visible operations");
     assert!(
         !visible.is_empty(),
         "visible operations should remain populated after smooth scroll"
@@ -12035,7 +12047,9 @@ fn retained_visibility_built_at_large_scroll_offset_survives_scroll_back_near_ze
         width: 800.0,
         height: 600.0,
     };
-    let _ = scene.visible_operations(viewport).expect("initial visibility");
+    let _ = scene
+        .visible_operations(viewport)
+        .expect("initial visibility");
 
     scroller.scroll_offset.y = 57.322266;
     scrolled_sibling.source_style = NodeStyle {

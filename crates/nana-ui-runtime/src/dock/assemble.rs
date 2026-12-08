@@ -1,24 +1,37 @@
 use std::collections::HashSet;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
-use nana_ui_core::ControlSize;
+use nana_ui_core::{ControlSize, Icon, LengthSpec};
 
 use super::component::{
-    Dock, DockChrome, DockDropOverlay, DockHandle, DockHandleMark, DockItemDrag, DockItemFrame,
-    DockSplitFrame, DockSplitResize, DockTabsFrame, DockTitle, chrome_find, chrome_has_handle,
-    chrome_has_strip, chrome_has_title, collect_drop_leaves, drop_zone_at, point_near_box,
-    split_info_for_handle, strip_containing_item, strip_for_tabs, title_item_id,
+    CloseTarget, Dock, DockChrome, DockDropOverlay, DockEvent, DockHandle, DockHandleMark,
+    DockHeader, DockItemDrag, DockItemFrame, DockSplitFrame, DockSplitResize, DockTabsFrame,
+    DockTitle, chrome_find, chrome_has_handle, chrome_has_strip, chrome_has_title,
+    collect_drop_leaves, drop_zone_at, point_near_box, split_info_for_handle,
+    strip_containing_item, strip_for_tabs, title_item_id,
 };
 use super::model::{
     DEFAULT_FLOATING_HEIGHT, DEFAULT_FLOATING_WIDTH, DOCK_DIVIDER_HIT_SIZE, DockAxis, DockDropZone,
-    DockNode, DockWorkspaceEvent, activate_runtime_dock_tab, clamp_ratio, dock_nudge_split_ratio,
+    DockNode, DockWorkspaceEvent, clamp_ratio, dock_nudge_split_ratio,
     dock_split_ratio_from_pointer, effective_active, host_content_ids, reorder_dock_tab,
     set_split_ratio_for_first_ids, visible_branch,
 };
-use crate::tabs::{TabOption, Tabs};
+use crate::tabs::{TabOption, Tabs, TabsEvent};
+use crate::view_components::IconButton;
 use crate::{
-    AppContext, ComponentView, DocumentId, Entity, FrameworkError, MutationQueue, StableNodeId,
+    Activate, AppContext, ComponentView, DocumentId, Entity, FrameworkError, MutationQueue,
+    StableNodeId,
 };
+
+struct DockAssembleConfig<'a> {
+    locked: bool,
+    hide_primary_title: bool,
+    closable: bool,
+    card_panes: bool,
+    primary: Option<&'a str>,
+    titles: &'a [(Arc<str>, Arc<str>)],
+    hosts: &'a HashSet<StableNodeId>,
+}
 
 impl AppContext {
     /// Mount retained chrome for `dock`. Host content slots are reparented, not recreated.
@@ -52,7 +65,17 @@ impl AppContext {
             dock.root.clamp_ratios();
         })?;
         let old = self.take_assembled_slot::<DockChrome>(dock.stable_id());
-        let (visible, drop_target, locked, titles, hosts) = self.read(dock, |dock| {
+        let (
+            visible,
+            drop_target,
+            locked,
+            hide_primary_title,
+            closable,
+            card_panes,
+            primary,
+            titles,
+            hosts,
+        ) = self.read(dock, |dock| {
             let visible = visible_branch(&dock.root, &dock.hidden)
                 .map(|node| node.into_owned())
                 .unwrap_or_else(|| dock.root.clone());
@@ -60,6 +83,10 @@ impl AppContext {
                 visible,
                 dock.drop_target.clone(),
                 dock.locked,
+                dock.hide_primary_title,
+                dock.closable,
+                dock.card_panes,
+                dock.primary.clone(),
                 dock.titles.clone(),
                 host_content_ids(&dock.root),
             )
@@ -67,6 +94,15 @@ impl AppContext {
         if let Some(old) = old.as_ref() {
             park_hosts(self, old, &hosts)?;
         }
+        let cfg = DockAssembleConfig {
+            locked,
+            hide_primary_title,
+            closable,
+            card_panes,
+            primary: primary.as_deref(),
+            titles: &titles,
+            hosts: &hosts,
+        };
         let chrome = assemble_branch(
             self,
             document,
@@ -74,15 +110,31 @@ impl AppContext {
             &visible,
             old,
             &drop_target,
-            locked,
-            &titles,
-            &hosts,
+            &cfg,
             true,
+            None,
         )?;
         let children = branch_children(&chrome, &visible);
         self.set_assembled_slot(dock.stable_id(), chrome);
         self.reproject_component(dock)?;
         reconcile_children(self, dock, &children)
+    }
+
+    /// Return `(item_id, close_button_node_id)` for every mounted close button in `dock`.
+    pub fn dock_close_buttons(&self, dock: Entity<Dock>) -> Vec<(Arc<str>, StableNodeId)> {
+        let Some(chrome) = self.assembled_slot::<DockChrome>(dock.stable_id()) else {
+            return Vec::new();
+        };
+        let Ok(visible) = self.read(dock, |dock| {
+            visible_branch(&dock.root, &dock.hidden)
+                .map(|node| node.into_owned())
+                .unwrap_or_else(|| dock.root.clone())
+        }) else {
+            return Vec::new();
+        };
+        let mut out = Vec::new();
+        collect_close_buttons(chrome, &visible, &mut out);
+        out
     }
 
     /// Float `id` off `dock` and rebuild that surface. The host opens the window.
@@ -203,14 +255,17 @@ impl AppContext {
                 }
                 current = self.world().parent_id(id);
             }
+            return None;
         }
         self.unlocked_dock_chrome_find(document, |chrome| {
             chrome_find(chrome, &mut |node| match node {
-                DockChrome::Tabs { strip, .. } => self
-                    .world()
-                    .component_layout_box(*strip)
-                    .is_some_and(|bounds| bounds.contains(x, y))
-                    .then_some(*strip),
+                DockChrome::Tabs { strip, .. } => (!self
+                    .covered_by_blocking_overlay(document, *strip)
+                    && self
+                        .world()
+                        .component_layout_box(*strip)
+                        .is_some_and(|bounds| bounds.contains(x, y)))
+                .then_some(*strip),
                 _ => None,
             })
         })
@@ -347,6 +402,8 @@ impl AppContext {
                     &session.first_ids,
                     session.start_ratio,
                 );
+            } else {
+                cx.emit(DockEvent::LayoutChanged);
             }
             cx.mutations().release_pointer(pointer_id, handle);
             true
@@ -385,8 +442,12 @@ impl AppContext {
             return Ok(false);
         }
         let next = dock_nudge_split_ratio(ratio, direction);
-        let changed = self.update_component(dock, |dock, _| {
-            set_split_ratio_for_first_ids(&mut dock.root, &first_ids, next)
+        let changed = self.update_component(dock, |dock, cx| {
+            let changed = set_split_ratio_for_first_ids(&mut dock.root, &first_ids, next);
+            if changed {
+                cx.emit(DockEvent::LayoutChanged);
+            }
+            changed
         })?;
         if changed {
             self.assemble_dock(dock)?;
@@ -422,7 +483,9 @@ impl AppContext {
             return Ok(false);
         }
         let started = self.update_component(dock, |dock, cx| {
-            activate_runtime_dock_tab(&mut dock.root, id.as_ref());
+            if dock.activate(id.as_ref()) {
+                cx.emit(DockEvent::Activated(Arc::clone(&id)));
+            }
             dock.split_resize = None;
             dock.drop_target = None;
             dock.item_drag = Some(DockItemDrag { id, reorder: None });
@@ -503,6 +566,7 @@ impl AppContext {
         };
         let drop_target = self.read(dock, |dock| dock.drop_target.clone())?;
         let locked = self.read(dock, |dock| dock.locked)?;
+        let allow_float = self.read(dock, |dock| dock.allow_float)?;
         let outside = self
             .world()
             .component_layout_box(dock.stable_id())
@@ -515,10 +579,14 @@ impl AppContext {
                 return;
             }
             if let Some((target_id, before)) = reorder {
-                reorder_dock_tab(&mut dock.root, dragged.as_ref(), target_id.as_ref(), before);
+                if reorder_dock_tab(&mut dock.root, dragged.as_ref(), target_id.as_ref(), before) {
+                    cx.emit(DockEvent::LayoutChanged);
+                }
             } else if let Some((target_id, zone)) = drop_target {
-                dock.retarget(dragged.as_ref(), target_id.as_ref(), zone);
-            } else if outside {
+                if dock.retarget(dragged.as_ref(), target_id.as_ref(), zone) {
+                    cx.emit(DockEvent::LayoutChanged);
+                }
+            } else if outside && allow_float {
                 let _ = dock.float_item_at(
                     dragged.as_ref(),
                     x,
@@ -526,6 +594,7 @@ impl AppContext {
                     DEFAULT_FLOATING_WIDTH,
                     DEFAULT_FLOATING_HEIGHT,
                 );
+                cx.emit(DockEvent::LayoutChanged);
             }
         })?;
         self.assemble_dock(dock)?;
@@ -742,6 +811,75 @@ fn document_of(context: &AppContext, id: StableNodeId) -> Result<DocumentId, Fra
         .ok_or(FrameworkError::MissingView(id))
 }
 
+fn collect_close_buttons(
+    chrome: &DockChrome,
+    node: &DockNode,
+    output: &mut Vec<(Arc<str>, StableNodeId)>,
+) {
+    match (chrome, node) {
+        (
+            DockChrome::Item {
+                close: Some(close), ..
+            },
+            DockNode::Item { id, .. },
+        ) => {
+            output.push((Arc::clone(id), *close));
+        }
+        (
+            DockChrome::Tabs {
+                close: Some(close), ..
+            },
+            DockNode::Tabs { tabs, active, .. },
+        ) => {
+            output.push((effective_active(tabs, active), *close));
+        }
+        (
+            DockChrome::Split { first, second, .. },
+            DockNode::Split {
+                first: first_node,
+                second: second_node,
+                ..
+            },
+        ) => {
+            collect_close_buttons(first, first_node, output);
+            collect_close_buttons(second, second_node, output);
+        }
+        _ => {}
+    }
+}
+
+fn ensure_dock_close_button(
+    context: &mut AppContext,
+    document: DocumentId,
+    root_id: StableNodeId,
+    existing: Option<(StableNodeId, CloseTarget)>,
+    target_id: Arc<str>,
+) -> Result<(StableNodeId, CloseTarget), FrameworkError> {
+    if let Some((btn_id, target_slot)) = existing {
+        if let Ok(mut guard) = target_slot.0.lock() {
+            *guard = target_id;
+        }
+        return Ok((btn_id, target_slot));
+    }
+    let btn = context.create_detached_component(document, IconButton::tool(Icon::Close, "关闭"))?;
+    let target_slot = Arc::new(Mutex::new(target_id));
+    let observer_slot = Arc::clone(&target_slot);
+    let dock_entity = Entity::<Dock>::from_stable_id(root_id);
+    context.observe(btn, dock_entity, move |dock, _: &Activate, cx| {
+        let Ok(guard) = observer_slot.lock() else {
+            return;
+        };
+        let item_id = Arc::clone(&*guard);
+        drop(guard);
+        if dock.hide(item_id.as_ref()) {
+            cx.reassemble();
+            cx.emit(DockEvent::Hidden(item_id));
+        }
+    })?;
+    Ok((btn.stable_id(), CloseTarget(target_slot)))
+}
+
+#[allow(clippy::too_many_arguments)]
 fn assemble_branch(
     context: &mut AppContext,
     document: DocumentId,
@@ -749,10 +887,9 @@ fn assemble_branch(
     node: &DockNode,
     old: Option<DockChrome>,
     drop_target: &Option<(Arc<str>, DockDropZone)>,
-    locked: bool,
-    titles: &[(Arc<str>, Arc<str>)],
-    hosts: &HashSet<StableNodeId>,
+    cfg: &DockAssembleConfig<'_>,
     at_root: bool,
+    parent_axis: Option<DockAxis>,
 ) -> Result<DockChrome, FrameworkError> {
     match node {
         DockNode::Item { id, content } => assemble_item(
@@ -763,10 +900,9 @@ fn assemble_branch(
             *content,
             old,
             drop_zone_for(drop_target, std::slice::from_ref(id)),
-            locked,
-            titles,
-            hosts,
+            cfg,
             at_root,
+            parent_axis,
         ),
         DockNode::Tabs {
             tabs,
@@ -781,10 +917,9 @@ fn assemble_branch(
             contents,
             old,
             drop_zone_for(drop_target, tabs),
-            locked,
-            titles,
-            hosts,
+            cfg,
             at_root,
+            parent_axis,
         ),
         DockNode::Split {
             axis,
@@ -801,9 +936,7 @@ fn assemble_branch(
             second,
             old,
             drop_target,
-            locked,
-            titles,
-            hosts,
+            cfg,
             at_root,
         ),
     }
@@ -827,6 +960,7 @@ fn title_lookup(titles: &[(Arc<str>, Arc<str>)], id: &str) -> Arc<str> {
         .unwrap_or_else(|| Arc::from(id))
 }
 
+#[allow(clippy::too_many_arguments)]
 fn assemble_item(
     context: &mut AppContext,
     document: DocumentId,
@@ -835,60 +969,153 @@ fn assemble_item(
     content: Option<StableNodeId>,
     old: Option<DockChrome>,
     zone: Option<DockDropZone>,
-    locked: bool,
-    titles: &[(Arc<str>, Arc<str>)],
-    hosts: &HashSet<StableNodeId>,
+    cfg: &DockAssembleConfig<'_>,
     at_root: bool,
+    parent_axis: Option<DockAxis>,
 ) -> Result<DockChrome, FrameworkError> {
     let reused = match old {
         Some(DockChrome::Item {
             frame,
+            header,
             title,
+            close,
+            close_target,
             overlay,
-        }) => Some((frame, title, overlay)),
+        }) => Some((frame, header, title, close, close_target, overlay)),
         Some(other) => {
-            dispose_chrome(context, other, root_id, hosts)?;
+            dispose_chrome(context, other, root_id, cfg.hosts)?;
             None
         }
         None => None,
     };
-    let frame = if let Some((frame, _, _)) = reused {
-        if frame != root_id {
+    let is_primary = cfg.primary == Some(id.as_ref());
+    let transparent = cfg.card_panes && is_primary && cfg.hide_primary_title;
+    let card = cfg.card_panes && !transparent;
+    let frame = if let Some((frame, _, _, _, _, _)) = &reused {
+        if *frame != root_id {
             context.update_component(
-                Entity::<DockItemFrame>::from_stable_id(frame),
+                Entity::<DockItemFrame>::from_stable_id(*frame),
                 |frame, _| {
                     frame.id = Arc::clone(id);
+                    frame.card = card;
+                    frame.transparent = transparent;
+                    frame.split_axis = parent_axis;
                 },
             )?;
         }
-        frame
+        *frame
     } else if at_root {
         root_id
     } else {
         context
-            .create_detached_component(document, DockItemFrame { id: Arc::clone(id) })?
+            .create_detached_component(
+                document,
+                DockItemFrame {
+                    id: Arc::clone(id),
+                    card,
+                    transparent,
+                    split_axis: parent_axis,
+                },
+            )?
             .stable_id()
     };
-    let label = title_lookup(titles, id);
-    let title = if let Some((_, title, _)) = reused {
-        let entity = Entity::<DockTitle>::from_stable_id(title);
-        context.update_component(entity, |title, _| {
-            title.label = Arc::clone(&label);
-            title.locked = locked;
-        })?;
-        title
+    let hide_header = cfg.hide_primary_title && is_primary;
+    let use_header = !hide_header && cfg.closable;
+    let show_close = use_header && !is_primary;
+
+    let (old_header, old_title, old_close, old_target, old_overlay) = match reused {
+        Some((_, header, title, close, target, overlay)) => (header, title, close, target, overlay),
+        None => (None, None, None, None, None),
+    };
+
+    let (header, title, close, close_target) = if hide_header {
+        if let Some(close_id) = old_close {
+            remove_if_present::<IconButton>(context, close_id)?;
+        }
+        if let Some(title_id) = old_title {
+            remove_if_present::<DockTitle>(context, title_id)?;
+        }
+        if let Some(header_id) = old_header {
+            remove_if_present::<DockHeader>(context, header_id)?;
+        }
+        (None, None, None, None)
     } else {
-        context
-            .create_detached_component(document, DockTitle { label, locked })?
-            .stable_id()
+        let label = title_lookup(cfg.titles, id);
+        let title_id = if let Some(title_id) = old_title {
+            let entity = Entity::<DockTitle>::from_stable_id(title_id);
+            context.update_component(entity, |title, _| {
+                title.label = Arc::clone(&label);
+                title.locked = cfg.locked;
+                title.in_header = use_header;
+            })?;
+            title_id
+        } else {
+            context
+                .create_detached_component(
+                    document,
+                    DockTitle {
+                        label,
+                        locked: cfg.locked,
+                        in_header: use_header,
+                    },
+                )?
+                .stable_id()
+        };
+        if use_header {
+            let header_id = if let Some(header_id) = old_header {
+                context.update_component(
+                    Entity::<DockHeader>::from_stable_id(header_id),
+                    |header, _| {
+                        header.in_card = cfg.card_panes;
+                    },
+                )?;
+                header_id
+            } else {
+                context
+                    .create_detached_component(
+                        document,
+                        DockHeader {
+                            in_card: cfg.card_panes,
+                        },
+                    )?
+                    .stable_id()
+            };
+            let (close, close_target) = if show_close {
+                let (btn_id, target_slot) = ensure_dock_close_button(
+                    context,
+                    document,
+                    root_id,
+                    old_close.zip(old_target),
+                    Arc::clone(id),
+                )?;
+                (Some(btn_id), Some(target_slot))
+            } else {
+                if let Some(close_id) = old_close {
+                    remove_if_present::<IconButton>(context, close_id)?;
+                }
+                (None, None)
+            };
+            let mut header_children = vec![title_id];
+            if let Some(close_id) = close {
+                header_children.push(close_id);
+            }
+            reconcile_ids(context, header_id, &header_children)?;
+            (Some(header_id), Some(title_id), close, close_target)
+        } else {
+            if let Some(close_id) = old_close {
+                remove_if_present::<IconButton>(context, close_id)?;
+            }
+            if let Some(header_id) = old_header {
+                remove_if_present::<DockHeader>(context, header_id)?;
+            }
+            (None, Some(title_id), None, None)
+        }
     };
-    let overlay = ensure_overlay(
-        context,
-        document,
-        reused.and_then(|(_, _, overlay)| overlay),
-        zone,
-    )?;
-    let mut ordered = vec![title];
+    let overlay = ensure_overlay(context, document, old_overlay, zone)?;
+    let mut ordered = Vec::new();
+    if let Some(chrome_top) = header.or(title) {
+        ordered.push(chrome_top);
+    }
     if let Some(content) = content {
         ordered.push(content);
     }
@@ -898,11 +1125,15 @@ fn assemble_item(
     reconcile_ids(context, frame, &ordered)?;
     Ok(DockChrome::Item {
         frame,
+        header,
         title,
+        close,
+        close_target,
         overlay,
     })
 }
 
+#[allow(clippy::too_many_arguments)]
 fn assemble_tabs(
     context: &mut AppContext,
     document: DocumentId,
@@ -912,67 +1143,163 @@ fn assemble_tabs(
     contents: &[(Arc<str>, Option<StableNodeId>)],
     old: Option<DockChrome>,
     zone: Option<DockDropZone>,
-    locked: bool,
-    titles: &[(Arc<str>, Arc<str>)],
-    hosts: &HashSet<StableNodeId>,
+    cfg: &DockAssembleConfig<'_>,
     at_root: bool,
+    parent_axis: Option<DockAxis>,
 ) -> Result<DockChrome, FrameworkError> {
     let reused = match old {
         Some(DockChrome::Tabs {
             frame,
+            header,
             strip,
+            close,
+            close_target,
             overlay,
-        }) => Some((frame, strip, overlay)),
+        }) => Some((frame, header, strip, close, close_target, overlay)),
         Some(other) => {
-            dispose_chrome(context, other, root_id, hosts)?;
+            dispose_chrome(context, other, root_id, cfg.hosts)?;
             None
         }
         None => None,
     };
-    let frame = if let Some((frame, _, _)) = reused {
-        frame
+    let frame = if let Some((frame, _, _, _, _, _)) = &reused {
+        if *frame != root_id {
+            context.update_component(
+                Entity::<DockTabsFrame>::from_stable_id(*frame),
+                |tabs_frame, _| {
+                    tabs_frame.card = cfg.card_panes;
+                    tabs_frame.split_axis = parent_axis;
+                },
+            )?;
+        }
+        *frame
     } else if at_root {
         root_id
     } else {
         context
-            .create_detached_component(document, DockTabsFrame)?
-            .stable_id()
-    };
-    if frame != root_id && reused.is_some() {
-        context.reproject_component(Entity::<DockTabsFrame>::from_stable_id(frame))?;
-    }
-    let active = effective_active(tabs, active);
-    let options = tabs
-        .iter()
-        .map(|id| TabOption::new(Arc::clone(id), title_lookup(titles, id)).draggable(!locked))
-        .collect::<Vec<_>>();
-    let strip = if let Some((_, strip, _)) = reused {
-        context.update_component(Entity::<Tabs>::from_stable_id(strip), |strip, _| {
-            strip.options = options.clone();
-            strip.selected = Some(Arc::clone(&active));
-            strip.focus = Some(Arc::clone(&active));
-            strip.fill = true;
-            strip.size = ControlSize::Small;
-        })?;
-        strip
-    } else {
-        context
             .create_detached_component(
                 document,
-                Tabs::new(Arc::clone(&active))
-                    .options(options)
-                    .fill(true)
-                    .size(ControlSize::Small),
+                DockTabsFrame {
+                    card: cfg.card_panes,
+                    split_axis: parent_axis,
+                },
             )?
             .stable_id()
     };
-    let overlay = ensure_overlay(
-        context,
-        document,
-        reused.and_then(|(_, _, overlay)| overlay),
-        zone,
-    )?;
-    let mut ordered = vec![strip];
+    let active = effective_active(tabs, active);
+    let options = tabs
+        .iter()
+        .map(|id| {
+            TabOption::new(Arc::clone(id), title_lookup(cfg.titles, id)).draggable(!cfg.locked)
+        })
+        .collect::<Vec<_>>();
+    let use_header = cfg.closable;
+    let show_close = use_header && cfg.primary != Some(active.as_ref());
+    let fill_tabs = !cfg.card_panes;
+
+    let strip = if let Some((_, _, strip, _, _, _)) = &reused {
+        context.update_component(Entity::<Tabs>::from_stable_id(*strip), |strip, _| {
+            strip.label = Some(Arc::from("Dock tabs"));
+            strip.options = options.clone();
+            strip.selected = Some(Arc::clone(&active));
+            strip.focus = Some(Arc::clone(&active));
+            strip.fill = fill_tabs;
+            strip.size = ControlSize::Small;
+            let layout = Arc::make_mut(&mut strip.style.layout);
+            if use_header {
+                layout.width = Some(LengthSpec::Px(0.0));
+                layout.min_width = Some(LengthSpec::Px(0.0));
+                layout.flex_grow = Some(1.0);
+                layout.flex_shrink = Some(1.0);
+            } else {
+                layout.min_width = None;
+                layout.flex_grow = Some(0.0);
+                layout.flex_shrink = Some(0.0);
+            }
+        })?;
+        *strip
+    } else {
+        let mut initial_tabs = Tabs::new(Arc::clone(&active))
+            .label("Dock tabs")
+            .options(options)
+            .fill(fill_tabs)
+            .size(ControlSize::Small);
+        if use_header {
+            let layout = Arc::make_mut(&mut initial_tabs.style.layout);
+            layout.width = Some(LengthSpec::Px(0.0));
+            layout.min_width = Some(LengthSpec::Px(0.0));
+            layout.flex_grow = Some(1.0);
+            layout.flex_shrink = Some(1.0);
+        }
+        let strip_entity = context.create_detached_component(document, initial_tabs)?;
+        let dock_entity = Entity::<Dock>::from_stable_id(root_id);
+        context.observe(strip_entity, dock_entity, |dock, event: &TabsEvent, cx| {
+            if let TabsEvent::Select(tab_id) = event
+                && dock.activate(tab_id.as_ref())
+            {
+                cx.reassemble();
+                cx.emit(DockEvent::Activated(Arc::clone(tab_id)));
+            }
+        })?;
+        strip_entity.stable_id()
+    };
+
+    let (old_header, old_close, old_target, old_overlay) = match reused {
+        Some((_, header, _, close, target, overlay)) => (header, close, target, overlay),
+        None => (None, None, None, None),
+    };
+    let (header, close, close_target) = if use_header {
+        let header_id = if let Some(header_id) = old_header {
+            context.update_component(
+                Entity::<DockHeader>::from_stable_id(header_id),
+                |header, _| {
+                    header.in_card = cfg.card_panes;
+                },
+            )?;
+            header_id
+        } else {
+            context
+                .create_detached_component(
+                    document,
+                    DockHeader {
+                        in_card: cfg.card_panes,
+                    },
+                )?
+                .stable_id()
+        };
+        let (close, close_target) = if show_close {
+            let (btn_id, target_slot) = ensure_dock_close_button(
+                context,
+                document,
+                root_id,
+                old_close.zip(old_target),
+                Arc::clone(&active),
+            )?;
+            (Some(btn_id), Some(target_slot))
+        } else {
+            if let Some(close_id) = old_close {
+                remove_if_present::<IconButton>(context, close_id)?;
+            }
+            (None, None)
+        };
+        let mut header_children = vec![strip];
+        if let Some(close_id) = close {
+            header_children.push(close_id);
+        }
+        reconcile_ids(context, header_id, &header_children)?;
+        (Some(header_id), close, close_target)
+    } else {
+        if let Some(close_id) = old_close {
+            remove_if_present::<IconButton>(context, close_id)?;
+        }
+        if let Some(header_id) = old_header {
+            remove_if_present::<DockHeader>(context, header_id)?;
+        }
+        (None, None, None)
+    };
+
+    let overlay = ensure_overlay(context, document, old_overlay, zone)?;
+    let mut ordered = vec![header.unwrap_or(strip)];
     for (_, content) in contents {
         if let Some(content) = *content {
             ordered.push(content);
@@ -984,11 +1311,15 @@ fn assemble_tabs(
     reconcile_ids(context, frame, &ordered)?;
     Ok(DockChrome::Tabs {
         frame,
+        header,
         strip,
+        close,
+        close_target,
         overlay,
     })
 }
 
+#[allow(clippy::too_many_arguments)]
 fn assemble_split(
     context: &mut AppContext,
     document: DocumentId,
@@ -999,9 +1330,7 @@ fn assemble_split(
     second: &DockNode,
     old: Option<DockChrome>,
     drop_target: &Option<(Arc<str>, DockDropZone)>,
-    locked: bool,
-    titles: &[(Arc<str>, Arc<str>)],
-    hosts: &HashSet<StableNodeId>,
+    cfg: &DockAssembleConfig<'_>,
     at_root: bool,
 ) -> Result<DockChrome, FrameworkError> {
     let reused = match old {
@@ -1013,7 +1342,7 @@ fn assemble_split(
             second,
         }) => Some((frame, handle, indicator, first, second)),
         Some(other) => {
-            dispose_chrome(context, other, root_id, hosts)?;
+            dispose_chrome(context, other, root_id, cfg.hosts)?;
             None
         }
         None => None,
@@ -1024,6 +1353,7 @@ fn assemble_split(
                 Entity::<DockSplitFrame>::from_stable_id(frame),
                 |split, _| {
                     split.axis = axis;
+                    split.transparent = cfg.card_panes;
                 },
             )?;
         }
@@ -1032,18 +1362,32 @@ fn assemble_split(
         root_id
     } else {
         context
-            .create_detached_component(document, DockSplitFrame { axis })?
+            .create_detached_component(
+                document,
+                DockSplitFrame {
+                    axis,
+                    transparent: cfg.card_panes,
+                },
+            )?
             .stable_id()
     };
     let handle = if let Some((_, handle, _, _, _)) = reused {
         context.update_component(Entity::<DockHandle>::from_stable_id(handle), |handle, _| {
             handle.axis = axis;
-            handle.locked = locked;
+            handle.locked = cfg.locked;
+            handle.subtle = cfg.card_panes;
         })?;
         handle
     } else {
         context
-            .create_detached_component(document, DockHandle { axis, locked })?
+            .create_detached_component(
+                document,
+                DockHandle {
+                    axis,
+                    locked: cfg.locked,
+                    subtle: cfg.card_panes,
+                },
+            )?
             .stable_id()
     };
     let indicator = if let Some((_, _, indicator, _, _)) = reused {
@@ -1051,12 +1395,19 @@ fn assemble_split(
             Entity::<DockHandleMark>::from_stable_id(indicator),
             |mark, _| {
                 mark.axis = axis;
+                mark.pill = cfg.card_panes;
             },
         )?;
         indicator
     } else {
         context
-            .create_detached_component(document, DockHandleMark { axis })?
+            .create_detached_component(
+                document,
+                DockHandleMark {
+                    axis,
+                    pill: cfg.card_panes,
+                },
+            )?
             .stable_id()
     };
     reconcile_ids(context, handle, &[indicator])?;
@@ -1071,10 +1422,9 @@ fn assemble_split(
         first,
         old_first,
         drop_target,
-        locked,
-        titles,
-        hosts,
+        cfg,
         false,
+        Some(axis),
     )?;
     let second_chrome = assemble_branch(
         context,
@@ -1083,10 +1433,9 @@ fn assemble_split(
         second,
         old_second,
         drop_target,
-        locked,
-        titles,
-        hosts,
+        cfg,
         false,
+        Some(axis),
     )?;
     apply_grow_now(context, first_chrome.frame(), clamp_ratio(ratio))?;
     apply_grow_now(context, second_chrome.frame(), 1.0 - clamp_ratio(ratio))?;
@@ -1166,8 +1515,19 @@ fn ensure_overlay(
 
 fn branch_children(chrome: &DockChrome, node: &DockNode) -> Vec<StableNodeId> {
     match (chrome, node) {
-        (DockChrome::Item { title, overlay, .. }, DockNode::Item { content, .. }) => {
-            let mut children = vec![*title];
+        (
+            DockChrome::Item {
+                header,
+                title,
+                overlay,
+                ..
+            },
+            DockNode::Item { content, .. },
+        ) => {
+            let mut children = Vec::new();
+            if let Some(top) = header.or(*title) {
+                children.push(top);
+            }
             if let Some(content) = content {
                 children.push(*content);
             }
@@ -1176,8 +1536,16 @@ fn branch_children(chrome: &DockChrome, node: &DockNode) -> Vec<StableNodeId> {
             }
             children
         }
-        (DockChrome::Tabs { strip, overlay, .. }, DockNode::Tabs { contents, .. }) => {
-            let mut children = vec![*strip];
+        (
+            DockChrome::Tabs {
+                header,
+                strip,
+                overlay,
+                ..
+            },
+            DockNode::Tabs { contents, .. },
+        ) => {
+            let mut children = vec![header.unwrap_or(*strip)];
             for (_, content) in contents {
                 if let Some(content) = content {
                     children.push(*content);
@@ -1244,10 +1612,21 @@ fn dispose_chrome(
     match chrome {
         DockChrome::Item {
             frame,
+            header,
             title,
+            close,
             overlay,
+            ..
         } => {
-            remove_if_present::<DockTitle>(context, title)?;
+            if let Some(close) = close {
+                remove_if_present::<IconButton>(context, close)?;
+            }
+            if let Some(title) = title {
+                remove_if_present::<DockTitle>(context, title)?;
+            }
+            if let Some(header) = header {
+                remove_if_present::<DockHeader>(context, header)?;
+            }
             if let Some(overlay) = overlay {
                 remove_if_present::<DockDropOverlay>(context, overlay)?;
             }
@@ -1257,10 +1636,19 @@ fn dispose_chrome(
         }
         DockChrome::Tabs {
             frame,
+            header,
             strip,
+            close,
             overlay,
+            ..
         } => {
+            if let Some(close) = close {
+                remove_if_present::<IconButton>(context, close)?;
+            }
             remove_if_present::<Tabs>(context, strip)?;
+            if let Some(header) = header {
+                remove_if_present::<DockHeader>(context, header)?;
+            }
             if let Some(overlay) = overlay {
                 remove_if_present::<DockDropOverlay>(context, overlay)?;
             }
@@ -2836,5 +3224,335 @@ mod tests {
             );
             let _ = context.layout_document(document(), crate::LayoutViewport::new(1_280.0, 800.0));
         }
+    }
+
+    #[test]
+    fn hide_primary_title_omits_primary_header_and_keeps_tool_header() {
+        let mut context = AppContext::new();
+        let primary_body = body(&mut context, "chat");
+        let tool_body = body(&mut context, "diff");
+        let dock = context
+            .create_component(
+                document(),
+                Dock::new(DockNode::split(
+                    DockAxis::Horizontal,
+                    0.6,
+                    DockNode::item("conversation", Some(primary_body)),
+                    DockNode::item("diff", Some(tool_body)),
+                ))
+                .primary("conversation")
+                .hide_primary_title(true)
+                .title("conversation", "对话")
+                .title("diff", "代码变更"),
+            )
+            .unwrap();
+        context.assemble_dock(dock).unwrap();
+        let titles = find_tag(&context, dock.stable_id(), "dock-title");
+        assert_eq!(titles.len(), 1);
+        assert_eq!(context.world().text(titles[0]), Some("代码变更"));
+
+        context
+            .update_component(dock, |dock, _| {
+                assert!(dock.hide("diff"));
+            })
+            .unwrap();
+        context.assemble_dock(dock).unwrap();
+        assert!(find_tag(&context, dock.stable_id(), "dock-title").is_empty());
+        assert!(find_tag(&context, dock.stable_id(), "dock-header").is_empty());
+    }
+
+    #[test]
+    fn closable_mounts_close_buttons_switches_tabs_and_emits_events() {
+        use std::sync::{Arc as StdArc, Mutex as StdMutex};
+
+        let mut context = AppContext::new();
+        let primary_body = body(&mut context, "chat");
+        let diff_body = body(&mut context, "diff");
+        let files_body = body(&mut context, "files");
+        let term_body = body(&mut context, "terminal");
+        let dock = context
+            .create_component(
+                document(),
+                Dock::new(DockNode::split(
+                    DockAxis::Horizontal,
+                    0.56,
+                    DockNode::split(
+                        DockAxis::Vertical,
+                        0.68,
+                        DockNode::item("conversation", Some(primary_body)),
+                        DockNode::item("terminal", Some(term_body)),
+                    ),
+                    DockNode::tabs(
+                        ["diff", "files"],
+                        "diff",
+                        [("diff", Some(diff_body)), ("files", Some(files_body))],
+                    ),
+                ))
+                .primary("conversation")
+                .hide_primary_title(true)
+                .closable(true)
+                .title("diff", "代码变更")
+                .title("files", "工作区文件")
+                .title("terminal", "终端"),
+            )
+            .unwrap();
+
+        let events: StdArc<StdMutex<Vec<DockEvent>>> = StdArc::new(StdMutex::new(Vec::new()));
+        let recorded = StdArc::clone(&events);
+        context
+            .on(dock, move |_, event: &DockEvent, _| {
+                recorded.lock().unwrap().push(event.clone());
+            })
+            .unwrap();
+
+        context.assemble_dock(dock).unwrap();
+        let buttons = context.dock_close_buttons(dock);
+        assert_eq!(buttons.len(), 2);
+        let term_close = buttons
+            .iter()
+            .find(|(id, _)| id.as_ref() == "terminal")
+            .expect("terminal close button")
+            .1;
+        let diff_close = buttons
+            .iter()
+            .find(|(id, _)| id.as_ref() == "diff")
+            .expect("active diff tab close button")
+            .1;
+
+        assert!(context.activate_node(diff_close).unwrap());
+        assert!(!context.read(dock, |dock| dock.is_visible("diff")).unwrap());
+        assert!(context.read(dock, |dock| dock.is_visible("files")).unwrap());
+
+        let buttons_after = context.dock_close_buttons(dock);
+        let files_close = buttons_after
+            .iter()
+            .find(|(id, _)| id.as_ref() == "files")
+            .expect("files close button after diff closed")
+            .1;
+        assert!(context.activate_node(files_close).unwrap());
+        let buttons_remaining = context.dock_close_buttons(dock);
+        assert_eq!(buttons_remaining.len(), 1);
+        let term_close_current = buttons_remaining
+            .iter()
+            .find(|(id, _)| id.as_ref() == "terminal")
+            .expect("terminal close button after files closed")
+            .1;
+        assert!(context.activate_node(term_close_current).unwrap());
+        let _ = term_close;
+
+        assert!(context.dock_close_buttons(dock).is_empty());
+        assert_eq!(
+            context.read(dock, |dock| dock.flatten()).unwrap(),
+            vec![Arc::from("conversation")]
+        );
+        assert_eq!(
+            events.lock().unwrap().as_slice(),
+            [
+                DockEvent::Hidden(Arc::from("diff")),
+                DockEvent::Hidden(Arc::from("files")),
+                DockEvent::Hidden(Arc::from("terminal")),
+            ]
+        );
+    }
+
+    #[test]
+    fn allow_float_false_keeps_item_inside_dock_when_dropped_outside() {
+        let mut context = AppContext::new();
+        let first = body(&mut context, "first");
+        let second = body(&mut context, "second");
+        let dock = context
+            .create_component(
+                document(),
+                Dock::new(DockNode::split(
+                    DockAxis::Horizontal,
+                    0.5,
+                    DockNode::item("primary", Some(first)),
+                    DockNode::item("tool", Some(second)),
+                ))
+                .primary("primary")
+                .allow_float(false),
+            )
+            .unwrap();
+        context.assemble_dock(dock).unwrap();
+        let titles = find_tag(&context, dock.stable_id(), "dock-title");
+        let tool_title = titles[1];
+        let mut layout = MutationQueue::new();
+        layout.write_layout(
+            dock.stable_id(),
+            LayoutBox {
+                x: 0.0,
+                y: 0.0,
+                width: 400.0,
+                height: 200.0,
+            },
+        );
+        layout.write_layout(
+            tool_title,
+            LayoutBox {
+                x: 204.0,
+                y: 0.0,
+                width: 196.0,
+                height: DOCK_TITLE_BAR_HEIGHT,
+            },
+        );
+        context.commit_mutations(layout).unwrap();
+
+        assert!(
+            context
+                .begin_dock_item_drag(document(), 1, tool_title, 220.0, 10.0)
+                .unwrap()
+        );
+        assert!(
+            context
+                .end_dock_item_drag(document(), 1, 900.0, 900.0, false)
+                .unwrap()
+        );
+        assert!(context.read(dock, |dock| dock.contains("tool")).unwrap());
+    }
+
+    #[test]
+    fn dock_tab_strip_near_hit_ignores_unrelated_hit_overlapping_strip() {
+        let mut context = AppContext::new();
+        let (dock, first_tab, _second_tab) = two_tab_dock(&mut context, false);
+        let chrome = context
+            .assembled_slot::<DockChrome>(dock.stable_id())
+            .cloned()
+            .unwrap();
+        let strip = match chrome {
+            DockChrome::Tabs { strip, .. } => strip,
+            _ => panic!("expected tabs chrome"),
+        };
+        let mut layout = MutationQueue::new();
+        layout.write_layout(
+            strip,
+            LayoutBox {
+                x: 0.0,
+                y: 0.0,
+                width: 160.0,
+                height: DOCK_TITLE_BAR_HEIGHT,
+            },
+        );
+        context.commit_mutations(layout).unwrap();
+
+        let overlay_item = body(&mut context, "overlay-item");
+        assert_eq!(
+            context.dock_tab_strip_near_hit(document(), 20.0, 10.0, Some(overlay_item)),
+            None
+        );
+        assert_eq!(
+            context.dock_tab_strip_near_hit(document(), 20.0, 10.0, Some(first_tab)),
+            Some(strip)
+        );
+        assert_eq!(
+            context.dock_tab_strip_near_hit(document(), 20.0, 10.0, None),
+            Some(strip)
+        );
+    }
+
+    #[test]
+    fn card_panes_keeps_primary_transparent_and_styles_tool_pane_as_elevated_card() {
+        let mut context = AppContext::new();
+        let primary = body(&mut context, "conversation");
+        let diff = body(&mut context, "diff");
+        let files = body(&mut context, "files");
+        let dock = context
+            .create_component(
+                document(),
+                Dock::new(DockNode::split(
+                    DockAxis::Horizontal,
+                    0.56,
+                    DockNode::item("conversation", Some(primary)),
+                    DockNode::tabs(
+                        ["diff", "files"],
+                        "diff",
+                        [("diff", Some(diff)), ("files", Some(files))],
+                    ),
+                ))
+                .primary("conversation")
+                .hide_primary_title(true)
+                .closable(true)
+                .card_panes(true),
+            )
+            .unwrap();
+        context.assemble_dock(dock).unwrap();
+
+        let root_style = context.world().node_style(dock.stable_id()).unwrap();
+        assert_eq!(root_style.background, None);
+
+        let chrome = context
+            .assembled_slot::<DockChrome>(dock.stable_id())
+            .cloned()
+            .unwrap();
+        let DockChrome::Split { first, second, .. } = chrome else {
+            panic!("expected split chrome");
+        };
+        let primary_style = context.world().node_style(first.frame()).unwrap();
+        assert_eq!(primary_style.background, None);
+        assert_eq!(primary_style.border, None);
+
+        let card_style = context.world().node_style(second.frame()).unwrap();
+        assert_eq!(card_style.background, Some(SemanticColorRole::Raised));
+        assert_eq!(card_style.border, Some(SemanticColorRole::BorderSoft));
+        assert_eq!(card_style.layout.border_width, Some(nana_ui_core::HAIRLINE));
+        assert_eq!(card_style.radius, Some(nana_ui_core::RadiusTier::Lg));
+        assert_eq!(
+            card_style.layout.paint.elevation,
+            Some(nana_ui_core::ElevationRole::Surface)
+        );
+        assert!(matches!(
+            card_style.layout.margin_top,
+            Some(LengthSpec::Px(v)) if v > 0.0
+        ));
+        assert!(matches!(
+            card_style.layout.margin_right,
+            Some(LengthSpec::Px(v)) if v > 0.0
+        ));
+        assert!(matches!(
+            card_style.layout.margin_bottom,
+            Some(LengthSpec::Px(v)) if v > 0.0
+        ));
+        assert!(matches!(
+            card_style.layout.margin_left,
+            Some(LengthSpec::Px(v)) if v > 0.0
+        ));
+        assert_eq!(card_style.layout.height, None);
+
+        let DockChrome::Tabs { strip, .. } = *second else {
+            panic!("expected tabs chrome in second pane");
+        };
+        let fill = context
+            .read(Entity::<Tabs>::from_stable_id(strip), |tabs| tabs.fill)
+            .unwrap();
+        assert!(
+            !fill,
+            "card panes should use compact non-stretched pill tabs"
+        );
+
+        context
+            .update_component(dock, |dock, _| {
+                dock.card_panes = false;
+            })
+            .unwrap();
+        context.assemble_dock(dock).unwrap();
+        let DockChrome::Split {
+            second: flat_second,
+            ..
+        } = context
+            .assembled_slot::<DockChrome>(dock.stable_id())
+            .cloned()
+            .unwrap()
+        else {
+            panic!("expected split chrome");
+        };
+        let DockChrome::Tabs {
+            strip: flat_strip, ..
+        } = *flat_second
+        else {
+            panic!("expected tabs chrome");
+        };
+        let flat_fill = context
+            .read(Entity::<Tabs>::from_stable_id(flat_strip), |tabs| tabs.fill)
+            .unwrap();
+        assert!(flat_fill, "non-card panes should retain filled tabs");
     }
 }

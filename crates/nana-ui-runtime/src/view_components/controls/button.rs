@@ -500,6 +500,13 @@ impl ComponentView for Button {
             {
                 effective_style.border = variant.border;
             }
+            if variant.border.is_none()
+                && effective_style.interaction.disabled.border
+                    == defaults.interaction.disabled.border
+                && effective_style.interaction.disabled.border_mix.is_none()
+            {
+                effective_style.interaction.disabled.border = None;
+            }
             if effective_style.interaction.hovered.background
                 == defaults.interaction.hovered.background
                 && effective_style.interaction.hovered.background_mix.is_none()

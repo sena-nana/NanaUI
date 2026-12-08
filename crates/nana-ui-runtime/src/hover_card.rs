@@ -310,6 +310,7 @@ impl ComponentView for HoverCard {
             open: self.open,
             trigger: trigger.clone(),
             trigger_icon: self.trigger_icon,
+            trigger_trailing_icon: None,
             trigger_image: self
                 .trigger_image
                 .as_ref()

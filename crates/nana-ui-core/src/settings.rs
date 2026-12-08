@@ -1,5 +1,6 @@
 use std::collections::{HashMap, HashSet};
 use std::fmt;
+use std::sync::Arc;
 
 use serde::{Deserialize, Deserializer, Serialize};
 
@@ -504,6 +505,7 @@ pub struct SettingsTab {
     id: SettingsTabId,
     label: String,
     icon: Option<Icon>,
+    group: Option<Arc<str>>,
     full_page: bool,
 }
 
@@ -513,12 +515,19 @@ impl SettingsTab {
             id: id.into(),
             label: label.into(),
             icon: None,
+            group: None,
             full_page: false,
         }
     }
 
     pub fn icon(mut self, icon: Icon) -> Self {
         self.icon = Some(icon);
+        self
+    }
+
+    pub fn group(mut self, group: impl Into<Arc<str>>) -> Self {
+        let group = group.into();
+        self.group = (!group.is_empty()).then_some(group);
         self
     }
 
@@ -537,6 +546,10 @@ impl SettingsTab {
 
     pub fn icon_value(&self) -> Option<Icon> {
         self.icon
+    }
+
+    pub fn group_value(&self) -> Option<&str> {
+        self.group.as_deref()
     }
 
     pub fn full_page_value(&self) -> bool {
