@@ -1706,3 +1706,94 @@ fn the_accessors_kept_from_before_move_with_their_rows() {
     assert_eq!(scene.projection_revision().0, before.1.0);
     assert!(scene.projection_revision().1 > before.1.1);
 }
+
+/// A scroller (3) holding a painted leaf (4), while `target` presents a
+/// transform that is not its style's: scrolled, the leaf is culled where a
+/// scene built now culls it.
+fn scrolls_under_a_presented_transform(target: u64) {
+    use nana_ui_core::motion::{
+        AnimatableProperty, AnimationPlayback, Easing, MotionCurve, MotionTargetId, MotionTiming,
+        MotionTrack, MotionTrackId, MotionValue, PresentationStore,
+    };
+    use std::time::Duration;
+
+    let scroller = |y| scroller(LayoutStyle::default(), y);
+    let leaf = || painted(node(4, Some(3), &[]));
+    let mut scene = page(3, scroller(0.0), leaf());
+    let scale = |by: f32| {
+        MotionValue::Transform(nana_ui_core::PaintTransform {
+            a: by,
+            b: 0.0,
+            c: 0.0,
+            d: by,
+            e: 0.0,
+            f: 0.0,
+        })
+    };
+    let mut store = PresentationStore::new();
+    store.insert(
+        MotionTrack::transition(
+            MotionTrackId::new(1).unwrap(),
+            MotionTargetId::new(target).unwrap(),
+            AnimatableProperty::Transform,
+            scale(1.0),
+            scale(0.5),
+            MotionTiming::new(
+                Duration::ZERO,
+                Duration::from_millis(400),
+                Duration::from_millis(16),
+            ),
+            MotionCurve::Easing(Easing::Linear),
+            AnimationPlayback::default(),
+        ),
+        scale(1.0),
+    );
+    let now = Duration::from_millis(200);
+    scene.apply_presentation(&store, now, None);
+    for y in [40.0, 10.0] {
+        let did = edit(&mut scene, [scroller(y)], []);
+        did.is(
+            3,
+            C::PLACEMENT | C::SCROLL | C::CONTENT,
+            Some(C::REBUILT),
+            fates(Dropped, Kept, Patched, Dropped),
+        );
+        let mut built_now = UiScene::new();
+        built_now.apply_delta(
+            [
+                node(1, None, &[2, 3]),
+                node(2, Some(1), &[]),
+                scroller(y),
+                leaf(),
+            ],
+            [],
+        );
+        built_now.apply_presentation(&store, now, None);
+        // A strip a row high, down the page: the leaf's edge crosses it at
+        // one offset or another, by the scale it is drawn at.
+        for top in 0..40 {
+            let strip = SceneRect {
+                x: 0.0,
+                y: f32::from(u8::try_from(top).unwrap()) * 2.0,
+                width: 100.0,
+                height: 2.0,
+            };
+            assert_eq!(
+                scene.visible_operations(strip).unwrap(),
+                built_now.visible_operations(strip).unwrap(),
+                "scrolled to {y}, the strip at {}",
+                strip.y
+            );
+        }
+    }
+}
+
+#[test]
+fn a_scroller_presenting_a_transform_moves_its_culling_bounds_by_what_is_drawn() {
+    scrolls_under_a_presented_transform(3);
+}
+
+#[test]
+fn a_scroller_under_a_presented_transform_moves_its_culling_bounds_by_what_is_drawn() {
+    scrolls_under_a_presented_transform(1);
+}

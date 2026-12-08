@@ -2194,3 +2194,102 @@ fn a_box_moved_with_what_sticks_in_it_paints_like_a_cold_scene() {
         }
     }
 }
+
+/// The column scrolls while a layer presents it at half its size. What it
+/// holds is drawn through that scale, so that is what the scroll moves its
+/// culling bounds through: strip by strip down the window, the scene draws
+/// what a scene built now from the same records and the same presentation
+/// draws.
+#[test]
+fn a_column_scrolled_while_it_presents_a_scale_is_culled_like_a_cold_scene() {
+    use std::time::Duration;
+
+    use nana_ui_core::{OverflowSpec, PaintTransform};
+    use nana_ui_runtime::{
+        AnimatableProperty, AnimationId, AnimationSpec, Easing, MotionTo, MotionValue, ScrollOffset,
+    };
+    let window = SceneRect {
+        x: 0.0,
+        y: 0.0,
+        width: 300.0,
+        height: 800.0,
+    };
+    let mut runtime = document();
+    let mut queue = MutationQueue::new();
+    let mut scroller = column_style(0.0);
+    let layout = Arc::make_mut(&mut scroller.layout);
+    layout.height = Some(LengthSpec::Px(90.0));
+    layout.overflow_y = OverflowSpec::Auto;
+    queue.set_style(id(COLUMN), scroller);
+    runtime.context_mut().commit_mutations(queue).unwrap();
+    flush(&mut runtime);
+    let scale = |by: f32| {
+        MotionValue::Transform(PaintTransform {
+            a: by,
+            b: 0.0,
+            c: 0.0,
+            d: by,
+            e: 0.0,
+            f: 0.0,
+        })
+    };
+    let mut queue = MutationQueue::new();
+    queue.start_animation(
+        AnimationSpec::new(
+            AnimationId::new(1).unwrap(),
+            id(COLUMN),
+            Duration::ZERO,
+            Duration::from_secs(10),
+            Duration::from_millis(16),
+            Easing::Linear,
+        )
+        .with_property(AnimatableProperty::Transform)
+        .with_range(scale(1.0), MotionTo::Value(scale(0.0))),
+    );
+    runtime.context_mut().commit_mutations(queue).unwrap();
+    for ms in [0, 16, 400, 5000] {
+        runtime
+            .context_mut()
+            .advance_animations(Duration::from_millis(ms));
+        flush(&mut runtime);
+    }
+    assert!(runtime.scene().compositor_layer(id(COLUMN)).is_some());
+    // The index the scroll will move is the one the frame culls with.
+    runtime.scene().visible_operations(window).unwrap();
+    for step in 1..=6u8 {
+        let mut queue = MutationQueue::new();
+        queue.set_scroll_offset(
+            id(COLUMN),
+            ScrollOffset {
+                x: 0.0,
+                y: f32::from(step) * 11.0,
+            },
+        );
+        runtime.context_mut().commit_mutations(queue).unwrap();
+        // The clock stands still: no sample moves, and nothing but the
+        // scroll derives the bounds again.
+        flush(&mut runtime);
+        let world = runtime.context().world();
+        let scene = runtime.scene();
+        let mut cold = UiScene::new();
+        cold.apply_delta(world.extract_document(DocumentId::new(1).unwrap()), []);
+        cold.apply_presentation(
+            world.presentation_store(),
+            world.animation_now(),
+            Some(world.motion_descriptors()),
+        );
+        for top in 0..100u8 {
+            let strip = SceneRect {
+                x: 0.0,
+                y: f32::from(top),
+                width: 300.0,
+                height: 1.0,
+            };
+            assert_eq!(
+                scene.visible_operations(strip).unwrap(),
+                cold.visible_operations(strip).unwrap(),
+                "step {step}: the strip at {top}"
+            );
+        }
+    }
+}

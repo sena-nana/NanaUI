@@ -713,7 +713,23 @@ impl UiScene {
                 } else {
                     let dx = f64::from(old.scroll_offset.x) - f64::from(node.scroll_offset.x);
                     let dy = f64::from(old.scroll_offset.y) - f64::from(node.scroll_offset.y);
-                    let [a, b, c, d, _, _] = transform.0;
+                    // The bounds to move are of what is drawn: through the
+                    // transform a layer presents, of this box or of one
+                    // above it, where it is not the style's.
+                    let drawn = if self.compositor.has_presentation() {
+                        let (parent, _, _, ctx_3d) =
+                            self.compute_ancestor_state(old, true, fixed).0;
+                        parent.then(self.resolved_page_transform_at(
+                            old,
+                            old.layout,
+                            ctx_3d.blocks_3d,
+                            ctx_3d.parent_perspective,
+                            None,
+                        ))
+                    } else {
+                        transform
+                    };
+                    let [a, b, c, d, _, _] = drawn.0;
                     pass.scroll_translations.push((
                         node.id,
                         [
