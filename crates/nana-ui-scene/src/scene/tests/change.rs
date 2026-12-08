@@ -1421,3 +1421,29 @@ fn the_revision_of_the_projection_is_another_after_every_delta_that_writes() {
     assert!(did.seen.intersects(C::REMOVED));
     another(&scene, &mut revision, "a box that held another was removed");
 }
+
+/// A box that clips and holds nothing, painted where it was not: it owns
+/// another number of primitives, and nothing of what the projection tables
+/// read is another. The tables are the ones held -- the audit of kept
+/// tables builds them again and agrees -- while the frame plan goes for
+/// the primitive there now is.
+#[test]
+fn a_clipping_box_painted_where_it_was_not_keeps_the_projection_tables() {
+    let clipping = |record: ExtractedNode| {
+        styled(
+            record,
+            LayoutStyle {
+                overflow_y: OverflowSpec::Hidden,
+                ..LayoutStyle::default()
+            },
+        )
+    };
+    let mut scene = page(3, node(3, Some(1), &[4]), clipping(node(4, Some(3), &[])));
+    let before = scene.node_primitive_count(id(4));
+    let did = edit(&mut scene, [painted(clipping(node(4, Some(3), &[])))], []);
+    assert_ne!(scene.node_primitive_count(id(4)), before);
+    assert_eq!(did.of(4), C::CONTENT);
+    assert_eq!(did.seen, C::CONTENT | C::REBUILT | C::PRIMITIVE_STRUCTURE);
+    assert_eq!(did.left.tables, Kept);
+    assert_eq!(did.left.plan, Dropped);
+}

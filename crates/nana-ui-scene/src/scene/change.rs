@@ -131,11 +131,6 @@ bits! {
     MOVED = 21;
     /// Stage: a rebuild changed which primitives there are.
     PRIMITIVE_STRUCTURE = 22;
-    /// Stage: a rebuild changed how many primitives a clipping box owns.
-    /// The delta dropped the projection tables for it before the table
-    /// did, and the row keeps it; whether the tables need it is not
-    /// verified.
-    CLIP_PRIMITIVES = 23;
     /// Stage: a box scrolled under a projection, where no offset moves the
     /// bounds of what it holds. The culling index is dropped where this is
     /// found as well as by its row. It does not have to be: a record whose
@@ -154,7 +149,6 @@ impl ChangeSet {
     /// The bits a stage of the delta reports, rather than a pair of records.
     #[cfg(debug_assertions)]
     pub(super) const STAGES: Self = Self::PRIMITIVE_STRUCTURE
-        .or(Self::CLIP_PRIMITIVES)
         .or(Self::SCROLL_PROJECTIVE)
         .or(Self::REBUILT);
 
@@ -242,8 +236,7 @@ pub(super) mod reads {
         .or(C::STICKY_BINDING)
         .or(C::STICKY_GEOMETRY)
         .or(C::PAINTER_PRESENCE)
-        .or(C::PROJECTED)
-        .or(C::CLIP_PRIMITIVES);
+        .or(C::PROJECTED);
 }
 
 mod read {

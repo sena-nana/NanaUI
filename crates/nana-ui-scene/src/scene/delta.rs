@@ -1069,20 +1069,12 @@ impl UiScene {
         // is the whole precondition for reusing what a parent projects.
         self.rebuild_scratch.begin();
         for &id in &rebuild {
-            let before_count = self.node_primitive_count(id);
-            let after_count = self.rebuild_node_primitives(id, &mut pass.changes);
-            if before_count != after_count
-                && self.nodes.get(&id).is_some_and(|node| {
-                    node.source_style.layout.overflow_x.clips()
-                        || node.source_style.layout.overflow_y.clips()
-                        || node.source_style.layout.paint.clip_path.is_some()
-                })
-            {
-                pass.seen.insert(C::CLIP_PRIMITIVES);
-                #[cfg(debug_assertions)]
-                pass.old.clip_primitives();
-            }
-            pass.rebuilt_primitives += after_count;
+            // How many primitives a box owns after its rebuild is nothing
+            // the projection tables read: of the primitives they hold only
+            // the placed clip chains, each under the build of the primitive
+            // it was placed for, and a rebuild gives every primitive it
+            // writes another.
+            pass.rebuilt_primitives += self.rebuild_node_primitives(id, &mut pass.changes);
         }
         self.rebuild_scratch.end();
         #[cfg(debug_assertions)]

@@ -117,11 +117,6 @@ impl OldChain {
         self.scrolled_under_projection = true;
     }
 
-    /// A rebuild changed how many primitives a clipping box owns.
-    pub(super) fn clip_primitives(&mut self) {
-        self.projection_changed = true;
-    }
-
     /// `node` replaces `previous`, and the table gave the pair `set`: every
     /// comparison the delta made of the pair, each against its bit.
     pub(super) fn record(
