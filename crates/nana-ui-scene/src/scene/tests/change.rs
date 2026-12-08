@@ -619,6 +619,11 @@ fn a_scroll_under_a_perspective_drops_the_culling_index() {
             Some(C::SCROLL_PROJECTIVE | C::REBUILT),
             fates(Dropped, Kept, Dropped, Dropped),
         );
+        // The damage is the page, and is so twice over: another offset says
+        // so before a record is written, and the index the bounds would be
+        // read from is set aside where the scroll is found to be projective.
+        // Either alone holds this; with neither the delta reports a box.
+        assert_eq!(did.damage, None);
     }
 }
 
