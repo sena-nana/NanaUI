@@ -1014,6 +1014,55 @@ fn a_box_a_motion_composes_as_a_group_draws_its_edge_again_for_another_radius() 
     );
 }
 
+#[test]
+fn a_record_the_scene_did_not_hold_is_reported_added_with_what_it_brings() {
+    let mut scene = page(2, node(3, Some(1), &[]), painted(node(4, Some(2), &[])));
+    // Under the second box: a leaf (6), a box (7) that holds a leaf (8), a
+    // leaf that clips (9) and one that is translucent (10).
+    // `CLIP` is among what each is given today; nothing reads the list it
+    // fills for a record that was added (see the bit), and this does not
+    // look at that list.
+    let fresh = C::ADDED | C::PLACEMENT | C::HIERARCHY | C::STICKY_BINDING | C::CLIP | C::CONTENT;
+    let did = edit(
+        &mut scene,
+        [
+            node(3, Some(1), &[6, 7, 9, 10]),
+            painted(node(6, Some(3), &[])),
+            node(7, Some(3), &[8]),
+            painted(node(8, Some(7), &[])),
+            painted(styled(
+                node(9, Some(3), &[]),
+                LayoutStyle {
+                    overflow_y: OverflowSpec::Hidden,
+                    ..LayoutStyle::default()
+                },
+            )),
+            painted(styled(
+                node(10, Some(3), &[]),
+                LayoutStyle {
+                    opacity: Some(0.5),
+                    ..LayoutStyle::default()
+                },
+            )),
+        ],
+        [],
+    );
+    assert_eq!(did.of(6), fresh);
+    assert_eq!(did.of(8), fresh);
+    assert_eq!(did.of(7), fresh | C::HANDS_DOWN | C::HANDS_DOWN_TRANSFORM);
+    assert_eq!(did.of(9), fresh | C::CLIP_PRESENCE);
+    assert_eq!(did.of(10), fresh | C::GROUP_CANDIDACY);
+    // The box they were put under was held, and is not one of them.
+    assert!(!did.of(3).intersects(C::ADDED));
+    assert_eq!(did.delta.added, [6, 7, 8, 9, 10].map(id));
+    assert_eq!(did.left, fates(Dropped, Dropped, Dropped, Dropped));
+
+    // Sent again as it is, one of them is extracted and not added.
+    let did = edit(&mut scene, [painted(node(6, Some(3), &[]))], []);
+    assert_eq!(did.of(6), C::CONTENT);
+    assert!(did.delta.added.is_empty());
+}
+
 /// Where the runtime says the record of `node` moved to: `x` along, at
 /// `width`, under `result`.
 fn moved_to(
