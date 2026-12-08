@@ -642,6 +642,13 @@ impl UiScene {
                 }
                 continue;
             };
+            // The one read of the projection tables in this loop, and it
+            // reads only where the node's box stands: a column made from the
+            // records and from which placements are live. The loop writes
+            // compositor state alone, so that column is current here though
+            // the columns made from layers and motion are behind until the
+            // drop below. A read of any other column from inside this loop
+            // would see the frame before.
             let snapshot = layer_snapshot(
                 extracted,
                 self.placed_layout(extracted),
