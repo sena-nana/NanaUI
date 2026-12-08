@@ -74,7 +74,8 @@ pub use windows_composition::{
 mod windows_native_surface;
 #[cfg(all(feature = "hosted", target_os = "windows"))]
 pub use windows_native_surface::{
-    NativeSurfaceError, WindowsNativeSurface, WindowsNativeSurfaceFrame,
+    NativeSurfaceConfigureStatus, NativeSurfaceError, WindowsNativeSurface,
+    WindowsNativeSurfaceFrame,
 };
 #[cfg(feature = "hosted")]
 mod application;

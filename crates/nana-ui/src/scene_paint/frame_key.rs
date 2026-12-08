@@ -57,11 +57,35 @@ pub(super) fn paint_scale(viewport: &ScenePaintViewport) -> f32 {
 /// The physical size of the rect a viewport's scene is painted into, never
 /// empty.
 pub(super) fn dest_size(viewport: &ScenePaintViewport) -> [u32; 2] {
-    let scale = paint_scale(viewport);
-    [
-        (viewport.logical_size[0] * scale).round().max(1.0) as u32,
-        (viewport.logical_size[1] * scale).round().max(1.0) as u32,
-    ]
+    let scale = f64::from(paint_scale(viewport));
+    let raw_w = f64::from(viewport.logical_size[0]) * scale;
+    let raw_h = f64::from(viewport.logical_size[1]) * scale;
+    let mut w = if raw_w.is_finite() {
+        raw_w.round().clamp(1.0, f64::from(u32::MAX)) as u32
+    } else {
+        1
+    };
+    let mut h = if raw_h.is_finite() {
+        raw_h.round().clamp(1.0, f64::from(u32::MAX)) as u32
+    } else {
+        1
+    };
+    // Fractional DPI + content zoom divides `physical / scale / zoom` into
+    // `f32` and multiplies back; snap sub-half-pixel drift back to exact
+    // `physical_size` when painting at origin (0, 0).
+    if viewport.target_origin == [0.0, 0.0] {
+        if viewport.physical_size[0] > 0
+            && (raw_w - f64::from(viewport.physical_size[0])).abs() <= 0.51
+        {
+            w = viewport.physical_size[0];
+        }
+        if viewport.physical_size[1] > 0
+            && (raw_h - f64::from(viewport.physical_size[1])).abs() <= 0.51
+        {
+            h = viewport.physical_size[1];
+        }
+    }
+    [w, h]
 }
 
 /// Which content of which scene: the counters a [`UiScene`] moves as it
@@ -244,5 +268,27 @@ mod tests {
         for other in &changed {
             assert_eq!(relations(&base, other), [false; 2]);
         }
+    }
+
+    #[test]
+    fn dest_size_snaps_fractional_dpi_and_zoom_roundtrip_to_physical_size() {
+        let phys = [1369_u32, 771_u32];
+        let dpi = 1.5_f32;
+        let zoom = 1.15_f32;
+        let content_scale = dpi * zoom;
+        let logical = [
+            (phys[0] as f32 / dpi) / zoom,
+            (phys[1] as f32 / dpi) / zoom,
+        ];
+        let vp = ScenePaintViewport {
+            logical_size: logical,
+            physical_size: phys,
+            scale_factor: content_scale,
+            scene_origin: [0.0, 0.0],
+            target_origin: [0.0, 0.0],
+            clear_color: [0.0, 0.0, 0.0, 1.0],
+            clear: true,
+        };
+        assert_eq!(dest_size(&vp), phys);
     }
 }

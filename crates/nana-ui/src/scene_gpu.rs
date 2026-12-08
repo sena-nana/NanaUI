@@ -162,16 +162,26 @@ impl<'p, 'e> ScenePass<'p, 'e> {
             .set_scissor_rect(x, y, right.saturating_sub(x), bottom.saturating_sub(y));
     }
 
-    /// Viewport on `rect` of the destination, full depth range.
+    /// Viewport on `rect` of the destination, clamped to `dest_size`, full depth range.
     pub fn set_viewport(&mut self, rect: PhysicalRect) {
-        self.raw.set_viewport(
-            rect.x as f32,
-            rect.y as f32,
-            rect.width as f32,
-            rect.height as f32,
-            0.0,
-            1.0,
-        );
+        let [max_w, max_h] = self.dest_size;
+        if max_w == 0 || max_h == 0 {
+            return;
+        }
+        let x = rect.x.min(max_w.saturating_sub(1));
+        let y = rect.y.min(max_h.saturating_sub(1));
+        let right = rect.x.saturating_add(rect.width).min(max_w);
+        let bottom = rect.y.saturating_add(rect.height).min(max_h);
+        let w = right
+            .saturating_sub(x)
+            .max(1)
+            .min(max_w.saturating_sub(x).max(1));
+        let h = bottom
+            .saturating_sub(y)
+            .max(1)
+            .min(max_h.saturating_sub(y).max(1));
+        self.raw
+            .set_viewport(x as f32, y as f32, w as f32, h as f32, 0.0, 1.0);
     }
 
     /// Viewport back on the whole destination, as the painter expects it.

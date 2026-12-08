@@ -122,6 +122,11 @@ struct NativeContentRevision {
     /// may clip against a rectangle that is not at (0, 0); a cache keyed on the
     /// size alone would hand such a caller a stale answer.
     viewport: [u32; 4],
+    /// Window content scale factor (`f32::to_bits`), because moving a window
+    /// between monitors with proportional physical scaling preserves logical
+    /// dimensions while changing physical DComp bounds and swapchain dimensions.
+    scale_bits: u32,
+    physical_size: [u32; 2],
 }
 
 /// What this frame has to do to keep the platform compositor in step.
@@ -180,6 +185,10 @@ pub(crate) struct NativeContentMirror {
     /// What the backend was last handed, so an unchanged answer is not handed
     /// over again.
     regions: Vec<NativeContentRegion>,
+    /// Scale and physical viewport dimensions handed to the backend alongside
+    /// `regions`.
+    staged_scale_bits: u32,
+    staged_physical_size: [u32; 2],
     /// Whether the backend may be holding visuals for regions it was given.
     ///
     /// Not the same as `!regions.is_empty()`: a refused stage forgets what was
@@ -195,16 +204,43 @@ pub(crate) struct NativeContentMirror {
     allow(dead_code)
 )]
 impl NativeContentMirror {
-    /// Resolves what this frame owes the compositor.
-    ///
-    /// `viewport` is the window's logical client rectangle. An extraction that
-    /// fails leaves the mirror untouched, so the next frame retries from the
-    /// same state rather than from a half-applied one.
+    /// Resolves what this frame owes the compositor under unit scale.
     pub fn sync(
         &mut self,
         scene: &UiScene,
         viewport: SceneRect,
     ) -> Result<NativeContentSync, String> {
+        self.sync_with_scale(
+            scene,
+            viewport,
+            1.0,
+            [
+                viewport.width.round().max(0.0) as u32,
+                viewport.height.round().max(0.0) as u32,
+            ],
+        )
+    }
+
+    /// Resolves what this frame owes the compositor.
+    ///
+    /// `viewport` is the window's logical client rectangle, paired with its
+    /// content `scale_factor` and target `physical_size` so cross-monitor DPI
+    /// transitions still re-stage physical visuals when logical coordinates stay
+    /// identical. An extraction that fails leaves the mirror untouched, so the
+    /// next frame retries from the same state rather than from a half-applied
+    /// one.
+    pub fn sync_with_scale(
+        &mut self,
+        scene: &UiScene,
+        viewport: SceneRect,
+        scale_factor: f32,
+        physical_size: [u32; 2],
+    ) -> Result<NativeContentSync, String> {
+        let scale_bits = if scale_factor.is_finite() && scale_factor > 0.0 {
+            scale_factor.to_bits()
+        } else {
+            1.0_f32.to_bits()
+        };
         let revision = NativeContentRevision {
             scene: scene.projection_revision(),
             viewport: [
@@ -213,6 +249,8 @@ impl NativeContentMirror {
                 viewport.width.to_bits(),
                 viewport.height.to_bits(),
             ],
+            scale_bits,
+            physical_size,
         };
         if self.revision == Some(revision) {
             return Ok(NativeContentSync::Settled {
@@ -223,6 +261,8 @@ impl NativeContentMirror {
             self.revision = Some(revision);
             self.present = false;
             self.regions.clear();
+            self.staged_scale_bits = 0;
+            self.staged_physical_size = [0, 0];
             // A scene that never had native content stages nothing. One that
             // just lost it stages the empty list once, so the backend drops the
             // visuals the retained tree is still holding.
@@ -238,14 +278,20 @@ impl NativeContentMirror {
         self.work.regions_considered = self.work.regions_considered.saturating_add(regions.len());
         self.revision = Some(revision);
         self.present = true;
-        if self.regions == regions {
+        if self.regions == regions
+            && self.staged_scale_bits == scale_bits
+            && self.staged_physical_size == physical_size
+        {
             // The scan ran because something else in the scene changed, but
-            // this window's native geometry did not. Staging it again would
-            // dirty the tree and cost a commit for no visible difference.
+            // this window's native geometry and physical scale did not.
+            // Staging it again would dirty the tree and cost a commit for no
+            // visible difference.
             return Ok(NativeContentSync::Settled { present: true });
         }
         self.work.regions_changed = self.work.regions_changed.saturating_add(regions.len());
         self.regions = regions;
+        self.staged_scale_bits = scale_bits;
+        self.staged_physical_size = physical_size;
         self.backend_may_hold_visuals = !self.regions.is_empty();
         // `present` is about the scene, not the region list: a node whose
         // regions were all clipped away is still a node the painter will invoke
@@ -270,6 +316,8 @@ impl NativeContentMirror {
     pub fn invalidate(&mut self) {
         self.revision = None;
         self.regions.clear();
+        self.staged_scale_bits = 0;
+        self.staged_physical_size = [0, 0];
     }
 
     /// What mirroring this window has cost so far. Totals since the mirror was
@@ -795,6 +843,37 @@ mod tests {
                 )
                 .unwrap(),
             NativeContentSync::Settled { present: false }
+        );
+    }
+
+    /// Moving a window across displays with different DPIs can leave logical
+    /// viewport size unchanged while changing `scale_factor` and physical swapchain
+    /// dimensions; `sync_with_scale` must still re-stage native regions once.
+    #[test]
+    fn scale_factor_or_physical_size_change_stages_with_identical_logical_regions() {
+        let scene = scene(1.0, false);
+        let viewport = SceneRect {
+            x: 0.0,
+            y: 0.0,
+            width: 50.0,
+            height: 50.0,
+        };
+        let mut mirror = NativeContentMirror::default();
+        assert_eq!(
+            mirror.sync_with_scale(&scene, viewport, 1.0, [50, 50]).unwrap(),
+            NativeContentSync::Stage { present: true }
+        );
+        assert_eq!(
+            mirror.sync_with_scale(&scene, viewport, 1.0, [50, 50]).unwrap(),
+            NativeContentSync::Settled { present: true }
+        );
+        assert_eq!(
+            mirror.sync_with_scale(&scene, viewport, 1.5, [75, 75]).unwrap(),
+            NativeContentSync::Stage { present: true }
+        );
+        assert_eq!(
+            mirror.sync_with_scale(&scene, viewport, 1.5, [75, 75]).unwrap(),
+            NativeContentSync::Settled { present: true }
         );
     }
 }

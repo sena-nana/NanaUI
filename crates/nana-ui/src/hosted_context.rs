@@ -382,15 +382,17 @@ impl HostedGpuSurface {
     /// [`HostedGpuContext::into_parts`].
     #[doc(hidden)]
     pub fn resize(&mut self, gpu: &GpuContext) {
-        let size = self.window.surface_size();
+        let raw = self.window.surface_size();
+        let max_dim = gpu.capabilities().max_texture_dimension_2d();
+        let clamped = clamp_surface_extent((raw.width, raw.height), max_dim);
         if !surface_size_changed(
             (self.configuration.width, self.configuration.height),
-            (size.width, size.height),
+            clamped,
         ) {
             return;
         }
-        self.configuration.width = size.width;
-        self.configuration.height = size.height;
+        self.configuration.width = clamped.0;
+        self.configuration.height = clamped.1;
         self.reconfigure(gpu);
     }
 
@@ -403,16 +405,18 @@ impl HostedGpuSurface {
     /// [`HostedGpuContext::into_parts`].
     #[doc(hidden)]
     pub fn prepare_frame(&mut self, gpu: &GpuContext, live: bool) {
-        let size = self.window.surface_size();
+        let raw = self.window.surface_size();
+        let max_dim = gpu.capabilities().max_texture_dimension_2d();
+        let clamped = clamp_surface_extent((raw.width, raw.height), max_dim);
         let latency =
             steady_frame_latency(live, self.continuous_redraw, gpu.capabilities().backend());
         let mut changed = self.apply_live_resize_policy(latency);
         if surface_size_changed(
             (self.configuration.width, self.configuration.height),
-            (size.width, size.height),
+            clamped,
         ) {
-            self.configuration.width = size.width;
-            self.configuration.height = size.height;
+            self.configuration.width = clamped.0;
+            self.configuration.height = clamped.1;
             changed = true;
         }
         if changed {
@@ -527,7 +531,11 @@ impl HostedGpuSurface {
         )?;
         let hdr_info = surface.display_hdr_info(__framework::adapter(gpu));
         self.surface = surface;
-        let size = self.window.surface_size();
+        let raw = self.window.surface_size();
+        let (clamped_w, clamped_h) = clamp_surface_extent(
+            (raw.width, raw.height),
+            gpu.capabilities().max_texture_dimension_2d(),
+        );
         self.format = format;
         self.profile = profile;
         self.hdr_info = hdr_info;
@@ -537,8 +545,8 @@ impl HostedGpuSurface {
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
             format,
             color_space: profile.color_space,
-            width: size.width.max(1),
-            height: size.height.max(1),
+            width: clamped_w.max(1),
+            height: clamped_h.max(1),
             present_mode: self.live_present_mode,
             alpha_mode,
             view_formats: vec![],
@@ -1169,13 +1177,17 @@ fn configure_surface(
     }
     let hdr_info = surface.display_hdr_info(__framework::adapter(gpu));
     let format = profile.format;
-    let size = window.surface_size();
+    let raw = window.surface_size();
+    let (clamped_w, clamped_h) = clamp_surface_extent(
+        (raw.width, raw.height),
+        gpu.capabilities().max_texture_dimension_2d(),
+    );
     let configuration = wgpu::SurfaceConfiguration {
         usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
         format,
         color_space: profile.color_space,
-        width: size.width.max(1),
-        height: size.height.max(1),
+        width: clamped_w.max(1),
+        height: clamped_h.max(1),
         present_mode: preferred_live_present_mode(&capabilities.present_modes),
         alpha_mode: surface_alpha(target.mode(), &capabilities.alpha_modes, want_transparent)?,
         view_formats: vec![],
@@ -1836,6 +1848,14 @@ pub(crate) fn preferred_alpha_mode(
             .copied()
             .unwrap_or(wgpu::CompositeAlphaMode::Auto)
     }
+}
+
+fn clamp_surface_extent(size: (u32, u32), max_dimension_2d: u32) -> (u32, u32) {
+    let cap = max_dimension_2d.max(1);
+    (
+        if size.0 == 0 { 0 } else { size.0.min(cap) },
+        if size.1 == 0 { 0 } else { size.1.min(cap) },
+    )
 }
 
 fn surface_size_changed(configured: (u32, u32), inner: (u32, u32)) -> bool {

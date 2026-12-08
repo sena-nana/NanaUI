@@ -440,14 +440,24 @@ impl LiveFrameMove {
 
     pub fn update<W: HasWindowHandle + ?Sized>(&self, window: &W) -> bool {
         // Cursor and window rect are both screen pixels, so the cursor delta
-        // is the origin delta.
+        // is the origin delta. Query live width on each update because
+        // `WM_DPICHANGED` across mixed-DPI displays resizes the window mid-drag.
         let mut mouse = windows_sys::Win32::Foundation::POINT::default();
         if unsafe { windows_sys::Win32::UI::WindowsAndMessaging::GetCursorPos(&mut mouse) } == 0 {
             return false;
         }
+        let live_width = crate::chrome::win32_movable_hwnd(window)
+            .and_then(|hwnd| {
+                let mut rect = windows_sys::Win32::Foundation::RECT::default();
+                let ok = unsafe {
+                    windows_sys::Win32::UI::WindowsAndMessaging::GetWindowRect(hwnd, &mut rect)
+                };
+                (ok != 0).then(|| f64::from(rect.right - rect.left).max(1.0))
+            })
+            .unwrap_or(self.width);
         let next_x = self.origin_x + (f64::from(mouse.x) - self.mouse_x);
         let raw_y = self.origin_y + (f64::from(mouse.y) - self.mouse_y);
-        let next_y = clamp_live_move_y(next_x, raw_y, self.width, &monitor_work_areas());
+        let next_y = clamp_live_move_y(next_x, raw_y, live_width, &monitor_work_areas());
         self.set_origin(window, next_x, next_y)
     }
 

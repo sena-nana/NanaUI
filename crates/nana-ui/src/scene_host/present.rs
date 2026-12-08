@@ -308,13 +308,16 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
             }
         };
         stage_clock.mark(&stage::PRESENTATION_ACQUIRE_NS);
+        let tex_size = [frame.texture.width(), frame.texture.height()];
+        let surface_size_diverged =
+            tex_size != [geometry.physical_size.0, geometry.physical_size.1];
         let target = nana_gpu::__framework::render_target(
             self.graphics.gpu(),
             frame
                 .texture
                 .create_view(&wgpu::TextureViewDescriptor::default()),
             frame.texture.format(),
-            [frame.texture.width(), frame.texture.height()],
+            tex_size,
         );
         // Everything recorded for this window goes into one frame. On every
         // failure path it is dropped before the surface texture it targets:
@@ -397,8 +400,11 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
         } else {
             material
         };
-        let viewport =
+        let mut viewport =
             scene_paint_viewport(&geometry, clear_material, theme.as_ref(), window_background);
+        if surface_size_diverged {
+            viewport.physical_size = tex_size;
+        }
         let profile = profile.effective_for_frame(
             scene.as_ref(),
             viewport.clear_color,
@@ -415,7 +421,14 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
             .cloned();
         #[cfg(target_os = "windows")]
         let has_native_content = if let Some(composition) = composition.as_ref() {
-            match self.sync_native_content(id, composition, &scene, geometry.logical_size) {
+            match self.sync_native_content(
+                id,
+                composition,
+                &scene,
+                geometry.logical_size,
+                geometry.scale_factor,
+                tex_size,
+            ) {
                 Ok(true) => {
                     // Native content is drawn into the painter's linear
                     // working target, which is fp16 for P3/HDR profiles and
@@ -603,6 +616,10 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
         if let Some(host) = self.window_contexts.get_mut(&id) {
             self.graphics.apply_pending_reconfigure(&mut host.surface);
         }
+        if surface_size_diverged {
+            self.sync_geometry(id);
+            self.request_redraw_urgent(id);
+        }
         self.serve_frame_demand(id);
         // Before any program callback can move the document away from the
         // scene just painted.
@@ -711,11 +728,13 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
         composition: &crate::WindowsComposition,
         scene: &nana_ui_scene::UiScene,
         logical_size: (f32, f32),
+        scale_factor: f32,
+        physical_size: [u32; 2],
     ) -> Result<bool, String> {
         // The mirror stays in the map across the backend call: the context that
         // call receives reports this window's mirroring counters, and taking the
         // mirror out would hand the backend zeros.
-        let outcome = self.native_content.entry(id).or_default().sync(
+        let outcome = self.native_content.entry(id).or_default().sync_with_scale(
             scene,
             nana_ui_scene::SceneRect {
                 x: 0.0,
@@ -723,6 +742,8 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
                 width: logical_size.0,
                 height: logical_size.1,
             },
+            scale_factor,
+            physical_size,
         )?;
         // Whether the opening renderer is needed this frame is a property of
         // the scene, not of how many regions survived clipping: an

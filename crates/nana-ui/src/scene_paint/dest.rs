@@ -1976,11 +1976,14 @@ impl DestTarget {
         gpu_work: Option<&crate::gpu_work::GpuWorkSink>,
         counts: &mut DestPassCounts,
     ) {
-        let x = dest_x.max(0.0);
-        let y = dest_y.max(0.0);
-        let max_w = window[0] as f32 - x;
-        let max_h = window[1] as f32 - y;
-        if max_w < 1.0 || max_h < 1.0 {
+        let target_extent = target.texture().size();
+        let bound = [
+            window[0].min(target_extent.width),
+            window[1].min(target_extent.height),
+        ];
+        let Some([x, y, vp_w, vp_h]) =
+            clamp_blit_viewport(dest_x, dest_y, [self.width, self.height], bound)
+        else {
             if let Some(clear) = clear_window.filter(|_| scissor.is_none()) {
                 counts.blit = counts.blit.saturating_add(1);
                 let _ = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -2001,15 +2004,17 @@ impl DestTarget {
                 });
             }
             return;
-        }
-        let vp_w = (self.width as f32).min(max_w);
-        let vp_h = (self.height as f32).min(max_h);
+        };
         let clipped_scissor = scissor.map(|rect| {
+            let x0 = (x.floor() as u32).min(bound[0]);
+            let y0 = (y.floor() as u32).min(bound[1]);
+            let x1 = ((x + vp_w).floor() as u32).min(bound[0]);
+            let y1 = ((y + vp_h).floor() as u32).min(bound[1]);
             let vp_rect = PhysicalRect {
-                x: x.floor() as u32,
-                y: y.floor() as u32,
-                width: vp_w.floor() as u32,
-                height: vp_h.floor() as u32,
+                x: x0,
+                y: y0,
+                width: x1.saturating_sub(x0),
+                height: y1.saturating_sub(y0),
             };
             crate::gpu_view::intersect_physical(rect, vp_rect)
         });
@@ -2071,6 +2076,49 @@ impl DestTarget {
             work.record_draw_call();
         }
     }
+}
+
+/// Computes a WGPU-valid blit viewport `[x, y, w, h]` clamped to `bound`,
+/// guaranteeing `x + w <= bound[0] as f32` and `y + h <= bound[1] as f32` even
+/// when `dest_x`/`dest_y` are fractional and `bound` is smaller than the caller's
+/// cached window size.
+pub(super) fn clamp_blit_viewport(
+    dest_x: f32,
+    dest_y: f32,
+    src_size: [u32; 2],
+    bound: [u32; 2],
+) -> Option<[f32; 4]> {
+    if !dest_x.is_finite()
+        || !dest_y.is_finite()
+        || bound[0] == 0
+        || bound[1] == 0
+        || src_size[0] == 0
+        || src_size[1] == 0
+    {
+        return None;
+    }
+    let x = dest_x.max(0.0);
+    let y = dest_y.max(0.0);
+    let limit_w = bound[0] as f32;
+    let limit_h = bound[1] as f32;
+    if x >= limit_w || y >= limit_h {
+        return None;
+    }
+    let mut vp_w = (f64::from(src_size[0]).min(f64::from(bound[0]) - f64::from(x))) as f32;
+    let mut vp_h = (f64::from(src_size[1]).min(f64::from(bound[1]) - f64::from(y))) as f32;
+    if x + vp_w > limit_w {
+        vp_w = (limit_w - x).max(0.0);
+        if x + vp_w > limit_w {
+            vp_w = f32::from_bits(vp_w.to_bits().saturating_sub(1));
+        }
+    }
+    if y + vp_h > limit_h {
+        vp_h = (limit_h - y).max(0.0);
+        if y + vp_h > limit_h {
+            vp_h = f32::from_bits(vp_h.to_bits().saturating_sub(1));
+        }
+    }
+    (vp_w >= 1.0 && vp_h >= 1.0).then_some([x, y, vp_w, vp_h])
 }
 
 #[cfg(test)]
@@ -2210,5 +2258,20 @@ mod lifecycle_tests {
             "rebuilt DestPipelines with matching spec/policy must keep dest.color alive"
         );
         assert!(retained.draws_with(&pipelines_b));
+    }
+
+    #[test]
+    fn clamp_blit_viewport_keeps_f32_sum_within_target_bounds() {
+        assert_eq!(clamp_blit_viewport(0.0, 0.0, [1920, 1080], [0, 1080]), None);
+        assert_eq!(
+            clamp_blit_viewport(200.0, 10.0, [400, 300], [200, 100]),
+            None
+        );
+
+        let vp = clamp_blit_viewport(12.333_333, 5.666_666_5, [2560, 1440], [1366, 768])
+            .expect("valid clamped viewport");
+        assert!(vp[0] + vp[2] <= 1366.0);
+        assert!(vp[1] + vp[3] <= 768.0);
+        assert!(vp[2] >= 1.0 && vp[3] >= 1.0);
     }
 }

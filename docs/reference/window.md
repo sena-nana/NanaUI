@@ -206,9 +206,9 @@ winit 的无边框窗口并不去掉 frame 样式位。`to_window_styles()` 对�
 
 DComp tree 不跟着 GPU 帧率提交。三道闸。从便宜到贵（`NativeContentMirror`。`crates/nana-ui/src/native_content.rs`）：
 
-1. scene 的 `projection_revision()`（`instance` + `attribute_epoch`。scene 自己为缓存维护的那一对）和 viewport 都没动 → 直接用上一帧的答案。不扫 node。
+1. scene 的 `projection_revision()`（`instance` + `attribute_epoch`。scene 自己为缓存维护的那一对）、viewport、`scale_factor` 与 `physical_size` 都没动 → 直接用上一帧的答案。不扫 node。
 2. scene 里没有 native-content 节点 → 根本不跑 `native_content_regions()`。
-3. 算出来的 regions 和后端上次拿到的一样 → 不交给后端。tree 不脏。这一帧的 commit 什么都不做。
+3. 算出来的 regions、物理尺寸与 `scale_factor` 和后端上次拿到的一样 → 不交给后端。tree 不脏。这一帧的 commit 什么都不做（跨不同 DPI 屏幕等比缩放即使逻辑 region 未变，也会因物理尺寸/`scale_factor` 变化而重送一次）。
 
 `IDCompositionDevice::Commit` 只在 tree 真有暂存改动时发生：`create_native_visual`、`set_geometry`、`set_visible`、`remove`、以及 visual 析构都只**暂存**（`touch()`）。由宿主一次性发布。所以 Live2D / 视频 / 粒子那种 120 FPS HostTexture 在 UI 与 native visual 几何静止时。静止之后的**增量**是 0。 不是「接近 0」。合同判的就是 `eq 0`。
 

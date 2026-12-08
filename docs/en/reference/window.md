@@ -207,9 +207,9 @@ So continuously dragging a window does not redraw, does not rewrite DWM corners 
 
 The DComp tree is not committed at the GPU frame rate. Three gates, from cheap to expensive (`NativeContentMirror`, `crates/nana-ui/src/native_content.rs`):
 
-1. Neither the scene's `projection_revision()` (`instance` + `attribute_epoch`, the pair the scene maintains for its own caches) nor the viewport changed → reuse the previous frame's answer. No nodes are scanned.
+1. Neither the scene's `projection_revision()` (`instance` + `attribute_epoch`, the pair the scene maintains for its own caches), nor the viewport, `scale_factor`, or `physical_size` changed → reuse the previous frame's answer. No nodes are scanned.
 2. The scene has no native-content nodes → `native_content_regions()` does not run at all.
-3. The computed regions equal what the backend got last time → not handed to the backend. The tree is not dirty. This frame's commit does nothing.
+3. The computed regions, `physical_size`, and `scale_factor` equal what the backend got last time → not handed to the backend. The tree is not dirty. This frame's commit does nothing (cross-monitor proportional DPI changes still re-stage once even if logical regions match).
 
 `IDCompositionDevice::Commit` happens only when the tree really has staged changes: `create_native_visual`, `set_geometry`, `set_visible`, `remove`, and visual destruction only **stage** (`touch()`). The host publishes them in one go. So with a 120 FPS HostTexture such as Live2D / video / particles, while the UI and native visual geometry are static, the **delta** after going idle is 0. Not "close to 0". The contract checks exactly `eq 0`.
 
