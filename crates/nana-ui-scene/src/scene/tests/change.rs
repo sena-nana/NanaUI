@@ -1707,6 +1707,202 @@ fn the_accessors_kept_from_before_move_with_their_rows() {
     assert!(scene.projection_revision().1 > before.1.1);
 }
 
+/// A page (1) of two boxes (2, 3): the second holds a box (4) that holds a
+/// painted leaf (5).
+fn nested(second: ExtractedNode, middle: ExtractedNode) -> UiScene {
+    let mut scene = UiScene::new();
+    scene.apply_delta(
+        [
+            node(1, None, &[2, 3]),
+            node(2, Some(1), &[]),
+            second,
+            middle,
+            painted(node(5, Some(4), &[])),
+        ],
+        [],
+    );
+    scene
+}
+
+/// A box whose widget paints a glyph, over what the box holds in flow or
+/// beside it.
+fn glyph(mut record: ExtractedNode, over: bool) -> ExtractedNode {
+    record.widget_paint = Some(Arc::new(WidgetPaintOutput {
+        suppresses_in_flow_descendants: over,
+        ..Default::default()
+    }));
+    record
+}
+
+/// A vector, drawn as a texture or by what it holds.
+fn vector(mut record: ExtractedNode, texture: bool) -> ExtractedNode {
+    record.kind = Arc::new(NodeKind::Element { tag: "svg".into() });
+    record.custom_render = texture.then(|| CustomRenderNode::new("nana.host-texture", "icon", 1));
+    record
+}
+
+#[test]
+fn a_glyph_that_comes_to_paint_over_what_its_box_holds_takes_their_paint() {
+    let holder = |over| glyph(node(3, Some(1), &[4]), over);
+    let mut scene = nested(holder(false), node(4, Some(3), &[5]));
+    assert_eq!(scene.node_primitive_count(id(5)), 1);
+    for over in [true, false, true] {
+        let did = edit(&mut scene, [holder(over)], []);
+        // The leaf was not sent: it is built again because of the box.
+        assert_eq!(scene.node_primitive_count(id(5)), usize::from(!over));
+        did.is(
+            3,
+            C::BAKED_OPACITY | C::CONTENT,
+            Some(C::PRIMITIVE_STRUCTURE | C::REBUILT),
+            fates(Kept, Dropped, Dropped, Dropped),
+        );
+    }
+}
+
+#[test]
+fn a_box_under_a_glyph_taken_out_of_flow_gives_what_it_holds_its_paint() {
+    let middle = |position| {
+        styled(
+            node(4, Some(3), &[5]),
+            LayoutStyle {
+                position,
+                ..LayoutStyle::default()
+            },
+        )
+    };
+    let mut scene = nested(
+        glyph(node(3, Some(1), &[4]), true),
+        middle(PositionSpec::Static),
+    );
+    assert_eq!(scene.node_primitive_count(id(5)), 0);
+    for (position, paints) in [
+        (PositionSpec::Absolute, 1),
+        (PositionSpec::Static, 0),
+        (PositionSpec::Fixed, 1),
+        (PositionSpec::Relative, 0),
+    ] {
+        let did = edit(&mut scene, [middle(position)], []);
+        assert_eq!(scene.node_primitive_count(id(5)), paints, "{position:?}");
+        did.is(
+            4,
+            PROJECTED_AGAIN | C::HIERARCHY | C::STICKY_BINDING | C::BAKED_OPACITY | C::CONTENT,
+            Some(C::PRIMITIVE_STRUCTURE | C::REBUILT),
+            fates(Dropped, Dropped, Dropped, Dropped),
+        );
+    }
+    // With no glyph above, the same box in and out of flow bakes nothing
+    // else into what it holds.
+    let mut scene = nested(node(3, Some(1), &[4]), middle(PositionSpec::Static));
+    for position in [PositionSpec::Absolute, PositionSpec::Static] {
+        let did = edit(&mut scene, [middle(position)], []);
+        assert_eq!(scene.node_primitive_count(id(5)), 1);
+        did.is(
+            4,
+            PROJECTED_AGAIN | C::HIERARCHY | C::STICKY_BINDING | C::CONTENT,
+            None,
+            fates(Dropped, Dropped, Dropped, Dropped),
+        );
+    }
+}
+
+#[test]
+fn a_box_given_a_parent_under_a_glyph_loses_the_paint_of_what_it_holds() {
+    given_a_parent_under(glyph(node(2, Some(1), &[]), true));
+    given_a_parent_under(vector(node(2, Some(1), &[]), true));
+}
+
+/// The box (4) goes from the second box of the page to the first, `first`,
+/// and back.
+fn given_a_parent_under(mut first: ExtractedNode) {
+    let mut scene = nested(node(3, Some(1), &[4]), node(4, Some(3), &[5]));
+    scene.apply_delta([first.clone()], []);
+    assert_eq!(scene.node_primitive_count(id(5)), 1);
+    for (parent, paints) in [(2, 0), (3, 1), (2, 0)] {
+        let (two, three): (&[u64], &[u64]) = if parent == 2 {
+            (&[4], &[])
+        } else {
+            (&[], &[4])
+        };
+        first.children = Arc::new(two.iter().copied().map(id).collect());
+        let did = edit(
+            &mut scene,
+            [
+                first.clone(),
+                node(3, Some(1), three),
+                node(4, Some(parent), &[5]),
+            ],
+            [],
+        );
+        assert_eq!(scene.node_primitive_count(id(5)), paints, "under {parent}");
+        assert_eq!(
+            did.of(4),
+            C::PLACEMENT
+                | C::OWN_PROJECTION
+                | C::HANDS_DOWN
+                | C::HANDS_DOWN_TRANSFORM
+                | C::CLIP
+                | C::HIERARCHY
+                | C::STICKY_BINDING
+                | C::BAKED_OPACITY
+                | C::CONTENT
+        );
+    }
+}
+
+#[test]
+fn a_box_that_leaves_a_glyph_the_same_delta_takes_away_gets_its_paint_back() {
+    // What stood above the box is asked of the scene, and by the time the
+    // box is written the scene holds the glyph as it is now, or not at all.
+    let over = |over| glyph(node(3, Some(1), &[4]), over);
+    let leaves = || [node(2, Some(1), &[4]), node(4, Some(2), &[5])];
+    // The glyph stops painting over what it holds, written first.
+    let mut scene = nested(over(true), node(4, Some(3), &[5]));
+    assert_eq!(scene.node_primitive_count(id(5)), 0);
+    let [first, moved] = leaves();
+    let _ = edit(
+        &mut scene,
+        [glyph(node(3, Some(1), &[]), false), first, moved],
+        [],
+    );
+    assert_eq!(scene.node_primitive_count(id(5)), 1);
+    // The glyph is removed.
+    let mut scene = nested(over(true), node(4, Some(3), &[5]));
+    let [first, moved] = leaves();
+    let _ = edit(&mut scene, [node(1, None, &[2]), first, moved], [3]);
+    assert_eq!(scene.node_primitive_count(id(5)), 1);
+    // And the parent the box is given is one the scene does not hold yet:
+    // it is written after the box.
+    let mut scene = nested(over(true), node(4, Some(3), &[5]));
+    let _ = edit(
+        &mut scene,
+        [
+            node(1, None, &[2]),
+            node(2, Some(1), &[6]),
+            node(4, Some(6), &[5]),
+            node(6, Some(2), &[4]),
+        ],
+        [3],
+    );
+    assert_eq!(scene.node_primitive_count(id(5)), 1);
+}
+
+#[test]
+fn a_vector_drawn_as_a_texture_takes_the_paint_of_what_it_holds() {
+    let vector = |texture: bool| vector(node(3, Some(1), &[4]), texture);
+    let mut scene = nested(vector(false), node(4, Some(3), &[5]));
+    assert_eq!(scene.node_primitive_count(id(5)), 1);
+    for texture in [true, false, true] {
+        let did = edit(&mut scene, [vector(texture)], []);
+        assert_eq!(scene.node_primitive_count(id(5)), usize::from(!texture));
+        did.is(
+            3,
+            C::BAKED_OPACITY | C::PROJECTED | C::CONTENT,
+            Some(C::PRIMITIVE_STRUCTURE | C::REBUILT),
+            fates(Dropped, Dropped, Dropped, Dropped),
+        );
+    }
+}
+
 /// A scroller (3) holding a painted leaf (4), while `target` presents a
 /// transform that is not its style's: scrolled, the leaf is culled where a
 /// scene built now culls it.

@@ -119,7 +119,8 @@ bits! {
     SCROLL = 14;
     /// Rebuild-set bit: what the record's descendants bake into their
     /// primitives, the opacity it hands them and the branch they hang
-    /// from. They are built again. In no row.
+    /// from, and whether they have any: a glyph at or above the record
+    /// that paints over what it holds. They are built again. In no row.
     BAKED_OPACITY = 15;
     /// Whether the record has a painter.
     PAINTER_PRESENCE = 16;
@@ -306,12 +307,56 @@ mod read {
     pub(in super::super) struct Context<'a> {
         scene: &'a UiScene,
         id: StableNodeId,
+        baked_before: bool,
     }
 
     impl<'a> Context<'a> {
         /// Of the scene as it holds the record `id` is replacing.
         pub(in super::super) fn of(scene: &'a UiScene, id: StableNodeId) -> Self {
-            Self { scene, id }
+            Self {
+                scene,
+                id,
+                baked_before: false,
+            }
+        }
+
+        /// In a delta that has already replaced a record whose descendants
+        /// bake something else for it: the scene holds that record as it
+        /// is now, not as it was.
+        pub(in super::super) fn after_baking(self, baked_before: bool) -> Self {
+            Self {
+                baked_before,
+                ..self
+            }
+        }
+
+        /// A record replaced earlier in the delta changed what the boxes
+        /// under it bake, so the scene no longer says what a box that then
+        /// leaves it was handed.
+        pub(in super::super) fn baked_before(&self) -> bool {
+            self.baked_before
+        }
+
+        /// Whether a glyph above a box that hangs from `parent` paints over
+        /// it: a vector drawn as a texture, and an icon over what is in
+        /// flow under it. `None` where the parents run out of the records
+        /// the scene holds before they reach a root: one was removed, or
+        /// is not written yet.
+        pub(in super::super) fn glyphs_above(
+            &self,
+            parent: Option<StableNodeId>,
+        ) -> Option<(bool, bool)> {
+            let (mut vector, mut icon) = (false, None);
+            let mut above = parent;
+            // As far up as a build looks.
+            for _ in 0..MAX_ANCESTOR_DEPTH {
+                let Some(id) = above else { break };
+                let node = self.scene.nodes.get(&id)?;
+                vector |= rasterized_svg_decides(node).is_some();
+                icon = icon.or_else(|| icon_visual_decides(node));
+                above = node.parent;
+            }
+            Some((vector, icon.unwrap_or(false)))
         }
 
         /// A sticky box at or under the node is bound to it.
@@ -543,6 +588,16 @@ mod read {
 
         pub(in super::super) fn edge_fade(self) -> bool {
             has_scroll_edge_fade(self.node)
+        }
+
+        /// What the record itself says of a glyph painting over what it
+        /// holds: that it is a vector drawn as a texture, and whether an
+        /// icon above stops at it, with which answer.
+        pub(in super::super) fn paints_over(self) -> (bool, Option<bool>) {
+            (
+                rasterized_svg_decides(self.node).is_some(),
+                icon_visual_decides(self.node),
+            )
         }
 
         /// The opacity the record multiplies into what it holds, which is
@@ -795,9 +850,24 @@ impl ChangeSet {
             Self::RECLASSIFIED,
             splits || old.has(T::STACKING_BOUNDARY) != new.has(T::STACKING_BOUNDARY),
         );
+        // Whether a glyph paints over what the record holds is read where
+        // each of those is built, off the records above it. It is another
+        // when the record says another thing of it, or hangs from another
+        // parent: asked of the parents only then.
+        let painted_over = (old.holds() || new.holds()) && {
+            let over = (old.paints_over(), new.paints_over());
+            (parent || over.0 != over.1) && {
+                let handed = |own: (bool, Option<bool>), parent| {
+                    let (vector, icon) = context.glyphs_above(parent)?;
+                    Some((own.0 || vector, own.1.unwrap_or(icon)))
+                };
+                let handed = (handed(over.0, old.parent()), handed(over.1, new.parent()));
+                handed.0.is_none() || handed.0 != handed.1 || (parent && context.baked_before())
+            }
+        };
         set.when(
             Self::BAKED_OPACITY,
-            visual || old.handed_opacity(context) != new.handed_opacity(context),
+            visual || painted_over || old.handed_opacity(context) != new.handed_opacity(context),
         );
         set.when(Self::PAINTER_PRESENCE, painter);
 

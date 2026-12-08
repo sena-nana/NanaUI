@@ -776,7 +776,7 @@ fn is_descendant_of_icon_visual(nodes: &SceneNodes, node: &ExtractedNode) -> boo
 
 /// Whether a rasterized SVG at or above `ancestor` paints over its subtree;
 /// see [`is_descendant_of_rasterized_svg`].
-fn rasterized_svg_decides(ancestor: &ExtractedNode) -> Option<bool> {
+pub(super) fn rasterized_svg_decides(ancestor: &ExtractedNode) -> Option<bool> {
     (ancestor
         .custom_render
         .as_ref()
@@ -790,7 +790,7 @@ fn rasterized_svg_decides(ancestor: &ExtractedNode) -> Option<bool> {
 
 /// Whether the walk for [`is_descendant_of_icon_visual`] ends at `ancestor`,
 /// and with which answer.
-fn icon_visual_decides(ancestor: &ExtractedNode) -> Option<bool> {
+pub(super) fn icon_visual_decides(ancestor: &ExtractedNode) -> Option<bool> {
     if ancestor
         .widget_paint
         .as_deref()

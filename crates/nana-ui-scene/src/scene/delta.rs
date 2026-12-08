@@ -673,7 +673,8 @@ impl UiScene {
                 Some(old) => ChangeSet::between(
                     change::Read::of(old),
                     change::Read::of(&node),
-                    &change::Context::of(self, node.id),
+                    &change::Context::of(self, node.id)
+                        .after_baking(pass.seen.intersects(C::BAKED_OPACITY)),
                 ),
                 None => ChangeSet::added(change::Read::of(&node)),
             };

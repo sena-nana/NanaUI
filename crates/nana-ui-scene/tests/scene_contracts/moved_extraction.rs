@@ -2293,3 +2293,41 @@ fn a_column_scrolled_while_it_presents_a_scale_is_culled_like_a_cold_scene() {
         }
     }
 }
+
+/// A row is given a glyph that paints over what it holds, and it is taken
+/// away again. Its label and its chip were not extracted either time: they
+/// lose their paint and get it back because of the row, as in a cold scene.
+#[test]
+fn a_row_given_a_glyph_over_what_it_holds_paints_like_a_cold_scene() {
+    use nana_ui_runtime::IconVisual;
+    let mut runtime = document();
+    flush(&mut runtime);
+    for (step, over) in [true, false, true].into_iter().enumerate() {
+        let mut queue = MutationQueue::new();
+        queue.set_widget_visual(
+            row_id(0),
+            over.then_some(IconVisual {
+                icon: nana_ui_core::Icon::Close,
+                size: 12.0,
+                tooltip: None,
+            }),
+        );
+        runtime.context_mut().commit_mutations(queue).unwrap();
+        flush(&mut runtime);
+        let world = runtime.context().world();
+        let scene = runtime.scene();
+        let mut cold = UiScene::new();
+        cold.apply_delta(world.extract_document(DocumentId::new(1).unwrap()), []);
+        let ids: Vec<_> = scene.primitives().map(|primitive| primitive.id).collect();
+        let cold_ids: Vec<_> = cold.primitives().map(|primitive| primitive.id).collect();
+        assert_eq!(
+            ids, cold_ids,
+            "step {step}: other primitives than a cold scene"
+        );
+        let chip = scene
+            .primitives()
+            .filter(|primitive| primitive.node == chip_id(0))
+            .count();
+        assert_eq!(chip, usize::from(!over), "step {step}: the chip's paint");
+    }
+}
