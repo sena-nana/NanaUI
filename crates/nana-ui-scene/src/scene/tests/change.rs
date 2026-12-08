@@ -12,7 +12,11 @@ use nana_ui_core::{
     ClipPath, LayoutStyle, OverflowSpec, PositionSpec, ScrollEdgeFade, TransformStyle,
 };
 use nana_ui_runtime::{
-    PaintRecording, ScrollMetrics, StickyBoxes, scene_contract::ExtractedLayout,
+    PaintRecording, ScrollMetrics, StickyBoxes,
+    scene_contract::{
+        ExtractedLayout, VisualParent, WidgetFloatingOverlay, WidgetFloatingOverlayKind,
+        WidgetPaintOutput,
+    },
 };
 
 use super::super::change::{self, ChangeSet as C, reads};
@@ -74,6 +78,8 @@ struct Did {
     /// Everything the delta saw, stage bits and all.
     seen: C,
     left: Fates,
+    /// What the delta says may draw differently: none if the whole page.
+    damage: Option<SceneRect>,
 }
 
 impl Did {
@@ -106,7 +112,9 @@ fn edit(
     let _ = scene.has_extended_color();
     let _ = derived_counts::take();
     let _ = change::take_said();
+    let (stream, revision) = (scene.scene_stream_id(), scene.damage_revision());
     let delta = scene.apply_delta(extracted, removals.into_iter().map(id));
+    let damage = scene.damage_since(stream, revision);
     let counts = derived_counts::take().delta;
     let said = change::take_said();
     assert_eq!(counts.runs, 1);
@@ -171,6 +179,7 @@ fn edit(
         records: said.records,
         seen: said.seen,
         left,
+        damage,
     }
 }
 
@@ -335,8 +344,14 @@ fn what_a_box_holds_is_handed_another_radius() {
     };
     let mut scene = page(3, holder(4.0), painted(node(4, Some(3), &[])));
     let did = edit(&mut scene, [holder(9.0)], []);
-    // Nothing of the box's own place or projection changed: the tables are
-    // dropped for what it hands down alone.
+    // Nothing of the box's own place or projection changed: of the row of
+    // the tables, the record gives `HANDS_DOWN` alone. That the tables go is
+    // not that bit's doing alone, though, and nothing here can tell: what a
+    // record hands down also advances the attribute epoch, which voids the
+    // tables, and the patch of the culling index builds them again within
+    // the delta, which counts as dropped either way. While the attribute
+    // epoch is in the tables' key, a row that left `HANDS_DOWN` out would
+    // leave this test as it is; what it holds is the record's set.
     did.is(
         3,
         C::HANDED | C::HANDS_DOWN | C::CLIP | C::CONTENT,
@@ -421,6 +436,8 @@ fn a_translucent_box_that_holds_nothing_and_is_given_another_radius_is_in_the_ta
         Some(C::REBUILT),
         fates(Dropped, Kept, Patched, Dropped),
     );
+    // Sorted as it was, it redraws within its own bounds.
+    assert!(did.damage.is_some());
 }
 
 #[test]
@@ -486,6 +503,9 @@ fn a_box_that_holds_nothing_and_is_isolated_is_sorted_again() {
             fates(Dropped, Dropped, Dropped, Dropped),
         );
         assert!(did.delta.order_changed);
+        // What a box sorted again redraws is not read off its own bounds
+        // before and after: the delta damages the page.
+        assert_eq!(did.damage, None);
     }
 }
 
@@ -633,4 +653,353 @@ fn a_root_that_holds_and_paints_nothing_is_removed_out_of_every_artifact() {
     assert!(did.records.is_empty());
     assert_eq!(did.seen, C::REMOVED);
     assert_eq!(did.left, fates(Dropped, Dropped, Dropped, Dropped));
+    // It hung nowhere, and still the order of the nodes held it.
+    assert!(did.delta.order_rebuilt);
+    assert!(did.delta.order_changed);
+    assert!(!scene.node_order.contains_key(&id(9)));
+}
+
+/// A page (1) holding two boxes (2, 3), the first holding `held` (4), which
+/// holds a painted box (5).
+fn deep_page(held: ExtractedNode) -> UiScene {
+    let mut scene = UiScene::new();
+    scene.apply_delta(
+        [
+            node(1, None, &[2, 3]),
+            node(2, Some(1), &[4]),
+            node(3, Some(1), &[]),
+            held,
+            painted(node(5, Some(4), &[])),
+        ],
+        [],
+    );
+    scene
+}
+
+#[test]
+fn a_box_whose_children_change_places_stands_and_hangs_elsewhere() {
+    let mut scene = page(2, node(3, Some(1), &[]), painted(node(4, Some(2), &[])));
+    let did = edit(&mut scene, [node(1, None, &[3, 2])], []);
+    did.is(
+        1,
+        C::PLACEMENT | C::HIERARCHY | C::CONTENT,
+        Some(C::REBUILT),
+        fates(Dropped, Dropped, Dropped, Dropped),
+    );
+    assert!(did.delta.order_rebuilt);
+}
+
+#[test]
+fn a_box_that_holds_something_and_is_positioned_hangs_and_hands_down_elsewhere() {
+    let holder = |position| {
+        styled(
+            node(3, Some(1), &[4]),
+            LayoutStyle {
+                position,
+                ..LayoutStyle::default()
+            },
+        )
+    };
+    let mut scene = page(
+        3,
+        holder(PositionSpec::Static),
+        painted(node(4, Some(3), &[])),
+    );
+    for position in [PositionSpec::Relative, PositionSpec::Static] {
+        let did = edit(&mut scene, [holder(position)], []);
+        did.is(
+            3,
+            PROJECTED_AGAIN | C::HIERARCHY | C::STICKY_BINDING | C::CONTENT,
+            Some(C::REBUILT),
+            fates(Dropped, Dropped, Dropped, Dropped),
+        );
+        assert!(did.delta.order_changed);
+    }
+}
+
+fn result(clip_parent: Option<u64>, generation: u64, whole: LayoutBox) -> ExtractedLayout {
+    ExtractedLayout {
+        generation,
+        clip_parent: clip_parent.map(id),
+        scroll_metrics: None,
+        atomic_inline: false,
+        sticky_boxes: StickyBoxes {
+            padding_box: whole,
+            content_box: whole,
+            scroll_extent: whole,
+        },
+    }
+}
+
+#[test]
+fn a_box_whose_clip_chain_hangs_from_another_box_hangs_elsewhere() {
+    let leaf = |clip_parent| {
+        let mut record = painted(node(4, Some(2), &[]));
+        record.extracted_layout = Some(result(Some(clip_parent), 1, record.layout));
+        record
+    };
+    let mut scene = page(2, node(3, Some(1), &[]), leaf(2));
+    for clip_parent in [1, 2] {
+        let did = edit(&mut scene, [leaf(clip_parent)], []);
+        did.is(
+            4,
+            C::OWN_PROJECTION | C::CLIP | C::HIERARCHY | C::CONTENT,
+            Some(C::REBUILT),
+            fates(Dropped, Dropped, Dropped, Dropped),
+        );
+        assert!(did.delta.clips.contains(&id(4)));
+        assert!(did.delta.order_changed);
+    }
+}
+
+#[test]
+fn a_box_given_a_visual_parent_is_sorted_and_built_again_under_it() {
+    let leaf = |visual_parent| {
+        let mut record = painted(node(4, Some(2), &[]));
+        record.visual_parent = visual_parent;
+        record
+    };
+    let mut scene = page(2, node(3, Some(1), &[]), leaf(None));
+    for visual_parent in [Some(VisualParent::TopLayer), None] {
+        let did = edit(&mut scene, [leaf(visual_parent)], []);
+        did.is(
+            4,
+            C::OWN_PROJECTION | C::HANDED | C::STACKING | C::BAKED_OPACITY | C::CONTENT,
+            Some(C::REBUILT),
+            fates(Dropped, Dropped, Dropped, Dropped),
+        );
+        assert!(did.delta.order_changed);
+    }
+}
+
+#[test]
+fn a_box_that_starts_to_float_a_surface_hands_its_children_other_branches() {
+    let leaf = |floats: bool| {
+        let mut record = node(4, Some(2), &[]);
+        record.widget_paint = Some(Arc::new(WidgetPaintOutput {
+            floating_overlay: floats.then_some(WidgetFloatingOverlay {
+                kind: WidgetFloatingOverlayKind::TriggeredSurface,
+                overlay_mount: nana_ui_core::OverlayMount::TopLayer,
+                trigger_content: None,
+            }),
+            ..Default::default()
+        }));
+        record
+    };
+    let mut scene = page(2, painted(node(3, Some(1), &[])), leaf(false));
+    for floats in [true, false] {
+        let did = edit(&mut scene, [leaf(floats)], []);
+        did.is(
+            4,
+            C::OWN_PROJECTION | C::HANDED | C::RECLASSIFIED | C::CONTENT,
+            None,
+            fates(Dropped, Kept, Patched, Dropped),
+        );
+    }
+}
+
+#[test]
+fn a_box_that_holds_something_and_is_given_another_parent_hands_another_transform_down() {
+    let holder = |parent| node(4, Some(parent), &[5]);
+    let mut scene = deep_page(holder(2));
+    let did = edit(
+        &mut scene,
+        [node(2, Some(1), &[]), node(3, Some(1), &[4]), holder(3)],
+        [],
+    );
+    did.is(
+        4,
+        C::PLACEMENT
+            | C::OWN_PROJECTION
+            | C::HANDS_DOWN
+            | C::HANDS_DOWN_TRANSFORM
+            | C::CLIP
+            | C::HIERARCHY
+            | C::STICKY_BINDING
+            | C::CONTENT,
+        None,
+        fates(Dropped, Dropped, Dropped, Dropped),
+    );
+}
+
+#[test]
+fn a_box_given_another_z_index_is_sorted_again_and_is_in_the_tables_again() {
+    let leaf = |z_index| {
+        let mut record = painted(node(4, Some(2), &[]));
+        record.z_index = z_index;
+        record
+    };
+    let mut scene = page(2, painted(node(3, Some(1), &[])), leaf(0));
+    for z_index in [3, 0] {
+        let did = edit(&mut scene, [leaf(z_index)], []);
+        did.is(
+            4,
+            C::STACKING | C::PROJECTED | C::CONTENT,
+            Some(C::REBUILT),
+            fates(Dropped, Dropped, Dropped, Dropped),
+        );
+    }
+}
+
+#[test]
+fn a_box_whose_record_goes_on_the_page_is_projected_and_cut_again() {
+    let leaf = |geometry_on_page| {
+        let mut record = node(4, Some(2), &[]);
+        record.widget_paint = Some(Arc::new(WidgetPaintOutput {
+            geometry_on_page,
+            ..Default::default()
+        }));
+        record
+    };
+    let mut scene = page(2, painted(node(3, Some(1), &[])), leaf(false));
+    for on_page in [true, false] {
+        let did = edit(&mut scene, [leaf(on_page)], []);
+        did.is(
+            4,
+            C::OWN_PROJECTION | C::CLIP | C::PROJECTED | C::CONTENT,
+            None,
+            fates(Dropped, Kept, Patched, Dropped),
+        );
+        assert!(did.delta.clips.contains(&id(4)));
+    }
+}
+
+/// What a box that holds nothing is given when it stands elsewhere.
+const STANDS_ELSEWHERE: C = C::PLACEMENT.or(C::OWN_PROJECTION).or(C::HANDED).or(C::CLIP);
+
+#[test]
+fn a_box_that_only_moved_is_built_again_only_for_another_result_or_size() {
+    let leaf = |x: f32, width: f32, generation: Option<u64>| {
+        let mut record = painted(node(4, Some(2), &[]));
+        record.layout.x = x;
+        record.local_layout.x = x;
+        record.layout.width = width;
+        // The boxes the result publishes are the same wherever it stands.
+        record.extracted_layout = generation.map(|generation| {
+            result(
+                Some(2),
+                generation,
+                LayoutBox {
+                    x: 0.0,
+                    y: 0.0,
+                    width: 100.0,
+                    height: 80.0,
+                },
+            )
+        });
+        record
+    };
+    let mut scene = page(2, node(3, Some(1), &[]), leaf(0.0, 100.0, Some(1)));
+    // Moved under the same result: what it paints is in its own
+    // coordinates, and stays.
+    let did = edit(&mut scene, [leaf(12.0, 100.0, Some(1))], []);
+    did.is(
+        4,
+        STANDS_ELSEWHERE,
+        Some(C::EMPTY),
+        fates(Dropped, Kept, Patched, Kept),
+    );
+    assert_eq!(did.delta.rebuilt_primitives, 0);
+    // Moved by another result.
+    let did = edit(&mut scene, [leaf(24.0, 100.0, Some(2))], []);
+    did.is(
+        4,
+        STANDS_ELSEWHERE | C::CONTENT,
+        Some(C::REBUILT),
+        fates(Dropped, Kept, Patched, Dropped),
+    );
+    assert_eq!(did.delta.rebuilt_primitives, 1);
+    // Another size where it stands.
+    let did = edit(&mut scene, [leaf(24.0, 140.0, Some(2))], []);
+    did.is(
+        4,
+        STANDS_ELSEWHERE | C::CONTENT,
+        Some(C::REBUILT),
+        fates(Dropped, Kept, Patched, Dropped),
+    );
+    assert_eq!(did.delta.rebuilt_primitives, 1);
+}
+
+#[test]
+fn a_box_that_paints_nothing_is_built_again_unless_it_only_moved() {
+    let leaf = |x: f32, generation: u64, paints: bool| {
+        let mut record = node(4, Some(2), &[]);
+        record.layout.x = x;
+        record.local_layout.x = x;
+        record.extracted_layout = Some(result(
+            Some(2),
+            generation,
+            LayoutBox {
+                x: 0.0,
+                y: 0.0,
+                width: 100.0,
+                height: 80.0,
+            },
+        ));
+        if paints { painted(record) } else { record }
+    };
+    let mut scene = page(2, painted(node(3, Some(1), &[])), leaf(0.0, 1, false));
+    // Moved by another result: a painted box would be built again, and
+    // this one has nothing to build.
+    let did = edit(&mut scene, [leaf(12.0, 2, false)], []);
+    did.is(
+        4,
+        STANDS_ELSEWHERE,
+        Some(C::EMPTY),
+        fates(Dropped, Kept, Patched, Kept),
+    );
+    // Given something to paint where it stands, it is built.
+    let did = edit(&mut scene, [leaf(12.0, 2, true)], []);
+    did.is(4, C::CONTENT, None, fates(Kept, Dropped, Dropped, Dropped));
+    assert_eq!(did.delta.rebuilt_primitives, 1);
+    assert_eq!(scene.node_primitive_count(id(4)), 1);
+}
+
+#[test]
+fn a_box_a_motion_composes_as_a_group_draws_its_edge_again_for_another_radius() {
+    use nana_ui_core::motion::{
+        AnimatableProperty, AnimationPlayback, Easing, MotionCurve, MotionTargetId, MotionTiming,
+        MotionTrack, MotionTrackId, MotionValue, PresentationStore,
+    };
+    use std::time::Duration;
+
+    let holder = |radius: f32| {
+        styled(
+            node(3, Some(1), &[4]),
+            LayoutStyle {
+                border_radius: Some(radius),
+                ..LayoutStyle::default()
+            },
+        )
+    };
+    let mut scene = page(3, holder(4.0), painted(node(4, Some(3), &[])));
+    // Nothing of its style makes it a group: the fade does.
+    assert!(!may_be_dest_group(&scene.nodes[&id(3)]));
+    let mut store = PresentationStore::new();
+    store.insert(
+        MotionTrack::transition(
+            MotionTrackId::new(1).unwrap(),
+            MotionTargetId::new(3).unwrap(),
+            AnimatableProperty::Opacity,
+            MotionValue::Scalar(0.2),
+            MotionValue::Scalar(1.0),
+            MotionTiming::new(
+                Duration::ZERO,
+                Duration::from_millis(400),
+                Duration::from_millis(16),
+            ),
+            MotionCurve::Easing(Easing::Linear),
+            AnimationPlayback::default(),
+        ),
+        MotionValue::Scalar(1.0),
+    );
+    scene.apply_presentation(&store, Duration::from_millis(50), None);
+    assert!(scene.nodes.opacity_motion.contains(&id(3)));
+    let did = edit(&mut scene, [holder(9.0)], []);
+    did.is(
+        3,
+        C::HANDED | C::HANDS_DOWN | C::CLIP | C::GROUP_STYLE | C::CONTENT,
+        Some(C::REBUILT),
+        fates(Dropped, Kept, Patched, Dropped),
+    );
 }

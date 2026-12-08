@@ -838,6 +838,15 @@ impl UiScene {
                 // tables cannot tell while this line stands; one that
                 // comes only because a delta left the compositor's
                 // projection dirty has not.
+                //
+                // What is known: with this line taken out, the audit of
+                // kept tables ran 37 times in the suite on tables it would
+                // have dropped and agreed every time, and the one test
+                // that went red counts the drops. What it costs: while
+                // something is presented and the page is edited, each
+                // frame builds the tables once more than the key asks.
+                // Kept this stage; whether it goes is decided with the
+                // tables' key.
                 carried.projection = None;
                 self.store_derived(carried);
                 Arc::make_mut(&mut visibility).refresh_bounds(self);

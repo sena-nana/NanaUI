@@ -26,7 +26,8 @@ pub(super) struct OldChain {
     any_sticky_geometry_changed: bool,
     inherited_geometry_changed: bool,
     order_rebuilt: bool,
-    /// Said where the culling index is dropped for it, apart from the bit.
+    /// Said in the branch that sets [`C::SCROLL_PROJECTIVE`], so the two
+    /// cannot disagree: this checks nothing of that bit.
     scrolled_under_projection: bool,
     attribute_entered: u64,
     /// Boxes that only moved and paint nothing: a rebuild would give them

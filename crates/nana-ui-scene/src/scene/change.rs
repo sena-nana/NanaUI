@@ -83,6 +83,12 @@ bits! {
     HANDS_DOWN_TRANSFORM = 4;
     /// Output bit: what the record's clip chain is made from, which is
     /// what puts it in [`SceneDelta::clips`]. In no row.
+    ///
+    /// Nothing in this repository reads that list but tests: no painter,
+    /// host or tool. A record the scene did not hold is given the bit
+    /// ([`Self::added`]) because the comparison before the table put every
+    /// added record in the list; with no reader to say whether an added
+    /// record belongs there, no test holds that it does.
     CLIP = 5;
     /// Whether the record clips at all.
     CLIP_PRESENCE = 6;
@@ -132,8 +138,11 @@ bits! {
     CLIP_PRIMITIVES = 23;
     /// Stage: a box scrolled under a projection, where no offset moves the
     /// bounds of what it holds. The culling index is dropped where this is
-    /// found, ahead of the other rows: the damage of what the box holds is
-    /// read after it, and reads that there is no index.
+    /// found as well as by its row. It does not have to be: a record whose
+    /// scroll offset changed has already made the damage inexact before
+    /// anything is written, so nothing between here and the row reads the
+    /// index, and dropping it only there gives every delta of the suite
+    /// the same output. It stays where it was.
     SCROLL_PROJECTIVE = 24;
     /// Stage: a primitive was built again.
     REBUILT = 25;

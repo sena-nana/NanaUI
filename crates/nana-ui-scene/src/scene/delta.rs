@@ -665,8 +665,15 @@ impl UiScene {
                 ));
                 if transform.is_projective() || old.source_style.layout.has_css_perspective() {
                     pass.subtree_rebuild.push(node.id);
+                    // Dropped here and again by the row, which reads the bit
+                    // set beside it ([`C::SCROLL_PROJECTIVE`]).
                     carried.visibility = None;
                     pass.seen.insert(C::SCROLL_PROJECTIVE);
+                    // The same branch says it to the shadow, so the shadow's
+                    // row of the culling index cannot disagree with the bit
+                    // about this: what holds the index to be dropped here is
+                    // the test of a scroll under a perspective
+                    // (`tests::change`).
                     #[cfg(debug_assertions)]
                     pass.old.scrolled_under_projection();
                 } else {
@@ -705,6 +712,10 @@ impl UiScene {
         pass.old.placed(pass.seen);
         if pass.seen.intersects(reads::PLACEMENT_EPOCH) {
             self.epochs.placement = self.epochs.placement.wrapping_add(1);
+            // Dropped where the epoch that voids them advances, and again
+            // by their row, which holds this one. Dropping them only there
+            // gives every delta of the suite the same output: the tables
+            // of the epoch before answer nothing in between.
             carried.projection = None;
         }
         // A fresh record stands where its frames place it, to the bit, or a
