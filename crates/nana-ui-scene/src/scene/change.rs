@@ -346,17 +346,7 @@ mod read {
             &self,
             parent: Option<StableNodeId>,
         ) -> Option<(bool, bool)> {
-            let (mut vector, mut icon) = (false, None);
-            let mut above = parent;
-            // As far up as a build looks.
-            for _ in 0..MAX_ANCESTOR_DEPTH {
-                let Some(id) = above else { break };
-                let node = self.scene.nodes.get(&id)?;
-                vector |= rasterized_svg_decides(node).is_some();
-                icon = icon.or_else(|| icon_visual_decides(node));
-                above = node.parent;
-            }
-            Some((vector, icon.unwrap_or(false)))
+            glyphs_above(&self.scene.nodes, parent)
         }
 
         /// A sticky box at or under the node is bound to it.
@@ -733,6 +723,27 @@ impl ChangeSet {
         set
     }
 
+    /// Whether a glyph at or above the record paints over what it holds
+    /// with another answer than before: asked of the records above, and so
+    /// only of a pair that says another thing of it or hangs from another
+    /// parent, out of the way of every other pair.
+    #[cold]
+    #[inline(never)]
+    fn painted_over_another(
+        old: Read<'_>,
+        new: Read<'_>,
+        context: &Context<'_>,
+        parent: bool,
+    ) -> bool {
+        let handed = |record: Read<'_>| {
+            let own = record.paints_over();
+            let (vector, icon) = context.glyphs_above(record.parent())?;
+            Some((own.0 || vector, own.1.unwrap_or(icon)))
+        };
+        let handed = (handed(old), handed(new));
+        handed.0.is_none() || handed.0 != handed.1 || (parent && context.baked_before())
+    }
+
     /// What differs between the record the scene holds and the one
     /// replacing it, fact group by fact group.
     ///
@@ -861,17 +872,9 @@ impl ChangeSet {
         // when the record says another thing of it, or hangs from another
         // parent: asked of the parents only then.
         let says = (old.among(T::GLYPH), new.among(T::GLYPH));
-        let painted_over = (parent || says.0 != says.1) && {
-            let over = (old.paints_over(), new.paints_over());
-            (old.holds() || new.holds()) && {
-                let handed = |own: (bool, Option<bool>), parent| {
-                    let (vector, icon) = context.glyphs_above(parent)?;
-                    Some((own.0 || vector, own.1.unwrap_or(icon)))
-                };
-                let handed = (handed(over.0, old.parent()), handed(over.1, new.parent()));
-                handed.0.is_none() || handed.0 != handed.1 || (parent && context.baked_before())
-            }
-        };
+        let painted_over = (parent || says.0 != says.1)
+            && (old.holds() || new.holds())
+            && Self::painted_over_another(old, new, context, parent);
         set.when(
             Self::BAKED_OPACITY,
             visual || painted_over || old.handed_opacity(context) != new.handed_opacity(context),

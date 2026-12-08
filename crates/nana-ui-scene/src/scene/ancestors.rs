@@ -792,6 +792,32 @@ pub(super) fn icon_visual_decides(ancestor: &KeptNode) -> Option<bool> {
     }
 }
 
+/// What the records from `parent` up say of a glyph painting over what they
+/// hold: whether a vector drawn as a texture is among them, and the answer
+/// of the first that decides for an icon's glyph. `None` where the chain
+/// leaves the records held before it ends.
+///
+/// Asked for the few records a delta finds saying another thing of it, and
+/// kept out of line so that asking is no part of comparing two records.
+#[cold]
+#[inline(never)]
+pub(super) fn glyphs_above(
+    nodes: &SceneNodes,
+    parent: Option<StableNodeId>,
+) -> Option<(bool, bool)> {
+    let (mut vector, mut icon) = (false, None);
+    let mut above = parent;
+    // As far up as a build looks.
+    for _ in 0..MAX_ANCESTOR_DEPTH {
+        let Some(id) = above else { break };
+        let node = nodes.get(&id)?;
+        vector |= rasterized_svg_decides(node).is_some();
+        icon = icon.or_else(|| icon_visual_decides(node));
+        above = node.parent;
+    }
+    Some((vector, icon.unwrap_or(false)))
+}
+
 /// The answer of a walk from `start` up its ancestors that ends at the first
 /// one `decides` has an answer for (false past the root or a node the scene
 /// no longer holds), remembered in `memo` for every node it passed.
