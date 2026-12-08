@@ -58,32 +58,6 @@ struct Damage {
     children_only: NodeSet,
 }
 
-impl Damage {
-    /// Adds where what the delta marked to be read again draws now: each
-    /// node by `node`, then each subtree by `subtree`. A bound that cannot
-    /// be read leaves the damage inexact.
-    fn read_after(
-        &mut self,
-        node: impl Fn(StableNodeId) -> Option<SceneRect>,
-        subtree: impl Fn(StableNodeId) -> Option<SceneRect>,
-    ) {
-        if !self.exact {
-            return;
-        }
-        let bounds = (self.post_nodes.iter().map(|&id| node(id)))
-            .chain(self.post_subtrees.iter().map(|&root| subtree(root)));
-        for bound in bounds {
-            match bound {
-                Some(rect) => self.rect = damage::union_scene_rect(self.rect, rect),
-                None => {
-                    self.exact = false;
-                    break;
-                }
-            }
-        }
-    }
-}
-
 fn push_once(id: StableNodeId, vec: &mut Vec<StableNodeId>, set: &mut NodeSet) {
     if set.insert(id) {
         vec.push(id);
@@ -1191,17 +1165,61 @@ impl UiScene {
                 }
             }
             visibility.update(self, rebuild);
-            pass.damage.read_after(
-                |id| visibility.node_bounds(id),
-                |root| visibility.subtree_bounds(root),
-            );
+            if pass.damage.exact {
+                for &id in &pass.damage.post_nodes {
+                    match visibility.node_bounds(id) {
+                        Some(rect) => {
+                            pass.damage.rect = damage::union_scene_rect(pass.damage.rect, rect)
+                        }
+                        None => {
+                            pass.damage.exact = false;
+                            break;
+                        }
+                    }
+                }
+                if pass.damage.exact {
+                    for &root in &pass.damage.post_subtrees {
+                        match visibility.subtree_bounds(root) {
+                            Some(rect) => {
+                                pass.damage.rect = damage::union_scene_rect(pass.damage.rect, rect);
+                            }
+                            None => {
+                                pass.damage.exact = false;
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
             self.set_derived_visibility(visibility_arc);
         } else {
             self.store_derived(carried);
-            pass.damage.read_after(
-                |id| self.node_primitive_bounds_exact(id),
-                |root| self.subtree_primitive_bounds_exact(root),
-            );
+            if pass.damage.exact {
+                for &id in &pass.damage.post_nodes {
+                    match self.node_primitive_bounds_exact(id) {
+                        Some(rect) => {
+                            pass.damage.rect = damage::union_scene_rect(pass.damage.rect, rect)
+                        }
+                        None => {
+                            pass.damage.exact = false;
+                            break;
+                        }
+                    }
+                }
+                if pass.damage.exact {
+                    for &root in &pass.damage.post_subtrees {
+                        match self.subtree_primitive_bounds_exact(root) {
+                            Some(rect) => {
+                                pass.damage.rect = damage::union_scene_rect(pass.damage.rect, rect);
+                            }
+                            None => {
+                                pass.damage.exact = false;
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
         }
         self.drawn_content_changed(if pass.damage.exact {
             DrawnExtent::Within(pass.damage.rect)
