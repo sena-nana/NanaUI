@@ -409,11 +409,7 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
             return false;
         };
         let frame_plan = scene.frame_plan().ok();
-        self.update_image_targets(
-            id,
-            scene.change_stamp(nana_ui_scene::SceneChanges::DRAWN),
-            frame_plan.as_deref(),
-        );
+        self.update_image_targets(id, scene.as_ref(), frame_plan.as_deref());
         let producer_frame = self.prepare_window_producers(id, scene.as_ref(), producers.as_ref());
         let host_textures = self.program.host_textures(id);
         let gpu_renderers = self.program.scene_gpu_renderers(id);

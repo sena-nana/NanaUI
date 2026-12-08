@@ -10,9 +10,9 @@ use super::{
     desktop_position, forward_pointer_action, frame_edge_cursor, frame_resize_edge_for,
     invalidate_program_host_textures, next_bootstrap_attempt, remove_image_target_index,
     replace_image_target_index, resolved_scene_icon, route_window_command, scene_clear_color,
-    scene_runtime_input_update, scene_window_attributes, window_cursor_override, window_level,
-    window_surface_effect, window_wants_transparent_surface, windows_scene_chrome,
-    windows_to_redraw, winit_icon,
+    scene_list_is_kept, scene_runtime_input_update, scene_window_attributes,
+    window_cursor_override, window_level, window_surface_effect, window_wants_transparent_surface,
+    windows_scene_chrome, windows_to_redraw, winit_icon,
 };
 use crate::presentation::{ResolvedSurfaceTarget, ResolvedWindowPresentation, WindowSurfaceTarget};
 use crate::winit_input::{ScreenSpace, WinitInputAdapter, screen_position};
@@ -1086,6 +1086,131 @@ fn redraw_requests_ignore_unknown_ids_and_cover_every_known_window() {
         windows_to_redraw(RuntimeRedraw::All, &known),
         vec![primary, tool]
     );
+}
+
+/// What a window keeps of the URLs and texture slots a scene lists is kept
+/// while the scene draws what it drew, through presentation restarting and
+/// through a delta that lists the same things, and is listed again by a
+/// delta that draws from another, whether or not presentation restarted
+/// with it.
+#[test]
+fn what_a_window_lists_from_a_scene_follows_what_the_scene_draws() {
+    use nana_ui_core::{BackgroundImage, LengthSpec};
+    use nana_ui_runtime::{DocumentId, GpuTextureView, LayoutViewport, Stack, TextureSlotName};
+    use nana_ui_scene::{RuntimeDocument, SceneChangeStamp, SceneChanges};
+    let id = DocumentId::new(1).unwrap();
+    let mut document = RuntimeDocument::new(id);
+    let sized = |layout: &mut nana_ui_core::LayoutStyle| {
+        layout.width = Some(LengthSpec::Px(32.0));
+        layout.height = Some(LengthSpec::Px(24.0));
+    };
+    let texture = |slot: &str| {
+        let mut view = GpuTextureView::new(slot);
+        sized(Arc::make_mut(&mut view.style.layout));
+        view
+    };
+    let image = |url: &str| {
+        let mut layout = nana_ui_core::LayoutStyle::default();
+        sized(&mut layout);
+        layout.paint.background_layers = vec![BackgroundImage::url(url.to_string())];
+        Stack::from_layout(layout)
+    };
+    let flush = |document: &mut RuntimeDocument| {
+        document
+            .flush(
+                LayoutViewport::new(64.0, 48.0),
+                &mut crate::NanaTextShaper::default(),
+            )
+            .unwrap();
+    };
+    let context = document.context_mut();
+    context.create_component(id, texture("first")).unwrap();
+    context.create_component(id, image("first.png")).unwrap();
+    flush(&mut document);
+
+    let plan = document.scene().frame_plan().unwrap();
+    assert_eq!(plan.image_urls(), [Arc::<str>::from("first.png")]);
+    assert_eq!(plan.host_texture_slots(), [TextureSlotName::new("first")]);
+    let nothing_kept = |scene| {
+        (
+            scene_list_is_kept(None, scene, plan.image_urls()).unwrap_err(),
+            scene_list_is_kept(None, scene, plan.host_texture_slots()).unwrap_err(),
+        )
+    };
+    let (mut urls_at, mut slots_at): (SceneChangeStamp, SceneChangeStamp) =
+        nothing_kept(document.scene());
+    let (mut urls, mut slots) = (
+        Arc::clone(&plan.image_urls),
+        Arc::clone(&plan.host_texture_slots),
+    );
+    macro_rules! kept {
+        () => {{
+            let scene = document.scene();
+            let plan = scene.frame_plan().unwrap();
+            (
+                scene_list_is_kept(Some((&mut urls_at, &urls)), scene, plan.image_urls()),
+                scene_list_is_kept(
+                    Some((&mut slots_at, &slots)),
+                    scene,
+                    plan.host_texture_slots(),
+                ),
+            )
+        }};
+    }
+    assert_eq!(kept!(), (Ok(()), Ok(())));
+
+    // Presentation restarts: nothing is listed anew, and what is kept is
+    // still as of where the scene last drew.
+    let restarted = document
+        .scene()
+        .change_stamp(SceneChanges::PRESENTATION_RESTARTED);
+    document.set_surface_generation(document.scene().surface_generation() + 1);
+    assert_ne!(
+        document
+            .scene()
+            .change_stamp(SceneChanges::PRESENTATION_RESTARTED),
+        restarted
+    );
+    assert_eq!(kept!(), (Ok(()), Ok(())));
+    let drawn = document.scene().change_stamp(SceneChanges::DRAWN);
+    assert_eq!((urls_at, slots_at), (drawn, drawn));
+
+    // A delta that draws from the same things: kept, as of the delta.
+    let restarted = document
+        .scene()
+        .change_stamp(SceneChanges::PRESENTATION_RESTARTED);
+    document
+        .context_mut()
+        .create_component(id, Stack::column(0.0))
+        .unwrap();
+    flush(&mut document);
+    let drawn = document.scene().change_stamp(SceneChanges::DRAWN);
+    assert_ne!(urls_at, drawn, "the delta wrote the scene");
+    assert_eq!(kept!(), (Ok(()), Ok(())));
+    assert_eq!((urls_at, slots_at), (drawn, drawn));
+
+    // A delta that draws from others, with presentation as it was.
+    let context = document.context_mut();
+    context.create_component(id, texture("second")).unwrap();
+    context.create_component(id, image("second.png")).unwrap();
+    flush(&mut document);
+    assert_eq!(
+        document
+            .scene()
+            .change_stamp(SceneChanges::PRESENTATION_RESTARTED),
+        restarted,
+        "neither delta restarted presentation"
+    );
+    let drawn = document.scene().change_stamp(SceneChanges::DRAWN);
+    assert_eq!(kept!(), (Err(drawn), Err(drawn)));
+    let plan = document.scene().frame_plan().unwrap();
+    (urls, slots) = (
+        Arc::clone(&plan.image_urls),
+        Arc::clone(&plan.host_texture_slots),
+    );
+    (urls_at, slots_at) = (drawn, drawn);
+    assert_eq!((urls.len(), slots.len()), (2, 2));
+    assert_eq!(kept!(), (Ok(()), Ok(())));
 }
 
 #[test]

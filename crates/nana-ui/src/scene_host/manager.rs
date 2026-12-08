@@ -62,6 +62,34 @@ pub(super) fn remove_image_target_index<At>(
     }
 }
 
+/// Whether what a window keeps of a list a scene's frame plan makes from its
+/// primitives (the URLs it draws images from, the texture slots it samples)
+/// is still that list.
+///
+/// A list made from primitives is what it was while what the scene draws is
+/// ([`nana_ui_scene::SceneChanges::DRAWN`]): presentation restarting lists
+/// nothing anew. Where the scene was written and lists the same things, what
+/// is kept is good and is marked as of now. `Err` carries where the scene
+/// stands, to keep beside the list that replaces the one kept.
+pub(super) fn scene_list_is_kept<K: PartialEq>(
+    kept: Option<(&mut nana_ui_scene::SceneChangeStamp, &[K])>,
+    scene: &nana_ui_scene::UiScene,
+    listed: &[K],
+) -> Result<(), nana_ui_scene::SceneChangeStamp> {
+    let drawn = scene.change_stamp(nana_ui_scene::SceneChanges::DRAWN);
+    let Some((kept_at, kept)) = kept else {
+        return Err(drawn);
+    };
+    if *kept_at == drawn {
+        return Ok(());
+    }
+    if std::ptr::eq(kept, listed) || kept == listed {
+        *kept_at = drawn;
+        return Ok(());
+    }
+    Err(drawn)
+}
+
 impl<Program: RuntimeProgram> WindowManager<Program> {
     /// Updates the per-URL window wake index from the scene's precomputed
     /// `FramePlan::image_urls()`, skipping unchanged scene instances and URL
@@ -69,22 +97,20 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
     pub(super) fn update_image_targets(
         &mut self,
         id: WindowId,
-        drawn: nana_ui_scene::SceneChangeStamp,
+        scene: &nana_ui_scene::UiScene,
         plan: Option<&nana_ui_scene::FramePlan>,
     ) {
         let Some(plan) = plan else {
             return;
         };
         let keys = &plan.image_urls;
-        if let Some((prev_drawn, prev_urls)) = self.image_window_keys.get_mut(&id) {
-            if *prev_drawn == drawn {
-                return;
-            }
-            if Arc::ptr_eq(prev_urls, keys) || prev_urls.as_ref() == keys.as_ref() {
-                *prev_drawn = drawn;
-                return;
-            }
-        }
+        let kept = self
+            .image_window_keys
+            .get_mut(&id)
+            .map(|(at, urls)| (at, &**urls));
+        let Err(drawn) = scene_list_is_kept(kept, scene, keys) else {
+            return;
+        };
         let keys = Arc::clone(keys);
         if let Ok(mut targets) = self.image_targets.lock() {
             replace_image_target_index(&mut targets, &mut self.image_window_keys, id, drawn, keys);
