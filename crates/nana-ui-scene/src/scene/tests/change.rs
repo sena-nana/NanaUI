@@ -465,8 +465,12 @@ fn a_filtered_box_that_holds_nothing_and_is_given_text_opens_a_group() {
         record
     };
     let mut scene = page(2, node(3, Some(1), &[]), leaf(false));
+    assert!(scene.opacity_groups(id(4)).is_empty());
     for text in [true, false] {
         let did = edit(&mut scene, [leaf(text)], []);
+        // What a draw reads, and what a table kept through this would get
+        // wrong: read first, so that is what a kept table fails on.
+        assert_eq!(scene.opacity_groups(id(4)).len(), usize::from(text));
         did.is(
             4,
             C::PROJECTED | C::CONTENT,
