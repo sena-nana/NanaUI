@@ -1756,7 +1756,9 @@ mod tests {
         let mut retry2 = None;
         let mut gen1 = 0u64;
         let mut gen2 = 0u64;
-        let doc2_epoch_before = doc2.scene().presentation_epoch();
+        let doc2_epoch_before = doc2
+            .scene()
+            .change_stamp(nana_ui_scene::SceneChanges::PRESENTATION_RESTARTED);
         let handle1_before = doc1
             .context()
             .world()
@@ -1807,7 +1809,11 @@ mod tests {
                 .surface_generation,
             0
         );
-        assert_eq!(doc2.scene().presentation_epoch(), doc2_epoch_before);
+        assert_eq!(
+            doc2.scene()
+                .change_stamp(nana_ui_scene::SceneChanges::PRESENTATION_RESTARTED),
+            doc2_epoch_before
+        );
         assert_eq!(
             doc2.context()
                 .world()

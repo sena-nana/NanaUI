@@ -447,7 +447,7 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
             return;
         }
         let window = Arc::clone(host.surface.window());
-        let revision = scene.projection_revision();
+        let revision = scene.change_stamp(nana_ui_scene::SceneChanges::PROJECTION);
         let size = host.geometry.logical_size;
         let zoom = host.content_zoom;
         let visible = !held && !covers_display(window.as_ref());

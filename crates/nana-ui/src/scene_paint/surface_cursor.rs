@@ -169,7 +169,7 @@ impl SurfaceCursor {
     /// As [`Self::for_test`], of the scene stream `stream`: cursors of two
     /// streams are of two lines.
     pub(crate) fn for_test_on(stream: u64, tag: u64) -> Self {
-        use super::frame_key::{SceneVersion, TargetConfig};
+        use super::frame_key::{SceneAt, SceneVersion, TargetConfig};
         use super::{AlphaEncoding, ScenePaintViewport, ScenePresentationProfile};
         let viewport = ScenePaintViewport {
             logical_size: [8.0, 8.0],
@@ -190,8 +190,10 @@ impl SurfaceCursor {
                 ),
                 scene: SceneVersion {
                     stream,
-                    instance: tag,
-                    presentation_epoch: 0,
+                    at: SceneAt::Counted {
+                        drawn: tag,
+                        presented: 0,
+                    },
                     damage_rev: 0,
                 },
             },
@@ -206,7 +208,10 @@ impl SurfaceCursor {
     }
 
     pub(crate) fn test_tag(&self) -> u64 {
-        self.frame.key.scene.instance
+        match self.frame.key.scene.at {
+            super::frame_key::SceneAt::Counted { drawn, .. } => drawn,
+            super::frame_key::SceneAt::Mark(_) => 0,
+        }
     }
 }
 
@@ -243,6 +248,10 @@ mod tests {
 
     const KINDS: [SurfaceKind; 2] = [SurfaceKind::Dest, SurfaceKind::Target];
 
+    fn drawn(drawn: u64, presented: u64) -> super::super::frame_key::SceneAt {
+        super::super::frame_key::SceneAt::Counted { drawn, presented }
+    }
+
     #[test]
     fn a_surface_is_a_base_for_later_frames_of_its_stream() {
         let cursor = SurfaceCursor::for_test(3);
@@ -250,13 +259,13 @@ mod tests {
             assert!(continues(&cursor, kind, |_| {}));
             // The scene mutated in place: new content, more damage.
             assert!(continues(&cursor, kind, |now| {
-                now.key.scene.instance = 4;
+                now.key.scene.at = drawn(4, 0);
                 now.key.scene.damage_rev = 9;
             }));
         }
         assert!(cursor.shows(&parts(&cursor).0));
         let mut later = parts(&cursor).0;
-        later.scene.instance = 4;
+        later.scene.at = drawn(4, 0);
         assert!(!cursor.shows(&later));
     }
 
@@ -266,7 +275,7 @@ mod tests {
         for kind in KINDS {
             assert!(!continues(&cursor, kind, |now| now.key.scene.stream = 2));
             assert!(!continues(&cursor, kind, |now| {
-                now.key.scene.presentation_epoch = 1
+                now.key.scene.at = drawn(3, 1)
             }));
             assert!(!continues(&cursor, kind, |now| {
                 now.key.config.viewport.scene_origin = [0.0, 4.0]

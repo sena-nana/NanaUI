@@ -787,7 +787,9 @@ impl PresentationDriver {
         }
         let producer_key = if producers_used {
             let mut producer_key = std::collections::hash_map::DefaultHasher::new();
-            scene.instance_id().hash(&mut producer_key);
+            scene
+                .change_stamp(nana_ui_scene::SceneChanges::DRAWN)
+                .hash(&mut producer_key);
             self.resource_revision.hash(&mut producer_key);
             producer_revision.hash(&mut producer_key);
             producer_key.finish()

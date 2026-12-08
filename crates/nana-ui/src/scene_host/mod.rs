@@ -196,7 +196,7 @@ struct WindowContext {
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct ShadowBody {
-    revision: (u64, u64),
+    revision: nana_ui_scene::SceneChangeStamp,
     size: (f32, f32),
     visible: bool,
     shape: nana_ui_platform::WindowVisualShape,
@@ -249,7 +249,7 @@ struct WindowManager<Program: RuntimeProgram> {
     texture_subscriptions: HashMap<
         WindowId,
         (
-            u64,
+            nana_ui_scene::SceneChangeStamp,
             Arc<[nana_ui_runtime::TextureSlotName]>,
             crate::TextureSubscription,
         ),
@@ -264,7 +264,7 @@ struct WindowManager<Program: RuntimeProgram> {
     material_waker: Option<Arc<dyn Fn() + Send + Sync>>,
     image_targets: Arc<Mutex<HashMap<Arc<str>, HashSet<WindowId>>>>,
     #[allow(clippy::type_complexity)]
-    image_window_keys: HashMap<WindowId, (u64, Arc<[Arc<str>]>)>,
+    image_window_keys: HashMap<WindowId, (nana_ui_scene::SceneChangeStamp, Arc<[Arc<str>]>)>,
     occluded: HashSet<WindowId>,
     native_content: HashMap<WindowId, crate::native_content::NativeContentMirror>,
     native_chrome_writes: std::cell::Cell<usize>,

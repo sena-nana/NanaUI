@@ -1541,9 +1541,7 @@ impl TargetFrameCache {
     fn note_encoded_frame(&mut self, key: &FrameKey) -> u8 {
         self.changing_frame_streak = match self.last_encoded_key {
             Some(prev) if prev.same_content(key) => 0,
-            Some(prev) if prev.scene.instance == key.scene.instance => {
-                self.changing_frame_streak.saturating_add(1)
-            }
+            Some(prev) if prev.same_drawing(key) => self.changing_frame_streak.saturating_add(1),
             _ => 0,
         };
         self.last_encoded_key = Some(*key);
@@ -2293,7 +2291,7 @@ fn active_batch_view<'a>(
 
 #[cfg(test)]
 mod tests {
-    use super::super::frame_key::{SceneVersion, TargetConfig};
+    use super::super::frame_key::{SceneAt, SceneVersion, TargetConfig};
     use super::super::{ScenePresentationProfile, SubpixelOrder};
     use super::*;
 
@@ -2321,8 +2319,10 @@ mod tests {
             ),
             scene: SceneVersion {
                 stream: 1,
-                instance,
-                presentation_epoch: 0,
+                at: SceneAt::Counted {
+                    drawn: instance,
+                    presented: 0,
+                },
                 damage_rev: 0,
             },
         }

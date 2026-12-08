@@ -136,7 +136,7 @@ fn gpu_compositor_clock_changes_pixels_without_invalidating_the_projection() {
     }
     assert!(scene.compositor_needs_tick());
     assert!(!scene.motion_gpu_descriptors().is_empty());
-    let projection = scene.projection_revision();
+    let projection = scene.change_stamp(nana_ui_scene::SceneChanges::PROJECTION);
     let mut driver = PresentationDriver::new(&test_gpu::context());
     driver.configure(&[consumer(1)]).unwrap();
     let first = latest(&mut driver, &scene);
@@ -147,7 +147,10 @@ fn gpu_compositor_clock_changes_pixels_without_invalidating_the_projection() {
         Duration::from_millis(240),
         Some(world.motion_descriptors()),
     );
-    assert_eq!(scene.projection_revision(), projection);
+    assert_eq!(
+        scene.change_stamp(nana_ui_scene::SceneChanges::PROJECTION),
+        projection
+    );
     let second = latest(&mut driver, &scene);
     assert!(second.content_revision() > first.content_revision());
     assert_ne!(
@@ -198,7 +201,7 @@ fn asynchronous_image_completion_repaints_static_output_then_returns_to_zero_wor
     ];
     let mut scene = UiScene::new();
     scene.apply_delta([quad(style)], []);
-    let projection = scene.projection_revision();
+    let projection = scene.change_stamp(nana_ui_scene::SceneChanges::PROJECTION);
     let mut driver = PresentationDriver::new(&test_gpu::context());
     driver.configure(&[consumer(1)]).unwrap();
     let first = latest(&mut driver, &scene);
@@ -215,7 +218,10 @@ fn asynchronous_image_completion_repaints_static_output_then_returns_to_zero_wor
         );
         std::thread::sleep(Duration::from_millis(2));
     };
-    assert_eq!(scene.projection_revision(), projection);
+    assert_eq!(
+        scene.change_stamp(nana_ui_scene::SceneChanges::PROJECTION),
+        projection
+    );
     let settled = read_pixels(final_frame.texture().unwrap());
     assert_ne!(
         initial, settled,

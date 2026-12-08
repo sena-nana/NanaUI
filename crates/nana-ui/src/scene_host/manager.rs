@@ -18,15 +18,15 @@ impl<Program: RuntimeProgram> Drop for WindowManager<Program> {
 }
 
 #[allow(clippy::type_complexity)]
-pub(super) fn replace_image_target_index(
+pub(super) fn replace_image_target_index<At>(
     targets: &mut HashMap<Arc<str>, HashSet<WindowId>>,
-    window_keys: &mut HashMap<WindowId, (u64, Arc<[Arc<str>]>)>,
+    window_keys: &mut HashMap<WindowId, (At, Arc<[Arc<str>]>)>,
     id: WindowId,
-    instance_id: u64,
+    at: At,
     keys: Arc<[Arc<str>]>,
 ) {
     let previous = window_keys
-        .insert(id, (instance_id, Arc::clone(&keys)))
+        .insert(id, (at, Arc::clone(&keys)))
         .map(|(_, urls)| urls);
     if let Some(previous) = previous {
         for key in previous.iter() {
@@ -44,9 +44,9 @@ pub(super) fn replace_image_target_index(
 }
 
 #[allow(clippy::type_complexity)]
-pub(super) fn remove_image_target_index(
+pub(super) fn remove_image_target_index<At>(
     targets: &mut HashMap<Arc<str>, HashSet<WindowId>>,
-    window_keys: &mut HashMap<WindowId, (u64, Arc<[Arc<str>]>)>,
+    window_keys: &mut HashMap<WindowId, (At, Arc<[Arc<str>]>)>,
     id: WindowId,
 ) {
     let Some((_, previous)) = window_keys.remove(&id) else {
@@ -69,33 +69,27 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
     pub(super) fn update_image_targets(
         &mut self,
         id: WindowId,
-        instance_id: u64,
+        drawn: nana_ui_scene::SceneChangeStamp,
         plan: Option<&nana_ui_scene::FramePlan>,
     ) {
         let Some(plan) = plan else {
             return;
         };
         let keys = &plan.image_urls;
-        if let Some((prev_instance, prev_urls)) = self.image_window_keys.get_mut(&id) {
-            if *prev_instance == instance_id {
+        if let Some((prev_drawn, prev_urls)) = self.image_window_keys.get_mut(&id) {
+            if *prev_drawn == drawn {
                 return;
             }
             if Arc::ptr_eq(prev_urls, keys) || prev_urls.as_ref() == keys.as_ref() {
-                *prev_instance = instance_id;
+                *prev_drawn = drawn;
                 return;
             }
         }
         let keys = Arc::clone(keys);
         if let Ok(mut targets) = self.image_targets.lock() {
-            replace_image_target_index(
-                &mut targets,
-                &mut self.image_window_keys,
-                id,
-                instance_id,
-                keys,
-            );
+            replace_image_target_index(&mut targets, &mut self.image_window_keys, id, drawn, keys);
         } else {
-            self.image_window_keys.insert(id, (instance_id, keys));
+            self.image_window_keys.insert(id, (drawn, keys));
         }
     }
 

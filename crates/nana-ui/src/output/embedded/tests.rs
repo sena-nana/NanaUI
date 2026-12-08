@@ -722,7 +722,7 @@ fn replacing_child_pixels_reaches_cached_parent_without_scene_mutation() {
     .unwrap();
     let registry = HostTextureRegistry::new();
     let parent = parent_scene(0.0, 1.0);
-    let projection = parent.projection_revision();
+    let projection = parent.change_stamp(nana_ui_scene::SceneChanges::PROJECTION);
     let target = target(&gpu);
     let mut painter = SceneWgpuPainter::new(&gpu, GpuTextureFormat::RGBA8_UNORM);
     for (revision, color, channel) in [(0, [1.0, 0.0, 0.0, 1.0], 0), (1, [0.0, 1.0, 0.0, 1.0], 1)] {
@@ -751,7 +751,7 @@ fn replacing_child_pixels_reaches_cached_parent_without_scene_mutation() {
             pixel(&pixels, 16, 16)
         );
         assert_eq!(
-            parent.projection_revision(),
+            parent.change_stamp(nana_ui_scene::SceneChanges::PROJECTION),
             projection,
             "texture replacement never changes parent scene/layout"
         );

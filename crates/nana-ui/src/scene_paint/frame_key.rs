@@ -11,7 +11,7 @@
 //! No cache compares these field by field. Each asks one of the relations on
 //! [`FrameKey`], which name what the answer permits.
 
-use nana_ui_scene::UiScene;
+use nana_ui_scene::{SceneChanges, UiScene};
 
 use super::{AlphaEncoding, ScenePaintViewport, ScenePresentationProfile, SubpixelOrder};
 
@@ -88,16 +88,32 @@ pub(super) fn dest_size(viewport: &ScenePaintViewport) -> [u32; 2] {
     [w, h]
 }
 
-/// Which content of which scene: the counters a [`UiScene`] moves as it
-/// changes.
-#[derive(Clone, Copy, PartialEq, Eq)]
+/// Where a scene's record of its changes stood when a frame was planned.
+// The variant tests say a position by is two numbers; a build that paints
+// has the one variant.
+#[cfg_attr(test, allow(clippy::large_enum_variant))]
+#[derive(Clone, Copy)]
+pub(super) enum SceneAt {
+    Mark(nana_ui_scene::SceneChangeMark),
+    /// A position said as two numbers, for tests of what only stores and
+    /// compares keys: frames with another `drawn` differ by
+    /// [`SceneChanges::DRAWN`], with another `presented` by
+    /// [`SceneChanges::PRESENTATION_RESTARTED`].
+    #[cfg(test)]
+    Counted {
+        drawn: u64,
+        presented: u64,
+    },
+}
+
+/// Which content of which scene: where the scene stood, to ask a later
+/// frame what changed since.
+#[derive(Clone, Copy)]
 pub(super) struct SceneVersion {
     /// Kept across in-place mutation; new for a new or cloned scene.
     pub(super) stream: u64,
-    /// New for every mutation that changes what is drawn.
-    pub(super) instance: u64,
-    /// New when presentation restarts in a way no damage describes.
-    pub(super) presentation_epoch: u64,
+    /// Where the scene's record of its changes stands.
+    pub(super) at: SceneAt,
     /// Where `stream`'s damage history stands.
     pub(super) damage_rev: u64,
 }
@@ -112,9 +128,38 @@ impl SceneVersion {
     pub(super) fn of(scene: &UiScene) -> Self {
         Self {
             stream: scene.scene_stream_id(),
-            instance: scene.instance_id(),
-            presentation_epoch: scene.presentation_epoch(),
+            at: SceneAt::Mark(scene.change_mark()),
             damage_rev: scene.damage_revision(),
+        }
+    }
+
+    /// Why the scene is not what it was at `earlier`: every reason it
+    /// recorded in between, or all of them for another scene.
+    pub(super) fn changes_since(&self, earlier: &Self) -> SceneChanges {
+        if self.stream != earlier.stream {
+            return SceneChanges::EVERYTHING;
+        }
+        match (self.at, earlier.at) {
+            (SceneAt::Mark(now), SceneAt::Mark(earlier)) => now.changes_since(&earlier),
+            #[cfg(test)]
+            (
+                SceneAt::Counted { drawn, presented },
+                SceneAt::Counted {
+                    drawn: drawn_earlier,
+                    presented: presented_earlier,
+                },
+            ) => {
+                let mut changes = SceneChanges::NONE;
+                if drawn != drawn_earlier {
+                    changes = changes.union(SceneChanges::DRAWN);
+                }
+                if presented != presented_earlier {
+                    changes = changes.union(SceneChanges::PRESENTATION_RESTARTED);
+                }
+                changes
+            }
+            #[cfg(test)]
+            _ => SceneChanges::EVERYTHING,
         }
     }
 }
@@ -136,21 +181,36 @@ impl FrameKey {
 
     /// The same content under the same configuration: a paint of `other`
     /// would draw what a paint of `self` drew, so its commands and its
-    /// finished pixels can stand in.
+    /// finished pixels can stand in. Between the two the scene neither drew
+    /// anything else nor restarted what it presents.
     pub(super) fn same_content(&self, other: &Self) -> bool {
         self.config == other.config
-            && self.scene.instance == other.scene.instance
-            && self.scene.presentation_epoch == other.scene.presentation_epoch
+            && !other
+                .scene
+                .changes_since(&self.scene)
+                .intersects(SceneChanges::DRAWN.union(SceneChanges::PRESENTATION_RESTARTED))
     }
 
     /// The same scene stream under the same configuration: `other` differs
     /// from `self` by no more than the stream's damage between their
     /// revisions, so pixels kept from `self` are a base to repaint that
-    /// damage onto.
+    /// damage onto. Presentation restarting is what no damage describes.
     pub(super) fn same_stream(&self, other: &Self) -> bool {
         self.config == other.config
             && self.scene.stream == other.scene.stream
-            && self.scene.presentation_epoch == other.scene.presentation_epoch
+            && !other
+                .scene
+                .changes_since(&self.scene)
+                .intersects(SceneChanges::PRESENTATION_RESTARTED)
+    }
+
+    /// What the scene draws is what it drew at `other`, whatever became of
+    /// how it is presented and of the configuration.
+    pub(super) fn same_drawing(&self, other: &Self) -> bool {
+        !other
+            .scene
+            .changes_since(&self.scene)
+            .intersects(SceneChanges::DRAWN)
     }
 }
 
@@ -192,8 +252,10 @@ mod tests {
             ),
             scene: SceneVersion {
                 stream: 7,
-                instance: 40,
-                presentation_epoch: 2,
+                at: SceneAt::Counted {
+                    drawn: 40,
+                    presented: 2,
+                },
                 damage_rev: 9,
             },
         }
@@ -214,6 +276,37 @@ mod tests {
         assert_eq!(key().config.size, [300, 150]);
     }
 
+    /// The relations as a scene itself gives them, where the tests around
+    /// this one say a position as two numbers.
+    #[test]
+    fn what_a_scene_records_decides_the_relations_of_its_frames() {
+        let of = |scene: &UiScene| FrameKey::new(scene, key().config);
+        let mut scene = UiScene::new();
+        let first = of(&scene);
+        assert_eq!(relations(&first, &of(&scene)), [true; 2]);
+
+        // Drawn anew, in place: no batch or pixels stand in, and the
+        // stream's damage says where.
+        scene.set_corner_shape(nana_ui_core::CornerShape::Superellipse(2.0));
+        let drawn = of(&scene);
+        assert_eq!(relations(&first, &drawn), [false, true]);
+        assert!(!first.same_drawing(&drawn));
+
+        // Presentation restarted over what is drawn: nothing describes it.
+        scene.set_surface_generation(scene.surface_generation() + 1);
+        let restarted = of(&scene);
+        assert_eq!(relations(&drawn, &restarted), [false; 2]);
+        assert!(drawn.same_drawing(&restarted));
+        // A frame that skipped the one between is told both.
+        assert_eq!(relations(&first, &restarted), [false; 2]);
+        assert!(!first.same_drawing(&restarted));
+
+        // A clone is another scene.
+        let copy = of(&scene.clone());
+        assert_eq!(relations(&restarted, &copy), [false; 2]);
+        assert!(!restarted.same_drawing(&copy));
+    }
+
     #[test]
     fn a_key_stands_in_every_relation_to_itself() {
         assert_eq!(relations(&key(), &key()), [true; 2]);
@@ -222,7 +315,10 @@ mod tests {
     #[test]
     fn a_mutation_in_place_keeps_the_stream_and_nothing_else() {
         let mut later = key();
-        later.scene.instance = 41;
+        later.scene.at = SceneAt::Counted {
+            drawn: 41,
+            presented: 2,
+        };
         later.scene.damage_rev = 10;
         assert_eq!(relations(&key(), &later), [false, true]);
     }
@@ -230,10 +326,14 @@ mod tests {
     #[test]
     fn each_scene_counter_breaks_the_relations_that_read_it() {
         let mut other = key();
+        // Another scene: nothing of it is measured from this one.
         other.scene.stream = 8;
-        assert_eq!(relations(&key(), &other), [true, false]);
+        assert_eq!(relations(&key(), &other), [false, false]);
         let mut other = key();
-        other.scene.instance = 41;
+        other.scene.at = SceneAt::Counted {
+            drawn: 41,
+            presented: 2,
+        };
         assert_eq!(relations(&key(), &other), [false, true]);
         let mut other = key();
         // Where the damage history stands is a position in the stream, read
@@ -241,8 +341,12 @@ mod tests {
         other.scene.damage_rev = 10;
         assert_eq!(relations(&key(), &other), [true, true]);
         let mut other = key();
-        other.scene.presentation_epoch = 3;
+        other.scene.at = SceneAt::Counted {
+            drawn: 40,
+            presented: 3,
+        };
         assert_eq!(relations(&key(), &other), [false; 2]);
+        assert!(key().same_drawing(&other));
     }
 
     #[test]
@@ -276,10 +380,7 @@ mod tests {
         let dpi = 1.5_f32;
         let zoom = 1.15_f32;
         let content_scale = dpi * zoom;
-        let logical = [
-            (phys[0] as f32 / dpi) / zoom,
-            (phys[1] as f32 / dpi) / zoom,
-        ];
+        let logical = [(phys[0] as f32 / dpi) / zoom, (phys[1] as f32 / dpi) / zoom];
         let vp = ScenePaintViewport {
             logical_size: logical,
             physical_size: phys,

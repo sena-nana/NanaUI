@@ -248,7 +248,11 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
         self.sync_shadow_body(id, scene.as_ref());
         self.sync_input_region(id);
         let frame_plan = scene.frame_plan().ok();
-        self.update_image_targets(id, scene.instance_id(), frame_plan.as_deref());
+        self.update_image_targets(
+            id,
+            scene.change_stamp(nana_ui_scene::SceneChanges::DRAWN),
+            frame_plan.as_deref(),
+        );
         let Some(host) = self.window_contexts.get(&id) else {
             return;
         };
@@ -348,16 +352,16 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
         let host_textures = self.program.host_textures(id);
         if let Some(registry) = host_textures.as_ref() {
             if let Some(plan) = frame_plan.as_ref() {
-                let instance_id = scene.instance_id();
+                let drawn = scene.change_stamp(nana_ui_scene::SceneChanges::DRAWN);
                 let slots = plan.host_texture_slots();
                 let current = match self.texture_subscriptions.get_mut(&id) {
-                    Some((prev_instance, subscribed, subscription))
+                    Some((prev_drawn, subscribed, subscription))
                         if subscription.observes(registry) =>
                     {
-                        if *prev_instance == instance_id {
+                        if *prev_drawn == drawn {
                             true
                         } else if subscribed.as_ref() == slots {
-                            *prev_instance = instance_id;
+                            *prev_drawn = drawn;
                             true
                         } else {
                             false
@@ -377,11 +381,7 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
                     });
                     self.texture_subscriptions.insert(
                         id,
-                        (
-                            instance_id,
-                            Arc::clone(&plan.host_texture_slots),
-                            subscription,
-                        ),
+                        (drawn, Arc::clone(&plan.host_texture_slots), subscription),
                     );
                 }
             }

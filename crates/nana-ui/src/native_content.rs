@@ -111,12 +111,13 @@ pub struct NativeContentWork {
 
 /// What the scene's native-content regions were derived from.
 ///
-/// The scene half is the projection revision the scene already maintains for
-/// its own caches; the viewport half is there because the same scene laid out
+/// The scene half is where the scene last recorded a reason that voids an
+/// answer made from its projection (`SceneChanges::PROJECTION`); the
+/// viewport half is there because the same scene laid out
 /// at a different client size produces different regions.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct NativeContentRevision {
-    scene: (u64, u64),
+    scene: nana_ui_scene::SceneChangeStamp,
     /// The whole viewport rectangle, by bits: this comparison is identity, not
     /// distance. The origin is in it because this type is public and a caller
     /// may clip against a rectangle that is not at (0, 0); a cache keyed on the
@@ -242,7 +243,7 @@ impl NativeContentMirror {
             1.0_f32.to_bits()
         };
         let revision = NativeContentRevision {
-            scene: scene.projection_revision(),
+            scene: scene.change_stamp(nana_ui_scene::SceneChanges::PROJECTION),
             viewport: [
                 viewport.x.to_bits(),
                 viewport.y.to_bits(),

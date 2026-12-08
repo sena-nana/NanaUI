@@ -16,7 +16,7 @@ use nana_gpu::{
     GpuTextureDescriptor, GpuTextureFormat, GpuTextureUsages,
 };
 use nana_ui_platform::SharedFetchHost;
-use nana_ui_scene::UiScene;
+use nana_ui_scene::{SceneChanges, UiScene};
 
 use super::provenance::{OutputProvenance, OutputSurfaceId};
 use super::trace::OutputWorkObservation;
@@ -658,7 +658,8 @@ impl ExternalSurface {
 
     /// Produce a new retained revision if the scene or host content changed.
     /// `host_revision` must include external producer/texture revisions that
-    /// are not represented by [`UiScene::projection_revision`].
+    /// are not represented by the scene's own record of its changes
+    /// ([`UiScene::change_mark`]).
     ///
     /// This is [`Self::prepare`], [`Self::record`] into a frame of its own
     /// and [`Self::bind_submission`], with this surface's own painter.
@@ -1333,8 +1334,15 @@ fn render_key(
     image_revision: u64,
 ) -> u64 {
     let mut hasher = DefaultHasher::new();
-    scene.projection_revision().hash(&mut hasher);
-    scene.presentation_epoch().hash(&mut hasher);
+    // Where the scene last drew anything else, restarted what it presents
+    // or moved what an answer made from its projection reads.
+    scene
+        .change_stamp(
+            SceneChanges::DRAWN
+                .union(SceneChanges::PRESENTATION_RESTARTED)
+                .union(SceneChanges::PROJECTION),
+        )
+        .hash(&mut hasher);
     scene.motion_gpu_source().hash(&mut hasher);
     scene.motion_gpu_structure_epoch().hash(&mut hasher);
     if scene.compositor_needs_tick() {
