@@ -70,6 +70,11 @@ impl SceneResourceProducer for Producer {
 }
 
 fn fixture(versioned: bool) -> (Arc<Producer>, HostTextureRegistry, Arc<UiScene>) {
+    let (producer, textures, document) = document_fixture(versioned);
+    (producer, textures, document.shared_scene())
+}
+
+fn document_fixture(versioned: bool) -> (Arc<Producer>, HostTextureRegistry, RuntimeDocument) {
     let texture = test_gpu::context()
         .create_texture(&GpuTextureDescriptor {
             label: Some("headless resource producer sampled target"),
@@ -110,7 +115,7 @@ fn fixture(versioned: bool) -> (Arc<Producer>, HostTextureRegistry, Arc<UiScene>
             &mut NanaTextShaper::default(),
         )
         .unwrap();
-    (producer, textures, document.shared_scene())
+    (producer, textures, document)
 }
 
 fn registry(producer: &Arc<Producer>) -> Arc<SceneResourceProducerRegistry> {
@@ -203,6 +208,76 @@ fn graph_producer_and_all_ui_groups_share_one_real_submission() {
     }
     let pixels = read_pixels(latest.texture().unwrap());
     assert_eq!(&pixels[center..center + 4], &[0, 255, 0, 255]);
+}
+
+/// What a producer prepared for a scene is good while what the scene draws
+/// is what it was, and the output painted from the scene is good only while
+/// its presentation has not restarted either. A surface made again restarts
+/// presentation and writes nothing: the output is painted again and nothing
+/// is produced. A delta that restarts no presentation is produced for and
+/// painted.
+#[test]
+fn production_follows_what_a_scene_draws_and_output_what_it_presents_too() {
+    use nana_ui_scene::SceneChanges;
+    let (producer, textures, mut document) = document_fixture(true);
+    let mut driver = PresentationDriver::new(&test_gpu::context());
+    driver.configure(&[consumer(1)]).unwrap();
+    driver.set_resource_producers(Some(registry(&producer)));
+    let submitted = |outcomes: Vec<ExternalRenderOutcome>| {
+        outcomes
+            .iter()
+            .all(|outcome| matches!(outcome, ExternalRenderOutcome::Submitted { .. }))
+    };
+    assert!(submitted(draw(&mut driver, document.scene(), &textures)));
+    assert_eq!(producer.encoded.lock().unwrap().len(), 1);
+    assert!(!submitted(draw(&mut driver, document.scene(), &textures)));
+    assert_eq!(producer.encoded.lock().unwrap().len(), 1);
+
+    let drawn = document.scene().change_stamp(SceneChanges::DRAWN);
+    document.set_surface_generation(document.scene().surface_generation() + 1);
+    assert_eq!(document.scene().change_stamp(SceneChanges::DRAWN), drawn);
+    assert!(
+        submitted(draw(&mut driver, document.scene(), &textures)),
+        "presentation restarted and the output kept what it had painted"
+    );
+    assert_eq!(
+        producer.encoded.lock().unwrap().len(),
+        1,
+        "nothing the scene draws changed, and its resources were produced again"
+    );
+    assert!(!submitted(draw(&mut driver, document.scene(), &textures)));
+
+    let restarted = document
+        .scene()
+        .change_stamp(SceneChanges::PRESENTATION_RESTARTED);
+    let id = document.document();
+    document
+        .context_mut()
+        .create_component(id, Text::new("beside the texture"))
+        .unwrap();
+    document
+        .flush(
+            LayoutViewport::new(64.0, 48.0),
+            &mut NanaTextShaper::default(),
+        )
+        .unwrap();
+    assert_ne!(document.scene().change_stamp(SceneChanges::DRAWN), drawn);
+    assert_eq!(
+        document
+            .scene()
+            .change_stamp(SceneChanges::PRESENTATION_RESTARTED),
+        restarted,
+        "the delta restarted no presentation"
+    );
+    assert!(
+        submitted(draw(&mut driver, document.scene(), &textures)),
+        "the scene was written and the output kept what it had painted"
+    );
+    assert_eq!(
+        producer.encoded.lock().unwrap().len(),
+        2,
+        "the scene was written and its resources were not produced again"
+    );
 }
 
 #[test]

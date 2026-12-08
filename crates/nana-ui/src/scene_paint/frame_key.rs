@@ -307,6 +307,82 @@ mod tests {
         assert!(!restarted.same_drawing(&copy));
     }
 
+    /// What is presented moving what a node's subtree inherits reaches a
+    /// frame as the row an answer made from the scene's projection is voided
+    /// by, with nothing drawn anew; presentation that restarts and moves
+    /// nothing is not told as that row. The relations between frames read
+    /// neither difference: both restart presentation.
+    #[test]
+    fn a_frame_is_told_when_presentation_moves_what_nodes_inherit() {
+        use nana_ui_core::{
+            PaintTransform,
+            motion::{
+                AnimatableProperty, AnimationPlayback, Easing, MotionCurve, MotionTargetId,
+                MotionTiming, MotionTrack, MotionTrackId, MotionValue, PresentationStore,
+            },
+        };
+        use std::time::Duration;
+        let id = nana_ui_runtime::DocumentId::new(1).unwrap();
+        let mut document = nana_ui_scene::RuntimeDocument::new(id);
+        let node = document
+            .context_mut()
+            .create_component(id, nana_ui_runtime::Stack::column(0.0))
+            .unwrap()
+            .stable_id();
+        document
+            .flush(
+                nana_ui_runtime::LayoutViewport::new(64.0, 48.0),
+                &mut nana_ui_runtime::MeasureTextShaper,
+            )
+            .unwrap();
+        let mut scene = document.scene().clone();
+        let mut store = PresentationStore::new();
+        store.insert(
+            MotionTrack::transition(
+                MotionTrackId::new(1).unwrap(),
+                MotionTargetId::new(node.get()).unwrap(),
+                AnimatableProperty::Transform,
+                MotionValue::Transform(PaintTransform::default()),
+                MotionValue::Transform(PaintTransform {
+                    e: 200.0,
+                    ..PaintTransform::default()
+                }),
+                MotionTiming::new(
+                    Duration::ZERO,
+                    Duration::from_secs(1),
+                    Duration::from_millis(16),
+                ),
+                MotionCurve::Easing(Easing::Linear),
+                AnimationPlayback::default(),
+            ),
+            MotionValue::Transform(PaintTransform::default()),
+        );
+        let of = |scene: &UiScene| FrameKey::new(scene, key().config);
+        scene.apply_presentation(&store, Duration::from_millis(100), None);
+        let before = of(&scene);
+
+        scene.apply_presentation(&store, Duration::from_millis(200), None);
+        let moved = of(&scene);
+        let told = moved.scene.changes_since(&before.scene);
+        assert!(told.intersects(SceneChanges::PROJECTION), "{told:?}");
+        assert!(!told.intersects(SceneChanges::DRAWN), "{told:?}");
+        assert!(before.same_drawing(&moved));
+        assert_eq!(relations(&before, &moved), [false; 2]);
+
+        scene.set_surface_generation(scene.surface_generation() + 1);
+        let restarted = of(&scene);
+        let told = restarted.scene.changes_since(&moved.scene);
+        assert!(told.intersects(SceneChanges::PRESENTATION_RESTARTED));
+        assert!(!told.intersects(SceneChanges::PROJECTION), "{told:?}");
+        // Skipping the frame between, a reader is told of the move too.
+        assert!(
+            restarted
+                .scene
+                .changes_since(&before.scene)
+                .intersects(SceneChanges::PROJECTION)
+        );
+    }
+
     #[test]
     fn a_key_stands_in_every_relation_to_itself() {
         assert_eq!(relations(&key(), &key()), [true; 2]);

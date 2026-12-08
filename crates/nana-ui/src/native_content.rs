@@ -877,4 +877,152 @@ mod tests {
             NativeContentSync::Settled { present: true }
         );
     }
+    /// A transform presented on the native node, with no delta: the region
+    /// stands elsewhere and nothing was written to the scene. The mirror
+    /// reads the row that says what nodes inherit moved, so it scans again
+    /// and stages the region where it now stands; read as what was drawn or
+    /// as presentation restarting, the frames between would settle on the
+    /// place the backend already has.
+    #[test]
+    fn a_region_moved_by_presentation_alone_is_staged_where_it_stands() {
+        use nana_ui_core::{
+            PaintTransform,
+            motion::{
+                AnimatableProperty, AnimationPlayback, Easing, MotionCurve, MotionTargetId,
+                MotionTiming, MotionTrack, MotionTrackId, MotionValue, PresentationStore,
+            },
+        };
+        use std::time::Duration;
+        let mut scene = scene(1.0, false);
+        let viewport = SceneRect {
+            x: 0.0,
+            y: 0.0,
+            width: 400.0,
+            height: 200.0,
+        };
+        let node = native_content_regions(&scene, viewport).unwrap()[0].node;
+        let mut store = PresentationStore::new();
+        store.insert(
+            MotionTrack::transition(
+                MotionTrackId::new(1).unwrap(),
+                MotionTargetId::new(node.get()).unwrap(),
+                AnimatableProperty::Transform,
+                MotionValue::Transform(PaintTransform::default()),
+                MotionValue::Transform(PaintTransform {
+                    e: 200.0,
+                    ..PaintTransform::default()
+                }),
+                MotionTiming::new(
+                    Duration::ZERO,
+                    Duration::from_secs(1),
+                    Duration::from_millis(16),
+                ),
+                MotionCurve::Easing(Easing::Linear),
+                AnimationPlayback::default(),
+            ),
+            MotionValue::Transform(PaintTransform::default()),
+        );
+        scene.apply_presentation(&store, Duration::from_millis(100), None);
+        let mut mirror = NativeContentMirror::default();
+        assert_eq!(
+            mirror.sync(&scene, viewport).unwrap(),
+            NativeContentSync::Stage { present: true }
+        );
+        let mut stood = mirror.regions()[0].bounds.x;
+        let drawn = scene.change_stamp(nana_ui_scene::SceneChanges::DRAWN);
+        let scanned = mirror.work().region_rebuilds;
+
+        for (frame, millis) in [200, 300, 400].into_iter().enumerate() {
+            scene.apply_presentation(&store, Duration::from_millis(millis), None);
+            assert_eq!(
+                mirror.sync(&scene, viewport).unwrap(),
+                NativeContentSync::Stage { present: true },
+                "frame {frame} left the region where the backend had it"
+            );
+            let stands = mirror.regions()[0].bounds.x;
+            assert!(stands > stood, "frame {frame}: {stands} after {stood}");
+            stood = stands;
+        }
+        assert_eq!(
+            scene.change_stamp(nana_ui_scene::SceneChanges::DRAWN),
+            drawn,
+            "no delta wrote the scene"
+        );
+        assert_eq!(mirror.work().region_rebuilds, scanned + 3);
+    }
+
+    /// The other two sides of the row the mirror reads. A delta that moves
+    /// the native node in the scene it already mirrored, with presentation
+    /// as it was, is scanned and staged; presentation that restarts and
+    /// moves nothing nodes inherit, as a surface made again does, costs no
+    /// scan.
+    #[test]
+    fn a_delta_is_scanned_and_a_restart_that_moves_nothing_is_not() {
+        let mut context = nana_ui_runtime::AppContext::new();
+        let document = nana_ui_runtime::DocumentId::new(1).unwrap();
+        let view = nana_ui_runtime::NativeContent::new("browser").generation(3);
+        let entity = context.create_component(document, view).unwrap();
+        let mut scene = UiScene::new();
+        let mut place = |scene: &mut UiScene, x: f32| {
+            let mut mutations = nana_ui_runtime::MutationQueue::new();
+            mutations.write_layout(
+                entity.stable_id(),
+                nana_ui_runtime::LayoutBox {
+                    x,
+                    y: 20.0,
+                    width: 80.0,
+                    height: 40.0,
+                },
+            );
+            context.commit_mutations(mutations).unwrap();
+            let work = context.take_system_work();
+            context.resolve_styles(&work.style).unwrap();
+            scene.apply_delta(
+                context.world().extract_nodes(&work.render_extraction),
+                work.render_removals,
+            );
+        };
+        let viewport = SceneRect {
+            x: 0.0,
+            y: 0.0,
+            width: 400.0,
+            height: 200.0,
+        };
+        place(&mut scene, 10.0);
+        let mut mirror = NativeContentMirror::default();
+        assert_eq!(
+            mirror.sync(&scene, viewport).unwrap(),
+            NativeContentSync::Stage { present: true }
+        );
+        assert_eq!(mirror.regions()[0].bounds.x, 10.0);
+
+        let restarted = scene.change_stamp(nana_ui_scene::SceneChanges::PRESENTATION_RESTARTED);
+        place(&mut scene, 30.0);
+        assert_eq!(
+            scene.change_stamp(nana_ui_scene::SceneChanges::PRESENTATION_RESTARTED),
+            restarted,
+            "the delta restarted no presentation"
+        );
+        assert_eq!(
+            mirror.sync(&scene, viewport).unwrap(),
+            NativeContentSync::Stage { present: true }
+        );
+        assert_eq!(mirror.regions()[0].bounds.x, 30.0);
+
+        let work = mirror.work();
+        scene.set_surface_generation(scene.surface_generation() + 1);
+        assert_ne!(
+            scene.change_stamp(nana_ui_scene::SceneChanges::PRESENTATION_RESTARTED),
+            restarted
+        );
+        assert_eq!(
+            mirror.sync(&scene, viewport).unwrap(),
+            NativeContentSync::Settled { present: true }
+        );
+        assert_eq!(
+            mirror.work(),
+            work,
+            "a restart that moved nothing was scanned"
+        );
+    }
 }
