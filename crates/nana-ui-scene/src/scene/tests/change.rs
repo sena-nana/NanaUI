@@ -14,8 +14,8 @@ use nana_ui_core::{
 use nana_ui_runtime::{
     PaintRecording, ScrollMetrics, StickyBoxes,
     scene_contract::{
-        ExtractedLayout, VisualParent, WidgetFloatingOverlay, WidgetFloatingOverlayKind,
-        WidgetPaintOutput,
+        ExtractedLayout, ExtractedMove, VisualParent, WidgetFloatingOverlay,
+        WidgetFloatingOverlayKind, WidgetPaintOutput,
     },
 };
 
@@ -100,6 +100,16 @@ fn edit(
     extracted: impl IntoIterator<Item = ExtractedNode>,
     removals: impl IntoIterator<Item = u64>,
 ) -> Did {
+    edit_moving(scene, extracted, [], removals)
+}
+
+/// [`edit`], with the records the runtime sends only where they moved.
+fn edit_moving(
+    scene: &mut UiScene,
+    extracted: impl IntoIterator<Item = ExtractedNode>,
+    moved: impl IntoIterator<Item = ExtractedMove>,
+    removals: impl IntoIterator<Item = u64>,
+) -> Did {
     let window = SceneRect {
         x: 0.0,
         y: 0.0,
@@ -113,7 +123,7 @@ fn edit(
     let _ = derived_counts::take();
     let _ = change::take_said();
     let (stream, revision) = (scene.scene_stream_id(), scene.damage_revision());
-    let delta = scene.apply_delta(extracted, removals.into_iter().map(id));
+    let delta = scene.apply_delta_with_moves(extracted, moved, removals.into_iter().map(id));
     let damage = scene.damage_since(stream, revision);
     let counts = derived_counts::take().delta;
     let said = change::take_said();
@@ -1002,4 +1012,134 @@ fn a_box_a_motion_composes_as_a_group_draws_its_edge_again_for_another_radius() 
         Some(C::REBUILT),
         fates(Dropped, Kept, Patched, Dropped),
     );
+}
+
+/// Where the runtime says the record of `node` moved to: `x` along, at
+/// `width`, under `result`.
+fn moved_to(
+    node: &ExtractedNode,
+    x: f32,
+    width: f32,
+    result: Option<ExtractedLayout>,
+) -> ExtractedMove {
+    let mut layout = node.layout;
+    layout.x = x;
+    layout.width = width;
+    ExtractedMove {
+        id: node.id,
+        layout,
+        local_layout: layout,
+        layout_frame: node.layout_frame,
+        extracted_layout: result,
+    }
+}
+
+const WHOLE: LayoutBox = LayoutBox {
+    x: 0.0,
+    y: 0.0,
+    width: 100.0,
+    height: 80.0,
+};
+
+#[test]
+fn a_box_sent_where_it_moved_keeps_what_it_painted_under_the_same_result_at_the_same_size() {
+    let mut leaf = painted(node(4, Some(2), &[]));
+    leaf.local_layout = leaf.layout;
+    leaf.extracted_layout = Some(result(Some(2), 1, WHOLE));
+    let mut scene = page(2, node(3, Some(1), &[]), leaf.clone());
+    let same = leaf.extracted_layout;
+
+    // Sent where it stands: nothing moved, and the delta changed nothing.
+    let did = edit_moving(&mut scene, [], [moved_to(&leaf, 0.0, 100.0, same)], []);
+    assert_eq!(did.seen, C::EMPTY);
+    assert_eq!(did.left, fates(Kept, Kept, Kept, Kept));
+    assert_eq!(
+        did.delta,
+        SceneDelta {
+            stats: did.delta.stats,
+            ..SceneDelta::default()
+        }
+    );
+    assert_eq!(did.delta.updated_nodes, 0);
+
+    // Moved: what it paints is in its own coordinates, and stays.
+    let did = edit_moving(&mut scene, [], [moved_to(&leaf, 12.0, 100.0, same)], []);
+    assert_eq!(did.left, fates(Dropped, Kept, Patched, Kept));
+    assert_eq!(
+        (did.delta.updated_nodes, did.delta.rebuilt_primitives),
+        (1, 0)
+    );
+    for list in [&did.delta.transforms, &did.delta.clips, &did.delta.paint] {
+        assert_eq!(list, &[id(4)]);
+    }
+    assert!(!did.delta.order_changed);
+    assert!(did.damage.is_some());
+
+    // Moved under another result, then to another size: built again.
+    for (x, width, generation) in [(24.0, 100.0, 2), (24.0, 140.0, 2)] {
+        let to = Some(result(Some(2), generation, WHOLE));
+        let did = edit_moving(&mut scene, [], [moved_to(&leaf, x, width, to)], []);
+        assert_eq!(did.left, fates(Dropped, Kept, Patched, Dropped));
+        assert_eq!(
+            (did.delta.updated_nodes, did.delta.rebuilt_primitives),
+            (1, 1)
+        );
+        assert!(did.damage.is_some());
+    }
+    assert_eq!(scene.nodes[&id(4)].layout.width, 140.0);
+}
+
+/// A scroller (2) holding a box (4) that holds a painted sticky box (5):
+/// the sticky box is bound through the box to the scroller.
+fn sticky_under(holder: ExtractedNode) -> UiScene {
+    let mut scene = UiScene::new();
+    scene.apply_delta(
+        [
+            node(1, None, &[2, 3]),
+            styled(
+                node(2, Some(1), &[4]),
+                LayoutStyle {
+                    overflow_y: OverflowSpec::Scroll,
+                    ..LayoutStyle::default()
+                },
+            ),
+            painted(node(3, Some(1), &[])),
+            holder,
+            painted(styled(
+                node(5, Some(4), &[]),
+                LayoutStyle {
+                    position: PositionSpec::Sticky,
+                    ..LayoutStyle::default()
+                },
+            )),
+        ],
+        [],
+    );
+    assert!(scene.sticky_nodes.has_dependents(id(4)));
+    scene
+}
+
+#[test]
+fn a_box_sent_where_it_moved_with_what_sticks_in_it_damages_the_page() {
+    let mut holder = node(4, Some(2), &[5]);
+    holder.local_layout = holder.layout;
+    holder.extracted_layout = Some(result(Some(2), 1, WHOLE));
+    let mut scene = sticky_under(holder.clone());
+    // Under the same result, then under one whose boxes are other boxes:
+    // either way what sticks in it does not follow it by its shift.
+    let taller = LayoutBox {
+        height: 120.0,
+        ..WHOLE
+    };
+    for (x, to) in [
+        (12.0, result(Some(2), 1, WHOLE)),
+        (24.0, result(Some(2), 2, taller)),
+    ] {
+        let did = edit_moving(&mut scene, [], [moved_to(&holder, x, 100.0, Some(to))], []);
+        assert_eq!(did.left.tables, Dropped);
+        assert_eq!((did.left.plan, did.left.culling), (Kept, Patched));
+        assert_eq!(did.delta.updated_nodes, 1);
+        assert_eq!(did.damage, None);
+        assert!(!did.delta.order_changed);
+    }
 }

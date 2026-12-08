@@ -2151,3 +2151,46 @@ fn a_fixed_box_moved_by_its_inset_paints_like_a_cold_scene() {
         assert_scene_culls_like_cold(&runtime, frame);
     }
 }
+
+/// A box that holds a sticking box is moved by layout inside the scroller
+/// the box sticks to, by the box before it growing and shrinking, in the
+/// frame the sticking box is given another height (the last one taller
+/// than the box that holds it): the scene keeps the holder's record and is
+/// sent where it moved. What sticks in it is bound through it, and still
+/// paints, and is culled, where a cold scene has it: not stuck at all,
+/// stuck to the scroller's top, or held by the end of the box that moved.
+#[test]
+fn a_box_moved_with_what_sticks_in_it_paints_like_a_cold_scene() {
+    let before = |height: f32| {
+        boxed(
+            LayoutStyle {
+                width: px(50.0),
+                height: px(height),
+                ..LayoutStyle::default()
+            },
+            Some(SemanticColorRole::Danger),
+        )
+    };
+    for scroll in [0.0, 47.5, 215.0] {
+        let (mut runtime, sticky) = sticky_page(scroll, |layout, step| {
+            layout.height = px([20.0, 26.5, 20.0, 31.0, 240.0][step]);
+        });
+        for (step, height) in [42.5, 17.25, 64.0, 30.0].into_iter().enumerate() {
+            let frame = format!("scrolled {scroll}, the box before it {height} tall");
+            let stood = runtime
+                .scene()
+                .extracted_node(id(805))
+                .unwrap()
+                .local_layout;
+            let mut queue = MutationQueue::new();
+            queue.set_style(id(801), before(height));
+            queue.set_style(id(802), sticky(step + 1));
+            runtime.context_mut().commit_mutations(queue).unwrap();
+            flush(&mut runtime);
+            let held = runtime.scene().extracted_node(id(805)).unwrap();
+            assert_ne!(held.local_layout, stood, "{frame}: the box did not move");
+            assert_scene_is_cold(&runtime, &frame);
+            assert_scene_culls_like_cold(&runtime, &frame);
+        }
+    }
+}
