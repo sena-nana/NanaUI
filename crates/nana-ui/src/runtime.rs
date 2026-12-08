@@ -18,7 +18,10 @@ pub mod host {
         CustomRenderNode, GPU_TEXTURE_VIEW_RENDERER, GPU_VIEW_RENDERER, HOST_TEXTURE_RENDERER,
         pack_gpu_revision, unpack_gpu_revision,
     };
-    pub use nana_ui_scene::{RuntimeDocument, RuntimeFrameUpdate, SceneDelta, UiScene};
+    pub use nana_ui_scene::{
+        RuntimeDocument, RuntimeFrameUpdate, SceneChangeMark, SceneChangeStamp, SceneChanges,
+        SceneDelta, UiScene,
+    };
 }
 
 /// Rich text vocabulary: the application-owned value [`RichTextView`] shows,
@@ -55,8 +58,14 @@ pub mod perf {
 pub mod internal {
     pub use nana_ui_runtime::scene_contract::*;
     pub use nana_ui_runtime::*;
-    pub use nana_ui_scene::{RuntimeDocument, RuntimeFrameUpdate, SceneDelta, UiScene};
+    pub use nana_ui_scene::{
+        RuntimeDocument, RuntimeFrameUpdate, SceneChangeMark, SceneChangeStamp, SceneChanges,
+        SceneDelta, UiScene,
+    };
 }
 
 pub use nana_ui_runtime::*;
-pub use nana_ui_scene::{RuntimeDocument, RuntimeFrameUpdate, SceneDelta, UiScene};
+pub use nana_ui_scene::{
+    RuntimeDocument, RuntimeFrameUpdate, SceneChangeMark, SceneChangeStamp, SceneChanges,
+    SceneDelta, UiScene,
+};

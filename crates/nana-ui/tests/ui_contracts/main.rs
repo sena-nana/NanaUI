@@ -15,6 +15,7 @@ mod retained_text_paint;
 #[cfg(feature = "rich-text")]
 mod rich_text_measurement;
 mod rtl_editing;
+mod scene_changes_facade;
 mod scroll_workspace_surface;
 mod segmented_icon;
 mod segmented_theme;
