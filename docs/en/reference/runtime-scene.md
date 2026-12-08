@@ -87,14 +87,15 @@ An opacity animation applies to the composited result of the whole node. A node 
 A painter keeps a batch it recorded and pixels it painted; a host keeps geometry it mirrored into a platform compositor. To decide whether what they kept still stands they do not compare counters. They ask Scene **what changed since**:
 
 - `UiScene::change_mark()` returns a `SceneChangeMark` (`Copy`, holds no node; taking one writes nothing to the scene). A reader keeps it beside what it made.
-- Later it asks a new mark `now.changes_since(&kept)` and gets a `SceneChanges`: the union of every reason Scene recorded between the two positions. The reasons are the same bits `apply_delta` decides a delta's cost by, plus a few that say what was published. `Debug` prints them by name.
+- Later it asks a new mark `now.changes_since(&kept)` and gets a `SceneChanges`: the union of every reason Scene recorded between the two positions. The reasons are the same bits `apply_delta` decides a delta's cost by, plus a few that say what was published. The reasons themselves have no public names; `Debug` prints the rows a set has a reason of.
 - A reader does not test single bits but a **row**. Three rows are public, one for each judgement the painter and the hosts make:
 
 | Row | Meaning | Read by |
 | --- | --- | --- |
-| `SceneChanges::DRAWN` | What is drawn changed (it comes with every new `instance_id()`, and only with one) | batch reuse, the image-target index, host texture subscriptions, the producer key |
-| `SceneChanges::PRESENTATION_RESTARTED` | Presentation restarted in a way no damage describes (a compositor layer's sample, group membership, a per-glyph or payload presentation ending or rewinding, the surface generation) | whether kept pixels are a base to repaint damage onto |
+| `SceneChanges::DRAWN` | What is drawn changed (it comes with every new `instance_id()`, and only with one) | batch reuse, the count of frames re-presented in a row (`note_encoded_frame`), the image-target index, host texture subscriptions, the producer key |
+| `SceneChanges::PRESENTATION_RESTARTED` | Presentation restarted in a way no damage describes (a compositor layer's sample, group membership, a per-glyph or payload presentation ending or rewinding, the surface generation) | whether kept pixels are a base to repaint damage onto, and whether finished pixels stand in |
 | `SceneChanges::PROJECTION` | An answer made from where nodes stand, their transforms and clips is to be derived again (`DRAWN`, or what is presented moved what nodes inherit) | the native-content mirror, the Windows shadow body |
+| The union of the three | Any of the above | the external output's render key (whether an offscreen output reuses its last frame) |
 
 Scene does not hand the reasons out and clear them. It keeps them by position: each time it records any, a revision advances, and for every reason it remembers the revision it last happened at. So:
 
@@ -102,7 +103,7 @@ Scene does not hand the reasons out and clear them. It keeps them by position: e
 - **Any number of readers** each keep their own mark and take nothing from one another.
 - A reader with **nothing to measure from** (a target built again, the first frame after device loss) has no mark and treats that as `SceneChanges::EVERYTHING`; `changes_since` returns it too for a mark of another scene, a clone included.
 
-A reader that can only keep a key to compare or hash uses `UiScene::change_stamp(row)` (or `mark.stamp(row)`): two `SceneChangeStamp`s of the same row are equal exactly when they are of the same scene and no reason of that row happened in between.
+A reader that can only keep a key to compare or hash uses `UiScene::change_stamp(row)` (or `mark.stamp(row)`): two `SceneChangeStamp`s of the same row are equal exactly when they are of the same scene and no reason of that row happened in between. Stamps of different rows are never equal, in any build (the row is part of a stamp's equality and hash), so a key read from the wrong row does not happen to match one read from the right row.
 
 ```rust
 // before

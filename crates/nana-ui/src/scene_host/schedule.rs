@@ -1746,7 +1746,7 @@ mod tests {
 
         // Part (b): Single-window surface recovery bumps ONLY window 1's
         // `surface_generation` and preserves valid handles without touching
-        // window 2's scene, compositor layer, or presentation epoch.
+        // window 2's scene or compositor layer, or restarting its presentation.
         let win1 = WindowId::PRIMARY;
         let win2 = WindowId(2);
         let mut surf1 = 10u32;

@@ -1528,16 +1528,17 @@ pub(super) fn prepare_or_reuse_batch(
 }
 
 /// A scene re-presented this many frames running, as compositor motion does
-/// by moving its presentation epoch each tick, is painted straight onto a
+/// by restarting its presentation each tick, is painted straight onto a
 /// target that can take it: a kept copy of pixels the next frame replaces
 /// costs a blit and saves nothing.
 const DIRECT_STREAK_THRESHOLD: u8 = 2;
 
 impl TargetFrameCache {
     /// Count the frame being planned and return the length of the run it
-    /// extends: frames in a row that showed one scene instance under a
-    /// presentation epoch or configuration that kept moving. A repeat of the
-    /// last frame ends the run, and so does a new instance.
+    /// extends: frames in a row between which the scene drew what it drew
+    /// (no `SceneChanges::DRAWN`) while its presentation restarted or the
+    /// configuration changed. A repeat of the last frame ends the run, and
+    /// so does the scene drawing anything else.
     fn note_encoded_frame(&mut self, key: &FrameKey) -> u8 {
         self.changing_frame_streak = match self.last_encoded_key {
             Some(prev) if prev.same_content(key) => 0,

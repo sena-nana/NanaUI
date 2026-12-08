@@ -198,12 +198,12 @@ abs(child) = abs(frame) + local(child)
 ### 5.2 图元与绘制
 
 - 图元以 `UiScene::record_box` 为 `bounds` 建（本地记录是 `(0, 0, 宽, 高)`，页面记录是提取时的页面盒子），`bounds`、批量矩形、笔画点、`Path` / `Chart` 的 `origin`、图层裁剪、节点自己的裁剪都在节点自己的坐标里；`transform` 是页面上的变换（祖先的变换、滚动、节点自己绕现在位置的变换），不含原点。
-- 节点现在的页面原点按参照系链累加（`placed_origin`，`placement.rs`，按 `placement_epoch` 记忆；第一次平移之前直接取 `layout`，`placement_live`）。`paint_origin` 是图元落点：本地记录取 `placed_origin`，页面记录取 0。
+- 节点现在的页面原点按参照系链累加（`placed_origin`，`placement.rs`，记在投影表 `placed_origins` 里，表由位表的 `reads::PLACED` 一行作废；第一次平移之前直接取 `layout`，`placement_live`）。`paint_origin` 是图元落点：本地记录取 `placed_origin`，页面记录取 0。
 - `draw_primitive`（`attributes.rs`）给出 `SceneDraw { origin, transform, clips }`：几何先加 `origin`，再过 `transform`；`clips` 全在页面上，继承的由 `fold_ancestor` 从祖先现在的页面盒子（`placed_layout`）现算，节点自己的加上 `origin`（缓存在 `placed_clips`）。冷场景走同一个公式。保留投影直接用建图元时记下的原点（`RetainedPrimitive::origin`，调试构建断言与现算相同）；重定基的原点和继承裁剪记在 `DrawAttributes`。
 
 ### 5.3 平移一棵子树
 
-- 平移的根只换本地盒子、参照系和结果，抬 `attribute_epoch` 与 `placement_epoch`，图元不动；尺寸或结果变了才重建。整节点重新提取、但只挪了位置且结果相同的（`moved_in_place`）同样不重建。后代不在 delta 里。
+- 平移的根只换本地盒子、参照系和结果，图元不动：delta 记下 `MOVED`，投影表按位表里读它的那一行作废，对外记作 `SceneChanges::DRAWN`（也就在 `SceneChanges::PROJECTION` 里）；尺寸或结果变了才重建。整节点重新提取、但只挪了位置且结果相同的（`moved_in_place`）同样不重建。后代不在 delta 里。
 - **读了自己位置的节点**，分两个集合（`UiScene` 上的 `offset_bound` / `origin_bound`）：
   - `offset_bound`：只读了自己在父节点坐标里的偏移。对齐父节点文字的小图标（`icon_y_aligned_to_adjacent_text` 答 `PlacementRead::Offset`）只在它自己是平移根时重建，O(平移根数)。
   - `origin_bound`：读了页面位置，它或上面的盒子平移时整节点重建，O(集合大小 × 深度)。成员见 [已知限制](#_10-已知限制)。

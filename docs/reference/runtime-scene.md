@@ -87,14 +87,15 @@ Runtime 按节点的脏标记（`DirtyMask`）确定性地生成各阶段工作�
 painter 留着录好的 batch 与画好的像素，宿主留着镜像进平台合成器的几何。它们判断「上一帧的东西还能不能用」时不比较计数器，而是问 Scene **此后改了什么**：
 
 - `UiScene::change_mark()` 返回一个 `SceneChangeMark`（`Copy`，不含节点；取它不写 Scene）。读者把它和自己做出来的东西放在一起。
-- 之后拿新的 mark 问 `now.changes_since(&kept)`，得到一个 `SceneChanges`：两个位置之间 Scene 记下的全部原因的并集。原因就是 `apply_delta` 用来决定一次 delta 代价的那一套位，外加说明「发布了什么」的几位。`Debug` 会按名字打印。
+- 之后拿新的 mark 问 `now.changes_since(&kept)`，得到一个 `SceneChanges`：两个位置之间 Scene 记下的全部原因的并集。原因就是 `apply_delta` 用来决定一次 delta 代价的那一套位，外加说明「发布了什么」的几位。位本身没有公开的名字，`Debug` 打印的是这个集合碰到了哪几行。
 - 读者不测单个位，而是测一**行**。公开的行有三条，对应 painter 与宿主做的三种判断：
 
 | 行 | 含义 | 谁在读 |
 | --- | --- | --- |
-| `SceneChanges::DRAWN` | 画的东西变了（与新的 `instance_id()` 同时出现，且只在那时出现） | batch 复用、图片目标索引、host texture 订阅、producer key |
-| `SceneChanges::PRESENTATION_RESTARTED` | 呈现以损伤描述不了的方式重来（合成层采样、组成员变化、逐字 / payload 呈现到终点或倒退、surface generation） | 旧像素还能不能当补画损伤的底 |
+| `SceneChanges::DRAWN` | 画的东西变了（与新的 `instance_id()` 同时出现，且只在那时出现） | batch 复用、连续重呈现帧的计数（`note_encoded_frame`）、图片目标索引、host texture 订阅、producer key |
+| `SceneChanges::PRESENTATION_RESTARTED` | 呈现以损伤描述不了的方式重来（合成层采样、组成员变化、逐字 / payload 呈现到终点或倒退、surface generation） | 旧像素还能不能当补画损伤的底、成品像素能不能直接顶替 |
 | `SceneChanges::PROJECTION` | 由节点位置 / 变换 / 裁剪导出的答案要重算（`DRAWN`，或呈现改了节点继承的东西） | native content 镜像、Windows 影子体 |
+| 三行的并 | 上面任何一种 | external output 的 render key（离屏输出能不能复用上一帧） |
 
 Scene 不是「交出原因然后清零」，而是按位置保存：每记一次原因 revision 加一，并为每个原因记住它最后一次出现的 revision。因此：
 
@@ -102,7 +103,7 @@ Scene 不是「交出原因然后清零」，而是按位置保存：每记一�
 - **多个读者**各留各的 mark，互不影响。
 - **没有基准**的读者（目标重建、设备丢失后的第一帧）没有 mark，按 `SceneChanges::EVERYTHING` 处理；mark 属于另一个 scene（包括 clone）时 `changes_since` 也返回它。
 
-只能存一个可比较 / 可哈希的键的读者用 `UiScene::change_stamp(row)`（或 `mark.stamp(row)`）：同一行的两个 `SceneChangeStamp` 相等，当且仅当它们属于同一个 scene 且中间没有发生过该行的任何原因。
+只能存一个可比较 / 可哈希的键的读者用 `UiScene::change_stamp(row)`（或 `mark.stamp(row)`）：同一行的两个 `SceneChangeStamp` 相等，当且仅当它们属于同一个 scene 且中间没有发生过该行的任何原因。不同行的 stamp 在任何构建下都不相等（行是相等性与哈希的一部分），所以把读错行的键和读对行的键放在一起比不会碰巧相等。
 
 ```rust
 // 之前

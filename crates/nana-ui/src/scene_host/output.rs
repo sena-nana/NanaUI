@@ -70,7 +70,8 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
         // A zero-sized window draws at the last size it had a surface for.
         let geometry = self.output_geometry_of(id);
         // Unknown custom renderer versions require invalidation. The shared
-        // render key tracks actual compositor clocks and presentation epochs.
+        // render key tracks actual compositor clocks and what the scene says
+        // changed (`SceneChanges`).
         let renderer_revision = gpu_renderers.map(|registry| registry.retained_revision(scene));
         let producer_revision = producers
             .map(|registry| registry.retained_revision(scene))
