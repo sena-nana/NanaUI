@@ -82,6 +82,41 @@ Runtime 按节点的脏标记（`DirtyMask`）确定性地生成各阶段工作�
 - **DevTools 视觉动效检查器（#163）**：`nana-ui-devtools` 的 `inspect::InspectOverlay`（`inspect-overlay` feature）通过 `UiWorld::inspect_motion()`（可选附加 `UiScene::annotate_motion_inspector` 注解）读取 `MotionInspectorEntry`，将活跃轨道的 `AnimationClass`、CPU/GPU 求值后端、合成层编号、回退原因、实时 `MotionHandle`、`next_deadline` 与逻辑/呈现值投影为无 GPU 回读的叠加矩形、标签和 `OverlayFrame::motion_rows`；检查器关闭时零分配、零查询。
 - **逐窗口 `surface_generation` 粒度（#164）**：`scene_host` 在 `WindowContext::surface_generation` 上按窗口追踪 Surface 代次；单窗口恢复（`retry_surfaces`）仅递增已恢复窗口的 `surface_generation` 并刷新其合成层与描述符状态，不触碰健康邻居窗口的文档与调度，仅在设备丢失全局切换（`switch_gpu`）时为全部窗口递增。
 
+### Scene 对外说改了什么（`SceneChanges`）
+
+painter 留着录好的 batch 与画好的像素，宿主留着镜像进平台合成器的几何。它们判断「上一帧的东西还能不能用」时不比较计数器，而是问 Scene **此后改了什么**：
+
+- `UiScene::change_mark()` 返回一个 `SceneChangeMark`（`Copy`，不含节点；取它不写 Scene）。读者把它和自己做出来的东西放在一起。
+- 之后拿新的 mark 问 `now.changes_since(&kept)`，得到一个 `SceneChanges`：两个位置之间 Scene 记下的全部原因的并集。原因就是 `apply_delta` 用来决定一次 delta 代价的那一套位，外加说明「发布了什么」的几位。`Debug` 会按名字打印。
+- 读者不测单个位，而是测一**行**。公开的行有三条，对应 painter 与宿主做的三种判断：
+
+| 行 | 含义 | 谁在读 |
+| --- | --- | --- |
+| `SceneChanges::DRAWN` | 画的东西变了（与新的 `instance_id()` 同时出现，且只在那时出现） | batch 复用、图片目标索引、host texture 订阅、producer key |
+| `SceneChanges::PRESENTATION_RESTARTED` | 呈现以损伤描述不了的方式重来（合成层采样、组成员变化、逐字 / payload 呈现到终点或倒退、surface generation） | 旧像素还能不能当补画损伤的底 |
+| `SceneChanges::PROJECTION` | 由节点位置 / 变换 / 裁剪导出的答案要重算（`DRAWN`，或呈现改了节点继承的东西） | native content 镜像、Windows 影子体 |
+
+Scene 不是「交出原因然后清零」，而是按位置保存：每记一次原因 revision 加一，并为每个原因记住它最后一次出现的 revision。因此：
+
+- **跳帧**的读者拿到的是它跳过的全部原因的并集；保存的是每个原因的最后一次出现，没有会溢出的窗口。
+- **多个读者**各留各的 mark，互不影响。
+- **没有基准**的读者（目标重建、设备丢失后的第一帧）没有 mark，按 `SceneChanges::EVERYTHING` 处理；mark 属于另一个 scene（包括 clone）时 `changes_since` 也返回它。
+
+只能存一个可比较 / 可哈希的键的读者用 `UiScene::change_stamp(row)`（或 `mark.stamp(row)`）：同一行的两个 `SceneChangeStamp` 相等，当且仅当它们属于同一个 scene 且中间没有发生过该行的任何原因。
+
+```rust
+// 之前
+let key = (scene.instance_id(), scene.presentation_epoch());
+let geometry = scene.projection_revision();
+// 之后
+let mark = scene.change_mark();
+let changed = scene.change_mark().changes_since(&mark);
+let repaint = changed.intersects(SceneChanges::DRAWN | SceneChanges::PRESENTATION_RESTARTED);
+let geometry = scene.change_stamp(SceneChanges::PROJECTION);
+```
+
+`UiScene::presentation_epoch()` 与 `UiScene::projection_revision()` 保留一个版本并标了 `#[deprecated]`。它们由同一份记录导出，「变 / 不变」的时机与以前相同，但数值含义变了：前者不再是次数，后者的第二个分量不再随 delta 变化（第一个分量会）。`instance_id()` 不变：它是身份，可以继续当标签或哈希键用。debug 构建里每一次回答都会与旧计数器的判定逐次对照。
+
 ## 4. 图表专用呈现时钟（Chart Presentation Clock）
 
 图表（`Chart`）的入场、数据更新过渡与悬停高亮不经过通用 Motion IR：布局阶段直接为每个图元写好起点 `from` 与终点 `to`（由 `ChartMarks::transition` 记录起始时刻、时长与缓动，悬停记录 `HoverState::since`；连续更新数据时，新布局的 `from` 直接取上一布局在当前时刻的瞬时插值位置，因此连续刷新平滑无跳变）。
@@ -106,7 +141,7 @@ Runtime 按节点的脏标记（`DirtyMask`）确定性地生成各阶段工作�
 
 隔离组（dest 合成组）上的效果按文档呈现时间 `now` 求值，结果进入组 uniform，不写回 `UiWorld`。没有镜头类型：调色、英雄区转场、打开快门的组都是这个组的用法。一个节点仍只有一份 `ColorFilter`；第二层效果是嵌套的隔离组，外层包住内层。
 
-- **滤镜按呈现时间求值（#312）**：`filter` 是 `Compositor` 类。轨道的值是整份滤镜 `MotionValue::Filter(FilterValue)`：亮度、饱和度、对比度、色相、反相、滤镜不透明度、模糊半径和一层投影（偏移、模糊、sRGB 颜色）逐通道插值；没有投影即透明投影，没有滤镜即恒等滤镜，所以 `none` 与滤镜之间可以过渡。`logical_motion_value(Filter)` 返回节点的逻辑滤镜，因此视图的隐式 `transition` 不用新 API 就走这条路径；CSS `transition: filter` 和 `@keyframes` 里的 `filter` 也编成这种整份滤镜轨道，停点里随主题变化的投影色在播放开始时按当前主题求值。`UiScene::apply_presentation` 在 `now` 采样，覆盖该节点组的 `OpacityGroup::filter`；采样只改组 uniform 与 `presentation_epoch`，不重建图元、不抽取、不排布局。有滤镜轨道的节点从首帧起就是隔离组（叶子也是），它自己 quad 上烘焙的滤镜随之跳过，滤镜只施加一次；轨道移除后回到逻辑滤镜。触发型菜单的滤镜像它的淡入一样作用于挂出的浮层面，触发器不受影响。
+- **滤镜按呈现时间求值（#312）**：`filter` 是 `Compositor` 类。轨道的值是整份滤镜 `MotionValue::Filter(FilterValue)`：亮度、饱和度、对比度、色相、反相、滤镜不透明度、模糊半径和一层投影（偏移、模糊、sRGB 颜色）逐通道插值；没有投影即透明投影，没有滤镜即恒等滤镜，所以 `none` 与滤镜之间可以过渡。`logical_motion_value(Filter)` 返回节点的逻辑滤镜，因此视图的隐式 `transition` 不用新 API 就走这条路径；CSS `transition: filter` 和 `@keyframes` 里的 `filter` 也编成这种整份滤镜轨道，停点里随主题变化的投影色在播放开始时按当前主题求值。`UiScene::apply_presentation` 在 `now` 采样，覆盖该节点组的 `OpacityGroup::filter`；采样只改组 uniform，并记下 `SceneChanges::PRESENTATION_RESTARTED`（见第 3 节「Scene 对外说改了什么」），不重建图元、不抽取、不排布局。有滤镜轨道的节点从首帧起就是隔离组（叶子也是），它自己 quad 上烘焙的滤镜随之跳过，滤镜只施加一次；轨道移除后回到逻辑滤镜。触发型菜单的滤镜像它的淡入一样作用于挂出的浮层面，触发器不受影响。
 - **模糊上限可选放宽（#314）**：普通节点和未选择放宽的组，元素模糊与投影模糊上限是 `ColorFilter::MAX_BLUR_RADIUS`（16 px）；`PaintStyle::wide_filter_blur` 让这个节点的组放到 `MAX_WIDE_BLUR_RADIUS`（64 px）。上限在场景里按组各自施加（`ColorFilter::with_blur_cap`），所以别的组放宽不会放宽按钮，Rust 直接写入的大半径也按所在组的上限处理；CSS 解析只把值限在 64 px。16 px 及以下仍是原来的 5×5 核，结果不变；放宽后采样随半径增加，间距不超过 8 px，64 px 时为 17×17。`backdrop-filter` 保持自己的上限。
 - **快门（#323 / #439）**：`PaintStyle::motion_shutter` 是曝光占文档帧间隔（`presentation_frame_interval`）的比例，默认 0 即关闭，大于 1 按 1 处理。打开且该节点自己的 `transform` 轨道生效时，组按该轨道在 `now` 的速度乘以曝光时长得到拖影向量（页面逻辑像素，最长 `MAX_MOTION_STREAK` 64 px，超出截断），合成时沿拖影平均采样，拖影落在运动方向的后方。零长度跳变的速度为 0，不拉出残影；子节点在组内的相对运动不计入；命中、布局和无障碍仍按未拖影的框。宿主在 `apply_presentation` 前调用 `UiScene::set_presentation_frame_interval`（`RuntimeDocument` 已这样做）。当组同时打开快门（`|motion_streak| ≥ 0.5 px`）与可见 `drop-shadow` 时，`layer.wgsl` 会沿同一快门向量采样投影并受每像素固定采样上限约束（模糊投影最多 `4 × 5×5 = 100` 次采样，未开启快门或无投影的组保持原快速路径）。
 - **祖先链深度（#324）**：合成顺序是先画后代，再施加这一层的滤镜和混合，父级采到的是已处理过的结果。同一条视觉祖先链上非恒等 `ColorFilter` 最多 `ColorFilter::MAX_CHAIN_DEPTH`（4）层：第 5 层起保持恒等，组本身、它的不透明度和子树仍在，并为该节点报告一次 `runtime.paint.filter_depth_exceeded`。只有不透明度的组不计入。叶子 quad 自带的滤镜也算一层：绘制器在祖先已有 4 层时不再施加它。

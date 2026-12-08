@@ -207,7 +207,7 @@ So continuously dragging a window does not redraw, does not rewrite DWM corners 
 
 The DComp tree is not committed at the GPU frame rate. Three gates, from cheap to expensive (`NativeContentMirror`, `crates/nana-ui/src/native_content.rs`):
 
-1. Neither the scene's `projection_revision()` (`instance` + `attribute_epoch`, the pair the scene maintains for its own caches), nor the viewport, `scale_factor`, or `physical_size` changed → reuse the previous frame's answer. No nodes are scanned.
+1. Neither the scene's `change_stamp(SceneChanges::PROJECTION)` (where the scene last recorded a reason that voids an answer made from its projection: a record was written, or what is presented moved the transform or clip nodes inherit), nor the viewport, `scale_factor`, or `physical_size` changed → reuse the previous frame's answer. No nodes are scanned.
 2. The scene has no native-content nodes → `native_content_regions()` does not run at all.
 3. The computed regions, `physical_size`, and `scale_factor` equal what the backend got last time → not handed to the backend. The tree is not dirty. This frame's commit does nothing (cross-monitor proportional DPI changes still re-stage once even if logical regions match).
 

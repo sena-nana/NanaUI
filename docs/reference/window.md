@@ -206,7 +206,7 @@ winit 的无边框窗口并不去掉 frame 样式位。`to_window_styles()` 对�
 
 DComp tree 不跟着 GPU 帧率提交。三道闸。从便宜到贵（`NativeContentMirror`。`crates/nana-ui/src/native_content.rs`）：
 
-1. scene 的 `projection_revision()`（`instance` + `attribute_epoch`。scene 自己为缓存维护的那一对）、viewport、`scale_factor` 与 `physical_size` 都没动 → 直接用上一帧的答案。不扫 node。
+1. scene 的 `change_stamp(SceneChanges::PROJECTION)`（scene 最后一次记下会让投影答案作废的原因的位置：写入过记录，或呈现改了节点继承的变换 / 裁剪）、viewport、`scale_factor` 与 `physical_size` 都没动 → 直接用上一帧的答案。不扫 node。
 2. scene 里没有 native-content 节点 → 根本不跑 `native_content_regions()`。
 3. 算出来的 regions、物理尺寸与 `scale_factor` 和后端上次拿到的一样 → 不交给后端。tree 不脏。这一帧的 commit 什么都不做（跨不同 DPI 屏幕等比缩放即使逻辑 region 未变，也会因物理尺寸/`scale_factor` 变化而重送一次）。
 
