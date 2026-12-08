@@ -1059,7 +1059,7 @@ mod tests {
         assert_eq!(buffer.rows.uploaded(), numbered(0..10).collect::<Vec<_>>());
 
         buffer.pending_mut().extend(numbered(0..10));
-        assert_eq!(send(&mut buffer), vec![]);
+        assert_eq!(send(&mut buffer), Vec::<Range<usize>>::new());
         rotate_to(&mut buffer, changed());
         assert_eq!(send(&mut buffer), vec![BLOCK]);
 
@@ -1088,7 +1088,7 @@ mod tests {
         // And the rows the buffer really holds are owed nothing.
         rotate_to(&mut buffer, numbered(0..3));
         rotate_to(&mut buffer, changed());
-        assert_eq!(send(&mut buffer), vec![]);
+        assert_eq!(send(&mut buffer), Vec::<Range<usize>>::new());
     }
 
     /// Unlike a frame dropped, a frame taken as sent without a write is what
@@ -1119,13 +1119,13 @@ mod tests {
         rotate_to(&mut buffer, numbered(0..10));
         assert_eq!(send(&mut buffer), vec![0..10 * ROW]);
         rotate_to(&mut buffer, numbered(0..10));
-        assert_eq!(send(&mut buffer), vec![]);
+        assert_eq!(send(&mut buffer), Vec::<Range<usize>>::new());
 
         // Before it, in the same frame.
         rotate_to(&mut buffer, numbered(0..10));
         buffer.invalidate();
         assert_eq!(send(&mut buffer), vec![0..10 * ROW]);
         rotate_to(&mut buffer, numbered(0..10));
-        assert_eq!(send(&mut buffer), vec![]);
+        assert_eq!(send(&mut buffer), Vec::<Range<usize>>::new());
     }
 }
