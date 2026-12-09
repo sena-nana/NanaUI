@@ -280,7 +280,7 @@ fn bootstrap_primary_window(
     material_mode: crate::MaterialEffect,
 ) -> Result<PrimaryBootstrap, String> {
     let bootstrap = gpu_bootstrap(policy, Some(&shared_gpu));
-    let initial_target = primary_surface_target(settings, policy, &bootstrap, material_mode)?;
+    let initial_target = primary_surface_target(settings, policy, &bootstrap)?;
     let desktop = scene_desktop(event_loop, settings.constrain_to_work_area);
     let result = create_window_with_surface_retry(
         WindowRole::PrimaryEmbedded,
@@ -326,14 +326,9 @@ pub(super) fn primary_surface_target(
     settings: &WindowDescriptor,
     policy: crate::GpuBackendPolicy,
     bootstrap: &crate::hosted_context::GpuBootstrap,
-    material_mode: crate::MaterialEffect,
 ) -> Result<crate::presentation::ResolvedSurfaceTarget, String> {
     use crate::presentation::{resolve_window_surface_target, window_surface_request};
-    let requested = window_surface_request(
-        settings.surface,
-        window_wants_transparent_surface(settings.transparent, material_mode),
-        policy,
-    );
+    let requested = window_surface_request(settings.surface, policy);
     let target = resolve_window_surface_target(
         requested,
         settings.surface.requires_composition(),

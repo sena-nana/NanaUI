@@ -105,12 +105,12 @@ DX12 的 HWND swapchain 硬编码只上报 `Opaque`（`wgpu-hal` `dx12/adapter.r
 
 透明客户区与 10 位 HDR 交换链格式有明确的 alpha 位宽边界：`Rgb10a2Unorm`（`HdrPq` / `HdrHlg` 的常见 10 位格式）仅有 2 位 alpha，不能表达平滑半透明边缘，因此在透明窗口上会被拒绝并记录 `SurfaceProfileFallback::TransparencyIncompatible`，回退到支持完整 8/16 位 alpha 的 `Rgba16Float` 线性扩展或 SDR 表面（若底层能力声明了 `Rgba16Float` + `Bt2100Pq`/`Bt2100Hlg`，则保留全精度透明 HDR）。详见 [实时画面与 GPU 集成合同 · HDR 显示信息与色彩空间合同](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/gpu.md#3-hdr-显示信息与色彩空间合同issue-279--283)。
 
-`GpuBackendPolicy::COMPOSITION_CAPABLE` 只是把合成路径**变得可用**（Windows 上把后端收窄到 DX12。因为 DirectComposition visual 是 DX12 的 surface target；选适配器时只在 DX12 适配器里挑，一个能呈现窗口的 DX12 适配器都没有时才退回其它后端，此后合成不可用）。它不把任何窗口放上那条路。这个收窄跟第一扇窗口要不要合成**无关**：否则先开一扇普通 Settings 窗就会悄悄让整个进程失去合成能力。后面的主窗再也拿不到。窗口自己用 `WindowSurfacePreference` 要：
+`GpuBackendPolicy::CompositionCapable` 是进程级默认策略：在 Windows 上优先选用 DX12 以开启 DirectComposition 合成路径（仅当没有任何可呈现窗口的 DX12 适配器时自动退回其它后端，此后合成不可用；若应用显式不走合成路径可返回 `GpuBackendPolicy::Plain`）。窗口自己用 `WindowSurfacePreference` 决定每扇窗的 target：
 
-- `Auto`（默认）：进程要了合成能力、且这扇窗口要透明客户区。才走合成。否则普通窗口 surface。所以主窗透明时走合成。同一进程的 Settings / Dialog / Popup / 浮动面板仍是普通窗口。
-- `NativeWindow`：永远普通窗口 surface。
+- `Auto`（默认）：只要进程具备合成能力，无论实色还是透明窗口都默认走 DirectComposition 合成路径（`WS_EX_NOREDIRECTIONBITMAP`），消除 GDI 重定向位图带来的缩放闪烁与异步合成问题；否则自动回落到普通窗口 surface。
+- `NativeWindow`：显式退回普通窗口 surface（保留 GDI 重定向位图）。
 - `Composition`：明确要合成 visual。拿不到时降级并上报。而不是开不出窗口。
-- `RequireComposition`：合成 visual 或者不开。**只有**这一档会让合成不可用变成启动/开窗失败。给那些内容在普通路径上就是错的宿主用。其它所有窗口都该用 `Composition`。降级并上报、应用继续活着。
+- `RequireComposition`：合成 visual 或者不开。**只有**这一档会让合成不可用变成启动/开窗失败。给那些内容在普通路径上就是错的宿主用。其它所有窗口都该用 `Composition` 或 `Auto`。降级并上报、应用继续活着。
 
 合成目标（DirectComposition visual）只有 Windows 有。macOS 与 Linux 的普通窗口 surface 本身就由系统合成（macOS 是 `CAMetalLayer`）。没有第二条路可要。所以这两档在那里都直接由普通窗口满足、不算降级、也不会因此拒绝开窗。透明客户区能不能成立。照常由 surface 协商出的 alpha 模式决定（`Opaque` 时 `Transparent` 降为 `Solid` 并上报）。
 

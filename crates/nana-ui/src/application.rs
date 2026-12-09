@@ -137,7 +137,7 @@ pub trait ApplicationState: Sized + 'static {
     /// What this process needs from its GPU backend. See
     /// [`RuntimeProgram::gpu_backend_policy`].
     fn gpu_backend_policy() -> crate::GpuBackendPolicy {
-        crate::GpuBackendPolicy::Plain
+        crate::GpuBackendPolicy::default()
     }
     /// Material the primary window is created with, before the first
     /// document exists. See [`RuntimeProgram::startup_window_material_mode`].
@@ -555,7 +555,7 @@ mod tests {
             Ok(())
         }
         fn gpu_backend_policy() -> crate::GpuBackendPolicy {
-            crate::GpuBackendPolicy::CompositionCapable
+            crate::GpuBackendPolicy::Plain
         }
         fn window_material_mode_for(&self, id: WindowId) -> crate::MaterialEffect {
             if id == self.overlay {
@@ -583,7 +583,7 @@ mod tests {
         };
         assert_eq!(
             <RuntimeApplication<Overlay> as RuntimeProgram>::gpu_backend_policy(),
-            crate::GpuBackendPolicy::CompositionCapable
+            crate::GpuBackendPolicy::Plain
         );
         assert_eq!(
             program.window_material_mode_for(overlay),

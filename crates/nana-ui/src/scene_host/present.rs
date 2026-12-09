@@ -449,17 +449,19 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
         };
         #[cfg(not(target_os = "windows"))]
         let has_native_content = crate::native_content::scene_has_native_content(&scene);
-        // Subpixel text only onto a surface the compositor shows opaque: over
-        // a transparent material the per-channel coverage would be composited
-        // as colored alpha.
-        let opaque = self
-            .window_contexts
-            .get(&id)
-            .is_some_and(|host| host.surface.alpha_mode() == crate::SurfaceAlphaMode::Opaque)
-            && matches!(
-                profile.color_space,
-                crate::ScenePresentationColorSpace::Srgb
-            );
+        // Subpixel text only onto an sRGB frame whose alpha stays opaque when
+        // presented: DirectComposition surfaces negotiate `PreMultiplied` even
+        // for solid windows, and an opaque clear + dual-source alpha=1.0
+        // keeps every presented pixel opaque without colored fringes.
+        let opaque = self.window_contexts.get(&id).is_some_and(|host| {
+            surface_is_opaque_srgb(
+                host.surface.alpha_mode(),
+                host.presentation.effective().wants_transparent_surface(),
+                &viewport,
+                profile,
+                has_native_content,
+            )
+        });
         let output_step = self.plan_window_output(
             id,
             scene.as_ref(),
@@ -594,6 +596,10 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
                 .present_frame_with_damage(frame, &[[rect.x, rect.y, rect.width, rect.height]]);
         } else {
             self.graphics.present_frame(frame);
+        }
+        #[cfg(target_os = "windows")]
+        if let Some(window) = self.window(id) {
+            nana_window::validate_client_area(window.as_ref());
         }
         self.note_window_presented(id);
         self.note_surface_handoff_presented(id, Instant::now());
@@ -1062,6 +1068,31 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
         self.note_startup_painter();
         self.painter = Some(painter);
     }
+}
+
+/// Whether the frame being presented is an opaque sRGB target suitable for
+/// ClearType subpixel text.
+///
+/// An `Opaque` surface always qualifies; a `PreMultiplied` surface (such as
+/// Windows DirectComposition) also qualifies when the window is solid, clears
+/// opaquely, and has no transparent native-content openings, because the
+/// scene clears alpha to `1.0` and `TEXT_FRAGMENT_DUAL_SOURCE` writes `1.0` to
+/// destination alpha.
+pub(crate) fn surface_is_opaque_srgb(
+    alpha_mode: crate::SurfaceAlphaMode,
+    effective_transparent: bool,
+    viewport: &crate::ScenePaintViewport,
+    profile: crate::ScenePresentationProfile,
+    has_native_content: bool,
+) -> bool {
+    matches!(
+        profile.color_space,
+        crate::ScenePresentationColorSpace::Srgb
+    ) && (alpha_mode == crate::SurfaceAlphaMode::Opaque
+        || (!effective_transparent
+            && !has_native_content
+            && viewport.clear
+            && viewport.clear_color[3] >= 1.0 - 1.0e-5))
 }
 
 /// Selects [`AlphaEncoding`] for a window paint pass.

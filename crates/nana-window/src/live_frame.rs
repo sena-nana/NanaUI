@@ -121,17 +121,34 @@ impl LiveFrameResize {
         if let Some((lock, basis)) = self.aspect {
             next = lock.constrain_origin_size(next, self.edge, basis);
         }
+        let target = [
+            next[0] as i32,
+            next[1] as i32,
+            next[2] as i32,
+            next[3] as i32,
+        ];
+        let mut current = windows_sys::Win32::Foundation::RECT::default();
+        if unsafe { windows_sys::Win32::UI::WindowsAndMessaging::GetWindowRect(hwnd, &mut current) }
+            != 0
+            && [
+                current.left,
+                current.top,
+                current.right - current.left,
+                current.bottom - current.top,
+            ] == target
+        {
+            return false;
+        }
         unsafe {
             windows_sys::Win32::UI::WindowsAndMessaging::SetWindowPos(
                 hwnd,
                 std::ptr::null_mut(),
-                next[0] as i32,
-                next[1] as i32,
-                next[2] as i32,
-                next[3] as i32,
+                target[0],
+                target[1],
+                target[2],
+                target[3],
                 windows_sys::Win32::UI::WindowsAndMessaging::SWP_NOZORDER
-                    | windows_sys::Win32::UI::WindowsAndMessaging::SWP_NOACTIVATE
-                    | windows_sys::Win32::UI::WindowsAndMessaging::SWP_NOCOPYBITS,
+                    | windows_sys::Win32::UI::WindowsAndMessaging::SWP_NOACTIVATE,
             );
         }
         true

@@ -1626,6 +1626,77 @@ fn surface_alpha_encoding_uses_linear_for_opaque_clear_and_gamma_for_translucent
 }
 
 #[test]
+fn surface_is_opaque_srgb_preserves_subpixel_text_on_solid_premultiplied_composition() {
+    let mut viewport = crate::ScenePaintViewport {
+        logical_size: [100.0, 100.0],
+        physical_size: [100, 100],
+        scale_factor: 1.0,
+        scene_origin: [0.0, 0.0],
+        target_origin: [0.0, 0.0],
+        clear_color: [0.1, 0.2, 0.3, 1.0],
+        clear: true,
+    };
+    let srgb = crate::ScenePresentationProfile::sdr(crate::GpuTextureFormat::BGRA8_UNORM_SRGB);
+    assert!(super::present::surface_is_opaque_srgb(
+        crate::SurfaceAlphaMode::PreMultiplied,
+        false,
+        &viewport,
+        srgb,
+        false,
+    ));
+    assert!(super::present::surface_is_opaque_srgb(
+        crate::SurfaceAlphaMode::Opaque,
+        false,
+        &viewport,
+        srgb,
+        false,
+    ));
+    assert!(!super::present::surface_is_opaque_srgb(
+        crate::SurfaceAlphaMode::PreMultiplied,
+        true,
+        &viewport,
+        srgb,
+        false,
+    ));
+    assert!(!super::present::surface_is_opaque_srgb(
+        crate::SurfaceAlphaMode::PreMultiplied,
+        false,
+        &viewport,
+        srgb,
+        true,
+    ));
+    viewport.clear_color[3] = 0.5;
+    assert!(!super::present::surface_is_opaque_srgb(
+        crate::SurfaceAlphaMode::PreMultiplied,
+        false,
+        &viewport,
+        srgb,
+        false,
+    ));
+    viewport.clear_color[3] = 1.0;
+    viewport.clear = false;
+    assert!(!super::present::surface_is_opaque_srgb(
+        crate::SurfaceAlphaMode::PreMultiplied,
+        false,
+        &viewport,
+        srgb,
+        false,
+    ));
+    viewport.clear = true;
+    let linear_profile = crate::ScenePresentationProfile::new(
+        crate::GpuTextureFormat::RGBA16_FLOAT,
+        crate::ScenePresentationColorSpace::ExtendedSrgbLinear,
+    );
+    assert!(!super::present::surface_is_opaque_srgb(
+        crate::SurfaceAlphaMode::PreMultiplied,
+        false,
+        &viewport,
+        linear_profile,
+        false,
+    ));
+}
+
+#[test]
 fn effective_window_hidden_tracks_visibility_occlusion_and_minimized() {
     assert!(!super::windows::effective_window_hidden(true, false, false));
     assert!(super::windows::effective_window_hidden(false, false, false));

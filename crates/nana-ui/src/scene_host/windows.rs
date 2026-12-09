@@ -1037,19 +1037,10 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
                 .filter(|_| settings.role != WindowRole::Underlay)
                 .and_then(|id| self.window_contexts.get(&id).map(|host| host.level)),
         );
-        // This window's own target, from its own descriptor. A Settings
-        // window, a dialog or a popup stays on the platform's window surface
-        // even in a process whose main window is composed; the shared GPU
-        // device does not care which surface target each window uses.
+        // This window's own target, from its own descriptor and the process
+        // backend policy.
         let surface_target = crate::presentation::resolve_window_surface_target(
-            crate::presentation::window_surface_request(
-                settings.surface,
-                window_wants_transparent_surface(
-                    settings.transparent,
-                    self.program.window_material_mode_for(id),
-                ),
-                self.gpu_backend_policy,
-            ),
+            crate::presentation::window_surface_request(settings.surface, self.gpu_backend_policy),
             settings.surface.requires_composition(),
             self.composition,
         );
@@ -2361,20 +2352,22 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
                     phase: PointerPhase::Move,
                     ..
                 }) => {
-                    if let Some(window) = self.window(id) {
-                        let _ = live.update(window.as_ref());
+                    let updated = self
+                        .window(id)
+                        .is_some_and(|window| live.update(window.as_ref()));
+                    if updated {
+                        // `setFrame` from inside this pointer dispatch leaves
+                        // winit's `SurfaceResized` queued for the next run-loop
+                        // pass, and a redraw that waits for it lets the compositor
+                        // composite the moved frame with the old drawable
+                        // stretched. Sync geometry and paint in this stack, like
+                        // the native live-resize path already does.
+                        self.sync_geometry(id);
+                        #[cfg(target_os = "windows")]
+                        self.redraw_resized(event_loop, id);
+                        #[cfg(not(target_os = "windows"))]
+                        self.redraw(event_loop, id);
                     }
-                    // `setFrame` from inside this pointer dispatch leaves
-                    // winit's `SurfaceResized` queued for the next run-loop
-                    // pass, and a redraw that waits for it lets the compositor
-                    // composite the moved frame with the old drawable
-                    // stretched. Sync geometry and paint in this stack, like
-                    // the native live-resize path already does.
-                    self.sync_geometry(id);
-                    #[cfg(target_os = "windows")]
-                    self.redraw_resized(event_loop, id);
-                    #[cfg(not(target_os = "windows"))]
-                    self.redraw(event_loop, id);
                     self.apply_window_cursor(id, Some(event_loop));
                     return true;
                 }

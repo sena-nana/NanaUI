@@ -165,13 +165,15 @@ impl SurfaceHandoff {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum GpuBackendPolicy {
     /// No window needs a compositor visual, so the backend is chosen freely.
-    #[default]
     Plain,
     /// Ask for a backend that can present through the platform compositor.
     ///
-    /// On Windows that narrows the process to DX12, because DirectComposition
-    /// visuals are a DX12 surface target. It does not put any window on that
-    /// path; a window asks for it with `WindowSurfacePreference`.
+    /// On Windows this prefers DX12 (with automatic fallback to other backends
+    /// when no DX12 adapter is available), because DirectComposition visuals are
+    /// a DX12 surface target; off Windows it is a no-op. This is the default so
+    /// every `WindowSurfacePreference::Auto` window on Windows gets atomic
+    /// compositor presentation without a GDI redirection bitmap.
+    #[default]
     CompositionCapable,
 }
 
@@ -507,18 +509,18 @@ const PLATFORM_HAS_COMPOSITION_TARGET: bool = cfg!(target_os = "windows");
 
 /// The presentation target one window ends up asking for.
 ///
-/// `Auto` only reaches the compositor when the process asked for a
-/// compositor-capable backend *and* this window wants a transparent client:
-/// the path exists for windows whose pixels need it, and an ordinary Settings
-/// window, dialog or popup in the same process stays on the platform's own
-/// window surface.
+/// `Auto` reaches the compositor whenever the process has a compositor-capable
+/// backend (`GpuBackendPolicy::CompositionCapable`, the default), giving every
+/// hosted window on Windows DirectComposition presentation without a GDI
+/// redirection bitmap. Windows only opt out via
+/// `WindowSurfacePreference::NativeWindow` or a `GpuBackendPolicy::Plain`
+/// process.
 ///
 /// On a platform without a composition target every preference, including
 /// `RequireComposition`, is met by the native window: that surface is the
 /// system compositor's, so requiring one there is not a reason to refuse.
 pub(crate) fn window_surface_request(
     preference: WindowSurfacePreference,
-    wants_transparent_client: bool,
     policy: GpuBackendPolicy,
 ) -> WindowSurfaceTarget {
     if !PLATFORM_HAS_COMPOSITION_TARGET {
@@ -529,7 +531,7 @@ pub(crate) fn window_surface_request(
         WindowSurfacePreference::Composition | WindowSurfacePreference::RequireComposition => {
             WindowSurfaceTarget::Composition
         }
-        WindowSurfacePreference::Auto if policy.wants_composition() && wants_transparent_client => {
+        WindowSurfacePreference::Auto if policy.wants_composition() => {
             WindowSurfaceTarget::Composition
         }
         WindowSurfacePreference::Auto => WindowSurfaceTarget::NativeWindow,
@@ -873,45 +875,35 @@ mod tests {
     fn one_composition_capable_process_still_gives_each_window_its_own_target() {
         let policy = GpuBackendPolicy::CompositionCapable;
 
-        // Main: transparent client, default preference.
+        // Default (`Auto`) and explicit `Composition` both reach the compositor.
         assert_eq!(
-            window_surface_request(WindowSurfacePreference::Auto, true, policy),
-            composed_here()
-        );
-        // Settings and popups: opaque, default preference.
-        assert_eq!(
-            window_surface_request(WindowSurfacePreference::Auto, false, policy),
-            WindowSurfaceTarget::NativeWindow
-        );
-        // An explicit request wins either way, which is how #215's shadow
-        // companion asks for a compositor visual without the app's other
-        // windows changing target.
-        assert_eq!(
-            window_surface_request(WindowSurfacePreference::Composition, false, policy),
+            window_surface_request(WindowSurfacePreference::Auto, policy),
             composed_here()
         );
         assert_eq!(
-            window_surface_request(WindowSurfacePreference::NativeWindow, true, policy),
+            window_surface_request(WindowSurfacePreference::Composition, policy),
+            composed_here()
+        );
+        // An explicit `NativeWindow` opt-out still stays on the plain surface.
+        assert_eq!(
+            window_surface_request(WindowSurfacePreference::NativeWindow, policy),
             WindowSurfaceTarget::NativeWindow
         );
     }
 
-    /// A process that never asked for a compositor-capable backend does not
-    /// have one, so `Auto` cannot quietly move a transparent window onto a
-    /// path the backend was never narrowed for.
+    /// A process that opted out with `GpuBackendPolicy::Plain` has no
+    /// compositor visual path, so `Auto` stays on the native surface.
     #[test]
     fn a_plain_process_keeps_every_window_on_the_native_surface() {
         let policy = GpuBackendPolicy::Plain;
         assert!(!policy.wants_composition());
-        for transparent in [false, true] {
-            assert_eq!(
-                window_surface_request(WindowSurfacePreference::Auto, transparent, policy),
-                WindowSurfaceTarget::NativeWindow
-            );
-        }
+        assert_eq!(
+            window_surface_request(WindowSurfacePreference::Auto, policy),
+            WindowSurfaceTarget::NativeWindow
+        );
         // An explicit request is still a request; availability decides it.
         let explicit = resolve_window_surface_target(
-            window_surface_request(WindowSurfacePreference::Composition, false, policy),
+            window_surface_request(WindowSurfacePreference::Composition, policy),
             false,
             CompositionAvailability::Unavailable,
         );
@@ -973,8 +965,7 @@ mod tests {
     #[test]
     fn requiring_composition_is_met_by_the_native_window_where_that_is_composited() {
         let policy = GpuBackendPolicy::CompositionCapable;
-        let requested =
-            window_surface_request(WindowSurfacePreference::RequireComposition, true, policy);
+        let requested = window_surface_request(WindowSurfacePreference::RequireComposition, policy);
         let resolved = resolve_window_surface_target(
             requested,
             WindowSurfacePreference::RequireComposition.requires_composition(),

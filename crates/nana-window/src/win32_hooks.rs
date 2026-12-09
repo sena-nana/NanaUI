@@ -16,16 +16,13 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
-use windows_sys::Win32::Graphics::Gdi::{
-    DC_BRUSH, FillRect, GetClipBox, GetStockObject, HBRUSH, HDC, InvalidateRect, NULLREGION,
-    ScreenToClient, SetDCBrushColor,
-};
+use windows_sys::Win32::Graphics::Gdi::{InvalidateRect, ScreenToClient};
 use windows_sys::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     GWL_EXSTYLE, GWL_STYLE, GetClientRect, GetWindowLongPtrW, HTCLIENT, HTTRANSPARENT,
     HWND_TOPMOST, KillTimer, MINMAXINFO, PostMessageW, SPI_SETWORKAREA, STYLESTRUCT, SW_HIDE,
     SWP_NOZORDER, SetCursor, SetTimer, ShowWindow, WINDOWPLACEMENT, WINDOWPOS, WM_CLOSE,
-    WM_COMMAND, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_ENTERSIZEMOVE, WM_ERASEBKGND, WM_EXITSIZEMOVE,
+    WM_COMMAND, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_ENTERSIZEMOVE, WM_EXITSIZEMOVE,
     WM_GETMINMAXINFO, WM_MOUSEACTIVATE, WM_MOVE, WM_NCDESTROY, WM_NCHITTEST, WM_POINTERDOWN,
     WM_POINTERLEAVE, WM_POINTERUP, WM_POINTERUPDATE, WM_SETCURSOR, WM_SETTINGCHANGE, WM_SIZE,
     WM_SIZING, WM_STYLECHANGING, WM_TIMER, WM_WINDOWPOSCHANGED, WM_WINDOWPOSCHANGING,
@@ -105,7 +102,6 @@ pub(crate) struct Win32WindowHooks {
     pub splash_owner: RefCell<Option<Weak<dyn SplashHookTarget>>>,
     pub custom_cursor: RefCell<Option<Arc<crate::cursor::OwnedHcursor>>>,
     pub interaction: RefCell<Option<crate::interaction::Win32InteractionHookState>>,
-    pub erase_background: Cell<Option<u32>>,
 }
 
 impl Win32WindowHooks {
@@ -129,7 +125,6 @@ impl Win32WindowHooks {
             splash_owner: RefCell::new(None),
             custom_cursor: RefCell::new(None),
             interaction: RefCell::new(None),
-            erase_background: Cell::new(None),
         }
     }
 
@@ -342,33 +337,6 @@ unsafe extern "system" fn window_hooks_proc(
         {
             return hit;
         }
-    }
-
-    if message == WM_ERASEBKGND
-        && let Some(colorref) = hooks.erase_background.get()
-        && wparam != 0
-    {
-        let hdc = wparam as HDC;
-        let mut rect = RECT {
-            left: 0,
-            top: 0,
-            right: 0,
-            bottom: 0,
-        };
-        let region = unsafe { GetClipBox(hdc, &mut rect) };
-        if region == NULLREGION {
-            return 1;
-        }
-        if region == 0 {
-            unsafe { GetClientRect(hwnd, &mut rect) };
-        }
-        if rect.right > rect.left && rect.bottom > rect.top {
-            unsafe {
-                SetDCBrushColor(hdc, colorref);
-                FillRect(hdc, &rect, GetStockObject(DC_BRUSH) as HBRUSH);
-            }
-        }
-        return 1;
     }
 
     if message == WM_SETCURSOR && (lparam as u32 & 0xffff) == HTCLIENT {
@@ -620,26 +588,6 @@ fn win32_nchittest(
     }
 }
 
-/// Configure zero-allocation GDI background erasing for an opaque `HWND`.
-/// When `color` is `Some(colorref)`, `WM_ERASEBKGND` fills the invalidated clip
-/// box with `DC_BRUSH` set to `colorref` instead of leaving `winit-win32`'s
-/// null background brush black; `None` clears the override without installing
-/// the subclass hook if none exists yet.
-pub(crate) fn set_erase_background(hwnd: HWND, color: Option<u32>) {
-    match color {
-        Some(_) => {
-            if let Ok(hooks) = Win32WindowHooks::install_or_get(hwnd) {
-                hooks.erase_background.set(color);
-            }
-        }
-        None => {
-            if let Some(hooks) = Win32WindowHooks::get(hwnd) {
-                hooks.erase_background.set(None);
-            }
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use std::ptr;
@@ -801,70 +749,5 @@ mod tests {
         *hooks.interaction.borrow_mut() = None;
         drop(hooks);
         unsafe { DestroyWindow(hwnd) };
-    }
-
-    #[test]
-    fn wm_erasebkgnd_fills_when_configured_and_clears_on_none() {
-        use windows_sys::Win32::Graphics::Gdi::{
-            CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, DeleteObject, GetDC, GetPixel,
-            ReleaseDC, SelectObject,
-        };
-        use windows_sys::Win32::UI::WindowsAndMessaging::{
-            DefWindowProcW, RegisterClassW, WM_ERASEBKGND, WNDCLASSW,
-        };
-
-        let _serial = crate::test_serial_lock();
-        let class_name = crate::win32::wide("NanaEraseBkgndFixture");
-        let class = WNDCLASSW {
-            lpfnWndProc: Some(DefWindowProcW),
-            lpszClassName: class_name.as_ptr(),
-            ..unsafe { std::mem::zeroed() }
-        };
-        unsafe { RegisterClassW(&class) };
-        let hwnd = unsafe {
-            CreateWindowExW(
-                0,
-                class_name.as_ptr(),
-                ptr::null(),
-                WS_OVERLAPPEDWINDOW,
-                0,
-                0,
-                32,
-                32,
-                ptr::null_mut(),
-                ptr::null_mut(),
-                ptr::null_mut(),
-                ptr::null(),
-            )
-        };
-        assert!(!hwnd.is_null());
-
-        let screen_dc = unsafe { GetDC(ptr::null_mut()) };
-        assert!(!screen_dc.is_null());
-        let hdc = unsafe { CreateCompatibleDC(screen_dc) };
-        assert!(!hdc.is_null());
-        let bmp = unsafe { CreateCompatibleBitmap(screen_dc, 16, 16) };
-        unsafe { ReleaseDC(ptr::null_mut(), screen_dc) };
-        assert!(!bmp.is_null());
-        let old = unsafe { SelectObject(hdc, bmp as _) };
-
-        // COLORREF uses 0x00BBGGRR layout: RGB(0x12, 0x34, 0x56).
-        let colorref = 0x0056_3412_u32;
-        super::set_erase_background(hwnd, Some(colorref));
-        let handled = unsafe { SendMessageW(hwnd, WM_ERASEBKGND, hdc as usize, 0) };
-        assert_eq!(handled, 1);
-        let pixel = unsafe { GetPixel(hdc, 4, 4) };
-        assert_eq!(pixel, colorref);
-
-        super::set_erase_background(hwnd, None);
-        let passthrough = unsafe { SendMessageW(hwnd, WM_ERASEBKGND, hdc as usize, 0) };
-        assert_eq!(passthrough, 0);
-
-        unsafe {
-            SelectObject(hdc, old);
-            DeleteObject(bmp as _);
-            DeleteDC(hdc);
-            DestroyWindow(hwnd);
-        }
     }
 }

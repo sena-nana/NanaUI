@@ -1434,6 +1434,31 @@ mod tests {
     }
 
     #[test]
+    fn deferred_redraw_with_explicit_interval_waits_for_deadline_when_polled_with_none_interval() {
+        let now = Instant::now();
+        let interval = Some(Duration::from_millis(16));
+        let mut schedule = FrameSchedule::default();
+        schedule.note_presented(now);
+
+        let at_2ms = now + Duration::from_millis(2);
+        let expected_due = now + Duration::from_millis(16);
+        assert_eq!(
+            schedule.request_redraw(interval, at_2ms),
+            Some(expected_due)
+        );
+        // On VSync/Fifo windows, `window_min_present_interval` is `None`, while
+        // `resize_sync_interval` provides an explicit interval. Polling before the
+        // recorded deadline must still defer until `now >= expected_due`.
+        assert!(!schedule.take_due_deferred_redraw(None, at_2ms));
+        assert_eq!(
+            schedule.pending_redraw_wakeup(None, at_2ms),
+            Some(expected_due)
+        );
+        assert!(schedule.take_due_deferred_redraw(None, expected_due));
+        assert_eq!(schedule.pending_redraw_wakeup(None, expected_due), None);
+    }
+
+    #[test]
     fn frame_tick_none_guards_drawable_clamps_watchdog_and_clears_stale_requested() {
         let now = Instant::now();
         let interval = Some(Duration::from_millis(16));

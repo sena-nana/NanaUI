@@ -634,15 +634,16 @@ pub trait RuntimeProgram: Sized + 'static {
     /// What this process needs from its GPU backend.
     ///
     /// Process-wide, because the backend, adapter and device are: every window
-    /// shares one of each. Asking for
-    /// [`GpuBackendPolicy::CompositionCapable`] makes the compositor path
-    /// *available*; it does not put any window on it. A window asks for the
-    /// path with [`WindowDescriptor::surface`].
+    /// shares one of each. Defaults to
+    /// [`GpuBackendPolicy::CompositionCapable`], which enables the Windows
+    /// DirectComposition visual path by preferring DX12 (with automatic fallback
+    /// if no DX12 adapter exists). Programs that want unconstrained backend
+    /// selection without composition can return [`GpuBackendPolicy::Plain`].
     ///
     /// [`GpuBackendPolicy::CompositionCapable`]: crate::GpuBackendPolicy::CompositionCapable
-    /// [`WindowDescriptor::surface`]: crate::WindowDescriptor::surface
+    /// [`GpuBackendPolicy::Plain`]: crate::GpuBackendPolicy::Plain
     fn gpu_backend_policy() -> crate::GpuBackendPolicy {
-        crate::GpuBackendPolicy::Plain
+        crate::GpuBackendPolicy::default()
     }
 
     /// Material used while the primary window is created and an Early Splash
@@ -1451,7 +1452,11 @@ impl FrameSchedule {
         min_interval: Option<std::time::Duration>,
         now: Instant,
     ) -> bool {
-        if self.redraw_pending_at.is_some() && self.pace_deadline(min_interval, now).is_none() {
+        let Some(pending) = self.redraw_pending_at else {
+            return false;
+        };
+        let deadline = self.pace_deadline(min_interval, now).unwrap_or(pending);
+        if now >= deadline {
             self.redraw_pending_at = None;
             true
         } else {

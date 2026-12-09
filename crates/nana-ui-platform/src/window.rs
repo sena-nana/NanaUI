@@ -884,17 +884,17 @@ pub enum SurfacePresentationPolicy {
 
 /// How a window's frames should reach the screen.
 ///
-/// This is a per-window choice on purpose. One window needing a platform
-/// compositor visual — a transparent overlay, a window shadow companion — must
-/// not move a Settings window, a dialog or a popup onto that path with it.
-/// Whether the process *can* present that way at all is the separate,
-/// process-wide GPU backend question, because the backend and device are shared
-/// by every window. No platform type crosses this boundary.
+/// This is a per-window choice on purpose: a window that wants the ordinary
+/// HWND surface can still ask for [`Self::NativeWindow`] even when the process
+/// runs with a composition-capable backend. Whether the process *can* present
+/// through the compositor at all is the separate, process-wide GPU backend
+/// question, because the backend and device are shared by every window. No
+/// platform type crosses this boundary.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum WindowSurfacePreference {
-    /// The host picks. A window that asks for a transparent client takes the
-    /// compositor path where the process has one; every other window stays on
-    /// the platform's ordinary window surface.
+    /// The host picks. Uses the platform compositor visual (DirectComposition on
+    /// Windows) whenever the process is composition-capable; otherwise falls
+    /// back to the platform's ordinary window surface.
     #[default]
     Auto,
     /// Always the platform's ordinary window surface.

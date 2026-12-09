@@ -399,17 +399,13 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
             .frame_schedules
             .entry(id)
             .or_default()
-            .pace_deadline(interval, now)
+            .request_redraw(interval, now)
             .is_some()
         {
-            self.request_redraw(id);
+            if let Some(window) = self.window(id) {
+                nana_window::validate_client_area(window.as_ref());
+            }
             return;
-        }
-        if let Some(schedule) = self.frame_schedules.get_mut(&id) {
-            schedule.clear_pending_redraw();
-        }
-        if let Some(window) = self.window(id) {
-            nana_window::validate_client_area(window.as_ref());
         }
         self.redraw(event_loop, id);
     }

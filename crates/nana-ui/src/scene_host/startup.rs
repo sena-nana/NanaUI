@@ -286,7 +286,7 @@ impl<Message: Send + 'static> PendingStartup<Message> {
         let policy = Program::gpu_backend_policy();
         let bootstrap = gpu_bootstrap(policy, None);
         let startup_material_mode = Program::startup_window_material_mode();
-        let target = primary_surface_target(&settings, policy, &bootstrap, startup_material_mode)?;
+        let target = primary_surface_target(&settings, policy, &bootstrap)?;
         let icons = spawn_icon_render(&settings, &proxy);
         let mut pending = Self {
             channels: StartupChannels {
