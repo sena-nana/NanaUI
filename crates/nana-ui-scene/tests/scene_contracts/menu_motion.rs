@@ -287,6 +287,15 @@ fn a_translucent_popovers_trigger_keeps_its_opacity_while_its_surface_fades() {
 /// there, writing the popover another transform moves them. The scene
 /// keeps nothing of where they were: a debug build holds what it kept
 /// against a scene built again, in the delta that writes the style.
+///
+/// That check of the culling index is all that holds this test. A frame
+/// of the runtime applies the delta and presents in one step, and the
+/// presentation writes the index again, so where the item is drawn is read
+/// after it and is right either way: built without debug assertions, or
+/// with the check off, this passes on a scene that keeps the index. What
+/// is drawn and damaged between the delta and the presentation is held in
+/// the scene's own tests, by
+/// `a_surface_given_another_transform_under_one_presented_for_it_drops_the_culling_index`.
 #[test]
 fn a_popover_given_another_transform_as_its_entrance_ends_moves_the_items_it_places() {
     let shifted = |by: Option<f32>| {

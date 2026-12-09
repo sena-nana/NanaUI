@@ -785,6 +785,35 @@ impl ChangeSet {
     /// What several groups read is compared once, first; each group is then
     /// the comparisons it reads, and a comparison only one group reads is
     /// made where that group gets to it.
+    ///
+    /// # Where a new term goes
+    ///
+    /// This runs for every record a delta replaces, and what it costs
+    /// follows what is inlined into it. Twice a term written here as a
+    /// plain method of [`Context`] cost every edit of the edit benchmarks
+    /// about 1% in instructions (+0.8% to +1.2% over four pages) on pages
+    /// where the term was never true and its body never ran: a walk of
+    /// the ancestors once (`glyphs_above`), and a test of the boxes a
+    /// surface holds once
+    /// ([`UiScene::presents_a_transform_over_a_fixed_box`]). Both went
+    /// away when the body moved to a `#[cold] #[inline(never)]` function
+    /// in `ancestors.rs`, with only the cheapest conditions left here to
+    /// decide whether to call it. The same body left `#[cold]
+    /// #[inline(never)]` beside this function, in this file, did not.
+    ///
+    /// So a new term keeps here what it reads off the two records (a
+    /// trait, a field compared) and puts anything that looks elsewhere
+    /// (another node, the compositor, an ancestor) into such a function
+    /// there, called last. Then measure: instructions per edit on the
+    /// edit pages of `perf/micro/stack-depth`, against the commit before
+    /// and against one padded with code that does not run.
+    ///
+    /// What makes it cost is inferred, not read off the assembly: that
+    /// the body inlined here made this function's own code worse.
+    /// Adding the same node lookup as one more call site elsewhere was
+    /// measured and cost nothing. The measurements are in the Scene
+    /// track's 1-4 report (`scene-track-1-4-report.md`, segments M and O)
+    /// and the review logs of segment O (`review-logs/O1/`).
     pub(super) fn between<'a>(old: Read<'a>, new: Read<'a>, context: &Context<'_>) -> Self {
         use SceneTraits as T;
         let mut set = Self::EMPTY;
