@@ -3,20 +3,21 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use nana_ui_core::{
-    AlignSpec, FlexDirection, LengthSpec, OverflowSpec, PositionSpec, RESIZE_HANDLE_SIZE, RegionId,
-    RegionPlacement, RegionRole, RegionScope, RegionState, SemanticColorRole, WorkspaceLayout,
-    WorkspaceModel, WorkspaceMutation,
+    AlignSpec, CursorSpec, FlexDirection, LengthSpec, OverflowSpec, PositionSpec,
+    RESIZE_HANDLE_SIZE, RegionId, RegionPlacement, RegionRole, RegionScope, RegionState,
+    SemanticColorRole, WorkspaceLayout, WorkspaceModel, WorkspaceMutation,
 };
 
 use crate::view_components::{List, project_common};
 use crate::{
-    AccessibilityRole, AccessibilityState, AppContext, ComponentView, DesktopShell, DocumentId,
-    Entity, FrameworkError, InteractionState, MutationQueue, NodeKind, NodeStyle, StableNodeId,
-    TextContent, UiWorld,
+    AccessibilityRole, AccessibilityState, AppContext, BoxPaint, ComponentView, DesktopShell,
+    DocumentId, Entity, FrameworkError, InteractionState, LayoutBox, MutationQueue, NodeKind,
+    NodePainter, NodeStyle, PaintContext, Painter, StableNodeId, TextContent, UiWorld,
 };
 
 const REGION_SEPARATOR_PX: f32 = nana_ui_core::HAIRLINE;
 const HANDLE_HIT_SLOP: f32 = nana_ui_core::space::SM;
+const HANDLE_INDICATOR_PX: f32 = nana_ui_core::space::XXS;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 struct RegionEdges {
@@ -875,7 +876,45 @@ fn default_handle_style(highlighted: bool) -> NodeStyle {
     handle_style(RegionPlacement::Start, highlighted)
 }
 
-/// 8px bar centered on the painted edge. The region is its containing block,
+struct ResizeHandleIndicatorPainter {
+    horizontal: bool,
+    highlighted: bool,
+}
+
+impl Painter for ResizeHandleIndicatorPainter {
+    fn paint(&self, cx: &mut PaintContext<'_>) {
+        cx.draw_default();
+        if !(self.highlighted || cx.state().hovered) {
+            return;
+        }
+        let [width, height] = cx.size();
+        let rect = if self.horizontal {
+            let thickness = HANDLE_INDICATOR_PX.min(width);
+            LayoutBox {
+                x: (width - thickness) * 0.5,
+                y: 0.0,
+                width: thickness,
+                height,
+            }
+        } else {
+            let thickness = HANDLE_INDICATOR_PX.min(height);
+            LayoutBox {
+                x: 0.0,
+                y: (height - thickness) * 0.5,
+                width,
+                height: thickness,
+            }
+        };
+        cx.rounded_rect(rect, 0.0, BoxPaint::fill(SemanticColorRole::BorderStrong));
+    }
+
+    fn paint_key(&self) -> u64 {
+        (u64::from(self.horizontal) << 1) | u64::from(self.highlighted)
+    }
+}
+
+/// 8px transparent hit area centered on the painted edge, drawing a centered
+/// 2px indicator on hover or active resize. The region is its containing block,
 /// so the insets are measured from its padding box.
 fn handle_style(placement: RegionPlacement, highlighted: bool) -> NodeStyle {
     let horizontal = matches!(
@@ -884,12 +923,20 @@ fn handle_style(placement: RegionPlacement, highlighted: bool) -> NodeStyle {
     );
     let half = RESIZE_HANDLE_SIZE / 2.0;
     let mut style = NodeStyle::default();
-    style.background = highlighted.then_some(SemanticColorRole::BorderStrong);
+    style.painter = Some(NodePainter::new(ResizeHandleIndicatorPainter {
+        horizontal,
+        highlighted,
+    }));
     let layout = Arc::make_mut(&mut style.layout);
     layout.position = PositionSpec::Absolute;
     layout.z_index = Some(2);
     layout.flex_grow = Some(0.0);
     layout.flex_shrink = Some(0.0);
+    layout.cursor = Some(if horizontal {
+        CursorSpec::EwResize
+    } else {
+        CursorSpec::NsResize
+    });
     if horizontal {
         layout.width = Some(LengthSpec::Px(RESIZE_HANDLE_SIZE));
         layout.height = Some(LengthSpec::Fill);
@@ -2101,5 +2148,103 @@ mod tests {
                     .clips_overflow()
             );
         }
+    }
+
+    #[test]
+    fn resize_handle_uses_transparent_box_with_indicator_painter_and_resize_cursor() {
+        let mut context = AppContext::new();
+        let resources = surface(&mut context);
+        let primary = surface(&mut context);
+        let inspector = surface(&mut context);
+        let bottom = surface(&mut context);
+        let model = WorkspaceModel::with_layout(five_region_layout());
+        let entity = mount(
+            &mut context,
+            Workspace::from_model(
+                &model,
+                [
+                    WorkspaceRegionSlot::new(RegionId::Resources, resources),
+                    WorkspaceRegionSlot::new(RegionId::Primary, primary),
+                    WorkspaceRegionSlot::new(RegionId::Inspector, inspector),
+                    WorkspaceRegionSlot::new(RegionId::Diagnostics, bottom),
+                ],
+            ),
+        );
+        context.assemble_workspace(entity).unwrap();
+        context
+            .layout_document(document(), crate::LayoutViewport::new(800.0, 400.0))
+            .unwrap();
+
+        let handles = context
+            .assembled_slot::<WorkspaceSlots>(entity.stable_id())
+            .unwrap()
+            .handles
+            .clone();
+        let resources_handle = *handles.get(&RegionId::Resources).expect("resources handle");
+        let inspector_handle = *handles.get(&RegionId::Inspector).expect("inspector handle");
+        let bottom_handle = *handles.get(&RegionId::Diagnostics).expect("bottom handle");
+
+        let idle_resources_style = context
+            .world()
+            .node_style(resources_handle)
+            .expect("resources handle style")
+            .clone();
+        assert_eq!(idle_resources_style.background, None);
+        assert_eq!(
+            idle_resources_style.layout.cursor,
+            Some(CursorSpec::EwResize)
+        );
+        assert!(idle_resources_style.painter.is_some());
+
+        let inspector_style = context
+            .world()
+            .node_style(inspector_handle)
+            .expect("inspector handle style");
+        assert_eq!(inspector_style.background, None);
+        assert_eq!(inspector_style.layout.cursor, Some(CursorSpec::EwResize));
+
+        let bottom_style = context
+            .world()
+            .node_style(bottom_handle)
+            .expect("bottom handle style");
+        assert_eq!(bottom_style.background, None);
+        assert_eq!(bottom_style.layout.cursor, Some(CursorSpec::NsResize));
+
+        let box_rect = context
+            .world()
+            .canonical_layout_box(resources_handle)
+            .expect("resources handle box");
+        assert!(
+            context
+                .begin_workspace_resize(
+                    document(),
+                    1,
+                    resources_handle,
+                    box_rect.x + box_rect.width * 0.5,
+                    box_rect.y + 10.0,
+                    Duration::ZERO,
+                )
+                .unwrap()
+        );
+        let active_resources_style = context
+            .world()
+            .node_style(resources_handle)
+            .expect("active handle style")
+            .clone();
+        assert_eq!(active_resources_style.background, None);
+        assert_ne!(active_resources_style.painter, idle_resources_style.painter);
+
+        assert!(
+            context
+                .end_workspace_resize(document(), 1, Duration::ZERO)
+                .unwrap()
+        );
+        let ended_resources_style = context
+            .world()
+            .node_style(resources_handle)
+            .expect("ended handle style")
+            .clone();
+        assert_eq!(ended_resources_style.background, None);
+        assert_eq!(ended_resources_style.painter, idle_resources_style.painter);
     }
 }
