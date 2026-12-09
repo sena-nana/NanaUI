@@ -101,7 +101,8 @@ pub trait ApplicationState: Sized + 'static {
         RuntimeProgramUpdate::default()
     }
     /// Observe framework window lifecycle events without importing native events.
-    /// `Closed` is delivered after the document is removed and `window_closed` returns.
+    /// `Closed` is delivered after `window_closed` returns and the window's
+    /// document (along with reactive scopes mounted on it) has been dropped.
     /// Whether a `CloseRequested` closes the window is [`Self::close_requested`]'s answer.
     fn window_event(
         &mut self,
@@ -192,6 +193,10 @@ pub trait ApplicationState: Sized + 'static {
         RuntimeProgramUpdate::default()
     }
     /// Release application-owned state keyed by a window that has closed.
+    ///
+    /// Runs after the window is removed from `RuntimeApplication::windows` and
+    /// before its [`ApplicationWindow`] (and reactive scopes mounted on its
+    /// document) is dropped, preserving LIFO teardown order.
     fn window_closed(&mut self, _id: WindowId) {}
     fn prepare(
         &mut self,
@@ -491,8 +496,9 @@ impl<State: ApplicationState> RuntimeProgram for RuntimeApplication<State> {
     }
 
     fn discard_window(&mut self, id: WindowId) {
-        self.windows.remove(&id);
+        let window = self.windows.remove(&id);
         self.state.window_closed(id);
+        drop(window);
     }
 
     fn window_event(
@@ -501,8 +507,9 @@ impl<State: ApplicationState> RuntimeProgram for RuntimeApplication<State> {
         context: &RuntimeProgramContext<Self::Message>,
     ) -> RuntimeProgramUpdate {
         if let WindowEvent::Closed { id } = &event {
-            self.windows.remove(id);
+            let window = self.windows.remove(id);
             self.state.window_closed(*id);
+            drop(window);
         }
         let observed = self.state.window_event(&event, context);
         let answer = match event {
@@ -748,5 +755,85 @@ mod tests {
         assert_eq!(answer.redraw, crate::RuntimeRedraw::Window(id));
         assert_eq!(confirming.state.asked, [id]);
         assert_eq!(confirming.state.observed, 1);
+    }
+
+    #[test]
+    fn window_closed_runs_before_document_reactive_scope_is_disposed() {
+        use nana_ui_runtime::view::{Signal, signal, text};
+        use std::cell::Cell;
+
+        #[derive(Default)]
+        struct ReactiveState {
+            mounted: Option<nana_ui_runtime::MountedView>,
+            counter: Option<Signal<u32>>,
+            closed_alive: Option<bool>,
+            observed_closed_alive: Option<bool>,
+        }
+
+        impl ApplicationState for ReactiveState {
+            type Message = ();
+            type Error = String;
+
+            fn initialize(_: &RuntimeProgramContext<()>) -> Result<Self, String> {
+                unreachable!("constructed directly")
+            }
+
+            fn build(
+                &mut self,
+                window: &mut ApplicationWindow,
+                _: &RuntimeProgramContext<()>,
+            ) -> Result<(), String> {
+                let doc = window.document.document();
+                let signal_slot = Cell::new(None);
+                let mounted = window
+                    .document
+                    .context_mut()
+                    .mount_view_root(doc, || {
+                        let count = signal(0u32);
+                        signal_slot.set(Some(count));
+                        text(move || format!("count={}", count.get()))
+                    })
+                    .map_err(|e| e.to_string())?;
+                self.mounted = Some(mounted);
+                self.counter = signal_slot.get();
+                Ok(())
+            }
+
+            fn window_closed(&mut self, _id: WindowId) {
+                self.mounted.take();
+                self.closed_alive = self
+                    .counter
+                    .map(|count| count.try_update(|value| *value += 1));
+            }
+
+            fn window_event(
+                &mut self,
+                event: &WindowEvent,
+                _: &RuntimeProgramContext<()>,
+            ) -> RuntimeProgramUpdate {
+                if matches!(event, WindowEvent::Closed { .. }) {
+                    self.observed_closed_alive = self
+                        .counter
+                        .map(|count| count.try_update(|value| *value += 1));
+                }
+                RuntimeProgramUpdate::default()
+            }
+        }
+
+        let id = WindowId::PRIMARY;
+        let context = program_context(id);
+        let mut window = ApplicationWindow::new();
+        let mut state = ReactiveState::default();
+        state.build(&mut window, &context).expect("build window");
+        let mut program = RuntimeApplication {
+            state,
+            windows: HashMap::from([(id, window)]),
+        };
+
+        let _ = RuntimeProgram::window_event(&mut program, WindowEvent::Closed { id }, &context);
+
+        assert!(!program.windows.contains_key(&id));
+        assert_eq!(program.state.closed_alive, Some(true));
+        assert_eq!(program.state.observed_closed_alive, Some(false));
     }
 }
