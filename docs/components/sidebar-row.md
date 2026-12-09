@@ -40,7 +40,7 @@ widget(
 
 ## 深度
 
-`.depth` 是树里的缩进，`sidebar_row_depth_inset` 把深度换成左侧留白。深度从 0 起，每一层按侧栏的缩进步进。
+`.depth` 是树里的缩进，`sidebar_row_depth_inset` 给出从行基准边缘到内容起点的总留白。深度 0 仅保留行内标准左侧内边距；`depth > 0` 时通过外层左侧外边距缩进整行交互背景盒（行内仍保留标准左侧内边距），使图标与内容保持层级对齐的同时背景不会顶到最左。标签文本保持单行显示并省略截断。
 
 `.disclosure(expanded)` 在行首放一个展开标记。
 
@@ -58,7 +58,7 @@ widget(
 | --- | --- | --- |
 | `label` | — | `SidebarRow::new(label)`。默认空闲、深度 0、小号 |
 | `.state` | `SidebarRowState` | `Idle`、`Active`、`AncestorActive`、`Disabled`。当前页用 `Active`，祖先行用 `AncestorActive` |
-| `.depth` | — | 树里的缩进，从 0 起。`sidebar_row_depth_inset` 把深度换成左侧留白。每一层按侧栏的缩进步进 |
+| `.depth` | — | 树里的缩进，从 0 起。`sidebar_row_depth_inset` 为总内容缩进；`depth > 0` 通过左侧外边距缩进背景盒并保留行内标准左内边距 |
 | `.disclosure` | — | `expanded` 在行首放一个展开标记 |
 | `.tone` | `SidebarRowTone` | `Default`、`Warning`、`Error` |
 

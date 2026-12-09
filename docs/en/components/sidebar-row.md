@@ -40,7 +40,7 @@ Use `Active` for the current page, and `AncestorActive` for an ancestor row whil
 
 ## Depth
 
-`.depth` is the indentation in the tree, and `sidebar_row_depth_inset` turns a depth into left padding. Depth starts at 0, and each level steps by the sidebar's indent.
+`.depth` is the indentation in the tree, and `sidebar_row_depth_inset` gives the total inset from the row's baseline edge to the content start. Depth 0 uses only the standard left inner padding; for `depth > 0`, the row box itself is indented via left margin while keeping the standard left inner padding, so the hover/selected plate aligns with the child content instead of spanning to the outer edge. Labels stay single-line and truncate with an ellipsis.
 
 `.disclosure(expanded)` puts a disclosure marker at the start of the row.
 
@@ -58,7 +58,7 @@ Activation goes through `activate_sidebar_row`. Which route to follow after a pr
 | --- | --- | --- |
 | `label` | — | `SidebarRow::new(label)`. Idle, at depth 0, and small by default |
 | `.state` | `SidebarRowState` | `Idle`, `Active`, `AncestorActive`, `Disabled`. Use `Active` for the current page and `AncestorActive` for an ancestor row |
-| `.depth` | — | The indentation in the tree, starting at 0. `sidebar_row_depth_inset` turns a depth into left padding. Each level steps by the sidebar's indent |
+| `.depth` | — | The indentation in the tree, starting at 0. `sidebar_row_depth_inset` is the total content inset; `depth > 0` indents the row box via left margin while keeping standard left inner padding |
 | `.disclosure` | — | `expanded` puts a disclosure marker at the start of the row |
 | `.tone` | `SidebarRowTone` | `Default`, `Warning`, `Error` |
 

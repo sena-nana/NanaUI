@@ -491,21 +491,28 @@ impl SidebarRow {
             JustifySpec::Start
         };
         layout.width = Some(LengthSpec::Fill);
+        layout.min_width = Some(LengthSpec::Px(0.0));
         layout.gap = Some(LengthSpec::Px(self.gap));
-        layout.padding_left = Some(LengthSpec::Px(sidebar_row_depth_inset(self.depth)));
-        layout.theme.padding_left = Some(if self.depth == 0 {
-            crate::theme_intent::space(nana_ui_core::SpacingStep::Md)
-        } else {
-            crate::theme_intent::space(nana_ui_core::SpacingStep::Page)
-                .plus(crate::theme_intent::space(nana_ui_core::SpacingStep::Sm))
-                .plus(
-                    crate::theme_intent::space(nana_ui_core::SpacingStep::Xl)
-                        .scaled(f32::from(self.depth - 1)),
-                )
-        });
+        layout.padding_left = Some(LengthSpec::Px(ROW_PADDING_LEFT));
+        layout.theme.padding_left = Some(crate::theme_intent::space(nana_ui_core::SpacingStep::Md));
+        let depth_margin = (sidebar_row_depth_inset(self.depth) - ROW_PADDING_LEFT).max(0.0);
+        if depth_margin > 0.0 {
+            layout.margin_left = Some(LengthSpec::Px(depth_margin));
+            layout.theme.margin_left = Some(
+                crate::theme_intent::space(nana_ui_core::SpacingStep::Page)
+                    .plus(crate::theme_intent::space(nana_ui_core::SpacingStep::Sm))
+                    .plus(crate::theme_intent::space(nana_ui_core::SpacingStep::Md).scaled(-1.0))
+                    .plus(
+                        crate::theme_intent::space(nana_ui_core::SpacingStep::Xl)
+                            .scaled(f32::from(self.depth - 1)),
+                    ),
+            );
+        }
         layout.padding_right = Some(LengthSpec::Px(ROW_PADDING_RIGHT));
         layout.theme.padding_right =
             Some(crate::theme_intent::space(nana_ui_core::SpacingStep::Md));
+        layout.white_space = nana_ui_core::WhiteSpaceSpec::Nowrap;
+        layout.text_overflow_ellipsis = true;
         layout.font_size = Some(self.size.text_size());
         layout.theme.control_typography(self.size);
         layout.line_height = Some(LineHeightSpec::Absolute(self.size.line_height()));
@@ -2237,8 +2244,19 @@ mod tests {
         );
         assert_eq!(
             style.layout.padding_left,
-            Some(LengthSpec::Px(sidebar_row_depth_inset(1)))
+            Some(LengthSpec::Px(ROW_PADDING_LEFT))
         );
+        assert_eq!(
+            style.layout.margin_left,
+            Some(LengthSpec::Px(
+                sidebar_row_depth_inset(1) - ROW_PADDING_LEFT
+            ))
+        );
+        assert_eq!(
+            style.layout.white_space,
+            nana_ui_core::WhiteSpaceSpec::Nowrap
+        );
+        assert!(style.layout.text_overflow_ellipsis);
         assert_eq!(style.layout.font_size, Some(ControlSize::Small.text_size()));
         assert_eq!(
             style.layout.line_height,
@@ -3204,6 +3222,85 @@ mod tests {
         assert_eq!(
             extracted.layout.border_radius,
             Some(nana_ui_core::RadiusTier::Full.resolve(context.world().theme_metrics()))
+        );
+    }
+
+    #[test]
+    fn sidebar_row_stays_single_line_and_indents_plate_by_margin_for_depth() {
+        let mut context = AppContext::new();
+        let doc = document();
+        let column = context
+            .create_component(
+                doc,
+                crate::view_components::Stack::column(0.0).width(LengthSpec::Fill),
+            )
+            .unwrap();
+
+        let short_root = context
+            .create_component(doc, SidebarRow::new("Alpha"))
+            .unwrap();
+        let long_root = context
+            .create_component(
+                doc,
+                SidebarRow::new(
+                    "这是一个非常非常长的侧边栏项目标题在窄列宽下必须保持单行省略而不能自动换行_0123456789",
+                ),
+            )
+            .unwrap();
+        let child_row = context
+            .create_component(
+                doc,
+                SidebarRow::new(
+                    "这是一个非常非常长的侧边栏子会话标题在窄列宽下同样单行省略且背景从图标左侧缩进_0123456789",
+                )
+                .depth(1),
+            )
+            .unwrap();
+        context.append_child(column, short_root).unwrap();
+        context.append_child(column, long_root).unwrap();
+        context.append_child(column, child_row).unwrap();
+
+        context
+            .layout_document(doc, crate::LayoutViewport::new(160.0, 200.0))
+            .unwrap();
+
+        let short_box = context
+            .world()
+            .canonical_layout_box(short_root.stable_id())
+            .unwrap();
+        let long_box = context
+            .world()
+            .canonical_layout_box(long_root.stable_id())
+            .unwrap();
+        let child_box = context
+            .world()
+            .canonical_layout_box(child_row.stable_id())
+            .unwrap();
+
+        assert!(
+            (long_box.height - short_box.height).abs() < 0.5,
+            "long SidebarRow must stay single-line (long={}, short={})",
+            long_box.height,
+            short_box.height
+        );
+        assert!(
+            (child_box.height - short_box.height).abs() < 0.5,
+            "indented long SidebarRow must stay single-line (child={}, short={})",
+            child_box.height,
+            short_box.height
+        );
+        let expected_margin = sidebar_row_depth_inset(1) - ROW_PADDING_LEFT;
+        assert!(
+            ((child_box.x - short_box.x) - expected_margin).abs() < 0.5,
+            "depth-1 row plate must indent by {expected_margin}px (short_x={}, child_x={})",
+            short_box.x,
+            child_box.x
+        );
+        assert!(
+            ((child_box.x + child_box.width) - (short_box.x + short_box.width)).abs() < 0.5,
+            "depth-1 row trailing edge must align with depth-0 row (short_right={}, child_right={})",
+            short_box.x + short_box.width,
+            child_box.x + child_box.width
         );
     }
 }

@@ -541,6 +541,9 @@ impl AppContext {
                     let layout = Arc::make_mut(&mut header.style.layout);
                     layout.padding_left = Some(LengthSpec::Px(nana_ui_core::space::SM));
                     layout.padding_bottom = Some(LengthSpec::Px(nana_ui_core::space::XXS));
+                    layout.white_space = nana_ui_core::WhiteSpaceSpec::Nowrap;
+                    layout.text_overflow_ellipsis = true;
+                    layout.min_width = Some(LengthSpec::Px(0.0));
                     if !tab_children.is_empty() {
                         layout.margin_top = Some(LengthSpec::Px(nana_ui_core::space::MD));
                     }
