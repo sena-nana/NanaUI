@@ -50,8 +50,8 @@ fn focused(field: TextInput) -> (RuntimeDocument, StableNodeId, NanaTextEngineSh
     (runtime, input, shaper)
 }
 
-/// The focused field paints [`SemanticPaint::FOCUS_FIELD`]: the focus
-/// border over its fill deepened toward the text.
+/// The focused field paints [`SemanticPaint::FOCUS_FIELD`]: the neutral
+/// `BorderStrong` border over its fill deepened toward the text.
 #[test]
 fn a_focused_field_deepens_its_fill_and_takes_the_focus_border() {
     let (runtime, id, _) = focused(TextInput::new(""));
@@ -75,7 +75,7 @@ fn a_focused_field_deepens_its_fill_and_takes_the_focus_border() {
     assert_eq!(background, Some(fill));
     assert_eq!(
         border,
-        Some(model.color(SemanticColorRole::FocusBorder).as_rgba_array())
+        Some(model.color(SemanticColorRole::BorderStrong).as_rgba_array())
     );
 }
 

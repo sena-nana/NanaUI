@@ -397,6 +397,7 @@ impl Select {
         } else {
             recipe.select_focus_border
         });
+        style.interaction.focused.background_mix = Some(recipe.focus_background_mix);
         style.interaction.disabled = SemanticPaint {
             foreground: Some(recipe.disabled_foreground),
             background: Some(recipe.disabled_background),
@@ -1778,7 +1779,7 @@ pub(crate) fn field_style_for_size(size: ControlSize) -> NodeStyle {
                 border: Some(SemanticColorRole::BorderStrong),
                 ..SemanticPaint::default()
             },
-            focused: SemanticPaint::FOCUS_BORDER,
+            focused: SemanticPaint::FOCUS_FIELD,
             disabled: SemanticPaint {
                 foreground: Some(SemanticColorRole::Faint),
                 background: Some(SemanticColorRole::Subtle),

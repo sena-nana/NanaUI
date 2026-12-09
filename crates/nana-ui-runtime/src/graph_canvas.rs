@@ -2164,7 +2164,7 @@ fn canvas_style() -> NodeStyle {
         }),
         background: Some(SemanticColorRole::Background),
         interaction: InteractionStyle {
-            focused: SemanticPaint::FOCUS_BORDER,
+            focused: SemanticPaint::FOCUS_FIELD,
             disabled: SemanticPaint {
                 foreground: Some(SemanticColorRole::Faint),
                 background: Some(SemanticColorRole::Subtle),

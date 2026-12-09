@@ -128,7 +128,7 @@ fn search_input_paints_single_outer_border_focused_and_unfocused() {
         .context_mut()
         .advance_animations(std::time::Duration::from_secs(1));
 
-    assert_single_border(&session, SemanticColorRole::FocusBorder);
+    assert_single_border(&session, SemanticColorRole::BorderStrong);
     let (_, focused) = session.screenshot_rgba().unwrap();
     export_stage0_png("search_input_focused.png", size, &focused);
     assert_ne!(

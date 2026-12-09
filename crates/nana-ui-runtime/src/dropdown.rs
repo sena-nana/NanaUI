@@ -419,6 +419,7 @@ impl Dropdown {
         } else {
             recipe.focus_border
         });
+        style.interaction.focused.background_mix = Some(recipe.focus_background_mix);
         style.interaction.disabled = SemanticPaint {
             foreground: Some(recipe.disabled_foreground),
             background: Some(recipe.disabled_background),
@@ -461,6 +462,7 @@ fn bare_field_style(
     style.interaction.hovered.border = style.border;
     style.interaction.pressed.background = Some(recipe.bare_pressed_background);
     style.interaction.focused.border = style.border;
+    style.interaction.focused.background_mix = None;
     style.interaction.disabled.background = None;
     style.interaction.disabled.border = None;
     if !invalid {

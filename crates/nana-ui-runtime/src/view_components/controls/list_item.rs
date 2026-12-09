@@ -422,24 +422,6 @@ impl crate::WidgetVisual for ListItemVisual {
             crate::LayoutPartKind::Detail,
             TextHorizontalAlignment::End,
         );
-        if ctx.is_focus_visible() {
-            let ring_color = ctx
-                .style_model
-                .color(
-                    ctx.theme
-                        .recipes()
-                        .foreground(nana_ui_core::ComponentRecipeId::ListItem, false),
-                )
-                .as_rgba_array();
-            out.push(
-                7,
-                crate::WidgetPaintOp::FocusRing {
-                    bounds: ctx.bounds,
-                    color: ring_color,
-                    extra_outset: 0.0,
-                },
-            );
-        }
         out
     }
 }

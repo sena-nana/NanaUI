@@ -579,7 +579,7 @@ impl XYPad {
         self.sanitized(next)
     }
 
-    fn effective_style(&self) -> NodeStyle {
+    fn effective_style(&self, recipe: &nana_ui_core::InputRecipe) -> NodeStyle {
         let mut style = self.style.clone();
         let layout = Arc::make_mut(&mut style.layout);
         if layout.width.is_none() {
@@ -611,15 +611,15 @@ impl XYPad {
             style.border = Some(SemanticColorRole::Border);
         }
         if style.interaction.hovered.border.is_none() {
-            style.interaction.hovered.border = Some(SemanticColorRole::BorderStrong);
+            style.interaction.hovered.border = Some(recipe.hover_border);
         }
-        if style.interaction.focused.border.is_none() {
-            style.interaction.focused.border = Some(SemanticColorRole::BorderStrong);
-        }
-        if self.invalid {
-            style.border = Some(SemanticColorRole::Danger);
-            style.interaction.hovered.border = Some(SemanticColorRole::Danger);
-            style.interaction.focused.border = Some(SemanticColorRole::Danger);
+        if !self.invalid {
+            style.interaction.focused.border = Some(recipe.focus_border);
+            style.interaction.focused.background_mix = Some(recipe.focus_background_mix);
+        } else {
+            style.border = Some(recipe.invalid_border);
+            style.interaction.hovered.border = Some(recipe.invalid_border);
+            style.interaction.focused.border = Some(recipe.invalid_border);
         }
         style
     }
@@ -647,6 +647,14 @@ impl ComponentView for XYPad {
         pointer_ops: Some(&XY_PAD_POINTER_OPS),
         ..crate::TypeBehavior::NONE
     };
+
+    fn wants_recipe_reproject() -> bool {
+        true
+    }
+
+    fn recipe_dependency_mask() -> nana_ui_core::ThemeDependencyMask {
+        nana_ui_core::ThemeDependencyMask::RECIPE_INPUT
+    }
 
     fn share_layouts(
         &mut self,
@@ -690,11 +698,12 @@ impl ComponentView for XYPad {
                 self.x_min, self.x_max, self.y_min, self.y_max
             ))),
         };
+        let recipe = world.node_theme(id).recipes().input();
         project_common(
             id,
             world,
             mutations,
-            &self.effective_style(),
+            &self.effective_style(recipe),
             InteractionState {
                 pointer_events: !inactive,
                 focusable: !inactive,
@@ -1117,7 +1126,7 @@ fn field_style(size: ControlSize) -> NodeStyle {
                 border: Some(SemanticColorRole::BorderStrong),
                 ..SemanticPaint::default()
             },
-            focused: SemanticPaint::FOCUS_BORDER,
+            focused: SemanticPaint::FOCUS_FIELD,
             disabled: SemanticPaint {
                 foreground: Some(SemanticColorRole::Faint),
                 background: Some(SemanticColorRole::Subtle),

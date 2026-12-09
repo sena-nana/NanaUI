@@ -141,19 +141,25 @@ impl SemanticPaint {
         border: Some(SemanticColorRole::FocusBorder),
     };
 
-    /// What a focused text field paints: [`Self::FOCUS_BORDER`]'s border over
-    /// its resting `Background` deepened a step toward the text.
+    /// What a focused field or bordered input paints: a firmer neutral
+    /// `BorderStrong` border over its resting `Background` deepened a step
+    /// toward the text.
     ///
-    /// The border alone is one pixel of colour. A field the caret is in is
-    /// where the next key goes, clicked into or tabbed into alike
-    /// ([`crate::UiWorld::focus_visible`]), so its whole surface says so.
+    /// A field the caret is in is where the next key goes, clicked into or
+    /// tabbed into alike ([`crate::UiWorld::focus_visible`]), so its surface
+    /// and neutral edge both say so without drawing a highlight accent ring.
     pub const FOCUS_FIELD: Self = Self {
+        foreground_mix: None,
         background_mix: Some(nana_ui_core::SemanticColorMix::new(
             SemanticColorRole::Background,
             SemanticColorRole::Text,
             0.95,
         )),
-        ..Self::FOCUS_BORDER
+        border_mix: None,
+        foreground: None,
+        foreground_secondary: None,
+        background: None,
+        border: Some(SemanticColorRole::BorderStrong),
     };
 }
 

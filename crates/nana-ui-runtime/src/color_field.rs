@@ -209,27 +209,30 @@ impl ColorField {
         self.value = hsv_to_rgb(self.hue, self.sat, self.val, self.value[3]);
     }
 
-    fn effective_style(&self) -> NodeStyle {
+    fn effective_style(&self, recipe: &nana_ui_core::InputRecipe) -> NodeStyle {
         if self.inline {
             // The column holds the frame (the entry row) rather than being it.
             return Stack::column(nana_ui_core::space::SM).node_style();
         }
-        self.frame_style()
+        self.frame_style(recipe)
     }
 
     /// The text-field frame with its focus, invalid and disabled states: the
     /// field itself, or an inline field's entry row.
-    fn frame_style(&self) -> NodeStyle {
+    fn frame_style(&self, recipe: &nana_ui_core::InputRecipe) -> NodeStyle {
         let mut style = self.style.clone();
         // The frame is the field's only box, so it paints the text field's
         // states for the parts inside it.
         if self.disabled {
-            style.background = Some(SemanticColorRole::Subtle);
+            style.background = Some(recipe.disabled_background);
+            style.border = Some(recipe.disabled_border);
+            style.interaction.base.background_mix = None;
         } else if self.focus_within {
-            style.border = Some(SemanticColorRole::FocusBorder);
+            style.border = Some(recipe.focus_border);
+            style.interaction.base.background_mix = Some(recipe.focus_background_mix);
         }
         if self.invalid {
-            style.border = Some(SemanticColorRole::Danger);
+            style.border = Some(recipe.invalid_border);
         }
         {
             let layout = std::sync::Arc::make_mut(&mut style.layout);
@@ -251,6 +254,14 @@ impl ComponentView for ColorField {
         assembler: Some(crate::AppContext::assemble_color_field),
         ..crate::TypeBehavior::NONE
     };
+
+    fn wants_recipe_reproject() -> bool {
+        true
+    }
+
+    fn recipe_dependency_mask() -> nana_ui_core::ThemeDependencyMask {
+        nana_ui_core::ThemeDependencyMask::RECIPE_INPUT
+    }
 
     fn fit_framework_limits(&mut self) {
         if self.disabled || !self.eyedropper {
@@ -312,11 +323,12 @@ impl ComponentView for ColorField {
                 },
             );
         }
+        let recipe = world.node_theme(id).recipes().input();
         project_common(
             id,
             world,
             mutations,
-            &self.effective_style(),
+            &self.effective_style(recipe),
             InteractionState {
                 pointer_events: false,
                 focusable: false,
@@ -398,6 +410,7 @@ impl AppContext {
         };
         let live_picker = snapshot.picker.filter(|id| self.world().contains(*id));
         let live_entry_row = snapshot.entry_row.filter(|id| self.world().contains(*id));
+        let input_recipe = *self.world().node_theme(field.stable_id()).recipes().input();
         // An inline field has no popover; a popover field no entry row.
         let (picker, picker_created) = match live_picker {
             _ if snapshot.inline => (None, false),
@@ -412,7 +425,10 @@ impl AppContext {
         let entry_row = match live_entry_row {
             _ if !snapshot.inline => None,
             Some(id) => Some(Entity::<Stack>::from_stable_id(id)),
-            None => Some(self.create_detached_component(document, entry_frame(&snapshot))?),
+            None => Some(self.create_detached_component(
+                document,
+                entry_frame(&snapshot, &input_recipe),
+            )?),
         };
 
         if eyedropper_created && let Some(button) = eyedropper {
@@ -533,7 +549,7 @@ impl AppContext {
             })?;
         }
         if let Some(row) = entry_row {
-            self.update_component(row, |row, _| *row = entry_frame(&snapshot))?;
+            self.update_component(row, |row, _| *row = entry_frame(&snapshot, &input_recipe))?;
         }
         let sampling_allowed = !snapshot.disabled && show_eyedropper;
         self.update_component(field, |field, _| {
@@ -690,8 +706,8 @@ fn field_style(size: ControlSize) -> NodeStyle {
 
 /// An inline field's entry row: the text-field frame, with the field's
 /// states, around the well and the hex text.
-fn entry_frame(field: &ColorField) -> Stack {
-    Stack::row(0.0).style(field.frame_style())
+fn entry_frame(field: &ColorField, recipe: &nana_ui_core::InputRecipe) -> Stack {
+    Stack::row(0.0).style(field.frame_style(recipe))
 }
 
 /// The hex text takes the field's width beside the swatch, and gives it up
@@ -1001,7 +1017,17 @@ mod tests {
         };
         assert_eq!(border(&context), Some(SemanticColorRole::Border));
         assert!(context.focus_node(document, hex).unwrap());
-        assert_eq!(border(&context), Some(SemanticColorRole::FocusBorder));
+        assert_eq!(border(&context), Some(SemanticColorRole::BorderStrong));
+        assert_eq!(
+            context
+                .world()
+                .node_style(field.stable_id())
+                .unwrap()
+                .interaction
+                .base
+                .background_mix,
+            Some(nana_ui_core::InputRecipe::DEFAULT.focus_background_mix)
+        );
     }
 
     #[test]
@@ -1963,7 +1989,14 @@ mod tests {
         let row = snapshot.entry_row.unwrap();
         let style = |context: &AppContext| context.world().node_style(row).unwrap().clone();
         assert!(context.focus_node(document, snapshot.hex.unwrap()).unwrap());
-        assert_eq!(style(&context).border, Some(SemanticColorRole::FocusBorder));
+        assert_eq!(
+            style(&context).border,
+            Some(SemanticColorRole::BorderStrong)
+        );
+        assert_eq!(
+            style(&context).interaction.base.background_mix,
+            Some(nana_ui_core::InputRecipe::DEFAULT.focus_background_mix)
+        );
         assert!(context.clear_focus(document).unwrap());
         assert_eq!(style(&context).border, Some(SemanticColorRole::Border));
         context

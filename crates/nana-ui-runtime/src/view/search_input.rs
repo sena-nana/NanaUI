@@ -107,8 +107,9 @@ impl SearchInput {
     /// Edit the shell's style once its defaults are set (the `Subtle`
     /// surface, a hairline border, the radius and padding): another
     /// surface, border width or padding. The border role it leaves is the
-    /// resting one; the shell still shows `BorderStrong` under the pointer
-    /// and `FocusBorder` while the field has the focus.
+    /// resting one; the shell still follows the theme's `InputRecipe` under
+    /// the pointer (`hover_border`) and while focused (`focus_border` and
+    /// `focus_background_mix`).
     pub fn shell_style(mut self, style: impl FnOnce(&mut NodeStyle) + 'static) -> Self {
         self.shell_style = Some(Box::new(style));
         self
@@ -206,6 +207,7 @@ impl IntoView for SearchInput {
         let disabled_outer = Arc::clone(&disabled);
         let focus_within = signal(false);
         let hovered = signal(false);
+        let theme = crate::view::theme_signal();
 
         let mut input_component = TextInput::new(query.get_untracked()).size(size);
         // Strip the inner TextInput chrome so only the outer Stack paints
@@ -305,6 +307,7 @@ impl IntoView for SearchInput {
             .style_ref()
             .border
             .unwrap_or(SemanticColorRole::Border);
+        let resting_background_mix = outer.style_ref().interaction.base.background_mix;
 
         widget(outer)
             .on(move |focus: &FocusWithinChanged| {
@@ -314,17 +317,20 @@ impl IntoView for SearchInput {
                 hovered.set(hover.hovered);
             })
             .bind(move |stack| {
+                let recipe = theme.with(|t| *t.recipes().input());
                 let is_disabled = disabled_outer.lock().unwrap().get();
                 let is_focused = !is_disabled && focus_within.get();
                 let is_hovered = !is_disabled && hovered.get();
-                let border_role = if is_focused {
-                    SemanticColorRole::FocusBorder
+                let (border_role, bg_mix) = if is_focused {
+                    (recipe.focus_border, Some(recipe.focus_background_mix))
                 } else if is_hovered {
-                    SemanticColorRole::BorderStrong
+                    (recipe.hover_border, resting_background_mix)
                 } else {
-                    resting_border
+                    (resting_border, resting_background_mix)
                 };
-                stack.style_mut().border = Some(border_role);
+                let style = stack.style_mut();
+                style.border = Some(border_role);
+                style.interaction.base.background_mix = bg_mix;
             })
             .children((leading, field, clear_button))
             .build(vb);
@@ -429,7 +435,11 @@ mod tests {
         cx.flush_reactive().unwrap();
 
         let outer_focused = cx.world().node_style(outer).unwrap();
-        assert_eq!(outer_focused.border, Some(SemanticColorRole::FocusBorder));
+        assert_eq!(outer_focused.border, Some(SemanticColorRole::BorderStrong));
+        assert_eq!(
+            outer_focused.interaction.base.background_mix,
+            Some(nana_ui_core::InputRecipe::DEFAULT.focus_background_mix)
+        );
 
         let inner_focused = cx.world().node_style(inner).unwrap();
         assert_eq!(inner_focused.border, None);
@@ -504,7 +514,16 @@ mod tests {
         cx.flush_reactive().unwrap();
         assert_eq!(
             cx.world().node_style(shell).unwrap().border,
-            Some(SemanticColorRole::FocusBorder)
+            Some(SemanticColorRole::BorderStrong)
+        );
+        assert_eq!(
+            cx.world()
+                .node_style(shell)
+                .unwrap()
+                .interaction
+                .base
+                .background_mix,
+            Some(nana_ui_core::InputRecipe::DEFAULT.focus_background_mix)
         );
         cx.activate_node(clear).unwrap();
         cx.flush_reactive().unwrap();

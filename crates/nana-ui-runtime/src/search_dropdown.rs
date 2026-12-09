@@ -485,8 +485,17 @@ impl ComponentView for SearchDropdown {
         } else {
             recipe.border
         });
-        style.interaction.hovered.border = Some(recipe.hover_border);
-        style.interaction.focused.border = Some(recipe.focus_border);
+        style.interaction.hovered.border = Some(if self.invalid {
+            recipe.invalid_border
+        } else {
+            recipe.hover_border
+        });
+        style.interaction.focused.border = Some(if self.invalid {
+            recipe.invalid_border
+        } else {
+            recipe.focus_border
+        });
+        style.interaction.focused.background_mix = Some(recipe.focus_background_mix);
         style.interaction.disabled = SemanticPaint {
             foreground: Some(recipe.disabled_foreground),
             background: Some(recipe.disabled_background),

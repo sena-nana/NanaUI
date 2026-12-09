@@ -154,15 +154,18 @@ impl SizeField {
         self.style = style;
         self
     }
-    fn effective_style(&self) -> NodeStyle {
+    fn effective_style(&self, recipe: &nana_ui_core::InputRecipe) -> NodeStyle {
         let mut style = self.style.clone();
         if self.disabled {
-            style.background = Some(SemanticColorRole::Subtle);
+            style.background = Some(recipe.disabled_background);
+            style.border = Some(recipe.disabled_border);
+            style.interaction.base.background_mix = None;
         } else if self.focus_within {
-            style.border = Some(SemanticColorRole::FocusBorder);
+            style.border = Some(recipe.focus_border);
+            style.interaction.base.background_mix = Some(recipe.focus_background_mix);
         }
         if self.invalid {
-            style.border = Some(SemanticColorRole::Danger);
+            style.border = Some(recipe.invalid_border);
         }
         style
     }
@@ -177,6 +180,12 @@ impl ComponentView for SizeField {
     };
     fn wants_metrics_reproject() -> bool {
         true
+    }
+    fn wants_recipe_reproject() -> bool {
+        true
+    }
+    fn recipe_dependency_mask() -> nana_ui_core::ThemeDependencyMask {
+        nana_ui_core::ThemeDependencyMask::RECIPE_INPUT
     }
     fn share_layouts(&mut self, share: &mut dyn FnMut(&mut Arc<nana_ui_core::LayoutStyle>)) {
         share(&mut self.style.layout);
@@ -196,11 +205,12 @@ impl ComponentView for SizeField {
         }
     }
     fn project(&self, id: StableNodeId, world: &UiWorld, mutations: &mut MutationQueue) {
+        let recipe = world.node_theme(id).recipes().input();
         project_common(
             id,
             world,
             mutations,
-            &self.effective_style(),
+            &self.effective_style(recipe),
             InteractionState {
                 pointer_events: false,
                 focusable: false,
@@ -692,7 +702,16 @@ mod tests {
             );
             assert_eq!(
                 cx.world().node_style(field.stable_id()).unwrap().border,
-                Some(SemanticColorRole::FocusBorder)
+                Some(SemanticColorRole::BorderStrong)
+            );
+            assert_eq!(
+                cx.world()
+                    .node_style(field.stable_id())
+                    .unwrap()
+                    .interaction
+                    .base
+                    .background_mix,
+                Some(nana_ui_core::InputRecipe::DEFAULT.focus_background_mix)
             );
         }
         for (logical, physical) in [("Enter", "Enter"), (" ", "Space")] {

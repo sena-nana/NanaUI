@@ -36,7 +36,7 @@ The product type scale and weights are defined in `nana_ui::theme::type_scale`. 
 
 ## Color, high contrast, and shadows
 
-UI surfaces step up by level: a panel is one base surface, input boxes and inactive items step back one level, and hover, pressed, and selected step up in turn; text is correspondingly split into primary, muted, and faint. A focused input adds a neutral outline ring without changing its fill; validation errors prefer the danger color. Cards draw no outline by default and use shadows when levels need distinguishing; selected cards use a soft selected fill rather than an accent-colored border.
+UI surfaces step up by level: a panel is one base surface, input boxes and inactive items step back one level, and hover, pressed, and selected step up in turn; text is correspondingly split into primary, muted, and faint. Focused inputs and bordered form controls use a stronger neutral border (`BorderStrong`) with a softly deepened fill rather than an accent-colored outline; only small indicator controls retain a keyboard-only focus ring; validation errors prefer the danger color. Cards draw no outline by default and use shadows when levels need distinguishing; selected cards use a soft selected fill rather than an accent-colored border.
 
 CSS single-layer `box-shadow` (outset and inset) and `text-shadow` (outset only) are wired into the rendering pipeline: inset shadows are painted with an inner-shadow SDF; when the container has children, the shadow is automatically layered over the content as an overlay through a destination composition group (dest group), rather than faking it by painting an outer shadow inside the box.
 

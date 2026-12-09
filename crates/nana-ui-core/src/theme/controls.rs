@@ -39,7 +39,7 @@ impl InputRecipe {
         foreground: SemanticColorRole::Text,
         border: SemanticColorRole::Border,
         hover_border: SemanticColorRole::BorderStrong,
-        focus_border: SemanticColorRole::FocusBorder,
+        focus_border: SemanticColorRole::BorderStrong,
         focus_background_mix: SemanticColorMix::new(
             SemanticColorRole::Background,
             SemanticColorRole::Text,
@@ -87,6 +87,8 @@ pub struct SelectRecipe {
     pub hover_border: SemanticColorRole,
     pub focus_border: SemanticColorRole,
     pub select_focus_border: SemanticColorRole,
+    #[serde(default = "default_select_focus_background_mix")]
+    pub focus_background_mix: SemanticColorMix,
     pub disabled_foreground: SemanticColorRole,
     pub disabled_background: SemanticColorRole,
     pub disabled_border: SemanticColorRole,
@@ -112,8 +114,13 @@ impl SelectRecipe {
         border: SemanticColorRole::Border,
         open_border: SemanticColorRole::BorderSoft,
         hover_border: SemanticColorRole::BorderStrong,
-        focus_border: SemanticColorRole::FocusBorder,
+        focus_border: SemanticColorRole::BorderStrong,
         select_focus_border: SemanticColorRole::BorderStrong,
+        focus_background_mix: SemanticColorMix::new(
+            SemanticColorRole::Background,
+            SemanticColorRole::Text,
+            0.95,
+        ),
         disabled_foreground: SemanticColorRole::Faint,
         disabled_background: SemanticColorRole::Subtle,
         disabled_border: SemanticColorRole::Border,
@@ -143,6 +150,10 @@ impl Default for SelectRecipe {
     fn default() -> Self {
         Self::DEFAULT
     }
+}
+
+const fn default_select_focus_background_mix() -> SemanticColorMix {
+    SemanticColorMix::new(SemanticColorRole::Background, SemanticColorRole::Text, 0.95)
 }
 
 /// Recipe for `Tabs` strips and tab options.

@@ -256,8 +256,10 @@ impl ScrubField {
         }
     }
 
-    fn effective_style(&self) -> NodeStyle {
+    fn effective_style(&self, recipe: &nana_ui_core::InputRecipe) -> NodeStyle {
         let mut style = self.style.clone();
+        style.interaction.focused.border = Some(recipe.focus_border);
+        style.interaction.focused.background_mix = Some(recipe.focus_background_mix);
         {
             let layout = Arc::make_mut(&mut style.layout);
             layout.direction = Some(FlexDirection::Row);
@@ -305,6 +307,14 @@ impl ComponentView for ScrubField {
         ..crate::TypeBehavior::NONE
     };
 
+    fn wants_recipe_reproject() -> bool {
+        true
+    }
+
+    fn recipe_dependency_mask() -> nana_ui_core::ThemeDependencyMask {
+        nana_ui_core::ThemeDependencyMask::RECIPE_INPUT
+    }
+
     fn share_layouts(&mut self, share: &mut dyn FnMut(&mut Arc<nana_ui_core::LayoutStyle>)) {
         share(&mut self.style.layout);
     }
@@ -331,11 +341,12 @@ impl ComponentView for ScrubField {
                 },
             );
         }
+        let recipe = world.node_theme(id).recipes().input();
         project_common(
             id,
             world,
             mutations,
-            &self.effective_style(),
+            &self.effective_style(recipe),
             InteractionState {
                 pointer_events: !self.disabled,
                 focusable: !self.disabled && !self.editing,
@@ -368,13 +379,13 @@ fn field_style(size: ControlSize) -> NodeStyle {
     }
     style.shape = Some(nana_ui_core::ShapeRole::Field);
     style.control_height = Some(nana_ui_core::ControlHeight::Min(size));
-    // the text fields' states (hover border, keyboard focus border, disabled)
+    // the text fields' states (hover border, focused fill + neutral border, disabled)
     style.interaction = crate::InteractionStyle {
         hovered: crate::SemanticPaint {
             border: Some(SemanticColorRole::BorderStrong),
             ..crate::SemanticPaint::default()
         },
-        focused: crate::SemanticPaint::FOCUS_BORDER,
+        focused: crate::SemanticPaint::FOCUS_FIELD,
         disabled: crate::SemanticPaint {
             foreground: Some(SemanticColorRole::Faint),
             background: Some(SemanticColorRole::Subtle),
