@@ -821,12 +821,12 @@ impl UiWorld {
     /// that holds the world directly. A requested layer presents the
     /// transform its box had at the scene's last presentation: a frame
     /// that gives the box another style transform leaves the layer on the
-    /// old one between the scene's delta and its next presentation. Nothing
-    /// is drawn wrong there as long as the presentation follows in the
-    /// same frame. A debug build of the scene checks its retained
-    /// projection as the delta ends, before that presentation, and can
-    /// report tables that disagree with a fresh build (a fixed box under a
-    /// triggered surface that holds such a layer).
+    /// old one between the scene's delta and its next presentation, so
+    /// present in the same frame. In between, a surface that floats draws
+    /// the fixed boxes it holds through the transform the layer still
+    /// presents, as it does through any presented transform that is not
+    /// its style's: the scene culls them where they are drawn, and reports
+    /// the page as that delta's damage.
     pub fn request_compositor_layer(&mut self, id: StableNodeId) {
         self.motion.compositor_layer_requests.insert(id);
         self.mark(id, crate::schedule::DirtyMask::RENDER);

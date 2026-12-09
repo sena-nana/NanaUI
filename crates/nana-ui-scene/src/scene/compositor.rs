@@ -503,11 +503,17 @@ impl UiScene {
     /// [`Self::apply_presentation`]. A delta that gives the box another
     /// style transform leaves a requested layer on the old one until the
     /// next presentation, so present in the frame that applies the delta.
-    /// In between nothing is drawn wrong, but the scene is in passing. A
-    /// debug build checks its retained projection as the delta ends,
-    /// before any presentation can follow, and there can report tables
-    /// that disagree with a fresh build, as for a fixed box under a
-    /// triggered surface that holds such a layer.
+    ///
+    /// One thing is drawn by the difference. A surface that floats draws
+    /// the fixed boxes it holds through the transform presented for it
+    /// where that is not its style's, whichever presents it: a track, a
+    /// layer waiting out its hold, or a requested layer. So from the
+    /// delta that writes such a surface another style transform to the
+    /// next presentation, those boxes are drawn through what was
+    /// presented last: the scene culls them where they are drawn, and
+    /// reports the page as that delta's damage. Under a requested layer
+    /// the presentation puts them back under the style's transform; under
+    /// a track they follow the track.
     pub fn request_compositor_layer(&mut self, node: StableNodeId) {
         if self.compositor.requested.insert(node) {
             self.compositor.last_store_revision = None;
