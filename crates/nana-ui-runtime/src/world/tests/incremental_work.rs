@@ -6711,6 +6711,9 @@ mod kept_records {
         held: BTreeMap<StableNodeId, ExtractedNode>,
         extracted: Vec<StableNodeId>,
         moved: Vec<StableNodeId>,
+        /// What was marked for render before the frame resolved a style
+        /// or laid anything out: what the writes themselves marked.
+        marked: Vec<StableNodeId>,
     }
 
     impl Renderer {
@@ -6720,10 +6723,14 @@ mod kept_records {
         fn frame(&mut self, context: &mut AppContext, document: DocumentId) {
             let viewport = LayoutViewport::new(320.0, 240.0);
             let mut dirty = BTreeSet::new();
-            for _ in 0..8 {
+            self.marked.clear();
+            for pass in 0..8 {
                 let work = context.take_system_work();
                 if work.is_empty() {
                     break;
+                }
+                if pass == 0 {
+                    self.marked = work.render_extraction.to_vec();
                 }
                 dirty.extend(work.render_extraction.iter().copied());
                 context.resolve_styles(&work.style).unwrap();
@@ -7241,5 +7248,87 @@ mod kept_records {
         renderer.frame(&mut context, document);
         assert_eq!(renderer.extracted, []);
         assert_eq!(renderer.moved, []);
+    }
+    /// A renderer bakes what a box inherits into what it keeps for the
+    /// boxes under it -- under an opacity of nothing, that they paint
+    /// nothing -- and asks again only for a record that comes back in
+    /// full. A box hung from another parent inherits from other boxes, and
+    /// so does everything it holds: each of them comes back in full, none
+    /// as a move and none left for the record the renderer has.
+    ///
+    /// Laying the subtree out under its new parent marks it too, and would
+    /// bring it back alone. The write that hangs the box marks all of it
+    /// before any layout runs, which is held apart: nothing says a layout
+    /// is owed to every box that is hung elsewhere.
+    #[test]
+    fn everything_under_a_box_hung_from_another_parent_comes_back_in_full() {
+        const HIDDEN: u64 = 10;
+        const SHOWN: u64 = 11;
+        const HUNG: u64 = 20;
+        // The box, what it holds, and what one of those holds.
+        const UNDER: [u64; 4] = [HUNG, 21, 22, 23];
+
+        let fixed = |height: f32| LayoutStyle {
+            width: Some(LengthSpec::Px(200.0)),
+            height: Some(LengthSpec::Px(height)),
+            ..LayoutStyle::default()
+        };
+        let (mut context, document) = page(|_| {});
+        let mut queue = MutationQueue::new();
+        for id in [HIDDEN, SHOWN].into_iter().chain(UNDER) {
+            queue.create(node(id), document, NodeKind::Element { tag: "div".into() });
+        }
+        queue.insert(node(COLUMN), node(HIDDEN), None);
+        queue.insert(node(COLUMN), node(SHOWN), None);
+        queue.set_style(
+            node(HIDDEN),
+            styled(LayoutStyle {
+                opacity: Some(0.0),
+                ..column(Some(200.0))
+            }),
+        );
+        queue.set_style(node(SHOWN), styled(column(Some(200.0))));
+        queue.insert(node(SHOWN), node(HUNG), None);
+        queue.insert(node(HUNG), node(21), None);
+        queue.insert(node(HUNG), node(22), None);
+        queue.insert(node(22), node(23), None);
+        queue.set_style(node(HUNG), styled(column(Some(200.0))));
+        queue.set_style(node(21), styled(fixed(20.0)));
+        queue.set_style(node(22), styled(column(Some(200.0))));
+        queue.set_style(node(23), styled(fixed(20.0)));
+        context.world_mut().commit(queue).unwrap();
+        let mut renderer = Renderer::default();
+        renderer.frame(&mut context, document);
+        renderer.assert_cold(&context, "the page as built");
+
+        for (parent, frame) in [
+            (HIDDEN, "hung under the box that shows nothing"),
+            (SHOWN, "hung back under the box that shows it"),
+            (HIDDEN, "hung under the box that shows nothing again"),
+        ] {
+            let mut queue = MutationQueue::new();
+            queue.insert(node(parent), node(HUNG), None);
+            let report = context.world_mut().commit(queue).unwrap();
+            assert_eq!(report.reparented, 1, "{frame}");
+            renderer.frame(&mut context, document);
+            for id in UNDER {
+                assert!(
+                    renderer.marked.contains(&node(id)),
+                    "{frame}: the write did not mark {id} for render ({:?})",
+                    renderer.marked
+                );
+                assert!(
+                    renderer.extracted.contains(&node(id)),
+                    "{frame}: {id} did not come back in full (in full {:?}, moved {:?})",
+                    renderer.extracted,
+                    renderer.moved
+                );
+                assert!(
+                    !renderer.moved.contains(&node(id)),
+                    "{frame}: {id} came back as a move"
+                );
+            }
+            renderer.assert_cold(&context, frame);
+        }
     }
 }
