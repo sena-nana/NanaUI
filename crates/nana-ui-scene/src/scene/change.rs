@@ -577,6 +577,15 @@ mod read {
             is_translucent(self.node)
         }
 
+        /// Whether the record fades its scroll edges and composes what it
+        /// holds at no opacity. Between that and an opacity of one no
+        /// record is translucent, and still the group does more than fade
+        /// on one side only: what it holds is culled on the other
+        /// ([`OpacityGroup::is_edge_fade_only`]).
+        pub(in super::super) fn fades_what_is_not_shown(self) -> bool {
+            has_scroll_edge_fade(self.node) && local_opacity(self.node) <= 0.0
+        }
+
         pub(in super::super) fn group_candidate(self) -> bool {
             may_be_dest_group(self.node)
         }
@@ -853,6 +862,13 @@ impl ChangeSet {
         // paint-order key of everything under it, none of which has to be
         // extracted with it. The value of its opacity is not: only whether
         // it is translucent at all, so a fade re-sorts nothing.
+        //
+        // One more reading of the opacity rides here, for want of a bit of
+        // its own. A box that fades its scroll edges is culled through
+        // while the fade is all its group does, and an opacity of nothing
+        // ends that without making it translucent. Nothing is sorted
+        // otherwise for it; the row that drops the culling index is what
+        // it is here for.
         set.when(
             Self::STACKING,
             z_index
@@ -860,6 +876,7 @@ impl ChangeSet {
                 || visual
                 || fades.0 != fades.1
                 || old.translucent() != new.translucent()
+                || old.fades_what_is_not_shown() != new.fades_what_is_not_shown()
                 || old.scrollbar_chrome() != new.scrollbar_chrome()
                 || old.paint_order() != new.paint_order(),
         );

@@ -2182,3 +2182,53 @@ fn a_fading_scroller_a_layer_presents_is_culled_through_once_it_is_opaque() {
         "what the group holds is still drawn everywhere: {culled:?}"
     );
 }
+
+/// The scroller that fades its edges is composed for the fade alone, and
+/// what it holds is culled. A style opacity of nothing ends that with no
+/// motion and no layer, and taking the opacity away brings it back: either
+/// way what a window draws is what a scene built now draws there.
+#[test]
+fn a_fading_scroller_given_an_opacity_of_nothing_is_culled_through_no_more() {
+    let faded = |opacity| {
+        let mut style = LayoutStyle {
+            opacity,
+            ..LayoutStyle::default()
+        };
+        style.paint.scroll_edge_fade = Some(ScrollEdgeFade::new(8.0, 8.0));
+        scroller(style, 0.0)
+    };
+    let records = |opacity| {
+        [
+            node(1, None, &[2, 3]),
+            node(2, Some(1), &[]),
+            faded(opacity),
+            painted(node(4, Some(3), &[])),
+        ]
+    };
+    // Below everything on the page.
+    let away = SceneRect {
+        x: 0.0,
+        y: 400.0,
+        width: 100.0,
+        height: 10.0,
+    };
+    let built = |opacity| {
+        let mut scene = UiScene::new();
+        scene.apply_delta(records(opacity), []);
+        scene.visible_operations(away).unwrap()
+    };
+    let (culled, whole) = (built(None), built(Some(0.0)));
+    assert!(
+        whole.len() > culled.len(),
+        "a group of no opacity is culled through: {whole:?}"
+    );
+    for opaque in [None, Some(1.0)] {
+        let mut scene = UiScene::new();
+        scene.apply_delta(records(opaque), []);
+        assert_eq!(scene.visible_operations(away).unwrap(), culled);
+        scene.apply_delta([faded(Some(0.0))], []);
+        assert_eq!(scene.visible_operations(away).unwrap(), whole);
+        scene.apply_delta([faded(opaque)], []);
+        assert_eq!(scene.visible_operations(away).unwrap(), culled);
+    }
+}

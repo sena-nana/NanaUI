@@ -2452,3 +2452,53 @@ fn a_label_kept_unpainted_under_a_column_that_stops_hiding_it_paints_like_a_cold
     );
     assert_scene_is_cold(&runtime, "the column shown");
 }
+
+/// The column fades its scroll edges and scrolls, so what it holds is
+/// culled. Its style is given an opacity of nothing, and then none: with no
+/// animation and no layer, each frame draws in a window away from the column
+/// what a scene built now draws there.
+#[test]
+fn a_fading_column_given_an_opacity_of_nothing_is_culled_like_a_cold_scene() {
+    use nana_ui_core::{OverflowSpec, ScrollEdgeFade};
+    // Below everything the column holds.
+    let away = SceneRect {
+        x: 0.0,
+        y: 600.0,
+        width: 300.0,
+        height: 10.0,
+    };
+    let fading = |opacity: Option<f32>| {
+        let mut scroller = column_style(0.0);
+        let layout = Arc::make_mut(&mut scroller.layout);
+        layout.height = Some(LengthSpec::Px(90.0));
+        layout.overflow_y = OverflowSpec::Auto;
+        layout.paint.scroll_edge_fade = Some(ScrollEdgeFade::new(8.0, 8.0));
+        layout.opacity = opacity;
+        scroller
+    };
+    let mut runtime = document();
+    let mut drawn = Vec::new();
+    for (frame, opacity) in [None, Some(0.0), None, Some(1.0), Some(0.0)]
+        .into_iter()
+        .enumerate()
+    {
+        let mut queue = MutationQueue::new();
+        queue.set_style(id(COLUMN), fading(opacity));
+        runtime.context_mut().commit_mutations(queue).unwrap();
+        flush(&mut runtime);
+        let world = runtime.context().world();
+        let mut cold = UiScene::new();
+        cold.apply_delta(world.extract_document(DocumentId::new(1).unwrap()), []);
+        let visible = runtime.scene().visible_operations(away).unwrap();
+        assert_eq!(
+            visible,
+            cold.visible_operations(away).unwrap(),
+            "frame {frame}, opacity {opacity:?}: a cold scene draws something else"
+        );
+        drawn.push(visible.len());
+    }
+    assert!(
+        drawn[0] < drawn[1] && drawn[2] == drawn[0] && drawn[3] == drawn[0] && drawn[4] == drawn[1],
+        "the frames draw {drawn:?}"
+    );
+}
