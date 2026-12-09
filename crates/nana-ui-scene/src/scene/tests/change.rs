@@ -2232,3 +2232,87 @@ fn a_fading_scroller_given_an_opacity_of_nothing_is_culled_through_no_more() {
         assert_eq!(scene.visible_operations(away).unwrap(), culled);
     }
 }
+
+/// As [`a_fading_scroller_a_layer_presents_is_culled_through_once_it_is_opaque`],
+/// with the transform still waiting out the hold before a layer is promoted
+/// for it: what is pending presents the opacity of the last presentation
+/// just as a layer does.
+#[test]
+fn a_fading_scroller_pending_a_layer_is_culled_through_once_it_is_opaque() {
+    use nana_ui_core::motion::{
+        AnimatableProperty, AnimationPlayback, Easing, MotionCurve, MotionTargetId, MotionTiming,
+        MotionTrack, MotionTrackId, MotionValue, PresentationStore,
+    };
+    use std::time::Duration;
+
+    let faded = |opacity, y| {
+        let mut style = LayoutStyle {
+            opacity,
+            ..LayoutStyle::default()
+        };
+        style.paint.scroll_edge_fade = Some(ScrollEdgeFade::new(8.0, 8.0));
+        scroller(style, y)
+    };
+    let records = |opacity, y| {
+        [
+            node(1, None, &[2, 3]),
+            node(2, Some(1), &[]),
+            faded(opacity, y),
+            painted(node(4, Some(3), &[])),
+        ]
+    };
+    // Where it starts is where it ends: no presentation moves the box,
+    // which would refresh the bounds anyway.
+    let shift = MotionValue::Transform(nana_ui_core::PaintTransform {
+        a: 1.0,
+        b: 0.0,
+        c: 0.0,
+        d: 1.0,
+        e: 4.0,
+        f: 0.0,
+    });
+    let mut store = PresentationStore::new();
+    store.insert(
+        MotionTrack::transition(
+            MotionTrackId::new(1).unwrap(),
+            MotionTargetId::new(3).unwrap(),
+            AnimatableProperty::Transform,
+            shift,
+            shift,
+            MotionTiming::new(
+                Duration::ZERO,
+                Duration::from_millis(400),
+                Duration::from_millis(16),
+            ),
+            MotionCurve::Easing(Easing::Linear),
+            AnimationPlayback::default(),
+        ),
+        shift,
+    );
+    // Below everything on the page.
+    let away = SceneRect {
+        x: 0.0,
+        y: 400.0,
+        width: 100.0,
+        height: 10.0,
+    };
+    let mut scene = UiScene::new();
+    scene.apply_delta(records(Some(0.5), 0.0), []);
+    scene.apply_presentation(&store, Duration::ZERO, None);
+    scene.apply_delta([faded(None, 0.0)], []);
+    let drawn = scene.visible_operations(away).unwrap();
+    scene.apply_delta([faded(None, 5.0)], []);
+    // Inside the hold.
+    let now = Duration::from_millis(8);
+    scene.apply_presentation(&store, now, None);
+    assert!(scene.compositor_layer(id(3)).is_none());
+    let culled = scene.visible_operations(away).unwrap();
+    let mut built_now = UiScene::new();
+    built_now.apply_delta(records(None, 5.0), []);
+    built_now.apply_presentation(&store, now, None);
+    assert_eq!(culled, built_now.visible_operations(away).unwrap());
+    assert!(
+        culled.len() < drawn.len(),
+        "what the group holds is still drawn everywhere: {culled:?}"
+    );
+}

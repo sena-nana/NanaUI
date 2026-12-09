@@ -542,8 +542,9 @@ impl UiScene {
 
     /// The boxes that fade their scroll edges and, as presented now, do
     /// nothing else, among the ones a presentation can change that of: those
-    /// a motion composes as a group and those a layer presents. They are the
-    /// ones whose groups the visibility index culls through
+    /// a motion composes as a group, those a layer presents, and those
+    /// presented while a layer is pending. They are the ones whose groups
+    /// the visibility index culls through
     /// ([`OpacityGroup::is_edge_fade_only`]).
     fn faded_groups_culled_through(&self) -> Vec<StableNodeId> {
         let mut culled: Vec<StableNodeId> = self
@@ -552,6 +553,7 @@ impl UiScene {
             .iter()
             .chain(&self.nodes.filter_motion)
             .chain(self.compositor.layers.keys())
+            .chain(self.compositor.pending.keys())
             .copied()
             .filter(|id| {
                 self.nodes
