@@ -1167,6 +1167,21 @@ impl FieldWrite<Stack, Vec<SnapGuide>> for SnapGuidesPainterWrite {
     }
 }
 
+impl IntoProp<FloatingPaneRect> for FloatingPaneRect {
+    fn bind_field<C: 'static, W: FieldWrite<C, FloatingPaneRect> + 'static>(
+        self,
+        target: &mut C,
+        _: &mut super::node::NodeBindings<C>,
+        _: &'static std::panic::Location<'static>,
+    ) {
+        W::write(target, self);
+    }
+
+    fn into_source(self) -> PropSource<FloatingPaneRect> {
+        PropSource::Const(self)
+    }
+}
+
 impl IntoProp<EnvelopeInsets> for EnvelopeInsets {
     fn bind_field<C: 'static, W: FieldWrite<C, EnvelopeInsets> + 'static>(
         self,
@@ -1704,7 +1719,7 @@ fn build_resize_handles(
     insets: ResizeHandleInsets,
     show_hover_fill: bool,
     rect: Signal<FloatingPaneRect>,
-    default_rect: FloatingPaneRect,
+    default_rect: Arc<Mutex<PropSource<FloatingPaneRect>>>,
     bounds: Arc<Mutex<BoundsSource>>,
     min_size: (f32, f32),
     max_size: Option<(f32, f32)>,
@@ -1726,6 +1741,7 @@ fn build_resize_handles(
 
         let handle_ref: NodeRef = node_ref();
         let key_bounds = Arc::clone(&bounds);
+        let key_default_rect = Arc::clone(&default_rect);
         let key_cb = on_change.clone();
         let snap_key = snap.clone();
         on_mount(move |cx| {
@@ -1740,7 +1756,8 @@ fn build_resize_handles(
                 let logical = key.logical.0.as_ref();
                 if logical == "Home" {
                     let area = super::untrack(|| key_bounds.lock().unwrap().resolve());
-                    let next = snap_key.clamp_rect(default_rect, area, min_size, max_size);
+                    let reset_target = super::untrack(|| key_default_rect.lock().unwrap().get());
+                    let next = snap_key.clamp_rect(reset_target, area, min_size, max_size);
                     snap_key.emit_guides(Vec::new());
                     snap_key.emit_preview(next);
                     publish_rect(rect, &key_cb, next);
@@ -1838,7 +1855,7 @@ fn build_resize_handles(
 /// configured [`ResizeEdges`].
 pub struct FloatingResizeHandles {
     rect: Signal<FloatingPaneRect>,
-    default_rect: FloatingPaneRect,
+    default_rect: PropSource<FloatingPaneRect>,
     bounds: BoundsSource,
     min_size: (f32, f32),
     max_size: Option<(f32, f32)>,
@@ -1859,7 +1876,7 @@ pub fn floating_resize_handles(rect: Signal<FloatingPaneRect>) -> FloatingResize
     let keyboard_step = nana_ui_core::SpacingTokens::DEFAULT.resolve(SpacingStep::Xxxl);
     FloatingResizeHandles {
         rect,
-        default_rect: initial,
+        default_rect: PropSource::Const(initial),
         bounds: BoundsSource::Viewport {
             viewport: PropSource::Const((initial.x + initial.width, initial.y + initial.height)),
             margin,
@@ -1877,8 +1894,8 @@ pub fn floating_resize_handles(rect: Signal<FloatingPaneRect>) -> FloatingResize
 }
 
 impl FloatingResizeHandles {
-    pub fn default_rect(mut self, rect: FloatingPaneRect) -> Self {
-        self.default_rect = rect;
+    pub fn default_rect(mut self, rect: impl IntoProp<FloatingPaneRect>) -> Self {
+        self.default_rect = rect.into_source();
         self
     }
 
@@ -1995,12 +2012,13 @@ impl FloatingResizeHandles {
 impl IntoView for FloatingResizeHandles {
     fn build(self, vb: &mut ViewBuilder<'_, '_, '_>) {
         let bounds = Arc::new(Mutex::new(self.bounds));
+        let default_rect = Arc::new(Mutex::new(self.default_rect));
         let handles = build_resize_handles(
             self.edges,
             self.insets,
             self.show_hover_fill,
             self.rect,
-            self.default_rect,
+            default_rect,
             bounds,
             self.min_size,
             self.max_size,
@@ -2016,7 +2034,7 @@ impl IntoView for FloatingResizeHandles {
 /// Draggable, viewport-clamped, resizable floating panel.
 pub struct FloatingPane {
     rect: Signal<FloatingPaneRect>,
-    default_rect: FloatingPaneRect,
+    default_rect: PropSource<FloatingPaneRect>,
     bounds: BoundsSource,
     min_size: (f32, f32),
     max_size: Option<(f32, f32)>,
@@ -2045,7 +2063,7 @@ pub fn floating_pane<V: IntoView>(rect: Signal<FloatingPaneRect>, content: V) ->
     let keyboard_step = nana_ui_core::SpacingTokens::DEFAULT.resolve(SpacingStep::Xxxl);
     FloatingPane {
         rect,
-        default_rect: initial,
+        default_rect: PropSource::Const(initial),
         bounds: BoundsSource::Viewport {
             viewport: PropSource::Const((initial.x + initial.width, initial.y + initial.height)),
             margin,
@@ -2073,8 +2091,8 @@ pub fn floating_pane<V: IntoView>(rect: Signal<FloatingPaneRect>, content: V) ->
 impl FloatingPane {
     /// Default geometry restored when the header is double-clicked or `Home` is
     /// pressed on a focused resize handle.
-    pub fn default_rect(mut self, rect: FloatingPaneRect) -> Self {
-        self.default_rect = rect;
+    pub fn default_rect(mut self, rect: impl IntoProp<FloatingPaneRect>) -> Self {
+        self.default_rect = rect.into_source();
         self
     }
 
@@ -2278,7 +2296,7 @@ impl FloatingPane {
 impl IntoView for FloatingPane {
     fn build(self, vb: &mut ViewBuilder<'_, '_, '_>) {
         let rect = self.rect;
-        let default_rect = self.default_rect;
+        let default_rect = Arc::new(Mutex::new(self.default_rect));
         let bounds = Arc::new(Mutex::new(self.bounds));
         let min_size = self.min_size;
         let max_size = self.max_size;
@@ -2301,6 +2319,7 @@ impl IntoView for FloatingPane {
             let drag_cb = on_change.clone();
             let reset_cb = on_change.clone();
             let bounds_reset = Arc::clone(&bounds);
+            let default_rect_reset = Arc::clone(&default_rect);
             let bounds_drag = Arc::clone(&bounds);
             let snap_reset = snap.clone();
             let snap_drag = snap.clone();
@@ -2325,7 +2344,9 @@ impl IntoView for FloatingPane {
                     };
                     if is_double {
                         let area = super::untrack(|| bounds_reset.lock().unwrap().resolve());
-                        let clamped = snap_reset.clamp_rect(default_rect, area, min_size, max_size);
+                        let reset_target =
+                            super::untrack(|| default_rect_reset.lock().unwrap().get());
+                        let clamped = snap_reset.clamp_rect(reset_target, area, min_size, max_size);
                         snap_reset.emit_guides(Vec::new());
                         snap_reset.emit_preview(clamped);
                         publish_rect(rect, &reset_cb, clamped);
@@ -3155,5 +3176,72 @@ mod tests {
         );
         assert!((rect.get_untracked().x - 12.0).abs() < 0.01);
         assert!((rect.get_untracked().y - 120.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn floating_pane_reactive_default_rect_updates_home_and_header_double_click_reset() {
+        use crate::HeadlessInput;
+        use nana_ui_input::PointerPhase;
+
+        let document = DocumentId::new(1).unwrap();
+        let mut cx = AppContext::new();
+        let rect = signal(FloatingPaneRect::new(220.0, 180.0, 320.0, 240.0));
+        let first_default = FloatingPaneRect::new(20.0, 300.0, 368.0, 400.0);
+        let second_default = FloatingPaneRect::new(892.0, 420.0, 368.0, 280.0);
+        let default_rect = signal(first_default);
+        let safe = LayoutBox {
+            x: 20.0,
+            y: 48.0,
+            width: 1240.0,
+            height: 698.0,
+        };
+        let view = cx
+            .mount_view_root(document, move || {
+                floating_pane(rect, text("Body"))
+                    .default_rect(default_rect)
+                    .safe_area(safe)
+                    .min_size(180.0, 140.0)
+                    .max_size(640.0, 600.0)
+                    .resize_edges(ResizeEdges::All)
+                    .header(widget(Stack::row(0.0).with_layout(|l| {
+                        l.width = Some(LengthSpec::Fill);
+                        l.height = Some(LengthSpec::Px(28.0));
+                    })))
+                    .into_any()
+            })
+            .unwrap();
+        cx.flush_reactive().unwrap();
+        cx.layout_document(document, LayoutViewport::new(1280.0, 800.0))
+            .unwrap();
+
+        let shell_id = view.roots()[0];
+        let shell_children = cx.world().node(shell_id).unwrap().children.clone();
+        let drag_surface = shell_children[0];
+        let se_handle = *shell_children.last().unwrap();
+
+        // Update the reactive default_rect after mount and verify Home resets to the new rect.
+        default_rect.set(second_default);
+        cx.flush_reactive().unwrap();
+        cx.focus_node(document, se_handle).unwrap();
+        let home = KeyInput::named("Home", "Home", KeyState::Pressed, InputModifiers::default());
+        assert!(cx.dispatch_focused_key(document, &home));
+        assert_eq!(rect.get_untracked(), second_default);
+
+        // Move rect away, switch default_rect back to first_default, and verify header double-click resets.
+        rect.set(FloatingPaneRect::new(340.0, 160.0, 410.0, 300.0));
+        default_rect.set(first_default);
+        cx.flush_reactive().unwrap();
+        cx.layout_document(document, LayoutViewport::new(1280.0, 800.0))
+            .unwrap();
+        cx.rebuild_hit_test(document);
+        let header_box = cx.world().layout_box(drag_surface).unwrap();
+        let hx = header_box.x + header_box.width * 0.5;
+        let hy = header_box.y + header_box.height * 0.5;
+        let mut input = HeadlessInput::bind(&mut cx, document);
+        for _ in 0..2 {
+            input.pointer(&mut cx, PointerPhase::Down, hx, hy).unwrap();
+            input.pointer(&mut cx, PointerPhase::Up, hx, hy).unwrap();
+        }
+        assert_eq!(rect.get_untracked(), first_default);
     }
 }
