@@ -6,7 +6,10 @@ use crate::view::{
     AnyView, EntityRef, IntoView, button, column, entity_ref, icon_button, list_item, widget,
     with_refs,
 };
-use crate::{Button, Entity, IconButton, LayoutViewport, ListItem, RowToolsRest, SidebarRow};
+use crate::{
+    Button, Entity, IconButton, LayoutViewport, ListItem, RowToolsRest, SidebarRow, SidebarRowIcon,
+    Text,
+};
 use nana_ui_core::Icon;
 
 struct Fixture {
@@ -214,4 +217,60 @@ fn sidebar_row_tools_follow_focus_so_tab_reaches_them() {
     assert_eq!(f.tab(), Some(f.after));
     assert!(f.hidden());
     assert_eq!(f.cx.world().text(f.row), Some("着色器"));
+}
+
+#[test]
+fn sidebar_row_tools_replace_trailing_slot_on_focus_and_hover() {
+    let mut f = Fixture::new(|tool| {
+        widget(SidebarRow::new("会话标题"))
+            .leading(widget(SidebarRowIcon::new(Icon::File)))
+            .trailing(widget(Text::new("5d")))
+            .tools(pin(tool))
+            .into_any()
+    });
+    let trailing_id =
+        f.cx.world()
+            .node(f.row)
+            .unwrap()
+            .children
+            .iter()
+            .copied()
+            .find(|&id| f.cx.world().text(id) == Some("5d"))
+            .expect("trailing text node");
+    let trailing_hidden = |f: &Fixture| f.cx.world().node_style(trailing_id).unwrap().layout.hidden;
+
+    assert!(f.hidden());
+    assert!(!trailing_hidden(&f));
+    assert_eq!(f.cx.world().text(f.row), Some("会话标题"));
+    assert_eq!(f.trailing(), Some(trailing_id));
+
+    assert_eq!(f.tab(), Some(f.before));
+    assert_eq!(f.tab(), Some(f.row));
+    assert!(!f.hidden());
+    assert!(trailing_hidden(&f));
+    assert_eq!(f.cx.world().text(f.row), Some("会话标题"));
+    assert_eq!(f.trailing(), Some(f.tool));
+
+    assert_eq!(f.tab(), Some(f.tool));
+    assert!(!f.hidden());
+    assert!(trailing_hidden(&f));
+    assert_eq!(f.cx.world().text(f.row), Some("会话标题"));
+
+    assert_eq!(f.tab(), Some(f.after));
+    assert!(f.hidden());
+    assert!(!trailing_hidden(&f));
+    assert_eq!(f.cx.world().text(f.row), Some("会话标题"));
+    assert_eq!(f.trailing(), Some(trailing_id));
+
+    f.hover(Some(f.row));
+    assert!(!f.hidden());
+    assert!(trailing_hidden(&f));
+    assert_eq!(f.cx.world().text(f.row), Some("会话标题"));
+    assert_eq!(f.trailing(), Some(f.tool));
+
+    f.hover(None);
+    assert!(f.hidden());
+    assert!(!trailing_hidden(&f));
+    assert_eq!(f.cx.world().text(f.row), Some("会话标题"));
+    assert_eq!(f.trailing(), Some(trailing_id));
 }

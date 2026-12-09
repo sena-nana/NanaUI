@@ -644,6 +644,21 @@ impl SidebarRow {
             mutations.set_style(tools, style);
         }
     }
+
+    fn project_trailing_visibility(&self, world: &UiWorld, mutations: &mut MutationQueue) {
+        let Some(trailing) = self.slots.trailing else {
+            return;
+        };
+        if self.tools.is_none() || self.tools == Some(trailing) || world.node(trailing).is_none() {
+            return;
+        }
+        let hide = self.visible_tools().is_some();
+        let mut style = world.node_style(trailing).cloned().unwrap_or_default();
+        if style.layout.hidden != hide {
+            Arc::make_mut(&mut style.layout).hidden = hide;
+            mutations.set_style(trailing, style);
+        }
+    }
 }
 
 /// A view builds a row's tools before the row, so their node joins the world
@@ -703,11 +718,16 @@ impl ComponentView for SidebarRow {
             item.keep_tools = self.keep_tools;
             item.tools_presence = self.tools_presence;
         } else {
-            item.ignored_trailing_tool = self.tools;
+            item.ignored_trailing_tool = if self.visible_tools().is_some() {
+                self.slots.trailing
+            } else {
+                self.tools
+            };
         }
         item.style = self.effective_style();
         item.project(id, world, mutations);
         self.project_tools_layout(world, mutations);
+        self.project_trailing_visibility(world, mutations);
     }
 }
 
@@ -2415,6 +2435,280 @@ mod tests {
                 .layout
                 .hidden
         );
+    }
+
+    #[test]
+    fn row_tools_replace_trailing_slot_on_hover_without_erasing_label() {
+        let mut context = AppContext::new();
+        let leading = context
+            .create_component(document(), SidebarRowIcon::new(Icon::File))
+            .unwrap();
+        let trailing = context
+            .create_component(document(), Text::new("5d"))
+            .unwrap();
+        let tools = context
+            .create_component(
+                document(),
+                IconButton::new(Icon::More, "会话操作").size(ControlSize::Small),
+            )
+            .unwrap();
+        let row = context
+            .create_component(
+                document(),
+                SidebarRow::new("会话标题")
+                    .slots(ListItemSlots {
+                        leading: Some(leading.stable_id()),
+                        content: None,
+                        trailing: Some(trailing.stable_id()),
+                    })
+                    .tools(tools.stable_id()),
+            )
+            .unwrap();
+        context.append_child(row, leading).unwrap();
+        context.append_child(row, trailing).unwrap();
+        context.append_child(row, tools).unwrap();
+
+        assert_eq!(context.world().text(row.stable_id()), Some("会话标题"));
+        assert_eq!(
+            context
+                .world()
+                .widget_visual_as::<crate::ListItemVisual>(row.stable_id()),
+            Some(&crate::ListItemVisual {
+                leading: Some(leading.stable_id()),
+                content: None,
+                trailing: Some(trailing.stable_id()),
+                note: None,
+                detail: None,
+            })
+        );
+        assert!(
+            !context
+                .world()
+                .node_style(trailing.stable_id())
+                .unwrap()
+                .layout
+                .hidden
+        );
+        assert!(
+            context
+                .world()
+                .node_style(tools.stable_id())
+                .unwrap()
+                .layout
+                .hidden
+        );
+
+        context
+            .layout_document(document(), crate::LayoutViewport::new(220.0, 80.0))
+            .unwrap();
+        let row_box = context
+            .world()
+            .canonical_layout_box(row.stable_id())
+            .unwrap();
+        let trailing_box = context
+            .world()
+            .canonical_layout_box(trailing.stable_id())
+            .unwrap();
+        let label_box = context
+            .world()
+            .widget_paint(row.stable_id())
+            .and_then(|paint| paint.node_text_bounds)
+            .expect("row should keep a label content box at rest");
+        assert!(
+            label_box.width > 48.0,
+            "trailing slot must not collapse the row label at rest, got {}",
+            label_box.width
+        );
+        assert!(
+            trailing_box.x > row_box.x + row_box.width * 0.5,
+            "trailing slot should stay right-aligned at rest: trailing={trailing_box:?} row={row_box:?}"
+        );
+        assert!(label_box.x + label_box.width <= trailing_box.x + 0.5);
+
+        context
+            .set_pointer_hover(document(), 1, Some(row.stable_id()))
+            .unwrap();
+        context
+            .layout_document(document(), crate::LayoutViewport::new(220.0, 80.0))
+            .unwrap();
+        assert_eq!(context.world().text(row.stable_id()), Some("会话标题"));
+        assert_eq!(
+            context
+                .world()
+                .widget_visual_as::<crate::ListItemVisual>(row.stable_id()),
+            Some(&crate::ListItemVisual {
+                leading: Some(leading.stable_id()),
+                content: None,
+                trailing: Some(tools.stable_id()),
+                note: None,
+                detail: None,
+            })
+        );
+        assert!(
+            context
+                .world()
+                .node_style(trailing.stable_id())
+                .unwrap()
+                .layout
+                .hidden
+        );
+        assert!(
+            !context
+                .world()
+                .node_style(tools.stable_id())
+                .unwrap()
+                .layout
+                .hidden
+        );
+        assert_eq!(
+            context
+                .world()
+                .node_style(row.stable_id())
+                .unwrap()
+                .layout
+                .justify_content,
+            JustifySpec::SpaceBetween
+        );
+        let row_box = context
+            .world()
+            .canonical_layout_box(row.stable_id())
+            .unwrap();
+        let tools_box = context
+            .world()
+            .canonical_layout_box(tools.stable_id())
+            .unwrap();
+        let label_box = context
+            .world()
+            .widget_paint(row.stable_id())
+            .and_then(|paint| paint.node_text_bounds)
+            .expect("row should keep a label content box on hover");
+        assert!(
+            tools_box.x > row_box.x + row_box.width * 0.5,
+            "tools should stay right-aligned on hover: tools={tools_box:?} row={row_box:?}"
+        );
+        assert!(tools_box.x + tools_box.width <= row_box.x + row_box.width + 0.5);
+        assert!(
+            label_box.width > 48.0,
+            "tools must not collapse the row label on hover, got {}",
+            label_box.width
+        );
+        assert!(label_box.x + label_box.width <= tools_box.x + 0.5);
+
+        context.set_pointer_hover(document(), 1, None).unwrap();
+        context
+            .layout_document(document(), crate::LayoutViewport::new(220.0, 80.0))
+            .unwrap();
+        assert_eq!(context.world().text(row.stable_id()), Some("会话标题"));
+        assert_eq!(
+            context
+                .world()
+                .widget_visual_as::<crate::ListItemVisual>(row.stable_id()),
+            Some(&crate::ListItemVisual {
+                leading: Some(leading.stable_id()),
+                content: None,
+                trailing: Some(trailing.stable_id()),
+                note: None,
+                detail: None,
+            })
+        );
+        assert!(
+            !context
+                .world()
+                .node_style(trailing.stable_id())
+                .unwrap()
+                .layout
+                .hidden
+        );
+        assert!(
+            context
+                .world()
+                .node_style(tools.stable_id())
+                .unwrap()
+                .layout
+                .hidden
+        );
+    }
+
+    #[test]
+    fn reserved_row_tools_replace_trailing_slot_at_rest() {
+        let mut context = AppContext::new();
+        let leading = context
+            .create_component(document(), SidebarRowIcon::new(Icon::File))
+            .unwrap();
+        let trailing = context
+            .create_component(document(), Text::new("5d"))
+            .unwrap();
+        let tools = context
+            .create_component(
+                document(),
+                IconButton::new(Icon::More, "会话操作").size(ControlSize::Small),
+            )
+            .unwrap();
+        let row = context
+            .create_component(
+                document(),
+                SidebarRow::new("会话标题")
+                    .slots(ListItemSlots {
+                        leading: Some(leading.stable_id()),
+                        content: None,
+                        trailing: Some(trailing.stable_id()),
+                    })
+                    .tools(tools.stable_id())
+                    .tools_rest(RowToolsRest::Reserve),
+            )
+            .unwrap();
+        context.append_child(row, leading).unwrap();
+        context.append_child(row, trailing).unwrap();
+        context.append_child(row, tools).unwrap();
+
+        assert_eq!(context.world().text(row.stable_id()), Some("会话标题"));
+        assert_eq!(
+            context
+                .world()
+                .widget_visual_as::<crate::ListItemVisual>(row.stable_id()),
+            Some(&crate::ListItemVisual {
+                leading: Some(leading.stable_id()),
+                content: None,
+                trailing: Some(tools.stable_id()),
+                note: None,
+                detail: None,
+            })
+        );
+        assert!(
+            context
+                .world()
+                .node_style(trailing.stable_id())
+                .unwrap()
+                .layout
+                .hidden
+        );
+        let tools_layout = &context
+            .world()
+            .node_style(tools.stable_id())
+            .unwrap()
+            .layout;
+        assert!(!tools_layout.hidden);
+        assert_eq!(tools_layout.opacity, Some(0.0));
+
+        context
+            .set_pointer_hover(document(), 1, Some(row.stable_id()))
+            .unwrap();
+        assert_eq!(context.world().text(row.stable_id()), Some("会话标题"));
+        assert!(
+            context
+                .world()
+                .node_style(trailing.stable_id())
+                .unwrap()
+                .layout
+                .hidden
+        );
+        let tools_layout = &context
+            .world()
+            .node_style(tools.stable_id())
+            .unwrap()
+            .layout;
+        assert!(!tools_layout.hidden);
+        assert_eq!(tools_layout.opacity, None);
     }
 
     #[test]
