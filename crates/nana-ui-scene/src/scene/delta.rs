@@ -212,6 +212,16 @@ impl UiScene {
     /// Apply Runtime's dirty extraction and tombstone stream atomically.
     /// Updating or removing nodes refreshes [`Self::instance_id`]; an empty
     /// no-op keeps the current instance.
+    ///
+    /// The opacity a record's primitives bake from the records above it
+    /// (one of nothing leaves it no primitive) is asked again when one of
+    /// those records says another thing, not when the record is hung from
+    /// another parent. A caller that gives a record another
+    /// parent sends it and everything under it extracted again, as the
+    /// Runtime does (it marks the whole subtree on such an insert). A
+    /// record under it that is left out, or sent as it was but for where
+    /// it stands, keeps the paint it had under the old parent; a debug
+    /// build catches the second where the record owned none.
     pub fn apply_delta(
         &mut self,
         extracted: impl IntoIterator<Item = ExtractedNode>,
