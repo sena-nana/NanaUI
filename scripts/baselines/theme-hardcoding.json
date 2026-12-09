@@ -2,25 +2,25 @@
   "schema_version": 1,
   "issue": 101,
   "root": "crates/nana-ui-runtime/src",
-  "components_scanned": 169,
+  "components_scanned": 171,
   "totals": {
-    "color_role": 169,
+    "color_role": 159,
     "color_literal": 0,
     "design_number": 25,
     "motion": 0,
     "elevation": 0
   },
   "shared_totals": {
-    "color_role": 451,
+    "color_role": 459,
     "color_literal": 0,
-    "design_number": 73,
+    "design_number": 79,
     "motion": 31,
     "elevation": 0
   },
-  "token_reads": 1578,
+  "token_reads": 1640,
   "local_values": 25,
-  "shared_local_values": 104,
-  "module_constants": 79,
+  "shared_local_values": 110,
+  "module_constants": 82,
   "static_type_scale": 0,
   "components": [
     {
@@ -80,7 +80,7 @@
         "motion": 0,
         "elevation": 0
       },
-      "token_reads": 10,
+      "token_reads": 12,
       "roles": [
         "OnMedia",
         "Text",
@@ -279,6 +279,7 @@
       "token_reads": 8,
       "roles": [],
       "states": [
+        "disabled",
         "focused",
         "hovered",
         "pressed"
@@ -353,7 +354,7 @@
         "motion": 0,
         "elevation": 0
       },
-      "token_reads": 4,
+      "token_reads": 5,
       "roles": [
         "Border",
         "BorderSoft",
@@ -423,11 +424,11 @@
       "counts": {
         "color_role": 10,
         "color_literal": 0,
-        "design_number": 1,
+        "design_number": 0,
         "motion": 0,
         "elevation": 0
       },
-      "token_reads": 11,
+      "token_reads": 12,
       "roles": [
         "Active",
         "BorderSoft",
@@ -444,24 +445,20 @@
         "hovered",
         "pressed"
       ],
-      "local_values": 1
+      "local_values": 0
     },
     {
       "component": "ColorField",
       "file": "crates/nana-ui-runtime/src/color_field.rs",
       "counts": {
-        "color_role": 3,
+        "color_role": 0,
         "color_literal": 0,
         "design_number": 0,
         "motion": 0,
         "elevation": 0
       },
-      "token_reads": 4,
-      "roles": [
-        "Danger",
-        "FocusBorder",
-        "Subtle"
-      ],
+      "token_reads": 5,
+      "roles": [],
       "states": [],
       "local_values": 0
     },
@@ -691,6 +688,21 @@
       "local_values": 0
     },
     {
+      "component": "DockHeader",
+      "file": "crates/nana-ui-runtime/src/dock/component.rs",
+      "counts": {
+        "color_role": 0,
+        "color_literal": 0,
+        "design_number": 0,
+        "motion": 0,
+        "elevation": 0
+      },
+      "token_reads": 0,
+      "roles": [],
+      "states": [],
+      "local_values": 0
+    },
+    {
       "component": "DockItemFrame",
       "file": "crates/nana-ui-runtime/src/dock/component.rs",
       "counts": {
@@ -794,7 +806,7 @@
         "motion": 0,
         "elevation": 0
       },
-      "token_reads": 4,
+      "token_reads": 5,
       "roles": [],
       "states": [
         "disabled",
@@ -907,7 +919,7 @@
         "motion": 0,
         "elevation": 0
       },
-      "token_reads": 2,
+      "token_reads": 3,
       "roles": [],
       "states": [],
       "local_values": 1
@@ -1046,6 +1058,21 @@
       "local_values": 0
     },
     {
+      "component": "HostSurface",
+      "file": "crates/nana-ui-runtime/src/host_surface.rs",
+      "counts": {
+        "color_role": 0,
+        "color_literal": 0,
+        "design_number": 0,
+        "motion": 0,
+        "elevation": 0
+      },
+      "token_reads": 0,
+      "roles": [],
+      "states": [],
+      "local_values": 0
+    },
+    {
       "component": "HostedTextarea",
       "file": "crates/nana-ui-runtime/src/view_components/controls/text_area.rs",
       "counts": {
@@ -1066,7 +1093,7 @@
       "counts": {
         "color_role": 6,
         "color_literal": 0,
-        "design_number": 2,
+        "design_number": 3,
         "motion": 0,
         "elevation": 0
       },
@@ -1082,7 +1109,7 @@
         "hovered",
         "pressed"
       ],
-      "local_values": 2
+      "local_values": 3
     },
     {
       "component": "IconButton",
@@ -1094,7 +1121,7 @@
         "motion": 0,
         "elevation": 0
       },
-      "token_reads": 9,
+      "token_reads": 10,
       "roles": [
         "AccentOnSoft",
         "AccentSoft",
@@ -1274,7 +1301,7 @@
         "motion": 0,
         "elevation": 0
       },
-      "token_reads": 2,
+      "token_reads": 9,
       "roles": [
         "Muted",
         "Text"
@@ -1586,14 +1613,16 @@
       "component": "Panel",
       "file": "crates/nana-ui-runtime/src/panel.rs",
       "counts": {
-        "color_role": 0,
+        "color_role": 1,
         "color_literal": 0,
         "design_number": 0,
         "motion": 0,
         "elevation": 0
       },
-      "token_reads": 0,
-      "roles": [],
+      "token_reads": 2,
+      "roles": [
+        "BorderSoft"
+      ],
       "states": [],
       "local_values": 0
     },
@@ -1607,7 +1636,7 @@
         "motion": 0,
         "elevation": 0
       },
-      "token_reads": 3,
+      "token_reads": 5,
       "roles": [
         "Danger"
       ],
@@ -1737,7 +1766,7 @@
         "motion": 0,
         "elevation": 0
       },
-      "token_reads": 1,
+      "token_reads": 4,
       "roles": [],
       "states": [],
       "local_values": 0
@@ -1797,11 +1826,13 @@
         "motion": 0,
         "elevation": 0
       },
-      "token_reads": 4,
+      "token_reads": 5,
       "roles": [
         "Hover"
       ],
-      "states": [],
+      "states": [
+        "focused"
+      ],
       "local_values": 1
     },
     {
@@ -1848,7 +1879,7 @@
         "motion": 0,
         "elevation": 0
       },
-      "token_reads": 9,
+      "token_reads": 11,
       "roles": [],
       "states": [
         "disabled",
@@ -1886,7 +1917,7 @@
         "motion": 0,
         "elevation": 0
       },
-      "token_reads": 0,
+      "token_reads": 3,
       "roles": [],
       "states": [],
       "local_values": 0
@@ -2306,18 +2337,14 @@
       "component": "SizeField",
       "file": "crates/nana-ui-runtime/src/size_field.rs",
       "counts": {
-        "color_role": 3,
+        "color_role": 0,
         "color_literal": 0,
         "design_number": 0,
         "motion": 0,
         "elevation": 0
       },
-      "token_reads": 2,
-      "roles": [
-        "Danger",
-        "FocusBorder",
-        "Subtle"
-      ],
+      "token_reads": 3,
+      "roles": [],
       "states": [],
       "local_values": 0
     },
@@ -2439,14 +2466,14 @@
       "counts": {
         "color_role": 0,
         "color_literal": 0,
-        "design_number": 2,
+        "design_number": 1,
         "motion": 0,
         "elevation": 0
       },
-      "token_reads": 14,
+      "token_reads": 15,
       "roles": [],
       "states": [],
-      "local_values": 2
+      "local_values": 1
     },
     {
       "component": "StatusBar",
@@ -2598,14 +2625,19 @@
       "counts": {
         "color_role": 0,
         "color_literal": 0,
-        "design_number": 0,
+        "design_number": 1,
         "motion": 0,
         "elevation": 0
       },
       "token_reads": 7,
       "roles": [],
-      "states": [],
-      "local_values": 0
+      "states": [
+        "disabled",
+        "focused",
+        "hovered",
+        "pressed"
+      ],
+      "local_values": 1
     },
     {
       "component": "TextInput",
@@ -2835,17 +2867,15 @@
       "component": "XYPad",
       "file": "crates/nana-ui-runtime/src/xy_pad.rs",
       "counts": {
-        "color_role": 7,
+        "color_role": 2,
         "color_literal": 0,
         "design_number": 0,
         "motion": 0,
         "elevation": 0
       },
-      "token_reads": 3,
+      "token_reads": 4,
       "roles": [
         "Border",
-        "BorderStrong",
-        "Danger",
         "Subtle"
       ],
       "states": [
@@ -2891,6 +2921,22 @@
       ]
     },
     {
+      "file": "crates/nana-ui-runtime/src/markdown_drawing.rs",
+      "counts": {
+        "color_role": 2,
+        "color_literal": 0,
+        "design_number": 7,
+        "motion": 0,
+        "elevation": 0
+      },
+      "local_values": 7,
+      "token_reads": 5,
+      "roles": [
+        "BorderSoft",
+        "Muted"
+      ]
+    },
+    {
       "file": "crates/nana-ui-runtime/src/view_components/controls/toggle.rs",
       "counts": {
         "color_role": 33,
@@ -2932,6 +2978,26 @@
         "BorderSoft",
         "Subtle",
         "Surface"
+      ]
+    },
+    {
+      "file": "crates/nana-ui-runtime/src/popover.rs",
+      "counts": {
+        "color_role": 7,
+        "color_literal": 0,
+        "design_number": 4,
+        "motion": 0,
+        "elevation": 0
+      },
+      "local_values": 4,
+      "token_reads": 55,
+      "roles": [
+        "Active",
+        "BorderSoft",
+        "Hover",
+        "Muted",
+        "Subtle",
+        "Text"
       ]
     },
     {
@@ -3027,25 +3093,6 @@
       "roles": []
     },
     {
-      "file": "crates/nana-ui-runtime/src/popover.rs",
-      "counts": {
-        "color_role": 6,
-        "color_literal": 0,
-        "design_number": 3,
-        "motion": 0,
-        "elevation": 0
-      },
-      "local_values": 3,
-      "token_reads": 53,
-      "roles": [
-        "Active",
-        "BorderSoft",
-        "Hover",
-        "Subtle",
-        "Text"
-      ]
-    },
-    {
       "file": "crates/nana-ui-runtime/src/rich_text.rs",
       "counts": {
         "color_role": 5,
@@ -3055,7 +3102,7 @@
         "elevation": 0
       },
       "local_values": 3,
-      "token_reads": 17,
+      "token_reads": 18,
       "roles": [
         "Accent",
         "AccentStrong",
@@ -3096,7 +3143,7 @@
     {
       "file": "crates/nana-ui-runtime/src/components.rs",
       "counts": {
-        "color_role": 7,
+        "color_role": 8,
         "color_literal": 0,
         "design_number": 2,
         "motion": 0,
@@ -3106,6 +3153,7 @@
       "token_reads": 7,
       "roles": [
         "Background",
+        "BorderStrong",
         "FocusBorder",
         "FocusSurface",
         "FocusText",
@@ -3162,19 +3210,6 @@
       },
       "local_values": 2,
       "token_reads": 3,
-      "roles": []
-    },
-    {
-      "file": "crates/nana-ui-runtime/src/markdown_drawing.rs",
-      "counts": {
-        "color_role": 0,
-        "color_literal": 0,
-        "design_number": 2,
-        "motion": 0,
-        "elevation": 0
-      },
-      "local_values": 2,
-      "token_reads": 4,
       "roles": []
     },
     {
@@ -3312,26 +3347,6 @@
       ]
     },
     {
-      "file": "crates/nana-ui-runtime/src/view/search_input.rs",
-      "counts": {
-        "color_role": 7,
-        "color_literal": 0,
-        "design_number": 1,
-        "motion": 0,
-        "elevation": 0
-      },
-      "local_values": 1,
-      "token_reads": 6,
-      "roles": [
-        "Border",
-        "BorderStrong",
-        "Faint",
-        "FocusBorder",
-        "Muted",
-        "Subtle"
-      ]
-    },
-    {
       "file": "crates/nana-ui-runtime/src/color_field.rs",
       "counts": {
         "color_role": 6,
@@ -3341,12 +3356,30 @@
         "elevation": 0
       },
       "local_values": 1,
-      "token_reads": 6,
+      "token_reads": 7,
       "roles": [
         "Background",
         "Border",
         "BorderStrong",
         "Faint"
+      ]
+    },
+    {
+      "file": "crates/nana-ui-runtime/src/view/search_input.rs",
+      "counts": {
+        "color_role": 5,
+        "color_literal": 0,
+        "design_number": 1,
+        "motion": 0,
+        "elevation": 0
+      },
+      "local_values": 1,
+      "token_reads": 7,
+      "roles": [
+        "Border",
+        "Faint",
+        "Muted",
+        "Subtle"
       ]
     },
     {
@@ -3649,7 +3682,7 @@
         "elevation": 0
       },
       "local_values": 0,
-      "token_reads": 52,
+      "token_reads": 54,
       "roles": [
         "Accent",
         "Background",
@@ -3707,6 +3740,29 @@
       ]
     },
     {
+      "file": "crates/nana-ui-runtime/src/dock/component.rs",
+      "counts": {
+        "color_role": 12,
+        "color_literal": 0,
+        "design_number": 0,
+        "motion": 0,
+        "elevation": 0
+      },
+      "local_values": 0,
+      "token_reads": 18,
+      "roles": [
+        "AccentSoft",
+        "BorderSoft",
+        "BorderStrong",
+        "Header",
+        "Hover",
+        "Muted",
+        "Raised",
+        "Surface",
+        "Text"
+      ]
+    },
+    {
       "file": "crates/nana-ui-runtime/src/presentation.rs",
       "counts": {
         "color_role": 12,
@@ -3760,7 +3816,7 @@
         "elevation": 0
       },
       "local_values": 0,
-      "token_reads": 17,
+      "token_reads": 14,
       "roles": [
         "Accent",
         "Active",
@@ -3823,7 +3879,7 @@
         "elevation": 0
       },
       "local_values": 0,
-      "token_reads": 40,
+      "token_reads": 41,
       "roles": [
         "Background",
         "Border",
@@ -3850,26 +3906,6 @@
         "Muted",
         "Text",
         "Warning"
-      ]
-    },
-    {
-      "file": "crates/nana-ui-runtime/src/dock/component.rs",
-      "counts": {
-        "color_role": 7,
-        "color_literal": 0,
-        "design_number": 0,
-        "motion": 0,
-        "elevation": 0
-      },
-      "local_values": 0,
-      "token_reads": 6,
-      "roles": [
-        "AccentSoft",
-        "BorderStrong",
-        "Hover",
-        "Muted",
-        "Surface",
-        "Text"
       ]
     },
     {
@@ -3918,7 +3954,7 @@
         "elevation": 0
       },
       "local_values": 0,
-      "token_reads": 13,
+      "token_reads": 19,
       "roles": [
         "Danger",
         "Muted",
@@ -4013,6 +4049,23 @@
       ]
     },
     {
+      "file": "crates/nana-ui-runtime/src/settings/page.rs",
+      "counts": {
+        "color_role": 4,
+        "color_literal": 0,
+        "design_number": 0,
+        "motion": 0,
+        "elevation": 0
+      },
+      "local_values": 0,
+      "token_reads": 16,
+      "roles": [
+        "Background",
+        "Muted",
+        "Text"
+      ]
+    },
+    {
       "file": "crates/nana-ui-runtime/src/spotlight.rs",
       "counts": {
         "color_role": 4,
@@ -4040,7 +4093,7 @@
         "elevation": 0
       },
       "local_values": 0,
-      "token_reads": 2,
+      "token_reads": 4,
       "roles": [
         "Background",
         "BorderStrong",
@@ -4129,22 +4182,6 @@
       "roles": [
         "Muted",
         "Surface"
-      ]
-    },
-    {
-      "file": "crates/nana-ui-runtime/src/settings/page.rs",
-      "counts": {
-        "color_role": 3,
-        "color_literal": 0,
-        "design_number": 0,
-        "motion": 0,
-        "elevation": 0
-      },
-      "local_values": 0,
-      "token_reads": 11,
-      "roles": [
-        "Background",
-        "Text"
       ]
     },
     {
@@ -4504,6 +4541,42 @@
       "count": 6
     },
     {
+      "file": "crates/nana-ui-runtime/src/rich_text.rs",
+      "constants": [
+        {
+          "name": "BLOCK_GAP",
+          "type": "f32",
+          "value": 9.0
+        },
+        {
+          "name": "CODE_HEADER_HEIGHT",
+          "type": "f32",
+          "value": 28.0
+        },
+        {
+          "name": "CODE_ACTION_BTN_WIDTH",
+          "type": "f32",
+          "value": 44.0
+        },
+        {
+          "name": "CODE_ACTION_BTN_HEIGHT",
+          "type": "f32",
+          "value": 20.0
+        },
+        {
+          "name": "ALERT_BAR_WIDTH",
+          "type": "f32",
+          "value": 3.0
+        },
+        {
+          "name": "DIAGRAM_CLICK_SLOP",
+          "type": "f32",
+          "value": 4.0
+        }
+      ],
+      "count": 6
+    },
+    {
       "file": "crates/nana-ui-runtime/src/graph_canvas.rs",
       "constants": [
         {
@@ -4598,27 +4671,6 @@
           "name": "MENU_MIN_WIDTH",
           "type": "f32",
           "value": 120.0
-        }
-      ],
-      "count": 3
-    },
-    {
-      "file": "crates/nana-ui-runtime/src/rich_text.rs",
-      "constants": [
-        {
-          "name": "BLOCK_GAP",
-          "type": "f32",
-          "value": 9.0
-        },
-        {
-          "name": "ALERT_BAR_WIDTH",
-          "type": "f32",
-          "value": 3.0
-        },
-        {
-          "name": "DIAGRAM_CLICK_SLOP",
-          "type": "f32",
-          "value": 4.0
         }
       ],
       "count": 3

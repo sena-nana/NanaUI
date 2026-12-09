@@ -178,6 +178,27 @@ addition reviewed:
   scanned 168 → 169, token reads 1530 → 1578); roles read the theme and are
   not what the gate counts against.
 
+## 2026-12-09 re-record (merge laughing-gates-ui5vyh and recent main changes)
+
+Merges `origin/claude/laughing-gates-ui5vyh` (component defaults writing theme
+expressions beside default-theme pixels) and catches up the baseline for changes
+that landed on `main` after `28661985c` (`760f04b22`, `ac9f4bace`, `68d008414`):
+
+- Component `design_number`: 25 → 25 (net 0: `Chip` 1 → 0 and `StatusBadge`
+  2 → 1 moved from `999.0` to `FULL_RADIUS` with `ThemeToken::Radius(RadiusTier::Full)`
+  in `origin/claude/laughing-gates-ui5vyh`; `HoverCard` 2 → 3 and `TextArea`
+  0 → 1 came from `ac9f4bace`/`68d008414` already on `main`).
+- Shared `design_number`: 73 → 79 (+5 in `markdown_drawing.rs` from
+  `ac9f4bace`/`68d008414`, +1 `viewport_inset: 0.0` in `popover.rs` from
+  `760f04b22`).
+- Module constants: 79 → 82 (+3 in `rich_text.rs`: `CODE_HEADER_HEIGHT`,
+  `CODE_ACTION_BTN_WIDTH`, `CODE_ACTION_BTN_HEIGHT`, from `ac9f4bace`/`68d008414`).
+- Components scanned: 169 → 171 (`DockHeader`, `HostSurface` already on `main`);
+  `token_reads`: 1578 → 1640 (theme expressions added across `AppTitleBar`,
+  `Card`, `Chip`, `Dropdown`, `FormField`, `LabeledValue`, `PathField`,
+  `ReorderList`, `SegmentedOption`, `StatusBadge`, `form_surfaces.rs`,
+  `popover.rs`, `select.rs`, `view/marks.rs`, and `workspace.rs`).
+
 # Dist size baseline
 
 `dist-size.json` records the byte size of each `[profile.dist]` artifact per
