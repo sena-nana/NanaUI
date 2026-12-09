@@ -2051,7 +2051,7 @@ fn a_fading_scroller_comes_to_present(
             MotionTrackId::new(1).unwrap(),
             MotionTargetId::new(3).unwrap(),
             property,
-            from.clone(),
+            from,
             to,
             MotionTiming::new(
                 Duration::ZERO,
