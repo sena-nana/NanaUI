@@ -493,6 +493,14 @@ impl<P: RuntimeProgram> HeadlessRuntime<P> {
         self.windows.iter().map(|(id, state)| (*id, &state.window))
     }
 
+    /// The cursor window `id` would show: what input routing last asked of
+    /// its host services (a node's CSS or custom cursor, a resize handle's,
+    /// a text beam). `None` before any input reached the window.
+    pub fn cursor(&self, id: WindowId) -> Option<nana_ui_platform::CursorIcon> {
+        let input = self.windows.get(&id)?.input.as_ref()?;
+        Some(input.services().cursor())
+    }
+
     /// The open window whose descriptor carried `tag`.
     pub fn window_by_tag(&self, tag: &str) -> Option<WindowId> {
         self.windows
@@ -709,6 +717,9 @@ impl<P: RuntimeProgram> HeadlessRuntime<P> {
                 return (None, None, did_queued);
             }
         };
+        // As a native host does after a frame: a cursor or caret that changed
+        // under a resting pointer reaches the window without another event.
+        self.refresh_input_effects(id);
         let mut update = self.program.window_frame_presented(id, &context);
         let bound = self.bind_after_present.remove(&id);
         if bound {
@@ -1089,6 +1100,27 @@ impl<P: RuntimeProgram> HeadlessRuntime<P> {
             context.set_eyedropper_supported(self.color_sampler.is_supported());
             context.set_high_contrast(options.high_contrast);
         });
+    }
+
+    /// Re-derive `id`'s cursor and text-input state from the frame just laid
+    /// out. Nothing to do before input first reached the window.
+    fn refresh_input_effects(&mut self, id: WindowId) {
+        let Some(mut input) = self
+            .windows
+            .get_mut(&id)
+            .and_then(|state| state.input.take())
+        else {
+            return;
+        };
+        let source = InputSourceId(id.0);
+        let _ = self.program.write_document(id, |document| {
+            document
+                .context_mut()
+                .refresh_input_effects(source, input.services_mut());
+        });
+        if let Some(state) = self.windows.get_mut(&id) {
+            state.input = Some(input);
+        }
     }
 
     fn bound_input(&mut self, id: WindowId) -> Result<HeadlessInput, FrameworkError> {
