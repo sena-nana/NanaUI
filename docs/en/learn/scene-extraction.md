@@ -80,7 +80,7 @@ Custom vector paths that an application records through the `Painter` API (`Pain
 `UiScene::apply_delta(extracted, removals) -> SceneDelta` (`crates/nana-ui-scene/src/scene.rs:1672`) handles changes in three tiers by their nature:
 
 1. **Pure scroll translation fast path**: when a node changes only its `scroll_offset` and the transform is not projective, the subtree's existing primitives are translated linearly (`scroll_translations`), with no primitive rebuild and no re-sorting.
-2. **Single-node in-place update**: ordinary paint attribute changes update `delta.paint`; box position changes update `transforms`; clip changes update `clips`.
+2. **Single-node in-place update**: a change of ordinary paint attributes, of the box's position or of its clip rebuilds only that node's own primitives. The returned `SceneDelta` does not list these changes node by node: it reports the nodes that are new (`added`), whether the paint order changed (`order_changed`) and the rebuild counts (`stats`).
 3. **Re-sorting and subtree rebuild**: when `paint_order_facts` (`z_index` or the stacking group flag) change, `stacking_changed` triggers a re-sort. When the inherited opacity of a non-isolated ancestor changes, `subtree_rebuild` is triggered. Any structural or frame plan change clears the `frame_plan` and `visibility` caches and advances the monotonically increasing `UiScene.instance`. In debug builds, `audit_retained_projection()` (`:1950`) also recomputes small trees from scratch and compares the result with the incremental one, catching any missed incremental invalidation automatically.
 
 ### 5. `FramePlan` and `RenderGraph` compilation

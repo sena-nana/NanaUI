@@ -222,8 +222,7 @@ impl Did {
 const PROJECTED_AGAIN: C = C::OWN_PROJECTION
     .or(C::HANDED)
     .or(C::HANDS_DOWN)
-    .or(C::HANDS_DOWN_TRANSFORM)
-    .or(C::CLIP);
+    .or(C::HANDS_DOWN_TRANSFORM);
 
 #[test]
 fn a_fixed_box_given_another_parent_hangs_from_the_same_clip_chain() {
@@ -244,11 +243,10 @@ fn a_fixed_box_given_another_parent_hangs_from_the_same_clip_chain() {
     );
     did.is(
         4,
-        C::PLACEMENT | C::OWN_PROJECTION | C::CLIP | C::HIERARCHY | C::STICKY_BINDING | C::CONTENT,
+        C::PLACEMENT | C::OWN_PROJECTION | C::HIERARCHY | C::STICKY_BINDING | C::CONTENT,
         None,
         fates(Dropped, Dropped, Dropped, Dropped),
     );
-    assert!(did.delta.clips.contains(&id(4)));
 }
 
 #[test]
@@ -362,7 +360,7 @@ fn what_a_box_holds_is_handed_another_radius() {
     // was handed before.
     did.is(
         3,
-        C::HANDED | C::HANDS_DOWN | C::CLIP | C::CONTENT,
+        C::HANDED | C::HANDS_DOWN | C::CONTENT,
         Some(C::REBUILT),
         fates(Dropped, Kept, Patched, Dropped),
     );
@@ -386,13 +384,7 @@ fn a_scroller_given_an_edge_fade_opens_a_group() {
     );
     did.is(
         3,
-        C::HANDED
-            | C::HANDS_DOWN
-            | C::CLIP
-            | C::STACKING
-            | C::GROUP_CANDIDACY
-            | C::GROUP_STYLE
-            | C::CONTENT,
+        C::HANDED | C::HANDS_DOWN | C::STACKING | C::GROUP_CANDIDACY | C::GROUP_STYLE | C::CONTENT,
         Some(C::REBUILT),
         fates(Dropped, Dropped, Dropped, Dropped),
     );
@@ -418,7 +410,7 @@ fn a_box_that_holds_nothing_and_starts_to_clip_is_in_the_tables_again() {
     let did = edit(&mut scene, [leaf(OverflowSpec::Hidden)], []);
     did.is(
         4,
-        C::HANDED | C::CLIP | C::CLIP_PRESENCE | C::STICKY_BINDING | C::CONTENT,
+        C::HANDED | C::CLIP_PRESENCE | C::STICKY_BINDING | C::CONTENT,
         Some(C::REBUILT),
         fates(Dropped, Kept, Patched, Dropped),
     );
@@ -440,7 +432,7 @@ fn a_translucent_box_that_holds_nothing_and_is_given_another_radius_is_in_the_ta
     let did = edit(&mut scene, [leaf(9.0)], []);
     did.is(
         4,
-        C::HANDED | C::CLIP | C::GROUP_STYLE | C::CONTENT,
+        C::HANDED | C::GROUP_STYLE | C::CONTENT,
         Some(C::REBUILT),
         fates(Dropped, Kept, Patched, Dropped),
     );
@@ -492,7 +484,7 @@ fn a_painted_box_that_holds_nothing_and_is_given_a_clip_path_is_in_the_tables_ag
         let did = edit(&mut scene, [leaf(clip)], []);
         did.is(
             4,
-            C::HANDED | C::CLIP | C::CLIP_PRESENCE | C::CONTENT,
+            C::HANDED | C::CLIP_PRESENCE | C::CONTENT,
             Some(C::REBUILT),
             fates(Dropped, Kept, Patched, Dropped),
         );
@@ -515,7 +507,7 @@ fn a_clipping_box_that_holds_nothing_and_starts_to_scroll_binds_what_sticks_agai
         let did = edit(&mut scene, [leaf(overflow)], []);
         did.is(
             4,
-            C::HANDED | C::CLIP | C::STICKY_BINDING | C::CONTENT,
+            C::HANDED | C::STICKY_BINDING | C::CONTENT,
             Some(C::REBUILT),
             fates(Dropped, Kept, Patched, Dropped),
         );
@@ -538,7 +530,7 @@ fn a_box_that_holds_nothing_and_is_isolated_is_sorted_again() {
         let did = edit(&mut scene, [leaf(isolated)], []);
         did.is(
             4,
-            C::HANDED | C::CLIP | C::STACKING | C::CONTENT,
+            C::HANDED | C::STACKING | C::CONTENT,
             Some(C::REBUILT),
             fates(Dropped, Dropped, Dropped, Dropped),
         );
@@ -657,7 +649,6 @@ fn a_fade_taken_off_as_the_content_grows_is_out_of_the_tables() {
     let mut scene = page(3, scroller(true, 200.0), painted(node(4, Some(3), &[])));
     let regrouped = C::HANDED
         | C::HANDS_DOWN
-        | C::CLIP
         | C::STACKING
         | C::GROUP_CANDIDACY
         | C::GROUP_STYLE
@@ -788,11 +779,10 @@ fn a_box_whose_clip_chain_hangs_from_another_box_hangs_elsewhere() {
         let did = edit(&mut scene, [leaf(clip_parent)], []);
         did.is(
             4,
-            C::OWN_PROJECTION | C::CLIP | C::HIERARCHY | C::CONTENT,
+            C::OWN_PROJECTION | C::HIERARCHY | C::CONTENT,
             Some(C::REBUILT),
             fates(Dropped, Dropped, Dropped, Dropped),
         );
-        assert!(did.delta.clips.contains(&id(4)));
         assert!(did.delta.order_changed);
     }
 }
@@ -858,7 +848,6 @@ fn a_box_that_holds_something_and_is_given_another_parent_hands_another_transfor
             | C::OWN_PROJECTION
             | C::HANDS_DOWN
             | C::HANDS_DOWN_TRANSFORM
-            | C::CLIP
             | C::HIERARCHY
             | C::STICKY_BINDING
             | C::CONTENT,
@@ -901,16 +890,15 @@ fn a_box_whose_record_goes_on_the_page_is_projected_and_cut_again() {
         let did = edit(&mut scene, [leaf(on_page)], []);
         did.is(
             4,
-            C::OWN_PROJECTION | C::CLIP | C::PROJECTED | C::CONTENT,
+            C::OWN_PROJECTION | C::PROJECTED | C::CONTENT,
             None,
             fates(Dropped, Kept, Patched, Dropped),
         );
-        assert!(did.delta.clips.contains(&id(4)));
     }
 }
 
 /// What a box that holds nothing is given when it stands elsewhere.
-const STANDS_ELSEWHERE: C = C::PLACEMENT.or(C::OWN_PROJECTION).or(C::HANDED).or(C::CLIP);
+const STANDS_ELSEWHERE: C = C::PLACEMENT.or(C::OWN_PROJECTION).or(C::HANDED);
 
 #[test]
 fn a_box_that_only_moved_is_built_again_only_for_another_result_or_size() {
@@ -1043,7 +1031,7 @@ fn a_box_a_motion_composes_as_a_group_draws_its_edge_again_for_another_radius() 
     let did = edit(&mut scene, [holder(9.0)], []);
     did.is(
         3,
-        C::HANDED | C::HANDS_DOWN | C::CLIP | C::GROUP_STYLE | C::CONTENT,
+        C::HANDED | C::HANDS_DOWN | C::GROUP_STYLE | C::CONTENT,
         Some(C::REBUILT),
         fates(Dropped, Kept, Patched, Dropped),
     );
@@ -1054,10 +1042,7 @@ fn a_record_the_scene_did_not_hold_is_reported_added_with_what_it_brings() {
     let mut scene = page(2, node(3, Some(1), &[]), painted(node(4, Some(2), &[])));
     // Under the second box: a leaf (6), a box (7) that holds a leaf (8), a
     // leaf that clips (9) and one that is translucent (10).
-    // `CLIP` is among what each is given today; nothing reads the list it
-    // fills for a record that was added (see the bit), and this does not
-    // look at that list.
-    let fresh = C::ADDED | C::PLACEMENT | C::HIERARCHY | C::STICKY_BINDING | C::CLIP | C::CONTENT;
+    let fresh = C::ADDED | C::PLACEMENT | C::HIERARCHY | C::STICKY_BINDING | C::CONTENT;
     let did = edit(
         &mut scene,
         [
@@ -1090,21 +1075,18 @@ fn a_record_the_scene_did_not_hold_is_reported_added_with_what_it_brings() {
     // The box they were put under was held, and is not one of them.
     assert!(!did.of(3).intersects(C::ADDED));
     assert_eq!(did.delta.added, [6, 7, 8, 9, 10].map(id));
-    // Each is somewhere it was not, which the box it was put under is not.
-    assert_eq!(did.delta.transforms, [6, 7, 8, 9, 10].map(id));
     assert_eq!(did.left, fates(Dropped, Dropped, Dropped, Dropped));
 
     // Sent again as it is, one of them is extracted and not added.
     let did = edit(&mut scene, [painted(node(6, Some(3), &[]))], []);
     assert_eq!(did.of(6), C::CONTENT);
     assert!(did.delta.added.is_empty());
-    assert!(did.delta.transforms.is_empty());
 }
 
-/// [`SceneDelta::transforms`] names the records that stand or scroll
-/// somewhere else, however they came, and no other.
+/// A record that stands or scrolls somewhere else is drawn somewhere else,
+/// however it came, and no other is.
 #[test]
-fn the_delta_names_each_record_whose_box_or_scroll_offset_is_another() {
+fn a_record_whose_box_or_scroll_offset_is_another_is_drawn_elsewhere() {
     let scroller = |y| scroller(LayoutStyle::default(), y);
     let leaf = |x: f32, role: f32| {
         let mut leaf = painted(node(4, Some(3), &[]));
@@ -1114,24 +1096,29 @@ fn the_delta_names_each_record_whose_box_or_scroll_offset_is_another() {
         leaf
     };
     let mut scene = page(3, scroller(0.0), leaf(0.0, 0.8));
+    let stands = |scene: &UiScene| {
+        let at = scene.draw_node_bounds(id(4)).unwrap();
+        (at.x, at.y)
+    };
+    let stood = stands(&scene);
 
-    // Scrolled, its box where it was.
+    // Scrolled, its box where it was: what it holds is drawn further up.
     let did = edit(&mut scene, [scroller(30.0)], []);
     assert_eq!(did.of(3), C::PLACEMENT | C::SCROLL | C::CONTENT);
-    assert_eq!(did.delta.transforms, [id(3)]);
+    assert_eq!(stands(&scene), (stood.0, stood.1 - 30.0));
 
     // Extracted again with another box.
     let did = edit(&mut scene, [leaf(12.0, 0.8)], []);
     assert!(did.of(4).intersects(C::PLACEMENT));
     assert!(!did.of(4).intersects(C::SCROLL.or(C::ADDED).or(C::MOVED)));
-    assert_eq!(did.delta.transforms, [id(4)]);
+    assert_eq!(stands(&scene), (stood.0 + 12.0, stood.1 - 30.0));
 
     // Extracted again where it stands, painting something else; and with
     // it the scroller, as it is.
     let did = edit(&mut scene, [scroller(30.0), leaf(12.0, 0.4)], []);
     assert_eq!(did.of(4), C::CONTENT);
-    assert_eq!(did.delta.paint, [id(3), id(4)]);
-    assert!(did.delta.transforms.is_empty());
+    assert_eq!(did.delta.updated_nodes, 2);
+    assert_eq!(stands(&scene), (stood.0 + 12.0, stood.1 - 30.0));
 }
 
 /// Where the runtime says the record of `node` moved to: `x` along, at
@@ -1182,18 +1169,22 @@ fn a_box_sent_where_it_moved_keeps_what_it_painted_under_the_same_result_at_the_
     );
     assert_eq!(did.delta.updated_nodes, 0);
 
-    // Moved: what it paints is in its own coordinates, and stays.
+    // Moved: what it paints is in its own coordinates, and stays, drawn
+    // where the box now stands.
+    let stood = scene.draw_node_bounds(id(4)).unwrap();
     let did = edit_moving(&mut scene, [], [moved_to(&leaf, 12.0, 100.0, same)], []);
-    assert_eq!(did.of(4), C::MOVED.or(C::CLIP));
+    let stands = scene.draw_node_bounds(id(4)).unwrap();
+    assert_eq!(
+        (stands.x, stands.y, stands.width),
+        (stood.x + 12.0, stood.y, stood.width)
+    );
+    assert_eq!(did.of(4), C::MOVED);
     assert_eq!(did.seen, did.of(4));
     assert_eq!(did.left, fates(Dropped, Kept, Patched, Kept));
     assert_eq!(
         (did.delta.updated_nodes, did.delta.rebuilt_primitives),
         (1, 0)
     );
-    for list in [&did.delta.transforms, &did.delta.clips, &did.delta.paint] {
-        assert_eq!(list, &[id(4)]);
-    }
     assert!(!did.delta.order_changed);
     assert!(did.damage.is_some());
 
@@ -1201,7 +1192,7 @@ fn a_box_sent_where_it_moved_keeps_what_it_painted_under_the_same_result_at_the_
     for (x, width, generation) in [(24.0, 100.0, 2), (24.0, 140.0, 2)] {
         let to = Some(result(Some(2), generation, WHOLE));
         let did = edit_moving(&mut scene, [], [moved_to(&leaf, x, width, to)], []);
-        assert_eq!(did.of(4), C::MOVED.or(C::CLIP).or(C::CONTENT));
+        assert_eq!(did.of(4), C::MOVED.or(C::CONTENT));
         assert_eq!(did.left, fates(Dropped, Kept, Patched, Dropped));
         assert_eq!(
             (did.delta.updated_nodes, did.delta.rebuilt_primitives),
@@ -1254,7 +1245,7 @@ fn a_box_sent_where_it_moved_with_what_sticks_in_it_damages_the_page() {
         height: 120.0,
         ..WHOLE
     };
-    let moved = C::MOVED.or(C::CLIP);
+    let moved = C::MOVED;
     for (x, to, set, stages) in [
         (12.0, result(Some(2), 1, WHOLE), moved, C::EMPTY),
         (
@@ -1296,16 +1287,13 @@ fn a_box_sent_where_it_moved_measured_from_another_frame_stands_elsewhere() {
             ..moved_to(&leaf, 0.0, 100.0, leaf.extracted_layout)
         };
         let did = edit_moving(&mut scene, [], [to.clone()], []);
-        assert_eq!(did.of(4), C::MOVED.or(C::CLIP));
+        assert_eq!(did.of(4), C::MOVED);
         assert_eq!(did.seen, did.of(4));
         assert_eq!(did.left, fates(Dropped, Kept, Patched, Kept));
         assert_eq!(
             (did.delta.updated_nodes, did.delta.rebuilt_primitives),
             (1, 0)
         );
-        for list in [&did.delta.transforms, &did.delta.clips, &did.delta.paint] {
-            assert_eq!(list, &[id(4)]);
-        }
         assert_eq!(scene.nodes[&id(4)].layout_frame, frame);
         assert_eq!(!scene.unfollowing.contains(&id(4)), follows);
 
@@ -1401,7 +1389,7 @@ fn a_box_the_runtime_moves_with_what_sticks_in_it_comes_as_a_move() {
             .collect();
         // Not extracted again: a record extracted again is never given
         // `MOVED`.
-        assert_eq!(sets, [C::MOVED.or(C::CLIP)]);
+        assert_eq!(sets, [C::MOVED]);
         assert_ne!(runtime.scene().nodes[&id(4)].local_layout, stood);
         assert!(runtime.scene().sticky_nodes.has_dependents(id(4)));
     }
@@ -1428,7 +1416,7 @@ fn the_revision_of_the_projection_is_another_after_every_delta_that_writes() {
 
     let to = moved_to(&leaf, 12.0, 100.0, leaf.extracted_layout);
     let did = edit_moving(&mut scene, [], [to.clone()], []);
-    assert_eq!(did.of(4), C::MOVED.or(C::CLIP));
+    assert_eq!(did.of(4), C::MOVED);
     another(&scene, &mut revision, "a box moved");
 
     // Sent again where it stands: nothing is written.
@@ -1525,7 +1513,7 @@ fn a_box_that_held_something_hands_down_as_the_last_of_it_goes() {
     let did = edit(&mut scene, [holder(9.0, &[])], [4]);
     assert_eq!(
         did.of(3),
-        C::PLACEMENT | C::HANDED | C::HANDS_DOWN | C::CLIP | C::HIERARCHY | C::CONTENT
+        C::PLACEMENT | C::HANDED | C::HANDS_DOWN | C::HIERARCHY | C::CONTENT
     );
 }
 
@@ -1547,7 +1535,7 @@ fn a_reader_is_told_what_each_delta_gathered_since_it_last_looked() {
 
     let to = moved_to(&leaf, 12.0, 100.0, leaf.extracted_layout);
     let moved = edit_moving(&mut scene, [], [to.clone()], []).seen;
-    assert_eq!(moved, C::MOVED.or(C::CLIP));
+    assert_eq!(moved, C::MOVED);
     let told = scene.change_mark().changes_since(&following);
     assert_eq!(told.set(), moved.or(C::DRAWN));
     assert!(told.intersects(SceneChanges::DRAWN));
@@ -1840,7 +1828,6 @@ fn given_a_parent_under(mut first: ExtractedNode) {
                 | C::OWN_PROJECTION
                 | C::HANDS_DOWN
                 | C::HANDS_DOWN_TRANSFORM
-                | C::CLIP
                 | C::HIERARCHY
                 | C::STICKY_BINDING
                 | C::BAKED_OPACITY

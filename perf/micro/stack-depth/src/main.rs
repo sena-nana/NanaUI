@@ -497,7 +497,9 @@ fn nana_edits(rows: usize, cells: usize, edit: &str, runs: usize) -> (f64, f64) 
             let step = if on { 0.01 } else { 0.0 };
             let (sin, cos) = (turn + step as f32).sin_cos();
             let scale = 1.01 + step as f32;
-            std::sync::Arc::make_mut(&mut style.layout).transforms.transform = Some(if edit == "transform" {
+            std::sync::Arc::make_mut(&mut style.layout)
+                .transforms
+                .transform = Some(if edit == "transform" {
                 nana_ui_core::PaintTransform {
                     a: cos,
                     b: sin,
@@ -536,7 +538,7 @@ fn nana_edits(rows: usize, cells: usize, edit: &str, runs: usize) -> (f64, f64) 
             let scene = &update.scene;
             eprintln!(
                 "{edit}: {} passes, scene updated {} removed {} rebuilt {} of {} primitives, \
-                 order rebuilt {}, {} added, {} transforms, {} clips, {} paint",
+                 order rebuilt {}, {} added",
                 update.passes,
                 scene.updated_nodes,
                 scene.removed_nodes,
@@ -544,9 +546,6 @@ fn nana_edits(rows: usize, cells: usize, edit: &str, runs: usize) -> (f64, f64) 
                 scene.primitive_count,
                 scene.order_rebuilt,
                 scene.added.len(),
-                scene.transforms.len(),
-                scene.clips.len(),
-                scene.paint.len(),
             );
         }
         let stage: f64 = runtime

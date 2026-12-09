@@ -10,14 +10,12 @@
 //! its stages find, and sets an artifact aside exactly if its row meets what
 //! was gathered.
 //!
-//! The bits are of five kinds, said at each:
+//! The bits are of four kinds, said at each:
 //!
 //! - a bit a row of [`reads`] names voids an artifact;
 //! - a *rebuild-set* bit says which primitives are built again
 //!   ([`ChangeSet::CONTENT`], [`ChangeSet::RECLASSIFIED`],
 //!   [`ChangeSet::BAKED_OPACITY`]);
-//! - an *output* bit goes into what the delta reports
-//!   ([`ChangeSet::CLIP`]);
 //! - a *stage* bit is not about a record but about what a later stage of
 //!   the delta found ([`ChangeSet::STAGES`]);
 //! - a *publication* bit is not about a record either, nor set by a pair of
@@ -84,18 +82,8 @@ bits! {
     /// As [`Self::HANDS_DOWN`], and the change is one that moves a
     /// descendant's projected transform, so its culling bounds.
     HANDS_DOWN_TRANSFORM = 4;
-    /// Output bit: what the record's clip chain is made from, which is
-    /// what puts it in [`SceneDelta::clips`]. In no row.
-    ///
-    /// Nothing in this repository reads which records are in that list
-    /// but tests: no painter and no host. One tool reads its length:
-    /// `perf/micro/stack-depth` prints it, beside the lengths of the
-    /// other lists, under `PRINT_COUNTERS`. A record the scene did not
-    /// hold is given the bit ([`Self::added`]) because the comparison
-    /// before the table put every added record in the list; with no
-    /// reader to say whether an added record belongs there, no test holds
-    /// that it does.
-    CLIP = 5;
+    // 5 is free. It said what a record's clip chain is made from, for a
+    // list the delta reported and nothing read (`SceneDelta::clips`).
     /// Whether the record clips at all.
     CLIP_PRESENCE = 6;
     /// Where the record hangs in the document and in the clip chain.
@@ -719,7 +707,6 @@ impl ChangeSet {
             .or(Self::PLACEMENT)
             .or(Self::HIERARCHY)
             .or(Self::STICKY_BINDING)
-            .or(Self::CLIP)
             .or(Self::CONTENT);
         set.when(Self::HANDS_DOWN.or(Self::HANDS_DOWN_TRANSFORM), new.holds());
         set.when(Self::CLIP_PRESENCE, new.own_clip());
@@ -735,9 +722,8 @@ impl ChangeSet {
     /// move says less than a pair of records would. Where it stands is
     /// [`Self::MOVED`], not [`Self::PLACEMENT`]: what it holds moves with
     /// it unextracted, which is why a move also advances the attribute
-    /// epoch and a placement does not. Its clip chain is made from its
-    /// box, so it is reported ([`Self::CLIP`]). It paints what it painted,
-    /// in its own coordinates, unless its size or the result that
+    /// epoch and a placement does not. It paints what it painted, in its
+    /// own coordinates, unless its size or the result that
     /// publishes it is another ([`Self::CONTENT`]). And what sticks under
     /// it has other boxes to stick within if its result is another: the
     /// whole result is compared, wider than the boxes
@@ -751,7 +737,7 @@ impl ChangeSet {
         if old.stands_at(to) {
             return Self::EMPTY;
         }
-        let mut set = Self::MOVED.or(Self::CLIP);
+        let mut set = Self::MOVED;
         let result = !old.same_result_as(to);
         set.when(Self::STICKY_GEOMETRY, result && context.sticky_dependents());
         set.when(Self::CONTENT, result || !old.same_size_as(to));
@@ -900,17 +886,6 @@ impl ChangeSet {
                     || old.scene_transforms() != new.scene_transforms()),
         );
 
-        set.when(
-            Self::CLIP,
-            parent
-                || clip_link
-                || layout
-                || focused
-                || style
-                || component_clip
-                || paged
-                || unclipped,
-        );
         set.when(Self::CLIP_PRESENCE, old.own_clip() != new.own_clip());
 
         // A record's z_index and whether it opens a group are in the

@@ -83,6 +83,23 @@ Runtime 按节点的脏标记（`DirtyMask`）确定性地生成各阶段工作�
 - **DevTools 视觉动效检查器（#163）**：`nana-ui-devtools` 的 `inspect::InspectOverlay`（`inspect-overlay` feature）通过 `UiWorld::inspect_motion()`（可选附加 `UiScene::annotate_motion_inspector` 注解）读取 `MotionInspectorEntry`，将活跃轨道的 `AnimationClass`、CPU/GPU 求值后端、合成层编号、回退原因、实时 `MotionHandle`、`next_deadline` 与逻辑/呈现值投影为无 GPU 回读的叠加矩形、标签和 `OverlayFrame::motion_rows`；检查器关闭时零分配、零查询。
 - **逐窗口 `surface_generation` 粒度（#164）**：`scene_host` 在 `WindowContext::surface_generation` 上按窗口追踪 Surface 代次；单窗口恢复（`retry_surfaces`）仅递增已恢复窗口的 `surface_generation` 并刷新其合成层与描述符状态，不触碰健康邻居窗口的文档与调度，仅在设备丢失全局切换（`switch_gpu`）时为全部窗口递增。
 
+### 一次 delta 自己报告什么（`SceneDelta`）
+
+`UiScene::apply_delta` 与 `RuntimeFrameUpdate::scene` 返回的 `SceneDelta` 只说这一次 delta 的三件事：
+
+| 字段 | 含义 | 谁在读 |
+| --- | --- | --- |
+| `added` | Scene 此前没有的节点，按应用顺序 | macOS 宿主：结构变了才去文档里找原生窗口按钮的占位盒 |
+| `order_changed` | 绘制顺序变了（这次 delta 收集到了「绘制顺序重排」那一行读的原因） | 同上 |
+| `stats` | 计数：更新 / 移除的节点数、重建的图元数、顺序是否真的重排、图元总数 | 基准与测试 |
+
+它不逐节点列出「哪些节点的位置、裁剪或绘制变了」。早先的 `removed`、`paint`、`transforms`、`clips` 四个列表已删除，仓库内没有产品代码读过它们。宿主迁移：
+
+- 要知道留着的东西还能不能用，问 `changes_since`（下一节），不要从列表里猜；它跨帧累积，漏读一帧也不丢。
+- 要知道重画哪里，读 `damage_since`。
+- `removed` 就是调用方自己传给 `apply_delta` 的移除集合中 Scene 确实持有的那些；个数在 `stats.removed_nodes`。
+- 要逐节点的位置或裁剪，直接问 Scene 当前的答案（`draw_node_bounds`、`draw_primitive(..).clips`）。
+
 ### Scene 对外说改了什么（`SceneChanges`）
 
 painter 留着录好的 batch 与画好的像素，宿主留着镜像进平台合成器的几何。它们判断「上一帧的东西还能不能用」时不比较计数器，而是问 Scene **此后改了什么**：

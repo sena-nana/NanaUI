@@ -83,6 +83,23 @@ An opacity animation applies to the composited result of the whole node. A node 
 - **DevTools visual Motion Inspector (#163)**: `inspect::InspectOverlay` in `nana-ui-devtools` (`inspect-overlay` feature) queries `UiWorld::inspect_motion()` (optionally enriched via `UiScene::annotate_motion_inspector`) and projects each track's `AnimationClass`, CPU vs GPU evaluator backend, layer id, CPU fallback reason, live `MotionHandle`, `next_deadline`, and logical vs presentation values into zero-readback overlay quads, labels, and `OverlayFrame::motion_rows`; when off, it performs zero allocations and zero queries.
 - **Per-window `surface_generation` granularity (#164)**: `scene_host` tracks `surface_generation` per window on `WindowContext`. Single-window surface recovery (`retry_surfaces`) bumps `surface_generation` and rebuilds layer/descriptor state only for the recovered window(s), leaving healthy sibling windows untouched; full-window generation bumps happen only on device loss (`switch_gpu`).
 
+### What one delta reports about itself (`SceneDelta`)
+
+The `SceneDelta` returned by `UiScene::apply_delta` and carried in `RuntimeFrameUpdate::scene` says three things about that one delta:
+
+| Field | Meaning | Read by |
+| --- | --- | --- |
+| `added` | The nodes Scene did not hold before, in the order they were applied | the macOS host: it searches the document for the native window buttons' placeholder box only after a structural change |
+| `order_changed` | The paint order changed (the delta gathered a reason the paint-order row reads) | the same |
+| `stats` | Counts: nodes updated and removed, primitives rebuilt, whether the order was actually sorted again, primitives in all | benchmarks and tests |
+
+It does not list node by node whose position, clip or paint changed. The earlier lists `removed`, `paint`, `transforms` and `clips` are gone; no product code in this repository read them. For a host that did:
+
+- To know whether something kept still stands, ask `changes_since` (next section) and do not infer it from lists; it accumulates across frames, so a skipped frame loses nothing.
+- To know where to repaint, read `damage_since`.
+- `removed` is exactly the removals the caller passed to `apply_delta` that Scene held; their count is `stats.removed_nodes`.
+- For one node's position or clip, ask Scene for its current answer (`draw_node_bounds`, `draw_primitive(..).clips`).
+
 ### How Scene says what changed (`SceneChanges`)
 
 A painter keeps a batch it recorded and pixels it painted; a host keeps geometry it mirrored into a platform compositor. To decide whether what they kept still stands they do not compare counters. They ask Scene **what changed since**:

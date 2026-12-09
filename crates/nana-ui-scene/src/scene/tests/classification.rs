@@ -354,10 +354,10 @@ fn an_inline_overlay_a_menu_places_hangs_from_the_menus_surface() {
 }
 
 #[test]
-fn a_delta_names_the_box_that_starts_or_stops_cutting_each_child() {
+fn a_box_that_starts_or_stops_cutting_each_child_cuts_it_in_that_delta() {
     // The two records differ in nothing but the frame: with it the box cuts
-    // each child to its surface, so what the delta lists under `clips` is
-    // the box either way it turns, and not when it is only extracted again.
+    // each child to its surface, so the child is cut by something else
+    // either way the box turns, and not when it is only extracted again.
     // The box is a stacking context either way, so that the frame does not
     // also change the order of what it holds.
     let host = |frame: bool| {
@@ -391,10 +391,15 @@ fn a_delta_names_the_box_that_starts_or_stops_cutting_each_child() {
     };
     for starts in [true, false] {
         let mut scene = scene_of(tree(!starts));
-        let again = scene.apply_delta([host(!starts)], []);
-        assert_eq!(again.clips, [], "starts: {starts}, extracted again");
-        let turned = scene.apply_delta([host(starts)], []);
-        assert_eq!(turned.clips, [id(2)], "starts: {starts}");
+        let cut = draw_clips(&scene, 3);
+        scene.apply_delta([host(!starts)], []);
+        assert_eq!(
+            draw_clips(&scene, 3),
+            cut,
+            "starts: {starts}, extracted again"
+        );
+        scene.apply_delta([host(starts)], []);
+        assert_ne!(draw_clips(&scene, 3), cut, "starts: {starts}");
         assert_draws_like_cold(&scene, tree(starts));
     }
 }

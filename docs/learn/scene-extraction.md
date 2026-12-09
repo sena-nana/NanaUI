@@ -80,7 +80,7 @@ title: Scene 提取
 `UiScene::apply_delta(extracted, removals) -> SceneDelta`（`crates/nana-ui-scene/src/scene.rs:1672`）按变更性质分三档处理：
 
 1. **纯滚动平移快路径**：当节点仅发生 `scroll_offset` 变化且变换非射影时，直接对子树已有图元做线性平移（`scroll_translations`），不重建图元、不重排序。
-2. **单节点原位更新**：普通绘制属性变化更新 `delta.paint`；盒位置变化更新 `transforms`；裁剪变化更新 `clips`。
+2. **单节点原位更新**：普通绘制属性、盒位置或裁剪的变化只重建该节点自己的图元；返回的 `SceneDelta` 不逐节点列出这些变化，只报告新出现的节点（`added`）、绘制顺序是否变了（`order_changed`）和重建计数（`stats`）。
 3. **重排序与子树重建**：当 `paint_order_facts`（`z_index` 或层叠组开启标志）变化时触发 `stacking_changed` 重排序；当非隔离祖先的继承不透明度变化时触发 `subtree_rebuild`。任何结构或帧计划变化都会清空 `frame_plan` 与 `visibility` 缓存，并推进单调递增的 `UiScene.instance`。在 debug 构建下，`audit_retained_projection()`（`:1950`）还会对小规模树从零全量重算并比对增量结果，自动抓出任何增量失效漏算。
 
 ### 5. `FramePlan` 与 `RenderGraph` 编译

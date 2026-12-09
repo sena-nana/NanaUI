@@ -13904,8 +13904,7 @@ fn modal_frame_child_focus_change_updates_focus_inset_clip_and_delta() {
 
     // Toggle `focused` on the grandchild without changing wrapper or layout/style fields.
     grandchild.focused = true;
-    let delta = scene.apply_delta([grandchild.clone()], []);
-    assert!(delta.clips.contains(&id(3)));
+    scene.apply_delta([grandchild.clone()], []);
     let focus_grandchild = scene.draw_primitive(grandchild_prim).unwrap().clips.clone();
     assert_eq!(
         focus_grandchild[0].bounds,
@@ -13929,9 +13928,7 @@ fn modal_frame_child_focus_change_updates_focus_inset_clip_and_delta() {
     // Focus wrapper while unfocusing grandchild: wrapper's focus_inset must NOT leak to grandchild!
     wrapper.focused = true;
     grandchild.focused = false;
-    let delta = scene.apply_delta([wrapper.clone(), grandchild.clone()], []);
-    assert!(delta.clips.contains(&id(2)));
-    assert!(delta.clips.contains(&id(3)));
+    scene.apply_delta([wrapper.clone(), grandchild.clone()], []);
     assert_eq!(
         scene.draw_primitive(wrapper_prim).unwrap().clips[0].bounds,
         SceneRect {
@@ -13957,17 +13954,14 @@ fn modal_frame_child_focus_change_updates_focus_inset_clip_and_delta() {
         "grandchild must keep its body_root clip even when wrapper is outside body_root"
     );
 
-    // Toggling `record_on_page` (`geometry_on_page`) on modal must emit `delta.clips`.
+    // Toggling `record_on_page` (`geometry_on_page`) on modal: what the
+    // scene kept of the clips under it is what a scene built again derives.
     if let Some(wp) = modal.widget_paint.as_ref().map(|w| (**w).clone()) {
         let mut toggled = wp;
         toggled.geometry_on_page = !toggled.geometry_on_page;
         modal.widget_paint = Some(Arc::new(toggled));
     }
-    let page_delta = scene.apply_delta([modal], []);
-    assert!(
-        page_delta.clips.contains(&id(1)),
-        "toggling record_on_page must include node in delta.clips"
-    );
+    scene.apply_delta([modal], []);
     scene.audit_retained_projection();
 }
 
@@ -14378,13 +14372,11 @@ fn a_record_that_becomes_a_resize_handle_is_no_longer_cut_by_its_parent() {
     bar.kind = Arc::new(NodeKind::Element {
         tag: "workspace-resize-handle".into(),
     });
-    let delta = scene.apply_delta([bar.clone()], []);
-    assert!(delta.clips.contains(&id(2)), "its clips are derived again");
+    scene.apply_delta([bar.clone()], []);
     assert!(drawn(&scene, 2).1.is_empty(), "a handle straddles the edge");
 
     bar.kind = plain;
-    let delta = scene.apply_delta([bar], []);
-    assert!(delta.clips.contains(&id(2)));
+    scene.apply_delta([bar], []);
     assert_eq!(drawn(&scene, 2).1.len(), 1, "a plain box is cut again");
 }
 
@@ -14447,8 +14439,7 @@ fn a_modal_frame_whose_record_goes_on_the_page_cuts_its_children_where_the_recor
     // Only the frame is extracted again; the child is cut by what the frame
     // hands down, which reads whether the frame's record is on the page.
     frame.widget_paint = frame_paint(true);
-    let delta = scene.apply_delta([frame.clone()], []);
-    assert!(delta.clips.contains(&id(1)));
+    scene.apply_delta([frame.clone()], []);
     assert_eq!(
         drawn(&scene, 2).1,
         [scene_rect(surface)],

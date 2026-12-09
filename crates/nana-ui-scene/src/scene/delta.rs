@@ -9,20 +9,10 @@ const UNBOUNDED: ChangeSet = C::STACKING.or(C::PAINTER_PRESENCE).or(C::STICKY_GE
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SceneDelta {
+    /// The records the scene did not hold, in the order they were applied.
     pub added: Vec<StableNodeId>,
-    pub removed: Vec<StableNodeId>,
-    pub paint: Vec<StableNodeId>,
-    /// The records that stand or scroll somewhere else: one the scene did
-    /// not hold, one whose box or scroll offset is another, and one the
-    /// runtime sent as moved.
-    ///
-    /// Nothing in this repository reads which records are in it but
-    /// tests: no painter and no host. One tool reads its length:
-    /// `perf/micro/stack-depth` prints it under `PRINT_COUNTERS`.
-    pub transforms: Vec<StableNodeId>,
-    /// The records whose clip chain is made from something else
-    /// (`ChangeSet::CLIP`, which says who reads it).
-    pub clips: Vec<StableNodeId>,
+    /// The order the scene paints in is another: a reason of the row the
+    /// paint order is sorted again for was gathered.
     pub order_changed: bool,
     pub stats: SceneDeltaStats,
 }
@@ -483,7 +473,6 @@ impl UiScene {
                     pass.seen.insert(C::HIERARCHY);
                 }
                 self.dest_group_candidates -= usize::from(may_be_dest_group(&old));
-                pass.delta.removed.push(id);
                 self.origin_bound.remove(&id);
                 self.offset_bound.remove(&id);
                 self.unfollowing.remove(&id);
@@ -631,15 +620,6 @@ impl UiScene {
         if set.intersects(C::ADDED) {
             pass.delta.added.push(id);
         }
-        if stands_elsewhere || set.intersects(C::ADDED.or(C::SCROLL)) {
-            pass.delta.transforms.push(id);
-        }
-        // Layout/style can affect inherited clips; consumers resolve the
-        // changed attribute roots rather than guessing from paint counts.
-        if set.intersects(C::CLIP) {
-            pass.delta.clips.push(id);
-        }
-        pass.delta.paint.push(id);
         // Every write of a kept record ends here: the boxes a scroll
         // derives again are the ones classified as escaping.
         Self::index_escaping(&mut self.escaped_nodes, id, standing.escapes);
