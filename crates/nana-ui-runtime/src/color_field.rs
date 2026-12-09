@@ -425,10 +425,9 @@ impl AppContext {
         let entry_row = match live_entry_row {
             _ if !snapshot.inline => None,
             Some(id) => Some(Entity::<Stack>::from_stable_id(id)),
-            None => Some(self.create_detached_component(
-                document,
-                entry_frame(&snapshot, &input_recipe),
-            )?),
+            None => Some(
+                self.create_detached_component(document, entry_frame(&snapshot, &input_recipe))?,
+            ),
         };
 
         if eyedropper_created && let Some(button) = eyedropper {
