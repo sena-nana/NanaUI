@@ -101,6 +101,14 @@ bits! {
     /// Where the record hangs in the document and in the clip chain.
     HIERARCHY = 7;
     /// What the record puts into the paint-order keys under it.
+    ///
+    /// [`Self::between`] sets it for one thing more, which is in no key:
+    /// a box that fades its scroll edges coming to compose what it holds
+    /// at no opacity, or coming back from it
+    /// (`Read::fades_what_is_not_shown`). Every bit is taken, so that one
+    /// rides here for the row that drops the culling index
+    /// ([`reads::CULLING_INDEX`]), and the order is sorted again for it
+    /// with nothing to move.
     STACKING = 8;
     /// Rebuild-set bit: which branch the record's children hang from, or
     /// whether it bounds their stacking. What hangs under it is built
