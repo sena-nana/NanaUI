@@ -39,9 +39,10 @@ use crate::view_components::{TextChanged, TextInput, project_common};
 use crate::{
     AccessibilityRole, AccessibilityState, AppContext, ComponentTextRegion, ComponentView,
     DocumentId, Entity, FocusWithinChanged, FrameworkError, InteractionState, LayoutBox,
-    MutationQueue, NodeKind, NodePointer, NodePointerHooks, NodeStyle, StableNodeId,
-    TextHorizontalAlignment, TextValue, UiWorld, WidgetGlyph, WidgetIcon, WidgetPaintCtx,
-    WidgetPaintOp, WidgetPaintOutput, WidgetQuad, WidgetVisual,
+    MutationQueue, NodeKind, NodePointer, NodePointerHooks, NodeStyle, ScrollChanged,
+    ScrollLaidOut, ScrollView, ScrollViewportChanged, StableNodeId, TextHorizontalAlignment,
+    TextValue, UiWorld, WidgetGlyph, WidgetIcon, WidgetPaintCtx, WidgetPaintOp, WidgetPaintOutput,
+    WidgetQuad, WidgetVisual,
 };
 
 /// A press that moves less than this is a click, px.
@@ -197,6 +198,9 @@ pub struct TreeView {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct TreeRenameInput(pub(crate) StableNodeId);
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct TreeScrollHost(pub(crate) StableNodeId);
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TreeRowData {
     pub id: Arc<str>,
@@ -344,8 +348,12 @@ impl TreeView {
         Some(event)
     }
 
-    fn intrinsic_height(&self, metrics: nana_ui_core::ThemeMetrics) -> f32 {
-        let count = self.visible_rows().len().max(1) as f32;
+    fn intrinsic_height_for(
+        &self,
+        row_count: usize,
+        metrics: nana_ui_core::ThemeMetrics,
+    ) -> f32 {
+        let count = row_count.max(1) as f32;
         count * self.size.height_in(metrics) + (count - 1.0) * metrics.tree.row_gap
     }
 }
@@ -401,6 +409,7 @@ impl ComponentView for TreeView {
 
     fn project(&self, id: StableNodeId, world: &UiWorld, mutations: &mut MutationQueue) {
         let rows = self.visible_rows();
+        let row_count = rows.len();
         let visual = TreeViewVisual {
             rows: rows.into(),
             size: self.size,
@@ -412,6 +421,9 @@ impl ComponentView for TreeView {
                 .collect(),
             drop: self.drop.clone(),
             active: self.active_id().cloned(),
+            paint_window: world
+                .widget_visual_as::<TreeViewVisual>(id)
+                .and_then(|visual| visual.paint_window),
         };
         if world.widget_visual_as::<TreeViewVisual>(id) != Some(&visual) {
             mutations.set_widget_visual(id, Some(visual));
@@ -429,8 +441,9 @@ impl ComponentView for TreeView {
         // the row stack; otherwise it eats the last row. A caller that sets its
         // own height (a tree inside a fixed viewport) keeps it.
         let padding = layout.resolved_padding();
-        let content =
-            self.intrinsic_height(world.node_theme(id).metrics()) + padding.top + padding.bottom;
+        let content = self.intrinsic_height_for(row_count, world.node_theme(id).metrics())
+            + padding.top
+            + padding.bottom;
         if layout.height.is_none() {
             layout.height = Some(LengthSpec::Px(content));
         }
@@ -548,6 +561,8 @@ pub struct TreeViewVisual {
     pub drop: Option<TreeDropIntent>,
     /// The active row: the one assistive technology is on while the tree has focus.
     pub active: Option<Arc<str>>,
+    /// Visible-row window `[start, end)` to paint when inside a `ScrollView`.
+    pub paint_window: Option<(usize, usize)>,
 }
 
 impl WidgetVisual for TreeViewVisual {
@@ -573,22 +588,37 @@ impl WidgetVisual for TreeViewVisual {
 
     fn paint(&self, ctx: &WidgetPaintCtx<'_>) -> WidgetPaintOutput {
         let tree_recipe = ctx.theme.recipes().tree_view();
-        let layout = tree_view_geometry(
+        let range = match self.paint_window {
+            Some((start, end)) => start.min(self.rows.len())..end.min(self.rows.len()),
+            None => 0..self.rows.len(),
+        };
+        let rows = tree_view_geometry_range(
             ctx.bounds,
             &self.rows,
+            range,
             self.size,
             &self.columns,
-            self.drop.as_ref(),
             &ctx.style_model.palette,
             ctx.style_model.metrics,
             ctx.theme,
         );
+        let drop_mark = self.drop.as_ref().and_then(|intent| {
+            tree_drop_mark(
+                ctx.bounds,
+                &self.rows,
+                intent,
+                self.size,
+                &ctx.style_model.palette,
+                ctx.style_model.metrics,
+                ctx.theme,
+            )
+        });
         let mut out = WidgetPaintOutput {
             owns_node_text: true,
             ..WidgetPaintOutput::new()
         };
-        for (index, row) in layout.rows.iter().enumerate() {
-            let index = u64::try_from(index).unwrap_or(u64::MAX);
+        for (row_index, row) in rows {
+            let index = u64::try_from(row_index).unwrap_or(u64::MAX);
             // toggle columns: a slot range of their own, eight per row
             for (column, (icon, icon_bounds, color)) in row.toggles.iter().enumerate() {
                 // a column this row has no toggle in
@@ -662,7 +692,7 @@ impl WidgetVisual for TreeViewVisual {
             );
         }
         // where a dragged row would land: a line between rows, or the row it would go into outlined
-        if let Some(mark) = layout.drop {
+        if let Some(mark) = drop_mark {
             out.push(
                 TREE_TOGGLE_SLOTS - 1,
                 WidgetPaintOp::Quad(WidgetQuad {
@@ -699,6 +729,45 @@ impl UiWorld {
             theme,
         ))
     }
+
+    /// Resolves the single tree row containing `(x, y)` in O(1) without materializing every row.
+    #[must_use]
+    pub fn tree_view_row_at(
+        &self,
+        id: StableNodeId,
+        x: f32,
+        y: f32,
+    ) -> Option<(usize, TreeRowGeometry)> {
+        let visual = self.widget_visual_as::<TreeViewVisual>(id)?;
+        if visual.rows.is_empty() {
+            return None;
+        }
+        let bounds = self.component_layout_box(id)?;
+        if y < bounds.y || x < bounds.x || x >= bounds.x + bounds.width {
+            return None;
+        }
+        let style_model = self.node_style_model(id);
+        let metrics = style_model.metrics;
+        let stride = (visual.size.height_in(metrics) + metrics.tree.row_gap).max(1.0);
+        let index = ((y - bounds.y) / stride).floor() as usize;
+        if index >= visual.rows.len() {
+            return None;
+        }
+        let theme = self.node_theme(id);
+        let (_, row) = tree_view_geometry_range(
+            bounds,
+            &visual.rows,
+            index..index + 1,
+            visual.size,
+            &visual.columns,
+            &style_model.palette,
+            metrics,
+            theme,
+        )
+        .into_iter()
+        .next()?;
+        row.bounds.contains(x, y).then_some((index, row))
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -712,6 +781,84 @@ pub(crate) fn tree_view_geometry(
     metrics: nana_ui_core::ThemeMetrics,
     theme: &nana_ui_core::CompiledTheme,
 ) -> TreeViewLayout {
+    let geometry: Vec<TreeRowGeometry> = tree_view_geometry_range(
+        bounds,
+        rows,
+        0..rows.len(),
+        size,
+        columns,
+        palette,
+        metrics,
+        theme,
+    )
+    .into_iter()
+    .map(|(_, row)| row)
+    .collect();
+    let drop = drop.and_then(|intent| {
+        tree_drop_mark(bounds, rows, intent, size, palette, metrics, theme)
+    });
+    TreeViewLayout {
+        rows: geometry,
+        drop,
+    }
+}
+
+fn tree_drop_mark(
+    bounds: LayoutBox,
+    rows: &[TreeRowData],
+    intent: &TreeDropIntent,
+    size: ControlSize,
+    palette: &nana_ui_core::SemanticPalette,
+    metrics: nana_ui_core::ThemeMetrics,
+    theme: &nana_ui_core::CompiledTheme,
+) -> Option<TreeDropMark> {
+    let index = rows.iter().position(|row| row.id == intent.target)?;
+    let recipe = theme.recipes().tree_view();
+    let opacity = theme.style_model().opacity;
+    let color = palette
+        .get_in(recipe.drop_indicator, opacity)
+        .as_rgba_array();
+    let row_height = size.height_in(metrics);
+    let tree = metrics.tree;
+    let y = bounds.y + index as f32 * (row_height + tree.row_gap);
+    let row_bounds = LayoutBox {
+        x: bounds.x,
+        y,
+        width: bounds.width,
+        height: row_height,
+    };
+    let line = recipe.drop_line_width;
+    let mark_bounds = match intent.position {
+        TreeDropPosition::Before => LayoutBox {
+            y: row_bounds.y - (tree.row_gap + line) / 2.0,
+            height: line,
+            ..row_bounds
+        },
+        TreeDropPosition::After => LayoutBox {
+            y: row_bounds.y + row_bounds.height + (tree.row_gap - line) / 2.0,
+            height: line,
+            ..row_bounds
+        },
+        TreeDropPosition::Inside => row_bounds,
+    };
+    Some(TreeDropMark {
+        bounds: mark_bounds,
+        inside: intent.position == TreeDropPosition::Inside,
+        color,
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
+fn tree_view_geometry_range(
+    bounds: LayoutBox,
+    rows: &[TreeRowData],
+    range: std::ops::Range<usize>,
+    size: ControlSize,
+    columns: &[Icon],
+    palette: &nana_ui_core::SemanticPalette,
+    metrics: nana_ui_core::ThemeMetrics,
+    theme: &nana_ui_core::CompiledTheme,
+) -> Vec<(usize, TreeRowGeometry)> {
     let recipe = theme.recipes().tree_view();
     let opacity = theme.style_model().opacity;
     let color = |role| palette.get_in(role, opacity).as_rgba_array();
@@ -719,10 +866,12 @@ pub(crate) fn tree_view_geometry(
     let tree = metrics.tree;
     // the toggle columns take the row's end, one icon and one inset each
     let toggles_width = columns.len() as f32 * (tree.icon + tree.inset);
-    let geometry: Vec<TreeRowGeometry> = rows
+    let clamped = range.start.min(rows.len())..range.end.min(rows.len());
+    rows[clamped.clone()]
         .iter()
         .enumerate()
-        .map(|(index, row)| {
+        .map(|(offset, row)| {
+            let index = clamped.start + offset;
             let y = bounds.y + index as f32 * (row_height + tree.row_gap);
             let row_bounds = LayoutBox {
                 x: bounds.x,
@@ -789,84 +938,47 @@ pub(crate) fn tree_view_geometry(
                     )
                 })
                 .collect();
-            TreeRowGeometry {
-                id: Arc::clone(&row.id),
-                bounds: row_bounds,
-                disclosure,
-                icon,
-                label: ComponentTextRegion {
-                    bounds: LayoutBox {
-                        x: cursor,
-                        y,
-                        width: (bounds.x + bounds.width - toggles_width - cursor - tree.inset)
-                            .max(0.0),
-                        height: row_height,
+            (
+                index,
+                TreeRowGeometry {
+                    id: Arc::clone(&row.id),
+                    bounds: row_bounds,
+                    disclosure,
+                    icon,
+                    label: ComponentTextRegion {
+                        bounds: LayoutBox {
+                            x: cursor,
+                            y,
+                            width: (bounds.x + bounds.width - toggles_width - cursor - tree.inset)
+                                .max(0.0),
+                            height: row_height,
+                        },
+                        content: Arc::clone(&row.label).into(),
+                        color: Some(color(if row.disabled {
+                            recipe.disabled_foreground
+                        } else {
+                            recipe.foreground
+                        })),
+                        font_size: size.text_size(),
+                        font_weight: row.selected.then_some(recipe.selected_weight),
                     },
-                    content: Arc::clone(&row.label).into(),
-                    color: Some(color(if row.disabled {
-                        recipe.disabled_foreground
-                    } else {
-                        recipe.foreground
-                    })),
-                    font_size: size.text_size(),
-                    font_weight: row.selected.then_some(recipe.selected_weight),
+                    selected: row.selected,
+                    disabled: row.disabled,
+                    expanded: row.expanded,
+                    background: row.selected.then(|| color(recipe.selected_background)),
+                    toggles,
                 },
-                selected: row.selected,
-                disabled: row.disabled,
-                expanded: row.expanded,
-                background: row.selected.then(|| color(recipe.selected_background)),
-                toggles,
-            }
+            )
         })
-        .collect();
-    let drop = drop.and_then(|intent| {
-        let row = geometry.iter().find(|row| row.id == intent.target)?;
-        let line = recipe.drop_line_width;
-        let bounds = match intent.position {
-            TreeDropPosition::Before => LayoutBox {
-                y: row.bounds.y - (tree.row_gap + line) / 2.0,
-                height: line,
-                ..row.bounds
-            },
-            TreeDropPosition::After => LayoutBox {
-                y: row.bounds.y + row.bounds.height + (tree.row_gap - line) / 2.0,
-                height: line,
-                ..row.bounds
-            },
-            TreeDropPosition::Inside => row.bounds,
-        };
-        Some(TreeDropMark {
-            bounds,
-            inside: intent.position == TreeDropPosition::Inside,
-            color: color(recipe.drop_indicator),
-        })
-    });
-    TreeViewLayout {
-        rows: geometry,
-        drop,
-    }
+        .collect()
 }
 
-pub(crate) fn tree_row_at(rows: &[TreeRowGeometry], x: f32, y: f32) -> Option<usize> {
-    rows.iter().position(|row| row.bounds.contains(x, y))
-}
-
-pub(crate) fn tree_disclosure_at(rows: &[TreeRowGeometry], x: f32, y: f32) -> Option<usize> {
-    rows.iter().position(|row| {
-        row.disclosure
-            .is_some_and(|disclosure| disclosure.contains(x, y))
-    })
-}
-
-/// The toggle cell at `(x, y)`: the row's full height around each icon.
-fn tree_toggle_at(rows: &[TreeRowGeometry], x: f32, y: f32) -> Option<(usize, usize)> {
-    let row = tree_row_at(rows, x, y)?;
-    let cells = &rows[row].toggles;
-    let column = cells.iter().position(|(_, icon, _)| {
-        let reach = (rows[row].bounds.height - icon.height).max(0.0) / 2.0;
+/// The toggle cell column at `x` within `row`: the row's full height around each icon.
+pub(crate) fn tree_row_toggle_at(row: &TreeRowGeometry, x: f32) -> Option<usize> {
+    row.toggles.iter().position(|(_, icon, _)| {
+        let reach = (row.bounds.height - icon.height).max(0.0) / 2.0;
         icon.width > 0.0 && x >= icon.x - reach && x < icon.x + icon.width + reach
-    })?;
-    Some((row, column))
+    })
 }
 
 /// The router reaches this picker's keyboard only once one exists.
@@ -892,15 +1004,14 @@ const TREE_POINTER: NodePointerHooks<TreeView> = NodePointerHooks {
     wheel: |_, _, _| Ok(false),
 };
 
-/// The tree's rows as laid out, and the pointer in layout px.
-fn tree_rows(
+/// Pointer coordinates converted from tree-local px into document layout px.
+fn tree_pointer_pos(
     cx: &AppContext,
     tree: Entity<TreeView>,
     pointer: &NodePointer,
-) -> Option<(Vec<TreeRowGeometry>, (f32, f32))> {
-    let TreeViewLayout { rows, .. } = cx.world().tree_view_layout(tree.stable_id())?;
+) -> Option<(f32, f32)> {
     let origin = cx.world().component_layout_box(tree.stable_id())?;
-    Some((rows, (pointer.x + origin.x, pointer.y + origin.y)))
+    Some((pointer.x + origin.x, pointer.y + origin.y))
 }
 
 fn tree_pressed(
@@ -911,18 +1022,24 @@ fn tree_pressed(
     if pointer.button != 0 {
         return Ok(false);
     }
-    let Some((rows, (x, y))) = tree_rows(cx, tree, &pointer) else {
+    let Some((x, y)) = tree_pointer_pos(cx, tree, &pointer) else {
         return Ok(false);
     };
-    if let Some(index) = tree_disclosure_at(&rows, x, y) {
-        let id = Arc::clone(&rows[index].id);
+    let Some((_, row)) = cx.world().tree_view_row_at(tree.stable_id(), x, y) else {
+        return Ok(false);
+    };
+    if row
+        .disclosure
+        .is_some_and(|disclosure| disclosure.contains(x, y))
+    {
+        let id = Arc::clone(&row.id);
         cx.update_component(tree, |tree, view| {
             apply_tree_event(tree, view, TreeViewEvent::Toggle(id))
         })?;
         return Ok(true);
     }
-    if let Some((index, column)) = tree_toggle_at(&rows, x, y) {
-        let id = Arc::clone(&rows[index].id);
+    if let Some(column) = tree_row_toggle_at(&row, x) {
+        let id = Arc::clone(&row.id);
         cx.update_component(tree, |tree, view| {
             let on = flip_toggle(tree, view, &id, column);
             tree.gesture = Some(TreeGesture::Swipe {
@@ -933,13 +1050,10 @@ fn tree_pressed(
         })?;
         return Ok(true);
     }
-    let Some(index) = tree_row_at(&rows, x, y) else {
-        return Ok(false);
-    };
-    if rows[index].disabled {
+    if row.disabled {
         return Ok(true);
     }
-    let id = Arc::clone(&rows[index].id);
+    let id = Arc::clone(&row.id);
     let rename = pointer.click_count >= 2;
     let modifiers = crate::selection_modifiers(pointer.modifiers);
     cx.update_component(tree, |tree, view| {
@@ -978,20 +1092,20 @@ fn tree_moved(
     if !pointer.captured {
         return Ok(false);
     }
-    let Some((rows, (x, y))) = tree_rows(cx, tree, &pointer) else {
+    let Some((x, y)) = tree_pointer_pos(cx, tree, &pointer) else {
         return Ok(true);
     };
-    let over = tree_row_at(&rows, x, y);
+    let over = cx.world().tree_view_row_at(tree.stable_id(), x, y);
     cx.update_component(tree, |tree, view| match tree.gesture.clone() {
         Some(TreeGesture::Swipe {
             column,
             on,
             mut touched,
         }) => {
-            if let Some(index) = over
-                && !touched.contains(&rows[index].id)
+            if let Some((_, ref target)) = over
+                && !touched.contains(&target.id)
             {
-                let id = Arc::clone(&rows[index].id);
+                let id = Arc::clone(&target.id);
                 if let Some(event) = set_toggle(tree, &id, column, on) {
                     view.emit(event);
                 }
@@ -1023,8 +1137,7 @@ fn tree_moved(
                 dragging: true,
             });
             let dragged = dragged_rows(tree, &row);
-            tree.drop = over.and_then(|index| {
-                let target = &rows[index];
+            tree.drop = over.as_ref().and_then(|(_, target)| {
                 if target.disabled
                     || dragged
                         .iter()
@@ -1057,7 +1170,7 @@ fn tree_released(
     pointer: NodePointer,
 ) -> Result<bool, FrameworkError> {
     // Let go outside the tree: where, in window coordinates.
-    let outside = tree_rows(cx, tree, &pointer).and_then(|(_, (x, y))| {
+    let outside = tree_pointer_pos(cx, tree, &pointer).and_then(|(x, y)| {
         let bounds = cx.world().component_layout_box(tree.stable_id())?;
         if bounds.contains(x, y) {
             return None;
@@ -1458,9 +1571,117 @@ impl AppContext {
         })
     }
 
+    fn sync_tree_scroll_viewport(&mut self, tree: Entity<TreeView>) -> Result<(), FrameworkError> {
+        let mut ancestor = self.world().parent_id(tree.stable_id());
+        let mut scroll_id = None;
+        while let Some(id) = ancestor {
+            if self
+                .read(Entity::<ScrollView>::from_stable_id(id), |_| ())
+                .is_ok()
+            {
+                scroll_id = Some(id);
+                break;
+            }
+            ancestor = self.world().parent_id(id);
+        }
+
+        let prev_host = self
+            .assembled_slot::<TreeScrollHost>(tree.stable_id())
+            .map(|host| host.0);
+
+        let (prev_window, size, row_count) = match self
+            .world()
+            .widget_visual_as::<TreeViewVisual>(tree.stable_id())
+        {
+            Some(visual) => (visual.paint_window, visual.size, visual.rows.len()),
+            None => self.read(tree, |t| (None, t.size, t.visible_rows().len()))?,
+        };
+
+        if scroll_id != prev_host {
+            if let Some(old) = prev_host {
+                self.unobserve(old, tree.stable_id());
+            }
+            if let Some(new_id) = scroll_id {
+                let scroll = Entity::<ScrollView>::from_stable_id(new_id);
+                self.observe(scroll, tree, |_, _: &ScrollChanged, cx| cx.reassemble())?;
+                self.observe(scroll, tree, |_, _: &ScrollViewportChanged, cx| {
+                    cx.reassemble()
+                })?;
+                self.observe(scroll, tree, |_, _: &ScrollLaidOut, cx| cx.reassemble())?;
+                self.notify_laid_out(scroll);
+                self.set_assembled_slot(tree.stable_id(), TreeScrollHost(new_id));
+            } else {
+                self.take_assembled_slot::<TreeScrollHost>(tree.stable_id());
+            }
+        }
+
+        let next_window = if let Some(scroll_id) = scroll_id
+            && row_count > 0
+        {
+            let scroll_bounds = self.world().component_layout_box(scroll_id);
+            let scroll_metrics = self.world().scroll_metrics(scroll_id);
+            let viewport_h = scroll_bounds
+                .and_then(|b| (b.height > 0.0).then_some(b.height))
+                .or_else(|| scroll_metrics.map(|m| m.viewport_height))
+                .unwrap_or(0.0);
+            if viewport_h > 0.0 {
+                let metrics_theme = self.world().node_theme(tree.stable_id()).metrics();
+                let row_height = size.height_in(metrics_theme);
+                let stride = (row_height + metrics_theme.tree.row_gap).max(1.0);
+                let offset_y = self
+                    .world()
+                    .scroll_offset(scroll_id)
+                    .map_or(0.0, |o| o.y);
+                let min_y = scroll_metrics.map_or(0.0, |m| m.min_offset().y);
+                let scroll_top = offset_y - min_y;
+                let tree_box = self.world().component_layout_box(tree.stable_id());
+                let start_in_scroll = match (tree_box, scroll_bounds) {
+                    (Some(tb), Some(sb)) => tb.y - sb.y,
+                    _ => 0.0,
+                };
+                let local_top = (scroll_top - start_in_scroll).max(0.0);
+                let local_bottom = ((scroll_top + viewport_h) - start_in_scroll).max(local_top);
+                const OVERSCAN_ROWS: usize = 8;
+                let first_vis = (local_top / stride).floor().max(0.0) as usize;
+                let last_vis = (local_bottom / stride).ceil().max(0.0) as usize;
+                if let Some((ps, pe)) = prev_window
+                    && ps <= first_vis
+                    && last_vis <= pe
+                    && pe <= row_count
+                    && (first_vis > 0 || ps == 0)
+                {
+                    Some((ps, pe))
+                } else {
+                    let start = first_vis.saturating_sub(OVERSCAN_ROWS).min(row_count);
+                    let end = last_vis.saturating_add(OVERSCAN_ROWS).min(row_count);
+                    Some((start, end))
+                }
+            } else {
+                self.notify_laid_out(Entity::<ScrollView>::from_stable_id(scroll_id));
+                None
+            }
+        } else {
+            None
+        };
+
+        if next_window != prev_window
+            && let Some(mut visual) = self
+                .world()
+                .widget_visual_as::<TreeViewVisual>(tree.stable_id())
+                .cloned()
+        {
+            visual.paint_window = next_window;
+            let mut mutations = MutationQueue::with_capacity(1);
+            mutations.set_widget_visual(tree.stable_id(), Some(visual));
+            self.commit_mutations(mutations)?;
+        }
+        Ok(())
+    }
+
     /// The input a rename shows, over the row's label; gone when no rename
     /// is open.
     pub fn assemble_tree_rename(&mut self, tree: Entity<TreeView>) -> Result<bool, FrameworkError> {
+        self.sync_tree_scroll_viewport(tree)?;
         let renaming = self.read(tree, |tree| tree.renaming.clone())?;
         let input = self
             .assembled_slot::<TreeRenameInput>(tree.stable_id())
@@ -2592,5 +2813,182 @@ mod tests {
             .unwrap();
         assert_eq!(take(&heard), ["move+ctrl+shift(readme)"]);
         assert_eq!(selected(&context), ["src", "main", "readme"]);
+    }
+
+    #[test]
+    fn tree_view_in_scroll_view_culls_paint_ops_to_viewport_window() {
+        let mut context = AppContext::new();
+        let nodes: Vec<TreeNode<Arc<str>>> = (0..500)
+            .map(|i| TreeNode::leaf(Arc::from(format!("item-{i}")), format!("item-{i}.rs")))
+            .collect();
+        let root = context
+            .create_component(document(), crate::Stack::column(0.0))
+            .unwrap()
+            .stable_id();
+        context
+            .mount_view(root, move || {
+                crate::view::widget(ScrollView::new(crate::ScrollAxes::Vertical).with_layout(
+                    |layout| {
+                        layout.width = Some(nana_ui_core::LengthSpec::Px(320.0));
+                        layout.height = Some(nana_ui_core::LengthSpec::Px(200.0));
+                    },
+                ))
+                .children(crate::view::widget(TreeView::new(nodes)))
+            })
+            .unwrap();
+        let order = context.world().document_order(document());
+        let scroll_id = order
+            .iter()
+            .copied()
+            .find(|&id| context.read(Entity::<ScrollView>::from_stable_id(id), |_| ()).is_ok())
+            .expect("mounted scroll view");
+        let tree_id = order
+            .iter()
+            .copied()
+            .find(|&id| context.read(Entity::<TreeView>::from_stable_id(id), |_| ()).is_ok())
+            .expect("mounted tree view");
+        let scroll = Entity::<ScrollView>::from_stable_id(scroll_id);
+        let tree = Entity::<TreeView>::from_stable_id(tree_id);
+
+        let viewport = crate::LayoutViewport::new(320.0, 200.0);
+        context.layout_document(document(), viewport).unwrap();
+
+        let (initial_window, initial_texts, rows_ptr_before) = {
+            let visual = context
+                .world()
+                .widget_visual_as::<TreeViewVisual>(tree.stable_id())
+                .expect("tree visual");
+            let bounds = context
+                .world()
+                .component_layout_box(tree.stable_id())
+                .expect("tree bounds");
+            let content = context
+                .world()
+                .component_content_box(tree.stable_id())
+                .unwrap_or(bounds);
+            let style = context
+                .world()
+                .computed_style(tree.stable_id())
+                .expect("tree style");
+            let source_style = context
+                .world()
+                .node_style(tree.stable_id())
+                .expect("node style");
+            let style_model = context.world().node_style_model(tree.stable_id());
+            let theme = context.world().node_theme(tree.stable_id());
+            let out = visual.paint(&crate::WidgetPaintCtx {
+                id: tree.stable_id(),
+                world: context.world(),
+                bounds,
+                content,
+                style: &style,
+                source_style: &source_style,
+                style_model,
+                theme,
+                chrome_radii: nana_ui_core::ChromeRadii::resolve(
+                    style_model.metrics,
+                    theme.recipes().shape(),
+                ),
+            });
+            let text_count = out
+                .ops
+                .iter()
+                .filter(|op| matches!(op.op, WidgetPaintOp::Text(_)))
+                .count();
+            (visual.paint_window, text_count, Arc::clone(&visual.rows))
+        };
+        let (start0, end0) = initial_window.expect("paint window populated inside ScrollView");
+        assert_eq!(start0, 0);
+        assert!(end0 < 40, "expected initial window < 40 rows, got {end0}");
+        assert!(initial_texts > 0 && initial_texts < 40);
+
+        // Small scroll within overscan reuses both rows Arc and existing paint_window without mutation.
+        context
+            .scroll_to(scroll, crate::ScrollOffset { x: 0.0, y: 30.0 })
+            .unwrap();
+        context.layout_document(document(), viewport).unwrap();
+        {
+            let visual = context
+                .world()
+                .widget_visual_as::<TreeViewVisual>(tree.stable_id())
+                .expect("tree visual");
+            assert_eq!(visual.paint_window, Some((start0, end0)));
+            assert!(Arc::ptr_eq(&rows_ptr_before, &visual.rows));
+        }
+
+        context
+            .scroll_to(scroll, crate::ScrollOffset { x: 0.0, y: 2000.0 })
+            .unwrap();
+        context.layout_document(document(), viewport).unwrap();
+
+        let (scrolled_window, scrolled_texts, rows_ptr_after) = {
+            let visual = context
+                .world()
+                .widget_visual_as::<TreeViewVisual>(tree.stable_id())
+                .expect("tree visual");
+            let bounds = context
+                .world()
+                .component_layout_box(tree.stable_id())
+                .expect("tree bounds");
+            let content = context
+                .world()
+                .component_content_box(tree.stable_id())
+                .unwrap_or(bounds);
+            let style = context
+                .world()
+                .computed_style(tree.stable_id())
+                .expect("tree style");
+            let source_style = context
+                .world()
+                .node_style(tree.stable_id())
+                .expect("node style");
+            let style_model = context.world().node_style_model(tree.stable_id());
+            let theme = context.world().node_theme(tree.stable_id());
+            let out = visual.paint(&crate::WidgetPaintCtx {
+                id: tree.stable_id(),
+                world: context.world(),
+                bounds,
+                content,
+                style: &style,
+                source_style: &source_style,
+                style_model,
+                theme,
+                chrome_radii: nana_ui_core::ChromeRadii::resolve(
+                    style_model.metrics,
+                    theme.recipes().shape(),
+                ),
+            });
+            let text_count = out
+                .ops
+                .iter()
+                .filter(|op| matches!(op.op, WidgetPaintOp::Text(_)))
+                .count();
+            (visual.paint_window, text_count, Arc::clone(&visual.rows))
+        };
+        assert!(
+            Arc::ptr_eq(&rows_ptr_before, &rows_ptr_after),
+            "scrolling must update paint_window in O(1) without rebuilding rows"
+        );
+        let (start1, end1) = scrolled_window.expect("scrolled window");
+        assert!(start1 > 20, "expected scrolled window start > 20, got {start1}");
+        assert!(end1 > start1 && (end1 - start1) < 40);
+        assert!(scrolled_texts > 0 && scrolled_texts < 40);
+
+        let full_layout = context
+            .world()
+            .tree_view_layout(tree.stable_id())
+            .expect("full layout");
+        let probe_row = &full_layout.rows[100];
+        let (hit_index, hit_row) = context
+            .world()
+            .tree_view_row_at(
+                tree.stable_id(),
+                probe_row.bounds.x + 8.0,
+                probe_row.bounds.y + probe_row.bounds.height * 0.5,
+            )
+            .expect("O(1) hit test should resolve row 100");
+        assert_eq!(hit_index, 100);
+        assert_eq!(hit_row.id, probe_row.id);
+        assert_eq!(hit_row.bounds, probe_row.bounds);
     }
 }

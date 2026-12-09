@@ -470,32 +470,31 @@ impl AppContext {
         x: f32,
         y: f32,
     ) -> Result<bool, FrameworkError> {
-        let Some(crate::TreeViewLayout { rows, .. }) = self.world.tree_view_layout(entity.id)
-        else {
+        let Some((_, row)) = self.world.tree_view_row_at(entity.id, x, y) else {
             return Ok(false);
         };
-        if let Some(index) = crate::tree_view::tree_disclosure_at(&rows, x, y) {
-            let id = Arc::clone(&rows[index].id);
+        if row
+            .disclosure
+            .is_some_and(|disclosure| disclosure.contains(x, y))
+        {
+            let id = Arc::clone(&row.id);
             return self.update_component(entity, |tree, cx| {
                 crate::tree_view::apply_tree_event(tree, cx, crate::TreeViewEvent::Toggle(id))
             });
         }
-        if let Some(index) = crate::tree_view::tree_row_at(&rows, x, y) {
-            if rows[index].disabled {
-                return Ok(false);
-            }
-            let id = Arc::clone(&rows[index].id);
-            return self.update_component(entity, |tree, cx| {
-                crate::tree_view::request_tree_selection(
-                    tree,
-                    cx,
-                    &id,
-                    nana_ui_core::SelectionGesture::Press(nana_ui_core::SelectionModifiers::NONE),
-                );
-                true
-            });
+        if row.disabled {
+            return Ok(false);
         }
-        Ok(false)
+        let id = Arc::clone(&row.id);
+        self.update_component(entity, |tree, cx| {
+            crate::tree_view::request_tree_selection(
+                tree,
+                cx,
+                &id,
+                nana_ui_core::SelectionGesture::Press(nana_ui_core::SelectionModifiers::NONE),
+            );
+            true
+        })
     }
 
     pub fn navigate_focused_tree(
