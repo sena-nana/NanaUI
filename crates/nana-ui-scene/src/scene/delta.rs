@@ -55,6 +55,12 @@ pub(super) struct DeltaChanges {
     pub(super) order_reclassified: bool,
 }
 
+/// What the check of the records kept without paint says of one a rebuild
+/// paints, after the record's id: the test that holds the check reads it
+/// from here.
+#[cfg(debug_assertions)]
+pub(super) const KEPT_UNPAINTED_PAINTS: &str = "moved without paint, yet a rebuild paints it";
+
 /// The damage of a delta while it is being worked out: exact as long as
 /// every bound it needs can be read.
 struct Damage {
@@ -1105,7 +1111,7 @@ impl UiScene {
                 assert_eq!(
                     self.rebuild_node_primitives(id, &mut audit_changes),
                     0,
-                    "{id:?} moved without paint, yet a rebuild paints it"
+                    "{id:?} {KEPT_UNPAINTED_PAINTS}"
                 );
             }
         }

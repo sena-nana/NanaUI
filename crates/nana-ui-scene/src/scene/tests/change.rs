@@ -2324,10 +2324,10 @@ fn a_fading_scroller_pending_a_layer_is_culled_through_once_it_is_opaque() {
 /// and sends what it holds as the record it was, breaks what `apply_delta`
 /// asks of its callers (what hangs from another parent is extracted again
 /// with what it inherits). Nothing names that record to build again, and
-/// the check says so.
+/// the check says so, of that record and in the words the check keeps
+/// (`delta::KEPT_UNPAINTED_PAINTS`).
 #[cfg(debug_assertions)]
 #[test]
-#[should_panic(expected = "moved without paint, yet a rebuild paints it")]
 fn a_record_kept_unpainted_that_a_rebuild_would_paint_is_caught() {
     let records = |parent: u64, y: f32| {
         let (hidden, shown): (&[u64], &[u64]) = if parent == 2 {
@@ -2357,5 +2357,13 @@ fn a_record_kept_unpainted_that_a_rebuild_would_paint_is_caught() {
     let mut scene = UiScene::new();
     scene.apply_delta(records(2, 0.0), []);
     assert_eq!(scene.node_primitive_count(id(5)), 0);
-    scene.apply_delta(records(3, 5.0).into_iter().skip(1), []);
+    let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        scene.apply_delta(records(3, 5.0).into_iter().skip(1), []);
+    }))
+    .expect_err("the delta kept a record unpainted that a rebuild paints");
+    let said = caught
+        .downcast_ref::<String>()
+        .expect("the check says which record");
+    let expected = format!("{:?} {}", id(5), super::super::delta::KEPT_UNPAINTED_PAINTS);
+    assert!(said.contains(&expected), "{said}");
 }
