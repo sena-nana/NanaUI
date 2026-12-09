@@ -493,13 +493,20 @@ impl UiScene {
 
     /// Advanced request: promote `node` once hysteresis allows, even without overlay.
     ///
+    /// The framework makes no such request itself. A caller reaches it
+    /// here, or through a record whose `compositor.request_layer` is set,
+    /// which is what the Runtime extracts for a node asked for with
+    /// `UiWorld::request_compositor_layer`: a consumer that holds a
+    /// `UiWorld` directly makes the same request either way.
+    ///
     /// A layer presents the transform its box had at the last
     /// [`Self::apply_presentation`]. A delta that gives the box another
     /// style transform leaves a requested layer on the old one until the
     /// next presentation, so present in the frame that applies the delta.
-    /// In between nothing is drawn wrong, but the scene is in passing: a
-    /// debug build that checks its retained projection there can report
-    /// tables that disagree with a fresh build, as for a fixed box under a
+    /// In between nothing is drawn wrong, but the scene is in passing. A
+    /// debug build checks its retained projection as the delta ends,
+    /// before any presentation can follow, and there can report tables
+    /// that disagree with a fresh build, as for a fixed box under a
     /// triggered surface that holds such a layer.
     pub fn request_compositor_layer(&mut self, node: StableNodeId) {
         if self.compositor.requested.insert(node) {

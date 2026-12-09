@@ -816,6 +816,17 @@ impl UiWorld {
 
     /// Advanced compositor layer request. Extract copies this onto
     /// [`crate::ExtractedCompositor::request_layer`].
+    ///
+    /// The framework makes no such request itself; this is for a consumer
+    /// that holds the world directly. A requested layer presents the
+    /// transform its box had at the scene's last presentation: a frame
+    /// that gives the box another style transform leaves the layer on the
+    /// old one between the scene's delta and its next presentation. Nothing
+    /// is drawn wrong there as long as the presentation follows in the
+    /// same frame. A debug build of the scene checks its retained
+    /// projection as the delta ends, before that presentation, and can
+    /// report tables that disagree with a fresh build (a fixed box under a
+    /// triggered surface that holds such a layer).
     pub fn request_compositor_layer(&mut self, id: StableNodeId) {
         self.motion.compositor_layer_requests.insert(id);
         self.mark(id, crate::schedule::DirtyMask::RENDER);
