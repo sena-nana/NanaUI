@@ -1,6 +1,6 @@
 # iOS Experimental Host
 
-The iOS host (`platform/ios`) is an **experimental** host path. Like [Android](android.md), it is not a product delivery target. It shares the [mobile host](mobile-host.md) layer with Android.
+The iOS host (`platform/ios`) is an **experimental** host path. Like [Android](android.md), it is not a product delivery target. It shares the [mobile host](mobile-host.md) layer with Android. The minimum is iOS 16 (built-in shaders target `MSL 3.0`; see [Live GPU Content](gpu.md)); shell APIs that need iOS 17 (such as `registerForTraitChanges`) sit behind `#available`, and iOS 16 uses `traitCollectionDidChange`.
 
 ## Structure
 

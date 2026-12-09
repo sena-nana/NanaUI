@@ -14,7 +14,7 @@ use std::sync::{Arc, Mutex, Weak};
 #[cfg(test)]
 use std::sync::atomic::AtomicBool;
 
-pub(super) const REQUIRED_MSL_VERSION: (u8, u8) = (3, 1);
+pub(super) const REQUIRED_MSL_VERSION: (u8, u8) = (3, 0);
 
 pub(super) struct MslStage {
     pub source_hash: u64,
@@ -212,7 +212,7 @@ pub(super) fn supports_precompiled_msl(device: &wgpu::Device) -> bool {
 fn ensure_msl_version(version: (u8, u8), label: &'static str) -> Result<(), String> {
     if version < REQUIRED_MSL_VERSION {
         return Err(format!(
-            "Metal device MSL version {}.{} is older than required {}.{} (macOS 14.0+ / iOS 17.0+) for `{label}`",
+            "Metal device MSL version {}.{} is older than required {}.{} (macOS 13.0+ / iOS 16.0+) for `{label}`",
             version.0, version.1, REQUIRED_MSL_VERSION.0, REQUIRED_MSL_VERSION.1,
         ));
     }
@@ -736,9 +736,13 @@ pub(in crate::scene_paint) mod tests {
                 .get(start..end)
                 .expect("MSL stage slice stays inside decompressed archive");
             let msl = std::str::from_utf8(slice).expect("MSL stage is valid UTF-8");
+            let header = format!(
+                "// language: metal{}.{}",
+                REQUIRED_MSL_VERSION.0, REQUIRED_MSL_VERSION.1
+            );
             assert!(
-                msl.contains("// language: metal3.1"),
-                "precompiled MSL stage `{}` must target metal3.1; run regenerate_precompiled_msl",
+                msl.contains(&header),
+                "precompiled MSL stage `{}` must start with `{header}`; run regenerate_precompiled_msl",
                 stage.entry
             );
         }
@@ -902,10 +906,10 @@ pub(in crate::scene_paint) mod tests {
 
     #[test]
     fn older_msl_version_below_floor_is_rejected() {
-        let err = ensure_msl_version((3, 0), "msl.floor.probe").unwrap_err();
-        assert!(err.contains("macOS 14.0+ / iOS 17.0+"), "{err}");
-        let err24 = ensure_msl_version((2, 4), "msl.floor.probe").unwrap_err();
-        assert!(err24.contains("2.4"), "{err24}");
+        let err = ensure_msl_version((2, 4), "msl.floor.probe").unwrap_err();
+        assert!(err.contains("macOS 13.0+ / iOS 16.0+"), "{err}");
+        assert!(err.contains("2.4"), "{err}");
+        ensure_msl_version((3, 0), "msl.floor.probe").expect("MSL 3.0 satisfies floor");
         ensure_msl_version((3, 1), "msl.floor.probe").expect("MSL 3.1 satisfies floor");
         ensure_msl_version((3, 2), "msl.floor.probe").expect("MSL 3.2 satisfies floor");
     }

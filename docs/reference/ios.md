@@ -1,6 +1,6 @@
 # iOS 实验宿主
 
-iOS 宿主（`platform/ios`）是一条**实验性**宿主路径，和 [Android](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/android.md) 一样不是产品交付目标。它和 Android 共用 [移动宿主](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/mobile-host.md)那一层。
+iOS 宿主（`platform/ios`）是一条**实验性**宿主路径，和 [Android](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/android.md) 一样不是产品交付目标。它和 Android 共用 [移动宿主](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/mobile-host.md)那一层。最低系统为 iOS 16（内置着色器为 `MSL 3.0`，见 [实时画面与 GPU 集成](gpu.md)）；外壳里 iOS 17 才有的 API（如 `registerForTraitChanges`）用 `#available` 分支，iOS 16 走 `traitCollectionDidChange`。
 
 ## 结构
 

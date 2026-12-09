@@ -121,13 +121,15 @@ final class NanaView: UIView {
         link.preferredFrameRateRange = preferredRange
         link.add(to: .main, forMode: .common)
         self.link = link
-        registerForTraitChanges([UITraitUserInterfaceStyle.self, UITraitPreferredContentSizeCategory.self]) {
-            (view: NanaView, _: UITraitCollection) in
-            view.syncAppearance()
-        }
-        registerForTraitChanges([UITraitDisplayScale.self]) { (view: NanaView, _: UITraitCollection) in
-            view.syncDisplayScale()
-            view.setNeedsLayout()
+        if #available(iOS 17.0, *) {
+            registerForTraitChanges([UITraitUserInterfaceStyle.self, UITraitPreferredContentSizeCategory.self]) {
+                (view: NanaView, _: UITraitCollection) in
+                view.syncAppearance()
+            }
+            registerForTraitChanges([UITraitDisplayScale.self]) { (view: NanaView, _: UITraitCollection) in
+                view.syncDisplayScale()
+                view.setNeedsLayout()
+            }
         }
         let center = NotificationCenter.default
         center.addObserver(
@@ -135,6 +137,22 @@ final class NanaView: UIView {
             name: UIAccessibility.reduceMotionStatusDidChangeNotification, object: nil)
         center.addObserver(self, selector: #selector(suspend), name: UIScene.didEnterBackgroundNotification, object: nil)
         center.addObserver(self, selector: #selector(resume), name: UIScene.willEnterForegroundNotification, object: nil)
+    }
+
+    /// iOS 16 has no trait registration; iOS 17+ uses `registerForTraitChanges` above.
+    @available(iOS, deprecated: 17.0)
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        guard #unavailable(iOS 17.0), host != nil, let previous = previousTraitCollection else { return }
+        if previous.userInterfaceStyle != traitCollection.userInterfaceStyle
+            || previous.preferredContentSizeCategory != traitCollection.preferredContentSizeCategory
+        {
+            syncAppearance()
+        }
+        if previous.displayScale != traitCollection.displayScale {
+            syncDisplayScale()
+            setNeedsLayout()
+        }
     }
 
     @objc private func syncAppearance() {

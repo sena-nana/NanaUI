@@ -38,7 +38,7 @@
 
 | Feature | 所属 crate | 默认值 | 启用后能力 | 关闭时行为与诊断 |
 | --- | --- | --- | --- | --- |
-| `hosted` / `gpu` | `nana-ui` | 关 | 桌面宿主 / `SceneWgpuPainter`，仅编入平台主后端（`metal`/`dx12`/`vulkan`） | 无窗口宿主或 GPU 绘制；非苹果主机默认读取压缩 Naga IR，macOS 14+ / iOS 17+ 默认读取预编译 `stages.msl.zz` |
+| `hosted` / `gpu` | `nana-ui` | 关 | 桌面宿主 / `SceneWgpuPainter`，仅编入平台主后端（`metal`/`dx12`/`vulkan`） | 无窗口宿主或 GPU 绘制；非苹果主机默认读取压缩 Naga IR，macOS 13+ / iOS 16+ 默认读取预编译 `stages.msl.zz` |
 | `wgpu-backends` | `nana-ui` | 关（含于 `full`） | 启用全部跨平台标准 WGPU 后端（`dx12`/`vulkan`/`gles`/`metal`） | 仅保留平台主后端 |
 | `runtime-wgsl` | `nana-ui` | 关（含于 `full`） | 启用运行时 WGSL 编译回退（`naga` / `wgpu` WGSL） | 仅走预编译管线；内置阶段缺失或被拒绝时返回显式构建错误并发出 `gpu.shader.build_failed`，自定义 WGSL `MaterialProgram` 会被拒绝并发出 `gpu.material.rejected` |
 | `icu` | `nana-ui` / `runtime` / `scene` | 关（含于 `full`） | ICU4X 本地化数字、日期与复数格式 | 使用 `PlainFormatter`，并在首次请求本地化格式化时发出 `resource.icu_unavailable` |
@@ -62,7 +62,7 @@ nana-ui = { path = "../NanaUI/crates/nana-ui", features = ["full", "view-macro"]
 ## 3. 工作量观测、着色器与跨平台取色边界
 
 - **工作量计数器与诊断指标**：`WorkCounters`（含 `ThemeWorkCounters`、`I18nCounters`、`DynamicLayoutCounters`、`GpuWorkObservation`、`OutputWorkObservation`）与 `HeadlessTurn.work` / `HeadlessRuntime::present(...) -> Option<WorkCounters>` 保持完整观测口径，且不增加 `NodeRecord`、`Hierarchy`、`PublishedLayoutMeta`、`PassInput`、`LayoutStyle` 的每节点常驻字节；`nana-diagnostics` 按追加编号放出 `runtime.style.nodes_resolved`、`runtime.hit_test.nodes_rebuilt`、`runtime.extract.nodes_extracted`、`runtime.extract.nodes_changed`、`layout.measure_nodes` 与 `layout.placement_nodes` 计数器（见 [诊断与应用路径](../reference/diagnostics.md)）。
-- **预编译着色器与管线回退**：Apple 平台部署基线为 macOS 14.0+ / iOS 17.0+（`MSL 3.1`），构建 painter 时由 `ArchiveScope` + `ArchiveLease` 按需共享单次 `stages.msl.zz` 解压并在离开作用域后归零常驻字节；内置管线构造提供显式 `try_new*` 返回值并在缺失/拒收时发出 `gpu.shader.precompiled_fallback` 或 `gpu.shader.build_failed`（关闭 `runtime-wgsl` 时自定义材质发出 `gpu.material.rejected`）。见 [实时画面与 GPU 集成](../reference/gpu.md)。
+- **预编译着色器与管线回退**：Apple 平台着色器基线为 macOS 13.0+ / iOS 16.0+（`MSL 3.0`），构建 painter 时由 `ArchiveScope` + `ArchiveLease` 按需共享单次 `stages.msl.zz` 解压并在离开作用域后归零常驻字节；内置管线构造提供显式 `try_new*` 返回值并在缺失/拒收时发出 `gpu.shader.precompiled_fallback` 或 `gpu.shader.build_failed`（关闭 `runtime-wgsl` 时自定义材质发出 `gpu.material.rejected`）。见 [实时画面与 GPU 集成](../reference/gpu.md)。
 - **屏幕取色（`ColorField` / `ColorSampler`）**：宿主与窗口后端已统一跨平台取消与生命周期安全（macOS 原生 `NSColorSampler`；Linux Wayland 严格要求 XDG Desktop Portal `Screenshot.PickColor` v2+ 且不在 Wayland 下回退到 X11，X11 优先按 visual RGB 掩码解码根窗口像素并按需回退到 colormap；Windows 延迟屏幕快照仅在 `WDA_EXCLUDEFROMCAPTURE` 不可用时采集，并按光标所在显示器动态缩放放大镜 DPI）。宿主不支持取色时调用 `set_eyedropper_supported(false)` 隐藏吸管入口，并经 `window.color_sampler.failed` 记入诊断。
 
 ## 4. 已移除的公开 API
