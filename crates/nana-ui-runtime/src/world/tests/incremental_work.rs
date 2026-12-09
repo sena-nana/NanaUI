@@ -7249,25 +7249,16 @@ mod kept_records {
         assert_eq!(renderer.extracted, []);
         assert_eq!(renderer.moved, []);
     }
-    /// A renderer bakes what a box inherits into what it keeps for the
-    /// boxes under it -- under an opacity of nothing, that they paint
-    /// nothing -- and asks again only for a record that comes back in
-    /// full. A box hung from another parent inherits from other boxes, and
-    /// so does everything it holds: each of them comes back in full, none
-    /// as a move and none left for the record the renderer has.
-    ///
-    /// Laying the subtree out under its new parent marks it too, and would
-    /// bring it back alone. The write that hangs the box marks all of it
-    /// before any layout runs, which is held apart: nothing says a layout
-    /// is owed to every box that is hung elsewhere.
-    #[test]
-    fn everything_under_a_box_hung_from_another_parent_comes_back_in_full() {
-        const HIDDEN: u64 = 10;
-        const SHOWN: u64 = 11;
-        const HUNG: u64 = 20;
-        // The box, what it holds, and what one of those holds.
-        const UNDER: [u64; 4] = [HUNG, 21, 22, 23];
+    const HIDDEN: u64 = 10;
+    const SHOWN: u64 = 11;
+    const HUNG: u64 = 20;
+    /// The box that is hung, what it holds, and what one of those holds.
+    const UNDER: [u64; 4] = [HUNG, 21, 22, 23];
 
+    /// [`page`] with two more boxes in its column, each styled by
+    /// `parent`: [`HIDDEN`], which shows nothing of what it holds, and
+    /// [`SHOWN`], which holds [`HUNG`] and so [`UNDER`].
+    fn hung_page(parent: impl Fn() -> LayoutStyle) -> (AppContext, DocumentId) {
         let fixed = |height: f32| LayoutStyle {
             width: Some(LengthSpec::Px(200.0)),
             height: Some(LengthSpec::Px(height)),
@@ -7284,10 +7275,10 @@ mod kept_records {
             node(HIDDEN),
             styled(LayoutStyle {
                 opacity: Some(0.0),
-                ..column(Some(200.0))
+                ..parent()
             }),
         );
-        queue.set_style(node(SHOWN), styled(column(Some(200.0))));
+        queue.set_style(node(SHOWN), styled(parent()));
         queue.insert(node(SHOWN), node(HUNG), None);
         queue.insert(node(HUNG), node(21), None);
         queue.insert(node(HUNG), node(22), None);
@@ -7297,6 +7288,13 @@ mod kept_records {
         queue.set_style(node(22), styled(column(Some(200.0))));
         queue.set_style(node(23), styled(fixed(20.0)));
         context.world_mut().commit(queue).unwrap();
+        (context, document)
+    }
+
+    /// Hangs [`HUNG`] under [`HIDDEN`], back under [`SHOWN`] and under
+    /// [`HIDDEN`] again, a frame each. `stands`: each time, every box of
+    /// [`UNDER`] stands where it stood.
+    fn hang_from_each_parent(mut context: AppContext, document: DocumentId, stands: bool) {
         let mut renderer = Renderer::default();
         renderer.frame(&mut context, document);
         renderer.assert_cold(&context, "the page as built");
@@ -7306,6 +7304,7 @@ mod kept_records {
             (SHOWN, "hung back under the box that shows it"),
             (HIDDEN, "hung under the box that shows nothing again"),
         ] {
+            let stood = UNDER.map(|id| renderer.held[&node(id)].layout);
             let mut queue = MutationQueue::new();
             queue.insert(node(parent), node(HUNG), None);
             let report = context.world_mut().commit(queue).unwrap();
@@ -7328,7 +7327,50 @@ mod kept_records {
                     "{frame}: {id} came back as a move"
                 );
             }
+            assert_eq!(
+                UNDER.map(|id| renderer.held[&node(id)].layout) == stood,
+                stands,
+                "{frame}: whether the boxes stand where they stood"
+            );
             renderer.assert_cold(&context, frame);
         }
+    }
+
+    /// A renderer bakes what a box inherits into what it keeps for the
+    /// boxes under it -- under an opacity of nothing, that they paint
+    /// nothing -- and asks again only for a record that comes back in
+    /// full. A box hung from another parent inherits from other boxes, and
+    /// so does everything it holds: each of them comes back in full, none
+    /// as a move and none left for the record the renderer has.
+    ///
+    /// Two things bring them back. The write that hangs the box marks all
+    /// of it, before any layout runs: that is owed to every box hung
+    /// elsewhere, and `Renderer::marked` holds it apart. Layout then
+    /// publishes a result again for each box it lays out under the new
+    /// parent, and marks what it publishes whether or not the box moved;
+    /// here it lays all of them out, so without the write's mark they come
+    /// back all the same. Nothing says it always will.
+    #[test]
+    fn everything_under_a_box_hung_from_another_parent_comes_back_in_full() {
+        // One parent under the other: the box moves.
+        let (context, document) = hung_page(|| LayoutStyle {
+            min_height: Some(LengthSpec::Px(30.0)),
+            ..column(Some(200.0))
+        });
+        hang_from_each_parent(context, document, false);
+    }
+
+    /// As above, with the two parents standing in one place: the box and
+    /// everything it holds stand where they stood, and what they inherit
+    /// is another all the same.
+    #[test]
+    fn everything_under_a_box_hung_from_a_parent_in_the_same_place_comes_back_in_full() {
+        let (context, document) = hung_page(|| LayoutStyle {
+            position: PositionSpec::Absolute,
+            offset_top: Some(LengthSpec::Px(0.0)),
+            offset_left: Some(LengthSpec::Px(0.0)),
+            ..column(Some(200.0))
+        });
+        hang_from_each_parent(context, document, true);
     }
 }
