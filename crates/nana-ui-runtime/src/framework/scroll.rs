@@ -179,6 +179,7 @@ impl AppContext {
     }
 
     fn emit_user_scroll(&mut self, scroll: Entity<ScrollView>) -> Result<(), FrameworkError> {
+        self.release_pinned_tooltips_within(scroll.id)?;
         if self.read(scroll, |view| view.pending_offset.is_some())? {
             self.update_scroll_view_visual(scroll, |view, _| view.pending_offset = None)?;
         }
@@ -655,6 +656,7 @@ impl AppContext {
         let mut mutations = MutationQueue::new();
         mutations.set_scroll_offset(id, next);
         self.world.commit(mutations)?;
+        self.release_pinned_tooltips_within(id)?;
         if editor {
             // Pinned to the request, which the caret reveal then yields to.
             let applied = self.world.scroll_request(id).unwrap_or(next);

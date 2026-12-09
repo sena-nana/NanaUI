@@ -66,6 +66,8 @@ A trigger shows no tooltip while the surface it opened is open. A trigger is the
 
 Escape hides a tooltip that is showing. One that only followed the hover does not keep the key: the same press goes on to the overlay underneath, to an open `Popover`, then to editors and the application's own key handling. A tooltip pinned by a press is closed by Escape and consumes it.
 
+A pinned tooltip also closes on a press anywhere outside its target and itself, and when the user scrolls a container its target is in; a press on the target is left to the target, which toggles it.
+
 ## Properties
 
 | Property | Type | Description |

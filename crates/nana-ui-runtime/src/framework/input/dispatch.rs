@@ -172,6 +172,9 @@ impl AppContext {
         }
         self.set_pointer_location(document, *pointer_id, Some((*x, *y)));
         self.set_pointer_hover_at(document, *pointer_id, target, now)?;
+        if *phase == PointerPhase::Down {
+            self.release_pinned_tooltips_outside(target)?;
+        }
         if !captured && let Some(scrollbar) = self.capabilities.scrollbar {
             (scrollbar.hot_sync)(self, document, *pointer_id, lane)?;
         }

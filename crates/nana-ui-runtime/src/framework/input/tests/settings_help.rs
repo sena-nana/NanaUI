@@ -1,12 +1,13 @@
 //! A settings row's help button: pressing it with a mouse, a touch or the
 //! keyboard pins its hint's tooltip open and pressing again closes it,
-//! through the one input path; the row keeps its height.
+//! through the one input path; the row keeps its height. A press elsewhere
+//! or scrolling the page lets the pinned hint go.
 
 use super::*;
 use crate::view::{IntoView, column, settings_row, switch, widget};
 use crate::{
-    Entity, HintPlacement, IconButton, LayoutViewport, MeasureTextShaper, SettingsGroup,
-    SettingsRow,
+    Entity, HintPlacement, IconButton, LayoutViewport, LengthSpec, MeasureTextShaper, ScrollAxes,
+    ScrollView, SettingsGroup, SettingsRow, Stack,
 };
 
 const HINT: &str = "按住快捷键时只显示这一层，松开后回到原来的画面";
@@ -15,17 +16,34 @@ struct Fixture {
     cx: AppContext,
     input: TestInput,
     doc: DocumentId,
+    scroll: StableNodeId,
     row: Entity<SettingsRow>,
+}
+
+/// The first settings row at or under `id`, in document order.
+fn first_row(cx: &AppContext, id: StableNodeId) -> Option<StableNodeId> {
+    if cx
+        .read(Entity::<SettingsRow>::from_stable_id(id), |_| ())
+        .is_ok()
+    {
+        return Some(id);
+    }
+    let children = cx.world().node(id)?.children.clone();
+    children.into_iter().find_map(|child| first_row(cx, child))
 }
 
 impl Fixture {
     fn new() -> Self {
         let mut cx = AppContext::new();
         let doc = DocumentId::new(1).unwrap();
+        // The page scrolls: the rows, then more than a viewport below them.
         let view = cx
             .mount_view_root(doc, || {
-                column()
-                    .children(
+                widget(ScrollView::new(ScrollAxes::Vertical).with_layout(|layout| {
+                    layout.height = Some(LengthSpec::Px(320.0));
+                }))
+                .children(
+                    column().children((
                         widget(SettingsGroup::new().hint_placement(HintPlacement::Help)).children(
                             (
                                 settings_row("只显示这一层")
@@ -35,16 +53,21 @@ impl Fixture {
                                 settings_row("下一行").control(switch("")),
                             ),
                         ),
-                    )
-                    .into_any()
+                        widget(Stack::column(0.0).with_layout(|layout| {
+                            layout.height = Some(LengthSpec::Px(600.0));
+                        })),
+                    )),
+                )
+                .into_any()
             })
             .unwrap();
-        let group = cx.world().node(view.roots()[0]).unwrap().children[0];
-        let row = cx.world().node(group).unwrap().children[0];
+        let scroll = view.roots()[0];
+        let row = first_row(&cx, scroll).expect("the page has a row");
         let mut fixture = Self {
             cx,
             input: TestInput::default(),
             doc,
+            scroll,
             row: Entity::from_stable_id(row),
         };
         fixture.layout();
@@ -100,6 +123,10 @@ impl Fixture {
             bounds.x + bounds.width / 2.0,
             bounds.y + bounds.height / 2.0,
         );
+        self.tap_at(pointer_type, x, y);
+    }
+
+    fn tap_at(&mut self, pointer_type: PointerType, x: f32, y: f32) {
         for phase in [PointerPhase::Down, PointerPhase::Up] {
             let gesture = Gesture::from(InputPayload::Pointer(PointerInput {
                 pointer_type,
@@ -238,4 +265,49 @@ fn the_keyboard_reaches_the_help_button_and_toggles_the_hint() {
     assert_eq!(spoken.expanded, Some(true));
     f.press(" ", "Space");
     assert!(!f.open());
+}
+
+#[test]
+fn a_press_elsewhere_lets_the_pinned_hint_go() {
+    let mut f = Fixture::new();
+    f.tap(PointerType::Mouse);
+    assert!(f.tooltip_shown());
+
+    // Well below the rows, on the page itself.
+    f.tap_at(PointerType::Mouse, 240.0, 280.0);
+    assert!(!f.tooltip_shown(), "a press elsewhere closes it");
+
+    f.tap(PointerType::Mouse);
+    assert!(f.tooltip_shown(), "one press opens it again");
+
+    f.tap_at(PointerType::Touch, 240.0, 280.0);
+    assert!(!f.tooltip_shown(), "a touch elsewhere closes it too");
+}
+
+#[test]
+fn scrolling_the_page_lets_the_pinned_hint_go() {
+    let mut f = Fixture::new();
+    f.tap(PointerType::Mouse);
+    assert!(f.tooltip_shown());
+
+    f.input
+        .dispatch(
+            &mut f.cx,
+            f.doc,
+            &wheel_fixture! {
+                x: 240.0,
+                y: 280.0,
+                delta_x: 0.0,
+                delta_y: -40.0,
+                line_delta: false,
+                modifiers: InputModifiers::default(),
+            },
+        )
+        .unwrap();
+    f.layout();
+    assert!(
+        f.cx.world().scroll_offset(f.scroll).unwrap_or_default().y > 0.0,
+        "the page scrolled"
+    );
+    assert!(!f.tooltip_shown(), "scrolling closes it");
 }

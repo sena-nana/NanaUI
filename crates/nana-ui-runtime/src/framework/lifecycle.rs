@@ -1765,9 +1765,10 @@ impl AppContext {
     /// (or stays, when a hover already shows it) and leaving the target no
     /// longer hides it; it sits by the target, not the pointer. Unpinned, it
     /// hides, the pointer where it may: the press that unpins it is the
-    /// user saying they are done with it. Escape, a blocking overlay opening
-    /// or the target being parked unpin it too. Returns whether that
-    /// changed anything.
+    /// user saying they are done with it. Escape, a blocking overlay
+    /// opening, a press elsewhere, scrolling the target's container or the
+    /// target being parked unpin it too. Returns whether that changed
+    /// anything.
     pub(crate) fn pin_tooltip(
         &mut self,
         target: StableNodeId,
@@ -1795,6 +1796,54 @@ impl AppContext {
             self.set_tooltip_visible(target, None)?;
         }
         Ok(true)
+    }
+
+    /// Let go of the pinned tooltips a press at `landed` is not for: a press
+    /// anywhere but on a pinned tooltip's target (or the tip itself) is the
+    /// user moving on, as with any light-dismissed surface. The press on the
+    /// target is left to the target, which toggles the tip itself.
+    pub(super) fn release_pinned_tooltips_outside(
+        &mut self,
+        landed: Option<StableNodeId>,
+    ) -> Result<(), FrameworkError> {
+        let targets = self
+            .component_lifecycle
+            .tooltips
+            .iter()
+            .filter(|&(&target, tooltip)| {
+                tooltip.pinned
+                    && !landed.is_some_and(|landed| {
+                        self.world.is_descendant_or_self(landed, target)
+                            || self.world.is_descendant_or_self(landed, tooltip.overlay)
+                    })
+            })
+            .map(|(&target, _)| target)
+            .collect::<Vec<_>>();
+        for target in targets {
+            self.pin_tooltip(target, false)?;
+        }
+        Ok(())
+    }
+
+    /// Let go of the pinned tooltips whose target sits in `scroller`, which
+    /// the user just scrolled: the tip was for where the target was.
+    pub(super) fn release_pinned_tooltips_within(
+        &mut self,
+        scroller: StableNodeId,
+    ) -> Result<(), FrameworkError> {
+        let targets = self
+            .component_lifecycle
+            .tooltips
+            .iter()
+            .filter(|&(&target, tooltip)| {
+                tooltip.pinned && self.world.is_descendant_or_self(target, scroller)
+            })
+            .map(|(&target, _)| target)
+            .collect::<Vec<_>>();
+        for target in targets {
+            self.pin_tooltip(target, false)?;
+        }
+        Ok(())
     }
 
     pub(super) fn open_tooltip(&mut self, target: StableNodeId) -> Result<bool, FrameworkError> {

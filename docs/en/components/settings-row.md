@@ -64,7 +64,7 @@ settings_group(Some("Appearance".into()), vec![
 With `Help`, a row with a hint puts a help button (`HELP_CIRCLE`) after its name, before any label accessory; a row without a hint gets none. The glyph is as tall as the body text, and the button's target is a heading tool's square (24×24 by default) hanging out of the name's line on every side, so it does not make the row taller. The button's accessible name is the hint itself.
 
 - Hovering the button with a mouse: a small card previews the whole hint.
-- Pressing it (mouse and touch alike): the hint opens in place under the row, in the same style as a hint under the name, across the content line; pressing again closes it. While it is open no preview appears. Touch has no hover, so on touch pressing is how it opens.
+- Pressing it (mouse and touch alike): the preview card is pinned by the button and stays as the pointer moves on; the row keeps its height. Pressing the button again, Escape, a press anywhere else or scrolling the page it is on closes it. Touch has no hover, so on touch pressing is how it opens.
 - Keyboard: the focus can stop on the button, Enter or Space opens and closes the hint, and a screen reader hears whether it is open (`expanded`).
 
 Whether it is open is the row's own state, kept by the framework; the application does not hold it.
