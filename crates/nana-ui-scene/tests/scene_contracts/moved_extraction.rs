@@ -2408,3 +2408,47 @@ fn a_fading_column_that_starts_to_fade_out_is_culled_like_a_cold_scene() {
         "the first sample is the value the fade starts from, and culls: {drawn:?}"
     );
 }
+
+/// The column bakes an opacity of nothing, so nothing under it paints. One
+/// frame takes the opacity away, moves the rows, and writes a label the
+/// text it had: the label comes as a record that says only that it moved,
+/// owning no paint, and is built again with everything else under the
+/// column. It paints from then, as in a scene built now.
+#[test]
+fn a_label_kept_unpainted_under_a_column_that_stops_hiding_it_paints_like_a_cold_scene() {
+    let hidden = |opacity: Option<f32>, padding: f32| {
+        let mut style = column_style(padding);
+        Arc::make_mut(&mut style.layout).opacity = opacity;
+        style
+    };
+    let mut runtime = document();
+    flush(&mut runtime);
+    let mut queue = MutationQueue::new();
+    queue.set_style(id(COLUMN), hidden(Some(0.0), 0.0));
+    runtime.context_mut().commit_mutations(queue).unwrap();
+    flush(&mut runtime);
+    assert_eq!(
+        runtime.scene().primitives().count(),
+        0,
+        "the column hides nothing"
+    );
+
+    let mut queue = MutationQueue::new();
+    queue.set_style(id(COLUMN), hidden(None, 10.0));
+    queue.set_text(
+        label_id(1),
+        TextContent {
+            value: "row 1".into(),
+        },
+    );
+    runtime.context_mut().commit_mutations(queue).unwrap();
+    flush(&mut runtime);
+    assert!(
+        runtime
+            .scene()
+            .primitives()
+            .any(|primitive| primitive.node == label_id(1)),
+        "the label the frame wrote paints nothing"
+    );
+    assert_scene_is_cold(&runtime, "the column shown");
+}

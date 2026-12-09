@@ -109,7 +109,8 @@ struct DeltaPass {
     #[cfg(debug_assertions)]
     fresh: Vec<StableNodeId>,
     /// The records kept as they were that own no primitive: a rebuild
-    /// would give them none again, which a debug build holds it to.
+    /// would give them none again, which a debug build holds it to for
+    /// each the delta does not build again anyway.
     #[cfg(debug_assertions)]
     kept_unpainted: Vec<StableNodeId>,
 }
@@ -1079,7 +1080,18 @@ impl UiScene {
         #[cfg(debug_assertions)]
         if self.nodes.len() <= RETAINED_AUDIT_LIMIT {
             let mut audit_changes = DeltaChanges::default();
+            // One this delta named to build again is not kept as it was,
+            // and what it painted was its to change: a box above it that
+            // bakes another opacity gives it paint. What it came to is
+            // what the build above wrote. Under a move that is held by
+            // `audit_moved_primitives`, against every node built again,
+            // and anywhere by the tests that compare a scene with one
+            // built cold. The rest are held here.
+            let rebuilt: HashSet<_> = rebuild.iter().copied().collect();
             for &id in &pass.kept_unpainted {
+                if rebuilt.contains(&id) {
+                    continue;
+                }
                 assert_eq!(
                     self.rebuild_node_primitives(id, &mut audit_changes),
                     0,
