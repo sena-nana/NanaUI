@@ -524,16 +524,18 @@ impl UiScene {
         self.presentation_changed(super::change::ChangeSet::SURFACE);
     }
 
-    /// The boxes a motion composes as a group that fade their scroll edges
-    /// and, as presented now, do nothing else: the ones whose groups the
-    /// visibility index culls through ([`OpacityGroup::is_edge_fade_only`]).
-    /// In the order of the sets, which a frame that keeps its groups keeps.
+    /// The boxes that fade their scroll edges and, as presented now, do
+    /// nothing else, among the ones a presentation can change that of: those
+    /// a motion composes as a group and those a layer presents. They are the
+    /// ones whose groups the visibility index culls through
+    /// ([`OpacityGroup::is_edge_fade_only`]).
     fn faded_groups_culled_through(&self) -> Vec<StableNodeId> {
-        let motion = (&self.nodes.opacity_motion, &self.nodes.filter_motion);
-        motion
-            .0
+        let mut culled: Vec<StableNodeId> = self
+            .nodes
+            .opacity_motion
             .iter()
-            .chain(motion.1.iter().filter(|id| !motion.0.contains(id)))
+            .chain(&self.nodes.filter_motion)
+            .chain(self.compositor.layers.keys())
             .copied()
             .filter(|id| {
                 self.nodes
@@ -543,7 +545,10 @@ impl UiScene {
                         .own_opacity_group(*id)
                         .is_some_and(|group| group.is_edge_fade_only())
             })
-            .collect()
+            .collect();
+        culled.sort_unstable();
+        culled.dedup();
+        culled
     }
 
     /// Bind compositor overlays from B's presentation store. Does not rebuild

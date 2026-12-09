@@ -2094,3 +2094,91 @@ fn a_fading_scroller_comes_to_present(
         "what the group holds is still culled: {drawn:?}"
     );
 }
+
+/// The same scroller, translucent by its style and presented by a layer
+/// for a transform. Its style loses the opacity, and the layer presents the
+/// old one until the next presentation: read in between, the scene still
+/// draws what the group holds everywhere. With that presentation the fade
+/// is all the group does, and what it holds is culled as in a scene built
+/// now.
+#[test]
+fn a_fading_scroller_a_layer_presents_is_culled_through_once_it_is_opaque() {
+    use nana_ui_core::motion::{
+        AnimatableProperty, AnimationPlayback, Easing, MotionCurve, MotionTargetId, MotionTiming,
+        MotionTrack, MotionTrackId, MotionValue, PresentationStore,
+    };
+    use std::time::Duration;
+
+    let faded = |opacity, y| {
+        let mut style = LayoutStyle {
+            opacity,
+            ..LayoutStyle::default()
+        };
+        style.paint.scroll_edge_fade = Some(ScrollEdgeFade::new(8.0, 8.0));
+        scroller(style, y)
+    };
+    let records = |opacity, y| {
+        [
+            node(1, None, &[2, 3]),
+            node(2, Some(1), &[]),
+            faded(opacity, y),
+            painted(node(4, Some(3), &[])),
+        ]
+    };
+    let shift = |by: f32| {
+        MotionValue::Transform(nana_ui_core::PaintTransform {
+            a: 1.0,
+            b: 0.0,
+            c: 0.0,
+            d: 1.0,
+            e: by,
+            f: 0.0,
+        })
+    };
+    // Over, and holding where it ended: no presentation from here moves
+    // the layer, which would refresh the bounds anyway.
+    let mut held = MotionTrack::transition(
+        MotionTrackId::new(1).unwrap(),
+        MotionTargetId::new(3).unwrap(),
+        AnimatableProperty::Transform,
+        shift(0.0),
+        shift(4.0),
+        MotionTiming::new(
+            Duration::ZERO,
+            Duration::from_millis(100),
+            Duration::from_millis(16),
+        ),
+        MotionCurve::Easing(Easing::Linear),
+        AnimationPlayback::default(),
+    );
+    held.playback.fill_mode = nana_ui_core::motion::AnimationFillMode::Forwards;
+    let mut store = PresentationStore::new();
+    store.insert(held, shift(0.0));
+    // Below everything on the page.
+    let away = SceneRect {
+        x: 0.0,
+        y: 400.0,
+        width: 100.0,
+        height: 10.0,
+    };
+    let mut scene = UiScene::new();
+    scene.apply_delta(records(Some(0.5), 0.0), []);
+    scene.apply_presentation(&store, Duration::from_millis(200), None);
+    assert!(scene.compositor_layer(id(3)).is_some());
+    scene.apply_delta([faded(None, 0.0)], []);
+    let drawn = scene.visible_operations(away).unwrap();
+    // A scroll keeps the index it finds, and leaves the presentation
+    // nothing of the delta's to refresh the bounds for.
+    scene.apply_delta([faded(None, 5.0)], []);
+    let now = Duration::from_millis(300);
+    scene.apply_presentation(&store, now, None);
+    let culled = scene.visible_operations(away).unwrap();
+    let mut built_now = UiScene::new();
+    built_now.apply_delta(records(None, 5.0), []);
+    built_now.apply_presentation(&store, now, None);
+    assert_eq!(culled, built_now.visible_operations(away).unwrap());
+    assert!(
+        culled.len() < drawn.len(),
+        "what the group holds is still drawn everywhere: {culled:?}"
+    );
+}
