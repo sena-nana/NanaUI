@@ -435,20 +435,34 @@ impl UiScene {
         }
         let transform = handed;
         let mut node_dependent = false;
+        let clip_motion_id = if visual {
+            self.gpu_clip_motion_id(ancestor.id)
+        } else {
+            0
+        };
+        let sampled_clip = if visual && clip_motion_id == 0 {
+            self.compositor.clip(ancestor.id)
+        } else {
+            None
+        };
         let clips = &mut fold.clips;
-        if let Some(region) = overflow_clip_region(
-            ancestor.source_style.layout.as_ref(),
-            SceneRect {
-                x: layout.x,
-                y: layout.y,
-                width: layout.width,
-                height: layout.height,
-            },
-            transform,
-        ) && !node.is_some_and(|node| {
-            Some(ancestor.id) == node.parent
-                && SceneTraits::has(node, SceneTraits::DROPS_PARENT_CLIP)
-        }) {
+        if clip_motion_id == 0
+            && sampled_clip.is_none()
+            && let Some(region) = overflow_clip_region(
+                ancestor.source_style.layout.as_ref(),
+                SceneRect {
+                    x: layout.x,
+                    y: layout.y,
+                    width: layout.width,
+                    height: layout.height,
+                },
+                transform,
+            )
+            && !node.is_some_and(|node| {
+                Some(ancestor.id) == node.parent
+                    && SceneTraits::has(node, SceneTraits::DROPS_PARENT_CLIP)
+            })
+        {
             clips.push(region);
         }
         if ancestor
@@ -512,6 +526,41 @@ impl UiScene {
             transform,
         ) {
             clips.push(region);
+        }
+        if visual
+            && !node.is_some_and(|node| {
+                Some(ancestor.id) == node.parent
+                    && SceneTraits::has(node, SceneTraits::DROPS_PARENT_CLIP)
+            })
+        {
+            if clip_motion_id != 0 {
+                // Static resting bounds & zero corner radius keep cached
+                // projection tables identical across frames while GPU evaluates
+                // the live animated rect and four corner radii.
+                clips.push(ClipRegion::animated_rounded(
+                    ancestor_bounds,
+                    transform,
+                    0.0,
+                    clip_motion_id,
+                ));
+            } else if let Some(sampled_clip) = sampled_clip {
+                let min_radius = sampled_clip.radii.into_iter().fold(f32::INFINITY, f32::min);
+                let corner_radius = if min_radius.is_finite() {
+                    min_radius.max(0.0)
+                } else {
+                    0.0
+                };
+                clips.push(ClipRegion::rounded(
+                    SceneRect {
+                        x: layout.x + sampled_clip.x,
+                        y: layout.y + sampled_clip.y,
+                        width: sampled_clip.width.max(0.0),
+                        height: sampled_clip.height.max(0.0),
+                    },
+                    transform,
+                    corner_radius,
+                ));
+            }
         }
         fold.transform = handed.then(AffineTransform::from_matrix([
             1.0,

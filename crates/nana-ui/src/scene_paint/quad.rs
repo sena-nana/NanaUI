@@ -161,7 +161,7 @@ struct QuadPaintData {
     grad_center_x: f32,
     grad_center_y: f32,
     grad_radial_shape: u32,
-    _pad_tail0: u32,
+    clip_motion_id: u32,
     mask_center_x: f32,
     mask_center_y: f32,
     mask_radial_shape: u32,
@@ -494,6 +494,7 @@ impl QuadPipeline {
             pending_materials: Vec::new(),
             last_surface_paint_index: 0,
             motion_ids: (0, 0),
+            bounds_motion_id: 0,
             motion_origin: [0.0, 0.0],
             filter_room: true,
             grid_scale: 1.0,
@@ -618,7 +619,7 @@ impl QuadPipeline {
         } else {
             surface
         };
-        if bounds.width <= 0.0 || bounds.height <= 0.0 {
+        if target.bounds_motion_id == 0 && (bounds.width <= 0.0 || bounds.height <= 0.0) {
             // A replaced box with no area may be waiting for its image's
             // natural size to get one (Issue #263): start the image where
             // the box sits, though nothing is drawn.
@@ -631,14 +632,15 @@ impl QuadPipeline {
             }
             return None;
         }
-        if target.motion_ids.0 == 0 {
+        if target.motion_ids.0 == 0 && target.bounds_motion_id == 0 {
             let world = super::clip::transformed_aabb_projective(bounds, affine, persp);
             let _ = world.intersection(clip)?;
         } else {
             let _ = clip;
         }
-        let translation =
-            super::clip::is_translation_projective(affine, persp) && target.motion_ids.0 == 0;
+        let translation = super::clip::is_translation_projective(affine, persp)
+            && target.motion_ids.0 == 0
+            && target.bounds_motion_id == 0;
         let (position, instance_affine, instance_persp, pixel_snap) = if translation {
             (
                 [
@@ -1387,13 +1389,14 @@ fn push_solid_instance(
     paint.border_color_right = border_right;
     paint.border_color_bottom = border_bottom;
     paint.border_color_left = border_left;
-    paint._pad_tail0 = 0;
+    paint.clip_motion_id = fragment_clip.motion_id;
     paint._pad_tail1 = snap >> 16;
     let is_plain = !force_non_zero_paint
         && uniform_border_color
         && paint.flags == 0
         && paint.outline_width == 0.0
         && paint.border_styles == 0
+        && paint.clip_motion_id == 0
         && paint._pad_tail1 == 0;
     let paint_index = if is_plain {
         0
@@ -1426,7 +1429,9 @@ fn push_solid_instance(
         }) + paint.outline_width.max(0.0),
         motion_origin,
         snap_paint: [
-            (snap & 0xffff) | ((paint.flags & PAINT_SHADOW_INSET) << 16),
+            (snap & 0xffff)
+                | ((target.bounds_motion_id & 0x7fff) << 16)
+                | (u32::from((paint.flags & PAINT_SHADOW_INSET) != 0) << 31),
             paint_index,
         ],
         affine_abcd: [
@@ -3731,6 +3736,7 @@ pub(super) struct QuadPipelineTarget {
     pending_materials: Vec<(u64, u64, bool)>,
     last_surface_paint_index: u32,
     motion_ids: (u32, u32),
+    bounds_motion_id: u32,
     motion_origin: [f32; 2],
     /// Whether the groups open around the next quad leave room for its own
     /// filter on the ancestor chain (Issue #324); set per primitive.
@@ -3759,6 +3765,7 @@ impl QuadPipelineTarget {
         self.pending_materials.clear();
         self.last_surface_paint_index = 0;
         self.motion_ids = (0, 0);
+        self.bounds_motion_id = 0;
         self.motion_origin = [0.0, 0.0];
         self.filter_room = true;
     }
@@ -3768,6 +3775,12 @@ impl QuadPipelineTarget {
     pub(super) fn set_motion(&mut self, ids: (u32, u32), origin: [f32; 2]) {
         self.motion_ids = ids;
         self.motion_origin = origin;
+    }
+
+    /// GPU `ClipRectValue` motion descriptor id driving live box bounds & radii
+    /// for subsequent quads pushed on this node.
+    pub(super) fn set_bounds_motion(&mut self, id: u32) {
+        self.bounds_motion_id = id;
     }
 
     /// `filtering` groups composite a filter around the next quad. At

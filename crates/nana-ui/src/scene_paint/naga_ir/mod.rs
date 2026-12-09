@@ -76,6 +76,7 @@ pub(in crate::scene_paint) mod tests {
                 slug: "chart",
                 label: "nana-ui.scene.chart.shader",
                 source: super::super::wgsl::joined(&[
+                    super::super::wgsl::MOTION,
                     super::super::wgsl::CHART,
                     super::super::wgsl::COLOR,
                 ]),

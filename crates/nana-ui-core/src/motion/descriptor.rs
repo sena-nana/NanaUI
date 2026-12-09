@@ -931,4 +931,41 @@ mod tests {
                 .expect("explicit compositor background codec");
         assert_eq!(compiled_bg.descriptor.codec, MotionCodecId::BACKGROUND);
     }
+
+    #[test]
+    fn clip_rect_track_compiles_with_descriptor_and_spring_parity() {
+        use crate::motion::{ClipRectValue, MotionCurve, SpringParams};
+        let registry = MotionCodecRegistry::builtin();
+        let from_clip = ClipRectValue::uniform(0.0, 0.0, 120.0, 32.0, 16.0);
+        let to_clip = ClipRectValue::new(-120.0, 0.0, 360.0, 140.0, [20.0, 20.0, 20.0, 20.0]);
+        for curve in [
+            MotionCurve::Easing(Easing::CubicBezier([0.22, 1.3, 0.36, 1.0])),
+            MotionCurve::Spring(SpringParams::new(170.0, 26.0, 1.0)),
+        ] {
+            let track = MotionTrack::transition(
+                MotionTrackId::new(13).unwrap(),
+                MotionTargetId::new(3).unwrap(),
+                AnimatableProperty::Clip,
+                MotionValue::Clip(from_clip),
+                MotionValue::Clip(to_clip),
+                MotionTiming::new(
+                    Duration::ZERO,
+                    Duration::from_millis(180),
+                    Duration::from_millis(16),
+                ),
+                curve,
+                AnimationPlayback::default(),
+            );
+            let compiled = compile_motion_descriptor(&track, &registry, None).expect("clip codec");
+            assert_eq!(compiled.descriptor.codec, MotionCodecId::CLIP);
+            let mut store = MotionDescriptorStore::new();
+            let handle = store.bind(&track).expect("bind clip");
+            for ms in [0, 45, 90, 135, 180] {
+                let t = Duration::from_millis(ms);
+                let via_store = store.evaluate(handle, t).expect("store eval");
+                let via_cpu = eval_track(&track, t);
+                assert_same_sample(&via_store, &via_cpu);
+            }
+        }
+    }
 }

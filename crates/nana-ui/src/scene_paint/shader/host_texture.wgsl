@@ -137,21 +137,37 @@ fn vertex_main(@builtin(vertex_index) index: u32) -> VertexOutput {
 
 // An ancestor overflow clip's coverage, ramped as `fragment_clip_coverage`.
 fn overflow_clip_coverage(world: vec2<f32>) -> f32 {
-    if (layer.clip_rect.z >= 1.0e7 && layer.clip_rect.w >= 1.0e7) {
+    var clip_rect = layer.clip_rect;
+    var clip_radii = vec4<f32>(max(layer.clip_inv_ef.z, 0.0));
+    if (layer.motion_meta.z != 0u) {
+        let clip_eval = motion_sample_clip(layer.motion_meta.z);
+        if (clip_eval.applies != 0u) {
+            clip_rect = vec4<f32>(
+                layer.clip_rect.xy + clip_eval.rect.xy,
+                max(clip_eval.rect.zw, vec2<f32>(0.0)),
+            );
+            clip_radii = max(clip_eval.radii, vec4<f32>(0.0));
+        }
+    }
+    if (clip_rect.z >= 1.0e7 && clip_rect.w >= 1.0e7 && all(clip_radii <= vec4<f32>(0.0))) {
         return 1.0;
+    }
+    if (clip_rect.z <= 0.0 || clip_rect.w <= 0.0) {
+        return 0.0;
     }
     let local = clip_apply_affine(layer.clip_inv_abcd, layer.clip_inv_ef.xy, world);
     // Rounded or not, the clip's edge ramps over one device pixel (as
     // `color.wgsl`).
-    let half = layer.clip_rect.zw * 0.5;
-    let corner = min(max(layer.clip_inv_ef.z, 0.0), min(half.x, half.y));
+    let half = clip_rect.zw * 0.5;
+    let clamped_radii = min(clip_radii, vec4<f32>(min(half.x, half.y)));
+    let max_corner = max(max(clamped_radii.x, clamped_radii.y), max(clamped_radii.z, clamped_radii.w));
     let scale = max(layer.source.y, 0.0001);
-    let center = local - layer.clip_rect.xy - half;
+    let center = local - clip_rect.xy - half;
     if (abs(layer.clip_inv_abcd.x - 1.0) <= 1.0e-5
         && abs(layer.clip_inv_abcd.w - 1.0) <= 1.0e-5
         && abs(layer.clip_inv_abcd.y) <= 1.0e-5
         && abs(layer.clip_inv_abcd.z) <= 1.0e-5
-        && all(abs(center) <= half - vec2<f32>(corner + 1.0 / scale)))
+        && all(abs(center) <= half - vec2<f32>(max_corner + 1.0 / scale)))
     {
         return 1.0;
     }
@@ -160,7 +176,7 @@ fn overflow_clip_coverage(world: vec2<f32>) -> f32 {
     let dx = layer.clip_inv_abcd.xy / scale;
     let dy = layer.clip_inv_abcd.zw / scale;
     return clamp(
-        0.5 - rounded_box_distance(center, half, vec4(corner), dx, dy, layer.params.y),
+        0.5 - rounded_box_distance(center, half, clamped_radii, dx, dy, layer.params.y),
         0.0,
         1.0,
     );

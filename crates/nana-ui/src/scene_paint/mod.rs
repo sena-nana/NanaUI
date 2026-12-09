@@ -2122,13 +2122,20 @@ fn wrap_drawn_with_clip_dests(
     }
     drained.clear();
     drained.extend(commands.drain(start..));
+    let clip_scale = if scale.is_finite() && scale > 0.0 {
+        scale
+    } else {
+        1.0
+    };
     for clip in clips {
         let layer = *depth;
         let slot = *slots;
         *slots = slots.saturating_add(1);
         *depth = depth.saturating_add(1);
         *max_depth = (*max_depth).max(*depth);
-        uniforms.push(GroupSlot::clip(clip.for_physical_pixels(scale)));
+        let mut group_slot = GroupSlot::clip(clip.for_physical_pixels(scale));
+        group_slot.clip_scale = clip_scale;
+        uniforms.push(group_slot);
         commands.push(DrawCommand::PushGroup { layer, slot });
     }
     commands.append(drained);
@@ -2230,6 +2237,7 @@ fn dest_group_slot(
                     corner_radius: 0.0,
                     polygon_count: 0,
                     polygon: [[0.0; 2]; 8],
+                    motion_id: 0,
                 }
                 .for_physical_pixels(scale)
             })
@@ -2258,6 +2266,7 @@ fn dest_group_slot(
     slot.filter_motion_id = group.filter_motion_id;
     slot.opacity_motion_id = group.opacity_motion_id;
     slot.dest_scale = physical;
+    slot.clip_scale = physical;
     slot.max_filter_blur = max_filter_blur;
     slot.filter_opacity = if group.filter_motion_id != 0 {
         1.0

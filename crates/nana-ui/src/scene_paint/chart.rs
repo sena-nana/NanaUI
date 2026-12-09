@@ -45,7 +45,7 @@ struct ChartUniform {
     params: [f32; 4],
 }
 
-const _: () = assert!(std::mem::size_of::<ChartUniform>() == 256);
+const _: () = assert!(std::mem::size_of::<ChartUniform>() == 272);
 
 /// Matches `GpuDraw` in `chart.wgsl`.
 #[repr(C)]
@@ -159,7 +159,7 @@ impl ChartPipeline {
         let _msl_scope = super::msl_precompiled::ArchiveScope::new();
         let shader = super::wgsl::program_joined!(
             "nana-ui.scene.chart.shader",
-            [super::wgsl::CHART, super::wgsl::COLOR]
+            [super::wgsl::MOTION, super::wgsl::CHART, super::wgsl::COLOR]
         );
         let both = wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT;
         let layout = if let Some(policy) = policy {

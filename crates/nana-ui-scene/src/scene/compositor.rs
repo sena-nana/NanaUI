@@ -7,10 +7,10 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use nana_ui_core::motion::{
-    AnimatableProperty, AnimationClass, AnimationPlayState, AnimationPlayback, MotionCurve,
-    MotionDescriptorStore, MotionGpuDescriptor, MotionGpuKeyframe, MotionHandle,
-    MotionInspectorEntry, MotionSample, MotionTargetId, MotionTrack, MotionTrackId, MotionValue,
-    MotionWorkCounters, PresentationStore, evaluate_track,
+    AnimatableProperty, AnimationClass, AnimationPlayState, AnimationPlayback, ClipRectValue,
+    MOTION_GPU_KIND_CLIP, MotionCurve, MotionDescriptorStore, MotionGpuDescriptor,
+    MotionGpuKeyframe, MotionHandle, MotionInspectorEntry, MotionSample, MotionTargetId,
+    MotionTrack, MotionTrackId, MotionValue, MotionWorkCounters, PresentationStore, evaluate_track,
 };
 use nana_ui_core::{ColorFilter, PaintTransform};
 use nana_ui_runtime::scene_contract::ExtractedNode;
@@ -90,6 +90,12 @@ pub struct CompositorPaintEncode {
     pub transform_origin: [f32; 2],
     pub opacity: f32,
     pub motion_ids: (u32, u32),
+    /// Non-zero GPU descriptor id for `MOTION_GPU_KIND_CLIP` vertex bounds
+    /// morphing (`0` when absent or running on CPU fallback before promotion).
+    pub bounds_motion_id: u32,
+    /// Pre-promotion CPU fallback bounds/radii sample when an active
+    /// `ClipRectValue` track has not yet promoted onto the GPU slab.
+    pub clip_bounds: Option<ClipRectValue>,
 }
 
 /// Why this subtree is a compositor layer.
@@ -110,6 +116,7 @@ pub struct CompositorLayer {
     pub kind: CompositorLayerKind,
     pub transform: AffineTransform,
     pub opacity: f32,
+    pub clip: Option<ClipRectValue>,
     pub effect: Option<ColorFilter>,
     /// An open shutter's streak on the page, in logical pixels (Issue #323);
     /// `None` while the shutter is closed or no transform track applies.
@@ -193,6 +200,12 @@ impl CompositorRegistry {
             .map(|layer| layer.effect)
             .or_else(|| self.pending.get(&node).map(|pending| pending.effect))
             .flatten()
+    }
+
+    pub(super) fn clip(&self, node: StableNodeId) -> Option<ClipRectValue> {
+        self.layer(node)
+            .and_then(|layer| layer.clip)
+            .or_else(|| self.pending.get(&node).and_then(|pending| pending.clip))
     }
 
     /// The streak an open shutter draws `node`'s group along now.
@@ -752,7 +765,9 @@ impl UiScene {
             if waiting {
                 let old = self.compositor.pending.get(&node);
                 changed |= old != Some(&snapshot);
-                needs_bounds_refresh |= old.is_none_or(|old| old.transform != snapshot.transform);
+                needs_bounds_refresh |= old.is_none_or(|old| {
+                    old.transform != snapshot.transform || old.clip != snapshot.clip
+                });
                 self.compositor.pending.insert(node, snapshot.clone());
             } else if self.compositor.pending.remove(&node).is_some() {
                 changed = true;
@@ -761,13 +776,19 @@ impl UiScene {
             // Demotion retains allocation, not a removed track's last sample.
             // Cancelling an opacity track must immediately restore base paint,
             // including while another property keeps this layer alive.
+            let gpu_clip_id = self.gpu_clip_motion_id(node);
             if let Some(layer) = self.compositor.layers.get_mut(&node) {
+                let bindings_changed = layer.bindings != snapshot.bindings;
+                let clip_gpu_active = gpu_clip_id != 0
+                    && !bindings_changed
+                    && layer.clip.is_some() == snapshot.clip.is_some();
+                let clip_cpu_changed = !clip_gpu_active && layer.clip != snapshot.clip;
                 let projection_changed = layer.transform != snapshot.transform
                     || layer.kind != snapshot.kind
-                    || layer.z_index != extracted.z_index;
+                    || layer.z_index != extracted.z_index
+                    || clip_cpu_changed;
                 // A filter sample, like an opacity sample, changes the
                 // group's uniform: no geometry, layout or extraction.
-                let bindings_changed = layer.bindings != snapshot.bindings;
                 changed |= projection_changed
                     || layer.opacity != snapshot.opacity
                     || layer.effect != snapshot.effect
@@ -776,6 +797,7 @@ impl UiScene {
                 needs_bounds_refresh |= projection_changed || bindings_changed;
                 layer.transform = snapshot.transform;
                 layer.opacity = snapshot.opacity;
+                layer.clip = snapshot.clip;
                 layer.kind = snapshot.kind;
                 layer.bindings.clone_from(&snapshot.bindings);
                 layer.effect = snapshot.effect;
@@ -1394,18 +1416,44 @@ impl UiScene {
                 tables.gpu_opacity_divisor(vn, own_opacity),
                 paint_opacity,
             );
+            let (bounds_motion_id, clip_bounds) = match vn {
+                super::VisualNode::Node(node)
+                    if matches!(kind, super::ScenePrimitiveKind::Quad { .. }) =>
+                {
+                    let bounds_id = tables.gpu_clip_id(node);
+                    if bounds_id != 0 {
+                        (bounds_id, None)
+                    } else {
+                        (0, self.compositor.clip(node))
+                    }
+                }
+                _ => (0, None),
+            };
             CompositorPaintEncode {
                 transform,
                 transform_origin,
                 opacity,
                 motion_ids,
+                bounds_motion_id,
+                clip_bounds,
             }
         } else {
+            let clip_bounds = match vn {
+                super::VisualNode::Node(node)
+                    if self.compositor.has_presentation()
+                        && matches!(kind, super::ScenePrimitiveKind::Quad { .. }) =>
+                {
+                    self.compositor.clip(node)
+                }
+                _ => None,
+            };
             CompositorPaintEncode {
                 transform: composed,
                 transform_origin: [0.0, 0.0],
                 opacity: paint_opacity,
                 motion_ids: (0, 0),
+                bounds_motion_id: 0,
+                clip_bounds,
             }
         }
     }
@@ -1486,6 +1534,31 @@ impl UiScene {
         }
         0
     }
+
+    /// Active 1-based GPU descriptor slot for `AnimatableProperty::Clip` when its
+    /// packed payload is `MOTION_GPU_KIND_CLIP` (returns `0` for legacy scalar
+    /// `SharedElementResize::Clip` tracks).
+    pub(super) fn gpu_clip_motion_id(&self, node: StableNodeId) -> u32 {
+        let Some(layer) = self.compositor.layer(node) else {
+            return 0;
+        };
+        for binding in &layer.bindings {
+            if binding.generation == 0 {
+                continue;
+            }
+            let Some(descriptor) = self.compositor.gpu.descriptors.get(binding.index as usize)
+            else {
+                continue;
+            };
+            if descriptor.generation != binding.generation || !descriptor.is_live() {
+                continue;
+            }
+            if descriptor.property == 2 && descriptor.from.kind == MOTION_GPU_KIND_CLIP {
+                return binding.index.saturating_add(1);
+            }
+        }
+        0
+    }
 }
 
 fn make_layer(
@@ -1500,6 +1573,7 @@ fn make_layer(
         kind: snapshot.kind,
         transform: snapshot.transform,
         opacity: snapshot.opacity,
+        clip: snapshot.clip,
         effect: snapshot.effect,
         motion_streak: snapshot.motion_streak,
         bindings: snapshot.bindings,
@@ -1520,6 +1594,7 @@ struct LayerSnapshot {
     transform: AffineTransform,
     opacity: f32,
     has_opacity: bool,
+    clip: Option<ClipRectValue>,
     effect: Option<ColorFilter>,
     motion_streak: Option<[f32; 2]>,
     bindings: Vec<CompositorMotionBinding>,
@@ -1537,6 +1612,7 @@ fn layer_snapshot(
     let target = MotionTargetId::new(node.id.get());
     let mut bindings: Vec<CompositorMotionBinding> = Vec::new();
     let mut has_clip = false;
+    let mut presentation_clip = None;
     let mut presentation_transform = None;
     let mut presentation_opacity = None;
     let mut presentation_filter = None;
@@ -1578,7 +1654,14 @@ fn layer_snapshot(
                         presentation_opacity = Some(value.clamp(0.0, 1.0));
                     }
                 }
-                AnimatableProperty::Clip => has_clip = true,
+                AnimatableProperty::Clip => {
+                    has_clip = true;
+                    if let Some(MotionValue::Clip(value)) =
+                        store.applied_value(target, property, now)
+                    {
+                        presentation_clip = Some(value);
+                    }
+                }
                 AnimatableProperty::Filter => {
                     if let Some(MotionValue::Filter(value)) =
                         store.applied_value(target, property, now)
@@ -1661,6 +1744,7 @@ fn layer_snapshot(
         transform,
         opacity,
         has_opacity: presentation_opacity.is_some(),
+        clip: presentation_clip,
         effect: presentation_filter,
         motion_streak,
         bindings,
@@ -4591,5 +4675,179 @@ mod tests {
         }
         // The pack the scene holds was made again each time.
         assert!(packs[0] != packs[1] && packs[1] != packs[2]);
+    }
+
+    #[test]
+    fn clip_rect_morph_promotes_with_zero_projection_rebuild_on_steady_frames() {
+        let mut scene = UiScene::new();
+        let mut container = node(1, None, &[2]);
+        {
+            let layout = Arc::make_mut(&mut container.source_style.layout);
+            layout.overflow_x = nana_ui_core::OverflowSpec::Hidden;
+            layout.overflow_y = nana_ui_core::OverflowSpec::Hidden;
+        }
+        container.layout = LayoutBox {
+            x: 10.0,
+            y: 10.0,
+            width: 100.0,
+            height: 32.0,
+        };
+        let mut child = node(2, Some(1), &[]);
+        child.layout = LayoutBox {
+            x: 20.0,
+            y: 20.0,
+            width: 100.0,
+            height: 40.0,
+        };
+        scene.apply_delta([container, child], []);
+
+        let from = ClipRectValue::uniform(0.0, 0.0, 300.0, 120.0, 20.0);
+        let to = ClipRectValue::uniform(0.0, 0.0, 100.0, 32.0, 16.0);
+        let mut store = PresentationStore::new();
+        let mut descriptors = MotionDescriptorStore::new();
+        let track = MotionTrack::transition(
+            MotionTrackId::new(91).unwrap(),
+            MotionTargetId::new(1).unwrap(),
+            AnimatableProperty::Clip,
+            MotionValue::Clip(from),
+            MotionValue::Clip(to),
+            MotionTiming::new(
+                Duration::ZERO,
+                Duration::from_millis(200),
+                Duration::from_millis(16),
+            ),
+            MotionCurve::Easing(Easing::Linear),
+            AnimationPlayback {
+                fill_mode: nana_ui_core::motion::AnimationFillMode::Backwards,
+                ..Default::default()
+            },
+        );
+        descriptors.bind(&track).expect("bind clip descriptor");
+        store.insert(track.clone(), MotionValue::Clip(to));
+
+        // Pre-promotion frame (`t = 0`): CPU fallback `clip_bounds` and CPU clip region,
+        // and resting `overflow: hidden` static clip (`100x32`) must be suppressed.
+        scene.apply_presentation(&store, Duration::ZERO, Some(&descriptors));
+        let pre_quad = scene
+            .primitives()
+            .find(|p| p.node == id(1) && matches!(p.kind, crate::ScenePrimitiveKind::Quad { .. }))
+            .cloned()
+            .unwrap();
+        let pre_encode = scene.compositor_paint_encode(
+            pre_quad.node,
+            &pre_quad.kind,
+            pre_quad.transform,
+            pre_quad.opacity,
+        );
+        assert_eq!(pre_encode.bounds_motion_id, 0);
+        assert_eq!(pre_encode.clip_bounds, Some(from));
+        let pre_child_id = scene.primitives().find(|p| p.node == id(2)).unwrap().id;
+        let pre_child_draw = scene.draw_primitive(pre_child_id).unwrap();
+        assert!(
+            pre_child_draw
+                .clips
+                .iter()
+                .any(|c| c.motion_id == 0 && (c.bounds.width - 300.0).abs() < 1e-3),
+            "pre-promotion descendant must inherit CPU fallback ClipRegion"
+        );
+        assert!(
+            !pre_child_draw
+                .clips
+                .iter()
+                .any(|c| c.motion_id == 0 && (c.bounds.width - 100.0).abs() < 1e-3),
+            "static resting overflow_clip_region must be suppressed during active ClipRect morph"
+        );
+
+        // Promotion frame (`t = 20ms >= LAYER_PROMOTE_HOLD`): GPU descriptor id assigned.
+        scene.apply_presentation(&store, Duration::from_millis(20), Some(&descriptors));
+        let post_encode = scene.compositor_paint_encode(
+            pre_quad.node,
+            &pre_quad.kind,
+            pre_quad.transform,
+            pre_quad.opacity,
+        );
+        assert_ne!(post_encode.bounds_motion_id, 0);
+        assert_eq!(post_encode.clip_bounds, None);
+        let post_child = scene
+            .primitives()
+            .find(|p| p.node == id(2))
+            .cloned()
+            .unwrap();
+        let post_child_draw = scene.draw_primitive(post_child.id).unwrap();
+        assert!(
+            post_child_draw
+                .clips
+                .iter()
+                .any(|c| c.motion_id == post_encode.bounds_motion_id),
+            "promoted descendant must carry container's GPU clip motion_id"
+        );
+        assert!(
+            !post_child_draw
+                .clips
+                .iter()
+                .any(|c| c.motion_id == 0 && (c.bounds.width - 100.0).abs() < 1e-3),
+            "static resting overflow_clip_region must remain suppressed while GPU clip morph is active"
+        );
+
+        // Steady mid-animation frames must NOT invalidate projection tables.
+        let tables = scene.derived_projection();
+        let epochs = (
+            scene.presentation_revision(),
+            scene.change_stamp(crate::SceneChanges::PROJECTION),
+        );
+        for ms in [36, 52, 84, 120] {
+            scene.apply_presentation(&store, Duration::from_millis(ms), Some(&descriptors));
+            assert_eq!(
+                (
+                    scene.presentation_revision(),
+                    scene.change_stamp(crate::SceneChanges::PROJECTION)
+                ),
+                epochs,
+                "steady GPU clip morph frame at {ms}ms must not restart presentation"
+            );
+            assert!(Arc::ptr_eq(&tables, &scene.derived_projection()));
+        }
+
+        // After completion + demotion hold, static `overflow: hidden` clip resumes.
+        store = PresentationStore::new();
+        scene.apply_presentation(&store, Duration::from_millis(220), Some(&descriptors));
+        scene.apply_presentation(&store, Duration::from_millis(450), Some(&descriptors));
+        let done_child = scene.primitives().find(|p| p.node == id(2)).unwrap();
+        let done_child_draw = scene.draw_primitive(done_child.id).unwrap();
+        assert!(
+            done_child_draw
+                .clips
+                .iter()
+                .any(|c| c.motion_id == 0 && (c.bounds.width - 100.0).abs() < 1e-3),
+            "static overflow_clip_region must resume once ClipRect morph finishes and demotes"
+        );
+
+        // Legacy scalar `AnimatableProperty::Clip` stays excluded from GPU clip_bounds.
+        let scalar_track = MotionTrack::transition(
+            MotionTrackId::new(92).unwrap(),
+            MotionTargetId::new(2).unwrap(),
+            AnimatableProperty::Clip,
+            MotionValue::Scalar(0.0),
+            MotionValue::Scalar(1.0),
+            MotionTiming::new(
+                Duration::ZERO,
+                Duration::from_millis(100),
+                Duration::from_millis(16),
+            ),
+            MotionCurve::Easing(Easing::Linear),
+            AnimationPlayback::default(),
+        );
+        descriptors.bind(&scalar_track).expect("bind scalar clip");
+        store.insert(scalar_track, MotionValue::Scalar(1.0));
+        scene.apply_presentation(&store, Duration::from_millis(20), Some(&descriptors));
+        scene.apply_presentation(&store, Duration::from_millis(40), Some(&descriptors));
+        let child_encode = scene.compositor_paint_encode(
+            post_child.node,
+            &post_child.kind,
+            post_child.transform,
+            post_child.opacity,
+        );
+        assert_eq!(child_encode.bounds_motion_id, 0);
+        assert_eq!(child_encode.clip_bounds, None);
     }
 }

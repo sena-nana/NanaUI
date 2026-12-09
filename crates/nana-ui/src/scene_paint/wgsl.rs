@@ -1085,7 +1085,7 @@ mod tests {
                 "mesh",
                 Program::joined("mesh", &[TRIANGLE, MOTION, TRIANGLE_SOLID, PATH, COLOR]),
             ),
-            ("chart", Program::joined("chart", &[CHART, COLOR])),
+            ("chart", Program::joined("chart", &[MOTION, CHART, COLOR])),
             (
                 "group blend",
                 Program::joined("group blend", &[COLOR, MOTION, LAYER, LAYER_BLEND]),

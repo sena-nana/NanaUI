@@ -345,12 +345,24 @@ fn path_alpha(coverage: f32, fringe: bool) -> f32 {
 // The clip coverage of `input`'s fragment.
 fn path_clip_cover(input: PathVertexOutput) -> f32 {
     let clip = clip_palette.items[input.clip_index];
-    return fragment_clip_coverage(
+    var clip_rect = clip.rect;
+    var clip_radii = vec4<f32>(clip.inv_ef_radius.z);
+    if (clip.clip_meta.x != 0u) {
+        let clip_eval = motion_sample_clip(clip.clip_meta.x);
+        if (clip_eval.applies != 0u) {
+            clip_rect = vec4<f32>(
+                clip.rect.xy + clip_eval.rect.xy,
+                max(clip_eval.rect.zw, vec2<f32>(0.0)),
+            );
+            clip_radii = clip_eval.radii;
+        }
+    }
+    return fragment_clip_coverage_radii(
         input.world_pos,
-        clip.rect,
+        clip_rect,
         clip.inv_abcd,
         clip.inv_ef_radius.xy,
-        clip.inv_ef_radius.z,
+        clip_radii,
         u32(clip.inv_ef_radius.w),
         clip.poly0,
         clip.poly1,

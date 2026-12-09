@@ -851,6 +851,11 @@ impl<V: View> ViewContext<'_, V> {
         self.entity
     }
 
+    /// The document's current animation clock sample for starting tracks.
+    pub const fn now(&self) -> Duration {
+        self.now
+    }
+
     pub fn mutations(&mut self) -> &mut MutationQueue {
         self.mutations
     }

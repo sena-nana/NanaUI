@@ -15,6 +15,7 @@ struct GpuClip {
     poly1: vec4<f32>,
     poly2: vec4<f32>,
     poly3: vec4<f32>,
+    clip_meta: vec4<u32>,
 }
 
 struct ClipPalette {
@@ -282,12 +283,24 @@ fn stroke_signed_distance(
 // fall in one 2x2 quad.
 fn stroke_clip_and_distance(input: SolidVertexOutput) -> vec2<f32> {
     let clip = clip_palette.items[input.clip_index];
-    let cover = fragment_clip_coverage(
+    var clip_rect = clip.rect;
+    var clip_radii = vec4<f32>(clip.inv_ef_radius.z);
+    if (clip.clip_meta.x != 0u) {
+        let clip_eval = motion_sample_clip(clip.clip_meta.x);
+        if (clip_eval.applies != 0u) {
+            clip_rect = vec4<f32>(
+                clip.rect.xy + clip_eval.rect.xy,
+                max(clip_eval.rect.zw, vec2<f32>(0.0)),
+            );
+            clip_radii = clip_eval.radii;
+        }
+    }
+    let cover = fragment_clip_coverage_radii(
         input.world_pos,
-        clip.rect,
+        clip_rect,
         clip.inv_abcd,
         clip.inv_ef_radius.xy,
-        clip.inv_ef_radius.z,
+        clip_radii,
         u32(clip.inv_ef_radius.w),
         clip.poly0,
         clip.poly1,

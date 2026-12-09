@@ -1202,6 +1202,39 @@ mod tests {
                     );
                 }
             }
+            MotionValue::Clip(expected) => {
+                let cpu_channels = [
+                    expected.x,
+                    expected.y,
+                    expected.width,
+                    expected.height,
+                    expected.radii[0],
+                    expected.radii[1],
+                    expected.radii[2],
+                    expected.radii[3],
+                ];
+                let gpu = [
+                    readback.pixels[0][0],
+                    readback.pixels[0][1],
+                    readback.pixels[0][2],
+                    readback.pixels[0][3],
+                    readback.pixels[2][0],
+                    readback.pixels[2][1],
+                    readback.pixels[2][2],
+                    readback.pixels[2][3],
+                ];
+                for (name, cpu_v, gpu_v) in ["x", "y", "width", "height", "r0", "r1", "r2", "r3"]
+                    .into_iter()
+                    .zip(cpu_channels)
+                    .zip(gpu)
+                    .map(|((name, cpu_v), gpu_v)| (name, cpu_v, gpu_v))
+                {
+                    assert!(
+                        gpu_cpu_close(gpu_v, cpu_v),
+                        "{label}: cpu clip {name} {cpu_v} gpu {gpu_v}"
+                    );
+                }
+            }
             other => panic!("{label}: unsupported CPU value {other:?}"),
         }
         assert!(
@@ -2685,5 +2718,294 @@ mod tests {
                 "back: write storage/768 0+768; write storage/896 0+896; sink 1664 bytes, 1 live rows in 768 bytes",
             ]
         );
+    }
+
+    #[test]
+    fn gpu_evaluate_matches_cpu_clip_rect_eased_and_spring() {
+        use nana_ui_core::motion::ClipRectValue;
+
+        let (device, queue) = test_device();
+        let from = ClipRectValue::new(0.0, 0.0, 40.0, 24.0, [4.0, 6.0, 8.0, 10.0]);
+        let to = ClipRectValue::new(8.0, 4.0, 160.0, 72.0, [16.0, 12.0, 8.0, 20.0]);
+
+        for (label, curve, start_ms, dur_ms) in [
+            (
+                "clip_ease_out",
+                MotionCurve::Easing(Easing::EaseOutCubic),
+                0,
+                300,
+            ),
+            (
+                "clip_spring",
+                MotionCurve::Spring(SpringParams::new(180.0, 12.0, 1.0)),
+                0,
+                500,
+            ),
+        ] {
+            let mut spec = AnimationSpec::new(
+                AnimationId::new(41).unwrap(),
+                id(1),
+                Duration::from_millis(start_ms),
+                Duration::from_millis(dur_ms),
+                Duration::from_millis(16),
+                Easing::Linear,
+            )
+            .with_property(AnimatableProperty::Clip)
+            .with_curve(curve)
+            .with_range(
+                MotionValue::Clip(from),
+                MotionTo::Value(MotionValue::Clip(to)),
+            );
+            spec.playback.fill_mode = AnimationFillMode::Backwards;
+            spec.velocity = MotionValue::Clip(from).zero_velocity();
+            let (world, scene, handle, track) = motion_track_scene(spec, Duration::from_millis(20));
+            let layer = scene
+                .compositor_layer(id(1))
+                .expect("promoted compositor clip layer");
+            assert!(
+                layer
+                    .bindings
+                    .iter()
+                    .any(|binding| binding.handle() == handle),
+                "{label}: clip descriptor handle missing from compositor layer bindings"
+            );
+            assert_cpu_gpu_eval_parity(
+                &device,
+                &queue,
+                &world,
+                &scene,
+                handle,
+                &track,
+                &[
+                    Duration::from_millis(20),
+                    Duration::from_millis(90),
+                    Duration::from_millis(180),
+                ],
+                label,
+            );
+        }
+    }
+
+    #[test]
+    fn gpu_clip_rect_morph_renders_crisp_border_clips_children_and_avoids_rebuilds() {
+        use super::super::tests::{readback_rgba, test_copy_target};
+        use nana_ui_core::OverflowSpec;
+        use nana_ui_core::motion::ClipRectValue;
+        use nana_ui_runtime::TextContent;
+
+        let _gpu_guard = crate::test_gpu::lock();
+        let (device, queue) = test_device();
+        let doc = DocumentId::new(1).unwrap();
+        let from = ClipRectValue::new(0.0, 0.0, 20.0, 48.0, [4.0, 4.0, 4.0, 4.0]);
+        let to = ClipRectValue::new(0.0, 0.0, 56.0, 48.0, [8.0, 8.0, 8.0, 8.0]);
+
+        let mut world = UiWorld::new();
+        let mut queue_mut = MutationQueue::new();
+        queue_mut.create(id(1), doc, NodeKind::Document);
+        queue_mut.create(id(2), doc, NodeKind::Element { tag: "div".into() });
+        queue_mut.insert(id(1), id(2), None);
+        queue_mut.create(id(3), doc, NodeKind::Text);
+        queue_mut.set_text(id(3), TextContent::new("MMMMMM"));
+        queue_mut.insert(id(1), id(3), None);
+
+        let mut spec = AnimationSpec::new(
+            AnimationId::new(42).unwrap(),
+            id(1),
+            Duration::ZERO,
+            Duration::from_millis(200),
+            Duration::from_millis(16),
+            Easing::Linear,
+        )
+        .with_property(AnimatableProperty::Clip)
+        .with_curve(MotionCurve::Easing(Easing::Linear))
+        .with_range(
+            MotionValue::Clip(from),
+            MotionTo::Value(MotionValue::Clip(to)),
+        );
+        spec.playback.fill_mode = AnimationFillMode::Backwards;
+        queue_mut.start_animation(spec);
+        world.commit(queue_mut).unwrap();
+        world.advance_animations(Duration::ZERO);
+
+        let mut extracted = world.extract_nodes(&[id(1), id(2), id(3)]);
+        // Node 1: bordered container (`4, 4, 56x48`), overflow hidden, bright green 1px border.
+        extracted[0].layout = LayoutBox {
+            x: 4.0,
+            y: 4.0,
+            width: 56.0,
+            height: 48.0,
+        };
+        {
+            let layout = std::sync::Arc::make_mut(&mut extracted[0].source_style.layout);
+            layout.overflow_x = OverflowSpec::Hidden;
+            layout.overflow_y = OverflowSpec::Hidden;
+            layout.border_width = Some(1.0);
+        }
+        extracted[0].style = std::sync::Arc::new(ComputedStyle {
+            background: Some([0.0, 0.0, 1.0, 1.0]),
+            border_color: Some([0.0, 1.0, 0.0, 1.0]),
+            ..ComputedStyle::default()
+        });
+
+        // Node 2: red child quad extending right past midpoint live width (`x=6..56, y=10..22`).
+        extracted[1].layout = LayoutBox {
+            x: 6.0,
+            y: 10.0,
+            width: 50.0,
+            height: 12.0,
+        };
+        extracted[1].style = std::sync::Arc::new(ComputedStyle {
+            background: Some([1.0, 0.0, 0.0, 1.0]),
+            ..ComputedStyle::default()
+        });
+
+        // Node 3: white child text extending right past midpoint live width (`x=6..56, y=26..44`).
+        extracted[2].layout = LayoutBox {
+            x: 6.0,
+            y: 26.0,
+            width: 50.0,
+            height: 18.0,
+        };
+        {
+            let style = std::sync::Arc::make_mut(&mut extracted[2].style);
+            let inherited = std::sync::Arc::make_mut(&mut style.inherited);
+            inherited.color = Some([1.0, 1.0, 1.0, 1.0]);
+            inherited.font_size = 14.0;
+        }
+
+        let mut scene = UiScene::new();
+        scene.apply_delta(extracted, []);
+        scene.apply_presentation(
+            world.presentation_store(),
+            Duration::from_millis(20),
+            Some(world.motion_descriptors()),
+        );
+        assert!(
+            scene.compositor_layer(id(1)).is_some(),
+            "ClipRect morph container must promote"
+        );
+
+        let format = wgpu::TextureFormat::Rgba8Unorm;
+        let mut painter = SceneWgpuPainter::for_test(format);
+        let paint_at =
+            |painter: &mut SceneWgpuPainter, scene: &mut UiScene, ms: u64, scale: f32| {
+                scene.apply_presentation(
+                    world.presentation_store(),
+                    Duration::from_millis(ms),
+                    Some(world.motion_descriptors()),
+                );
+                let w = (64.0 * scale) as u32;
+                let h = (64.0 * scale) as u32;
+                let (tex, view) = test_copy_target(&device, format, w, h);
+                let viewport = ScenePaintViewport {
+                    logical_size: [64.0, 64.0],
+                    physical_size: [w, h],
+                    scale_factor: scale,
+                    scene_origin: [0.0, 0.0],
+                    target_origin: [0.0, 0.0],
+                    clear_color: [0.0, 0.0, 0.0, 1.0],
+                    clear: true,
+                };
+                let mut enc = device.create_command_encoder(&Default::default());
+                painter
+                    .paint_encoder(scene, &mut enc, &view, viewport, None, None)
+                    .unwrap();
+                let work = painter.last_gpu_work().unwrap();
+                let rgba = readback_rgba(&device, &queue, enc, &tex, w, h);
+                (rgba, w, work)
+            };
+
+        // Warm at t = 20ms, then paint steady promoted frames at 100ms (width = 38 -> right edge x = 42).
+        let _ = paint_at(&mut painter, &mut scene, 20, 1.0);
+        let (rgba_1x, w_1x, work_100) = paint_at(&mut painter, &mut scene, 100, 1.0);
+        assert_eq!(work_100.gpu_buffer_reallocations, 0);
+        let (_, _, work_120) = paint_at(&mut painter, &mut scene, 120, 1.0);
+        assert_eq!(
+            work_120.batch_rebuilds, 0,
+            "steady promoted frame must not rebuild batches"
+        );
+        assert_eq!(work_120.gpu_buffer_reallocations, 0);
+
+        let px = |buf: &[u8], w: u32, x: u32, y: u32| -> [u8; 4] {
+            let i = ((y * w + x) * 4) as usize;
+            [buf[i], buf[i + 1], buf[i + 2], buf[i + 3]]
+        };
+
+        // Inside live rect: red child quad visible at (20, 16).
+        let inside_quad = px(&rgba_1x, w_1x, 20, 16);
+        assert!(
+            inside_quad[0] > 230 && inside_quad[1] < 20,
+            "expected red inside quad, got {inside_quad:?}"
+        );
+
+        // Crisp 1px green border at live right edge (x = 41, y = 24), NOT stretched into interior (x = 39).
+        let border_px = px(&rgba_1x, w_1x, 41, 24);
+        assert!(
+            border_px[1] > 180,
+            "expected 1px green border at live edge x=41, got {border_px:?}"
+        );
+        let interior_px = px(&rgba_1x, w_1x, 39, 24);
+        assert!(
+            interior_px[2] > 200 && interior_px[1] < 40,
+            "expected blue interior at x=39 (crisp border), got {interior_px:?}"
+        );
+        let outside_px = px(&rgba_1x, w_1x, 44, 24);
+        assert_eq!(
+            outside_px,
+            [0, 0, 0, 255],
+            "expected black outside live right edge x=44"
+        );
+
+        // Clipped child quad outside live right edge (x = 48, y = 16).
+        assert_eq!(
+            px(&rgba_1x, w_1x, 48, 16),
+            [0, 0, 0, 255],
+            "child quad outside live rect must be clipped"
+        );
+
+        // Clipped child text: white glyphs visible inside (x = 8..36, y = 26..42), clipped outside (x = 45..54, y = 26..42).
+        let mut inside_text_max = 0u8;
+        for y in 26..42 {
+            for x in 8..36 {
+                let p = px(&rgba_1x, w_1x, x, y);
+                inside_text_max = inside_text_max.max(p[0].min(p[1]));
+            }
+        }
+        assert!(
+            inside_text_max > 150,
+            "expected white child text inside live rect, peak={inside_text_max}"
+        );
+        for y in 26..42 {
+            for x in 45..54 {
+                assert_eq!(
+                    px(&rgba_1x, w_1x, x, y),
+                    [0, 0, 0, 255],
+                    "child text outside live rect at ({x},{y}) must be clipped"
+                );
+            }
+        }
+
+        // 2x HiDPI text clip verification at t = 100ms (`128x128`, live right edge `84`).
+        let (rgba_2x, w_2x, _) = paint_at(&mut painter, &mut scene, 100, 2.0);
+        let mut inside_2x_max = 0u8;
+        for y in 52..84 {
+            for x in 16..72 {
+                let p = px(&rgba_2x, w_2x, x, y);
+                inside_2x_max = inside_2x_max.max(p[0].min(p[1]));
+            }
+        }
+        assert!(
+            inside_2x_max > 150,
+            "expected 2x child text inside live rect, peak={inside_2x_max}"
+        );
+        for y in 52..84 {
+            for x in 90..108 {
+                assert_eq!(
+                    px(&rgba_2x, w_2x, x, y),
+                    [0, 0, 0, 255],
+                    "2x child text outside live rect at ({x},{y}) must be clipped"
+                );
+            }
+        }
     }
 }

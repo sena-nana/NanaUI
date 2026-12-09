@@ -139,11 +139,23 @@ fn solid_vs_main(input: SolidVertexInput) -> SolidVertexOutput {
     // inset shadow paints only inside its box, so its quad stays on the box.
     let shadow_blur_radius = input.shadow_radii.x;
     let shadow_spread_radius = input.shadow_radii.y;
-    let inset = ((input.snap_paint.x >> 16u) & PAINT_SHADOW_INSET) != 0u;
+    let inset = (input.snap_paint.x & 0x80000000u) != 0u;
+    let bounds_motion_id = (input.snap_paint.x >> 16u) & 0x7fffu;
+    var logical_pos = input.pos;
+    var logical_scale = input.scale;
+    var logical_radii = input.border_radius;
+    if (bounds_motion_id != 0u) {
+        let bounds_eval = motion_sample_clip(bounds_motion_id);
+        if (bounds_eval.applies != 0u) {
+            logical_pos = input.pos + bounds_eval.rect.xy;
+            logical_scale = max(bounds_eval.rect.zw, vec2<f32>(0.0));
+            logical_radii = max(bounds_eval.radii, vec4<f32>(0.0));
+        }
+    }
     let shadow_offset = select(input.shadow_offset, vec2(0.0), inset);
     let shadow_outset = select(shadow_blur_radius + max(shadow_spread_radius, 0.0), 0.0, inset);
-    let pos = input.pos * globals.scale;
-    let scale = input.scale * globals.scale;
+    let pos = logical_pos * globals.scale;
+    let scale = logical_scale * globals.scale;
 
     // Snap the box, not the quad grown around it: a fractional blur, spread or
     // offset would otherwise slide the box half a pixel.
@@ -157,7 +169,7 @@ fn solid_vs_main(input: SolidVertexInput) -> SolidVertexOutput {
     let quad_pos = pos + pos_snap + (min(shadow_offset, vec2(0.0)) - shadow_outset) * globals.scale;
     let quad_size = scale + scale_snap + (abs(shadow_offset) + shadow_outset * 2.0) * globals.scale;
 
-    let border_radius = min(input.border_radius, vec4(min(input.scale.x, input.scale.y) / 2.0));
+    let border_radius = min(logical_radii, vec4(min(logical_scale.x, logical_scale.y) / 2.0));
     let unit = vertex_position(input.vertex_index);
     let transform_id = (input.snap_paint.x >> 1u) & 0x7fffu;
     let composed = motion_compose_projective(input.affine_abcd, input.affine_ef, input.motion_origin, motion_evaluate(transform_id));
@@ -200,12 +212,22 @@ fn solid_fs_main(
     // Local px per device pixel, for every edge ramp below.
     let local_dx = dpdx(input.local_pos);
     let local_dy = dpdy(input.local_pos);
-    let clip_cover = fragment_clip_coverage(
+    let clip_motion_id = select(0u, paint_buffer.items[input.paint_index].clip_motion_id, input.paint_index != 0u);
+    var clip_rect = input.clip_rect;
+    var clip_radii = vec4<f32>(input.clip_inv_ef.z);
+    if (clip_motion_id != 0u) {
+        let clip_eval = motion_sample_clip(clip_motion_id);
+        if (clip_eval.applies != 0u) {
+            clip_rect = vec4<f32>(input.clip_rect.xy + clip_eval.rect.xy, max(clip_eval.rect.zw, vec2<f32>(0.0)));
+            clip_radii = clip_eval.radii;
+        }
+    }
+    let clip_cover = fragment_clip_coverage_radii(
         input.world_pos,
-        input.clip_rect,
+        clip_rect,
         input.clip_inv_abcd,
         input.clip_inv_ef.xy,
-        input.clip_inv_ef.z,
+        clip_radii,
         0u,
         vec4<f32>(0.0),
         vec4<f32>(0.0),

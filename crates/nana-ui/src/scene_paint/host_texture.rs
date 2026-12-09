@@ -377,6 +377,7 @@ struct HostTextureLayer {
     sampling: nana_ui_core::ImageSampling,
     corner_exponent: f32,
     motion_ids: [u32; 2],
+    clip_motion_id: u32,
     motion_origin: [f32; 2],
 }
 
@@ -403,6 +404,7 @@ impl HostTextureLayer {
             sampling: nana_ui_core::ImageSampling::Resample,
             corner_exponent: 2.0,
             motion_ids: [0, 0],
+            clip_motion_id: 0,
             motion_origin: [0.0, 0.0],
         }
     }
@@ -546,6 +548,7 @@ struct LayerUniformSpec<'a> {
     zoom: f32,
     clear_premul: [f32; 4],
     motion_ids: [u32; 2],
+    clip_motion_id: u32,
     motion_origin: [f32; 2],
 }
 
@@ -605,7 +608,12 @@ fn pack_layer_uniform(spec: LayerUniformSpec<'_>) -> LayerUniform {
         ],
         corners: spec.corner_radii,
         clear_premul: spec.clear_premul,
-        motion_meta: [spec.motion_ids[0], spec.motion_ids[1], 0, 0],
+        motion_meta: [
+            spec.motion_ids[0],
+            spec.motion_ids[1],
+            spec.clip_motion_id,
+            0,
+        ],
         motion_origin: [spec.motion_origin[0], spec.motion_origin[1], 0.0, 0.0],
     }
 }
@@ -725,6 +733,7 @@ impl GpuTexturePipeline {
             zoom,
             clear_premul,
             motion_ids: [motion_ids.0, motion_ids.1],
+            clip_motion_id: fragment_clip.motion_id,
             motion_origin,
         });
         let uniform_bytes: &[u8; LAYER_UNIFORM_SIZE] = bytemuck::cast_ref(&layer_uniform_value);
@@ -817,26 +826,27 @@ impl GpuTexturePipeline {
                 .map(|world| intersect_physical(world, clip))
                 .unwrap_or(EMPTY_RECT)
         };
-        let (simple, fragment_clip_interior) = if motion_ids == (0, 0) {
-            classify_simple_host_texture(
-                bounds,
-                affine,
-                persp,
-                clip,
-                corner_radii,
-                rounded_clip,
-                &fragment_clip,
-                scale_factor,
-                mask.as_ref(),
-                checkerboard,
-                zoom,
-                sampling,
-                binding_size,
-                painted,
-            )
-        } else {
-            (false, None)
-        };
+        let (simple, fragment_clip_interior) =
+            if motion_ids == (0, 0) && fragment_clip.motion_id == 0 {
+                classify_simple_host_texture(
+                    bounds,
+                    affine,
+                    persp,
+                    clip,
+                    corner_radii,
+                    rounded_clip,
+                    &fragment_clip,
+                    scale_factor,
+                    mask.as_ref(),
+                    checkerboard,
+                    zoom,
+                    sampling,
+                    binding_size,
+                    painted,
+                )
+            } else {
+                (false, None)
+            };
         let aligned_dest_px = (motion_ids.0 == 0
             && affine[1].abs() <= 1.0e-6
             && affine[2].abs() <= 1.0e-6
@@ -1162,6 +1172,7 @@ fn make_layer_uniform(
         zoom: layer.zoom,
         clear_premul,
         motion_ids: layer.motion_ids,
+        clip_motion_id: layer.clip_motion_id,
         motion_origin: layer.motion_origin,
     })
 }
@@ -1401,6 +1412,7 @@ fn classify_simple_host_texture(
         || rounded_clip.x + rounded_clip.width < bounds.x + bounds.width - EPS
         || rounded_clip.y + rounded_clip.height < bounds.y + bounds.height - EPS
         || fragment_clip.polygon_count != 0
+        || fragment_clip.motion_id != 0
         || mask.is_some()
         || checkerboard
         || zoom > 1.0

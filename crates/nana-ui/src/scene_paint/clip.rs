@@ -261,6 +261,8 @@ pub(super) struct FragmentClip {
     /// `clip-path: polygon(...)` vertex count (≤ 8) in [`Self::rect`] local space.
     pub polygon_count: u8,
     pub polygon: [[f32; 2]; 8],
+    /// Non-zero when a GPU `ClipRectValue` motion descriptor drives the clip rect & 4 radii.
+    pub motion_id: u32,
 }
 
 impl FragmentClip {
@@ -272,6 +274,7 @@ impl FragmentClip {
         corner_radius: 0.0,
         polygon_count: 0,
         polygon: [[0.0; 2]; 8],
+        motion_id: 0,
     };
 
     /// Degenerate clip: no fragment is inside.
@@ -282,11 +285,12 @@ impl FragmentClip {
         corner_radius: 0.0,
         polygon_count: 0,
         polygon: [[0.0; 2]; 8],
+        motion_id: 0,
     };
 
     /// Exact bit pattern of the clip, for use as a resource-cache key.
-    pub(super) fn to_bits(self) -> [u32; 30] {
-        let mut bits = [0u32; 30];
+    pub(super) fn to_bits(self) -> [u32; 31] {
+        let mut bits = [0u32; 31];
         for (slot, value) in bits.iter_mut().zip(
             self.rect
                 .iter()
@@ -304,6 +308,7 @@ impl FragmentClip {
                 index += 1;
             }
         }
+        bits[30] = self.motion_id;
         bits
     }
 
@@ -315,6 +320,7 @@ impl FragmentClip {
             corner_radius: 0.0,
             polygon_count: 0,
             polygon: [[0.0; 2]; 8],
+            motion_id: 0,
         };
         match shape {
             nana_ui_scene::ClipShape::Rect => {}
@@ -364,6 +370,7 @@ impl FragmentClip {
             corner_radius: self.corner_radius * scale,
             polygon_count: self.polygon_count,
             polygon,
+            motion_id: self.motion_id,
         }
     }
 }
@@ -390,7 +397,7 @@ fn axis_aligned_rounded_clip(
     clip: &nana_ui_scene::ClipRegion,
     origin: PaintOrigin,
 ) -> Option<FragmentClip> {
-    if clip.transform.is_projective() || clip.corner_radius() <= 0.0 {
+    if clip.transform.is_projective() || (clip.corner_radius() <= 0.0 && clip.motion_id == 0) {
         return None;
     }
     let affine = paint_affine(clip.transform.0, origin);
@@ -398,7 +405,9 @@ fn axis_aligned_rounded_clip(
         return None;
     }
     let inverse = invert_affine(affine)?;
-    Some(FragmentClip::from_local(clip.bounds, inverse, &clip.shape))
+    let mut frag = FragmentClip::from_local(clip.bounds, inverse, &clip.shape);
+    frag.motion_id = clip.motion_id;
+    Some(frag)
 }
 
 fn axis_aligned_rounded_fragment_clips(
@@ -422,7 +431,9 @@ fn polygon_clip(clip: &nana_ui_scene::ClipRegion, origin: PaintOrigin) -> Option
     }
     let affine = paint_affine(clip.transform.0, origin);
     let inverse = invert_affine(affine)?;
-    Some(FragmentClip::from_local(clip.bounds, inverse, &clip.shape))
+    let mut frag = FragmentClip::from_local(clip.bounds, inverse, &clip.shape);
+    frag.motion_id = clip.motion_id;
+    Some(frag)
 }
 
 pub(super) fn polygon_fragment_clips(
@@ -446,7 +457,11 @@ fn rotated_clip(clip: &nana_ui_scene::ClipRegion, origin: PaintOrigin) -> Option
         return None;
     }
     Some(match invert_affine(affine) {
-        Some(inverse) => FragmentClip::from_local(clip.bounds, inverse, &clip.shape),
+        Some(inverse) => {
+            let mut frag = FragmentClip::from_local(clip.bounds, inverse, &clip.shape);
+            frag.motion_id = clip.motion_id;
+            frag
+        }
         None => FragmentClip::REJECT,
     })
 }
@@ -605,7 +620,7 @@ pub(super) fn all_fragment_clips(
 /// rotated one — so the six multiplies of `paint_affine` would only ever
 /// confirm what `clip.transform` already says.
 fn needs_fragment_test(clip: &nana_ui_scene::ClipRegion) -> bool {
-    if clip.is_complex() {
+    if clip.is_complex() || clip.motion_id != 0 {
         return true;
     }
     if clip.transform.is_projective() {
@@ -628,6 +643,9 @@ fn push_unique_clip(extras: &mut Vec<FragmentClip>, clip: FragmentClip) {
 /// (every pixel centre sits at least half a pixel inside a straight edge), so
 /// a dest group for it would composite what was drawn unchanged.
 pub(super) fn keeps_all_of(clip: FragmentClip, painted: PhysicalRect) -> bool {
+    if clip.motion_id != 0 {
+        return false;
+    }
     if painted.width == 0 || painted.height == 0 {
         return true;
     }
@@ -874,6 +892,9 @@ pub(super) fn intersect_clips(
     origin: PaintOrigin,
 ) -> Option<LogicalRect> {
     clips.iter().try_fold(viewport, |visible, clip| {
+        if clip.motion_id != 0 {
+            return Some(visible);
+        }
         visible.intersection(translated_rect_projective(
             clip.bounds,
             clip.transform.0,

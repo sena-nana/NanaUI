@@ -6,8 +6,9 @@ use crate::PresentationPlayback;
 use nana_ui_core::{
     DisplaySpec, LengthSpec, PaintTransform, ParentPerspective,
     motion::{
-        AnimatableProperty, AnimationClass, MotionEvaluatorBackend, MotionInspectorEntry,
-        MotionTargetId, MotionValue, MotionWorkCounters, PresentationPair, cpu_fallback_reason,
+        AnimatableProperty, AnimationClass, ClipRectValue, MotionEvaluatorBackend,
+        MotionInspectorEntry, MotionTargetId, MotionValue, MotionWorkCounters, PresentationPair,
+        cpu_fallback_reason,
     },
 };
 
@@ -299,8 +300,18 @@ impl UiWorld {
                 }
                 Some(MotionValue::Filter(filter.into()))
             }
-            AnimatableProperty::Clip
-            | AnimatableProperty::Blur
+            AnimatableProperty::Clip => {
+                let bounds = self.component_layout_box(id)?;
+                let radii = layout
+                    .resolved_border_radii(bounds.width.max(0.0), bounds.height.max(0.0))
+                    .map(|r| if r.is_finite() { r.max(0.0) } else { 0.0 });
+                Some(MotionValue::Clip(ClipRectValue::from_size(
+                    bounds.width.max(0.0),
+                    bounds.height.max(0.0),
+                    radii,
+                )))
+            }
+            AnimatableProperty::Blur
             | AnimatableProperty::Shadow
             | AnimatableProperty::ShaderParameter
             | AnimatableProperty::FontSize

@@ -334,6 +334,10 @@ fn max_abs(value: MotionValue) -> f32 {
             .into_iter()
             .fold(0.0_f32, |m, x| m.max(x.abs())),
         MotionValue::Filter(v) => v.0.iter().fold(0.0_f32, |m, x| m.max(x.abs())),
+        MotionValue::Clip(c) => [c.x, c.y, c.width, c.height]
+            .into_iter()
+            .chain(c.radii)
+            .fold(0.0_f32, |m, x| m.max(x.abs())),
         MotionValue::Discrete(_) => 0.0,
     }
 }
@@ -406,6 +410,41 @@ fn spring_state(
             (
                 MotionValue::Filter(FilterValue(pos)),
                 MotionValue::Filter(FilterValue(vel)),
+            )
+        }
+        (MotionValue::Clip(a), MotionValue::Clip(b), MotionValue::Clip(v)) => {
+            let channels = [
+                (a.x, b.x, v.x),
+                (a.y, b.y, v.y),
+                (a.width, b.width, v.width),
+                (a.height, b.height, v.height),
+                (a.radii[0], b.radii[0], v.radii[0]),
+                (a.radii[1], b.radii[1], v.radii[1]),
+                (a.radii[2], b.radii[2], v.radii[2]),
+                (a.radii[3], b.radii[3], v.radii[3]),
+            ];
+            let mut pos = [0.0_f32; 8];
+            let mut vel = [0.0_f32; 8];
+            for (i, (x0, target, v0)) in channels.into_iter().enumerate() {
+                let (x, dv) = damped_harmonic(x0 - target, v0, params, t);
+                pos[i] = target + x;
+                vel[i] = dv;
+            }
+            (
+                MotionValue::Clip(crate::motion::ClipRectValue {
+                    x: pos[0],
+                    y: pos[1],
+                    width: pos[2],
+                    height: pos[3],
+                    radii: [pos[4], pos[5], pos[6], pos[7]],
+                }),
+                MotionValue::Clip(crate::motion::ClipRectValue {
+                    x: vel[0],
+                    y: vel[1],
+                    width: vel[2],
+                    height: vel[3],
+                    radii: [vel[4], vel[5], vel[6], vel[7]],
+                }),
             )
         }
         _ => {
@@ -494,6 +533,41 @@ fn decay_state(
             (
                 MotionValue::Filter(FilterValue(pos)),
                 MotionValue::Filter(FilterValue(vel)),
+            )
+        }
+        (MotionValue::Clip(a), MotionValue::Clip(v)) => {
+            let channels = [
+                (a.x, v.x),
+                (a.y, v.y),
+                (a.width, v.width),
+                (a.height, v.height),
+                (a.radii[0], v.radii[0]),
+                (a.radii[1], v.radii[1]),
+                (a.radii[2], v.radii[2]),
+                (a.radii[3], v.radii[3]),
+            ];
+            let mut pos = [0.0_f32; 8];
+            let mut vel = [0.0_f32; 8];
+            for (i, (x0, v0)) in channels.into_iter().enumerate() {
+                let (x, dv) = scalar(x0, v0, tau, t);
+                pos[i] = x;
+                vel[i] = dv;
+            }
+            (
+                MotionValue::Clip(crate::motion::ClipRectValue {
+                    x: pos[0],
+                    y: pos[1],
+                    width: pos[2],
+                    height: pos[3],
+                    radii: [pos[4], pos[5], pos[6], pos[7]],
+                }),
+                MotionValue::Clip(crate::motion::ClipRectValue {
+                    x: vel[0],
+                    y: vel[1],
+                    width: vel[2],
+                    height: vel[3],
+                    radii: [vel[4], vel[5], vel[6], vel[7]],
+                }),
             )
         }
         _ => (from, velocity.zero_velocity()),

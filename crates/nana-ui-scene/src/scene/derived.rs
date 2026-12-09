@@ -25,6 +25,7 @@ use super::*;
 #[derive(Debug, Clone, Copy, Default)]
 pub(super) struct NodeGpuMotion {
     pub(super) transform_id: u32,
+    pub(super) clip_id: u32,
     pub(super) node_opacity: (u32, Option<f32>),
     pub(super) scrim_opacity: (u32, Option<f32>),
     pub(super) overlay_opacity: (u32, Option<f32>),
@@ -102,17 +103,24 @@ impl SceneProjectionTables {
                             || gpu_motion.iter().zip(&fresh.gpu_motion).any(|(held, fresh)| {
                                 let NodeGpuMotion {
                                     transform_id,
+                                    clip_id,
                                     node_opacity,
                                     scrim_opacity,
                                     overlay_opacity,
                                 } = *held;
-                                (transform_id, node_opacity, scrim_opacity, overlay_opacity)
-                                    != (
-                                        fresh.transform_id,
-                                        fresh.node_opacity,
-                                        fresh.scrim_opacity,
-                                        fresh.overlay_opacity,
-                                    )
+                                (
+                                    transform_id,
+                                    clip_id,
+                                    node_opacity,
+                                    scrim_opacity,
+                                    overlay_opacity,
+                                ) != (
+                                    fresh.transform_id,
+                                    fresh.clip_id,
+                                    fresh.node_opacity,
+                                    fresh.scrim_opacity,
+                                    fresh.overlay_opacity,
+                                )
                             }),
                     ),
                 ]
@@ -238,6 +246,16 @@ impl SceneProjectionTables {
                 },
             ),
         }
+    }
+
+    pub(super) fn gpu_clip_id(&self, node: StableNodeId) -> u32 {
+        if self.gpu_motion.is_empty() {
+            return 0;
+        }
+        let Some(&idx) = self.node_index.get(&node) else {
+            return 0;
+        };
+        self.gpu_motion[idx].clip_id
     }
 
     pub(super) fn gpu_opacity_divisor(
@@ -822,6 +840,11 @@ impl UiScene {
                     }
                 }
                 gpu_motion[idx].transform_id = transform_id;
+                gpu_motion[idx].clip_id = if SceneTraits::has(node, SceneTraits::SPLITS_CHILDREN) {
+                    0
+                } else {
+                    self.gpu_clip_motion_id(node.id)
+                };
             }
         }
 

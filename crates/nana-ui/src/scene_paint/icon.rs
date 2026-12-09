@@ -128,6 +128,8 @@ struct VsOut {
     @location(6) @interpolate(flat) cell: vec4<f32>,
     // `globals.corner_exponent`: the uniform is bound to the vertex stage only.
     @location(7) @interpolate(flat) corner_exponent: f32,
+    @location(8) @interpolate(flat) clip_motion_id: u32,
+    @location(9) @interpolate(flat) clip_scale: f32,
 }
 
 @vertex
@@ -146,7 +148,7 @@ fn vs_main(input: VsIn) -> VsOut {
         world_px = vec2<f32>(wx, wy) * input.motion_origin.z;
     }
     let motion_opacity = clamp(
-        motion_sample_scalar(motion_evaluate(input.motion_ids.y), 1.0),
+        motion_sample_scalar(motion_evaluate(input.motion_ids.y & 0xffffu), 1.0),
         0.0,
         1.0,
     );
@@ -159,6 +161,8 @@ fn vs_main(input: VsIn) -> VsOut {
     out.clip_inv_ef = input.clip_inv_ef;
     out.cell = input.cell;
     out.corner_exponent = globals.corner_exponent;
+    out.clip_motion_id = (input.motion_ids.y >> 16u) & 0xffffu;
+    out.clip_scale = input.motion_origin.z;
     return out;
 }
 
@@ -191,12 +195,24 @@ fn icon_sample(uv: vec2<f32>, dx: vec2<f32>, dy: vec2<f32>, cell: vec4<f32>) -> 
 fn fs_main(input: VsOut) -> @location(0) vec4<f32> {
     let uv_dx = dpdx(input.uv);
     let uv_dy = dpdy(input.uv);
-    let clip_cover = fragment_clip_coverage(
+    var clip_rect = input.clip_rect;
+    var clip_radii = vec4<f32>(input.clip_inv_ef.z);
+    if (input.clip_motion_id != 0u) {
+        let clip_eval = motion_sample_clip(input.clip_motion_id);
+        if (clip_eval.applies != 0u) {
+            clip_rect = vec4<f32>(
+                input.clip_rect.xy + clip_eval.rect.xy * input.clip_scale,
+                max(clip_eval.rect.zw * input.clip_scale, vec2<f32>(0.0)),
+            );
+            clip_radii = clip_eval.radii * input.clip_scale;
+        }
+    }
+    let clip_cover = fragment_clip_coverage_radii(
         input.world_pos,
-        input.clip_rect,
+        clip_rect,
         input.clip_inv_abcd,
         input.clip_inv_ef.xy,
-        input.clip_inv_ef.z,
+        clip_radii,
         0u,
         vec4<f32>(0.0),
         vec4<f32>(0.0),
@@ -673,7 +689,10 @@ impl IconPipeline {
                 motion_abcd,
                 motion_ef,
                 motion_origin: vertex_motion_origin,
-                motion_ids: [motion_ids.0, motion_ids.1],
+                motion_ids: [
+                    motion_ids.0,
+                    (motion_ids.1 & 0xffff) | ((fragment_clip.motion_id & 0xffff) << 16),
+                ],
             });
         }
         let index = target.frame_slots.len();

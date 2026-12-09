@@ -51,7 +51,7 @@ struct QuadPaintData {
     grad_center_x: f32,
     grad_center_y: f32,
     grad_radial_shape: u32,
-    _pad_tail0: u32,
+    clip_motion_id: u32,
     mask_center_x: f32,
     mask_center_y: f32,
     mask_radial_shape: u32,

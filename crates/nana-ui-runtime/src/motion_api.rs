@@ -6,7 +6,7 @@ use std::{
     time::Duration,
 };
 
-use nana_ui_core::{PaintTransform, Spring};
+use nana_ui_core::{ClipRectValue, PaintTransform, Spring};
 
 use crate::{
     AnimatableProperty, AnimationDirection, AnimationFillMode, AnimationId, AnimationIteration,
@@ -34,6 +34,7 @@ impl<'a> NodeMotion<'a> {
             now: self.now,
             opacity: None,
             transform: None,
+            clip: None,
             color: None,
             background: None,
             width: None,
@@ -119,6 +120,24 @@ impl<'a> NodeMotion<'a> {
             started: false,
         }
     }
+
+    /// Compositor rounded-rect bounds & clip morph on `AnimatableProperty::Clip`.
+    /// Defaults to [`AnimationFillMode::Backwards`] so finished morphs auto-prune
+    /// to zero idle tracks.
+    pub fn clip_morph(self, from: ClipRectValue, to: ClipRectValue) -> ClipMorphBuilder<'a> {
+        ClipMorphBuilder {
+            queue: self.queue,
+            target: self.id,
+            now: self.now,
+            from,
+            to,
+            duration: nana_ui_core::motion::OVERLAY_FADE,
+            easing: Easing::EaseOutCubic,
+            delay: Duration::ZERO,
+            fill_mode: AnimationFillMode::Backwards,
+            started: false,
+        }
+    }
 }
 
 /// `node.transition().opacity(1.0).transform(t).duration(d).ease(e)`.
@@ -128,6 +147,7 @@ pub struct TransitionBuilder<'a> {
     now: Duration,
     opacity: Option<f32>,
     transform: Option<PaintTransform>,
+    clip: Option<ClipRectValue>,
     color: Option<[f32; 4]>,
     background: Option<[f32; 4]>,
     width: Option<f32>,
@@ -147,6 +167,11 @@ impl TransitionBuilder<'_> {
 
     pub fn transform(mut self, value: PaintTransform) -> Self {
         self.transform = Some(value);
+        self
+    }
+
+    pub fn clip(mut self, value: ClipRectValue) -> Self {
+        self.clip = Some(value);
         self
     }
 
@@ -238,6 +263,16 @@ impl TransitionBuilder<'_> {
                 self.target,
                 AnimatableProperty::Transform,
                 MotionValue::Transform(transform),
+                timing,
+                curve,
+                playback,
+            ));
+        }
+        if let Some(clip) = self.clip {
+            self.queue.start_animation(user_spec(
+                self.target,
+                AnimatableProperty::Clip,
+                MotionValue::Clip(clip),
                 timing,
                 curve,
                 playback,
@@ -515,6 +550,85 @@ impl FlipBuilder<'_> {
 }
 
 impl Drop for FlipBuilder<'_> {
+    fn drop(&mut self) {
+        self.commit();
+    }
+}
+
+/// `node.clip_morph(from, to).duration(d).ease(e)`. Layout stays Last.
+pub struct ClipMorphBuilder<'a> {
+    queue: &'a mut MutationQueue,
+    target: StableNodeId,
+    now: Duration,
+    from: ClipRectValue,
+    to: ClipRectValue,
+    duration: Duration,
+    easing: Easing,
+    delay: Duration,
+    fill_mode: AnimationFillMode,
+    started: bool,
+}
+
+impl ClipMorphBuilder<'_> {
+    pub fn duration(mut self, duration: Duration) -> Self {
+        self.duration = duration;
+        self
+    }
+
+    pub fn ease(mut self, easing: Easing) -> Self {
+        self.easing = easing;
+        self
+    }
+
+    pub fn delay(mut self, delay: Duration) -> Self {
+        self.delay = delay;
+        self
+    }
+
+    pub fn fill_mode(mut self, fill_mode: AnimationFillMode) -> Self {
+        self.fill_mode = fill_mode;
+        self
+    }
+
+    pub fn start(mut self) {
+        self.commit();
+    }
+
+    fn commit(&mut self) {
+        if self.started {
+            return;
+        }
+        self.started = true;
+        let mut timing = MotionTiming::new(
+            self.now,
+            self.duration,
+            crate::framework::COMPONENT_FRAME_INTERVAL,
+        );
+        timing.delay = self.delay;
+        let playback = AnimationPlayback {
+            iteration_count: AnimationIteration::ONCE,
+            direction: AnimationDirection::Normal,
+            fill_mode: self.fill_mode,
+            play_state: AnimationPlayState::Running,
+            paused_at: None,
+        };
+        self.queue.start_animation(AnimationSpec {
+            id: AnimationId::for_node(self.target, AnimatableProperty::Clip),
+            target: self.target,
+            timing,
+            playback,
+            curve: MotionCurve::Easing(self.easing),
+            property: AnimatableProperty::Clip,
+            from: MotionValue::Clip(self.from),
+            to: MotionTo::Value(MotionValue::Clip(self.to)),
+            velocity: MotionValue::Clip(self.from).zero_velocity(),
+            interrupt: MotionInterrupt::Replace,
+            layer: crate::MotionLayer::Runtime,
+        });
+    }
+}
+
+impl Drop for ClipMorphBuilder<'_> {
     fn drop(&mut self) {
         self.commit();
     }
@@ -857,5 +971,97 @@ mod tests {
             })
             .collect();
         assert_eq!(ids, [spec.id], "a transition runs on the same track");
+    }
+
+    #[test]
+    fn clip_morph_runs_on_clip_track_with_zero_layout_mutation() {
+        use crate::{DocumentId, LayoutBox, NodeKind, NodeStyle, UiWorld};
+        let mut world = UiWorld::new();
+        let doc = DocumentId::new(1).unwrap();
+        let node = StableNodeId::new(9).unwrap();
+        let mut style = NodeStyle::default();
+        style.layout_mut().border_radius = Some(18.0);
+        let mut init = MutationQueue::new();
+        init.create(node, doc, NodeKind::Element { tag: "div".into() });
+        init.set_style(node, style);
+        init.write_layout(
+            node,
+            LayoutBox {
+                x: 20.0,
+                y: 30.0,
+                width: 300.0,
+                height: 120.0,
+            },
+        );
+        world.commit(init).unwrap();
+
+        let from = ClipRectValue::uniform(0.0, 0.0, 120.0, 32.0, 16.0);
+        let to = ClipRectValue::uniform(0.0, 0.0, 300.0, 120.0, 18.0);
+        let mut q = MutationQueue::new();
+        q.node(node, Duration::ZERO)
+            .clip_morph(from, to)
+            .duration(Duration::from_millis(200))
+            .ease(Easing::Linear)
+            .start();
+        world.commit(q).unwrap();
+
+        world.advance_animations(Duration::from_millis(100));
+        match world.presentation_applied_value(
+            node,
+            AnimatableProperty::Clip,
+            Duration::from_millis(100),
+        ) {
+            Some(MotionValue::Clip(c)) => {
+                assert!((c.width - 210.0).abs() < 1e-3);
+                assert!((c.height - 76.0).abs() < 1e-3);
+                assert!((c.radii[0] - 17.0).abs() < 1e-3);
+            }
+            other => panic!("expected Clip presentation value, got {other:?}"),
+        }
+        let counters = world.motion_work_counters();
+        assert_eq!(counters.layout_nodes_from_animation, 0);
+        assert_eq!(counters.uiworld_mutations_from_animation, 0);
+
+        // Retarget mid-flight via transition().clip(...) on the same track.
+        let retarget_to = ClipRectValue::uniform(0.0, 0.0, 180.0, 48.0, 24.0);
+        let mut q2 = MutationQueue::new();
+        q2.node(node, Duration::from_millis(100))
+            .transition()
+            .clip(retarget_to)
+            .duration(Duration::from_millis(100))
+            .ease(Easing::Linear)
+            .start();
+        world.commit(q2).unwrap();
+        world.advance_animations(Duration::from_millis(150));
+        match world.presentation_applied_value(
+            node,
+            AnimatableProperty::Clip,
+            Duration::from_millis(150),
+        ) {
+            Some(MotionValue::Clip(c)) => {
+                assert!((c.width - 195.0).abs() < 1e-3);
+                assert!((c.height - 62.0).abs() < 1e-3);
+            }
+            other => panic!("expected retargeted Clip, got {other:?}"),
+        }
+
+        // Start a Backwards clip_morph and confirm auto-prune after finish -> 0 active tracks.
+        let mut q3 = MutationQueue::new();
+        q3.node(node, Duration::from_millis(150))
+            .clip_morph(from, to)
+            .duration(Duration::from_millis(100))
+            .start();
+        world.commit(q3).unwrap();
+        world.advance_animations(Duration::from_millis(300));
+        assert!(
+            world
+                .presentation_applied_value(
+                    node,
+                    AnimatableProperty::Clip,
+                    Duration::from_millis(300),
+                )
+                .is_none(),
+            "Backwards fill clip_morph must prune once finished"
+        );
     }
 }

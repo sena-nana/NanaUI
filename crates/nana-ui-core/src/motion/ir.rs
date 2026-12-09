@@ -51,6 +51,59 @@ pub enum MotionValue {
     Filter(FilterValue),
     /// Topology / `display`. Snaps at the end of the timed run.
     Discrete(u32),
+    /// Logical rounded-rectangle bounds/clip overlay relative to the target
+    /// node's own layout box (`AnimatableProperty::Clip`).
+    Clip(ClipRectValue),
+}
+
+/// Logical rounded-rectangle bounds/clip overlay relative to the target node's
+/// own layout box: `(x, y)` offset from the node's layout origin, `(width, height)`
+/// size, and four corner radii `[tl, tr, br, bl]` in logical pixels.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ClipRectValue {
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    pub height: f32,
+    pub radii: [f32; 4],
+}
+
+impl ClipRectValue {
+    pub const fn new(x: f32, y: f32, width: f32, height: f32, radii: [f32; 4]) -> Self {
+        Self {
+            x,
+            y,
+            width,
+            height,
+            radii,
+        }
+    }
+
+    pub const fn uniform(x: f32, y: f32, width: f32, height: f32, radius: f32) -> Self {
+        Self {
+            x,
+            y,
+            width,
+            height,
+            radii: [radius; 4],
+        }
+    }
+
+    pub const fn from_size(width: f32, height: f32, radii: [f32; 4]) -> Self {
+        Self {
+            x: 0.0,
+            y: 0.0,
+            width,
+            height,
+            radii,
+        }
+    }
+}
+
+impl From<ClipRectValue> for MotionValue {
+    fn from(value: ClipRectValue) -> Self {
+        Self::Clip(value)
+    }
 }
 
 /// A [`crate::ColorFilter`] as an interpolable value (Issue #312): brightness,
@@ -159,6 +212,7 @@ impl MotionValue {
             }),
             Self::Filter(_) => Self::Filter(FilterValue([0.0; FilterValue::CHANNELS])),
             Self::Discrete(tag) => Self::Discrete(tag),
+            Self::Clip(_) => Self::Clip(ClipRectValue::new(0.0, 0.0, 0.0, 0.0, [0.0; 4])),
         }
     }
 
@@ -190,6 +244,13 @@ impl MotionValue {
                 f: a.f + (b.f - a.f) * t,
             }),
             (Self::Filter(a), Self::Filter(b)) => Self::Filter(a.zip(b, |a, b| a + (b - a) * t)),
+            (Self::Clip(a), Self::Clip(b)) => Self::Clip(ClipRectValue {
+                x: a.x + (b.x - a.x) * t,
+                y: a.y + (b.y - a.y) * t,
+                width: a.width + (b.width - a.width) * t,
+                height: a.height + (b.height - a.height) * t,
+                radii: std::array::from_fn(|i| a.radii[i] + (b.radii[i] - a.radii[i]) * t),
+            }),
             (from, to) => {
                 if t >= 1.0 {
                     to
@@ -213,6 +274,13 @@ impl MotionValue {
                 f: p.f * k,
             }),
             Self::Filter(v) => Self::Filter(FilterValue(v.0.map(|c| c * k))),
+            Self::Clip(c) => Self::Clip(ClipRectValue {
+                x: c.x * k,
+                y: c.y * k,
+                width: c.width * k,
+                height: c.height * k,
+                radii: c.radii.map(|r| r * k),
+            }),
             discrete @ Self::Discrete(_) => discrete,
         }
     }
@@ -234,6 +302,13 @@ impl std::ops::Add for MotionValue {
                 f: a.f + b.f,
             }),
             (Self::Filter(a), Self::Filter(b)) => Self::Filter(a.zip(b, |a, b| a + b)),
+            (Self::Clip(a), Self::Clip(b)) => Self::Clip(ClipRectValue {
+                x: a.x + b.x,
+                y: a.y + b.y,
+                width: a.width + b.width,
+                height: a.height + b.height,
+                radii: std::array::from_fn(|i| a.radii[i] + b.radii[i]),
+            }),
             (left, _) => left,
         }
     }
@@ -524,6 +599,7 @@ pub(super) fn value_fits(property: AnimatableProperty, value: MotionValue) -> bo
         (AnimatableProperty::Transform, MotionValue::Transform(_)) => true,
         (AnimatableProperty::Color | AnimatableProperty::Background, MotionValue::Color(_)) => true,
         (AnimatableProperty::Filter, MotionValue::Filter(_)) => true,
+        (AnimatableProperty::Clip, MotionValue::Clip(_)) => true,
         (
             AnimatableProperty::Opacity
             | AnimatableProperty::Clip
@@ -549,6 +625,10 @@ fn finite(value: MotionValue) -> bool {
         MotionValue::Color(channels) => channels.iter().all(|c| c.is_finite()),
         MotionValue::Transform(t) => [t.a, t.b, t.c, t.d, t.e, t.f].iter().all(|v| v.is_finite()),
         MotionValue::Filter(v) => v.0.iter().all(|c| c.is_finite()),
+        MotionValue::Clip(c) => [c.x, c.y, c.width, c.height]
+            .into_iter()
+            .chain(c.radii)
+            .all(f32::is_finite),
         MotionValue::Discrete(_) => true,
     }
 }
@@ -578,6 +658,9 @@ fn target_fits(property: AnimatableProperty, value: MotionValue, keyframe: bool)
             MotionValue::Scalar(v),
         ) => v >= 0.0,
         (AnimatableProperty::FontSize, MotionValue::Scalar(v)) => v > 0.0,
+        (AnimatableProperty::Clip, MotionValue::Clip(c)) => {
+            c.width >= 0.0 && c.height >= 0.0 && c.radii.iter().all(|r| *r >= 0.0)
+        }
         (_, MotionValue::Color(channels)) => channels.iter().all(|c| (0.0..=1.0).contains(c)),
         _ => true,
     }
@@ -672,6 +755,7 @@ impl Spring {
             MotionValue::Transform(_) => Some(AnimatableProperty::Transform),
             MotionValue::Color(_) => Some(AnimatableProperty::Color),
             MotionValue::Filter(_) => Some(AnimatableProperty::Filter),
+            MotionValue::Clip(_) => Some(AnimatableProperty::Clip),
             MotionValue::Discrete(_) => Some(AnimatableProperty::Display),
             MotionValue::Scalar(_) => None,
         }
@@ -983,5 +1067,26 @@ mod tests {
         assert_eq!(sample_steps(0.0, 4, StepJump::End), 0.0);
         assert_eq!(sample_steps(0.0, 4, StepJump::Both), 0.2);
         assert_eq!(sample_steps(0.0, 4, StepJump::None), 0.0);
+    }
+
+    #[test]
+    fn clip_rect_value_supports_lerp_overshoot_and_legacy_scalar_clip() {
+        let a = ClipRectValue::uniform(0.0, 0.0, 100.0, 40.0, 20.0);
+        let b = ClipRectValue::new(-20.0, 0.0, 300.0, 120.0, [24.0, 24.0, 12.0, 12.0]);
+        let MotionValue::Clip(over) = MotionValue::Clip(a).lerp(MotionValue::Clip(b), 1.1) else {
+            panic!("expected Clip");
+        };
+        assert!((over.width - 320.0).abs() < 1e-4);
+        assert!(over.x < -20.0);
+
+        assert!(value_fits(AnimatableProperty::Clip, MotionValue::Clip(a)));
+        assert!(value_fits(
+            AnimatableProperty::Clip,
+            MotionValue::Scalar(0.5)
+        ));
+        assert_eq!(
+            Spring::to(b).implied_property(),
+            Some(AnimatableProperty::Clip)
+        );
     }
 }

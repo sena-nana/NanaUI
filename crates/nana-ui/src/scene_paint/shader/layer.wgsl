@@ -40,6 +40,10 @@ struct LayerUniforms {
     dest_scale: f32,
     max_filter_blur: f32,
     filter_opacity: f32,
+    clip_motion_id: u32,
+    clip_scale: f32,
+    _pad_clip0: u32,
+    _pad_clip1: u32,
 }
 
 @group(0) @binding(2)
@@ -195,12 +199,24 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
 // shadow, opacity and colour filter.
 fn layer_source(input: VertexOutput) -> vec4<f32> {
     // Clip inverse is stored in dest pixels (`FragmentClip::for_physical_pixels`).
-    let clip_cover = fragment_clip_coverage(
+    var clip_rect = layer.clip_rect;
+    var clip_radii = vec4<f32>(layer.clip_corner_radius);
+    if (layer.clip_motion_id != 0u) {
+        let clip_eval = motion_sample_clip(layer.clip_motion_id);
+        if (clip_eval.applies != 0u) {
+            clip_rect = vec4<f32>(
+                layer.clip_rect.xy + clip_eval.rect.xy * layer.clip_scale,
+                max(clip_eval.rect.zw * layer.clip_scale, vec2<f32>(0.0)),
+            );
+            clip_radii = clip_eval.radii * layer.clip_scale;
+        }
+    }
+    let clip_cover = fragment_clip_coverage_radii(
         input.position.xy,
-        layer.clip_rect,
+        clip_rect,
         layer.clip_inv_abcd,
         layer.clip_inv_ef,
-        layer.clip_corner_radius,
+        clip_radii,
         layer.clip_polygon_count,
         layer.clip_poly0,
         layer.clip_poly1,

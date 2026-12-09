@@ -2,98 +2,98 @@
 
 pub(super) static STAGES: &[(u64, &str, &[u8])] = &[
     (
-        0x8d312b01625dfe8b,
+        0x12f56f1d3baced74,
         "solid_vs_main",
         include_bytes!("quad__solid_vs_main.naga"),
     ),
     (
-        0x8d312b01625dfe8b,
+        0x12f56f1d3baced74,
         "solid_fs_main",
         include_bytes!("quad__solid_fs_main.naga"),
     ),
     (
-        0xa275f092284d8dc3,
+        0x329d0be2ebcc23d4,
         "solid_vs_main",
         include_bytes!("mesh__solid_vs_main.naga"),
     ),
     (
-        0xa275f092284d8dc3,
+        0x329d0be2ebcc23d4,
         "solid_fs_main",
         include_bytes!("mesh__solid_fs_main.naga"),
     ),
     (
-        0xa275f092284d8dc3,
+        0x329d0be2ebcc23d4,
         "path_vs_main",
         include_bytes!("mesh__path_vs_main.naga"),
     ),
     (
-        0xa275f092284d8dc3,
+        0x329d0be2ebcc23d4,
         "path_fs_main",
         include_bytes!("mesh__path_fs_main.naga"),
     ),
     (
-        0xa275f092284d8dc3,
+        0x329d0be2ebcc23d4,
         "path_keep_fs_main",
         include_bytes!("mesh__path_keep_fs_main.naga"),
     ),
     #[cfg(any(test, feature = "charts"))]
     (
-        0xee7a60e5fa58e6a4,
+        0x70a284d2a0de5e1f,
         "chart_line_vs",
         include_bytes!("chart__chart_line_vs.naga"),
     ),
     #[cfg(any(test, feature = "charts"))]
     (
-        0xee7a60e5fa58e6a4,
+        0x70a284d2a0de5e1f,
         "chart_line_fs",
         include_bytes!("chart__chart_line_fs.naga"),
     ),
     #[cfg(any(test, feature = "charts"))]
     (
-        0xee7a60e5fa58e6a4,
+        0x70a284d2a0de5e1f,
         "chart_area_vs",
         include_bytes!("chart__chart_area_vs.naga"),
     ),
     #[cfg(any(test, feature = "charts"))]
     (
-        0xee7a60e5fa58e6a4,
+        0x70a284d2a0de5e1f,
         "chart_area_fs",
         include_bytes!("chart__chart_area_fs.naga"),
     ),
     #[cfg(any(test, feature = "charts"))]
     (
-        0xee7a60e5fa58e6a4,
+        0x70a284d2a0de5e1f,
         "chart_shape_vs",
         include_bytes!("chart__chart_shape_vs.naga"),
     ),
     #[cfg(any(test, feature = "charts"))]
     (
-        0xee7a60e5fa58e6a4,
+        0x70a284d2a0de5e1f,
         "chart_shape_fs",
         include_bytes!("chart__chart_shape_fs.naga"),
     ),
     (
-        0x2b825c0759b0890c,
+        0xa9163e9114a0ec55,
         "vs_main",
         include_bytes!("group_blend__vs_main.naga"),
     ),
     (
-        0x2b825c0759b0890c,
+        0xa9163e9114a0ec55,
         "fs_main",
         include_bytes!("group_blend__fs_main.naga"),
     ),
     (
-        0x2b825c0759b0890c,
+        0xa9163e9114a0ec55,
         "fs_blend",
         include_bytes!("group_blend__fs_blend.naga"),
     ),
     (
-        0xedbf76bab9a546cb,
+        0x3498072792f25998,
         "vs_main",
         include_bytes!("group__vs_main.naga"),
     ),
     (
-        0xedbf76bab9a546cb,
+        0x3498072792f25998,
         "fs_main",
         include_bytes!("group__fs_main.naga"),
     ),
@@ -143,42 +143,42 @@ pub(super) static STAGES: &[(u64, &str, &[u8])] = &[
         include_bytes!("backdrop_blur__fs_main.naga"),
     ),
     (
-        0xe30feeefbaf35765,
+        0x5c6d079f0d99d9dc,
         "vs_main",
         include_bytes!("backdrop_composite__vs_main.naga"),
     ),
     (
-        0xe30feeefbaf35765,
+        0x5c6d079f0d99d9dc,
         "fs_main",
         include_bytes!("backdrop_composite__fs_main.naga"),
     ),
     (
-        0x4b5a55202f7f4cc3,
+        0x35c8366ffbdaa9aa,
         "vs_main",
         include_bytes!("icon__vs_main.naga"),
     ),
     (
-        0x4b5a55202f7f4cc3,
+        0x35c8366ffbdaa9aa,
         "fs_main",
         include_bytes!("icon__fs_main.naga"),
     ),
     (
-        0x614e4e1ec852d3ac,
+        0x4e3d7a69dbb6794b,
         "vs_main",
         include_bytes!("text__vs_main.naga"),
     ),
     (
-        0x614e4e1ec852d3ac,
+        0x4e3d7a69dbb6794b,
         "fs_main",
         include_bytes!("text__fs_main.naga"),
     ),
     (
-        0x1f033b822dc2d1c3,
+        0x923e78b41490168e,
         "vs_main",
         include_bytes!("text_dual_source__vs_main.naga"),
     ),
     (
-        0x1f033b822dc2d1c3,
+        0x923e78b41490168e,
         "fs_main",
         include_bytes!("text_dual_source__fs_main.naga"),
     ),
@@ -193,27 +193,27 @@ pub(super) static STAGES: &[(u64, &str, &[u8])] = &[
         include_bytes!("gpu_view__fragment_main.naga"),
     ),
     (
-        0xac79739fc6e9b44a,
+        0x1cc15547c93599aa,
         "vertex_main",
         include_bytes!("host_texture__vertex_main.naga"),
     ),
     (
-        0xac79739fc6e9b44a,
+        0x1cc15547c93599aa,
         "vertex_main_simple",
         include_bytes!("host_texture__vertex_main_simple.naga"),
     ),
     (
-        0xac79739fc6e9b44a,
+        0x1cc15547c93599aa,
         "fragment_simple_blend",
         include_bytes!("host_texture__fragment_simple_blend.naga"),
     ),
     (
-        0xac79739fc6e9b44a,
+        0x1cc15547c93599aa,
         "fragment_simple_replace",
         include_bytes!("host_texture__fragment_simple_replace.naga"),
     ),
     (
-        0xac79739fc6e9b44a,
+        0x1cc15547c93599aa,
         "fragment_main",
         include_bytes!("host_texture__fragment_main.naga"),
     ),

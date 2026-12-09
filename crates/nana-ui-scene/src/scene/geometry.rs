@@ -80,6 +80,10 @@ pub struct ClipRegion {
     pub bounds: SceneRect,
     pub transform: AffineTransform,
     pub shape: ClipShape,
+    /// Non-zero GPU `MotionGpuDescriptor` ID (1-based) when an active
+    /// `MOTION_GPU_KIND_CLIP` track animates this clip's bounds and corner
+    /// radii on the GPU without rebuilding batches per frame.
+    pub motion_id: u32,
 }
 
 impl ClipRegion {
@@ -88,6 +92,7 @@ impl ClipRegion {
             bounds,
             transform,
             shape: ClipShape::Rect,
+            motion_id: 0,
         }
     }
 
@@ -101,6 +106,30 @@ impl ClipRegion {
             bounds,
             transform,
             shape,
+            motion_id: 0,
+        }
+    }
+
+    /// Rounded-rect clip region driven on the GPU by `motion_id`.
+    /// `bounds` holds the node's resting local rect (fixed across steady
+    /// animation frames so cached projection tables and draw batches remain
+    /// valid).
+    pub fn animated_rounded(
+        bounds: SceneRect,
+        transform: AffineTransform,
+        corner_radius: f32,
+        motion_id: u32,
+    ) -> Self {
+        let shape = if corner_radius > 0.0 {
+            ClipShape::Rounded(corner_radius)
+        } else {
+            ClipShape::Rect
+        };
+        Self {
+            bounds,
+            transform,
+            shape,
+            motion_id,
         }
     }
 
@@ -110,6 +139,7 @@ impl ClipRegion {
             bounds,
             transform,
             shape: ClipShape::Ellipse,
+            motion_id: 0,
         }
     }
 
@@ -118,6 +148,7 @@ impl ClipRegion {
             bounds,
             transform,
             shape: ClipShape::Polygon(points),
+            motion_id: 0,
         }
     }
 
@@ -140,7 +171,7 @@ impl ClipRegion {
     }
 
     pub fn is_complex(&self) -> bool {
-        !matches!(self.shape, ClipShape::Rect)
+        self.motion_id != 0 || !matches!(self.shape, ClipShape::Rect)
     }
 }
 

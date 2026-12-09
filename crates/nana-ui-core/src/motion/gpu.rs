@@ -9,7 +9,7 @@ use std::time::Duration;
 use super::{
     descriptor::{MOTION_DESCRIPTOR_VERSION, MotionDescriptor},
     easing::Easing,
-    ir::{FilterValue, Keyframe, MotionCurve, MotionValue, StepJump},
+    ir::{ClipRectValue, FilterValue, Keyframe, MotionCurve, MotionValue, StepJump},
     playback::{AnimationDirection, AnimationFillMode, AnimationIteration, AnimationPlayState},
     property::AnimatableProperty,
 };
@@ -25,6 +25,7 @@ pub const MOTION_GPU_KIND_COLOR: u32 = 1;
 pub const MOTION_GPU_KIND_TRANSFORM: u32 = 2;
 pub const MOTION_GPU_KIND_DISCRETE: u32 = 3;
 pub const MOTION_GPU_KIND_FILTER: u32 = 4;
+pub const MOTION_GPU_KIND_CLIP: u32 = 5;
 
 pub const MOTION_GPU_CURVE_EASING: u32 = 0;
 pub const MOTION_GPU_CURVE_STEPS: u32 = 1;
@@ -260,6 +261,15 @@ pub fn pack_value(value: MotionValue) -> MotionGpuValue {
             extra2: [0.0; 4],
             extra3: [0.0; 4],
         },
+        MotionValue::Clip(c) => MotionGpuValue {
+            kind: MOTION_GPU_KIND_CLIP,
+            discrete: 0,
+            _pad: [0; 2],
+            channels: [c.x, c.y, c.width, c.height],
+            extra: c.radii,
+            extra2: [0.0; 4],
+            extra3: [0.0; 4],
+        },
     }
 }
 
@@ -291,6 +301,13 @@ pub fn unpack_value(value: MotionGpuValue) -> MotionValue {
             value.extra3[1],
         ])),
         MOTION_GPU_KIND_DISCRETE => MotionValue::Discrete(value.discrete),
+        MOTION_GPU_KIND_CLIP => MotionValue::Clip(ClipRectValue {
+            x: value.channels[0],
+            y: value.channels[1],
+            width: value.channels[2],
+            height: value.channels[3],
+            radii: value.extra,
+        }),
         _ => MotionValue::Scalar(value.channels[0]),
     }
 }
@@ -551,6 +568,11 @@ mod tests {
                     assert!((a - b).abs() < 1e-6);
                 }
             }
+            other => panic!("{other:?}"),
+        }
+        let clip = ClipRectValue::new(-8.0, 2.0, 240.0, 88.0, [16.0, 12.0, 8.0, 4.0]);
+        match unpack_value(pack_value(MotionValue::Clip(clip))) {
+            MotionValue::Clip(got) => assert_eq!(got, clip),
             other => panic!("{other:?}"),
         }
     }

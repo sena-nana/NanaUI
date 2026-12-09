@@ -194,8 +194,8 @@ mod xy_pad;
 pub use animation::{
     AnimatableProperty, AnimationClass, AnimationDirection, AnimationEvent, AnimationEventKind,
     AnimationFillMode, AnimationFrame, AnimationId, AnimationIteration, AnimationPlayState,
-    AnimationPlayback, AnimationSample, AnimationSpec, CompiledMotion, DecayParams, Easing,
-    FlipRect, Keyframe, MOTION_DESCRIPTOR_VERSION, MotionCodecError, MotionCodecId,
+    AnimationPlayback, AnimationSample, AnimationSpec, ClipRectValue, CompiledMotion, DecayParams,
+    Easing, FlipRect, Keyframe, MOTION_DESCRIPTOR_VERSION, MotionCodecError, MotionCodecId,
     MotionCodecInfo, MotionCodecRegistry, MotionCurve, MotionDescriptor, MotionDescriptorError,
     MotionDescriptorStore, MotionEvaluatorBackend, MotionGraph, MotionHandle, MotionInspectorEntry,
     MotionInterrupt, MotionLayer, MotionSample, MotionTargetId, MotionTiming, MotionTo,
@@ -390,8 +390,8 @@ pub use modifier_hold::{
     ModifierHoldConfig, ModifierHoldState, ModifierHoldTracker, ModifierHoldTransition, ModifierKey,
 };
 pub use motion_api::{
-    FlipBuilder, FoldBuilder, NodeMotion, SharedElementBuilder, SpringBuilder, TimelineBuilder,
-    TransitionBuilder,
+    ClipMorphBuilder, FlipBuilder, FoldBuilder, NodeMotion, SharedElementBuilder, SpringBuilder,
+    TimelineBuilder, TransitionBuilder,
 };
 pub use mutation::{MutationQueue, UiMutation};
 /// The chart model: options, layout and the GPU mark contract.

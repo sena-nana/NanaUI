@@ -45,7 +45,7 @@ pub use gpu::{
     MOTION_GPU_CURVE_DECAY, MOTION_GPU_CURVE_EASING, MOTION_GPU_CURVE_SPRING,
     MOTION_GPU_CURVE_STEPS, MOTION_GPU_DESCRIPTOR_SIZE, MOTION_GPU_EASING_BEZIER,
     MOTION_GPU_EASING_IN_OUT_CUBIC, MOTION_GPU_EASING_LINEAR, MOTION_GPU_EASING_OUT_CUBIC,
-    MOTION_GPU_FLAG_LIVE, MOTION_GPU_KEYFRAME_SIZE, MOTION_GPU_KIND_COLOR,
+    MOTION_GPU_FLAG_LIVE, MOTION_GPU_KEYFRAME_SIZE, MOTION_GPU_KIND_CLIP, MOTION_GPU_KIND_COLOR,
     MOTION_GPU_KIND_DISCRETE, MOTION_GPU_KIND_FILTER, MOTION_GPU_KIND_SCALAR,
     MOTION_GPU_KIND_TRANSFORM, MOTION_GPU_TIME_SIZE, MOTION_GPU_VALUE_SIZE, MotionGpuDescriptor,
     MotionGpuKeyframe, MotionGpuTime, MotionGpuValue, as_bytes as motion_gpu_as_bytes,
@@ -57,9 +57,9 @@ pub use inspector::{
     MotionEvaluatorBackend, MotionInspectorEntry, MotionWorkCounters, cpu_fallback_reason,
 };
 pub use ir::{
-    DecayParams, FilterValue, Keyframe, MotionCurve, MotionGraph, MotionInterrupt, MotionSample,
-    MotionTargetId, MotionTo, MotionTrack, MotionTrackId, MotionValue, PresentationPair, Spring,
-    SpringParams, StepJump, Timeline, track_completion_deadline,
+    ClipRectValue, DecayParams, FilterValue, Keyframe, MotionCurve, MotionGraph, MotionInterrupt,
+    MotionSample, MotionTargetId, MotionTo, MotionTrack, MotionTrackId, MotionValue,
+    PresentationPair, Spring, SpringParams, StepJump, Timeline, track_completion_deadline,
 };
 pub use playback::{
     AnimationDirection, AnimationFillMode, AnimationIteration, AnimationPlayState,

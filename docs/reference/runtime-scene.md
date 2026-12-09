@@ -58,7 +58,7 @@ Runtime 按节点的脏标记（`DirtyMask`）确定性地生成各阶段工作�
 | 属性 | 默认分类 | 执行路径 | 回退与性能边界 |
 | --- | --- | --- | --- |
 | `transform` / `opacity` | `Compositor` | 呈现 overlay；Quad（含 `QuadBatch` / `QuadColorBatch`）、Text、Icon（含 `IconBatch`）、Spinner、Stroke、HostTexture（`nana.host-texture`）与无遮罩 `Path` 网格均剥离 overlay 并走 GPU `evaluate()`；隔离组自身透明度经 `opacity_motion_id` 在合成 pass 直接 GPU 求值 | 稳态不写 `UiWorld`；含节点 `node_mask` 的 `Path` 与自定义渲染器保留 CPU overlay |
-| `clip` / `clip-path` | `Compositor` | 呈现 overlay（`compositor_gpu_motion_ids` 当前仅绑定 transform / opacity） | 稳态不写 `UiWorld`；裁剪呈现走 CPU overlay |
+| `clip` / `clip-path` | `Compositor` | 呈现 overlay；`ClipRectValue` Morph（`NodeMotion::clip_morph` / `TransitionBuilder::clip`）编译为 `MOTION_KIND_CLIP` 描述符，由 `Quad` 顶点阶段（保持边框清晰不拉伸）及各画笔片段阶段按 `motion_sample_clip()` 直接 GPU 求值并驱动子孙 `ClipRegion` | 稳态不写 `UiWorld`、不重排布局或重建绘制缓存；提升前与标量 `Clip` 回退至 CPU overlay 投影 |
 | `shader-parameter` | `Compositor` | 呈现 overlay（需注册类型化编解码器） | 无默认 Quad GPU 路径；图表动画走专用呈现时钟（见下节） |
 | `filter` | `Compositor` | 呈现 overlay；14 通道 `MotionValue::Filter` 编入 `MotionDescriptor` 共享 slab，隔离组在合成着色器按 `filter_motion_id` 于 GPU 直接求值（`motion_evaluate()`）（见下文“隔离组效果”） | 稳态不写 `UiWorld`，仅时间推进无需重写组 uniform、不脏布局和文字；超出安全条件时回退 CPU `OpacityGroup::filter` |
 | `color` / `background` | `Paint`（显式轨道带一等 `MotionValue::Color`） | 逻辑与呈现分离的一等 `AnimatableProperty::{Color, Background}`（`TransitionBuilder::{color, background}`、按钮 hover 迁移至此）；默认仍归 `Paint` 稀疏采样，支持在需要时显式接入 `MotionCodecId::{COLOR, BACKGROUND}` | 默认由 Runtime 稀疏采样写入样式层，消除旧版假 `Progress` 轨道分叉；颜色通道按范围钳制，可选接着色器直求值 |

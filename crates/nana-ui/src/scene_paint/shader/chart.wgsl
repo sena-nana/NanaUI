@@ -30,6 +30,7 @@ struct ChartUniform {
     clip_poly1: vec4<f32>,
     clip_poly2: vec4<f32>,
     clip_poly3: vec4<f32>,
+    clip_meta: vec4<u32>,
     // start subsec, duration (s), hover start subsec, hover duration (s).
     timing: vec4<f32>,
     // start secs, easing kind, flags (1 reveal, 2 animating), hover start secs.
@@ -69,20 +70,12 @@ struct GpuDraw {
     b: vec4<u32>,
 }
 
-struct MotionTime {
-    now_secs: u32,
-    now_subsec: f32,
-    eval_motion_id: u32,
-    _pad: u32,
-}
-
 @group(0) @binding(0) var<uniform> globals: ChartGlobals;
 @group(0) @binding(1) var<storage, read> points: array<GpuPoint>;
 @group(0) @binding(2) var<storage, read> shapes: array<GpuShape>;
 @group(0) @binding(3) var<storage, read> styles: array<GpuStyle>;
 @group(0) @binding(4) var<uniform> chart: ChartUniform;
 @group(0) @binding(5) var<storage, read> draws: array<GpuDraw>;
-@group(1) @binding(2) var<uniform> chart_motion_time: MotionTime;
 
 const DRAW_CLIP_TO_PLOT: u32 = 1u;
 const DRAW_REVEAL: u32 = 2u;
@@ -107,8 +100,8 @@ const PI: f32 = 3.141592653589793;
 // ---- clock -------------------------------------------------------------
 
 fn chart_elapsed(start_secs: u32, start_subsec: f32) -> f32 {
-    let now_secs = chart_motion_time.now_secs;
-    let now_sub = chart_motion_time.now_subsec;
+    let now_secs = motion_time.now_secs;
+    let now_sub = motion_time.now_subsec;
     if now_secs < start_secs || (now_secs == start_secs && now_sub < start_subsec) {
         return 0.0;
     }
@@ -226,12 +219,24 @@ fn chart_unit_corner(corner: u32) -> vec2<f32> {
 
 // Scene clip, plot clip, reveal and opacity: what every fragment shares.
 fn chart_common_coverage(world: vec2<f32>, local: vec2<f32>, clip_plot: bool, reveal: bool, margin: f32) -> f32 {
-    var cover = fragment_clip_coverage(
+    var clip_rect = chart.clip_rect;
+    var clip_radii = vec4<f32>(chart.clip_inv_ef_radius.z);
+    if (chart.clip_meta.x != 0u) {
+        let clip_eval = motion_sample_clip(chart.clip_meta.x);
+        if (clip_eval.applies != 0u) {
+            clip_rect = vec4<f32>(
+                chart.clip_rect.xy + clip_eval.rect.xy,
+                max(clip_eval.rect.zw, vec2<f32>(0.0)),
+            );
+            clip_radii = clip_eval.radii;
+        }
+    }
+    var cover = fragment_clip_coverage_radii(
         world,
-        chart.clip_rect,
+        clip_rect,
         chart.clip_inv_abcd,
         chart.clip_inv_ef_radius.xy,
-        chart.clip_inv_ef_radius.z,
+        clip_radii,
         u32(chart.clip_inv_ef_radius.w),
         chart.clip_poly0,
         chart.clip_poly1,

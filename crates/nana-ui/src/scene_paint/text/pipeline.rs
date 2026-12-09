@@ -273,12 +273,25 @@ fn shade(input: VsOut) -> TextShade {
     var clip_cover = 1.0;
     if (flags & RUN_CLIP) != 0u {
         let presentation = text_presentations[input.run_flags >> 3u];
-        clip_cover = fragment_clip_coverage(
+        var clip_rect = presentation.clip_rect;
+        var clip_radii = vec4<f32>(presentation.clip_inv_ef.z);
+        if (presentation.clip_motion_id != 0u) {
+            let clip_eval = motion_sample_clip(presentation.clip_motion_id);
+            if (clip_eval.applies != 0u) {
+                let clip_scale = presentation.clip_inv_ef.w;
+                clip_rect = vec4<f32>(
+                    presentation.clip_rect.xy + clip_eval.rect.xy * clip_scale,
+                    max(clip_eval.rect.zw * clip_scale, vec2<f32>(0.0)),
+                );
+                clip_radii = clip_eval.radii * clip_scale;
+            }
+        }
+        clip_cover = fragment_clip_coverage_radii(
             input.world_pos,
-            presentation.clip_rect,
+            clip_rect,
             presentation.clip_inv_abcd,
             presentation.clip_inv_ef.xy,
-            presentation.clip_inv_ef.z,
+            clip_radii,
             presentation.polygon_count,
             presentation.polygon[0],
             presentation.polygon[1],
@@ -545,7 +558,8 @@ pub(super) struct TextPresentationGpu {
     /// pixels rewrites this one shared row instead of every run under it.
     translate: [f32; 2],
     motion_origin: [f32; 2],
-    _pad_motion: [u32; 2],
+    clip_motion_id: u32,
+    _pad_motion: u32,
 }
 
 /// What the precompiled text stages must have been compiled from: the
@@ -2035,7 +2049,8 @@ impl TextPresentationGpu {
             motion_transform_id,
             translate: whole_translation(affine, scale),
             motion_origin,
-            _pad_motion: [0, 0],
+            clip_motion_id: clip.motion_id,
+            _pad_motion: 0,
         }
     }
 
@@ -2062,6 +2077,8 @@ impl TextPresentationGpu {
         bits[39] = self.translate[1].to_bits();
         bits[40] = self.motion_origin[0].to_bits();
         bits[41] = self.motion_origin[1].to_bits();
+        bits[42] = self.clip_motion_id;
+        bits[43] = self._pad_motion;
         bits
     }
 }

@@ -161,7 +161,7 @@ pub(super) fn precompiled_inputs(blend: bool) -> (String, u64) {
 
 const GROUP_UNIFORM_STRIDE: u64 = 256;
 const GROUP_UNIFORM_SLOTS: u64 = 64;
-const GROUP_UNIFORM_SIZE: u64 = 224;
+const GROUP_UNIFORM_SIZE: u64 = 240;
 const GROUP_UNIFORMS: BufferKind =
     BufferKind::uniform("nana-ui.scene.group.uniforms", GROUP_UNIFORM_STRIDE);
 /// How the slot buffer is trimmed: back to the power of two holding the
@@ -200,6 +200,7 @@ pub(super) struct GroupSlot {
     pub dest_scale: f32,
     pub max_filter_blur: f32,
     pub filter_opacity: f32,
+    pub clip_scale: f32,
 }
 
 impl GroupSlot {
@@ -245,6 +246,7 @@ impl GroupSlot {
             dest_scale: 1.0,
             max_filter_blur: nana_ui_core::ColorFilter::MAX_BLUR_RADIUS,
             filter_opacity: 1.0,
+            clip_scale: 1.0,
         }
     }
 
@@ -308,6 +310,8 @@ fn pack_group_slot(slot: &GroupSlot, corner_exponent: f32) -> [u8; GROUP_UNIFORM
     bytes[212..216].copy_from_slice(&slot.dest_scale.to_le_bytes());
     bytes[216..220].copy_from_slice(&slot.max_filter_blur.to_le_bytes());
     bytes[220..224].copy_from_slice(&slot.filter_opacity.to_le_bytes());
+    bytes[224..228].copy_from_slice(&slot.clip.motion_id.to_le_bytes());
+    bytes[228..232].copy_from_slice(&slot.clip_scale.to_le_bytes());
     bytes
 }
 

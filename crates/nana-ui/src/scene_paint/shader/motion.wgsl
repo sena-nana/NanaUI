@@ -6,6 +6,7 @@ const MOTION_KIND_COLOR: u32 = 1u;
 const MOTION_KIND_TRANSFORM: u32 = 2u;
 const MOTION_KIND_DISCRETE: u32 = 3u;
 const MOTION_KIND_FILTER: u32 = 4u;
+const MOTION_KIND_CLIP: u32 = 5u;
 
 const MOTION_CURVE_EASING: u32 = 0u;
 const MOTION_CURVE_STEPS: u32 = 1u;
@@ -558,6 +559,11 @@ fn motion_max_abs(value: MotionGpuValue) -> f32 {
         let m0 = max(max(abs(value.channels.x), abs(value.channels.y)), max(abs(value.channels.z), abs(value.channels.w)));
         return max(m0, max(abs(value.extra.x), abs(value.extra.y)));
     }
+    if (value.kind == MOTION_KIND_CLIP) {
+        let m0 = max(max(abs(value.channels.x), abs(value.channels.y)), max(abs(value.channels.z), abs(value.channels.w)));
+        let m1 = max(max(abs(value.extra.x), abs(value.extra.y)), max(abs(value.extra.z), abs(value.extra.w)));
+        return max(m0, m1);
+    }
     if (value.kind == MOTION_KIND_FILTER) {
         let m0 = max(max(abs(value.channels.x), abs(value.channels.y)), max(abs(value.channels.z), abs(value.channels.w)));
         let m1 = max(max(abs(value.extra.x), abs(value.extra.y)), max(abs(value.extra.z), abs(value.extra.w)));
@@ -612,7 +618,8 @@ fn motion_physics_state(
     if (kind != MOTION_KIND_SCALAR
         && kind != MOTION_KIND_COLOR
         && kind != MOTION_KIND_TRANSFORM
-        && kind != MOTION_KIND_FILTER)
+        && kind != MOTION_KIND_FILTER
+        && kind != MOTION_KIND_CLIP)
     {
         if (t <= 0.0) {
             return MotionPhysicsState(from_v, vel);
@@ -639,6 +646,11 @@ fn motion_physics_state(
     if (kind == MOTION_KIND_TRANSFORM) {
         pos.extra = l1.pos * xy;
         vout.extra = l1.vel * xy;
+        return MotionPhysicsState(pos, vout);
+    }
+    if (kind == MOTION_KIND_CLIP) {
+        pos.extra = l1.pos;
+        vout.extra = l1.vel;
         return MotionPhysicsState(pos, vout);
     }
     pos.extra = l1.pos;
@@ -820,5 +832,19 @@ fn motion_compose_projective(base_abcd: vec4<f32>, base_ef: vec4<f32>, origin: v
         vec4(na, nb, nc, nd) * inv_k,
         vec4(ne, nf, ng, nh) * inv_k,
     );
+}
+
+struct MotionClipRect {
+    rect: vec4<f32>,
+    radii: vec4<f32>,
+    applies: u32,
+}
+
+fn motion_sample_clip(id: u32) -> MotionClipRect {
+    let sample = motion_evaluate(id);
+    if (sample.applies == 0u || sample.value.kind != MOTION_KIND_CLIP) {
+        return MotionClipRect(vec4<f32>(0.0), vec4<f32>(0.0), 0u);
+    }
+    return MotionClipRect(sample.value.channels, sample.value.extra, 1u);
 }
 

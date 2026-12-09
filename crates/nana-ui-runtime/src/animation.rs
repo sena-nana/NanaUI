@@ -4,9 +4,9 @@ use crate::StableNodeId;
 
 pub use nana_ui_core::motion::{
     AnimatableProperty, AnimationClass, AnimationDirection, AnimationFillMode, AnimationIteration,
-    AnimationPlayState, AnimationPlayback, CompiledMotion, DecayParams, Easing, FlipRect, Keyframe,
-    MOTION_DESCRIPTOR_VERSION, MotionCodecError, MotionCodecId, MotionCodecInfo,
-    MotionCodecRegistry, MotionCurve, MotionDescriptor, MotionDescriptorError,
+    AnimationPlayState, AnimationPlayback, ClipRectValue, CompiledMotion, DecayParams, Easing,
+    FlipRect, Keyframe, MOTION_DESCRIPTOR_VERSION, MotionCodecError, MotionCodecId,
+    MotionCodecInfo, MotionCodecRegistry, MotionCurve, MotionDescriptor, MotionDescriptorError,
     MotionDescriptorStore, MotionEvaluatorBackend, MotionGraph, MotionHandle, MotionInspectorEntry,
     MotionInterrupt, MotionLayer, MotionSample, MotionTargetId, MotionTiming, MotionTo,
     MotionTrack, MotionTrackId, MotionValue, MotionValueKind, MotionWorkCounters,

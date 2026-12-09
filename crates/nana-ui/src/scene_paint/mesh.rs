@@ -128,14 +128,15 @@ pub(super) struct GpuClip {
     poly1: [f32; 4],
     poly2: [f32; 4],
     poly3: [f32; 4],
+    clip_meta: [u32; 4],
 }
 
 pub(super) const GPU_CLIP_BYTES: usize = std::mem::size_of::<GpuClip>();
-const _: () = assert!(GPU_CLIP_BYTES == 112);
+const _: () = assert!(GPU_CLIP_BYTES == 128);
 
-/// Bit-exact intern key: every `GpuClip` float as native `to_bits` (112 bytes).
+/// Bit-exact intern key: every `GpuClip` float as native `to_bits` (128 bytes).
 /// `PartialEq` would collapse `-0.0` with `0.0` and treat NaNs as never-equal.
-type ClipInternKey = [u32; 28];
+type ClipInternKey = [u32; 32];
 
 impl GpuClip {
     pub(super) fn from_fragment(clip: FragmentClip) -> Self {
@@ -153,6 +154,7 @@ impl GpuClip {
             poly1: polys[1],
             poly2: polys[2],
             poly3: polys[3],
+            clip_meta: [clip.motion_id, 0, 0, 0],
         }
     }
 }
@@ -4014,7 +4016,7 @@ mod tests {
         assert_eq!(packed.poly0, [0.0, 0.0, 64.0, 0.0]);
         assert_eq!(packed.poly1[0], 32.0);
         assert_eq!(packed.poly1[1], 64.0);
-        assert_eq!(std::mem::size_of::<GpuClip>(), 112);
+        assert_eq!(std::mem::size_of::<GpuClip>(), 128);
     }
 
     #[test]
@@ -4718,34 +4720,34 @@ fn the_stroke_and_clip_buffers_are_replaced_and_written_only_as_frames_need() {
     assert_eq!(
         trace,
         [
-            "grow x1: write uniform/80 0+80; replace nana-ui.scene.triangle.instances 180224; replace nana-ui.scene.triangle.clips 14336; write vertex/180224 0+176000; write storage/14336 0+11200; batch rebuilt",
+            "grow x1: write uniform/80 0+80; replace nana-ui.scene.triangle.instances 180224; replace nana-ui.scene.triangle.clips 16384; write vertex/180224 0+176000; write storage/16384 0+12800; batch rebuilt",
             "grow x1: ",
             "tint x1: write vertex/180224 0+64; batch rebuilt",
             "tint x1: ",
-            "clip x1: write storage/14336 0+64; batch rebuilt",
+            "clip x1: write storage/16384 0+64; batch rebuilt",
             "clip x1: ",
             "resized x1: write uniform/80 0+80",
             "resized x1: ",
             "minus zero x2: ",
             "plus zero x1: ",
-            "nan x1: write uniform/80 0+80; write vertex/180224 0+176000; write storage/14336 0+64; batch rebuilt",
+            "nan x1: write uniform/80 0+80; write vertex/180224 0+176000; write storage/16384 0+64; batch rebuilt",
             "nan x2: batch rebuilt",
             "empty x2: ",
-            "again x1: write vertex/180224 0+176000; write storage/14336 0+11200; batch rebuilt",
+            "again x1: write vertex/180224 0+176000; write storage/16384 0+12800; batch rebuilt",
             "again x1: ",
             "fewer clips x1: write vertex/180224 128+175872; batch rebuilt",
             "fewer clips x118: ",
-            "fewer clips x1: replace nana-ui.scene.triangle.clips 1792; write storage/1792 0+112; batch rebuilt",
+            "fewer clips x1: replace nana-ui.scene.triangle.clips 2048; write storage/2048 0+128; batch rebuilt",
             "fewer clips x1: ",
             "fewer strokes x1: batch rebuilt",
             "fewer strokes x118: ",
             "fewer strokes x1: replace nana-ui.scene.triangle.instances 22528; write vertex/22528 0+880; batch rebuilt",
             "fewer strokes x1: ",
-            "grow again x1: replace nana-ui.scene.triangle.instances 180224; replace nana-ui.scene.triangle.clips 14336; write vertex/180224 0+176000; write storage/14336 0+11200; batch rebuilt",
+            "grow again x1: replace nana-ui.scene.triangle.instances 180224; replace nana-ui.scene.triangle.clips 16384; write vertex/180224 0+176000; write storage/16384 0+12800; batch rebuilt",
             "idle x119: ",
-            "idle x1: replace nana-ui.scene.triangle.instances 22528; replace nana-ui.scene.triangle.clips 1792",
+            "idle x1: replace nana-ui.scene.triangle.instances 22528; replace nana-ui.scene.triangle.clips 2048",
             "idle x1: ",
-            "after idle x1: write vertex/22528 0+880; write storage/1792 0+112; batch rebuilt",
+            "after idle x1: write vertex/22528 0+880; write storage/2048 0+128; batch rebuilt",
             "after idle x1: ",
         ]
     );
@@ -4814,7 +4816,7 @@ fn the_gradient_and_path_instance_buffers_are_replaced_and_written_only_as_frame
     assert_eq!(
         trace,
         [
-            "grow x1: write uniform/80 0+80; replace nana-ui.scene.mesh.gradients 25600; write storage/25600 0+16000; write vertex/11264 0+132; write index/3072 0+12; replace nana-ui.scene.mesh.path_instances 4096; write vertex/4096 0+2560; write storage/1792 0+112; batch rebuilt",
+            "grow x1: write uniform/80 0+80; replace nana-ui.scene.mesh.gradients 25600; write storage/25600 0+16000; write vertex/11264 0+132; write index/3072 0+12; replace nana-ui.scene.mesh.path_instances 4096; write vertex/4096 0+2560; write storage/2048 0+128; batch rebuilt",
             "grow x1: ",
             "fade x1: write vertex/4096 192+64",
             "fade x1: ",
@@ -4826,10 +4828,10 @@ fn the_gradient_and_path_instance_buffers_are_replaced_and_written_only_as_frame
             "plus zero stop x1: ",
             "nan origin x1: write vertex/4096 0+2560",
             "nan origin x2: ",
-            "with strokes x1: write vertex/4096 0+2560; replace nana-ui.scene.triangle.instances 45056; replace nana-ui.scene.triangle.clips 3584; write vertex/45056 0+26400; write storage/3584 0+2352; batch rebuilt",
+            "with strokes x1: write vertex/4096 0+2560; replace nana-ui.scene.triangle.instances 45056; replace nana-ui.scene.triangle.clips 4096; write vertex/45056 0+26400; write storage/4096 0+2688; batch rebuilt",
             "with strokes x1: ",
             "empty x2: ",
-            "again x1: write storage/25600 0+16000; write vertex/4096 0+2560; write storage/3584 0+112; batch rebuilt",
+            "again x1: write storage/25600 0+16000; write vertex/4096 0+2560; write storage/4096 0+128; batch rebuilt",
             "again x1: ",
             "fewer x119: ",
             "fewer x1: replace nana-ui.scene.mesh.gradients 1600; write storage/1600 0+800; replace nana-ui.scene.mesh.path_instances 1024; write vertex/1024 0+128",
@@ -4838,7 +4840,7 @@ fn the_gradient_and_path_instance_buffers_are_replaced_and_written_only_as_frame
             "idle x119: ",
             "idle x1: replace nana-ui.scene.mesh.gradients 1600; replace nana-ui.scene.mesh.path_instances 1024",
             "idle x1: ",
-            "after idle x1: write storage/1600 0+800; write vertex/11264 0+132; write index/3072 0+12; write vertex/1024 0+128; write storage/3584 0+112; batch rebuilt",
+            "after idle x1: write storage/1600 0+800; write vertex/11264 0+132; write index/3072 0+12; write vertex/1024 0+128; write storage/4096 0+128; batch rebuilt",
             "after idle x1: ",
         ]
     );
@@ -4871,7 +4873,7 @@ fn path_instances_shrink_through_the_window_the_gradient_table_keeps() {
     assert_eq!(
         trace,
         [
-            "grow x1: write uniform/80 0+80; write vertex/11264 0+132; write index/3072 0+12; replace nana-ui.scene.mesh.path_instances 4096; write vertex/4096 0+2560; write storage/1792 0+112; batch rebuilt",
+            "grow x1: write uniform/80 0+80; write vertex/11264 0+132; write index/3072 0+12; replace nana-ui.scene.mesh.path_instances 4096; write vertex/4096 0+2560; write storage/2048 0+128; batch rebuilt",
             "grow x1: ",
             "fewer x119: ",
             "fewer x1: replace nana-ui.scene.mesh.path_instances 1024; write vertex/1024 0+128",

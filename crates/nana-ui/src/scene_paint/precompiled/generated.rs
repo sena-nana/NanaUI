@@ -6,10 +6,10 @@ use super::{Family, Stage};
 #[allow(dead_code)]
 pub(super) const WGPU: &str = "30.0.1-nana.1";
 #[allow(dead_code)]
-pub(super) const DXC: &str = "1.9 (4950, b106a961)";
+pub(super) const DXC: &str = "1.8 (4792, 23992152)";
 
 pub(in crate::scene_paint) const QUAD: Family = Family {
-    wgsl: 0x8d312b01625dfe8b,
+    wgsl: 0x12f56f1d3baced74,
     layout: 0x2cec81ab9701c664,
     stages: &[
         Stage {
@@ -26,7 +26,7 @@ pub(in crate::scene_paint) const QUAD: Family = Family {
 };
 
 pub(in crate::scene_paint) const MESH: Family = Family {
-    wgsl: 0xa275f092284d8dc3,
+    wgsl: 0x329d0be2ebcc23d4,
     layout: 0x9a4b9b6fd888b993,
     stages: &[
         Stage {
@@ -58,7 +58,7 @@ pub(in crate::scene_paint) const MESH: Family = Family {
 };
 
 pub(in crate::scene_paint) const TEXT: Family = Family {
-    wgsl: 0x614e4e1ec852d3ac,
+    wgsl: 0x4e3d7a69dbb6794b,
     layout: 0x450f13a7cbe74288,
     stages: &[
         Stage {
@@ -75,7 +75,7 @@ pub(in crate::scene_paint) const TEXT: Family = Family {
 };
 
 pub(in crate::scene_paint) const TEXT_DUAL_SOURCE: Family = Family {
-    wgsl: 0x1f033b822dc2d1c3,
+    wgsl: 0x923e78b41490168e,
     layout: 0x450f13a7cbe74288,
     stages: &[
         Stage {
@@ -92,8 +92,8 @@ pub(in crate::scene_paint) const TEXT_DUAL_SOURCE: Family = Family {
 };
 
 pub(in crate::scene_paint) const GROUP: Family = Family {
-    wgsl: 0xedbf76bab9a546cb,
-    layout: 0xa7a61981405c615b,
+    wgsl: 0x3498072792f25998,
+    layout: 0xa798f981406e53cb,
     stages: &[
         Stage {
             entry: "fs_main",
@@ -109,8 +109,8 @@ pub(in crate::scene_paint) const GROUP: Family = Family {
 };
 
 pub(in crate::scene_paint) const GROUP_BLEND: Family = Family {
-    wgsl: 0x2b825c0759b0890c,
-    layout: 0x91700efa3733085d,
+    wgsl: 0xa9163e9114a0ec55,
+    layout: 0xa2dc9e6ae4066a4d,
     stages: &[
         Stage {
             entry: "fs_blend",
@@ -126,7 +126,7 @@ pub(in crate::scene_paint) const GROUP_BLEND: Family = Family {
 };
 
 pub(in crate::scene_paint) const ICON: Family = Family {
-    wgsl: 0x4b5a55202f7f4cc3,
+    wgsl: 0x35c8366ffbdaa9aa,
     layout: 0x525820bf9f1c9830,
     stages: &[
         Stage {
@@ -143,7 +143,7 @@ pub(in crate::scene_paint) const ICON: Family = Family {
 };
 
 pub(in crate::scene_paint) const HOST_TEXTURE: Family = Family {
-    wgsl: 0xac79739fc6e9b44a,
+    wgsl: 0x1cc15547c93599aa,
     layout: 0xe89dcfa4272423d6,
     stages: &[
         Stage {

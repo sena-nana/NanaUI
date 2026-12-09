@@ -495,6 +495,7 @@ pub(super) fn prepare_or_reuse_batch(
         target_res
             .quads
             .set_motion(encode.motion_ids, encode.transform_origin);
+        target_res.quads.set_bounds_motion(encode.bounds_motion_id);
         target_res
             .meshes
             .set_motion(encode.motion_ids, encode.transform_origin);
@@ -574,14 +575,14 @@ pub(super) fn prepare_or_reuse_batch(
                     }
                     Some(nana_ui_core::MaskKind::Luminance) => super::dest::LUMINANCE_MASK_BLEND,
                 };
-                scratch.group_slots.push(GroupSlot::dest(
-                    *layer_opacity,
-                    [1.0, 1.0, 1.0],
-                    0.0,
-                    0.0,
-                    blend_index,
-                    frag,
-                ));
+                let mut group_slot =
+                    GroupSlot::dest(*layer_opacity, [1.0, 1.0, 1.0], 0.0, 0.0, blend_index, frag);
+                group_slot.clip_scale = if scale.is_finite() && scale > 0.0 {
+                    scale
+                } else {
+                    1.0
+                };
+                scratch.group_slots.push(group_slot);
                 scratch
                     .commands
                     .push(DrawCommand::PushGroup { layer, slot });
@@ -700,22 +701,39 @@ pub(super) fn prepare_or_reuse_batch(
                 shadow,
                 surface,
             } => {
-                let painted = quad_painted_bounds(
-                    bounds,
-                    shadow.as_ref(),
-                    surface,
-                    affine,
-                    persp,
-                    scale,
-                    scissor,
-                    dest_physical,
-                );
+                let (quad_bounds, quad_radii) = if let Some(cb) = encode.clip_bounds {
+                    (
+                        LogicalRect {
+                            x: bounds.x + cb.x,
+                            y: bounds.y + cb.y,
+                            width: cb.width.max(0.0),
+                            height: cb.height.max(0.0),
+                        },
+                        cb.radii.map(|r| r.max(0.0)),
+                    )
+                } else {
+                    (bounds, *corner_radius)
+                };
+                let painted = if encode.bounds_motion_id != 0 {
+                    scissor
+                } else {
+                    quad_painted_bounds(
+                        quad_bounds,
+                        shadow.as_ref(),
+                        surface,
+                        affine,
+                        persp,
+                        scale,
+                        scissor,
+                        dest_physical,
+                    )
+                };
                 if let Some(index) = core.quads.push_with_work(
                     &mut target_res.quads,
                     &core.device,
                     &core.queue,
                     &mut core.url_cache,
-                    bounds,
+                    quad_bounds,
                     clip,
                     vertex_clip,
                     affine,
@@ -723,7 +741,7 @@ pub(super) fn prepare_or_reuse_batch(
                     *background,
                     *border_color,
                     *border_width,
-                    *corner_radius,
+                    quad_radii,
                     *shadow,
                     opacity,
                     surface,
@@ -766,6 +784,8 @@ pub(super) fn prepare_or_reuse_batch(
                         && vertex_clip == FragmentClip::PASS
                         && frag_clip == FragmentClip::PASS
                         && encode.motion_ids == (0, 0)
+                        && encode.bounds_motion_id == 0
+                        && encode.clip_bounds.is_none()
                         && clip::is_translation_projective(affine, persp);
                     for quad_index in index..target_res.quads.pending_len() {
                         push_quad(

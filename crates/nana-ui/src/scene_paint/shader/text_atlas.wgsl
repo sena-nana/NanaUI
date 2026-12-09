@@ -61,7 +61,8 @@ struct TextPresentation {
     // relative to, so a whole-pixel scroll rewrites this row and no run.
     translate: vec2<f32>,
     motion_origin: vec2<f32>,
-    pad_motion: vec2<u32>,
+    clip_motion_id: u32,
+    pad_motion: u32,
 }
 
 // Sampling is bilinear rather than nearest: the quad no longer lands on the

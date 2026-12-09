@@ -82,12 +82,12 @@ fn polygon_edge_distance(
 // like the quad's own edge. `pixels_per_world` is the scale factor for
 // logical `world`, 1 for a clip `for_physical_pixels`; `corner_exponent`
 // shapes a rounded clip's corners as `rounded_box_distance` does.
-fn fragment_clip_coverage(
+fn fragment_clip_coverage_radii(
     world: vec2<f32>,
     rect: vec4<f32>,
     inv_abcd: vec4<f32>,
     inv_ef: vec2<f32>,
-    corner_radius: f32,
+    radii: vec4<f32>,
     polygon_count: u32,
     poly0: vec4<f32>,
     poly1: vec4<f32>,
@@ -97,8 +97,11 @@ fn fragment_clip_coverage(
     corner_exponent: f32,
 ) -> f32 {
     // `FragmentClip::PASS`, what most unclipped fragments carry, keeps all.
-    if (polygon_count == 0u && corner_radius <= 0.0 && all(rect.zw >= vec2(1.0e7))) {
+    if (polygon_count == 0u && all(radii <= vec4(0.0)) && all(rect.zw >= vec2(1.0e7))) {
         return 1.0;
+    }
+    if (rect.z <= 0.0 || rect.w <= 0.0) {
+        return 0.0;
     }
     let local = clip_apply_affine(inv_abcd, inv_ef, world);
     let rel = local - rect.xy;
@@ -118,9 +121,9 @@ fn fragment_clip_coverage(
         return clamp(0.5 - d, 0.0, 1.0);
     }
     let half = rect.zw * 0.5;
-    let radius = min(corner_radius, min(half.x, half.y));
+    let clamped_radii = min(max(radii, vec4(0.0)), vec4(min(half.x, half.y)));
     var cover = clamp(
-        0.5 - rounded_box_distance(rel - half, half, vec4(radius), dx, dy, corner_exponent),
+        0.5 - rounded_box_distance(rel - half, half, clamped_radii, dx, dy, corner_exponent),
         0.0,
         1.0,
     );
@@ -130,6 +133,36 @@ fn fragment_clip_coverage(
         cover = min(cover, clamp(0.5 - select(edge, -edge, inside), 0.0, 1.0));
     }
     return cover;
+}
+
+fn fragment_clip_coverage(
+    world: vec2<f32>,
+    rect: vec4<f32>,
+    inv_abcd: vec4<f32>,
+    inv_ef: vec2<f32>,
+    corner_radius: f32,
+    polygon_count: u32,
+    poly0: vec4<f32>,
+    poly1: vec4<f32>,
+    poly2: vec4<f32>,
+    poly3: vec4<f32>,
+    pixels_per_world: f32,
+    corner_exponent: f32,
+) -> f32 {
+    return fragment_clip_coverage_radii(
+        world,
+        rect,
+        inv_abcd,
+        inv_ef,
+        vec4(corner_radius),
+        polygon_count,
+        poly0,
+        poly1,
+        poly2,
+        poly3,
+        pixels_per_world,
+        corner_exponent,
+    );
 }
 
 fn unpack_color(data: vec2<u32>) -> vec4<f32> {
