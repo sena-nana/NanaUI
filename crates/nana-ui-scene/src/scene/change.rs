@@ -131,6 +131,13 @@ bits! {
     /// that paints over what it holds. They are built again. In no row.
     BAKED_OPACITY = 15;
     /// Whether the record has a painter.
+    ///
+    /// [`Self::between`] sets it for one thing more, which is no painter:
+    /// the style's transform of a surface that floats changing under a
+    /// transform presented for it, which moves the fixed boxes the surface
+    /// holds. Every bit is taken, and this one is read for what that
+    /// needs and no more: the culling index ([`reads::CULLING_INDEX`]) and
+    /// the projection tables are dropped, and the damage is the page.
     PAINTER_PRESENCE = 16;
     /// What the projection tables hold of the record beside its place: its
     /// opacity, what kinds of primitive it owns.
@@ -365,6 +372,17 @@ mod read {
         /// The node owns no primitive.
         pub(in super::super) fn paints_nothing(&self) -> bool {
             self.scene.node_primitive_count(self.id) == 0
+        }
+
+        /// Something presents a transform for `surface`, a record that
+        /// floats a surface, and it hangs a fixed box under it
+        /// ([`UiScene::presents_a_transform_over_a_fixed_box`]).
+        pub(in super::super) fn presents_a_transform_over_a_fixed_box(
+            &self,
+            surface: Read<'_>,
+        ) -> bool {
+            self.scene
+                .presents_a_transform_over_a_fixed_box(self.id, surface.node)
         }
 
         /// A motion composes the node as a group.
@@ -904,7 +922,26 @@ impl ChangeSet {
             Self::BAKED_OPACITY,
             visual || painted_over || old.handed_opacity(context) != new.handed_opacity(context),
         );
-        set.when(Self::PAINTER_PRESENCE, painter);
+        // One more reading rides this bit, for want of one of its own. A
+        // surface that floats draws the fixed boxes it holds through the
+        // transform presented for it, where that is not its style's
+        // (`UiScene::hanging_transform_with`): under one, its style's
+        // transform moves them. Nothing else a box is given moves a fixed
+        // box it holds, so the culling index files none under the boxes
+        // above it and derives none again for them. This bit's row drops
+        // the index, and no pair of bounds says the damage. A surface that
+        // holds no fixed box moves none, and a box that starts or stops
+        // floating a surface is built again with what it holds: neither
+        // is given the bit. A fixed box that comes or goes in the same
+        // delta drops the index by itself.
+        set.when(
+            Self::PAINTER_PRESENCE,
+            painter
+                || (old.has(T::SPLITS_CHILDREN)
+                    && new.has(T::SPLITS_CHILDREN)
+                    && old.scene_transforms() != new.scene_transforms()
+                    && context.presents_a_transform_over_a_fixed_box(new)),
+        );
 
         let candidates = (old.group_candidate(), new.group_candidate());
         set.when(Self::GROUP_CANDIDACY, candidates.0 != candidates.1);

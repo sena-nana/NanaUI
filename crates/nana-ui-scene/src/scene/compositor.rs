@@ -217,7 +217,7 @@ impl CompositorRegistry {
             .any(super::kinds::color_filter_has_extended_color)
     }
 
-    fn transform(&self, node: StableNodeId) -> Option<AffineTransform> {
+    pub(super) fn transform(&self, node: StableNodeId) -> Option<AffineTransform> {
         self.layer(node)
             .map(|layer| layer.transform)
             .or_else(|| self.pending.get(&node).map(|pending| pending.transform))

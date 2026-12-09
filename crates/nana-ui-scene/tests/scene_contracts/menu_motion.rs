@@ -280,3 +280,97 @@ fn a_translucent_popovers_trigger_keeps_its_opacity_while_its_surface_fades() {
         );
     }
 }
+
+/// The items a popover places are fixed boxes drawn through the transform
+/// presented for its surface, where that is not the popover's own: so once
+/// the entrance has ended on the popover's transform, with its layer still
+/// there, writing the popover another transform moves them. The scene
+/// keeps nothing of where they were: a debug build holds what it kept
+/// against a scene built again, in the delta that writes the style.
+#[test]
+fn a_popover_given_another_transform_as_its_entrance_ends_moves_the_items_it_places() {
+    let shifted = |by: Option<f32>| {
+        let transforms = nana_ui_core::TransformStyle {
+            transform: by.map(|e| nana_ui_core::PaintTransform {
+                a: 1.0,
+                b: 0.0,
+                c: 0.0,
+                d: 1.0,
+                e,
+                f: 0.0,
+            }),
+            ..Default::default()
+        };
+        nana_ui_runtime::NodeStyle {
+            layout: std::sync::Arc::new(nana_ui_core::LayoutStyle {
+                transforms: transforms.into(),
+                ..Default::default()
+            }),
+            ..Default::default()
+        }
+    };
+    // Opened at 1000 and drawn every 8 ms to 1248, the popover written
+    // `then` at `at`. Where its item is drawn, and whether the popover
+    // still has a layer.
+    let run = |first: Option<f32>, at: u64, then: Option<f32>| {
+        let id = DocumentId::new(1).unwrap();
+        let mut runtime = RuntimeDocument::new(id);
+        let root = runtime
+            .context_mut()
+            .create_component(id, Stack::column(0.0))
+            .unwrap();
+        let (_, (popover, item)) = runtime
+            .context_mut()
+            .mount_view(root.stable_id(), || {
+                let popover = entity_ref::<Popover>();
+                let item = entity_ref::<nana_ui_runtime::Button>();
+                let view = widget(Popover::new().trigger("收藏").trigger_style(shifted(first)))
+                    .entity_ref(popover)
+                    .children(button("加入收藏夹").entity_ref(item));
+                with_refs(view, (popover, item))
+            })
+            .unwrap();
+        advance(&mut runtime, 1000);
+        runtime
+            .context_mut()
+            .update_component(popover, |popover, _| popover.open = true)
+            .unwrap();
+        let window = SceneRect {
+            x: 0.0,
+            y: 0.0,
+            width: 640.0,
+            height: 480.0,
+        };
+        let mut layered_at_the_write = false;
+        for now in (1000..=1248).step_by(8) {
+            if now == at {
+                layered_at_the_write = runtime
+                    .scene()
+                    .compositor_layer(popover.stable_id())
+                    .is_some();
+                runtime
+                    .context_mut()
+                    .update_component(popover, |popover, _| {
+                        popover.trigger_style = Some(shifted(then))
+                    })
+                    .unwrap();
+            }
+            advance(&mut runtime, now);
+            // A painter culls every frame: the index is held going in.
+            runtime.scene().visible_operations(window).unwrap();
+        }
+        let drawn = runtime.scene().draw_node_bounds(item.stable_id()).unwrap();
+        (drawn, layered_at_the_write)
+    };
+    for then in [None, Some(9.0)] {
+        // The entrance is over by 1200 and its layer is not yet demoted.
+        let (written, layered) = run(Some(5.0), 1224, then);
+        assert!(layered, "the popover's layer is gone before the write");
+        let (from_the_start, _) = run(then, 1224, then);
+        assert!(
+            close(written, from_the_start),
+            "written {then:?}: the item is drawn at {written:?}, and at {from_the_start:?} \
+             under a popover that had the transform all along"
+        );
+    }
+}

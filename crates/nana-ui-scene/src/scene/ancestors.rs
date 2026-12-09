@@ -64,6 +64,34 @@ pub(super) fn node_scene_transform(
 }
 
 impl UiScene {
+    /// A layer, or what is waiting out the hold before one, presents a
+    /// transform for `id` (a track's, or the style's as the last
+    /// presentation read it), and `surface`, its record, which floats a
+    /// surface, holds a fixed box the scene has that is not its trigger
+    /// content: one drawn through that transform
+    /// ([`Self::hanging_branch_transform_with`]). Asked of the boxes it
+    /// holds and no deeper: what hangs is held by the surface itself.
+    ///
+    /// Out of line and cold. It is asked for a surface whose style is
+    /// written another transform, which is no frame of an animation, and
+    /// what it calls is what the paths walked every frame keep inline.
+    #[cold]
+    #[inline(never)]
+    pub(super) fn presents_a_transform_over_a_fixed_box(
+        &self,
+        id: StableNodeId,
+        surface: &KeptNode,
+    ) -> bool {
+        self.compositor.transform(id).is_some()
+            && surface.children.iter().any(|child| {
+                !is_trigger_content(surface, *child)
+                    && self
+                        .nodes
+                        .get(child)
+                        .is_some_and(|held| SceneTraits::has(held, SceneTraits::FIXED))
+            })
+    }
+
     pub(super) fn ancestor_state_mut(&mut self, node: &KeptNode) -> AncestorState {
         if self.rebuild_scratch.active {
             let traits = SceneTraits::among(node, SceneTraits::LEAVES_PARENT);

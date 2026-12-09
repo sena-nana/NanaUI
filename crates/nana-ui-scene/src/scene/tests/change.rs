@@ -2367,3 +2367,230 @@ fn a_record_kept_unpainted_that_a_rebuild_would_paint_is_caught() {
     let expected = format!("{:?} {}", id(5), super::super::delta::KEPT_UNPAINTED_PAINTS);
     assert!(said.contains(&expected), "{said}");
 }
+
+/// A surface that floats draws the fixed boxes it holds through the
+/// transform presented for it, where that is not its style's, and through
+/// nothing where it is. So the style's transform alone moves them, while
+/// something is presented: a track, a layer waiting out its hold, a layer a
+/// host asked for. No ancestor's transform reaches a fixed box otherwise,
+/// and the culling index does not file one under the boxes above it: the
+/// bounds an index kept would be read again under the surface, and not
+/// those. The index is dropped, and the damage is the page.
+#[test]
+fn a_surface_given_another_transform_under_one_presented_for_it_drops_the_culling_index() {
+    use nana_ui_core::motion::{
+        AnimatableProperty, AnimationPlayback, Easing, MotionCurve, MotionTargetId, MotionTiming,
+        MotionTrack, MotionTrackId, MotionValue, PresentationStore,
+    };
+    use std::time::Duration;
+
+    let shift = |x: f32| nana_ui_core::PaintTransform {
+        a: 1.0,
+        b: 0.0,
+        c: 0.0,
+        d: 1.0,
+        e: x,
+        f: 0.0,
+    };
+    // The box that holds the other: floating a surface or not, its style's
+    // transform there or not, a layer asked for it or not, the box it
+    // holds its trigger content or not.
+    let holder = |floats: bool, shifted: bool, requested: bool, trigger: bool| {
+        let mut record = styled(
+            node(2, Some(1), &[4]),
+            LayoutStyle {
+                transforms: TransformStyle {
+                    transform: shifted.then(|| shift(5.0)),
+                    ..Default::default()
+                }
+                .into(),
+                ..LayoutStyle::default()
+            },
+        );
+        record.widget_paint = Some(Arc::new(WidgetPaintOutput {
+            floating_overlay: floats.then_some(WidgetFloatingOverlay {
+                kind: WidgetFloatingOverlayKind::TriggeredSurface,
+                overlay_mount: nana_ui_core::OverlayMount::TopLayer,
+                trigger_content: trigger.then(|| id(4)),
+            }),
+            ..Default::default()
+        }));
+        record.compositor.request_layer = requested;
+        record
+    };
+    let surface = |shifted: bool, requested: bool| holder(true, shifted, requested, false);
+    let page = |holder: ExtractedNode, fixed: bool| {
+        let position = if fixed {
+            PositionSpec::Fixed
+        } else {
+            PositionSpec::default()
+        };
+        [
+            node(1, None, &[2]),
+            holder,
+            painted(styled(
+                node(4, Some(2), &[]),
+                LayoutStyle {
+                    position,
+                    ..LayoutStyle::default()
+                },
+            )),
+        ]
+    };
+    let records = |shifted: bool, requested: bool| page(surface(shifted, requested), true);
+    // A track that holds the surface where its style has it.
+    let held = || {
+        let mut store = PresentationStore::new();
+        let value = MotionValue::Transform(shift(5.0));
+        store.insert(
+            MotionTrack::transition(
+                MotionTrackId::new(1).unwrap(),
+                MotionTargetId::new(2).unwrap(),
+                AnimatableProperty::Transform,
+                value,
+                value,
+                MotionTiming::new(
+                    Duration::ZERO,
+                    Duration::from_millis(4000),
+                    Duration::from_millis(16),
+                ),
+                MotionCurve::Easing(Easing::Linear),
+                AnimationPlayback::default(),
+            ),
+            value,
+        );
+        store
+    };
+    // Past the right edge of the fixed box where nothing moves it, and
+    // inside it where it is drawn five to the right.
+    let strip = SceneRect {
+        x: 103.0,
+        y: 0.0,
+        width: 1.0,
+        height: 80.0,
+    };
+    let draws_the_fixed_box = |scene: &UiScene| {
+        scene.visible_operations(strip).unwrap().iter().any(
+            |operation| matches!(operation, RenderOperation::Draw(drawn) if drawn.node == id(4)),
+        )
+    };
+    // A layer a track promoted, what is pending one inside the hold, and a
+    // layer asked for with no track.
+    for (what, store, now, requested) in [
+        ("a layer", held(), Duration::from_millis(100), false),
+        (
+            "what is pending a layer",
+            held(),
+            Duration::from_millis(8),
+            false,
+        ),
+        (
+            "a requested layer",
+            PresentationStore::new(),
+            Duration::from_millis(100),
+            true,
+        ),
+    ] {
+        let mut scene = UiScene::new();
+        scene.apply_delta(records(true, requested), []);
+        scene.apply_presentation(&store, Duration::ZERO, None);
+        scene.apply_presentation(&store, now, None);
+        assert_eq!(
+            scene.compositor_layer(id(2)).is_some(),
+            now >= Duration::from_millis(16),
+            "{what}"
+        );
+        assert!(!draws_the_fixed_box(&scene), "{what}");
+        let stood = scene.draw_node_bounds(id(4)).unwrap();
+        let did = edit(&mut scene, [surface(false, requested)], []);
+        // The fixed box is drawn elsewhere, and the damage holds where it
+        // was and where it is.
+        let stands = scene.draw_node_bounds(id(4)).unwrap();
+        assert_eq!(
+            (stands.x - stood.x, stands.width),
+            (5.0, stood.width),
+            "{what}"
+        );
+        for (which, drawn) in [("was", stood), ("is", stands)] {
+            assert!(
+                did.damage.is_none_or(|damage| {
+                    damage.x <= drawn.x
+                        && damage.y <= drawn.y
+                        && damage.x + damage.width >= drawn.x + drawn.width
+                        && damage.y + damage.height >= drawn.y + drawn.height
+                }),
+                "{what}: the damage {:?} leaves out where the fixed box {which}, {drawn:?}",
+                did.damage
+            );
+        }
+        did.is(
+            2,
+            PROJECTED_AGAIN | C::PAINTER_PRESENCE | C::CONTENT,
+            Some(C::REBUILT),
+            fates(Dropped, Kept, Dropped, Dropped),
+        );
+        assert_eq!(did.damage, None, "{what}");
+        // What is presented is still what the last presentation left, and
+        // is not the style's now: the fixed box is drawn through it.
+        assert!(draws_the_fixed_box(&scene), "{what}");
+        let mut built_now = UiScene::new();
+        built_now.apply_delta(records(false, requested), []);
+        built_now.apply_presentation(&store, Duration::ZERO, None);
+        built_now.apply_presentation(&store, now, None);
+        // What a track presents goes on moving the box; what a requested
+        // layer holds is the style's again once it is presented.
+        scene.apply_presentation(&store, now, None);
+        assert_eq!(
+            draws_the_fixed_box(&scene),
+            draws_the_fixed_box(&built_now),
+            "{what}"
+        );
+        assert_eq!(draws_the_fixed_box(&scene), !requested, "{what}");
+    }
+    // Otherwise the index is kept, written where the bounds of what is
+    // under the holder moved: with nothing presented for the surface; with
+    // a transform presented for a box that floats no surface, which hangs
+    // nothing; and under a surface that hangs no fixed box, because what
+    // it holds is not fixed or is its trigger content.
+    for (what, floats, store, fixed, trigger) in [
+        (
+            "nothing presented",
+            true,
+            PresentationStore::new(),
+            true,
+            false,
+        ),
+        ("no surface", false, held(), true, false),
+        ("no fixed box", true, held(), false, false),
+        ("trigger content", true, held(), true, true),
+    ] {
+        let mut scene = UiScene::new();
+        scene.apply_delta(page(holder(floats, true, false, trigger), fixed), []);
+        scene.apply_presentation(&store, Duration::ZERO, None);
+        scene.apply_presentation(&store, Duration::from_millis(100), None);
+        let did = edit(&mut scene, [holder(floats, false, false, trigger)], []);
+        did.is(
+            2,
+            PROJECTED_AGAIN | C::CONTENT,
+            Some(C::REBUILT),
+            fates(Dropped, Kept, Patched, Dropped),
+        );
+        assert!(!draws_the_fixed_box(&scene), "{what}");
+    }
+    // And a surface painted another colour under the transform presented
+    // for it moves nothing.
+    let store = held();
+    let mut scene = UiScene::new();
+    scene.apply_delta(page(painted(surface(true, false)), true), []);
+    scene.apply_presentation(&store, Duration::ZERO, None);
+    scene.apply_presentation(&store, Duration::from_millis(100), None);
+    let mut recoloured = painted(surface(true, false));
+    style_mut(&mut recoloured).background = Some([0.1, 0.2, 0.3, 1.0]);
+    let did = edit(&mut scene, [recoloured], []);
+    assert!(
+        !did.of(2).intersects(C::PAINTER_PRESENCE),
+        "{:?}",
+        did.of(2)
+    );
+    assert_eq!(did.left.culling, Patched);
+}
