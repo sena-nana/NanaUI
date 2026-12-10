@@ -144,24 +144,76 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
         self.sync_appearance();
         self.apply_update(event_loop, update, None);
     }
-    /// Deliver a system reduce-motion change recorded by the window subclass.
-    fn sync_reduced_motion(&mut self, event_loop: &dyn ActiveEventLoop) -> bool {
-        if !nana_window::take_reduced_motion_change() {
+    /// Deliver the system accessibility settings that changed since the
+    /// last turn: reduce motion, high contrast, reduce transparency and
+    /// text size. Returns whether any did.
+    fn sync_system_settings(&mut self, event_loop: &dyn ActiveEventLoop) -> bool {
+        self.sync_system_setting(
+            event_loop,
+            nana_window::take_reduced_motion_change,
+            nana_window::system_reduced_motion,
+            |host| Some(host.reduced_motion),
+            |host, reduced| host.reduced_motion = reduced,
+            Some(Self::sync_document_reduced_motion),
+            |id, reduced| WindowEvent::ReducedMotionChanged { id, reduced },
+        ) | self.sync_system_setting(
+            event_loop,
+            nana_window::take_high_contrast_change,
+            nana_window::system_high_contrast,
+            |host| Some(host.high_contrast),
+            |host, high_contrast| host.high_contrast = high_contrast,
+            Some(Self::apply_high_contrast),
+            |id, high_contrast| WindowEvent::HighContrastChanged { id, high_contrast },
+        ) | self.sync_system_setting(
+            event_loop,
+            nana_window::take_reduced_transparency_change,
+            nana_window::system_reduced_transparency,
+            |host| Some(host.reduced_transparency),
+            |host, reduced| host.reduced_transparency = reduced,
+            None,
+            |id, reduced| WindowEvent::ReducedTransparencyChanged { id, reduced },
+        ) | self.sync_system_setting(
+            event_loop,
+            nana_window::take_text_scale_change,
+            nana_window::system_text_scale,
+            |host| host.text_scale,
+            |host, scale| host.text_scale = Some(scale),
+            None,
+            |id, scale| WindowEvent::TextScaleChanged { id, scale },
+        )
+    }
+
+    /// One system setting: when the platform recorded a change and the
+    /// value differs from the one the host holds, store it, hand it to each
+    /// window's document (`apply`) and tell the program.
+    #[allow(clippy::too_many_arguments)]
+    fn sync_system_setting<T: Copy + PartialEq>(
+        &mut self,
+        event_loop: &dyn ActiveEventLoop,
+        take_change: fn() -> bool,
+        read: fn() -> Option<T>,
+        held: fn(&Self) -> Option<T>,
+        hold: fn(&mut Self, T),
+        apply: Option<fn(&mut Self, WindowId)>,
+        event: fn(WindowId, T) -> WindowEvent,
+    ) -> bool {
+        if !take_change() {
             return false;
         }
-        let Some(reduced) = nana_window::system_reduced_motion() else {
+        let Some(value) = read() else {
             return false;
         };
-        if reduced == self.reduced_motion {
+        if held(self) == Some(value) {
             return false;
         }
-        self.reduced_motion = reduced;
+        hold(self, value);
         for id in self.known_window_ids() {
-            self.sync_document_reduced_motion(id);
-            let update = self.program.window_event(
-                WindowEvent::ReducedMotionChanged { id, reduced },
-                &self.context_for(id),
-            );
+            if let Some(apply) = apply {
+                apply(self, id);
+            }
+            let update = self
+                .program
+                .window_event(event(id, value), &self.context_for(id));
             self.apply_update(event_loop, update, None);
         }
         true
@@ -174,73 +226,6 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
         let _ = self.program.write_document(id, |document| {
             document.context_mut().set_system_reduced_motion(reduced);
         });
-    }
-
-    /// Deliver a system high-contrast change recorded by the window subclass.
-    fn sync_high_contrast(&mut self, event_loop: &dyn ActiveEventLoop) -> bool {
-        if !nana_window::take_high_contrast_change() {
-            return false;
-        }
-        let Some(high_contrast) = nana_window::system_high_contrast() else {
-            return false;
-        };
-        if high_contrast == self.high_contrast {
-            return false;
-        }
-        self.high_contrast = high_contrast;
-        for id in self.known_window_ids() {
-            self.apply_high_contrast(id);
-            let update = self.program.window_event(
-                WindowEvent::HighContrastChanged { id, high_contrast },
-                &self.context_for(id),
-            );
-            self.apply_update(event_loop, update, None);
-        }
-        true
-    }
-
-    /// Deliver a system reduce-transparency change (macOS display options).
-    fn sync_reduced_transparency(&mut self, event_loop: &dyn ActiveEventLoop) -> bool {
-        if !nana_window::take_reduced_transparency_change() {
-            return false;
-        }
-        let Some(reduced) = nana_window::system_reduced_transparency() else {
-            return false;
-        };
-        if reduced == self.reduced_transparency {
-            return false;
-        }
-        self.reduced_transparency = reduced;
-        for id in self.known_window_ids() {
-            let update = self.program.window_event(
-                WindowEvent::ReducedTransparencyChanged { id, reduced },
-                &self.context_for(id),
-            );
-            self.apply_update(event_loop, update, None);
-        }
-        true
-    }
-
-    /// Deliver a system text-size change (Windows `TextScaleFactorChanged`).
-    fn sync_text_scale(&mut self, event_loop: &dyn ActiveEventLoop) -> bool {
-        if !nana_window::take_text_scale_change() {
-            return false;
-        }
-        let Some(scale) = nana_window::system_text_scale() else {
-            return false;
-        };
-        if self.text_scale == Some(scale) {
-            return false;
-        }
-        self.text_scale = Some(scale);
-        for id in self.known_window_ids() {
-            let update = self.program.window_event(
-                WindowEvent::TextScaleChanged { id, scale },
-                &self.context_for(id),
-            );
-            self.apply_update(event_loop, update, None);
-        }
-        true
     }
 
     /// Hand the window's document the system high-contrast setting: while it
@@ -281,10 +266,7 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
 
     pub(super) fn about_to_wait(&mut self, event_loop: &dyn ActiveEventLoop) {
         if !self.turn_dirty && !self.about_to_wait_has_external_work(event_loop) {
-            let os_changed = self.sync_reduced_motion(event_loop)
-                | self.sync_high_contrast(event_loop)
-                | self.sync_reduced_transparency(event_loop)
-                | self.sync_text_scale(event_loop)
+            let os_changed = self.sync_system_settings(event_loop)
                 | self.sync_display_topology(event_loop);
             if !os_changed {
                 return;
@@ -326,10 +308,7 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
         self.complete_surface_handoffs(now);
         self.dismiss_unfocused_popups(event_loop, now);
         self.sample_passthrough_forward(event_loop);
-        self.sync_reduced_motion(event_loop);
-        self.sync_high_contrast(event_loop);
-        self.sync_reduced_transparency(event_loop);
-        self.sync_text_scale(event_loop);
+        self.sync_system_settings(event_loop);
         self.sync_display_topology(event_loop);
         let now = Instant::now().max(now);
         let mut wakeup = self.next_wakeup();
