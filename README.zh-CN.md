@@ -343,7 +343,7 @@ cargo build --profile dist
 | 分层 | Crate | 说明 |
 | --- | --- | --- |
 | 核心管线 | [`nana-ui`](crates/nana-ui) | 门面 crate：应用入口、桌面宿主、WGPU 绘制器 |
-| 核心管线 | [`nana-ui-scene`](crates/nana-ui-scene) | 与 GPU 无关的保留绘制图（`UiScene`、`FramePlan`、`RenderGraph`） |
+| 核心管线 | [`nana-ui-scene`](crates/nana-ui-scene) | 与 GPU 无关的保留绘制图（`UiScene`、`FramePlan`） |
 | 核心管线 | [`nana-ui-runtime`](crates/nana-ui-runtime) | 保留树权威（`UiWorld`）、组件、迭代布局、输入、无障碍 |
 | 核心管线 | [`nana-ui-core`](crates/nana-ui-core) | 共享基础合同：Style Model、OKLCH/Color 4、主题、几何、Motion IR |
 | 引擎与平台 | [`nana-text`](crates/nana-text) | 自研文本塑形、排版与字形栅格化引擎 |

@@ -1,4 +1,4 @@
-//! Backend-neutral render scene and frame graph for NanaUI.
+//! Backend-neutral render scene and frame plan for NanaUI.
 //!
 //! The crate consumes Runtime extraction deltas. It owns no application state,
 //! window, GPU device, or renderer objects. Product paint is `SceneWgpuPainter`
@@ -6,16 +6,13 @@
 
 mod document_access;
 pub use document_access::DocumentAccessError;
-mod graph;
 mod icon;
+mod plan;
 mod runtime_document;
 mod scene;
 
-pub use graph::{
-    AccessMode, CompiledRenderGraph, GraphError, PassId, RenderGraph, RenderOperation, RenderPass,
-    RenderResource, ResourceAccess, ResourceId,
-};
 pub use icon::{IconGeometry, IconPathCommand, IconShape, icon_geometry};
+pub use plan::{FramePlanError, RenderOperation};
 pub use runtime_document::{RuntimeDocument, RuntimeFrameUpdate};
 pub use scene::{
     AffineTransform, ClipRegion, ClipShape, CompositorLayer, CompositorLayerId,

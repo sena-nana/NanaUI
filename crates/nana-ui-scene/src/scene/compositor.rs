@@ -943,7 +943,7 @@ impl UiScene {
         }
         if groups_changed {
             if carried.visibility.take().is_some() {
-                if let Ok(plan) = self.build_frame_plan() {
+                if let Ok(plan) = self.compile_frame_plan() {
                     let ext = carried.extended_color;
                     self.store_derived(super::derived::SceneDerived {
                         projection: None,

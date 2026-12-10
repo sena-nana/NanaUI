@@ -104,7 +104,7 @@ impl UiScene {
         let Some(plan) = self.derived_frame_plan() else {
             return;
         };
-        match self.build_frame_plan() {
+        match self.compile_frame_plan() {
             Ok(fresh) => assert!(
                 plan.operations == fresh.operations
                     && plan.preparations == fresh.preparations

@@ -252,7 +252,7 @@ fn thumbnail_bound_after_scroll_reaches_the_screen() {
 }
 
 /// Every view of one host-texture slot in a frame must carry the same scene
-/// revision, or `frame_graph` rejects the whole frame with
+/// revision, or `frame_plan` rejects the whole frame with
 /// `ConflictingExternalResource` and nothing paints. Host-texture views carry
 /// none of their own, so any two of them can share a slot — what a product does
 /// when the same cover appears both as an avatar and as a plain texture view.

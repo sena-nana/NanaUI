@@ -460,10 +460,9 @@ pub(super) fn prepare_or_reuse_batch(
             width: viewport.logical_size[0] + edge_padding * 2.0,
             height: viewport.logical_size[1] + edge_padding * 2.0,
         })
-        .map_err(|error| ScenePaintError::InvalidRenderGraph(error.to_string()))?;
+        .map_err(|error| ScenePaintError::InvalidFramePlan(error.to_string()))?;
     for operation in operations.iter() {
         let id = match operation {
-            RenderOperation::PrepareExternal(_) => continue,
             RenderOperation::Draw(id) | RenderOperation::InvokeCustom(id) => *id,
         };
         let Some(primitive) = scene.draw_primitive(id) else {

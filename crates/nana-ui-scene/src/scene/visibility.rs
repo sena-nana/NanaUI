@@ -910,7 +910,6 @@ impl VisibilityIndex {
         for (offset, operation) in index.plan.operations.iter().enumerate() {
             let id = match operation {
                 RenderOperation::Draw(id) | RenderOperation::InvokeCustom(id) => *id,
-                RenderOperation::PrepareExternal(_) => continue,
             };
             let leaf_bound = primitive_bounds(scene, id);
             #[cfg(debug_assertions)]
@@ -979,7 +978,6 @@ impl VisibilityIndex {
         for (offset, operation) in plan.operations.iter().enumerate() {
             let id = match operation {
                 RenderOperation::Draw(id) | RenderOperation::InvokeCustom(id) => *id,
-                RenderOperation::PrepareExternal(_) => continue,
             };
             let leaf_bound = primitive_bounds(scene, id);
             #[cfg(debug_assertions)]
@@ -1405,9 +1403,6 @@ impl VisibilityIndex {
                 let node = id.node;
                 format!("(operation {offset} {operation:?} on node {node:?})")
             }
-            RenderOperation::PrepareExternal(_) => {
-                format!("(operation {offset} {operation:?})")
-            }
         }
     }
 
@@ -1474,7 +1469,7 @@ impl UiScene {
     pub fn visible_operations(
         &self,
         viewport: SceneRect,
-    ) -> Result<Vec<RenderOperation>, GraphError> {
+    ) -> Result<Vec<RenderOperation>, FramePlanError> {
         let plan = self.frame_plan()?;
         if let Some(visibility) = self.derived_visibility() {
             return Ok(visibility.visible(viewport));

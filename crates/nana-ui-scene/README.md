@@ -4,7 +4,7 @@ English · [简体中文](README.zh-CN.md)
 
 Turns the runtime UI tree into a drawable scene with no WGPU dependency.
 
-`RuntimeDocument` owns one document's `AppContext` and `UiScene`. Calling `flush` per frame runs style resolution, text layout, box layout, and scene extraction in order, then applies the delta to `UiScene`. The scene retains primitives per node and slot, rebuilds only dirty subtrees, and takes a translation fast path on pure scrolls. Compositor layers, opacity groups, and render graphs are also decided here; all outputs are pure data.
+`RuntimeDocument` owns one document's `AppContext` and `UiScene`. Calling `flush` per frame runs style resolution, text layout, box layout, and scene extraction in order, then applies the delta to `UiScene`. The scene retains primitives per node and slot, rebuilds only dirty subtrees, and takes a translation fast path on pure scrolls. Compositor layers, opacity groups, and the frame plan are also decided here; all outputs are pure data.
 
 Devices, textures, and pipelines live in `SceneWgpuPainter` inside [`nana-ui`](../nana-ui), while layout and hit testing live in [`nana-ui-runtime`](../nana-ui-runtime).
 

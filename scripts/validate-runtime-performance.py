@@ -230,7 +230,7 @@ def validate_cpu(args: argparse.Namespace, failures: list[str]) -> None:
     if scene_5k is not None:
         local = require_distribution(scene_5k.get("local_update_ms"), "scene 5000 local_update_ms", failures)
         idle_scene = require_distribution(scene_5k.get("idle_update_ms"), "scene 5000 idle_update_ms", failures)
-        graph = require_distribution(scene_5k.get("frame_graph_ms"), "scene 5000 frame_graph_ms", failures)
+        graph = require_distribution(scene_5k.get("frame_plan_ms"), "scene 5000 frame_plan_ms", failures)
         if local is not None:
             require(
                 p95(local) <= 0.25,
@@ -501,7 +501,7 @@ def _sample_reports() -> tuple[dict[str, Any], dict[str, Any], dict[str, Any], d
                 "kind": "full",
                 "local_update_ms": _distribution(0.01),
                 "idle_update_ms": _distribution(0.001),
-                "frame_graph_ms": _distribution(0.5),
+                "frame_plan_ms": _distribution(0.5),
             }
             for nodes in (100, 500, 1_000, 5_000, 10_000)
         ]

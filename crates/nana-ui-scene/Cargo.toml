@@ -3,7 +3,7 @@ name = "nana-ui-scene"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-description = "Backend-neutral retained scene and render graph for NanaUI"
+description = "Backend-neutral retained scene and frame plan for NanaUI"
 license.workspace = true
 
 repository.workspace = true

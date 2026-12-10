@@ -16,7 +16,7 @@ use crate::scene_gpu::SceneGpuRendererRegistry;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ScenePaintError {
-    InvalidRenderGraph(String),
+    InvalidFramePlan(String),
     CustomPrimitive(PrimitiveId),
     UnsupportedCustomRenderer(PrimitiveId),
     MissingCustomResource(PrimitiveId),
@@ -46,8 +46,8 @@ pub enum ScenePaintError {
 impl fmt::Display for ScenePaintError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::InvalidRenderGraph(reason) => {
-                write!(formatter, "scene render graph is invalid: {reason}")
+            Self::InvalidFramePlan(reason) => {
+                write!(formatter, "scene frame plan is invalid: {reason}")
             }
             Self::CustomPrimitive(id) => write!(
                 formatter,
@@ -132,7 +132,7 @@ pub(super) fn validate_scene(
 ) -> Result<ResolvedCustomNodes, ScenePaintError> {
     let plan = scene
         .frame_plan()
-        .map_err(|error| ScenePaintError::InvalidRenderGraph(error.to_string()))?;
+        .map_err(|error| ScenePaintError::InvalidFramePlan(error.to_string()))?;
     let mut resolved = ResolvedCustomNodes {
         resources: Vec::with_capacity(plan.custom_nodes.len()),
         renderers: Vec::new(),
@@ -424,15 +424,8 @@ mod tests {
             context.world().extract_nodes(&work.render_extraction),
             work.render_removals,
         );
-        let graph = scene
-            .frame_graph(nana_ui_scene::ResourceId(1))
-            .expect("layered host textures compile");
-        let operations = graph
-            .passes
-            .iter()
-            .flat_map(|pass| pass.operations.iter())
-            .filter(|operation| !matches!(operation, RenderOperation::PrepareExternal(_)))
-            .collect::<Vec<_>>();
+        let plan = scene.frame_plan().expect("layered host textures compile");
+        let operations = plan.operations.iter().collect::<Vec<_>>();
         let background_at = operations.iter().position(|operation| {
             matches!(
                 operation,

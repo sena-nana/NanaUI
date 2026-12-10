@@ -956,7 +956,7 @@ impl ExternalSurface {
             Some(registry) => {
                 let plan = scene
                     .frame_plan()
-                    .map_err(|error| ScenePaintError::InvalidRenderGraph(error.to_string()))?;
+                    .map_err(|error| ScenePaintError::InvalidFramePlan(error.to_string()))?;
                 let slots = plan.custom_nodes.iter().filter_map(|id| {
                     let primitive = scene.primitive(*id)?;
                     match &primitive.kind {
@@ -1305,7 +1305,7 @@ fn referenced_texture_revision(
     };
     let plan = scene
         .frame_plan()
-        .map_err(|error| ScenePaintError::InvalidRenderGraph(error.to_string()))?;
+        .map_err(|error| ScenePaintError::InvalidFramePlan(error.to_string()))?;
     Ok(Some(registry.output_revision(
         plan.custom_nodes.iter().filter_map(|id| {
             let primitive = scene.primitive(*id)?;

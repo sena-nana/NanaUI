@@ -8,8 +8,8 @@ This chapter goes into `nana-ui-scene`: **how a batch of dirty nodes in the reta
 
 ## Responsibilities and boundaries
 
-- **The backend-neutral drawing graph authority**: `lib.rs` of `nana-ui-scene` (`crates/nana-ui-scene/src/lib.rs:1`) positions it as a "Backend-neutral render scene and frame graph". It holds no application business state, window handles, GPU devices, or render pipeline objects. Actual GPU painting is done by `SceneWgpuPainter` in `nana-ui`.
-- **Why `nana-ui-scene` does not depend on WGPU**: this is a core architecture contract. All outputs of the drawing graph (`ScenePrimitive`, `FramePlan`, `RenderGraph`) are pure data structures: no texture handles, no render pass objects, no hardware pixel format enums. Resource contents and bindings are resolved by the painter only at consumption time ("a texture update does not compile a graph", `composition.rs:8`). This keeps GPU-free unit tests, scene snapshot comparison, and cross-backend evolution entirely free of any graphics API.
+- **The backend-neutral drawing graph authority**: `lib.rs` of `nana-ui-scene` (`crates/nana-ui-scene/src/lib.rs:1`) positions it as a "Backend-neutral render scene and frame plan". It holds no application business state, window handles, GPU devices, or render pipeline objects. Actual GPU painting is done by `SceneWgpuPainter` in `nana-ui`.
+- **Why `nana-ui-scene` does not depend on WGPU**: this is a core architecture contract. All outputs of the drawing graph (`ScenePrimitive`, `FramePlan`) are pure data structures: no texture handles, no render pass objects, no hardware pixel format enums. Resource contents and bindings are resolved by the painter only at consumption time ("a texture update does not compile a graph", `composition.rs:8`). This keeps GPU-free unit tests, scene snapshot comparison, and cross-backend evolution entirely free of any graphics API.
 - **Retained incremental structure**: `UiScene` retains all primitives in a `BTreeMap` keyed by `PrimitiveId`. Each frame it rebuilds primitives only for dirty subtrees, and pure scroll changes take a linear translation fast path (`crates/nana-ui-scene/src/scene.rs:1672`).
 - **What it explicitly does not do**: it does not parse CSS, does not touch WGPU, and **does not do pointer hit testing or accessibility tree projection** (both need the layout and component semantics authority and are already done by `UiWorld` in the first half of `RuntimeDocument::flush`).
 
@@ -41,7 +41,7 @@ In the dependency levels: `core(L1) → text/css/charts/input/gpu(L2) → diagra
 | `DrawAttributes` / `SceneDraw` | `crates/nana-ui-scene/src/scene/attributes.rs:5` / `:13` | Painter-facing inherited attribute cache and per-primitive draw query snapshot |
 | `RuntimeDocument` / `RuntimeFrameUpdate` | `crates/nana-ui-scene/src/runtime_document.rs:18` / `:26` | Single-document transaction owner for the canonical host and the per-frame update receipt |
 | `FramePlan` | `crates/nana-ui-scene/src/scene/composition.rs:8` | Structured frame program: `RenderOperation` sequence + offscreen `preparations` + `custom_nodes` |
-| `RenderGraph` / `CompiledRenderGraph` | `crates/nana-ui-scene/src/graph.rs` | Directed acyclic graph (DAG) of render passes; `compile()` fills in read/write hazard edges and runs a Kahn topological sort |
+| `RenderOperation` / `FramePlanError` | `crates/nana-ui-scene/src/plan.rs` | The operations of a frame plan (`Draw`, `InvokeCustom`) and the one reason a scene is refused |
 | `VisibilityIndex` | `crates/nana-ui-scene/src/scene/visibility.rs:6` | Ordered bounding-box hierarchy index (nodes with projective transforms use a conservative containment strategy) |
 
 ## Internal structure
@@ -83,13 +83,13 @@ Custom vector paths that an application records through the `Painter` API (`Pain
 2. **Single-node in-place update**: a change of ordinary paint attributes, of the box's position or of its clip rebuilds only that node's own primitives. The returned `SceneDelta` does not list these changes node by node: it reports the nodes that are new (`added`), whether the paint order changed (`order_changed`) and the rebuild counts (`stats`).
 3. **Re-sorting and subtree rebuild**: when `paint_order_facts` (`z_index` or the stacking group flag) change, `stacking_changed` triggers a re-sort. When the inherited opacity of a non-isolated ancestor changes, `subtree_rebuild` is triggered. Any structural or frame plan change clears the `frame_plan` and `visibility` caches and advances the monotonically increasing `UiScene.instance`. In debug builds, `audit_retained_projection()` (`:1950`) also recomputes small trees from scratch and compares the result with the incremental one, catching any missed incremental invalidation automatically.
 
-### 5. `FramePlan` and `RenderGraph` compilation
+### 5. `FramePlan` compilation
 
-`UiScene::frame_plan()` (`crates/nana-ui-scene/src/scene/composition.rs:15`) compiles the retained primitive sequence into a structured `FramePlan { operations, preparations, custom_nodes }` (cached in a `OnceLock`):
+`UiScene::frame_plan()` (`crates/nana-ui-scene/src/scene/composition.rs`) compiles the retained primitive sequence into `FramePlan { operations, preparations, custom_nodes }` and caches it. `compile_frame_plan()` is the same compile without the cache, for the audit and for benchmarks. The compile is one pass over the primitives:
 
-- It builds offscreen preparation passes by renderer name (one `prepare:{renderer}` pass per renderer, not one pass per resource, which avoids the quadratic complexity of `RenderGraph::compile`).
-- It scans primitives in `SceneOrderKey` total order: consecutive `Custom` nodes of the same renderer are merged into one `custom:{renderer}` operation, and standard UI primitives switch back to a `ui-standard` operation. **Document occlusion order is preserved exactly**.
-- If two custom nodes declare the same host texture slot with different `(renderer, revision)`, `conflicting_external_resource()` (`:58`) rejects the whole frame with `GraphError::ConflictingExternalResource` before painting.
+- It emits one operation per primitive in `SceneOrderKey` total order: a `Custom` primitive without a payload is `InvokeCustom`, everything else is `Draw`. **Document occlusion order is preserved exactly**, so a custom renderer can encode a real pass between ordinary UI items.
+- Each external resource is prepared once, represented by its first primitive. `preparations` are grouped by renderer name and ordered by resource name within a group.
+- If two custom nodes declare the same host texture slot with different `(renderer, revision)`, `conflicting_external_resource()` rejects the whole frame with `FramePlanError::ConflictingExternalResource` before painting.
 
 ## Collaboration and data flow
 
@@ -119,7 +119,7 @@ SceneWgpuPainter reads the Arc<UiScene> from shared_scene(), frame_plan(), and r
 | `crates/nana-ui-scene/src/scene/custom_paint.rs` | `PaintRecording` vector boolean operations and `lyon` mesh tessellation (`PathMesh`) |
 | `crates/nana-ui-scene/src/scene/attributes.rs` | The `DrawAttributes` and `SceneDraw` incremental draw query layer |
 | `crates/nana-ui-scene/src/scene/primitives/` | `ScenePrimitiveKind` primitive expansion for each control family |
-| `crates/nana-ui-scene/src/graph.rs` | `RenderGraph` DAG compilation, read/write hazard detection, and topological sort |
+| `crates/nana-ui-scene/src/plan.rs` | Frame plan operation and error types |
 
 ## Further reading
 

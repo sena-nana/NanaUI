@@ -8,8 +8,8 @@ title: Scene 提取
 
 ## 职责与边界
 
-- **后端中立的绘制图权威**：`nana-ui-scene` 的 `lib.rs`（`crates/nana-ui-scene/src/lib.rs:1`）定位为 "Backend-neutral render scene and frame graph"，不持有任何应用业务状态、窗口句柄、GPU 设备或渲染管线对象；实际的 GPU 绘制由 `nana-ui` 中的 `SceneWgpuPainter` 完成。
-- **为什么 `nana-ui-scene` 不依赖 WGPU**：这是核心架构合同。绘制图的全部输出（`ScenePrimitive`、`FramePlan`、`RenderGraph`）都是纯数据结构——没有纹理句柄、没有渲染通道对象、没有硬件像素格式枚举；资源内容与绑定在消费期才由 painter 解析（"a texture update does not compile a graph"，`composition.rs:8`）。这使无 GPU 单元测试、场景快照比对与跨后端演进完全不被图形 API 绑架。
+- **后端中立的绘制图权威**：`nana-ui-scene` 的 `lib.rs`（`crates/nana-ui-scene/src/lib.rs:1`）定位为 "Backend-neutral render scene and frame plan"，不持有任何应用业务状态、窗口句柄、GPU 设备或渲染管线对象；实际的 GPU 绘制由 `nana-ui` 中的 `SceneWgpuPainter` 完成。
+- **为什么 `nana-ui-scene` 不依赖 WGPU**：这是核心架构合同。绘制图的全部输出（`ScenePrimitive`、`FramePlan`）都是纯数据结构——没有纹理句柄、没有渲染通道对象、没有硬件像素格式枚举；资源内容与绑定在消费期才由 painter 解析（"a texture update does not compile a graph"，`composition.rs:8`）。这使无 GPU 单元测试、场景快照比对与跨后端演进完全不被图形 API 绑架。
 - **保留式增量结构**：`UiScene` 按 `PrimitiveId` 在 `BTreeMap` 中保留全部图元，每帧只对脏子树重建图元，纯滚动变化直接走线性平移快路径（`crates/nana-ui-scene/src/scene.rs:1672`）。
 - **明确不做的事**：不解析 CSS；不触碰 WGPU；**不做指针命中测试与无障碍树投影**（这两者需要布局与组件语义权威，已在 `RuntimeDocument::flush` 的前半段由 `UiWorld` 完成）。
 
@@ -41,7 +41,7 @@ title: Scene 提取
 | `DrawAttributes` / `SceneDraw` | `crates/nana-ui-scene/src/scene/attributes.rs:5` / `:13` | 面向绘制器的继承属性缓存与单图元绘制问答快照 |
 | `RuntimeDocument` / `RuntimeFrameUpdate` | `crates/nana-ui-scene/src/runtime_document.rs:18` / `:26` | 规范宿主的单文档事务所有者与单帧更新回执 |
 | `FramePlan` | `crates/nana-ui-scene/src/scene/composition.rs:8` | 结构化帧程序：`RenderOperation` 序列 + 离屏 `preparations` + `custom_nodes` |
-| `RenderGraph` / `CompiledRenderGraph` | `crates/nana-ui-scene/src/graph.rs` | 渲染通道有向无环图（DAG），`compile()` 完成读写冒险边补齐与 Kahn 拓扑排序 |
+| `RenderOperation` / `FramePlanError` | `crates/nana-ui-scene/src/plan.rs` | 帧计划的操作（`Draw`、`InvokeCustom`）与唯一的拒绝原因 |
 | `VisibilityIndex` | `crates/nana-ui-scene/src/scene/visibility.rs:6` | 有序包围盒层级索引（射影变换节点采用保守包含策略） |
 
 ## 内部结构
@@ -83,13 +83,13 @@ title: Scene 提取
 2. **单节点原位更新**：普通绘制属性、盒位置或裁剪的变化只重建该节点自己的图元；返回的 `SceneDelta` 不逐节点列出这些变化，只报告新出现的节点（`added`）、绘制顺序是否变了（`order_changed`）和重建计数（`stats`）。
 3. **重排序与子树重建**：当 `paint_order_facts`（`z_index` 或层叠组开启标志）变化时触发 `stacking_changed` 重排序；当非隔离祖先的继承不透明度变化时触发 `subtree_rebuild`。任何结构或帧计划变化都会清空 `frame_plan` 与 `visibility` 缓存，并推进单调递增的 `UiScene.instance`。在 debug 构建下，`audit_retained_projection()`（`:1950`）还会对小规模树从零全量重算并比对增量结果，自动抓出任何增量失效漏算。
 
-### 5. `FramePlan` 与 `RenderGraph` 编译
+### 5. `FramePlan` 编译
 
-`UiScene::frame_plan()`（`crates/nana-ui-scene/src/scene/composition.rs:15`）将保留图元序列编译为结构化的 `FramePlan { operations, preparations, custom_nodes }`（缓存在 `OnceLock` 中）：
+`UiScene::frame_plan()`（`crates/nana-ui-scene/src/scene/composition.rs`）把保留图元序列编译为 `FramePlan { operations, preparations, custom_nodes }` 并缓存；`compile_frame_plan()` 是不走缓存的同一次编译，供审计和基准使用。编译只扫一遍图元：
 
-- 按渲染器名称建立离屏准备通道（每个渲染器一个 `prepare:{renderer}` pass，而非每个资源一个 pass，避免 `RenderGraph::compile` 的二次方复杂度）；
-- 按 `SceneOrderKey` 全序扫描图元：遇到连续同渲染器的 `Custom` 节点即合并为一个 `custom:{renderer}` 操作，遇到标准 UI 图元则切回 `ui-standard` 操作——**严格保持文档遮挡顺序不变**；
-- 若两个自定义节点以不同的 `(renderer, revision)` 声明同一个宿主纹理槽，`conflicting_external_resource()`（`:58`）会在绘制前直接以 `GraphError::ConflictingExternalResource` 拒绝整帧。
+- 按 `SceneOrderKey` 全序逐个产出操作：无 payload 的 `Custom` 图元是 `InvokeCustom`，其余是 `Draw`——**严格保持文档遮挡顺序不变**，自定义渲染器因此能在普通 UI 之间编码真实的 pass；
+- 每个外部资源只准备一次，由它的第一个图元代表；`preparations` 按渲染器名分组、组内按资源名排序；
+- 若两个自定义节点以不同的 `(renderer, revision)` 声明同一个宿主纹理槽，`conflicting_external_resource()` 会在绘制前直接以 `FramePlanError::ConflictingExternalResource` 拒绝整帧。
 
 ## 协作与数据流
 
@@ -119,7 +119,7 @@ SceneWgpuPainter 读取 shared_scene() 的 Arc<UiScene>、frame_plan() 与 Scene
 | `crates/nana-ui-scene/src/scene/custom_paint.rs` | `PaintRecording` 矢量布尔运算与 `lyon` 网格细分（`PathMesh`） |
 | `crates/nana-ui-scene/src/scene/attributes.rs` | `DrawAttributes` 与 `SceneDraw` 增量绘制问答层 |
 | `crates/nana-ui-scene/src/scene/primitives/` | 各控件族的 `ScenePrimitiveKind` 图元展开实现 |
-| `crates/nana-ui-scene/src/graph.rs` | `RenderGraph` 有向无环图编译、读写冒险检测与拓扑排序 |
+| `crates/nana-ui-scene/src/plan.rs` | 帧计划的操作类型与错误类型 |
 
 ## 延伸阅读
 

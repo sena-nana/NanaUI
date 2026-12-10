@@ -248,7 +248,7 @@ fn frame_plan_survives_paint_changes_but_tracks_structure_and_resource_conflicts
     scene.apply_delta([first], []);
     assert!(matches!(
         scene.frame_plan(),
-        Err(GraphError::ConflictingExternalResource(_))
+        Err(FramePlanError::ConflictingExternalResource(_))
     ));
     scene.apply_delta([], [id(2)]);
     assert_eq!(scene.frame_plan().unwrap().custom_nodes.len(), 1);
@@ -656,8 +656,8 @@ fn text_input_clip_em_padding_uses_computed_font_size() {
 }
 
 #[test]
-fn adjacent_custom_nodes_share_one_graph_pass_and_keep_operation_order() {
-    let graph_for = |count: u64| {
+fn adjacent_custom_nodes_keep_operation_order_and_prepare_each_slot_once() {
+    let plan_for = |count: u64| {
         let mut nodes = Vec::new();
         let mut children = Vec::new();
         for index in 0..count {
@@ -676,28 +676,17 @@ fn adjacent_custom_nodes_share_one_graph_pass_and_keep_operation_order() {
         nodes.insert(0, root);
         let mut scene = UiScene::new();
         scene.apply_delta(nodes, []);
-        (scene.frame_graph(ResourceId(7)).unwrap(), scene)
+        (scene.frame_plan().unwrap(), scene)
     };
 
-    let (one, _) = graph_for(1);
-    let (many, many_scene) = graph_for(32);
-    // One preparation pass per renderer plus one pass for the contiguous run:
-    // the graph must not grow a pass per node.
-    assert_eq!(
-        many.passes.len(),
-        one.passes.len(),
-        "32 adjacent same-renderer custom nodes must not add graph passes: {} vs {}",
-        many.passes.len(),
-        one.passes.len()
-    );
-    // Scene order is the contract; only the pass partitioning changed.
+    let (many, many_scene) = plan_for(32);
+    // Scene order is the contract.
     let invoked = many
-        .passes
+        .operations
         .iter()
-        .flat_map(|pass| pass.operations.iter())
         .filter_map(|operation| match operation {
             RenderOperation::InvokeCustom(id) => Some(*id),
-            _ => None,
+            RenderOperation::Draw(_) => None,
         })
         .collect::<Vec<_>>();
     let expected = many_scene
@@ -709,11 +698,8 @@ fn adjacent_custom_nodes_share_one_graph_pass_and_keep_operation_order() {
         invoked, expected,
         "custom invocations must stay in scene order"
     );
-    assert_eq!(
-        many.resources.len(),
-        33,
-        "each slot is still its own external resource"
-    );
+    assert_eq!(many.custom_nodes[..], invoked[..]);
+    assert_eq!(many.preparations.len(), 32, "each slot is prepared once");
 }
 
 #[test]
@@ -738,18 +724,17 @@ fn extraction_preserves_custom_interleaving_and_removals() {
     let mut scene = UiScene::new();
     let delta = scene.apply_delta([root, child], []);
     assert_eq!(delta.primitive_count, 3);
-    let graph = scene.frame_graph(ResourceId(7)).unwrap();
+    let plan = scene.frame_plan().unwrap();
     assert_eq!(
-        graph
-            .passes
-            .iter()
-            .flat_map(|pass| pass.operations.iter().cloned())
-            .collect::<Vec<_>>(),
-        vec![
-            RenderOperation::PrepareExternal(PrimitiveId {
-                node: id(2),
-                slot: 1
-            }),
+        plan.preparations[..],
+        [PrimitiveId {
+            node: id(2),
+            slot: 1
+        }]
+    );
+    assert_eq!(
+        plan.operations[..],
+        [
             RenderOperation::Draw(PrimitiveId {
                 node: id(1),
                 slot: 0
@@ -764,14 +749,6 @@ fn extraction_preserves_custom_interleaving_and_removals() {
             }),
         ]
     );
-    assert_eq!(graph.passes.len(), 4);
-    assert_eq!(graph.resources.len(), 2);
-    assert_eq!(graph.resources[1].label, "preview");
-    // Preparation passes are grouped by renderer, not by resource, so the graph
-    // stays flat as custom nodes multiply. `resources[1]` is still the slot.
-    assert_eq!(graph.passes[0].label, "prepare:host-texture");
-    assert_eq!(graph.passes[2].resources.len(), 2);
-    assert!(graph.passes[2].dependencies.contains(&graph.passes[0].id));
     let root_before = scene
         .primitive(PrimitiveId {
             node: id(1),
@@ -1320,7 +1297,7 @@ fn menu_surface_paints_row_icon_and_iconless_labels() {
 }
 
 #[test]
-fn frame_graph_rejects_conflicting_revisions_of_one_external_resource() {
+fn frame_plan_rejects_conflicting_revisions_of_one_external_resource() {
     let mut first = node(1, None, &[]);
     first.custom_render = Some(CustomRenderNode::new("nana.host-texture", "program", 7));
     let mut second = node(2, None, &[]);
@@ -1329,8 +1306,10 @@ fn frame_graph_rejects_conflicting_revisions_of_one_external_resource() {
     scene.apply_delta([first, second], []);
 
     assert_eq!(
-        scene.frame_graph(ResourceId(1)),
-        Err(GraphError::ConflictingExternalResource("program".into()))
+        scene.frame_plan().map(|_| ()),
+        Err(FramePlanError::ConflictingExternalResource(
+            "program".into()
+        ))
     );
 }
 
@@ -10769,7 +10748,7 @@ fn large_graph_primitive_families_do_not_overwrite_each_other() {
 /// host asserting `conflicting_external_resource().is_none()` would pass while
 /// the painter still refuses to draw anything.
 #[test]
-fn conflict_query_agrees_with_the_frame_graph() {
+fn conflict_query_agrees_with_the_frame_plan() {
     let mut scene = UiScene::new();
     let mut first = node(1, None, &[]);
     first.custom_render = Some(CustomRenderNode::new("nana.host-texture", "cover", 1));
@@ -10792,7 +10771,7 @@ fn conflict_query_agrees_with_the_frame_graph() {
     );
     assert!(matches!(
         scene.frame_plan(),
-        Err(GraphError::ConflictingExternalResource(_))
+        Err(FramePlanError::ConflictingExternalResource(_))
     ));
 
     // Bringing the first view to the same revision heals the frame.

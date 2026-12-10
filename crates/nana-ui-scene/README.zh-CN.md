@@ -4,7 +4,7 @@
 
 把运行时的界面树变成可绘制的场景，不依赖 WGPU。
 
-`RuntimeDocument` 持有一个文档的 `AppContext` 和 `UiScene`。每帧调用 `flush`，它依次完成样式、文本、布局、抽取，再把变化应用到 `UiScene`。场景按节点和槽位保留图元，只重建脏子树，纯滚动走平移快路径。合成层、透明度组和渲染图也在这里决定，产出的都是纯数据。
+`RuntimeDocument` 持有一个文档的 `AppContext` 和 `UiScene`。每帧调用 `flush`，它依次完成样式、文本、布局、抽取，再把变化应用到 `UiScene`。场景按节点和槽位保留图元，只重建脏子树，纯滚动走平移快路径。合成层、透明度组和帧计划也在这里决定，产出的都是纯数据。
 
 设备、纹理和管线在绘制时由 [`nana-ui`](../nana-ui) 的 `SceneWgpuPainter` 解析，布局和命中测试在 [`nana-ui-runtime`](../nana-ui-runtime)。
 

@@ -6,7 +6,7 @@ use std::time::Instant;
 use nana_ui_core::LayoutStyle;
 use nana_ui_runtime::scene_contract::ExtractedNode;
 use nana_ui_runtime::{ComputedStyle, LayoutBox, NodeKind, NodeStyle, StableNodeId};
-use nana_ui_scene::{ResourceId, UiScene};
+use nana_ui_scene::UiScene;
 use serde::Serialize;
 
 const FRAME_BUDGET_MS: f64 = 16.67;
@@ -38,7 +38,7 @@ struct Row {
     #[serde(skip_serializing_if = "Option::is_none")]
     idle_update_ms: Option<Distribution>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    frame_graph_ms: Option<Distribution>,
+    frame_plan_ms: Option<Distribution>,
 }
 
 #[derive(Serialize)]
@@ -123,7 +123,7 @@ fn benchmark_full(nodes: usize, mutation_samples: usize, graph_samples: usize) -
     let mut graph = Vec::with_capacity(graph_samples);
     for _ in 0..graph_samples {
         let started = Instant::now();
-        let compiled = scene.frame_graph(ResourceId(1)).unwrap();
+        let compiled = scene.compile_frame_plan().unwrap();
         black_box(compiled);
         graph.push(elapsed_ms(started));
     }
@@ -134,7 +134,7 @@ fn benchmark_full(nodes: usize, mutation_samples: usize, graph_samples: usize) -
         initial_extraction_ms,
         local_update_ms: Some(summarize(&local)),
         idle_update_ms: Some(summarize(&idle)),
-        frame_graph_ms: Some(summarize(&graph)),
+        frame_plan_ms: Some(summarize(&graph)),
     }
 }
 
@@ -157,7 +157,7 @@ fn benchmark_construction(nodes: usize, samples: usize) -> Row {
         initial_extraction_ms: summarize(&extraction),
         local_update_ms: None,
         idle_update_ms: None,
-        frame_graph_ms: None,
+        frame_plan_ms: None,
     }
 }
 

@@ -55,7 +55,7 @@ struct Report {
     #[serde(skip_serializing_if = "Option::is_none")]
     materialization: Option<Materialization>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    frame_graph: Option<FrameGraphReport>,
+    frame_plan: Option<FramePlanReport>,
     #[serde(skip_serializing_if = "Option::is_none")]
     adapter: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -187,14 +187,14 @@ struct StageReport {
     submit_ms: Distribution,
 }
 
-/// Structural cost of the render graph for this scene. `frame_plan()` memoizes
+/// Structural cost of the frame plan for this scene. `frame_plan()` memoizes
 /// per structure, so this is what one add/remove of a custom node pays, not a
 /// per-frame cost.
 #[derive(Serialize, Clone, Copy)]
-struct FrameGraphReport {
+struct FramePlanReport {
     build_ms: f64,
-    pass_count: usize,
-    resource_count: usize,
+    operation_count: usize,
+    preparation_count: usize,
 }
 
 #[derive(Serialize)]
@@ -583,7 +583,7 @@ fn unsupported(scenario_id: Option<String>, composition: &str, reason: String) -
         scenario_id,
         composition: composition.to_string(),
         materialization: None,
-        frame_graph: None,
+        frame_plan: None,
         adapter: None,
         frames: None,
         gpu_work: None,
@@ -688,7 +688,7 @@ fn run_ui_only(mut scenario: ScenarioFile, args: &Args) -> Report {
         ui_entity_count: document.context().world().len(),
         scene_primitive_kinds: scene_primitive_kinds(document.scene(), slot),
     };
-    let graph = measure_frame_graph(document.scene());
+    let plan_report = measure_frame_plan(document.scene());
 
     // A `gpu-view` node fails scene validation without a registered "gpu-view"
     // renderer, and that rejects the whole frame. Measure the product reference
@@ -902,7 +902,7 @@ fn run_ui_only(mut scenario: ScenarioFile, args: &Args) -> Report {
         scenario_id: Some(scenario.id),
         composition: "UiOnly".into(),
         materialization: Some(materialization),
-        frame_graph: graph,
+        frame_plan: plan_report,
         adapter: Some(adapter),
         frames: Some(batch.len()),
         gpu_work: Some(GpuWorkSnapshot::from(work)),
@@ -1171,7 +1171,7 @@ fn ui_document(params: &ScenarioParams) -> Result<(RuntimeDocument, DocumentHand
                 }
                 "gpu-view" => {
                     // A shared slot keeps one external resource for the whole run;
-                    // distinct slots are the worst case the render graph must build.
+                    // distinct slots are the worst case the frame plan must prepare.
                     let slot_id = if params.shared_gpu_view_slot {
                         0
                     } else {
@@ -1339,14 +1339,14 @@ fn slot_style(width: u32, height: u32) -> NodeStyle {
     style
 }
 
-fn measure_frame_graph(scene: &nana_ui_scene::UiScene) -> Option<FrameGraphReport> {
+fn measure_frame_plan(scene: &nana_ui_scene::UiScene) -> Option<FramePlanReport> {
     let started = Instant::now();
-    let graph = scene.frame_graph(nana_ui_scene::ResourceId(1)).ok()?;
+    let plan = scene.compile_frame_plan().ok()?;
     let build_ms = started.elapsed().as_secs_f64() * 1_000.0;
-    Some(FrameGraphReport {
+    Some(FramePlanReport {
         build_ms,
-        pass_count: graph.passes.len(),
-        resource_count: graph.resources.len(),
+        operation_count: plan.operations.len(),
+        preparation_count: plan.preparations.len(),
     })
 }
 

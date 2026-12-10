@@ -581,9 +581,7 @@ fn scrolled_frozen_virtual_table_aligns_scene_bounds_and_paint_order() {
         .unwrap();
     let op_index = |target: StableNodeId| {
         ops.iter().position(|op| match op {
-            RenderOperation::Draw(pid)
-            | RenderOperation::InvokeCustom(pid)
-            | RenderOperation::PrepareExternal(pid) => pid.node == target,
+            RenderOperation::Draw(pid) | RenderOperation::InvokeCustom(pid) => pid.node == target,
         })
     };
     let body_pos = op_index(body_cell).unwrap();
