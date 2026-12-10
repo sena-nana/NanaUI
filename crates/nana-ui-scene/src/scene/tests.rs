@@ -415,9 +415,7 @@ fn workspace_resize_handle_is_not_clipped_by_its_region() {
     layout.overflow_y = nana_ui_core::OverflowSpec::Hidden;
 
     let mut handle = node(2, Some(1), &[]);
-    handle.kind = Arc::new(NodeKind::Element {
-        tag: "workspace-resize-handle".into(),
-    });
+    handle.source_style.painter = Some(escaping_painter());
     handle.layout = LayoutBox {
         x: 196.0,
         y: 0.0,
@@ -9872,7 +9870,8 @@ fn css_mask_url_travels_on_quad_and_host_texture() {
 fn rasterized_svg_host_texture_skips_vector_children() {
     let mut svg = node(1, None, &[2]);
     svg.kind = Arc::new(NodeKind::Element { tag: "svg".into() });
-    svg.custom_render = Some(CustomRenderNode::new("nana.host-texture", "svg:1", 1));
+    svg.custom_render =
+        Some(CustomRenderNode::new("nana.host-texture", "svg:1", 1).with_covers_subtree(true));
     let mut path = node(2, Some(1), &[]);
     path.kind = Arc::new(NodeKind::Element { tag: "path".into() });
     path.source_style = NodeStyle {
@@ -13999,9 +13998,7 @@ fn workspace_resize_handle_does_not_leak_dropped_overflow_clip_to_grandchild() {
     }
 
     let mut handle = node(2, Some(1), &[3]);
-    handle.kind = Arc::new(NodeKind::Element {
-        tag: "workspace-resize-handle".into(),
-    });
+    handle.source_style.painter = Some(escaping_painter());
     handle.layout = LayoutBox {
         x: 10.0,
         y: 10.0,
@@ -14031,12 +14028,12 @@ fn workspace_resize_handle_does_not_leak_dropped_overflow_clip_to_grandchild() {
     };
     assert!(
         scene.draw_primitive(handle_prim).unwrap().clips.is_empty(),
-        "workspace-resize-handle drops its parent's overflow clip"
+        "a node whose painter escapes drops its parent's overflow clip"
     );
     assert_eq!(
         scene.draw_primitive(grandchild_prim).unwrap().clips.len(),
         1,
-        "plain grandchild of workspace-resize-handle must still inherit grandparent's overflow clip"
+        "plain grandchild of an escaping node must still inherit grandparent's overflow clip"
     );
     scene.audit_retained_projection();
 }
@@ -14386,14 +14383,11 @@ fn a_record_that_becomes_a_resize_handle_is_no_longer_cut_by_its_parent() {
 
     // Nothing of the record changes but what it is: the old record and the
     // new one differ only in their classification.
-    let plain = Arc::clone(&bar.kind);
-    bar.kind = Arc::new(NodeKind::Element {
-        tag: "workspace-resize-handle".into(),
-    });
+    bar.source_style.painter = Some(escaping_painter());
     scene.apply_delta([bar.clone()], []);
     assert!(drawn(&scene, 2).1.is_empty(), "a handle straddles the edge");
 
-    bar.kind = plain;
+    bar.source_style.painter = None;
     scene.apply_delta([bar], []);
     assert_eq!(drawn(&scene, 2).1.len(), 1, "a plain box is cut again");
 }
@@ -14596,3 +14590,21 @@ fn an_overlay_without_a_mount_of_its_own_hangs_from_the_nearest_modal_frame() {
 #[cfg(debug_assertions)]
 mod change;
 mod classification;
+
+/// A painter that says its node is not cut by its parent's overflow, as a
+/// workspace resize handle's does.
+fn escaping_painter() -> nana_ui_runtime::NodePainter {
+    struct Escaping;
+    impl nana_ui_runtime::Painter for Escaping {
+        fn paint(&self, cx: &mut nana_ui_runtime::PaintContext<'_>) {
+            cx.draw_default();
+        }
+        fn escapes_parent_clip(&self) -> bool {
+            true
+        }
+        fn paint_key(&self) -> u64 {
+            0
+        }
+    }
+    nana_ui_runtime::NodePainter::new(Escaping)
+}

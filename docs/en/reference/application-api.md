@@ -456,6 +456,9 @@ interaction state, font set) are unchanged. When it only moves, even the triangu
   `cx.fill_path_with_image(path, rect, source, fit)` fills an arbitrary path with an image. How subsequent images are sampled is set by
   `cx.set_image_sampling(..)` or Canvas-style `cx.set_image_smoothing(bool)` (`false` selects `ImageSampling::Nearest`)
   (saved and restored with `save` / `restore`). See [Image sampling](#image-sampling) below.
+- Escaping the parent clip: when `Painter::escapes_parent_clip()` returns `true`, the node's paint is not cut by its
+  parent's `overflow` (a Workspace resize handle, which straddles its region's edge, declares this); clips further out
+  still apply. Defaults to `false`.
 - Hit testing: points where `Painter::hit_test(local, size)` returns `Some(false)` pass through to what is below.
   When `hit_painted_outline()` is true, the hit region equals the recorded content (fills, strokes including dash gaps,
   rounded rectangles, images, text boxes, the node rectangle from `draw_default()`, computed with transforms and clips).

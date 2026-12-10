@@ -4638,6 +4638,9 @@ pub struct CustomRenderNode {
     pub transition_until: Option<std::time::Duration>,
     /// Node-local ink bounds extending beyond `LayoutBox` when specified.
     pub ink_bounds: Option<nana_ui_core::LogicalRect>,
+    /// The texture already holds what the node's subtree would draw (a
+    /// vector rasterized whole), so nothing below the node paints.
+    pub covers_subtree: bool,
 }
 
 impl CustomRenderNode {
@@ -4659,7 +4662,15 @@ impl CustomRenderNode {
             payload: None,
             transition_until: None,
             ink_bounds: None,
+            covers_subtree: false,
         }
+    }
+
+    /// Declare that the texture holds the whole subtree
+    /// ([`Self::covers_subtree`]).
+    pub const fn with_covers_subtree(mut self, covers_subtree: bool) -> Self {
+        self.covers_subtree = covers_subtree;
+        self
     }
 
     pub const fn with_fit(mut self, fit: nana_ui_core::ContentFit) -> Self {

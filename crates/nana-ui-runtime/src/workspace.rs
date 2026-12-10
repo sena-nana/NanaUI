@@ -903,6 +903,10 @@ struct ResizeHandleIndicatorPainter {
 }
 
 impl Painter for ResizeHandleIndicatorPainter {
+    fn escapes_parent_clip(&self) -> bool {
+        true
+    }
+
     fn paint(&self, cx: &mut PaintContext<'_>) {
         cx.draw_default();
         if !(self.highlighted || cx.state().hovered) {

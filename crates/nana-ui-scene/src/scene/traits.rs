@@ -37,7 +37,6 @@
 //! from where [`SceneTraits::ESCAPES_CLIP`] only says that it is not the
 //! parent.
 
-use nana_ui_runtime::NodeKind;
 use nana_ui_runtime::scene_contract::{ExtractedNode, WidgetFloatingOverlayKind};
 
 /// The classification ([module docs](self)): a set of bits.
@@ -50,8 +49,9 @@ impl SceneTraits {
     /// the trigger content against the items of the hanging surface). Its
     /// presentation layers are that surface's, not its own box's.
     pub(super) const SPLITS_CHILDREN: Self = Self(1 << 0);
-    /// Its parent's overflow does not cut it (a workspace resize handle,
-    /// which straddles the edge of the region it resizes).
+    /// Its parent's overflow does not cut it, by its painter's own word
+    /// (a workspace resize handle, which straddles the edge of the region
+    /// it resizes).
     pub(super) const DROPS_PARENT_CLIP: Self = Self(1 << 1);
     /// It bounds the stacking of overlays mounted on it
     /// (`OverlayMount::NearestModal` resolves to it), so it owns the order
@@ -67,8 +67,8 @@ impl SceneTraits {
     /// result names).
     pub(super) const ESCAPES_CLIP: Self = Self(1 << 6);
 
-    /// It is a vector drawn as a texture, which paints over everything it
-    /// holds (an `svg` element rendered as a host texture).
+    /// Its texture holds everything below it, by its custom render's own
+    /// word (a vector rasterized whole).
     pub(super) const PAINTS_OVER_ALL: Self = Self(1 << 8);
     /// Its visual paints over what it holds in flow (an icon's glyph, over
     /// the markup it came from).
@@ -112,21 +112,19 @@ impl SceneTraits {
         if node
             .custom_render
             .as_ref()
-            .is_some_and(|custom| custom.renderer.as_ref() == "nana.host-texture")
-            && matches!(
-                node.kind.as_ref(),
-                NodeKind::Element { tag } if tag.eq_ignore_ascii_case("svg")
-            )
+            .is_some_and(|custom| custom.covers_subtree)
         {
             bits |= Self::PAINTS_OVER_ALL.0;
         }
         if node.source_style.layout.is_out_of_flow() {
             bits |= Self::OUT_OF_FLOW.0;
         }
-        if matches!(
-            node.kind.as_ref(),
-            NodeKind::Element { tag } if tag == "workspace-resize-handle"
-        ) {
+        if node
+            .source_style
+            .painter
+            .as_ref()
+            .is_some_and(|painter| painter.painter().escapes_parent_clip())
+        {
             bits |= Self::DROPS_PARENT_CLIP.0;
         }
         if node.source_style.layout.position == nana_ui_core::PositionSpec::Fixed {

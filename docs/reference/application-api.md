@@ -449,6 +449,8 @@ slots / overlay 组装接口。`mount` 仍用于按 key 构造并销毁缺席组
   `cx.fill_path_with_image(path, rect, source, fit)` 用图片填充任意路径。之后的图片怎样采样由
   `cx.set_image_sampling(..)` 或 Canvas 风格的 `cx.set_image_smoothing(bool)`（false 即 `ImageSampling::Nearest`）决定
   （随 `save` / `restore` 保存恢复）。见下文 [图片采样](#图片采样)。
+- 跳出父裁剪：`Painter::escapes_parent_clip()` 返回 `true` 时，节点的绘制不被父节点的 `overflow` 裁掉
+  （跨在区域边沿上的 Workspace 调整把手就是这样声明的）；更外层的裁剪照常生效。默认 `false`。
 - 命中：`Painter::hit_test(local, size)` 返回 `Some(false)` 的点点穿到下面。
   `hit_painted_outline()` 为真时命中区域等于录下的内容（填充、描边含虚线空段、
   圆角矩形、图片、文字框、`draw_default()` 的节点矩形。按变换和裁剪计算）。

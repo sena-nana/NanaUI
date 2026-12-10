@@ -60,6 +60,12 @@ pub trait Painter: Send + Sync + 'static {
         false
     }
 
+    /// 节点是否不受父节点 `overflow` 裁剪：跨在所属区域边沿上的把手要画在
+    /// 边沿两侧。它的子节点仍然受更外层的裁剪。默认 `false`。
+    fn escapes_parent_clip(&self) -> bool {
+        false
+    }
+
     /// 绘制输入的摘要：两次返回相同的值，就保证 `paint` 录出同样的命令。
     ///
     /// 布局尺寸和主题不用算进来，Runtime 已经把它们放进缓存键。

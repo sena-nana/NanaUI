@@ -1725,7 +1725,8 @@ fn glyph(mut record: ExtractedNode, over: bool) -> ExtractedNode {
 /// A vector, drawn as a texture or by what it holds.
 fn vector(mut record: ExtractedNode, texture: bool) -> ExtractedNode {
     record.kind = Arc::new(NodeKind::Element { tag: "svg".into() });
-    record.custom_render = texture.then(|| CustomRenderNode::new("nana.host-texture", "icon", 1));
+    record.custom_render = texture
+        .then(|| CustomRenderNode::new("nana.host-texture", "icon", 1).with_covers_subtree(true));
     record
 }
 
