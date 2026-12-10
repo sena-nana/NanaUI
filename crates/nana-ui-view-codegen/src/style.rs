@@ -612,57 +612,6 @@ fn decls_reference_any_var(decls: &[Declaration], names: &BTreeSet<String>) -> b
     refs.iter().any(|r| names.contains(r))
 }
 
-fn merge_paint_color(light: PaintColor, dark: PaintColor) -> PaintColor {
-    if light == dark {
-        light
-    } else {
-        PaintColor::light_dark(light, dark)
-    }
-}
-
-fn merge_dual_style_ops(light_ops: Vec<StyleOp>, dark_ops: Vec<StyleOp>) -> Vec<StyleOp> {
-    if light_ops == dark_ops || light_ops.len() != dark_ops.len() {
-        return light_ops;
-    }
-    light_ops
-        .into_iter()
-        .zip(dark_ops)
-        .map(|(l, d)| match (l, d) {
-            (StyleOp::Color(Some(lc)), StyleOp::Color(Some(dc))) => {
-                StyleOp::Color(Some(merge_paint_color(lc, dc)))
-            }
-            (StyleOp::Background(Some(lc)), StyleOp::Background(Some(dc))) => {
-                StyleOp::Background(Some(merge_paint_color(lc, dc)))
-            }
-            (StyleOp::BorderColor(Some(lc)), StyleOp::BorderColor(Some(dc))) => {
-                StyleOp::BorderColor(Some(merge_paint_color(lc, dc)))
-            }
-            (StyleOp::BorderTopColor(Some(lc)), StyleOp::BorderTopColor(Some(dc))) => {
-                StyleOp::BorderTopColor(Some(merge_paint_color(lc, dc)))
-            }
-            (StyleOp::BorderRightColor(Some(lc)), StyleOp::BorderRightColor(Some(dc))) => {
-                StyleOp::BorderRightColor(Some(merge_paint_color(lc, dc)))
-            }
-            (StyleOp::BorderBottomColor(Some(lc)), StyleOp::BorderBottomColor(Some(dc))) => {
-                StyleOp::BorderBottomColor(Some(merge_paint_color(lc, dc)))
-            }
-            (StyleOp::BorderLeftColor(Some(lc)), StyleOp::BorderLeftColor(Some(dc))) => {
-                StyleOp::BorderLeftColor(Some(merge_paint_color(lc, dc)))
-            }
-            (StyleOp::OutlineColor(Some(lc)), StyleOp::OutlineColor(Some(dc))) => {
-                StyleOp::OutlineColor(Some(merge_paint_color(lc, dc)))
-            }
-            (StyleOp::SelectionBackground(Some(lc)), StyleOp::SelectionBackground(Some(dc))) => {
-                StyleOp::SelectionBackground(Some(merge_paint_color(lc, dc)))
-            }
-            (StyleOp::SelectionColor(Some(lc)), StyleOp::SelectionColor(Some(dc))) => {
-                StyleOp::SelectionColor(Some(merge_paint_color(lc, dc)))
-            }
-            (other_l, _) => other_l,
-        })
-        .collect()
-}
-
 fn compile_decls_dual(
     decls: &[Declaration],
     vars_light: &VarScope,
@@ -680,7 +629,7 @@ fn compile_decls_dual(
     // custom properties lowering into `PaintColor::light_dark(...)`.
     let mut dark_diags = Vec::new();
     let dark = compile_declarations(decls, vars_dark, pseudo, &ctx, &mut dark_diags);
-    let ops = merge_dual_style_ops(light.ops, dark.ops);
+    let ops = nana_ui_core::pair_style_ops(light.ops, dark.ops);
     (ops, light.transitions, light.animations)
 }
 
@@ -692,7 +641,7 @@ fn compile_inline_dual(
     let ctx = CompileContext::default();
     let light = compile_inline_css(css, vars_light, &ctx);
     let dark = compile_inline_css(css, vars_dark, &ctx);
-    let ops = merge_dual_style_ops(light.ops, dark.ops);
+    let ops = nana_ui_core::pair_style_ops(light.ops, dark.ops);
     (ops, light.transitions, light.diags)
 }
 

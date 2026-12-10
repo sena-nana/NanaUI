@@ -46,6 +46,7 @@ pub mod overlay;
 pub mod packaged;
 pub mod persist;
 pub mod rich_text;
+pub mod scheme_pair;
 pub mod scrollbar;
 pub mod selection;
 pub mod selection_state;
@@ -189,6 +190,7 @@ pub use rich_text::{
     RichObject, RichObjectContent, RichObjectFlow, RichPaintStyle, RichShapeStyle, RichSpanStyle,
     RichText, RichTextBuilder, RichTextShadow, RichTextStroke, TextStrokeJoin, TextStrokePlacement,
 };
+pub use scheme_pair::{SchemePair, pair_style_ops};
 pub use scrollbar::{
     SCROLLBAR_METRICS, ScrollEdgeFade, ScrollbarAxis, ScrollbarExtent, ScrollbarLayout,
     ScrollbarMetrics, ScrollbarRect, ScrollbarSkin, ScrollbarTrack, ScrollbarVisibility,
