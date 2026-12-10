@@ -110,8 +110,8 @@ pub use native_browser::{
 };
 #[cfg(feature = "hosted")]
 pub use web_surface::{
-    WebFrame, WebFrameSink, WebSurfaceCommand, WebSurfaceDesc, WebSurfaceEvent, WebSurfaceNotice,
-    WebSurfaceRequest,
+    WebError, WebFrame, WebFrameSink, WebSurfaceCommand, WebSurfaceDesc, WebSurfaceEvent,
+    WebSurfaceNotice, WebSurfaceRequest,
 };
 pub mod overlay;
 pub mod pane;
@@ -343,7 +343,7 @@ pub use nana_window::apply_hosted_system_material;
 #[cfg(feature = "hosted")]
 pub use nana_window::{
     Appearance as WindowAppearance, FallbackColor, MaterialEffect, MaterialFallback,
-    MaterialOutcome, Menu, MenuBar, MenuBarSupport, MenuEntry, MenuShortcut,
+    MaterialOutcome, MaterialStatus, Menu, MenuBar, MenuBarSupport, MenuEntry, MenuShortcut,
     PlatformMaterialSupport, apply_system_material, clear_system_material,
     hosted_platform_material_support, install_menu_bar, menu_bar_support,
     platform_material_support, take_menu_activations,

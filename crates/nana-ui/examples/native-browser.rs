@@ -196,7 +196,7 @@ impl RuntimeProgram for BrowserExample {
                     "已截取网页".into()
                 }
             }
-            BrowserEvent::CaptureFailed(error) => error,
+            BrowserEvent::CaptureFailed(error) => error.to_string(),
         };
         eprintln!("{value}");
         let _ = self

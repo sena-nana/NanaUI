@@ -38,11 +38,16 @@ impl BrowserCallbacks {
     fn invalidate_capture(&self) {
         self.navigation.set(self.navigation.get().wrapping_add(1));
     }
-    fn finish_capture(&self, revision: u64, navigation: u64, result: Result<Vec<u8>, String>) {
+    fn finish_capture(
+        &self,
+        revision: u64,
+        navigation: u64,
+        result: Result<Vec<u8>, crate::WebError>,
+    ) {
         let result = if self.navigation.get() == navigation {
             result
         } else {
-            Err("网页已变化，请重新截图".into())
+            Err(crate::WebError::PageChanged)
         };
         self.publish(
             revision,
@@ -62,7 +67,7 @@ struct DelegateState {
     events: Rc<BrowserCallbacks>,
     policy: BrowserPolicy,
     wake: Rc<dyn Fn()>,
-    error: RefCell<Option<String>>,
+    error: RefCell<Option<crate::WebError>>,
 }
 
 define_class!(
@@ -96,30 +101,30 @@ define_class!(
         #[unsafe(method(webView:didFailProvisionalNavigation:withError:))]
         fn failed_provisional(&self, view: &AnyObject, _navigation: Option<&AnyObject>, error: &AnyObject) {
             if !is_cancelled(error) {
-                self.publish(view, Some(error_description(error)));
+                self.publish(view, Some(error_description(error).into()));
             }
         }
         #[unsafe(method(webView:didFailNavigation:withError:))]
         fn failed(&self, view: &AnyObject, _navigation: Option<&AnyObject>, error: &AnyObject) {
             if !is_cancelled(error) {
-                self.publish(view, Some(error_description(error)));
+                self.publish(view, Some(error_description(error).into()));
             }
         }
         #[unsafe(method(webViewWebContentProcessDidTerminate:))]
         fn terminated(&self, view: &AnyObject) {
-            self.publish(view, Some("网页进程已退出，请重新加载".into()));
+            self.publish(view, Some(crate::WebError::ProcessExited));
         }
         #[unsafe(method(webView:decidePolicyForNavigationAction:decisionHandler:))]
         fn decide(&self, view: &AnyObject, action: &AnyObject, completion: &block2::Block<dyn Fn(isize)>) {
             let allowed = self.ivars().policy.allows(&action_url(action));
             completion.call((if allowed { 1 } else { 0 },));
-            if !allowed { self.publish(view, Some(NOT_ALLOWED.into())); }
+            if !allowed { self.publish(view, Some(NOT_ALLOWED)); }
         }
     }
 );
 
 impl BrowserDelegate {
-    fn publish(&self, view: &AnyObject, error: Option<String>) {
+    fn publish(&self, view: &AnyObject, error: Option<crate::WebError>) {
         if let Some(error) = error {
             *self.ivars().error.borrow_mut() = Some(error);
         }
@@ -153,14 +158,14 @@ impl MacBrowser {
         window: &W,
         policy: BrowserPolicy,
         wake: Box<dyn Fn()>,
-    ) -> Result<Self, String> {
-        let mtm = MainThreadMarker::new().ok_or("浏览器必须在主线程创建")?;
+    ) -> Result<Self, crate::WebError> {
+        let mtm = MainThreadMarker::new().ok_or(crate::WebError::NotMainThread)?;
         let handle = window.window_handle().map_err(|error| error.to_string())?;
         let RawWindowHandle::AppKit(handle) = handle.as_raw() else {
-            return Err("窗口不是 AppKit 窗口".into());
+            return Err(crate::WebError::HostWindowUnavailable);
         };
         let parent = unsafe { Retained::retain(handle.ns_view.as_ptr().cast::<NSView>()) }
-            .ok_or("窗口视图已销毁")?;
+            .ok_or(crate::WebError::HostWindowUnavailable)?;
         let events = Rc::new(BrowserCallbacks::default());
         let wake: Rc<dyn Fn()> = wake.into();
         let delegate: Retained<BrowserDelegate> = unsafe {
@@ -291,7 +296,7 @@ impl MacBrowser {
         &mut self,
         revision: u64,
         command: Option<&BrowserCommand>,
-    ) -> Result<(), String> {
+    ) -> Result<(), crate::WebError> {
         self.events.revision.set(revision);
         let Some(command) = command else {
             self.events.publish(
@@ -317,7 +322,7 @@ impl MacBrowser {
         if matches!(command, BrowserCommand::Capture)
             && (!self.visible || read_state(&self.view, None).loading)
         {
-            return Err("网页尚未准备好，请稍后再试".into());
+            return Err(crate::WebError::NotReady);
         }
         unsafe {
             match command {
@@ -366,13 +371,13 @@ impl MacBrowser {
             }
             let result = unsafe {
                 if navigation != events.navigation.get() {
-                    Err("网页已变化，请重新截图".into())
+                    Err(crate::WebError::PageChanged)
                 } else if let Some(error) = error.as_ref() {
-                    Err(error_description(error))
+                    Err(error_description(error).into())
                 } else if let Some(image) = image.as_ref() {
                     image_png(image)
                 } else {
-                    Err("无法截取网页".into())
+                    Err(crate::WebError::CaptureFailed)
                 }
             };
             events.finish_capture(revision, navigation, result);
@@ -406,7 +411,7 @@ impl Drop for MacBrowser {
     }
 }
 
-pub(crate) const NOT_ALLOWED: &str = "不允许打开此地址";
+pub(crate) const NOT_ALLOWED: crate::WebError = crate::WebError::NotAllowed;
 
 /// The address a navigation action goes to.
 pub(crate) fn action_url(action: &AnyObject) -> String {
@@ -427,15 +432,18 @@ pub(crate) fn follow_new_window(view: &AnyObject, action: &AnyObject, policy: &B
     }
 }
 
-pub(crate) fn load_url(view: &AnyObject, url: &str, policy: &BrowserPolicy) -> Result<(), String> {
+pub(crate) fn load_url(
+    view: &AnyObject,
+    url: &str,
+    policy: &BrowserPolicy,
+) -> Result<(), crate::WebError> {
     if !policy.allows(url) {
-        return Err(NOT_ALLOWED.into());
+        return Err(NOT_ALLOWED);
     }
     unsafe {
         let address = NSString::from_str(url);
         let url: Option<Retained<AnyObject>> = msg_send![class!(NSURL), URLWithString: &*address];
-        let request: Retained<AnyObject> =
-            msg_send![class!(NSURLRequest), requestWithURL: &*url.ok_or("地址无效")?];
+        let request: Retained<AnyObject> = msg_send![class!(NSURLRequest), requestWithURL: &*url.ok_or(crate::WebError::InvalidAddress)?];
         let _: Option<Retained<AnyObject>> = msg_send![view, loadRequest: &*request];
     }
     Ok(())
@@ -461,7 +469,7 @@ pub(crate) fn error_description(error: &AnyObject) -> String {
     }
 }
 
-pub(crate) fn read_state(view: &AnyObject, error: Option<String>) -> BrowserState {
+pub(crate) fn read_state(view: &AnyObject, error: Option<crate::WebError>) -> BrowserState {
     unsafe {
         let url: Option<Retained<AnyObject>> = msg_send![view, URL];
         let title: Option<Retained<NSString>> = msg_send![view, title];
@@ -477,21 +485,21 @@ pub(crate) fn read_state(view: &AnyObject, error: Option<String>) -> BrowserStat
     }
 }
 
-unsafe fn image_png(image: &AnyObject) -> Result<Vec<u8>, String> {
+unsafe fn image_png(image: &AnyObject) -> Result<Vec<u8>, crate::WebError> {
     unsafe {
         let tiff: Option<Retained<AnyObject>> = msg_send![image, TIFFRepresentation];
-        let tiff = tiff.ok_or("截图没有像素数据")?;
+        let tiff = tiff.ok_or(crate::WebError::CaptureFailed)?;
         let bitmap: Option<Retained<AnyObject>> =
             msg_send![class!(NSBitmapImageRep), imageRepWithData: &*tiff];
-        let bitmap = bitmap.ok_or("无法解码截图")?;
+        let bitmap = bitmap.ok_or(crate::WebError::CaptureFailed)?;
         let properties: Retained<AnyObject> = msg_send![class!(NSDictionary), dictionary];
         let data: Option<Retained<AnyObject>> =
             msg_send![&bitmap, representationUsingType: 4usize, properties: &*properties];
-        let data = data.ok_or("无法编码截图")?;
+        let data = data.ok_or(crate::WebError::CaptureFailed)?;
         let length: usize = msg_send![&data, length];
         let bytes: *const std::ffi::c_void = msg_send![&data, bytes];
         if bytes.is_null() || length == 0 {
-            return Err("截图为空".into());
+            return Err(crate::WebError::CaptureFailed);
         }
         Ok(std::slice::from_raw_parts(bytes.cast::<u8>(), length).to_vec())
     }

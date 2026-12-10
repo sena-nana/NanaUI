@@ -118,7 +118,7 @@ impl PlatformSurface {
         desc: WebSurfaceDesc,
         frames: WebFrameSink,
         wake: WebSurfaceWake,
-    ) -> Result<Self, String> {
+    ) -> Result<Self, crate::WebError> {
         let shared = Arc::new(Shared {
             events: Mutex::default(),
             revision: AtomicU64::new(0),
@@ -141,9 +141,7 @@ impl PlatformSurface {
                 run(engine_policy, desc, frames, engine_shared, receiver);
             })
             .map_err(|error| error.to_string())?;
-        let thread_id = thread_id
-            .recv()
-            .map_err(|_| "网页画面线程没有启动".to_string())?;
+        let thread_id = thread_id.recv().map_err(|_| crate::WebError::StartFailed)?;
         Ok(Self {
             requests,
             thread_id,
@@ -169,11 +167,11 @@ impl PlatformSurface {
         &mut self,
         revision: u64,
         command: Option<&WebSurfaceCommand>,
-    ) -> Result<(), String> {
+    ) -> Result<(), crate::WebError> {
         if let Some(WebSurfaceCommand::Navigate(url)) = command
             && !self.policy.allows(url)
         {
-            return Err("不允许打开此地址".into());
+            return Err(crate::WebError::NotAllowed);
         }
         self.shared.revision.store(revision, Ordering::Release);
         self.send(Request::Command(command.cloned()));
@@ -338,7 +336,7 @@ struct Engine {
     desc: Cell<WebSurfaceDesc>,
     interactive: Cell<bool>,
     loading: Cell<bool>,
-    error: RefCell<Option<String>>,
+    error: RefCell<Option<crate::WebError>>,
     cursor: Cell<Option<HCURSOR>>,
 }
 
@@ -471,7 +469,7 @@ fn start(
     desc: WebSurfaceDesc,
     frames: WebFrameSink,
     shared: Arc<Shared>,
-) -> Result<(Rc<Engine>, DispatcherQueueController), String> {
+) -> Result<(Rc<Engine>, DispatcherQueueController), crate::WebError> {
     let error = |error: windows::core::Error| error.message();
     unsafe {
         // COM STA is already initialized on this thread; avoid a redundant
@@ -531,8 +529,8 @@ fn start(
             Some(&mut context),
         )
         .map_err(error)?;
-        let device = device.ok_or("无法创建网页画面的图形设备")?;
-        let context = context.ok_or("无法创建网页画面的图形设备")?;
+        let device = device.ok_or(crate::WebError::GraphicsDeviceUnavailable)?;
+        let context = context.ok_or(crate::WebError::GraphicsDeviceUnavailable)?;
         let dxgi: IDXGIDevice = device.cast().map_err(error)?;
         let direct3d: IDirect3DDevice = CreateDirect3D11DeviceFromDXGIDevice(&dxgi)
             .and_then(|device: IInspectable| device.cast())
@@ -586,16 +584,16 @@ fn user_data_folder() -> Option<HSTRING> {
     Some(HSTRING::from(path.as_os_str()))
 }
 
-fn webview2_error(error: webview2_com::Error) -> String {
+fn webview2_error(error: webview2_com::Error) -> crate::WebError {
     match error {
         webview2_com::Error::WindowsError(error) => {
             if error.code().0 as u32 == 0x8007_0002 {
-                "没有找到 WebView2 运行时，请安装 Microsoft Edge WebView2 Runtime".into()
+                crate::WebError::RuntimeMissing
             } else {
-                error.message()
+                error.message().into()
             }
         }
-        other => other.to_string(),
+        other => other.to_string().into(),
     }
 }
 
@@ -614,7 +612,7 @@ fn republish<A, B>(
 }
 
 impl Engine {
-    fn create_webview(self: &Rc<Self>) -> Result<(), String> {
+    fn create_webview(self: &Rc<Self>) -> Result<(), crate::WebError> {
         if self.shared.closed.load(Ordering::Acquire) {
             return Ok(());
         }
@@ -638,7 +636,11 @@ impl Engine {
         if self.shared.closed.load(Ordering::Acquire) {
             return Ok(());
         }
-        let environment = receiver.recv().ok().flatten().ok_or("无法启动 WebView2")?;
+        let environment = receiver
+            .recv()
+            .ok()
+            .flatten()
+            .ok_or(crate::WebError::StartFailed)?;
         let environment: ICoreWebView2Environment3 =
             environment.cast().map_err(|error| error.message())?;
         let (sender, receiver) = std::sync::mpsc::channel();
@@ -660,7 +662,7 @@ impl Engine {
             .recv()
             .ok()
             .flatten()
-            .ok_or("无法创建 WebView2 视图")?;
+            .ok_or(crate::WebError::StartFailed)?;
         if self.shared.closed.load(Ordering::Acquire) {
             if let Ok(controller) = composition.cast::<ICoreWebView2Controller>() {
                 unsafe {
@@ -693,7 +695,7 @@ impl Engine {
         self: &Rc<Self>,
         webview: &ICoreWebView2,
         composition: &ICoreWebView2CompositionController,
-    ) -> Result<(), String> {
+    ) -> Result<(), crate::WebError> {
         let message = |error: windows::core::Error| error.message();
         let mut token = 0i64;
         let weak = Rc::downgrade(self);
@@ -716,7 +718,7 @@ impl Engine {
                             this.error.borrow_mut().take();
                         } else {
                             args.SetCancel(true)?;
-                            *this.error.borrow_mut() = Some("不允许打开此地址".into());
+                            *this.error.borrow_mut() = Some(crate::WebError::NotAllowed);
                         }
                         this.publish_state();
                         Ok(())
@@ -743,8 +745,7 @@ impl Engine {
                         if !success.as_bool()
                             && status != COREWEBVIEW2_WEB_ERROR_STATUS_OPERATION_CANCELED
                         {
-                            *this.error.borrow_mut() =
-                                Some(format!("网页加载失败（{}）", status.0));
+                            *this.error.borrow_mut() = Some(crate::WebError::LoadFailed(status.0));
                         }
                         this.publish_state();
                         Ok(())
@@ -800,7 +801,7 @@ impl Engine {
                         if let Some(this) = this.upgrade()
                             && !this.shared.closed.load(Ordering::Acquire)
                         {
-                            *this.error.borrow_mut() = Some("网页进程已退出，正在重新加载".into());
+                            *this.error.borrow_mut() = Some(crate::WebError::ProcessExited);
                             this.publish_state();
                             if let Some(webview) = this.webview.borrow().as_ref() {
                                 let _ = webview.Reload();
@@ -836,7 +837,7 @@ impl Engine {
         Ok(())
     }
 
-    fn fail(&self, error: String) {
+    fn fail(&self, error: crate::WebError) {
         *self.error.borrow_mut() = Some(error);
         self.publish_state();
     }
@@ -908,7 +909,7 @@ impl Engine {
             });
             self.capture.borrow_mut().take();
             if let Err(error) = self.start_capture(frame) {
-                self.fail(error.message());
+                self.fail(error.message().into());
             }
             if self.interactive.get() {
                 self.fit_window();
@@ -984,7 +985,7 @@ impl Engine {
             match target {
                 Ok(target) => *self.target.borrow_mut() = Some(target),
                 Err(error) => {
-                    self.fail(error.message());
+                    self.fail(error.message().into());
                     return;
                 }
             }
@@ -1026,7 +1027,7 @@ impl Engine {
                         (Some(WebSurfaceCommand::Navigate(url)), Some(webview)) => unsafe {
                             self.error.borrow_mut().take();
                             if let Err(error) = webview.Navigate(&HSTRING::from(url)) {
-                                *self.error.borrow_mut() = Some(error.message());
+                                *self.error.borrow_mut() = Some(error.message().into());
                             }
                         },
                         (Some(WebSurfaceCommand::Reload), Some(webview)) => unsafe {

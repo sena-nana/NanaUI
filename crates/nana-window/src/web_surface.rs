@@ -150,15 +150,15 @@ mod platform {
             _: WebSurfaceDesc,
             _: WebFrameSink,
             _: WebSurfaceWake,
-        ) -> Result<Self, String> {
-            Err("此平台不支持网页画面".into())
+        ) -> Result<Self, crate::WebError> {
+            Err(crate::WebError::Unsupported)
         }
         pub(super) fn configure(&mut self, _: WebSurfaceDesc) {}
         pub(super) fn command(
             &mut self,
             _: u64,
             _: Option<&WebSurfaceCommand>,
-        ) -> Result<(), String> {
+        ) -> Result<(), crate::WebError> {
             Ok(())
         }
         pub(super) fn take_events(&mut self) -> Vec<WebSurfaceCompletion> {
@@ -179,7 +179,7 @@ impl WebSurface {
         desc: WebSurfaceDesc,
         frames: WebFrameSink,
         wake: WebSurfaceWake,
-    ) -> Result<Self, String> {
+    ) -> Result<Self, crate::WebError> {
         Ok(Self {
             inner: platform::PlatformSurface::new(policy, desc.clamped(), frames, wake)?,
         })
@@ -195,7 +195,7 @@ impl WebSurface {
         &mut self,
         revision: u64,
         command: Option<&WebSurfaceCommand>,
-    ) -> Result<(), String> {
+    ) -> Result<(), crate::WebError> {
         self.inner.command(revision, command)
     }
 

@@ -33,7 +33,11 @@ fn reconcile(hosted: Option<&HostedWebSurface>, request: &WebSurfaceRequest) -> 
 }
 
 /// An error the engine could not report itself, as a state event.
-fn failure(revision: u64, attached: bool, error: String) -> nana_window::WebSurfaceCompletion {
+fn failure(
+    revision: u64,
+    attached: bool,
+    error: nana_window::WebError,
+) -> nana_window::WebSurfaceCompletion {
     nana_window::WebSurfaceCompletion {
         revision,
         event: WebSurfaceEvent::State(BrowserState {

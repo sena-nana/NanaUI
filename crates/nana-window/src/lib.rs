@@ -45,7 +45,9 @@ mod text_scale_preference;
 mod transparency_preference;
 mod tray;
 mod underlay;
+mod web_error;
 mod web_surface;
+pub use web_error::WebError;
 #[cfg(target_os = "windows")]
 mod win32;
 #[cfg(target_os = "windows")]
@@ -101,7 +103,7 @@ pub use keyboard::{KeyboardModifiers, keyboard_modifiers};
 pub use live_frame::{FrameGrab, LiveFrameMove};
 pub use login_item::{LoginItem, LoginItemError, LoginItemState, login_item_state, set_login_item};
 pub use material::{
-    Appearance, FallbackColor, MaterialEffect, MaterialFallback, MaterialOutcome,
+    Appearance, FallbackColor, MaterialEffect, MaterialFallback, MaterialOutcome, MaterialStatus,
     PlatformMaterialSupport, apply_hosted_system_material, apply_system_material,
     clear_system_material, hosted_platform_material_support, platform_material_support,
 };

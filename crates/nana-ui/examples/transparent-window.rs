@@ -216,7 +216,7 @@ impl RuntimeProgram for TransparentWindow {
                         "window": id.0,
                         "requested": "Transparent",
                         "outcome": format!("{outcome:?}"),
-                        "status": outcome.status_label(),
+                        "status": format!("{:?}", outcome.status()),
                         "alpha_mode": format!("{:?}", context.surface_alpha_mode()),
                         "physical_size": [geometry.physical_size.0, geometry.physical_size.1],
                         "scale_factor": geometry.scale_factor,

@@ -153,8 +153,9 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
                         if matches!(request.command, Some(BrowserCommand::Capture)) {
                             events.push(nana_window::BrowserCompletion {
                                 revision: request.revision,
+                                // The page was reopened under the capture.
                                 event: BrowserEvent::CaptureFailed(
-                                    "浏览页面已重新打开，请重新截图".into(),
+                                    nana_window::WebError::PageChanged,
                                 ),
                             });
                         }

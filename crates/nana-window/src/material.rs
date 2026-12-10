@@ -42,13 +42,15 @@ pub enum MaterialEffect {
 }
 
 impl MaterialEffect {
-    pub const fn label(self) -> &'static str {
+    /// A stable name for logs. What a person reads is the application's to
+    /// word.
+    pub const fn code(self) -> &'static str {
         match self {
-            Self::Solid => "实色",
-            Self::Transparent => "透明",
-            Self::Vibrancy => "Vibrancy",
-            Self::Mica => "Mica",
-            Self::Acrylic => "Acrylic",
+            Self::Solid => "solid",
+            Self::Transparent => "transparent",
+            Self::Vibrancy => "vibrancy",
+            Self::Mica => "mica",
+            Self::Acrylic => "acrylic",
         }
     }
 
@@ -64,10 +66,11 @@ pub enum MaterialFallback {
 }
 
 impl MaterialFallback {
-    pub const fn label(self) -> &'static str {
+    /// A stable name for logs.
+    pub const fn code(self) -> &'static str {
         match self {
-            Self::PlatformDoesNotProvideNativeMaterial => "当前设备不支持透明窗口效果",
-            Self::NativeMaterialUnavailable => "透明效果不可用，已使用实色背景",
+            Self::PlatformDoesNotProvideNativeMaterial => "platform-has-no-native-material",
+            Self::NativeMaterialUnavailable => "native-material-unavailable",
         }
     }
 }
@@ -81,15 +84,6 @@ pub enum PlatformMaterialSupport {
     MicaAcrylic,
     /// No native material API is invoked.
     None,
-}
-
-impl PlatformMaterialSupport {
-    pub const fn hint(self) -> &'static str {
-        match self {
-            Self::Vibrancy | Self::MicaAcrylic => "可使用系统透明效果；不可用时显示实色背景。",
-            Self::None => "当前设备使用实色窗口背景。",
-        }
-    }
 }
 
 /// Returns the compile-time material capability of the current target OS.
@@ -164,14 +158,32 @@ impl MaterialOutcome {
         self.effect.wants_transparent_surface()
     }
 
-    pub fn status_label(self) -> String {
-        match self.fallback {
-            Some(reason) => format!("{}（{}）", self.effect.label(), reason.label()),
-            None if self.is_native() => "透明效果已启用".to_string(),
-            None if self.effect == MaterialEffect::Transparent => "透明窗口已启用".to_string(),
-            None => "实色背景".to_string(),
+    /// What the window ended up with, for an application to put into words.
+    pub const fn status(self) -> MaterialStatus {
+        match (self.fallback, self.effect) {
+            (Some(reason), applied) => MaterialStatus::FellBack { applied, reason },
+            (None, MaterialEffect::Solid) => MaterialStatus::Solid,
+            (None, MaterialEffect::Transparent) => MaterialStatus::Transparent,
+            (None, effect) => MaterialStatus::Native(effect),
         }
     }
+}
+
+/// What a window's material request came to: the three ways it can have been
+/// honoured, or what was applied instead and why.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MaterialStatus {
+    /// A system material is showing.
+    Native(MaterialEffect),
+    /// A transparent window with no system material.
+    Transparent,
+    /// A solid background, as asked.
+    Solid,
+    /// The request could not be honoured.
+    FellBack {
+        applied: MaterialEffect,
+        reason: MaterialFallback,
+    },
 }
 
 pub fn apply_system_material<W: HasWindowHandle + ?Sized>(
@@ -234,12 +246,15 @@ mod tests {
     }
 
     #[test]
-    fn a_transparent_outcome_is_not_labelled_solid() {
+    fn a_transparent_outcome_is_not_reported_solid() {
         assert_eq!(
-            MaterialOutcome::transparent().status_label(),
-            "透明窗口已启用"
+            MaterialOutcome::transparent().status(),
+            super::MaterialStatus::Transparent
         );
-        assert_eq!(MaterialOutcome::chosen_solid().status_label(), "实色背景");
+        assert_eq!(
+            MaterialOutcome::chosen_solid().status(),
+            super::MaterialStatus::Solid
+        );
     }
 
     #[test]

@@ -110,13 +110,6 @@ impl NonClientRenderingStrategy {
     pub const fn strips_frame_styles(self) -> bool {
         matches!(self, Self::StripFrameStyles)
     }
-
-    pub const fn label(self) -> &'static str {
-        match self {
-            Self::StripFrameStyles => "剥离 frame 样式位",
-            Self::SuppressNonClientRendering => "保留 frame 样式位并关闭非客户区渲染",
-        }
-    }
 }
 
 /// Asks DWM whether to render this window's non-client area.

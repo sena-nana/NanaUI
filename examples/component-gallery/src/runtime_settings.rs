@@ -113,9 +113,9 @@ impl GallerySettingsRuntime {
             };
             let appearance_view = widget(
                 AppearanceSection::new(state.theme, state.appearance)
-                    .platform_hint(nana_ui::hosted_platform_material_support().hint())
+                    .platform_hint(material_hint(nana_ui::hosted_platform_material_support()))
                     .available_materials(nana_ui::hosted_window_material_modes())
-                    .material_status(state.material_outcome.status_label()),
+                    .material_status(material_status(state.material_outcome)),
             )
             .entity_ref(appearance);
             let summary = widget(HostStack::column(2.0)).children((
@@ -333,11 +333,11 @@ impl GallerySettingsRuntime {
                 ThemeAppearance::Custom => section.theme_id.clone(),
             };
             section.appearance = state.appearance;
-            section.platform_hint = Some(Arc::from(
-                nana_ui::hosted_platform_material_support().hint(),
-            ));
+            section.platform_hint = Some(Arc::from(material_hint(
+                nana_ui::hosted_platform_material_support(),
+            )));
             section.available_materials = nana_ui::hosted_window_material_modes();
-            section.material_status = Some(Arc::from(state.material_outcome.status_label()));
+            section.material_status = Some(Arc::from(material_status(state.material_outcome)));
         });
         let _ = context.update_component(self.about, |section, _| {
             section.metadata = settings_view::gallery_about_metadata();
@@ -593,4 +593,39 @@ fn workspace_reset_button() -> Button {
         .size(ControlSize::Small);
     std::sync::Arc::make_mut(&mut button.style.layout).width = Some(LengthSpec::Shrink);
     button
+}
+
+/// What this platform can do for a window's material, in the gallery's words.
+fn material_hint(support: nana_ui::PlatformMaterialSupport) -> &'static str {
+    use nana_ui::PlatformMaterialSupport as Support;
+    match support {
+        Support::Vibrancy | Support::MicaAcrylic => "可使用系统透明效果；不可用时显示实色背景。",
+        Support::None => "当前设备使用实色窗口背景。",
+    }
+}
+
+/// What the window's material request came to, in the gallery's words.
+fn material_status(outcome: nana_ui::MaterialOutcome) -> String {
+    use nana_ui::{MaterialEffect, MaterialFallback, MaterialStatus};
+    match outcome.status() {
+        MaterialStatus::Native(_) => "透明效果已启用".into(),
+        MaterialStatus::Transparent => "透明窗口已启用".into(),
+        MaterialStatus::Solid => "实色背景".into(),
+        MaterialStatus::FellBack { applied, reason } => {
+            let applied = match applied {
+                MaterialEffect::Solid => "实色",
+                MaterialEffect::Transparent => "透明",
+                MaterialEffect::Vibrancy => "Vibrancy",
+                MaterialEffect::Mica => "Mica",
+                MaterialEffect::Acrylic => "Acrylic",
+            };
+            let reason = match reason {
+                MaterialFallback::PlatformDoesNotProvideNativeMaterial => {
+                    "当前设备不支持透明窗口效果"
+                }
+                MaterialFallback::NativeMaterialUnavailable => "透明效果不可用，已使用实色背景",
+            };
+            format!("{applied}（{reason}）")
+        }
+    }
 }

@@ -141,7 +141,7 @@ impl FrameDigest {
 fn spawn_converter(
     sink: WebFrameSink,
     unchanged: Arc<AtomicU32>,
-) -> Result<SyncSender<ConvertJob>, String> {
+) -> Result<SyncSender<ConvertJob>, crate::WebError> {
     // One job in flight: a capture that finds the worker busy is dropped, so a
     // slow sink lowers the rate instead of growing a queue.
     let (sender, receiver) = std::sync::mpsc::sync_channel::<ConvertJob>(1);
@@ -224,7 +224,7 @@ fn convert(image: &CapturedImage, [width, height]: [u32; 2]) -> Option<Arc<[u8]>
 struct Shared {
     events: RefCell<SurfaceEvents>,
     revision: Cell<u64>,
-    error: RefCell<Option<String>>,
+    error: RefCell<Option<crate::WebError>>,
     policy: BrowserPolicy,
     wake: WebSurfaceWake,
     window: RefCell<Option<Retained<NSWindow>>>,
@@ -400,7 +400,7 @@ define_class!(
         }
         #[unsafe(method(webViewWebContentProcessDidTerminate:))]
         fn terminated(&self, view: &AnyObject) {
-            *self.ivars().error.borrow_mut() = Some("网页进程已退出，正在重新加载".into());
+            *self.ivars().error.borrow_mut() = Some(crate::WebError::ProcessExited);
             self.ivars().publish_state();
             let _: Option<Retained<AnyObject>> = unsafe { msg_send![view, reload] };
         }
@@ -409,7 +409,7 @@ define_class!(
             let allowed = self.ivars().policy.allows(&action_url(action));
             completion.call((if allowed { 1 } else { 0 },));
             if !allowed {
-                *self.ivars().error.borrow_mut() = Some(NOT_ALLOWED.into());
+                *self.ivars().error.borrow_mut() = Some(NOT_ALLOWED);
                 self.ivars().publish_state();
             }
         }
@@ -419,7 +419,7 @@ define_class!(
 impl SurfaceDelegate {
     fn fail(&self, error: &AnyObject) {
         if !is_cancelled(error) {
-            *self.ivars().error.borrow_mut() = Some(error_description(error));
+            *self.ivars().error.borrow_mut() = Some(error_description(error).into());
             self.ivars().publish_state();
         }
     }
@@ -440,8 +440,8 @@ impl PlatformSurface {
         desc: WebSurfaceDesc,
         frames: WebFrameSink,
         wake: WebSurfaceWake,
-    ) -> Result<Self, String> {
-        let mtm = MainThreadMarker::new().ok_or("网页画面必须在主线程创建")?;
+    ) -> Result<Self, crate::WebError> {
+        let mtm = MainThreadMarker::new().ok_or(crate::WebError::NotMainThread)?;
         let unchanged = Arc::new(AtomicU32::new(0));
         let shared = Rc::new(Shared {
             events: RefCell::default(),
@@ -495,7 +495,7 @@ impl PlatformSurface {
             let responds: bool =
                 msg_send![&view, respondsToSelector: sel!(_setWindowOcclusionDetectionEnabled:)];
             if !responds {
-                return Err("此系统版本无法在后台渲染网页".into());
+                return Err(crate::WebError::SystemTooOld);
             }
             let _: () = msg_send![&view, _setWindowOcclusionDetectionEnabled: false];
             let _: () = msg_send![&view, setNavigationDelegate: &*delegate];
@@ -578,9 +578,14 @@ impl PlatformSurface {
         &mut self,
         revision: u64,
         command: Option<&WebSurfaceCommand>,
-    ) -> Result<(), String> {
+    ) -> Result<(), crate::WebError> {
         self.shared.revision.set(revision);
-        let view = self.shared.view.borrow().clone().ok_or("网页画面已关闭")?;
+        let view = self
+            .shared
+            .view
+            .borrow()
+            .clone()
+            .ok_or(crate::WebError::Closed)?;
         match command {
             None => {}
             Some(WebSurfaceCommand::Navigate(url)) => {

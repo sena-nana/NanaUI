@@ -43,14 +43,14 @@ pub struct BrowserState {
     pub loading: bool,
     pub can_go_back: bool,
     pub can_go_forward: bool,
-    pub error: Option<String>,
+    pub error: Option<crate::WebError>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum BrowserEvent {
     State(BrowserState),
     Captured(Vec<u8>),
-    CaptureFailed(String),
+    CaptureFailed(crate::WebError),
 }
 
 /// An event carries the command revision at its origin, including asynchronous captures.
@@ -84,7 +84,7 @@ impl NativeBrowser {
         window: &W,
         policy: BrowserPolicy,
         wake: Box<dyn Fn()>,
-    ) -> Result<Self, String> {
+    ) -> Result<Self, crate::WebError> {
         #[cfg(target_os = "macos")]
         {
             Ok(Self {
@@ -94,7 +94,7 @@ impl NativeBrowser {
         #[cfg(not(target_os = "macos"))]
         {
             let _ = (window, policy, wake);
-            Err("此平台暂不支持内嵌浏览".into())
+            Err(crate::WebError::Unsupported)
         }
     }
 
@@ -109,7 +109,7 @@ impl NativeBrowser {
         &mut self,
         revision: u64,
         command: Option<&BrowserCommand>,
-    ) -> Result<(), String> {
+    ) -> Result<(), crate::WebError> {
         #[cfg(target_os = "macos")]
         {
             self.inner.command(revision, command)
@@ -117,7 +117,7 @@ impl NativeBrowser {
         #[cfg(not(target_os = "macos"))]
         {
             let _ = (revision, command);
-            Err("此平台暂不支持内嵌浏览".into())
+            Err(crate::WebError::Unsupported)
         }
     }
 
