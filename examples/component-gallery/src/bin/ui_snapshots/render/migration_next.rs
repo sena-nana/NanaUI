@@ -42,8 +42,9 @@ use nana_ui::runtime::{
     EmptyState as RuntimeEmptyState, Entity, FormField as RuntimeFormField,
     GpuTextureView as RuntimeGpuTextureView, GpuView as RuntimeGpuView,
     GpuViewPalette as RuntimeGpuViewPalette, GraphCanvas as RuntimeGraphCanvas,
-    HOST_TEXTURE_RENDERER, HostedTextarea as RuntimeHostedTextarea,
-    IconButton as RuntimeIconButton, ImageViewer as RuntimeImageViewer, ImageViewerContent,
+    HOST_TEXTURE_RENDERER, HostSurface as RuntimeHostSurface,
+    HostedTextarea as RuntimeHostedTextarea, IconButton as RuntimeIconButton,
+    ImageViewer as RuntimeImageViewer, ImageViewerContent,
     InteractiveCard as RuntimeInteractiveCard, KeyCaptureLayer as RuntimeKeyCaptureLayer,
     KeymapLayer as RuntimeKeymapLayer, LabeledValue as RuntimeLabeledValue, LayoutViewport,
     LevelMeter as RuntimeLevelMeter, List as RuntimeList, ListItem as RuntimeListItem,
@@ -184,6 +185,7 @@ enum Component {
     KeymapLayer,
     GpuTextureView,
     GpuView,
+    HostSurface,
     Thumbnail,
 }
 
@@ -271,6 +273,7 @@ impl Component {
             Self::KeymapLayer => component_ids::KEYMAP_LAYER,
             Self::GpuTextureView => component_ids::GPU_TEXTURE_VIEW,
             Self::GpuView => component_ids::GPU_VIEW,
+            Self::HostSurface => component_ids::HOST_SURFACE,
             Self::Thumbnail => component_ids::THUMBNAIL,
         }
     }
@@ -518,7 +521,7 @@ fn textarea_is_focused(state: &str) -> bool {
 fn is_gpu_fixture(fixture: Fixture) -> bool {
     matches!(
         fixture.component,
-        Component::GpuTextureView | Component::GpuView
+        Component::GpuTextureView | Component::GpuView | Component::HostSurface
     ) || (matches!(fixture.component, Component::Thumbnail | Component::Avatar)
         && fixture.state == "ready")
 }
@@ -1862,6 +1865,17 @@ fn runtime_fixture(
                 RuntimeGpuTextureView::new(gpu::SNAPSHOT_GPU_SLOT),
             )?
             .stable_id(),
+        Component::HostSurface => {
+            // The same registered slot the texture view samples, with its
+            // pixel size, so a pointer over the surface maps to a real UV.
+            let mut surface = RuntimeHostSurface::new(gpu::SNAPSHOT_GPU_SLOT).label("Host surface");
+            surface.texture_size = Some([gpu::SNAPSHOT_GPU_TEXTURE_SIZE; 2]);
+            surface.disabled = fixture.state == "disabled";
+            document
+                .context_mut()
+                .create_component(document_id, surface)?
+                .stable_id()
+        }
         Component::Thumbnail => {
             let thumb = match fixture.state {
                 "ready" => RuntimeThumbnail::new(gpu::SNAPSHOT_GPU_SLOT),

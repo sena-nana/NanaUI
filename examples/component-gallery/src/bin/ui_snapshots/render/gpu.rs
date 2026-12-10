@@ -14,7 +14,8 @@ use nana_ui::{
 };
 
 pub const SNAPSHOT_GPU_SLOT: &str = "snapshot-gpu";
-const TEXTURE_SIZE: u32 = 32;
+pub const SNAPSHOT_GPU_TEXTURE_SIZE: u32 = 32;
+const TEXTURE_SIZE: u32 = SNAPSHOT_GPU_TEXTURE_SIZE;
 
 pub struct SnapshotGpu {
     _host_texture: HostTexture,

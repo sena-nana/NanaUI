@@ -339,6 +339,16 @@ pub(super) const FIXTURE_REGISTRY: &[Fixture] = &[
         "gpu-view custom renderer paints the inline slot",
     ),
     f(
+        Component::HostSurface,
+        "slot",
+        "host texture slot snapshot-gpu is sampled and the surface takes the pointer",
+    ),
+    f(
+        Component::HostSurface,
+        "disabled",
+        "the same slot is sampled while the surface takes no pointer and reports disabled",
+    ),
+    f(
         Component::Thumbnail,
         "empty",
         "empty thumbnail keeps the 1:1 control box without a host-texture node",

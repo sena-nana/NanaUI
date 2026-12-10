@@ -803,6 +803,7 @@ pub(super) fn write_evidence(
             | Component::AppTitleBar
             | Component::GpuTextureView
             | Component::GpuView
+            | Component::HostSurface
             | Component::Thumbnail
             | Component::Avatar
             // Plain containers. The runtime derives a `ComponentGeometry` only
@@ -1139,7 +1140,7 @@ pub(super) fn review_result(fixture: Fixture) -> (&'static str, &'static str) {
             "manual-required",
             "Review Runtime Scene quads against design tokens; Iced canvas/widget output is a reference, not a pixel oracle",
         ),
-        (Component::GpuTextureView | Component::GpuView, _) => (
+        (Component::GpuTextureView | Component::GpuView | Component::HostSurface, _) => (
             "manual-required",
             "Review host-texture sampling and gpu-view Scene paint; Iced shader output is a reference, not a pixel oracle",
         ),
@@ -1338,6 +1339,9 @@ pub(super) fn intentional_divergence(fixture: Fixture) -> &'static str {
         }
         (Component::GpuTextureView, _) => {
             "intentional: Iced GpuTextureView samples the same host texture as Runtime nana.host-texture; layout chrome may differ"
+        }
+        (Component::HostSurface, _) => {
+            "intentional: Runtime HostSurface samples nana.host-texture and routes input as typed events; Iced has no interactive host-surface primitive"
         }
         (Component::GpuView, _) => {
             "intentional: Iced GpuView shader is inline; Runtime paints via DefaultGpuViewRenderer using the same WGSL, taking palette and seed from CustomRenderNode params"
