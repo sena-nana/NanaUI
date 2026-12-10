@@ -743,6 +743,34 @@ impl SwitchVisual {
 }
 
 impl crate::WidgetVisual for SwitchVisual {
+    fn replaced_by(
+        &self,
+        world: &mut crate::UiWorld,
+        id: crate::StableNodeId,
+        next: Option<&crate::WidgetVisualHandle>,
+    ) -> crate::VisualReplace {
+        // A flipped switch slides its thumb from where it is drawn now.
+        if let Some(next) = next.and_then(|next| next.downcast_ref::<Self>())
+            && self.checked != next.checked
+        {
+            let theme = world.node_theme(id);
+            let duration = theme.duration(nana_ui_core::MotionRole::OverlayFade);
+            let easing = theme.motion().easing(nana_ui_core::EasingRole::Standard);
+            world.start_component_track(
+                id,
+                crate::component_animation_kinds::SWITCH,
+                duration,
+                easing,
+                crate::AnimatableProperty::Progress,
+                crate::MotionValue::Scalar(self.thumb_progress),
+                crate::MotionValue::Scalar(f32::from(next.checked)),
+                crate::MotionInterrupt::Retarget,
+                None,
+            );
+        }
+        crate::VisualReplace::NONE
+    }
+
     fn as_any(&self) -> &dyn std::any::Any {
         self
     }

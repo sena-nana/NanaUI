@@ -24,6 +24,8 @@ mod presentation;
 pub use i18n::{LocaleGenerations, LocaleScope};
 #[cfg(feature = "controls")]
 mod reorder_motion;
+#[cfg(feature = "controls")]
+pub(crate) use reorder_motion::reorder_list_paints_same;
 mod replaced;
 mod responsive;
 pub(crate) use block_reads::BlockExtentReads;
@@ -420,76 +422,6 @@ pub enum NodeKind {
     Element { tag: String },
     Text,
     Comment,
-}
-
-/// Menu rows are painted from one retained surface, so their virtual
-/// accessibility children change without a retained child mutation. Keep the
-/// semantic projection in sync when rows, filtering, or the highlighted item
-/// changes even though the surface remains open.
-pub(crate) fn menu_surface_accessibility_changed(
-    previous: Option<&crate::WidgetVisualHandle>,
-    next: Option<&crate::WidgetVisualHandle>,
-) -> bool {
-    match (
-        previous.and_then(|v| v.downcast_ref::<crate::MenuSurfaceVisual>()),
-        next.and_then(|v| v.downcast_ref::<crate::MenuSurfaceVisual>()),
-    ) {
-        (Some(prev), Some(next)) => {
-            prev.open != next.open
-                || prev.rows != next.rows
-                || prev.highlighted != next.highlighted
-                || prev.query != next.query
-        }
-        (Some(_), None) | (None, Some(_)) => true,
-        (None, None) => false,
-    }
-}
-
-/// A select field's open menu is a list box of virtual options: they
-/// follow its rows, its highlight, and where it is placed and scrolled.
-/// The pointer heating the scrollbar changes none of them.
-pub(crate) fn select_accessibility_changed(
-    previous: Option<&crate::WidgetVisualHandle>,
-    next: Option<&crate::WidgetVisualHandle>,
-) -> bool {
-    match (
-        previous.and_then(|visual| visual.downcast_ref::<crate::SelectVisual>()),
-        next.and_then(|visual| visual.downcast_ref::<crate::SelectVisual>()),
-    ) {
-        (Some(previous), Some(next)) => {
-            previous.opened != next.opened
-                || (next.opened
-                    && (previous.options != next.options
-                        || previous.highlighted != next.highlighted
-                        || previous.menu_scroll.offset != next.menu_scroll.offset
-                        || previous.menu_room != next.menu_room
-                        || previous.size != next.size
-                        || previous.fit_options != next.fit_options))
-        }
-        (Some(_), None) | (None, Some(_)) => true,
-        (None, None) => false,
-    }
-}
-
-/// A tree's rows and their toggles are virtual accessibility children too:
-/// its semantics follow the visible rows (toggle states included), the
-/// active one and the toggle columns' names.
-pub(crate) fn tree_view_accessibility_changed(
-    previous: Option<&crate::WidgetVisualHandle>,
-    next: Option<&crate::WidgetVisualHandle>,
-) -> bool {
-    match (
-        previous.and_then(|visual| visual.downcast_ref::<crate::TreeViewVisual>()),
-        next.and_then(|visual| visual.downcast_ref::<crate::TreeViewVisual>()),
-    ) {
-        (Some(previous), Some(next)) => {
-            previous.rows != next.rows
-                || previous.active != next.active
-                || previous.column_labels != next.column_labels
-        }
-        (Some(_), None) | (None, Some(_)) => true,
-        (None, None) => false,
-    }
 }
 
 /// Whether a menu surface with `visual` hides its child `child`: a closed

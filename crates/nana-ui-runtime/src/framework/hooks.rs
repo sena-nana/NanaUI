@@ -594,6 +594,7 @@ pub(crate) struct Press {
     /// The node that was hit.
     pub(crate) target: StableNodeId,
     pub(crate) pointer_id: u64,
+    #[cfg_attr(not(feature = "graph-canvas"), allow(dead_code))]
     pub(crate) button: i16,
     pub(crate) x: f32,
     pub(crate) y: f32,

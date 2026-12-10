@@ -14,6 +14,7 @@ pub(crate) const HANDLE_HIT_SLOP: f32 = nana_ui_core::space::SM;
 /// Ranks for [`ResizeHandleOps::rank`]: the innermost container first, since
 /// a split pane sits inside a dock panel and a dock inside a workspace.
 pub(crate) const SPLIT_PANE_RANK: u8 = 0;
+#[cfg(feature = "dock")]
 pub(crate) const DOCK_RANK: u8 = 1;
 pub(crate) const WORKSPACE_RANK: u8 = 2;
 

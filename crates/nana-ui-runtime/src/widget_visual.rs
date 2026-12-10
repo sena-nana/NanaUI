@@ -720,6 +720,30 @@ pub trait WidgetVisual: Any + fmt::Debug + Send + Sync {
     fn as_any(&self) -> &dyn Any;
     fn dyn_eq(&self, other: &dyn Any) -> bool;
 
+    /// This visual is leaving `id`. `next` is what takes its place; a
+    /// visual that compares itself with its successor downcasts it and
+    /// treats another type as leaving for nothing. Runs before the node
+    /// holds `next`, so a visual can start the motion between the two.
+    fn replaced_by(
+        &self,
+        _world: &mut crate::UiWorld,
+        _id: StableNodeId,
+        _next: Option<&WidgetVisualHandle>,
+    ) -> VisualReplace {
+        VisualReplace::NONE
+    }
+
+    /// This visual arrives on `id`, which had none or one of another type.
+    fn introduced(&self, _world: &mut crate::UiWorld, _id: StableNodeId) -> VisualReplace {
+        VisualReplace::NONE
+    }
+
+    /// The text presentation the world retains for a node drawn by this
+    /// visual; it is dropped when a visual without it takes over.
+    fn retained_text(&self) -> RetainedText {
+        RetainedText::None
+    }
+
     /// Projects this widget's node-local paint operations for extraction.
     fn paint(&self, ctx: &WidgetPaintCtx<'_>) -> WidgetPaintOutput;
 
@@ -966,6 +990,73 @@ pub trait WidgetVisual: Any + fmt::Debug + Send + Sync {
     }
 }
 
+/// What replacing a node's visual asks of the world beyond repainting the
+/// node. The outgoing and the incoming visual each answer; the world acts
+/// on the union.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct VisualReplace {
+    /// The node's own accessibility projection changed.
+    pub accessibility: bool,
+    /// Virtual accessibility children under the node changed.
+    pub accessibility_subtree: bool,
+    /// The node's hit shape changed.
+    pub input: bool,
+    /// Text the node sizes itself by changed: reshape and remeasure.
+    pub text_content: bool,
+    /// Content the node measures itself by changed: remeasure.
+    pub remeasure: bool,
+    /// A state the whole subtree styles itself by changed.
+    pub subtree_state: bool,
+    /// The visual opened or closed a surface that holds the subtree.
+    pub open_state: bool,
+    /// The open surface moved to another overlay mount.
+    pub overlay_mount: bool,
+    /// The node draws the same pixels as before: no repaint.
+    pub paints_same: bool,
+    /// Runs once the node holds the new visual.
+    pub after: Option<fn(&mut crate::UiWorld, StableNodeId)>,
+}
+
+impl VisualReplace {
+    pub const NONE: Self = Self {
+        accessibility: false,
+        accessibility_subtree: false,
+        input: false,
+        text_content: false,
+        remeasure: false,
+        subtree_state: false,
+        open_state: false,
+        overlay_mount: false,
+        paints_same: false,
+        after: None,
+    };
+
+    pub fn union(self, other: Self) -> Self {
+        Self {
+            accessibility: self.accessibility || other.accessibility,
+            accessibility_subtree: self.accessibility_subtree || other.accessibility_subtree,
+            input: self.input || other.input,
+            text_content: self.text_content || other.text_content,
+            remeasure: self.remeasure || other.remeasure,
+            subtree_state: self.subtree_state || other.subtree_state,
+            open_state: self.open_state || other.open_state,
+            overlay_mount: self.overlay_mount || other.overlay_mount,
+            paints_same: self.paints_same || other.paints_same,
+            after: self.after.or(other.after),
+        }
+    }
+}
+
+/// [`WidgetVisual::retained_text`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RetainedText {
+    None,
+    EmptyState,
+    Modal,
+    /// An editable field: its presentation and its viewport pin.
+    TextInput,
+}
+
 /// Shared, equality-comparable handle to a [`WidgetVisual`] stored per node.
 #[derive(Clone, Debug)]
 pub struct WidgetVisualHandle(Arc<dyn WidgetVisual>);
@@ -1067,6 +1158,28 @@ impl WidgetVisualHandle {
     ) -> Option<f32> {
         self.0
             .node_text_max_width(id, world, layout, available_width, available_height)
+    }
+
+    pub(crate) fn replaced_by(
+        &self,
+        world: &mut crate::UiWorld,
+        id: StableNodeId,
+        next: Option<&WidgetVisualHandle>,
+    ) -> VisualReplace {
+        self.0.replaced_by(world, id, next)
+    }
+
+    pub(crate) fn introduced(&self, world: &mut crate::UiWorld, id: StableNodeId) -> VisualReplace {
+        self.0.introduced(world, id)
+    }
+
+    pub(crate) fn retained_text(&self) -> RetainedText {
+        self.0.retained_text()
+    }
+
+    /// Whether `other` is the same concrete visual type.
+    pub(crate) fn same_type(&self, other: &Self) -> bool {
+        self.0.as_any().type_id() == other.0.as_any().type_id()
     }
 
     pub fn text_visual_key(&self) -> Option<(std::any::TypeId, u64)> {

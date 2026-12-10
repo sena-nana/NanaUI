@@ -836,6 +836,10 @@ impl EmptyStateVisual {
 }
 
 impl WidgetVisual for EmptyStateVisual {
+    fn retained_text(&self) -> crate::RetainedText {
+        crate::RetainedText::EmptyState
+    }
+
     fn as_any(&self) -> &dyn Any {
         self
     }

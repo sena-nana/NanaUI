@@ -1,7 +1,6 @@
 //! Topology, layout placement, scroll, interaction, and visual mutation application.
 
 use super::super::*;
-use super::restyle::markdown_blocks_changed;
 
 impl UiWorld {
     pub(super) fn apply_topology_or_visual_mutation(
@@ -590,149 +589,31 @@ impl UiWorld {
             }
             UiMutation::SetWidgetVisual { id, visual } => {
                 if self.nodes.widget_visual(*id) != visual.as_deref() {
-                    #[cfg(feature = "controls")]
-                    let reorder_paints_same = match (
-                        self.nodes
-                            .widget_visual(*id)
-                            .and_then(|visual| visual.downcast_ref::<crate::ReorderListVisual>()),
-                        visual
-                            .as_ref()
-                            .and_then(|visual| visual.downcast_ref::<crate::ReorderListVisual>()),
-                    ) {
-                        (Some(previous), next) => {
-                            let previous = previous.clone();
-                            self.sync_reorder_list_motion(*id, Some(&previous), next);
-                            super::reorder_motion::reorder_list_paints_same(
-                                self,
-                                *id,
-                                Some(&previous),
-                                next,
-                            )
-                        }
-                        (None, Some(next)) => {
-                            self.sync_reorder_list_motion(*id, None, Some(next));
-                            false
-                        }
-                        (None, None) => false,
-                    };
-                    #[cfg(not(feature = "controls"))]
-                    let reorder_paints_same = false;
-
-                    if let Some(next) = visual
-                        .as_ref()
-                        .and_then(|v| v.downcast_ref::<crate::ScrollbarVisual>())
-                    {
-                        let previous = self
-                            .nodes
-                            .widget_visual(*id)
-                            .and_then(|v| v.downcast_ref::<crate::ScrollbarVisual>())
-                            .map(crate::ScrollbarVisual::targets);
-                        self.sync_scrollbar_motion(*id, previous, next);
-                    }
-                    let switch_transition = match (
-                        self.nodes
-                            .widget_visual(*id)
-                            .and_then(|v| v.downcast_ref::<crate::SwitchVisual>()),
-                        visual
-                            .as_ref()
-                            .and_then(|v| v.downcast_ref::<crate::SwitchVisual>()),
-                    ) {
-                        (Some(old), Some(next)) if old.checked != next.checked => {
-                            Some((old.thumb_progress, next.checked))
-                        }
-                        _ => None,
-                    };
-                    if let Some((thumb_progress, next)) = switch_transition {
-                        let node_theme = self.node_theme(*id);
-                        let duration = node_theme.duration(nana_ui_core::MotionRole::OverlayFade);
-                        let easing = node_theme
-                            .motion()
-                            .easing(nana_ui_core::EasingRole::Standard);
-                        self.start_component_track(
-                            *id,
-                            crate::component_animation_kinds::SWITCH,
-                            duration,
-                            easing,
-                            crate::AnimatableProperty::Progress,
-                            crate::MotionValue::Scalar(thumb_progress),
-                            crate::MotionValue::Scalar(f32::from(next)),
-                            crate::MotionInterrupt::Retarget,
-                            None,
-                        );
-                    }
-
+                    // Each visual says what its own replacement means; the
+                    // world acts on the union and names no visual type.
                     let prev = self.nodes.widget_visual(*id).cloned();
-                    let tree_accessibility_changed =
-                        super::tree_view_accessibility_changed(prev.as_ref(), visual.as_deref());
-                    let select_accessibility_changed =
-                        super::select_accessibility_changed(prev.as_ref(), visual.as_deref());
-                    let menu_accessibility_changed =
-                        super::menu_surface_accessibility_changed(prev.as_ref(), visual.as_deref());
-                    let prev_select = prev
+                    let next = visual.as_deref();
+                    let same_type =
+                        matches!((&prev, next), (Some(old), Some(new)) if old.same_type(new));
+                    let mut change = crate::VisualReplace::NONE;
+                    if let Some(old) = &prev {
+                        change = change.union(old.replaced_by(self, *id, next));
+                    }
+                    if let Some(new) = next
+                        && !same_type
+                    {
+                        change = change.union(new.introduced(self, *id));
+                    }
+                    let prev_text = prev
                         .as_ref()
-                        .and_then(|v| v.downcast_ref::<crate::SelectVisual>());
-                    let next_select = visual
-                        .as_deref()
-                        .and_then(|v| v.downcast_ref::<crate::SelectVisual>());
-                    let prev_menu = prev
-                        .as_ref()
-                        .and_then(|v| v.downcast_ref::<crate::MenuSurfaceVisual>());
-                    let next_menu = visual
-                        .as_deref()
-                        .and_then(|v| v.downcast_ref::<crate::MenuSurfaceVisual>());
-                    let prev_modal = prev
-                        .as_ref()
-                        .and_then(|v| v.downcast_ref::<crate::ModalFrameVisual>());
-                    let next_modal = visual
-                        .as_deref()
-                        .and_then(|v| v.downcast_ref::<crate::ModalFrameVisual>());
-                    let prev_text_input = prev
-                        .as_ref()
-                        .and_then(|v| v.downcast_ref::<crate::TextInputVisual>());
-                    let next_text_input = visual
-                        .as_deref()
-                        .and_then(|v| v.downcast_ref::<crate::TextInputVisual>());
-                    let text_input_presentation_changed =
-                        prev_text_input.is_some() || next_text_input.is_some();
-                    let text_folds_changed = match (prev_text_input, next_text_input) {
-                        (Some(old), Some(next)) => old.folds != next.folds,
-                        (Some(_), None) => true,
-                        (None, Some(next)) => !next.folds.is_empty(),
-                        (None, None) => false,
-                    };
-                    let modal_state_changed = matches!(
-                        (prev_modal, next_modal),
-                        (Some(old), Some(next))
-                            if old.busy != next.busy || old.danger != next.danger
-                    );
-                    let modal_overlay_mount_changed = prev_modal.is_some() != next_modal.is_some();
-                    let menu_state_changed = prev_menu.map(|m| m.open) != next_menu.map(|m| m.open);
-                    let menu_overlay_mount_changed = matches!(
-                        (prev_menu, next_menu),
-                        (Some(old), Some(next))
-                            if old.open
-                                && next.open
-                                && old
-                                    .overlay
-                                    .zip(next.overlay)
-                                    .is_some_and(|(a, b)| a.overlay_mount != b.overlay_mount)
-                    );
-                    let select_fit_changed = match (prev_select, next_select) {
-                        (Some(old), Some(next)) => old.fitted_options_changed(next),
-                        (Some(old), None) => old.fit_options,
-                        (None, Some(next)) => next.fit_options,
-                        (None, None) => false,
-                    };
-                    let select_hit_changed = prev_select
-                        .and_then(crate::SelectVisual::menu_hit_shape)
-                        != next_select.and_then(crate::SelectVisual::menu_hit_shape);
-                    let select_overlay_mount_changed = matches!(
-                        (prev_select, next_select),
-                        (Some(old), Some(next))
-                            if old.opened && next.opened && old.overlay_mount != next.overlay_mount
-                    );
-                    let markdown_changed =
-                        markdown_blocks_changed(prev.as_ref(), visual.as_deref());
+                        .map_or(crate::RetainedText::None, |v| v.retained_text());
+                    let next_text = next.map_or(crate::RetainedText::None, |v| v.retained_text());
+                    let text_input_presentation_changed = prev_text
+                        == crate::RetainedText::TextInput
+                        || next_text == crate::RetainedText::TextInput;
+                    let select_fit_changed = change.text_content;
+                    let menu_state_changed = change.open_state;
+                    let markdown_changed = change.remeasure;
                     let content_layout_changed = match (&prev, visual.as_deref()) {
                         (_, Some(next)) => next.content_layout_changed(prev.as_ref()),
                         (Some(old), None) => old.clearing_changes_content_layout(),
@@ -766,13 +647,10 @@ impl UiWorld {
                     self.nodes
                         .set_widget_visual(*id, visual.as_deref().cloned());
                     self.recompute_node_theme_deps(*id);
-                    if !visual
-                        .as_ref()
-                        .is_some_and(|v| v.downcast_ref::<crate::EmptyStateVisual>().is_some())
-                    {
+                    if next_text != crate::RetainedText::EmptyState {
                         self.nodes.set_empty_state_text(*id, None);
                     }
-                    if next_modal.is_none() {
+                    if next_text != crate::RetainedText::Modal {
                         self.nodes.set_modal_text(*id, None);
                     }
                     if card_text_style_changed {
@@ -800,15 +678,14 @@ impl UiWorld {
                     {
                         self.invalidate_layout_result(*id);
                     }
-                    if prev_text_input.is_some() && next_text_input.is_none() {
+                    if prev_text == crate::RetainedText::TextInput
+                        && next_text != crate::RetainedText::TextInput
+                    {
                         self.nodes.set_text_input_presentation(*id, None);
                         self.nodes.set_text_viewport_pin(*id, None);
                     }
-                    if text_folds_changed {
-                        let offered = next_text_input
-                            .filter(|v| !v.folds.is_empty())
-                            .map(|v| Arc::clone(&v.folds));
-                        self.reconcile_text_fold_offered(*id, offered);
+                    if let Some(after) = change.after {
+                        after(self, *id);
                     }
                     self.sync_node_presence(*id);
                     if markdown_changed
@@ -861,18 +738,16 @@ impl UiWorld {
                             ),
                         );
                     }
-                    if tree_accessibility_changed {
+                    if change.accessibility {
                         self.mark(*id, DirtyMask::ACCESSIBILITY);
                     }
-                    if select_accessibility_changed
-                        || (menu_accessibility_changed && !menu_state_changed)
-                    {
+                    if change.accessibility_subtree {
                         self.mark_subtree(*id, DirtyMask::ACCESSIBILITY);
                     }
-                    if select_hit_changed {
+                    if change.input {
                         self.mark(*id, DirtyMask::INPUT);
                     }
-                    if modal_state_changed {
+                    if change.subtree_state {
                         self.mark_subtree(
                             *id,
                             DirtyMask::STYLE
@@ -892,16 +767,13 @@ impl UiWorld {
                                 | DirtyMask::RENDER,
                         );
                         self.mark_ancestors(*id, DirtyMask::RENDER);
-                    } else if select_overlay_mount_changed
-                        || menu_overlay_mount_changed
-                        || modal_overlay_mount_changed
-                    {
+                    } else if change.overlay_mount {
                         self.mark_subtree(
                             *id,
                             DirtyMask::STYLE | DirtyMask::INPUT | DirtyMask::RENDER,
                         );
                     }
-                    if !reorder_paints_same {
+                    if !change.paints_same {
                         self.mark(*id, DirtyMask::RENDER);
                     }
                 }

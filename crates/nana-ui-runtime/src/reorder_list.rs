@@ -1396,6 +1396,29 @@ impl ReorderListVisual {
 }
 
 impl crate::WidgetVisual for ReorderListVisual {
+    fn replaced_by(
+        &self,
+        world: &mut crate::UiWorld,
+        id: crate::StableNodeId,
+        next: Option<&crate::WidgetVisualHandle>,
+    ) -> crate::VisualReplace {
+        let next = next.and_then(|next| next.downcast_ref::<Self>());
+        world.sync_reorder_list_motion(id, Some(self), next);
+        crate::VisualReplace {
+            paints_same: crate::world::reorder_list_paints_same(world, id, Some(self), next),
+            ..crate::VisualReplace::NONE
+        }
+    }
+
+    fn introduced(
+        &self,
+        world: &mut crate::UiWorld,
+        id: crate::StableNodeId,
+    ) -> crate::VisualReplace {
+        world.sync_reorder_list_motion(id, None, Some(self));
+        crate::VisualReplace::NONE
+    }
+
     fn as_any(&self) -> &dyn std::any::Any {
         self
     }

@@ -211,7 +211,7 @@ impl UiWorld {
     /// carries the bars' current values, or their targets where they snap: on
     /// the first projection, under reduced motion, and for a fade that only an
     /// auto-hiding bar plays.
-    pub(super) fn sync_scrollbar_motion(
+    pub(crate) fn sync_scrollbar_motion(
         &mut self,
         id: StableNodeId,
         previous: Option<crate::components::ScrollbarTargets>,

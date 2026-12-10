@@ -390,6 +390,41 @@ impl ModalFrameVisual {
 }
 
 impl crate::WidgetVisual for ModalFrameVisual {
+    fn replaced_by(
+        &self,
+        world: &mut crate::UiWorld,
+        id: crate::StableNodeId,
+        next: Option<&crate::WidgetVisualHandle>,
+    ) -> crate::VisualReplace {
+        let _ = (world, id);
+        match next.and_then(|next| next.downcast_ref::<Self>()) {
+            Some(next) => crate::VisualReplace {
+                subtree_state: self.busy != next.busy || self.danger != next.danger,
+                ..crate::VisualReplace::NONE
+            },
+            None => crate::VisualReplace {
+                overlay_mount: true,
+                ..crate::VisualReplace::NONE
+            },
+        }
+    }
+
+    fn introduced(
+        &self,
+        world: &mut crate::UiWorld,
+        id: crate::StableNodeId,
+    ) -> crate::VisualReplace {
+        let _ = (world, id);
+        crate::VisualReplace {
+            overlay_mount: true,
+            ..crate::VisualReplace::NONE
+        }
+    }
+
+    fn retained_text(&self) -> crate::RetainedText {
+        crate::RetainedText::Modal
+    }
+
     fn as_any(&self) -> &dyn std::any::Any {
         self
     }

@@ -3066,6 +3066,16 @@ impl UiWorld {
 impl UiWorld {
     /// 宿主重喂折叠区间后对账折叠态（`offered` 为 `None` 表示宿主不再
     /// 喂入折叠，整个视图状态随之移除）。
+    /// Reconcile the folds a field's visual offers, read from the visual
+    /// the node holds now.
+    pub(crate) fn reconcile_text_folds_from_visual(&mut self, id: StableNodeId) {
+        let offered = self
+            .widget_visual_as::<crate::TextInputVisual>(id)
+            .filter(|visual| !visual.folds.is_empty())
+            .map(|visual| Arc::clone(&visual.folds));
+        self.reconcile_text_fold_offered(id, offered);
+    }
+
     pub(in crate::world) fn reconcile_text_fold_offered(
         &mut self,
         id: StableNodeId,

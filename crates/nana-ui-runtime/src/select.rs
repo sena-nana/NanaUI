@@ -723,6 +723,54 @@ impl SelectVisual {
 }
 
 impl crate::WidgetVisual for SelectVisual {
+    fn replaced_by(
+        &self,
+        world: &mut crate::UiWorld,
+        id: crate::StableNodeId,
+        next: Option<&crate::WidgetVisualHandle>,
+    ) -> crate::VisualReplace {
+        let _ = (world, id);
+        let next = next.and_then(|next| next.downcast_ref::<Self>());
+        // The open menu is a list box of virtual options: they follow its
+        // rows, its highlight, and where it is placed and scrolled.
+        let accessibility_subtree = next.is_none_or(|next| {
+            self.opened != next.opened
+                || (next.opened
+                    && (self.options != next.options
+                        || self.highlighted != next.highlighted
+                        || self.menu_scroll.offset != next.menu_scroll.offset
+                        || self.menu_room != next.menu_room
+                        || self.size != next.size
+                        || self.fit_options != next.fit_options))
+        });
+        crate::VisualReplace {
+            accessibility_subtree,
+            input: self.menu_hit_shape() != next.and_then(Self::menu_hit_shape),
+            text_content: match next {
+                Some(next) => self.fitted_options_changed(next),
+                None => self.fit_options,
+            },
+            overlay_mount: next.is_some_and(|next| {
+                self.opened && next.opened && self.overlay_mount != next.overlay_mount
+            }),
+            ..crate::VisualReplace::NONE
+        }
+    }
+
+    fn introduced(
+        &self,
+        world: &mut crate::UiWorld,
+        id: crate::StableNodeId,
+    ) -> crate::VisualReplace {
+        let _ = (world, id);
+        crate::VisualReplace {
+            accessibility_subtree: true,
+            input: self.menu_hit_shape().is_some(),
+            text_content: self.fit_options,
+            ..crate::VisualReplace::NONE
+        }
+    }
+
     fn as_any(&self) -> &dyn std::any::Any {
         self
     }

@@ -448,6 +448,27 @@ impl ScrollbarVisual {
 }
 
 impl crate::WidgetVisual for ScrollbarVisual {
+    fn replaced_by(
+        &self,
+        world: &mut crate::UiWorld,
+        id: crate::StableNodeId,
+        next: Option<&crate::WidgetVisualHandle>,
+    ) -> crate::VisualReplace {
+        if let Some(next) = next.and_then(|next| next.downcast_ref::<Self>()) {
+            world.sync_scrollbar_motion(id, Some(self.targets()), next);
+        }
+        crate::VisualReplace::NONE
+    }
+
+    fn introduced(
+        &self,
+        world: &mut crate::UiWorld,
+        id: crate::StableNodeId,
+    ) -> crate::VisualReplace {
+        world.sync_scrollbar_motion(id, None, self);
+        crate::VisualReplace::NONE
+    }
+
     fn as_any(&self) -> &dyn std::any::Any {
         self
     }

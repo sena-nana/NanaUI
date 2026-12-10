@@ -84,26 +84,6 @@ impl UiWorld {
     }
 }
 
-pub(super) fn markdown_blocks_changed(
-    previous: Option<&crate::WidgetVisualHandle>,
-    next: Option<&crate::WidgetVisualHandle>,
-) -> bool {
-    #[cfg(feature = "rich-text")]
-    {
-        let blocks = |visual: Option<&crate::WidgetVisualHandle>| {
-            visual
-                .and_then(|v| v.downcast_ref::<crate::NativeMarkdownVisual>())
-                .map(|v| Arc::clone(&v.blocks))
-        };
-        blocks(previous) != blocks(next)
-    }
-    #[cfg(not(feature = "rich-text"))]
-    {
-        let _ = (previous, next);
-        false
-    }
-}
-
 impl UiWorld {
     /// A node's style moves: its authored style to `authored`, a style write,
     /// or -- with `None` -- only what resolves from it, its responsive variant

@@ -565,6 +565,36 @@ pub struct TreeViewVisual {
 }
 
 impl WidgetVisual for TreeViewVisual {
+    fn replaced_by(
+        &self,
+        world: &mut crate::UiWorld,
+        id: crate::StableNodeId,
+        next: Option<&crate::WidgetVisualHandle>,
+    ) -> crate::VisualReplace {
+        let _ = (world, id);
+        // Rows and their toggles are virtual accessibility children: they
+        // follow the visible rows, the active row and the column labels.
+        let changed = next
+            .and_then(|next| next.downcast_ref::<Self>())
+            .is_none_or(|next| {
+                self.rows != next.rows
+                    || self.active != next.active
+                    || self.column_labels != next.column_labels
+            });
+        crate::VisualReplace {
+            accessibility: changed,
+            ..crate::VisualReplace::NONE
+        }
+    }
+
+    fn introduced(&self, world: &mut crate::UiWorld, id: crate::StableNodeId) -> crate::VisualReplace {
+        let _ = (world, id);
+        crate::VisualReplace {
+            accessibility: true,
+            ..crate::VisualReplace::NONE
+        }
+    }
+
     fn as_any(&self) -> &dyn std::any::Any {
         self
     }

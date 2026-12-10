@@ -480,7 +480,7 @@ impl UiWorld {
 }
 
 impl UiWorld {
-    pub(super) fn start_component_track(
+    pub(crate) fn start_component_track(
         &mut self,
         target: StableNodeId,
         kind: u64,

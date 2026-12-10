@@ -289,6 +289,33 @@ impl NativeMarkdownVisual {
 }
 
 impl WidgetVisual for NativeMarkdownVisual {
+    fn replaced_by(
+        &self,
+        world: &mut crate::UiWorld,
+        id: crate::StableNodeId,
+        next: Option<&crate::WidgetVisualHandle>,
+    ) -> crate::VisualReplace {
+        let _ = (world, id);
+        crate::VisualReplace {
+            remeasure: next
+                .and_then(|next| next.downcast_ref::<Self>())
+                .is_none_or(|next| self.blocks != next.blocks),
+            ..crate::VisualReplace::NONE
+        }
+    }
+
+    fn introduced(
+        &self,
+        world: &mut crate::UiWorld,
+        id: crate::StableNodeId,
+    ) -> crate::VisualReplace {
+        let _ = (world, id);
+        crate::VisualReplace {
+            remeasure: true,
+            ..crate::VisualReplace::NONE
+        }
+    }
+
     fn as_any(&self) -> &dyn std::any::Any {
         self
     }

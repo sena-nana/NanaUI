@@ -15,7 +15,7 @@ fn preview_drag(visual: Option<&ReorderListVisual>) -> Option<&ReorderDragVisual
 /// Whether going from `previous` to `next` changes what a list paints. In an
 /// `Auto` preview drag the list draws no drag marks; in `LiveGap` mode it only
 /// repaints when the resolved dashed slot or highlighted parent changes.
-pub(super) fn reorder_list_paints_same(
+pub(crate) fn reorder_list_paints_same(
     world: &UiWorld,
     id: StableNodeId,
     previous: Option<&ReorderListVisual>,
@@ -76,7 +76,7 @@ impl UiWorld {
 
     /// Start, move or end list `id`'s drag tracks as its visual goes from
     /// `previous` to `next`. Called before the new visual is stored.
-    pub(super) fn sync_reorder_list_motion(
+    pub(crate) fn sync_reorder_list_motion(
         &mut self,
         id: StableNodeId,
         previous: Option<&ReorderListVisual>,

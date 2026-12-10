@@ -1015,6 +1015,39 @@ impl crate::TextInputVisual {
 }
 
 impl crate::WidgetVisual for crate::TextInputVisual {
+    fn replaced_by(
+        &self,
+        world: &mut crate::UiWorld,
+        id: crate::StableNodeId,
+        next: Option<&crate::WidgetVisualHandle>,
+    ) -> crate::VisualReplace {
+        let _ = (world, id);
+        let folds_changed = next
+            .and_then(|next| next.downcast_ref::<Self>())
+            .is_none_or(|next| self.folds != next.folds);
+        crate::VisualReplace {
+            after: folds_changed.then_some(crate::UiWorld::reconcile_text_folds_from_visual),
+            ..crate::VisualReplace::NONE
+        }
+    }
+
+    fn introduced(
+        &self,
+        world: &mut crate::UiWorld,
+        id: crate::StableNodeId,
+    ) -> crate::VisualReplace {
+        let _ = (world, id);
+        crate::VisualReplace {
+            after: (!self.folds.is_empty())
+                .then_some(crate::UiWorld::reconcile_text_folds_from_visual),
+            ..crate::VisualReplace::NONE
+        }
+    }
+
+    fn retained_text(&self) -> crate::RetainedText {
+        crate::RetainedText::TextInput
+    }
+
     fn as_any(&self) -> &dyn std::any::Any {
         self
     }
