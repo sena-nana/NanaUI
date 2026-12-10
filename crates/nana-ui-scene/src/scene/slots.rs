@@ -20,23 +20,14 @@ pub(super) fn collection_slot(namespace: u32, index: usize) -> u64 {
 /// `::selection` fills share the custom-render slot's paint layer so they stay
 /// behind the glyphs, but live in their own namespace so the two cannot
 /// overwrite each other's key.
-pub(super) const DOCUMENT_TEXT_SELECTION: u32 = 6;
-
-pub(super) const TEXT_LINE_LABELS: u32 = 1;
-
-pub(super) const TEXT_DIAGNOSTIC_MARKERS: u32 = 2;
-
-pub(super) const TEXT_DIAGNOSTIC_LABELS: u32 = 3;
-
-pub(super) const TEXT_ATOM_ICONS: u32 = 4;
-
-pub(super) const TEXT_ATOM_LABELS: u32 = 5;
+pub(super) const DOCUMENT_TEXT_SELECTION: u32 =
+    nana_ui_runtime::scene_contract::DOCUMENT_TEXT_SELECTION_NS;
 
 /// Inline objects of a rich text node, one slot per object in text order.
-pub(super) const TEXT_INLINE_OBJECTS: u32 = 7;
+pub(super) const TEXT_INLINE_OBJECTS: u32 = nana_ui_runtime::scene_contract::TEXT_INLINE_OBJECTS_NS;
 
 /// A rich text editor's caret, over its glyphs.
-pub(super) const TEXT_EDITOR_CARET: u32 = 8;
+pub(super) const TEXT_EDITOR_CARET: u32 = nana_ui_runtime::scene_contract::TEXT_EDITOR_CARET_NS;
 
 /// Rich text span backgrounds share the document selection's paint layer
 /// below every selection: one batch per span, indices up to the document

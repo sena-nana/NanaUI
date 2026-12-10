@@ -247,6 +247,42 @@ pub const TEXT_DIAGNOSTIC_MARKERS_NS: u32 = 2;
 pub const TEXT_DIAGNOSTIC_LABELS_NS: u32 = 3;
 pub const TEXT_ATOM_ICONS_NS: u32 = 4;
 pub const TEXT_ATOM_LABELS_NS: u32 = 5;
+/// `::selection` fills of document text: behind the glyphs, in a namespace
+/// of their own so they cannot overwrite the node's other keys.
+pub const DOCUMENT_TEXT_SELECTION_NS: u32 = 6;
+/// Inline objects of a rich text node, one slot per object in text order.
+pub const TEXT_INLINE_OBJECTS_NS: u32 = 7;
+/// A rich text editor's caret, over its glyphs.
+pub const TEXT_EDITOR_CARET_NS: u32 = 8;
+
+/// The slot namespaces that paint at a fixed layer of their node instead of
+/// at their own slot number, and that layer. The one table for it: a new
+/// namespace that must sort among a node's fixed slots is added here.
+pub const SLOT_NAMESPACE_LAYERS: [(u32, u64); 6] = [
+    // Behind the glyphs (layer 2), above a custom-rendered backdrop (layer
+    // 1, which the much larger slot breaks the tie with).
+    (DOCUMENT_TEXT_SELECTION_NS, 1),
+    (TEXT_DIAGNOSTIC_MARKERS_NS, 20),
+    (TEXT_ATOM_ICONS_NS, 27),
+    (TEXT_ATOM_LABELS_NS, 32),
+    (TEXT_LINE_LABELS_NS, 40),
+    (TEXT_DIAGNOSTIC_LABELS_NS, 58),
+];
+
+/// The layer of its node a primitive in `slot` paints at: a fixed slot is
+/// its own layer, a vector layer namespace carries its layer, and the
+/// namespaces in [`SLOT_NAMESPACE_LAYERS`] sit where the table says.
+pub fn slot_paint_layer(slot: u64) -> u64 {
+    let namespace = slot >> 32;
+    let vector = u64::from(WIDGET_VECTOR_LAYER_BASE);
+    if (vector..=vector | 0xFF).contains(&namespace) {
+        return namespace & 0xFF;
+    }
+    SLOT_NAMESPACE_LAYERS
+        .iter()
+        .find(|(candidate, _)| u64::from(*candidate) == namespace)
+        .map_or(slot, |(_, layer)| *layer)
+}
 
 /// Namespace base (`0xFFFF_FE00 | slot`) allowing a [`WidgetPaintOp::Vector`] in
 /// slot `1..=255` to sort at its own fixed component slot layer.

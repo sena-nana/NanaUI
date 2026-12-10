@@ -611,19 +611,20 @@ pub mod scene_contract {
     pub use crate::rich_text_editor::caret_box as rich_editor_caret_box;
     pub use crate::widget_visual::{
         CHART_RENDERER, CONTEXT_MENU_HINTS, CONTEXT_MENU_IMAGE_BACKDROPS, CONTEXT_MENU_IMAGES,
-        CustomGpuPayload, EDITOR_COMPLETION_PANEL_SLOT, EDITOR_HOVER_PANEL_SLOT,
-        EDITOR_SIGNATURE_PANEL_SLOT, MODAL_SCRIM_SLOT, RetainedText, SCROLLBAR_CHROME_SLOT_BASE,
-        SELECT_MENU_BACKGROUNDS, SELECT_MENU_HINTS, SELECT_MENU_IMAGE_BACKDROPS,
-        SELECT_MENU_IMAGES, SELECT_MENU_LABELS, SELECT_MENU_MARKS, SELECT_MENU_SCROLLBAR,
-        SELECT_MENU_SURFACE_SLOT, TEXT_ATOM_ICONS_NS, TEXT_ATOM_LABELS_NS,
-        TEXT_DIAGNOSTIC_LABELS_NS, TEXT_DIAGNOSTIC_MARKERS_NS, TEXT_LINE_LABELS_NS,
+        CustomGpuPayload, DOCUMENT_TEXT_SELECTION_NS, EDITOR_COMPLETION_PANEL_SLOT,
+        EDITOR_HOVER_PANEL_SLOT, EDITOR_SIGNATURE_PANEL_SLOT, MODAL_SCRIM_SLOT, RetainedText,
+        SCROLLBAR_CHROME_SLOT_BASE, SELECT_MENU_BACKGROUNDS, SELECT_MENU_HINTS,
+        SELECT_MENU_IMAGE_BACKDROPS, SELECT_MENU_IMAGES, SELECT_MENU_LABELS, SELECT_MENU_MARKS,
+        SELECT_MENU_SCROLLBAR, SELECT_MENU_SURFACE_SLOT, SLOT_NAMESPACE_LAYERS, TEXT_ATOM_ICONS_NS,
+        TEXT_ATOM_LABELS_NS, TEXT_DIAGNOSTIC_LABELS_NS, TEXT_DIAGNOSTIC_MARKERS_NS,
+        TEXT_EDITOR_CARET_NS, TEXT_INLINE_OBJECTS_NS, TEXT_LINE_LABELS_NS,
         TRIGGERED_OVERLAY_SURFACE_SLOT, VisualReplace, WIDGET_VECTOR_LAYER_BASE, WidgetBatchColors,
         WidgetChildTextSuppression, WidgetFloatingOverlay, WidgetFloatingOverlayKind, WidgetGlyph,
         WidgetIcon, WidgetImage, WidgetModalFrame, WidgetPaintCtx, WidgetPaintOp,
         WidgetPaintOutput, WidgetQuad, WidgetQuadBatch, WidgetRetainedText, WidgetRootSurface,
         WidgetStroke, WidgetTaggedOp, WidgetText, WidgetVisual, WidgetVisualContent,
         WidgetVisualHandle, is_floating_overlay_slot, is_select_menu_slot, scrollbar_chrome_slot,
-        widget_collection_slot,
+        slot_paint_layer, widget_collection_slot,
     };
     pub use crate::world::inline_content::text_layout_origin;
 }

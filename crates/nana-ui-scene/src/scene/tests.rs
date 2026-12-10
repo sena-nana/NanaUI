@@ -3133,7 +3133,13 @@ fn text_input_editor_markers_and_line_labels_paint() {
             })
             .expect("marker quad")
     };
-    let error_quad = marker(collection_slot(TEXT_DIAGNOSTIC_MARKERS, 0), 12.0);
+    let error_quad = marker(
+        collection_slot(
+            nana_ui_runtime::scene_contract::TEXT_DIAGNOSTIC_MARKERS_NS,
+            0,
+        ),
+        12.0,
+    );
     let ScenePrimitiveKind::Quad { background, .. } = &error_quad.kind else {
         panic!("expected quad");
     };
@@ -3141,7 +3147,13 @@ fn text_input_editor_markers_and_line_labels_paint() {
         *background,
         Some(nana_ui_core::PaintColor::srgb([0.9, 0.1, 0.1, 1.0]))
     );
-    let warning_quad = marker(collection_slot(TEXT_DIAGNOSTIC_MARKERS, 1), 30.0);
+    let warning_quad = marker(
+        collection_slot(
+            nana_ui_runtime::scene_contract::TEXT_DIAGNOSTIC_MARKERS_NS,
+            1,
+        ),
+        30.0,
+    );
     let ScenePrimitiveKind::Quad { background, .. } = &warning_quad.kind else {
         panic!("expected quad");
     };
@@ -3153,7 +3165,7 @@ fn text_input_editor_markers_and_line_labels_paint() {
     let label = scene
             .primitives()
             .find(|primitive| {
-                primitive.id.slot == collection_slot(TEXT_LINE_LABELS, 1)
+                primitive.id.slot == collection_slot(nana_ui_runtime::scene_contract::TEXT_LINE_LABELS_NS, 1)
                     && matches!(&primitive.kind, ScenePrimitiveKind::Text { content, .. } if content == "2")
             })
             .expect("line label");
@@ -3289,7 +3301,10 @@ fn text_input_match_markers_paint_as_batches_and_current_match_emphasizes() {
     let diagnostic = scene
         .primitive(PrimitiveId {
             node: id(1),
-            slot: collection_slot(TEXT_DIAGNOSTIC_MARKERS, 0),
+            slot: collection_slot(
+                nana_ui_runtime::scene_contract::TEXT_DIAGNOSTIC_MARKERS_NS,
+                0,
+            ),
         })
         .expect("diagnostic quad");
     let ScenePrimitiveKind::Quad { background, .. } = &diagnostic.kind else {
@@ -4035,7 +4050,11 @@ fn text_input_git_gutter_renders_kind_batches_and_coexists_with_gutter_slots() {
 
     // 与行号（slot 40+）、折叠箭头（slot 14/15）共存，slot 互不冲突。
     assert!(
-        batch(collection_slot(TEXT_LINE_LABELS, 0)).is_some(),
+        batch(collection_slot(
+            nana_ui_runtime::scene_contract::TEXT_LINE_LABELS_NS,
+            0
+        ))
+        .is_some(),
         "line number label"
     );
     assert!(batch(14).is_some(), "collapsed fold gutter");
@@ -10550,7 +10569,11 @@ fn text_input_main_text_region_keeps_display_space_spans_but_labels_do_not() {
     );
     // 行号标签区域（slot 40）：内容 "1" 与 span 空间不一致，不带 span。
     assert!(
-        spans_of(collection_slot(TEXT_LINE_LABELS, 0)).is_empty(),
+        spans_of(collection_slot(
+            nana_ui_runtime::scene_contract::TEXT_LINE_LABELS_NS,
+            0
+        ))
+        .is_empty(),
         "标签区域不承载编辑器显示空间 span"
     );
 }

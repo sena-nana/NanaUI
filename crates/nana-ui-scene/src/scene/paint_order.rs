@@ -204,24 +204,7 @@ pub(super) fn has_custom_paint(nodes: &SceneNodes, node: StableNodeId) -> bool {
 }
 
 pub(super) fn primitive_paint_layer(slot: u64) -> u64 {
-    match slot >> 32 {
-        // Behind the glyphs (layer 2), above a custom-rendered backdrop
-        // (layer 1, broken by the much larger slot).
-        namespace if namespace == u64::from(DOCUMENT_TEXT_SELECTION) => 1,
-        namespace if namespace == u64::from(TEXT_LINE_LABELS) => 40,
-        namespace if namespace == u64::from(TEXT_DIAGNOSTIC_MARKERS) => 20,
-        namespace if namespace == u64::from(TEXT_DIAGNOSTIC_LABELS) => 58,
-        namespace if namespace == u64::from(TEXT_ATOM_ICONS) => 27,
-        namespace if namespace == u64::from(TEXT_ATOM_LABELS) => 32,
-        namespace
-            if (u64::from(nana_ui_runtime::scene_contract::WIDGET_VECTOR_LAYER_BASE)
-                ..=u64::from(nana_ui_runtime::scene_contract::WIDGET_VECTOR_LAYER_BASE | 0xFF))
-                .contains(&namespace) =>
-        {
-            namespace & 0xFF
-        }
-        _ => slot,
-    }
+    nana_ui_runtime::scene_contract::slot_paint_layer(slot)
 }
 
 pub(super) fn order_key(
