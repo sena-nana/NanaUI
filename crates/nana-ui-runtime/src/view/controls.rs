@@ -857,6 +857,13 @@ macro_rules! controls {
     (@differs set $target:ident, $value:ident, $field:ident) => {
         $target.$field != *$value
     };
+    // The control's accessible name: written like any other field.
+    (@write name $target:ident, $value:ident, $field:ident) => {
+        $target.$field = $value
+    };
+    (@differs name $target:ident, $value:ident, $field:ident) => {
+        $target.$field != *$value
+    };
     // Only a different value replaces the text, so echoing an edit back
     // through its signal leaves the caret and selection alone.
     (@write text_state $target:ident, $value:ident, $field:ident) => {
@@ -2264,6 +2271,7 @@ pub(crate) fn inspect_control(
         )*};
         (@read inline $control:ident, $field:ident) => { &$control.content };
         (@read set $control:ident, $field:ident) => { &$control.$field };
+        (@read name $control:ident, $field:ident) => { &$control.$field };
         (@read text_state $control:ident, $field:ident) => { &$control.state.value };
         (@read assign $control:ident, $field:ident) => { $control.$field() };
         (@read clamp $control:ident, $field:ident) => { &$control.$field };

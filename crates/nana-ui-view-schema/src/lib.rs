@@ -23,6 +23,8 @@
 //! `write` says how a value lands in the component:
 //!
 //! - `set`: the field of that name;
+//! - `name`: the field of that name, which is also the control's accessible
+//!   name and its only one: a template that leaves it out is warned;
 //! - `text_state`: the edited text, replaced only when it differs, so an
 //!   edit echoed back keeps the caret;
 //! - `assign`: a number field's value through `assign`; a new value puts the
@@ -91,7 +93,7 @@ macro_rules! for_each_control {
                 value: f64 = clamp,
                 indicator: Option<f64> = set,
                 ticks: Arc<[RangeTick]> = set,
-                label: Option<Arc<str>> = set,
+                label: Option<Arc<str>> = name,
                 show_label: bool = set,
                 accessible_name: Option<Arc<str>> = set,
                 accessible_description: Option<Arc<str>> = set,
@@ -129,7 +131,7 @@ macro_rules! for_each_control {
             TextInput => text_input() for TextInput {
                 value: String = text_state,
                 character_counter: Option<usize> = set,
-                label: Option<Arc<str>> = set,
+                label: Option<Arc<str>> = name,
                 accessible_description: Option<Arc<str>> = set,
                 placeholder: Arc<str> = set,
                 disabled: bool = set,
@@ -141,7 +143,7 @@ macro_rules! for_each_control {
             model value: String => TextChanged |event| event.value.to_string();
             TextArea => text_area() for TextArea {
                 value: String = text_state,
-                label: Option<Arc<str>> = set,
+                label: Option<Arc<str>> = name,
                 accessible_description: Option<Arc<str>> = set,
                 placeholder: Arc<str> = set,
                 disabled: bool = set,
@@ -153,7 +155,7 @@ macro_rules! for_each_control {
             model value: String => TextChanged |event| event.value.to_string();
             NumberInput => number_input() for NumberInput {
                 value: f64 = assign,
-                label: Option<Arc<str>> = set,
+                label: Option<Arc<str>> = name,
                 placeholder: Arc<str> = set,
                 unit: Option<Arc<str>> = set,
                 disabled: bool = set,
@@ -191,7 +193,7 @@ macro_rules! for_each_control {
             on { on_activate: Activate };
             Progress => progress(max: f64) for Progress {
                 value: f64 = set,
-                label: Option<Arc<str>> = set,
+                label: Option<Arc<str>> = name,
                 indeterminate: bool = set,
                 thickness: Option<f32> = set,
                 track: Option<SemanticColorRole> = set,

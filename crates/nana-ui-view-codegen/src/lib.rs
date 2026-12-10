@@ -30,6 +30,9 @@ pub struct Control {
     pub events: &'static [(&'static str, bool)],
     /// The field `v-model` binds, when the control has one.
     pub model: Option<&'static str>,
+    /// The field that is the control's accessible name, when it has no
+    /// other text to fall back on (the schema's `name` write).
+    pub named_by: Option<&'static str>,
 }
 
 impl Control {
@@ -72,8 +75,18 @@ macro_rules! table {
             fields: &[$((stringify!($field), stringify!($ty))),*],
             events: &[$($((stringify!($on), false)),*)? $($((stringify!($with), true)),*)?],
             model: table!(@model $($model)?),
+            named_by: {
+                #[allow(unused_mut)]
+                let mut named_by = None;
+                $(if table!(@names $write) {
+                    named_by = Some(stringify!($field));
+                })*
+                named_by
+            },
         }),*];
     };
+    (@names name) => { true };
+    (@names $other:ident) => { false };
     (@model) => { None };
     (@model $model:ident) => { Some(stringify!($model)) };
 }
@@ -340,10 +353,6 @@ pub fn expand_checked_at(
 /// Theme roles every element may bind (`El::foreground` and the rest):
 /// colours a stylesheet cannot give, since it is compiled for one theme.
 pub const STYLE_ROLES: &[&str] = &["foreground", "background", "border", "radius"];
-
-/// Controls whose accessible name is their `label` field and that have no
-/// other text to fall back on.
-const NAMED_BY_LABEL: &[&str] = &["TextInput", "TextArea", "NumberInput", "Slider", "Progress"];
 
 /// One template node.
 pub enum Node {
@@ -1913,14 +1922,14 @@ impl Gen<'_> {
             Some(format!(
                 "`<{tag}>` has no text: a screen reader cannot name it; give it a label"
             ))
-        } else if NAMED_BY_LABEL.contains(&tag)
+        } else if let Some(field) = control.named_by
             && !element
                 .attrs
                 .iter()
-                .any(|attr| matches!(&attr.name, AttrName::Plain(name) if name == "label"))
+                .any(|attr| matches!(&attr.name, AttrName::Plain(name) if name == field))
         {
             Some(format!(
-                "`<{tag}>` has no `label`: a screen reader cannot say what it is for"
+                "`<{tag}>` has no `{field}`: a screen reader cannot say what it is for"
             ))
         } else {
             None
@@ -2080,6 +2089,26 @@ mod tests {
         assert_eq!(field("RangeSpan"), Some("span"));
         assert_eq!(field("Curve"), Some("values"));
         assert_eq!(field("Button"), None);
+    }
+
+    /// Which controls are named only by a field is the schema's to say: the
+    /// missing-name warning follows its `name` write, not a list kept here.
+    #[test]
+    fn a_control_named_only_by_a_field_is_the_one_its_schema_declares() {
+        let named: Vec<_> = CONTROLS
+            .iter()
+            .filter_map(|control| control.named_by.map(|field| (control.tag, field)))
+            .collect();
+        assert_eq!(
+            named,
+            [
+                ("Slider", "label"),
+                ("TextInput", "label"),
+                ("TextArea", "label"),
+                ("NumberInput", "label"),
+                ("Progress", "label"),
+            ]
+        );
     }
 
     /// `<T>`'s `id` and arguments are its message; what any element takes
