@@ -189,7 +189,21 @@ pub(crate) const MODAL_OVERLAY_BEHAVIOR: crate::framework::OverlayBehavior =
         note_tooltip: None,
         open_hover_card: None,
         close_hover_card: None,
+        modal: None,
     };
+
+/// The overlay behaviour of a modal surface with slots: a dialog, a
+/// confirmation, a drawer.
+pub(crate) struct ModalOverlay<T>(std::marker::PhantomData<T>);
+
+impl<T: crate::ModalSurface> ModalOverlay<T> {
+    const OPS: crate::framework::ModalOps = crate::framework::ModalOps::surface::<T>();
+    pub(crate) const BEHAVIOR: crate::framework::OverlayBehavior =
+        crate::framework::OverlayBehavior {
+            modal: Some(&Self::OPS),
+            ..MODAL_OVERLAY_BEHAVIOR
+        };
+}
 
 impl ComponentView for Dialog {
     const TYPE_ID: Option<&'static str> = Some(crate::component_descriptors::DIALOG.type_id);
@@ -197,7 +211,7 @@ impl ComponentView for Dialog {
     const BEHAVIOR: crate::TypeBehavior<Self> = crate::TypeBehavior {
         slot_assembler: Some(crate::AppContext::assemble_modal_slots::<Self>),
         lifecycle: Some(crate::AppContext::sync_modal_open::<Self>),
-        overlay: Some(&MODAL_OVERLAY_BEHAVIOR),
+        overlay: Some(&ModalOverlay::<Self>::BEHAVIOR),
         ..crate::TypeBehavior::NONE
     };
 
@@ -236,6 +250,12 @@ impl ComponentView for Dialog {
 impl crate::ModalSurface for Dialog {
     fn slots(&self) -> &crate::ModalSlots {
         &self.slots
+    }
+    fn modal_behavior(&self) -> crate::ModalBehavior {
+        crate::ModalBehavior {
+            close_policy: self.close_policy,
+            initial_focus: self.initial_focus,
+        }
     }
     fn slots_mut(&mut self) -> &mut crate::ModalSlots {
         &mut self.slots

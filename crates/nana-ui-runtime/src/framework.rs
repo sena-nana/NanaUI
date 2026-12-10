@@ -25,10 +25,10 @@ mod roving_focus;
 #[allow(unused_imports)]
 pub(crate) use hooks::{
     A11yBehavior, ActiveDragOps, Capabilities, ChoiceKeyHooks, CurveCapabilities, DockCapabilities,
-    FocusBehavior, HostSurfaceCapabilities, ListCapabilities, MenuBarCapabilities, OverlayBehavior,
-    PointerOps, PopoverCapabilities, Press, PressOutcome, RangeSpanCapabilities,
-    ReorderListCapabilities, ResizeHandleOps, RichEditorCapabilities, ScrollbarCapabilities,
-    TableCapabilities, TerminalCapabilities, TreeCapabilities,
+    FocusBehavior, HostSurfaceCapabilities, ListCapabilities, MenuBarCapabilities, ModalAction,
+    ModalOps, OverlayBehavior, PointerOps, PopoverCapabilities, Press, PressOutcome,
+    RangeSpanCapabilities, ReorderListCapabilities, ResizeHandleOps, RichEditorCapabilities,
+    ScrollbarCapabilities, TableCapabilities, TerminalCapabilities, TreeCapabilities,
 };
 pub use hooks::{NodePointer, NodePointerHooks, NodeWheel, TypeBehavior};
 pub(crate) use lifecycle::{TOOLTIP_ANCHOR_TAG, lifecycle_hooks};
@@ -3684,12 +3684,13 @@ impl AppContext {
     /// Activate a retained component selected by hit testing without exposing
     /// its concrete Rust type to a platform adapter.
     pub fn activate_node(&mut self, id: StableNodeId) -> Result<bool, FrameworkError> {
-        if let Some((root, close_action, busy, _)) = self.modal_action_context(id) {
-            if busy {
+        if let Some(modal) = self.modal_action_context(id) {
+            if modal.busy {
                 return Ok(false);
             }
-            if close_action == Some(id) {
-                return self.close_gesture(root, nana_ui_core::DialogCloseTrigger::CloseButton);
+            if modal.close_action == Some(id) {
+                return self
+                    .close_gesture(modal.root, nana_ui_core::DialogCloseTrigger::CloseButton);
             }
         }
         let handler = self
@@ -4308,14 +4309,15 @@ impl AppContext {
         entity: Entity<C>,
         disabled: impl FnOnce(&C) -> bool,
     ) -> Result<bool, FrameworkError> {
-        if let Some((root, close_action, busy, intent)) = self.modal_action_context(entity.id) {
-            if busy {
+        if let Some(modal) = self.modal_action_context(entity.id) {
+            let root = modal.root;
+            if modal.busy {
                 return Ok(false);
             }
-            if close_action == Some(entity.id) {
+            if modal.close_action == Some(entity.id) {
                 return self.close_gesture(root, nana_ui_core::DialogCloseTrigger::CloseButton);
             }
-            if let Some(intent) = intent {
+            if let Some(intent) = modal.intent {
                 if let Some(announce) = self
                     .behavior(root)
                     .and_then(|b| b.overlay)

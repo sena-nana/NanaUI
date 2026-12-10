@@ -1157,14 +1157,7 @@ impl ComponentView for IconButton {
         activation: Some(crate::AppContext::activate_icon_button),
         overlay: Some(&crate::framework::OverlayBehavior {
             note_tooltip: Some(AppContext::note_icon_button_tooltip),
-            note_modal_open: None,
-            sync_modal_open: None,
-            announce_close_request: None,
-            announce_confirm_intent: None,
-            note_anchored_menu_dismissed: None,
-            dismiss_context_menu: None,
-            open_hover_card: None,
-            close_hover_card: None,
+            ..crate::framework::OverlayBehavior::EMPTY
         }),
         ..crate::TypeBehavior::NONE
     };

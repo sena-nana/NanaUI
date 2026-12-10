@@ -216,6 +216,13 @@ impl CommandPalette {
     }
 }
 
+/// Escape, a press outside: anything closes the palette.
+static COMMAND_PALETTE_OVERLAY: crate::framework::OverlayBehavior =
+    crate::framework::OverlayBehavior {
+        modal: Some(&crate::framework::ModalOps::bare(|_, _, _| true)),
+        ..crate::framework::OverlayBehavior::EMPTY
+    };
+
 impl ComponentView for CommandPalette {
     const TYPE_ID: Option<&'static str> =
         Some(crate::component_descriptors::COMMAND_PALETTE.type_id);
@@ -229,6 +236,7 @@ impl ComponentView for CommandPalette {
             },
         ),
         editable: Some(&crate::framework::Editable::<Self>::HOOKS),
+        overlay: Some(&COMMAND_PALETTE_OVERLAY),
         ..crate::TypeBehavior::NONE
     };
 

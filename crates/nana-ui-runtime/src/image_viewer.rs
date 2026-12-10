@@ -777,6 +777,16 @@ static IMAGE_VIEWER_POINTER_OPS: crate::framework::PointerOps = crate::framework
     ..crate::framework::PointerOps::EMPTY
 };
 
+/// A viewer opened over the page closes on Escape only: a press outside
+/// the image is a press on the viewer.
+static IMAGE_VIEWER_OVERLAY: crate::framework::OverlayBehavior =
+    crate::framework::OverlayBehavior {
+        modal: Some(&crate::framework::ModalOps::bare(|_, _, trigger| {
+            matches!(trigger, nana_ui_core::DialogCloseTrigger::Escape)
+        })),
+        ..crate::framework::OverlayBehavior::EMPTY
+    };
+
 impl ComponentView for ImageViewer {
     const TYPE_ID: Option<&'static str> = Some(crate::component_descriptors::IMAGE_VIEWER.type_id);
 
@@ -788,6 +798,7 @@ impl ComponentView for ImageViewer {
         }),
         assembler: Some(AppContext::assemble_image_viewer),
         pointer_ops: Some(&IMAGE_VIEWER_POINTER_OPS),
+        overlay: Some(&IMAGE_VIEWER_OVERLAY),
         ..crate::TypeBehavior::NONE
     };
 

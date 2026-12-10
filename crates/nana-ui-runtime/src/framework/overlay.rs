@@ -6,9 +6,11 @@ use nana_ui_core::DialogCloseTrigger;
 
 use super::{AppContext, Entity, FrameworkError};
 use crate::{
-    CommandPalette, ComponentView, ConfirmDialog, Dialog, DocumentId, Drawer, IconButton,
-    ModalInitialFocus, ModalSurface, MutationQueue, RangeField, ScrollOffset, StableNodeId,
+    ComponentView, DocumentId, IconButton, ModalInitialFocus, MutationQueue, RangeField,
+    ScrollOffset, StableNodeId,
 };
+#[cfg(test)]
+use crate::{ConfirmDialog, Dialog, Drawer};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RuntimeOverlayKind {
@@ -654,73 +656,26 @@ impl AppContext {
         overlay_kind_for_role(self.world.accessibility(id)?.role)
     }
 
-    pub(super) fn dialog_allows(&self, root: StableNodeId, trigger: DialogCloseTrigger) -> bool {
-        let Some(view) = self.store.views.get(&root) else {
-            return false;
-        };
-        #[cfg(feature = "image-viewer")]
-        if view.downcast_ref::<crate::ImageViewer>().is_some() {
-            return matches!(trigger, DialogCloseTrigger::Escape);
-        }
-        view.downcast_ref::<Dialog>()
-            .is_some_and(|dialog| dialog.close_policy.allows(trigger))
-            || view.downcast_ref::<ConfirmDialog>().is_some_and(|dialog| {
-                !dialog.busy && dialog.behavior().close_policy.allows(trigger)
-            })
-            || view
-                .downcast_ref::<Drawer>()
-                .is_some_and(|drawer| drawer.behavior().close_policy.allows(trigger))
-            || view.downcast_ref::<CommandPalette>().is_some()
+    fn modal_ops(&self, root: StableNodeId) -> Option<&'static crate::framework::ModalOps> {
+        self.behavior(root)?.overlay?.modal
     }
 
+    pub(super) fn dialog_allows(&self, root: StableNodeId, trigger: DialogCloseTrigger) -> bool {
+        self.modal_ops(root)
+            .is_some_and(|ops| (ops.allows_close)(self, root, trigger))
+    }
+
+    /// The nearest modal surface with action slots around `id`, and `id`'s
+    /// place in it.
     pub(super) fn modal_action_context(
         &self,
         id: StableNodeId,
-    ) -> Option<(
-        StableNodeId,
-        Option<StableNodeId>,
-        bool,
-        Option<crate::ConfirmIntent>,
-    )> {
+    ) -> Option<crate::framework::ModalAction> {
         let mut current = Some(id);
         while let Some(root) = current {
-            let view = self.store.views.get(&root)?;
-            if let Some(dialog) = view.downcast_ref::<Dialog>() {
-                return Some((root, dialog.slots.close_action, false, None));
-            }
-            if let Some(dialog) = view.downcast_ref::<ConfirmDialog>() {
-                let close_action = dialog
-                    .slots()
-                    .close_action
-                    .filter(|action| self.overlay_descendant(*action, id));
-                let action = dialog
-                    .slots()
-                    .actions
-                    .iter()
-                    .copied()
-                    .find(|action| self.overlay_descendant(*action, id));
-                let intent = dialog.confirm_slots().and_then(|slots| {
-                    if action == Some(slots.cancel) {
-                        Some(crate::ConfirmIntent::Cancel)
-                    } else if action == slots.secondary {
-                        Some(crate::ConfirmIntent::Secondary)
-                    } else if action == Some(slots.confirm) {
-                        Some(crate::ConfirmIntent::Confirm {
-                            danger: dialog.danger,
-                        })
-                    } else {
-                        None
-                    }
-                });
-                return Some((
-                    root,
-                    close_action,
-                    dialog.busy && (close_action.is_some() || action.is_some()),
-                    intent,
-                ));
-            }
-            if let Some(drawer) = view.downcast_ref::<Drawer>() {
-                return Some((root, drawer.slots().close_action, false, None));
+            self.store.views.get(&root)?;
+            if let Some(actions) = self.modal_ops(root).and_then(|ops| ops.actions) {
+                return actions(self, root, id);
             }
             current = self.world.parent_id(root);
         }
@@ -729,7 +684,7 @@ impl AppContext {
 
     pub(super) fn confirm_busy_action_subtree(&self, id: StableNodeId) -> bool {
         self.modal_action_context(id)
-            .is_some_and(|(_, _, busy, _)| busy)
+            .is_some_and(|action| action.busy)
     }
 
     pub(super) fn modal_initial_focus(
@@ -737,22 +692,11 @@ impl AppContext {
         document: DocumentId,
         root: StableNodeId,
     ) -> Result<Option<StableNodeId>, FrameworkError> {
-        let Some(view) = self.store.views.get(&root) else {
-            return Ok(None);
-        };
-        let (initial, actions) = if let Some(dialog) = view.downcast_ref::<Dialog>() {
-            (dialog.initial_focus, dialog.slots.actions.as_slice())
-        } else if let Some(dialog) = view.downcast_ref::<ConfirmDialog>() {
-            (
-                dialog.behavior().initial_focus,
-                dialog.slots().actions.as_slice(),
-            )
-        } else if let Some(drawer) = view.downcast_ref::<Drawer>() {
-            (
-                drawer.behavior().initial_focus,
-                drawer.slots().actions.as_slice(),
-            )
-        } else {
+        let Some((initial, actions)) = self
+            .modal_ops(root)
+            .and_then(|ops| ops.initial_focus)
+            .and_then(|policy| policy(self, root))
+        else {
             return Ok(None);
         };
         let candidate = |id| {
@@ -782,24 +726,13 @@ impl AppContext {
         &self,
         root: StableNodeId,
     ) -> Result<(), FrameworkError> {
-        let Some(view) = self.store.views.get(&root) else {
+        if !self.store.views.contains_key(&root) {
             return Err(FrameworkError::MissingView(root));
-        };
-        let expected = if let Some(dialog) = view.downcast_ref::<Dialog>() {
-            dialog.slots.ordered()
-        } else if let Some(dialog) = view.downcast_ref::<ConfirmDialog>() {
-            if dialog.confirm_slots().is_none() {
-                return Err(FrameworkError::InvalidModalSlots {
-                    parent: root,
-                    slot: None,
-                });
-            }
-            dialog.slots().ordered()
-        } else if let Some(drawer) = view.downcast_ref::<Drawer>() {
-            drawer.slots().ordered()
-        } else {
+        }
+        let Some(expected) = self.modal_ops(root).and_then(|ops| ops.expected_slots) else {
             return Ok(());
         };
+        let expected = expected(self, root)?;
         let actual = self
             .world
             .node(root)
@@ -816,6 +749,81 @@ impl AppContext {
             });
         }
         Ok(())
+    }
+
+    fn modal_view<T: crate::ModalSurface>(&self, root: StableNodeId) -> Option<&T> {
+        self.store.views.get(&root)?.downcast_ref::<T>()
+    }
+
+    pub(crate) fn modal_allows_close<T: crate::ModalSurface>(
+        &self,
+        root: StableNodeId,
+        trigger: DialogCloseTrigger,
+    ) -> bool {
+        self.modal_view::<T>(root).is_some_and(|surface| {
+            !surface.busy() && surface.modal_behavior().close_policy.allows(trigger)
+        })
+    }
+
+    pub(crate) fn modal_action<T: crate::ModalSurface>(
+        &self,
+        root: StableNodeId,
+        id: StableNodeId,
+    ) -> Option<crate::framework::ModalAction> {
+        let surface = self.modal_view::<T>(root)?;
+        let slots = surface.slots();
+        let close_action = slots
+            .close_action
+            .filter(|action| self.overlay_descendant(*action, id));
+        let action = slots
+            .actions
+            .iter()
+            .copied()
+            .find(|action| self.overlay_descendant(*action, id));
+        let intent = surface.confirm_answer().and_then(|(answer, danger)| {
+            if action == Some(answer.cancel) {
+                Some(crate::ConfirmIntent::Cancel)
+            } else if action == answer.secondary {
+                Some(crate::ConfirmIntent::Secondary)
+            } else if action == Some(answer.confirm) {
+                Some(crate::ConfirmIntent::Confirm { danger })
+            } else {
+                None
+            }
+        });
+        Some(crate::framework::ModalAction {
+            root,
+            close_action,
+            busy: surface.busy() && (close_action.is_some() || action.is_some()),
+            intent,
+        })
+    }
+
+    pub(crate) fn modal_focus_policy<T: crate::ModalSurface>(
+        &self,
+        root: StableNodeId,
+    ) -> Option<(ModalInitialFocus, Vec<StableNodeId>)> {
+        let surface = self.modal_view::<T>(root)?;
+        Some((
+            surface.modal_behavior().initial_focus,
+            surface.slots().actions.clone(),
+        ))
+    }
+
+    pub(crate) fn modal_expected_slots<T: crate::ModalSurface>(
+        &self,
+        root: StableNodeId,
+    ) -> Result<Vec<StableNodeId>, FrameworkError> {
+        let surface = self
+            .modal_view::<T>(root)
+            .ok_or(FrameworkError::MissingView(root))?;
+        if !surface.slots_complete() {
+            return Err(FrameworkError::InvalidModalSlots {
+                parent: root,
+                slot: None,
+            });
+        }
+        Ok(surface.slots().ordered())
     }
 
     pub(super) fn overlay_descendant(&self, root: StableNodeId, id: StableNodeId) -> bool {

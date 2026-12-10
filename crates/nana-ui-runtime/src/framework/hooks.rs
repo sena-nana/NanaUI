@@ -748,6 +748,60 @@ pub(crate) struct OverlayBehavior {
         Option<fn(&mut AppContext, StableNodeId, bool) -> Result<(), FrameworkError>>,
     pub(crate) open_hover_card: Option<fn(&mut AppContext, StableNodeId) -> Handled>,
     pub(crate) close_hover_card: Option<fn(&mut AppContext, StableNodeId) -> Handled>,
+    /// The node is a modal surface: what may close it, and its actions.
+    pub(crate) modal: Option<&'static ModalOps>,
+}
+
+/// What a modal surface tells the overlay stack about itself.
+pub(crate) struct ModalOps {
+    /// Whether `trigger` may close the surface now.
+    pub(crate) allows_close:
+        fn(&AppContext, StableNodeId, nana_ui_core::DialogCloseTrigger) -> bool,
+    /// The surface's part in activating the node `within` it. `None` for a
+    /// surface with no action slots: the search goes on to its ancestors.
+    pub(crate) actions: Option<fn(&AppContext, StableNodeId, StableNodeId) -> Option<ModalAction>>,
+    /// Where focus lands on opening, and the action slots in order.
+    pub(crate) initial_focus: Option<
+        fn(&AppContext, StableNodeId) -> Option<(crate::ModalInitialFocus, Vec<StableNodeId>)>,
+    >,
+    /// The children the surface must have, in order, once assembled.
+    pub(crate) expected_slots:
+        Option<fn(&AppContext, StableNodeId) -> Result<Vec<StableNodeId>, FrameworkError>>,
+}
+
+impl ModalOps {
+    /// A surface with slots ([`crate::ModalSurface`]).
+    pub(crate) const fn surface<T: crate::ModalSurface>() -> Self {
+        Self {
+            allows_close: AppContext::modal_allows_close::<T>,
+            actions: Some(AppContext::modal_action::<T>),
+            initial_focus: Some(AppContext::modal_focus_policy::<T>),
+            expected_slots: Some(AppContext::modal_expected_slots::<T>),
+        }
+    }
+
+    /// A modal with no slots, closed by whatever `allows_close` says.
+    pub(crate) const fn bare(
+        allows_close: fn(&AppContext, StableNodeId, nana_ui_core::DialogCloseTrigger) -> bool,
+    ) -> Self {
+        Self {
+            allows_close,
+            actions: None,
+            initial_focus: None,
+            expected_slots: None,
+        }
+    }
+}
+
+/// A node inside a modal surface, as the surface sees it.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ModalAction {
+    pub(crate) root: StableNodeId,
+    /// The surface's close button, when the node is in it.
+    pub(crate) close_action: Option<StableNodeId>,
+    /// The surface is busy and the node is one of its actions.
+    pub(crate) busy: bool,
+    pub(crate) intent: Option<crate::ConfirmIntent>,
 }
 
 impl OverlayBehavior {
@@ -761,6 +815,7 @@ impl OverlayBehavior {
         note_tooltip: None,
         open_hover_card: None,
         close_hover_card: None,
+        modal: None,
     };
 }
 

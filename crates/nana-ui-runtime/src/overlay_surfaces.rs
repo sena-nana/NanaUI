@@ -616,6 +616,22 @@ impl ModalSlots {
 pub trait ModalSurface: ComponentView {
     fn slots(&self) -> &ModalSlots;
     fn slots_mut(&mut self) -> &mut ModalSlots;
+    /// What may close the surface, and where focus lands when it opens.
+    fn modal_behavior(&self) -> ModalBehavior;
+    /// A surface waiting on its own action: nothing closes it and its
+    /// actions do nothing until it is done.
+    fn busy(&self) -> bool {
+        false
+    }
+    /// The buttons that answer a confirmation, and whether confirming is
+    /// destructive.
+    fn confirm_answer(&self) -> Option<(&ConfirmSlots, bool)> {
+        None
+    }
+    /// Whether every slot the surface needs has been assembled.
+    fn slots_complete(&self) -> bool {
+        true
+    }
     /// Whether the surface wants to be its host's open overlay. See
     /// [`crate::Dialog::open`].
     fn is_open(&self) -> bool;
@@ -865,6 +881,20 @@ impl ModalSurface for ConfirmDialog {
     fn slots(&self) -> &ModalSlots {
         &self.slots
     }
+    fn modal_behavior(&self) -> ModalBehavior {
+        self.behavior
+    }
+    fn busy(&self) -> bool {
+        self.busy
+    }
+    fn confirm_answer(&self) -> Option<(&ConfirmSlots, bool)> {
+        self.confirm_slots
+            .as_ref()
+            .map(|slots| (slots, self.danger))
+    }
+    fn slots_complete(&self) -> bool {
+        self.confirm_slots.is_some()
+    }
     fn slots_mut(&mut self) -> &mut ModalSlots {
         &mut self.slots
     }
@@ -883,7 +913,7 @@ impl ComponentView for ConfirmDialog {
     const BEHAVIOR: crate::TypeBehavior<Self> = crate::TypeBehavior {
         slot_assembler: Some(crate::AppContext::assemble_confirm_dialog),
         lifecycle: Some(crate::AppContext::sync_modal_open::<Self>),
-        overlay: Some(&crate::view_components::MODAL_OVERLAY_BEHAVIOR),
+        overlay: Some(&crate::view_components::ModalOverlay::<Self>::BEHAVIOR),
         ..crate::TypeBehavior::NONE
     };
 
@@ -992,6 +1022,9 @@ impl ModalSurface for Drawer {
     fn slots(&self) -> &ModalSlots {
         &self.slots
     }
+    fn modal_behavior(&self) -> ModalBehavior {
+        self.behavior
+    }
     fn slots_mut(&mut self) -> &mut ModalSlots {
         &mut self.slots
     }
@@ -1009,7 +1042,7 @@ impl ComponentView for Drawer {
     const BEHAVIOR: crate::TypeBehavior<Self> = crate::TypeBehavior {
         slot_assembler: Some(crate::AppContext::assemble_modal_slots::<Self>),
         lifecycle: Some(crate::AppContext::sync_modal_open::<Self>),
-        overlay: Some(&crate::view_components::MODAL_OVERLAY_BEHAVIOR),
+        overlay: Some(&crate::view_components::ModalOverlay::<Self>::BEHAVIOR),
         ..crate::TypeBehavior::NONE
     };
 
@@ -1189,6 +1222,10 @@ impl ModalSurface for ModalBackdrop {
         &self.slots
     }
 
+    fn modal_behavior(&self) -> ModalBehavior {
+        self.behavior
+    }
+
     fn slots_mut(&mut self) -> &mut ModalSlots {
         &mut self.slots
     }
@@ -1207,6 +1244,8 @@ impl ComponentView for ModalBackdrop {
 
     const BEHAVIOR: crate::TypeBehavior<Self> = crate::TypeBehavior {
         lifecycle: Some(crate::AppContext::sync_modal_open::<Self>),
+        // The backdrop takes no close trigger and has no action slots of
+        // its own: the application closes it.
         overlay: Some(&crate::view_components::MODAL_OVERLAY_BEHAVIOR),
         ..crate::TypeBehavior::NONE
     };
