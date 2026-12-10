@@ -2924,6 +2924,32 @@ mod tests {
         );
     }
 
+    /// The Gallery asks `nana-ui` for `svg` itself.
+    ///
+    /// A formula on the rich-text page reaches the painter as an SVG document,
+    /// and without the reader it keeps its space and draws nothing: no error,
+    /// no changed layout, and a semantic baseline that cannot tell. The
+    /// Gallery used to get the reader from `nana-ui`'s default features by way
+    /// of another crate in the same build; when those defaults were emptied
+    /// the formulas went, and the only witness was a pixel baseline no hosted
+    /// runner compares.
+    ///
+    /// This reads the manifest, so it pins the request and not the raster:
+    /// `gallery-rich-text-*` is what pins that, on the adapter that records it.
+    #[test]
+    fn the_gallery_manifest_asks_for_the_svg_reader_its_formulas_need() {
+        let manifest = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml"));
+        let dependency = manifest
+            .lines()
+            .find(|line| line.starts_with("nana-ui = "))
+            .expect("the Gallery depends on nana-ui");
+        assert!(
+            dependency.contains("\"svg\""),
+            "the Gallery's nana-ui dependency no longer enables `svg`; the rich-text page's \
+             formulas would draw nothing:\n{dependency}"
+        );
+    }
+
     /// No two top-level scenes may be the same image.
     ///
     /// The ~80 scenes in the adapter root — `gallery-*`, `dock-*`, `motion-*` —
