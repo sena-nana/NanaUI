@@ -41,7 +41,7 @@ state: desktop-settings
   text #6/2 281.00,132.15 219.00x13.00 opacity=1.00 color=#1a1a1fff size=13.00 weight=500 line_height=Absolute(13.0) tracking=0.00 italic=false underline=false line_through=false spans=0 shadow=false
   text #7/2 281.00,149.15 219.00x16.00 opacity=1.00 color=#5a616eff size=12.00 weight=400 line_height=Absolute(16.0) tracking=0.00 italic=false underline=false line_through=false spans=0 shadow=false
   quad #3/0 281.00,173.15 142.00x32.00 opacity=1.00 bg=#ffffffff border=#e3e5e8ff border_width=1.00 radius=6.00/6.00/6.00/6.00 shadow=none
-  quad #3/1 351.50,182.00 1.00x14.30 opacity=1.00 bg=#2a2a2aff border=none border_width=0.00 radius=0.00/0.00/0.00/0.00 shadow=none
+  quad #3/1 351.50,182.00 1.00x14.30 opacity=1.00 bg=#e3e5e8ff border=none border_width=0.00 radius=0.00/0.00/0.00/0.00 shadow=none
   quad #4/0 284.00,176.15 67.00x26.00 opacity=1.00 bg=none border=none border_width=0.00 radius=3.00/0.00/0.00/3.00 shadow=none
   text #4/2 313.00,176.15 26.00x26.00 opacity=1.00 color=#5a616eff size=13.00 weight=500 line_height=Absolute(16.0) tracking=0.00 italic=false underline=false line_through=false spans=0 shadow=false
   icon #4/3 296.00,182.65 13.00x13.00 opacity=1.00 icon=Icon("moon") color=#5a616eff
@@ -52,7 +52,7 @@ state: desktop-settings
   text #13/2 281.00,226.15 219.00x13.00 opacity=1.00 color=#1a1a1fff size=13.00 weight=500 line_height=Absolute(13.0) tracking=0.00 italic=false underline=false line_through=false spans=0 shadow=false
   text #14/2 281.00,243.15 219.00x32.00 opacity=1.00 color=#5a616eff size=12.00 weight=400 line_height=Absolute(16.0) tracking=0.00 italic=false underline=false line_through=false spans=0 shadow=false
   quad #10/0 281.00,283.15 108.00x32.00 opacity=1.00 bg=#ffffffff border=#e3e5e8ff border_width=1.00 radius=6.00/6.00/6.00/6.00 shadow=none
-  quad #10/1 334.50,292.00 1.00x14.30 opacity=1.00 bg=#2a2a2aff border=none border_width=0.00 radius=0.00/0.00/0.00/0.00 shadow=none
+  quad #10/1 334.50,292.00 1.00x14.30 opacity=1.00 bg=#e3e5e8ff border=none border_width=0.00 radius=0.00/0.00/0.00/0.00 shadow=none
   quad #11/0 284.00,286.15 50.00x26.00 opacity=1.00 bg=#e2e2e2ff border=none border_width=0.00 radius=3.00/0.00/0.00/3.00 shadow=none
   text #11/2 296.00,286.15 26.00x26.00 opacity=1.00 color=#1a1a1fff size=13.00 weight=500 line_height=Absolute(16.0) tracking=0.00 italic=false underline=false line_through=false spans=0 shadow=false
   quad #12/0 336.00,286.15 50.00x26.00 opacity=1.00 bg=none border=none border_width=0.00 radius=0.00/3.00/3.00/0.00 shadow=none
@@ -61,7 +61,7 @@ state: desktop-settings
   text #20/2 281.00,336.15 219.00x13.00 opacity=1.00 color=#1a1a1fff size=13.00 weight=500 line_height=Absolute(13.0) tracking=0.00 italic=false underline=false line_through=false spans=0 shadow=false
   text #21/2 281.00,353.15 219.00x32.00 opacity=1.00 color=#5a616eff size=12.00 weight=400 line_height=Absolute(16.0) tracking=0.00 italic=false underline=false line_through=false spans=0 shadow=false
   quad #17/0 281.00,393.15 147.00x32.00 opacity=1.00 bg=#ffffffff border=#e3e5e8ff border_width=1.00 radius=6.00/6.00/6.00/6.00 shadow=none
-  quad #17/1 347.50,402.00 1.00x14.30 opacity=1.00 bg=#2a2a2aff border=none border_width=0.00 radius=0.00/0.00/0.00/0.00 shadow=none
+  quad #17/1 347.50,402.00 1.00x14.30 opacity=1.00 bg=#e3e5e8ff border=none border_width=0.00 radius=0.00/0.00/0.00/0.00 shadow=none
   quad #18/0 284.00,396.15 63.00x26.00 opacity=1.00 bg=#e2e2e2ff border=none border_width=0.00 radius=3.00/0.00/0.00/3.00 shadow=none
   text #18/2 296.00,396.15 39.00x26.00 opacity=1.00 color=#9ca3afff size=13.00 weight=500 line_height=Absolute(16.0) tracking=0.00 italic=false underline=false line_through=false spans=0 shadow=false
   quad #19/0 349.00,396.15 76.00x26.00 opacity=1.00 bg=none border=none border_width=0.00 radius=0.00/3.00/3.00/0.00 shadow=none
