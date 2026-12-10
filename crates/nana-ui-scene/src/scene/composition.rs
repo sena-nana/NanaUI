@@ -314,9 +314,7 @@ pub(super) fn collect_plan_resources<'a>(
                 if let Some(nana_ui_core::MaskImage::Url(url)) = mask {
                     urls.insert(Arc::from(url.as_str()));
                 }
-                if node.payload.is_none()
-                    && node.renderer.as_ref() == nana_ui_runtime::HOST_TEXTURE_RENDERER
-                {
+                if node.payload.is_none() && node.is_host_texture() {
                     slots.insert(nana_ui_runtime::TextureSlotName::new(Arc::clone(
                         &node.resource,
                     )));
@@ -371,8 +369,7 @@ pub(super) fn primitive_has_summary_resource(kind: &ScenePrimitiveKind) -> bool 
         }
         ScenePrimitiveKind::Custom { node, mask, .. } => {
             matches!(mask, Some(nana_ui_core::MaskImage::Url(_)))
-                || (node.payload.is_none()
-                    && node.renderer.as_ref() == nana_ui_runtime::HOST_TEXTURE_RENDERER)
+                || (node.payload.is_none() && node.is_host_texture())
         }
         _ => false,
     }

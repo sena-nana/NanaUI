@@ -1260,7 +1260,7 @@ pub(super) fn prepare_or_reuse_batch(
             } => {
                 let handled_builtin = {
                     #[cfg(feature = "charts")]
-                    if custom.renderer.as_ref() == nana_ui_runtime::scene_contract::CHART_RENDERER {
+                    if custom.renders(nana_ui_runtime::scene_contract::CHART_RENDERER) {
                         if let Some(payload) = custom
                             .payload
                             .as_ref()
@@ -1339,7 +1339,7 @@ pub(super) fn prepare_or_reuse_batch(
                 };
                 if handled_builtin {
                     // Built-in inline GPU payload already emitted into batch.
-                } else if custom.renderer.as_ref() == "nana.host-texture" {
+                } else if custom.is_host_texture() {
                     let Some(binding) =
                         host_textures.and_then(|registry| registry.get(custom.resource.as_ref()))
                     else {

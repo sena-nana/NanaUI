@@ -300,7 +300,7 @@ impl ScenePrimitiveKind {
             | Self::IconBatch { .. }
             | Self::Spinner { .. }
             | Self::Stroke { .. } => true,
-            Self::Custom { node, .. } => node.renderer.as_ref() == "nana.host-texture",
+            Self::Custom { node, .. } => node.is_host_texture(),
             Self::Path { node_mask, .. } => node_mask.is_none(),
             Self::LayerBegin { .. } | Self::LayerEnd { .. } => false,
         }

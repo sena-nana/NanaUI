@@ -4666,6 +4666,18 @@ impl CustomRenderNode {
         }
     }
 
+    /// Whether `renderer` draws this node. Renderer names are an open
+    /// namespace (an extension registers its own); this is the one place a
+    /// name is compared.
+    pub fn renders(&self, renderer: &str) -> bool {
+        self.renderer.as_ref() == renderer
+    }
+
+    /// Whether the node samples a host texture ([`crate::HOST_TEXTURE_RENDERER`]).
+    pub fn is_host_texture(&self) -> bool {
+        self.renders(crate::HOST_TEXTURE_RENDERER)
+    }
+
     /// Declare that the texture holds the whole subtree
     /// ([`Self::covers_subtree`]).
     pub const fn with_covers_subtree(mut self, covers_subtree: bool) -> Self {

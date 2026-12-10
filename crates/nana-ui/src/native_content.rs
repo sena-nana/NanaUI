@@ -34,7 +34,7 @@ pub(crate) fn scene_has_native_content(scene: &UiScene) -> bool {
             matches!(
                 &primitive.kind,
                 ScenePrimitiveKind::Custom { node, .. }
-                    if node.renderer.as_ref() == NATIVE_CONTENT_RENDERER
+                    if node.renders(NATIVE_CONTENT_RENDERER)
             )
         })
     })
@@ -57,7 +57,7 @@ pub fn native_content_regions(
         let ScenePrimitiveKind::Custom { node, mask, .. } = &primitive.kind else {
             continue;
         };
-        if node.renderer.as_ref() != NATIVE_CONTENT_RENDERER {
+        if !node.renders(NATIVE_CONTENT_RENDERER) {
             continue;
         }
         if primitive.opacity != 1.0
@@ -861,19 +861,27 @@ mod tests {
         };
         let mut mirror = NativeContentMirror::default();
         assert_eq!(
-            mirror.sync_with_scale(&scene, viewport, 1.0, [50, 50]).unwrap(),
+            mirror
+                .sync_with_scale(&scene, viewport, 1.0, [50, 50])
+                .unwrap(),
             NativeContentSync::Stage { present: true }
         );
         assert_eq!(
-            mirror.sync_with_scale(&scene, viewport, 1.0, [50, 50]).unwrap(),
+            mirror
+                .sync_with_scale(&scene, viewport, 1.0, [50, 50])
+                .unwrap(),
             NativeContentSync::Settled { present: true }
         );
         assert_eq!(
-            mirror.sync_with_scale(&scene, viewport, 1.5, [75, 75]).unwrap(),
+            mirror
+                .sync_with_scale(&scene, viewport, 1.5, [75, 75])
+                .unwrap(),
             NativeContentSync::Stage { present: true }
         );
         assert_eq!(
-            mirror.sync_with_scale(&scene, viewport, 1.5, [75, 75]).unwrap(),
+            mirror
+                .sync_with_scale(&scene, viewport, 1.5, [75, 75])
+                .unwrap(),
             NativeContentSync::Settled { present: true }
         );
     }

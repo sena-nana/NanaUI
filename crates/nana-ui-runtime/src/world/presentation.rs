@@ -189,7 +189,7 @@ impl UiWorld {
     /// node.
     fn media_sampled_slot(&self, id: StableNodeId) -> Option<Arc<str>> {
         let custom = self.custom_render(id)?;
-        if custom.renderer.as_ref() != crate::HOST_TEXTURE_RENDERER || !self.is_mounted(id) {
+        if !custom.is_host_texture() || !self.is_mounted(id) {
             return None;
         }
         let mut root = id;

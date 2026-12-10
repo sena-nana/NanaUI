@@ -961,7 +961,7 @@ impl ExternalSurface {
                     let primitive = scene.primitive(*id)?;
                     match &primitive.kind {
                         nana_ui_scene::ScenePrimitiveKind::Custom { node, .. }
-                            if node.renderer.as_ref() == "nana.host-texture" =>
+                            if node.is_host_texture() =>
                         {
                             Some(node.resource.as_ref())
                         }
@@ -1311,7 +1311,7 @@ fn referenced_texture_revision(
             let primitive = scene.primitive(*id)?;
             match &primitive.kind {
                 nana_ui_scene::ScenePrimitiveKind::Custom { node, .. }
-                    if node.renderer.as_ref() == "nana.host-texture" =>
+                    if node.is_host_texture() =>
                 {
                     Some(node.resource.as_ref())
                 }

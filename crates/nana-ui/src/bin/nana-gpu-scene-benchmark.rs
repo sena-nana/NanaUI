@@ -14,9 +14,8 @@ use std::time::{Duration, Instant};
 use nana_gpu::__framework;
 use nana_ui::runtime::{
     Button, DocumentId, Entity, FlexDirection, FlexWrap, FrameProfile, FrameProfiler,
-    GpuTextureView, GpuView, GpuViewPalette, HOST_TEXTURE_RENDERER, IconGlyph, LayoutStyle,
-    LayoutViewport, LengthSpec, List, NodeStyle, RuntimeDocument, SemanticColorRole, StageStatus,
-    Text,
+    GpuTextureView, GpuView, GpuViewPalette, IconGlyph, LayoutStyle, LayoutViewport, LengthSpec,
+    List, NodeStyle, RuntimeDocument, SemanticColorRole, StageStatus, Text,
 };
 use nana_ui::{
     ButtonKind, GpuContext, GpuStageTimings, GpuWorkObservation, HostTexture, HostTextureAlphaMode,
@@ -1376,13 +1375,11 @@ fn primitive_kind_name(kind: &ScenePrimitiveKind, _slot: &str) -> &'static str {
         ScenePrimitiveKind::LayerBegin { .. } | ScenePrimitiveKind::LayerEnd { .. } => "layer",
         #[cfg(feature = "charts")]
         ScenePrimitiveKind::Custom { node: custom, .. }
-            if custom.renderer.as_ref() == nana_ui::runtime::scene_contract::CHART_RENDERER =>
+            if custom.renders(nana_ui::runtime::scene_contract::CHART_RENDERER) =>
         {
             "chart"
         }
-        ScenePrimitiveKind::Custom { node: custom, .. }
-            if custom.renderer.as_ref() == HOST_TEXTURE_RENDERER =>
-        {
+        ScenePrimitiveKind::Custom { node: custom, .. } if custom.is_host_texture() => {
             "host-texture"
         }
         ScenePrimitiveKind::Custom { .. } => "custom",

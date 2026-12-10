@@ -145,7 +145,7 @@ pub(super) fn validate_scene(
         let ScenePrimitiveKind::Custom { node: custom, .. } = &primitive.kind else {
             continue;
         };
-        if custom.renderer.as_ref() != "nana.host-texture" {
+        if !custom.is_host_texture() {
             let renderer = gpu_renderers
                 .and_then(|renderers| renderers.get(custom.renderer.as_ref()))
                 .ok_or(ScenePaintError::UnsupportedCustomRenderer(primitive.id))?;
@@ -278,7 +278,7 @@ mod tests {
                     matches!(
                         &primitive.kind,
                         ScenePrimitiveKind::Custom { node: custom, .. }
-                            if custom.renderer.as_ref() == GPU_VIEW_RENDERER
+                            if custom.renders(GPU_VIEW_RENDERER)
                     )
                 })
         )));

@@ -201,9 +201,7 @@ fn scene_uses_float_host_texture(
         scene
             .primitive(*id)
             .and_then(|primitive| match &primitive.kind {
-                ScenePrimitiveKind::Custom { node, .. }
-                    if node.renderer.as_ref() == "nana.host-texture" =>
-                {
+                ScenePrimitiveKind::Custom { node, .. } if node.is_host_texture() => {
                     host_textures.get(node.resource.as_ref())
                 }
                 _ => None,
@@ -2036,7 +2034,7 @@ fn clip_dests_into(
     let keep_innermost = matches!(
         kind,
         ScenePrimitiveKind::Custom { node: custom, .. }
-            if custom.renderer.as_ref() != "nana.host-texture" && custom.payload.is_none()
+            if !custom.is_host_texture() && custom.payload.is_none()
     );
     if keep_innermost {
         *out = clip::all_fragment_clips(clips, origin);

@@ -13328,9 +13328,7 @@ fn host_texture_pictures(
     let pictures = scene
         .primitives()
         .filter_map(|primitive| match &primitive.kind {
-            ScenePrimitiveKind::Custom { node, .. }
-                if node.renderer.as_ref() == nana_ui_runtime::HOST_TEXTURE_RENDERER =>
-            {
+            ScenePrimitiveKind::Custom { node, .. } if node.is_host_texture() => {
                 Some((primitive.node, Arc::clone(&node.resource), primitive.bounds))
             }
             _ => None,

@@ -293,7 +293,7 @@ impl UiScene {
                 {
                     self.gpu_payload_live.insert(id, until);
                 }
-                let clips = if custom.renderer.as_ref() == HOST_TEXTURE_RENDERER {
+                let clips = if custom.is_host_texture() {
                     &surface_clips
                 } else {
                     &clips

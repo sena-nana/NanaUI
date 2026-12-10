@@ -1995,7 +1995,7 @@ impl UiWorld {
         if self
             .nodes
             .custom_render(id)
-            .is_some_and(|c| c.renderer.as_ref() == crate::CHART_RENDERER)
+            .is_some_and(|c| c.renders(crate::CHART_RENDERER))
         {
             mask = mask.union(
                 ThemeDependencyMask::CHART
@@ -2043,7 +2043,7 @@ impl UiWorld {
         ) && self
             .nodes
             .custom_render(id)
-            .is_some_and(|c| c.renderer.as_ref() == crate::CHART_RENDERER)
+            .is_some_and(|c| c.renders(crate::CHART_RENDERER))
         {
             return true;
         }
