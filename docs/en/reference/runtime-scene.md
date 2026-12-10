@@ -97,8 +97,9 @@ It does not list node by node whose position, clip or paint changed. The earlier
 
 - To know whether something kept still stands, ask `changes_since` (next section) and do not infer it from lists; it accumulates across frames, so a skipped frame loses nothing.
 - To know where to repaint, read `damage_since`.
-- `removed` is exactly the removals the caller passed to `apply_delta` that Scene held; their count is `stats.removed_nodes`.
+- `removed`: for a caller of `apply_delta` it is exactly the removals that caller passed and Scene held. A host that gets its delta through `RuntimeFrameUpdate::scene` passes no removals itself, and for it there is **no replacement id by id**, only the count `stats.removed_nodes`; a host that needs each one keeps the nodes it cares about and asks Scene whether it still holds them.
 - For one node's position or clip, ask Scene for its current answer (`draw_node_bounds`, `draw_primitive(..).clips`).
+- What is derived changed with them: the `Debug` output of a `SceneDelta` no longer has the four lists and `PartialEq` no longer compares them. Code that judges by the debug string or by equality, and a literal that names every field, changes with it.
 
 ### How Scene says what changed (`SceneChanges`)
 

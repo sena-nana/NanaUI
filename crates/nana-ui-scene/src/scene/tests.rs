@@ -13773,7 +13773,7 @@ fn leaf_opacity_group_filter_and_mix_blend_update_reprojects_groups() {
 }
 
 #[test]
-fn modal_frame_child_focus_change_updates_focus_inset_clip_and_delta() {
+fn modal_frame_child_focus_change_updates_focus_inset_clip() {
     let mut modal = node(1, None, &[2]);
     modal.layout = LayoutBox {
         x: 0.0,
@@ -13953,16 +13953,11 @@ fn modal_frame_child_focus_change_updates_focus_inset_clip_and_delta() {
         2,
         "grandchild must keep its body_root clip even when wrapper is outside body_root"
     );
-
-    // Toggling `record_on_page` (`geometry_on_page`) on modal: what the
-    // scene kept of the clips under it is what a scene built again derives.
-    if let Some(wp) = modal.widget_paint.as_ref().map(|w| (**w).clone()) {
-        let mut toggled = wp;
-        toggled.geometry_on_page = !toggled.geometry_on_page;
-        modal.widget_paint = Some(Arc::new(toggled));
-    }
-    scene.apply_delta([modal], []);
-    scene.audit_retained_projection();
+    // A frame whose record goes on the page is not turned here: this one
+    // stands at the page's origin, where both readings of its record are
+    // the same rectangles. The frame of
+    // `a_modal_frame_whose_record_goes_on_the_page_cuts_its_children_where_the_record_says`
+    // stands away from it.
 }
 
 #[test]

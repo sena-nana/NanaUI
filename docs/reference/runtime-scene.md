@@ -97,8 +97,9 @@ Runtime 按节点的脏标记（`DirtyMask`）确定性地生成各阶段工作�
 
 - 要知道留着的东西还能不能用，问 `changes_since`（下一节），不要从列表里猜；它跨帧累积，漏读一帧也不丢。
 - 要知道重画哪里，读 `damage_since`。
-- `removed` 就是调用方自己传给 `apply_delta` 的移除集合中 Scene 确实持有的那些；个数在 `stats.removed_nodes`。
+- `removed`：直接调 `apply_delta` 的调用方，它就是自己传入的移除集合中 Scene 确实持有的那些。经 `RuntimeFrameUpdate::scene` 拿到 delta 的宿主并不自己传移除集合，对它来说**没有逐 id 的替代**，只有个数 `stats.removed_nodes`；需要逐个知道的宿主要自己记住它关心的节点，再问 Scene 是否还持有。
 - 要逐节点的位置或裁剪，直接问 Scene 当前的答案（`draw_node_bounds`、`draw_primitive(..).clips`）。
+- 派生行为随之变了：`SceneDelta` 的 `Debug` 输出不再有这四段，`PartialEq` 不再比较它们。拿调试串或相等比较当判据的代码、以及写全字段的字面量，都要跟着改。
 
 ### Scene 对外说改了什么（`SceneChanges`）
 

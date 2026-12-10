@@ -777,7 +777,7 @@ impl ChangeSet {
     /// This runs for every record a delta replaces, and what it costs
     /// follows what is inlined into it. Twice a term written here as a
     /// plain method of [`Context`] cost every edit of the edit benchmarks
-    /// about 1% in instructions (+0.8% to +1.2% over four pages) on pages
+    /// about 1% in instructions (+0.78% to +1.08% over four pages) on pages
     /// where the term was never true and its body never ran: a walk of
     /// the ancestors once (`glyphs_above`), and a test of the boxes a
     /// surface holds once
@@ -797,9 +797,8 @@ impl ChangeSet {
     /// What makes it cost is inferred, not read off the assembly: that
     /// the body inlined here made this function's own code worse.
     /// Adding the same node lookup as one more call site elsewhere was
-    /// measured and cost nothing. The measurements are in the Scene
-    /// track's 1-4 report (`scene-track-1-4-report.md`, segments M and O)
-    /// and the review logs of segment O (`review-logs/O1/`).
+    /// measured and cost nothing, and so was padding the binary with as
+    /// much code that does not run.
     pub(super) fn between<'a>(old: Read<'a>, new: Read<'a>, context: &Context<'_>) -> Self {
         use SceneTraits as T;
         let mut set = Self::EMPTY;
