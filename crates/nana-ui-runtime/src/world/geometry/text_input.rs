@@ -1306,9 +1306,13 @@ impl UiWorld {
                 ))
             })
             .collect();
-        // 当前行条：聚焦多行且选区收起时，光标所在视觉行画低对比
+        // 当前行条：代码编辑器聚焦多行且选区收起时，光标所在视觉行画低对比
         // 背景条（与选区层互斥，同用 slot 1 绘制层级）。
-        let caret_line = if multiline && focused && presentation.selection.is_none() {
+        let caret_line = if multiline
+            && focused
+            && visual.is_code_editor()
+            && presentation.selection.is_none()
+        {
             Some((
                 LayoutBox {
                     x: content.x,

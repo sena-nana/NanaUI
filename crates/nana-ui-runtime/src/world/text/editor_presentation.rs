@@ -1497,40 +1497,41 @@ fn shape_text_input_probes(
         Vec::new()
     };
     // 括号匹配：光标相邻括号与其配对端各一个字符框（描边绘制）。
-    let bracket_marks = if source.multiline {
-        let value = source.text.value.as_str();
-        crate::text_editing::matching_bracket_pair(value, source.caret)
-            .map(|(open, close)| {
-                [open, close]
-                    .into_iter()
-                    .map(|offset| {
-                        let (x, y, height) = shaper.text_position(
-                            id,
-                            &source.text,
-                            offset,
-                            style,
-                            presentation_constraints,
-                        );
-                        let (end_x, _, _) = shaper.text_position(
-                            id,
-                            &source.text,
-                            offset + 1,
-                            style,
-                            presentation_constraints,
-                        );
-                        LayoutBox {
-                            x,
-                            y,
-                            width: (end_x - x).max(1.0),
-                            height,
-                        }
-                    })
-                    .collect::<Vec<_>>()
-            })
-            .unwrap_or_default()
-    } else {
-        Vec::new()
-    };
+    let bracket_marks =
+        if source.multiline && (source.line_numbers || source.indent_guides.is_some()) {
+            let value = source.text.value.as_str();
+            crate::text_editing::matching_bracket_pair(value, source.caret)
+                .map(|(open, close)| {
+                    [open, close]
+                        .into_iter()
+                        .map(|offset| {
+                            let (x, y, height) = shaper.text_position(
+                                id,
+                                &source.text,
+                                offset,
+                                style,
+                                presentation_constraints,
+                            );
+                            let (end_x, _, _) = shaper.text_position(
+                                id,
+                                &source.text,
+                                offset + 1,
+                                style,
+                                presentation_constraints,
+                            );
+                            LayoutBox {
+                                x,
+                                y,
+                                width: (end_x - x).max(1.0),
+                                height,
+                            }
+                        })
+                        .collect::<Vec<_>>()
+                })
+                .unwrap_or_default()
+        } else {
+            Vec::new()
+        };
     // 出现高亮：聚焦且主光标处有词（[A-Za-z0-9_]，全词匹配）或主选区为
     // 非空单行选区时，扫描全文档找出其余出现（大小写敏感；选中文本按
     // 子串匹配）。主光标所在出现不画（选区/当前行条已覆盖）；附加光标

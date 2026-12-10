@@ -900,6 +900,14 @@ pub struct TextInputVisual {
     pub editor_options: TextEditorRenderOptions,
 }
 
+impl TextInputVisual {
+    /// A code editor (line-number gutter or code editing) draws editor
+    /// chrome around the caret; prose fields such as chat composers do not.
+    pub(crate) fn is_code_editor(&self) -> bool {
+        self.line_numbers || self.indent_guides.is_some()
+    }
+}
+
 /// How a menu row participates in selection.
 ///
 /// AccessKit already maps a checkbox to Toggle and a radio button to

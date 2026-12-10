@@ -4855,8 +4855,7 @@ fn color_swatches_clip_to_the_viewport_when_scrolled() {
     assert!(swatch_markers[0].0.y + swatch_markers[0].0.height > 0.0);
 }
 
-#[test]
-fn editor_chrome_derives_bracket_marks_caret_line_and_indent_guides() {
+fn editor_chrome_world(indent_guides: Option<Arc<str>>) -> UiWorld {
     let value = "(\n\tx)";
     let mut world = UiWorld::default();
     let mut create = MutationQueue::new();
@@ -4881,7 +4880,7 @@ fn editor_chrome_derives_bracket_marks_caret_line_and_indent_guides() {
             color_swatches: Arc::from([]),
             atoms: Arc::from([]),
             line_numbers: false,
-            indent_guides: Some(Arc::from("\t")),
+            indent_guides,
             folds: Arc::from([]),
             git_marks: Arc::from([]),
             editor_options: Default::default(),
@@ -4936,6 +4935,34 @@ fn editor_chrome_derives_bracket_marks_caret_line_and_indent_guides() {
 
     let mut shaper = FunctionalShaper::default();
     world.shape_text(&[node(1)], &mut shaper).unwrap();
+    world
+}
+
+#[test]
+fn prose_multiline_fields_draw_no_code_editor_chrome_around_the_caret() {
+    let mut world = editor_chrome_world(None);
+    let mut focus = MutationQueue::new();
+    focus.request_focus(document(1), Some(node(1)));
+    world.commit(focus).unwrap();
+    let mut shaper = FunctionalShaper::default();
+    world.shape_text(&[node(1)], &mut shaper).unwrap();
+
+    let presentation = world
+        .text_input_presentation(node(1))
+        .expect("presentation");
+    assert!(presentation.bracket_marks.is_empty());
+    let crate::TextInputGeometry {
+        caret_line,
+        bracket_markers,
+        ..
+    } = world.text_input_geometry(node(1)).expect("geometry");
+    assert!(caret_line.is_none());
+    assert!(bracket_markers.is_empty());
+}
+
+#[test]
+fn editor_chrome_derives_bracket_marks_caret_line_and_indent_guides() {
+    let mut world = editor_chrome_world(Some(Arc::from("\t")));
 
     let presentation = world
         .text_input_presentation(node(1))
