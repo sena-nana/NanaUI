@@ -420,9 +420,6 @@ impl crate::WidgetVisual for SegmentedControlVisual {
             .style_model
             .color(SemanticColorRole::Border)
             .as_rgba_array();
-        let divider_paint = Some(nana_ui_core::PaintColor::theme_role(
-            SemanticColorRole::Border,
-        ));
         for (index, pair) in self.visible_options.windows(2).enumerate() {
             let Some(a) = ctx.world.layout_box_from(ctx.id, pair[0]) else {
                 continue;
@@ -454,8 +451,11 @@ impl crate::WidgetVisual for SegmentedControlVisual {
                         width: hairline,
                         height,
                     },
+                    // The role is resolved here, in this node's theme. A
+                    // quad's paint colour is for an authored colour that
+                    // `fill` cannot hold; a role left unresolved in it is
+                    // resolved downstream against the default theme.
                     fill: Some(divider_color),
-                    fill_paint: divider_paint,
                     ..crate::WidgetQuad::default()
                 }),
             );

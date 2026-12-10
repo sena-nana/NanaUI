@@ -280,9 +280,18 @@ pub(super) fn write_evidence(
                 }
                 _ => segmented_geometry_failed.push(format!("option[{index}].selection_geometry")),
             }
-            if !option_surface
-                .is_some_and(|primitive| matches!(primitive.kind, ScenePrimitiveKind::Quad { .. }))
-            {
+            // An option that fills its pill draws it as a quad. One that
+            // fills nothing owes the scene nothing: joined segments round only
+            // the outer corners of the group, so a middle option at rest has
+            // neither a fill nor a corner to draw, and what the scene keeps
+            // for it, if anything, is still a quad.
+            let fills = world
+                .extract_nodes(&[*id])
+                .first()
+                .is_some_and(|node| node.style.background.is_some());
+            let surface_is_quad = option_surface
+                .map(|primitive| matches!(primitive.kind, ScenePrimitiveKind::Quad { .. }));
+            if surface_is_quad == Some(false) || (fills && surface_is_quad.is_none()) {
                 segmented_geometry_failed.push(format!("option[{index}].surface_quad"));
             }
             if !option_text

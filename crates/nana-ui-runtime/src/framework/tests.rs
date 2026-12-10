@@ -7802,6 +7802,68 @@ fn an_installed_control_height_reaches_a_sidebar_row() {
     assert_eq!(height_of(&context), Some(px(36.0)));
 }
 
+/// A segmented control's dividers are its theme's border colour, whichever
+/// theme that is.
+///
+/// A widget quad carries the colour twice: `fill`, resolved, and an optional
+/// paint colour the scene prefers when it is there. The dividers put the bare
+/// `Border` role in the second, and a role that reaches the scene unresolved
+/// is resolved against the default theme: the dividers were the dark theme's
+/// border on every theme, a near-black line on a light control.
+#[test]
+fn segmented_dividers_take_the_border_colour_of_the_theme_they_are_in() {
+    let mut context = AppContext::new();
+    let document = DocumentId::new(1).unwrap();
+    let control = context
+        .create_component(document, SegmentedControl::new().label("Preview mode"))
+        .unwrap();
+    let options = ["Code", "Split", "Preview"].map(|label| {
+        context
+            .create_detached_component(document, SegmentedOption::new(label))
+            .unwrap()
+    });
+    context
+        .set_segmented_options(control, options.to_vec(), Some(options[0]))
+        .unwrap();
+    // What the scene draws a quad with: its paint colour when it has one.
+    let drawn = |context: &mut AppContext| {
+        context
+            .layout_document(document, crate::LayoutViewport::new(420.0, 120.0))
+            .unwrap();
+        context
+            .world()
+            .widget_paint(control.stable_id())
+            .expect("a segmented control paints its dividers")
+            .ops
+            .iter()
+            .map(|placed| match &placed.op {
+                crate::WidgetPaintOp::Quad(quad) => quad
+                    .fill_paint
+                    .map(nana_ui_core::PaintColor::to_srgb)
+                    .or(quad.fill)
+                    .expect("a divider has a colour"),
+                other => panic!("a segmented control paints only dividers, got {other:?}"),
+            })
+            .collect::<Vec<_>>()
+    };
+    let border = |context: &AppContext| {
+        context
+            .world()
+            .style_model()
+            .color(nana_ui_core::SemanticColorRole::Border)
+            .as_rgba_array()
+    };
+
+    let dark = border(&context);
+    assert_eq!(drawn(&mut context), [dark; 2]);
+    assert!(context.set_preset_theme(ThemeAppearance::Light).unwrap());
+    let light = border(&context);
+    assert_ne!(light, dark, "the two themes' borders must differ to tell");
+    assert_eq!(drawn(&mut context), [light; 2]);
+    assert!(context.set_preset_theme(ThemeAppearance::Dark).unwrap());
+    assert_eq!(drawn(&mut context), [dark; 2]);
+}
+
 #[test]
 fn an_installed_control_height_reaches_a_segmented_control() {
     let mut context = AppContext::new();
