@@ -6778,6 +6778,62 @@ fn constrained_auto_height_contains_wrapped_markdown_and_flow_actions() {
     }
 }
 
+/// A baseline-aligned row puts markdown on the baseline of its first line of
+/// text, whatever block opens it: a box without text (an icon slot) sits on
+/// a heading's first line as it does on a paragraph's.
+#[cfg(feature = "rich-text")]
+#[test]
+fn baseline_row_aligns_markdown_on_its_first_line() {
+    use crate::{AppContext, NativeMarkdown, Stack};
+    for source in [
+        "### 时间线标题\n\n正文",
+        "正文段落第一行",
+        "```rust\nlet a = 1;\n```",
+    ] {
+        let document = DocumentId::new(602).unwrap();
+        let mut context = AppContext::new();
+        let root = context
+            .create_component(document, Stack::fill_column(0.0))
+            .unwrap();
+        let row = context
+            .create_detached_component(document, Stack::row(8.0).align(AlignSpec::Baseline))
+            .unwrap();
+        let slot = context
+            .create_detached_component(
+                document,
+                Stack::row(0.0)
+                    .width(LengthSpec::Px(28.0))
+                    .height(LengthSpec::Px(28.0)),
+            )
+            .unwrap();
+        let markdown = context
+            .create_detached_component(document, NativeMarkdown::parse(source))
+            .unwrap();
+        context.assemble_markdown(markdown).unwrap();
+        context.append_child(root, row).unwrap();
+        context.append_child(row, slot).unwrap();
+        context.append_child(row, markdown).unwrap();
+        context
+            .layout_document(document, LayoutViewport::new(800.0, 600.0))
+            .unwrap();
+        let world = context.world();
+        let slot_box = world.layout_box(slot.stable_id()).unwrap();
+        let text_box = world.layout_box(markdown.stable_id()).unwrap();
+        let blocks = world
+            .widget_visual_as::<crate::NativeMarkdownVisual>(markdown.stable_id())
+            .unwrap()
+            .blocks
+            .clone();
+        let (first, _) = world
+            .markdown_baselines(markdown.stable_id(), &blocks, text_box.width)
+            .unwrap();
+        assert!(
+            (text_box.y + first - (slot_box.y + slot_box.height)).abs() < 0.5,
+            "{source:?}: slot {slot_box:?} markdown {text_box:?} first baseline {first}"
+        );
+    }
+}
+
 /// `writing-mode` and `direction` inherit (CSS Writing Modes §3): a container
 /// that declares neither lays out in its parent's. A row inside a
 /// `vertical-rl` box runs down the page.

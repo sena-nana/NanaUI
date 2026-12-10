@@ -781,6 +781,22 @@ impl<'a> LayoutInputMap<'a> {
                 last: block,
             };
         }
+        #[cfg(feature = "rich-text")]
+        if let Some(visual) = self
+            .world
+            .widget_visual_as::<crate::NativeMarkdownVisual>(id)
+            && let Some(used) = used
+            && !writing.is_vertical()
+        {
+            let width =
+                (used.width - padding.left - padding.right - border.left - border.right).max(0.0);
+            if let Some((first, last)) = self.world.markdown_baselines(id, &visual.blocks, width) {
+                return BaselineMetrics {
+                    first: Some(chrome_block_start + first),
+                    last: Some(chrome_block_start + last),
+                };
+            }
+        }
         if uses_card_title && let Some(used) = used {
             let bounds = LayoutBox {
                 x: 0.0,

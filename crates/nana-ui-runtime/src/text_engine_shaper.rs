@@ -324,6 +324,30 @@ pub(crate) fn grapheme_advances(
         .collect()
 }
 
+/// Where the first line of `text`, laid out unwrapped in `style`, puts its
+/// alphabetic baseline below the layout's top: what a painter drawing the
+/// run top-aligned in a box puts below the box's top edge.
+#[cfg(feature = "rich-text")]
+pub(crate) fn first_line_baseline(
+    engine: &SharedTextEngine,
+    text: &str,
+    style: &ComputedStyle,
+) -> Option<f32> {
+    let constraints = TextShapeConstraints::default();
+    let layout = nana_text::lock_text_engine(engine).layout(
+        text_kind(&constraints),
+        &TextSource::new(text),
+        &nana_text_style(style),
+        &nana_text_constraints(style, &constraints, TextHorizontalAlignment::Start),
+        &mut TextWorkCounters::default(),
+    );
+    layout
+        .lines
+        .first()
+        .map(|line| line.metrics.baseline_y_px)
+        .filter(|value| value.is_finite())
+}
+
 #[cfg(feature = "rich-text")]
 fn finite_or_zero(value: f32) -> f32 {
     if value.is_finite() && value > 0.0 {

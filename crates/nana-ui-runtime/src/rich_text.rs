@@ -803,6 +803,62 @@ impl UiWorld {
         )
     }
 
+    /// The first and last baselines of `id`'s markdown laid out `width`
+    /// wide, below the top of its content box: those of its first and last
+    /// lines of text, where the painter draws each run top-aligned in its
+    /// line. `None` where no block lays out text.
+    pub(crate) fn markdown_baselines(
+        &self,
+        id: StableNodeId,
+        blocks: &[MarkdownBlock],
+        width: f32,
+    ) -> Option<(f32, f32)> {
+        let geometry = self.markdown_layout(
+            id,
+            blocks,
+            LayoutBox {
+                x: 0.0,
+                y: 0.0,
+                width,
+                height: 0.0,
+            },
+        );
+        let lines: Vec<(&MarkdownBlockGeometry, &GraphemeGeometry)> = geometry
+            .blocks
+            .iter()
+            .flat_map(|block| block.graphemes.iter().map(move |g| (block, g)))
+            .filter(|(_, g)| !is_newline(&g.grapheme))
+            .collect();
+        let baseline = |(block, start): (&MarkdownBlockGeometry, &GraphemeGeometry)| {
+            let (size, weight) = match blocks.get(block.index) {
+                Some(MarkdownBlock::Text { kind, .. }) => {
+                    crate::markdown_drawing::text_style(*kind)
+                }
+                _ => (13.0, 400),
+            };
+            let line: String = block
+                .graphemes
+                .iter()
+                .filter(|g| g.bounds.y == start.bounds.y && g.span_index == start.span_index)
+                .map(|g| g.grapheme.as_ref())
+                .collect();
+            let shaped = self
+                .computed_style(id)
+                .zip(self.paint_text_engine.as_ref())
+                .and_then(|(style, engine)| {
+                    let mut measured = style.clone();
+                    measured.font_size = size;
+                    measured.font_weight = Some(weight);
+                    measured.writing_mode = nana_ui_core::WritingModeSpec::HorizontalTb;
+                    crate::text_engine_shaper::first_line_baseline(engine, &line, &measured)
+                });
+            start.bounds.y + shaped.unwrap_or(size * nana_ui_core::TEXT_APPROX_ASCENT_EM)
+        };
+        let first = baseline(*lines.first()?);
+        let last = baseline(*lines.last()?);
+        Some((first, last))
+    }
+
     /// A laid-out diagram recorded against the installed theme, reused
     /// until the palette epoch moves.
     pub(crate) fn diagram_drawing(
