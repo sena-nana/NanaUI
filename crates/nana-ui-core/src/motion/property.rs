@@ -349,8 +349,9 @@ pub enum SharedElementSizeMode {
     /// Compositor translation invert paired with `Layout`-class `Width` and
     /// `Height` tracks (`PresentationLengthOverlay`) — never `Transform` scale.
     LayoutSize,
-    /// Compositor translation invert paired with compositor `Clip`
-    /// presentation progress (`0.0 -> 1.0`) while keeping logical layout `Last`.
+    /// Compositor translation invert paired with a compositor `Clip`
+    /// rectangle growing from `First`'s size to `Last`'s, measured from the
+    /// node's own origin, while keeping logical layout `Last`.
     ClipPresentation,
     /// Compositor translation invert paired with compositor `Opacity`
     /// cross-fade (`0.0 -> target_opacity`) while keeping logical layout `Last`.

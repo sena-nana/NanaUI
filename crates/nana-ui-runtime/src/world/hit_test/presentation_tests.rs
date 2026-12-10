@@ -1738,7 +1738,13 @@ fn shared_element_size_modes_morph_without_width_to_scale() {
         AnimatableProperty::Clip,
         Duration::from_millis(150),
     ) {
-        Some(MotionValue::Scalar(p)) => assert!((p - 0.5).abs() < 1e-3, "got {p}"),
+        Some(MotionValue::Clip(clip)) => {
+            // Halfway from First's 30x30 to Last's 120x60, from the node's
+            // own origin.
+            assert_eq!((clip.x, clip.y), (0.0, 0.0));
+            assert!((clip.width - 75.0).abs() < 1e-3, "got {clip:?}");
+            assert!((clip.height - 45.0).abs() < 1e-3, "got {clip:?}");
+        }
         other => panic!("expected Clip presentation track, got {other:?}"),
     }
     match world.presentation_applied_value(

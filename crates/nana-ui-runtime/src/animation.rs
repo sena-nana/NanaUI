@@ -340,8 +340,19 @@ pub fn shared_element_morph_specs(
             if let Some(spec) = build_track(
                 component_animation_kinds::SHARED_ELEMENT_CLIP,
                 AnimatableProperty::Clip,
-                MotionValue::Scalar(0.0),
-                MotionValue::Scalar(1.0),
+                // The node already has `Last`'s box and is translated onto
+                // `First`'s origin, so the clip grows from `First`'s size
+                // to its own, measured from its own origin.
+                MotionValue::Clip(nana_ui_core::motion::ClipRectValue::from_size(
+                    first.width,
+                    first.height,
+                    [0.0; 4],
+                )),
+                MotionValue::Clip(nana_ui_core::motion::ClipRectValue::from_size(
+                    last.width,
+                    last.height,
+                    [0.0; 4],
+                )),
             ) {
                 specs.push(spec);
             }
