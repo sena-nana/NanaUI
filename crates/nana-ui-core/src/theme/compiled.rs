@@ -73,7 +73,7 @@ impl CompiledTheme {
         surfaces: SurfaceTokens,
         recipes: CompiledRecipes,
     ) -> Self {
-        let chrome_radii = ChromeRadii::resolve(style_model.metrics, recipes.shape());
+        let chrome_radii = ChromeRadii::resolve(style_model.metrics, *recipes.shape());
         Self {
             identity,
             appearance,
@@ -113,12 +113,12 @@ impl CompiledTheme {
 
     pub fn with_style_model(mut self, style_model: StyleModelRef) -> Self {
         self.style_model = style_model;
-        self.chrome_radii = ChromeRadii::resolve(self.style_model.metrics, self.recipes.shape());
+        self.chrome_radii = ChromeRadii::resolve(self.style_model.metrics, *self.recipes.shape());
         self
     }
 
     pub(super) fn refresh_chrome_radii(&mut self) {
-        self.chrome_radii = ChromeRadii::resolve(self.style_model.metrics, self.recipes.shape());
+        self.chrome_radii = ChromeRadii::resolve(self.style_model.metrics, *self.recipes.shape());
     }
 
     pub const fn palette(&self) -> SemanticPalette {

@@ -225,50 +225,52 @@ impl Default for ToastMotion {
     }
 }
 
-/// What a toast looks like, and how a stack of toasts moves.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct ToastRecipe {
-    /// How round its corners are.
-    pub radius: RadiusTier,
-    /// The surface it stands on.
-    pub background: SemanticColorRole,
-    /// A hairline round it, as thick as the theme's hairline, in this
-    /// palette role; `None` strokes none.
-    pub border: Option<SemanticColorRole>,
-    /// How far it is lifted off the page; `None` lays it flat.
-    pub elevation: Option<ElevationRole>,
-    /// Its insets: CSS `padding`.
-    pub padding: DialogInsets,
-    /// Space between the indicator and the copy: CSS `gap` on its row.
-    pub gap: f32,
-    /// What marks its tone before the copy.
-    pub indicator: ToastIndicator,
-    /// The title's type.
-    pub title: RecipeText,
-    /// Most lines a notice that wraps its title gives it; 0 does not clamp.
-    /// The leaf `Toast` keeps its title on one line.
-    pub title_max_lines: u16,
-    /// The description's type.
-    pub description: RecipeText,
-    /// Most lines a notice that wraps its description gives it; 0 does not
-    /// clamp. The leaf `Toast` keeps its description on one line.
-    pub description_max_lines: u16,
-    /// Space between the title and the description.
-    pub copy_gap: f32,
-    /// The progress row under the copy.
-    pub progress: ToastProgressRecipe,
-    /// The button kind of its actions.
-    pub action_kind: ButtonKind,
-    /// The size of its actions and of its dismiss button.
-    pub control_size: ControlSize,
-    /// The radius step of its action and dismiss buttons, independent of
-    /// the toast surface. Resolves against the installed theme's metrics.
-    pub control_radius: RadiusTier,
-    /// How it comes, goes and moves in a stack.
-    pub motion: ToastMotion,
-    /// Space between the toasts of a stack.
-    pub stack_gap: f32,
+recipe! {
+    /// What a toast looks like, and how a stack of toasts moves.
+    #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+    #[serde(deny_unknown_fields)]
+    pub struct ToastRecipe, draft ToastRecipeDraft, slot toast(Overlay, RECIPE_TOAST) {
+        /// How round its corners are.
+        pub radius: RadiusTier,
+        /// The surface it stands on.
+        pub background: SemanticColorRole,
+        /// A hairline round it, as thick as the theme's hairline, in this
+        /// palette role; `None` strokes none.
+        pub border: Option<SemanticColorRole>,
+        /// How far it is lifted off the page; `None` lays it flat.
+        pub elevation: Option<ElevationRole>,
+        /// Its insets: CSS `padding`.
+        pub padding: DialogInsets,
+        /// Space between the indicator and the copy: CSS `gap` on its row.
+        pub gap: f32,
+        /// What marks its tone before the copy.
+        pub indicator: ToastIndicator,
+        /// The title's type.
+        pub title: RecipeText,
+        /// Most lines a notice that wraps its title gives it; 0 does not clamp.
+        /// The leaf `Toast` keeps its title on one line.
+        pub title_max_lines: u16,
+        /// The description's type.
+        pub description: RecipeText,
+        /// Most lines a notice that wraps its description gives it; 0 does not
+        /// clamp. The leaf `Toast` keeps its description on one line.
+        pub description_max_lines: u16,
+        /// Space between the title and the description.
+        pub copy_gap: f32,
+        /// The progress row under the copy.
+        pub progress: ToastProgressRecipe,
+        /// The button kind of its actions.
+        pub action_kind: ButtonKind,
+        /// The size of its actions and of its dismiss button.
+        pub control_size: ControlSize,
+        /// The radius step of its action and dismiss buttons, independent of
+        /// the toast surface. Resolves against the installed theme's metrics.
+        pub control_radius: RadiusTier,
+        /// How it comes, goes and moves in a stack.
+        pub motion: ToastMotion,
+        /// Space between the toasts of a stack.
+        pub stack_gap: f32,
+    }
 }
 
 impl ToastRecipe {

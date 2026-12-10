@@ -992,12 +992,29 @@ Following `Button`, `Scrollbar`, `Dialog`, `Toast`, `Shape`, and `Status`, five 
 | `TreeViewRecipe` | `TreeView` | Row height/indent/toggle metrics, `TreeViewVisual` row & selection fills, drop indicator width & highlight role |
 | `MenuRecipe` + `ThemeToken::{MenuSurfacePadding, MenuItemGap}` | `Popover`, `ActionMenu`, `ActionMenuItem`, `AnchoredActionMenu`, `ContextMenu`, `AppMenuBar`, `MenuSurfaceVisual` | Atomic cutover of menu surfaces to `MenuRecipe`: panel surface/radius/`ElevationRole` shadow (`ComponentElevation::from_shadow`), `mark_width`, menu surface padding & item gaps via `ThemeToken` |
 
+### One shape for every named recipe
+
+`StatusRecipe`, `DialogRecipe`, `ScrollbarRecipe`, `ToastRecipe`, `ShapeRecipe`, `InputRecipe`, `SelectRecipe`, `TabsRecipe`, `TreeViewRecipe` and `MenuRecipe` each come from one declaration that writes two forms:
+
+- **The recipe** (`InputRecipe`): every field present; what the runtime reads. `theme.recipes().input()`, or by type, `theme.recipes().get::<InputRecipe>()`.
+- **The draft** (`InputRecipeDraft`): the same fields, each stated or not. A theme definition, a `ThemePatch` and a theme package's JSON all write drafts.
+
+That makes three places behave alike:
+
+- **Definitions**: `ThemeDefinition::with_recipe(recipe)` replaces a recipe whole and `with_recipe_fields(draft)` states a few fields; `with_dialog`, `with_toast` and the like are the former, usable in constants. A definition must end up stating every field, and compilation names the one it left out: `ThemeCompileError::MissingRecipe { slot: "input.focus_border", .. }`.
+- **Patches**: `ThemePatch::with_recipe(recipe)` and `with_recipe_fields(draft)`. Two patches over the same recipe merge field by field, the inner one covering only what it states; `affected_mask` is that recipe's mask and `describe_overrides` lists fields (`recipes.input.border`).
+- **Theme package JSON**: `"recipes": { "input": { "border": "Danger" } }` changes that one field. A key that is there is stated, `null` included (`"hover_background": null` means "no hover fill"); an absent key keeps the theme underneath; an unknown key is refused.
+
+This is schema 1.1. A 1.0 package could only replace a recipe whole, which 1.1 still reads (it is the draft that states every field); a package that states a recipe in part does not load on a 1.0 build.
+
+Adding a named recipe takes two steps: declare the struct with `recipe!` and list it in `for_each_recipe_slot!` in `theme/mod.rs`. The registry, the patch, the compiled table, merging, diffing and diagnostics are all generated from that list.
+
 Hard-coded audit baseline improvements (`scripts/baselines/theme-hardcoding.json`, `160` components scanned):
 - Remaining motion, type-scale, and weight literals across `Progress`, `Spinner`, `Skeleton`, `CommandPalette`, and `PropertyGrid` now read theme tokens (`MotionRole`, `EasingRole`, `TypographyTokens`), driving component `totals.motion` down to `0`, `totals.color_role` from `181` to `146`, `totals.design_number` to `25`, `local_values` to `25`, `shared_totals.design_number` to `93`, `shared_local_values` to `124`, and `module_constants` to `102`, with zero regressions across all `#341` migrated controls.
 
 ## 11. Theme Packages, On-Demand Runtime Inspection, and DevTools (#109)
 
-- **Versioned JSON `ThemePackage` & fail-closed validation**: schema v1.0 envelope (`id`, `name`, `base`, `patch`, plus envelope limits such as `MAX_PACKAGE_BYTES`) parsed and compiled fail-closed by `ThemePackage::from_json` and `ThemeRegistry::register_package_json`. Package/patch nested sub-structs use `#[serde(deny_unknown_fields)]`, while `ThemeDefinition::compile` and `validate_compiled_theme` enforce finite `Easing::CubicBezier` control points with `x1`/`x2` in `0.0..=1.0` and `SemanticColorMix` weights `<= 10_000` basis points. Inheritance chains capture `ThemePackageProvenance`, and unknown/out-of-range inputs fail closed without side effects.
+- **Versioned JSON `ThemePackage` & fail-closed validation**: schema envelope (currently 1.1, reads 1.0) (`id`, `name`, `base`, `patch`, plus envelope limits such as `MAX_PACKAGE_BYTES`) parsed and compiled fail-closed by `ThemePackage::from_json` and `ThemeRegistry::register_package_json`. Package/patch nested sub-structs use `#[serde(deny_unknown_fields)]`, while `ThemeDefinition::compile` and `validate_compiled_theme` enforce finite `Easing::CubicBezier` control points with `x1`/`x2` in `0.0..=1.0` and `SemanticColorMix` weights `<= 10_000` basis points. Inheritance chains capture `ThemePackageProvenance`, and unknown/out-of-range inputs fail closed without side effects.
 - **Zero-idle-cost runtime inspection**: `UiWorld` and `AppContext` expose on-demand inspection APIs (re-exported via `nana_ui::theme` and `nana_ui::runtime`):
   - `inspect_node_theme(id)` / `inspect_node_theme_with_registry(id, registry)` -> `ThemeNodeInspection` (`component`, effective theme ID/generation/appearance, `high_contrast`, active `ThemeScopeId` & `ScopeGeneration`, `document_theme_override`, outer-to-inner `scope_chain`, effective `color_overrides`, `dependency_mask`, `recipe_families`, `interaction_state`, `resolved_tokens`, `transitions`, causal `resolution_trace`, optional `package_provenance`, `last_invalidation`, and `last_invalidation_status`).
   - `last_theme_invalidation()` -> `LastThemeInvalidation` (trigger kind, `target_document`, `scope_root`, `changed_mask`, `category_generations`, candidate/skipped/scope/recipe/seed counts, post-`resolve_styles` `resolved_style_changed/unchanged`/`paint`/`text_shape`/`text_layout`/`layout`/`motion_policy` counts, and `triggered_stages`/`stage_reasons`).

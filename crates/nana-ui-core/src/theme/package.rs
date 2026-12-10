@@ -822,10 +822,7 @@ mod tests {
             Some(SemanticColorRole::Surface),
             10_001,
         );
-        let bad_mix = ThemePatch::new().with_recipes(crate::theme::RecipePatch {
-            input: Some(input),
-            ..Default::default()
-        });
+        let bad_mix = ThemePatch::new().with_recipe(input);
         assert!(matches!(
             bad_mix.apply_to_compiled(&base),
             Err(ThemeCompileError::ColorMixOutOfRange {
@@ -834,6 +831,80 @@ mod tests {
                 ..
             })
         ));
+    }
+
+    #[test]
+    fn a_recipe_patch_states_fields_and_leaves_the_rest_of_the_recipe_alone() {
+        use crate::theme::{InputRecipeDraft, RecipeDraft, RecipePatch, TreeViewRecipeDraft};
+
+        let base = ThemeDefinition::NANA_DARK.compile().unwrap();
+        let border = ThemePatch::new().with_recipe_fields(InputRecipeDraft {
+            border: Some(SemanticColorRole::Danger),
+            ..Default::default()
+        });
+        let hover = ThemePatch::new().with_recipe_fields(InputRecipeDraft {
+            hover_border: Some(SemanticColorRole::Warning),
+            ..Default::default()
+        });
+
+        // Two patches over one recipe merge by field; the inner one wins a
+        // field both state.
+        let both = hover.over(&border);
+        let themed = both.apply_to_compiled(&base).unwrap();
+        let expected = InputRecipe {
+            border: SemanticColorRole::Danger,
+            hover_border: SemanticColorRole::Warning,
+            ..*base.recipes().input()
+        };
+        assert_eq!(*themed.recipes().input(), expected);
+        assert_eq!(themed.recipes().get::<InputRecipe>(), &expected);
+        assert_eq!(themed.recipes().select(), base.recipes().select());
+        assert_eq!(both.affected_mask(), ThemeDependencyMask::RECIPE_INPUT);
+        assert_eq!(
+            both.describe_overrides(),
+            vec![
+                ("recipes.input.border".to_string(), "overridden".to_string()),
+                (
+                    "recipes.input.hover_border".to_string(),
+                    "overridden".to_string()
+                ),
+            ]
+        );
+
+        // The same patch reaches a definition the same way.
+        let defined = both.apply_to_definition(&ThemeDefinition::NANA_DARK);
+        assert_eq!(*defined.compile().unwrap().recipes().input(), expected);
+
+        // In a file, a key that is there is stated, `null` included: it is
+        // how a tree row states "no hover fill". A key that is absent leaves
+        // the field to the theme underneath, and an unknown key is refused.
+        let json = r#"{ "tree_view": { "hover_background": null } }"#;
+        let parsed: RecipePatch = serde_json::from_str(json).unwrap();
+        assert_eq!(
+            parsed.tree_view,
+            TreeViewRecipeDraft {
+                hover_background: Some(None),
+                ..Default::default()
+            }
+        );
+        assert!(!parsed.tree_view.is_empty());
+        assert_eq!(
+            serde_json::from_str::<RecipePatch>(&serde_json::to_string(&parsed).unwrap()).unwrap(),
+            parsed
+        );
+        assert!(
+            serde_json::from_str::<RecipePatch>(r#"{ "tree_view": { "hovr": null } }"#).is_err()
+        );
+
+        // A whole recipe, the only thing a 1.0 file could write, still reads:
+        // it is the draft that states every field.
+        let whole = serde_json::json!({ "input": InputRecipe::DEFAULT }).to_string();
+        let parsed: RecipePatch = serde_json::from_str(&whole).unwrap();
+        assert_eq!(parsed.input.complete(), Ok(InputRecipe::DEFAULT));
+        assert!(
+            ThemeSchemaVersion::new(1, 0).is_supported(),
+            "a 1.0 package still compiles"
+        );
     }
 
     #[test]

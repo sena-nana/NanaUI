@@ -1,5 +1,152 @@
 use serde::{Deserialize, Serialize};
 
+/// Declares a named component recipe together with its authoring draft and
+/// its place in the registry.
+///
+/// ```text
+/// recipe! {
+///     /// docs and derives of the recipe
+///     pub struct InputRecipe, draft InputRecipeDraft, slot input(TextInput, RECIPE_INPUT) {
+///         pub background: SemanticColorRole,
+///         …
+///     }
+/// }
+/// ```
+///
+/// The recipe is the struct as written: every field present, what the
+/// runtime reads. The draft has the same fields, each optional: what a theme
+/// file or a patch states. A theme definition must end up stating every
+/// field (compilation names the first one missing); a patch states only what
+/// it changes, and two patches over the same recipe merge field by field.
+///
+/// `slot` is the recipe's field in [`ComponentThemeRegistry`], [`RecipePatch`]
+/// and [`CompiledRecipes`], and its key in a theme file; the family is the one
+/// a missing slot is reported under, the mask what a change to it dirties.
+/// The slot must also be listed in [`for_each_recipe_slot!`], which is the one
+/// place those three structs get their fields from.
+macro_rules! recipe {
+    (
+        $(#[$meta:meta])*
+        pub struct $name:ident, draft $draft:ident, slot $slot:ident($family:ident, $mask:ident) {
+            $( $(#[$fmeta:meta])* pub $field:ident : $ty:ty, )*
+        }
+    ) => {
+        $(#[$meta])*
+        pub struct $name {
+            $( $(#[$fmeta])* pub $field: $ty, )*
+        }
+
+        #[doc = concat!(
+            "Authoring form of [`", stringify!($name), "`]: only the fields a theme or a patch states."
+        )]
+        #[derive(Debug, Clone, Copy, PartialEq, Default, serde::Serialize, serde::Deserialize)]
+        #[serde(deny_unknown_fields)]
+        pub struct $draft {
+            $(
+                #[serde(
+                    default,
+                    deserialize_with = "crate::theme::recipe::present",
+                    skip_serializing_if = "Option::is_none"
+                )]
+                pub $field: Option<$ty>,
+            )*
+        }
+
+        impl $draft {
+            /// A draft stating nothing.
+            pub const EMPTY: Self = Self { $( $field: None, )* };
+
+            /// A draft stating every field of `recipe`.
+            pub const fn all(recipe: $name) -> Self {
+                Self { $( $field: Some(recipe.$field), )* }
+            }
+        }
+
+        impl From<$name> for $draft {
+            fn from(recipe: $name) -> Self {
+                Self::all(recipe)
+            }
+        }
+
+        impl crate::theme::recipe::RecipeDraft for $draft {
+            type Recipe = $name;
+
+            fn is_empty(&self) -> bool {
+                true $( && self.$field.is_none() )*
+            }
+
+            fn over(&self, outer: &Self) -> Self {
+                Self { $( $field: self.$field.or(outer.$field), )* }
+            }
+
+            fn apply(&self, recipe: &mut $name) {
+                $( if let Some(value) = self.$field { recipe.$field = value; } )*
+            }
+
+            fn complete(&self) -> Result<$name, &'static str> {
+                Ok($name {
+                    $(
+                        $field: self
+                            .$field
+                            .ok_or(concat!(stringify!($slot), ".", stringify!($field)))?,
+                    )*
+                })
+            }
+
+            fn stated(&self) -> Vec<&'static str> {
+                let mut stated = Vec::new();
+                $( if self.$field.is_some() { stated.push(stringify!($field)); } )*
+                stated
+            }
+        }
+
+        impl crate::theme::recipe::Recipe for $name {
+            type Draft = $draft;
+            const SLOT: &'static str = stringify!($slot);
+            const FAMILY: crate::theme::recipe::ComponentRecipeId =
+                crate::theme::recipe::ComponentRecipeId::$family;
+            const MASK: crate::theme::dependency::ThemeDependencyMask =
+                crate::theme::dependency::ThemeDependencyMask::$mask;
+
+            fn registry_slot(
+                registry: &mut crate::theme::recipe::ComponentThemeRegistry,
+            ) -> &mut $draft {
+                &mut registry.$slot
+            }
+
+            fn patch_slot(patch: &mut crate::theme::patch::RecipePatch) -> &mut $draft {
+                &mut patch.$slot
+            }
+
+            fn compiled(recipes: &crate::theme::recipe::CompiledRecipes) -> &Self {
+                &recipes.$slot
+            }
+        }
+    };
+}
+
+/// The named recipe slots, in registry order: `slot: Recipe, Draft;`.
+/// [`ComponentThemeRegistry`], [`RecipePatch`] and [`CompiledRecipes`] take
+/// their fields from this list, and everything that walks the slots (compile,
+/// merge, apply, diff, describe) is generated from it, so a recipe is added
+/// by declaring it with [`recipe!`] and naming it here.
+macro_rules! for_each_recipe_slot {
+    ($callback:ident) => {
+        $callback! {
+            status: StatusRecipe, StatusRecipeDraft;
+            dialog: DialogRecipe, DialogRecipeDraft;
+            scrollbar: ScrollbarRecipe, ScrollbarRecipeDraft;
+            toast: ToastRecipe, ToastRecipeDraft;
+            shape: ShapeRecipe, ShapeRecipeDraft;
+            input: InputRecipe, InputRecipeDraft;
+            select: SelectRecipe, SelectRecipeDraft;
+            tabs: TabsRecipe, TabsRecipeDraft;
+            tree_view: TreeViewRecipe, TreeViewRecipeDraft;
+            menu: MenuRecipe, MenuRecipeDraft;
+        }
+    };
+}
+
 pub mod compiled;
 pub mod controls;
 pub mod definition;
@@ -17,7 +164,10 @@ pub mod toast;
 pub mod tokens;
 
 pub use compiled::{CompiledTheme, builtin_theme, builtin_theme_arc};
-pub use controls::{InputRecipe, MenuRecipe, SelectRecipe, TabsRecipe, TreeViewRecipe};
+pub use controls::{
+    InputRecipe, InputRecipeDraft, MenuRecipe, MenuRecipeDraft, SelectRecipe, SelectRecipeDraft,
+    TabsRecipe, TabsRecipeDraft, TreeViewRecipe, TreeViewRecipeDraft,
+};
 pub use definition::{
     DesignTokens, FoundationTokens, ThemeCompileError, ThemeDefinition, ThemeGeneration, ThemeId,
     ThemeIdentity, ThemeSchemaVersion,
@@ -25,7 +175,9 @@ pub use definition::{
 pub use dependency::{
     ScopeGeneration, ThemeCategoryGenerations, ThemeDependencyMask, ThemeRecipeFamily, ThemeScopeId,
 };
-pub use dialog::{DialogAlign, DialogDividerInset, DialogInsets, DialogMotion, DialogRecipe};
+pub use dialog::{
+    DialogAlign, DialogDividerInset, DialogInsets, DialogMotion, DialogRecipe, DialogRecipeDraft,
+};
 pub use package::{
     CompiledThemePackage, MAX_COLOR_OVERRIDES, MAX_FAMILY_PATCHES, MAX_INHERITANCE_DEPTH,
     MAX_METADATA_STR_LEN, MAX_PACKAGE_BYTES, ThemePackage, ThemePackageError,
@@ -37,13 +189,17 @@ pub use patch::{
 };
 pub use recipe::{
     ButtonRecipe, ButtonRecipeDraft, ButtonVariantDraft, ButtonVariantRecipe, CompiledRecipes,
-    ComponentRecipe, ComponentRecipeDraft, ComponentRecipeId, ComponentThemeRegistry, RecipeText,
-    StatusRecipe,
+    ComponentRecipe, ComponentRecipeDraft, ComponentRecipeId, ComponentThemeRegistry, Recipe,
+    RecipeDraft, RecipeText, StatusRecipe, StatusRecipeDraft,
 };
 pub use registry::{ThemeChoice, ThemeRegistry, ThemeRegistryError, ThemeResolution};
-pub use scrollbar::{ScrollbarMotion, ScrollbarPaint, ScrollbarPaintState, ScrollbarRecipe};
-pub use shape::{ShapeRecipe, ShapeRole};
-pub use toast::{ToastGlyphs, ToastIndicator, ToastMotion, ToastProgressRecipe, ToastRecipe};
+pub use scrollbar::{
+    ScrollbarMotion, ScrollbarPaint, ScrollbarPaintState, ScrollbarRecipe, ScrollbarRecipeDraft,
+};
+pub use shape::{ShapeRecipe, ShapeRecipeDraft, ShapeRole};
+pub use toast::{
+    ToastGlyphs, ToastIndicator, ToastMotion, ToastProgressRecipe, ToastRecipe, ToastRecipeDraft,
+};
 pub use tokens::{
     AccentRamp, BorderTokens, BorderWidth, EasingRole, EffectTokens, ElevationRole, LineRole,
     MotionRole, MotionTokens, OpacityTokens, RecipeTransition, ShadowToken, SpacingRole,

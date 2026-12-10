@@ -136,61 +136,63 @@ pub enum DialogAlign {
     Center,
 }
 
-/// The dialog card's placement in its scrim and how it is divided.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct DialogRecipe {
-    /// Distance from the top of the scrim to the card, when [`Self::align`]
-    /// is [`DialogAlign::Top`]. A card too tall to stand there moves up,
-    /// never above the scrim's margin.
-    pub top: LengthSpec,
-    /// Where the card stands, up and down: [`Self::top`] from the scrim's
-    /// top, or centred in it. Either way it stays inside the scrim's margin.
-    pub align: DialogAlign,
-    /// Tallest the card grows; content beyond it is clipped to the body.
-    pub max_height: LengthSpec,
-    /// The square the title's icon slot is placed in, before the title.
-    pub icon_size: f32,
-    /// The square the close button is placed in, after the title.
-    pub close_size: f32,
-    /// Space between the icon and the title, and the title and the close
-    /// button: CSS `gap` on the header row.
-    pub header_gap: f32,
-    /// The header row's least height, the CSS `min-height` of the row. A
-    /// design whose header row is as tall as its close button states that
-    /// height here.
-    pub header_min_height: f32,
-    /// How round the card's corners are.
-    pub radius: RadiusTier,
-    /// Insets of the header row.
-    pub header: DialogInsets,
-    /// Insets of the body.
-    pub body: DialogInsets,
-    /// The body's bottom inset when no footer follows it. `None` keeps
-    /// [`Self::body`]'s, as CSS padding would.
-    pub body_bottom_alone: Option<f32>,
-    /// Insets of the footer, around its row of actions.
-    pub footer: DialogInsets,
-    /// Space between the footer's actions.
-    pub action_gap: f32,
-    /// A hairline under the header, in this palette role; `None` draws none.
-    pub header_divider: Option<SemanticColorRole>,
-    /// A hairline over the footer, in this palette role; `None` draws none.
-    pub footer_divider: Option<SemanticColorRole>,
-    /// Where the two hairlines start and end.
-    pub divider_inset: DialogDividerInset,
-    /// The title's type. A drawer keeps its own.
-    pub title: RecipeText,
-    /// Whether a danger dialog speaks its title in the status recipe's
-    /// danger tone. A design that marks danger with the title's icon and the
-    /// confirm button keeps the title in the overlay's text colour.
-    pub danger_title: bool,
-    /// Widest the header's text — the title and its description — may run,
-    /// as a CSS length: `%` of the card's width, `vw` / `vh` of the scrim.
-    /// `None` lets it run to the close button.
-    pub title_max_width: Option<LengthSpec>,
-    /// How the dialog comes and goes.
-    pub motion: DialogMotion,
+recipe! {
+    /// The dialog card's placement in its scrim and how it is divided.
+    #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+    #[serde(deny_unknown_fields)]
+    pub struct DialogRecipe, draft DialogRecipeDraft, slot dialog(Overlay, RECIPE_DIALOG) {
+        /// Distance from the top of the scrim to the card, when [`Self::align`]
+        /// is [`DialogAlign::Top`]. A card too tall to stand there moves up,
+        /// never above the scrim's margin.
+        pub top: LengthSpec,
+        /// Where the card stands, up and down: [`Self::top`] from the scrim's
+        /// top, or centred in it. Either way it stays inside the scrim's margin.
+        pub align: DialogAlign,
+        /// Tallest the card grows; content beyond it is clipped to the body.
+        pub max_height: LengthSpec,
+        /// The square the title's icon slot is placed in, before the title.
+        pub icon_size: f32,
+        /// The square the close button is placed in, after the title.
+        pub close_size: f32,
+        /// Space between the icon and the title, and the title and the close
+        /// button: CSS `gap` on the header row.
+        pub header_gap: f32,
+        /// The header row's least height, the CSS `min-height` of the row. A
+        /// design whose header row is as tall as its close button states that
+        /// height here.
+        pub header_min_height: f32,
+        /// How round the card's corners are.
+        pub radius: RadiusTier,
+        /// Insets of the header row.
+        pub header: DialogInsets,
+        /// Insets of the body.
+        pub body: DialogInsets,
+        /// The body's bottom inset when no footer follows it. `None` keeps
+        /// [`Self::body`]'s, as CSS padding would.
+        pub body_bottom_alone: Option<f32>,
+        /// Insets of the footer, around its row of actions.
+        pub footer: DialogInsets,
+        /// Space between the footer's actions.
+        pub action_gap: f32,
+        /// A hairline under the header, in this palette role; `None` draws none.
+        pub header_divider: Option<SemanticColorRole>,
+        /// A hairline over the footer, in this palette role; `None` draws none.
+        pub footer_divider: Option<SemanticColorRole>,
+        /// Where the two hairlines start and end.
+        pub divider_inset: DialogDividerInset,
+        /// The title's type. A drawer keeps its own.
+        pub title: RecipeText,
+        /// Whether a danger dialog speaks its title in the status recipe's
+        /// danger tone. A design that marks danger with the title's icon and the
+        /// confirm button keeps the title in the overlay's text colour.
+        pub danger_title: bool,
+        /// Widest the header's text — the title and its description — may run,
+        /// as a CSS length: `%` of the card's width, `vw` / `vh` of the scrim.
+        /// `None` lets it run to the close button.
+        pub title_max_width: Option<LengthSpec>,
+        /// How the dialog comes and goes.
+        pub motion: DialogMotion,
+    }
 }
 
 impl DialogRecipe {

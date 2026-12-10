@@ -2,12 +2,16 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::controls::{InputRecipe, MenuRecipe, SelectRecipe, TabsRecipe, TreeViewRecipe};
+use super::controls::{
+    InputRecipe, InputRecipeDraft, MenuRecipe, MenuRecipeDraft, SelectRecipe, SelectRecipeDraft,
+    TabsRecipe, TabsRecipeDraft, TreeViewRecipe, TreeViewRecipeDraft,
+};
 use super::definition::validate_compiled_theme;
 use super::dependency::ThemeDependencyMask;
 use super::recipe::{
-    ButtonRecipe, ButtonVariantDraft, ButtonVariantRecipe, ComponentRecipe, ComponentRecipeDraft,
-    ComponentRecipeId, StatusRecipe, button_index,
+    ButtonRecipe, ButtonVariantDraft, ButtonVariantRecipe, CompiledRecipes, ComponentRecipe,
+    ComponentRecipeDraft, ComponentRecipeId, ComponentThemeRegistry, Recipe, RecipeDraft,
+    StatusRecipe, StatusRecipeDraft, button_index,
 };
 use super::{
     AccentRamp, BorderTokens, CompiledTheme, CornerShape, DialogRecipe, EffectTokens,
@@ -15,6 +19,7 @@ use super::{
     ShapeRecipe, SpacingTokens, SurfaceSpec, SurfaceTokens, SwitchMetrics, ThemeAppearance,
     ThemeCompileError, ThemeDefinition, ThemeMetrics, ToastRecipe, TreeMetrics, TypographyTokens,
 };
+use super::{DialogRecipeDraft, ScrollbarRecipeDraft, ShapeRecipeDraft, ToastRecipeDraft};
 use crate::ScrollbarMetrics;
 use crate::motion::Easing;
 use crate::semantics::ButtonKind;
@@ -847,50 +852,86 @@ impl ButtonRecipePatch {
     }
 }
 
-/// Sparse patch over component recipes.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct RecipePatch {
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub families: Vec<(ComponentRecipeId, ComponentRecipe)>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub button: Option<ButtonRecipePatch>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub status: Option<StatusRecipe>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub dialog: Option<DialogRecipe>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub scrollbar: Option<ScrollbarRecipe>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub toast: Option<ToastRecipe>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub shape: Option<ShapeRecipe>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub input: Option<InputRecipe>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub select: Option<SelectRecipe>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub tabs: Option<TabsRecipe>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub tree_view: Option<TreeViewRecipe>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub menu: Option<MenuRecipe>,
+macro_rules! recipe_patch {
+    ($($slot:ident: $recipe:ident, $draft:ident;)*) => {
+        /// Sparse patch over component recipes: family foregrounds, button
+        /// variants, and for each named recipe the fields it changes.
+        #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+        #[serde(deny_unknown_fields)]
+        pub struct RecipePatch {
+            #[serde(default, skip_serializing_if = "Vec::is_empty")]
+            pub families: Vec<(ComponentRecipeId, ComponentRecipe)>,
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            pub button: Option<ButtonRecipePatch>,
+            $(
+                #[serde(default, skip_serializing_if = "RecipeDraft::is_empty")]
+                pub $slot: $draft,
+            )*
+        }
+
+        impl RecipePatch {
+            fn named_is_empty(&self) -> bool {
+                true $( && self.$slot.is_empty() )*
+            }
+
+            fn named_over(&self, merged: &mut Self) {
+                $( merged.$slot = self.$slot.over(&merged.$slot); )*
+            }
+
+            fn named_mask(&self) -> ThemeDependencyMask {
+                let mut mask = ThemeDependencyMask::NONE;
+                $(
+                    if !self.$slot.is_empty() {
+                        mask = mask.union(<$recipe as Recipe>::MASK);
+                    }
+                )*
+                mask
+            }
+
+            fn apply_named_to_definition(&self, registry: &mut ComponentThemeRegistry) {
+                $( registry.$slot = self.$slot.over(&registry.$slot); )*
+            }
+
+            fn apply_named_to_compiled(&self, recipes: &mut CompiledRecipes) {
+                $( self.$slot.apply(&mut recipes.$slot); )*
+            }
+
+            fn describe_named(&self, out: &mut Vec<(String, String)>) {
+                $(
+                    for field in self.$slot.stated() {
+                        out.push((
+                            format!("recipes.{}.{field}", <$recipe as Recipe>::SLOT),
+                            "overridden".into(),
+                        ));
+                    }
+                )*
+            }
+        }
+    };
 }
+
+for_each_recipe_slot!(recipe_patch);
 
 impl RecipePatch {
     pub fn is_empty(&self) -> bool {
         self.families.is_empty()
             && self.button.as_ref().is_none_or(ButtonRecipePatch::is_empty)
-            && self.status.is_none()
-            && self.dialog.is_none()
-            && self.scrollbar.is_none()
-            && self.toast.is_none()
-            && self.shape.is_none()
-            && self.input.is_none()
-            && self.select.is_none()
-            && self.tabs.is_none()
-            && self.tree_view.is_none()
-            && self.menu.is_none()
+            && self.named_is_empty()
+    }
+
+    /// Replace the whole of one named recipe.
+    #[must_use]
+    pub fn with_recipe<R: Recipe>(self, recipe: R) -> Self {
+        self.with_recipe_fields(R::Draft::from(recipe))
+    }
+
+    /// State some fields of one named recipe, keeping what this patch already
+    /// states about its others.
+    #[must_use]
+    pub fn with_recipe_fields<D: RecipeDraft>(mut self, fields: D) -> Self {
+        let slot = D::Recipe::patch_slot(&mut self);
+        *slot = fields.over(slot);
+        self
     }
 
     #[must_use]
@@ -914,16 +955,7 @@ impl RecipePatch {
             (None, Some(out)) => Some(out.clone()),
             (None, None) => None,
         };
-        merged.status = self.status.or(outer.status);
-        merged.dialog = self.dialog.or(outer.dialog);
-        merged.scrollbar = self.scrollbar.or(outer.scrollbar);
-        merged.toast = self.toast.or(outer.toast);
-        merged.shape = self.shape.or(outer.shape);
-        merged.input = self.input.or(outer.input);
-        merged.select = self.select.or(outer.select);
-        merged.tabs = self.tabs.or(outer.tabs);
-        merged.tree_view = self.tree_view.or(outer.tree_view);
-        merged.menu = self.menu.or(outer.menu);
+        self.named_over(&mut merged);
         merged
     }
 
@@ -935,36 +967,7 @@ impl RecipePatch {
         if self.button.as_ref().is_some_and(|b| !b.is_empty()) {
             mask = mask.union(ThemeDependencyMask::RECIPE_BUTTON);
         }
-        if self.status.is_some() {
-            mask = mask.union(ThemeDependencyMask::RECIPE_STATUS);
-        }
-        if self.dialog.is_some() {
-            mask = mask.union(ThemeDependencyMask::RECIPE_DIALOG);
-        }
-        if self.scrollbar.is_some() {
-            mask = mask.union(ThemeDependencyMask::RECIPE_SCROLLBAR);
-        }
-        if self.toast.is_some() {
-            mask = mask.union(ThemeDependencyMask::RECIPE_TOAST);
-        }
-        if self.shape.is_some() {
-            mask = mask.union(ThemeDependencyMask::RECIPE_SHAPE);
-        }
-        if self.input.is_some() {
-            mask = mask.union(ThemeDependencyMask::RECIPE_INPUT);
-        }
-        if self.select.is_some() {
-            mask = mask.union(ThemeDependencyMask::RECIPE_SELECT);
-        }
-        if self.tabs.is_some() {
-            mask = mask.union(ThemeDependencyMask::RECIPE_TABS);
-        }
-        if self.tree_view.is_some() {
-            mask = mask.union(ThemeDependencyMask::RECIPE_TREE_VIEW);
-        }
-        if self.menu.is_some() {
-            mask = mask.union(ThemeDependencyMask::RECIPE_MENU);
-        }
+        mask = mask.union(self.named_mask());
         mask
     }
 }
@@ -1206,84 +1209,18 @@ impl ThemePatch {
         })
     }
 
+    /// Replace the whole of one named recipe: `with_recipe(InputRecipe { .. })`.
     #[must_use]
-    pub fn with_shape_recipe(self, shape: ShapeRecipe) -> Self {
-        self.with_recipes(RecipePatch {
-            shape: Some(shape),
-            ..RecipePatch::default()
-        })
+    pub fn with_recipe<R: Recipe>(self, recipe: R) -> Self {
+        self.with_recipes(RecipePatch::default().with_recipe(recipe))
     }
 
+    /// State some fields of one named recipe and leave its others to the
+    /// theme underneath:
+    /// `with_recipe_fields(InputRecipeDraft { border: Some(role), ..Default::default() })`.
     #[must_use]
-    pub fn with_input_recipe(self, input: InputRecipe) -> Self {
-        self.with_recipes(RecipePatch {
-            input: Some(input),
-            ..RecipePatch::default()
-        })
-    }
-
-    #[must_use]
-    pub fn with_select_recipe(self, select: SelectRecipe) -> Self {
-        self.with_recipes(RecipePatch {
-            select: Some(select),
-            ..RecipePatch::default()
-        })
-    }
-
-    #[must_use]
-    pub fn with_tabs_recipe(self, tabs: TabsRecipe) -> Self {
-        self.with_recipes(RecipePatch {
-            tabs: Some(tabs),
-            ..RecipePatch::default()
-        })
-    }
-
-    #[must_use]
-    pub fn with_tree_view_recipe(self, tree_view: TreeViewRecipe) -> Self {
-        self.with_recipes(RecipePatch {
-            tree_view: Some(tree_view),
-            ..RecipePatch::default()
-        })
-    }
-
-    #[must_use]
-    pub fn with_menu_recipe(self, menu: MenuRecipe) -> Self {
-        self.with_recipes(RecipePatch {
-            menu: Some(menu),
-            ..RecipePatch::default()
-        })
-    }
-
-    #[must_use]
-    pub fn with_dialog_recipe(self, dialog: DialogRecipe) -> Self {
-        self.with_recipes(RecipePatch {
-            dialog: Some(dialog),
-            ..RecipePatch::default()
-        })
-    }
-
-    #[must_use]
-    pub fn with_scrollbar_recipe(self, scrollbar: ScrollbarRecipe) -> Self {
-        self.with_recipes(RecipePatch {
-            scrollbar: Some(scrollbar),
-            ..RecipePatch::default()
-        })
-    }
-
-    #[must_use]
-    pub fn with_toast_recipe(self, toast: ToastRecipe) -> Self {
-        self.with_recipes(RecipePatch {
-            toast: Some(toast),
-            ..RecipePatch::default()
-        })
-    }
-
-    #[must_use]
-    pub fn with_status_recipe(self, status: StatusRecipe) -> Self {
-        self.with_recipes(RecipePatch {
-            status: Some(status),
-            ..RecipePatch::default()
-        })
+    pub fn with_recipe_fields<D: RecipeDraft>(self, fields: D) -> Self {
+        self.with_recipes(RecipePatch::default().with_recipe_fields(fields))
     }
 
     #[must_use]
@@ -1456,36 +1393,7 @@ impl ThemePatch {
             if let Some(button) = &recipes.button {
                 button.apply_to_definition(&mut out.components.button);
             }
-            if let Some(status) = recipes.status {
-                out.components.status = Some(status);
-            }
-            if let Some(dialog) = recipes.dialog {
-                out.components.dialog = Some(dialog);
-            }
-            if let Some(scrollbar) = recipes.scrollbar {
-                out.components.scrollbar = Some(scrollbar);
-            }
-            if let Some(toast) = recipes.toast {
-                out.components.toast = Some(toast);
-            }
-            if let Some(shape) = recipes.shape {
-                out.components.shape = Some(shape);
-            }
-            if let Some(input) = recipes.input {
-                out.components.input = Some(input);
-            }
-            if let Some(select) = recipes.select {
-                out.components.select = Some(select);
-            }
-            if let Some(tabs) = recipes.tabs {
-                out.components.tabs = Some(tabs);
-            }
-            if let Some(tree_view) = recipes.tree_view {
-                out.components.tree_view = Some(tree_view);
-            }
-            if let Some(menu) = recipes.menu {
-                out.components.menu = Some(menu);
-            }
+            recipes.apply_named_to_definition(&mut out.components);
         }
         if !self.is_empty() {
             out.generation = out.generation.next();
@@ -1556,36 +1464,7 @@ impl ThemePatch {
                 let next = button.apply_to_compiled(out.recipes.button());
                 out.recipes.set_button(next);
             }
-            if let Some(status) = recipes.status {
-                out.recipes.set_status(status);
-            }
-            if let Some(dialog) = recipes.dialog {
-                out.recipes.set_dialog(dialog);
-            }
-            if let Some(scrollbar) = recipes.scrollbar {
-                out.recipes.set_scrollbar(scrollbar);
-            }
-            if let Some(toast) = recipes.toast {
-                out.recipes.set_toast(toast);
-            }
-            if let Some(shape) = recipes.shape {
-                out.recipes.set_shape(shape);
-            }
-            if let Some(input) = recipes.input {
-                out.recipes.set_input(input);
-            }
-            if let Some(select) = recipes.select {
-                out.recipes.set_select(select);
-            }
-            if let Some(tabs) = recipes.tabs {
-                out.recipes.set_tabs(tabs);
-            }
-            if let Some(tree_view) = recipes.tree_view {
-                out.recipes.set_tree_view(tree_view);
-            }
-            if let Some(menu) = recipes.menu {
-                out.recipes.set_menu(menu);
-            }
+            recipes.apply_named_to_compiled(&mut out.recipes);
         }
         out.recipes.resolve_typography(out.typography);
         out.refresh_chrome_radii();
@@ -1672,36 +1551,7 @@ impl ThemePatch {
                     out.push(("recipes.button.invalid_border".into(), format!("{inv:?}")));
                 }
             }
-            if recipes.status.is_some() {
-                out.push(("recipes.status".into(), "overridden".into()));
-            }
-            if recipes.dialog.is_some() {
-                out.push(("recipes.dialog".into(), "overridden".into()));
-            }
-            if recipes.scrollbar.is_some() {
-                out.push(("recipes.scrollbar".into(), "overridden".into()));
-            }
-            if recipes.toast.is_some() {
-                out.push(("recipes.toast".into(), "overridden".into()));
-            }
-            if recipes.shape.is_some() {
-                out.push(("recipes.shape".into(), "overridden".into()));
-            }
-            if recipes.input.is_some() {
-                out.push(("recipes.input".into(), "overridden".into()));
-            }
-            if recipes.select.is_some() {
-                out.push(("recipes.select".into(), "overridden".into()));
-            }
-            if recipes.tabs.is_some() {
-                out.push(("recipes.tabs".into(), "overridden".into()));
-            }
-            if recipes.tree_view.is_some() {
-                out.push(("recipes.tree_view".into(), "overridden".into()));
-            }
-            if recipes.menu.is_some() {
-                out.push(("recipes.menu".into(), "overridden".into()));
-            }
+            recipes.describe_named(&mut out);
         }
         out
     }

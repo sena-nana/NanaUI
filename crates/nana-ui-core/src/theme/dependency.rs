@@ -399,36 +399,9 @@ impl ThemeCategoryGenerations {
         if old_r.button() != new_r.button() {
             mask = mask.union(ThemeDependencyMask::RECIPE_BUTTON);
         }
-        if old_r.input() != new_r.input() {
-            mask = mask.union(ThemeDependencyMask::RECIPE_INPUT);
-        }
-        if old_r.select() != new_r.select() {
-            mask = mask.union(ThemeDependencyMask::RECIPE_SELECT);
-        }
-        if old_r.tabs() != new_r.tabs() {
-            mask = mask.union(ThemeDependencyMask::RECIPE_TABS);
-        }
-        if old_r.tree_view() != new_r.tree_view() {
-            mask = mask.union(ThemeDependencyMask::RECIPE_TREE_VIEW);
-        }
-        if old_r.menu() != new_r.menu() {
-            mask = mask.union(ThemeDependencyMask::RECIPE_MENU);
-        }
-        if old_r.dialog() != new_r.dialog() {
-            mask = mask.union(ThemeDependencyMask::RECIPE_DIALOG);
-        }
-        if old_r.scrollbar() != new_r.scrollbar() || old_metrics.scrollbar != new_metrics.scrollbar
-        {
+        mask = mask.union(old_r.changed_mask(new_r));
+        if old_metrics.scrollbar != new_metrics.scrollbar {
             mask = mask.union(ThemeDependencyMask::RECIPE_SCROLLBAR);
-        }
-        if old_r.toast() != new_r.toast() {
-            mask = mask.union(ThemeDependencyMask::RECIPE_TOAST);
-        }
-        if old_r.shape() != new_r.shape() {
-            mask = mask.union(ThemeDependencyMask::RECIPE_SHAPE);
-        }
-        if old_r.status() != new_r.status() {
-            mask = mask.union(ThemeDependencyMask::RECIPE_STATUS);
         }
         if old_r.families_slice() != new_r.families_slice() {
             mask = mask.union(ThemeDependencyMask::RECIPE_FAMILY);

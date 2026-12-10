@@ -3851,7 +3851,7 @@ impl UiWorld {
         source_style.layout = Arc::clone(&self.record(id).resolved_layout);
         let content = self.component_content_box(id)?;
         let chrome_radii =
-            nana_ui_core::ChromeRadii::resolve(style_model.metrics, node_theme.recipes().shape());
+            nana_ui_core::ChromeRadii::resolve(style_model.metrics, *node_theme.recipes().shape());
         let ctx = crate::WidgetPaintCtx {
             id,
             world: self,

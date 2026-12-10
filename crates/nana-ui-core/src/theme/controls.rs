@@ -10,27 +10,29 @@ use super::RadiusTier;
 use super::tokens::{ElevationRole, SpacingStep, TextWeight, TypographyTokens};
 use crate::style_model::{SemanticColorMix, SemanticColorRole};
 
-/// Recipe for single- and multi-line input controls (`TextInput`, `NumberInput`, `TextArea`).
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct InputRecipe {
-    pub background: SemanticColorRole,
-    pub foreground: SemanticColorRole,
-    pub border: SemanticColorRole,
-    pub hover_border: SemanticColorRole,
-    pub focus_border: SemanticColorRole,
-    pub focus_background_mix: SemanticColorMix,
-    pub disabled_foreground: SemanticColorRole,
-    pub disabled_background: SemanticColorRole,
-    pub disabled_border: SemanticColorRole,
-    pub invalid_border: SemanticColorRole,
-    pub invalid_focus_border_width: f32,
-    pub selection_background: SemanticColorRole,
-    pub preedit_underline: SemanticColorRole,
-    pub placeholder: SemanticColorRole,
-    pub multiline_height_factor: f32,
-    pub multiline_line_height: f32,
-    pub additional_caret_alpha: f32,
+recipe! {
+    /// Recipe for single- and multi-line input controls (`TextInput`, `NumberInput`, `TextArea`).
+    #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+    #[serde(deny_unknown_fields)]
+    pub struct InputRecipe, draft InputRecipeDraft, slot input(TextInput, RECIPE_INPUT) {
+        pub background: SemanticColorRole,
+        pub foreground: SemanticColorRole,
+        pub border: SemanticColorRole,
+        pub hover_border: SemanticColorRole,
+        pub focus_border: SemanticColorRole,
+        pub focus_background_mix: SemanticColorMix,
+        pub disabled_foreground: SemanticColorRole,
+        pub disabled_background: SemanticColorRole,
+        pub disabled_border: SemanticColorRole,
+        pub invalid_border: SemanticColorRole,
+        pub invalid_focus_border_width: f32,
+        pub selection_background: SemanticColorRole,
+        pub preedit_underline: SemanticColorRole,
+        pub placeholder: SemanticColorRole,
+        pub multiline_height_factor: f32,
+        pub multiline_line_height: f32,
+        pub additional_caret_alpha: f32,
+    }
 }
 
 impl InputRecipe {
@@ -72,35 +74,37 @@ impl Default for InputRecipe {
     }
 }
 
-/// Recipe for `Select`, `Dropdown`, and `SearchDropdown`.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct SelectRecipe {
-    pub background: SemanticColorRole,
-    pub inactive_background: SemanticColorRole,
-    pub foreground: SemanticColorRole,
-    pub placeholder: SemanticColorRole,
-    pub hint: SemanticColorRole,
-    pub handle: SemanticColorRole,
-    pub border: SemanticColorRole,
-    pub open_border: SemanticColorRole,
-    pub hover_border: SemanticColorRole,
-    pub focus_border: SemanticColorRole,
-    pub select_focus_border: SemanticColorRole,
-    #[serde(default = "default_select_focus_background_mix")]
-    pub focus_background_mix: SemanticColorMix,
-    pub disabled_foreground: SemanticColorRole,
-    pub disabled_background: SemanticColorRole,
-    pub disabled_border: SemanticColorRole,
-    pub invalid_border: SemanticColorRole,
-    pub invalid_open_border_width: f32,
-    pub bare_open_background: SemanticColorRole,
-    pub bare_hover_background: SemanticColorRole,
-    pub bare_pressed_background: SemanticColorRole,
-    pub menu_selected_background: SemanticColorRole,
-    pub menu_elevation: ElevationRole,
-    pub checkmark_width: f32,
-    pub checkmark_weight: u16,
+recipe! {
+    /// Recipe for `Select`, `Dropdown`, and `SearchDropdown`.
+    #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+    #[serde(deny_unknown_fields)]
+    pub struct SelectRecipe, draft SelectRecipeDraft, slot select(Selection, RECIPE_SELECT) {
+        pub background: SemanticColorRole,
+        pub inactive_background: SemanticColorRole,
+        pub foreground: SemanticColorRole,
+        pub placeholder: SemanticColorRole,
+        pub hint: SemanticColorRole,
+        pub handle: SemanticColorRole,
+        pub border: SemanticColorRole,
+        pub open_border: SemanticColorRole,
+        pub hover_border: SemanticColorRole,
+        pub focus_border: SemanticColorRole,
+        pub select_focus_border: SemanticColorRole,
+        #[serde(default = "default_select_focus_background_mix")]
+        pub focus_background_mix: SemanticColorMix,
+        pub disabled_foreground: SemanticColorRole,
+        pub disabled_background: SemanticColorRole,
+        pub disabled_border: SemanticColorRole,
+        pub invalid_border: SemanticColorRole,
+        pub invalid_open_border_width: f32,
+        pub bare_open_background: SemanticColorRole,
+        pub bare_hover_background: SemanticColorRole,
+        pub bare_pressed_background: SemanticColorRole,
+        pub menu_selected_background: SemanticColorRole,
+        pub menu_elevation: ElevationRole,
+        pub checkmark_width: f32,
+        pub checkmark_weight: u16,
+    }
 }
 
 impl SelectRecipe {
@@ -156,26 +160,28 @@ const fn default_select_focus_background_mix() -> SemanticColorMix {
     SemanticColorMix::new(SemanticColorRole::Background, SemanticColorRole::Text, 0.95)
 }
 
-/// Recipe for `Tabs` strips and tab options.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct TabsRecipe {
-    pub strip_gap: SpacingStep,
-    pub option_padding_extra: SpacingStep,
-    pub icon_gap: SpacingStep,
-    pub font_weight: TextWeight,
-    pub foreground: SemanticColorRole,
-    pub hover_foreground: SemanticColorRole,
-    pub selected_foreground: SemanticColorRole,
-    pub disabled_foreground: SemanticColorRole,
-    pub hover_background: SemanticColorRole,
-    pub pressed_background: SemanticColorRole,
-    pub selected_background: SemanticColorRole,
-    pub selected_hover_background: SemanticColorRole,
-    pub selected_pressed_background: SemanticColorRole,
-    pub focus_surface: SemanticColorRole,
-    pub focus_border: SemanticColorRole,
-    pub focus_text: SemanticColorRole,
+recipe! {
+    /// Recipe for `Tabs` strips and tab options.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+    #[serde(deny_unknown_fields)]
+    pub struct TabsRecipe, draft TabsRecipeDraft, slot tabs(Selection, RECIPE_TABS) {
+        pub strip_gap: SpacingStep,
+        pub option_padding_extra: SpacingStep,
+        pub icon_gap: SpacingStep,
+        pub font_weight: TextWeight,
+        pub foreground: SemanticColorRole,
+        pub hover_foreground: SemanticColorRole,
+        pub selected_foreground: SemanticColorRole,
+        pub disabled_foreground: SemanticColorRole,
+        pub hover_background: SemanticColorRole,
+        pub pressed_background: SemanticColorRole,
+        pub selected_background: SemanticColorRole,
+        pub selected_hover_background: SemanticColorRole,
+        pub selected_pressed_background: SemanticColorRole,
+        pub focus_surface: SemanticColorRole,
+        pub focus_border: SemanticColorRole,
+        pub focus_text: SemanticColorRole,
+    }
 }
 
 impl TabsRecipe {
@@ -205,22 +211,24 @@ impl Default for TabsRecipe {
     }
 }
 
-/// Recipe for `TreeView` rows, icons, toggle indicators, and drag-drop marks.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct TreeViewRecipe {
-    pub selected_background: SemanticColorRole,
-    pub hover_background: Option<SemanticColorRole>,
-    pub foreground: SemanticColorRole,
-    pub disabled_foreground: SemanticColorRole,
-    pub icon: SemanticColorRole,
-    pub disabled_icon: SemanticColorRole,
-    pub toggle_on: SemanticColorRole,
-    pub toggle_off: SemanticColorRole,
-    pub selected_weight: u16,
-    pub drop_indicator: SemanticColorRole,
-    pub drop_line_width: f32,
-    pub drop_outline_width: f32,
+recipe! {
+    /// Recipe for `TreeView` rows, icons, toggle indicators, and drag-drop marks.
+    #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+    #[serde(deny_unknown_fields)]
+    pub struct TreeViewRecipe, draft TreeViewRecipeDraft, slot tree_view(Menu, RECIPE_TREE_VIEW) {
+        pub selected_background: SemanticColorRole,
+        pub hover_background: Option<SemanticColorRole>,
+        pub foreground: SemanticColorRole,
+        pub disabled_foreground: SemanticColorRole,
+        pub icon: SemanticColorRole,
+        pub disabled_icon: SemanticColorRole,
+        pub toggle_on: SemanticColorRole,
+        pub toggle_off: SemanticColorRole,
+        pub selected_weight: u16,
+        pub drop_indicator: SemanticColorRole,
+        pub drop_line_width: f32,
+        pub drop_outline_width: f32,
+    }
 }
 
 impl TreeViewRecipe {
@@ -253,31 +261,33 @@ impl Default for TreeViewRecipe {
     }
 }
 
-/// Recipe for `ActionMenu`, `ContextMenu`, `Popover` menus, and `AppMenuBar`.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct MenuRecipe {
-    pub surface_background: SemanticColorRole,
-    pub surface_border: SemanticColorRole,
-    pub surface_radius: RadiusTier,
-    pub surface_padding: SpacingStep,
-    pub item_gap: SpacingStep,
-    pub surface_elevation: ElevationRole,
-    pub bar_elevation: ElevationRole,
-    pub separator_color: SemanticColorRole,
-    pub item_foreground: SemanticColorRole,
-    pub item_danger_foreground: SemanticColorRole,
-    pub item_disabled_foreground: SemanticColorRole,
-    pub item_icon: SemanticColorRole,
-    pub item_hint: SemanticColorRole,
-    pub item_hover_background: SemanticColorRole,
-    pub item_pressed_background: SemanticColorRole,
-    pub item_danger_hover_background: SemanticColorRole,
-    pub item_danger_pressed_background: SemanticColorRole,
-    pub item_label_weight: TextWeight,
-    pub bar_padding_x: SpacingStep,
-    pub bar_title_padding_x: SpacingStep,
-    pub mark_width: f32,
+recipe! {
+    /// Recipe for `ActionMenu`, `ContextMenu`, `Popover` menus, and `AppMenuBar`.
+    #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+    #[serde(deny_unknown_fields)]
+    pub struct MenuRecipe, draft MenuRecipeDraft, slot menu(Menu, RECIPE_MENU) {
+        pub surface_background: SemanticColorRole,
+        pub surface_border: SemanticColorRole,
+        pub surface_radius: RadiusTier,
+        pub surface_padding: SpacingStep,
+        pub item_gap: SpacingStep,
+        pub surface_elevation: ElevationRole,
+        pub bar_elevation: ElevationRole,
+        pub separator_color: SemanticColorRole,
+        pub item_foreground: SemanticColorRole,
+        pub item_danger_foreground: SemanticColorRole,
+        pub item_disabled_foreground: SemanticColorRole,
+        pub item_icon: SemanticColorRole,
+        pub item_hint: SemanticColorRole,
+        pub item_hover_background: SemanticColorRole,
+        pub item_pressed_background: SemanticColorRole,
+        pub item_danger_hover_background: SemanticColorRole,
+        pub item_danger_pressed_background: SemanticColorRole,
+        pub item_label_weight: TextWeight,
+        pub bar_padding_x: SpacingStep,
+        pub bar_title_padding_x: SpacingStep,
+        pub mark_width: f32,
+    }
 }
 
 impl MenuRecipe {

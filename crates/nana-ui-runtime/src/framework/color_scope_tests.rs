@@ -885,7 +885,7 @@ fn input_recipe_overrides_reach_text_input_and_text_area() {
     let scope = context
         .create_component(
             document,
-            patched_stack(ThemePatch::default().with_input_recipe(custom_input)),
+            patched_stack(ThemePatch::default().with_recipe(custom_input)),
         )
         .unwrap();
     let scoped_input = context
@@ -980,7 +980,7 @@ fn select_recipe_overrides_reach_select_dropdown_and_search_dropdown() {
     let scope = context
         .create_component(
             document,
-            patched_stack(ThemePatch::default().with_select_recipe(custom_select)),
+            patched_stack(ThemePatch::default().with_recipe(custom_select)),
         )
         .unwrap();
     let scoped_select = context
@@ -1110,7 +1110,7 @@ fn tabs_recipe_overrides_reach_tabs_and_segmented_options() {
     let scope = context
         .create_component(
             document,
-            patched_stack(ThemePatch::default().with_tabs_recipe(custom_tabs)),
+            patched_stack(ThemePatch::default().with_recipe(custom_tabs)),
         )
         .unwrap();
     let scoped_tabs = context
@@ -1218,7 +1218,7 @@ fn tree_view_recipe_overrides_reach_rows_toggles_and_drop_mark() {
     let scope = context
         .create_component(
             document,
-            patched_stack(ThemePatch::default().with_tree_view_recipe(custom_tree)),
+            patched_stack(ThemePatch::default().with_recipe(custom_tree)),
         )
         .unwrap();
     let scoped_tree = context.create_component(document, make_tree()).unwrap();
@@ -1299,7 +1299,7 @@ fn menu_recipe_overrides_reach_menus_and_menu_bar() {
     let scope = context
         .create_component(
             document,
-            patched_stack(ThemePatch::default().with_menu_recipe(custom_menu)),
+            patched_stack(ThemePatch::default().with_recipe(custom_menu)),
         )
         .unwrap();
 

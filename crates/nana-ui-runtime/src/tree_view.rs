@@ -2916,7 +2916,7 @@ mod tests {
                 theme,
                 chrome_radii: nana_ui_core::ChromeRadii::resolve(
                     style_model.metrics,
-                    theme.recipes().shape(),
+                    *theme.recipes().shape(),
                 ),
             });
             let text_count = out
@@ -2984,7 +2984,7 @@ mod tests {
                 theme,
                 chrome_radii: nana_ui_core::ChromeRadii::resolve(
                     style_model.metrics,
-                    theme.recipes().shape(),
+                    *theme.recipes().shape(),
                 ),
             });
             let text_count = out

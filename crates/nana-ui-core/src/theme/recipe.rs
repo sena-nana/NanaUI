@@ -24,15 +24,70 @@
 //! leaves a required slot unset is rejected, never silently defaulted. That is
 //! the whole reason the authoring and compiled forms are different types.
 
-use super::controls::{InputRecipe, MenuRecipe, SelectRecipe, TabsRecipe, TreeViewRecipe};
-use super::dialog::DialogRecipe;
-use super::scrollbar::ScrollbarRecipe;
-use super::shape::ShapeRecipe;
-use super::toast::ToastRecipe;
+use super::controls::{
+    InputRecipe, InputRecipeDraft, MenuRecipe, MenuRecipeDraft, SelectRecipe, SelectRecipeDraft,
+    TabsRecipe, TabsRecipeDraft, TreeViewRecipe, TreeViewRecipeDraft,
+};
+use super::dependency::ThemeDependencyMask;
+use super::dialog::{DialogRecipe, DialogRecipeDraft};
+use super::patch::RecipePatch;
+use super::scrollbar::{ScrollbarRecipe, ScrollbarRecipeDraft};
+use super::shape::{ShapeRecipe, ShapeRecipeDraft};
+use super::toast::{ToastRecipe, ToastRecipeDraft};
 use super::tokens::{TextWeight, TypeRole, TypographyTokens};
 use crate::semantics::{ButtonKind, StatusTone};
 use crate::style_model::SemanticColorRole;
 use serde::{Deserialize, Serialize};
+
+/// A named component recipe: every field present, what the runtime reads.
+///
+/// Declared with `recipe!`, which also writes its [`RecipeDraft`] and ties
+/// both to one slot of the registry, so code that sets, patches or reads a
+/// recipe is written once for all of them.
+pub trait Recipe: Copy + PartialEq + 'static {
+    type Draft: RecipeDraft<Recipe = Self> + From<Self>;
+
+    /// The slot's name: its key in a theme file and the prefix of the field
+    /// paths errors and diagnostics report.
+    const SLOT: &'static str;
+    /// The family a missing field is reported under.
+    const FAMILY: ComponentRecipeId;
+    /// What a change to this recipe dirties.
+    const MASK: ThemeDependencyMask;
+
+    fn registry_slot(registry: &mut ComponentThemeRegistry) -> &mut Self::Draft;
+    fn patch_slot(patch: &mut RecipePatch) -> &mut Self::Draft;
+    fn compiled(recipes: &CompiledRecipes) -> &Self;
+}
+
+/// Authoring form of a [`Recipe`]: the same fields, each stated or not.
+pub trait RecipeDraft: Copy + Default + PartialEq + 'static {
+    type Recipe: Recipe<Draft = Self>;
+
+    /// Whether no field is stated.
+    fn is_empty(&self) -> bool;
+    /// `self` over `outer`: a field `self` states wins, the rest are `outer`'s.
+    #[must_use]
+    fn over(&self, outer: &Self) -> Self;
+    /// Write the stated fields onto a complete recipe.
+    fn apply(&self, recipe: &mut Self::Recipe);
+    /// The recipe, or the path (`slot.field`) of the first field not stated.
+    fn complete(&self) -> Result<Self::Recipe, &'static str>;
+    /// The names of the stated fields, in declaration order.
+    fn stated(&self) -> Vec<&'static str>;
+}
+
+/// Deserialize a draft field that is present in the input. A missing key is
+/// "not stated" (`None`, from `serde(default)`); a key that is there is
+/// stated whatever it holds, so `null` for an optional recipe field means
+/// "stated as none", not "left alone".
+pub(crate) fn present<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    T::deserialize(deserializer).map(Some)
+}
 
 /// Which component family a recipe describes.
 ///
@@ -284,18 +339,20 @@ impl ButtonRecipeDraft {
     }
 }
 
-/// Which semantic role each status tone paints with.
-///
-/// This replaces the free-standing `status_tone_role` helper in the runtime:
-/// "info is the accent colour" is a design-system decision, not a runtime one.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct StatusRecipe {
-    pub neutral: SemanticColorRole,
-    pub info: SemanticColorRole,
-    pub success: SemanticColorRole,
-    pub warning: SemanticColorRole,
-    pub danger: SemanticColorRole,
+recipe! {
+    /// Which semantic role each status tone paints with.
+    ///
+    /// This replaces the free-standing `status_tone_role` helper in the runtime:
+    /// "info is the accent colour" is a design-system decision, not a runtime one.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+    #[serde(deny_unknown_fields)]
+    pub struct StatusRecipe, draft StatusRecipeDraft, slot status(Indicator, RECIPE_STATUS) {
+        pub neutral: SemanticColorRole,
+        pub info: SemanticColorRole,
+        pub success: SemanticColorRole,
+        pub warning: SemanticColorRole,
+        pub danger: SemanticColorRole,
+    }
 }
 
 impl StatusRecipe {
@@ -393,62 +450,89 @@ impl RecipeText {
     }
 }
 
-/// Authoring form of the whole registry.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
-pub struct ComponentThemeRegistry {
-    pub families: [ComponentRecipeDraft; ComponentRecipeId::COUNT],
-    pub button: ButtonRecipeDraft,
-    pub status: Option<StatusRecipe>,
-    /// The Overlay family's dialog card. See [`DialogRecipe`].
-    pub dialog: Option<DialogRecipe>,
-    /// The Scrollbar family: colours, motion and the application's
-    /// visibility policy. See [`ScrollbarRecipe`].
-    pub scrollbar: Option<ScrollbarRecipe>,
-    /// The Overlay family's toast. See [`ToastRecipe`].
-    pub toast: Option<ToastRecipe>,
-    /// Which radius step buttons, icon buttons and tags take. See
-    /// [`ShapeRecipe`].
-    pub shape: Option<ShapeRecipe>,
-    /// Single- and multi-line text inputs (`TextInput`, `NumberInput`, `TextArea`).
-    #[serde(default)]
-    pub input: Option<InputRecipe>,
-    /// `Select`, `Dropdown`, and `SearchDropdown`.
-    #[serde(default)]
-    pub select: Option<SelectRecipe>,
-    /// `Tabs` strips and tab options.
-    #[serde(default)]
-    pub tabs: Option<TabsRecipe>,
-    /// `TreeView` rows, icons, toggles, and drop marks.
-    #[serde(default)]
-    pub tree_view: Option<TreeViewRecipe>,
-    /// `ActionMenu`, `ContextMenu`, `Popover`, and `AppMenuBar`.
-    #[serde(default)]
-    pub menu: Option<MenuRecipe>,
+macro_rules! registry_types {
+    ($($slot:ident: $recipe:ident, $draft:ident;)*) => {
+        /// Authoring form of the whole registry: the per-family foregrounds,
+        /// the button table, and one draft per named recipe (see
+        /// `for_each_recipe_slot!` for the list).
+        #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+        pub struct ComponentThemeRegistry {
+            pub families: [ComponentRecipeDraft; ComponentRecipeId::COUNT],
+            pub button: ButtonRecipeDraft,
+            $( #[serde(default)] pub $slot: $draft, )*
+        }
+
+        impl ComponentThemeRegistry {
+            /// An empty registry. Compiling it fails on the first missing
+            /// slot, which is the point: a theme that forgets a family is
+            /// rejected, not patched.
+            pub const fn empty() -> Self {
+                Self {
+                    families: [ComponentRecipeDraft {
+                        foreground: None,
+                        foreground_checked: None,
+                    }; ComponentRecipeId::COUNT],
+                    button: ButtonRecipeDraft::empty(),
+                    $( $slot: $draft::EMPTY, )*
+                }
+            }
+        }
+
+        /// The validated registry the runtime reads. Every slot is present;
+        /// lookups are array indexing by a typed enum or a field, never a
+        /// string hash.
+        #[derive(Debug, Clone, Copy, PartialEq)]
+        pub struct CompiledRecipes {
+            families: [ComponentRecipe; ComponentRecipeId::COUNT],
+            button: ButtonRecipe,
+            $( pub(super) $slot: $recipe, )*
+        }
+
+        impl CompiledRecipes {
+            /// Complete every named recipe of `registry`, or name the family
+            /// and field path of the first one a theme left unstated.
+            pub(super) fn complete(
+                families: [ComponentRecipe; ComponentRecipeId::COUNT],
+                button: ButtonRecipe,
+                registry: &ComponentThemeRegistry,
+            ) -> Result<Self, (ComponentRecipeId, &'static str)> {
+                Ok(Self {
+                    families,
+                    button,
+                    $(
+                        $slot: registry
+                            .$slot
+                            .complete()
+                            .map_err(|field| (<$recipe as Recipe>::FAMILY, field))?,
+                    )*
+                })
+            }
+
+            /// The masks of the named recipes that differ between two
+            /// registries.
+            pub fn changed_mask(&self, other: &Self) -> ThemeDependencyMask {
+                let mut mask = ThemeDependencyMask::NONE;
+                $(
+                    if self.$slot != other.$slot {
+                        mask = mask.union(<$recipe as Recipe>::MASK);
+                    }
+                )*
+                mask
+            }
+
+            $(
+                #[doc = concat!("The compiled [`", stringify!($recipe), "`].")]
+                pub const fn $slot(&self) -> &$recipe {
+                    &self.$slot
+                }
+            )*
+        }
+    };
 }
 
-impl ComponentThemeRegistry {
-    /// An empty registry. Compiling it fails on the first missing slot, which
-    /// is the point: a theme that forgets a family is rejected, not patched.
-    pub const fn empty() -> Self {
-        Self {
-            families: [ComponentRecipeDraft {
-                foreground: None,
-                foreground_checked: None,
-            }; ComponentRecipeId::COUNT],
-            button: ButtonRecipeDraft::empty(),
-            status: None,
-            dialog: None,
-            scrollbar: None,
-            toast: None,
-            shape: None,
-            input: None,
-            select: None,
-            tabs: None,
-            tree_view: None,
-            menu: None,
-        }
-    }
+for_each_recipe_slot!(registry_types);
 
+impl ComponentThemeRegistry {
     pub const fn with(mut self, id: ComponentRecipeId, draft: ComponentRecipeDraft) -> Self {
         self.families[id.index()] = draft;
         self
@@ -459,54 +543,10 @@ impl ComponentThemeRegistry {
     }
 }
 
-/// The validated registry the runtime reads. Every slot is present; lookups
-/// are array indexing by a typed enum, never a string hash.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct CompiledRecipes {
-    families: [ComponentRecipe; ComponentRecipeId::COUNT],
-    button: ButtonRecipe,
-    status: StatusRecipe,
-    dialog: DialogRecipe,
-    scrollbar: ScrollbarRecipe,
-    toast: ToastRecipe,
-    shape: ShapeRecipe,
-    input: InputRecipe,
-    select: SelectRecipe,
-    tabs: TabsRecipe,
-    tree_view: TreeViewRecipe,
-    menu: MenuRecipe,
-}
-
 impl CompiledRecipes {
-    #[allow(clippy::too_many_arguments)]
-    pub(super) const fn new(
-        families: [ComponentRecipe; ComponentRecipeId::COUNT],
-        button: ButtonRecipe,
-        status: StatusRecipe,
-        dialog: DialogRecipe,
-        scrollbar: ScrollbarRecipe,
-        toast: ToastRecipe,
-        shape: ShapeRecipe,
-        input: InputRecipe,
-        select: SelectRecipe,
-        tabs: TabsRecipe,
-        tree_view: TreeViewRecipe,
-        menu: MenuRecipe,
-    ) -> Self {
-        Self {
-            families,
-            button,
-            status,
-            dialog,
-            scrollbar,
-            toast,
-            shape,
-            input,
-            select,
-            tabs,
-            tree_view,
-            menu,
-        }
+    /// The compiled recipe of type `R`: `recipes.get::<InputRecipe>()`.
+    pub fn get<R: Recipe>(&self) -> &R {
+        R::compiled(self)
     }
 
     pub const fn families_slice(&self) -> &[ComponentRecipe; ComponentRecipeId::COUNT] {
@@ -542,92 +582,11 @@ impl CompiledRecipes {
         self.button = button;
     }
 
-    pub const fn status(&self) -> StatusRecipe {
-        self.status
-    }
-
-    pub(crate) fn set_status(&mut self, status: StatusRecipe) {
-        self.status = status;
-    }
-
-    pub const fn dialog(&self) -> &DialogRecipe {
-        &self.dialog
-    }
-
-    pub(crate) fn set_dialog(&mut self, dialog: DialogRecipe) {
-        self.dialog = dialog;
-    }
-
-    pub const fn scrollbar(&self) -> &ScrollbarRecipe {
-        &self.scrollbar
-    }
-
-    pub(crate) fn set_scrollbar(&mut self, scrollbar: ScrollbarRecipe) {
-        self.scrollbar = scrollbar;
-    }
-
-    pub const fn toast(&self) -> &ToastRecipe {
-        &self.toast
-    }
-
-    pub(crate) fn set_toast(&mut self, toast: ToastRecipe) {
-        self.toast = toast;
-    }
-
     /// Re-resolve every role-backed [`RecipeText`] slot against `typography`.
     pub(crate) fn resolve_typography(&mut self, typography: TypographyTokens) {
         self.dialog.title = self.dialog.title.resolve(typography);
         self.toast.title = self.toast.title.resolve(typography);
         self.toast.description = self.toast.description.resolve(typography);
         self.toast.progress.percent = self.toast.progress.percent.resolve(typography);
-    }
-
-    /// Which radius step each shaped component takes.
-    pub const fn shape(&self) -> ShapeRecipe {
-        self.shape
-    }
-
-    pub(crate) fn set_shape(&mut self, shape: ShapeRecipe) {
-        self.shape = shape;
-    }
-
-    pub const fn input(&self) -> &InputRecipe {
-        &self.input
-    }
-
-    pub(crate) fn set_input(&mut self, input: InputRecipe) {
-        self.input = input;
-    }
-
-    pub const fn select(&self) -> &SelectRecipe {
-        &self.select
-    }
-
-    pub(crate) fn set_select(&mut self, select: SelectRecipe) {
-        self.select = select;
-    }
-
-    pub const fn tabs(&self) -> &TabsRecipe {
-        &self.tabs
-    }
-
-    pub(crate) fn set_tabs(&mut self, tabs: TabsRecipe) {
-        self.tabs = tabs;
-    }
-
-    pub const fn tree_view(&self) -> &TreeViewRecipe {
-        &self.tree_view
-    }
-
-    pub(crate) fn set_tree_view(&mut self, tree_view: TreeViewRecipe) {
-        self.tree_view = tree_view;
-    }
-
-    pub const fn menu(&self) -> &MenuRecipe {
-        &self.menu
-    }
-
-    pub(crate) fn set_menu(&mut self, menu: MenuRecipe) {
-        self.menu = menu;
     }
 }

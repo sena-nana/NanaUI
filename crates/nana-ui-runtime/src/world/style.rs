@@ -2809,7 +2809,7 @@ impl UiWorld {
             metrics: theme.metrics(),
             typography: theme.typography(),
             spacing: theme.spacing(),
-            shape: theme.recipes().shape(),
+            shape: *theme.recipes().shape(),
         }
     }
 }

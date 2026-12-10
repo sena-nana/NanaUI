@@ -69,23 +69,25 @@ impl ShapeRole {
     ];
 }
 
-/// The radius step each [`ShapeRole`] takes. The built-in value is what the
-/// components named themselves before the recipe existed, so a theme that
-/// does not set one looks exactly as before.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct ShapeRecipe {
-    pub button: RadiusTier,
-    pub icon_button: RadiusTier,
-    pub tag: RadiusTier,
-    pub field: RadiusTier,
-    pub select: RadiusTier,
-    pub list_item: RadiusTier,
-    pub segmented: RadiusTier,
-    pub menu_row: RadiusTier,
-    pub tab: RadiusTier,
-    pub radio_row: RadiusTier,
-    pub tree_row: RadiusTier,
+recipe! {
+    /// The radius step each [`ShapeRole`] takes. The built-in value is what the
+    /// components named themselves before the recipe existed, so a theme that
+    /// does not set one looks exactly as before.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+    #[serde(deny_unknown_fields)]
+    pub struct ShapeRecipe, draft ShapeRecipeDraft, slot shape(Button, RECIPE_SHAPE) {
+        pub button: RadiusTier,
+        pub icon_button: RadiusTier,
+        pub tag: RadiusTier,
+        pub field: RadiusTier,
+        pub select: RadiusTier,
+        pub list_item: RadiusTier,
+        pub segmented: RadiusTier,
+        pub menu_row: RadiusTier,
+        pub tab: RadiusTier,
+        pub radio_row: RadiusTier,
+        pub tree_row: RadiusTier,
+    }
 }
 
 impl ShapeRecipe {

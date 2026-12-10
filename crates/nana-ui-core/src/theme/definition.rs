@@ -24,7 +24,7 @@ use super::controls::{InputRecipe, MenuRecipe, SelectRecipe, TabsRecipe, TreeVie
 use super::recipe::{
     BUTTON_KINDS, ButtonRecipe, ButtonRecipeDraft, ButtonVariantDraft, ButtonVariantRecipe,
     CompiledRecipes, ComponentRecipe, ComponentRecipeDraft, ComponentRecipeId,
-    ComponentThemeRegistry, StatusRecipe, button_index, button_kind_name,
+    ComponentThemeRegistry, StatusRecipe, StatusRecipeDraft, button_index, button_kind_name,
 };
 use super::tokens::{
     AccentRamp, BorderTokens, EffectTokens, MotionTokens, OpacityTokens, SpacingTokens,
@@ -77,7 +77,10 @@ pub struct ThemeSchemaVersion {
 
 impl ThemeSchemaVersion {
     /// The contract this build of NanaUI compiles.
-    pub const CURRENT: Self = Self::new(1, 0);
+    ///
+    /// 1.1 lets a recipe state some of its fields (a 1.0 file could only
+    /// replace a recipe whole, which 1.1 still reads).
+    pub const CURRENT: Self = Self::new(1, 1);
 
     pub const fn new(major: u16, minor: u16) -> Self {
         Self { major, minor }
@@ -301,8 +304,6 @@ pub enum ThemeCompileError {
         variant: &'static str,
         slot: &'static str,
     },
-    /// The registry has no status-tone mapping.
-    MissingStatusRecipe { theme: ThemeId },
 }
 
 impl std::fmt::Display for ThemeCompileError {
@@ -394,9 +395,6 @@ impl std::fmt::Display for ThemeCompileError {
                 variant,
                 slot,
             } => write!(f, "theme `{theme}` leaves `Button.{variant}.{slot}` unset"),
-            Self::MissingStatusRecipe { theme } => {
-                write!(f, "theme `{theme}` has no status-tone recipe")
-            }
         }
     }
 }
@@ -593,7 +591,7 @@ impl ThemeDefinition {
     /// Place the dialog card: where it stands in its scrim and how tall it
     /// may grow. See [`DialogRecipe`](super::DialogRecipe).
     pub const fn with_dialog(mut self, dialog: super::DialogRecipe) -> Self {
-        self.components.dialog = Some(dialog);
+        self.components.dialog = super::DialogRecipeDraft::all(dialog);
         self.bump()
     }
 
@@ -602,7 +600,7 @@ impl ThemeDefinition {
     /// [`ThemeMetrics::scrollbar`](super::ThemeMetrics::scrollbar). See
     /// [`ScrollbarRecipe`](super::ScrollbarRecipe).
     pub const fn with_scrollbar(mut self, scrollbar: super::ScrollbarRecipe) -> Self {
-        self.components.scrollbar = Some(scrollbar);
+        self.components.scrollbar = super::ScrollbarRecipeDraft::all(scrollbar);
         self.bump()
     }
 
@@ -613,19 +611,14 @@ impl ThemeDefinition {
         mut self,
         visibility: crate::scrollbar::ScrollbarVisibility,
     ) -> Self {
-        let mut recipe = match self.components.scrollbar {
-            Some(recipe) => recipe,
-            None => super::ScrollbarRecipe::DEFAULT,
-        };
-        recipe.visibility = visibility;
-        self.components.scrollbar = Some(recipe);
+        self.components.scrollbar.visibility = Some(visibility);
         self.bump()
     }
 
     /// Dress the toast: its surface, insets, tone mark and type, and how a
     /// stack of toasts moves. See [`ToastRecipe`](super::ToastRecipe).
     pub const fn with_toast(mut self, toast: super::ToastRecipe) -> Self {
-        self.components.toast = Some(toast);
+        self.components.toast = super::ToastRecipeDraft::all(toast);
         self.bump()
     }
 
@@ -634,32 +627,48 @@ impl ThemeDefinition {
     /// pixels stay in [`ThemeMetrics`](super::ThemeMetrics). See
     /// [`ShapeRecipe`](super::ShapeRecipe).
     pub const fn with_shape(mut self, shape: super::ShapeRecipe) -> Self {
-        self.components.shape = Some(shape);
+        self.components.shape = super::ShapeRecipeDraft::all(shape);
+        self.bump()
+    }
+
+    /// Replace the whole of one named recipe. The `with_dialog`-style
+    /// builders are this for one recipe each, usable in constants.
+    #[must_use]
+    pub fn with_recipe<R: super::Recipe>(self, recipe: R) -> Self {
+        self.with_recipe_fields(R::Draft::from(recipe))
+    }
+
+    /// State some fields of one named recipe and keep its others:
+    /// `with_recipe_fields(InputRecipeDraft { border: Some(role), ..Default::default() })`.
+    #[must_use]
+    pub fn with_recipe_fields<D: super::RecipeDraft>(mut self, fields: D) -> Self {
+        let slot = <D::Recipe as super::Recipe>::registry_slot(&mut self.components);
+        *slot = fields.over(slot);
         self.bump()
     }
 
     pub const fn with_input(mut self, input: InputRecipe) -> Self {
-        self.components.input = Some(input);
+        self.components.input = super::InputRecipeDraft::all(input);
         self.bump()
     }
 
     pub const fn with_select(mut self, select: SelectRecipe) -> Self {
-        self.components.select = Some(select);
+        self.components.select = super::SelectRecipeDraft::all(select);
         self.bump()
     }
 
     pub const fn with_tabs(mut self, tabs: TabsRecipe) -> Self {
-        self.components.tabs = Some(tabs);
+        self.components.tabs = super::TabsRecipeDraft::all(tabs);
         self.bump()
     }
 
     pub const fn with_tree_view(mut self, tree_view: TreeViewRecipe) -> Self {
-        self.components.tree_view = Some(tree_view);
+        self.components.tree_view = super::TreeViewRecipeDraft::all(tree_view);
         self.bump()
     }
 
     pub const fn with_menu(mut self, menu: MenuRecipe) -> Self {
-        self.components.menu = Some(menu);
+        self.components.menu = super::MenuRecipeDraft::all(menu);
         self.bump()
     }
 
@@ -877,108 +886,20 @@ impl ThemeDefinition {
                     slot: "invalid_border",
                 })?;
 
-        let status = self
-            .components
-            .status
-            .ok_or(ThemeCompileError::MissingStatusRecipe {
-                theme: self.id.clone(),
-            })?;
-
-        let mut dialog = self
-            .components
-            .dialog
-            .ok_or(ThemeCompileError::MissingRecipe {
-                theme: self.id.clone(),
-                component: ComponentRecipeId::Overlay,
-                slot: "dialog",
-            })?;
-        dialog.title = dialog.title.resolve(self.typography);
-        validate_dialog_recipe(&self.id, &dialog)?;
-        let scrollbar = self
-            .components
-            .scrollbar
-            .ok_or(ThemeCompileError::MissingRecipe {
-                theme: self.id.clone(),
-                component: ComponentRecipeId::Scrollbar,
-                slot: "scrollbar",
-            })?;
-        validate_scrollbar_recipe(&self.id, &scrollbar)?;
-        let mut toast = self
-            .components
-            .toast
-            .ok_or(ThemeCompileError::MissingRecipe {
-                theme: self.id.clone(),
-                component: ComponentRecipeId::Overlay,
-                slot: "toast",
-            })?;
-        toast.title = toast.title.resolve(self.typography);
-        toast.description = toast.description.resolve(self.typography);
-        toast.progress.percent = toast.progress.percent.resolve(self.typography);
-        validate_toast_recipe(&self.id, &toast)?;
-        let shape = self
-            .components
-            .shape
-            .ok_or(ThemeCompileError::MissingRecipe {
-                theme: self.id.clone(),
-                component: ComponentRecipeId::Button,
-                slot: "shape",
-            })?;
-
-        let input = self
-            .components
-            .input
-            .ok_or(ThemeCompileError::MissingRecipe {
-                theme: self.id.clone(),
-                component: ComponentRecipeId::TextInput,
-                slot: "input",
-            })?;
-        let select = self
-            .components
-            .select
-            .ok_or(ThemeCompileError::MissingRecipe {
-                theme: self.id.clone(),
-                component: ComponentRecipeId::Selection,
-                slot: "select",
-            })?;
-        let tabs = self
-            .components
-            .tabs
-            .ok_or(ThemeCompileError::MissingRecipe {
-                theme: self.id.clone(),
-                component: ComponentRecipeId::Selection,
-                slot: "tabs",
-            })?;
-        let tree_view = self
-            .components
-            .tree_view
-            .ok_or(ThemeCompileError::MissingRecipe {
-                theme: self.id.clone(),
-                component: ComponentRecipeId::Menu,
-                slot: "tree_view",
-            })?;
-        let menu = self
-            .components
-            .menu
-            .ok_or(ThemeCompileError::MissingRecipe {
-                theme: self.id.clone(),
-                component: ComponentRecipeId::Menu,
-                slot: "menu",
-            })?;
-
-        let compiled = CompiledRecipes::new(
+        let mut compiled = CompiledRecipes::complete(
             families,
             ButtonRecipe::from_variants(variants, invalid_border),
-            status,
-            dialog,
-            scrollbar,
-            toast,
-            shape,
-            input,
-            select,
-            tabs,
-            tree_view,
-            menu,
-        );
+            &self.components,
+        )
+        .map_err(|(component, slot)| ThemeCompileError::MissingRecipe {
+            theme: self.id.clone(),
+            component,
+            slot,
+        })?;
+        compiled.resolve_typography(self.typography);
+        validate_dialog_recipe(&self.id, compiled.dialog())?;
+        validate_scrollbar_recipe(&self.id, compiled.scrollbar())?;
+        validate_toast_recipe(&self.id, compiled.toast())?;
         validate_compiled_control_recipes(&self.id, &compiled)?;
         Ok(compiled)
     }
@@ -1455,16 +1376,16 @@ const fn builtin_registry() -> ComponentThemeRegistry {
             families
         },
         button: builtin_button_recipe(),
-        status: Some(StatusRecipe::DEFAULT),
-        dialog: Some(super::DialogRecipe::DEFAULT),
-        scrollbar: Some(super::ScrollbarRecipe::DEFAULT),
-        toast: Some(super::ToastRecipe::DEFAULT),
-        shape: Some(super::ShapeRecipe::DEFAULT),
-        input: Some(InputRecipe::DEFAULT),
-        select: Some(SelectRecipe::DEFAULT),
-        tabs: Some(TabsRecipe::DEFAULT),
-        tree_view: Some(TreeViewRecipe::DEFAULT),
-        menu: Some(MenuRecipe::DEFAULT),
+        status: StatusRecipeDraft::all(StatusRecipe::DEFAULT),
+        dialog: super::DialogRecipeDraft::all(super::DialogRecipe::DEFAULT),
+        scrollbar: super::ScrollbarRecipeDraft::all(super::ScrollbarRecipe::DEFAULT),
+        toast: super::ToastRecipeDraft::all(super::ToastRecipe::DEFAULT),
+        shape: super::ShapeRecipeDraft::all(super::ShapeRecipe::DEFAULT),
+        input: super::InputRecipeDraft::all(InputRecipe::DEFAULT),
+        select: super::SelectRecipeDraft::all(SelectRecipe::DEFAULT),
+        tabs: super::TabsRecipeDraft::all(TabsRecipe::DEFAULT),
+        tree_view: super::TreeViewRecipeDraft::all(TreeViewRecipe::DEFAULT),
+        menu: super::MenuRecipeDraft::all(MenuRecipe::DEFAULT),
     }
 }
 
@@ -2089,7 +2010,7 @@ mod tests {
             crate::box_layout::LengthSpec::Auto,
         ] {
             let mut misplaced = dark();
-            misplaced.components.dialog = Some(super::super::DialogRecipe {
+            misplaced.components.dialog = From::from(super::super::DialogRecipe {
                 top: broken,
                 ..super::super::DialogRecipe::DEFAULT
             });
@@ -2099,7 +2020,7 @@ mod tests {
             ));
         }
         let mut frozen_scrim = dark();
-        frozen_scrim.components.dialog = Some(super::super::DialogRecipe {
+        frozen_scrim.components.dialog = From::from(super::super::DialogRecipe {
             motion: super::super::DialogMotion {
                 scrim: super::super::RecipeTransition::new(0, crate::motion::Easing::Linear),
                 ..super::super::DialogMotion::DEFAULT
@@ -2111,7 +2032,7 @@ mod tests {
             Err(ThemeCompileError::ZeroDuration { token, .. }) if token == "dialog.motion.scrim"
         ));
         let mut vanished = dark();
-        vanished.components.dialog = Some(super::super::DialogRecipe {
+        vanished.components.dialog = From::from(super::super::DialogRecipe {
             motion: super::super::DialogMotion {
                 enter_scale: 0.0,
                 ..super::super::DialogMotion::DEFAULT
@@ -2125,7 +2046,7 @@ mod tests {
         ));
 
         let mut shrunk = dark();
-        shrunk.components.dialog = Some(super::super::DialogRecipe {
+        shrunk.components.dialog = From::from(super::super::DialogRecipe {
             close_size: -4.0,
             ..super::super::DialogRecipe::DEFAULT
         });
@@ -2135,7 +2056,7 @@ mod tests {
         ));
 
         let mut runaway = dark();
-        runaway.components.dialog = Some(super::super::DialogRecipe {
+        runaway.components.dialog = From::from(super::super::DialogRecipe {
             title_max_width: Some(crate::box_layout::LengthSpec::Auto),
             ..super::super::DialogRecipe::DEFAULT
         });
@@ -2144,7 +2065,7 @@ mod tests {
             Err(ThemeCompileError::NotFinite { token, .. }) if token == "dialog.title_max_width"
         ));
         let mut unreadable = dark();
-        unreadable.components.dialog = Some(super::super::DialogRecipe {
+        unreadable.components.dialog = From::from(super::super::DialogRecipe {
             title: super::super::RecipeText::new(0.0, None),
             ..super::super::DialogRecipe::DEFAULT
         });
@@ -2153,7 +2074,7 @@ mod tests {
             Err(ThemeCompileError::FontSizeOutOfRange { token, .. }) if token == "dialog.title.size"
         ));
         let mut weightless = dark();
-        weightless.components.dialog = Some(super::super::DialogRecipe {
+        weightless.components.dialog = From::from(super::super::DialogRecipe {
             title: super::super::RecipeText::new(15.0, Some(0)),
             ..super::super::DialogRecipe::DEFAULT
         });
@@ -2209,79 +2130,96 @@ mod tests {
         ));
 
         let mut forgot_status = dark();
-        forgot_status.components.status = None;
+        forgot_status.components.status = Default::default();
         assert!(matches!(
             forgot_status.compile(),
-            Err(ThemeCompileError::MissingStatusRecipe { .. })
+            Err(ThemeCompileError::MissingRecipe {
+                component: ComponentRecipeId::Indicator,
+                slot: "status.neutral",
+                ..
+            })
+        ));
+
+        // A recipe stated in part is rejected by the field it leaves out.
+        let mut partial = dark();
+        partial.components.input.focus_border = None;
+        assert!(matches!(
+            partial.compile(),
+            Err(ThemeCompileError::MissingRecipe {
+                component: ComponentRecipeId::TextInput,
+                slot: "input.focus_border",
+                ..
+            })
         ));
 
         let mut forgot_dialog = dark();
-        forgot_dialog.components.dialog = None;
+        forgot_dialog.components.dialog = Default::default();
         assert!(matches!(
             forgot_dialog.compile(),
             Err(ThemeCompileError::MissingRecipe {
                 component: ComponentRecipeId::Overlay,
-                slot: "dialog",
+                slot,
                 ..
-            })
+            }) if slot.starts_with("dialog.")
         ));
 
         let mut forgot_scrollbar = dark();
-        forgot_scrollbar.components.scrollbar = None;
+        forgot_scrollbar.components.scrollbar = Default::default();
         assert!(matches!(
             forgot_scrollbar.compile(),
             Err(ThemeCompileError::MissingRecipe {
                 component: ComponentRecipeId::Scrollbar,
-                slot: "scrollbar",
+                slot,
                 ..
-            })
+            }) if slot.starts_with("scrollbar.")
         ));
 
         let mut forgot_toast = dark();
-        forgot_toast.components.toast = None;
+        forgot_toast.components.toast = Default::default();
         assert!(matches!(
             forgot_toast.compile(),
             Err(ThemeCompileError::MissingRecipe {
                 component: ComponentRecipeId::Overlay,
-                slot: "toast",
+                slot,
                 ..
-            })
+            }) if slot.starts_with("toast.")
         ));
 
         let mut forgot_shape = dark();
-        forgot_shape.components.shape = None;
+        forgot_shape.components.shape = Default::default();
         assert!(matches!(
             forgot_shape.compile(),
             Err(ThemeCompileError::MissingRecipe {
                 component: ComponentRecipeId::Button,
-                slot: "shape",
+                slot,
                 ..
-            })
+            }) if slot.starts_with("shape.")
         ));
 
         for (clear, expected_component, expected_slot) in [
             (
-                (|d: &mut ThemeDefinition| d.components.input = None) as fn(&mut ThemeDefinition),
+                (|d: &mut ThemeDefinition| d.components.input = Default::default())
+                    as fn(&mut ThemeDefinition),
                 ComponentRecipeId::TextInput,
                 "input",
             ),
             (
-                |d| d.components.select = None,
+                |d| d.components.select = Default::default(),
                 ComponentRecipeId::Selection,
                 "select",
             ),
             (
-                |d| d.components.tabs = None,
+                |d| d.components.tabs = Default::default(),
                 ComponentRecipeId::Selection,
                 "tabs",
             ),
             (
-                |d| d.components.tree_view = None,
+                |d| d.components.tree_view = Default::default(),
                 ComponentRecipeId::Menu,
                 "tree_view",
             ),
             (
-                |d| d.components.menu = None,
+                |d| d.components.menu = Default::default(),
                 ComponentRecipeId::Menu,
                 "menu",
             ),
@@ -2294,7 +2232,8 @@ mod tests {
                     component,
                     slot,
                     ..
-                }) if component == expected_component && slot == expected_slot
+                }) if component == expected_component
+                    && slot.split('.').next() == Some(expected_slot)
             ));
         }
 
@@ -2397,7 +2336,7 @@ mod tests {
         assert_eq!(compiled.recipes().scrollbar().thumb, styled.thumb);
 
         let mut frozen = dark();
-        frozen.components.scrollbar = Some(ScrollbarRecipe {
+        frozen.components.scrollbar = From::from(ScrollbarRecipe {
             motion: ScrollbarMotion {
                 expand: RecipeTransition::new(0, crate::motion::Easing::Linear),
                 ..ScrollbarMotion::DEFAULT
@@ -2410,7 +2349,7 @@ mod tests {
                 if token == "scrollbar.motion.expand"
         ));
         let mut instant = dark();
-        instant.components.scrollbar = Some(ScrollbarRecipe {
+        instant.components.scrollbar = From::from(ScrollbarRecipe {
             motion: ScrollbarMotion {
                 hide_delay_ms: 0,
                 ..ScrollbarMotion::DEFAULT
@@ -2427,7 +2366,7 @@ mod tests {
         use super::super::{RadiusTier, ShapeRecipe};
         for theme in [dark(), ThemeDefinition::NANA_LIGHT] {
             assert_eq!(
-                theme.compile().expect("compiles").recipes().shape(),
+                *theme.compile().expect("compiles").recipes().shape(),
                 ShapeRecipe::DEFAULT
             );
         }
@@ -2439,7 +2378,7 @@ mod tests {
         let themed = dark().with_shape(pills);
         assert_eq!(themed.generation, dark().generation.next());
         let compiled = themed.compile().expect("compiles");
-        assert_eq!(compiled.recipes().shape(), pills);
+        assert_eq!(*compiled.recipes().shape(), pills);
         assert_ne!(compiled, dark().compile().expect("compiles"));
     }
 

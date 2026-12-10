@@ -992,12 +992,29 @@ style.color_overrides = Some(Arc::new(modeler));
 | `TreeViewRecipe` | `TreeView` | 行高/缩进/展开箭头、`TreeViewVisual` 行背景与选中态、拖放标记线宽与高亮色 |
 | `MenuRecipe` + `ThemeToken::{MenuSurfacePadding, MenuItemGap}` | `Popover`、`ActionMenu`、`ActionMenuItem`、`AnchoredActionMenu`、`ContextMenu`、`AppMenuBar`、`MenuSurfaceVisual` | 菜单面板原子切换至 `MenuRecipe`：面板底色/圆角/抬升 `ElevationRole::from_shadow`、标志列宽 `mark_width`、菜单内边距与条目间距走主题布局令牌 |
 
+### 具名配方的统一形态
+
+`StatusRecipe`、`DialogRecipe`、`ScrollbarRecipe`、`ToastRecipe`、`ShapeRecipe`、`InputRecipe`、`SelectRecipe`、`TabsRecipe`、`TreeViewRecipe`、`MenuRecipe` 都由同一个声明生成两种形态：
+
+- **配方**（如 `InputRecipe`）：每个字段都在，运行时读它。`theme.recipes().input()`，或按类型取 `theme.recipes().get::<InputRecipe>()`。
+- **草稿**（如 `InputRecipeDraft`）：同样的字段，每个可写可不写。主题定义、`ThemePatch` 和主题包 JSON 写的是草稿。
+
+三处行为由此一致：
+
+- **定义**：`ThemeDefinition::with_recipe(配方)` 整体替换，`with_recipe_fields(草稿)` 只写几个字段；`with_dialog` / `with_toast` 等是前者的常量版。定义编译时每个字段都得写到，缺哪个就报哪个：`ThemeCompileError::MissingRecipe { slot: "input.focus_border", .. }`。
+- **补丁**：`ThemePatch::with_recipe(配方)` 与 `with_recipe_fields(草稿)`。两份补丁写同一配方时按字段合并，内层只盖住它写了的字段；`affected_mask` 是该配方的掩码，`describe_overrides` 列到字段（`recipes.input.border`）。
+- **主题包 JSON**：`"recipes": { "input": { "border": "Danger" } }` 只改这一个字段。键在就算写了，`null` 也算（`"hover_background": null` 表示"没有悬停底色"）；键不在就沿用下层主题；未知键拒绝。
+
+这是 schema 1.1 的内容。1.0 的包只能整份替换配方，1.1 仍然读得了它（写全字段的草稿）；反过来，只写部分字段的包在 1.0 的构建上读不了。
+
+新增一个具名配方只需两步：用 `recipe!` 声明结构体，并把它列进 `theme/mod.rs` 的 `for_each_recipe_slot!`。注册表、补丁、编译产物、合并、差分和诊断都从这张表生成。
+
 硬编码审计基线（`scripts/baselines/theme-hardcoding.json`，`160` 个扫描组件）收敛变化：
 - `Progress`、`Spinner`、`Skeleton`、`CommandPalette` 与 `PropertyGrid` 剩余动效/字阶/字重字面量均已迁至主题令牌（`MotionRole`、`EasingRole`、`TypographyTokens`）；组件内 `totals.motion` 降至 `0`，`totals.color_role` 由 `181` 降至 `146`，`totals.design_number` 降至 `25`，`local_values` 降至 `25`，`shared_totals.design_number` 降至 `93`，`shared_local_values` 降至 `124`，`module_constants` 降至 `102`，所有局部硬编码分类均零回退；`component-gallery` `NANA_DARK` / `NANA_LIGHT` 语义基线中全部 `#341` 迁移控件零回归。
 
 ## 11. 主题包、按需诊断与 DevTools 接口（#109）
 
-- **结构化 JSON 主题包（`ThemePackage`）与 fail-closed 校验**：定义 schema v1.0 信封（`id`、`name`、`base`、`patch` 及 `MAX_PACKAGE_BYTES` 等容量上限），包及嵌套子结构统一启用 `#[serde(deny_unknown_fields)]`，`ThemeDefinition::compile` 与 `validate_compiled_theme` 同步校验 `Easing::CubicBezier` 控制点有限性与 `x1/x2 in 0.0..=1.0` 范围以及 `SemanticColorMix` 权重 `<= 10_000` 基点，捕获 `ThemePackageProvenance`（`base_chain` 与各层覆写条目列表）。未迁移草稿与未知/越界字段均直接拒绝。
+- **结构化 JSON 主题包（`ThemePackage`）与 fail-closed 校验**：定义 schema 信封（当前 1.1，兼容 1.0）（`id`、`name`、`base`、`patch` 及 `MAX_PACKAGE_BYTES` 等容量上限），包及嵌套子结构统一启用 `#[serde(deny_unknown_fields)]`，`ThemeDefinition::compile` 与 `validate_compiled_theme` 同步校验 `Easing::CubicBezier` 控制点有限性与 `x1/x2 in 0.0..=1.0` 范围以及 `SemanticColorMix` 权重 `<= 10_000` 基点，捕获 `ThemePackageProvenance`（`base_chain` 与各层覆写条目列表）。未迁移草稿与未知/越界字段均直接拒绝。
 - **运行期按需检查（Zero Idle / Per-Frame Cost）**：`UiWorld` 与 `AppContext` 对外暴露按需查询方法（`nana_ui::theme` 与 `nana_ui::runtime` 均已再导出对应类型）：
   - `inspect_node_theme(id)` / `inspect_node_theme_with_registry(id, registry)` 返回 `ThemeNodeInspection`（`component`、有效主题 ID/代数/外观、`high_contrast`、当前 `active_scope` 与 `scope_generation`、`document_theme_override`、`scope_chain`、`color_overrides`、`dependency_mask`、`recipe_families`、`interaction_state`、`resolved_tokens`、`transitions`、`resolution_trace`、`package_provenance`、`last_invalidation` 与 `last_invalidation_status`）。
   - `last_theme_invalidation()` 返回 `LastThemeInvalidation`（触发源、`target_document`、`scope_root`、变更掩码、类别代数快照、命中/跳过/作用域/配方/布局种子计数、`resolve_styles` 折叠后的 `resolved_style_changed/unchanged`/`paint`/`text_shape`/`text_layout`/`layout`/`motion_policy` 计数，以及 `triggered_stages` / `stage_reasons`）。

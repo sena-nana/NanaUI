@@ -52,43 +52,45 @@ impl Default for ScrollbarMotion {
     }
 }
 
-/// The Scrollbar family: what a bar paints with and when it shows.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct ScrollbarRecipe {
-    /// The application's policy for every scroll view that does not choose
-    /// its own: bars that hide on their own, resident bars, or none.
-    pub visibility: ScrollbarVisibility,
-    /// The thumb at rest.
-    pub thumb: SemanticColorMix,
-    /// The thumb while the pointer is on its lane.
-    pub thumb_hot: SemanticColorMix,
-    /// The thumb while it is dragged.
-    pub thumb_active: SemanticColorMix,
-    /// The track behind a visible auto-hiding bar at rest (and fallback for a
-    /// resident bar); `None` draws no resting track for auto-hiding bars.
-    pub track: Option<SemanticColorMix>,
-    /// The track while the lane is hot or the thumb is dragged; `None` draws
-    /// none unless a resting track applies.
-    pub track_hot: Option<SemanticColorMix>,
-    /// The track of a resident ([`ScrollbarVisibility::Always`]) bar at rest;
-    /// `None` falls back to [`Self::track`].
-    pub track_resident: Option<SemanticColorMix>,
-    /// Resting track when [`ScrollbarSkin::over_media`] is set (e.g. over
-    /// stage or transparent surfaces); `None` falls back to the ordinary
-    /// resting track.
-    pub media_track: Option<SemanticColorMix>,
-    /// Hot/dragged track when [`ScrollbarSkin::over_media`] is set; `None`
-    /// falls back to [`Self::track_hot`].
-    pub media_track_hot: Option<SemanticColorMix>,
-    /// Border stroke around a visible track; `None` draws none.
-    pub track_border: Option<SemanticColorMix>,
-    /// Border stroke around the thumb at rest; `None` draws none.
-    pub thumb_border: Option<SemanticColorMix>,
-    /// Border stroke around the thumb while hot or dragged; `None` keeps
-    /// [`Self::thumb_border`].
-    pub thumb_border_hot: Option<SemanticColorMix>,
-    pub motion: ScrollbarMotion,
+recipe! {
+    /// The Scrollbar family: what a bar paints with and when it shows.
+    #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+    #[serde(deny_unknown_fields)]
+    pub struct ScrollbarRecipe, draft ScrollbarRecipeDraft, slot scrollbar(Scrollbar, RECIPE_SCROLLBAR) {
+        /// The application's policy for every scroll view that does not choose
+        /// its own: bars that hide on their own, resident bars, or none.
+        pub visibility: ScrollbarVisibility,
+        /// The thumb at rest.
+        pub thumb: SemanticColorMix,
+        /// The thumb while the pointer is on its lane.
+        pub thumb_hot: SemanticColorMix,
+        /// The thumb while it is dragged.
+        pub thumb_active: SemanticColorMix,
+        /// The track behind a visible auto-hiding bar at rest (and fallback for a
+        /// resident bar); `None` draws no resting track for auto-hiding bars.
+        pub track: Option<SemanticColorMix>,
+        /// The track while the lane is hot or the thumb is dragged; `None` draws
+        /// none unless a resting track applies.
+        pub track_hot: Option<SemanticColorMix>,
+        /// The track of a resident ([`ScrollbarVisibility::Always`]) bar at rest;
+        /// `None` falls back to [`Self::track`].
+        pub track_resident: Option<SemanticColorMix>,
+        /// Resting track when [`ScrollbarSkin::over_media`] is set (e.g. over
+        /// stage or transparent surfaces); `None` falls back to the ordinary
+        /// resting track.
+        pub media_track: Option<SemanticColorMix>,
+        /// Hot/dragged track when [`ScrollbarSkin::over_media`] is set; `None`
+        /// falls back to [`Self::track_hot`].
+        pub media_track_hot: Option<SemanticColorMix>,
+        /// Border stroke around a visible track; `None` draws none.
+        pub track_border: Option<SemanticColorMix>,
+        /// Border stroke around the thumb at rest; `None` draws none.
+        pub thumb_border: Option<SemanticColorMix>,
+        /// Border stroke around the thumb while hot or dragged; `None` keeps
+        /// [`Self::thumb_border`].
+        pub thumb_border_hot: Option<SemanticColorMix>,
+        pub motion: ScrollbarMotion,
+    }
 }
 
 impl ScrollbarRecipe {
