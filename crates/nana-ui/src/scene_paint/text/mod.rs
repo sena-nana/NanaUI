@@ -547,6 +547,44 @@ pub(super) struct TextPipeline {
     motion_origin: [f32; 2],
 }
 
+/// One paragraph for [`TextPipeline::prepare`]: where it goes, what it
+/// says and how it is set.
+pub(super) struct TextRequest<'a> {
+    pub(super) bounds: LogicalRect,
+    pub(super) clip: LogicalRect,
+    pub(super) scale_factor: f32,
+    pub(super) content: &'a str,
+    pub(super) color: Option<[f32; 4]>,
+    pub(super) size: f32,
+    pub(super) weight: Option<u16>,
+    pub(super) family: Option<&'a str>,
+    pub(super) line_height: Option<LineHeightSpec>,
+    pub(super) wrap: bool,
+    pub(super) wrap_break: nana_ui_core::TextWrapBreak,
+    pub(super) italic: bool,
+    pub(super) ellipsis: bool,
+    pub(super) max_lines: Option<u16>,
+    pub(super) shaping: TextShaping,
+    pub(super) horizontal: TextHorizontalAlignment,
+    pub(super) vertical: TextVerticalAlignment,
+    pub(super) spans: &'a [SceneTextSpan],
+    pub(super) letter_spacing: f32,
+    pub(super) font_features: &'a [nana_ui_core::FontFeatureSetting],
+    pub(super) opentype: &'a SceneTextOpenType,
+    pub(super) affine: [f32; 6],
+    pub(super) persp: [f32; 2],
+    pub(super) fragment_clip: clip::FragmentClip,
+    pub(super) opacity: f32,
+    pub(super) paint_offset: [f32; 2],
+    pub(super) entry_key: EntryKey,
+    pub(super) revision: u64,
+    pub(super) text_layout: Option<&'a nana_ui_runtime::RetainedTextLayout>,
+    /// Nothing between this text and the window's own opaque surface:
+    /// not inside an offscreen group, whose transparent texture would
+    /// take subpixel coverage as colored alpha.
+    pub(super) opaque_backdrop: bool,
+}
+
 impl TextPipeline {
     #[cfg(test)]
     pub(super) fn new(
@@ -935,45 +973,44 @@ impl TextPipeline {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn prepare(
         &mut self,
         target: &mut TextPipelineTarget,
         device: &wgpu::Device,
-        bounds: LogicalRect,
-        clip: LogicalRect,
-        scale_factor: f32,
-        content: &str,
-        color: Option<[f32; 4]>,
-        size: f32,
-        weight: Option<u16>,
-        family: Option<&str>,
-        line_height: Option<LineHeightSpec>,
-        wrap: bool,
-        wrap_break: nana_ui_core::TextWrapBreak,
-        italic: bool,
-        ellipsis: bool,
-        max_lines: Option<u16>,
-        shaping: TextShaping,
-        horizontal: TextHorizontalAlignment,
-        vertical: TextVerticalAlignment,
-        spans: &[SceneTextSpan],
-        letter_spacing: f32,
-        font_features: &[nana_ui_core::FontFeatureSetting],
-        opentype: &SceneTextOpenType,
-        affine: [f32; 6],
-        persp: [f32; 2],
-        fragment_clip: clip::FragmentClip,
-        opacity: f32,
-        paint_offset: [f32; 2],
-        entry_key: EntryKey,
-        revision: u64,
-        text_layout: Option<&nana_ui_runtime::RetainedTextLayout>,
-        // Nothing between this text and the window's own opaque surface:
-        // not inside an offscreen group, whose transparent texture would
-        // take subpixel coverage as colored alpha.
-        opaque_backdrop: bool,
+        run: TextRequest<'_>,
     ) -> Option<PreparedText> {
+        let TextRequest {
+            bounds,
+            clip,
+            scale_factor,
+            content,
+            color,
+            size,
+            weight,
+            family,
+            line_height,
+            wrap,
+            wrap_break,
+            italic,
+            ellipsis,
+            max_lines,
+            shaping,
+            horizontal,
+            vertical,
+            spans,
+            letter_spacing,
+            font_features,
+            opentype,
+            affine,
+            persp,
+            fragment_clip,
+            opacity,
+            paint_offset,
+            entry_key,
+            revision,
+            text_layout,
+            opaque_backdrop,
+        } = run;
         let linear_color_override = self.linear_color_override.take();
         let paint_color_override = self.paint_color_override.take();
         let effects = self.effects.take();
