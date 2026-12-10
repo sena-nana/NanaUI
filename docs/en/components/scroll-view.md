@@ -159,6 +159,7 @@ After layout, nodes listening to `ScrollViewportChanged` receive the new viewpor
 | `.initial_offset` | `ScrollOffset` | Restores a deferred scroll offset once layout measures content (alongside `AppContext::restore_scroll_offset`), clamping to the measured range so dynamic or virtualized lists do not reclamp to zero on an empty first pass; cleared once applied or superseded by user scroll / `scroll_to` |
 | `.edge_fade(top, bottom)` | `f32`, `f32` | Length (logical pixels) of the content fade at the top and bottom edges of the scrollport, composited as one layer, so it works over a transparent background; each band extends only as far as there is content beyond the edge; the scrollbar does not fade. See [Edge fade](#edge-fade) |
 | `.scrollbars` | `nana_ui_core::ScrollbarVisibility` | Unset follows the theme policy (built-in `AutoHide`); `AutoHide` appears on hover or scroll and fades out after a delay; `Always` is drawn with a track whenever scrolling is possible; `Hidden` draws nothing, and wheel and `scroll_to` work as usual |
+| `.wheel_cross_axis` | `bool` | Applies only when `axes` is `Horizontal`; when `true`, maps vertical-only wheel deltas (`delta_x == 0, delta_y != 0`) to horizontal scrolling without holding Shift (explicit horizontal `delta_x != 0` still scrolls horizontally directly) |
 
 ## Events
 

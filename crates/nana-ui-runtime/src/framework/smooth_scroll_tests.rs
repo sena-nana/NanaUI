@@ -654,3 +654,73 @@ fn listeners_registered_after_unobserved_samples_receive_future_offsets() {
     assert_eq!(offset(&cx, scroll).y, 60.0);
     assert_eq!(cx.next_animation_deadline(), None);
 }
+
+fn horizontal_fixture(wheel_cross_axis: bool) -> (AppContext, Entity<ScrollView>, HeadlessInput) {
+    let mut cx = AppContext::new();
+    let scroll = cx
+        .create_component(
+            doc(),
+            ScrollView::new(ScrollAxes::Horizontal)
+                .wheel_cross_axis(wheel_cross_axis)
+                .scrollbars(nana_ui_core::ScrollbarVisibility::Hidden),
+        )
+        .unwrap();
+    let tail = cx.create_component(doc(), Text::new("tail")).unwrap();
+    cx.append_child(scroll, tail).unwrap();
+    let mut q = MutationQueue::new();
+    q.write_layout(
+        scroll.id,
+        LayoutBox {
+            x: 0.0,
+            y: 0.0,
+            width: 100.0,
+            height: 100.0,
+        },
+    );
+    q.write_layout(
+        tail.id,
+        LayoutBox {
+            x: 0.0,
+            y: 0.0,
+            width: 1000.0,
+            height: 100.0,
+        },
+    );
+    cx.commit_mutations(q).unwrap();
+    cx.take_system_work();
+    cx.rebuild_hit_test(doc());
+    let input = HeadlessInput::bind(&mut cx, doc());
+    (cx, scroll, input)
+}
+
+#[test]
+fn horizontal_scroll_ignores_vertical_wheel_unless_wheel_cross_axis_is_enabled() {
+    let (mut cx, scroll, mut input) = horizontal_fixture(false);
+    assert!(!wheel(&mut cx, &mut input, WheelUnit::Lines, 0.0, -1.0));
+    assert_eq!(offset(&cx, scroll), ScrollOffset::default());
+    assert!(!wheel(&mut cx, &mut input, WheelUnit::Pixels, 0.0, -24.0));
+    assert_eq!(offset(&cx, scroll), ScrollOffset::default());
+
+    let (mut cx, scroll, mut input) = horizontal_fixture(true);
+    assert!(wheel(&mut cx, &mut input, WheelUnit::Lines, 0.0, -1.0));
+    let frame = advance(&mut cx, 90);
+    assert!(frame.component_updates.contains(&scroll.id));
+    let mid = offset(&cx, scroll).x;
+    assert!(mid > 0.0 && mid < 60.0);
+    advance(&mut cx, 180);
+    assert_eq!(offset(&cx, scroll), ScrollOffset { x: 60.0, y: 0.0 });
+
+    input.set_now(Duration::from_millis(200));
+    assert!(wheel(&mut cx, &mut input, WheelUnit::Lines, 0.0, 1.0));
+    advance(&mut cx, 380);
+    assert_eq!(offset(&cx, scroll), ScrollOffset::default());
+
+    input.set_now(Duration::from_millis(400));
+    assert!(wheel(&mut cx, &mut input, WheelUnit::Pixels, 0.0, -18.5));
+    assert_eq!(offset(&cx, scroll), ScrollOffset { x: 18.5, y: 0.0 });
+
+    // Explicit horizontal delta continues to drive horizontal scrolling directly.
+    input.set_now(Duration::from_millis(420));
+    assert!(wheel(&mut cx, &mut input, WheelUnit::Pixels, -10.0, 0.0));
+    assert_eq!(offset(&cx, scroll), ScrollOffset { x: 28.5, y: 0.0 });
+}

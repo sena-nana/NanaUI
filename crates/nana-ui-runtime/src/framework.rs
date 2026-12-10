@@ -3716,9 +3716,9 @@ impl AppContext {
     }
 
     pub fn pointer_target(&self, document: DocumentId, x: f32, y: f32) -> Option<StableNodeId> {
-        self.world
-            .hit_test(document, x, y)
-            .or_else(|| self.scrollbar_lane_target(document, x, y))
+        let hit = self.world.hit_test(document, x, y);
+        self.scrollbar_lane_target_above(document, x, y, hit)
+            .or(hit)
     }
 
     /// Incrementally rebuild `builder` against `document`'s retained world and

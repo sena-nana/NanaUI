@@ -617,6 +617,100 @@ impl UiWorld {
         found
     }
 
+    fn point_passes_hit_clips(&self, index: &HitIndex, id: StableNodeId, x: f32, y: f32) -> bool {
+        let mut cur = Some(id);
+        let mut is_self = true;
+        while let Some(node_id) = cur {
+            let Some(indexed) = index.entries.get(&node_id) else {
+                return false;
+            };
+            let entry = &indexed.entry;
+            let check_child_clips = !is_self && !entry.child_clips.is_empty();
+            if !entry.self_clips.is_empty() || !entry.path_clips.is_empty() || check_child_clips {
+                let Some((ox, oy)) = index.own_point(node_id, x, y) else {
+                    return false;
+                };
+                if !entry.self_clips.iter().all(|(bounds, transform)| {
+                    transformed_contains(*bounds, *transform, [0.0, 0.0], ox, oy)
+                }) {
+                    return false;
+                }
+                if !path_clips_contain(&entry.path_clips, entry.transform, entry.persp, ox, oy) {
+                    return false;
+                }
+                if check_child_clips
+                    && !entry.child_clips.iter().all(|(bounds, transform)| {
+                        transformed_contains(*bounds, *transform, [0.0, 0.0], ox, oy)
+                    })
+                {
+                    return false;
+                }
+            }
+            is_self = false;
+            cur = indexed.parent;
+        }
+        true
+    }
+
+    /// Topmost `pointer-events: none` scroll container in `document` whose
+    /// shown scrollbar lane lies under `(x, y)` and paints above `hit`.
+    pub(crate) fn topmost_scrollbar_lane_above(
+        &self,
+        document: DocumentId,
+        x: f32,
+        y: f32,
+        hit: Option<StableNodeId>,
+        mut lane_contains: impl FnMut(StableNodeId) -> bool,
+    ) -> Option<StableNodeId> {
+        if self.scroll.containers.is_empty() {
+            return None;
+        }
+        let index = self.hit_index.hit_test_index.get(&document)?;
+        let mut hit_key: Option<HitPaintKey> = None;
+        let mut candidate_key = HitPaintKey::default();
+        let mut best: Option<(StableNodeId, HitPaintKey)> = None;
+        for &id in &self.scroll.containers {
+            if self.document_of(id) != Some(document) || !self.is_mounted(id) {
+                continue;
+            }
+            let Some(node) = self.nodes.get(id) else {
+                continue;
+            };
+            if !node.interaction.pointer_events || self.is_inert(id) {
+                continue;
+            }
+            if self.used_pointer_events(id).hittable() && node.resolved.0.pointer_events.hittable()
+            {
+                continue;
+            }
+            if !self.has_active_scrollbar_chrome(id)
+                || !self.scrollbar_subtree_visible(id)
+                || !lane_contains(id)
+                || !self.point_passes_hit_clips(index, id, x, y)
+            {
+                continue;
+            }
+            self.hit_paint_key(index, id, x, y, &mut candidate_key);
+            if let Some(hit_id) = hit {
+                let floor = hit_key.get_or_insert_with(|| {
+                    let mut key = HitPaintKey::default();
+                    self.hit_paint_key(index, hit_id, x, y, &mut key);
+                    key
+                });
+                if candidate_key <= *floor {
+                    continue;
+                }
+            }
+            if best
+                .as_ref()
+                .is_none_or(|(_, best_key)| candidate_key > *best_key)
+            {
+                best = Some((id, std::mem::take(&mut candidate_key)));
+            }
+        }
+        best.map(|(id, _)| id)
+    }
+
     /// The first of [`Self::hit_test_candidates`] without collecting or
     /// sorting them: the highest paint key wins, the earliest visited on a
     /// tie (the stable sort's first). Reuses the world's scratch, so a pointer

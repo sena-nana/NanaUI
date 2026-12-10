@@ -322,3 +322,259 @@ fn pointer_events_none_scroll_view_passes_empty_area_through_and_grabs_shown_lan
     let offset_y = context.world().scroll_offset(scroll.stable_id()).unwrap().y;
     assert!(offset_y > 0.0, "expected scroll offset > 0, got {offset_y}");
 }
+
+#[test]
+fn pointer_events_none_scroll_view_grabs_shown_lane_over_hittable_backdrop() {
+    let mut context = AppContext::new();
+    let root = context
+        .create_component(document(), Stack::fill_column(0.0))
+        .unwrap();
+    let backdrop = context
+        .create_detached_component(
+            document(),
+            Stack::fill_column(0.0).hittable().with_layout(|layout| {
+                layout.set_absolute_fill();
+                layout.z_index = Some(0);
+            }),
+        )
+        .unwrap();
+    context.append_child(root, backdrop).unwrap();
+
+    let mut style = NodeStyle::default();
+    {
+        let layout = Arc::make_mut(&mut style.layout);
+        layout.position = nana_ui_core::PositionSpec::Absolute;
+        layout.offset_left = Some(LengthSpec::Px(40.0));
+        layout.offset_top = Some(LengthSpec::Px(20.0));
+        layout.width = Some(LengthSpec::Px(200.0));
+        layout.height = Some(LengthSpec::Px(120.0));
+        layout.z_index = Some(10);
+        layout.pointer_events = Some(nana_ui_core::PointerEventsSpec::None);
+    }
+    let scroll = context
+        .create_detached_component(
+            document(),
+            ScrollView::new(ScrollAxes::Vertical)
+                .scrollbars(ScrollbarVisibility::Always)
+                .style(style),
+        )
+        .unwrap();
+    context.append_child(root, scroll).unwrap();
+    let child_style = {
+        let mut s = NodeStyle::default();
+        let layout = Arc::make_mut(&mut s.layout);
+        layout.width = Some(LengthSpec::Px(180.0));
+        layout.height = Some(LengthSpec::Px(320.0));
+        layout.pointer_events = Some(nana_ui_core::PointerEventsSpec::None);
+        s
+    };
+    let child = context
+        .create_detached_component(document(), Stack::column(0.0).style(child_style))
+        .unwrap();
+    context.append_child(scroll, child).unwrap();
+    context
+        .layout_document(document(), crate::LayoutViewport::new(400.0, 300.0))
+        .unwrap();
+    context.rebuild_hit_test(document());
+
+    assert_eq!(
+        context.pointer_target(document(), 100.0, 60.0),
+        Some(backdrop.stable_id()),
+        "empty interior of pointer-events: none ScrollView must pass through to backdrop"
+    );
+
+    let thumb = bar(&context, scroll).thumb;
+    let grab = (thumb.x + thumb.width / 2.0, thumb.y + thumb.height / 2.0);
+    assert_eq!(
+        context.pointer_target(document(), grab.0, grab.1),
+        Some(scroll.stable_id())
+    );
+
+    let mut adapter = TestInput::default();
+    adapter
+        .dispatch_at(
+            &mut context,
+            document(),
+            &pointer_at(PointerPhase::Move, grab.0, grab.1),
+            Duration::ZERO,
+        )
+        .unwrap();
+    assert_eq!(hot(&context, scroll), Some(ScrollbarAxis::Vertical));
+
+    adapter
+        .dispatch_at(
+            &mut context,
+            document(),
+            &pointer_at(PointerPhase::Down, grab.0, grab.1),
+            Duration::from_millis(10),
+        )
+        .unwrap();
+    assert_eq!(
+        context.world().pointer_capture(document(), 1),
+        Some(scroll.stable_id())
+    );
+    adapter
+        .dispatch_at(
+            &mut context,
+            document(),
+            &pointer_at(PointerPhase::Move, grab.0, grab.1 + 30.0),
+            Duration::from_millis(20),
+        )
+        .unwrap();
+    let offset_y = context.world().scroll_offset(scroll.stable_id()).unwrap().y;
+    assert!(offset_y > 0.0, "expected scroll offset > 0, got {offset_y}");
+}
+
+#[test]
+fn surface_painted_above_pointer_events_none_scroll_view_keeps_the_pointer() {
+    let mut context = AppContext::new();
+    let root = context
+        .create_component(document(), Stack::fill_column(0.0))
+        .unwrap();
+
+    let mut style = NodeStyle::default();
+    {
+        let layout = Arc::make_mut(&mut style.layout);
+        layout.position = nana_ui_core::PositionSpec::Absolute;
+        layout.offset_left = Some(LengthSpec::Px(40.0));
+        layout.offset_top = Some(LengthSpec::Px(20.0));
+        layout.width = Some(LengthSpec::Px(200.0));
+        layout.height = Some(LengthSpec::Px(120.0));
+        layout.z_index = Some(1);
+        layout.pointer_events = Some(nana_ui_core::PointerEventsSpec::None);
+    }
+    let scroll = context
+        .create_detached_component(
+            document(),
+            ScrollView::new(ScrollAxes::Vertical)
+                .scrollbars(ScrollbarVisibility::Always)
+                .style(style),
+        )
+        .unwrap();
+    context.append_child(root, scroll).unwrap();
+    let child = context
+        .create_detached_component(
+            document(),
+            Stack::column(0.0).with_layout(|layout| {
+                layout.width = Some(LengthSpec::Px(180.0));
+                layout.height = Some(LengthSpec::Px(320.0));
+                layout.pointer_events = Some(nana_ui_core::PointerEventsSpec::None);
+            }),
+        )
+        .unwrap();
+    context.append_child(scroll, child).unwrap();
+
+    let overlay = context
+        .create_detached_component(
+            document(),
+            Stack::fill_column(0.0).hittable().with_layout(|layout| {
+                layout.set_absolute_fill();
+                layout.z_index = Some(20);
+            }),
+        )
+        .unwrap();
+    context.append_child(root, overlay).unwrap();
+
+    context
+        .layout_document(document(), crate::LayoutViewport::new(400.0, 300.0))
+        .unwrap();
+    context.rebuild_hit_test(document());
+
+    let thumb = bar(&context, scroll).thumb;
+    let point = (thumb.x + thumb.width / 2.0, thumb.y + thumb.height / 2.0);
+    assert_eq!(
+        context.pointer_target(document(), point.0, point.1),
+        Some(overlay.stable_id())
+    );
+
+    let mut adapter = TestInput::default();
+    adapter
+        .dispatch_at(
+            &mut context,
+            document(),
+            &pointer_at(PointerPhase::Move, point.0, point.1),
+            Duration::ZERO,
+        )
+        .unwrap();
+    assert_eq!(
+        context.world().pointer_hover(document(), 1),
+        Some(overlay.stable_id())
+    );
+    assert_eq!(hot(&context, scroll), None);
+    for (phase, dy, at) in [
+        (PointerPhase::Down, 0.0, 10),
+        (PointerPhase::Move, 30.0, 20),
+    ] {
+        adapter
+            .dispatch_at(
+                &mut context,
+                document(),
+                &pointer_at(phase, point.0, point.1 + dy),
+                Duration::from_millis(at),
+            )
+            .unwrap();
+    }
+    assert!(
+        context
+            .read(scroll, |view| view.dragging.is_none())
+            .unwrap(),
+        "obscured ScrollView bar must not be grabbed"
+    );
+    assert_eq!(
+        context.world().scroll_offset(scroll.stable_id()),
+        Some(crate::ScrollOffset::default())
+    );
+}
+
+#[test]
+fn clipped_pointer_events_none_scroll_view_lane_cannot_be_grabbed() {
+    let mut context = AppContext::new();
+    let clip_parent = context
+        .create_component(
+            document(),
+            Stack::column(0.0).with_layout(|layout| {
+                layout.width = Some(LengthSpec::Px(100.0));
+                layout.height = Some(LengthSpec::Px(120.0));
+                layout.overflow_x = nana_ui_core::OverflowSpec::Hidden;
+                layout.overflow_y = nana_ui_core::OverflowSpec::Hidden;
+                layout.pointer_events = Some(nana_ui_core::PointerEventsSpec::None);
+            }),
+        )
+        .unwrap();
+    let scroll = context
+        .create_detached_component(
+            document(),
+            ScrollView::new(ScrollAxes::Vertical)
+                .scrollbars(ScrollbarVisibility::Always)
+                .with_layout(|layout| {
+                    layout.width = Some(LengthSpec::Px(200.0));
+                    layout.height = Some(LengthSpec::Px(120.0));
+                    layout.pointer_events = Some(nana_ui_core::PointerEventsSpec::None);
+                }),
+        )
+        .unwrap();
+    context.append_child(clip_parent, scroll).unwrap();
+    let child = context
+        .create_detached_component(
+            document(),
+            Stack::column(0.0).with_layout(|layout| {
+                layout.width = Some(LengthSpec::Px(180.0));
+                layout.height = Some(LengthSpec::Px(320.0));
+                layout.pointer_events = Some(nana_ui_core::PointerEventsSpec::None);
+            }),
+        )
+        .unwrap();
+    context.append_child(scroll, child).unwrap();
+    context
+        .layout_document(document(), crate::LayoutViewport::new(400.0, 300.0))
+        .unwrap();
+    context.rebuild_hit_test(document());
+
+    let thumb = bar(&context, scroll).thumb;
+    let clipped_point = (thumb.x + thumb.width / 2.0, thumb.y + thumb.height / 2.0);
+    assert!(clipped_point.0 > 100.0);
+    assert_eq!(
+        context.pointer_target(document(), clipped_point.0, clipped_point.1),
+        None
+    );
+}

@@ -6183,7 +6183,7 @@ impl UiWorld {
             && self.scrollbar_bars(id).is_some()
     }
 
-    fn scrollbar_subtree_visible(&self, id: StableNodeId) -> bool {
+    pub(crate) fn scrollbar_subtree_visible(&self, id: StableNodeId) -> bool {
         let mut current = Some(id);
         while let Some(node_id) = current {
             let Some(node) = self.nodes.get(node_id) else {
@@ -6199,39 +6199,6 @@ impl UiWorld {
             current = self.parent_id(node_id);
         }
         true
-    }
-
-    /// Scroll containers of `document` that currently appear in the hit index
-    /// and have shown scrollbar chrome, ordered topmost-first.
-    pub(crate) fn active_scrollbar_containers(&self, document: DocumentId) -> Vec<StableNodeId> {
-        let Some(index) = self.hit_index.hit_test_index.get(&document) else {
-            return Vec::new();
-        };
-        let mut containers: Vec<_> = self
-            .scroll
-            .containers
-            .iter()
-            .copied()
-            .filter_map(|id| {
-                if self.document_of(id) != Some(document)
-                    || !self.is_mounted(id)
-                    || !self.has_active_scrollbar_chrome(id)
-                {
-                    return None;
-                }
-                let node = self.nodes.get(id)?;
-                if !node.interaction.pointer_events
-                    || !self.scrollbar_subtree_visible(id)
-                    || self.is_inert(id)
-                {
-                    return None;
-                }
-                let indexed = index.entries.get(&id)?;
-                Some((id, (indexed.entry.z_index, node.depth, indexed.entry.order)))
-            })
-            .collect();
-        containers.sort_by(|(_, a), (_, b)| b.cmp(a));
-        containers.into_iter().map(|(id, _)| id).collect()
     }
 
     /// Whether `target` can be what a pointer of `document` is over: the

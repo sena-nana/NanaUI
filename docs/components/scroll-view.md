@@ -159,6 +159,7 @@ ScrollView::new(ScrollAxes::Vertical).edge_fade(14.0, 64.0)
 | `.initial_offset` | `ScrollOffset` | 在首次测出内容尺寸的布局后恢复滚动偏移并夹进范围（与 `AppContext::restore_scroll_offset` 同属延迟恢复机制，避免动态／虚拟列表在空内容首帧被归零；用户滚动或显式 `scroll_to` 后取消） |
 | `.edge_fade(top, bottom)` | `f32`, `f32` | 内容在滚动口上下边缘渐隐的长度（逻辑像素），作为一层合成，透明背景上也成立；每条带只伸到边外还有的内容那么远；滚动条不渐隐。见[边缘渐隐](#边缘渐隐) |
 | `.scrollbars` | `nana_ui_core::ScrollbarVisibility` | 不写时跟随主题策略（内置 `AutoHide`）；`AutoHide` 悬停或滚动时出现、离开后延迟淡出；`Always` 在能滚时一直画着并带轨道；`Hidden` 不画，滚轮和 `scroll_to` 照常 |
+| `.wheel_cross_axis` | `bool` | 仅当 `axes` 为 `Horizontal` 时有效；为 `true` 时将纯纵向鼠标滚轮增量（`delta_x == 0, delta_y != 0`）映射为横向滚动，无需按住 Shift（显式横向 `delta_x != 0` 仍直接驱动横向滚动） |
 
 ## 事件
 

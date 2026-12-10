@@ -132,6 +132,7 @@ impl AppContext {
         } else {
             self.overflow_axes(id).unwrap_or((false, false))
         };
+        let delta = self.scroll_wheel_delta(id, delta);
         let destination = |current: f32, target: f32, delta: f32, enabled: bool| {
             if !enabled {
                 return current;

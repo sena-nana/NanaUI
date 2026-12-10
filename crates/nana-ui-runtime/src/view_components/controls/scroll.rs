@@ -45,6 +45,9 @@ pub struct ScrollView {
     /// shown until the theme's hide delay runs out.
     pub held: bool,
     pub dragging: Option<ScrollbarDragState>,
+    /// Map vertical-only wheel deltas (`delta_x == 0, delta_y != 0`) to
+    /// horizontal scrolling when `axes == ScrollAxes::Horizontal`.
+    pub wheel_cross_axis: bool,
     pub style: NodeStyle,
 }
 
@@ -89,6 +92,7 @@ impl ScrollView {
             hot: None,
             held: false,
             dragging: None,
+            wheel_cross_axis: false,
             style: NodeStyle::default(),
         }
     }
@@ -220,6 +224,16 @@ impl ScrollView {
     /// whatever the theme's policy says.
     pub fn scrollbars(mut self, visibility: nana_ui_core::ScrollbarVisibility) -> Self {
         self.scrollbars = Some(visibility);
+        self
+    }
+
+    /// Map vertical-only mouse-wheel deltas (`delta_x == 0, delta_y != 0`) to
+    /// horizontal scrolling when `axes == ScrollAxes::Horizontal`, so
+    /// horizontal strips and carousels scroll with a regular wheel without
+    /// holding Shift. Explicit horizontal deltas (`delta_x != 0`) continue to
+    /// drive horizontal scrolling directly.
+    pub fn wheel_cross_axis(mut self, enabled: bool) -> Self {
+        self.wheel_cross_axis = enabled;
         self
     }
 

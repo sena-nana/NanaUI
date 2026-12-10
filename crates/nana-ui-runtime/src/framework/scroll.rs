@@ -592,6 +592,21 @@ impl AppContext {
         (x || y).then_some((x, y))
     }
 
+    pub(super) fn scroll_wheel_delta(&self, id: StableNodeId, delta: ScrollOffset) -> ScrollOffset {
+        if delta.x == 0.0
+            && delta.y != 0.0
+            && self
+                .read(Entity::<ScrollView>::from_stable_id(id), |scroll| {
+                    scroll.axes == ScrollAxes::Horizontal && scroll.wheel_cross_axis
+                })
+                .unwrap_or(false)
+        {
+            ScrollOffset { x: delta.y, y: 0.0 }
+        } else {
+            delta
+        }
+    }
+
     /// Move a [`ScrollView`] or CSS overflow scroller by `delta`. Returns
     /// `false` at a clamped edge so the caller can bubble.
     pub(crate) fn scroll_node_by(
@@ -602,6 +617,7 @@ impl AppContext {
         if !delta.x.is_finite() || !delta.y.is_finite() {
             return Err(FrameworkError::InvalidInput);
         }
+        let delta = self.scroll_wheel_delta(id, delta);
         self.stop_scroll_motion(id);
         let current = self.world.scroll_offset(id).unwrap_or_default();
         self.apply_scroll_node_to(
@@ -791,19 +807,19 @@ impl AppContext {
         }
     }
 
-    /// Find a scroll container in `document` whose shown scrollbar lane lies
-    /// under `(x, y)` even when the container itself has `pointer-events: none`
-    /// so its empty scrollport interior passes through.
-    pub(super) fn scrollbar_lane_target(
+    /// Find the topmost `pointer-events: none` scroll container in `document`
+    /// whose shown scrollbar lane lies under `(x, y)` and paints above `hit`.
+    pub(super) fn scrollbar_lane_target_above(
         &self,
         document: DocumentId,
         x: f32,
         y: f32,
+        hit: Option<StableNodeId>,
     ) -> Option<StableNodeId> {
         self.world
-            .active_scrollbar_containers(document)
-            .into_iter()
-            .find(|&id| self.is_scroll_view(id) && self.scrollbar_axis_at(id, x, y).is_some())
+            .topmost_scrollbar_lane_above(document, x, y, hit, |id| {
+                self.is_scroll_view(id) && self.scrollbar_axis_at(id, x, y).is_some()
+            })
     }
 
     /// Find the innermost scroll container whose scrollbar lane is under a
