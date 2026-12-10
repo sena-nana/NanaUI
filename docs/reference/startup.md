@@ -25,7 +25,7 @@ NanaApplication::builder(identity)
     .run::<RuntimeApplication<App>>(WindowDescriptor::new("App"))
 ```
 
-不经过 `NanaApplication::builder` 的宿主可使用 `nana_ui::with_startup(StartupOptions::default().with_splash(spec), || run_runtime::<P>(settings))`。完整可运行演示与验收探针见 `crates/nana-ui/examples/startup-splash.rs`（传入 `--probe` 可在交接完成后输出结构化 JSON 计时记录并校验合同）。
+不经过 `NanaApplication::builder` 的宿主可使用 `nana_ui::run_runtime_with::<P>(settings, StartupOptions::default().with_splash(spec))`。完整可运行演示与验收探针见 `crates/nana-ui/examples/startup-splash.rs`（传入 `--probe` 可在交接完成后输出结构化 JSON 计时记录并校验合同）。
 
 ## 第一阶段：Early Splash 配置与平台实现
 

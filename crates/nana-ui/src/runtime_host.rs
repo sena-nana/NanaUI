@@ -2,10 +2,9 @@
 //!
 //! Applications own [`RuntimeDocument`] values and drive [`run_runtime`].
 //! [`run_runtime`] is the product host entry and delegates to
-//! [`crate::run_runtime_scene`].
+//! [`crate::run_runtime_with`].
 
 use nana_ui_core::sort::CompactSort as _;
-use std::cell::RefCell;
 use std::fmt;
 use std::sync::Arc;
 use std::sync::mpsc::{SyncSender, TrySendError};
@@ -365,7 +364,7 @@ impl<Message: Send + 'static> RuntimeProgramContext<Message> {
     }
 
     /// Process-level persistence. Default is memory-only; hosts inject a
-    /// file-backed store through [`run_runtime_with_store`].
+    /// file-backed store through [`StartupOptions::store`](crate::StartupOptions::store).
     pub fn store(&self) -> &SharedStore {
         &self.store
     }
@@ -1136,86 +1135,17 @@ pub(crate) trait HostDocumentAccess: RuntimeProgram {
 }
 impl<T: RuntimeProgram> HostDocumentAccess for T {}
 
+/// Run `Program` on the Nana Scene host with default
+/// [`StartupOptions`](crate::StartupOptions): no splash, automatic adapter,
+/// in-memory store.
 pub fn run_runtime<Program: RuntimeProgram>(
     settings: WindowDescriptor,
 ) -> Result<(), crate::HostedRunError> {
-    crate::run_runtime_scene::<Program>(settings)
-}
-
-thread_local! {
-    static PENDING_HOST_STORE: RefCell<Option<SharedStore>> = const { RefCell::new(None) };
-    static PENDING_STARTUP: RefCell<Option<crate::StartupOptions>> = const { RefCell::new(None) };
-}
-
-pub(crate) fn take_pending_startup() -> crate::StartupOptions {
-    PENDING_STARTUP
-        .with(|slot| slot.borrow_mut().take())
-        .unwrap_or_default()
-}
-
-/// Runs `run` with `startup` as the options the next host started on this
-/// thread picks up (`run_runtime(..)` inside it shows the Early Splash). Front ends that wrap [`run_runtime`] (a
-/// builder) pass their startup through here instead of growing a parameter
-/// for every entry point.
-pub fn with_startup<R>(startup: crate::StartupOptions, run: impl FnOnce() -> R) -> R {
-    struct Clear;
-    impl Drop for Clear {
-        fn drop(&mut self) {
-            PENDING_STARTUP.with(|slot| slot.borrow_mut().take());
-        }
-    }
-    PENDING_STARTUP.with(|slot| *slot.borrow_mut() = Some(startup));
-    let _clear = Clear;
-    run()
-}
-
-pub(crate) fn take_pending_store() -> SharedStore {
-    PENDING_HOST_STORE
-        .with(|slot| slot.borrow_mut().take())
-        .unwrap_or_else(memory_store)
-}
-
-/// Same as [`run_runtime`], with a host-injected persistent store.
-pub fn run_runtime_with_store<Program: RuntimeProgram>(
-    settings: WindowDescriptor,
-    store: SharedStore,
-) -> Result<(), crate::HostedRunError> {
-    let store = nana_ui_core::shared_store(
-        nana_ui_platform::PersistenceCoordinator::new(store)
-            .map_err(|e| crate::HostedRunError::Startup(e.to_string()))?,
-    );
-    PENDING_HOST_STORE.with(|slot| {
-        *slot.borrow_mut() = Some(store);
-    });
-    let _clear_if_unused = PendingHostStoreGuard;
-    crate::run_runtime_scene::<Program>(settings)
-}
-
-struct PendingHostStoreGuard;
-
-impl Drop for PendingHostStoreGuard {
-    fn drop(&mut self) {
-        PENDING_HOST_STORE.with(|slot| {
-            slot.borrow_mut().take();
-        });
-    }
+    crate::run_runtime_with::<Program>(settings, crate::StartupOptions::default())
 }
 
 #[cfg(test)]
 mod tests {
-    #[test]
-    fn pending_store_guard_clears_untaken_slot() {
-        super::PENDING_HOST_STORE.with(|slot| {
-            *slot.borrow_mut() = Some(nana_ui_core::memory_store());
-        });
-        {
-            let _guard = super::PendingHostStoreGuard;
-        }
-        super::PENDING_HOST_STORE.with(|slot| {
-            assert!(slot.borrow().is_none());
-        });
-    }
-
     #[test]
     fn redraw_merge_joins_windows_and_lets_all_absorb() {
         use super::RuntimeRedraw;

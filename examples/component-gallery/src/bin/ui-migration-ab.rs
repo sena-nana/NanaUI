@@ -19,7 +19,7 @@ use nana_ui::{
     GraphEdge, GraphEndpoint, GraphModel, GraphNode, GraphPoint, GraphPort, GraphPortKind,
     GraphPortSide, GraphSelection, GraphSize, GraphViewport, RegionId, RoutedInput, RuntimeProgram,
     RuntimeProgramContext, RuntimeProgramUpdate, RuntimeRedraw, SettingsModel, SettingsState,
-    SettingsTab, SplitAxis, ThemeAppearance, WindowDescriptor, run_runtime_scene,
+    SettingsTab, SplitAxis, ThemeAppearance, WindowDescriptor, run_runtime,
 };
 use nana_ui_core::{SplitPaneModel, WorkspaceModel};
 use nana_ui_platform::host::WindowCommand;
@@ -97,7 +97,7 @@ struct App {
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    run_runtime_scene::<App>(
+    run_runtime::<App>(
         WindowDescriptor::new("NanaUI Runtime migration A/B")
             .initial_size(1280.0, 720.0)
             .minimum_size(960.0, 560.0)

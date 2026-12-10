@@ -1,6 +1,6 @@
 //! Windowed Runtime fixtures painted by SceneWgpuPainter.
 //!
-//! The Nana Scene host (`run_runtime_scene`) is the only paint path. Keys:
+//! The Nana Scene host (`run_runtime`) is the only paint path. Keys:
 //! Left/Right or 1-9 select a component, T toggles theme.
 
 use nana_ui::runtime::view::{El, IntoView, entity_ref, widget};
@@ -15,7 +15,7 @@ use nana_ui::{
     GraphEdge, GraphEndpoint, GraphModel, GraphNode, GraphPoint, GraphPort, GraphPortKind,
     GraphPortSide, GraphSelection, GraphSize, GraphViewport, RegionId, RoutedInput, RuntimeProgram,
     RuntimeProgramContext, RuntimeProgramUpdate, RuntimeRedraw, SettingsModel, SettingsState,
-    SettingsTab, SplitAxis, ThemeAppearance, WindowDescriptor, run_runtime_scene,
+    SettingsTab, SplitAxis, ThemeAppearance, WindowDescriptor, run_runtime,
 };
 use nana_ui_core::{SplitPaneModel, WorkspaceModel};
 use nana_ui_platform::host::WindowCommand;
@@ -91,7 +91,7 @@ struct App {
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    run_runtime_scene::<App>(
+    run_runtime::<App>(
         WindowDescriptor::new("NanaUI Runtime SceneWgpuPainter")
             .initial_size(1280.0, 720.0)
             .minimum_size(960.0, 560.0)

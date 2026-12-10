@@ -55,7 +55,7 @@ Control interactions bind directly to view nodes (such as `.on_activate(...)` or
 
 ![One Frame in NanaUI](../../assets/diagrams/frame-lifecycle.en.svg)
 
-In `run_runtime` (built on `run_runtime_scene`), each window that needs a redraw advances through these 8 steps in order:
+In `run_runtime` (`run_runtime_with` with default options), each window that needs a redraw advances through these 8 steps in order:
 
 ```text
 1. Drain dispatch_program messages → RuntimeProgram::update

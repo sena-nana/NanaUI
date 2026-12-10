@@ -13,7 +13,7 @@ use crate::winit_input::{WinitInputAdapter, system_appearance_from_winit};
 /// Which host lifecycle is creating or binding a native window.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum WindowRole {
-    /// Standalone `run_runtime_scene` startup: window is up first while the GPU
+    /// Standalone `run_runtime_with` startup: window is up first while the GPU
     /// device is acquired on a worker thread.
     PrimaryStandalone,
     /// Embedded `EmbeddedRuntime::new`: host already owns the event loop and
@@ -437,8 +437,15 @@ pub(super) fn fault_flag(name: &str) -> bool {
 /// checked; returns the host's store.
 pub(super) fn prepare_primary_descriptor(
     settings: &mut WindowDescriptor,
+    store: Option<SharedStore>,
 ) -> Result<SharedStore, String> {
-    let store = crate::runtime_host::take_pending_store();
+    let store = match store {
+        Some(store) => nana_ui_core::shared_store(
+            nana_ui_platform::PersistenceCoordinator::new(store)
+                .map_err(|error| error.to_string())?,
+        ),
+        None => nana_ui_core::memory_store(),
+    };
     restore_window_geometry(
         settings,
         &nana_ui_core::ViewStateStore::new(store.clone(), settings.restoration_scope.clone()),
@@ -462,7 +469,7 @@ pub(super) fn initialize<Program: RuntimeProgram>(
     startup_failure: Arc<Mutex<Option<String>>>,
     shared_gpu: crate::HostedGpuShared,
 ) -> Result<WindowManager<Program>, String> {
-    let store = prepare_primary_descriptor(&mut settings)?;
+    let store = prepare_primary_descriptor(&mut settings, None)?;
     let bootstrap = bootstrap_primary_window(
         event_loop,
         &settings,

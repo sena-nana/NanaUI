@@ -45,6 +45,10 @@ pub struct StartupOptions {
     /// once the painter is built; see `nana_gpu`'s `pipeline_cache` module.
     /// `None` keeps the cache in memory only.
     pub pipeline_cache: Option<Arc<dyn crate::PipelineCacheStore>>,
+    /// The host's persistent store: window geometry and view state are
+    /// restored from it and written back to it. `None` keeps them in memory
+    /// for this run only.
+    pub store: Option<crate::SharedStore>,
 }
 
 impl std::fmt::Debug for StartupOptions {
@@ -55,6 +59,7 @@ impl std::fmt::Debug for StartupOptions {
             .field("adapter", &self.adapter)
             .field("power_preference", &self.power_preference)
             .field("pipeline_cache", &self.pipeline_cache.is_some())
+            .field("store", &self.store.is_some())
             .finish()
     }
 }
@@ -76,6 +81,11 @@ impl PartialEq for StartupOptions {
 impl StartupOptions {
     pub const fn with_splash(mut self, splash: SplashSpec) -> Self {
         self.splash = Some(splash);
+        self
+    }
+
+    pub fn with_store(mut self, store: crate::SharedStore) -> Self {
+        self.store = Some(store);
         self
     }
 

@@ -25,7 +25,7 @@ NanaApplication::builder(identity)
     .run::<RuntimeApplication<App>>(WindowDescriptor::new("App"))
 ```
 
-Hosts that do not go through `NanaApplication::builder` can use `nana_ui::with_startup(StartupOptions::default().with_splash(spec), || run_runtime::<P>(settings))`. For a complete runnable demo and acceptance probe, see `crates/nana-ui/examples/startup-splash.rs` (pass `--probe` to print a structured JSON timing record after the handoff completes and to check the contract).
+Hosts that do not go through `NanaApplication::builder` can use `nana_ui::run_runtime_with::<P>(settings, StartupOptions::default().with_splash(spec))`. For a complete runnable demo and acceptance probe, see `crates/nana-ui/examples/startup-splash.rs` (pass `--probe` to print a structured JSON timing record after the handoff completes and to check the contract).
 
 ## Phase one: Early Splash configuration and platform implementation
 

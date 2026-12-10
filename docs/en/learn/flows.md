@@ -17,7 +17,7 @@ Scenario: application code modifies the retained tree, until new pixels appear o
                                      crates/nana-ui/src/runtime_host.rs:1035
                                      the host decides from demand whether this frame redraws; with
                                      no change, flush returns without work
-③ Message digestion  nana-ui         run_runtime_scene passes dispatch_program messages to
+③ Message digestion  nana-ui         run_runtime_with passes dispatch_program messages to
                                      RuntimeProgram::update (open window / switch GPU / persistence)
                                      crates/nana-ui/src/scene_host.rs:99
 ④ Prepare textures   nana-ui         prepare_window_frame: the application prepares the latest

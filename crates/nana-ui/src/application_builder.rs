@@ -216,7 +216,7 @@ impl NanaApplicationBuilder {
             ..Default::default()
         };
         let session = self.start();
-        let result = crate::with_startup(startup, || crate::run_runtime::<Program>(settings));
+        let result = crate::run_runtime_with::<Program>(settings, startup);
         record_run_result(&result);
         drop(session);
         result
@@ -235,9 +235,7 @@ impl NanaApplicationBuilder {
             ..Default::default()
         };
         let session = self.start();
-        let result = crate::with_startup(startup, || {
-            crate::run_runtime_with_store::<Program>(settings, store)
-        });
+        let result = crate::run_runtime_with::<Program>(settings, startup.with_store(store));
         record_run_result(&result);
         drop(session);
         result

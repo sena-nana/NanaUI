@@ -1,5 +1,7 @@
 use component_gallery::GalleryApp;
-use nana_ui::{FileStore, WindowDescriptor, app_data_dir, run_runtime_with_store, shared_store};
+use nana_ui::{
+    FileStore, StartupOptions, WindowDescriptor, app_data_dir, run_runtime_with, shared_store,
+};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let settings = WindowDescriptor::new("NanaUI Gallery")
@@ -10,6 +12,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         Some(dir) => shared_store(FileStore::open(dir)?),
         None => nana_ui::memory_store(),
     };
-    run_runtime_with_store::<GalleryApp>(settings, store)?;
+    run_runtime_with::<GalleryApp>(settings, StartupOptions::default().with_store(store))?;
     Ok(())
 }

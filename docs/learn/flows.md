@@ -16,7 +16,7 @@ title: 端到端数据流
 ② 帧调度      nana-ui           FrameDemand（OnDemand / 截止时间 / Continuous）
                                  crates/nana-ui/src/runtime_host.rs:1035
                                  宿主按需求决定本帧是否重绘；无变更时 flush 空转返回
-③ 消息消化    nana-ui           run_runtime_scene 将 dispatch_program 的消息
+③ 消息消化    nana-ui           run_runtime_with 将 dispatch_program 的消息
                                  交给 RuntimeProgram::update（开窗 / 换 GPU / 持久化）
                                  crates/nana-ui/src/scene_host.rs:99
 ④ 准备纹理    nana-ui           prepare_window_frame：应用准备好本帧要采样的最新纹理

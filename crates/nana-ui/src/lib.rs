@@ -369,7 +369,6 @@ pub use runtime_dock::{dock_workspace_window_id, runtime_dock_window_update};
 pub use runtime_host::{
     FrameDemand, HostFailure, ReportHostFailure, RoutedInput, RuntimeProgram,
     RuntimeProgramContext, RuntimeProgramUpdate, RuntimeRedraw, RuntimeTaskError, run_runtime,
-    run_runtime_with_store, with_startup,
 };
 #[cfg(feature = "gpu")]
 pub use scene_gpu::{
@@ -379,7 +378,7 @@ pub use scene_gpu::{
     SceneResourceProducer, SceneResourceProducerRegistry,
 };
 #[cfg(feature = "hosted")]
-pub use scene_host::run_runtime_scene;
+pub use scene_host::run_runtime_with;
 #[cfg(feature = "gpu")]
 pub use scene_paint::{
     AlphaEncoding, BT709_TO_BT2020, ImageNaturalSize, MaterialPolicy, PaintOutcome, PaintRequest,

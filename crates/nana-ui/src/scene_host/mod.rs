@@ -97,15 +97,13 @@ const MAX_PROGRAM_DISPATCHES: usize = 32;
 const TASK_QUEUE_CAPACITY: usize = 256;
 const TASK_WORKERS: usize = 4;
 
-/// Run a [`RuntimeProgram`] on the Nana Scene host.
-///
-/// Startup options set with [`crate::with_startup`] on this thread apply to
-/// this host.
-pub fn run_runtime_scene<Program: RuntimeProgram>(
+/// Run a [`RuntimeProgram`] on the Nana Scene host with `options`: its
+/// splash, GPU adapter, pipeline cache and persistent store.
+pub fn run_runtime_with<Program: RuntimeProgram>(
     settings: WindowDescriptor,
+    options: crate::StartupOptions,
 ) -> Result<(), HostedRunError> {
     let entry = Instant::now();
-    let options = crate::runtime_host::take_pending_startup();
     startup::startup_event(startup::StartupMark::Entry, Duration::ZERO);
     let event_loop = EventLoop::new().map_err(HostedRunError::EventLoop)?;
     event_loop.set_control_flow(ControlFlow::Wait);

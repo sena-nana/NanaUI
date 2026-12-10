@@ -176,7 +176,7 @@ impl StartupCoordinator {
     }
 }
 
-/// What `run_runtime_scene` hands the event loop before it has a window.
+/// What `run_runtime_with` hands the event loop before it has a window.
 pub(super) struct LoadingStartup<Message> {
     pub(super) proxy: EventLoopProxy,
     pub(super) message_tx: Sender<Message>,
@@ -271,7 +271,7 @@ impl<Message: Send + 'static> PendingStartup<Message> {
             message_rx,
             mut settings,
             startup_failure,
-            options,
+            mut options,
             entry,
         } = loading;
         // First: the splash's renderer is made while the window, the surface
@@ -282,7 +282,7 @@ impl<Message: Send + 'static> PendingStartup<Message> {
                     let wake = proxy.clone();
                     nana_window::SplashRenderer::prepare(move || wake.wake_up())
                 });
-        let store = prepare_primary_descriptor(&mut settings)?;
+        let store = prepare_primary_descriptor(&mut settings, options.store.take())?;
         let policy = Program::gpu_backend_policy();
         let bootstrap = gpu_bootstrap(policy, None);
         let startup_material_mode = Program::startup_window_material_mode();

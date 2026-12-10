@@ -55,7 +55,7 @@ scene_gpu_renderers / scene_resource_producers
 
 ![NanaUI 的一帧 8 步时序](../assets/diagrams/frame-lifecycle.zh-CN.svg)
 
-在 `run_runtime`（底层为 `run_runtime_scene`）中，每一扇需要重绘的窗口按以下 8 步顺序推进：
+在 `run_runtime`（即默认选项的 `run_runtime_with`）中，每一扇需要重绘的窗口按以下 8 步顺序推进：
 
 ```text
 1. 消化 dispatch_program 消息  → RuntimeProgram::update
