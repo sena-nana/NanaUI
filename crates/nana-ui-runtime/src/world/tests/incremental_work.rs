@@ -7226,6 +7226,50 @@ mod kept_records {
 
     /// A row whose style nobody wrote is kept when a row above it grows:
     /// it comes back as a move, and the rows above the write not at all.
+    /// An open select moved by the row above it keeps its record while its
+    /// menu stands where the record paints it in the field's coordinates:
+    /// it comes back as a move, and what the renderer holds is a cold
+    /// extraction.
+    #[test]
+    fn an_open_select_moved_with_its_menu_where_it_was_is_kept() {
+        let (mut context, document) = page(|_| {});
+        let mut select = crate::Select::new(Some("a"));
+        select.options = ["Alpha", "Beta"]
+            .iter()
+            .map(|label| crate::SelectOption::new(label.to_lowercase(), *label))
+            .collect();
+        let select = context.create_detached_component(document, select).unwrap();
+        let field = select.stable_id();
+        let mut queue = MutationQueue::new();
+        queue.insert(node(COLUMN), field, Some(row(1)));
+        context.world_mut().commit(queue).unwrap();
+        let mut renderer = Renderer::default();
+        renderer.frame(&mut context, document);
+        context.toggle_select(select).unwrap();
+        renderer.frame(&mut context, document);
+        let surface = |renderer: &Renderer| {
+            renderer.held[&field]
+                .widget_paint
+                .as_deref()
+                .and_then(crate::WidgetPaintOutput::attached_popup_surface)
+                .expect("an open menu's surface")
+        };
+        let opened = surface(&renderer);
+
+        write(&mut context, row(0), |layout| {
+            layout.height = Some(LengthSpec::Px(23.5));
+        });
+        renderer.frame(&mut context, document);
+        assert!(
+            renderer.moved.contains(&field) && !renderer.extracted.contains(&field),
+            "the field only moved: extracted {:?}, moved {:?}",
+            renderer.extracted,
+            renderer.moved
+        );
+        assert_eq!(surface(&renderer), opened);
+        renderer.assert_cold(&context, "moved");
+    }
+
     #[test]
     fn a_node_whose_style_was_not_written_is_still_kept() {
         let (mut context, document) = page(|_| {});

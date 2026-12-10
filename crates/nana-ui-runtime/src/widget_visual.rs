@@ -268,10 +268,23 @@ pub const fn is_select_menu_slot(slot: u64) -> bool {
             && slot >> 32 <= SELECT_MENU_IMAGES as u64)
 }
 
+/// The slot of the panel a text editor's completion popup is painted on.
+/// The slots of what the popup holds follow it, up to the next panel's.
+pub const EDITOR_COMPLETION_PANEL_SLOT: u64 = 90;
+/// The slot of the panel a text editor's hover popup is painted on.
+pub const EDITOR_HOVER_PANEL_SLOT: u64 = 120;
+/// The slot of the panel a text editor's signature popup is painted on.
+pub const EDITOR_SIGNATURE_PANEL_SLOT: u64 = 140;
+/// The last slot an editor popup paints in.
+const EDITOR_OVERLAY_LAST_SLOT: u64 = 145;
+
 /// Whether `slot` belongs to an attached editor popup (`completion_popup`,
 /// `hover_popup`, `signature_popup` in `TextInputVisual`).
 pub const fn is_editor_overlay_slot(slot: u64) -> bool {
-    matches!(slot, 90..=145)
+    matches!(
+        slot,
+        EDITOR_COMPLETION_PANEL_SLOT..=EDITOR_OVERLAY_LAST_SLOT
+    )
 }
 
 /// Classification for floating overlay surfaces emitted by a [`WidgetVisual`].
@@ -361,6 +374,53 @@ impl WidgetPaintOutput {
     /// Creates an empty output.
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// The rectangle of the quad painted in `slot`, in the coordinates the
+    /// output is in. `None` when nothing is painted there or what is painted
+    /// there is not a quad.
+    fn quad_rect(&self, slot: u64) -> Option<LayoutBox> {
+        self.ops
+            .iter()
+            .find_map(|tagged| (tagged.slot == slot).then_some(&tagged.op))
+            .and_then(|op| match op {
+                WidgetPaintOp::Quad(quad) => Some(quad.rect),
+                _ => None,
+            })
+    }
+
+    /// Where the surface of the menu an [`AttachedPopup`] hangs from its
+    /// node is painted, in the coordinates the output is in. `None` when
+    /// the output's floating overlay is of another kind, or it paints no
+    /// surface.
+    ///
+    /// A reader asking whether a menu still lands where a kept output has
+    /// it reads this, and not the slot the surface is painted in.
+    ///
+    /// [`AttachedPopup`]: WidgetFloatingOverlayKind::AttachedPopup
+    pub fn attached_popup_surface(&self) -> Option<LayoutBox> {
+        match self.floating_overlay?.kind {
+            WidgetFloatingOverlayKind::AttachedPopup => self.quad_rect(SELECT_MENU_SURFACE_SLOT),
+            _ => None,
+        }
+    }
+
+    /// Where the panels of the popups an [`EditorPopup`] hangs from its
+    /// editor are painted, in the coordinates the output is in: the
+    /// completion popup's, the hover popup's and the signature popup's, in
+    /// that order, each `None` while that popup is closed. `None` when the
+    /// output's floating overlay is of another kind.
+    ///
+    /// [`EditorPopup`]: WidgetFloatingOverlayKind::EditorPopup
+    pub fn editor_popup_panels(&self) -> Option<[Option<LayoutBox>; 3]> {
+        match self.floating_overlay?.kind {
+            WidgetFloatingOverlayKind::EditorPopup => Some([
+                self.quad_rect(EDITOR_COMPLETION_PANEL_SLOT),
+                self.quad_rect(EDITOR_HOVER_PANEL_SLOT),
+                self.quad_rect(EDITOR_SIGNATURE_PANEL_SLOT),
+            ]),
+            _ => None,
+        }
     }
 
     /// Pushes a tagged paint operation in emission order.

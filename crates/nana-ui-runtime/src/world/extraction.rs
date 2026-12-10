@@ -1130,7 +1130,13 @@ impl UiWorld {
     /// menu an open select field would be given now. Everything an open menu
     /// reads of where its field stands goes through where its surface lands
     /// in the field's coordinates ([`Self::local_select_menu_surface`]); the
-    /// rest of the record is the field's own. Any other record keeps.
+    /// rest of the record is the field's own. An editor's popups are asked
+    /// the same of their panels. Any other record keeps.
+    ///
+    /// Where the kept record has them is what the record's paint says
+    /// ([`crate::WidgetPaintOutput::attached_popup_surface`],
+    /// [`crate::WidgetPaintOutput::editor_popup_panels`]): which slot a
+    /// component paints a surface in is the component's.
     fn keeps_select_menu(&self, id: StableNodeId, held: &ExtractedNode) -> bool {
         let Some(paint) = held.widget_paint.as_deref() else {
             return true;
@@ -1141,34 +1147,16 @@ impl UiWorld {
         match overlay.kind {
             crate::WidgetFloatingOverlayKind::TriggeredSurface => true,
             crate::WidgetFloatingOverlayKind::AttachedPopup => {
-                let Some(surface) = paint
-                    .ops
-                    .iter()
-                    .find_map(|tagged| {
-                        (tagged.slot == crate::SELECT_MENU_SURFACE_SLOT).then_some(&tagged.op)
-                    })
-                    .and_then(|op| match op {
-                        crate::WidgetPaintOp::Quad(quad) => Some(quad.rect),
-                        _ => None,
-                    })
-                else {
+                let Some(surface) = paint.attached_popup_surface() else {
                     return false;
                 };
                 self.local_select_menu_surface(id)
                     .is_some_and(|current| same_box(current, surface))
             }
             crate::WidgetFloatingOverlayKind::EditorPopup => {
-                let panel = |slot: u64| {
-                    paint
-                        .ops
-                        .iter()
-                        .find_map(|tagged| (tagged.slot == slot).then_some(&tagged.op))
-                        .and_then(|op| match op {
-                            crate::WidgetPaintOp::Quad(quad) => Some(quad.rect),
-                            _ => None,
-                        })
+                let Some(held_panels) = paint.editor_popup_panels() else {
+                    return false;
                 };
-                let held_panels = [panel(90), panel(120), panel(140)];
                 let Some(current_panels) = self.local_text_overlay_panels(id) else {
                     return false;
                 };

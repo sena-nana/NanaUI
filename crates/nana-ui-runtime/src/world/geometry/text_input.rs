@@ -887,7 +887,13 @@ impl crate::TextInputVisual {
             };
 
         if let Some(popup) = &geometry.completion_popup {
-            push_overlay_panel(&mut out, 90, popup.panel, popup.background, popup.border);
+            push_overlay_panel(
+                &mut out,
+                crate::EDITOR_COMPLETION_PANEL_SLOT,
+                popup.panel,
+                popup.background,
+                popup.border,
+            );
             if let Some(index) = popup
                 .rows
                 .iter()
@@ -941,7 +947,13 @@ impl crate::TextInputVisual {
             }
         }
         if let Some(popup) = &geometry.hover_popup {
-            push_overlay_panel(&mut out, 120, popup.panel, popup.background, popup.border);
+            push_overlay_panel(
+                &mut out,
+                crate::EDITOR_HOVER_PANEL_SLOT,
+                popup.panel,
+                popup.background,
+                popup.border,
+            );
             push_overlay_text(
                 &mut out,
                 121,
@@ -958,7 +970,13 @@ impl crate::TextInputVisual {
             }
         }
         if let Some(popup) = &geometry.signature_popup {
-            push_overlay_panel(&mut out, 140, popup.panel, popup.background, popup.border);
+            push_overlay_panel(
+                &mut out,
+                crate::EDITOR_SIGNATURE_PANEL_SLOT,
+                popup.panel,
+                popup.background,
+                popup.border,
+            );
             if let Some(active) = popup.active.as_ref() {
                 out.push_tagged(
                     WidgetTaggedOp::new(

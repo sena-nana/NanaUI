@@ -13,6 +13,7 @@ mod headless_cursor;
 mod icon_theme;
 mod inherited_theme;
 mod navigation_icon_theme;
+mod overlay_geometry_facade;
 mod retained_text_paint;
 #[cfg(feature = "rich-text")]
 mod rich_text_measurement;

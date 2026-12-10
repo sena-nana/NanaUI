@@ -12113,7 +12113,7 @@ fn completion_popup_uses_document_viewport_to_flip_above_bottom_docked_editor() 
         .ops
         .iter()
         .find_map(|tagged| match (tagged.slot, &tagged.op) {
-            (90, crate::WidgetPaintOp::Quad(quad)) => {
+            (crate::EDITOR_COMPLETION_PANEL_SLOT, crate::WidgetPaintOp::Quad(quad)) => {
                 assert!(tagged.in_floating_overlay);
                 Some(quad.rect)
             }
@@ -12152,6 +12152,197 @@ fn completion_feed_marks_render_once_and_same_list_is_a_short_circuit() {
     world.commit(queue).unwrap();
     let work = world.take_system_work();
     assert_eq!(work.render_extraction, vec![node(1)]);
+}
+
+/// An editor that only moved keeps the record a renderer holds of it while
+/// each popup it has open lands where that record paints it, in the editor's
+/// own coordinates, and is extracted again once one lands elsewhere: moved
+/// to the foot of the viewport, a popup that opened below its line flips
+/// above it. Each of the three popups alone, then all three.
+#[test]
+fn an_editor_moved_keeps_its_record_until_a_popup_lands_elsewhere() {
+    for open in [
+        [true, false, false],
+        [false, true, false],
+        [false, false, true],
+        [true; 3],
+    ] {
+        let mut world = UiWorld::default();
+        let items: Arc<[crate::TextCompletion]> = if open[0] {
+            (0..6)
+                .map(|index| crate::TextCompletion::new(format!("/cmd{index}"), "cmd"))
+                .collect::<Vec<_>>()
+                .into()
+        } else {
+            Arc::from([])
+        };
+        let id = overlay_editor(&mut world, "/c", 2, items);
+        world.set_document_viewport(document(1), crate::LayoutViewport::new(400.0, 400.0));
+        let mut queue = MutationQueue::new();
+        if open[1] {
+            queue.set_text_input_hover(id, Some(crate::TextHover::new(0, "cmd", "a command")));
+        }
+        if open[2] {
+            queue.set_text_input_signature(
+                id,
+                Some(crate::TextSignatureHelp::new(
+                    "cmd",
+                    "runs it",
+                    vec![("a".into(), "what".into())],
+                    0,
+                )),
+            );
+        }
+        queue.write_layout(id, box_at(16.0, 20.0, 368.0, 48.0));
+        world.commit(queue).unwrap();
+        world.take_system_work();
+        let mut shaper = FunctionalShaper::default();
+        world.shape_text(&[id], &mut shaper).unwrap();
+        world.take_system_work();
+
+        let panels = |record: &crate::ExtractedNode| {
+            record
+                .widget_paint
+                .as_deref()
+                .and_then(crate::WidgetPaintOutput::editor_popup_panels)
+                .expect("an editor with a popup open")
+        };
+        // Taken the way a renderer that keeps its records takes them: the
+        // marks after this say why the next frame's nodes are dirty.
+        let mut held = world.extract_nodes_reusing(&[id], |_| None).0.remove(0);
+        assert_eq!(
+            panels(&held).map(|panel| panel.is_some()),
+            open,
+            "{open:?}: the popups open"
+        );
+        // What the frame after a move gives a renderer holding `held`.
+        let moved_to = |world: &mut UiWorld, held: &crate::ExtractedNode, y: f32| {
+            let mut queue = MutationQueue::new();
+            queue.write_layout(id, box_at(16.0, y, 368.0, 48.0));
+            world.commit(queue).unwrap();
+            let work = world.take_system_work();
+            let (extracted, moved) = world.extract_nodes_reusing(&work.render_extraction, |node| {
+                (node == id).then_some(held)
+            });
+            (
+                extracted.into_iter().find(|record| record.id == id),
+                moved.iter().any(|moved| moved.id == id),
+            )
+        };
+
+        // Further down, with room below still: every popup stands where it
+        // stood in the editor's coordinates.
+        let (extracted, moved) = moved_to(&mut world, &held, 31.5);
+        assert!(
+            extracted.is_none() && moved,
+            "{open:?}: a move that leaves the popups where they were keeps the record"
+        );
+        let cold = world.extract_nodes(&[id]).remove(0);
+        assert_eq!(
+            panels(&held),
+            panels(&cold),
+            "{open:?}: and it is the cold one's"
+        );
+
+        // At the foot of the viewport nothing fits below.
+        let (extracted, moved) = moved_to(&mut world, &held, 340.0);
+        let extracted = extracted.unwrap_or_else(|| {
+            panic!("{open:?}: a popup landed elsewhere and the record was kept (moved: {moved})")
+        });
+        let cold = world.extract_nodes(&[id]).remove(0);
+        assert_eq!(panels(&extracted), panels(&cold));
+        for (index, (was, now)) in panels(&held).into_iter().zip(panels(&cold)).enumerate() {
+            if open[index] {
+                assert_ne!(was, now, "{open:?}: popup {index} is painted where it was");
+            }
+        }
+        held = extracted;
+
+        // And back up: each flips below again.
+        let (extracted, _) = moved_to(&mut world, &held, 31.5);
+        assert!(
+            extracted.is_some(),
+            "{open:?}: the popups went back below and the record was kept"
+        );
+    }
+}
+
+/// What a kept output says of where its floating surfaces are painted is
+/// read by the kind of overlay it has, and is the rectangle of the quad the
+/// component painted there.
+#[test]
+fn a_paint_output_says_where_its_floating_surfaces_are_painted() {
+    use crate::{
+        WidgetFloatingOverlay, WidgetFloatingOverlayKind as Kind, WidgetPaintOp, WidgetPaintOutput,
+        WidgetQuad, WidgetTaggedOp,
+    };
+    let quad = |slot: u64, x: f32| {
+        WidgetTaggedOp::new(
+            slot,
+            WidgetPaintOp::Quad(WidgetQuad {
+                rect: box_at(x, 2.0, 30.0, 40.0),
+                ..WidgetQuad::default()
+            }),
+        )
+    };
+    let output = |kind: Option<Kind>, ops: Vec<WidgetTaggedOp>| WidgetPaintOutput {
+        ops,
+        floating_overlay: kind.map(|kind| WidgetFloatingOverlay {
+            kind,
+            overlay_mount: Default::default(),
+            trigger_content: None,
+        }),
+        ..WidgetPaintOutput::default()
+    };
+    let every = || {
+        vec![
+            quad(crate::SELECT_MENU_SURFACE_SLOT, 8.0),
+            quad(crate::SELECT_MENU_SURFACE_SLOT + 1, 9.0),
+            quad(crate::EDITOR_COMPLETION_PANEL_SLOT, 90.0),
+            quad(crate::EDITOR_COMPLETION_PANEL_SLOT + 1, 91.0),
+            quad(crate::EDITOR_HOVER_PANEL_SLOT, 120.0),
+            quad(crate::EDITOR_SIGNATURE_PANEL_SLOT, 140.0),
+        ]
+    };
+    let at = |x: f32| Some(box_at(x, 2.0, 30.0, 40.0));
+
+    let menu = output(Some(Kind::AttachedPopup), every());
+    assert_eq!(menu.attached_popup_surface(), at(8.0));
+    assert_eq!(menu.editor_popup_panels(), None);
+
+    let editor = output(Some(Kind::EditorPopup), every());
+    assert_eq!(editor.attached_popup_surface(), None);
+    assert_eq!(
+        editor.editor_popup_panels(),
+        Some([at(90.0), at(120.0), at(140.0)])
+    );
+    // Each panel is its own: one closed leaves the other two.
+    for closed in 0..3 {
+        let slots = [
+            crate::EDITOR_COMPLETION_PANEL_SLOT,
+            crate::EDITOR_HOVER_PANEL_SLOT,
+            crate::EDITOR_SIGNATURE_PANEL_SLOT,
+        ];
+        let mut ops = every();
+        ops.retain(|op| op.slot != slots[closed]);
+        let mut expected = [at(90.0), at(120.0), at(140.0)];
+        expected[closed] = None;
+        assert_eq!(
+            output(Some(Kind::EditorPopup), ops).editor_popup_panels(),
+            Some(expected)
+        );
+    }
+
+    for kind in [None, Some(Kind::TriggeredSurface)] {
+        let other = output(kind, every());
+        assert_eq!(other.attached_popup_surface(), None);
+        assert_eq!(other.editor_popup_panels(), None);
+    }
+    // A menu that paints no surface has none.
+    assert_eq!(
+        output(Some(Kind::AttachedPopup), Vec::new()).attached_popup_surface(),
+        None
+    );
 }
 
 #[test]
