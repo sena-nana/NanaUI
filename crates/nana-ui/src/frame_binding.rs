@@ -565,11 +565,10 @@ mod tests {
                        metadata: FrameColorMetadata| {
             let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
             loop {
-                match exchange.copy_from_with_payload(
+                match exchange.copy_from(
                     &source(&gpu, width),
-                    1,
-                    metadata,
-                    MediaFrame::new(time, ()),
+                    crate::FrameCommit::carrying(1, MediaFrame::new(time, ()))
+                        .with_color_metadata(metadata),
                 ) {
                     CopyOutcome::Submitted => break,
                     CopyOutcome::PoolFull => {
@@ -700,11 +699,9 @@ mod tests {
             // copy report PoolFull: wait, as a producer would retry, rather
             // than treat it as a fault.
             loop {
-                match exchange.copy_from_with_payload(
+                match exchange.copy_from(
                     &source(&gpu, width),
-                    1,
-                    FrameColorMetadata::unknown(),
-                    payload.into(),
+                    crate::FrameCommit::carrying(1, payload.into()),
                 ) {
                     CopyOutcome::Submitted => break,
                     CopyOutcome::PoolFull => {
@@ -810,7 +807,10 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(1));
         };
         loop {
-            match exchange.copy_from_with_metadata(source, epoch, metadata) {
+            match exchange.copy_from(
+                source,
+                crate::FrameCommit::new(epoch).with_color_metadata(metadata),
+            ) {
                 CopyOutcome::Submitted => break,
                 CopyOutcome::PoolFull => {
                     exchange.poll();

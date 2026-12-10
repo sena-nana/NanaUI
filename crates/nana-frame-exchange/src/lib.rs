@@ -31,7 +31,7 @@ pub use nana_gpu::{DeviceGeneration, GpuContext, GpuTexture, GpuTextureFormat};
 ///
 /// `Unknown` is used by the backwards-compatible [`FrameExchange::copy_from`]
 /// entry point.  Consumers must not treat it as sRGB; a producer that knows
-/// the encoding should use [`FrameExchange::copy_from_with_metadata`].
+/// the encoding should use [`FrameCommit::with_color_metadata`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum FrameColorPrimaries {
     /// The producer did not declare the primaries.
@@ -387,7 +387,7 @@ fn next_slot_texture_id() -> SlotTextureId {
 /// The producer renders directly into [`Self::texture`] (or [`Self::wgpu_texture`]
 /// / [`Self::wgpu_view`] with `wgpu-interop`), submits that work to the shared
 /// device queue, and hands the slot back to [`FrameExchange::commit_write`] (or
-/// [`FrameExchange::commit_write_with_payload`]). Dropping an uncommitted slot
+/// [`FrameExchange::commit_write`]). Dropping an uncommitted slot
 /// immediately releases it back to the pool.
 pub struct WriteSlot {
     exchange: u64,
@@ -748,6 +748,55 @@ struct Slot<E, M> {
     pending: Option<PendingCopy<E, M>>,
 }
 
+/// What one published frame is committed with: its epoch and, optionally, a
+/// declaration of its colours, an immutable application payload, and the
+/// rect that changed since the previous frame.
+///
+/// An epoch alone converts into one, so `exchange.copy_from(&texture, epoch)`
+/// commits a frame with unknown colours, a default payload and full damage.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FrameCommit<E, M = ()> {
+    pub epoch: E,
+    pub color_metadata: FrameColorMetadata,
+    pub payload: M,
+    /// Dirty rect in source pixel coordinates; `None` is the whole frame.
+    pub damage: Option<FrameDamageRect>,
+}
+
+impl<E, M: Default> FrameCommit<E, M> {
+    pub fn new(epoch: E) -> Self {
+        Self::carrying(epoch, M::default())
+    }
+}
+
+impl<E, M> FrameCommit<E, M> {
+    /// A commit of `epoch` carrying `payload`.
+    pub fn carrying(epoch: E, payload: M) -> Self {
+        Self {
+            epoch,
+            color_metadata: FrameColorMetadata::unknown(),
+            payload,
+            damage: None,
+        }
+    }
+
+    pub fn with_color_metadata(mut self, color_metadata: FrameColorMetadata) -> Self {
+        self.color_metadata = color_metadata;
+        self
+    }
+
+    pub fn with_damage(mut self, damage: Option<FrameDamageRect>) -> Self {
+        self.damage = damage;
+        self
+    }
+}
+
+impl<E, M: Default> From<E> for FrameCommit<E, M> {
+    fn from(epoch: E) -> Self {
+        Self::new(epoch)
+    }
+}
+
 /// Producer side, owned by one thread.
 pub struct FrameExchange<E = u64, M = ()> {
     shared: Arc<Shared<E, M>>,
@@ -926,122 +975,42 @@ impl<E: Copy + Eq + Send + Sync + 'static, M: Send + Sync + 'static> FrameExchan
     /// Copy `source` into a free slot on the shared device. Returns without
     /// waiting when the pool is full.
     ///
-    /// Safe from any thread, including while a window reconfigures its surface.
-    pub fn copy_from(&mut self, source: &GpuTexture, epoch: E) -> CopyOutcome
-    where
-        M: Default,
-    {
-        self.copy_from_with_metadata(source, epoch, FrameColorMetadata::unknown())
-    }
-
-    /// Copy `source` while carrying an explicit source color declaration.
+    /// `commit` is the frame's epoch, or a [`FrameCommit`] that also carries
+    /// its colour declaration, application payload and dirty rect. Texels are
+    /// copied byte-for-byte; the declaration converts nothing.
     ///
-    /// The declaration is attached to the resulting [`FrameLease`]; texels
-    /// are still copied byte-for-byte and no conversion is performed.
-    pub fn copy_from_with_metadata(
+    /// Safe from any thread, including while a window reconfigures its surface.
+    pub fn copy_from(
         &mut self,
         source: &GpuTexture,
-        epoch: E,
-        color_metadata: FrameColorMetadata,
-    ) -> CopyOutcome
-    where
-        M: Default,
-    {
-        self.copy_from_with_payload(source, epoch, color_metadata, M::default())
-    }
-
-    /// Copy texels and immutable application data as one completed publication.
-    pub fn copy_from_with_payload(
-        &mut self,
-        source: &GpuTexture,
-        epoch: E,
-        color_metadata: FrameColorMetadata,
-        payload: M,
+        commit: impl Into<FrameCommit<E, M>>,
     ) -> CopyOutcome {
-        self.copy_from_with_payload_and_damage(source, epoch, color_metadata, payload, None)
-    }
-
-    /// Copy texels, immutable application data, and an optional dirty rect in
-    /// source pixel coordinates (`None` = full frame changed).
-    pub fn copy_from_with_payload_and_damage(
-        &mut self,
-        source: &GpuTexture,
-        epoch: E,
-        color_metadata: FrameColorMetadata,
-        payload: M,
-        damage: Option<FrameDamageRect>,
-    ) -> CopyOutcome {
+        let commit = commit.into();
         if source.generation() != self.gpu.generation() {
-            self.set_epoch(epoch);
+            self.set_epoch(commit.epoch);
             return CopyOutcome::DeviceMismatch;
         }
-        self.copy_raw(
-            __framework::texture(source),
-            epoch,
-            color_metadata,
-            payload,
-            damage,
-        )
+        self.copy_raw(__framework::texture(source), commit)
     }
 
     /// [`Self::copy_from`] for a raw WGPU texture created on the exchange's
     /// device.
     #[cfg(feature = "wgpu-interop")]
-    pub fn copy_from_wgpu(&mut self, source: &wgpu::Texture, epoch: E) -> CopyOutcome
-    where
-        M: Default,
-    {
-        self.copy_from_wgpu_with_metadata(source, epoch, FrameColorMetadata::unknown())
-    }
-
-    /// [`Self::copy_from_with_metadata`] for a raw WGPU texture created on the
-    /// exchange's device.
-    #[cfg(feature = "wgpu-interop")]
-    pub fn copy_from_wgpu_with_metadata(
+    pub fn copy_from_wgpu(
         &mut self,
         source: &wgpu::Texture,
-        epoch: E,
-        color_metadata: FrameColorMetadata,
-    ) -> CopyOutcome
-    where
-        M: Default,
-    {
-        self.copy_from_wgpu_with_payload(source, epoch, color_metadata, M::default())
-    }
-
-    /// Raw WGPU variant of [`Self::copy_from_with_payload`].
-    #[cfg(feature = "wgpu-interop")]
-    pub fn copy_from_wgpu_with_payload(
-        &mut self,
-        source: &wgpu::Texture,
-        epoch: E,
-        color_metadata: FrameColorMetadata,
-        payload: M,
+        commit: impl Into<FrameCommit<E, M>>,
     ) -> CopyOutcome {
-        self.copy_raw(source, epoch, color_metadata, payload, None)
+        self.copy_raw(source, commit.into())
     }
 
-    /// Raw WGPU variant of [`Self::copy_from_with_payload_and_damage`].
-    #[cfg(feature = "wgpu-interop")]
-    pub fn copy_from_wgpu_with_payload_and_damage(
-        &mut self,
-        source: &wgpu::Texture,
-        epoch: E,
-        color_metadata: FrameColorMetadata,
-        payload: M,
-        damage: Option<FrameDamageRect>,
-    ) -> CopyOutcome {
-        self.copy_raw(source, epoch, color_metadata, payload, damage)
-    }
-
-    fn copy_raw(
-        &mut self,
-        source: &wgpu::Texture,
-        epoch: E,
-        color_metadata: FrameColorMetadata,
-        payload: M,
-        damage: Option<FrameDamageRect>,
-    ) -> CopyOutcome {
+    fn copy_raw(&mut self, source: &wgpu::Texture, commit: FrameCommit<E, M>) -> CopyOutcome {
+        let FrameCommit {
+            epoch,
+            color_metadata,
+            payload,
+            damage,
+        } = commit;
         self.set_epoch(epoch);
         let size = source.size();
         if size.width == 0 || size.height == 0 {
@@ -1275,54 +1244,24 @@ impl<E: Copy + Eq + Send + Sync + 'static, M: Send + Sync + 'static> FrameExchan
         })
     }
 
-    /// Commit a [`WriteSlot`] whose rendering work has been submitted on the
-    /// shared queue.
-    pub fn commit_write(&mut self, slot: WriteSlot, epoch: E) -> CopyOutcome
-    where
-        M: Default,
-    {
-        self.commit_write_with_metadata(slot, epoch, FrameColorMetadata::unknown())
-    }
-
-    /// Commit a [`WriteSlot`] together with explicit color metadata.
-    pub fn commit_write_with_metadata(
-        &mut self,
-        slot: WriteSlot,
-        epoch: E,
-        color_metadata: FrameColorMetadata,
-    ) -> CopyOutcome
-    where
-        M: Default,
-    {
-        self.commit_write_with_payload(slot, epoch, color_metadata, M::default())
-    }
-
-    /// Commit a [`WriteSlot`] together with color metadata and an immutable
-    /// application payload.
+    /// Commit a [`WriteSlot`] under `commit`: the frame's epoch, or a
+    /// [`FrameCommit`] that also carries its colour declaration, application
+    /// payload and dirty rect.
     ///
     /// The caller must have already submitted any GPU commands writing into
     /// `slot` on [`FrameExchange`]'s device queue; completion is tracked via
     /// the next queue fence before [`FrameExchange::poll`] publishes the lease.
-    pub fn commit_write_with_payload(
-        &mut self,
-        write_slot: WriteSlot,
-        epoch: E,
-        color_metadata: FrameColorMetadata,
-        payload: M,
-    ) -> CopyOutcome {
-        self.commit_write_with_payload_and_damage(write_slot, epoch, color_metadata, payload, None)
-    }
-
-    /// Commit a [`WriteSlot`] together with color metadata, an immutable
-    /// application payload, and an optional dirty rect (`None` = full frame).
-    pub fn commit_write_with_payload_and_damage(
+    pub fn commit_write(
         &mut self,
         mut write_slot: WriteSlot,
-        epoch: E,
-        color_metadata: FrameColorMetadata,
-        payload: M,
-        damage: Option<FrameDamageRect>,
+        commit: impl Into<FrameCommit<E, M>>,
     ) -> CopyOutcome {
+        let FrameCommit {
+            epoch,
+            color_metadata,
+            payload,
+            damage,
+        } = commit.into();
         self.set_epoch(epoch);
         if write_slot.exchange != self.shared.exchange {
             return CopyOutcome::DeviceMismatch;
@@ -1513,7 +1452,10 @@ mod tests {
         let texture = source(&gpu, 4, 1, wgpu::TextureUsages::COPY_SRC);
         let color = FrameColorMetadata::unknown();
         assert_eq!(
-            exchange.copy_from_with_payload(&texture, 7, color, "old crop".into()),
+            exchange.copy_from(
+                &texture,
+                FrameCommit::carrying(7, "old crop".into()).with_color_metadata(color)
+            ),
             CopyOutcome::Submitted
         );
         wait(&gpu);
@@ -1521,7 +1463,10 @@ mod tests {
         let old = inbox.latest().unwrap();
         assert_eq!(old.payload(), "old crop");
         assert_eq!(
-            exchange.copy_from_with_payload(&texture, 7, color, "new crop, same pixels".into()),
+            exchange.copy_from(
+                &texture,
+                FrameCommit::carrying(7, "new crop, same pixels".into()).with_color_metadata(color)
+            ),
             CopyOutcome::Submitted
         );
         let pending = exchange
@@ -1545,14 +1490,20 @@ mod tests {
         assert_eq!(new.size(), old.size());
         // All three slots are leased or the latest publication; excess work is dropped.
         assert_eq!(
-            exchange.copy_from_with_payload(&texture, 7, color, "third".into()),
+            exchange.copy_from(
+                &texture,
+                FrameCommit::carrying(7, "third".into()).with_color_metadata(color)
+            ),
             CopyOutcome::Submitted
         );
         wait(&gpu);
         assert!(exchange.poll());
         let third = inbox.latest().unwrap();
         assert_eq!(
-            exchange.copy_from_with_payload(&texture, 7, color, "dropped".into()),
+            exchange.copy_from(
+                &texture,
+                FrameCommit::carrying(7, "dropped".into()).with_color_metadata(color)
+            ),
             CopyOutcome::PoolFull
         );
         assert_eq!(inbox.latest().unwrap().payload(), "third");
@@ -1571,11 +1522,10 @@ mod tests {
         );
         let texture = source(&gpu, 4, 1, wgpu::TextureUsages::COPY_SRC);
         assert_eq!(
-            exchange.copy_from_with_payload(
+            exchange.copy_from(
                 &texture,
-                1,
-                FrameColorMetadata::unknown(),
-                "stale".into()
+                FrameCommit::carrying(1, "stale".into())
+                    .with_color_metadata(FrameColorMetadata::unknown())
             ),
             CopyOutcome::Submitted
         );
@@ -1779,7 +1729,7 @@ mod tests {
         let texture = source(&gpu, 4, 1, wgpu::TextureUsages::COPY_SRC);
         let metadata = FrameColorMetadata::bt2020_hlg(FrameAlphaMode::Opaque);
         assert_eq!(
-            exchange.copy_from_with_metadata(&texture, 0, metadata),
+            exchange.copy_from(&texture, FrameCommit::new(0).with_color_metadata(metadata)),
             CopyOutcome::Submitted
         );
         wait(&gpu);
@@ -2026,7 +1976,10 @@ mod tests {
         queue.submit([encoder.finish()]);
         let metadata = FrameColorMetadata::srgb(FrameAlphaMode::Premultiplied);
         assert_eq!(
-            exchange.commit_write_with_payload(slot, 5, metadata, "direct".into()),
+            exchange.commit_write(
+                slot,
+                FrameCommit::carrying(5, "direct".into()).with_color_metadata(metadata)
+            ),
             CopyOutcome::Submitted
         );
         wait(&gpu);
@@ -2112,12 +2065,9 @@ mod tests {
             .unwrap();
         assert!(!s1.texture_reused());
         assert_eq!(
-            exchange.commit_write_with_payload_and_damage(
+            exchange.commit_write(
                 s1,
-                1,
-                FrameColorMetadata::unknown(),
-                (),
-                None
+                FrameCommit::carrying(1, ()).with_color_metadata(FrameColorMetadata::unknown())
             ),
             CopyOutcome::Submitted
         );
@@ -2133,12 +2083,11 @@ mod tests {
             .unwrap();
         let rect_a = FrameDamageRect::new(4, 8, 10, 12);
         assert_eq!(
-            exchange.commit_write_with_payload_and_damage(
+            exchange.commit_write(
                 s2,
-                1,
-                FrameColorMetadata::unknown(),
-                (),
-                Some(rect_a),
+                FrameCommit::carrying(1, ())
+                    .with_color_metadata(FrameColorMetadata::unknown())
+                    .with_damage(Some(rect_a))
             ),
             CopyOutcome::Submitted
         );
@@ -2151,12 +2100,11 @@ mod tests {
             .unwrap();
         let rect_b = FrameDamageRect::new(20, 4, 8, 16);
         assert_eq!(
-            exchange.commit_write_with_payload_and_damage(
+            exchange.commit_write(
                 s3,
-                1,
-                FrameColorMetadata::unknown(),
-                (),
-                Some(rect_b),
+                FrameCommit::carrying(1, ())
+                    .with_color_metadata(FrameColorMetadata::unknown())
+                    .with_damage(Some(rect_b))
             ),
             CopyOutcome::Submitted
         );
@@ -2220,11 +2168,10 @@ mod tests {
             .try_begin_write(4, 4, GpuTextureFormat::RGBA8_UNORM)
             .expect("free slot");
         assert_eq!(
-            exchange.commit_write_with_payload(
+            exchange.commit_write(
                 slot,
-                10,
-                FrameColorMetadata::unknown(),
-                "stale".into()
+                FrameCommit::carrying(10, "stale".into())
+                    .with_color_metadata(FrameColorMetadata::unknown())
             ),
             CopyOutcome::Submitted
         );
@@ -2342,12 +2289,9 @@ mod tests {
         assert_eq!(slot1.last_committed_sequence(), None);
         assert_eq!(exchange.write_slot_damage(&slot1), None);
         assert_eq!(
-            exchange.commit_write_with_payload_and_damage(
+            exchange.commit_write(
                 slot1,
-                1,
-                FrameColorMetadata::unknown(),
-                (),
-                None,
+                FrameCommit::carrying(1, ()).with_color_metadata(FrameColorMetadata::unknown())
             ),
             CopyOutcome::Submitted
         );
@@ -2368,12 +2312,9 @@ mod tests {
         let seq_a1 = slot_a1.sequence();
         assert_eq!(slot_a1.last_committed_sequence(), None);
         assert_eq!(
-            exchange.commit_write_with_payload_and_damage(
+            exchange.commit_write(
                 slot_a1,
-                1,
-                FrameColorMetadata::unknown(),
-                (),
-                None,
+                FrameCommit::carrying(1, ()).with_color_metadata(FrameColorMetadata::unknown())
             ),
             CopyOutcome::Submitted
         );
@@ -2388,12 +2329,11 @@ mod tests {
         assert_ne!(id_a, id_b);
         assert_eq!(slot_b1.last_committed_sequence(), None);
         assert_eq!(
-            exchange.commit_write_with_payload_and_damage(
+            exchange.commit_write(
                 slot_b1,
-                1,
-                FrameColorMetadata::unknown(),
-                (),
-                Some(r2),
+                FrameCommit::carrying(1, ())
+                    .with_color_metadata(FrameColorMetadata::unknown())
+                    .with_damage(Some(r2))
             ),
             CopyOutcome::Submitted
         );
@@ -2448,12 +2388,9 @@ mod tests {
             .expect("s1");
         let seq1 = s1.sequence();
         assert_eq!(
-            exchange.commit_write_with_payload_and_damage(
+            exchange.commit_write(
                 s1,
-                1,
-                FrameColorMetadata::unknown(),
-                (),
-                None,
+                FrameCommit::carrying(1, ()).with_color_metadata(FrameColorMetadata::unknown())
             ),
             CopyOutcome::Submitted
         );
@@ -2467,12 +2404,11 @@ mod tests {
             .expect("s2");
         let seq2 = s2.sequence();
         assert_eq!(
-            exchange.commit_write_with_payload_and_damage(
+            exchange.commit_write(
                 s2,
-                1,
-                FrameColorMetadata::unknown(),
-                (),
-                Some(r2),
+                FrameCommit::carrying(1, ())
+                    .with_color_metadata(FrameColorMetadata::unknown())
+                    .with_damage(Some(r2))
             ),
             CopyOutcome::Submitted
         );
@@ -2486,12 +2422,11 @@ mod tests {
             .expect("s3");
         let seq3 = s3.sequence();
         assert_eq!(
-            exchange.commit_write_with_payload_and_damage(
+            exchange.commit_write(
                 s3,
-                1,
-                FrameColorMetadata::unknown(),
-                (),
-                Some(r3),
+                FrameCommit::carrying(1, ())
+                    .with_color_metadata(FrameColorMetadata::unknown())
+                    .with_damage(Some(r3))
             ),
             CopyOutcome::Submitted
         );
@@ -2513,12 +2448,9 @@ mod tests {
         assert_eq!(exchange.write_slot_damage(&s4), Some(r2.union(r3)));
         // Commit s4 with full-frame damage (`None`): invalidates earlier slots.
         assert_eq!(
-            exchange.commit_write_with_payload_and_damage(
+            exchange.commit_write(
                 s4,
-                1,
-                FrameColorMetadata::unknown(),
-                (),
-                None,
+                FrameCommit::carrying(1, ()).with_color_metadata(FrameColorMetadata::unknown())
             ),
             CopyOutcome::Submitted
         );

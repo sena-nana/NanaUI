@@ -38,7 +38,7 @@ Issue #186 的评估结论为 **NO-GO**：WGPU 仍是 NanaUI 的唯一正式图�
 
 - **事件驱动刷新**：宿主在创建 Surface、设备恢复以及窗口移动、缩放、resize、重新聚焦（`Focused(true)`，捕获后台期间系统 HDR 开关变化）等事件中重新协商 `ResolvedSurfaceProfile` 并缓存更新 `DisplayHdrInfo`（稳态帧不轮询操作系统，Metal 查询始终在事件线程执行）。能力变化时重配交换链；仅元数据变化时只更新呈现 uniform，不重建 Runtime 或 Scene 状态。已协商为 HDR 的表面在平台未提供实时元数据时使用保守默认 headroom（`16.0`），SDR 表面固定使用 `1.0`；SDR 参考白缺省按 `80 nit` scRGB 约定处理。嵌入式宿主收到系统显示通知时，可在窗口线程调用 `EmbeddedRuntime::refresh_display_hdr_info()`（或 `HostedGpuContext` 的同名方法，同时覆盖 profile 重解析与元数据刷新）。
 - **线性 scRGB 工作空间与按需 fp16 提升**：`SceneWgpuPainter` 的内部合成工作空间统一为**预乘线性 scRGB（premultiplied linear scRGB）**。在 8 位 sRGB SDR 表面上，纯 sRGB 场景保持 8 位 sRGB 工作目标（4 B/px，不额外分配半精度浮点附件或编译第二套管线）；当场景、`clear_color` 携带广色域（线性 scRGB `< 0`）或 HDR（`> 1`）颜色、绑定 `RGBA16_FLOAT` `HostTexture`，或 `WideGamut` / `Hdr` 请求回退到 SDR 表面时，当前帧自动提升到 `RGBA16_FLOAT` 工作目标并经呈现着色器完成色域压缩与高光滚降，避免硬件按通道 `[0, 1]` 截断造成色相偏移。图表标记（`ScenePrimitiveKind::Chart`）由折线、面积、形状三条解析式抗锯齿管线绘制（边缘为 1 设备像素过渡，不依赖 MSAA），顶点与样式数组按 revision 常驻于目标 GPU 缓冲，首次遇到图表时才惰性编译管线。
-- **跨线程与离屏导出的色彩元数据**：`FrameExchange` 仅按字节复制纹素而不做色彩空间转换。生产端需要跨线程传递色彩空间时，应调用 `copy_from_with_metadata` 附带 `FrameColorMetadata`（声明原色 primaries、传递函数 transfer 与 alpha 语义），消费端从 `FrameLease::color_metadata()` 或 `FrameBinding::color_metadata()` 读取（旧 `copy_from` 标记为 `Unknown`，消费端严禁将其静默假定为 sRGB）。`FrameBinding` 默认只直接接收全范围 sRGB 或 80-nit 线性 scRGB；已声明的 P3、PQ、HLG、有限范围或非预乘 alpha 帧会留在收件箱中不被误采样，需由生产端先行转换或由自定义消费端处理。
+- **跨线程与离屏导出的色彩元数据**：`FrameExchange` 仅按字节复制纹素而不做色彩空间转换。生产端需要跨线程传递色彩空间时，应在提交里附带 `FrameColorMetadata`（`copy_from(&texture, FrameCommit::new(epoch).with_color_metadata(metadata))`）（声明原色 primaries、传递函数 transfer 与 alpha 语义），消费端从 `FrameLease::color_metadata()` 或 `FrameBinding::color_metadata()` 读取（旧 `copy_from` 标记为 `Unknown`，消费端严禁将其静默假定为 sRGB）。`FrameBinding` 默认只直接接收全范围 sRGB 或 80-nit 线性 scRGB；已声明的 P3、PQ、HLG、有限范围或非预乘 alpha 帧会留在收件箱中不被误采样，需由生产端先行转换或由自定义消费端处理。
 - **`nana-ui-devtools::offscreen` 快照边界**：固定使用 `BGRA8_UNORM_SRGB`。导出 PNG 应使用 `readback_image` / `paint_image` 返回的 `SnapshotImage` 并调用 `into_png_srgb` 或 `write_png_with_metadata`（自动完成预乘 sRGB 到直通 alpha sRGB 的转换并写入 PNG sRGB 块）。
 
 ### 4. 帧上传环（UploadRing）、帧槽（Frame Slots）与缓存
@@ -664,7 +664,7 @@ let mut binding = FrameBinding::new(
 // 在 window_frame_presented 中调用：binding.presented(Some(&inbox), |token| accept(token));
 ```
 
-- **GPU 内部复制与无锁交换**：`copy_from` 在纹理池内执行一次 `copy_texture_to_texture`（要求源纹理具备 `COPY_SRC`、单采样 2D、非深度格式）。若生产端直接渲染到池纹理上，可调用 `try_begin_write(width, height, format)` 借出 `WriteSlot`（带 `RENDER_TARGET | SAMPLED | COPY_SRC | COPY_DST`），在共享队列提交绘制后调用 `commit_write` / `commit_write_with_payload` 完成零拷贝发布（丢弃未提交的 `WriteSlot` 会立即归还槽位；尺寸格式不变时复用槽位纹理对象）。单扇消费窗口建议分配 `3` 个槽位（在途写/复制、正在显示、已替换待 present），每增加一扇共享消费窗口多加 `2` 个槽位。
+- **GPU 内部复制与无锁交换**：`copy_from` 在纹理池内执行一次 `copy_texture_to_texture`（要求源纹理具备 `COPY_SRC`、单采样 2D、非深度格式）。若生产端直接渲染到池纹理上，可调用 `try_begin_write(width, height, format)` 借出 `WriteSlot`（带 `RENDER_TARGET | SAMPLED | COPY_SRC | COPY_DST`），在共享队列提交绘制后调用 `commit_write(slot, commit)` 完成零拷贝发布（丢弃未提交的 `WriteSlot` 会立即归还槽位；尺寸格式不变时复用槽位纹理对象）。单扇消费窗口建议分配 `3` 个槽位（在途写/复制、正在显示、已替换待 present），每增加一扇共享消费窗口多加 `2` 个槽位。
 - **生产者事件唤醒与排空判断**：事件驱动的生产者线程可通过 `FrameExchange::set_producer_waker` 安装非阻塞唤醒回调（会在 GPU 拷贝/直写完成、消费端释放 `FrameLease` 以及归还槽位的 GPU 释放围栏完成时触发），并结合 `FrameExchange::has_pending_work` 判断是否仍有在途写/复制、未处理的归还租约或释放围栏；全部排空且无设备丢失即可回到无限期休眠，避免空闲高频轮询。
 - **租约顺序与 Epoch 过滤**：`prepare` 换上新帧后，旧帧一直保留到 `presented` 才归还，生产端需等采样它的那次 UI 提交完成后才会复用该槽位。应用可通过 `set_epoch` 推进场景代次（立即隐藏收件箱中的旧代次帧；在新代次帧尚未发布且 `accept` 仍允许旧帧时，`FrameBinding` 会保持已显示的画面而不闪回透明空白）。
 
@@ -729,7 +729,7 @@ let mut binding = FrameBinding::new(
 
 ### 逐帧应用载荷
 
-`FrameExchange<E, M = ()>` 的 `M` 是随 GPU 拷贝一起发布的不可变应用载荷，与 epoch 和 `FrameToken<E>` 身份分离。通过 `new_with_payload` 构造，`copy_from_with_payload`（或 `wgpu-interop` 下的 `copy_from_wgpu_with_payload`）同时提交纹理、颜色元数据和载荷；`FrameLease::payload()` 与 `FrameBinding<E, M>::payload()` 只返回对应 lease / 当前绑定帧的数据。原有无载荷构造与复制接口保持兼容。
+`FrameExchange<E, M = ()>` 的 `M` 是随 GPU 拷贝一起发布的不可变应用载荷，与 epoch 和 `FrameToken<E>` 身份分离。通过 `new_with_payload` 构造，`copy_from`（或 `wgpu-interop` 下的 `copy_from_wgpu`）与 `commit_write` 的第二个参数是一次提交：只给 epoch，或给 `FrameCommit::carrying(epoch, payload)` 再接 `.with_color_metadata(..)` / `.with_damage(..)`，同时提交纹理、颜色元数据、载荷与脏区；`FrameLease::payload()` 与 `FrameBinding<E, M>::payload()` 只返回对应 lease / 当前绑定帧的数据。原有无载荷构造与复制接口保持兼容。
 
 载荷在 pending copy、完成发布、绑定和呈现后退役之间与纹理共同保留；丢帧、代际失效和槽回收遵循原规则。更新载荷不切换 epoch、不清空最新帧，也不新增历史索引或扩大纹理池。消费者不得将旧纹理配上另读的最新生产状态。载荷类型由应用定义，框架不依赖应用的坐标或模型类型。
 

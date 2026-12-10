@@ -96,13 +96,14 @@ impl PreviewProducer {
                         let mut producer = gpu.begin_producer_frame("hosted gpu demo producer");
                         scene.render(producer.wgpu_encoder());
                         producer.submit();
-                        match exchange.copy_from_wgpu_with_metadata(
+                        match exchange.copy_from_wgpu(
                             scene.texture(),
-                            0,
-                            // The target is BGRA8_UNORM_SRGB and the demo
-                            // shader writes opaque fragments; wgpu performs
-                            // the sRGB encoding at the render target.
-                            FrameColorMetadata::srgb(FrameAlphaMode::Opaque),
+                            nana_ui::FrameCommit::new(0).with_color_metadata(
+                                // The target is BGRA8_UNORM_SRGB and the demo
+                                // shader writes opaque fragments; wgpu performs
+                                // the sRGB encoding at the render target.
+                                FrameColorMetadata::srgb(FrameAlphaMode::Opaque),
+                            ),
                         ) {
                             CopyOutcome::Submitted | CopyOutcome::PoolFull => {}
                             CopyOutcome::EmptySource

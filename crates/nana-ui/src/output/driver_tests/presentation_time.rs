@@ -6,9 +6,7 @@ use super::*;
 use crate::MediaSampleOutcome;
 use crate::output::{DocumentFrame, MediaSampler, PresentationFrameTime};
 use crate::{FrameBinding, HostTextureAlphaMode, HostTextureRegistry, MediaFrame};
-use nana_frame_exchange::{
-    CopyOutcome, DEFAULT_CAPACITY, FrameColorMetadata, FrameExchange, FrameInbox,
-};
+use nana_frame_exchange::{CopyOutcome, DEFAULT_CAPACITY, FrameExchange, FrameInbox};
 use nana_gpu::{GpuContext, GpuTextureRegion};
 use nana_ui_core::LayoutStyle;
 use nana_ui_core::motion::{AnimatableProperty, Easing, MotionTo, MotionValue};
@@ -352,11 +350,9 @@ fn solid(gpu: &GpuContext, rgba: [u8; 4]) -> GpuTexture {
 fn publish(exchange: &mut FrameExchange<u64, MediaFrame>, source: &GpuTexture, media_time: f64) {
     let deadline = Instant::now() + Duration::from_secs(30);
     loop {
-        match exchange.copy_from_with_payload(
+        match exchange.copy_from(
             source,
-            1,
-            FrameColorMetadata::unknown(),
-            MediaFrame::new(media_time, ()),
+            crate::FrameCommit::carrying(1, MediaFrame::new(media_time, ())),
         ) {
             CopyOutcome::Submitted => break,
             CopyOutcome::PoolFull => {

@@ -258,8 +258,8 @@ pub use nana_app_icon::{default_window_icon, window_icon_from_png};
 #[cfg(feature = "gpu")]
 pub use nana_frame_exchange::{
     self as frame_exchange, CopyOutcome, DEFAULT_CAPACITY, FrameAlphaMode, FrameColorMetadata,
-    FrameColorPrimaries, FrameColorRange, FrameExchange, FrameExchangeStats, FrameInbox,
-    FrameLease, FrameLinearUnit, FrameToken, FrameTransferFunction,
+    FrameColorPrimaries, FrameColorRange, FrameCommit, FrameExchange, FrameExchangeStats,
+    FrameInbox, FrameLease, FrameLinearUnit, FrameToken, FrameTransferFunction,
 };
 /// The GPU backend contract: the device, frames and textures every renderer,
 /// producer and host works with. See the `nana-gpu` crate.
