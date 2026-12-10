@@ -803,14 +803,13 @@ pub(crate) fn install_number_input_capabilities(caps: &mut crate::framework::Cap
 }
 
 static NUMBER_INPUT_POINTER_OPS: crate::framework::PointerOps = crate::framework::PointerOps {
-    skip_on_activation_click: true,
-    releases_pointer_on_press: true,
-    press: Some(|cx, _doc, id, _ptr, button, x, y| {
-        if button == 0 {
-            cx.press_number_stepper(id, x, y)
-        } else {
-            Ok(false)
+    // A stepper button acts on the press; the release that follows is
+    // not a click on the field.
+    press: Some(|cx, press| {
+        if !press.activation_click && cx.press_number_stepper(press.target, press.x, press.y)? {
+            cx.release_pointer(press.document, press.pointer_id);
         }
+        Ok(())
     }),
     select_on_focus_entry: Some(AppContext::select_focused_number_on_entry),
     presses_before_focus: true,

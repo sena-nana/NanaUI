@@ -567,14 +567,16 @@ static RANGE_SPAN_CAPABILITIES: crate::framework::RangeSpanCapabilities =
 /// A press on the track or on a thumb starts the drag.
 fn press_range_span(
     cx: &mut AppContext,
-    document: crate::DocumentId,
-    target: StableNodeId,
-    pointer_id: u64,
-    _button: i16,
-    x: f32,
-    y: f32,
-) -> Result<bool, FrameworkError> {
-    cx.begin_range_span_drag_at(document, pointer_id, target, x, y)
+    press: &crate::framework::Press,
+) -> Result<(), FrameworkError> {
+    cx.begin_range_span_drag_at(
+        press.document,
+        press.pointer_id,
+        press.target,
+        press.x,
+        press.y,
+    )?;
+    Ok(())
 }
 
 static RANGE_SPAN_HANDLE_POINTER_OPS: crate::framework::PointerOps = crate::framework::PointerOps {

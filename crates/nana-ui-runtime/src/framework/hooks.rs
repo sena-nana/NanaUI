@@ -345,6 +345,24 @@ impl AppContext {
         Ok(false)
     }
 
+    /// Offer a primary press to the hit node's ancestors, nearest first
+    /// ([`PointerOps::press_within`]).
+    pub(crate) fn press_within_ancestors(&mut self, press: &Press) -> Handled {
+        let mut current = Some(press.target);
+        while let Some(id) = current {
+            if let Some(hook) = self
+                .behavior(id)
+                .and_then(|behavior| behavior.pointer_ops)
+                .and_then(|ops| ops.press_within)
+                && hook(self, press, id)?
+            {
+                return Ok(true);
+            }
+            current = self.world().parent_id(id);
+        }
+        Ok(false)
+    }
+
     /// The node's pointer hooks: its type's, or an extension's.
     pub(crate) fn pointer_hooks(&self, id: StableNodeId) -> Option<&'static dyn ErasedPointer> {
         let type_id = self.view_type_id(id)?;
@@ -569,15 +587,48 @@ impl AppContext {
     }
 }
 
+/// One pointer press, as the press hooks see it.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Press {
+    pub(crate) document: DocumentId,
+    /// The node that was hit.
+    pub(crate) target: StableNodeId,
+    pub(crate) pointer_id: u64,
+    pub(crate) button: i16,
+    pub(crate) x: f32,
+    pub(crate) y: f32,
+    /// The click that only brought the window forward.
+    pub(crate) activation_click: bool,
+}
+
+/// What [`PointerOps::press_early`] did with a press.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PressOutcome {
+    /// Not this node's press: it goes on as if there were no hook.
+    Pass,
+    /// The node owns the pointer from here; nothing else hears the press
+    /// and no node becomes pressed.
+    Claimed,
+    /// As [`Self::Claimed`], and the event is reported consumed.
+    Consumed,
+}
+
 /// Per-node pointer, scroll, drag-end and focus-entry dispatch behavior.
 #[derive(Clone, Copy, Default)]
 pub(crate) struct PointerOps {
-    pub(crate) press:
-        Option<fn(&mut AppContext, DocumentId, StableNodeId, u64, i16, f32, f32) -> Handled>,
-    pub(crate) early_press: bool,
-    pub(crate) skips_press_pointer: bool,
-    pub(crate) skip_on_activation_click: bool,
-    pub(crate) releases_pointer_on_press: bool,
+    /// Asked of the hit node before the press becomes the document's
+    /// pressed node, for any button. What it returns says how the press
+    /// goes on ([`PressOutcome`]).
+    pub(crate) press_early:
+        Option<fn(&mut AppContext, &Press) -> Result<PressOutcome, FrameworkError>>,
+    /// Asked of the hit node's ancestors, nearest first, when the hit node
+    /// did not claim a primary press: a container that drags its rows by
+    /// whatever was pressed inside them. `true` claims the press.
+    pub(crate) press_within: Option<fn(&mut AppContext, &Press, StableNodeId) -> Handled>,
+    /// A primary press that has become the document's pressed node: start
+    /// the drag the control owns. A hook that wants the release to do
+    /// nothing more releases the pointer itself.
+    pub(crate) press: Option<fn(&mut AppContext, &Press) -> Result<(), FrameworkError>>,
     /// The node's pointer hooks hear a primary press before it moves the
     /// focus or the caret, and taking it leaves both alone: a press that
     /// may yet become a drag (a numeric field's scrub) decides on release.
@@ -619,11 +670,9 @@ pub(crate) struct PointerOps {
 
 impl PointerOps {
     pub(crate) const EMPTY: Self = Self {
+        press_early: None,
+        press_within: None,
         press: None,
-        early_press: false,
-        skips_press_pointer: false,
-        skip_on_activation_click: false,
-        releases_pointer_on_press: false,
         presses_before_focus: false,
         corner_press: None,
         prepare_context_menu: None,
@@ -770,8 +819,6 @@ pub(crate) struct ScrollbarCapabilities {
 
 #[derive(Clone, Copy)]
 pub(crate) struct ReorderListCapabilities {
-    pub(crate) begin_pointer:
-        fn(&mut AppContext, DocumentId, u64, StableNodeId, f32, f32) -> Handled,
     pub(crate) cancel_drag: fn(&mut AppContext, DocumentId) -> Handled,
     pub(crate) focused_key: fn(&mut AppContext, DocumentId, &str) -> Handled,
 }
@@ -952,8 +999,6 @@ pub(crate) struct Capabilities {
     pub(crate) edit_enders: Vec<fn(&mut AppContext, DocumentId) -> Handled>,
     pub(crate) number_step: Option<fn(&mut AppContext, DocumentId, i32) -> Handled>,
     pub(crate) number_submit: Option<fn(&mut AppContext, DocumentId) -> Handled>,
-    pub(crate) rich_text_pointer:
-        Option<fn(&mut AppContext, DocumentId, u64, StableNodeId, f32, f32) -> Handled>,
 }
 
 impl Capabilities {

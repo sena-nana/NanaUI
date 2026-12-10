@@ -626,12 +626,15 @@ impl XYPad {
 }
 
 static XY_PAD_POINTER_OPS: crate::framework::PointerOps = crate::framework::PointerOps {
-    press: Some(|cx, doc, id, ptr, button, x, y| {
-        if button == 0 {
-            cx.begin_xy_pad_drag(doc, ptr, id, x, y)
-        } else {
-            Ok(false)
-        }
+    press: Some(|cx, press| {
+        cx.begin_xy_pad_drag(
+            press.document,
+            press.pointer_id,
+            press.target,
+            press.x,
+            press.y,
+        )?;
+        Ok(())
     }),
     end_value_drag: Some(AppContext::end_xy_pad_drag_on),
     ..crate::framework::PointerOps::EMPTY

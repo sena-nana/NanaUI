@@ -752,15 +752,23 @@ static IMAGE_VIEWER_DRAG_OPS: crate::framework::ActiveDragOps = crate::framework
 };
 
 static IMAGE_VIEWER_POINTER_OPS: crate::framework::PointerOps = crate::framework::PointerOps {
-    early_press: true,
-    skip_on_activation_click: true,
-    press: Some(|cx, _doc, id, ptr, button, x, y| {
-        if button == 0 {
-            let viewer = crate::Entity::<ImageViewer>::from_stable_id(id);
-            Ok(cx.image_viewer_pointer_down(viewer, ptr, x, y)?.is_some())
-        } else {
-            Ok(false)
+    press_early: Some(|cx, press| {
+        use crate::framework::PressOutcome;
+        if press.activation_click {
+            return Ok(PressOutcome::Pass);
         }
+        if press.button != 0 {
+            return Ok(PressOutcome::Claimed);
+        }
+        let viewer = crate::Entity::<ImageViewer>::from_stable_id(press.target);
+        let taken = cx
+            .image_viewer_pointer_down(viewer, press.pointer_id, press.x, press.y)?
+            .is_some();
+        Ok(if taken {
+            PressOutcome::Consumed
+        } else {
+            PressOutcome::Claimed
+        })
     }),
     wheel_pre_overlay: Some(|cx, id, x, y, dy| {
         let viewer = crate::Entity::<ImageViewer>::from_stable_id(id);

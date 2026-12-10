@@ -11,6 +11,26 @@ static RICH_TEXT_DRAG_OPS: crate::framework::ActiveDragOps = crate::framework::A
 pub(crate) static RICH_TEXT_POINTER_OPS: crate::framework::PointerOps =
     crate::framework::PointerOps {
         cursor_at: Some(AppContext::rich_text_cursor_at),
+        // A press on a link, a code action or selectable text is the
+        // view's; anywhere else it is an ordinary press.
+        press_early: Some(|cx, press| {
+            use crate::framework::PressOutcome;
+            if press.button != 0 || press.activation_click {
+                return Ok(PressOutcome::Pass);
+            }
+            let taken = cx.begin_rich_text_pointer(
+                press.document,
+                press.pointer_id,
+                press.target,
+                press.x,
+                press.y,
+            )?;
+            Ok(if taken {
+                PressOutcome::Consumed
+            } else {
+                PressOutcome::Pass
+            })
+        }),
         ..crate::framework::PointerOps::EMPTY
     };
 

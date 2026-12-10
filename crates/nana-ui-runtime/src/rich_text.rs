@@ -1710,9 +1710,6 @@ impl ComponentView for NativeMarkdown {
         Some(crate::component_descriptors::NATIVE_MARKDOWN.type_id);
 
     const BEHAVIOR: crate::TypeBehavior<Self> = crate::TypeBehavior {
-        capabilities: Some(|caps| {
-            caps.rich_text_pointer = Some(crate::AppContext::begin_rich_text_pointer);
-        }),
         pointer_ops: Some(&crate::framework::RICH_TEXT_POINTER_OPS),
         slot_assembler: Some(crate::AppContext::assemble_markdown),
         ..crate::TypeBehavior::NONE
@@ -2366,9 +2363,6 @@ impl SelectableRichText {
 
 impl ComponentView for SelectableRichText {
     const BEHAVIOR: crate::TypeBehavior<Self> = crate::TypeBehavior {
-        capabilities: Some(|caps| {
-            caps.rich_text_pointer = Some(crate::AppContext::begin_rich_text_pointer);
-        }),
         pointer_ops: Some(&crate::framework::RICH_TEXT_POINTER_OPS),
         ..crate::TypeBehavior::NONE
     };

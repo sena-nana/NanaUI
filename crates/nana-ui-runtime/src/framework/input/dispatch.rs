@@ -498,28 +498,25 @@ impl AppContext {
                     {
                         return Ok(CONSUMED);
                     }
-                    if *button == 0
-                        && !activation_click
-                        && let Some(rich_text_pointer) = self.capabilities.rich_text_pointer
-                        && rich_text_pointer(self, document, *pointer_id, target, *x, *y)?
-                    {
+                    let press = crate::framework::Press {
+                        document,
+                        target,
+                        pointer_id: *pointer_id,
+                        button: *button,
+                        x: *x,
+                        y: *y,
+                        activation_click: *activation_click,
+                    };
+                    let pointer_ops = self.behavior(target).and_then(|b| b.pointer_ops);
+                    let early = match pointer_ops.and_then(|ops| ops.press_early) {
+                        Some(press_early) => press_early(self, &press)?,
+                        None => crate::framework::PressOutcome::Pass,
+                    };
+                    if early == crate::framework::PressOutcome::Consumed {
                         return Ok(CONSUMED);
                     }
-                    let pointer_ops = self.behavior(target).and_then(|b| b.pointer_ops);
-                    if let Some(ops) = pointer_ops.filter(|ops| ops.early_press)
-                        && (!*activation_click || !ops.skip_on_activation_click)
-                        && let Some(press) = ops.press
-                    {
-                        let press_button = *button;
-                        let handled =
-                            press(self, document, target, *pointer_id, press_button, *x, *y)?;
-                        if !ops.skips_press_pointer && handled {
-                            return Ok(CONSUMED);
-                        }
-                    } else if *button == 0
-                        && let Some(reorder) = self.capabilities.reorder_list
-                        && (reorder.begin_pointer)(self, document, *pointer_id, target, *x, *y)?
-                    {
+                    if early == crate::framework::PressOutcome::Claimed {
+                    } else if *button == 0 && self.press_within_ancestors(&press)? {
                     } else if *button == 0
                         && let Some(handles) = self
                             .capabilities
@@ -539,15 +536,8 @@ impl AppContext {
                             if let Some(list) = self.capabilities.list {
                                 (list.pointer_press)(self, target, *modifiers)?;
                             }
-                            if let Some(ops) = pointer_ops.filter(|ops| !ops.early_press)
-                                && (!*activation_click || !ops.skip_on_activation_click)
-                                && let Some(press) = ops.press
-                            {
-                                if press(self, document, target, *pointer_id, *button, *x, *y)?
-                                    && ops.releases_pointer_on_press
-                                {
-                                    self.release_pointer(document, *pointer_id);
-                                }
+                            if let Some(hook) = pointer_ops.and_then(|ops| ops.press) {
+                                hook(self, &press)?;
                             }
                         }
                     }

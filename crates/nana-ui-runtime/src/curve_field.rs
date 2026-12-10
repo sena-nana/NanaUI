@@ -333,16 +333,15 @@ static CURVE_CAPABILITIES: crate::framework::CurveCapabilities =
     };
 
 /// A press on the field or on a point starts the drag.
-fn press_curve(
-    cx: &mut AppContext,
-    document: crate::DocumentId,
-    target: StableNodeId,
-    pointer_id: u64,
-    _button: i16,
-    x: f32,
-    y: f32,
-) -> Result<bool, FrameworkError> {
-    cx.begin_curve_drag_at(document, pointer_id, target, x, y)
+fn press_curve(cx: &mut AppContext, press: &crate::framework::Press) -> Result<(), FrameworkError> {
+    cx.begin_curve_drag_at(
+        press.document,
+        press.pointer_id,
+        press.target,
+        press.x,
+        press.y,
+    )?;
+    Ok(())
 }
 
 static CURVE_POINT_POINTER_OPS: crate::framework::PointerOps = crate::framework::PointerOps {

@@ -622,12 +622,15 @@ impl RangeField {
 }
 
 static RANGE_POINTER_OPS: crate::framework::PointerOps = crate::framework::PointerOps {
-    press: Some(|cx, doc, id, ptr, button, x, y| {
-        if button == 0 {
-            cx.begin_range_drag_at(doc, ptr, id, x, y)
-        } else {
-            Ok(false)
-        }
+    press: Some(|cx, press| {
+        cx.begin_range_drag_at(
+            press.document,
+            press.pointer_id,
+            press.target,
+            press.x,
+            press.y,
+        )?;
+        Ok(())
     }),
     is_value_range: true,
     end_value_drag: Some(AppContext::end_range_drag_on),

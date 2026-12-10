@@ -26,9 +26,9 @@ mod roving_focus;
 pub(crate) use hooks::{
     A11yBehavior, ActiveDragOps, Capabilities, ChoiceKeyHooks, CurveCapabilities, DockCapabilities,
     FocusBehavior, HostSurfaceCapabilities, ListCapabilities, MenuBarCapabilities, OverlayBehavior,
-    PointerOps, PopoverCapabilities, RangeSpanCapabilities, ReorderListCapabilities,
-    ResizeHandleOps, RichEditorCapabilities, ScrollbarCapabilities, TableCapabilities,
-    TerminalCapabilities, TreeCapabilities,
+    PointerOps, PopoverCapabilities, Press, PressOutcome, RangeSpanCapabilities,
+    ReorderListCapabilities, ResizeHandleOps, RichEditorCapabilities, ScrollbarCapabilities,
+    TableCapabilities, TerminalCapabilities, TreeCapabilities,
 };
 pub use hooks::{NodePointer, NodePointerHooks, NodeWheel, TypeBehavior};
 pub(crate) use lifecycle::{TOOLTIP_ANCHOR_TAG, lifecycle_hooks};

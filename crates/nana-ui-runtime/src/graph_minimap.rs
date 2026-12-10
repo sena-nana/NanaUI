@@ -373,9 +373,10 @@ static GRAPH_MINIMAP_DRAG_OPS: crate::framework::ActiveDragOps = crate::framewor
 };
 
 static GRAPH_MINIMAP_POINTER_OPS: crate::framework::PointerOps = crate::framework::PointerOps {
-    early_press: true,
-    skips_press_pointer: true,
-    press: Some(|cx, _doc, id, ptr, _button, x, y| cx.begin_graph_minimap_pointer(ptr, id, x, y)),
+    press_early: Some(|cx, press| {
+        cx.begin_graph_minimap_pointer(press.pointer_id, press.target, press.x, press.y)?;
+        Ok(crate::framework::PressOutcome::Claimed)
+    }),
     ..crate::framework::PointerOps::EMPTY
 };
 

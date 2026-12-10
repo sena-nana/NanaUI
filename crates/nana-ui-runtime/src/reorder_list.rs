@@ -2178,10 +2178,22 @@ static REORDER_DRAG_OPS: crate::framework::ActiveDragOps = crate::framework::Act
 
 static REORDER_LIST_CAPABILITIES: crate::framework::ReorderListCapabilities =
     crate::framework::ReorderListCapabilities {
-        begin_pointer: AppContext::begin_reorder_list_pointer,
         cancel_drag: AppContext::cancel_reorder_list_drag,
         focused_key: AppContext::focused_reorder_list_key,
     };
+
+static REORDER_LIST_POINTER_OPS: crate::framework::PointerOps = crate::framework::PointerOps {
+    press_within: Some(|cx, press, _list| {
+        cx.begin_reorder_list_pointer(
+            press.document,
+            press.pointer_id,
+            press.target,
+            press.x,
+            press.y,
+        )
+    }),
+    ..crate::framework::PointerOps::EMPTY
+};
 
 impl ComponentView for ReorderList {
     const TYPE_ID: Option<&'static str> = Some(crate::component_descriptors::REORDER_LIST.type_id);
@@ -2190,6 +2202,7 @@ impl ComponentView for ReorderList {
         capabilities: Some(|caps| {
             caps.reorder_list = Some(&REORDER_LIST_CAPABILITIES);
         }),
+        pointer_ops: Some(&REORDER_LIST_POINTER_OPS),
         ..crate::TypeBehavior::NONE
     };
 

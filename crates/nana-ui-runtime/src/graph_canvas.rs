@@ -1668,14 +1668,20 @@ static GRAPH_CANVAS_DRAG_OPS: crate::framework::ActiveDragOps = crate::framework
 };
 
 static GRAPH_CANVAS_POINTER_OPS: crate::framework::PointerOps = crate::framework::PointerOps {
-    early_press: true,
-    skips_press_pointer: true,
-    press: Some(|cx, doc, id, ptr, button, x, y| {
-        let button = match button {
+    press_early: Some(|cx, press| {
+        let button = match press.button {
             1 => GraphPointerButton::Middle,
             _ => GraphPointerButton::Primary,
         };
-        cx.begin_graph_canvas_pointer(doc, ptr, id, x, y, button)
+        cx.begin_graph_canvas_pointer(
+            press.document,
+            press.pointer_id,
+            press.target,
+            press.x,
+            press.y,
+            button,
+        )?;
+        Ok(crate::framework::PressOutcome::Claimed)
     }),
     wheel_post_overlay: Some(|cx, doc, id, x, y, dy, line_delta| {
         let delta = if line_delta {
