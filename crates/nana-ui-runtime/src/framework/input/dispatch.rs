@@ -13,8 +13,8 @@ use nana_ui_input::{
 
 use crate::{
     AppContext, DocumentId, FrameworkError, OverlayKey, OverlayPointerDecision,
-    OverlayPointerPhase, RangeAdjustment, RovingFocusIntent, ScrollOffset, StableNodeId,
-    TextCaretIntent, TextDeleteKind, TextLineDirection, TextShaper, XYPadAdjustment,
+    OverlayPointerPhase, RovingFocusIntent, ScrollOffset, StableNodeId, TextCaretIntent,
+    TextDeleteKind, TextLineDirection, TextShaper,
 };
 
 /// Logical pixels one wheel line scrolls.
@@ -385,11 +385,9 @@ impl AppContext {
                 // A press a blocking overlay swallowed reaches nothing
                 // underneath, not even a handle within slop of it.
                 let reachable = !(overlay.prevent_default && target.is_none());
-                let [split_handle, dock_handle, workspace_handle] = if reachable {
-                    self.reachable_handle_near(document, *x, *y, target)
-                } else {
-                    [None; 3]
-                };
+                let near_handle = reachable
+                    .then(|| self.reachable_handle_near(document, *x, *y, target))
+                    .flatten();
                 let dock_source = self.capabilities.dock.and_then(|dock| {
                     target
                         .filter(|id| (dock.is_item_source)(self, *id))
@@ -399,7 +397,7 @@ impl AppContext {
                                 .flatten()
                         })
                 });
-                let hit = dock_handle.or(split_handle).or(workspace_handle).or(target);
+                let hit = near_handle.or(target);
                 // A press that may become a drag across a numeric field
                 // settles the focus and the caret on its release.
                 if *button == 0
@@ -523,20 +521,14 @@ impl AppContext {
                         && (reorder.begin_pointer)(self, document, *pointer_id, target, *x, *y)?
                     {
                     } else if *button == 0
-                        && let Some(dock) = self.capabilities.dock
-                        && (dock.is_handle)(self, target)
+                        && let Some(handles) = self
+                            .capabilities
+                            .resize_handles
+                            .iter()
+                            .copied()
+                            .find(|ops| (ops.is_handle)(self, target))
                     {
-                        (dock.begin_split)(self, document, *pointer_id, target, *x, *y)?;
-                    } else if *button == 0
-                        && let Some(split) = self.capabilities.split_pane
-                        && (split.is_handle)(self, target)
-                    {
-                        (split.begin_resize)(self, document, *pointer_id, target, *x, *y)?;
-                    } else if *button == 0
-                        && let Some(ws) = self.capabilities.workspace
-                        && (ws.is_resize_handle)(self, target)
-                    {
-                        (ws.begin_resize)(self, document, *pointer_id, target, *x, *y, now)?;
+                        (handles.begin)(self, document, *pointer_id, target, *x, *y, now)?;
                     } else if *button == 0 {
                         if let Some(source) = dock_source
                             && let Some(dock) = self.capabilities.dock
@@ -556,21 +548,6 @@ impl AppContext {
                                 {
                                     self.release_pointer(document, *pointer_id);
                                 }
-                            } else if let Some(range_span) = self.capabilities.range_span
-                                && (range_span.target)(self, target).is_some()
-                            {
-                                (range_span.begin_drag)(
-                                    self,
-                                    document,
-                                    *pointer_id,
-                                    target,
-                                    *x,
-                                    *y,
-                                )?;
-                            } else if let Some(curve) = self.capabilities.curve_field
-                                && (curve.target)(self, target).is_some()
-                            {
-                                (curve.begin_drag)(self, document, *pointer_id, target, *x, *y)?;
                             }
                         }
                     }
@@ -1194,65 +1171,9 @@ impl AppContext {
         {
             return Ok(true);
         }
-        if matches!(key, "Delete" | "Backspace")
-            && let Some(delete_clip) = self.capabilities.timeline_clip_delete
-            && delete_clip(self, document)?
-        {
-            return Ok(true);
-        }
-        // Across a curve the side arrows walk its points; the others step
-        // the focused one as on a vertical slider.
-        if matches!(key, "ArrowLeft" | "ArrowRight")
-            && let Some(curve) = self.capabilities.curve_field
-            && (curve.focus_neighbour)(self, document, key == "ArrowRight")?
-        {
-            return Ok(true);
-        }
-        let range_adjustment = match key {
-            "ArrowLeft" | "ArrowDown" => Some(RangeAdjustment::Decrement),
-            "ArrowRight" | "ArrowUp" => Some(RangeAdjustment::Increment),
-            "PageDown" => Some(RangeAdjustment::PageDecrement),
-            "PageUp" => Some(RangeAdjustment::PageIncrement),
-            "Home" => Some(RangeAdjustment::Minimum),
-            "End" => Some(RangeAdjustment::Maximum),
-            _ => None,
-        };
-        if let Some(adjustment) = range_adjustment {
-            for i in 0..self.capabilities.step_adjusters.len() {
-                let adjust = self.capabilities.step_adjusters[i];
-                if adjust(self, document, adjustment)? {
-                    return Ok(true);
-                }
-            }
-        }
-        let xy_adjustment = match key {
-            "ArrowLeft" => Some(XYPadAdjustment::Left),
-            "ArrowRight" => Some(XYPadAdjustment::Right),
-            "ArrowUp" => Some(XYPadAdjustment::Up),
-            "ArrowDown" => Some(XYPadAdjustment::Down),
-            _ => None,
-        };
-        if let Some(adjustment) = xy_adjustment
-            && let Some(adjust) = self.capabilities.adjust_xy_pad
-            && adjust(self, document, adjustment)?
-        {
-            return Ok(true);
-        }
-        if let Some(step_viewer) = self.capabilities.image_viewer_step {
-            let forward = match key {
-                "ArrowLeft" => Some(false),
-                "ArrowRight" => Some(true),
-                _ => None,
-            };
-            if let Some(forward) = forward
-                && step_viewer(self, document, forward)?
-            {
-                return Ok(true);
-            }
-        }
-        if let Some(graph_key) = self.capabilities.graph_canvas_key
-            && graph_key(self, document, key)?
-        {
+        // The focused control's own keys, then those of what it sits in: a
+        // slider's arrows, a viewer's, a canvas's.
+        if self.focus_chain_key(document, key)? {
             return Ok(true);
         }
         let split_direction = match key {
@@ -1261,15 +1182,16 @@ impl AppContext {
             _ => None,
         };
         if let Some(direction) = split_direction {
-            if let Some(sp) = self.capabilities.split_pane
-                && (sp.adjust_focused)(self, document, direction)?
-            {
-                return Ok(true);
-            }
-            if let Some(dock) = self.capabilities.dock
-                && (dock.adjust_focused_split)(self, document, direction)?
-            {
-                return Ok(true);
+            let adjusters: Vec<_> = self
+                .capabilities
+                .resize_handles
+                .iter()
+                .filter_map(|ops| ops.adjust_focused)
+                .collect();
+            for adjust in adjusters {
+                if adjust(self, document, direction)? {
+                    return Ok(true);
+                }
             }
         }
         // A numeric field's step and commit keys are routed with its other
@@ -1292,21 +1214,6 @@ impl AppContext {
             if cancelled || ended {
                 return Ok(true);
             }
-        }
-        let palette_nav = match key {
-            "ArrowUp" => Some(crate::ActionPickerNavigation::Previous),
-            "ArrowDown" => Some(crate::ActionPickerNavigation::Next),
-            "Home" => Some(crate::ActionPickerNavigation::First),
-            "End" => Some(crate::ActionPickerNavigation::Last),
-            "Enter" => Some(crate::ActionPickerNavigation::Confirm),
-            "Escape" => Some(crate::ActionPickerNavigation::Dismiss),
-            _ => None,
-        };
-        if let Some(navigation) = palette_nav
-            && let Some(nav) = self.capabilities.command_palette_navigate
-            && nav(self, document, navigation)?
-        {
-            return Ok(true);
         }
         let select_delta = match key {
             "ArrowUp" => Some(-1),

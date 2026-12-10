@@ -17,6 +17,9 @@ use super::*;
 use crate::*;
 
 type Handled = Result<bool, FrameworkError>;
+/// [`TypeBehavior::key`]: the document, the node of this type on the focus
+/// chain, and the key's name.
+pub(crate) type KeyHook = fn(&mut AppContext, DocumentId, StableNodeId, &str) -> Handled;
 pub(crate) type NearHit =
     fn(&AppContext, DocumentId, f32, f32, Option<StableNodeId>) -> Option<StableNodeId>;
 
@@ -225,6 +228,10 @@ pub struct TypeBehavior<C: View> {
     /// Animation sample / expiry hook for instances of this type.
     pub(crate) animation_sample:
         Option<fn(&mut AppContext, StableNodeId, &crate::AnimationSample, Duration) -> bool>,
+    /// A key that is not text and not a shortcut, while focus is on the node
+    /// or inside it. The focused node's type is asked first, then each
+    /// ancestor's, so a control inside a viewer keeps its own arrows.
+    pub(crate) key: Option<KeyHook>,
     /// Extra projection over framework-owned assembled slots stored on `AppContext`.
     #[doc(hidden)]
     pub slot_projector: Option<fn(&AppContext, StableNodeId, &C, &UiWorld, &mut MutationQueue)>,
@@ -247,6 +254,7 @@ impl<C: View> TypeBehavior<C> {
         focus: None,
         post_layout: None,
         animation_sample: None,
+        key: None,
         slot_projector: None,
     };
 }
@@ -268,6 +276,7 @@ pub(crate) struct ErasedBehavior {
     pub(crate) post_layout: Option<fn(&mut AppContext, StableNodeId) -> Handled>,
     pub(crate) animation_sample:
         Option<fn(&mut AppContext, StableNodeId, &crate::AnimationSample, Duration) -> bool>,
+    pub(crate) key: Option<KeyHook>,
 }
 
 impl ErasedBehavior {
@@ -309,6 +318,7 @@ impl ErasedBehavior {
             focus: behavior.focus,
             post_layout: behavior.post_layout,
             animation_sample: behavior.animation_sample,
+            key: behavior.key,
         }
     }
 }
@@ -318,6 +328,21 @@ impl AppContext {
     pub(crate) fn behavior(&self, id: StableNodeId) -> Option<ErasedBehavior> {
         let type_id = self.view_type_id(id)?;
         self.store.behaviors.get(&type_id).copied()
+    }
+
+    /// Offer `key` along the focus chain: to the focused node's type, then
+    /// to each ancestor's, until one takes it ([`TypeBehavior::key`]).
+    pub(crate) fn focus_chain_key(&mut self, document: DocumentId, key: &str) -> Handled {
+        let mut current = self.world().focused(document);
+        while let Some(id) = current {
+            if let Some(hook) = self.behavior(id).and_then(|behavior| behavior.key)
+                && hook(self, document, id, key)?
+            {
+                return Ok(true);
+            }
+            current = self.world().parent_id(id);
+        }
+        Ok(false)
     }
 
     /// The node's pointer hooks: its type's, or an extension's.
@@ -698,30 +723,31 @@ pub(crate) struct FocusBehavior {
 
 #[derive(Clone, Copy)]
 pub(crate) struct DockCapabilities {
-    pub(crate) handle_near_hit: NearHit,
     pub(crate) tab_strip_near_hit: NearHit,
-    pub(crate) is_handle: fn(&AppContext, StableNodeId) -> bool,
     pub(crate) is_item_source: fn(&AppContext, StableNodeId) -> bool,
-    pub(crate) begin_split: fn(&mut AppContext, DocumentId, u64, StableNodeId, f32, f32) -> Handled,
     pub(crate) begin_item: fn(&mut AppContext, DocumentId, u64, StableNodeId, f32, f32) -> Handled,
-    pub(crate) adjust_focused_split: fn(&mut AppContext, DocumentId, f32) -> Handled,
 }
 
-#[derive(Clone, Copy)]
-pub(crate) struct WorkspaceCapabilities {
-    pub(crate) handle_near_hit: NearHit,
-    pub(crate) is_resize_handle: fn(&AppContext, StableNodeId) -> bool,
-    pub(crate) begin_resize:
-        fn(&mut AppContext, DocumentId, u64, StableNodeId, f32, f32, Duration) -> Handled,
-}
-
-#[derive(Clone, Copy)]
-pub(crate) struct SplitPaneCapabilities {
-    pub(crate) handle_near_hit: NearHit,
+/// One kind of resize handle: the bar between two panes of a split, of a
+/// dock, or beside a workspace region. The router knows handles only through
+/// this table, so a press near one, the cursor over it and the arrow keys on
+/// it are routed the same way for every kind.
+pub(crate) struct ResizeHandleOps {
+    /// Which kind answers first where two are within reach of one point;
+    /// lower first. The cursor and the press ask in the same order.
+    pub(crate) rank: u8,
+    /// The component type these handles resize: a handle's nearest ancestor
+    /// of this type is the container its slop may reach into.
+    pub(crate) owner_type: &'static str,
+    /// The handle at a point or within slop of it; the last argument is what
+    /// was hit there.
+    pub(crate) near_hit: NearHit,
     pub(crate) is_handle: fn(&AppContext, StableNodeId) -> bool,
-    pub(crate) begin_resize:
-        fn(&mut AppContext, DocumentId, u64, StableNodeId, f32, f32) -> Handled,
-    pub(crate) adjust_focused: fn(&mut AppContext, DocumentId, f32) -> Handled,
+    /// Start dragging the handle with this pointer.
+    pub(crate) begin:
+        fn(&mut AppContext, DocumentId, u64, StableNodeId, f32, f32, Duration) -> Handled,
+    /// Move the focused handle one keyboard step; the sign is the direction.
+    pub(crate) adjust_focused: Option<fn(&mut AppContext, DocumentId, f32) -> Handled>,
 }
 
 #[derive(Clone, Copy)]
@@ -754,7 +780,6 @@ pub(crate) struct ReorderListCapabilities {
 pub(crate) struct RangeSpanCapabilities {
     pub(crate) target:
         fn(&AppContext, StableNodeId) -> Option<(StableNodeId, Option<RangeSpanThumb>)>,
-    pub(crate) begin_drag: fn(&mut AppContext, DocumentId, u64, StableNodeId, f32, f32) -> Handled,
     pub(crate) adjust_thumb:
         fn(&mut AppContext, StableNodeId, RangeSpanThumb, RangeAdjustment) -> Handled,
     pub(crate) set_thumb: fn(&mut AppContext, StableNodeId, RangeSpanThumb, f64) -> Handled,
@@ -763,8 +788,6 @@ pub(crate) struct RangeSpanCapabilities {
 #[derive(Clone, Copy)]
 pub(crate) struct CurveCapabilities {
     pub(crate) target: fn(&AppContext, StableNodeId) -> Option<(StableNodeId, Option<usize>)>,
-    pub(crate) begin_drag: fn(&mut AppContext, DocumentId, u64, StableNodeId, f32, f32) -> Handled,
-    pub(crate) focus_neighbour: fn(&mut AppContext, DocumentId, bool) -> Handled,
     pub(crate) adjust_point: fn(&mut AppContext, StableNodeId, usize, RangeAdjustment) -> Handled,
     pub(crate) set_point: fn(&mut AppContext, StableNodeId, usize, f64) -> Handled,
 }
@@ -883,8 +906,8 @@ pub(crate) struct ChoiceKeyHooks {
 #[derive(Default)]
 pub(crate) struct Capabilities {
     pub(crate) dock: Option<&'static DockCapabilities>,
-    pub(crate) workspace: Option<&'static WorkspaceCapabilities>,
-    pub(crate) split_pane: Option<&'static SplitPaneCapabilities>,
+    /// Every kind of resize handle a mounted component brought, by rank.
+    pub(crate) resize_handles: Vec<&'static ResizeHandleOps>,
     pub(crate) scrollbar: Option<&'static ScrollbarCapabilities>,
     pub(crate) reorder_list: Option<&'static ReorderListCapabilities>,
     pub(crate) range_span: Option<&'static RangeSpanCapabilities>,
@@ -925,13 +948,6 @@ pub(crate) struct Capabilities {
     pub(crate) choice_hooks: Vec<&'static ChoiceKeyHooks>,
     pub(crate) segmented_navigate:
         Option<fn(&mut AppContext, DocumentId, RovingFocusIntent) -> Handled>,
-    pub(crate) timeline_clip_delete: Option<fn(&mut AppContext, DocumentId) -> Handled>,
-    pub(crate) image_viewer_step: Option<fn(&mut AppContext, DocumentId, bool) -> Handled>,
-    pub(crate) graph_canvas_key: Option<fn(&mut AppContext, DocumentId, &str) -> Handled>,
-    pub(crate) command_palette_navigate:
-        Option<fn(&mut AppContext, DocumentId, ActionPickerNavigation) -> Handled>,
-    pub(crate) step_adjusters: Vec<fn(&mut AppContext, DocumentId, RangeAdjustment) -> Handled>,
-    pub(crate) adjust_xy_pad: Option<fn(&mut AppContext, DocumentId, XYPadAdjustment) -> Handled>,
     pub(crate) edit_cancellers: Vec<fn(&mut AppContext, DocumentId) -> Handled>,
     pub(crate) edit_enders: Vec<fn(&mut AppContext, DocumentId) -> Handled>,
     pub(crate) number_step: Option<fn(&mut AppContext, DocumentId, i32) -> Handled>,
@@ -946,6 +962,11 @@ impl Capabilities {
         if !list.iter().any(|&existing| eq(existing, item)) {
             list.push(item);
         }
+    }
+
+    pub(crate) fn add_resize_handles(&mut self, ops: &'static ResizeHandleOps) {
+        Self::push_unique(&mut self.resize_handles, ops, |a, b| std::ptr::eq(a, b));
+        self.resize_handles.sort_by_key(|ops| ops.rank);
     }
 
     pub(crate) fn add_hover_move(
@@ -986,13 +1007,6 @@ impl Capabilities {
 
     pub(crate) fn add_choice_hook(&mut self, hook: &'static ChoiceKeyHooks) {
         Self::push_unique(&mut self.choice_hooks, hook, |a, b| std::ptr::eq(a, b));
-    }
-
-    pub(crate) fn add_step_adjuster(
-        &mut self,
-        f: fn(&mut AppContext, DocumentId, RangeAdjustment) -> Handled,
-    ) {
-        Self::push_unique(&mut self.step_adjusters, f, |a, b| a as usize == b as usize);
     }
 
     pub(crate) fn add_edit_canceller(&mut self, f: fn(&mut AppContext, DocumentId) -> Handled) {

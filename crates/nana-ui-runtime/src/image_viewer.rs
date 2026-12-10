@@ -773,8 +773,10 @@ impl ComponentView for ImageViewer {
     const TYPE_ID: Option<&'static str> = Some(crate::component_descriptors::IMAGE_VIEWER.type_id);
 
     const BEHAVIOR: crate::TypeBehavior<Self> = crate::TypeBehavior {
-        capabilities: Some(|caps| {
-            caps.image_viewer_step = Some(AppContext::step_focused_image_viewer);
+        key: Some(|cx, document, _, key| match key {
+            "ArrowLeft" => cx.step_focused_image_viewer(document, false),
+            "ArrowRight" => cx.step_focused_image_viewer(document, true),
+            _ => Ok(false),
         }),
         assembler: Some(AppContext::assemble_image_viewer),
         pointer_ops: Some(&IMAGE_VIEWER_POINTER_OPS),

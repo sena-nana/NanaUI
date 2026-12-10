@@ -17,7 +17,8 @@
 //! the copy, progress and action rows, and a `ToastStack` the motion and the
 //! stack gap.
 
-use super::dialog::{DialogInsets, DialogTransition};
+use super::RecipeTransition;
+use super::dialog::DialogInsets;
 use super::recipe::RecipeText;
 use super::tokens::ElevationRole;
 use super::{RadiusTier, space, type_scale};
@@ -166,9 +167,9 @@ impl Default for ToastProgressRecipe {
 pub struct ToastMotion {
     /// The entrance: a fade, and a move from [`Self::enter_offset_y`] and
     /// [`Self::enter_scale`] to where the toast rests.
-    pub enter: DialogTransition,
+    pub enter: RecipeTransition,
     /// The exit: the entrance played back.
-    pub exit: DialogTransition,
+    pub exit: RecipeTransition,
     /// Where the entrance starts, in px below the toast's place (CSS
     /// `translateY`); negative is above.
     pub enter_offset_y: f32,
@@ -181,12 +182,12 @@ pub struct ToastMotion {
     /// How a toast on screen answers its copy changing in place (a task's
     /// notice turning into its result): it springs back to rest from
     /// [`Self::change_scale`], without fading.
-    pub change: DialogTransition,
+    pub change: RecipeTransition,
     /// The toast's scale where [`Self::change`] starts; 1 plays nothing.
     pub change_scale: f32,
     /// How the toasts of a stack slide to a new place: one joining or
     /// leaving below them, or one below growing or shrinking.
-    pub stack_move: DialogTransition,
+    pub stack_move: RecipeTransition,
 }
 
 impl ToastMotion {
@@ -194,17 +195,17 @@ impl ToastMotion {
     /// toast's centre; a change in place plays nothing, and a stack closes
     /// up over 180ms.
     pub const DEFAULT: Self = Self {
-        enter: DialogTransition::new(140, Easing::EaseOutCubic),
-        exit: DialogTransition::new(140, Easing::EaseOutCubic),
+        enter: RecipeTransition::new(140, Easing::EaseOutCubic),
+        exit: RecipeTransition::new(140, Easing::EaseOutCubic),
         enter_offset_y: 0.0,
         enter_scale: 1.0,
         origin: TransformOrigin {
             x: LengthSpec::Percent(50.0),
             y: LengthSpec::Percent(50.0),
         },
-        change: DialogTransition::new(180, Easing::EaseOutCubic),
+        change: RecipeTransition::new(180, Easing::EaseOutCubic),
         change_scale: 1.0,
-        stack_move: DialogTransition::new(180, Easing::EaseOutCubic),
+        stack_move: RecipeTransition::new(180, Easing::EaseOutCubic),
     };
 
     /// Whether the toast moves at all on its way in.
@@ -379,12 +380,12 @@ mod tests {
         let motion = recipe.motion;
         assert_eq!(
             motion.enter,
-            DialogTransition::new(140, Easing::EaseOutCubic)
+            RecipeTransition::new(140, Easing::EaseOutCubic)
         );
         assert_eq!(motion.exit, motion.enter);
         assert_eq!(
             motion.stack_move,
-            DialogTransition::new(180, Easing::EaseOutCubic)
+            RecipeTransition::new(180, Easing::EaseOutCubic)
         );
         assert!(!motion.moves());
         assert_eq!(

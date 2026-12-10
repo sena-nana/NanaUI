@@ -366,6 +366,22 @@ pub enum RangeAdjustment {
     Maximum,
 }
 
+impl RangeAdjustment {
+    /// The step a key asks of a focused value control: the arrows, Page Up /
+    /// Down, Home and End.
+    pub fn from_key(key: &str) -> Option<Self> {
+        match key {
+            "ArrowLeft" | "ArrowDown" => Some(Self::Decrement),
+            "ArrowRight" | "ArrowUp" => Some(Self::Increment),
+            "PageDown" => Some(Self::PageDecrement),
+            "PageUp" => Some(Self::PageIncrement),
+            "Home" => Some(Self::Minimum),
+            "End" => Some(Self::Maximum),
+            _ => None,
+        }
+    }
+}
+
 /// A scroll offset changed through wheel or scrollbar input, never layout
 /// clamping, anchoring, or programmatic scrolling.
 #[derive(Debug, Clone, Copy, PartialEq)]

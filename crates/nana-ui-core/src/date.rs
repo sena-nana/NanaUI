@@ -59,6 +59,41 @@ pub fn is_leap_year(year: i32) -> bool {
     (year % 4 == 0 && year % 100 != 0) || year % 400 == 0
 }
 
+/// Days since 1970-01-01 of a proleptic Gregorian date, negative before
+/// it; `month` is 1..=12. The one implementation every calendar in the
+/// framework counts with.
+///
+/// Uses the shift-the-year-to-March formulation, so leap days fall at the
+/// end of the internal year and no month-length table is needed.
+pub fn days_from_civil(year: i64, month: u32, day: u32) -> i64 {
+    let month = i64::from(month);
+    let year = if month <= 2 { year - 1 } else { year };
+    let era = year.div_euclid(400);
+    let year_of_era = year - era * 400;
+    let day_of_year = (153 * (month + if month > 2 { -3 } else { 9 }) + 2) / 5 + i64::from(day) - 1;
+    let day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
+    era * 146_097 + day_of_era - 719_468
+}
+
+/// Inverse of [`days_from_civil`]: `(year, month 1..=12, day 1..=31)`.
+pub fn civil_from_days(days: i64) -> (i64, u32, u32) {
+    let days = days + 719_468;
+    let era = days.div_euclid(146_097);
+    let day_of_era = days - era * 146_097;
+    let year_of_era =
+        (day_of_era - day_of_era / 1_460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
+    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
+    let shifted_month = (5 * day_of_year + 2) / 153;
+    let day = (day_of_year - (153 * shifted_month + 2) / 5 + 1) as u32;
+    let month = if shifted_month < 10 {
+        shifted_month + 3
+    } else {
+        shifted_month - 9
+    } as u32;
+    let year = year_of_era + era * 400 + i64::from(month <= 2);
+    (year, month, day)
+}
+
 impl CivilDate {
     /// Builds a date, rejecting a month or day the calendar does not have.
     pub fn new(year: i32, month: u8, day: u8) -> Option<Self> {
@@ -93,36 +128,21 @@ impl CivilDate {
     }
 
     /// Days since 1970-01-01, negative before it.
-    ///
-    /// Uses the shift-the-year-to-March formulation, so leap days fall at the
-    /// end of the internal year and no month-length table is needed.
     pub fn days_since_epoch(self) -> i64 {
-        let year = i64::from(self.year) - i64::from(self.month <= 2);
-        let era = if year >= 0 { year } else { year - 399 } / 400;
-        let year_of_era = year - era * 400;
-        let month = i64::from(self.month);
-        let day = i64::from(self.day);
-        let day_of_year = (153 * (month + if month > 2 { -3 } else { 9 }) + 2) / 5 + day - 1;
-        let day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
-        era * 146_097 + day_of_era - 719_468
+        days_from_civil(
+            i64::from(self.year),
+            u32::from(self.month),
+            u32::from(self.day),
+        )
     }
 
     /// Inverse of [`Self::days_since_epoch`].
     pub fn from_days_since_epoch(days: i64) -> Self {
-        let days = days + 719_468;
-        let era = if days >= 0 { days } else { days - 146_096 } / 146_097;
-        let day_of_era = days - era * 146_097;
-        let year_of_era =
-            (day_of_era - day_of_era / 1_460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
-        let year = year_of_era + era * 400;
-        let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
-        let internal_month = (5 * day_of_year + 2) / 153;
-        let day = (day_of_year - (153 * internal_month + 2) / 5 + 1) as u8;
-        let month = (internal_month + if internal_month < 10 { 3 } else { -9 }) as u8;
+        let (year, month, day) = civil_from_days(days);
         Self {
-            year: (year + i64::from(month <= 2)) as i32,
-            month,
-            day,
+            year: year as i32,
+            month: month as u8,
+            day: day as u8,
         }
     }
 

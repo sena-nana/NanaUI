@@ -4344,7 +4344,7 @@ mod tests {
         let copy_cx = copy_btn.x + copy_btn.width * 0.5;
         let copy_cy = copy_btn.y + copy_btn.height * 0.5;
         assert!(md.pointer_down(copy_cx, copy_cy, view_bounds));
-        assert!(!md.selection().has_selection());
+        assert!(md.selected_text().is_none());
         assert_eq!(
             md.pointer_up(copy_cx, copy_cy, view_bounds),
             Some(RichTextEvent::CodeCopyRequested {
@@ -4357,7 +4357,7 @@ mod tests {
         let prev_cx = preview_btn.x + preview_btn.width * 0.5;
         let prev_cy = preview_btn.y + preview_btn.height * 0.5;
         assert!(md.pointer_down(prev_cx, prev_cy, view_bounds));
-        assert!(!md.selection().has_selection());
+        assert!(md.selected_text().is_none());
         assert_eq!(
             md.pointer_up(prev_cx, prev_cy, view_bounds),
             Some(RichTextEvent::CodePreviewRequested {

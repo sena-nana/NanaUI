@@ -2316,9 +2316,6 @@ impl AppContext {
             .max(0.0);
         let height = (metrics.height + padding_y * 2.0 + 2.0).max(0.0);
         let padding = config.viewport_padding.max(0.0);
-        let left_available = (anchor.x - config.gap - padding).max(0.0);
-        let right_available =
-            (viewport.width - padding - (anchor.x + anchor.width + config.gap)).max(0.0);
         // A pinned tooltip holds still by its target as the pointer moves on.
         let cursor = (!self.tooltip_pinned(target))
             .then(|| self.pointer_location_on(target))
@@ -2327,107 +2324,65 @@ impl AppContext {
                 anchor.x + anchor.width / 2.0,
                 anchor.y + anchor.height / 2.0,
             ));
-        let (width, horizontal_side) = match config.placement {
-            TooltipPlacement::Left => {
-                let side = if left_available >= desired_width
-                    || (left_available >= right_available && right_available < desired_width)
-                {
-                    TooltipPlacement::Left
-                } else {
-                    TooltipPlacement::Right
-                };
-                let available = if side == TooltipPlacement::Left {
-                    left_available
-                } else {
-                    right_available
-                };
-                (desired_width.min(available), Some(side))
-            }
-            TooltipPlacement::Right => {
-                let side = if right_available >= desired_width
-                    || (right_available >= left_available && left_available < desired_width)
-                {
-                    TooltipPlacement::Right
-                } else {
-                    TooltipPlacement::Left
-                };
-                let available = if side == TooltipPlacement::Left {
-                    left_available
-                } else {
-                    right_available
-                };
-                (desired_width.min(available), Some(side))
-            }
-            TooltipPlacement::Top | TooltipPlacement::Bottom | TooltipPlacement::FollowCursor => {
-                (desired_width, None)
-            }
+        // The shared anchored placement, in the viewport less its padding. A
+        // tip that follows the pointer hangs from the pointer as a point; one
+        // beside its target narrows to the side it takes, as a list does.
+        use crate::popover::AnchorOverflow;
+        use nana_ui_core::{PopoverAlignment, PopoverPlacement};
+        let (anchor, side, alignment, overflow) = match config.placement {
+            TooltipPlacement::FollowCursor => (
+                crate::LayoutBox {
+                    x: cursor.0,
+                    y: cursor.1,
+                    width: 0.0,
+                    height: 0.0,
+                },
+                PopoverPlacement::Top,
+                PopoverAlignment::Start,
+                AnchorOverflow::Shift,
+            ),
+            TooltipPlacement::Top => (
+                anchor,
+                PopoverPlacement::Top,
+                PopoverAlignment::Center,
+                AnchorOverflow::Shift,
+            ),
+            TooltipPlacement::Bottom => (
+                anchor,
+                PopoverPlacement::Bottom,
+                PopoverAlignment::Center,
+                AnchorOverflow::Shift,
+            ),
+            TooltipPlacement::Left => (
+                anchor,
+                PopoverPlacement::Left,
+                PopoverAlignment::Center,
+                AnchorOverflow::Cap,
+            ),
+            TooltipPlacement::Right => (
+                anchor,
+                PopoverPlacement::Right,
+                PopoverAlignment::Center,
+                AnchorOverflow::Cap,
+            ),
         };
-        let top = (
-            anchor.x + (anchor.width - width) / 2.0,
-            anchor.y - config.gap - height,
+        let surface = crate::popover::resolve_anchored_surface(
+            anchor,
+            desired_width,
+            height,
+            crate::LayoutBox {
+                x: padding,
+                y: padding,
+                width: (viewport.width - padding * 2.0).max(0.0),
+                height: (viewport.height - padding * 2.0).max(0.0),
+            },
+            side,
+            alignment,
+            config.gap,
+            overflow,
         );
-        let right = (
-            anchor.x + anchor.width + config.gap,
-            anchor.y + (anchor.height - height) / 2.0,
-        );
-        let bottom = (
-            anchor.x + (anchor.width - width) / 2.0,
-            anchor.y + anchor.height + config.gap,
-        );
-        let left = (
-            anchor.x - config.gap - width,
-            anchor.y + (anchor.height - height) / 2.0,
-        );
-        let follow_above = (cursor.0, cursor.1 - height - config.gap);
-        let follow_below = (cursor.0, cursor.1 + config.gap);
-        let fits = |(x, y): (f32, f32)| {
-            x >= padding
-                && y >= padding
-                && x + width <= viewport.width - padding
-                && y + height <= viewport.height - padding
-        };
-        let preferred = match config.placement {
-            TooltipPlacement::Top => top,
-            TooltipPlacement::Right => right,
-            TooltipPlacement::Bottom => bottom,
-            TooltipPlacement::Left => left,
-            TooltipPlacement::FollowCursor => follow_above,
-        };
-        let opposite = match config.placement {
-            TooltipPlacement::Top => bottom,
-            TooltipPlacement::Right => left,
-            TooltipPlacement::Bottom => top,
-            TooltipPlacement::Left => right,
-            TooltipPlacement::FollowCursor => follow_below,
-        };
-        let (x, y) = if let Some(side) = horizontal_side {
-            match side {
-                TooltipPlacement::Left => left,
-                TooltipPlacement::Right => right,
-                TooltipPlacement::Top
-                | TooltipPlacement::Bottom
-                | TooltipPlacement::FollowCursor => unreachable!(),
-            }
-        } else if config.placement == TooltipPlacement::FollowCursor {
-            // Horizontal overflow is clamped independently, so vertical flip must
-            // only check vertical room; otherwise a top-right corner pointer keeps
-            // `follow_above` and clamps down over the pointer.
-            let fits_y = |y: f32| y >= padding && y + height <= viewport.height - padding;
-            let y = if fits_y(follow_above.1) || !fits_y(follow_below.1) {
-                follow_above.1
-            } else {
-                follow_below.1
-            };
-            (cursor.0, y)
-        } else if fits(preferred) || !fits(opposite) {
-            preferred
-        } else {
-            opposite
-        };
+        let (mut x, y, width) = (surface.x, surface.y, surface.width);
         let max_x = (viewport.width - padding - width).max(padding);
-        let max_y = (viewport.height - padding - height).max(padding);
-        let mut x = x.clamp(padding, max_x);
-        let y = y.clamp(padding, max_y);
         // A viewport too short to hold the tip above or below the pointer
         // (a toolbar-high window) clamps it onto the pointer. Stand it beside
         // the pointer instead, on the side with room.

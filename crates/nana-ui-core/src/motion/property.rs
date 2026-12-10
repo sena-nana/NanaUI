@@ -6,7 +6,7 @@
 
 use std::{borrow::Cow, fmt, sync::Arc, time::Duration};
 
-use super::{Easing, OVERLAY_FADE};
+use super::{Easing, MotionValueKind, OVERLAY_FADE};
 
 /// Where a property's animation may run. Classification is a framework
 /// contract: compositor-safe tracks must not be implemented as per-frame
@@ -95,6 +95,77 @@ impl AnimatableProperty {
             | Self::FontSize
             | Self::FontAxis(_) => AnimationClass::Layout,
             Self::Display => AnimationClass::Discrete,
+        }
+    }
+
+    /// The properties a stylesheet-compiled track can carry
+    /// ([`Self::stylesheet_track_value`]), in declaration order. It is what
+    /// `transition: all` covers.
+    pub const STYLESHEET_TRACKS: [Self; 9] = [
+        Self::Transform,
+        Self::Opacity,
+        Self::Color,
+        Self::Background,
+        Self::Filter,
+        Self::Width,
+        Self::Height,
+        Self::Padding,
+        Self::Margin,
+    ];
+
+    /// The value a track compiled from a stylesheet (`transition`,
+    /// `@keyframes`) carries for this property, or `None` when such a track
+    /// cannot express it. Build-time compilers resolve a CSS name through
+    /// [`Self::from_css_name`] and ask here, instead of keeping a list of
+    /// their own.
+    ///
+    /// A compiled track holds values known when the sheet compiles and
+    /// animates between a node's logical values, so the rest are out:
+    /// `clip-path` is measured from the laid-out box, `display` is discrete,
+    /// a font axis is named by the value and not by the property, and
+    /// `blur`, `box-shadow`, `font-size`, shader parameters and `progress`
+    /// have no logical value a transition could start from. Lengths are
+    /// pixels, and `padding` / `margin` are one value for all four sides.
+    pub const fn stylesheet_track_value(self) -> Option<MotionValueKind> {
+        match self {
+            Self::Opacity | Self::Width | Self::Height | Self::Padding | Self::Margin => {
+                Some(MotionValueKind::Scalar)
+            }
+            Self::Color | Self::Background => Some(MotionValueKind::Color),
+            Self::Transform => Some(MotionValueKind::Transform),
+            Self::Filter => Some(MotionValueKind::Filter),
+            Self::Clip
+            | Self::Blur
+            | Self::Shadow
+            | Self::ShaderParameter
+            | Self::FontSize
+            | Self::FontAxis(_)
+            | Self::Display
+            | Self::Progress => None,
+        }
+    }
+
+    /// The variant's Rust identifier, for code generators that spell
+    /// `AnimatableProperty::<name>`. [`Self::FontAxis`] also takes its tag.
+    pub const fn variant_name(self) -> &'static str {
+        match self {
+            Self::Transform => "Transform",
+            Self::Opacity => "Opacity",
+            Self::Clip => "Clip",
+            Self::Color => "Color",
+            Self::Background => "Background",
+            Self::Blur => "Blur",
+            Self::Filter => "Filter",
+            Self::Shadow => "Shadow",
+            Self::ShaderParameter => "ShaderParameter",
+            Self::Width => "Width",
+            Self::Height => "Height",
+            Self::Padding => "Padding",
+            Self::Margin => "Margin",
+            Self::FontSize => "FontSize",
+            Self::FontAxis(_) => "FontAxis",
+            Self::Display => "Display",
+            Self::Progress => "Progress",
         }
     }
 
@@ -390,6 +461,62 @@ mod tests {
             AnimatableProperty::FontAxis(*b"BEVL").to_string(),
             "font-variation-settings \"BEVL\""
         );
+    }
+
+    const EVERY_PROPERTY: [AnimatableProperty; 17] = [
+        AnimatableProperty::Transform,
+        AnimatableProperty::Opacity,
+        AnimatableProperty::Clip,
+        AnimatableProperty::Color,
+        AnimatableProperty::Background,
+        AnimatableProperty::Blur,
+        AnimatableProperty::Filter,
+        AnimatableProperty::Shadow,
+        AnimatableProperty::ShaderParameter,
+        AnimatableProperty::Width,
+        AnimatableProperty::Height,
+        AnimatableProperty::Padding,
+        AnimatableProperty::Margin,
+        AnimatableProperty::FontSize,
+        AnimatableProperty::FontAxis(*b"wght"),
+        AnimatableProperty::Display,
+        AnimatableProperty::Progress,
+    ];
+
+    /// `transition: all` is exactly the properties a compiled track carries,
+    /// and each of them is reachable by its own CSS name.
+    #[test]
+    fn stylesheet_tracks_are_the_properties_with_a_compiled_value() {
+        let expressible: Vec<_> = EVERY_PROPERTY
+            .into_iter()
+            .filter(|property| property.stylesheet_track_value().is_some())
+            .collect();
+        assert_eq!(expressible, AnimatableProperty::STYLESHEET_TRACKS);
+        for property in AnimatableProperty::STYLESHEET_TRACKS {
+            assert_eq!(
+                AnimatableProperty::from_css_name(property.css_name()),
+                Some(property)
+            );
+        }
+        assert_eq!(
+            AnimatableProperty::Background.stylesheet_track_value(),
+            Some(MotionValueKind::Color)
+        );
+        assert_eq!(AnimatableProperty::Display.stylesheet_track_value(), None);
+    }
+
+    /// Generated code spells the variant by this name, so it is the
+    /// identifier itself.
+    #[test]
+    fn variant_names_are_the_rust_identifiers() {
+        for property in EVERY_PROPERTY {
+            let debug = format!("{property:?}");
+            assert_eq!(
+                property.variant_name(),
+                debug.split('(').next().unwrap(),
+                "{debug}"
+            );
+        }
     }
 
     #[test]

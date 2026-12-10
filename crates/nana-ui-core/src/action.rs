@@ -51,6 +51,22 @@ pub enum ActionPickerNavigation {
     Dismiss,
 }
 
+impl ActionPickerNavigation {
+    /// The move a key asks of an open picker: the vertical arrows, Home,
+    /// End, Enter and Escape.
+    pub fn from_key(key: &str) -> Option<Self> {
+        match key {
+            "ArrowUp" => Some(Self::Previous),
+            "ArrowDown" => Some(Self::Next),
+            "Home" => Some(Self::First),
+            "End" => Some(Self::Last),
+            "Enter" => Some(Self::Confirm),
+            "Escape" => Some(Self::Dismiss),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CommandPaletteItem {
     pub action: ActionId,

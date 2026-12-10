@@ -309,9 +309,10 @@ impl FrameContext {
                     policy.collect_retired(submission);
                 });
             } else {
-                // A frame without a slot is still a valid submission in a host
-                // that uses the compatibility path. Keep the same completion
-                // guarantee for pooled buffers.
+                // A frame without a slot is still a valid submission: a
+                // producer frame, or a presentation frame begun while the
+                // slots were starved. Keep the same completion guarantee for
+                // pooled buffers.
                 let policy = self.gpu.policy().clone();
                 let transient_buffers = self
                     .transient_registry

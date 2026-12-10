@@ -14,8 +14,7 @@ impl AppContext {
     /// component has one framework-owned placement container at its logical Y.
     /// The List's height is the full data extent; its width remains caller-owned.
     /// Item content, including editable state and children, is never reprojected
-    /// just because its index changes. Do not mix this with the legacy unplaced
-    /// materializer on the same `items` instance.
+    /// just because its index changes.
     ///
     /// Focus and a previously observed IME owner are retained automatically.
     /// `retained_keys` additionally protects application editing sessions. The

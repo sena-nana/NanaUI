@@ -380,7 +380,7 @@ impl StackState {
 
 /// The toast's entrance: fading in from transparent and, when the recipe
 /// moves it, from its offset and scale. Played back, its exit.
-fn presence(recipe: &ToastRecipe, transition: nana_ui_core::DialogTransition) -> Presence {
+fn presence(recipe: &ToastRecipe, transition: nana_ui_core::RecipeTransition) -> Presence {
     let motion = recipe.motion;
     let presence = Presence::new(transition.duration())
         .opacity(0.0)
@@ -892,7 +892,7 @@ mod tests {
     use std::sync::Mutex;
     use std::time::Duration;
 
-    use nana_ui_core::{DialogTransition, Easing, ThemeDefinition, ToastMotion};
+    use nana_ui_core::{Easing, RecipeTransition, ThemeDefinition, ToastMotion};
     use nana_ui_input::PointerPhase;
 
     use super::*;
@@ -1802,7 +1802,7 @@ mod tests {
         let mut context = AppContext::new();
         let moving = ThemeDefinition::NANA_DARK.with_toast(ToastRecipe {
             motion: ToastMotion {
-                enter: DialogTransition::new(300, Easing::EaseOutCubic),
+                enter: RecipeTransition::new(300, Easing::EaseOutCubic),
                 enter_offset_y: 8.0,
                 enter_scale: 0.96,
                 ..ToastMotion::DEFAULT
@@ -2038,9 +2038,9 @@ mod tests {
         let mut context = AppContext::new();
         let springy = ThemeDefinition::NANA_DARK.with_toast(ToastRecipe {
             motion: ToastMotion {
-                enter: DialogTransition::new(200, Easing::EaseOutCubic),
+                enter: RecipeTransition::new(200, Easing::EaseOutCubic),
                 enter_scale: 0.96,
-                change: DialogTransition::new(200, Easing::EaseOutCubic),
+                change: RecipeTransition::new(200, Easing::EaseOutCubic),
                 change_scale: 0.9,
                 ..ToastMotion::DEFAULT
             },

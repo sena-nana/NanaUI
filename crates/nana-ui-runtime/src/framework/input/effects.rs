@@ -111,8 +111,7 @@ impl AppContext {
             return;
         };
         let handle = if state.effects.probe_due(throttle) {
-            let [split, dock, workspace] = self.reachable_handle_near(document, x, y, target);
-            let handle = split.or(dock).or(workspace);
+            let handle = self.reachable_handle_near(document, x, y, target);
             if let Some(state) = self.input.sources.get_mut(&source) {
                 state.effects.handle = handle;
             }

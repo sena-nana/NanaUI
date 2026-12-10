@@ -326,15 +326,32 @@ static CURVE_CAPABILITIES: crate::framework::CurveCapabilities =
             cx.curve_target(id)
                 .map(|(entity, point)| (entity.stable_id(), point))
         },
-        begin_drag: AppContext::begin_curve_drag_at,
-        focus_neighbour: AppContext::focus_curve_neighbour,
         adjust_point: |cx, id, index, adj| {
             cx.adjust_curve_point(Entity::from_stable_id(id), index, adj)
         },
         set_point: |cx, id, index, val| cx.set_curve_point(Entity::from_stable_id(id), index, val),
     };
 
+/// A press on the field or on a point starts the drag.
+fn press_curve(
+    cx: &mut AppContext,
+    document: crate::DocumentId,
+    target: StableNodeId,
+    pointer_id: u64,
+    _button: i16,
+    x: f32,
+    y: f32,
+) -> Result<bool, FrameworkError> {
+    cx.begin_curve_drag_at(document, pointer_id, target, x, y)
+}
+
+static CURVE_POINT_POINTER_OPS: crate::framework::PointerOps = crate::framework::PointerOps {
+    press: Some(press_curve),
+    ..crate::framework::PointerOps::EMPTY
+};
+
 static CURVE_POINTER_OPS: crate::framework::PointerOps = crate::framework::PointerOps {
+    press: Some(press_curve),
     end_value_drag: Some(AppContext::end_curve_drag_on),
     ..crate::framework::PointerOps::EMPTY
 };
@@ -343,7 +360,19 @@ impl ComponentView for CurveField {
     const BEHAVIOR: crate::TypeBehavior<Self> = crate::TypeBehavior {
         capabilities: Some(|caps| {
             caps.curve_field = Some(&CURVE_CAPABILITIES);
-            caps.add_step_adjuster(AppContext::adjust_focused_curve);
+        }),
+        // Across a curve the side arrows walk its points; the others step
+        // the focused one as on a vertical slider.
+        key: Some(|cx, document, _, key| {
+            if matches!(key, "ArrowLeft" | "ArrowRight")
+                && cx.focus_curve_neighbour(document, key == "ArrowRight")?
+            {
+                return Ok(true);
+            }
+            match crate::RangeAdjustment::from_key(key) {
+                Some(adjustment) => cx.adjust_focused_curve(document, adjustment),
+                None => Ok(false),
+            }
         }),
         lifecycle: Some(crate::AppContext::sync_curve_field),
         pointer_ops: Some(&CURVE_POINTER_OPS),
@@ -442,6 +471,11 @@ impl CurvePoint {
 }
 
 impl ComponentView for CurvePoint {
+    const BEHAVIOR: crate::TypeBehavior<Self> = crate::TypeBehavior {
+        pointer_ops: Some(&CURVE_POINT_POINTER_OPS),
+        ..crate::TypeBehavior::NONE
+    };
+
     fn node_kind(&self) -> NodeKind {
         NodeKind::Element {
             tag: "curve-point".into(),

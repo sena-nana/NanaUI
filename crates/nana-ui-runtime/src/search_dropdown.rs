@@ -252,25 +252,17 @@ impl SearchDropdown {
         if self.inactive() || !self.opened {
             return false;
         }
-        let visible = self.visible_indices();
-        if visible.is_empty() {
+        let query = self.query_text();
+        let next = crate::wrap_step::wrap_step(
+            self.options.len(),
+            self.highlighted,
+            crate::wrap_step::WrapStep::By(delta),
+            |index| option_matches(&self.options[index], query),
+        );
+        if next.is_none() || next == self.highlighted {
             return false;
         }
-        let current = self
-            .highlighted
-            .and_then(|index| visible.iter().position(|candidate| *candidate == index));
-        let next = match current {
-            Some(index) => {
-                let len = visible.len() as i32;
-                visible[((index as i32 + delta).rem_euclid(len)) as usize]
-            }
-            None if delta >= 0 => visible[0],
-            None => *visible.last().expect("visible is non-empty"),
-        };
-        if self.highlighted == Some(next) {
-            return false;
-        }
-        self.highlighted = Some(next);
+        self.highlighted = next;
         true
     }
 

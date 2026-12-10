@@ -45,8 +45,7 @@ use crate::{
     WidgetQuad, WidgetVisual,
 };
 
-/// A press that moves less than this is a click, px.
-const DRAG_SLOP: f32 = nana_ui_core::space::XS;
+use crate::framework::DRAG_SLOP;
 
 /// Placement resolved for a tree drop target.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

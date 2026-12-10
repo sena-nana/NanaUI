@@ -3,7 +3,7 @@
 //! Interactivity properties mapped directly from `&[ComponentValue]` to
 //! `Result<Vec<StyleOp>, CssDiag>`.
 //!
-//! Confirmed fixes vs legacy `css_map.rs`:
+//! Behaviour this module guarantees:
 //! - `display: block | inline-block | flex | inline-flex | grid | inline-grid |
 //!   inline | layers | free` ALL emit `StyleOp::Hidden(false)` so `display: none`
 //!   is properly undone!

@@ -669,23 +669,21 @@ fn place_tooltip(
     );
     let gap = nana_ui_core::space::LG;
     let padding = nana_ui_core::space::SM;
-    let right = x + gap;
-    let left = x - gap - size[0];
-    let px = if right + size[0] <= viewport.width - padding || left < padding {
-        right
-    } else {
-        left
-    };
-    let above = y - gap - size[1];
-    let below = y + gap;
-    let py = if above >= padding || below + size[1] > viewport.height - padding {
-        above
-    } else {
-        below
-    };
-    let max_x = (viewport.width - padding - size[0]).max(padding);
-    let max_y = (viewport.height - padding - size[1]).max(padding);
-    let (px, py) = (px.clamp(padding, max_x), py.clamp(padding, max_y));
+    let surface = crate::popover::resolve_corner_surface(
+        (x, y),
+        size[0],
+        size[1],
+        crate::LayoutBox {
+            x: padding,
+            y: padding,
+            width: (viewport.width - padding * 2.0).max(0.0),
+            height: (viewport.height - padding * 2.0).max(0.0),
+        },
+        nana_ui_core::PopoverPlacement::Right,
+        nana_ui_core::PopoverPlacement::Top,
+        gap,
+    );
+    let (px, py) = (surface.x, surface.y);
     cx.update_component(entity, |tooltip, _| {
         let layout = Arc::make_mut(&mut tooltip.style.layout);
         layout.offset_left = Some(LengthSpec::Px(px));

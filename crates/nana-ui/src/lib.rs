@@ -27,8 +27,6 @@ mod accessibility;
 mod accessibility_tree;
 pub mod command;
 pub mod component_support;
-#[doc(hidden)]
-pub mod components;
 #[cfg(feature = "gpu")]
 mod default_gpu_view;
 pub mod dialog;

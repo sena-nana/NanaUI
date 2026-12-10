@@ -17,9 +17,6 @@ use nana_ui_runtime::{
 };
 use serde::Serialize;
 
-// Keep performance numbers on the retained product contract. Legacy unplaced
-// behavior is intentionally measured by the compatibility tests instead of
-// extending the old public path's lifetime through the benchmark binary.
 const WARMUP_ITERATIONS: usize = 100;
 const ITERATIONS: usize = 1_000;
 const FRAME_BUDGET_MS: f64 = 16.67;
@@ -236,8 +233,6 @@ fn isolated_table_text_work(
             .map(|index| TableColumn::new(format!("column-{index}"), table.column_extent)),
     );
     let _ = context.take_system_work();
-    // Benchmarks exercise the product retained path. The old unplaced
-    // materializer remains covered by framework compatibility tests only.
     context
         .materialize_virtual_table_retained_in(
             host,

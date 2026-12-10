@@ -650,10 +650,15 @@ impl ComponentView for RangeField {
 
     const BEHAVIOR: crate::TypeBehavior<Self> = crate::TypeBehavior {
         capabilities: Some(|caps| {
-            caps.add_step_adjuster(AppContext::adjust_focused_range);
             caps.add_edit_ender(AppContext::end_focused_range_edit);
             super::text_input::install_number_input_capabilities(caps);
         }),
+        key: Some(
+            |cx, document, _, key| match crate::RangeAdjustment::from_key(key) {
+                Some(adjustment) => cx.adjust_focused_range(document, adjustment),
+                None => Ok(false),
+            },
+        ),
         activation: Some(crate::AppContext::activate_range_field),
         assembler: Some(crate::AppContext::assemble_range_field),
         pointer_ops: Some(&RANGE_POINTER_OPS),

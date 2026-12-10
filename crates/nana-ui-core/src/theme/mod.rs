@@ -25,14 +25,11 @@ pub use definition::{
 pub use dependency::{
     ScopeGeneration, ThemeCategoryGenerations, ThemeDependencyMask, ThemeRecipeFamily, ThemeScopeId,
 };
-pub use dialog::{
-    DialogAlign, DialogDividerInset, DialogInsets, DialogMotion, DialogRecipe, DialogTransition,
-};
+pub use dialog::{DialogAlign, DialogDividerInset, DialogInsets, DialogMotion, DialogRecipe};
 pub use package::{
     CompiledThemePackage, MAX_COLOR_OVERRIDES, MAX_FAMILY_PATCHES, MAX_INHERITANCE_DEPTH,
     MAX_METADATA_STR_LEN, MAX_PACKAGE_BYTES, ThemePackage, ThemePackageError,
-    ThemePackageMigration, ThemePackageProvenance, compile_theme_packages,
-    migrate_theme_package_json,
+    ThemePackageProvenance, compile_theme_packages,
 };
 pub use patch::{
     BorderPatch, ButtonRecipePatch, EffectPatch, MotionPatch, OpacityPatch, RecipePatch,
@@ -44,16 +41,14 @@ pub use recipe::{
     StatusRecipe,
 };
 pub use registry::{ThemeChoice, ThemeRegistry, ThemeRegistryError, ThemeResolution};
-pub use scrollbar::{
-    ScrollbarMotion, ScrollbarPaint, ScrollbarPaintState, ScrollbarRecipe, ScrollbarTransition,
-};
+pub use scrollbar::{ScrollbarMotion, ScrollbarPaint, ScrollbarPaintState, ScrollbarRecipe};
 pub use shape::{ShapeRecipe, ShapeRole};
 pub use toast::{ToastGlyphs, ToastIndicator, ToastMotion, ToastProgressRecipe, ToastRecipe};
 pub use tokens::{
     AccentRamp, BorderTokens, BorderWidth, EasingRole, EffectTokens, ElevationRole, LineRole,
-    MotionRole, MotionTokens, OpacityTokens, ShadowToken, SpacingRole, SpacingStep, SpacingTokens,
-    StateLayer, SurfaceMaterial, SurfaceRole, SurfaceSpec, SurfaceTokens, TextWeight, TypeRole,
-    TypographyTokens, linear_scrim_alpha,
+    MotionRole, MotionTokens, OpacityTokens, RecipeTransition, ShadowToken, SpacingRole,
+    SpacingStep, SpacingTokens, StateLayer, SurfaceMaterial, SurfaceRole, SurfaceSpec,
+    SurfaceTokens, TextWeight, TypeRole, TypographyTokens, linear_scrim_alpha,
 };
 
 /// NanaUI's standard body and medium-control text size.

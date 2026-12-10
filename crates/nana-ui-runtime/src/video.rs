@@ -90,7 +90,6 @@ impl Video {
         layout.border_radius = Some(finite_radius(self.corner_radius));
         if self.custom_render().is_some() {
             layout.paint.content_image = None;
-            layout.paint.skipped_replaced = None;
         }
         style
     }

@@ -2031,6 +2031,48 @@ pub fn resolve_popover_origin(
     (surface.x, surface.y)
 }
 
+/// Where a surface that hangs off a point by its corner opens: `gap` away
+/// on `horizontal`'s side and on `vertical`'s side, each flipped on its own
+/// when only the other side has room, then kept inside `room`. A chart's
+/// tooltip stands beside and above the pointer this way.
+///
+/// Each axis is [`resolve_anchored_surface`] with the point as its anchor.
+#[cfg(feature = "charts")]
+pub fn resolve_corner_surface(
+    point: (f32, f32),
+    width: f32,
+    height: f32,
+    room: LayoutBox,
+    horizontal: PopoverPlacement,
+    vertical: PopoverPlacement,
+    gap: f32,
+) -> LayoutBox {
+    let anchor = LayoutBox {
+        x: point.0,
+        y: point.1,
+        width: 0.0,
+        height: 0.0,
+    };
+    let along = |placement| {
+        resolve_anchored_surface(
+            anchor,
+            width,
+            height,
+            room,
+            placement,
+            PopoverAlignment::Start,
+            gap,
+            AnchorOverflow::Shift,
+        )
+    };
+    LayoutBox {
+        x: along(horizontal).x,
+        y: along(vertical).y,
+        width,
+        height,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

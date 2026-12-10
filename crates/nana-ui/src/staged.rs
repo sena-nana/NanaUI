@@ -296,6 +296,16 @@ impl<L: Launch> RuntimeProgram for Staged<L> {
             .unwrap_or_default()
     }
 
+    fn notification_event(
+        &mut self,
+        event: nana_ui_platform::NotificationEvent,
+        context: &RuntimeProgramContext<Self::Message>,
+    ) -> RuntimeProgramUpdate {
+        self.program_mut()
+            .map(|program| program.notification_event(event, context))
+            .unwrap_or_default()
+    }
+
     fn initialize(
         context: &RuntimeProgramContext<Self::Message>,
     ) -> Result<(Self, Vec<Self::Message>), Self::Error> {
@@ -385,38 +395,10 @@ impl<L: Launch> RuntimeProgram for Staged<L> {
         }
     }
 
-    fn theme_mode(&self) -> ThemeAppearance {
-        match &self.stage {
-            Stage::Running(program) => program.theme_mode(),
-            Stage::Launching(launch) => launch.theme_mode(),
-        }
-    }
-
-    fn window_material_mode(&self) -> MaterialEffect {
-        match &self.stage {
-            Stage::Running(program) => program.window_material_mode(),
-            Stage::Launching(launch) => launch.window_material_mode(),
-        }
-    }
-
-    fn window_background(&self) -> Option<SemanticColor> {
-        match &self.stage {
-            Stage::Running(program) => program.window_background(),
-            Stage::Launching(launch) => launch.window_background(),
-        }
-    }
-
     fn window_background_for(&self, id: WindowId) -> Option<SemanticColor> {
         match &self.stage {
             Stage::Running(program) => program.window_background_for(id),
             Stage::Launching(launch) => launch.window_background(),
-        }
-    }
-
-    fn appearance_backdrop_opacity(&self) -> f32 {
-        match &self.stage {
-            Stage::Running(program) => program.appearance_backdrop_opacity(),
-            Stage::Launching(_) => 1.0,
         }
     }
 
@@ -582,6 +564,11 @@ impl<L: Launch> RuntimeProgram for Staged<L> {
             .map_or(FrameDemand::OnDemand, |program| program.frame_demand(id))
     }
 
+    fn continuous_presentation(&self, id: WindowId) -> bool {
+        self.program()
+            .is_some_and(|program| program.continuous_presentation(id))
+    }
+
     fn max_frame_rate(&self, id: WindowId) -> Option<std::num::NonZeroU32> {
         self.program()
             .and_then(|program| program.max_frame_rate(id))
@@ -696,12 +683,16 @@ mod tests {
             RuntimeProgramUpdate::redraw(WindowId::PRIMARY)
         }
 
-        fn theme_mode(&self) -> ThemeAppearance {
-            ThemeAppearance::Light
+        fn theme(&self) -> Arc<CompiledTheme> {
+            builtin_theme_arc(ThemeAppearance::Light)
         }
 
-        fn window_background(&self) -> Option<SemanticColor> {
+        fn window_background_for(&self, _: WindowId) -> Option<SemanticColor> {
             Some(SCENE)
+        }
+
+        fn continuous_presentation(&self, _id: WindowId) -> bool {
+            true
         }
 
         fn frame_demand(&self, _id: WindowId) -> FrameDemand {
@@ -798,8 +789,12 @@ mod tests {
         assert_eq!(staged.startup_takeover(), StartupTakeover::Deferred);
         assert_eq!(document_id(&staged), Some(31));
         assert!(staged.with_document(WindowId(9), |_| ()).unwrap().is_none());
-        assert_eq!(staged.window_background(), Some(PLACEHOLDER));
-        assert_eq!(staged.theme_mode(), ThemeAppearance::Dark);
+        assert_eq!(
+            staged.window_background_for(WindowId::PRIMARY),
+            Some(PLACEHOLDER)
+        );
+        assert_eq!(staged.theme().appearance(), ThemeAppearance::Dark);
+        assert!(!staged.continuous_presentation(WindowId::PRIMARY));
         assert_eq!(
             staged.frame_demand(WindowId::PRIMARY),
             FrameDemand::OnDemand
@@ -816,8 +811,9 @@ mod tests {
         let program = staged.program().expect("built on the second step");
         assert_eq!(program.clock, Some(epoch), "the clock reaches the program");
         assert_eq!(document_id(&staged), Some(1));
-        assert_eq!(staged.window_background(), Some(SCENE));
-        assert_eq!(staged.theme_mode(), ThemeAppearance::Light);
+        assert_eq!(staged.window_background_for(WindowId::PRIMARY), Some(SCENE));
+        assert_eq!(staged.theme().appearance(), ThemeAppearance::Light);
+        assert!(staged.continuous_presentation(WindowId::PRIMARY));
         assert_eq!(staged.frame_demand(WindowId::PRIMARY), EVERY_FRAME);
         staged.update(0, &context);
         assert_eq!(staged.program().unwrap().updates, 1, "messages are its now");
@@ -825,6 +821,41 @@ mod tests {
         // A detached host has no ticket: the takeover is asked again soon.
         let retry = staged.next_wakeup().expect("a takeover retry");
         assert!(retry > Instant::now() - Duration::from_secs(1));
+    }
+
+    /// `Staged` forwards [`RuntimeProgram`] by hand, so a hook added to the
+    /// trait and not here would silently keep its default for every staged
+    /// program. Both sources are read as text: a method the trait declares
+    /// must be one this file's impl names.
+    #[test]
+    fn staged_forwards_every_runtime_program_hook() {
+        fn methods<'a>(source: &'a str, header: &str) -> Vec<&'a str> {
+            let body = &source[source.find(header).expect("the block exists")..];
+            let body = &body[..body.find("\n}\n").expect("the block closes")];
+            body.lines()
+                .filter_map(|line| line.strip_prefix("    fn "))
+                .map(|rest| {
+                    let end = rest
+                        .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+                        .unwrap_or(rest.len());
+                    &rest[..end]
+                })
+                .collect()
+        }
+        let declared = methods(
+            include_str!("runtime_host.rs"),
+            "pub trait RuntimeProgram: Sized + 'static {",
+        );
+        let forwarded = methods(
+            include_str!("staged.rs"),
+            "impl<L: Launch> RuntimeProgram for Staged<L> {",
+        );
+        assert!(declared.len() > 40, "the trait was found: {declared:?}");
+        let missing: Vec<_> = declared
+            .iter()
+            .filter(|name| !forwarded.contains(name))
+            .collect();
+        assert!(missing.is_empty(), "Staged does not forward {missing:?}");
     }
 
     /// What the host reported into the placeholder when the primary window

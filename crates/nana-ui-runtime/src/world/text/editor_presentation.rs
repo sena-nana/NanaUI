@@ -2125,26 +2125,27 @@ pub(in crate::world) fn anchored_overlay_panel(
     gap: f32,
     viewport_pad: f32,
 ) -> LayoutBox {
-    let viewport_bottom = viewport.y + viewport.height;
-    let min_y = viewport.y + viewport_pad;
-    let max_y = (viewport_bottom - viewport_pad - height).max(min_y);
-    let mut y = anchor.line_top + anchor.line_height + gap;
-    if y > max_y {
-        let flipped = anchor.line_top - gap - height;
-        if flipped >= min_y {
-            y = flipped;
-        }
-    }
-    let y = y.clamp(min_y, max_y);
-    let min_x = viewport.x + viewport_pad;
-    let max_x = (viewport.x + viewport.width - viewport_pad - width).max(min_x);
-    let x = anchor.x.clamp(min_x, max_x);
-    LayoutBox {
-        x,
-        y,
+    // 行就是锚点：零宽，行高即锚点高。走全框架共用的锚定定位。
+    crate::popover::resolve_anchored_surface(
+        LayoutBox {
+            x: anchor.x,
+            y: anchor.line_top,
+            width: 0.0,
+            height: anchor.line_height,
+        },
         width,
         height,
-    }
+        LayoutBox {
+            x: viewport.x + viewport_pad,
+            y: viewport.y + viewport_pad,
+            width: (viewport.width - viewport_pad * 2.0).max(0.0),
+            height: (viewport.height - viewport_pad * 2.0).max(0.0),
+        },
+        nana_ui_core::PopoverPlacement::Bottom,
+        nana_ui_core::PopoverAlignment::Start,
+        gap,
+        crate::popover::AnchorOverflow::Shift,
+    )
 }
 
 /// 补全弹层几何：面板 + 可见行（label 主文本、detail 次要说明、kind 右

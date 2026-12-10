@@ -22,7 +22,6 @@ const REGION_SEPARATOR_PX: f32 = nana_ui_core::HAIRLINE;
 fn region_separator() -> nana_ui_core::ThemeExpr {
     nana_ui_core::ThemeToken::Border(nana_ui_core::BorderWidth::Hairline).into()
 }
-const HANDLE_HIT_SLOP: f32 = nana_ui_core::space::SM;
 const HANDLE_INDICATOR_PX: f32 = nana_ui_core::space::XXS;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -500,7 +499,7 @@ impl ComponentView for Workspace {
 
     const BEHAVIOR: crate::TypeBehavior<Self> = crate::TypeBehavior {
         lifecycle: Some(crate::framework::lifecycle_hooks::workspace),
-        capabilities: Some(|caps| caps.workspace = Some(&WORKSPACE_CAPABILITIES)),
+        capabilities: Some(|caps| caps.add_resize_handles(&WORKSPACE_HANDLES)),
         animation_sample: Some(|cx, id, _, now| {
             cx.update_component(Entity::<Self>::from_stable_id(id), |workspace, _| {
                 workspace.apply(nana_ui_core::WorkspaceMutation::AdvanceAnimations, now)
@@ -1097,12 +1096,7 @@ impl AppContext {
                     .and_then(|slots| {
                         slots.handles.values().copied().find(|&handle| {
                             self.workspace_handle_id(handle).is_some()
-                                && self
-                                    .world()
-                                    .component_layout_box(handle)
-                                    .is_some_and(|bounds| {
-                                        point_near_box(bounds, x, y, HANDLE_HIT_SLOP)
-                                    })
+                                && self.point_near_handle(handle, x, y)
                         })
                     })
             })
@@ -1239,13 +1233,6 @@ fn wants_resize_handle(state: &RegionState) -> bool {
     state.resizable_value() && !state.disabled_value() && state.fill_priority_value() == 0
 }
 
-fn point_near_box(bounds: crate::LayoutBox, x: f32, y: f32, slop: f32) -> bool {
-    x >= bounds.x - slop
-        && y >= bounds.y - slop
-        && x <= bounds.x + bounds.width + slop
-        && y <= bounds.y + bounds.height + slop
-}
-
 fn create_workspace_handle(
     context: &mut AppContext,
     document: DocumentId,
@@ -1312,11 +1299,14 @@ static WORKSPACE_DRAG_OPS: crate::framework::ActiveDragOps = crate::framework::A
 };
 
 /// The router reaches workspace resize handles only once a workspace exists.
-static WORKSPACE_CAPABILITIES: crate::framework::WorkspaceCapabilities =
-    crate::framework::WorkspaceCapabilities {
-        handle_near_hit: AppContext::workspace_handle_near_hit,
-        is_resize_handle: AppContext::is_workspace_resize_handle,
-        begin_resize: AppContext::begin_workspace_resize,
+static WORKSPACE_HANDLES: crate::resize_handle::ResizeHandleOps =
+    crate::resize_handle::ResizeHandleOps {
+        rank: crate::resize_handle::WORKSPACE_RANK,
+        owner_type: crate::component_descriptors::WORKSPACE.type_id,
+        near_hit: AppContext::workspace_handle_near_hit,
+        is_handle: AppContext::is_workspace_resize_handle,
+        begin: AppContext::begin_workspace_resize,
+        adjust_focused: None,
     };
 
 #[cfg(test)]

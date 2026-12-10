@@ -18,7 +18,7 @@ pub fn view(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
     expand_tokens(input.into()).into()
 }
 
-/// Internal compile-time verification macro that emits code invoking all 242
+/// Internal compile-time verification macro that emits code invoking all
 /// `StyleOp` Rust setters from `nana-ui-css` against `nana_ui_runtime::view::__patch`.
 #[doc(hidden)]
 #[proc_macro]

@@ -179,9 +179,8 @@ fn a_press_on_content_beside_a_sidebar_handle_resizes() {
     );
     // Content on either side of the handle, as a hit there would report it.
     for content in [primary.stable_id(), navigation.stable_id()] {
-        let [split, dock, workspace_handle] = cx.reachable_handle_near(doc, x, y, Some(content));
         assert_eq!(
-            split.or(dock).or(workspace_handle),
+            cx.reachable_handle_near(doc, x, y, Some(content)),
             Some(handle),
             "the handle reaches content in its own workspace"
         );

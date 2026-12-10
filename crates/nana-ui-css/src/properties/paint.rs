@@ -2,7 +2,7 @@
 //! filter, backdrop-filter, and blend-mode CSS properties parsed directly from
 //! `&[ComponentValue]` to `Result<Vec<StyleOp>, CssDiag>`.
 //!
-//! Confirmed fixes vs legacy `css_paint.rs`:
+//! Behaviour this module guarantees:
 //! - `normalize_gradient_stops` preserves explicit first/last positions (`red 20%, blue 80%`)
 //!   and NEVER divides `px` stops by hardcoded `100.0`!
 //! - `background-position` / `object-position` use `syntax::values::parse_position`,

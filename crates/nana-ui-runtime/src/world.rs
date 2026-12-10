@@ -3934,8 +3934,8 @@ impl UiWorld {
         Some(visual.paint(&ctx))
     }
 
-    /// Compatibility accessor for callers that need the retained box during
-    /// the short writeback window before a result is published.
+    /// The node's retained box: [`Self::component_layout_box`] under the name
+    /// most callers use.
     pub fn layout_box(&self, id: StableNodeId) -> Option<LayoutBox> {
         self.component_layout_box(id)
     }

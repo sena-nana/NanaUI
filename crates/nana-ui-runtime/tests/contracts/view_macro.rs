@@ -2514,12 +2514,11 @@ mod styles {
     }
 
     #[test]
-    fn all_242_emitted_style_ops_compile_and_execute_against_runtime_patch() {
+    fn all_emitted_style_ops_compile_and_execute_against_runtime_patch() {
         nana_ui_view_macros::__test_all_style_ops!();
         let mut emitted = nana_ui_runtime::LayoutStyle::default();
-        let count = __apply_all_242_style_ops(&mut emitted);
+        let count = __apply_all_style_ops(&mut emitted);
         assert_eq!(count, nana_ui_core::STYLE_OP_COUNT);
-        assert_eq!(count, 242);
 
         let mut direct = nana_ui_runtime::LayoutStyle::default();
         for op in nana_ui_core::sample_style_ops() {
@@ -2527,7 +2526,7 @@ mod styles {
         }
         // `MaterialRef::new` assigns a fresh atomic instance id per construction;
         // verify each material's program/parameters/textures match, then compare all
-        // remaining 239 fields for exact equality.
+        // remaining fields for exact equality.
         for (e, d) in [
             (
                 emitted.paint.background_material.as_ref(),

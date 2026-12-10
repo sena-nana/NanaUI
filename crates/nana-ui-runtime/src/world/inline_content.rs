@@ -232,7 +232,6 @@ impl UiWorld {
     ) -> bool {
         self.custom_render(id).is_some()
             || style.paint.content_image.is_some()
-            || style.paint.skipped_replaced.is_some()
             || self
                 .widget_visual_ref(id)
                 .is_some_and(crate::WidgetVisualHandle::aligns_by_bottom_edge)

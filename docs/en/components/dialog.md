@@ -264,7 +264,7 @@ let theme = ThemeDefinition::NANA_DARK.with_effects(effects);
 
 ## Enter and exit
 
-How a dialog comes and goes belongs to the theme's `DialogRecipe::motion` (`DialogMotion`): the scrim fades in (`scrim`), the card fades in (`card_fade`), and the card moves back into place from `enter_offset_y` (px, positive downward) and `enter_scale` (`card_move`). Each is a `DialogTransition { millis, easing }`, which is CSS's `transition: <property> <duration> <easing>`. Translation and scale pivot on the card's own center, as CSS `transform` on the card would, and slot content fades and moves with the card. The scrim does not follow the card's fade: it fades in over its own duration, and its blur fades in with it, the way CSS `opacity` also applies to `backdrop-filter`. Exit plays the same transitions in reverse.
+How a dialog comes and goes belongs to the theme's `DialogRecipe::motion` (`DialogMotion`): the scrim fades in (`scrim`), the card fades in (`card_fade`), and the card moves back into place from `enter_offset_y` (px, positive downward) and `enter_scale` (`card_move`). Each is a `RecipeTransition { millis, easing }`, which is CSS's `transition: <property> <duration> <easing>`. Translation and scale pivot on the card's own center, as CSS `transform` on the card would, and slot content fades and moves with the card. The scrim does not follow the card's fade: it fades in over its own duration, and its blur fades in with it, the way CSS `opacity` also applies to `backdrop-filter`. Exit plays the same transitions in reverse.
 
 The built-in is a 140ms ease-out fade with a card that does not move. A design written as this CSS:
 
@@ -280,14 +280,14 @@ becomes:
 
 ```rust
 use nana_ui::runtime::Easing;
-use nana_ui::theme::{DialogMotion, DialogRecipe, DialogTransition, ThemeDefinition};
+use nana_ui::theme::{DialogMotion, DialogRecipe, RecipeTransition, ThemeDefinition};
 
 let ease = Easing::CubicBezier([0.25, 0.1, 0.25, 1.0]); // CSS's `ease`
 let theme = ThemeDefinition::NANA_DARK.with_dialog(DialogRecipe {
     motion: DialogMotion {
-        scrim: DialogTransition::new(160, ease),
-        card_fade: DialogTransition::new(160, ease),
-        card_move: DialogTransition::new(180, Easing::MENU_POP),
+        scrim: RecipeTransition::new(160, ease),
+        card_fade: RecipeTransition::new(160, ease),
+        card_move: RecipeTransition::new(180, Easing::MENU_POP),
         enter_offset_y: -8.0,
         enter_scale: 0.98,
     },

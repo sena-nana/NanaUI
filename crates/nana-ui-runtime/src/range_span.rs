@@ -556,7 +556,6 @@ static RANGE_SPAN_DRAG_OPS: crate::framework::ActiveDragOps = crate::framework::
 static RANGE_SPAN_CAPABILITIES: crate::framework::RangeSpanCapabilities =
     crate::framework::RangeSpanCapabilities {
         target: |cx, id| cx.range_span_target(id).map(|(e, t)| (e.stable_id(), t)),
-        begin_drag: AppContext::begin_range_span_drag_at,
         adjust_thumb: |cx, id, thumb, adj| {
             cx.adjust_range_span(Entity::from_stable_id(id), thumb, adj)
         },
@@ -565,7 +564,26 @@ static RANGE_SPAN_CAPABILITIES: crate::framework::RangeSpanCapabilities =
         },
     };
 
+/// A press on the track or on a thumb starts the drag.
+fn press_range_span(
+    cx: &mut AppContext,
+    document: crate::DocumentId,
+    target: StableNodeId,
+    pointer_id: u64,
+    _button: i16,
+    x: f32,
+    y: f32,
+) -> Result<bool, FrameworkError> {
+    cx.begin_range_span_drag_at(document, pointer_id, target, x, y)
+}
+
+static RANGE_SPAN_HANDLE_POINTER_OPS: crate::framework::PointerOps = crate::framework::PointerOps {
+    press: Some(press_range_span),
+    ..crate::framework::PointerOps::EMPTY
+};
+
 static RANGE_SPAN_POINTER_OPS: crate::framework::PointerOps = crate::framework::PointerOps {
+    press: Some(press_range_span),
     is_value_range: true,
     end_value_drag: Some(AppContext::end_range_span_drag_on),
     ..crate::framework::PointerOps::EMPTY
@@ -575,10 +593,15 @@ impl ComponentView for RangeSpanField {
     const BEHAVIOR: crate::TypeBehavior<Self> = crate::TypeBehavior {
         capabilities: Some(|caps| {
             caps.range_span = Some(&RANGE_SPAN_CAPABILITIES);
-            caps.add_step_adjuster(AppContext::adjust_focused_range_span);
             caps.add_edit_ender(AppContext::end_focused_range_span_edit);
             crate::view_components::install_number_input_capabilities(caps);
         }),
+        key: Some(
+            |cx, document, _, key| match crate::RangeAdjustment::from_key(key) {
+                Some(adjustment) => cx.adjust_focused_range_span(document, adjustment),
+                None => Ok(false),
+            },
+        ),
         lifecycle: Some(crate::AppContext::sync_range_span),
         pointer_ops: Some(&RANGE_SPAN_POINTER_OPS),
         ..crate::TypeBehavior::NONE
@@ -739,6 +762,7 @@ fn thumb_offsets(
 impl ComponentView for RangeSpanHandle {
     const BEHAVIOR: crate::TypeBehavior<Self> = crate::TypeBehavior {
         activation: Some(crate::AppContext::activate_range_span_handle),
+        pointer_ops: Some(&RANGE_SPAN_HANDLE_POINTER_OPS),
         ..crate::TypeBehavior::NONE
     };
 

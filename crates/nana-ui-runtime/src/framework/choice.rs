@@ -1053,8 +1053,13 @@ impl AppContext {
         if !open {
             return Ok(false);
         }
-        if let Some(movement) = ContextMenuMove::from_key(key) {
-            if let Some(index) = context_menu_enabled_index(&enabled, highlighted, movement) {
+        if let Some(step) = crate::wrap_step::WrapStep::from_vertical_key(key) {
+            // `enabled` is in row order, so its last entry bounds the rows.
+            let rows = enabled.last().map_or(0, |last| last + 1);
+            let next = crate::wrap_step::wrap_step(rows, highlighted, step, |index| {
+                enabled.binary_search(&index).is_ok()
+            });
+            if let Some(index) = next {
                 let _ = self.focus_context_menu_index(entity, index)?;
             }
             return Ok(true);
@@ -1078,48 +1083,6 @@ impl AppContext {
         }
         Ok(false)
     }
-}
-
-enum ContextMenuMove {
-    Next,
-    Previous,
-    First,
-    Last,
-}
-
-impl ContextMenuMove {
-    fn from_key(key: &str) -> Option<Self> {
-        match key {
-            "ArrowDown" => Some(Self::Next),
-            "ArrowUp" => Some(Self::Previous),
-            "Home" => Some(Self::First),
-            "End" => Some(Self::Last),
-            _ => None,
-        }
-    }
-}
-
-/// `None` and a highlight on a disabled row start at the first enabled row
-/// for Down and the last for Up. Movement wraps inside the enabled rows.
-fn context_menu_enabled_index(
-    enabled: &[usize],
-    highlighted: Option<usize>,
-    movement: ContextMenuMove,
-) -> Option<usize> {
-    let len = enabled.len();
-    if len == 0 {
-        return None;
-    }
-    let position = highlighted.and_then(|index| enabled.iter().position(|item| *item == index));
-    let next = match movement {
-        ContextMenuMove::First => 0,
-        ContextMenuMove::Last => len - 1,
-        ContextMenuMove::Next => position.map(|index| (index + 1) % len).unwrap_or(0),
-        ContextMenuMove::Previous => position
-            .map(|index| (index + len - 1) % len)
-            .unwrap_or(len - 1),
-    };
-    Some(enabled[next])
 }
 
 /// The commands of an [`ActionMenu`]: its items wherever its children put
@@ -1232,15 +1195,12 @@ impl AppContext {
             return Ok(true);
         }
         let current = items.iter().position(|item| *item == focused);
-        let last = items.len() - 1;
-        let next = match (key, current) {
-            ("Home", _) | ("ArrowDown", None) => 0,
-            ("End", _) | ("ArrowUp", None) => last,
-            ("ArrowDown", Some(index)) => (index + 1) % items.len(),
-            ("ArrowUp", Some(index)) => index.checked_sub(1).unwrap_or(last),
-            _ => return Ok(false),
+        let Some(step) = crate::wrap_step::WrapStep::from_vertical_key(key) else {
+            return Ok(false);
         };
-        self.focus_node(document, items[next])?;
+        if let Some(next) = crate::wrap_step::wrap_step(items.len(), current, step, |_| true) {
+            self.focus_node(document, items[next])?;
+        }
         Ok(true)
     }
 
@@ -1295,15 +1255,12 @@ impl AppContext {
             return Ok(true);
         }
         let current = focused.and_then(|node| stops.iter().position(|stop| *stop == node));
-        let last = stops.len() - 1;
-        let next = match (key, current) {
-            ("Home", _) | ("ArrowDown", None) => 0,
-            ("End", _) | ("ArrowUp", None) => last,
-            ("ArrowDown", Some(index)) => (index + 1) % stops.len(),
-            ("ArrowUp", Some(index)) => index.checked_sub(1).unwrap_or(last),
-            _ => return Ok(false),
+        let Some(step) = crate::wrap_step::WrapStep::from_vertical_key(key) else {
+            return Ok(false);
         };
-        self.focus_node(document, stops[next])?;
+        if let Some(next) = crate::wrap_step::wrap_step(stops.len(), current, step, |_| true) {
+            self.focus_node(document, stops[next])?;
+        }
         Ok(true)
     }
 

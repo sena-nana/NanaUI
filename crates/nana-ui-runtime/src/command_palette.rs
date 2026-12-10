@@ -222,10 +222,12 @@ impl ComponentView for CommandPalette {
 
     const BEHAVIOR: crate::TypeBehavior<Self> = crate::TypeBehavior {
         activate_at: Some(crate::AppContext::activate_command_palette_at),
-        capabilities: Some(|caps| {
-            caps.command_palette_navigate =
-                Some(crate::AppContext::navigate_focused_command_palette);
-        }),
+        key: Some(
+            |cx, document, _, key| match crate::ActionPickerNavigation::from_key(key) {
+                Some(navigation) => cx.navigate_focused_command_palette(document, navigation),
+                None => Ok(false),
+            },
+        ),
         editable: Some(&crate::framework::Editable::<Self>::HOOKS),
         ..crate::TypeBehavior::NONE
     };

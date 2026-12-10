@@ -264,7 +264,7 @@ let theme = ThemeDefinition::NANA_DARK.with_effects(effects);
 
 ## 进场和退场
 
-对话框怎么来、怎么走归主题的 `DialogRecipe::motion`（`DialogMotion`）：遮罩淡入（`scrim`），卡片淡入（`card_fade`），卡片从 `enter_offset_y`（向下为正的 px）和 `enter_scale` 移回原位（`card_move`）。每段是一个 `DialogTransition { millis, easing }`，就是 CSS 的 `transition: <属性> <时长> <缓动>`。位移和缩放绕卡片自己的中心，和 CSS 给卡片写 `transform` 一样，插槽里的内容跟着卡片一起淡入、移动。遮罩不跟卡片的淡入走，按自己的时长淡入，它的模糊也跟着淡入：CSS 的 `opacity` 连 `backdrop-filter` 一起作用。退场把同样的过渡倒着放一遍。
+对话框怎么来、怎么走归主题的 `DialogRecipe::motion`（`DialogMotion`）：遮罩淡入（`scrim`），卡片淡入（`card_fade`），卡片从 `enter_offset_y`（向下为正的 px）和 `enter_scale` 移回原位（`card_move`）。每段是一个 `RecipeTransition { millis, easing }`，就是 CSS 的 `transition: <属性> <时长> <缓动>`。位移和缩放绕卡片自己的中心，和 CSS 给卡片写 `transform` 一样，插槽里的内容跟着卡片一起淡入、移动。遮罩不跟卡片的淡入走，按自己的时长淡入，它的模糊也跟着淡入：CSS 的 `opacity` 连 `backdrop-filter` 一起作用。退场把同样的过渡倒着放一遍。
 
 内置是 140ms、ease-out 的淡入淡出，卡片不动。照这样的 CSS 写的设计：
 
@@ -280,14 +280,14 @@ let theme = ThemeDefinition::NANA_DARK.with_effects(effects);
 
 ```rust
 use nana_ui::runtime::Easing;
-use nana_ui::theme::{DialogMotion, DialogRecipe, DialogTransition, ThemeDefinition};
+use nana_ui::theme::{DialogMotion, DialogRecipe, RecipeTransition, ThemeDefinition};
 
 let ease = Easing::CubicBezier([0.25, 0.1, 0.25, 1.0]); // CSS 的 `ease`
 let theme = ThemeDefinition::NANA_DARK.with_dialog(DialogRecipe {
     motion: DialogMotion {
-        scrim: DialogTransition::new(160, ease),
-        card_fade: DialogTransition::new(160, ease),
-        card_move: DialogTransition::new(180, Easing::MENU_POP),
+        scrim: RecipeTransition::new(160, ease),
+        card_fade: RecipeTransition::new(160, ease),
+        card_move: RecipeTransition::new(180, Easing::MENU_POP),
         enter_offset_y: -8.0,
         enter_scale: 0.98,
     },

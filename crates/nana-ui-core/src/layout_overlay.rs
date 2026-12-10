@@ -380,7 +380,7 @@ overlay! {
         text_shadows, text_stroke, paint_order_stroke_first, mix_blend,
         wide_filter_blur, motion_shutter, unsupported_border_image, border_image, background_layers,
         background_size_list, background_size_lengths, background_position_list,
-        background_repeat_list, content_image, skipped_replaced, object_fit,
+        background_repeat_list, content_image, object_fit,
         object_position, mask, clip_path, filter, backdrop_filter,
     }
     nested {

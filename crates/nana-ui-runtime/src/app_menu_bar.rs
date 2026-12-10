@@ -521,23 +521,13 @@ pub(crate) enum MenuKey {
 
 /// The entry `direction` steps from `from` (from an end when `None`),
 /// over separators, wrapping.
-fn step(entries: &[MenuEntry], from: Option<usize>, direction: isize) -> Option<usize> {
-    let count = entries.len() as isize;
-    if count == 0 {
-        return None;
-    }
-    let mut index = match from {
-        Some(from) => from as isize,
-        None if direction > 0 => -1,
-        None => count,
-    };
-    for _ in 0..count {
-        index = (index + direction).rem_euclid(count);
-        if !matches!(entries[index as usize], MenuEntry::Separator) {
-            return Some(index as usize);
-        }
-    }
-    None
+fn step(entries: &[MenuEntry], from: Option<usize>, direction: i32) -> Option<usize> {
+    crate::wrap_step::wrap_step(
+        entries.len(),
+        from,
+        crate::wrap_step::WrapStep::By(direction),
+        |index| !matches!(entries[index], MenuEntry::Separator),
+    )
 }
 
 /// How shortcut text is spelled.

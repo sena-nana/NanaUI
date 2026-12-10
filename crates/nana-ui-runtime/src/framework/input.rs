@@ -18,6 +18,7 @@ mod edit_actions;
 pub use edit_actions::TextEditAction;
 mod effects;
 mod gestures;
+pub(crate) use gestures::DRAG_SLOP;
 mod headless;
 
 use std::collections::{HashMap, HashSet};

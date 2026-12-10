@@ -22,7 +22,9 @@ mod calendar;
 mod charts;
 mod chip;
 mod color_field;
+mod resize_handle;
 mod size_field;
+mod wrap_step;
 pub use size_field::{
     SizeField, SizeFieldChanged, SizeFieldScrubbing, SizeFieldSubmitted, SizePreset,
 };

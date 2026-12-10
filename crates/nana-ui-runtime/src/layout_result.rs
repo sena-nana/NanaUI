@@ -1,10 +1,10 @@
 //! Canonical, render/input-facing output of layout (Issue #203).
 //!
-//! `LayoutBox` remains the small compatibility projection used by older
-//! callers.  New consumers should retain a `LayoutResult`: it packages all
-//! box geometry and the generation that produced it, so Scene, hit testing,
-//! accessibility and scroll code cannot accidentally derive different
-//! placements from component state.
+//! `LayoutBox` is the small per-node projection most callers read.  A
+//! consumer that must agree with others about one layout pass retains a
+//! `LayoutResult`: it packages all box geometry and the generation that
+//! produced it, so Scene, hit testing, accessibility and scroll code cannot
+//! accidentally derive different placements from component state.
 
 use std::sync::Arc;
 

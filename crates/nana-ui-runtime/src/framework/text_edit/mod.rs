@@ -205,7 +205,7 @@ pub(crate) struct TextSelectionDrag {
 }
 
 /// 进入拖拽态的指针位移阈值（像素）。
-pub(crate) const TEXT_SELECTION_DRAG_THRESHOLD: f32 = 4.0;
+pub(crate) const TEXT_SELECTION_DRAG_THRESHOLD: f32 = super::input::DRAG_SLOP;
 
 /// One committed value edit: the next value and where the caret lands.
 pub(super) struct EditorEdit {

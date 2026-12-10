@@ -1328,11 +1328,11 @@ impl RuntimeProgram for GalleryApp {
         nana_ui::builtin_theme_arc(self.state.preset_theme())
     }
 
-    fn window_material_mode(&self) -> nana_ui::MaterialEffect {
+    fn window_material_mode_for(&self, _: WindowId) -> nana_ui::MaterialEffect {
         nana_ui::window_material_effect(self.state.appearance.window_material())
     }
 
-    fn appearance_backdrop_opacity(&self) -> f32 {
+    fn appearance_backdrop_opacity_for(&self, _: WindowId) -> f32 {
         self.state.appearance.backdrop_opacity()
     }
 

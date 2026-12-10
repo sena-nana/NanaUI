@@ -1,7 +1,6 @@
 //! Direct CSS declaration -> `Vec<nana_ui_core::StyleOp>` compilation.
 //!
-//! Zero `witness_layout`, zero `CssPaintColor`, zero thread-locals.
-//! Every property parser accepts `&[ComponentValue]` (after `syntax::vars::expand_vars`)
+//! No thread-locals. Every property parser accepts `&[ComponentValue]` (after `syntax::vars::expand_vars`)
 //! and returns `Result<Vec<StyleOp>, CssDiag>` so invalid declarations NEVER clobber
 //! prior cascaded values and empty values NEVER panic.
 

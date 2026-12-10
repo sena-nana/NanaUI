@@ -741,7 +741,6 @@ define_style_ops! {
                 vec![crate::BackgroundRepeat::NoRepeat],
             ContentImage => content_image: Option<crate::BackgroundImage> =
                 Some(crate::BackgroundImage::url("nana://res/content.png")),
-            SkippedReplaced => skipped_replaced: Option<String> = Some("video".into()),
             ObjectFit => object_fit: Option<crate::BackgroundImageFit> =
                 Some(crate::BackgroundImageFit::Contain),
             ObjectPosition => object_position: Option<crate::BackgroundPosition> =

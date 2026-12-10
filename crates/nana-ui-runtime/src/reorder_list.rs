@@ -19,7 +19,7 @@ use crate::{
     MutationQueue, NodeKind, NodeStyle, PointerDragPhase, StableNodeId, UiWorld,
 };
 
-const DRAG_THRESHOLD: f32 = nana_ui_core::space::XS;
+use crate::framework::DRAG_SLOP as DRAG_THRESHOLD;
 const DEFAULT_SPACING: f32 = nana_ui_core::space::XXS;
 const INSERT_INSET: f32 = nana_ui_core::space::XS;
 const INSERT_THICKNESS: f32 = nana_ui_core::space::XXS;

@@ -9,7 +9,7 @@
 use std::time::Duration;
 
 use nana_ui_core::motion::Easing;
-use nana_ui_core::{DialogMotion, DialogRecipe, DialogTransition, LengthSpec, ThemeDefinition};
+use nana_ui_core::{DialogMotion, DialogRecipe, LengthSpec, RecipeTransition, ThemeDefinition};
 use nana_ui_runtime::{
     ComputedStyle, Dialog, DocumentId, LayoutViewport, ModalFrameGeometry, ModalSlots, OverlayHost,
     StableNodeId, Stack, TextContent, TextMetrics, TextShapeConstraints, TextShaper,
@@ -52,9 +52,9 @@ fn a_dialogs_card_moves_on_its_layer_and_its_scrim_fades_on_its_own() {
     let cx = runtime.context_mut();
     cx.set_theme_definition(&ThemeDefinition::NANA_DARK.with_dialog(DialogRecipe {
         motion: DialogMotion {
-            scrim: DialogTransition::new(160, Easing::Linear),
-            card_fade: DialogTransition::new(160, Easing::Linear),
-            card_move: DialogTransition::new(160, Easing::Linear),
+            scrim: RecipeTransition::new(160, Easing::Linear),
+            card_fade: RecipeTransition::new(160, Easing::Linear),
+            card_move: RecipeTransition::new(160, Easing::Linear),
             enter_offset_y: -8.0,
             enter_scale: 0.98,
         },

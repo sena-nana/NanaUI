@@ -347,8 +347,6 @@ mod tests {
         assert!(component_uses_runtime(component_ids::HOSTED_TEXTAREA));
         let _: nana_ui_runtime::HostedTextarea =
             crate::runtime::HostedTextarea::new("fn main() {}", "rs");
-        let _: nana_ui_runtime::HostedTextarea =
-            crate::components::HostedTextarea::new("fn main() {}", "rs");
         let _: nana_ui_runtime::KeyCaptureLayer = crate::runtime::KeyCaptureLayer::new();
         let _: nana_ui_runtime::KeymapLayer = crate::runtime::KeymapLayer::new(
             nana_ui_runtime::Keymap::new([]),
@@ -374,8 +372,6 @@ mod tests {
         let _: nana_ui_runtime::SelectableRichText = crate::runtime::SelectableRichText::new([]);
         let _: nana_ui_runtime::ImageViewer =
             crate::runtime::ImageViewer::new(nana_ui_runtime::ImageViewerContent::None);
-        let _: nana_ui_runtime::CalendarHeatmap = crate::components::CalendarHeatmap::new([]);
-        let _: nana_ui_runtime::NativeMarkdown = crate::components::NativeMarkdown::new();
     }
 
     #[cfg(all(feature = "graph-canvas", feature = "gpu"))]
@@ -388,21 +384,14 @@ mod tests {
         let _: nana_ui_runtime::GpuView = crate::runtime::GpuView::new(1);
         let _: nana_ui_runtime::GpuTextureView = crate::runtime::GpuTextureView::new("slot");
         let _: nana_ui_runtime::Thumbnail = crate::runtime::Thumbnail::empty();
-        let _: nana_ui_runtime::Thumbnail = crate::components::Thumbnail::empty();
-        let _: nana_ui_runtime::GraphCanvas =
-            crate::components::GraphCanvas::new("main", nana_ui_core::GraphModel::empty());
     }
 
     #[test]
-    fn runtime_and_components_facades_export_all_runtime_controls() {
+    fn runtime_facade_exports_all_runtime_controls() {
         let _: nana_ui_runtime::Text = crate::runtime::Text::new("Status");
         let _: nana_ui_runtime::Button = crate::runtime::Button::new("Run");
         let _: nana_ui_runtime::TextInput = crate::runtime::TextInput::new("main");
         let _: nana_ui_runtime::Checkbox = crate::runtime::Checkbox::new("Enabled", true);
-        let _: nana_ui_runtime::Text = crate::components::Text::new("Status");
-        let _: nana_ui_runtime::Button = crate::components::Button::new("Run");
-        let _: nana_ui_runtime::TextInput = crate::components::TextInput::new("main");
-        let _: nana_ui_runtime::Checkbox = crate::components::Checkbox::new("Enabled", true);
 
         let _: nana_ui_runtime::StatusBadge =
             crate::runtime::StatusBadge::new("Ready", nana_ui_runtime::StatusTone::Neutral);
@@ -413,16 +402,6 @@ mod tests {
         let _: nana_ui_runtime::EmptyState = crate::runtime::EmptyState::new("Nothing here");
         let _: nana_ui_runtime::LabeledValue = crate::runtime::LabeledValue::new("Revision", "42");
         let _: nana_ui_runtime::SegmentedControl = crate::runtime::SegmentedControl::new();
-        let _: nana_ui_runtime::StatusBadge =
-            crate::components::StatusBadge::new("Ready", nana_ui_runtime::StatusTone::Neutral);
-        let _: nana_ui_runtime::ValidationMessage = crate::components::ValidationMessage::new(
-            "Required",
-            nana_ui_runtime::ValidationIntent::Danger,
-        );
-        let _: nana_ui_runtime::EmptyState = crate::components::EmptyState::new("Nothing here");
-        let _: nana_ui_runtime::LabeledValue =
-            crate::components::LabeledValue::new("Revision", "42");
-        let _: nana_ui_runtime::SegmentedControl = crate::components::SegmentedControl::new();
 
         let _: nana_ui_runtime::Progress = crate::runtime::Progress::new(1.0, 2.0);
         let _: nana_ui_runtime::Spinner = crate::runtime::Spinner::new("Loading");
@@ -433,15 +412,6 @@ mod tests {
         let _: nana_ui_runtime::FormField = crate::runtime::FormField::new("Name");
         let _: nana_ui_runtime::InteractiveCard = crate::runtime::InteractiveCard::new();
         let _: nana_ui_runtime::Tabs = crate::runtime::Tabs::new("code");
-        let _: nana_ui_runtime::Progress = crate::components::Progress::new(1.0, 2.0);
-        let _: nana_ui_runtime::Spinner = crate::components::Spinner::new("Loading");
-        let _: nana_ui_runtime::Thumbnail = crate::components::Thumbnail::empty();
-        let _: nana_ui_runtime::Skeleton =
-            crate::components::Skeleton::new(nana_ui_core::LengthSpec::Fill, 16.0);
-        let _: nana_ui_runtime::LevelMeter = crate::components::LevelMeter::new(0.5);
-        let _: nana_ui_runtime::FormField = crate::components::FormField::new("Name");
-        let _: nana_ui_runtime::InteractiveCard = crate::components::InteractiveCard::new();
-        let _: nana_ui_runtime::Tabs = crate::components::Tabs::new("code");
 
         let _: nana_ui_runtime::TextArea = crate::runtime::TextArea::new("notes");
         let _: nana_ui_runtime::Tooltip = crate::runtime::Tooltip::new("Hint");
@@ -470,35 +440,6 @@ mod tests {
             crate::runtime::CommandPalette::new("命令面板", []);
         let _: nana_ui_runtime::TreeView = crate::runtime::TreeView::new([]);
 
-        let _: nana_ui_runtime::TextArea = crate::components::TextArea::new("notes");
-        let _: nana_ui_runtime::Tooltip = crate::components::Tooltip::new("Hint");
-        let _: nana_ui_runtime::Dialog = crate::components::Dialog::new("Rename");
-        let _: nana_ui_runtime::ConfirmDialog =
-            crate::components::ConfirmDialog::new("Delete", "This cannot be undone.");
-        let _: nana_ui_runtime::Drawer = crate::components::Drawer::new("Inspector");
-        let _: nana_ui_runtime::Toast =
-            crate::components::Toast::new("Saved", nana_ui_runtime::ToastTone::Info);
-        let _: nana_ui_runtime::ToastStack = crate::components::ToastStack::new();
-        let _: nana_ui_runtime::XYPad =
-            crate::components::XYPad::new(nana_ui_core::XYPadValue::new(0.5, 0.5));
-        let _: nana_ui_runtime::QrCode =
-            crate::components::QrCode::from_modules(vec![false], 1, 64.0)
-                .expect("single module encodes");
-        let _: nana_ui_runtime::Select = crate::components::Select::new(Some("code"));
-        let _: nana_ui_runtime::Popover = crate::components::Popover::new();
-        let _: nana_ui_runtime::ActionMenu = crate::components::ActionMenu::new();
-        let _: nana_ui_runtime::ActionMenuItem = crate::components::ActionMenuItem::new("Rename");
-        let _: nana_ui_runtime::AnchoredActionMenu =
-            crate::components::AnchoredActionMenu::new(24.0, 36.0);
-        let _: nana_ui_runtime::ContextMenu = crate::components::ContextMenu::new(24.0, 36.0);
-        let _: nana_ui_runtime::OverlayHost = crate::components::OverlayHost::new();
-        let _: nana_ui_runtime::Dropdown = crate::components::Dropdown::single(Some("code"));
-        let _: nana_ui_runtime::SearchDropdown =
-            crate::components::SearchDropdown::new(None::<&str>);
-        let _: nana_ui_runtime::CommandPalette =
-            crate::components::CommandPalette::new("命令面板", []);
-        let _: nana_ui_runtime::TreeView = crate::components::TreeView::new([]);
-
         let _: nana_ui_runtime::SidebarRow = crate::runtime::SidebarRow::new("工作区");
         let _: nana_ui_runtime::SettingsRow = crate::runtime::SettingsRow::new("主题");
         let _: nana_ui_runtime::SettingsCard = crate::runtime::SettingsCard::new("外观");
@@ -513,22 +454,6 @@ mod tests {
             crate::runtime::AboutSection::new(nana_ui_runtime::AboutMetadata::new("NanaUI", "0"));
         let _: nana_ui_runtime::SettingsCollapsibleCard =
             crate::runtime::SettingsCollapsibleCard::new(true);
-
-        let _: nana_ui_runtime::SidebarRow = crate::components::SidebarRow::new("工作区");
-        let _: nana_ui_runtime::SettingsRow = crate::components::SettingsRow::new("主题");
-        let _: nana_ui_runtime::SettingsCard = crate::components::SettingsCard::new("外观");
-        let _: nana_ui_runtime::SidebarFrame = crate::components::SidebarFrame::new();
-        let _: nana_ui_runtime::SidebarSection = crate::components::SidebarSection::new("资源");
-        let _: nana_ui_runtime::SidebarFooter = crate::components::SidebarFooter::new();
-        let _: nana_ui_runtime::AppearanceSection = crate::components::AppearanceSection::new(
-            nana_ui_core::ThemeAppearance::Dark,
-            nana_ui_core::AppearanceSettings::default(),
-        );
-        let _: nana_ui_runtime::AboutSection = crate::components::AboutSection::new(
-            nana_ui_runtime::AboutMetadata::new("NanaUI", "0"),
-        );
-        let _: nana_ui_runtime::SettingsCollapsibleCard =
-            crate::components::SettingsCollapsibleCard::new(true);
 
         let _: nana_ui_runtime::Workspace = crate::runtime::Workspace::new();
         #[cfg(feature = "dock")]

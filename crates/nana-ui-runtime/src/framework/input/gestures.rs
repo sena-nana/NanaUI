@@ -27,6 +27,15 @@ use crate::{
 /// the gesture first.
 pub(crate) const DRAG_SLOP: f32 = nana_ui_core::space::XS;
 
+/// How far a press of `pointer_type` travels before it is a drag: a finger
+/// wobbles more than a mouse, so touch gets the scroll slop.
+pub(crate) fn drag_slop(pointer_type: PointerType) -> f32 {
+    match pointer_type {
+        PointerType::Touch => TOUCH_SLOP,
+        _ => DRAG_SLOP,
+    }
+}
+
 /// Which gesture events have ever had a handler.
 #[derive(Debug, Default, Clone, Copy)]
 pub(crate) struct GestureListeners {
@@ -142,10 +151,7 @@ impl AppContext {
                 .event_handlers
                 .contains_key(&(id, TypeId::of::<PointerDragged>()))
             {
-                let slop = match pointer_type {
-                    PointerType::Touch => TOUCH_SLOP,
-                    _ => DRAG_SLOP,
-                };
+                let slop = drag_slop(pointer_type);
                 self.input.drags.insert(
                     key,
                     ViewDrag {

@@ -403,16 +403,30 @@ impl AnchoredCallout {
         let anchor_cx = anchor.x + anchor.width * 0.5;
         let anchor_cy = anchor.y + anchor.height * 0.5;
 
-        let (raw_x, raw_y) = match chosen {
-            CalloutSide::Bottom => (anchor_cx - cw * 0.5, anchor.y + anchor.height + gap),
-            CalloutSide::Top => (anchor_cx - cw * 0.5, anchor.y - gap - ch),
-            CalloutSide::Right => (anchor.x + anchor.width + gap, anchor_cy - ch * 0.5),
-            CalloutSide::Left => (anchor.x - gap - cw, anchor_cy - ch * 0.5),
-            CalloutSide::None => ((vw - cw) * 0.5, (vh - ch) * 0.5),
+        // The side is this callout's own choice (it tries all four); where
+        // the plate then sits on that side is the shared anchored placement.
+        let placement = match chosen {
+            CalloutSide::Bottom | CalloutSide::None => nana_ui_core::PopoverPlacement::Bottom,
+            CalloutSide::Top => nana_ui_core::PopoverPlacement::Top,
+            CalloutSide::Right => nana_ui_core::PopoverPlacement::Right,
+            CalloutSide::Left => nana_ui_core::PopoverPlacement::Left,
         };
-
-        let x = raw_x.clamp(inset, max_x);
-        let y = raw_y.clamp(inset, max_y);
+        let surface = crate::popover::resolve_anchored_surface(
+            anchor,
+            cw,
+            ch,
+            LayoutBox {
+                x: inset,
+                y: inset,
+                width: (vw - inset * 2.0).max(0.0),
+                height: (vh - inset * 2.0).max(0.0),
+            },
+            placement,
+            nana_ui_core::PopoverAlignment::Center,
+            gap,
+            crate::popover::AnchorOverflow::Shift,
+        );
+        let (x, y) = (surface.x, surface.y);
         let arrow_inset = self.arrow_corner_inset.max(0.0);
         let arrow_offset = match chosen {
             CalloutSide::Top | CalloutSide::Bottom => {

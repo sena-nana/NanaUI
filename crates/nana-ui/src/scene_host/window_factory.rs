@@ -652,7 +652,7 @@ pub(super) fn complete_startup<Program: RuntimeProgram>(
     let window_themes = HashMap::from([(WindowId::PRIMARY, primary_theme)]);
     let last_material_mode = program.window_material_mode_for(WindowId::PRIMARY);
     let backdrop_opacity = program.appearance_backdrop_opacity_for(WindowId::PRIMARY);
-    let window_background = program.window_background();
+    let window_background = program.window_background_for(WindowId::PRIMARY);
     let applied;
     (requested_material, applied) = apply_window_material(
         window.as_ref(),

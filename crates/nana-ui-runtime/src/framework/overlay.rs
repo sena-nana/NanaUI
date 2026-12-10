@@ -148,8 +148,7 @@ impl AppContext {
         x: f32,
         y: f32,
         target: Option<StableNodeId>,
-    ) -> [Option<StableNodeId>; 3] {
-        use crate::component_descriptors::{DOCK, SPLIT_PANE, WORKSPACE};
+    ) -> Option<StableNodeId> {
         let reachable = |handle: StableNodeId, owner_type: &str| {
             if self.covered_by_blocking_overlay(document, handle) {
                 return false;
@@ -173,20 +172,10 @@ impl AppContext {
             self.world.is_descendant_or_self(hit, owner)
                 || self.world.is_descendant_or_self(owner, hit)
         };
-        [
-            self.capabilities
-                .split_pane
-                .and_then(|s| (s.handle_near_hit)(self, document, x, y, target))
-                .filter(|handle| reachable(*handle, SPLIT_PANE.type_id)),
-            self.capabilities
-                .dock
-                .and_then(|d| (d.handle_near_hit)(self, document, x, y, target))
-                .filter(|handle| reachable(*handle, DOCK.type_id)),
-            self.capabilities
-                .workspace
-                .and_then(|w| (w.handle_near_hit)(self, document, x, y, target))
-                .filter(|handle| reachable(*handle, WORKSPACE.type_id)),
-        ]
+        self.capabilities.resize_handles.iter().find_map(|ops| {
+            (ops.near_hit)(self, document, x, y, target)
+                .filter(|handle| reachable(*handle, ops.owner_type))
+        })
     }
 
     pub fn route_overlay_pointer(

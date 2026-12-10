@@ -2,7 +2,7 @@
 //! `perspective`, `perspective-origin`, `transform-style`, `backface-visibility`)
 //! parsed directly from `&[ComponentValue]`.
 //!
-//! Fixes over the legacy string parser:
+//! Behaviour this module guarantees:
 //! - Handles nested functions like `translateX(calc(10px + 5px))` cleanly via
 //!   `ComponentValue::Function` trees (never truncates at the first `)`!).
 //! - Implements `scaleZ(z)` properly (previously marked `used_3d` and then fell

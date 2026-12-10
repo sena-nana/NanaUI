@@ -9,11 +9,11 @@ mod events;
 pub(crate) use events::ErasedOn;
 mod frame;
 mod input;
-pub(crate) use input::LINE_SCROLL_EXTENT;
 pub use input::{
     ActiveDragSession, DragSource, HeadlessInput, InputBindError, InputCounters, InputRouteError,
     InputRouteOutcome, RoutedEvent, TextEditAction,
 };
+pub(crate) use input::{DRAG_SLOP, LINE_SCROLL_EXTENT};
 mod hooks;
 mod keyboard;
 mod lifecycle;
@@ -27,8 +27,8 @@ pub(crate) use hooks::{
     A11yBehavior, ActiveDragOps, Capabilities, ChoiceKeyHooks, CurveCapabilities, DockCapabilities,
     FocusBehavior, HostSurfaceCapabilities, ListCapabilities, MenuBarCapabilities, OverlayBehavior,
     PointerOps, PopoverCapabilities, RangeSpanCapabilities, ReorderListCapabilities,
-    RichEditorCapabilities, ScrollbarCapabilities, SplitPaneCapabilities, TableCapabilities,
-    TerminalCapabilities, TreeCapabilities, WorkspaceCapabilities,
+    ResizeHandleOps, RichEditorCapabilities, ScrollbarCapabilities, TableCapabilities,
+    TerminalCapabilities, TreeCapabilities,
 };
 pub use hooks::{NodePointer, NodePointerHooks, NodeWheel, TypeBehavior};
 pub(crate) use lifecycle::{TOOLTIP_ANCHOR_TAG, lifecycle_hooks};
@@ -2913,12 +2913,12 @@ impl AppContext {
     /// Create a low-level retained view node without running a component
     /// projection.
     ///
-    /// This is the compatibility/host primitive for placeholder and
-    /// heterogeneous slot nodes. A [`ComponentView`] passed to this method is
-    /// stored as a plain [`View`]; its `project` and lifecycle hooks are not
-    /// run. Product code should use [`Self::create_component`] so the typed
-    /// component contract remains intact. The method stays public because
-    /// host adapters in other crates still use it while those paths migrate.
+    /// This is the primitive for placeholder and heterogeneous slot nodes. A
+    /// [`ComponentView`] passed to this method is stored as a plain [`View`];
+    /// its `project` and lifecycle hooks are not run. Product code should use
+    /// [`Self::create_component`] so the typed component contract remains
+    /// intact. Components of this crate that own slot nodes call it, and so
+    /// do tests that need a bare node.
     #[doc(hidden)]
     pub fn create_view<V: View>(
         &mut self,

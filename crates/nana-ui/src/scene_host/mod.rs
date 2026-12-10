@@ -99,8 +99,8 @@ const TASK_WORKERS: usize = 4;
 
 /// Run a [`RuntimeProgram`] on the Nana Scene host.
 ///
-/// Startup options set with [`crate::with_startup`] (or
-/// [`crate::run_runtime_with_startup`]) on this thread apply to this host.
+/// Startup options set with [`crate::with_startup`] on this thread apply to
+/// this host.
 pub fn run_runtime_scene<Program: RuntimeProgram>(
     settings: WindowDescriptor,
 ) -> Result<(), HostedRunError> {

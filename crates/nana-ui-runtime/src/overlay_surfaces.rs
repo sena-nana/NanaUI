@@ -2978,12 +2978,12 @@ mod tests {
     }
 
     fn moving_recipe() -> nana_ui_core::DialogRecipe {
-        use nana_ui_core::{DialogMotion, DialogTransition, motion::Easing};
+        use nana_ui_core::{DialogMotion, RecipeTransition, motion::Easing};
         nana_ui_core::DialogRecipe {
             motion: DialogMotion {
-                scrim: DialogTransition::new(160, Easing::Linear),
-                card_fade: DialogTransition::new(120, Easing::Linear),
-                card_move: DialogTransition::new(200, Easing::Linear),
+                scrim: RecipeTransition::new(160, Easing::Linear),
+                card_fade: RecipeTransition::new(120, Easing::Linear),
+                card_move: RecipeTransition::new(200, Easing::Linear),
                 enter_offset_y: -8.0,
                 enter_scale: 0.98,
             },
@@ -3186,7 +3186,7 @@ mod tests {
         use std::time::Duration;
         let mut cx = AppContext::new();
         let mut recipe = moving_recipe();
-        recipe.motion.card_move = nana_ui_core::DialogTransition::new(80, crate::Easing::Linear);
+        recipe.motion.card_move = nana_ui_core::RecipeTransition::new(80, crate::Easing::Linear);
         cx.set_theme_definition(&nana_ui_core::ThemeDefinition::NANA_DARK.with_dialog(recipe))
             .unwrap();
         let (host, dialog, _) = hosted_dialog(&mut cx, DocumentId::new(1).unwrap());

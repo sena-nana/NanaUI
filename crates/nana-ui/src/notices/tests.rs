@@ -220,14 +220,14 @@ fn a_task_updates_and_settles_in_place_even_after_it_moved() {
 /// from the theme's change scale; its bar moving does not.
 #[test]
 fn new_words_in_place_spring_the_toast_but_a_moving_bar_does_not() {
-    use nana_ui_core::{DialogTransition, Easing, ThemeDefinition, ToastMotion, ToastRecipe};
+    use nana_ui_core::{Easing, RecipeTransition, ThemeDefinition, ToastMotion, ToastRecipe};
     use nana_ui_runtime::{AnimatableProperty, MotionValue};
 
     let mut center = center();
     let mut main = Window::new(MAIN);
     let springy = ThemeDefinition::NANA_DARK.with_toast(ToastRecipe {
         motion: ToastMotion {
-            change: DialogTransition::new(200, Easing::EaseOutCubic),
+            change: RecipeTransition::new(200, Easing::EaseOutCubic),
             change_scale: 0.9,
             ..ToastMotion::DEFAULT
         },

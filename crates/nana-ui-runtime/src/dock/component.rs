@@ -27,13 +27,6 @@ const HANDLE_INDICATOR: f32 = nana_ui_core::space::XXS;
 const TITLE_PADDING_X: f32 = nana_ui_core::space::SM;
 const TAB_OVERLAY_THICKNESS: f32 = nana_ui_core::space::XS;
 
-pub(super) fn point_near_box(bounds: LayoutBox, x: f32, y: f32, slop: f32) -> bool {
-    x >= bounds.x - slop
-        && y >= bounds.y - slop
-        && x <= bounds.x + bounds.width + slop
-        && y <= bounds.y + bounds.height + slop
-}
-
 pub(super) fn chrome_has_handle(chrome: &DockChrome, handle: StableNodeId) -> bool {
     match chrome {
         DockChrome::Split {
@@ -591,7 +584,10 @@ impl ComponentView for Dock {
     const TYPE_ID: Option<&'static str> = Some(crate::component_descriptors::DOCK.type_id);
 
     const BEHAVIOR: crate::TypeBehavior<Self> = crate::TypeBehavior {
-        capabilities: Some(|caps| caps.dock = Some(&DOCK_CAPABILITIES)),
+        capabilities: Some(|caps| {
+            caps.dock = Some(&DOCK_CAPABILITIES);
+            caps.add_resize_handles(&super::assemble::DOCK_HANDLES);
+        }),
         slot_assembler: Some(crate::AppContext::assemble_dock_panels),
         slot_projector: Some(Self::project_with_slots),
         ..crate::TypeBehavior::NONE

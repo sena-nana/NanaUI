@@ -641,8 +641,15 @@ impl ComponentView for XYPad {
     const TYPE_ID: Option<&'static str> = Some(crate::component_descriptors::X_Y_PAD.type_id);
 
     const BEHAVIOR: crate::TypeBehavior<Self> = crate::TypeBehavior {
-        capabilities: Some(|caps| {
-            caps.adjust_xy_pad = Some(AppContext::adjust_focused_xy_pad);
+        key: Some(|cx, document, _, key| {
+            let adjustment = match key {
+                "ArrowLeft" => XYPadAdjustment::Left,
+                "ArrowRight" => XYPadAdjustment::Right,
+                "ArrowUp" => XYPadAdjustment::Up,
+                "ArrowDown" => XYPadAdjustment::Down,
+                _ => return Ok(false),
+            };
+            cx.adjust_focused_xy_pad(document, adjustment)
         }),
         pointer_ops: Some(&XY_PAD_POINTER_OPS),
         ..crate::TypeBehavior::NONE

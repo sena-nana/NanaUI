@@ -668,7 +668,7 @@ let _ = cx.window().set_content_zoom(zoom);
 
 `WindowHandle::set_mouse_passthrough_mode` 对应 `MousePassthroughMode::{Off, Passthrough, Forward}`。每次命中测试变化都回报 `MousePassthroughChanged { id, enabled, result }`（`enabled` 为当前 OS 穿透是否开启。未知窗口也回报失败）。应用收到成功确认后才显示锁定状态。并保留另一窗口的解除穿透入口。异形窗 / per-pixel alpha 视觉外形裁剪走 `WindowVisualShape`（阴影同步）而非原生输入区域。
 
-`RuntimeProgram::window_material_mode_for(id)` 与 `appearance_backdrop_opacity_for(id)` 默认调用现有全局方法。允许主窗和透明工具窗分别配置。宿主在创建、外观变化、Surface 恢复时都按目标窗口调用。背景透明不改变前景文字的不透明度。纯透明窗口的内容背景由应用 Runtime 节点绘制。
+`RuntimeProgram::window_material_mode_for(id)`、`window_background_for(id)` 与 `appearance_backdrop_opacity_for(id)` 是窗口材质、清屏色和背景不透明度的唯一入口，没有不带窗口的全局版本；默认是 `Solid`、主题背景色和默认不透明度。主窗和透明工具窗可以分别配置。宿主在创建、外观变化、Surface 恢复时都按目标窗口调用。背景透明不改变前景文字的不透明度。纯透明窗口的内容背景由应用 Runtime 节点绘制。
 
 `WindowDescriptor::constrain_to_work_area = true` 用于完整恢复工具窗：部分出屏的位置也会校正。尺寸超出屏幕时会缩小。Windows 使用扣除任务栏的原生工作区。其他平台当前回退显示器边界。默认 `false` 保留原有“与任意屏幕有交集即保留位置”的行为。
 

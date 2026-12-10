@@ -28,10 +28,11 @@ use std::sync::Arc;
 
 use crate::{Attr, AttrName, AttrValue, Element, Node};
 use nana_ui_core::{
-    AnimationDirection, AnimationFillMode, AnimationIteration, AnimationPlayState, ColorFilter,
-    Easing, FontFaceRule, HotSheetAxis, HotSheetQuery, HotStylePatch, HotStyleRule, HotStyleSheet,
-    LengthSpec, MediaCondition, MediaQuery, MediaQueryList, MediaType, MotionCurve, PaintColor,
-    PaintTransform, ScrollbarSkin, StepJump, StyleOp,
+    AnimatableProperty, AnimationDirection, AnimationFillMode, AnimationIteration,
+    AnimationPlayState, ColorFilter, Easing, FontFaceRule, HotSheetAxis, HotSheetQuery,
+    HotStylePatch, HotStyleRule, HotStyleSheet, LengthSpec, MediaCondition, MediaQuery,
+    MediaQueryList, MediaType, MotionCurve, MotionValueKind, PaintColor, PaintTransform,
+    ScrollbarSkin, StepJump, StyleOp, motion::is_font_variation_settings,
 };
 use nana_ui_css::{
     CascadeKey, Combinator, CompileContext, CompiledAnimation, CompiledTransition, ComplexSelector,
@@ -165,7 +166,7 @@ struct Rule {
 
 #[derive(Clone, Debug)]
 struct TransitionItem {
-    property: &'static str,
+    property: AnimatableProperty,
     duration_ms: f32,
     delay_ms: f32,
     easing: Easing,
@@ -194,10 +195,22 @@ struct CompiledKfStop {
     easing: Option<Easing>,
 }
 
+impl CompiledKfValue {
+    fn kind(&self) -> MotionValueKind {
+        match self {
+            Self::Scalar(_) => MotionValueKind::Scalar,
+            Self::Color(_) => MotionValueKind::Color,
+            Self::Transform(_) => MotionValueKind::Transform,
+            Self::Filter(_) => MotionValueKind::Filter,
+        }
+    }
+}
+
+/// One property of one `@keyframes` rule, as an `animation` plays it.
 #[derive(Clone)]
-struct CompiledAnimItem {
+struct CompiledAnimTrack {
     name: String,
-    property: &'static str,
+    property: AnimatableProperty,
     stops: Vec<CompiledKfStop>,
     duration_ms: f32,
     delay_ms: f32,
@@ -206,6 +219,53 @@ struct CompiledAnimItem {
     direction: AnimationDirection,
     fill_mode: AnimationFillMode,
     play_state: AnimationPlayState,
+}
+
+/// What one entry of a rule's `animation` does to the animations the rules
+/// before it gave the element.
+#[derive(Clone)]
+enum CompiledAnimItem {
+    /// `animation-play-state` on its own: pause or resume them.
+    PlayState(AnimationPlayState),
+    /// `animation: none`: drop them.
+    Clear,
+    /// Play one track.
+    Track(CompiledAnimTrack),
+}
+
+impl CompiledAnimItem {
+    fn stops(&self) -> &[CompiledKfStop] {
+        match self {
+            Self::Track(track) => &track.stops,
+            Self::PlayState(_) | Self::Clear => &[],
+        }
+    }
+
+    /// The `KeyframeAnimation` the runtime reads this from. It has no entry
+    /// kind of its own: `StyleSite::animations_for` takes an empty `name` as
+    /// a play state for the animations so far and `"none"` as clearing them,
+    /// and reads nothing else of either. This is the only place that knows.
+    fn wire(&self) -> std::borrow::Cow<'_, CompiledAnimTrack> {
+        let marker = |name: &str, play_state| {
+            std::borrow::Cow::Owned(CompiledAnimTrack {
+                name: name.into(),
+                property: AnimatableProperty::Opacity,
+                stops: Vec::new(),
+                duration_ms: 0.0,
+                delay_ms: 0.0,
+                curve: MotionCurve::Easing(Easing::Linear),
+                iterations: AnimationIteration::ONCE,
+                direction: AnimationDirection::Normal,
+                fill_mode: AnimationFillMode::None,
+                play_state,
+            })
+        };
+        match self {
+            Self::Track(track) => std::borrow::Cow::Borrowed(track),
+            Self::PlayState(play_state) => marker("", *play_state),
+            Self::Clear => marker("none", AnimationPlayState::Running),
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -640,31 +700,47 @@ fn compile_inline_dual(
 // Motion & Keyframes
 // ============================================================================
 
-fn animatable(property: &str) -> &'static [&'static str] {
-    match property.trim().to_ascii_lowercase().as_str() {
-        "all" => &[
-            "Opacity",
-            "Transform",
-            "Width",
-            "Height",
-            "Background",
-            "Color",
-        ],
-        "opacity" => &["Opacity"],
-        "transform" => &["Transform"],
-        "width" => &["Width"],
-        "height" => &["Height"],
-        "background" | "background-color" => &["Background"],
-        "color" => &["Color"],
-        "filter" => &["Filter"],
-        _ => &[],
+/// The CSS names a stylesheet can animate, for diagnostics.
+fn stylesheet_track_names() -> String {
+    AnimatableProperty::STYLESHEET_TRACKS
+        .map(AnimatableProperty::css_name)
+        .join(", ")
+}
+
+/// The tracks `transition: <name>` asks for, or why it has none. Names and
+/// what a compiled track can carry are `AnimatableProperty`'s to say.
+fn transition_properties(name: &str) -> Result<Vec<AnimatableProperty>, String> {
+    let name = name.trim();
+    if name.eq_ignore_ascii_case("all") {
+        return Ok(AnimatableProperty::STYLESHEET_TRACKS.to_vec());
+    }
+    if is_font_variation_settings(name) {
+        return Err(
+            "a font axis is a track of its own, which a stylesheet transition cannot name".into(),
+        );
+    }
+    match AnimatableProperty::from_css_name(name) {
+        Some(property) if property.stylesheet_track_value().is_some() => Ok(vec![property]),
+        Some(property) => Err(format!("a stylesheet transition cannot carry `{property}`")),
+        None => Err("it is not an animatable property".into()),
     }
 }
 
-fn easing_from_curve(curve: MotionCurve) -> Easing {
+/// A timing function as CSS writes it, for diagnostics.
+fn curve_label(curve: MotionCurve) -> String {
     match curve {
-        MotionCurve::Easing(e) => e,
-        _ => Easing::Linear,
+        MotionCurve::Easing(_) => "an easing curve".into(),
+        MotionCurve::Steps { count, jump } => {
+            let jump = match jump {
+                StepJump::Start => "jump-start",
+                StepJump::End => "jump-end",
+                StepJump::None => "jump-none",
+                StepJump::Both => "jump-both",
+            };
+            format!("steps({count}, {jump})")
+        }
+        MotionCurve::Spring(_) => "a spring".into(),
+        MotionCurve::Decay(_) => "a decay".into(),
     }
 }
 
@@ -675,22 +751,39 @@ fn transition_items_from_compiled(
 ) -> Vec<TransitionItem> {
     let mut items = Vec::new();
     for tr in compiled {
-        let variants = animatable(&tr.property);
-        if variants.is_empty() {
-            warnings.push(StyleWarning::sheet_warning(
-                span.clone(),
-                format!(
-                    "`transition: {}` is not animated: only opacity, transform, filter, \
-                     width, height, background and color are",
-                    tr.property
-                ),
-            ));
-            continue;
-        }
-        let easing = easing_from_curve(tr.curve);
-        for &variant in variants {
+        let properties = match transition_properties(&tr.property) {
+            Ok(properties) => properties,
+            Err(reason) => {
+                warnings.push(StyleWarning::sheet_warning(
+                    span.clone(),
+                    format!(
+                        "`transition: {}` is not animated: {reason}; a stylesheet animates {}",
+                        tr.property,
+                        stylesheet_track_names()
+                    ),
+                ));
+                continue;
+            }
+        };
+        // The runtime's `Implicit` plays an easing curve and nothing else.
+        let easing = match tr.curve {
+            MotionCurve::Easing(easing) => easing,
+            other => {
+                warnings.push(StyleWarning::sheet_warning(
+                    span.clone(),
+                    format!(
+                        "`transition: {}` plays as `linear`: a transition takes an easing \
+                         curve, not {}",
+                        tr.property,
+                        curve_label(other)
+                    ),
+                ));
+                Easing::Linear
+            }
+        };
+        for property in properties {
             items.push(TransitionItem {
-                property: variant,
+                property,
                 duration_ms: tr.duration_ms,
                 delay_ms: tr.delay_ms,
                 easing,
@@ -700,54 +793,87 @@ fn transition_items_from_compiled(
     items
 }
 
-type CompiledKeyframesMap = BTreeMap<String, BTreeMap<&'static str, Vec<CompiledKfStop>>>;
+type KeyframeTracks = BTreeMap<AnimatableProperty, Vec<CompiledKfStop>>;
+type CompiledKeyframesMap = BTreeMap<String, KeyframeTracks>;
 
-fn extract_keyframe_props(ops: &[StyleOp]) -> Vec<(&'static str, CompiledKfValue)> {
-    let mut values: BTreeMap<&'static str, CompiledKfValue> = BTreeMap::new();
+/// The value each animatable property has after `ops`. A value its track
+/// cannot carry (`AnimatableProperty::stylesheet_track_value`) is left out:
+/// a length that is not pixels, a 3D transform, one side of `padding`.
+fn extract_keyframe_props(ops: &[StyleOp]) -> Vec<(AnimatableProperty, CompiledKfValue)> {
+    use AnimatableProperty as P;
+    let mut values: BTreeMap<AnimatableProperty, CompiledKfValue> = BTreeMap::new();
     let mut has_3d_or_unsupported = false;
     for op in ops {
         match op {
             StyleOp::Transform3d(Some(_)) | StyleOp::UnsupportedTransform(Some(_)) => {
                 has_3d_or_unsupported = true;
-                values.remove("Transform");
+                values.remove(&P::Transform);
             }
             StyleOp::Opacity(Some(v)) => {
-                values.insert("Opacity", CompiledKfValue::Scalar(*v));
+                values.insert(P::Opacity, CompiledKfValue::Scalar(*v));
             }
             StyleOp::Transform(t) if !has_3d_or_unsupported => {
                 values.insert(
-                    "Transform",
+                    P::Transform,
                     CompiledKfValue::Transform(t.unwrap_or_default()),
                 );
             }
             StyleOp::Background(bg) => {
                 values.insert(
-                    "Background",
+                    P::Background,
                     CompiledKfValue::Color(bg.unwrap_or(PaintColor::srgb([0.0, 0.0, 0.0, 0.0]))),
                 );
             }
             StyleOp::Color(Some(c)) => {
-                values.insert("Color", CompiledKfValue::Color(*c));
+                values.insert(P::Color, CompiledKfValue::Color(*c));
             }
             StyleOp::Filter(f) => {
-                values.insert("Filter", CompiledKfValue::Filter(f.unwrap_or_default()));
+                values.insert(P::Filter, CompiledKfValue::Filter(f.unwrap_or_default()));
             }
             StyleOp::Width(Some(LengthSpec::Px(px))) => {
-                values.insert("Width", CompiledKfValue::Scalar(*px));
+                values.insert(P::Width, CompiledKfValue::Scalar(*px));
             }
             StyleOp::Height(Some(LengthSpec::Px(px))) => {
-                values.insert("Height", CompiledKfValue::Scalar(*px));
+                values.insert(P::Height, CompiledKfValue::Scalar(*px));
             }
             StyleOp::Padding(Some(LengthSpec::Px(px))) => {
-                values.insert("Padding", CompiledKfValue::Scalar(*px));
+                values.insert(P::Padding, CompiledKfValue::Scalar(*px));
             }
             StyleOp::Margin(Some(LengthSpec::Px(px))) => {
-                values.insert("Margin", CompiledKfValue::Scalar(*px));
+                values.insert(P::Margin, CompiledKfValue::Scalar(*px));
             }
             _ => {}
         }
     }
+    values.retain(|property, value| property.stylesheet_track_value() == Some(value.kind()));
     values.into_iter().collect()
+}
+
+/// Why a keyframe declaration that compiled gives its animation nothing.
+fn keyframe_drop_reason(name: &str) -> String {
+    use AnimatableProperty as P;
+    if is_font_variation_settings(name) {
+        return "a font axis is a track of its own, which `@keyframes` does not compile".into();
+    }
+    match AnimatableProperty::from_css_name(name) {
+        Some(property) if property.stylesheet_track_value().is_some() => {
+            let carries = match property {
+                P::Width | P::Height => "a `px` length",
+                P::Padding | P::Margin => "one `px` length for all four sides",
+                P::Transform => "a 2D transform",
+                _ => "a value known when the sheet compiles",
+            };
+            format!("a `{property}` track carries {carries}")
+        }
+        Some(property) => format!(
+            "a stylesheet track cannot carry `{property}`; it animates {}",
+            stylesheet_track_names()
+        ),
+        None => format!(
+            "it is not an animatable property; a stylesheet animates {}",
+            stylesheet_track_names()
+        ),
+    }
 }
 
 fn compile_keyframes_map(
@@ -767,7 +893,10 @@ fn compile_keyframes_map(
                 entry.1.extend(block.declarations.iter());
             }
         }
-        let mut tracks: BTreeMap<&'static str, Vec<CompiledKfStop>> = BTreeMap::new();
+        let mut tracks = KeyframeTracks::new();
+        // A block with several selectors (`from, to { .. }`) lists its
+        // declarations once per stop; each is reported once.
+        let mut reported: BTreeSet<(usize, usize)> = BTreeSet::new();
         for (offset, entries) in by_offset.into_values() {
             let mut stop_easing = None;
             let mut decls = Vec::new();
@@ -776,8 +905,28 @@ fn compile_keyframes_map(
                     continue;
                 }
                 if decl.name.eq_ignore_ascii_case("animation-timing-function") {
-                    if let Some(MotionCurve::Easing(e)) = parse_timing_function(&decl.value) {
-                        stop_easing = Some(e);
+                    // The runtime's `CompiledKeyframe` eases a segment with
+                    // an easing curve and nothing else.
+                    let ignored = match parse_timing_function(&decl.value) {
+                        Some(MotionCurve::Easing(e)) => {
+                            stop_easing = Some(e);
+                            continue;
+                        }
+                        Some(other) => format!(
+                            "a keyframe takes an easing curve, not {}",
+                            curve_label(other)
+                        ),
+                        None => "it is not a timing function".into(),
+                    };
+                    if reported.insert((decl.span.start, decl.span.end)) {
+                        diags.push(CssDiag::warning(
+                            decl.span,
+                            DiagCode::InvalidValue,
+                            format!(
+                                "`animation-timing-function` in `@keyframes {name}` is \
+                                 ignored: {ignored}"
+                            ),
+                        ));
                     }
                     continue;
                 }
@@ -787,6 +936,31 @@ fn compile_keyframes_map(
                 continue;
             }
             let (ops, _, _) = compile_decls_dual(&decls, vars_light, vars_dark, None, diags);
+            for decl in &decls {
+                // On its own, so that one declaration's value is not credited
+                // to another. What does not compile is already reported.
+                let (alone, _, _) = compile_decls_dual(
+                    std::slice::from_ref(decl),
+                    vars_light,
+                    vars_dark,
+                    None,
+                    &mut Vec::new(),
+                );
+                if !alone.is_empty()
+                    && extract_keyframe_props(&alone).is_empty()
+                    && reported.insert((decl.span.start, decl.span.end))
+                {
+                    diags.push(CssDiag::warning(
+                        decl.span,
+                        DiagCode::InvalidValue,
+                        format!(
+                            "`{}` in `@keyframes {name}` is not animated: {}",
+                            decl.name,
+                            keyframe_drop_reason(&decl.name)
+                        ),
+                    ));
+                }
+            }
             for (property, value) in extract_keyframe_props(&ops) {
                 tracks.entry(property).or_default().push(CompiledKfStop {
                     offset,
@@ -810,33 +984,11 @@ fn animation_items_from_compiled(
     for anim in compiled {
         if anim.name.is_empty() {
             // Standalone `animation-play-state: paused|running`.
-            out.push(CompiledAnimItem {
-                name: String::new(),
-                property: "Opacity",
-                stops: Vec::new(),
-                duration_ms: 0.0,
-                delay_ms: 0.0,
-                curve: MotionCurve::Easing(Easing::Linear),
-                iterations: AnimationIteration::ONCE,
-                direction: AnimationDirection::Normal,
-                fill_mode: AnimationFillMode::None,
-                play_state: anim.play_state,
-            });
+            out.push(CompiledAnimItem::PlayState(anim.play_state));
             continue;
         }
         if anim.name.eq_ignore_ascii_case("none") {
-            out.push(CompiledAnimItem {
-                name: "none".into(),
-                property: "Opacity",
-                stops: Vec::new(),
-                duration_ms: 0.0,
-                delay_ms: 0.0,
-                curve: MotionCurve::Easing(Easing::Linear),
-                iterations: AnimationIteration::ONCE,
-                direction: AnimationDirection::Normal,
-                fill_mode: AnimationFillMode::None,
-                play_state: AnimationPlayState::Running,
-            });
+            out.push(CompiledAnimItem::Clear);
             continue;
         }
         let Some(tracks) = compiled_kf.get(&anim.name) else {
@@ -856,8 +1008,23 @@ fn animation_items_from_compiled(
             ));
             continue;
         }
-        for (&property, stops) in tracks {
-            out.push(CompiledAnimItem {
+        if anim.curve.is_physics() {
+            warnings.push(StyleWarning::sheet_warning(
+                span.clone(),
+                format!(
+                    "`animation: {}` plays as `ease-out-cubic`: an animation takes an easing \
+                     curve or steps, not {}",
+                    anim.name,
+                    curve_label(anim.curve)
+                ),
+            ));
+        }
+        // By variant name: the order a rule's tracks, and so its keyframe
+        // statics, are emitted in.
+        let mut ordered: Vec<_> = tracks.iter().collect();
+        ordered.sort_by_key(|(property, _)| property.variant_name());
+        for (&property, stops) in ordered {
+            out.push(CompiledAnimItem::Track(CompiledAnimTrack {
                 name: anim.name.clone(),
                 property,
                 stops: stops.clone(),
@@ -868,7 +1035,7 @@ fn animation_items_from_compiled(
                 direction: anim.direction,
                 fill_mode: anim.fill_mode,
                 play_state: anim.play_state,
-            });
+            }));
         }
     }
     out
@@ -1601,16 +1768,16 @@ impl Sheet {
             let pseudo = rule.pseudo;
             let mut anim_entries = Vec::with_capacity(rule.items.len());
             for anim in &rule.items {
-                let stops_static = if anim.stops.is_empty() {
+                let stops_static = if anim.stops().is_empty() {
                     quote!(&[])
                 } else {
                     let kf_ident = format_ident!("{name}_KF_{kf_counter}");
                     kf_counter += 1;
                     let stop_tokens = anim
-                        .stops
+                        .stops()
                         .iter()
                         .map(|stop| keyframe_stop_tokens(stop, runtime));
-                    let stop_len = anim.stops.len();
+                    let stop_len = anim.stops().len();
                     items.push(quote! {
                         static #kf_ident: [#runtime::view::CompiledKeyframe; #stop_len] =
                             [#(#stop_tokens),*];
@@ -1705,9 +1872,20 @@ fn query_tokens(query: &ContainerQuery, runtime: &TokenStream) -> TokenStream {
     quote!(#runtime::view::SheetQuery::new(#name, #axis, &[#(#intervals),*]))
 }
 
+/// `AnimatableProperty::<variant>` as the generated code names it.
+fn property_tokens(property: AnimatableProperty, runtime: &TokenStream) -> TokenStream {
+    let variant = format_ident!("{}", property.variant_name());
+    match property {
+        AnimatableProperty::FontAxis(tag) => {
+            quote!(#runtime::AnimatableProperty::#variant([#(#tag),*]))
+        }
+        _ => quote!(#runtime::AnimatableProperty::#variant),
+    }
+}
+
 fn animate_tokens(items: &[TransitionItem], runtime: &TokenStream) -> TokenStream {
     let items = items.iter().map(|item| {
-        let property = format_ident!("{}", item.property);
+        let property = property_tokens(item.property, runtime);
         let easing = easing_tokens(item.easing, runtime);
         let nanos = (f64::from(item.duration_ms.max(0.0)) * 1_000_000.0).round() as u64;
         let delay_nanos = (f64::from(item.delay_ms.max(0.0)) * 1_000_000.0).round() as u64;
@@ -1718,7 +1896,7 @@ fn animate_tokens(items: &[TransitionItem], runtime: &TokenStream) -> TokenStrea
         };
         quote! {
             #runtime::view::Implicit::new(
-                #runtime::AnimatableProperty::#property,
+                #property,
                 ::std::time::Duration::from_nanos(#nanos),
             )
             #delay
@@ -1803,7 +1981,9 @@ fn motion_curve_tokens(curve: MotionCurve, runtime: &TokenStream) -> TokenStream
             };
             quote!(#runtime::view::__patch::MotionCurve::Steps { count: #count, jump: #jump })
         }
-        _ => {
+        // No stylesheet writes one; `animation_items_from_compiled` reports
+        // it if one arrives.
+        MotionCurve::Spring(_) | MotionCurve::Decay(_) => {
             let easing = easing_tokens(Easing::EaseOutCubic, runtime);
             quote!(#runtime::view::__patch::MotionCurve::Easing(#easing))
         }
@@ -1815,8 +1995,9 @@ fn animation_item_tokens(
     stops: TokenStream,
     runtime: &TokenStream,
 ) -> TokenStream {
+    let anim = anim.wire();
     let name = &anim.name;
-    let property = format_ident!("{}", anim.property);
+    let property = property_tokens(anim.property, runtime);
     let duration_ms = anim.duration_ms;
     let delay_ms = anim.delay_ms;
     let curve = motion_curve_tokens(anim.curve, runtime);
@@ -1853,7 +2034,7 @@ fn animation_item_tokens(
     quote! {
         #runtime::view::KeyframeAnimation {
             name: #name,
-            property: #runtime::AnimatableProperty::#property,
+            property: #property,
             keyframes: #stops,
             duration_ms: #duration_ms,
             delay_ms: #delay_ms,
@@ -2907,7 +3088,7 @@ fn hot_style_shape(sheet: &Sheet, runtime: &TokenStream) -> TokenStream {
         let pseudo = rule.pseudo;
         let entries = rule.items.iter().map(|anim| {
             let stops = anim
-                .stops
+                .stops()
                 .iter()
                 .map(|stop| keyframe_stop_tokens(stop, runtime));
             let item = animation_item_tokens(anim, quote!(&[#(#stops),*]), runtime);
@@ -3161,7 +3342,7 @@ pub fn compile_inline(declarations: &str, runtime: &TokenStream) -> CompiledInli
 
 /// Emit a test verification function that exercises every single `StyleOp`
 /// variant emitted by `nana_ui_css::emit_style_op_rust` against
-/// `#runtime::view::__patch`, guaranteeing at compile time that all 242
+/// `#runtime::view::__patch`, guaranteeing at compile time that all
 /// emitted setters and type paths resolve and match `StyleOp::apply`.
 #[doc(hidden)]
 pub fn emit_all_style_ops_verification_fn(runtime: &TokenStream) -> TokenStream {
@@ -3173,10 +3354,10 @@ pub fn emit_all_style_ops_verification_fn(runtime: &TokenStream) -> TokenStream 
     }
     let stmts: TokenStream = stmts_str
         .parse()
-        .expect("all 242 emitted StyleOp statements parse as Rust tokens");
+        .expect("all emitted StyleOp statements parse as Rust tokens");
     let count = samples.len();
     quote! {
-        fn __apply_all_242_style_ops(__nana_layout: &mut #runtime::LayoutStyle) -> usize {
+        fn __apply_all_style_ops(__nana_layout: &mut #runtime::LayoutStyle) -> usize {
             #[allow(unused_imports)]
             use #runtime::view::__patch as __nana_patch;
             #stmts
@@ -3464,5 +3645,165 @@ mod tests {
             "Card",
         );
         assert_ne!(b.style_shape.to_string(), c.style_shape.to_string());
+    }
+
+    fn messages(warnings: &[StyleWarning]) -> Vec<&str> {
+        warnings.iter().map(|w| w.message.as_str()).collect()
+    }
+
+    /// Every property core says a stylesheet track carries is a transition
+    /// under its own CSS name, and `all` is exactly those.
+    #[test]
+    fn transitions_name_the_properties_core_says_a_track_carries() {
+        for property in AnimatableProperty::STYLESHEET_TRACKS {
+            let css = format!(".a {{ transition: {} 100ms linear; }}", property.css_name());
+            let sheet = parse(&css);
+            assert!(sheet.warnings.is_empty(), "{:?}", sheet.warnings);
+            let items = &sheet.transitions[0].items;
+            assert_eq!(items.len(), 1, "{property}");
+            assert_eq!(items[0].property, property);
+        }
+
+        let sheet = parse(".a { transition: all 100ms; }");
+        assert!(sheet.warnings.is_empty(), "{:?}", sheet.warnings);
+        let all: Vec<_> = sheet.transitions[0]
+            .items
+            .iter()
+            .map(|item| item.property)
+            .collect();
+        assert_eq!(all, AnimatableProperty::STYLESHEET_TRACKS);
+
+        let tokens = animate_tokens(&sheet.transitions[0].items[..2], &quote!(x)).to_string();
+        assert!(
+            tokens.contains("x :: AnimatableProperty :: Transform")
+                && tokens.contains("x :: AnimatableProperty :: Opacity"),
+            "{tokens}"
+        );
+        assert_eq!(
+            property_tokens(AnimatableProperty::FontAxis(*b"wght"), &quote!(x)).to_string(),
+            quote!(x::AnimatableProperty::FontAxis([
+                119u8, 103u8, 104u8, 116u8
+            ]))
+            .to_string()
+        );
+    }
+
+    /// A name with no compiled track is reported, whether core knows the
+    /// property or not, and emits nothing.
+    #[test]
+    fn transitions_without_a_compiled_track_are_reported() {
+        for name in [
+            "clip-path",
+            "box-shadow",
+            "font-size",
+            "display",
+            "font-variation-settings",
+            "border-radius",
+        ] {
+            let sheet = parse(&format!(".a {{ transition: {name} 100ms; }}"));
+            assert!(sheet.transitions.is_empty(), "{name}");
+            let messages = messages(&sheet.warnings);
+            assert_eq!(messages.len(), 1, "{name}: {messages:?}");
+            assert!(
+                messages[0].starts_with(&format!("`transition: {name}` is not animated")),
+                "{messages:?}"
+            );
+        }
+    }
+
+    /// `Implicit` has an easing and no steps: the transition still plays,
+    /// linearly, and says so.
+    #[test]
+    fn a_stepped_transition_is_reported_and_plays_linear() {
+        let sheet = parse(".a { transition: opacity 100ms steps(3, jump-start); }");
+        assert_eq!(sheet.transitions[0].items[0].easing, Easing::Linear);
+        let messages = messages(&sheet.warnings);
+        assert_eq!(messages.len(), 1, "{messages:?}");
+        assert!(
+            messages[0].contains("plays as `linear`")
+                && messages[0].contains("steps(3, jump-start)"),
+            "{messages:?}"
+        );
+
+        let eased = parse(".a { transition: opacity 100ms ease-in; }");
+        assert!(eased.warnings.is_empty(), "{:?}", eased.warnings);
+    }
+
+    /// A keyframe declaration that gives the animation nothing is reported
+    /// once; the ones that make tracks are not.
+    #[test]
+    fn keyframe_declarations_that_make_no_track_are_reported() {
+        let css = "\
+            @keyframes k {\n\
+                from, 50% { opacity: 0; width: 10px; padding: 2px; border-radius: 4px; }\n\
+                to { opacity: 1; width: 50%; padding-left: 4px; transform: translateX(4px);\n\
+                     animation-timing-function: steps(2); }\n\
+            }\n\
+            .a { animation: k 200ms steps(4) infinite; }";
+        let sheet = parse(css);
+        assert!(sheet.errors.is_empty(), "{:?}", sheet.errors);
+        let messages = messages(&sheet.warnings);
+        let about = |needle: &str| messages.iter().filter(|m| m.contains(needle)).count();
+        assert_eq!(
+            about("`border-radius` in `@keyframes k`"),
+            1,
+            "{messages:?}"
+        );
+        assert_eq!(about("`width` in `@keyframes k`"), 1, "{messages:?}");
+        assert_eq!(about("`padding-left` in `@keyframes k`"), 1, "{messages:?}");
+        assert_eq!(
+            about("`animation-timing-function` in `@keyframes k` is ignored"),
+            1,
+            "{messages:?}"
+        );
+        assert_eq!(messages.len(), 4, "{messages:?}");
+
+        let tracks: Vec<_> = sheet.animations[0]
+            .items
+            .iter()
+            .map(|item| match item {
+                CompiledAnimItem::Track(track) => (track.property, track.stops.len()),
+                _ => panic!("a track"),
+            })
+            .collect();
+        assert_eq!(
+            tracks,
+            [
+                (AnimatableProperty::Opacity, 3),
+                (AnimatableProperty::Padding, 2),
+                (AnimatableProperty::Transform, 1),
+                (AnimatableProperty::Width, 2),
+            ]
+        );
+    }
+
+    /// `animation: none` and a lone `animation-play-state` are entries of
+    /// their own here, and reach the runtime as the names it reads.
+    #[test]
+    fn clearing_and_pausing_are_their_own_animation_items() {
+        let css = "\
+            @keyframes k { from { opacity: 0; } to { opacity: 1; } }\n\
+            .a { animation: k 200ms; }\n\
+            .a.off { animation: none; }\n\
+            .a.held { animation-play-state: paused; }";
+        let sheet = parse(css);
+        assert!(sheet.warnings.is_empty(), "{:?}", sheet.warnings);
+        let item = |index: usize| &sheet.animations[index].items[0];
+        assert!(matches!(item(0), CompiledAnimItem::Track(_)));
+        assert!(matches!(item(1), CompiledAnimItem::Clear));
+        assert!(matches!(
+            item(2),
+            CompiledAnimItem::PlayState(AnimationPlayState::Paused)
+        ));
+
+        let wire =
+            |index: usize| animation_item_tokens(item(index), quote!(&[]), &quote!(x)).to_string();
+        assert!(wire(1).contains("name : \"none\""), "{}", wire(1));
+        assert!(wire(2).contains("name : \"\""), "{}", wire(2));
+        assert!(
+            wire(2).contains("AnimationPlayState :: Paused"),
+            "{}",
+            wire(2)
+        );
     }
 }

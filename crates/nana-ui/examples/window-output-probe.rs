@@ -363,7 +363,7 @@ impl RuntimeProgram for Probe {
         RuntimeProgramUpdate::default()
     }
 
-    fn window_material_mode(&self) -> MaterialEffect {
+    fn window_material_mode_for(&self, _: WindowId) -> MaterialEffect {
         MaterialEffect::Transparent
     }
 

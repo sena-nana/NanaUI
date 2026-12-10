@@ -12,37 +12,19 @@ use crate::motion::Easing;
 use crate::scrollbar::{ScrollbarSkin, ScrollbarVisibility};
 use crate::style_model::{SemanticColor, SemanticColorMix, SemanticColorRole, StyleModelRef};
 
+use super::RecipeTransition;
 use serde::{Deserialize, Serialize};
-
-/// One scrollbar transition: how long, along which curve. CSS
-/// `transition: <property> <duration> <timing-function>`.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct ScrollbarTransition {
-    pub millis: u16,
-    pub easing: Easing,
-}
-
-impl ScrollbarTransition {
-    pub const fn new(millis: u16, easing: Easing) -> Self {
-        Self { millis, easing }
-    }
-
-    pub const fn duration(self) -> std::time::Duration {
-        std::time::Duration::from_millis(self.millis as u64)
-    }
-}
 
 /// How a bar comes, goes and grows. With reduced motion on none of it
 /// plays: the bar shows, hides and changes thickness at once.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ScrollbarMotion {
-    pub fade_in: ScrollbarTransition,
-    pub fade_out: ScrollbarTransition,
+    pub fade_in: RecipeTransition,
+    pub fade_out: RecipeTransition,
     /// The thumb growing to its active thickness while its lane is hot or it
     /// is dragged, and shrinking back.
-    pub expand: ScrollbarTransition,
+    pub expand: RecipeTransition,
     /// How long an auto-hiding bar stays after its last reason to show — the
     /// pointer leaving, a scroll, a drag ending — before it fades out. Zero
     /// fades it out at once.
@@ -53,9 +35,9 @@ impl ScrollbarMotion {
     /// A short fade in, a slightly longer fade out, a quick growth, and a
     /// bar that lingers long enough to be reached after a scroll.
     pub const DEFAULT: Self = Self {
-        fade_in: ScrollbarTransition::new(120, Easing::EaseOutCubic),
-        fade_out: ScrollbarTransition::new(140, Easing::EaseOutCubic),
-        expand: ScrollbarTransition::new(120, Easing::EaseOutCubic),
+        fade_in: RecipeTransition::new(120, Easing::EaseOutCubic),
+        fade_out: RecipeTransition::new(140, Easing::EaseOutCubic),
+        expand: RecipeTransition::new(120, Easing::EaseOutCubic),
         hide_delay_ms: 600,
     };
 

@@ -11,7 +11,7 @@ title: CSS 引擎：nana-ui-css
 `crates/nana-ui-css/src/lib.rs` 明确界定了引擎的唯一权威与设计边界：
 
 - **全仓唯一 CSS 引擎，零外部依赖，零线程局部状态**：`crates/nana-ui-css/Cargo.toml` 仅依赖 `nana-ui-core` 一个工作区 crate，不引入任何第三方 crate（无 `serde_json`、无外部 CSS 解析库），也不使用 `thread_local!` 状态。词法、解析、级联、属性降维与 Rust 补丁代码生成全部收口在 `nana-ui-css` 中；`nana-ui-core`、`nana-ui-runtime`、`nana-ui-scene` 与 `nana-ui` 不含任何 CSS 解析代码。
-- **直接产出 `StyleOp`，无 JSON 解码与中间 diff**：每一条属性解析器直接接收 `&[ComponentValue]` 并返回 `Result<Vec<StyleOp>, CssDiag>`，直接映射到 `nana_ui_core::StyleOp` 与 `style_patch::set::*`（单一事实来源表 `define_style_ops!`，共 **242** 个变体，与 `LayoutStyle::OVERLAY_LEAVES` 严格 1:1 对应），运行时无需任何字段路径字符串表或逐字段 JSON 解码。
+- **直接产出 `StyleOp`，无 JSON 解码与中间 diff**：每一条属性解析器直接接收 `&[ComponentValue]` 并返回 `Result<Vec<StyleOp>, CssDiag>`，直接映射到 `nana_ui_core::StyleOp` 与 `style_patch::set::*`（单一事实来源表 `define_style_ops!`，共 **241** 个变体，与 `LayoutStyle::OVERLAY_LEAVES` 严格 1:1 对应），运行时无需任何字段路径字符串表或逐字段 JSON 解码。
 - **绝不测量容器尺寸**：`@container` 仅被降维为轴与半开区间集合（`ContainerQuery`）并规划断点（至多 `MAX_CONTAINER_BREAKPOINTS = 16` 个断点 / 17 个尺寸桶），由 Runtime 在布局阶段按容器实测尺寸选桶。几何测量永远归 Runtime 布局引擎单一权威。
 - **不做盒模型求解**：本引擎输出 `StyleOp` / `StylePatch` 意图数据；Flexbox / Grid / Inline / Layers 的实际尺寸求解在 `nana-ui-runtime` 中执行（见 [布局引擎](/learn/runtime-layout)）。
 - **分级编译期诊断与防御性边界**：所有块、函数、一元运算与布尔条件嵌套深度受 `MAX_NESTING = 32` 约束，Token 流变量展开受 `MAX_EXPANDED_TOKENS = 16_384` 与循环检测保护；字体注册受 `MAX_FONT_FACE_BYTES`（8 MiB）与 `MAX_REGISTERED_FONT_BYTES`（16 MiB）约束。非法声明只产出结构化诊断，绝不覆盖先前的级联值，也绝不静默吞掉错误。
@@ -29,7 +29,7 @@ title: CSS 引擎：nana-ui-css
 
 | 类型 / 入口 | 所在文件 | 作用说明 |
 | --- | --- | --- |
-| `StyleOp` / `style_patch::set::*` | `crates/nana-ui-core/src/style_patch.rs` | 由单一宏表 `define_style_ops!` 同时生成的 242 个强类型叶子写操作与直接 setter 函数（`STYLE_OP_COUNT == LayoutStyle::OVERLAY_LEAVES`） |
+| `StyleOp` / `style_patch::set::*` | `crates/nana-ui-core/src/style_patch.rs` | 由单一宏表 `define_style_ops!` 同时生成的 241 个强类型叶子写操作与直接 setter 函数（`STYLE_OP_COUNT == LayoutStyle::OVERLAY_LEAVES`） |
 | `StylePatch` / `HotStylePatch` | `crates/nana-ui-core/src/style_patch.rs` | 产品构建的零开销函数指针补丁 `StylePatch(fn(&mut LayoutStyle))` 与开发期热重载纯数据补丁 `HotStylePatch { ops: Vec<StyleOp> }` |
 | `MediaQueryList` / `MediaEnv` | `crates/nana-ui-core/src/media_query.rs` | 后端中立的 `@media` 契约，基于强 Kleene 三值逻辑（`Some(true)` / `Some(false)` / `None`）对视口、色彩方案、减少动效、对比度、指针/悬停与分辨率求值 |
 | `FontFaceRule` / `FontFaceSource` | `crates/nana-ui-core/src/font_face.rs` | 后端中立的 `@font-face` 描述符（`family`、`sources`、`weight` / `weight_end`、`style`、`base_href`），含 8 MiB 单文件 / 16 MiB 总量字节上界 |
@@ -147,7 +147,7 @@ cargo run -p nana-css-parity -- compare
 
 | 文件路径 | 核心内容 |
 | --- | --- |
-| `crates/nana-ui-core/src/style_patch.rs` | `define_style_ops!` 单一事实来源表：242 个 `StyleOp`、`set::*`、`StylePatch`、`HotStylePatch` |
+| `crates/nana-ui-core/src/style_patch.rs` | `define_style_ops!` 单一事实来源表：241 个 `StyleOp`、`set::*`、`StylePatch`、`HotStylePatch` |
 | `crates/nana-ui-core/src/media_query.rs` | `MediaQueryList`、`MediaCondition`、`MediaFeature`、`MediaEnv` 与 Kleene 三值逻辑 |
 | `crates/nana-ui-core/src/font_face.rs` | `FontFaceRule`、`FontFaceSource`、`FontStyleSpec` 与 8 MiB / 16 MiB 字节上界 |
 | `crates/nana-ui-css/src/syntax/` | W3C CSS Syntax Level 3 词法器、嵌套有界解析器、Token 流 `VarScope`、Selectors 4、`at_rule`、`values`、`span` 与分级 `diag` |

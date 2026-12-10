@@ -2101,7 +2101,7 @@ mod tests {
         let mut frozen_scrim = dark();
         frozen_scrim.components.dialog = Some(super::super::DialogRecipe {
             motion: super::super::DialogMotion {
-                scrim: super::super::DialogTransition::new(0, crate::motion::Easing::Linear),
+                scrim: super::super::RecipeTransition::new(0, crate::motion::Easing::Linear),
                 ..super::super::DialogMotion::DEFAULT
             },
             ..super::super::DialogRecipe::DEFAULT
@@ -2370,7 +2370,7 @@ mod tests {
     /// bar, or only sets the application's policy, as a token change.
     #[test]
     fn a_scrollbar_recipe_reaches_the_compiled_theme() {
-        use super::super::{ScrollbarMotion, ScrollbarRecipe, ScrollbarTransition};
+        use super::super::{RecipeTransition, ScrollbarMotion, ScrollbarRecipe};
         use crate::scrollbar::ScrollbarVisibility;
         use crate::style_model::SemanticColorMix;
         assert_eq!(
@@ -2399,7 +2399,7 @@ mod tests {
         let mut frozen = dark();
         frozen.components.scrollbar = Some(ScrollbarRecipe {
             motion: ScrollbarMotion {
-                expand: ScrollbarTransition::new(0, crate::motion::Easing::Linear),
+                expand: RecipeTransition::new(0, crate::motion::Easing::Linear),
                 ..ScrollbarMotion::DEFAULT
             },
             ..ScrollbarRecipe::DEFAULT
@@ -2473,7 +2473,7 @@ mod tests {
     #[test]
     fn an_invalid_toast_recipe_is_rejected_rather_than_installed() {
         use super::super::{
-            DialogInsets, DialogTransition, RecipeText, ToastIndicator, ToastMotion,
+            DialogInsets, RecipeText, RecipeTransition, ToastIndicator, ToastMotion,
             ToastProgressRecipe, ToastRecipe,
         };
         use crate::motion::Easing;
@@ -2551,7 +2551,7 @@ mod tests {
         assert!(matches!(
             refuse(ToastRecipe {
                 motion: ToastMotion {
-                    stack_move: DialogTransition::new(0, Easing::Linear),
+                    stack_move: RecipeTransition::new(0, Easing::Linear),
                     ..ToastMotion::DEFAULT
                 },
                 ..ToastRecipe::DEFAULT

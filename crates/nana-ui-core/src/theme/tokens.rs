@@ -630,6 +630,26 @@ pub enum EasingRole {
     Emphasized,
 }
 
+/// One transition a recipe names: how long, along which curve. CSS
+/// `transition: <property> <duration> <timing-function>`. Dialogs, toasts
+/// and scrollbars all spell theirs with it.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RecipeTransition {
+    pub millis: u16,
+    pub easing: Easing,
+}
+
+impl RecipeTransition {
+    pub const fn new(millis: u16, easing: Easing) -> Self {
+        Self { millis, easing }
+    }
+
+    pub const fn duration(self) -> Duration {
+        Duration::from_millis(self.millis as u64)
+    }
+}
+
 /// Motion tokens: duration scale plus easing policy.
 ///
 /// Durations are milliseconds so the struct stays `Copy` and serialisable;

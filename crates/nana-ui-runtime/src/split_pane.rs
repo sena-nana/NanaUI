@@ -326,13 +326,6 @@ impl SplitPane {
     }
 }
 
-fn point_near_box(bounds: crate::LayoutBox, x: f32, y: f32, slop: f32) -> bool {
-    x >= bounds.x - slop
-        && y >= bounds.y - slop
-        && x <= bounds.x + bounds.width + slop
-        && y <= bounds.y + bounds.height + slop
-}
-
 pub(crate) fn split_direction(axis: SplitAxis) -> FlexDirection {
     match axis {
         SplitAxis::Horizontal => FlexDirection::Row,
@@ -347,12 +340,16 @@ static SPLIT_PANE_DRAG_OPS: crate::framework::ActiveDragOps = crate::framework::
     end: |cx, doc, _, ptr, _, _, _, cancel| cx.end_split_resize(doc, ptr, cancel),
 };
 
-static SPLIT_PANE_CAPABILITIES: crate::framework::SplitPaneCapabilities =
-    crate::framework::SplitPaneCapabilities {
-        handle_near_hit: AppContext::split_handle_near_hit,
+static SPLIT_PANE_HANDLES: crate::resize_handle::ResizeHandleOps =
+    crate::resize_handle::ResizeHandleOps {
+        rank: crate::resize_handle::SPLIT_PANE_RANK,
+        owner_type: crate::component_descriptors::SPLIT_PANE.type_id,
+        near_hit: AppContext::split_handle_near_hit,
         is_handle: AppContext::is_split_handle,
-        begin_resize: AppContext::begin_split_resize,
-        adjust_focused: AppContext::adjust_focused_split,
+        begin: |cx, document, pointer, target, x, y, _| {
+            cx.begin_split_resize(document, pointer, target, x, y)
+        },
+        adjust_focused: Some(AppContext::adjust_focused_split),
     };
 
 impl ComponentView for SplitPane {
@@ -360,7 +357,7 @@ impl ComponentView for SplitPane {
 
     const BEHAVIOR: crate::TypeBehavior<Self> = crate::TypeBehavior {
         capabilities: Some(|caps| {
-            caps.split_pane = Some(&SPLIT_PANE_CAPABILITIES);
+            caps.add_resize_handles(&SPLIT_PANE_HANDLES);
             caps.add_hover_move(|cx, doc, target, x, y, now| {
                 cx.sync_split_handle_hover_near_hit(doc, x, y, target, now)
             });
@@ -482,7 +479,6 @@ impl AppContext {
         y: f32,
         hit: Option<StableNodeId>,
     ) -> Option<StableNodeId> {
-        const SLOP: f32 = nana_ui_core::space::SM;
         if let Some(target) = hit {
             if self.is_split_handle(target) {
                 return Some(target);
@@ -493,7 +489,7 @@ impl AppContext {
                     return Some(node);
                 }
                 if let Some(handle) = self.handle_of_split(node)
-                    && self.point_near_handle(handle, x, y, SLOP)
+                    && self.point_near_handle(handle, x, y)
                 {
                     return Some(handle);
                 }
@@ -506,21 +502,8 @@ impl AppContext {
         // instead of world size.
         self.split_panes_in(document).find_map(|pane| {
             let handle = self.handle_of_split(pane)?;
-            self.point_near_handle(handle, x, y, SLOP).then_some(handle)
+            self.point_near_handle(handle, x, y).then_some(handle)
         })
-    }
-
-    /// Whether the window point is within `slop` of `handle`, compared in
-    /// the handle's layout space (through the scroll and transforms above).
-    fn point_near_handle(&self, handle: StableNodeId, x: f32, y: f32, slop: f32) -> bool {
-        let Some(bounds) = self.world().component_layout_box(handle) else {
-            return false;
-        };
-        let (x, y) = self
-            .world()
-            .pointer_layout_position(handle, x, y)
-            .unwrap_or((x, y));
-        point_near_box(bounds, x, y, slop)
     }
 
     /// Live `SplitPane` nodes in `document`, in no particular order.
@@ -1325,11 +1308,11 @@ mod tests {
             })
             .unwrap();
         context.rebuild_hit_test(document());
-        let [over_card, ..] = context.reachable_handle_near(document(), 205.0, 20.0, Some(card));
+        let over_card = context.reachable_handle_near(document(), 205.0, 20.0, Some(card));
         assert_eq!(over_card, None);
-        let [in_pane, ..] = context.reachable_handle_near(document(), 205.0, 20.0, Some(second));
+        let in_pane = context.reachable_handle_near(document(), 205.0, 20.0, Some(second));
         assert_eq!(in_pane, Some(handle));
-        let [nothing_hit, ..] = context.reachable_handle_near(document(), 205.0, 20.0, None);
+        let nothing_hit = context.reachable_handle_near(document(), 205.0, 20.0, None);
         assert_eq!(nothing_hit, Some(handle));
     }
 

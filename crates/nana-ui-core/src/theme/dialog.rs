@@ -40,26 +40,8 @@ use crate::box_layout::LengthSpec;
 use crate::motion::Easing;
 use crate::style_model::SemanticColorRole;
 
+use super::RecipeTransition;
 use serde::{Deserialize, Serialize};
-
-/// One transition of a dialog's entrance and exit: how long, along which
-/// curve. CSS `transition: <property> <duration> <timing-function>`.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct DialogTransition {
-    pub millis: u16,
-    pub easing: Easing,
-}
-
-impl DialogTransition {
-    pub const fn new(millis: u16, easing: Easing) -> Self {
-        Self { millis, easing }
-    }
-
-    pub const fn duration(self) -> std::time::Duration {
-        std::time::Duration::from_millis(self.millis as u64)
-    }
-}
 
 /// How a dialog comes and goes: the scrim fades, and the card fades and
 /// moves into place from a little above, a little smaller. The exit plays
@@ -68,12 +50,12 @@ impl DialogTransition {
 #[serde(deny_unknown_fields)]
 pub struct DialogMotion {
     /// The scrim's fade.
-    pub scrim: DialogTransition,
+    pub scrim: RecipeTransition,
     /// The card's fade, with its contents.
-    pub card_fade: DialogTransition,
+    pub card_fade: RecipeTransition,
     /// The card's move, from [`Self::enter_offset_y`] and
     /// [`Self::enter_scale`] to where it rests.
-    pub card_move: DialogTransition,
+    pub card_move: RecipeTransition,
     /// Where the card's entrance starts, in px below its place (CSS
     /// `translateY`); negative is above.
     pub enter_offset_y: f32,
@@ -85,9 +67,9 @@ impl DialogMotion {
     /// The fade every overlay has always had: scrim and card together,
     /// 140ms, easing out; the card does not move.
     pub const DEFAULT: Self = Self {
-        scrim: DialogTransition::new(140, Easing::EaseOutCubic),
-        card_fade: DialogTransition::new(140, Easing::EaseOutCubic),
-        card_move: DialogTransition::new(140, Easing::EaseOutCubic),
+        scrim: RecipeTransition::new(140, Easing::EaseOutCubic),
+        card_fade: RecipeTransition::new(140, Easing::EaseOutCubic),
+        card_move: RecipeTransition::new(140, Easing::EaseOutCubic),
         enter_offset_y: 0.0,
         enter_scale: 1.0,
     };

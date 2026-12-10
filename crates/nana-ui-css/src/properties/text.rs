@@ -1,6 +1,6 @@
 //! Typography and text CSS properties parsed directly from `&[ComponentValue]`.
 //!
-//! Confirmed fixes vs legacy `css_map.rs`:
+//! Behaviour this module guarantees:
 //! - `font-weight` preserves variable numeric weights `1..=1000` verbatim
 //!   (NEVER rounds `550` to `600`).
 //! - `font-family` selects the first usable non-generic named family in CSS

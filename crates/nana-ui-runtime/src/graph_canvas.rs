@@ -1716,8 +1716,8 @@ impl ComponentView for GraphCanvas {
                 Some(t) => cx.hover_graph_canvas(t, x, y),
                 None => Ok(false),
             });
-            caps.graph_canvas_key = Some(graph_canvas_key);
         }),
+        key: Some(|cx, document, _, key| graph_canvas_key(cx, document, key)),
         slot_assembler: Some(crate::AppContext::assemble_graph_canvas_contents),
         pointer_ops: Some(&GRAPH_CANVAS_POINTER_OPS),
         ..crate::TypeBehavior::NONE

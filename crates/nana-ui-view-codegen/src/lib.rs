@@ -28,7 +28,8 @@ pub struct Control {
     /// Event methods (`on_activate`), and whether their handler takes the
     /// event.
     pub events: &'static [(&'static str, bool)],
-    pub model: bool,
+    /// The field `v-model` binds, when the control has one.
+    pub model: Option<&'static str>,
 }
 
 impl Control {
@@ -73,8 +74,8 @@ macro_rules! table {
             model: table!(@model $($model)?),
         }),*];
     };
-    (@model) => { false };
-    (@model $model:ident) => { true };
+    (@model) => { None };
+    (@model $model:ident) => { Some(stringify!($model)) };
 }
 
 nana_ui_view_schema::for_each_control!(table);
@@ -1653,7 +1654,7 @@ impl Gen<'_> {
                         out = quote_spanned!(*span=> #out.visible(#value));
                     }
                     "model" => {
-                        if !control.is_some_and(|control| control.model) {
+                        if !control.is_some_and(|control| control.model.is_some()) {
                             return Err(syn::Error::new(
                                 *span,
                                 format!("`<{tag}>` has no `v-model`"),
@@ -1751,9 +1752,9 @@ impl Gen<'_> {
                         "class" | "class_when" | "ancestor_pseudo" | "inline_patch" => {
                             "style.layout"
                         }
-                        "model" => match tag.as_str() {
-                            "Switch" | "Checkbox" => "checked",
-                            _ => "value",
+                        "model" => match control.and_then(|control| control.model) {
+                            Some(field) => field,
+                            None => continue,
                         },
                         _ => continue,
                     }
@@ -2067,6 +2068,18 @@ mod tests {
         ] {
             assert!(!is_language_tag(tag), "{tag}");
         }
+    }
+
+    /// `v-model`'s source site names the field the schema binds, which is not
+    /// `value` for every control.
+    #[test]
+    fn a_controls_model_field_is_the_one_its_schema_declares() {
+        let field = |tag: &str| control(tag).and_then(|control| control.model);
+        assert_eq!(field("Switch"), Some("checked"));
+        assert_eq!(field("Slider"), Some("value"));
+        assert_eq!(field("RangeSpan"), Some("span"));
+        assert_eq!(field("Curve"), Some("values"));
+        assert_eq!(field("Button"), None);
     }
 
     /// `<T>`'s `id` and arguments are its message; what any element takes

@@ -1919,10 +1919,6 @@ pub struct PaintStyle {
     pub background_repeat_list: Vec<BackgroundRepeat>,
     /// `<img src>` replaced content, painted above background layers.
     pub content_image: Option<BackgroundImage>,
-    /// Replaced media that the CSS path will not pretend to execute (`iframe`, `video`
-    /// without a poster, `<canvas>` without a HostTexture slot). Empty means
-    /// the node is not an explicit skip.
-    pub skipped_replaced: Option<String>,
     /// `object-fit` for [`Self::content_image`] (`None` = CSS `fill` / stretch).
     pub object_fit: Option<BackgroundImageFit>,
     /// `object-position` for [`Self::content_image`] (`None` = `50% 50%`).

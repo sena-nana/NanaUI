@@ -296,10 +296,15 @@ static SCRUB_A11Y: crate::framework::A11yBehavior = crate::framework::A11yBehavi
 impl ComponentView for ScrubField {
     const BEHAVIOR: crate::TypeBehavior<Self> = crate::TypeBehavior {
         capabilities: Some(|caps| {
-            caps.add_step_adjuster(AppContext::adjust_focused_scrub_field);
             caps.add_edit_ender(AppContext::end_focused_scrub_edit);
             crate::view_components::install_number_input_capabilities(caps);
         }),
+        key: Some(
+            |cx, document, _, key| match crate::RangeAdjustment::from_key(key) {
+                Some(adjustment) => cx.adjust_focused_scrub_field(document, adjustment),
+                None => Ok(false),
+            },
+        ),
         activation: Some(activate_scrub_field),
         assembler: Some(AppContext::assemble_scrub_field),
         pointer: Some(&SCRUB_POINTER),

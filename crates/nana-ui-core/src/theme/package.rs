@@ -170,14 +170,6 @@ pub struct CompiledThemePackage {
     pub provenance: ThemePackageProvenance,
 }
 
-/// Result of explicit pre-load schema migration (`migrate_theme_package_json`).
-#[derive(Debug, Clone, PartialEq)]
-pub struct ThemePackageMigration {
-    pub original_schema: ThemeSchemaVersion,
-    pub migrated: ThemePackage,
-    pub notes: Vec<&'static str>,
-}
-
 impl ThemePackage {
     pub fn new(id: ThemeId, name: impl Into<String>) -> Self {
         Self {
@@ -324,81 +316,6 @@ impl ThemePackage {
         let mut results = compile_theme_packages(std::slice::from_ref(self), registry)?;
         Ok(results.remove(0))
     }
-}
-
-/// Explicit schema migration entry point.
-///
-/// [`ThemePackage::from_json`] always fails closed on unknown or legacy schema
-/// versions; callers that want to migrate pre-1.0 drafts (`0.x`) onto
-/// [`ThemeSchemaVersion::CURRENT`] call this explicit entry instead of having
-/// the runtime guess.
-pub fn migrate_theme_package_json(json: &str) -> Result<ThemePackageMigration, ThemePackageError> {
-    if json.len() > MAX_PACKAGE_BYTES {
-        return Err(ThemePackageError::SizeLimitExceeded {
-            bytes: json.len(),
-            max: MAX_PACKAGE_BYTES,
-        });
-    }
-    let mut value: serde_json::Value =
-        serde_json::from_str(json).map_err(|err| ThemePackageError::Parse {
-            message: err.to_string(),
-            line: err.line(),
-            column: err.column(),
-        })?;
-    let Some(obj) = value.as_object_mut() else {
-        return Err(ThemePackageError::Parse {
-            message: "expected top-level JSON object".into(),
-            line: 1,
-            column: 1,
-        });
-    };
-    let schema_val =
-        obj.get("schema_version")
-            .cloned()
-            .ok_or_else(|| ThemePackageError::Parse {
-                message: "missing `schema_version`".into(),
-                line: 1,
-                column: 1,
-            })?;
-    let schema: ThemeSchemaVersion =
-        serde_json::from_value(schema_val).map_err(|err| ThemePackageError::Parse {
-            message: err.to_string(),
-            line: 1,
-            column: 1,
-        })?;
-    let id_preview = obj
-        .get("id")
-        .and_then(|v| v.as_str())
-        .unwrap_or("<unknown>");
-    if schema.major > ThemeSchemaVersion::CURRENT.major
-        || (schema.major == 1 && !schema.is_supported())
-    {
-        return Err(ThemePackageError::UnsupportedSchema {
-            theme: ThemeId::from_owned(id_preview),
-            found: schema,
-            supported: ThemeSchemaVersion::CURRENT,
-        });
-    }
-    let mut notes = Vec::new();
-    if schema.major == 0 {
-        obj.insert(
-            "schema_version".into(),
-            serde_json::to_value(ThemeSchemaVersion::CURRENT).expect("schema serializes"),
-        );
-        notes.push("upgraded pre-1.0 draft schema to 1.0");
-    }
-    let pkg: ThemePackage =
-        serde_json::from_value(value).map_err(|err| ThemePackageError::Parse {
-            message: err.to_string(),
-            line: 1,
-            column: 1,
-        })?;
-    pkg.validate_envelope()?;
-    Ok(ThemePackageMigration {
-        original_schema: schema,
-        migrated: pkg,
-        notes,
-    })
 }
 
 /// Validate and compile a batch of packages together, resolving cross-package
@@ -745,7 +662,7 @@ mod tests {
             Err(ThemePackageError::UnsupportedSchema { .. })
         ));
 
-        // Pre-1.0 draft fails closed on from_json, succeeds through explicit migration.
+        // A pre-1.0 draft fails closed too.
         let draft_schema = r#"{
             "schema_version": { "major": 0, "minor": 9 },
             "id": "acme.draft",
@@ -756,12 +673,6 @@ mod tests {
             ThemePackage::from_json(draft_schema),
             Err(ThemePackageError::UnsupportedSchema { .. })
         ));
-        let migrated = migrate_theme_package_json(draft_schema).unwrap();
-        assert_eq!(
-            migrated.migrated.schema_version,
-            ThemeSchemaVersion::CURRENT
-        );
-        assert!(migrated.migrated.compile(&registry).is_ok());
 
         // Unknown field fails closed.
         let unknown_field = r#"{

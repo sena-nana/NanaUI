@@ -798,20 +798,15 @@ pub trait RuntimeProgram: Sized + 'static {
         None
     }
 
-    /// Legacy appearance hook retained for applications that still pick a
-    /// built-in appearance. New hosts should override `theme` with their
-    /// registry selection; this default keeps old implementations
-    /// source-compatible.
-    fn theme_mode(&self) -> ThemeAppearance {
-        ThemeAppearance::Dark
-    }
-
-    fn window_material_mode(&self) -> crate::MaterialEffect {
+    /// The system material behind window `id`. The host asks per window, on
+    /// creation, on appearance changes and on Surface recovery, so a main
+    /// window and a transparent tool window can differ.
+    fn window_material_mode_for(&self, _id: WindowId) -> crate::MaterialEffect {
         crate::MaterialEffect::Solid
     }
 
-    /// The colour an opaque window surface clears to, and the colour a system
-    /// material falls back to when the platform cannot honour it.
+    /// The colour window `id`'s opaque surface clears to, and the colour a
+    /// system material falls back to when the platform cannot honour it.
     ///
     /// `None` takes the installed theme's `background`, which is what a window
     /// whose content *is* the page wants. A host whose window is a frame around
@@ -819,27 +814,13 @@ pub trait RuntimeProgram: Sized + 'static {
     /// its own colour instead, and that colour does not move when the theme
     /// does. This is the window surface, which the host owns; it is not a
     /// semantic role, and nothing inside the document reads it.
-    fn window_background(&self) -> Option<nana_ui_core::SemanticColor> {
+    fn window_background_for(&self, _id: WindowId) -> Option<nana_ui_core::SemanticColor> {
         None
     }
 
-    /// Per-window opaque clear colour override. Defaults to [`Self::window_background`].
-    fn window_background_for(&self, _id: WindowId) -> Option<nana_ui_core::SemanticColor> {
-        self.window_background()
-    }
-
-    fn appearance_backdrop_opacity(&self) -> f32 {
-        nana_ui_core::AppearanceSettings::DEFAULT_BACKDROP_OPACITY
-    }
-
-    /// Per-window material override. Existing applications retain their global policy.
-    fn window_material_mode_for(&self, _id: WindowId) -> crate::MaterialEffect {
-        self.window_material_mode()
-    }
-
-    /// Per-window backdrop opacity; does not change foreground content alpha.
+    /// Window `id`'s backdrop opacity; does not change foreground content alpha.
     fn appearance_backdrop_opacity_for(&self, _id: WindowId) -> f32 {
-        self.appearance_backdrop_opacity()
+        nana_ui_core::AppearanceSettings::DEFAULT_BACKDROP_OPACITY
     }
 
     /// Product default: attach an existing sampleable texture to the tree.

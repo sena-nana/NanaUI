@@ -298,7 +298,6 @@ pub fn emit_style_op_rust(op: &StyleOp, patch_root: &str, out: &mut String) {
         StyleOp::BackgroundPositionList(v) => emit_setter(op, v, patch_root, out),
         StyleOp::BackgroundRepeatList(v) => emit_setter(op, v, patch_root, out),
         StyleOp::ContentImage(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::SkippedReplaced(v) => emit_setter(op, v, patch_root, out),
         StyleOp::ObjectFit(v) => emit_setter(op, v, patch_root, out),
         StyleOp::ObjectPosition(v) => emit_setter(op, v, patch_root, out),
         StyleOp::Mask(v) => emit_setter(op, v, patch_root, out),
@@ -2046,7 +2045,7 @@ mod tests {
     }
 
     #[test]
-    fn emits_all_242_sample_style_ops_without_panicking() {
+    fn emits_all_sample_style_ops_without_panicking() {
         let samples = nana_ui_core::sample_style_ops();
         assert_eq!(samples.len(), nana_ui_core::STYLE_OP_COUNT);
         let root = "::nana_ui_runtime::view::__patch";

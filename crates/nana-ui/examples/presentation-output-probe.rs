@@ -526,7 +526,7 @@ impl RuntimeProgram for Probe {
     fn startup_window_material_mode() -> MaterialEffect {
         MaterialEffect::Transparent
     }
-    fn window_material_mode(&self) -> MaterialEffect {
+    fn window_material_mode_for(&self, _: WindowId) -> MaterialEffect {
         MaterialEffect::Transparent
     }
 

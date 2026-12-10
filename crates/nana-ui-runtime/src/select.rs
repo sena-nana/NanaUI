@@ -313,34 +313,19 @@ impl Select {
     }
 
     pub fn highlight_delta(&mut self, delta: i32) -> bool {
-        if self.inactive() || !self.opened || self.options.is_empty() {
+        if self.inactive() || !self.opened {
             return false;
         }
-        let enabled = self
-            .options
-            .iter()
-            .enumerate()
-            .filter(|(_, option)| !option.disabled)
-            .map(|(index, _)| index)
-            .collect::<Vec<_>>();
-        if enabled.is_empty() {
+        let next = crate::wrap_step::wrap_step(
+            self.options.len(),
+            self.highlighted,
+            crate::wrap_step::WrapStep::By(delta),
+            |index| !self.options[index].disabled,
+        );
+        if next.is_none() || next == self.highlighted {
             return false;
         }
-        let current = self
-            .highlighted
-            .and_then(|index| enabled.iter().position(|candidate| *candidate == index));
-        let next = match current {
-            Some(index) => {
-                let len = enabled.len() as i32;
-                enabled[((index as i32 + delta).rem_euclid(len)) as usize]
-            }
-            None if delta >= 0 => enabled[0],
-            None => *enabled.last().expect("enabled is non-empty"),
-        };
-        if self.highlighted == Some(next) {
-            return false;
-        }
-        self.highlighted = Some(next);
+        self.highlighted = next;
         true
     }
 

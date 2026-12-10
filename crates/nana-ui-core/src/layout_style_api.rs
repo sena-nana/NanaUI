@@ -86,7 +86,6 @@ impl PaintStyle {
         elevation: crate::ElevationRole,
         border_image: BorderImageSpec,
         content_image: BackgroundImage,
-        skipped_replaced: String,
         object_fit: BackgroundImageFit,
         object_position: BackgroundPosition,
         mask: MaskImage,
@@ -469,8 +468,7 @@ mod tests {
                         bottom: LengthSpec::Px(3.0),
                         left: LengthSpec::Px(4.0),
                         round: None,
-                    }))
-                    .skipped_replaced("iframe".into()),
+                    })),
             );
 
         assert_ne!(styled, LayoutStyle::default());
@@ -483,7 +481,6 @@ mod tests {
         );
         assert_eq!(styled.paint.visibility, Some(VisibilitySpec::Hidden));
         assert_eq!(styled.paint.mix_blend, MixBlendMode::Multiply);
-        assert_eq!(styled.paint.skipped_replaced.as_deref(), Some("iframe"));
     }
 
     #[test]

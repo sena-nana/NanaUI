@@ -7,8 +7,8 @@ use super::component::{
     CloseTarget, Dock, DockChrome, DockDropOverlay, DockEvent, DockHandle, DockHandleMark,
     DockHeader, DockItemDrag, DockItemFrame, DockSplitFrame, DockSplitResize, DockTabsFrame,
     DockTitle, chrome_find, chrome_has_handle, chrome_has_strip, chrome_has_title,
-    collect_drop_leaves, drop_zone_at, point_near_box, split_info_for_handle,
-    strip_containing_item, strip_for_tabs, title_item_id,
+    collect_drop_leaves, drop_zone_at, split_info_for_handle, strip_containing_item,
+    strip_for_tabs, title_item_id,
 };
 use super::model::{
     DEFAULT_FLOATING_HEIGHT, DEFAULT_FLOATING_WIDTH, DOCK_DIVIDER_HIT_SIZE, DockAxis, DockDropZone,
@@ -183,7 +183,6 @@ impl AppContext {
         y: f32,
         hit: Option<StableNodeId>,
     ) -> Option<StableNodeId> {
-        const SLOP: f32 = nana_ui_core::space::SM;
         if let Some(target) = hit {
             if let Some(handle) = self.unlocked_dock_handle(target) {
                 return Some(handle);
@@ -198,11 +197,9 @@ impl AppContext {
         // their handles instead of walking the document.
         self.unlocked_dock_chrome_find(document, |chrome| {
             chrome_find(chrome, &mut |node| match node {
-                DockChrome::Split { handle, .. } => self
-                    .world()
-                    .component_layout_box(*handle)
-                    .is_some_and(|bounds| point_near_box(bounds, x, y, SLOP))
-                    .then_some(*handle),
+                DockChrome::Split { handle, .. } => {
+                    self.point_near_handle(*handle, x, y).then_some(*handle)
+                }
                 _ => None,
             })
         })
@@ -1718,13 +1715,21 @@ static DOCK_ITEM_DRAG_OPS: crate::framework::ActiveDragOps = crate::framework::A
 /// The router reaches dock handles and drags only once a dock exists.
 pub(crate) static DOCK_CAPABILITIES: crate::framework::DockCapabilities =
     crate::framework::DockCapabilities {
-        handle_near_hit: AppContext::dock_handle_near_hit,
         tab_strip_near_hit: AppContext::dock_tab_strip_near_hit,
-        is_handle: AppContext::is_dock_handle,
         is_item_source: AppContext::is_dock_item_source,
-        begin_split: AppContext::begin_dock_split_resize,
         begin_item: AppContext::begin_dock_item_drag,
-        adjust_focused_split: AppContext::adjust_focused_dock_split,
+    };
+
+pub(crate) static DOCK_HANDLES: crate::resize_handle::ResizeHandleOps =
+    crate::resize_handle::ResizeHandleOps {
+        rank: crate::resize_handle::DOCK_RANK,
+        owner_type: crate::component_descriptors::DOCK.type_id,
+        near_hit: AppContext::dock_handle_near_hit,
+        is_handle: AppContext::is_dock_handle,
+        begin: |cx, document, pointer, target, x, y, _| {
+            cx.begin_dock_split_resize(document, pointer, target, x, y)
+        },
+        adjust_focused: Some(AppContext::adjust_focused_dock_split),
     };
 
 #[cfg(test)]

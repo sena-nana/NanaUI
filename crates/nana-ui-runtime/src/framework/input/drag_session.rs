@@ -14,8 +14,7 @@ use nana_ui_core::{
 use nana_ui_input::{CursorIcon, InputModifiers, PointerType};
 
 use super::super::emit_erased;
-use super::super::touch_scroll::TOUCH_SLOP;
-use super::gestures::DRAG_SLOP;
+use super::gestures::drag_slop;
 use crate::{
     AppContext, DocumentId, DragDropEvent, DragSourceEvent, Entity, FrameworkError, MutationQueue,
     StableNodeId, View,
@@ -661,10 +660,7 @@ impl AppContext {
         let Some(source) = self.drag_source_at(document, pressed, x, y) else {
             return;
         };
-        let slop = match pointer_type {
-            PointerType::Touch => TOUCH_SLOP,
-            _ => DRAG_SLOP,
-        };
+        let slop = drag_slop(pointer_type);
         let holder = if self.world.accepts_pointer(document, source) {
             Some(source)
         } else {
