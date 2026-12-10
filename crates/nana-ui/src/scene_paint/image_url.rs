@@ -95,10 +95,11 @@ fn url_base() -> PathBuf {
         .unwrap_or_else(fallback_cwd)
 }
 
-/// The jail absolute and `file:` URLs were always checked against: the
-/// host's base, else the working directory. Resolving relative URLs against
-/// the package does not narrow what absolute ones may reach.
-fn legacy_jail() -> PathBuf {
+/// The jail absolute and `file:` URLs are checked against: the host's base,
+/// else the working directory. It is a second boundary beside
+/// [`url_base`], not an older one: relative URLs resolve against the package
+/// and may not reach here, absolute ones may reach nothing else.
+fn absolute_url_jail() -> PathBuf {
     host_base().unwrap_or_else(fallback_cwd)
 }
 
@@ -112,7 +113,7 @@ fn under(path: &std::path::Path, base: &std::path::Path) -> bool {
 }
 
 /// Whether `url` names an absolute location (`file:` or an absolute path).
-/// Only those may use the legacy jail; relative URLs resolve and are
+/// Only those may use [`absolute_url_jail`]; relative URLs resolve and are
 /// checked against [`url_base`] alone, so an installed package never falls
 /// back to the working directory.
 fn is_absolute_local_url(url: &str) -> bool {
@@ -144,7 +145,7 @@ pub fn resolved_resource_is_allowed(url: &str, resolved: &str) -> bool {
         return false;
     }
     let path = std::path::Path::new(resolved);
-    under(path, &url_base()) || (is_absolute_local_url(url) && under(path, &legacy_jail()))
+    under(path, &url_base()) || (is_absolute_local_url(url) && under(path, &absolute_url_jail()))
 }
 
 /// Resolve a parsed CSS URL to a fetch/load key (absolute URL or filesystem path).
@@ -215,11 +216,11 @@ pub(super) fn decode_url_rgba_with(
         return decode_image_bytes_with_hint(&bytes, looks_like_svg_url(&resolved));
     }
     // Relative URLs resolve against `url_base` only (never the working
-    // directory of an installed package); absolute ones keep the old jail.
+    // directory of an installed package); absolute ones are held to theirs.
     let absolute = is_absolute_local_url(url);
     let bytes = read_bytes_within_jail(url, &url_base(), MAX_LOCAL_URL_BYTES).or_else(|| {
         absolute
-            .then(|| read_bytes_within_jail(url, &legacy_jail(), MAX_LOCAL_URL_BYTES))
+            .then(|| read_bytes_within_jail(url, &absolute_url_jail(), MAX_LOCAL_URL_BYTES))
             .flatten()
     })?;
     decode_image_bytes_with_hint(&bytes, looks_like_svg_url(&resolved))
@@ -506,7 +507,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_absolute_references_may_use_the_legacy_jail() {
+    fn only_absolute_references_may_use_the_absolute_jail() {
         #[cfg(not(windows))]
         {
             assert!(is_absolute_local_url("file:///tmp/a.ttf"));
