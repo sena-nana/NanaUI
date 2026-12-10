@@ -7,6 +7,7 @@ use std::collections::HashMap;
 
 use super::{Block, Edge, Heads, Kind, Model};
 use crate::families::ParseCx;
+use crate::families::cursor::{Cursor, OPENERS, link_ahead};
 use crate::families::flowchart::LineKind;
 use crate::families::kit::{self, first_word, truncate};
 use crate::geom::{Marker, Shape};
@@ -133,7 +134,7 @@ impl Parser<'_, '_> {
 
     /// A line of blocks, spaces, group openers and links.
     fn items(&mut self, stmt: &str) -> Result<(), DiagramError> {
-        let mut cur = Cur { s: stmt, i: 0 };
+        let mut cur = Cur::new(stmt);
         loop {
             cur.ws();
             if cur.at_end() {
@@ -349,63 +350,13 @@ struct LinkRef {
     label: Option<String>,
 }
 
-struct Cur<'s> {
-    s: &'s str,
-    i: usize,
-}
+/// A cursor over one statement, with this family's grammar on it.
+type Cur<'s> = Cursor<'s, Syntax>;
 
-const OPENERS: &[(&str, &[(&str, Shape)])] = &[
-    ("(((", &[(")))", Shape::DoubleCircle)]),
-    ("((", &[("))", Shape::Circle)]),
-    ("([", &[("])", Shape::Stadium)]),
-    ("[[", &[("]]", Shape::Subroutine)]),
-    ("[(", &[(")]", Shape::Cylinder)]),
-    (
-        "[/",
-        &[("/]", Shape::LeanRight), ("\\]", Shape::TrapezoidBottom)],
-    ),
-    (
-        "[\\",
-        &[("\\]", Shape::LeanLeft), ("/]", Shape::TrapezoidTop)],
-    ),
-    ("{{", &[("}}", Shape::Hexagon)]),
-    ("[", &[("]", Shape::Rect)]),
-    ("(", &[(")", Shape::Rounded)]),
-    ("{", &[("}", Shape::Diamond)]),
-    (">", &[("]", Shape::Odd)]),
-];
+/// Marks the cursor as this family's.
+struct Syntax;
 
 impl<'s> Cur<'s> {
-    fn rest(&self) -> &'s str {
-        &self.s[self.i..]
-    }
-
-    fn at_end(&self) -> bool {
-        self.rest().trim().is_empty()
-    }
-
-    fn peek(&self) -> Option<char> {
-        self.rest().chars().next()
-    }
-
-    fn ws(&mut self) {
-        while let Some(c) = self.peek() {
-            if !c.is_whitespace() {
-                break;
-            }
-            self.i += c.len_utf8();
-        }
-    }
-
-    fn eat(&mut self, pat: &str) -> bool {
-        if self.rest().starts_with(pat) {
-            self.i += pat.len();
-            true
-        } else {
-            false
-        }
-    }
-
     fn number(&mut self) -> Option<usize> {
         let digits = self.rest().chars().take_while(char::is_ascii_digit).count();
         if digits == 0 {
@@ -468,8 +419,7 @@ impl<'s> Cur<'s> {
     }
 
     fn arrow_ahead(&self) -> bool {
-        let r = self.rest();
-        r.starts_with("--") || r.starts_with("-.") || r.starts_with("==") || r.starts_with("~~")
+        link_ahead(self.rest(), true)
     }
 
     fn node(&mut self) -> Option<NodeRef> {
@@ -573,35 +523,6 @@ impl<'s> Cur<'s> {
         heads
     }
 
-    /// Text up to one of `closes`; a leading `"` quotes it.
-    fn shape_text(&mut self, closes: &[(&str, Shape)]) -> Option<(Shape, String)> {
-        let rest = self.rest();
-        if let Some(quoted) = rest.strip_prefix('"') {
-            let end = quoted.find('"')? + 1;
-            let text = &rest[..=end];
-            let after = rest[end + 1..].trim_start();
-            for &(close, shape) in closes {
-                if after.starts_with(close) {
-                    self.i += rest.len() - after.len() + close.len();
-                    return Some((shape, text.to_string()));
-                }
-            }
-            return None;
-        }
-        let mut best: Option<(usize, &str, Shape)> = None;
-        for &(close, shape) in closes {
-            if let Some(pos) = rest.find(close)
-                && best.is_none_or(|(b, ..)| pos < b)
-            {
-                best = Some((pos, close, shape));
-            }
-        }
-        let (pos, close, shape) = best?;
-        let text = rest[..pos].to_string();
-        self.i += pos + close.len();
-        Some((shape, text))
-    }
-
     fn link(&mut self) -> Option<LinkRef> {
         let save = self.i;
         let head = |c: char| match c {
@@ -616,9 +537,7 @@ impl<'s> Cur<'s> {
             let mut chars = r.chars();
             if let Some(c) = chars.next()
                 && matches!(c, '<' | 'o' | 'x')
-                && (r[1..].starts_with("--")
-                    || r[1..].starts_with("==")
-                    || r[1..].starts_with("-."))
+                && link_ahead(&r[1..], false)
             {
                 start = head(c);
                 self.i += 1;

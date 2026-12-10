@@ -6,6 +6,7 @@ use std::collections::HashMap;
 
 use super::{Curve, Edge, EndRef, LineKind, Model, Node, Subgraph};
 use crate::families::ParseCx;
+use crate::families::cursor::{Cursor, OPENERS, link_ahead};
 use crate::families::kit::{first_word, truncate};
 use crate::geom::{Marker, Shape};
 use crate::kind;
@@ -298,7 +299,7 @@ impl Parser<'_, '_> {
     }
 
     fn chain(&mut self, stmt: &str) -> Result<(), DiagramError> {
-        let mut cur = Cur { s: stmt, i: 0 };
+        let mut cur = Cur::new(stmt);
         let Some(first) = cur.group() else {
             self.cx
                 .warn(self.line, format!("cannot read `{}`", truncate(stmt)));
@@ -535,67 +536,15 @@ impl<'s> Words<'s> {
     }
 }
 
-/// A cursor over one statement.
-struct Cur<'s> {
-    s: &'s str,
-    i: usize,
-}
+/// A cursor over one statement, with this family's grammar on it.
+type Cur<'s> = Cursor<'s, Syntax>;
 
-const OPENERS: &[(&str, &[(&str, Shape)])] = &[
-    ("(((", &[(")))", Shape::DoubleCircle)]),
-    ("((", &[("))", Shape::Circle)]),
-    ("([", &[("])", Shape::Stadium)]),
-    ("[[", &[("]]", Shape::Subroutine)]),
-    ("[(", &[(")]", Shape::Cylinder)]),
-    (
-        "[/",
-        &[("/]", Shape::LeanRight), ("\\]", Shape::TrapezoidBottom)],
-    ),
-    (
-        "[\\",
-        &[("\\]", Shape::LeanLeft), ("/]", Shape::TrapezoidTop)],
-    ),
-    ("{{", &[("}}", Shape::Hexagon)]),
-    ("[", &[("]", Shape::Rect)]),
-    ("(", &[(")", Shape::Rounded)]),
-    ("{", &[("}", Shape::Diamond)]),
-    (">", &[("]", Shape::Odd)]),
-];
+/// Marks the cursor as this family's.
+struct Syntax;
 
 impl<'s> Cur<'s> {
-    fn rest(&self) -> &'s str {
-        &self.s[self.i..]
-    }
-
-    fn at_end(&self) -> bool {
-        self.rest().trim().is_empty()
-    }
-
-    fn peek(&self) -> Option<char> {
-        self.rest().chars().next()
-    }
-
-    fn ws(&mut self) {
-        while let Some(c) = self.peek() {
-            if !c.is_whitespace() {
-                break;
-            }
-            self.i += c.len_utf8();
-        }
-    }
-
-    fn eat(&mut self, pat: &str) -> bool {
-        if self.rest().starts_with(pat) {
-            self.i += pat.len();
-            true
-        } else {
-            false
-        }
-    }
-
     fn arrow_ahead(&self) -> bool {
-        let r = self.rest();
-        r.starts_with("--") || r.starts_with("-.") || r.starts_with("==") || r.starts_with("~~")
+        link_ahead(self.rest(), true)
     }
 
     fn group(&mut self) -> Option<Vec<NodeRef>> {
@@ -679,36 +628,6 @@ impl<'s> Cur<'s> {
         Some(node)
     }
 
-    /// Text up to one of `closes`; a leading `"` quotes it.
-    fn shape_text(&mut self, closes: &[(&str, Shape)]) -> Option<(Shape, String)> {
-        let rest = self.rest();
-        if let Some(quoted) = rest.strip_prefix('"') {
-            let end = quoted.find('"')? + 1;
-            let text = &rest[..=end];
-            let after = rest[end + 1..].trim_start();
-            for &(close, shape) in closes {
-                if after.starts_with(close) {
-                    let consumed = rest.len() - after.len() + close.len();
-                    self.i += consumed;
-                    return Some((shape, text.to_string()));
-                }
-            }
-            return None;
-        }
-        let mut best: Option<(usize, &str, Shape)> = None;
-        for &(close, shape) in closes {
-            if let Some(pos) = rest.find(close)
-                && best.is_none_or(|(b, ..)| pos < b)
-            {
-                best = Some((pos, close, shape));
-            }
-        }
-        let (pos, close, shape) = best?;
-        let text = rest[..pos].to_string();
-        self.i += pos + close.len();
-        Some((shape, text))
-    }
-
     /// The contents of a `{ ... }` block starting at the cursor.
     fn braced(&mut self) -> Option<&'s str> {
         let rest = self.rest();
@@ -746,12 +665,7 @@ impl<'s> Cur<'s> {
                 .unwrap_or(r.len());
             if ident_len > 0 && r[ident_len..].starts_with('@') {
                 let after = &r[ident_len + 1..];
-                if after.starts_with("--")
-                    || after.starts_with("==")
-                    || after.starts_with("-.")
-                    || after.starts_with("~~")
-                    || after.starts_with('<')
-                {
+                if link_ahead(after, true) || after.starts_with('<') {
                     id = Some(r[..ident_len].to_string());
                     self.i += ident_len + 1;
                 }
@@ -771,9 +685,7 @@ impl<'s> Cur<'s> {
             if let (Some(c), Some(n)) = (chars.next(), chars.next())
                 && matches!(c, '<' | 'o' | 'x')
                 && matches!(n, '-' | '=')
-                && (r[1..].starts_with("--")
-                    || r[1..].starts_with("==")
-                    || r[1..].starts_with("-."))
+                && link_ahead(&r[1..], false)
             {
                 start = head(c);
                 self.i += 1;

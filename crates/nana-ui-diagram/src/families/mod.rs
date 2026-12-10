@@ -10,6 +10,7 @@ use crate::{
     DiagramError, DiagramKind, DiagramMetrics, DiagramScene, Limits, Meta, Summary, Warning, style,
 };
 
+pub(crate) mod cursor;
 pub(crate) mod graphkit;
 pub(crate) mod kit;
 

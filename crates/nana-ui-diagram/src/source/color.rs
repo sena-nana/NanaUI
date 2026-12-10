@@ -45,7 +45,67 @@ pub fn parse(value: &str) -> Option<[f32; 4]> {
             .all(|v| v.is_finite())
             .then(|| c.map(|v| v.clamp(0.0, 1.0)));
     }
+    if let Some(args) = lower
+        .strip_prefix("hsla(")
+        .or_else(|| lower.strip_prefix("hsl("))
+        .and_then(|rest| rest.strip_suffix(')'))
+    {
+        return hsl(args);
+    }
     named(&lower)
+}
+
+/// `hsl()` arguments: hue in degrees, saturation and lightness in percent,
+/// each clamped to its range, and an optional alpha.
+fn hsl(args: &str) -> Option<[f32; 4]> {
+    let parts: Vec<&str> = args
+        .split([',', ' ', '/'])
+        .map(str::trim)
+        .filter(|p| !p.is_empty())
+        .collect();
+    if parts.len() < 3 {
+        return None;
+    }
+    let num = |p: &str| {
+        p.trim_end_matches(['%'])
+            .trim_end_matches("deg")
+            .parse::<f32>()
+            .ok()
+            .filter(|v| v.is_finite())
+    };
+    let h = num(parts[0])?.rem_euclid(360.0) / 360.0;
+    let s = (num(parts[1])? / 100.0).clamp(0.0, 1.0);
+    let l = (num(parts[2])? / 100.0).clamp(0.0, 1.0);
+    let a = match parts.get(3) {
+        Some(p) if p.ends_with('%') => num(p)? / 100.0,
+        Some(p) => num(p)?,
+        None => 1.0,
+    }
+    .clamp(0.0, 1.0);
+    let q = if l < 0.5 {
+        l * (1.0 + s)
+    } else {
+        l + s - l * s
+    };
+    let p = 2.0 * l - q;
+    let channel = |t: f32| {
+        let t = t.rem_euclid(1.0);
+        if t < 1.0 / 6.0 {
+            p + (q - p) * 6.0 * t
+        } else if t < 0.5 {
+            q
+        } else if t < 2.0 / 3.0 {
+            p + (q - p) * (2.0 / 3.0 - t) * 6.0
+        } else {
+            p
+        }
+    };
+    Some([
+        channel(h + 1.0 / 3.0),
+        channel(h),
+        channel(h - 1.0 / 3.0),
+        a,
+    ])
 }
 
 fn parse_hex(hex: &str) -> Option<[f32; 4]> {
@@ -148,5 +208,25 @@ mod tests {
         assert_eq!(parse("rgba(0,0,255,0.5)"), Some([0.0, 0.0, 1.0, 0.5]));
         assert_eq!(parse("Red"), Some([1.0, 0.0, 0.0, 1.0]));
         assert_eq!(parse("#ggg"), None);
+    }
+
+    #[test]
+    fn hsl_colours_convert() {
+        let near = |a: [f32; 4], b: [f32; 4]| a.iter().zip(b).all(|(a, b)| (a - b).abs() < 1e-3);
+        assert!(near(
+            parse("hsl(0, 100%, 50%)").unwrap(),
+            [1.0, 0.0, 0.0, 1.0]
+        ));
+        assert!(near(
+            parse("HSLA(120deg 100% 25% / 50%);").unwrap(),
+            [0.0, 0.5, 0.0, 0.5]
+        ));
+        // Out-of-range arguments clamp; the hue wraps.
+        assert!(near(
+            parse("hsl(400, 200%, -5%)").unwrap(),
+            [0.0, 0.0, 0.0, 1.0]
+        ));
+        assert_eq!(parse("hsl(0, 100%)"), None);
+        assert_eq!(parse("hsl(red, 1%, 1%)"), None);
     }
 }

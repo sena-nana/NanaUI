@@ -10,6 +10,7 @@ use std::collections::HashMap;
 
 use super::{Edge, EdgeKind, EndRef, Flow, Model, Node};
 use crate::families::ParseCx;
+use crate::families::cursor::{Cursor, OPENERS, is_slanted, link_ahead};
 use crate::families::graphkit::{Styles, attributes, class_list, statements};
 use crate::families::kit::{self, balanced, first_word, quoted_end, truncate, unquote};
 use crate::geom::Shape;
@@ -116,54 +117,22 @@ fn shape_named(name: &str) -> Option<Shape> {
     })
 }
 
-const OPENERS: &[(&str, &str, Shape)] = &[
-    ("(((", ")))", Shape::DoubleCircle),
-    ("((", "))", Shape::Circle),
-    ("([", "])", Shape::Stadium),
-    ("[[", "]]", Shape::Subroutine),
-    ("[(", ")]", Shape::Cylinder),
-    ("{{", "}}", Shape::Hexagon),
-    ("[", "]", Shape::Rect),
-    ("(", ")", Shape::Rounded),
-    ("{", "}", Shape::Diamond),
-];
+/// A cursor over one statement, with this family's grammar on it.
+type Cur<'s> = Cursor<'s, Syntax>;
 
-struct Cur<'s> {
-    s: &'s str,
-    i: usize,
-}
+/// Marks the cursor as this family's.
+struct Syntax;
 
 impl<'s> Cur<'s> {
-    fn rest(&self) -> &'s str {
-        &self.s[self.i..]
-    }
-
-    fn ws(&mut self) {
-        let r = self.rest();
-        self.i += r.len() - r.trim_start().len();
-    }
-
-    fn at_end(&self) -> bool {
-        self.rest().trim().is_empty()
-    }
-
-    fn eat(&mut self, pat: &str) -> bool {
-        if self.rest().starts_with(pat) {
-            self.i += pat.len();
-            true
-        } else {
-            false
-        }
-    }
-
+    /// Agent flows have no invisible `~~~` link.
     fn link_ahead(r: &str) -> bool {
-        r.starts_with("--") || r.starts_with("-.") || r.starts_with("==")
+        link_ahead(r, false)
     }
 
     fn node(&mut self) -> Option<NodeRef> {
         self.ws();
         let start = self.i;
-        while let Some(c) = self.rest().chars().next() {
+        while let Some(c) = self.peek() {
             if c.is_whitespace() || "[](){}|&;\"<>@".contains(c) {
                 break;
             }
@@ -180,7 +149,17 @@ impl<'s> Cur<'s> {
             id: self.s[start..self.i].to_string(),
             ..NodeRef::default()
         };
-        for &(open, close, shape) in OPENERS {
+        // The slanted and flag brackets are not agent flow shapes: `[/a/]`
+        // is a rectangle whose label keeps its slashes.
+        let brackets = OPENERS
+            .iter()
+            .filter(|(open, _)| !is_slanted(open))
+            .flat_map(|&(open, closes)| {
+                closes
+                    .iter()
+                    .map(move |&(close, shape)| (open, close, shape))
+            });
+        for (open, close, shape) in brackets {
             if !self.rest().starts_with(open) {
                 continue;
             }
@@ -215,7 +194,7 @@ impl<'s> Cur<'s> {
         }
         if self.eat(":::") {
             let start = self.i;
-            while let Some(c) = self.rest().chars().next() {
+            while let Some(c) = self.peek() {
                 if c.is_whitespace() || c == '&' || Self::link_ahead(self.rest()) {
                     break;
                 }
@@ -407,7 +386,7 @@ impl Parser<'_, '_> {
     }
 
     fn flow(&mut self, rest: &str) -> Result<(), DiagramError> {
-        let mut cur = Cur { s: rest, i: 0 };
+        let mut cur = Cur::new(rest);
         let Some(node) = cur.node() else {
             self.cx.warn(self.line, "a flow needs an id");
             return Ok(());
@@ -458,7 +437,7 @@ impl Parser<'_, '_> {
     }
 
     fn connector(&mut self, rest: &str) -> Result<(), DiagramError> {
-        let mut cur = Cur { s: rest, i: 0 };
+        let mut cur = Cur::new(rest);
         let Some(mut node) = cur.node() else {
             self.cx.warn(self.line, "a connector needs an id");
             return Ok(());
@@ -518,7 +497,7 @@ impl Parser<'_, '_> {
     }
 
     fn chain(&mut self, stmt: &str) -> Result<(), DiagramError> {
-        let mut cur = Cur { s: stmt, i: 0 };
+        let mut cur = Cur::new(stmt);
         let Some(first) = cur.group() else {
             self.cx
                 .warn(self.line, format!("cannot read `{}`", truncate(stmt)));

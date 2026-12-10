@@ -1,7 +1,7 @@
 //! Frontmatter, `%%{init}%%` directives, `%%` comments and the
 //! `accTitle` / `accDescr` statements every diagram type accepts.
 
-use super::{Config, Preprocessed, entities};
+use super::{Config, Preprocessed, entities, unquote};
 use crate::{DiagramError, Meta};
 
 pub fn preprocess(source: &str) -> Result<Preprocessed, DiagramError> {
@@ -177,16 +177,6 @@ fn init_directive(body: &str, config: &mut Config) {
         pos: 0,
     };
     parser.object(String::new(), config, 0);
-}
-
-fn unquote(value: &str) -> &str {
-    let value = value.trim();
-    for q in ['"', '\''] {
-        if let Some(inner) = value.strip_prefix(q).and_then(|v| v.strip_suffix(q)) {
-            return inner;
-        }
-    }
-    value
 }
 
 /// A forgiving JSON reader: unquoted keys, single quotes and trailing commas.

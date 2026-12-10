@@ -496,76 +496,13 @@ fn leading_color(rest: &str) -> (Option<[f32; 4]>, &str) {
         && let Some(end) = rest.find(')')
     {
         let func = &rest[..=end];
-        return (parse_color(func), &rest[end + 1..]);
+        return (color::parse(func), &rest[end + 1..]);
     }
     let (word, tail) = first_word(rest);
-    match parse_color(word) {
+    match color::parse(word) {
         Some(c) => (Some(c), tail),
         None => (None, rest),
     }
-}
-
-fn parse_color(value: &str) -> Option<[f32; 4]> {
-    let lower = value.trim().to_ascii_lowercase();
-    if let Some(args) = lower
-        .strip_prefix("hsla(")
-        .or_else(|| lower.strip_prefix("hsl("))
-        .and_then(|a| a.strip_suffix(')'))
-    {
-        return hsl(args);
-    }
-    color::parse(value)
-}
-
-fn hsl(args: &str) -> Option<[f32; 4]> {
-    let parts: Vec<&str> = args
-        .split([',', ' ', '/'])
-        .map(str::trim)
-        .filter(|p| !p.is_empty())
-        .collect();
-    if parts.len() < 3 {
-        return None;
-    }
-    let num = |p: &str| {
-        p.trim_end_matches(['%'])
-            .trim_end_matches("deg")
-            .parse::<f32>()
-            .ok()
-            .filter(|v| v.is_finite())
-    };
-    let h = num(parts[0])?.rem_euclid(360.0) / 360.0;
-    let s = (num(parts[1])? / 100.0).clamp(0.0, 1.0);
-    let l = (num(parts[2])? / 100.0).clamp(0.0, 1.0);
-    let a = match parts.get(3) {
-        Some(p) if p.ends_with('%') => num(p)? / 100.0,
-        Some(p) => num(p)?,
-        None => 1.0,
-    }
-    .clamp(0.0, 1.0);
-    let q = if l < 0.5 {
-        l * (1.0 + s)
-    } else {
-        l + s - l * s
-    };
-    let p = 2.0 * l - q;
-    let channel = |t: f32| {
-        let t = t.rem_euclid(1.0);
-        if t < 1.0 / 6.0 {
-            p + (q - p) * 6.0 * t
-        } else if t < 0.5 {
-            q
-        } else if t < 2.0 / 3.0 {
-            p + (q - p) * (2.0 / 3.0 - t) * 6.0
-        } else {
-            p
-        }
-    };
-    Some([
-        channel(h + 1.0 / 3.0),
-        channel(h),
-        channel(h - 1.0 / 3.0),
-        a,
-    ])
 }
 
 #[cfg(test)]
@@ -647,8 +584,12 @@ mod tests {
     }
 
     #[test]
-    fn hsl_colours_convert() {
-        let c = hsl("0, 100%, 50%").unwrap();
-        assert!((c[0] - 1.0).abs() < 1e-3 && c[1].abs() < 1e-3);
+    fn rect_and_box_colours_read_css_functions_and_words() {
+        let (c, tail) = leading_color("hsla(0, 100%, 50%, 0.5) Team");
+        let c = c.unwrap();
+        assert!((c[0] - 1.0).abs() < 1e-3 && c[1].abs() < 1e-3 && c[3] == 0.5);
+        assert_eq!(tail.trim(), "Team");
+        assert_eq!(leading_color("Aqua Team"), (color::parse("aqua"), "Team"));
+        assert_eq!(leading_color("Team"), (None, "Team"));
     }
 }

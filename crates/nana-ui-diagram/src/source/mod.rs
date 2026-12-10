@@ -12,6 +12,17 @@ use crate::Meta;
 
 pub use preamble::preprocess;
 
+/// Strip one pair of matching quotes, `"` or `'`, around the trimmed text.
+pub(crate) fn unquote(s: &str) -> &str {
+    let s = s.trim();
+    for q in ['"', '\''] {
+        if s.len() >= 2 && s.starts_with(q) && s.ends_with(q) {
+            return &s[1..s.len() - 1];
+        }
+    }
+    s
+}
+
 /// What survives preprocessing: the body with every handled line blanked
 /// (so line numbers still match the source), plus what those lines said.
 #[derive(Debug, Clone)]

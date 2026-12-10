@@ -6,6 +6,7 @@ use crate::DiagramError;
 use crate::families::LayoutCx;
 use crate::ir::{Align, Corner, Geom, Ink, Rect, SceneBuilder, Tone};
 use crate::kind;
+pub(crate) use crate::source::unquote;
 use crate::style;
 use crate::text::LaidText;
 
@@ -104,17 +105,6 @@ pub(crate) fn balanced(s: &str, open: char, close: char) -> Option<usize> {
         }
     }
     None
-}
-
-/// Strip one pair of matching quotes.
-pub(crate) fn unquote(s: &str) -> &str {
-    let s = s.trim();
-    for q in ['"', '\''] {
-        if s.len() >= 2 && s.starts_with(q) && s.ends_with(q) {
-            return &s[1..s.len() - 1];
-        }
-    }
-    s
 }
 
 /// Split on `sep` outside quotes, brackets and braces.
