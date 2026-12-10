@@ -232,6 +232,10 @@ pub struct TypeBehavior<C: View> {
     /// or inside it. The focused node's type is asked first, then each
     /// ancestor's, so a control inside a viewer keeps its own arrows.
     pub(crate) key: Option<KeyHook>,
+    /// The tooltip the node shows on hover and focus, read from its view.
+    pub(crate) tooltip: Option<fn(&C) -> Option<crate::IconButtonTooltip>>,
+    /// The loading animation the node runs while its view says so.
+    pub(crate) loading: Option<fn(&C) -> Option<super::LoadingComponent>>,
     /// Extra projection over framework-owned assembled slots stored on `AppContext`.
     #[doc(hidden)]
     pub slot_projector: Option<fn(&AppContext, StableNodeId, &C, &UiWorld, &mut MutationQueue)>,
@@ -255,6 +259,8 @@ impl<C: View> TypeBehavior<C> {
         post_layout: None,
         animation_sample: None,
         key: None,
+        tooltip: None,
+        loading: None,
         slot_projector: None,
     };
 }
@@ -277,6 +283,8 @@ pub(crate) struct ErasedBehavior {
     pub(crate) animation_sample:
         Option<fn(&mut AppContext, StableNodeId, &crate::AnimationSample, Duration) -> bool>,
     pub(crate) key: Option<KeyHook>,
+    pub(crate) tooltip: Option<fn(&AppContext, StableNodeId) -> Option<crate::IconButtonTooltip>>,
+    pub(crate) loading: Option<fn(&AppContext, StableNodeId) -> Option<super::LoadingComponent>>,
 }
 
 impl ErasedBehavior {
@@ -319,6 +327,18 @@ impl ErasedBehavior {
             post_layout: behavior.post_layout,
             animation_sample: behavior.animation_sample,
             key: behavior.key,
+            tooltip: behavior.tooltip.map(|_| {
+                (|cx: &AppContext, node| {
+                    let view = cx.store.views.get(&node)?.downcast_ref::<C>()?;
+                    (C::BEHAVIOR.tooltip.unwrap())(view)
+                }) as _
+            }),
+            loading: behavior.loading.map(|_| {
+                (|cx: &AppContext, node| {
+                    let view = cx.store.views.get(&node)?.downcast_ref::<C>()?;
+                    (C::BEHAVIOR.loading.unwrap())(view)
+                }) as _
+            }),
         }
     }
 }

@@ -313,6 +313,11 @@ impl ComponentView for Button {
     const TYPE_ID: Option<&'static str> = Some(crate::component_descriptors::BUTTON.type_id);
 
     const BEHAVIOR: crate::TypeBehavior<Self> = crate::TypeBehavior {
+        loading: Some(|button| {
+            button
+                .loading
+                .then_some(crate::framework::LoadingComponent::Button)
+        }),
         activation: Some(crate::AppContext::activate_button),
         ..crate::TypeBehavior::NONE
     };
@@ -1154,6 +1159,12 @@ impl ComponentView for IconButton {
     const TYPE_ID: Option<&'static str> = Some(crate::component_descriptors::ICON_BUTTON.type_id);
 
     const BEHAVIOR: crate::TypeBehavior<Self> = crate::TypeBehavior {
+        tooltip: Some(|button| {
+            (!button.disabled)
+                .then(|| button.tooltip.clone())
+                .flatten()
+                .filter(|tip| !tip.label.is_empty())
+        }),
         activation: Some(crate::AppContext::activate_icon_button),
         overlay: Some(&crate::framework::OverlayBehavior {
             note_tooltip: Some(AppContext::note_icon_button_tooltip),

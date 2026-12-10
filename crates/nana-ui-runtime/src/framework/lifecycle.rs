@@ -1174,26 +1174,10 @@ impl AppContext {
             self.stop_toast_timer(id)?;
         }
 
-        let desired_loading = self.store.views.get(&id).and_then(|view| {
-            if view
-                .downcast_ref::<Button>()
-                .is_some_and(|button| button.loading)
-            {
-                Some(LoadingComponent::Button)
-            } else if view
-                .downcast_ref::<Switch>()
-                .is_some_and(|switch| switch.loading)
-            {
-                Some(LoadingComponent::Switch)
-            } else if view
-                .downcast_ref::<crate::Card>()
-                .is_some_and(|card| card.loading)
-            {
-                Some(LoadingComponent::Card)
-            } else {
-                None
-            }
-        });
+        let desired_loading = self
+            .behavior(id)
+            .and_then(|behavior| behavior.loading)
+            .and_then(|loading| loading(self, id));
         match desired_loading {
             Some(kind) => {
                 self.component_lifecycle.loading.insert(id, kind);
@@ -1597,24 +1581,8 @@ impl AppContext {
     }
 
     fn tooltip_configuration(&self, id: StableNodeId) -> Option<crate::IconButtonTooltip> {
-        if let Some(button) = self
-            .store
-            .views
-            .get(&id)
-            .and_then(|view| view.downcast_ref::<IconButton>())
-        {
-            return (!button.disabled)
-                .then(|| button.tooltip.clone())
-                .flatten()
-                .filter(|tip| !tip.label.is_empty());
-        }
-        if let Some(item) = self
-            .store
-            .views
-            .get(&id)
-            .and_then(|view| view.downcast_ref::<ListItem>())
-        {
-            return item.shown_tooltip().cloned();
+        if let Some(tooltip) = self.behavior(id).and_then(|behavior| behavior.tooltip) {
+            return tooltip(self, id);
         }
         let value = if let Some(path) = self.world.widget_visual_as::<crate::PathTextVisual>(id) {
             Arc::clone(&path.value)

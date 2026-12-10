@@ -236,6 +236,10 @@ impl ComponentView for Card {
     const TYPE_ID: Option<&'static str> = Some(crate::component_descriptors::CARD.type_id);
 
     const BEHAVIOR: crate::TypeBehavior<Self> = crate::TypeBehavior {
+        loading: Some(|card| {
+            card.loading
+                .then_some(crate::framework::LoadingComponent::Card)
+        }),
         animation_sample: Some(|cx, target, sample, _| {
             cx.update_component(Entity::<Self>::from_stable_id(target), |card, _| {
                 card.loading_phase = sample.progress;

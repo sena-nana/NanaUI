@@ -1034,6 +1034,7 @@ impl ComponentView for ListItem {
     const TYPE_ID: Option<&'static str> = Some(crate::component_descriptors::LIST_ITEM.type_id);
 
     const BEHAVIOR: crate::TypeBehavior<Self> = crate::TypeBehavior {
+        tooltip: Some(|item| item.shown_tooltip().cloned()),
         capabilities: Some(|caps| {
             caps.sync_row_tools = Some(AppContext::sync_row_tools);
         }),

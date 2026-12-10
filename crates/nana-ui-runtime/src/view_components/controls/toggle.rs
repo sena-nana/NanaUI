@@ -529,6 +529,11 @@ impl ComponentView for Switch {
     const TYPE_ID: Option<&'static str> = Some(crate::component_descriptors::SWITCH.type_id);
 
     const BEHAVIOR: crate::TypeBehavior<Self> = crate::TypeBehavior {
+        loading: Some(|switch| {
+            switch
+                .loading
+                .then_some(crate::framework::LoadingComponent::Switch)
+        }),
         activation: Some(crate::AppContext::toggle_switch),
         animation_sample: Some(|cx, target, sample, _| {
             cx.update_component(Entity::<Self>::from_stable_id(target), |switch, _| {

@@ -582,8 +582,9 @@ struct RegisteredAction {
     handler: ActionHandler,
 }
 
+/// Which loading animation a node runs ([`TypeBehavior::loading`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum LoadingComponent {
+pub(crate) enum LoadingComponent {
     Button,
     Switch,
     Card,
