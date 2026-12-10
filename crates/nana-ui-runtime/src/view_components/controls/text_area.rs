@@ -762,6 +762,14 @@ impl ComponentView for TextArea {
         lifecycle: Some(crate::AppContext::refresh_text_area_action_slot),
         pointer_ops: Some(&TEXT_AREA_POINTER_OPS),
         post_layout: Some(AppContext::refresh_text_area_compact_layout),
+        // An unfinished resize drag goes back to the height it started at.
+        park: Some(|area| match area.resize_drag.take() {
+            Some(drag) => {
+                area.resized_height = drag.previous_height;
+                true
+            }
+            None => false,
+        }),
         ..crate::TypeBehavior::NONE
     };
 

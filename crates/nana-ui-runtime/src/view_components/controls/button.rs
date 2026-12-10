@@ -1166,6 +1166,7 @@ impl ComponentView for IconButton {
                 .filter(|tip| !tip.label.is_empty())
         }),
         activation: Some(crate::AppContext::activate_icon_button),
+        park: Some(|button| std::mem::take(&mut button.tooltip_open)),
         overlay: Some(&crate::framework::OverlayBehavior {
             note_tooltip: Some(AppContext::note_icon_button_tooltip),
             ..crate::framework::OverlayBehavior::EMPTY

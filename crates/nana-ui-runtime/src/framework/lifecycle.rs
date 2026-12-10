@@ -1254,71 +1254,15 @@ impl AppContext {
             let _ = self.stop_toast_timer(id);
         }
         #[cfg(feature = "rich-text")]
-        {
-            self.component_lifecycle
-                .rich_text_presses
-                .retain(|_, target| *target != id);
-            if let Some(markdown) = self
-                .store
-                .views
-                .get(&id)
-                .and_then(|view| view.downcast_ref::<crate::NativeMarkdown>())
-            {
-                markdown.clear_selection();
-            }
-            if let Some(text) = self
-                .store
-                .views
-                .get(&id)
-                .and_then(|view| view.downcast_ref::<crate::SelectableRichText>())
-            {
-                text.clear_selection();
-            }
-        }
+        self.component_lifecycle
+            .rich_text_presses
+            .retain(|_, target| *target != id);
         self.component_lifecycle
             .text_area_resizes
             .retain(|_, target| *target != id);
-        if let Some(area) = self
-            .store
-            .views
-            .get_mut(&id)
-            .and_then(|view| view.downcast_mut::<TextArea>())
-            && let Some(drag) = area.resize_drag.take()
-        {
-            area.resized_height = drag.previous_height;
-            changed = true;
-        }
-        #[cfg(feature = "image-viewer")]
-        if let Some(viewer) = self
-            .store
-            .views
-            .get_mut(&id)
-            .and_then(|view| view.downcast_mut::<crate::ImageViewer>())
-            && viewer.dragging.take().is_some()
-        {
-            changed = true;
-        }
-        #[cfg(feature = "charts")]
-        if let Some(chart) = self
-            .store
-            .views
-            .get_mut(&id)
-            .and_then(|view| view.downcast_mut::<crate::Chart>())
-        {
-            changed |= chart.drag.take().is_some();
-            if chart.hover != crate::ChartHoverVisual::default() {
-                chart.hover = crate::ChartHoverVisual::default();
-                changed = true;
-            }
-        }
-        if let Some(button) = self
-            .store
-            .views
-            .get_mut(&id)
-            .and_then(|view| view.downcast_mut::<IconButton>())
-            && std::mem::take(&mut button.tooltip_open)
-        {
-            changed = true;
+        // What the view itself holds of an interaction is its type's to drop.
+        if let Some(park) = self.behavior(id).and_then(|behavior| behavior.park) {
+            changed |= park(self, id);
         }
         if let Some(tooltip) = self.component_lifecycle.tooltips.get_mut(&id) {
             tooltip.show_at = None;

@@ -799,6 +799,7 @@ impl ComponentView for ImageViewer {
         assembler: Some(AppContext::assemble_image_viewer),
         pointer_ops: Some(&IMAGE_VIEWER_POINTER_OPS),
         overlay: Some(&IMAGE_VIEWER_OVERLAY),
+        park: Some(|viewer| viewer.dragging.take().is_some()),
         ..crate::TypeBehavior::NONE
     };
 

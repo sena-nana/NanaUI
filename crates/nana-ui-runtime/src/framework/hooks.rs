@@ -236,6 +236,10 @@ pub struct TypeBehavior<C: View> {
     pub(crate) tooltip: Option<fn(&C) -> Option<crate::IconButtonTooltip>>,
     /// The loading animation the node runs while its view says so.
     pub(crate) loading: Option<fn(&C) -> Option<super::LoadingComponent>>,
+    /// Drops what a parked view must not keep: a drag in progress, a hover,
+    /// a selection. Answers whether the view changed and must be projected
+    /// again.
+    pub(crate) park: Option<fn(&mut C) -> bool>,
     /// Extra projection over framework-owned assembled slots stored on `AppContext`.
     #[doc(hidden)]
     pub slot_projector: Option<fn(&AppContext, StableNodeId, &C, &UiWorld, &mut MutationQueue)>,
@@ -261,6 +265,7 @@ impl<C: View> TypeBehavior<C> {
         key: None,
         tooltip: None,
         loading: None,
+        park: None,
         slot_projector: None,
     };
 }
@@ -285,6 +290,7 @@ pub(crate) struct ErasedBehavior {
     pub(crate) key: Option<KeyHook>,
     pub(crate) tooltip: Option<fn(&AppContext, StableNodeId) -> Option<crate::IconButtonTooltip>>,
     pub(crate) loading: Option<fn(&AppContext, StableNodeId) -> Option<super::LoadingComponent>>,
+    pub(crate) park: Option<fn(&mut AppContext, StableNodeId) -> bool>,
 }
 
 impl ErasedBehavior {
@@ -337,6 +343,15 @@ impl ErasedBehavior {
                 (|cx: &AppContext, node| {
                     let view = cx.store.views.get(&node)?.downcast_ref::<C>()?;
                     (C::BEHAVIOR.loading.unwrap())(view)
+                }) as _
+            }),
+            park: behavior.park.map(|_| {
+                (|cx: &mut AppContext, node| {
+                    cx.store
+                        .views
+                        .get_mut(&node)
+                        .and_then(|view| view.downcast_mut::<C>())
+                        .is_some_and(C::BEHAVIOR.park.unwrap())
                 }) as _
             }),
         }

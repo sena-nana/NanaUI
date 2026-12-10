@@ -290,6 +290,14 @@ impl ComponentView for Chart {
 
     const BEHAVIOR: crate::TypeBehavior<Self> = crate::TypeBehavior {
         pointer: Some(&crate::framework::CHART_POINTER),
+        park: Some(|chart| {
+            let mut changed = chart.drag.take().is_some();
+            if chart.hover != crate::ChartHoverVisual::default() {
+                chart.hover = crate::ChartHoverVisual::default();
+                changed = true;
+            }
+            changed
+        }),
         ..crate::TypeBehavior::NONE
     };
 
