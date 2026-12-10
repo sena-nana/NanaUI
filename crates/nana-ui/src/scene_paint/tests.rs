@@ -31,8 +31,14 @@ fn scene_renderers_share_static_pipelines_across_painters() {
         __framework::queue(&host).clone(),
     );
     let before = gpu.policy().stats();
-    let first = SceneWgpuPainter::new(&gpu, nana_gpu::GpuTextureFormat::RGBA8_UNORM);
-    let second = SceneWgpuPainter::new(&gpu, nana_gpu::GpuTextureFormat::RGBA8_UNORM);
+    let first = SceneWgpuPainter::new_with_presentation(
+        &gpu,
+        crate::ScenePresentationProfile::raw_linear(nana_gpu::GpuTextureFormat::RGBA8_UNORM),
+    );
+    let second = SceneWgpuPainter::new_with_presentation(
+        &gpu,
+        crate::ScenePresentationProfile::raw_linear(nana_gpu::GpuTextureFormat::RGBA8_UNORM),
+    );
     assert_eq!(
         first.core.quads.cached_pipeline(),
         second.core.quads.cached_pipeline()
@@ -335,7 +341,10 @@ fn frame_uploads_paint_the_same_pixels_as_direct_queue_writes() {
 
     let (framed_texture, framed_view) = test_copy_target(&device, format, 64, 64);
     let target = __framework::render_target(&gpu, framed_view, format, [64, 64]);
-    let mut framed = SceneWgpuPainter::new(&gpu, __framework::format_from_wgpu(format));
+    let mut framed = SceneWgpuPainter::new_with_presentation(
+        &gpu,
+        crate::ScenePresentationProfile::raw_linear(__framework::format_from_wgpu(format)),
+    );
     // Twice: the second frame writes only what changed, through the same
     // recorder, and must still match.
     for _ in 0..2 {
@@ -14076,7 +14085,10 @@ impl FrameProbe {
     }
 
     fn painter(&self) -> SceneWgpuPainter {
-        SceneWgpuPainter::new(&self.gpu, GpuTextureFormat::RGBA8_UNORM)
+        SceneWgpuPainter::new_with_presentation(
+            &self.gpu,
+            crate::ScenePresentationProfile::raw_linear(GpuTextureFormat::RGBA8_UNORM),
+        )
     }
 
     fn pixels(&self) -> Vec<u8> {
@@ -15445,7 +15457,10 @@ mod precompiled_quads {
 
     fn paint(gpu: &nana_gpu::GpuContext, scene: &UiScene) -> Vec<u8> {
         let format = wgpu::TextureFormat::Rgba8Unorm;
-        let mut painter = SceneWgpuPainter::new(gpu, __framework::format_from_wgpu(format));
+        let mut painter = SceneWgpuPainter::new_with_presentation(
+            gpu,
+            crate::ScenePresentationProfile::raw_linear(__framework::format_from_wgpu(format)),
+        );
         let device = __framework::device(gpu);
         let queue = __framework::queue(gpu);
         let viewport = ScenePaintViewport {
@@ -17383,7 +17398,10 @@ fn url_texture_cache_recovers_after_device_generation_change_without_refetch() {
     };
 
     let gpu1 = crate::test_gpu::context();
-    let mut painter1 = SceneWgpuPainter::new(&gpu1, gpu_format);
+    let mut painter1 = SceneWgpuPainter::new_with_presentation(
+        &gpu1,
+        crate::ScenePresentationProfile::raw_linear(gpu_format),
+    );
     painter1.set_resource_fetch_host(Some(fetch_host.clone()));
     let before = paint_until_settled(&gpu1, &mut painter1);
     assert_eq!(fetch_host.fetches.load(Ordering::SeqCst), 1);
@@ -17396,7 +17414,10 @@ fn url_texture_cache_recovers_after_device_generation_change_without_refetch() {
         __framework::queue(&gpu1).clone(),
     );
     assert_ne!(gpu1.generation(), gpu2.generation());
-    let mut painter2 = SceneWgpuPainter::new(&gpu2, gpu_format);
+    let mut painter2 = SceneWgpuPainter::new_with_presentation(
+        &gpu2,
+        crate::ScenePresentationProfile::raw_linear(gpu_format),
+    );
     painter2.set_resource_fetch_host(Some(fetch_host.clone()));
     painter2.restore_url_cache(retained_cache);
     let after = paint_until_settled(&gpu2, &mut painter2);

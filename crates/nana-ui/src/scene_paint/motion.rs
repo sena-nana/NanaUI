@@ -2266,7 +2266,10 @@ mod tests {
     fn alone_in_frame(scene: &UiScene) -> Vec<u8> {
         let gpu = crate::test_gpu::context();
         let (texture, target) = frame_target();
-        let mut painter = SceneWgpuPainter::new(&gpu, nana_gpu::GpuTextureFormat::RGBA8_UNORM);
+        let mut painter = SceneWgpuPainter::new_with_presentation(
+            &gpu,
+            crate::ScenePresentationProfile::raw_linear(nana_gpu::GpuTextureFormat::RGBA8_UNORM),
+        );
         let mut frame = gpu.begin_frame("motion reference");
         painter
             .paint(crate::PaintRequest::new(
@@ -2288,7 +2291,10 @@ mod tests {
             "the fixture must distinguish motion"
         );
         let gpu = crate::test_gpu::context();
-        let mut painter = SceneWgpuPainter::new(&gpu, nana_gpu::GpuTextureFormat::RGBA8_UNORM);
+        let mut painter = SceneWgpuPainter::new_with_presentation(
+            &gpu,
+            crate::ScenePresentationProfile::raw_linear(nana_gpu::GpuTextureFormat::RGBA8_UNORM),
+        );
         let targets = [frame_target(), frame_target(), frame_target()];
         let mut frame = gpu.begin_frame("three motion targets");
         for (index, scene) in [first, second, first].into_iter().enumerate() {
@@ -2390,7 +2396,10 @@ mod tests {
         );
         let expected = alone_in_frame(&second);
         let gpu = crate::test_gpu::context();
-        let mut painter = SceneWgpuPainter::new(&gpu, nana_gpu::GpuTextureFormat::RGBA8_UNORM);
+        let mut painter = SceneWgpuPainter::new_with_presentation(
+            &gpu,
+            crate::ScenePresentationProfile::raw_linear(nana_gpu::GpuTextureFormat::RGBA8_UNORM),
+        );
         let (texture, target) = frame_target();
         let mut frame = gpu.begin_frame("discarded motion");
         for (index, scene) in [&first, &second].into_iter().enumerate() {

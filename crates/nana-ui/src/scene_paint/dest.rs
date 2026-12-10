@@ -867,8 +867,7 @@ impl DestPipelines {
             "nana-ui.scene.dest.blit.clear.pipeline",
             None,
         )?;
-        // `direct_linear` is the compatibility path used by the public
-        // offscreen constructor. It must retain the old raw-linear bytes and
+        // A raw-linear profile writes its linear bytes as they are and
         // therefore must not acquire a presentation pass.
         let direct_srgb =
             !presentation.is_direct_linear() && !presentation.requires_float_working_target();

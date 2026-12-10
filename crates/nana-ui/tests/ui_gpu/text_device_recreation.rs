@@ -193,7 +193,10 @@ fn a_replacement_device_draws_the_retained_paragraphs_without_laying_them_out() 
     let scene = retained_scene();
 
     let lost = device();
-    let mut painter = SceneWgpuPainter::new(&lost, GpuTextureFormat::from_wgpu(FORMAT));
+    let mut painter = SceneWgpuPainter::new_with_presentation(
+        &lost,
+        nana_ui::ScenePresentationProfile::raw_linear(GpuTextureFormat::from_wgpu(FORMAT)),
+    );
     let before = paint(&lost, &mut painter, &scene, 1);
     let first = painter.text_glyph_counters();
     assert!(
@@ -208,7 +211,10 @@ fn a_replacement_device_draws_the_retained_paragraphs_without_laying_them_out() 
     drop(lost);
 
     let replacement = device();
-    let mut painter = SceneWgpuPainter::new(&replacement, GpuTextureFormat::from_wgpu(FORMAT));
+    let mut painter = SceneWgpuPainter::new_with_presentation(
+        &replacement,
+        nana_ui::ScenePresentationProfile::raw_linear(GpuTextureFormat::from_wgpu(FORMAT)),
+    );
     let after = paint(&replacement, &mut painter, &scene, 1);
     let second = painter.text_glyph_counters();
     let shape_cache = painter.text_shape_cache_stats();
@@ -293,7 +299,10 @@ fn url_texture_cache_recovers_after_device_generation_change() {
     scene.apply_delta(cx.world().extract_document(doc), []);
 
     let lost = device();
-    let mut painter = SceneWgpuPainter::new(&lost, GpuTextureFormat::from_wgpu(FORMAT));
+    let mut painter = SceneWgpuPainter::new_with_presentation(
+        &lost,
+        nana_ui::ScenePresentationProfile::raw_linear(GpuTextureFormat::from_wgpu(FORMAT)),
+    );
     let before = paint(&lost, &mut painter, &scene, 1);
     assert_eq!(painter.resource_counters().url_textures, 1);
     drop(painter);
@@ -301,7 +310,10 @@ fn url_texture_cache_recovers_after_device_generation_change() {
     drop(lost);
 
     let replacement = device();
-    let mut painter = SceneWgpuPainter::new(&replacement, GpuTextureFormat::from_wgpu(FORMAT));
+    let mut painter = SceneWgpuPainter::new_with_presentation(
+        &replacement,
+        nana_ui::ScenePresentationProfile::raw_linear(GpuTextureFormat::from_wgpu(FORMAT)),
+    );
     let after = paint(&replacement, &mut painter, &scene, 1);
     assert_eq!(painter.resource_counters().url_textures, 1);
     assert_eq!(before, after);

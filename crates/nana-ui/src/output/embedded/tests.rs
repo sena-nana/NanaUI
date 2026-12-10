@@ -235,7 +235,10 @@ fn static_child_in_120_and_240_submitted_parent_frames_has_zero_producer_work() 
     let identity = embedded.host_texture().instance_identity();
     let registry_revision = registry.revision();
     let target = target(&gpu);
-    let mut painter = SceneWgpuPainter::new(&gpu, GpuTextureFormat::RGBA8_UNORM);
+    let mut painter = SceneWgpuPainter::new_with_presentation(
+        &gpu,
+        crate::ScenePresentationProfile::raw_linear(GpuTextureFormat::RGBA8_UNORM),
+    );
     let mut parent = parent_scene(0.0, 0.5);
     for count in [120, 240] {
         for index in 0..count {
@@ -326,7 +329,10 @@ fn registry_clone_keeps_display_storage_safe_after_node_drop_and_child_updates()
         drop(render(&mut child, &green, revision));
     }
     let target = target(&gpu);
-    let mut painter = SceneWgpuPainter::new(&gpu, GpuTextureFormat::RGBA8_UNORM);
+    let mut painter = SceneWgpuPainter::new_with_presentation(
+        &gpu,
+        crate::ScenePresentationProfile::raw_linear(GpuTextureFormat::RGBA8_UNORM),
+    );
     let mut frame = gpu.begin_frame("registry still displays old revision");
     painter
         .paint(
@@ -495,7 +501,10 @@ fn detach_preserves_recorded_parent_leases_until_discard_or_actual_completion() 
         let registry = HostTextureRegistry::new();
         node.register_host_texture(&registry, "child", HostTextureAlphaMode::Premultiplied);
         let destination = target(&gpu);
-        let mut painter = SceneWgpuPainter::new(&gpu, GpuTextureFormat::RGBA8_UNORM);
+        let mut painter = SceneWgpuPainter::new_with_presentation(
+            &gpu,
+            crate::ScenePresentationProfile::raw_linear(GpuTextureFormat::RGBA8_UNORM),
+        );
         let mut frame = gpu.begin_frame("detach after actual parent recording");
         painter
             .paint(
@@ -558,7 +567,10 @@ fn cloned_bindings_remain_safe_after_detach_until_their_last_reference_retires()
     let independent = HostTextureRegistry::new();
     independent.register("child", saved.texture.clone(), 64, 64, saved.alpha_mode);
     let destination = target(&gpu);
-    let mut painter = SceneWgpuPainter::new(&gpu, GpuTextureFormat::RGBA8_UNORM);
+    let mut painter = SceneWgpuPainter::new_with_presentation(
+        &gpu,
+        crate::ScenePresentationProfile::raw_linear(GpuTextureFormat::RGBA8_UNORM),
+    );
     let mut frame = gpu.begin_frame("detached binding clone still displays red");
     painter
         .paint(
@@ -724,7 +736,10 @@ fn replacing_child_pixels_reaches_cached_parent_without_scene_mutation() {
     let parent = parent_scene(0.0, 1.0);
     let projection = parent.change_stamp(nana_ui_scene::SceneChanges::PROJECTION);
     let target = target(&gpu);
-    let mut painter = SceneWgpuPainter::new(&gpu, GpuTextureFormat::RGBA8_UNORM);
+    let mut painter = SceneWgpuPainter::new_with_presentation(
+        &gpu,
+        crate::ScenePresentationProfile::raw_linear(GpuTextureFormat::RGBA8_UNORM),
+    );
     for (revision, color, channel) in [(0, [1.0, 0.0, 0.0, 1.0], 0), (1, [0.0, 1.0, 0.0, 1.0], 1)] {
         if revision != 0 {
             let next = render(&mut child, &child_scene(color), revision);
@@ -769,8 +784,14 @@ fn one_child_can_be_recorded_by_multiple_parents_and_discarded() {
     let registry = HostTextureRegistry::new();
     embedded.register_host_texture(&registry, "child", HostTextureAlphaMode::Premultiplied);
     let mut parents = [
-        SceneWgpuPainter::new(&gpu, GpuTextureFormat::RGBA8_UNORM),
-        SceneWgpuPainter::new(&gpu, GpuTextureFormat::RGBA8_UNORM),
+        SceneWgpuPainter::new_with_presentation(
+            &gpu,
+            crate::ScenePresentationProfile::raw_linear(GpuTextureFormat::RGBA8_UNORM),
+        ),
+        SceneWgpuPainter::new_with_presentation(
+            &gpu,
+            crate::ScenePresentationProfile::raw_linear(GpuTextureFormat::RGBA8_UNORM),
+        ),
     ];
     let targets = [target(&gpu), target(&gpu)];
     for (index, painter) in parents.iter_mut().enumerate() {
@@ -831,7 +852,10 @@ fn replacing_a_child_before_parent_submit_keeps_the_recorded_revision_pinned() {
     let registry = HostTextureRegistry::new();
     embedded.register_host_texture(&registry, "child", HostTextureAlphaMode::Premultiplied);
     let target = target(&gpu);
-    let mut painter = SceneWgpuPainter::new(&gpu, GpuTextureFormat::RGBA8_UNORM);
+    let mut painter = SceneWgpuPainter::new_with_presentation(
+        &gpu,
+        crate::ScenePresentationProfile::raw_linear(GpuTextureFormat::RGBA8_UNORM),
+    );
     let id = crate::RenderTargetId(999);
     let mut pending = gpu.begin_frame("recorded old child; not submitted yet");
     painter

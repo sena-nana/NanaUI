@@ -612,7 +612,7 @@ mod tests {
                     );
                 }
                 external.requirements.profile =
-                    ScenePresentationProfile::legacy_linear(GpuTextureFormat::RGBA8_UNORM);
+                    ScenePresentationProfile::raw_linear(GpuTextureFormat::RGBA8_UNORM);
                 planner.update(&[window, external]);
                 assert_eq!(planner.plan().render_count(), 2);
                 assert_eq!(

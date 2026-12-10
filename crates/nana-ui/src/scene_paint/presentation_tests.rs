@@ -1073,3 +1073,35 @@ fn capability_negotiation_rejects_unrenderable_formats_without_panicking() {
         } if format == unrenderable
     ));
 }
+
+/// The plain constructor is the product profile on every target: an untyped
+/// target gets the sRGB transfer at its boundary instead of raw linear bytes,
+/// which a caller now asks for by name.
+#[test]
+fn the_default_painter_presents_srgb_and_raw_linear_is_asked_for() {
+    let gpu = crate::test_gpu::context();
+    let untyped = nana_gpu::GpuTextureFormat::RGBA8_UNORM;
+    let typed = nana_gpu::GpuTextureFormat::BGRA8_UNORM_SRGB;
+
+    let default = SceneWgpuPainter::try_new(&gpu, untyped).expect("painter");
+    assert!(!default.presentation().is_direct_linear());
+    if gpu.capabilities().supports_rgba16_float_render() {
+        assert_eq!(
+            default.presentation(),
+            ScenePresentationProfile::sdr(untyped)
+        );
+    }
+
+    let raw = SceneWgpuPainter::try_new_with_presentation(
+        &gpu,
+        ScenePresentationProfile::raw_linear(untyped),
+    )
+    .expect("painter");
+    assert!(raw.presentation().is_direct_linear());
+
+    // An sRGB target encodes in hardware either way.
+    assert_eq!(
+        ScenePresentationProfile::raw_linear(typed),
+        ScenePresentationProfile::sdr(typed)
+    );
+}

@@ -696,7 +696,11 @@ fn run_ui_only(mut scenario: ScenarioFile, args: &Args) -> Report {
     let renderers: Option<SceneGpuRendererRegistry> =
         (params.node_count("gpu-view") > 0).then(default_scene_gpu_renderers);
 
-    let mut painter = match SceneWgpuPainter::try_new(&gpu, __framework::format_from_wgpu(FORMAT)) {
+    let mut painter = match SceneWgpuPainter::try_new_with_presentation(
+        &gpu,
+        // Linear bytes, as every recorded number was measured.
+        nana_ui::ScenePresentationProfile::raw_linear(__framework::format_from_wgpu(FORMAT)),
+    ) {
         Ok(painter) => painter,
         Err(error) => {
             return unsupported(

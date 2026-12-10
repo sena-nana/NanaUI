@@ -258,7 +258,12 @@ impl ScenePresentationProfile {
         }
     }
 
-    pub(crate) fn legacy_linear(target_format: GpuTextureFormat) -> Self {
+    /// Linear values written to `target_format` as they are, with no
+    /// transfer at the boundary: for a non-sRGB target whose reader expects
+    /// linear bytes (a readback that compares them, a consumer that encodes
+    /// for itself). It is also what a device without a float working target
+    /// falls back to. On an sRGB target it is [`Self::sdr`].
+    pub fn raw_linear(target_format: GpuTextureFormat) -> Self {
         Self {
             target_format,
             color_space: ScenePresentationColorSpace::Srgb,
@@ -327,7 +332,7 @@ pub(crate) fn negotiate_presentation_for_gpu(
         return Ok(if requested.target_format.is_srgb() {
             ScenePresentationProfile::sdr(requested.target_format)
         } else {
-            ScenePresentationProfile::legacy_linear(requested.target_format)
+            ScenePresentationProfile::raw_linear(requested.target_format)
         });
     }
     Err(ScenePaintError::UnsupportedFormat {
@@ -1075,10 +1080,11 @@ impl<T> Beside<'_, T> {
 }
 
 impl SceneWgpuPainter {
-    /// A painter for targets of `format` on `gpu`. Every frame it paints must
-    /// come from the same device.
+    /// A painter presenting sRGB to targets of `format` on `gpu`
+    /// ([`ScenePresentationProfile::sdr`]). Every frame it paints must come
+    /// from the same device.
     pub fn try_new(gpu: &GpuContext, format: GpuTextureFormat) -> Result<Self, ScenePaintError> {
-        Self::try_new_with_presentation(gpu, ScenePresentationProfile::legacy_linear(format))
+        Self::try_new_with_presentation(gpu, ScenePresentationProfile::sdr(format))
     }
 
     pub fn try_new_with_presentation(
@@ -1205,8 +1211,8 @@ impl SceneWgpuPainter {
         })
     }
 
-    /// A painter for targets of `format` on `gpu`. Every frame it paints must
-    /// come from the same device.
+    /// [`Self::try_new`], panicking when the built-in pipelines cannot be
+    /// built.
     pub fn new(gpu: &GpuContext, format: GpuTextureFormat) -> Self {
         Self::try_new(gpu, format).expect("built-in scene painter pipelines initialize")
     }
@@ -3542,9 +3548,10 @@ fn rect_meets_target(
 impl SceneWgpuPainter {
     pub(crate) fn for_test(format: wgpu::TextureFormat) -> Self {
         let guard = crate::test_gpu::lock();
-        let mut painter = Self::new(
+        // Raw linear: the pixel tests compare the linear bytes they painted.
+        let mut painter = Self::new_with_presentation(
             &crate::test_gpu::context(),
-            __framework::format_from_wgpu(format),
+            ScenePresentationProfile::raw_linear(__framework::format_from_wgpu(format)),
         );
         painter._test_gpu_guard = Some(guard);
         painter
