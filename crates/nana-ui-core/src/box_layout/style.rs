@@ -296,7 +296,6 @@ pub struct TransformStyle {
     /// Planar 4×4 (`perspective()` + `rotateY`, true `matrix3d`). Additive to
     /// the 2×3: 2D lists stay on [`Self::transform`].
     pub transform_3d: Option<PaintMat4>,
-    pub unsupported_transform: Option<String>,
     /// CSS `transform-origin`. `None` = `50% 50%` (box center).
     /// Applied to both the 2×3 and the 4×4 planar path.
     pub origin: Option<TransformOrigin>,
@@ -350,12 +349,6 @@ pub struct TextStyleExt {
     /// CSS `text-spacing-trim`, `text-autospace`, `text-justify` and
     /// `text-wrap-style`, each inherited when unset (Issue #211).
     pub text_typography: crate::typography::TextTypography,
-    /// Malformed `font-variation-settings` (unparseable). Declared axes that
-    /// the loaded face does not provide are skipped at shape time and never
-    /// remapped onto `wght`.
-    pub unsupported_font_variation: bool,
-    /// Vertical / sideways `writing-mode` is fail-closed (no axis remap).
-    pub unsupported_writing_mode: bool,
     /// CSS `text-orientation`. `None` = inherit, then `mixed`.
     pub text_orientation: Option<TextOrientationSpec>,
     /// CSS `dominant-baseline`. `None` = inherit / `auto`.
@@ -439,7 +432,7 @@ pub struct LayoutStyle {
     /// and `text-align: start | end` only — not flex/grid start or item order.
     pub dir: Option<DirSpec>,
     /// CSS `writing-mode`. `None` = inherit, then `horizontal-tb`.
-    /// `sideways-*` stay fail-closed via [`TextStyleExt::unsupported_writing_mode`].
+    /// `sideways-*` are refused when the stylesheet is compiled.
     pub writing_mode: Option<WritingModeSpec>,
     /// `row-reverse` / `column-reverse`：主轴起点对调（measure 反转子项序）。
     pub flex_reverse: bool,

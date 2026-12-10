@@ -162,7 +162,6 @@ impl LayoutStyle {
     set_opt!(@in transforms {
         transform => transform: PaintTransform,
         transform_3d => transform_3d: PaintMat4,
-        unsupported_transform => unsupported_transform: String,
         transform_origin => origin: TransformOrigin,
         css_perspective => css_perspective: f32,
         perspective_origin => perspective_origin: TransformOrigin,
@@ -252,8 +251,6 @@ impl LayoutStyle {
     });
 
     set_val!(@in text_ext {
-        unsupported_writing_mode => unsupported_writing_mode: bool,
-        unsupported_font_variation => unsupported_font_variation: bool,
         vertical_align => vertical_align: VerticalAlignSpec,
     });
 
@@ -361,7 +358,6 @@ mod tests {
         let styled = LayoutStyle::default()
             .direction(FlexDirection::Row)
             .dir(DirSpec::Rtl)
-            .unsupported_writing_mode(true)
             .flex_reverse(true)
             .order(-1)
             .flex_wrap(FlexWrap::Wrap)
@@ -371,7 +367,6 @@ mod tests {
             .z_index(3)
             .isolation(true)
             .transform(PaintTransform::default())
-            .unsupported_transform("skew".into())
             .transform_origin(TransformOrigin::default())
             .transform_box(TransformBox::ContentBox)
             .css_perspective(400.0)
@@ -424,7 +419,6 @@ mod tests {
             .letter_spacing(0.2)
             .color([1.0, 0.0, 0.0, 1.0])
             .font_features(Vec::new())
-            .unsupported_font_variation(true)
             .placeholder_color([0.0, 0.0, 0.0, 0.5])
             .placeholder_opacity(0.4)
             .grid_columns(vec![GridTrack::Px(80.0)])

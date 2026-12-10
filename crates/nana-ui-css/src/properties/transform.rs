@@ -8,6 +8,7 @@
 //! - Implements `scaleZ(z)` properly (previously marked `used_3d` and then fell
 //!   through to `_ => return None`).
 
+use crate::properties::DeclState;
 use nana_ui_core::{
     BackfaceVisibility, LengthSpec, PaintMat4, PaintTransform, StyleOp, TransformBox,
     TransformOrigin,
@@ -34,9 +35,10 @@ pub(crate) fn parse_transform_property(
     values: &[ComponentValue],
     span: Span,
     ctx: &CompileContext,
+    state: &mut DeclState,
 ) -> Option<Result<Vec<StyleOp>, CssDiag>> {
     match prop {
-        "transform" => Some(compile_transform(values, span, ctx)),
+        "transform" => Some(compile_transform(values, span, ctx, state)),
         "transform-origin" => Some(compile_transform_origin(values, span, true)),
         "perspective-origin" => Some(compile_transform_origin(values, span, false)),
         "transform-box" => Some(compile_transform_box(values, span)),
@@ -51,6 +53,7 @@ fn compile_transform(
     values: &[ComponentValue],
     span: Span,
     ctx: &CompileContext,
+    state: &mut DeclState,
 ) -> Result<Vec<StyleOp>, CssDiag> {
     let trimmed = trim_ws(values);
     if trimmed.is_empty() {
@@ -65,35 +68,23 @@ fn compile_transform(
             .as_ident()
             .is_some_and(|id| id.eq_ignore_ascii_case("none"))
     {
-        return Ok(vec![
-            StyleOp::Transform(None),
-            StyleOp::Transform3d(None),
-            StyleOp::UnsupportedTransform(None),
-        ]);
+        return Ok(vec![StyleOp::Transform(None), StyleOp::Transform3d(None)]);
     }
     match parse_transform_values(trimmed, ctx) {
         Some(ParsedTransform::Affine(affine)) => {
             let next = (!affine.is_identity()).then_some(affine);
-            Ok(vec![
-                StyleOp::Transform(next),
-                StyleOp::Transform3d(None),
-                StyleOp::UnsupportedTransform(None),
-            ])
+            Ok(vec![StyleOp::Transform(next), StyleOp::Transform3d(None)])
         }
         Some(ParsedTransform::Mat4(mat)) => Ok(vec![
             StyleOp::Transform(None),
             StyleOp::Transform3d(Some(mat)),
-            StyleOp::UnsupportedTransform(None),
         ]),
         None => {
-            // Preserve fail-closed unsupported_transform behavior on LayoutStyle
-            // when a transform list contains an unknown/unrepresentable function.
+            // Fail closed: a list holding a function the engine cannot
+            // represent clears the transform instead of applying part of it.
             let raw = serialize_component_values(trimmed).trim().to_string();
-            Ok(vec![
-                StyleOp::Transform(None),
-                StyleOp::Transform3d(None),
-                StyleOp::UnsupportedTransform(Some(raw)),
-            ])
+            state.unsupported(span, "transform", &raw);
+            Ok(vec![StyleOp::Transform(None), StyleOp::Transform3d(None)])
         }
     }
 }

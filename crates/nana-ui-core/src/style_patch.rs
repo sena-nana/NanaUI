@@ -500,7 +500,6 @@ define_style_ops! {
         fields {
             Transform => transform: Option<crate::PaintTransform> = Some(crate::PaintTransform::scaling(1.05, 1.05)),
             Transform3d => transform_3d: Option<crate::PaintMat4> = Some(crate::PaintMat4::translation(4.0, 0.0, 0.0)),
-            UnsupportedTransform => unsupported_transform: Option<String> = Some("skewZ(10deg)".into()),
             TransformOrigin => origin: Option<crate::TransformOrigin> = Some(crate::TransformOrigin {
                 x: crate::LengthSpec::Px(10.0),
                 y: crate::LengthSpec::Px(20.0),
@@ -601,8 +600,6 @@ define_style_ops! {
                 Some(crate::typography::LineBreakSpec::Strict),
             Hyphens => hyphens: Option<crate::typography::HyphensSpec> =
                 Some(crate::typography::HyphensSpec::Auto),
-            UnsupportedFontVariation => unsupported_font_variation: bool = true,
-            UnsupportedWritingMode => unsupported_writing_mode: bool = true,
             TextOrientation => text_orientation: Option<crate::TextOrientationSpec> =
                 Some(crate::TextOrientationSpec::Upright),
             DominantBaseline => dominant_baseline: Option<crate::typography::DominantBaselineSpec> =

@@ -168,7 +168,6 @@ pub fn emit_style_op_rust(op: &StyleOp, patch_root: &str, out: &mut String) {
         // ---- transforms ----
         StyleOp::Transform(v) => emit_setter(op, v, patch_root, out),
         StyleOp::Transform3d(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::UnsupportedTransform(v) => emit_setter(op, v, patch_root, out),
         StyleOp::TransformOrigin(v) => emit_setter(op, v, patch_root, out),
         StyleOp::CssPerspective(v) => emit_setter(op, v, patch_root, out),
         StyleOp::PerspectiveOrigin(v) => emit_setter(op, v, patch_root, out),
@@ -226,8 +225,6 @@ pub fn emit_style_op_rust(op: &StyleOp, patch_root: &str, out: &mut String) {
         StyleOp::FontKerning(v) => emit_setter(op, v, patch_root, out),
         StyleOp::LineBreak(v) => emit_setter(op, v, patch_root, out),
         StyleOp::Hyphens(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::UnsupportedFontVariation(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::UnsupportedWritingMode(v) => emit_setter(op, v, patch_root, out),
         StyleOp::TextOrientation(v) => emit_setter(op, v, patch_root, out),
         StyleOp::DominantBaseline(v) => emit_setter(op, v, patch_root, out),
         StyleOp::VerticalAlign(v) => emit_setter(op, v, patch_root, out),

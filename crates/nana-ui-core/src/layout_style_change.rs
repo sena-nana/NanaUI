@@ -454,7 +454,6 @@ layout_style_fields! {
     shared transforms: TransformStyle {
         transform => transforms_transform: TRANSFORM,
         transform_3d => transforms_transform_3d: TRANSFORM,
-        unsupported_transform => transforms_unsupported_transform: TRANSFORM,
         origin => transforms_origin: TRANSFORM,
         css_perspective => transforms_css_perspective: TRANSFORM,
         perspective_origin => transforms_perspective_origin: TRANSFORM,
@@ -483,8 +482,6 @@ layout_style_fields! {
         line_break => text_ext_line_break: TEXT_LAYOUT,
         hyphens => text_ext_hyphens: TEXT_LAYOUT,
         text_typography => text_ext_text_typography: TEXT_LAYOUT,
-        unsupported_font_variation => text_ext_unsupported_font_variation: FONT,
-        unsupported_writing_mode => text_ext_unsupported_writing_mode: WRITING,
         text_orientation => text_ext_text_orientation: WRITING,
         dominant_baseline => text_ext_dominant_baseline: ALIGNMENT,
         vertical_align => text_ext_vertical_align: ALIGNMENT,

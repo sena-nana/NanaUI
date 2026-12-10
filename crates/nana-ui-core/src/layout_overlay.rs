@@ -265,7 +265,7 @@ overlay! {
 
 overlay! {
     TransformStyle {
-        transform, transform_3d, unsupported_transform, origin, css_perspective,
+        transform, transform_3d, origin, css_perspective,
         perspective_origin, preserve_3d, backface_visibility, transform_box,
     }
     nested {
@@ -287,8 +287,8 @@ overlay! {
         font_family, letter_spacing, line_clamp, word_break, overflow_wrap,
         text_decoration, text_emphasis_style, text_emphasis_position,
         text_emphasis_color, font_features, font_variation_settings,
-        font_kerning, line_break, hyphens, unsupported_font_variation,
-        unsupported_writing_mode, text_orientation, dominant_baseline, vertical_align,
+        font_kerning, line_break, hyphens,
+        text_orientation, dominant_baseline, vertical_align,
         placeholder_color,
         placeholder_opacity,
     }

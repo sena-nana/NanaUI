@@ -42,7 +42,7 @@ pub(crate) fn parse_text_property(
         "letter-spacing" => Some(compile_letter_spacing(values, span, ctx)),
         "font-kerning" => Some(compile_font_kerning(values, span)),
         "font-feature-settings" => Some(compile_font_feature_settings(values, span)),
-        "font-variation-settings" => Some(compile_font_variation_settings(values, span)),
+        "font-variation-settings" => Some(compile_font_variation_settings(values, span, state)),
         "text-align" => Some(compile_text_align(values, span)),
         "text-overflow" => Some(compile_text_overflow(values, span)),
         "white-space" => Some(compile_white_space(values, span)),
@@ -521,18 +521,21 @@ fn compile_font_feature_settings(
 fn compile_font_variation_settings(
     values: &[ComponentValue],
     span: Span,
+    state: &mut DeclState,
 ) -> Result<Vec<StyleOp>, CssDiag> {
     let trimmed = trim_ws(values);
+    let unsupported = |state: &mut DeclState| {
+        let raw = crate::syntax::serialize_component_values(trimmed);
+        state.unsupported(span, "font-variation-settings", raw.trim());
+        Ok(Vec::new())
+    };
     if let [cv] = trimmed
         && let Some(kw) = cv.as_ident()
     {
         return match kw.to_ascii_lowercase().as_str() {
-            "normal" | "initial" => Ok(vec![
-                StyleOp::UnsupportedFontVariation(false),
-                StyleOp::FontVariationSettings(Some(Vec::new())),
-            ]),
+            "normal" | "initial" => Ok(vec![StyleOp::FontVariationSettings(Some(Vec::new()))]),
             "inherit" | "unset" | "revert" => Ok(Vec::new()),
-            _ => Ok(vec![StyleOp::UnsupportedFontVariation(true)]),
+            _ => unsupported(state),
         };
     }
     let groups = split_comma_groups(trimmed);
@@ -547,10 +550,10 @@ fn compile_font_variation_settings(
     for g in groups {
         let items = split_whitespace_items(g);
         if items.len() != 2 {
-            return Ok(vec![StyleOp::UnsupportedFontVariation(true)]);
+            return unsupported(state);
         }
         let Some(tag) = parse_ot_tag(items[0]) else {
-            return Ok(vec![StyleOp::UnsupportedFontVariation(true)]);
+            return unsupported(state);
         };
         let [
             ComponentValue::Token(SpannedToken {
@@ -559,10 +562,10 @@ fn compile_font_variation_settings(
             }),
         ] = items[1]
         else {
-            return Ok(vec![StyleOp::UnsupportedFontVariation(true)]);
+            return unsupported(state);
         };
         if !value.is_finite() {
-            return Ok(vec![StyleOp::UnsupportedFontVariation(true)]);
+            return unsupported(state);
         }
         axes.push(FontVariationSetting::new(tag, *value as f32));
     }
@@ -571,10 +574,7 @@ fn compile_font_variation_settings(
         .rev()
         .find(|a| a.tag == *b"wght")
         .map(|a| a.value);
-    let mut ops = vec![
-        StyleOp::UnsupportedFontVariation(false),
-        StyleOp::FontVariationSettings(Some(axes)),
-    ];
+    let mut ops = vec![StyleOp::FontVariationSettings(Some(axes))];
     if let Some(w) = wght {
         ops.push(StyleOp::FontWeight(Some(
             w.round().clamp(1.0, 1000.0) as u16

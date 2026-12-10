@@ -526,3 +526,46 @@ fn compile_inline_and_emit_rust_roundtrip_smoke() {
     assert!(rust.contains("::nana_ui_runtime::view::__patch::set::width(__nana_layout,"));
     assert!(rust.contains("::nana_ui_runtime::view::__patch::set::opacity(__nana_layout,"));
 }
+
+#[test]
+fn values_the_engine_cannot_represent_warn_and_leave_no_marker_in_the_style() {
+    let compiled = compile_inline_css(
+        "writing-mode: sideways-rl; font-variation-settings: \"wght\"; transform: frobnicate(3);",
+        &VarScope::default(),
+        &default_ctx(),
+    );
+    let warnings: Vec<_> = compiled
+        .diags
+        .iter()
+        .filter(|d| d.severity == DiagSeverity::Warning)
+        .map(|d| d.message.as_str())
+        .collect();
+    assert_eq!(
+        warnings.len(),
+        3,
+        "one warning per unsupported value: {:?}",
+        compiled.diags
+    );
+    assert!(warnings[0].contains("writing-mode: sideways-rl"));
+    assert!(warnings[1].contains("font-variation-settings"));
+    assert!(warnings[2].contains("transform: frobnicate(3)"));
+    assert!(
+        compiled
+            .diags
+            .iter()
+            .all(|d| d.severity != DiagSeverity::Error)
+    );
+    // An unrepresentable transform still clears the transform; the other
+    // two leave the style as it was.
+    assert_eq!(
+        compiled.ops,
+        vec![StyleOp::Transform(None), StyleOp::Transform3d(None)]
+    );
+
+    let supported = compile_inline_css(
+        "writing-mode: vertical-rl; transform: translateX(4px);",
+        &VarScope::default(),
+        &default_ctx(),
+    );
+    assert!(supported.diags.is_empty(), "{:?}", supported.diags);
+}

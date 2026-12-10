@@ -310,7 +310,7 @@ pub(crate) fn parse_layout_property(
         "isolation" => Some(compile_isolation(values, span)),
         "aspect-ratio" => Some(compile_aspect_ratio(values, span)),
         "direction" => Some(compile_direction(values, span)),
-        "writing-mode" => Some(compile_writing_mode(values, span)),
+        "writing-mode" => Some(compile_writing_mode(values, span, state)),
         "unicode-bidi" => Some(Ok(Vec::new())),
         "container-type" => Some(compile_container_type(values, span)),
         "container-name" => Some(compile_container_name(values, span)),
@@ -1643,7 +1643,11 @@ fn compile_direction(values: &[ComponentValue], span: Span) -> Result<Vec<StyleO
     }
 }
 
-fn compile_writing_mode(values: &[ComponentValue], span: Span) -> Result<Vec<StyleOp>, CssDiag> {
+fn compile_writing_mode(
+    values: &[ComponentValue],
+    span: Span,
+    state: &mut DeclState,
+) -> Result<Vec<StyleOp>, CssDiag> {
     let [cv] = trim_ws(values) else {
         return Err(CssDiag::error(
             span,
@@ -1655,19 +1659,21 @@ fn compile_writing_mode(values: &[ComponentValue], span: Span) -> Result<Vec<Sty
         .as_ident()
         .ok_or_else(|| CssDiag::error(span, DiagCode::InvalidValue, "invalid `writing-mode`"))?;
     match kw.to_ascii_lowercase().as_str() {
-        "horizontal-tb" | "initial" | "unset" | "inherit" | "lr-tb" | "lr" => Ok(vec![
-            StyleOp::WritingMode(Some(WritingModeSpec::HorizontalTb)),
-            StyleOp::UnsupportedWritingMode(false),
-        ]),
-        "vertical-rl" | "tb-rl" | "tb" => Ok(vec![
-            StyleOp::WritingMode(Some(WritingModeSpec::VerticalRl)),
-            StyleOp::UnsupportedWritingMode(false),
-        ]),
-        "vertical-lr" => Ok(vec![
-            StyleOp::WritingMode(Some(WritingModeSpec::VerticalLr)),
-            StyleOp::UnsupportedWritingMode(false),
-        ]),
-        "sideways-rl" | "sideways-lr" | "bt" => Ok(vec![StyleOp::UnsupportedWritingMode(true)]),
+        "horizontal-tb" | "initial" | "unset" | "inherit" | "lr-tb" | "lr" => {
+            Ok(vec![StyleOp::WritingMode(Some(
+                WritingModeSpec::HorizontalTb,
+            ))])
+        }
+        "vertical-rl" | "tb-rl" | "tb" => Ok(vec![StyleOp::WritingMode(Some(
+            WritingModeSpec::VerticalRl,
+        ))]),
+        "vertical-lr" => Ok(vec![StyleOp::WritingMode(Some(
+            WritingModeSpec::VerticalLr,
+        ))]),
+        "sideways-rl" | "sideways-lr" | "bt" => {
+            state.unsupported(span, "writing-mode", kw);
+            Ok(Vec::new())
+        }
         _ => Err(CssDiag::error(
             span,
             DiagCode::InvalidValue,

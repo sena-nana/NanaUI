@@ -126,6 +126,20 @@ pub(crate) struct DeclState {
     pub unsupported_border_image: bool,
     pub text_stroke: Option<TextStrokeSpec>,
     pub scrollbar: Option<ScrollbarSkin>,
+    /// What a mapper accepted but cannot represent: a value the engine has
+    /// no model for is reported here and leaves no trace in the style.
+    pub warnings: Vec<CssDiag>,
+}
+
+impl DeclState {
+    /// Report `value` of `prop` as valid CSS the engine does not support.
+    pub(crate) fn unsupported(&mut self, span: Span, prop: &str, value: &str) {
+        self.warnings.push(CssDiag::warning(
+            span,
+            crate::syntax::diag::DiagCode::InvalidValue,
+            format!("`{prop}: {value}` is not supported and has no effect"),
+        ));
+    }
 }
 
 /// Compile a slice of parsed [`Declaration`]s into typed [`StyleOp`]s, motion
@@ -236,6 +250,7 @@ pub fn compile_declarations(
                 Ok(mut emitted) => ops.append(&mut emitted),
                 Err(d) => diags.push(d),
             }
+            diags.append(&mut state.warnings);
             continue;
         }
 
@@ -361,7 +376,7 @@ fn parse_single_property(
     if let Some(res) = parse_paint_property(prop, values, span, ctx, state) {
         return Some(res);
     }
-    if let Some(res) = parse_transform_property(prop, values, span, ctx) {
+    if let Some(res) = parse_transform_property(prop, values, span, ctx, state) {
         return Some(res);
     }
     None

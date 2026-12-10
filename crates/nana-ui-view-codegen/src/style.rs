@@ -805,7 +805,7 @@ fn extract_keyframe_props(ops: &[StyleOp]) -> Vec<(AnimatableProperty, CompiledK
     let mut has_3d_or_unsupported = false;
     for op in ops {
         match op {
-            StyleOp::Transform3d(Some(_)) | StyleOp::UnsupportedTransform(Some(_)) => {
+            StyleOp::Transform3d(Some(_)) => {
                 has_3d_or_unsupported = true;
                 values.remove(&P::Transform);
             }

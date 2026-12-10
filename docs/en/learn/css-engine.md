@@ -11,7 +11,7 @@ This chapter goes deep into `nana-ui-css`: the framework's only CSS engine, resp
 `crates/nana-ui-css/src/lib.rs` defines the engine's single authority and hard boundaries:
 
 - **The one CSS engine in the repository, zero external dependencies, zero thread-local state**: `crates/nana-ui-css/Cargo.toml` depends only on `nana-ui-core` — zero third-party crates (no `serde_json`, no external CSS parser) and no `thread_local!` state. Lexing, parsing, cascade, property lowering, and Rust patch codegen live exclusively in `nana-ui-css`; `nana-ui-core`, `nana-ui-runtime`, `nana-ui-scene`, and `nana-ui` contain no CSS parsing code.
-- **Direct `StyleOp` output — no JSON decoding, no intermediate diffing**: every property parser takes `&[ComponentValue]` directly and returns `Result<Vec<StyleOp>, CssDiag>`, targeting `nana_ui_core::StyleOp` and `style_patch::set::*` (generated from one declarative table `define_style_ops!` with **241** variants, 1:1 with `LayoutStyle::OVERLAY_LEAVES`), with zero string field-path lists and zero per-field JSON decoding at runtime.
+- **Direct `StyleOp` output — no JSON decoding, no intermediate diffing**: every property parser takes `&[ComponentValue]` directly and returns `Result<Vec<StyleOp>, CssDiag>`, targeting `nana_ui_core::StyleOp` and `style_patch::set::*` (generated from one declarative table `define_style_ops!` with **238** variants, 1:1 with `LayoutStyle::OVERLAY_LEAVES`), with zero string field-path lists and zero per-field JSON decoding at runtime.
 - **Never measures a container**: `@container` lowers only into axis and half-open interval data (`ContainerQuery`) and a breakpoint plan (at most `MAX_CONTAINER_BREAKPOINTS = 16` breakpoints / 17 size buckets), which the Runtime evaluates against measured container extents during layout. Geometry measurement always belongs to the single authority, the Runtime layout engine.
 - **No box model solving**: the engine outputs `StyleOp` / `StylePatch` intent data; actual Flexbox / Grid / Inline / Layers size solving runs in `nana-ui-runtime` (see [Layout engine](/learn/runtime-layout)).
 - **Tiered compile-time diagnostics and defensive bounds**: block, function, unary-operator, and boolean-condition nesting is bounded by `MAX_NESTING = 32`; token-stream variable expansion enforces cycle detection and `MAX_EXPANDED_TOKENS = 16_384`; `@font-face` registration enforces `MAX_FONT_FACE_BYTES` (8 MiB) and `MAX_REGISTERED_FONT_BYTES` (16 MiB). Invalid declarations emit structured diagnostics, never clobber prior cascaded values, and are never silently swallowed.
@@ -29,7 +29,7 @@ The sole normal dependency of `crates/nana-ui-css/Cargo.toml` is **`nana-ui-core
 
 | Type / entry point | File | Purpose |
 | --- | --- | --- |
-| `StyleOp` / `style_patch::set::*` | `crates/nana-ui-core/src/style_patch.rs` | 241 typed leaf-write variants and direct setter functions generated together from one table `define_style_ops!` (`STYLE_OP_COUNT == LayoutStyle::OVERLAY_LEAVES`) |
+| `StyleOp` / `style_patch::set::*` | `crates/nana-ui-core/src/style_patch.rs` | 238 typed leaf-write variants and direct setter functions generated together from one table `define_style_ops!` (`STYLE_OP_COUNT == LayoutStyle::OVERLAY_LEAVES`) |
 | `StylePatch` / `HotStylePatch` | `crates/nana-ui-core/src/style_patch.rs` | Zero-overhead product function-pointer patch `StylePatch(fn(&mut LayoutStyle))` and dev-only hot-reload data patch `HotStylePatch { ops: Vec<StyleOp> }` |
 | `MediaQueryList` / `MediaEnv` | `crates/nana-ui-core/src/media_query.rs` | Backend-neutral `@media` contract with strong Kleene 3-valued logic (`Some(true)` / `Some(false)` / `None`) over viewport, color scheme, reduced motion, contrast, pointer/hover, and resolution |
 | `FontFaceRule` / `FontFaceSource` | `crates/nana-ui-core/src/font_face.rs` | Backend-neutral `@font-face` descriptor (`family`, `sources`, `weight` / `weight_end`, `style`, `base_href`) with 8 MiB per-file / 16 MiB cumulative caps |
@@ -132,6 +132,7 @@ Layer 2 inline `style="..."` or `.padding(20.0)` therefore always wins over Laye
 - **Tiered compile-time diagnostics (`CssDiag`)**:
   - **`DiagSeverity::Error` (compile error)**: syntax errors, unterminated comments/strings, `MAX_NESTING` overflow, invalid property values, unknown properties, unsupported selectors/combinators or at-rules, variable cycles (`VarCycle`), or expansion overflow (`VarDepthExceeded`) — emitted as `compile_error!` in macros and `Err` in SFC compilation.
   - **`DiagSeverity::Warning` (compile warning)**: known safely-ignorable vendor-prefixed properties (`-moz-*`, `-ms-*`, `-o-*`, and unmapped `-webkit-*`; note that natively mapped `-webkit-backdrop-filter`, `-webkit-mask-image`, `-webkit-line-clamp`, `-webkit-text-stroke*`, and `-webkit-text-emphasis*` compile normally without warning) and recoverable template hints such as unused classes.
+  - **Valid values the engine has no model for are warnings too**: `writing-mode: sideways-*`, a `font-variation-settings` it cannot parse, and a `transform` holding an unknown function each report one `InvalidValue` warning. The first two emit no `StyleOp`; `transform` still clears the transform rather than applying part of the list. The style no longer carries "unsupported" marker fields.
 
 ## Parity verification with `tools/css-parity`
 
@@ -147,7 +148,7 @@ Each fixture gives a styled node tree, a viewport size, and expected box coordin
 
 | File path | Core content |
 | --- | --- |
-| `crates/nana-ui-core/src/style_patch.rs` | Single-source-of-truth `define_style_ops!`: 241 `StyleOp` variants, `set::*`, `StylePatch`, `HotStylePatch` |
+| `crates/nana-ui-core/src/style_patch.rs` | Single-source-of-truth `define_style_ops!`: 238 `StyleOp` variants, `set::*`, `StylePatch`, `HotStylePatch` |
 | `crates/nana-ui-core/src/media_query.rs` | `MediaQueryList`, `MediaCondition`, `MediaFeature`, `MediaEnv`, and Kleene 3-valued logic |
 | `crates/nana-ui-core/src/font_face.rs` | `FontFaceRule`, `FontFaceSource`, `FontStyleSpec`, and 8 MiB / 16 MiB byte caps |
 | `crates/nana-ui-css/src/syntax/` | W3C CSS Syntax Level 3 tokenizer, nesting-bounded parser, token-stream `VarScope`, Selectors 4, `at_rule`, `values`, `span`, and tiered `diag` |
