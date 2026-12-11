@@ -1275,6 +1275,34 @@ impl MenuSurfaceGeometry {
 }
 
 impl MenuSurfaceVisual {
+    /// The overlay `visual` hangs from its trigger: an open menu surface
+    /// that has one. `None` for every other visual.
+    pub(crate) fn triggered_overlay_of(
+        visual: &crate::WidgetVisualHandle,
+    ) -> Option<TriggeredMenuOverlay> {
+        let menu = visual.downcast_ref::<Self>()?;
+        menu.open
+            .then_some(menu.overlay)
+            .flatten()
+            .filter(|_| menu.has_trigger())
+    }
+
+    /// Whether `visual` is a closed menu surface hiding `child`, which is
+    /// not its trigger.
+    pub(crate) fn closed_hides(visual: &crate::WidgetVisualHandle, child: StableNodeId) -> bool {
+        visual.downcast_ref::<Self>().is_some_and(|menu| {
+            !menu.open && menu.overlay.and_then(|overlay| overlay.trigger_content) != Some(child)
+        })
+    }
+
+    /// Whether `visual` is an open action menu, whose plain columns group
+    /// its items.
+    pub(crate) fn is_open_action_menu(visual: &crate::WidgetVisualHandle) -> bool {
+        visual
+            .downcast_ref::<Self>()
+            .is_some_and(|menu| menu.open && menu.kind == MenuSurfaceKind::ActionMenu)
+    }
+
     pub(crate) fn has_trigger(&self) -> bool {
         self.trigger.is_some()
             || self.trigger_icon.is_some()
@@ -1395,31 +1423,14 @@ impl WidgetVisual for MenuSurfaceVisual {
             .union(nana_ui_core::ThemeDependencyMask::RECIPE_SHAPE)
     }
 
-    fn is_menu_surface(&self) -> bool {
-        true
-    }
-
-    fn geometry_reads_page(&self) -> bool {
-        self.open
-    }
-
-    fn has_virtual_nodes(&self) -> bool {
-        self.open && self.kind == MenuSurfaceKind::ContextMenu
-    }
-
-    fn is_action_menu_open(&self) -> bool {
-        self.open && self.kind == MenuSurfaceKind::ActionMenu
-    }
-
-    fn closed_menu_hides(&self, child: StableNodeId) -> bool {
-        !self.open && self.overlay.and_then(|overlay| overlay.trigger_content) != Some(child)
-    }
-
-    fn triggered_menu_overlay(&self) -> Option<TriggeredMenuOverlay> {
-        self.open
-            .then_some(self.overlay)
-            .flatten()
-            .filter(|_| self.has_trigger())
+    fn role(&self) -> crate::VisualRole {
+        use crate::VisualRole;
+        VisualRole::MENU_SURFACE
+            .union(VisualRole::READS_PAGE.when(self.open))
+            .union(
+                VisualRole::VIRTUAL_NODES
+                    .when(self.open && self.kind == MenuSurfaceKind::ContextMenu),
+            )
     }
 
     fn overlay_mount(&self) -> Option<nana_ui_core::OverlayMount> {

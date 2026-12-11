@@ -250,11 +250,11 @@ impl UiWorld {
             let scrollbar_chrome = self
                 .nodes
                 .widget_visual(id)
-                .is_some_and(crate::WidgetVisualHandle::has_scrollbar_chrome);
+                .is_some_and(|w| w.is(crate::VisualRole::SCROLLBAR_CHROME));
             let modal_frame = self
                 .nodes
                 .widget_visual(id)
-                .is_some_and(crate::WidgetVisualHandle::is_modal_frame);
+                .is_some_and(|w| w.is(crate::VisualRole::MODAL_FRAME));
             let group = modal_frame
                 || (children
                     && (style.creates_paint_stacking_context()

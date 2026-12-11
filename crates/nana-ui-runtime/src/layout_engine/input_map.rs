@@ -765,7 +765,7 @@ impl<'a> LayoutInputMap<'a> {
         let uses_card_title = self
             .world
             .widget_visual_ref(id)
-            .is_some_and(crate::WidgetVisualHandle::uses_card_title_typography);
+            .is_some_and(|w| w.is(crate::VisualRole::TITLE_TEXT));
         if uses_card_title && self.world.text(id).is_none_or(str::is_empty) {
             return BaselineMetrics::default();
         }
@@ -904,10 +904,11 @@ impl<'a> LayoutInputMap<'a> {
             });
             return BaselineMetrics { first, last };
         }
+        // Whether a button's label is there to take a baseline from.
         let button_label = self
             .world
-            .widget_visual_ref(id)
-            .and_then(crate::WidgetVisualHandle::button_label_state);
+            .widget_visual_as::<crate::ButtonVisual>(id)
+            .map(|button| !button.label.is_empty());
         if button_label == Some(false) {
             let block = used.map(|used| {
                 let (_, block) = writing.logical_size(used.width, used.height);

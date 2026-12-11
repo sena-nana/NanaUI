@@ -299,8 +299,8 @@ impl crate::WidgetVisual for CardVisual {
             .union(nana_ui_core::ThemeDependencyMask::TYPOGRAPHY_ANY)
     }
 
-    fn uses_card_title_typography(&self) -> bool {
-        true
+    fn role(&self) -> crate::VisualRole {
+        crate::VisualRole::TITLE_TEXT
     }
 
     fn tracks_text_content_part_budget(&self) -> bool {

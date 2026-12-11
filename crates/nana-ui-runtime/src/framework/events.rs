@@ -363,6 +363,44 @@ impl AppContext {
         Ok(())
     }
 
+    /// [`Self::observe`] under `key`, installed once: while `observer` holds
+    /// a handler of that key for `E` from `source`, a second call leaves it
+    /// and answers `false`. For a component's own upkeep, which runs after
+    /// every write. `source` may be `observer` itself.
+    pub(crate) fn observe_once<S, V, E>(
+        &mut self,
+        source: Entity<S>,
+        observer: Entity<V>,
+        key: &'static str,
+        handler: impl FnMut(&mut V, &E, &mut ViewContext<'_, V>) + Send + 'static,
+    ) -> Result<bool, FrameworkError>
+    where
+        S: View,
+        V: View,
+        E: Send + 'static,
+    {
+        let held = self
+            .lifecycle
+            .event_handlers
+            .get(&(source.id, TypeId::of::<E>()))
+            .is_some_and(|handlers| {
+                handlers.iter().any(|handler| {
+                    handler.observer == observer.id && handler.key.as_deref() == Some(key)
+                })
+            });
+        if held {
+            return Ok(false);
+        }
+        self.read(source, |_| ())?;
+        self.read(observer, |_| ())?;
+        let mut on = ErasedOn::new(handler);
+        if on.size_emit.is_some() {
+            on.size_emit = Some(emit_size::<S>);
+        }
+        self.install_handler(source.id, observer.id, on, Some(key.to_owned()));
+        Ok(true)
+    }
+
     pub fn register_action(
         &mut self,
         id: impl Into<ActionId>,

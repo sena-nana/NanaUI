@@ -822,6 +822,12 @@ pub struct ToastVisual {
 }
 
 impl ToastVisual {
+    /// The lines a bare toast's title is cut to; the assembled notice
+    /// reads the recipe's `title_max_lines`.
+    pub(crate) fn clamped_title_lines(&self) -> Option<usize> {
+        (!self.assembled).then_some(2)
+    }
+
     fn inputs(
         &self,
         id: StableNodeId,
@@ -867,10 +873,6 @@ impl crate::WidgetVisual for ToastVisual {
             .union(nana_ui_core::ThemeDependencyMask::RECIPE_STATUS)
     }
 
-    fn reads_toast_recipe(&self) -> bool {
-        true
-    }
-
     fn content_layout_changed(&self, prev: Option<&dyn std::any::Any>) -> bool {
         let Some(old) = prev.and_then(|any| any.downcast_ref::<Self>()) else {
             return false;
@@ -881,10 +883,6 @@ impl crate::WidgetVisual for ToastVisual {
 
     fn invalidates_node_text_constraint(&self) -> bool {
         true
-    }
-
-    fn clamped_node_text_lines(&self) -> Option<usize> {
-        (!self.assembled).then_some(2)
     }
 
     fn intrinsic_chrome_content(

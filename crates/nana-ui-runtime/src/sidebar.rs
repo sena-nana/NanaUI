@@ -673,13 +673,44 @@ fn assemble_sidebar_row_tools(
     Ok(false)
 }
 
+/// [`SidebarRow`]'s upkeep: the row hears the pointer and keyboard focus
+/// inside it, and shows its tools while either is there.
+fn reveal_sidebar_row_tools(
+    cx: &mut AppContext,
+    row: Entity<SidebarRow>,
+) -> Result<(), FrameworkError> {
+    use crate::view_components::ROW_TOOLS_LISTENER;
+    cx.observe_once(
+        row,
+        row,
+        ROW_TOOLS_LISTENER,
+        |row: &mut SidebarRow, event: &crate::PointerHoverChanged, _| {
+            row.tools_presence.hovered = event.hovered;
+        },
+    )?;
+    cx.observe_once(
+        row,
+        row,
+        ROW_TOOLS_LISTENER,
+        |row: &mut SidebarRow, event: &crate::FocusWithinChanged, _| {
+            row.tools_presence.focus_within = event.focused;
+        },
+    )?;
+    Ok(())
+}
+
 impl ComponentView for SidebarRow {
     const TYPE_ID: Option<&'static str> = Some(crate::component_descriptors::SIDEBAR_ROW.type_id);
 
+    /// Where the pointer and the focus are is the user's, not a prop: a
+    /// refresh under a resting pointer keeps the tools it revealed.
+    fn reconcile(&mut self, mut next: Self) {
+        next.tools_presence = self.tools_presence;
+        *self = next;
+    }
+
     const BEHAVIOR: crate::TypeBehavior<Self> = crate::TypeBehavior {
-        capabilities: Some(|caps| {
-            caps.sync_row_tools = Some(AppContext::sync_row_tools);
-        }),
+        lifecycle: Some(reveal_sidebar_row_tools),
         activation: Some(crate::AppContext::activate_sidebar_row),
         slot_assembler: Some(assemble_sidebar_row_tools),
         ..crate::TypeBehavior::NONE
@@ -827,7 +858,11 @@ pub struct SidebarSection {
     pub disclosure: Option<StableNodeId>,
     pub title_slot: Option<StableNodeId>,
     pub count_slot: Option<StableNodeId>,
+    /// The pointer is in the section and not in its body.
     pub header_hovered: bool,
+    /// The pointer is in the body: [`Self::header_hovered`] is derived
+    /// from it.
+    pub(crate) pointer_in_body: bool,
     pub style: NodeStyle,
 }
 
@@ -849,6 +884,7 @@ impl SidebarSection {
             title_slot: None,
             count_slot: None,
             header_hovered: false,
+            pointer_in_body: false,
             style: NodeStyle::default(),
         }
     }
@@ -1361,14 +1397,72 @@ fn body_port_style(expansion: f32, empty_text: Option<&str>, content_height: f32
     style
 }
 
+/// The key a section hears the pointer under, on itself and on its body.
+const SECTION_HOVER_LISTENER: &str = "nana::sidebar-section-hover";
+
+/// [`SidebarSection`]'s upkeep. Its body port, a `List` with its own
+/// projection, keeps the style the section wrote onto it. And the section
+/// hears the pointer inside itself and inside its body: its header is
+/// hovered while the pointer is in the section and not in the body.
+fn keep_sidebar_section(
+    cx: &mut AppContext,
+    section: Entity<SidebarSection>,
+) -> Result<(), FrameworkError> {
+    let Ok((body, in_body)) = cx.read(section, |section| (section.body, section.pointer_in_body))
+    else {
+        return Ok(());
+    };
+    cx.observe_once(
+        section,
+        section,
+        SECTION_HOVER_LISTENER,
+        |section: &mut SidebarSection, event: &crate::PointerHoverChanged, _| {
+            section.header_hovered = event.hovered && !section.pointer_in_body;
+        },
+    )?;
+    let Some(body) = body.filter(|body| cx.world().contains(*body)) else {
+        return Ok(());
+    };
+    let body = Entity::<List>::from_stable_id(body);
+    if let Some(style) = cx.world().node_style(body.stable_id()).cloned()
+        && cx.read(body, |list| list.style != style).unwrap_or(false)
+    {
+        cx.amend_view(body, |list| list.style = style);
+    }
+    // The pointer leaving the body is still in the section, unless the
+    // section hears next that it left that too.
+    let fresh = cx
+        .observe_once(
+            body,
+            section,
+            SECTION_HOVER_LISTENER,
+            |section: &mut SidebarSection, event: &crate::PointerHoverChanged, _| {
+                section.pointer_in_body = event.hovered;
+                section.header_hovered = !event.hovered;
+            },
+        )
+        .unwrap_or(false);
+    // A body made anew has not heard the pointer enter it.
+    if fresh && in_body {
+        cx.update_component(section, |section, _| section.pointer_in_body = false)?;
+    }
+    Ok(())
+}
+
 impl ComponentView for SidebarSection {
     const TYPE_ID: Option<&'static str> =
         Some(crate::component_descriptors::SIDEBAR_SECTION.type_id);
 
+    /// Where the pointer is is the user's, not a prop: a refresh under a
+    /// resting pointer keeps the header's hover.
+    fn reconcile(&mut self, mut next: Self) {
+        next.header_hovered = self.header_hovered;
+        next.pointer_in_body = self.pointer_in_body;
+        *self = next;
+    }
+
     const BEHAVIOR: crate::TypeBehavior<Self> = crate::TypeBehavior {
-        capabilities: Some(|caps| {
-            caps.sync_sidebar_section_hover = Some(AppContext::sync_sidebar_section_hover);
-        }),
+        lifecycle: Some(keep_sidebar_section),
         activation: Some(crate::AppContext::activate_sidebar_section),
         slot_assembler: Some(AppContext::assemble_sidebar_section),
         animation_sample: Some(|cx, target, sample, _| {
@@ -3330,6 +3424,76 @@ mod tests {
         assert!(context.world().node_style(tools_id).unwrap().layout.hidden);
         assert_eq!(count.stable_id(), count_id);
         assert_eq!(tools.stable_id(), tools_id);
+    }
+
+    /// The header is hovered while the pointer is in the section and not in
+    /// its body: on the section's own box, on the header's tools, and again
+    /// when it comes back up out of the rows.
+    #[test]
+    fn section_header_hover_follows_the_pointer_outside_its_body() {
+        let mut context = AppContext::new();
+        let tools = context
+            .create_component(document(), SidebarFooterButton::new("刷新", Icon::Restore))
+            .unwrap();
+        let (section, _, body, _, _) = mount_section(
+            &mut context,
+            SidebarSection::new("资源").count(1).collapsible(true),
+            &["一"],
+            Some(tools),
+        );
+        let row = context.world().node(body.stable_id()).unwrap().children[0];
+        let hovered = |context: &AppContext| context.read(section, |s| s.header_hovered).unwrap();
+        let hover = |context: &mut AppContext, target: Option<StableNodeId>| {
+            context.set_pointer_hover(document(), 1, target).unwrap();
+        };
+
+        hover(&mut context, Some(row));
+        assert!(!hovered(&context), "a row in the body is not the header");
+        hover(&mut context, Some(section.stable_id()));
+        assert!(hovered(&context), "up out of the body onto the header");
+        hover(&mut context, Some(tools.stable_id()));
+        assert!(hovered(&context), "the header's tools are in the header");
+        hover(&mut context, Some(row));
+        assert!(!hovered(&context));
+        hover(&mut context, None);
+        assert!(
+            !hovered(&context),
+            "leaving from the body leaves the section"
+        );
+        assert!(
+            context
+                .world()
+                .node_style(tools.stable_id())
+                .unwrap()
+                .layout
+                .hidden
+        );
+    }
+
+    #[test]
+    fn a_props_refresh_under_a_resting_pointer_keeps_the_header_hover() {
+        let mut context = AppContext::new();
+        let tools = context
+            .create_component(document(), SidebarFooterButton::new("刷新", Icon::Restore))
+            .unwrap();
+        let (section, ..) = mount_section(
+            &mut context,
+            SidebarSection::new("资源").count(1).collapsible(true),
+            &["一"],
+            Some(tools),
+        );
+        context
+            .set_pointer_hover(document(), 1, Some(section.stable_id()))
+            .unwrap();
+        // The application refreshes the count; the pointer has not moved,
+        // so no hover event will come to put the state back.
+        context
+            .set_component(
+                section,
+                SidebarSection::new("资源").count(2).collapsible(true),
+            )
+            .unwrap();
+        assert!(context.read(section, |s| s.header_hovered).unwrap());
     }
 
     #[test]

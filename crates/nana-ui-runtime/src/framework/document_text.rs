@@ -147,7 +147,7 @@ impl AppContext {
         }
         self.world
             .widget_visual_ref(id)
-            .is_some_and(|w| w.is_text_input() || w.is_document_select_target())
+            .is_some_and(|w| w.is(crate::VisualRole::TEXT_INPUT) || w.is_document_select_target())
     }
 
     fn deepest_document_select_target(

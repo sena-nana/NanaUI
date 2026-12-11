@@ -69,6 +69,30 @@ impl ModalFrameGeometry {
 }
 
 impl ModalFrameVisual {
+    /// Whether `visual` is the frame of a confirmation.
+    pub(crate) fn is_confirm(visual: &crate::WidgetVisualHandle) -> bool {
+        visual
+            .downcast_ref::<Self>()
+            .is_some_and(|frame| matches!(frame.kind, ModalSurfaceKind::Confirm(_)))
+    }
+
+    /// What the frame's slots lay out from: its kind, its slots and the
+    /// metrics of its texts on `id`.
+    pub(crate) fn layout_input(
+        &self,
+        id: StableNodeId,
+        world: &UiWorld,
+    ) -> crate::ModalLayoutInput {
+        let presentation = world.modal_text_metrics(id);
+        crate::ModalLayoutInput {
+            kind: self.kind,
+            slots: self.slots.clone(),
+            title: presentation.title,
+            description: presentation.description,
+            body_text: presentation.body,
+        }
+    }
+
     /// Derives [`ModalFrameGeometry`] for `id` in `bounds`.
     pub fn geometry_for(
         &self,
@@ -445,39 +469,12 @@ impl crate::WidgetVisual for ModalFrameVisual {
         true
     }
 
-    fn is_confirm_modal(&self) -> bool {
-        matches!(self.kind, ModalSurfaceKind::Confirm(_))
-    }
-
-    fn is_modal_frame(&self) -> bool {
-        true
-    }
-
-    fn owns_intrinsic_text(&self) -> bool {
-        true
+    fn role(&self) -> crate::VisualRole {
+        crate::VisualRole::MODAL_FRAME.union(crate::VisualRole::OWNS_INTRINSIC_TEXT)
     }
 
     fn text_visual_key(&self) -> Option<(std::any::TypeId, u64)> {
         Some((std::any::TypeId::of::<Self>(), 0))
-    }
-
-    fn modal_slots(&self) -> Option<ModalSlots> {
-        Some(self.slots.clone())
-    }
-
-    fn modal_layout_input(
-        &self,
-        id: StableNodeId,
-        world: &UiWorld,
-    ) -> Option<crate::ModalLayoutInput> {
-        let presentation = world.modal_text_metrics(id);
-        Some(crate::ModalLayoutInput {
-            kind: self.kind,
-            slots: self.slots.clone(),
-            title: presentation.title,
-            description: presentation.description,
-            body_text: presentation.body,
-        })
     }
 
     fn paint_depends_on_child(&self, child: StableNodeId) -> bool {

@@ -79,12 +79,12 @@ impl UiWorld {
         // recipe's `title_max_lines` is the assembled notice's.
         let card_title = self
             .widget_visual_ref(id)
-            .is_some_and(crate::WidgetVisualHandle::uses_card_title_typography);
+            .is_some_and(|w| w.is(crate::VisualRole::TITLE_TEXT));
         let clamped = if card_title {
             Some(1)
         } else {
-            self.widget_visual_ref(id)
-                .and_then(crate::WidgetVisualHandle::clamped_node_text_lines)
+            self.widget_visual_as::<crate::ToastVisual>(id)
+                .and_then(crate::ToastVisual::clamped_title_lines)
         };
         let wrap = if let Some(lines) = clamped {
             lines > 1
@@ -341,7 +341,7 @@ impl UiWorld {
         // style continues to inherit normally into its body children.
         let title_style = self
             .widget_visual_ref(id)
-            .is_some_and(crate::WidgetVisualHandle::uses_card_title_typography)
+            .is_some_and(|w| w.is(crate::VisualRole::TITLE_TEXT))
             .then(|| {
                 let typography = self.node_theme(id).typography();
                 let mut style = base_style.as_ref().clone();

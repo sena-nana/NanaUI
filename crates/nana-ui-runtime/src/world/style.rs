@@ -1753,7 +1753,9 @@ impl UiWorld {
                 let widget_visual = self.nodes.widget_visual(id);
                 if (token_layout_changed
                     && widget_visual.is_some_and(|w| w.visual_parts_read_theme()))
-                    || (toast_changed && widget_visual.is_some_and(|w| w.reads_toast_recipe()))
+                    || (toast_changed
+                        && widget_visual
+                            .is_some_and(|w| w.downcast_ref::<crate::ToastVisual>().is_some()))
                 {
                     part_readers.push(id);
                 }

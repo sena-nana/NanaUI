@@ -286,7 +286,7 @@ fn scroll_container(
 ) -> bool {
     layout.overflow_x.scrolls()
         || layout.overflow_y.scrolls()
-        || widget_visual.is_some_and(crate::WidgetVisualHandle::is_scroll_container)
+        || widget_visual.is_some_and(|w| w.is(crate::VisualRole::SCROLL_CONTAINER))
 }
 
 /// See [`UiWorld::overflow_contained_axes`].
@@ -3114,9 +3114,10 @@ impl UiWorld {
             let has_text = matches!(self.record(id).kind.as_ref(), NodeKind::Text)
                 || self.record(id).has_text
                 || self.nodes.text_metrics(id) != TextMetrics::default()
-                || self
-                    .widget_visual_ref(id)
-                    .is_some_and(|w| w.owns_intrinsic_text() || w.is_text_input());
+                || self.widget_visual_ref(id).is_some_and(|w| {
+                    w.is(crate::VisualRole::OWNS_INTRINSIC_TEXT)
+                        || w.is(crate::VisualRole::TEXT_INPUT)
+                });
             let bits = if has_text {
                 bits
             } else {
@@ -3807,7 +3808,7 @@ impl UiWorld {
         visual: &crate::WidgetVisualHandle,
         style: &ComputedStyle,
     ) -> Option<Arc<crate::WidgetPaintOutput>> {
-        if visual.geometry_reads_page() {
+        if visual.is(crate::VisualRole::READS_PAGE) {
             return self.page_widget_paint(id, visual, style);
         }
         let previous = self.invalidation.geometry_frame.replace(Some(id));
@@ -3818,7 +3819,7 @@ impl UiWorld {
         debug_assert!(
             !read_page,
             "{id:?}: {visual:?} derives its geometry from the page; list it in \
-             `WidgetVisual::geometry_reads_page`"
+             `VisualRole::READS_PAGE`"
         );
         paint.map(Arc::new)
     }
@@ -3915,7 +3916,7 @@ impl UiWorld {
                 && self
                     .nodes
                     .widget_visual(id)
-                    .is_some_and(crate::WidgetVisualHandle::is_scroll_container))
+                    .is_some_and(|w| w.is(crate::VisualRole::SCROLL_CONTAINER)))
     }
 
     /// The axes (`[horizontal, vertical]`) on which `id` keeps what
@@ -4839,7 +4840,7 @@ impl UiWorld {
         self.invalidation.modal_frames != 0
             && self
                 .widget_visual_ref(id)
-                .is_some_and(crate::WidgetVisualHandle::is_modal_frame)
+                .is_some_and(|w| w.is(crate::VisualRole::MODAL_FRAME))
     }
 
     /// Project a single layout input without allocating a batch container.
@@ -4870,7 +4871,10 @@ impl UiWorld {
         if self.invalidation.modal_frames == 0 {
             return None;
         }
-        self.widget_visual_ref(id)?.modal_layout_input(id, self)
+        Some(
+            self.widget_visual_as::<crate::ModalFrameVisual>(id)?
+                .layout_input(id, self),
+        )
     }
 
     /// [`Self::layout_input`] as a view of the record: the child list and,
@@ -4900,7 +4904,7 @@ impl UiWorld {
             .map(|mut metrics| {
                 if self
                     .widget_visual_ref(id)
-                    .is_some_and(crate::WidgetVisualHandle::uses_card_title_typography)
+                    .is_some_and(|w| w.is(crate::VisualRole::TITLE_TEXT))
                 {
                     metrics.height = 0.0;
                 }
@@ -5234,7 +5238,7 @@ impl UiWorld {
         (self.overlays_a11y.overlay_host_nodes.is_empty() || self.overlay_host(parent).is_none())
             && !self
                 .widget_visual_ref(parent)
-                .is_some_and(crate::WidgetVisualHandle::is_menu_surface)
+                .is_some_and(|w| w.is(crate::VisualRole::MENU_SURFACE))
     }
 
     /// Whether `id` lays out with no box of its own: its style omits one, or
@@ -5292,8 +5296,8 @@ impl UiWorld {
             return false;
         }
         let Some((leading, content)) = self
-            .widget_visual_ref(id)
-            .and_then(crate::WidgetVisualHandle::lone_list_trailing_slots)
+            .widget_visual_as::<crate::ListItemVisual>(id)
+            .and_then(crate::ListItemVisual::lone_trailing_slots)
         else {
             return false;
         };
@@ -5313,7 +5317,7 @@ impl UiWorld {
             && matches!(style.direction, Some(nana_ui_core::FlexDirection::Column))
             && self.record(id).hierarchy.parent.is_some_and(|parent| {
                 self.widget_visual_ref(parent)
-                    .is_some_and(crate::WidgetVisualHandle::is_action_menu_open)
+                    .is_some_and(crate::MenuSurfaceVisual::is_open_action_menu)
             })
     }
 
@@ -5340,7 +5344,7 @@ impl UiWorld {
         let parent = self.record(id).hierarchy.parent?;
         let overlay = self
             .widget_visual_ref(parent)
-            .and_then(crate::WidgetVisualHandle::triggered_menu_overlay)?;
+            .and_then(crate::MenuSurfaceVisual::triggered_overlay_of)?;
         (overlay.trigger_content != Some(id)).then_some(overlay)
     }
 
@@ -5351,7 +5355,7 @@ impl UiWorld {
         let parent = self.record(id).hierarchy.parent?;
         let overlay = self
             .widget_visual_ref(parent)
-            .and_then(crate::WidgetVisualHandle::triggered_menu_overlay)?;
+            .and_then(crate::MenuSurfaceVisual::triggered_overlay_of)?;
         (overlay.trigger_content != Some(id)).then_some(parent)
     }
 
@@ -5367,7 +5371,7 @@ impl UiWorld {
                 while let Some(ancestor) = cursor {
                     if self
                         .widget_visual_ref(ancestor)
-                        .is_some_and(crate::WidgetVisualHandle::is_modal_frame)
+                        .is_some_and(|w| w.is(crate::VisualRole::MODAL_FRAME))
                     {
                         return crate::VisualParent::Modal(ancestor);
                     }
@@ -5632,18 +5636,23 @@ impl UiWorld {
                 == record.resolved_layout.depends_on_viewport()),
             "{id:?}'s cached viewport dependency went stale"
         );
-        let triggered = widget_visual.is_some_and(|w| w.triggered_menu_overlay().is_some());
+        let triggered = widget_visual
+            .is_some_and(|w| crate::MenuSurfaceVisual::triggered_overlay_of(w).is_some());
         PresenceFlags {
-            confirm: widget_visual.is_some_and(crate::WidgetVisualHandle::is_confirm_modal),
-            modal_frame: widget_visual.is_some_and(crate::WidgetVisualHandle::is_modal_frame),
-            menu_surface: widget_visual.is_some_and(crate::WidgetVisualHandle::is_menu_surface),
-            clip: widget_visual.is_some_and(|w| w.clips_descendants() || w.is_modal_frame()),
-            list_leading: widget_visual.is_some_and(|w| w.lone_list_trailing_slots().is_some()),
+            confirm: widget_visual.is_some_and(crate::ModalFrameVisual::is_confirm),
+            modal_frame: widget_visual.is_some_and(|w| w.is(crate::VisualRole::MODAL_FRAME)),
+            menu_surface: widget_visual.is_some_and(|w| w.is(crate::VisualRole::MENU_SURFACE)),
+            clip: widget_visual.is_some_and(|w| {
+                w.is(crate::VisualRole::CLIPS_DESCENDANTS) || w.is(crate::VisualRole::MODAL_FRAME)
+            }),
+            list_leading: widget_visual
+                .and_then(|w| w.downcast_ref::<crate::ListItemVisual>())
+                .is_some_and(|row| row.lone_trailing_slots().is_some()),
             z_index: record.is_some_and(|record| record.resolved_layout.z_index.is_some())
                 || triggered,
             inert: record.is_some_and(|record| record.style.layout.inert),
             triggered,
-            select_menu: widget_visual.is_some_and(crate::WidgetVisualHandle::is_open_select_menu),
+            select_menu: widget_visual.is_some_and(|w| w.is(crate::VisualRole::MENU_ROOM)),
             viewport: record.is_some_and(|record| record.layout_depends_on_viewport),
         }
     }
@@ -6584,7 +6593,7 @@ impl UiWorld {
         };
         !self
             .widget_visual_ref(parent)
-            .is_some_and(|w| w.closed_menu_hides(id))
+            .is_some_and(|w| crate::MenuSurfaceVisual::closed_hides(w, id))
     }
 
     /// Whether a live retained root currently belongs to this document.
@@ -7018,9 +7027,7 @@ impl UiWorld {
                         let Some(parent_style) = parent_style.as_deref() else {
                             continue;
                         };
-                        let is_icon = self
-                            .widget_visual_ref(child)
-                            .is_some_and(crate::WidgetVisualHandle::is_icon_visual);
+                        let is_icon = self.widget_visual_as::<crate::IconVisual>(child).is_some();
                         let Some(child_record) = self.nodes.get(child) else {
                             continue;
                         };

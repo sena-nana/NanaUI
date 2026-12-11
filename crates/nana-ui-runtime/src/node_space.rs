@@ -76,7 +76,7 @@ impl NodeSpace {
     /// cuts its children to it.
     pub(crate) const MODAL: Self = Self(1 << 12);
     /// Its visual's geometry reads the page
-    /// ([`crate::WidgetVisual::geometry_reads_page`]: an open menu surface).
+    /// ([`crate::VisualRole::READS_PAGE`]: an open menu surface).
     pub(crate) const READS_PAGE: Self = Self(1 << 13);
     /// An open select: its menu is fitted to a room on the page, which a
     /// move above it changes (`UiWorld::local_select_menu_surface`).
@@ -96,20 +96,24 @@ impl NodeSpace {
     ) -> Self {
         let mut space = Self::of_style(style);
         if let Some(widget_visual) = widget_visual {
-            if widget_visual.geometry_reads_page() {
+            use crate::VisualRole;
+            let role = widget_visual.role();
+            if role.contains(VisualRole::READS_PAGE) {
                 space = space | Self::READS_PAGE;
             }
-            if widget_visual.has_virtual_nodes() {
+            if role.intersects(
+                VisualRole::VIRTUAL_NODES
+                    .union(VisualRole::MENU_ROOM)
+                    .union(VisualRole::MENU_SURFACE)
+                    .union(VisualRole::MODAL_FRAME),
+            ) {
                 space = space | Self::VIRTUAL;
             }
-            if widget_visual.is_open_select_menu() {
-                space = space | Self::VIRTUAL | Self::MENU_ROOM;
+            if role.contains(VisualRole::MENU_ROOM) {
+                space = space | Self::MENU_ROOM;
             }
-            if widget_visual.is_menu_surface() {
-                space = space | Self::VIRTUAL;
-            }
-            if widget_visual.is_modal_frame() {
-                space = space | Self::VIRTUAL | Self::MODAL;
+            if role.contains(VisualRole::MODAL_FRAME) {
+                space = space | Self::MODAL;
             }
         }
         if frame != LayoutFrame::Parent {

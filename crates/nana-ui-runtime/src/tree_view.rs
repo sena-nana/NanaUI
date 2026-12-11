@@ -611,8 +611,8 @@ impl WidgetVisual for TreeViewVisual {
             .union(nana_ui_core::ThemeDependencyMask::RECIPE_SHAPE)
     }
 
-    fn has_virtual_nodes(&self) -> bool {
-        true
+    fn role(&self) -> crate::VisualRole {
+        crate::VisualRole::VIRTUAL_NODES
     }
 
     fn paint(&self, ctx: &WidgetPaintCtx<'_>) -> WidgetPaintOutput {

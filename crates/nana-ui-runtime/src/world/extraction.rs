@@ -981,7 +981,7 @@ impl UiWorld {
                     || !self
                         .nodes
                         .widget_visual(id)
-                        .is_some_and(crate::WidgetVisualHandle::geometry_reads_page))
+                        .is_some_and(|w| w.is(crate::VisualRole::READS_PAGE)))
                 && self.keeps_select_menu(id, held)
             {
                 moved.extend(self.extract_move_memo(id, held, &mut memo));

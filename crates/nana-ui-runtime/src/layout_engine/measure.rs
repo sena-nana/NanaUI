@@ -1388,7 +1388,7 @@ fn start_measure_request<'w, 's>(
     let header_chrome = nodes
         .world
         .widget_visual_ref(id)
-        .is_some_and(crate::WidgetVisualHandle::uses_card_title_typography);
+        .is_some_and(|w| w.is(crate::VisualRole::TITLE_TEXT));
     let natural = nodes
         .world
         .replaced_natural_size(id)

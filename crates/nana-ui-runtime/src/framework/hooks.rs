@@ -1062,21 +1062,6 @@ pub(crate) struct Capabilities {
         Option<fn(&mut AppContext, StableNodeId, Option<bool>) -> Handled>,
     pub(crate) close_hover_card: Option<fn(&mut AppContext, StableNodeId) -> Handled>,
     pub(crate) set_title_bars_maximized: Option<fn(&mut AppContext, DocumentId, bool)>,
-    pub(crate) sync_sidebar_section_hover: Option<
-        fn(
-            &mut AppContext,
-            Option<StableNodeId>,
-            Option<StableNodeId>,
-        ) -> Result<(), FrameworkError>,
-    >,
-    pub(crate) sync_row_tools: Option<
-        fn(
-            &mut AppContext,
-            Option<StableNodeId>,
-            Option<bool>,
-            Option<bool>,
-        ) -> Result<(), FrameworkError>,
-    >,
     pub(crate) hover_moves:
         Vec<fn(&mut AppContext, DocumentId, Option<StableNodeId>, f32, f32, Duration) -> Handled>,
     pub(crate) hover_clears: Vec<fn(&mut AppContext, DocumentId) -> Handled>,

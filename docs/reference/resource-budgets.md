@@ -622,7 +622,7 @@ Scene（2026-11-03）：图元是用绝对坐标的布局盒（加祖先变换�
 
 painter 段（`nana-text-paint-benchmark --workload reflow`，交替 8 轮读最小值，ms）：1 000 标签 flush 2.07 → 1.76、batch 0.151 → 0.192，合计 2.22 → 1.95；10 000 标签 flush 27.7 → 23.4、batch 2.47 → 2.59，合计 30.1 → 26.0。两边都不重建文字实例（`text_instance_rebuilds` 0），平移行上传量相同；batch 多出的约 20 ns/标签是重定基时为每个节点读一次放置原点（`DrawAttributes.origin`），flush 少的是 Scene 不再为每个平移的标签重建图元、剔除索引不再逐个重算。快照套件与 3e9c83b80 的输出逐字节相同（680 张，`gallery-sidebar-collapsed-dark` 为已知抖动）。NativeMarkdown 先试过放进本地坐标：整篇文档的排版从内容盒一路累加，按本地累加再放到页面上和按页面累加在末位不同，`gallery-rich-text` 两张快照的 Mermaid 曲线有 7 个像素差 1 级，所以它留在页面坐标里（平移时重新提取）。
 
-公开接口变化（第 4 阶段）：`ScenePrimitive` 的几何（`bounds`、批量矩形、笔画点、`Path` / `Chart` 的 `origin`、`LayerBegin` 的裁剪、`LayerMask.origin`、节点自己的裁剪）改为节点本地坐标（读页面的 visual 除外）；页面位置用新增的 `UiScene::primitive_layout_bounds` / `place_rect`。`SceneDraw` 新增 `origin` 字段与 `place`、`placed_bounds`、`geometry_transform`，`transform` 不再含原点，`clips` 全在页面上。`ExtractedNode.component_geometry`（现已演进为 `ExtractedNode.widget_paint`）改为本地坐标；`geometry_reads_page`（现为 `WidgetVisual::geometry_reads_page`）标记读页面的 visual。`UiScene::node_bounds` 恢复为现在的页面盒子（与 `node_layout_bounds` 相同）。
+公开接口变化（第 4 阶段）：`ScenePrimitive` 的几何（`bounds`、批量矩形、笔画点、`Path` / `Chart` 的 `origin`、`LayerBegin` 的裁剪、`LayerMask.origin`、节点自己的裁剪）改为节点本地坐标（读页面的 visual 除外）；页面位置用新增的 `UiScene::primitive_layout_bounds` / `place_rect`。`SceneDraw` 新增 `origin` 字段与 `place`、`placed_bounds`、`geometry_transform`，`transform` 不再含原点，`clips` 全在页面上。`ExtractedNode.component_geometry`（现已演进为 `ExtractedNode.widget_paint`）改为本地坐标；`geometry_reads_page`（现为 `VisualRole::READS_PAGE`）标记读页面的 visual。`UiScene::node_bounds` 恢复为现在的页面盒子（与 `node_layout_bounds` 相同）。
 
 `component-gallery` 的语义快照另有 8 个与此无关的差异（对话框、空状态等文字的 `line_height` 由 `Relative` 变为 `normal`），来自 b1bc92819，不含这些改动的树上同样出现，基线没有重录。
 

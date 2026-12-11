@@ -1074,11 +1074,10 @@ impl AppContext {
             sync(self, id)?;
         }
         self.sync_hover_card_focus(id);
-        self.sync_sidebar_section_body_port(id);
         if self
             .world
             .widget_visual_ref(id)
-            .is_some_and(|visual| visual.triggered_menu_overlay().is_some())
+            .is_some_and(|visual| crate::MenuSurfaceVisual::triggered_overlay_of(visual).is_some())
         {
             self.put_away_trigger_tooltips()?;
         }
@@ -1205,29 +1204,17 @@ impl AppContext {
         Ok(())
     }
 
-    pub(super) fn sync_sidebar_section_body_port(&mut self, id: StableNodeId) {
-        let Some(body) = self
+    /// Bring `entity`'s retained view in line with what its owner already
+    /// wrote onto the node, without projecting it: a composite styles a part
+    /// that has a projection of its own (a sidebar section its body list).
+    pub(crate) fn amend_view<V: View>(&mut self, entity: Entity<V>, amend: impl FnOnce(&mut V)) {
+        if let Some(view) = self
             .store
             .views
-            .get(&id)
-            .and_then(|view| view.downcast_ref::<SidebarSection>())
-            .and_then(|section| section.body)
-        else {
-            return;
-        };
-        let Some(style) = self.world.node_style(body).cloned() else {
-            return;
-        };
-        let Some(list) = self
-            .store
-            .views
-            .get_mut(&body)
-            .and_then(|view| view.downcast_mut::<List>())
-        else {
-            return;
-        };
-        if list.style != style {
-            list.style = style;
+            .get_mut(&entity.id)
+            .and_then(|view| view.downcast_mut::<V>())
+        {
+            amend(view);
         }
     }
 
@@ -1635,7 +1622,7 @@ impl AppContext {
             if let Some(overlay) = self
                 .world
                 .widget_visual_ref(id)
-                .and_then(|visual| visual.triggered_menu_overlay())
+                .and_then(crate::MenuSurfaceVisual::triggered_overlay_of)
                 && !self.world.surface_closed(id)
                 && (inside.is_none() || inside == overlay.trigger_content)
             {

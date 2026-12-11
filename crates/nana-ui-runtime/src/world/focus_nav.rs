@@ -603,7 +603,7 @@ impl UiWorld {
                 || self
                     .nodes
                     .widget_visual(id)
-                    .is_some_and(crate::WidgetVisualHandle::clips_descendants);
+                    .is_some_and(|w| w.is(crate::VisualRole::CLIPS_DESCENDANTS));
 
             let mut pushed_scroll = false;
             if let Some(rect) = rect {
@@ -617,12 +617,12 @@ impl UiWorld {
                         || self
                             .nodes
                             .widget_visual(id)
-                            .is_some_and(crate::WidgetVisualHandle::is_scroll_container);
+                            .is_some_and(|w| w.is(crate::VisualRole::SCROLL_CONTAINER));
                     let sy = layout.overflow_y.scrolls()
                         || self
                             .nodes
                             .widget_visual(id)
-                            .is_some_and(crate::WidgetVisualHandle::is_scroll_container);
+                            .is_some_and(|w| w.is(crate::VisualRole::SCROLL_CONTAINER));
                     scroll_clips.push(ScrollClipInfo {
                         id,
                         rect,

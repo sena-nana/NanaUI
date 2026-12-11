@@ -1076,8 +1076,8 @@ impl crate::WidgetVisual for crate::TextInputVisual {
         true
     }
 
-    fn is_text_input(&self) -> bool {
-        true
+    fn role(&self) -> crate::VisualRole {
+        crate::VisualRole::TEXT_INPUT
     }
 
     fn paint(&self, ctx: &crate::WidgetPaintCtx<'_>) -> crate::WidgetPaintOutput {

@@ -100,7 +100,7 @@ impl UiWorld {
                 }
                 if self
                     .widget_visual_ref(id)
-                    .is_some_and(crate::WidgetVisualHandle::owns_intrinsic_text)
+                    .is_some_and(|w| w.is(crate::VisualRole::OWNS_INTRINSIC_TEXT))
                 {
                     self.nodes.release_text_layout(id);
                 }
@@ -187,7 +187,7 @@ impl UiWorld {
                 }
                 let presentation = self
                     .widget_visual_ref(id)
-                    .is_some_and(crate::WidgetVisualHandle::is_text_input)
+                    .is_some_and(|w| w.is(crate::VisualRole::TEXT_INPUT))
                     .then(|| self.text_input_presentation_source(id))
                     .flatten();
                 let empty = presentation.as_ref().map_or_else(
@@ -210,7 +210,7 @@ impl UiWorld {
                             && !matches!(self.record(id).kind.as_ref(), NodeKind::Text)
                             && !self
                                 .widget_visual_ref(id)
-                                .is_some_and(crate::WidgetVisualHandle::owns_intrinsic_text) =>
+                                .is_some_and(|w| w.is(crate::VisualRole::OWNS_INTRINSIC_TEXT)) =>
                     {
                         let resolved_before = self.text_resolved_before(id);
                         resolved.push(PlainResolution::nothing(id));
@@ -624,10 +624,10 @@ impl UiWorld {
             !scheduled.contains(id)
                 && !self
                     .widget_visual_ref(*id)
-                    .is_some_and(crate::WidgetVisualHandle::is_text_input)
+                    .is_some_and(|w| w.is(crate::VisualRole::TEXT_INPUT))
                 && !self
                     .widget_visual_ref(*id)
-                    .is_some_and(crate::WidgetVisualHandle::owns_intrinsic_text)
+                    .is_some_and(|w| w.is(crate::VisualRole::OWNS_INTRINSIC_TEXT))
                 && self.nodes.get(*id).is_some_and(|record| {
                     matches!(record.kind.as_ref(), NodeKind::Text) || record.has_text
                 })

@@ -203,6 +203,14 @@ pub struct ListItemVisual {
     pub detail: Option<Arc<str>>,
 }
 
+impl ListItemVisual {
+    /// `(leading, content)` when the row has a leading slot: with neither
+    /// laid out, its trailing slot is the row's lone item.
+    pub(crate) fn lone_trailing_slots(&self) -> Option<(StableNodeId, Option<StableNodeId>)> {
+        self.leading.map(|leading| (leading, self.content))
+    }
+}
+
 impl crate::WidgetVisual for ListItemVisual {
     fn as_any(&self) -> &dyn std::any::Any {
         self
@@ -229,10 +237,6 @@ impl crate::WidgetVisual for ListItemVisual {
 
     fn caps_control_text(&self) -> bool {
         true
-    }
-
-    fn lone_list_trailing_slots(&self) -> Option<(StableNodeId, Option<StableNodeId>)> {
-        self.leading.map(|leading| (leading, self.content))
     }
 
     fn content_layout_changed(&self, prev: Option<&dyn std::any::Any>) -> bool {
@@ -1030,14 +1034,55 @@ fn assemble_list_item(
     cx.assemble_list_item(item)
 }
 
+/// The key a row hears the pointer and keyboard focus under for its tools.
+pub(crate) const ROW_TOOLS_LISTENER: &str = "nana::row-tools";
+
+/// [`ListItem`]'s upkeep: a row whose trailing slot holds tools hears the
+/// pointer and keyboard focus inside it, and shows the tools while either
+/// is there.
+fn reveal_list_item_tools(
+    cx: &mut AppContext,
+    item: crate::Entity<ListItem>,
+) -> Result<(), crate::FrameworkError> {
+    if !cx.read(item, |row| row.trailing_tools).unwrap_or(false) {
+        return Ok(());
+    }
+    cx.observe_once(
+        item,
+        item,
+        ROW_TOOLS_LISTENER,
+        |row: &mut ListItem, event: &crate::PointerHoverChanged, _| {
+            if row.trailing_tools {
+                row.tools_presence.hovered = event.hovered;
+            }
+        },
+    )?;
+    cx.observe_once(
+        item,
+        item,
+        ROW_TOOLS_LISTENER,
+        |row: &mut ListItem, event: &crate::FocusWithinChanged, _| {
+            if row.trailing_tools {
+                row.tools_presence.focus_within = event.focused;
+            }
+        },
+    )?;
+    Ok(())
+}
+
 impl ComponentView for ListItem {
     const TYPE_ID: Option<&'static str> = Some(crate::component_descriptors::LIST_ITEM.type_id);
 
+    /// Where the pointer and the focus are is the user's, not a prop: a
+    /// refresh under a resting pointer keeps the tools it revealed.
+    fn reconcile(&mut self, mut next: Self) {
+        next.tools_presence = self.tools_presence;
+        *self = next;
+    }
+
     const BEHAVIOR: crate::TypeBehavior<Self> = crate::TypeBehavior {
         tooltip: Some(|item| item.shown_tooltip().cloned()),
-        capabilities: Some(|caps| {
-            caps.sync_row_tools = Some(AppContext::sync_row_tools);
-        }),
+        lifecycle: Some(reveal_list_item_tools),
         activation: Some(crate::AppContext::activate_list_item),
         pointer: Some(&crate::list_selection::LIST_ITEM_POINTER),
         slot_assembler: Some(assemble_list_item),

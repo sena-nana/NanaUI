@@ -447,6 +447,13 @@ impl ScrollbarVisual {
     }
 }
 
+impl ScrollbarVisual {
+    /// Whether the bars can show at all.
+    fn has_scrollbar_chrome(&self) -> bool {
+        self.visibility != nana_ui_core::ScrollbarVisibility::Hidden
+    }
+}
+
 impl crate::WidgetVisual for ScrollbarVisual {
     fn replaced_by(
         &self,
@@ -489,12 +496,9 @@ impl crate::WidgetVisual for ScrollbarVisual {
             .all(|value| value.is_finite() && (0.0..=1.0).contains(&value))
     }
 
-    fn is_scroll_container(&self) -> bool {
-        true
-    }
-
-    fn has_scrollbar_chrome(&self) -> bool {
-        self.visibility != nana_ui_core::ScrollbarVisibility::Hidden
+    fn role(&self) -> crate::VisualRole {
+        crate::VisualRole::SCROLL_CONTAINER
+            .union(crate::VisualRole::SCROLLBAR_CHROME.when(self.has_scrollbar_chrome()))
     }
 
     fn paint(&self, ctx: &crate::WidgetPaintCtx<'_>) -> crate::WidgetPaintOutput {

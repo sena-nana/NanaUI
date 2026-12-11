@@ -34,10 +34,11 @@ impl UiWorld {
                 let contains_changed = overflow_contained_axes(layout, current)
                     != overflow_contained_axes(layout, visual.as_deref());
                 let triggered_changed = current != visual.as_deref()
-                    && (current.is_some_and(|w| w.triggered_menu_overlay().is_some())
-                        || visual
-                            .as_ref()
-                            .is_some_and(|w| w.triggered_menu_overlay().is_some()));
+                    && (current.is_some_and(|w| {
+                        crate::MenuSurfaceVisual::triggered_overlay_of(w).is_some()
+                    }) || visual.as_ref().is_some_and(|w| {
+                        crate::MenuSurfaceVisual::triggered_overlay_of(w).is_some()
+                    }));
                 if was != now {
                     self.track_scroll_container(*id, now);
                 }
@@ -625,19 +626,19 @@ impl UiWorld {
                     );
                     let owns_intrinsic_text = (prev
                         .as_ref()
-                        .is_some_and(crate::WidgetVisualHandle::owns_intrinsic_text)
+                        .is_some_and(|w| w.is(crate::VisualRole::OWNS_INTRINSIC_TEXT))
                         || visual
                             .as_deref()
-                            .is_some_and(crate::WidgetVisualHandle::owns_intrinsic_text))
+                            .is_some_and(|w| w.is(crate::VisualRole::OWNS_INTRINSIC_TEXT)))
                         && prev.as_ref() != visual.as_deref();
                     let text_path_changed = prev.as_ref().and_then(|v| v.text_visual_key())
                         != visual.as_ref().and_then(|v| v.text_visual_key());
                     let card_text_style_changed = prev
                         .as_ref()
-                        .is_some_and(|v| v.uses_card_title_typography())
+                        .is_some_and(|v| v.is(crate::VisualRole::TITLE_TEXT))
                         != visual
                             .as_ref()
-                            .is_some_and(|v| v.uses_card_title_typography());
+                            .is_some_and(|v| v.is(crate::VisualRole::TITLE_TEXT));
                     let invalidates_text_constraint = visual
                         .as_ref()
                         .is_some_and(|v| v.invalidates_node_text_constraint())
@@ -1456,7 +1457,7 @@ impl UiWorld {
     /// [`UiWorld::project_accessibility_delta`]'s walk, the scene's frame
     /// chain). A root that only moved may keep its extracted record; a node
     /// below one whose visual's geometry reads the page
-    /// ([`crate::WidgetVisual::geometry_reads_page`]) is extracted again: a
+    /// ([`crate::VisualRole::READS_PAGE`]) is extracted again: a
     /// renderer that places what paints where it stands now needs the
     /// geometry a cold extraction gives.
     pub(super) fn settle_layout_moves(&mut self) {

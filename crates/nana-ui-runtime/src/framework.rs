@@ -84,8 +84,8 @@ use crate::{
     ListItemSlots, ModalSlots, ModalSurface, MountState, MutationQueue, NodeKind, NumberChanged,
     NumberInput, OverlayChanged, OverlayHost, PointerHoverChanged, Popover, PopoverClosed,
     PopoverToggled, Progress, ProgressCancelled, RangeAdjustment, RangeChanged, RangeDragging,
-    RangeField, RangeInput, RovingFocusIntent, RowToolsPresence, ScrollAxes, ScrollChanged,
-    ScrollLaidOut, ScrollMetrics, ScrollOffset, ScrollView, ScrollViewportChanged, SearchDropdown,
+    RangeField, RangeInput, RovingFocusIntent, ScrollAxes, ScrollChanged, ScrollLaidOut,
+    ScrollMetrics, ScrollOffset, ScrollView, ScrollViewportChanged, SearchDropdown,
     SearchDropdownEvent, SecondaryPress, SegmentedControl, SegmentedOption,
     SegmentedSelectionRequested, Select, SettingsCollapsibleCard, SidebarFooterButton, SidebarRow,
     SidebarSection, SizeChanged, StableNodeId, Stack, Switch, Table, TableCell, TableRow, Tabs,
@@ -3233,7 +3233,6 @@ impl AppContext {
                     .lifecycle
                     .event_handlers
                     .contains_key(&(id, TypeId::of::<FocusWithinChanged>()))
-                    || self.is_tools_row(id)
                 {
                     entered.push(id);
                 }
@@ -3297,11 +3296,6 @@ impl AppContext {
                     continue;
                 };
                 let emit = self.store.emitters.get(&type_id).copied();
-                if self.is_tools_row(id)
-                    && let Some(sync) = self.capabilities.sync_row_tools
-                {
-                    outcome = outcome.and(sync(self, Some(id), None, Some(focused)));
-                }
                 if !self
                     .lifecycle
                     .event_handlers
@@ -3318,72 +3312,6 @@ impl AppContext {
         self.lifecycle.pending_focus_within = waiting;
         self.lifecycle.draining_focus_within = false;
         outcome
-    }
-
-    /// A row whose tools the pointer and keyboard focus reveal: every
-    /// sidebar row, and a list item whose trailing slot holds tools.
-    fn is_tools_row(&self, id: StableNodeId) -> bool {
-        self.store.views.get(&id).is_some_and(|view| {
-            view.is::<SidebarRow>()
-                || view
-                    .downcast_ref::<ListItem>()
-                    .is_some_and(|item| item.trailing_tools)
-        })
-    }
-
-    fn enclosing_tools_row(&self, id: StableNodeId) -> Option<StableNodeId> {
-        let mut current = Some(id);
-        while let Some(id) = current {
-            if self.is_tools_row(id) {
-                return Some(id);
-            }
-            current = self.world.parent_id(id);
-        }
-        None
-    }
-
-    /// Tells `row` what the pointer (`hovered`) or keyboard focus
-    /// (`focus_within`) now does about it; `None` leaves that as it was.
-    pub(crate) fn sync_row_tools(
-        &mut self,
-        row: Option<StableNodeId>,
-        hovered: Option<bool>,
-        focus_within: Option<bool>,
-    ) -> Result<(), FrameworkError> {
-        let Some(row) = row else {
-            return Ok(());
-        };
-        let set = |presence: &mut RowToolsPresence| {
-            if let Some(hovered) = hovered {
-                presence.hovered = hovered;
-            }
-            if let Some(focus_within) = focus_within {
-                presence.focus_within = focus_within;
-            }
-        };
-        let changed = |mut presence: RowToolsPresence| {
-            let before = presence;
-            set(&mut presence);
-            (presence != before).then_some(presence)
-        };
-        let Some(view) = self.store.views.get(&row) else {
-            return Ok(());
-        };
-        if let Some(item) = view.downcast_ref::<ListItem>() {
-            if let Some(presence) = changed(item.tools_presence) {
-                self.update_component(Entity::<ListItem>::from_stable_id(row), |item, _| {
-                    item.tools_presence = presence;
-                })?;
-            }
-        } else if let Some(presence) = view
-            .downcast_ref::<SidebarRow>()
-            .and_then(|sidebar| changed(sidebar.tools_presence))
-        {
-            self.update_component(Entity::<SidebarRow>::from_stable_id(row), |row, _| {
-                row.tools_presence = presence;
-            })?;
-        }
-        Ok(())
     }
 
     /// Nearest hover-card ancestor: the trigger, its open card content, and
@@ -3423,87 +3351,6 @@ impl AppContext {
             current = self.world.parent_id(id);
         }
         None
-    }
-
-    fn enclosing_sidebar_section(&self, id: StableNodeId) -> Option<Entity<SidebarSection>> {
-        let mut current = Some(id);
-        while let Some(id) = current {
-            if self
-                .store
-                .views
-                .get(&id)
-                .is_some_and(|view| view.is::<SidebarSection>())
-            {
-                return Some(Entity::from_stable_id(id));
-            }
-            current = self.world.parent_id(id);
-        }
-        None
-    }
-
-    fn node_is_or_under(&self, root: Option<StableNodeId>, target: StableNodeId) -> bool {
-        let Some(root) = root else {
-            return false;
-        };
-        let mut current = Some(target);
-        while let Some(id) = current {
-            if id == root {
-                return true;
-            }
-            current = self.world.parent_id(id);
-        }
-        false
-    }
-
-    fn sidebar_section_header_hovered(
-        &self,
-        section: Entity<SidebarSection>,
-        hover: Option<StableNodeId>,
-    ) -> bool {
-        let Some(hover) = hover else {
-            return false;
-        };
-        let Ok((header, body, tools, title_slot, count_slot, disclosure)) =
-            self.read(section, |section| {
-                (
-                    section.header,
-                    section.body,
-                    section.tools,
-                    section.title_slot,
-                    section.count_slot,
-                    section.disclosure,
-                )
-            })
-        else {
-            return false;
-        };
-        if self.node_is_or_under(body, hover) {
-            return false;
-        }
-        hover == section.stable_id()
-            || self.node_is_or_under(header, hover)
-            || self.node_is_or_under(tools, hover)
-            || self.node_is_or_under(title_slot, hover)
-            || self.node_is_or_under(count_slot, hover)
-            || self.node_is_or_under(disclosure, hover)
-    }
-
-    pub(crate) fn sync_sidebar_section_hover(
-        &mut self,
-        node: Option<StableNodeId>,
-        hover: Option<StableNodeId>,
-    ) -> Result<(), FrameworkError> {
-        let Some(section) = node.and_then(|id| self.enclosing_sidebar_section(id)) else {
-            return Ok(());
-        };
-        let hovered = self.sidebar_section_header_hovered(section, hover);
-        if self.read(section, |section| section.header_hovered == hovered)? {
-            return Ok(());
-        }
-        self.update_component(section, |section, _| {
-            section.header_hovered = hovered;
-        })?;
-        Ok(())
     }
 
     pub fn activate_sidebar_section(
@@ -3828,27 +3675,7 @@ impl AppContext {
                     }
                 }
             }
-            let previous_section = previous
-                .and_then(|id| self.enclosing_sidebar_section(id))
-                .map(Entity::stable_id);
-            let next_section = target
-                .and_then(|id| self.enclosing_sidebar_section(id))
-                .map(Entity::stable_id);
-            if let Some(sync) = self.capabilities.sync_sidebar_section_hover {
-                if previous_section != next_section {
-                    sync(self, previous, target)?;
-                }
-                sync(self, target, target)?;
-            }
             self.sync_scroll_view_hover(previous, target)?;
-            if let Some(sync) = self.capabilities.sync_row_tools {
-                let previous_row = previous.and_then(|id| self.enclosing_tools_row(id));
-                let next_row = target.and_then(|id| self.enclosing_tools_row(id));
-                if previous_row != next_row {
-                    sync(self, previous_row, Some(false), None)?;
-                }
-                sync(self, next_row, Some(true), None)?;
-            }
             self.sync_pointer_hover_listeners(previous, target)?;
         } else if let Some(target) = target {
             self.reposition_follow_cursor_tooltip(target)?;

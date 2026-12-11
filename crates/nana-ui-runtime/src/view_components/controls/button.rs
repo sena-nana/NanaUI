@@ -650,10 +650,6 @@ impl crate::WidgetVisual for ButtonVisual {
         true
     }
 
-    fn button_label_state(&self) -> Option<bool> {
-        Some(!self.label.is_empty())
-    }
-
     fn clearing_changes_content_layout(&self) -> bool {
         true
     }
@@ -881,10 +877,6 @@ impl crate::WidgetVisual for IconVisual {
     fn theme_dependency_mask(&self) -> nana_ui_core::ThemeDependencyMask {
         nana_ui_core::ThemeDependencyMask::COLOR_ANY
             .union(nana_ui_core::ThemeDependencyMask::RECIPE_FAMILY)
-    }
-
-    fn is_icon_visual(&self) -> bool {
-        true
     }
 
     fn aligns_by_bottom_edge(&self) -> bool {

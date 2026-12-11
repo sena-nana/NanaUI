@@ -860,12 +860,8 @@ impl WidgetVisual for EmptyStateVisual {
         true
     }
 
-    fn clips_descendants(&self) -> bool {
-        true
-    }
-
-    fn owns_intrinsic_text(&self) -> bool {
-        true
+    fn role(&self) -> crate::VisualRole {
+        crate::VisualRole::CLIPS_DESCENDANTS.union(crate::VisualRole::OWNS_INTRINSIC_TEXT)
     }
 
     fn text_visual_key(&self) -> Option<(std::any::TypeId, u64)> {

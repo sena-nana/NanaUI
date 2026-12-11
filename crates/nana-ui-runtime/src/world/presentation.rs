@@ -670,7 +670,7 @@ impl UiWorld {
 
     fn is_triggered_menu(&self, id: StableNodeId) -> bool {
         self.widget_visual_ref(id)
-            .is_some_and(|visual| visual.triggered_menu_overlay().is_some())
+            .is_some_and(|visual| crate::MenuSurfaceVisual::triggered_overlay_of(visual).is_some())
     }
 
     fn has_triggered_menu_chrome(&self, id: StableNodeId) -> bool {
@@ -687,7 +687,9 @@ impl UiWorld {
             .get(fixed)
             .and_then(|node| node.hierarchy.parent)
             .and_then(|menu| {
-                let overlay = self.widget_visual_ref(menu)?.triggered_menu_overlay()?;
+                let overlay = self
+                    .widget_visual_ref(menu)
+                    .and_then(crate::MenuSurfaceVisual::triggered_overlay_of)?;
                 (overlay.trigger_content != Some(fixed)).then_some(menu)
             })
             .and_then(|menu| self.hanging_surface_transform(menu))

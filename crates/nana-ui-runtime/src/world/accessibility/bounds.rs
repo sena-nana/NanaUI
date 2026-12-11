@@ -133,7 +133,7 @@ impl UiWorld {
         for ancestor in self.clip_ancestors(id) {
             if self
                 .widget_visual_ref(ancestor)
-                .is_some_and(crate::WidgetVisualHandle::clips_descendants)
+                .is_some_and(|w| w.is(crate::VisualRole::CLIPS_DESCENDANTS))
             {
                 bounds = intersect_layout_boxes(
                     bounds,

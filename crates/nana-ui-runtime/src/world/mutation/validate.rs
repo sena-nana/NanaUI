@@ -1249,7 +1249,7 @@ impl<'a> ValidationPlan<'a> {
                 || self.node(id)?.parent.is_some_and(|parent| {
                     self.source
                         .widget_visual_ref(parent)
-                        .is_some_and(|w| w.closed_menu_hides(id))
+                        .is_some_and(|w| crate::MenuSurfaceVisual::closed_hides(w, id))
                 })
             {
                 return Ok(false);

@@ -64,7 +64,7 @@ abs(child) = abs(frame) + local(child)
 | `DOCUMENT` | 文档节点 | 种类 |
 | `VIRTUAL` | visual 从几何派生无障碍节点或改写自己的无障碍盒：打开的 Select、TreeView、MenuSurface、ModalFrame。关着的 Select 只投影字段，不算 | visual |
 | `MODAL` | ModalFrame：无障碍盒是 surface，命中把子节点裁到它 | visual |
-| `READS_PAGE` | visual 的几何读页面（`WidgetVisual::geometry_reads_page`：只有打开的 MenuSurface） | visual |
+| `READS_PAGE` | visual 的几何读页面（`VisualRole::READS_PAGE`：只有打开的 MenuSurface） | visual |
 | `MENU_ROOM` | 打开的 Select：菜单按页面上的空间适配，上面的盒子一动空间就可能变 | visual |
 
 ### 2.2 派生答案
@@ -192,7 +192,7 @@ abs(child) = abs(frame) + local(child)
 
 - `ExtractedNode` 带 `local_layout` 与 `layout_frame`（与 `UiWorld::local_layout_box` / `layout_frame` 相同）；`layout` 是提取那一刻的页面盒子，只作参考。`layout_result` 是本地结果，共享同一个 `Arc`。`ExtractedMove` 同样带 `local_layout` / `layout_frame` / `layout_result`，只给平移的根发。
 - `ExtractedNode::widget_paint` 在节点自己的坐标里。`UiWorld::local_widget_paint` 用同一份 `derive_widget_paint` 求它：把 `geometry_frame` 设成这个节点，`record_layout_origin` 沿链求和时走到它就停（它的原点记 0）；链上碰不到它或读了视口就记 `geometry_read_page`，调试构建断言。对外的 `UiWorld::widget_paint` 不设 frame，仍是页面坐标。
-- **读页面的 visual**（`READS_PAGE`）：只剩打开的 MenuSurface（菜单项参照系是页面）。它在页面坐标里推导、记录在页面上，它或上面的盒子一动，`settle_layout_moves` 从 `page_bound` 里找出它并标 RENDER，整节点重新提取。关着的 MenuSurface 够不到菜单项（`closed_menu_hides`），关着的 Select 推导时不读视口，NativeMarkdown 从本地内容盒往下排，都按本地坐标推导，平移时沿用记录。
+- **读页面的 visual**（`READS_PAGE`）：只剩打开的 MenuSurface（菜单项参照系是页面）。它在页面坐标里推导、记录在页面上，它或上面的盒子一动，`settle_layout_moves` 从 `page_bound` 里找出它并标 RENDER，整节点重新提取。关着的 MenuSurface 够不到菜单项（`MenuSurfaceVisual::closed_hides`），关着的 Select 推导时不读视口，NativeMarkdown 从本地内容盒往下排，都按本地坐标推导，平移时沿用记录。
 - **打开的 Select**（`MENU_ROOM`）：菜单在字段本地坐标里推导。读页面只有一处：`select_menu_room` 给出的空间（视口与裁剪链，存在 visual 的 `menu_room` 里）。`local_select_menu_room` 把它减去字段的页面原点，之后只经过 `select_menu_surface`（`select.rs`）决定表面盒子，其余都由这个盒子和字段自己的状态决定。所以表面盒子逐位相同，整份记录就逐位相同。平移时字段是平移根，`extract_nodes_reusing` 沿用记录前比一次（`keeps_select_menu`：渲染器持有记录的表面与 `local_select_menu_surface` 现算的逐位比较）；字段在平移根下面，`settle_layout_moves` 只标 RENDER 并记 `render_room_epoch`（`mark_keeping_render_reason`，不算「别的原因」），提取时同样比一次。换边、截短或空间本身变了（滚动、裁剪、窗口变了，`stale_select_menu_rooms` 改 visual）才重新提取。
 
 ### 5.2 图元与绘制
@@ -425,7 +425,7 @@ cargo run --release -p component-gallery --bin ui-snapshots --features snapshots
 2. **维护点**：决定这一位的字段如果在 `note_node_space` 现有的调用点（插入、`set_visual`、`note_layout_anchor_change`、`write_local_layout` 换参照系、`reframe_layouts`）之外被写，补一个调用点。`check_node_spaces` 会在漏掉时报 stale。
 3. **派生答案**：逐个过一遍 2.2 的表——它是否让 `places_by_offset`、`hands_offsets`、`pins_accessibility`、`keeps_space`、`aligned_by_style`、`hit_frames_itself`、`page_bound` 的答案变？尤其：
    - 它让盒子读了自身偏移以外的几何 → 命中要钉住（`HitEntry::pinned`），无障碍要进 `pins_accessibility`；
-   - 它的 visual 读页面 → `geometry_reads_page` 或 `MENU_ROOM`，进 `page_bound`；只读自己的偏移 → `offset_bound`；读页面位置 → `origin_bound`；
+   - 它的 visual 读页面 → `VisualRole::READS_PAGE` 或 `MENU_ROOM`，进 `page_bound`；只读自己的偏移 → `offset_bound`；读页面位置 → `origin_bound`；
    - 它改变子节点的坐标空间 → 命中的 `local_children` / 原地重建条件、无障碍的 `AccessibleSpace`、Scene 剔除的平移量都要看一遍。
 4. **布局**：它的字段在 `may_move_line_boxes` 里有没有归类；跨参照系的读取是否都走同一种求和顺序；结果里新加的字段是否进 `layout_result_projects_new_geometry` / `layout_result_reshapes`。
 5. **冷对照测试**：在孪生页测试里加一页（`moved_extraction.rs`、`turned_container.rs`、`viewport_frames.rs` 或 `relative_tests.rs` 里对应的一组），用不整齐的步长（1.37 px）平移、夹着滚动和同帧改动，逐帧比对；加 `layout-verify` 跑 9.3 的命令；对新加的每条保留规则做变异实验。

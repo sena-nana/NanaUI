@@ -618,13 +618,13 @@ pub mod scene_contract {
         SELECT_MENU_SCROLLBAR, SELECT_MENU_SURFACE_SLOT, SLOT_NAMESPACE_LAYERS, TEXT_ATOM_ICONS_NS,
         TEXT_ATOM_LABELS_NS, TEXT_DIAGNOSTIC_LABELS_NS, TEXT_DIAGNOSTIC_MARKERS_NS,
         TEXT_EDITOR_CARET_NS, TEXT_INLINE_OBJECTS_NS, TEXT_LINE_LABELS_NS,
-        TRIGGERED_OVERLAY_SURFACE_SLOT, VisualReplace, WIDGET_VECTOR_LAYER_BASE, WidgetBatchColors,
-        WidgetChildTextSuppression, WidgetFloatingOverlay, WidgetFloatingOverlayKind, WidgetGlyph,
-        WidgetIcon, WidgetImage, WidgetModalFrame, WidgetPaintCtx, WidgetPaintOp,
-        WidgetPaintOutput, WidgetQuad, WidgetQuadBatch, WidgetRetainedText, WidgetRootSurface,
-        WidgetStroke, WidgetTaggedOp, WidgetText, WidgetVisual, WidgetVisualContent,
-        WidgetVisualHandle, is_floating_overlay_slot, is_select_menu_slot, scrollbar_chrome_slot,
-        slot_paint_layer, widget_collection_slot,
+        TRIGGERED_OVERLAY_SURFACE_SLOT, VisualReplace, VisualRole, WIDGET_VECTOR_LAYER_BASE,
+        WidgetBatchColors, WidgetChildTextSuppression, WidgetFloatingOverlay,
+        WidgetFloatingOverlayKind, WidgetGlyph, WidgetIcon, WidgetImage, WidgetModalFrame,
+        WidgetPaintCtx, WidgetPaintOp, WidgetPaintOutput, WidgetQuad, WidgetQuadBatch,
+        WidgetRetainedText, WidgetRootSurface, WidgetStroke, WidgetTaggedOp, WidgetText,
+        WidgetVisual, WidgetVisualContent, WidgetVisualHandle, is_floating_overlay_slot,
+        is_select_menu_slot, scrollbar_chrome_slot, slot_paint_layer, widget_collection_slot,
     };
     pub use crate::world::inline_content::text_layout_origin;
 }

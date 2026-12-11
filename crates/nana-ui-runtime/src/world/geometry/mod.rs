@@ -158,7 +158,7 @@ impl UiWorld {
             if self.invalidation.clip_visuals != 0 {
                 if self
                     .widget_visual_ref(ancestor)
-                    .is_some_and(crate::WidgetVisualHandle::clips_descendants)
+                    .is_some_and(|w| w.is(crate::VisualRole::CLIPS_DESCENDANTS))
                 {
                     clip(layout, shift);
                 }

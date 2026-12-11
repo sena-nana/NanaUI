@@ -752,8 +752,10 @@ impl crate::WidgetVisual for SelectVisual {
         true
     }
 
-    fn has_virtual_nodes(&self) -> bool {
-        self.opened
+    fn role(&self) -> crate::VisualRole {
+        crate::VisualRole::VIRTUAL_NODES
+            .union(crate::VisualRole::MENU_ROOM)
+            .when(self.opened)
     }
 
     fn caps_control_text(&self) -> bool {
@@ -778,10 +780,6 @@ impl crate::WidgetVisual for SelectVisual {
 
     fn is_document_select_target(&self) -> bool {
         true
-    }
-
-    fn is_open_select_menu(&self) -> bool {
-        self.opened
     }
 
     fn overlay_mount(&self) -> Option<nana_ui_core::OverlayMount> {

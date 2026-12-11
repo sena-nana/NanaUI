@@ -783,6 +783,12 @@ pub trait WidgetVisual: Any + fmt::Debug + Send + Sync {
     /// Projects this widget's node-local paint operations for extraction.
     fn paint(&self, ctx: &WidgetPaintCtx<'_>) -> WidgetPaintOutput;
 
+    /// What this visual is to the framework, as it stands now: the one
+    /// place a visual says it scrolls, frames a modal, clips, and so on.
+    fn role(&self) -> VisualRole {
+        VisualRole::NONE
+    }
+
     /// Returns `false` if this visual carries out-of-contract numeric parameters.
     fn is_valid(&self) -> bool {
         true
@@ -793,26 +799,12 @@ pub trait WidgetVisual: Any + fmt::Debug + Send + Sync {
         false
     }
 
-    /// Returns `true` if deriving geometry reads page coordinates outside this node's frame.
-    fn geometry_reads_page(&self) -> bool {
-        false
-    }
-
-    /// Returns `true` if this widget projects virtual accessibility children under its node.
-    fn has_virtual_nodes(&self) -> bool {
-        false
-    }
-
     /// Returns `true` if inline alignment treats this widget as replaced content (bottom margin edge).
     fn aligns_by_bottom_edge(&self) -> bool {
         false
     }
 
     fn visual_parts_read_theme(&self) -> bool {
-        false
-    }
-
-    fn reads_toast_recipe(&self) -> bool {
         false
     }
 
@@ -840,10 +832,6 @@ pub trait WidgetVisual: Any + fmt::Debug + Send + Sync {
         None
     }
 
-    fn clamped_node_text_lines(&self) -> Option<usize> {
-        None
-    }
-
     fn node_text_max_width(
         &self,
         _id: StableNodeId,
@@ -868,11 +856,6 @@ pub trait WidgetVisual: Any + fmt::Debug + Send + Sync {
         false
     }
 
-    /// Returns `true` when this visual paints a leaf glyph replacing in-flow vector children.
-    fn is_icon_visual(&self) -> bool {
-        false
-    }
-
     /// Returns `true` when `TextContent` part width changes should invalidate node text constraints.
     fn tracks_text_content_part_budget(&self) -> bool {
         false
@@ -880,30 +863,6 @@ pub trait WidgetVisual: Any + fmt::Debug + Send + Sync {
 
     /// Returns `true` when non-wrapping node text capped at part width recovers natural width.
     fn caps_control_text(&self) -> bool {
-        false
-    }
-
-    /// Returns `true` when this widget clips its descendants to its own layout bounds.
-    fn clips_descendants(&self) -> bool {
-        false
-    }
-
-    /// Returns `true` when this widget applies Card header title typography and clamps to 1 line.
-    fn uses_card_title_typography(&self) -> bool {
-        false
-    }
-
-    /// Returns `Some(true)` for a non-empty button label, `Some(false)` for an empty button label.
-    fn button_label_state(&self) -> Option<bool> {
-        None
-    }
-
-    /// Returns `(leading, content)` slots when this visual spreads trailing items like a `ListItem`.
-    fn lone_list_trailing_slots(&self) -> Option<(StableNodeId, Option<StableNodeId>)> {
-        None
-    }
-
-    fn owns_intrinsic_text(&self) -> bool {
         false
     }
 
@@ -928,72 +887,8 @@ pub trait WidgetVisual: Any + fmt::Debug + Send + Sync {
         None
     }
 
-    /// Returns `true` when this visual makes the node a scroll container.
-    fn is_scroll_container(&self) -> bool {
-        false
-    }
-
-    /// Returns `true` when this scroll container can display scrollbar chrome.
-    fn has_scrollbar_chrome(&self) -> bool {
-        false
-    }
-
-    /// Returns `true` when this visual represents a confirmation modal frame.
-    fn is_confirm_modal(&self) -> bool {
-        false
-    }
-
-    /// Returns triggered overlay configuration when this node hosts an open triggered menu.
-    fn triggered_menu_overlay(&self) -> Option<crate::TriggeredMenuOverlay> {
-        None
-    }
-
-    /// Returns `true` when this node is a closed menu hiding its non-trigger `child`.
-    fn closed_menu_hides(&self, _child: StableNodeId) -> bool {
-        false
-    }
-
-    /// Returns `true` when this node is an open `ActionMenu` (grouping child menu items).
-    fn is_action_menu_open(&self) -> bool {
-        false
-    }
-
-    /// Returns `true` when this node is a `MenuSurface` (closed or open).
-    fn is_menu_surface(&self) -> bool {
-        false
-    }
-
-    /// Returns `true` when this node is a `Select`/`Dropdown` with an open popup menu.
-    fn is_open_select_menu(&self) -> bool {
-        false
-    }
-
-    /// Returns `true` when this node is a `ModalFrame`.
-    fn is_modal_frame(&self) -> bool {
-        false
-    }
-
-    /// Returns `true` when this node is a `TextInput`.
-    fn is_text_input(&self) -> bool {
-        false
-    }
-
     /// Returns explicit overlay mount policy if this visual acts as an overlay surface.
     fn overlay_mount(&self) -> Option<nana_ui_core::OverlayMount> {
-        None
-    }
-
-    /// Returns modal slot layout inputs when this node lays out modal chrome slots.
-    fn modal_layout_input(
-        &self,
-        _id: StableNodeId,
-        _world: &UiWorld,
-    ) -> Option<crate::ModalLayoutInput> {
-        None
-    }
-
-    /// Returns resolved modal chrome child slot ids.
-    fn modal_slots(&self) -> Option<crate::ModalSlots> {
         None
     }
 
@@ -1023,6 +918,75 @@ pub trait WidgetVisual: Any + fmt::Debug + Send + Sync {
             .union(nana_ui_core::ThemeDependencyMask::METRICS)
             .union(nana_ui_core::ThemeDependencyMask::EFFECT)
             .union(nana_ui_core::ThemeDependencyMask::RECIPE_FAMILY)
+    }
+}
+
+/// What a visual is to the framework ([`WidgetVisual::role`]): a set of
+/// roles layout, hit testing, text and accessibility ask about, whatever
+/// component the visual belongs to. A visual answers for its current state,
+/// so a role that holds only while a surface is open comes and goes with it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct VisualRole(u16);
+
+impl VisualRole {
+    pub const NONE: Self = Self(0);
+    /// The node is a scroll container whatever its `overflow` says.
+    pub const SCROLL_CONTAINER: Self = Self(1 << 0);
+    /// A scroll container whose bars can show: they paint over what it
+    /// holds, and hit order cuts there.
+    pub const SCROLLBAR_CHROME: Self = Self(1 << 1);
+    /// A menu surface, closed or open: it places its items itself.
+    pub const MENU_SURFACE: Self = Self(1 << 2);
+    /// A modal frame: its children are placed by the modal slot contract
+    /// and cut to its surface.
+    pub const MODAL_FRAME: Self = Self(1 << 3);
+    /// An editable text field.
+    pub const TEXT_INPUT: Self = Self(1 << 4);
+    /// An open list fitted to a room on the page, which a move above the
+    /// node changes.
+    pub const MENU_ROOM: Self = Self(1 << 5);
+    /// The node's text is a header title: title typography, one line, no
+    /// height of its own in the node's measure.
+    pub const TITLE_TEXT: Self = Self(1 << 6);
+    /// The visual projects virtual accessibility children under its node.
+    pub const VIRTUAL_NODES: Self = Self(1 << 7);
+    /// Deriving the visual's geometry reads page coordinates outside the
+    /// node's own frame.
+    pub const READS_PAGE: Self = Self(1 << 8);
+    /// The visual clips the node's descendants to its layout bounds.
+    pub const CLIPS_DESCENDANTS: Self = Self(1 << 9);
+    /// The visual shapes and measures text of its own that sizes the node.
+    pub const OWNS_INTRINSIC_TEXT: Self = Self(1 << 10);
+
+    #[inline]
+    pub const fn union(self, other: Self) -> Self {
+        Self(self.0 | other.0)
+    }
+
+    #[inline]
+    pub const fn contains(self, other: Self) -> bool {
+        self.0 & other.0 == other.0
+    }
+
+    /// Whether any role of `other` is held.
+    #[inline]
+    pub const fn intersects(self, other: Self) -> bool {
+        self.0 & other.0 != 0
+    }
+
+    /// `role` when `held`, nothing otherwise.
+    #[inline]
+    pub const fn when(self, held: bool) -> Self {
+        if held { self } else { Self::NONE }
+    }
+}
+
+impl std::ops::BitOr for VisualRole {
+    type Output = Self;
+
+    #[inline]
+    fn bitor(self, other: Self) -> Self {
+        self.union(other)
     }
 }
 
@@ -1123,19 +1087,21 @@ impl WidgetVisualHandle {
         self.0.is_valid()
     }
 
+    /// What the visual is to the framework: [`WidgetVisual::role`].
+    #[inline]
+    pub fn role(&self) -> VisualRole {
+        self.0.role()
+    }
+
+    /// Whether the visual holds every role in `role`.
+    #[inline]
+    pub fn is(&self, role: VisualRole) -> bool {
+        self.0.role().contains(role)
+    }
+
     /// Whether font registrations invalidate this node's extraction.
     pub fn measures_text(&self) -> bool {
         self.0.measures_text()
-    }
-
-    /// Whether this visual reads page-space geometry outside its own frame.
-    pub fn geometry_reads_page(&self) -> bool {
-        self.0.geometry_reads_page()
-    }
-
-    /// Whether this widget projects virtual accessibility children under its node.
-    pub fn has_virtual_nodes(&self) -> bool {
-        self.0.has_virtual_nodes()
     }
 
     /// Whether inline alignment treats this widget as replaced content.
@@ -1145,10 +1111,6 @@ impl WidgetVisualHandle {
 
     pub fn visual_parts_read_theme(&self) -> bool {
         self.0.visual_parts_read_theme()
-    }
-
-    pub fn reads_toast_recipe(&self) -> bool {
-        self.0.reads_toast_recipe()
     }
 
     pub fn intrinsic_chrome_content(
@@ -1178,10 +1140,6 @@ impl WidgetVisualHandle {
         world: &UiWorld,
     ) -> Option<crate::layout_engine::parts::LeadingParts> {
         self.0.leading_parts(id, world)
-    }
-
-    pub fn clamped_node_text_lines(&self) -> Option<usize> {
-        self.0.clamped_node_text_lines()
     }
 
     pub fn node_text_max_width(
@@ -1230,36 +1188,12 @@ impl WidgetVisualHandle {
         self.0.offsets_overflowing_inline_text()
     }
 
-    pub fn is_icon_visual(&self) -> bool {
-        self.0.is_icon_visual()
-    }
-
     pub fn tracks_text_content_part_budget(&self) -> bool {
         self.0.tracks_text_content_part_budget()
     }
 
     pub fn caps_control_text(&self) -> bool {
         self.0.caps_control_text()
-    }
-
-    pub fn clips_descendants(&self) -> bool {
-        self.0.clips_descendants()
-    }
-
-    pub fn uses_card_title_typography(&self) -> bool {
-        self.0.uses_card_title_typography()
-    }
-
-    pub fn button_label_state(&self) -> Option<bool> {
-        self.0.button_label_state()
-    }
-
-    pub fn lone_list_trailing_slots(&self) -> Option<(StableNodeId, Option<StableNodeId>)> {
-        self.0.lone_list_trailing_slots()
-    }
-
-    pub fn owns_intrinsic_text(&self) -> bool {
-        self.0.owns_intrinsic_text()
     }
 
     pub fn content_layout_changed(&self, prev: Option<&WidgetVisualHandle>) -> bool {
@@ -1283,60 +1217,8 @@ impl WidgetVisualHandle {
         self.0.advance_loading_phase(phase)
     }
 
-    pub fn is_scroll_container(&self) -> bool {
-        self.0.is_scroll_container()
-    }
-
-    pub fn has_scrollbar_chrome(&self) -> bool {
-        self.0.has_scrollbar_chrome()
-    }
-
-    pub fn is_confirm_modal(&self) -> bool {
-        self.0.is_confirm_modal()
-    }
-
-    pub fn triggered_menu_overlay(&self) -> Option<crate::TriggeredMenuOverlay> {
-        self.0.triggered_menu_overlay()
-    }
-
-    pub fn closed_menu_hides(&self, child: StableNodeId) -> bool {
-        self.0.closed_menu_hides(child)
-    }
-
-    pub fn is_action_menu_open(&self) -> bool {
-        self.0.is_action_menu_open()
-    }
-
-    pub fn is_menu_surface(&self) -> bool {
-        self.0.is_menu_surface()
-    }
-
-    pub fn is_open_select_menu(&self) -> bool {
-        self.0.is_open_select_menu()
-    }
-
-    pub fn is_modal_frame(&self) -> bool {
-        self.0.is_modal_frame()
-    }
-
-    pub fn is_text_input(&self) -> bool {
-        self.0.is_text_input()
-    }
-
     pub fn overlay_mount(&self) -> Option<nana_ui_core::OverlayMount> {
         self.0.overlay_mount()
-    }
-
-    pub fn modal_layout_input(
-        &self,
-        id: StableNodeId,
-        world: &UiWorld,
-    ) -> Option<crate::ModalLayoutInput> {
-        self.0.modal_layout_input(id, world)
-    }
-
-    pub fn modal_slots(&self) -> Option<crate::ModalSlots> {
-        self.0.modal_slots()
     }
 
     pub fn paint_depends_on_child(&self, child: StableNodeId) -> bool {
