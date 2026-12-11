@@ -82,4 +82,30 @@ pub struct InputDisposition {
     pub handled: bool,
     /// Whether the host's default action must be suppressed.
     pub prevent_default: bool,
+    /// Whether the program claimed the event in the capture phase, before
+    /// Runtime dispatch, so no control saw it. A claimed event is always
+    /// `handled` and `prevent_default`. The release and cancel of a claimed
+    /// press are claimed with it.
+    pub claimed: bool,
+}
+
+impl InputDisposition {
+    /// The disposition of an event the program claimed.
+    pub const CLAIMED: Self = Self {
+        handled: true,
+        prevent_default: true,
+        claimed: true,
+    };
+}
+
+/// The program's answer in the capture phase, before Runtime dispatch: let
+/// the event route to the controls as usual, or take it for itself.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum InputClaim {
+    /// Route the event as usual.
+    #[default]
+    Pass,
+    /// No control sees the event. A claimed key press types no text; a
+    /// claimed pointer press claims its button's release and cancel too.
+    Claim,
 }

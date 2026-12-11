@@ -1293,6 +1293,7 @@ fn runtime_prevent_default_still_invokes_the_program_input_hook() {
         InputDisposition {
             handled: true,
             prevent_default: true,
+            claimed: false,
         },
         WindowId::PRIMARY,
         Ok(RuntimeProgramUpdate::exit()),
@@ -1304,6 +1305,7 @@ fn runtime_prevent_default_still_invokes_the_program_input_hook() {
         InputDisposition {
             handled: false,
             prevent_default: false,
+            claimed: false,
         },
         WindowId::PRIMARY,
         Ok(RuntimeProgramUpdate::default()),
@@ -1317,6 +1319,7 @@ fn failed_program_input_degrades_without_panicking() {
         InputDisposition {
             handled: true,
             prevent_default: true,
+            claimed: false,
         },
         WindowId::PRIMARY,
         Err(FrameworkError::InvalidAction),

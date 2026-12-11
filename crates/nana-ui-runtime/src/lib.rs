@@ -322,7 +322,7 @@ pub(crate) use framework::UiBuilder;
 pub use framework::{
     ASSEMBLY_PATH_SEPARATOR, ActiveDragSession, ActiveRuntimeOverlay, AppContext, AssemblyScope,
     DragSource, Entity, ExtensionRegistrar, FormValidity, FrameworkError, HeadlessInput,
-    InputBindError, InputCounters, InputRouteError, InputRouteOutcome, NodePointer,
+    InputBindError, InputCounters, InputProbe, InputRouteError, InputRouteOutcome, NodePointer,
     NodePointerHooks, NodeWheel, OverlayKey, OverlayPointerDecision, OverlayPointerPhase,
     RoutedEvent, RuntimeOverlayKind, ScrollPhysics, Task, TextDeleteKind, TextEditAction,
     TextEditOrigin, TextFindScope, UiExtension, View, ViewContext, VirtualListItems,

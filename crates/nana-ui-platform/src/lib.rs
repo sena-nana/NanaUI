@@ -174,7 +174,7 @@ pub use nana_ui_input::{
     CanonicalInputEvent, CommittedText, CompositionInput, CursorIcon, DEFAULT_MAX_TRANSFER_BYTES,
     DataFormat, DataFormatError, DataTransfer, DeviceId, DragCancelReason, DragSessionId,
     DropAccepts, DropEffect, DropEffects, DropKind, EndpointGeneration, FileDragInput,
-    FileDragKind, FocusDirection, HeadlessHostServices, HostServiceError, HostServices,
+    FileDragKind, FocusDirection, HeadlessHostServices, HostServiceError, HostServices, InputClaim,
     InputDisposition, InputEndpoint, InputMetadata, InputModifiers, InputPayload, InputSequence,
     InputSequencer, InputSourceId, InputTimestamp, InternalPayloadToken, KeyInput, KeyState,
     LazyFnProvider, LogicalKey, MAX_MIME_LEN, NavigationInput, NavigationIntent, NavigationSource,

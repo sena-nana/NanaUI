@@ -173,6 +173,7 @@ impl HeadlessInput {
             pointer_hit: None,
             invalidated_work: outcome.invalidated_work || text_outcome.invalidated_work,
             pointer_id: None,
+            claimed: outcome.claimed,
         })
     }
 

@@ -22,7 +22,8 @@
 ```text
 宿主降级 → InputSequencer 盖戳（source / device / generation / sequence / timestamp）
         → InputEndpoint（有界；相邻 pointer move 与 wheel 合并）
-        → AppContext::drain_input / route_input（Runtime，按 source 绑定的 document）
+        → 捕获阶段：AppContext::probe_input → RuntimeProgram::claim_input(InputProbe) → InputClaim
+        → AppContext::route_input_with_claim（Runtime，按 source 绑定的 document）
         → RoutedEvent → 宿主 → RuntimeProgram::input_event(RoutedInput)
 ```
 
@@ -63,6 +64,23 @@
   `invalidated_work`。`handled` 与 `prevent_default` 相互独立：阻塞型 overlay 可以阻止宿主
   默认行为而不表示控件处理了事件。`AppContext::input_counters()` 给出路由、拒绝、悬停变化、
   光标与文本输入更新次数。以及被丢弃的文本数。命中查询、焦点与捕获变化只进诊断指标。
+  `claimed` 标出程序在捕获阶段认领的事件，`disposition()` 把它带进 `InputDisposition::claimed`。
+- **捕获阶段**：相当于 DOM 在窗口根上的捕获监听。宿主路由每个事件之前先问
+  `AppContext::probe_input`：只有按键按下与抬起、任意按钮的指针按下和滚轮会被交出，其余
+  （移动、抬起、取消、进出、文本、组字、焦点、文件拖放、导航）从不交出。`InputProbe` 带着
+  `event`、`pointer_hit`（与路由后的 `RoutedInput::pointer_hit` 同一算法：捕获者，否则指针下
+  事件能到达的最上层节点；只读，不改悬停、不计命中次数；控件尚未动作，所以一次只会关闭
+  Popover 的按下仍报告它落在哪）和 `focused`。程序在 `RuntimeProgram::claim_input` 里回答
+  `InputClaim::Pass` 或 `Claim`，宿主再把回答交给 `route_input_with_claim`（`route_input`
+  就是 `Pass`）。被认领的事件不到达任何控件：不记录按下、不激活、不捕获、不改焦点、不关闭
+  Popover 或菜单、不计多击、不开始拖拽、不弹上下文菜单、不滚动、不派发按键也不进 keymap。
+  被认领的指针按下仍按移动到该点处理位置、悬停与光标，按钮与修饰键细节照常更新；同一按钮
+  之后的抬起与取消（包括宿主合成的 `button == -1` 取消）自动认领，不再询问程序；期间的移动
+  照常派发，但没有可拖的东西。如果同一指针另有未认领的按下，取消仍派发给控件以结束它，同时
+  报告为已认领。被认领的按键按下丢弃它输入的文本（与 `suppress_text_for` 同一机制），被认领
+  的抬起不派发。之后程序照常在 `input_event` 收到该事件，`disposition` 为
+  `handled`、`prevent_default`、`claimed` 均为真。原生窗口、`HeadlessRuntime`（及其上的
+  devtools `HeadlessHost`）走同一个宿主辅助函数，语义一致。
 
 宿主能力走 `HostServices`（同样在 `nana-ui-input`）：
 
@@ -216,7 +234,8 @@ device/surface 丢失后宿主调用 `RuntimeDocument::set_surface_generation`�
 | `rebuild_gpu` | 设备丢失后重绑资源 |
 | `window_event` | 窗口生命周期。系统关闭与标题栏关闭按钮都只发 `CloseRequested`，宿主不自行关窗；返回 `WindowCommand::Close(id)` 或 `exit()` 才关闭。默认实现立即关闭，需要先保存的程序可稍后再返回 |
 | 通过 `WindowHandle::set_menu_bar` 设置菜单 | 原生菜单栏；选中项用 `take_menu_activations()` 每帧 drain，见 [窗口](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/window.md#菜单栏) |
-| `input_event` | Runtime 派发之后的原始输入，唯一的输入钩子。参数 `RoutedInput` 同时带 `event`、`pointer_hit`（仅指针与滚轮）和 `disposition`；已消费事件仍派发，应用快捷键应检查 `disposition.prevent_default` |
+| `claim_input` | 捕获阶段，Runtime 派发之前。按键、任意按钮的指针按下和滚轮先交给它，参数 `InputProbe` 带 `event`、`pointer_hit` 与 `focused`；返回 `InputClaim::Claim` 则没有控件收到该事件（被认领按下的抬起与取消随之认领），默认 `Pass`。语义见上文「捕获阶段」 |
+| `input_event` | Runtime 派发之后的原始输入，含捕获阶段的结果。参数 `RoutedInput` 同时带 `event`、`pointer_hit`（仅指针与滚轮）和 `disposition`；已消费事件仍派发，应用快捷键应检查 `disposition.prevent_default`，`disposition.claimed` 标出被程序认领的事件 |
 | `next_wakeup` / `wake` | 与重绘无关的定时工作 |
 | `host_failure` | 宿主已从该错误恢复；默认忽略 |
 
@@ -236,7 +255,7 @@ device/surface 丢失后宿主调用 `RuntimeDocument::set_surface_generation`�
 离屏验收要跑的是真实程序，不是摘出来的一份文档。`nana_ui::headless::HeadlessRuntime<P>` 用 `GpuContext` 和主窗口几何 `P::initialize`，再按 Scene 宿主的顺序驱动钩子；程序自己持有文档，宿主经 `with_document` 读写，不把文档搬进会话再搬回来。
 
 - `turn()` 是宿主的一轮（返回 `HeadlessTurn { work: WorkCounters, did_work: bool }`）：窗口请求、排队的消息（`update`）、到期的 `wake` 与动画帧，然后每个可见窗口一帧：`prepare_window_frame`、布局、`window_frame_presented`，有消息后再 `bind_window`（单窗重绘 `present(id)` 返回 `Option<WorkCounters>`）。主窗口在第一帧后 bind 一次，相当于原生宿主里装上程序的那条消息。
-- `input(id, payload, text)` 经该窗口自己的输入源路由进文档，再交给 `input_event`；`accessibility_action`、`window_event`、`resize` 同理走钩子。`update`、`dispatch`、`wake` 给验收脚本补一条消息或唤醒。
+- `input(id, payload, text)` 先走捕获阶段（`claim_input`），再经该窗口自己的输入源路由进文档，然后交给 `input_event`；`accessibility_action`、`window_event`、`resize` 同理走钩子。`update`、`dispatch`、`wake` 给验收脚本补一条消息或唤醒。
 - 窗口：`WindowService::create_window` 与 `WindowCommand::Open` 建虚拟窗口并调 `initialize_window`，`set_visible`、`set_size` 改它并发对应事件，`Close` 关掉它和子窗口；其余命令只进 `take_window_commands()`。文件对话框立即按 `set_file_dialog` 设的答案回 `FileDialogCompleted`，用一次后恢复为取消。
 - `take_report()` 给出合并的重绘目标、是否要求退出，以及消息、wake、输入和窗口事件里要求重绘的次数（帧回调不计；`set_quiet_messages` 可排除逐帧到达的消息）。
 - 不画像素。`nana_ui_devtools::headless::HeadlessHost`（feature `headless-host`）在它之上加 painter 与回读：`screenshot(id, clear)` 先出一帧再画，等图片解码完，把学到的图片尺寸交回文档；另有 `accessibility`、`click`、`mouse`、`key`、`type_text`、`click_node`。
@@ -251,6 +270,7 @@ device/surface 丢失后宿主调用 `RuntimeDocument::set_surface_generation`�
 | `startup_window_material_mode()`（关联函数） | `startup_window_material_mode` |
 | `window_material_mode_for(&self, id)` | `window_material_mode_for` |
 | `appearance_backdrop_opacity_for(&self, id)` | `appearance_backdrop_opacity_for` |
+| `claim_input(&mut self, id, probe, windows, cx)` | `claim_input`，多给一份全部窗口的 `ApplicationWindow` |
 | `input_event(&mut self, id, input, windows, cx)` | `input_event`，多给一份全部窗口的 `ApplicationWindow` |
 | `animation_frame(&mut self, id, frame, windows, cx)` | `animation_frame`：宿主已把这一帧的采样写进 `id` 的文档，应用读 `frame.events` 里结束或取消的动画 |
 | `next_wakeup(&self)` / `wake(&mut self, now, windows, cx)` | `next_wakeup` / `wake` |

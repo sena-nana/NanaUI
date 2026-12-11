@@ -486,7 +486,7 @@ fn build(&mut self, window: &mut ApplicationWindow, context: &RuntimeProgramCont
 
 主窗口与附加窗口共用注册表和 Device/Queue。每个窗口独立持有 Surface、输入、IME、文档和渲染目标。同一纹理格式的窗口共用一个 Scene painter。各文档的 compositor motion 描述符按 `MotionDescriptorStore::source` 与结构 epoch 识别。切换绘制窗口时重新上传。不会读到另一窗口的动画。默认关闭一扇窗口只释放该窗口及其原生子窗口。standalone 最后一扇窗口关闭后退出。应用仍可显式返回 `RuntimeProgramUpdate::exit()` 关闭整个应用。
 
-`ApplicationState::window_event` 和 `RuntimeProgram::window_event` 接收框架窗口事件。指针、键盘输入通过 `RuntimeProgram::input_event` 的 `RoutedInput` 接收。附带命中与处理结果。同一输入不重复派发。缩放变化通过带新 `scale_factor` 的 `Resized` 通知。
+`ApplicationState::window_event` 和 `RuntimeProgram::window_event` 接收框架窗口事件。指针、键盘输入通过 `RuntimeProgram::input_event` 的 `RoutedInput` 接收。附带命中与处理结果。按键、指针按下与滚轮在派发之前先经 `RuntimeProgram::claim_input`（捕获阶段），程序可认领它们不让控件收到。同一输入不重复派发。缩放变化通过带新 `scale_factor` 的 `Resized` 通知。
 
 ### 指针在场
 

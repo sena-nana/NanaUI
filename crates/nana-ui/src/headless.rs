@@ -777,11 +777,17 @@ impl<P: RuntimeProgram> HeadlessRuntime<P> {
         let mut update = RuntimeProgramUpdate::default();
         let mut result = Ok(());
         for event in [Some(pressed), typed].into_iter().flatten() {
+            // The capture phase, as a native window runs it.
+            let context = self.context_for(id);
+            let claim = crate::runtime_host::capture_input(&mut self.program, id, &event, &context);
             let text = &mut self.text;
             let routed = self.program.write_document(id, |document| {
-                document
-                    .context_mut()
-                    .route_input(&event, input.services_mut(), Some(text))
+                document.context_mut().route_input_with_claim(
+                    &event,
+                    claim,
+                    input.services_mut(),
+                    Some(text),
+                )
             });
             let outcome = match routed {
                 Some(Ok(outcome)) => outcome,

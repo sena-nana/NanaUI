@@ -180,6 +180,38 @@ impl AppContext {
         })
     }
 
+    /// The target [`Self::route_overlay_pointer`] would resolve for a
+    /// pointer at `(x, y)`, read without routing: a pointer whose press a
+    /// blocking overlay took keeps reaching nothing until it lifts, a
+    /// blocking overlay keeps the pointer to itself (and toasts above it),
+    /// and otherwise the topmost node there. `pointer_id` is `None` for a
+    /// pointer the context has not seen yet.
+    pub(crate) fn peek_overlay_pointer_target(
+        &self,
+        document: DocumentId,
+        pointer_id: Option<u64>,
+        x: f32,
+        y: f32,
+    ) -> Option<StableNodeId> {
+        if !x.is_finite() || !y.is_finite() {
+            return None;
+        }
+        let leased = pointer_id.is_some_and(|pointer_id| {
+            self.component_lifecycle
+                .overlay_pointer_sequences
+                .contains(&(document, pointer_id))
+        });
+        let blocking = self
+            .active_runtime_overlays(document)
+            .into_iter()
+            .find(|overlay| overlay.kind.blocks_pointer());
+        match blocking {
+            None if leased => None,
+            None => self.pointer_target(document, x, y),
+            Some(overlay) => self.overlay_pointer_target(document, overlay.root, x, y),
+        }
+    }
+
     pub fn route_overlay_pointer(
         &mut self,
         document: DocumentId,

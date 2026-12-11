@@ -22,6 +22,7 @@ const REST_VELOCITY: f32 = 10.0;
 const CONSUMED: InputDisposition = InputDisposition {
     handled: true,
     prevent_default: true,
+    claimed: false,
 };
 
 /// Which platform's touch scrolling the runtime imitates. The host sets it

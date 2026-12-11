@@ -27,6 +27,7 @@ const TABLE_PAGE_ROWS: usize = 10;
 const CONSUMED: InputDisposition = InputDisposition {
     handled: true,
     prevent_default: true,
+    claimed: false,
 };
 
 /// A key press or release, or committed text, as the key chain reads it.
@@ -652,6 +653,7 @@ impl AppContext {
         Ok(InputDisposition {
             handled,
             prevent_default: handled,
+            claimed: false,
         })
     }
 
@@ -766,6 +768,7 @@ impl AppContext {
         Ok(InputDisposition {
             handled,
             prevent_default: handled,
+            claimed: false,
         })
     }
     /// One key transition or committed text through the key chain: blocking
@@ -892,6 +895,7 @@ impl AppContext {
                 return Ok(InputDisposition {
                     handled,
                     prevent_default: handled,
+                    claimed: false,
                 });
             }
             if let Some(canonical) = canonical
@@ -905,6 +909,7 @@ impl AppContext {
             return Ok(InputDisposition {
                 handled: false,
                 prevent_default: keyboard_barrier,
+                claimed: false,
             });
         }
         if !keyboard_barrier
@@ -1150,6 +1155,7 @@ impl AppContext {
         Ok(InputDisposition {
             handled,
             prevent_default: handled || keyboard_barrier,
+            claimed: false,
         })
     }
 
@@ -1278,6 +1284,7 @@ impl AppContext {
             return Ok(InputDisposition {
                 handled: false,
                 prevent_default: true,
+                claimed: false,
             });
         };
         let KeyStroke {
@@ -1309,6 +1316,7 @@ impl AppContext {
         Ok(InputDisposition {
             handled,
             prevent_default: true,
+            claimed: false,
         })
     }
 
@@ -1379,6 +1387,7 @@ impl AppContext {
             return Ok(InputDisposition {
                 handled,
                 prevent_default: true,
+                claimed: false,
             });
         }
         if !overlay_blocks
@@ -1410,6 +1419,7 @@ impl AppContext {
             return Ok(InputDisposition {
                 handled,
                 prevent_default: true,
+                claimed: false,
             });
         }
         let owns_ime = self.editable_focused_text_input(document).is_some();
@@ -1440,6 +1450,7 @@ impl AppContext {
         Ok(InputDisposition {
             handled,
             prevent_default: handled || owns_ime || overlay_blocks,
+            claimed: false,
         })
     }
 }

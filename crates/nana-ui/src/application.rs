@@ -155,6 +155,17 @@ pub trait ApplicationState: Sized + 'static {
     fn appearance_backdrop_opacity_for(&self, _id: WindowId) -> f32 {
         nana_ui_core::AppearanceSettings::DEFAULT_BACKDROP_OPACITY
     }
+    /// The capture phase, before Runtime dispatch, with every window's
+    /// document in reach. See [`RuntimeProgram::claim_input`].
+    fn claim_input(
+        &mut self,
+        _id: WindowId,
+        _probe: nana_ui_runtime::InputProbe<'_>,
+        _windows: &mut HashMap<WindowId, ApplicationWindow>,
+        _context: &RuntimeProgramContext<Self::Message>,
+    ) -> nana_ui_platform::InputClaim {
+        nana_ui_platform::InputClaim::Pass
+    }
     /// Raw input after Runtime dispatch, with every window's document in
     /// reach. See [`RuntimeProgram::input_event`].
     fn input_event(
@@ -321,6 +332,15 @@ impl<State: ApplicationState> RuntimeProgram for RuntimeApplication<State> {
     }
     fn appearance_backdrop_opacity_for(&self, id: WindowId) -> f32 {
         self.state.appearance_backdrop_opacity_for(id)
+    }
+    fn claim_input(
+        &mut self,
+        id: WindowId,
+        probe: nana_ui_runtime::InputProbe<'_>,
+        context: &RuntimeProgramContext<Self::Message>,
+    ) -> nana_ui_platform::InputClaim {
+        self.state
+            .claim_input(id, probe, &mut self.windows, context)
     }
     fn input_event(
         &mut self,

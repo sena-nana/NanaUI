@@ -10,8 +10,8 @@ pub(crate) use events::ErasedOn;
 mod frame;
 mod input;
 pub use input::{
-    ActiveDragSession, DragSource, HeadlessInput, InputBindError, InputCounters, InputRouteError,
-    InputRouteOutcome, RoutedEvent, TextEditAction,
+    ActiveDragSession, DragSource, HeadlessInput, InputBindError, InputCounters, InputProbe,
+    InputRouteError, InputRouteOutcome, RoutedEvent, TextEditAction,
 };
 pub(crate) use input::{DRAG_SLOP, LINE_SCROLL_EXTENT};
 mod hooks;

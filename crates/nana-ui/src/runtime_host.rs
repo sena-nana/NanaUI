@@ -13,11 +13,11 @@ use std::time::Instant;
 use nana_ui_core::{CompiledTheme, SharedStore, builtin_theme_arc, memory_store};
 use nana_ui_platform::host::WindowCommand;
 use nana_ui_platform::{
-    CanonicalInputEvent, SystemAppearance, WindowEvent, WindowGeometry, WindowId,
+    CanonicalInputEvent, InputClaim, SystemAppearance, WindowEvent, WindowGeometry, WindowId,
 };
 use nana_ui_runtime::{
-    AccessibilityActionRequest, AccessibilityUpdate, AnimationFrame, FrameworkError, StableNodeId,
-    Task,
+    AccessibilityActionRequest, AccessibilityUpdate, AnimationFrame, FrameworkError, InputProbe,
+    StableNodeId, Task,
 };
 use nana_ui_scene::{DocumentAccessError, RuntimeDocument};
 
@@ -952,10 +952,33 @@ pub trait RuntimeProgram: Sized + 'static {
     /// exit; the default ignores the report.
     fn host_failure(&mut self, _failure: HostFailure) {}
 
-    /// Receive raw input after Runtime dispatch. This is the only input hook;
-    /// everything the host learned while dispatching the event travels in
-    /// [`RoutedInput`], so a program never has to pick between overloads and
-    /// silently lose the hit target or the disposition.
+    /// The capture phase: see an event before any control does and claim it
+    /// for the application, as a DOM listener capturing at the window root
+    /// would. Only key presses and releases, pointer presses of any button
+    /// and wheel deltas are offered; [`InputProbe`] carries the event and
+    /// what it would reach.
+    ///
+    /// [`InputClaim::Claim`] keeps the event from every control: nothing is
+    /// pressed, activated, focused, dismissed, scrolled or typed, and no
+    /// context menu opens. A claimed pointer press still moves the pointer
+    /// there (hover and cursor follow), and its button's release and cancel
+    /// are claimed without asking. The event, claimed or not, then reaches
+    /// [`Self::input_event`], whose `disposition.claimed` says which. The
+    /// default passes everything.
+    fn claim_input(
+        &mut self,
+        _id: WindowId,
+        _probe: InputProbe<'_>,
+        _context: &RuntimeProgramContext<Self::Message>,
+    ) -> InputClaim {
+        InputClaim::Pass
+    }
+
+    /// Receive raw input after Runtime dispatch, the event's capture phase
+    /// ([`Self::claim_input`]) included. Everything the host learned while
+    /// dispatching the event travels in [`RoutedInput`], so a program never
+    /// has to pick between overloads and silently lose the hit target or
+    /// the disposition.
     fn input_event(
         &mut self,
         _id: WindowId,
@@ -1176,6 +1199,25 @@ mod tests {
     }
 }
 
+/// Run the capture phase for `event` before it routes into `id`'s document:
+/// offer it to [`RuntimeProgram::claim_input`] when the router offers it at
+/// all. Every host routes through this, so a claim means the same on a
+/// native window, a headless runtime and a devtools host.
+pub(crate) fn capture_input<P: RuntimeProgram>(
+    program: &mut P,
+    id: WindowId,
+    event: &CanonicalInputEvent,
+    context: &RuntimeProgramContext<P::Message>,
+) -> InputClaim {
+    let Some(probe) = program
+        .read_document(id, |document| document.context().probe_input(event))
+        .flatten()
+    else {
+        return InputClaim::Pass;
+    };
+    program.claim_input(id, probe, context)
+}
+
 /// One input event together with everything routing learned about it.
 #[derive(Debug, Clone, Copy)]
 pub struct RoutedInput<'a> {
@@ -1189,7 +1231,9 @@ pub struct RoutedInput<'a> {
     /// Whether a control consumed the event's default action. The hook still
     /// runs for consumed events so applications can drain pending input; gate
     /// application shortcuts with `disposition.prevent_default` to avoid
-    /// handling the same Escape twice.
+    /// handling the same Escape twice. `disposition.claimed` marks an event
+    /// the program claimed in [`RuntimeProgram::claim_input`] (or the release
+    /// or cancel of a press it claimed); such an event is also consumed.
     pub disposition: nana_ui_platform::InputDisposition,
 }
 

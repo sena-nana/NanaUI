@@ -8,6 +8,7 @@ use nana_ui_input::{InputDisposition, NavigationInput, NavigationIntent, Navigat
 const CONSUMED: InputDisposition = InputDisposition {
     handled: true,
     prevent_default: true,
+    claimed: false,
 };
 
 impl AppContext {
@@ -357,6 +358,7 @@ impl AppContext {
         Ok(InputDisposition {
             handled,
             prevent_default: handled || keyboard_barrier,
+            claimed: false,
         })
     }
 }

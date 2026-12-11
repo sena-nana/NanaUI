@@ -22,7 +22,7 @@ pub use host_services::{
     CursorIcon, HeadlessHostServices, HostServiceError, HostServices, SurroundingText,
     TextInputContext, TextInputPurpose, UnsupportedHostServices,
 };
-pub use input::{InputDisposition, InputModifiers, PointerPhase, PointerType};
+pub use input::{InputClaim, InputDisposition, InputModifiers, PointerPhase, PointerType};
 pub use lowering::{
     DragTransferTracker, PRIMARY_MOUSE_BUTTON, PenFramePatch, PointerDescriptor, PointerState,
     ScreenSpace, gamepad_dpad_navigation, held_mouse_button, mouse_button_mask, screen_position,

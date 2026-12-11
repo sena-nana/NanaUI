@@ -25,7 +25,7 @@ use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
 use nana_ui_input::{
-    CanonicalInputEvent, CompositionInput, DeviceId, EndpointGeneration, HostServices,
+    CanonicalInputEvent, CompositionInput, DeviceId, EndpointGeneration, HostServices, InputClaim,
     InputDisposition, InputEndpoint, InputPayload, InputSequence, InputSourceId, InputTimestamp,
     KeyState, PointerId, PointerInput, PointerPhase, PointerType, WheelInput,
 };
@@ -54,6 +54,9 @@ pub struct InputRouteOutcome {
     /// pointer, the one capture, hover and press are keyed by. A platform id
     /// maps to a new one after a blur or on another window of the context.
     pub pointer_id: Option<u64>,
+    /// The program claimed the event in the capture phase, or it is the
+    /// release or cancel of a press the program claimed: no control saw it.
+    pub claimed: bool,
 }
 
 impl InputRouteOutcome {
@@ -61,6 +64,7 @@ impl InputRouteOutcome {
         InputDisposition {
             handled: self.handled,
             prevent_default: self.prevent_default,
+            claimed: self.claimed,
         }
     }
 
@@ -73,6 +77,39 @@ impl InputRouteOutcome {
             None => event,
         }
     }
+}
+
+/// An event the capture phase offers the program before it routes, with
+/// what routing it would find, read without routing it.
+///
+/// Only key presses and releases, pointer presses of any button and wheel
+/// deltas are offered ([`AppContext::probe_input`]). The program answers
+/// with an [`InputClaim`] that the host hands to
+/// [`AppContext::route_input_with_claim`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct InputProbe<'a> {
+    /// The event as the source delivered it.
+    pub event: &'a CanonicalInputEvent,
+    /// For a pointer press or a wheel delta: the node holding the pointer's
+    /// capture, else the topmost node under the pointer the event could
+    /// reach, as [`InputRouteOutcome::pointer_hit`] reports it. Controls
+    /// have not acted yet, so a press that would only dismiss an open
+    /// popover still names what it is over. `None` for keys.
+    pub pointer_hit: Option<StableNodeId>,
+    /// The document's focused node, the one a key would reach.
+    pub focused: Option<StableNodeId>,
+}
+
+/// How routing treats one event after the capture phase.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Capture {
+    /// Controls see it.
+    Routed,
+    /// No control sees it.
+    Claimed,
+    /// The cancel of a claimed press on a pointer that also holds an
+    /// unclaimed press: it routes so that press ends, and reports claimed.
+    ClaimedCancel,
 }
 
 /// Why an event was not routed.
@@ -196,6 +233,9 @@ struct SourceState {
     /// composition text the platform still delivers for the old session
     /// (Microsoft Pinyin commits the reading on deactivation) is dropped.
     composition_cancelled: bool,
+    /// Presses the program claimed, by local pointer and button, whose
+    /// release or cancel is claimed with them.
+    claimed_presses: Vec<(u64, i16)>,
 }
 
 impl SourceState {
@@ -214,6 +254,7 @@ impl SourceState {
             handled_key: None,
             file_drag: false,
             composition_cancelled: false,
+            claimed_presses: Vec::new(),
         }
     }
 }
@@ -627,8 +668,30 @@ impl AppContext {
         services: &mut dyn HostServices,
         text_shaper: Option<&mut dyn TextShaper>,
     ) -> Result<InputRouteOutcome, InputRouteError> {
+        self.route_input_with_claim(event, InputClaim::Pass, services, text_shaper)
+    }
+
+    /// Route one event from a bound source with the program's answer from
+    /// the capture phase ([`Self::probe_input`]).
+    ///
+    /// A claimed event reaches no control: no press, activation, capture,
+    /// focus change, dismissal, click count, drag, context menu, scroll,
+    /// keystroke or key binding. A claimed pointer press still moves the
+    /// pointer there (location, hover, cursor and button details follow as
+    /// for a move), and the release and cancel of its button are claimed
+    /// without asking. A claimed key press types no text; a claimed release
+    /// goes nowhere. The outcome reports `claimed`, `handled` and
+    /// `prevent_default`. A claim on an event the capture phase does not
+    /// offer is ignored.
+    pub fn route_input_with_claim(
+        &mut self,
+        event: &CanonicalInputEvent,
+        claim: InputClaim,
+        services: &mut dyn HostServices,
+        text_shaper: Option<&mut dyn TextShaper>,
+    ) -> Result<InputRouteOutcome, InputRouteError> {
         let started = Instant::now();
-        let result = self.route_validated(event, services, text_shaper);
+        let result = self.route_validated(event, claim, services, text_shaper);
         match &result {
             Ok(_) => {
                 self.input.counters.events_routed += 1;
@@ -669,6 +732,66 @@ impl AppContext {
             count += 1;
         }
         count
+    }
+
+    /// What the capture phase offers the program for `event`, read without
+    /// routing it or changing anything: `None` when the event is not one the
+    /// capture phase offers (only key presses and releases, pointer presses
+    /// of any button and wheel deltas are) or routing would reject it.
+    pub fn probe_input<'a>(&self, event: &'a CanonicalInputEvent) -> Option<InputProbe<'a>> {
+        if !Self::offers_claim(&event.payload) {
+            return None;
+        }
+        self.check_event(event).ok()?;
+        let meta = event.metadata;
+        let state = self.input.sources.get(&meta.source)?;
+        let document = state.document;
+        let local = |pointer: PointerId| {
+            state
+                .pointers
+                .get(&(meta.device, pointer))
+                .map(|identity| identity.local)
+        };
+        let pointer_hit = match &event.payload {
+            InputPayload::Pointer(pointer) => {
+                let local = local(pointer.pointer_id);
+                let target =
+                    self.peek_overlay_pointer_target(document, local, pointer.x, pointer.y);
+                // As a press resolves it: a shown scrollbar lane takes the
+                // pointer unless it is captured or a finger.
+                let captured = local
+                    .is_some_and(|local| self.world.pointer_capture(document, local).is_some());
+                let lane = if captured || pointer.pointer_type == PointerType::Touch {
+                    None
+                } else {
+                    self.capabilities
+                        .scrollbar
+                        .and_then(|s| (s.near_hit)(self, pointer.x, pointer.y, target))
+                };
+                lane.map_or(target, |(view, _)| Some(view))
+            }
+            InputPayload::Wheel(wheel) => self.peek_overlay_pointer_target(
+                document,
+                local(wheel.pointer_id),
+                wheel.x,
+                wheel.y,
+            ),
+            _ => None,
+        };
+        Some(InputProbe {
+            event,
+            pointer_hit,
+            focused: self.world.focused(document),
+        })
+    }
+
+    /// Whether the capture phase offers `payload` to the program.
+    fn offers_claim(payload: &InputPayload) -> bool {
+        match payload {
+            InputPayload::Key(_) | InputPayload::Wheel(_) => true,
+            InputPayload::Pointer(pointer) => pointer.phase == PointerPhase::Down,
+            _ => false,
+        }
     }
 
     /// Take the next event off `endpoint` and route it. A host whose program
@@ -732,17 +855,13 @@ impl AppContext {
         self.sync_text_input(source, document, false, services);
     }
 
-    fn route_validated(
-        &mut self,
-        event: &CanonicalInputEvent,
-        services: &mut dyn HostServices,
-        text_shaper: Option<&mut dyn TextShaper>,
-    ) -> Result<InputRouteOutcome, InputRouteError> {
+    /// Whether routing would accept `event` from its source now.
+    fn check_event(&self, event: &CanonicalInputEvent) -> Result<(), InputRouteError> {
         let meta = event.metadata;
-        let source = meta.source;
         let state = self
             .input
-            .source(source)
+            .sources
+            .get(&meta.source)
             .ok_or(InputRouteError::UnknownSource)?;
         if state.generation != meta.generation {
             return Err(InputRouteError::StaleGeneration);
@@ -767,12 +886,157 @@ impl AppContext {
                 return Err(InputRouteError::TimestampRegression);
             }
         }
+        Ok(())
+    }
+
+    /// What the capture phase decided for `payload`, and what a claim leaves
+    /// behind: a claimed press is remembered so its release and cancel are
+    /// claimed with it.
+    fn take_capture(
+        &mut self,
+        source: InputSourceId,
+        document: DocumentId,
+        local: Option<u64>,
+        payload: &InputPayload,
+        claim: InputClaim,
+    ) -> Capture {
+        let claimed = claim == InputClaim::Claim && Self::offers_claim(payload);
+        let InputPayload::Pointer(pointer) = payload else {
+            return if claimed {
+                Capture::Claimed
+            } else {
+                Capture::Routed
+            };
+        };
+        let Some(local) = local else {
+            return Capture::Routed;
+        };
+        let button = pointer.button;
+        let held = self.pointer_held(document, local);
+        let Some(state) = self.input.source(source) else {
+            return Capture::Routed;
+        };
+        let presses = &mut state.claimed_presses;
+        match pointer.phase {
+            PointerPhase::Down => {
+                // A new press of the button starts over, claimed or not.
+                presses.retain(|press| *press != (local, button));
+                if claimed {
+                    presses.push((local, button));
+                    Capture::Claimed
+                } else {
+                    Capture::Routed
+                }
+            }
+            PointerPhase::Up => {
+                let before = presses.len();
+                presses.retain(|press| *press != (local, button));
+                if presses.len() == before {
+                    Capture::Routed
+                } else {
+                    Capture::Claimed
+                }
+            }
+            PointerPhase::Cancel => {
+                // A host cancel names no button (`-1`): it ends them all.
+                let before = presses.len();
+                presses.retain(|(pointer, pressed)| {
+                    *pointer != local || (button >= 0 && *pressed != button)
+                });
+                if presses.len() == before {
+                    Capture::Routed
+                } else if held {
+                    Capture::ClaimedCancel
+                } else {
+                    Capture::Claimed
+                }
+            }
+            PointerPhase::Move => Capture::Routed,
+        }
+    }
+
+    /// Whether a control holds a press, capture or hooked press of `local`.
+    fn pointer_held(&self, document: DocumentId, local: u64) -> bool {
+        self.input.pressed_buttons.contains_key(&(document, local))
+            || self.input.hook_buttons.contains_key(&(document, local))
+            || self.world.pointer_capture(document, local).is_some()
+            || self.world.pointer_press(document, local).is_some()
+    }
+
+    /// A claimed event: what it does to the pointer and the key state with
+    /// no control seeing it.
+    #[allow(clippy::too_many_arguments)]
+    fn route_claimed(
+        &mut self,
+        source: InputSourceId,
+        document: DocumentId,
+        event: &CanonicalInputEvent,
+        local: Option<u64>,
+        now: Duration,
+        services: &mut dyn HostServices,
+        text_shaper: Option<&mut dyn TextShaper>,
+        landed: &mut Option<StableNodeId>,
+    ) -> Result<(), FrameworkError> {
+        match &event.payload {
+            InputPayload::Pointer(pointer) => {
+                let pointer = PointerInput {
+                    pointer_id: PointerId(local.expect("pointer resolved above")),
+                    ..*pointer
+                };
+                if pointer.phase == PointerPhase::Down {
+                    // A press anywhere ends an Alt that was going to reach
+                    // the menu bar, claimed or not.
+                    self.cancel_menu_bar_alt();
+                }
+                // The pointer moved there: hover, cursor and the button
+                // details follow, and nothing presses.
+                let moved = PointerInput {
+                    phase: PointerPhase::Move,
+                    button: -1,
+                    ..pointer
+                };
+                self.dispatch_pointer(document, &moved, now, text_shaper, landed)?;
+                self.after_pointer(source, document, &pointer, *landed, now, services)?;
+            }
+            InputPayload::Wheel(wheel) => {
+                self.note_input_time(now);
+                *landed = self.peek_overlay_pointer_target(document, local, wheel.x, wheel.y);
+            }
+            InputPayload::Key(key) => {
+                self.note_input_time(now);
+                if key.state == KeyState::Pressed {
+                    self.cancel_menu_bar_alt();
+                    if let Some(state) = self.input.source(source) {
+                        state.handled_key = Some(event.metadata.sequence);
+                    }
+                }
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    fn route_validated(
+        &mut self,
+        event: &CanonicalInputEvent,
+        claim: InputClaim,
+        services: &mut dyn HostServices,
+        text_shaper: Option<&mut dyn TextShaper>,
+    ) -> Result<InputRouteOutcome, InputRouteError> {
+        self.check_event(event)?;
+        let meta = event.metadata;
+        let source = meta.source;
+        let state = self
+            .input
+            .source(source)
+            .ok_or(InputRouteError::UnknownSource)?;
         state.last = Some((meta.sequence, meta.timestamp));
         let document = state.document;
         let now = meta.timestamp.as_duration();
         let local = self
             .input
             .resolve_pointer(source, meta.device, &event.payload);
+        let capture = self.take_capture(source, document, local, &event.payload, claim);
         let focus_before = self.world.focused(document);
         let capture_before = local.and_then(|local| self.world.pointer_capture(document, local));
         let hover_before = local.and_then(|local| self.world.pointer_hover(document, local));
@@ -781,6 +1045,19 @@ impl AppContext {
 
         let mut landed = None;
         let disposition = match &event.payload {
+            _ if capture == Capture::Claimed => {
+                self.route_claimed(
+                    source,
+                    document,
+                    event,
+                    local,
+                    now,
+                    services,
+                    text_shaper,
+                    &mut landed,
+                )?;
+                InputDisposition::CLAIMED
+            }
             InputPayload::Pointer(pointer) => {
                 let pointer = PointerInput {
                     pointer_id: PointerId(local.expect("pointer resolved above")),
@@ -869,6 +1146,7 @@ impl AppContext {
                     InputDisposition {
                         handled: false,
                         prevent_default: true,
+                        claimed: false,
                     }
                 } else if committed.text.is_empty() {
                     InputDisposition::default()
@@ -897,6 +1175,7 @@ impl AppContext {
                     InputDisposition {
                         handled: false,
                         prevent_default: true,
+                        claimed: false,
                     }
                 } else {
                     self.dispatch_composition(document, composition)?
@@ -913,6 +1192,7 @@ impl AppContext {
                 InputDisposition {
                     handled: changed,
                     prevent_default: false,
+                    claimed: false,
                 }
             }
             InputPayload::Focus { focused } => {
@@ -1001,12 +1281,14 @@ impl AppContext {
         // Handlers wrote signals; apply their bindings before deciding
         // whether this event invalidated the frame.
         self.flush_reactive()?;
+        let claimed = capture != Capture::Routed;
         Ok(InputRouteOutcome {
-            handled: disposition.handled,
-            prevent_default: disposition.prevent_default,
+            handled: disposition.handled || claimed,
+            prevent_default: disposition.prevent_default || claimed,
             pointer_hit: landed,
             invalidated_work: self.world.pending_work_revision() != work_before,
             pointer_id: local,
+            claimed,
         })
     }
 
@@ -1209,6 +1491,15 @@ impl AppContext {
             self.set_pointer_hover_at(document, pointer, None, now)?;
         }
         if let Some(state) = self.input.sources.get_mut(&source) {
+            let kept: Vec<u64> = state
+                .pointers
+                .iter()
+                .filter(|((candidate, _), _)| device.is_some_and(|wanted| wanted != *candidate))
+                .map(|(_, identity)| identity.local)
+                .collect();
+            state
+                .claimed_presses
+                .retain(|(pointer, _)| kept.contains(pointer));
             state
                 .pointers
                 .retain(|(candidate, _), _| device.is_some_and(|wanted| wanted != *candidate));

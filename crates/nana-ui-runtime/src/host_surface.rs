@@ -585,6 +585,7 @@ impl AppContext {
                 Ok(Some(InputDisposition {
                     handled: !keep_paired_text,
                     prevent_default: true,
+                    claimed: false,
                 }))
             }
             KeyState::Released => {
@@ -599,6 +600,7 @@ impl AppContext {
                 Ok(Some(InputDisposition {
                     handled: true,
                     prevent_default: true,
+                    claimed: false,
                 }))
             }
         }

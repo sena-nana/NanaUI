@@ -673,21 +673,36 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
         // next one routes, so what it does with a key press (a page's
         // `keydown.preventDefault()`) stops the text that key typed.
         while let Some(host) = self.window_contexts.get_mut(&id) {
-            let text = &mut self.text;
-            let (mut services, endpoint, _, _) =
-                NativeWindowServices::of(&self.clipboard, &mut host.input_source);
-            let routed_event = self
-                .program
-                .write_document(id, |document| {
-                    document
-                        .context_mut()
-                        .route_next(endpoint, &mut services, Some(text))
-                })
-                .flatten();
-            pointer_moved |= services.cursor_changed;
-            let Some(routed_event) = routed_event else {
+            let Some(event) = host.input_source.endpoint.pop() else {
                 break;
             };
+            // The capture phase: the program may claim the event before any
+            // control sees it.
+            let context = self.context_for(id);
+            let claim = crate::runtime_host::capture_input(&mut self.program, id, &event, &context);
+            let Some(host) = self.window_contexts.get_mut(&id) else {
+                break;
+            };
+            let text = &mut self.text;
+            let (mut services, _, _, _) =
+                NativeWindowServices::of(&self.clipboard, &mut host.input_source);
+            let result = self.program.write_document(id, |document| {
+                document.context_mut().route_input_with_claim(
+                    &event,
+                    claim,
+                    &mut services,
+                    Some(text),
+                )
+            });
+            pointer_moved |= services.cursor_changed;
+            let Some(result) = result else {
+                break;
+            };
+            let event = match &result {
+                Ok(outcome) => outcome.localize(event),
+                Err(_) => event,
+            };
+            let routed_event = nana_ui_runtime::RoutedEvent { event, result };
             let outcome = match routed_event.result {
                 Ok(outcome) => outcome,
                 Err(error) => {

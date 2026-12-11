@@ -37,6 +37,7 @@ macro_rules! wheel_fixture {
 }
 
 mod action_menu_items;
+mod claim;
 mod dispatch;
 mod hover_card;
 mod menu_keys;
@@ -274,6 +275,7 @@ impl TestInput {
                 Ok(InputDisposition {
                     handled: pressed.handled || typed.handled,
                     prevent_default: pressed.prevent_default || typed.prevent_default,
+                    claimed: false,
                 })
             }
         }

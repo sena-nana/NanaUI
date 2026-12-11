@@ -22,7 +22,8 @@ it once, at their own boundary. After that there is one route:
 ```text
 Host lowering → InputSequencer stamps (source / device / generation / sequence / timestamp)
         → InputEndpoint (bounded; adjacent pointer moves and wheels coalesce)
-        → AppContext::drain_input / route_input (Runtime, document bound to the source)
+        → capture phase: AppContext::probe_input → RuntimeProgram::claim_input(InputProbe) → InputClaim
+        → AppContext::route_input_with_claim (Runtime, document bound to the source)
         → RoutedEvent → host → RuntimeProgram::input_event(RoutedInput)
 ```
 
@@ -66,6 +67,24 @@ Host lowering → InputSequencer stamps (source / device / generation / sequence
   `invalidated_work`. `handled` and `prevent_default` are independent: a blocking overlay can prevent the host's
   default behavior without meaning a control handled the event. `AppContext::input_counters()` reports counts of routed, rejected, and hover-change events,
   cursor and text input updates, and dropped text. Hit queries and focus and capture changes go only into diagnostic metrics.
+  `claimed` marks an event the program claimed in the capture phase; `disposition()` carries it into `InputDisposition::claimed`.
+- **Capture phase**: the equivalent of a DOM capture listener on the window root. Before a host routes an event it asks
+  `AppContext::probe_input`: only key presses and releases, pointer presses of any button, and wheel deltas are offered;
+  everything else (moves, releases, cancels, enter/leave, text, composition, focus, file drags, navigation) never is.
+  `InputProbe` carries `event`, `pointer_hit` (the same resolution as the routed `RoutedInput::pointer_hit`: the capture
+  holder, else the topmost node under the pointer the event could reach; read-only, with no hover change and no hit-query
+  count; controls have not acted yet, so a press that would only dismiss a Popover still reports what it is over), and
+  `focused`. The program answers `InputClaim::Pass` or `Claim` in `RuntimeProgram::claim_input`, and the host hands the
+  answer to `route_input_with_claim` (`route_input` is `Pass`). A claimed event reaches no control: no press is recorded,
+  nothing activates, captures, or changes focus, no Popover or menu dismisses, no click is counted, no drag starts, no
+  context menu opens, nothing scrolls, and no keystroke or keymap runs. A claimed pointer press still moves the pointer
+  there, so location, hover, and cursor follow as for a move, and the button and modifier details stay current; that
+  button's later release and cancel (including the host's synthesized `button == -1` cancel) are claimed automatically
+  without asking the program, and moves in between dispatch as usual with nothing to drag. If the same pointer also holds
+  an unclaimed press, the cancel still reaches the controls to end it and is reported as claimed. A claimed key press drops
+  the text it types (the `suppress_text_for` mechanism); a claimed release is not dispatched. The program then receives the
+  event in `input_event` as usual, with `handled`, `prevent_default`, and `claimed` all set in its `disposition`. Native
+  windows and `HeadlessRuntime` (and the devtools `HeadlessHost` on top of it) run the same host helper, so the semantics match.
 
 Host capabilities go through `HostServices` (also in `nana-ui-input`):
 
@@ -220,7 +239,8 @@ The application implements this trait, then calls `run_runtime::<App>(WindowDesc
 | `rebuild_gpu` | Rebinds resources after device loss |
 | `window_event` | Window lifecycle. Both the system close and the title bar close button only send `CloseRequested`; the host does not close the window itself. The window closes only when you return `WindowCommand::Close(id)` or `exit()`. The default implementation closes immediately; programs that must save first can return it later |
 | Set the menu via `WindowHandle::set_menu_bar` | Native menu bar; drain selected items each frame with `take_menu_activations()`; see [Window](window.md#menu-bar) |
-| `input_event` | Raw input after Runtime dispatch; the only input hook. Its `RoutedInput` argument carries `event`, `pointer_hit` (pointer and wheel only), and `disposition`; consumed events are still delivered, so application shortcuts should check `disposition.prevent_default` |
+| `claim_input` | The capture phase, before Runtime dispatch. Keys, pointer presses of any button, and wheel deltas are offered first; its `InputProbe` argument carries `event`, `pointer_hit`, and `focused`. Returning `InputClaim::Claim` keeps the event from every control (a claimed press's release and cancel are claimed with it); the default is `Pass`. See "Capture phase" above |
+| `input_event` | Raw input after Runtime dispatch, the capture phase's result included. Its `RoutedInput` argument carries `event`, `pointer_hit` (pointer and wheel only), and `disposition`; consumed events are still delivered, so application shortcuts should check `disposition.prevent_default`, and `disposition.claimed` marks events the program claimed |
 | `next_wakeup` / `wake` | Timed work unrelated to redraw |
 | `host_failure` | The host has recovered from this error; ignored by default |
 
@@ -240,7 +260,7 @@ Some programs cannot be built yet when the host starts: they read settings and o
 Offscreen acceptance has to run the real program, not a document extracted from it. `nana_ui::headless::HeadlessRuntime<P>` calls `P::initialize` with a `GpuContext` and the main window geometry, then drives the hooks in the Scene host's order; the program holds its own documents, and the host reads and writes them through `with_document` instead of moving a document into a session and back.
 
 - `turn()` is one host iteration (returning `HeadlessTurn { work: WorkCounters, did_work: bool }`): window requests, queued messages (`update`), due `wake`s and animation frames, then one frame per visible window: `prepare_window_frame`, layout, `window_frame_presented`, and `bind_window` once there are messages (`present(id)` returns `Option<WorkCounters>` for a single frame). The main window is bound once after the first frame, which corresponds to the message that installs the program in the native host.
-- `input(id, payload, text)` routes into the document through that window's own input source, then hands off to `input_event`; `accessibility_action`, `window_event`, and `resize` likewise go through hooks. `update`, `dispatch`, and `wake` let an acceptance script add a message or a wakeup.
+- `input(id, payload, text)` runs the capture phase (`claim_input`), routes into the document through that window's own input source, then hands off to `input_event`; `accessibility_action`, `window_event`, and `resize` likewise go through hooks. `update`, `dispatch`, and `wake` let an acceptance script add a message or a wakeup.
 - Windows: `WindowService::create_window` and `WindowCommand::Open` create a virtual window and call `initialize_window`; `set_visible` and `set_size` change it and send the matching events; `Close` closes it and its child windows. Other commands only go into `take_window_commands()`. File dialogs immediately answer `FileDialogCompleted` with the answer set by `set_file_dialog`, which reverts to cancel after one use.
 - `take_report()` reports the merged redraw target, whether exit was requested, and how many times messages, wakes, input, and window events requested a redraw (frame callbacks are not counted; `set_quiet_messages` can exclude messages that arrive every frame).
 - It draws no pixels. `nana_ui_devtools::headless::HeadlessHost` (feature `headless-host`) adds a painter and readback on top of it: `screenshot(id, clear)` first produces a frame, then draws, waits for images to finish decoding, and hands the learned image sizes back to the document; it also provides `accessibility`, `click`, `mouse`, `key`, `type_text`, and `click_node`.
@@ -255,6 +275,7 @@ Tasks from `run_task` run on the host's worker threads. When a task panics, no m
 | `startup_window_material_mode()` (associated function) | `startup_window_material_mode` |
 | `window_material_mode_for(&self, id)` | `window_material_mode_for` |
 | `appearance_backdrop_opacity_for(&self, id)` | `appearance_backdrop_opacity_for` |
+| `claim_input(&mut self, id, probe, windows, cx)` | `claim_input`, plus the `ApplicationWindow` of every window |
 | `input_event(&mut self, id, input, windows, cx)` | `input_event`, plus the `ApplicationWindow` of every window |
 | `animation_frame(&mut self, id, frame, windows, cx)` | `animation_frame`: the host has already written this frame's samples into the document of `id`; the application reads finished or canceled animations from `frame.events` |
 | `next_wakeup(&self)` / `wake(&mut self, now, windows, cx)` | `next_wakeup` / `wake` |

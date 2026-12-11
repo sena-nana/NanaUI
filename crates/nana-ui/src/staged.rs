@@ -15,9 +15,9 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use nana_ui_core::{CompiledTheme, SemanticColor, builtin_theme_arc};
-use nana_ui_platform::{WindowEvent, WindowId};
+use nana_ui_platform::{InputClaim, WindowEvent, WindowId};
 use nana_ui_runtime::{
-    AccessibilityActionRequest, AccessibilityUpdate, AnimationFrame, FrameworkError,
+    AccessibilityActionRequest, AccessibilityUpdate, AnimationFrame, FrameworkError, InputProbe,
 };
 use nana_ui_scene::{DocumentAccessError, RuntimeDocument};
 
@@ -517,6 +517,17 @@ impl<L: Launch> RuntimeProgram for Staged<L> {
         if let Some(program) = self.program_mut() {
             program.host_failure(failure);
         }
+    }
+
+    fn claim_input(
+        &mut self,
+        id: WindowId,
+        probe: InputProbe<'_>,
+        context: &RuntimeProgramContext<Self::Message>,
+    ) -> InputClaim {
+        self.program_mut().map_or(InputClaim::Pass, |program| {
+            program.claim_input(id, probe, context)
+        })
     }
 
     fn input_event(

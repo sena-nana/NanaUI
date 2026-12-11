@@ -487,7 +487,7 @@ Operations return `WindowRequest<T>`, which supports `.await`, `.wait()` on work
 
 The main window and additional windows share the registry and the Device/Queue. Each window owns its own Surface, input, IME, document, and render target. Windows with the same texture format share one Scene painter. Each document's compositor motion descriptors are identified by `MotionDescriptorStore::source` and the structure epoch, and are re-uploaded when the painted window switches, so one window never reads another window's animations. By default, closing a window releases only that window and its native child windows. Standalone mode exits after the last window closes. The application can still explicitly return `RuntimeProgramUpdate::exit()` to close the whole application.
 
-`ApplicationState::window_event` and `RuntimeProgram::window_event` receive framework window events. Pointer and keyboard input arrive as `RoutedInput` through `RuntimeProgram::input_event`, with hit and handling results attached. The same input is never dispatched twice. Scale changes are notified through `Resized` with the new `scale_factor`.
+`ApplicationState::window_event` and `RuntimeProgram::window_event` receive framework window events. Pointer and keyboard input arrive as `RoutedInput` through `RuntimeProgram::input_event`, with hit and handling results attached. Keys, pointer presses, and wheel deltas first pass `RuntimeProgram::claim_input` (the capture phase) before dispatch, where the program can claim them from the controls. The same input is never dispatched twice. Scale changes are notified through `Resized` with the new `scale_factor`.
 
 ### Pointer presence
 

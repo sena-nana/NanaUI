@@ -303,12 +303,13 @@ pub use nana_ui_platform::{
     CanonicalInputEvent, CommittedText, CompositionInput, CursorIcon, DEFAULT_MAX_TRANSFER_BYTES,
     DataFormat, DataFormatError, DataTransfer, DragCancelReason, DragSessionId, DropAccepts,
     DropEffect, DropEffects, DropKind, FileDragInput, FileDragKind, FocusDirection,
-    HeadlessHostServices, HostServiceError, HostServices, InputDisposition, InputModifiers,
-    InputPayload, InternalPayloadToken, KeyInput, KeyState, LazyFnProvider, MAX_MIME_LEN,
-    NavigationInput, NavigationIntent, NavigationSource, PointerInput, PointerPhase, PointerType,
-    TextInputContext, TextInputPurpose, TransferAction, TransferCachePolicy, TransferEntryMeta,
-    TransferError, TransferImage, TransferLifetime, TransferOrigin, TransferProvider, WheelInput,
-    WheelUnit, file_uri_to_path, format_uri_list, parse_uri_list, path, path_to_file_uri,
+    HeadlessHostServices, HostServiceError, HostServices, InputClaim, InputDisposition,
+    InputModifiers, InputPayload, InternalPayloadToken, KeyInput, KeyState, LazyFnProvider,
+    MAX_MIME_LEN, NavigationInput, NavigationIntent, NavigationSource, PointerInput, PointerPhase,
+    PointerType, TextInputContext, TextInputPurpose, TransferAction, TransferCachePolicy,
+    TransferEntryMeta, TransferError, TransferImage, TransferLifetime, TransferOrigin,
+    TransferProvider, WheelInput, WheelUnit, file_uri_to_path, format_uri_list, parse_uri_list,
+    path, path_to_file_uri,
 };
 #[cfg(feature = "hosted")]
 pub use nana_ui_platform::{
@@ -336,7 +337,8 @@ pub use nana_ui_runtime::{
 };
 pub use nana_ui_runtime::{DocumentId, TextureSlotName};
 pub use nana_ui_runtime::{
-    HeadlessInput, InputBindError, InputCounters, InputRouteError, InputRouteOutcome, RoutedEvent,
+    HeadlessInput, InputBindError, InputCounters, InputProbe, InputRouteError, InputRouteOutcome,
+    RoutedEvent,
 };
 #[cfg(feature = "hosted")]
 pub use nana_window::apply_hosted_system_material;
