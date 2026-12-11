@@ -75,7 +75,7 @@ recipe! {
     /// does not set one looks exactly as before.
     #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
     #[serde(deny_unknown_fields)]
-    pub struct ShapeRecipe, draft ShapeRecipeDraft, slot shape(Button, RECIPE_SHAPE) {
+    pub struct ShapeRecipe, draft ShapeRecipeDraft, slot shape(RECIPE_SHAPE) {
         pub button: RadiusTier,
         pub icon_button: RadiusTier,
         pub tag: RadiusTier,

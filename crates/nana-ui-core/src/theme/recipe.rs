@@ -50,8 +50,6 @@ pub trait Recipe: Copy + PartialEq + 'static {
     /// The slot's name: its key in a theme file and the prefix of the field
     /// paths errors and diagnostics report.
     const SLOT: &'static str;
-    /// The family a missing field is reported under.
-    const FAMILY: ComponentRecipeId;
     /// What a change to this recipe dirties.
     const MASK: ThemeDependencyMask;
 
@@ -95,20 +93,18 @@ pub(crate) fn states_nothing<T: Default + PartialEq>(draft: &T) -> bool {
     *draft == T::default()
 }
 
-/// Which component family a recipe describes.
+/// A component family whose default foreground the theme decides.
 ///
-/// The families are the ones the paint path actually distinguishes today,
-/// which is also the first batch Issue #100 §3 names. A family whose visual is
-/// only ever "the default text colour" still gets its own id: the point of a
-/// registry is that a theme can move one family without moving the rest.
+/// A family is here because a paint path asks for its foreground by this id.
+/// A component with a named recipe of its own (text inputs, selects, menus,
+/// scrollbars) states its foreground there and has no entry: one component,
+/// one place.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum ComponentRecipeId {
     /// Buttons and button-shaped chips.
     Button,
     /// Standalone icon glyphs.
     Icon,
-    /// Text fields and areas.
-    TextInput,
     /// Checkbox and radio.
     Checkbox,
     /// Switch.
@@ -117,42 +113,24 @@ pub enum ComponentRecipeId {
     Range,
     /// Cards and surfaces.
     Card,
-    /// List rows.
-    ListItem,
-    /// Selectable option rows: segmented, tabs, dropdown options.
-    Selection,
-    /// Menus, popovers, select surfaces, command palette, tree views.
-    Menu,
     /// Modal frames and dialogs.
     Overlay,
-    /// Scrollbars. The family's foreground is not what a bar paints with:
-    /// that is the registry's [`ScrollbarRecipe`]. The id names the family
-    /// when that recipe is missing.
-    Scrollbar,
     /// Accent-driven indicators: progress, spinner, badges, form-field chrome.
     Indicator,
-    /// Read-only content surfaces: charts, markdown, viewers, canvases.
-    Content,
 }
 
 impl ComponentRecipeId {
     /// Every family, in declaration order. The compiled registry is an array
     /// indexed by [`Self::index`], so this is also the storage order.
-    pub const ALL: [Self; 14] = [
+    pub const ALL: [Self; 8] = [
         Self::Button,
         Self::Icon,
-        Self::TextInput,
         Self::Checkbox,
         Self::Switch,
         Self::Range,
         Self::Card,
-        Self::ListItem,
-        Self::Selection,
-        Self::Menu,
         Self::Overlay,
-        Self::Scrollbar,
         Self::Indicator,
-        Self::Content,
     ];
 
     pub const COUNT: usize = Self::ALL.len();
@@ -165,18 +143,12 @@ impl ComponentRecipeId {
         match self {
             Self::Button => "Button",
             Self::Icon => "Icon",
-            Self::TextInput => "TextInput",
             Self::Checkbox => "Checkbox",
             Self::Switch => "Switch",
             Self::Range => "Range",
             Self::Card => "Card",
-            Self::ListItem => "ListItem",
-            Self::Selection => "Selection",
-            Self::Menu => "Menu",
             Self::Overlay => "Overlay",
-            Self::Scrollbar => "Scrollbar",
             Self::Indicator => "Indicator",
-            Self::Content => "Content",
         }
     }
 }
@@ -352,7 +324,7 @@ recipe! {
     /// "info is the accent colour" is a design-system decision, not a runtime one.
     #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
     #[serde(deny_unknown_fields)]
-    pub struct StatusRecipe, draft StatusRecipeDraft, slot status(Indicator, RECIPE_STATUS) {
+    pub struct StatusRecipe, draft StatusRecipeDraft, slot status(RECIPE_STATUS) {
         pub neutral: SemanticColorRole,
         pub info: SemanticColorRole,
         pub success: SemanticColorRole,
@@ -495,19 +467,18 @@ macro_rules! registry_types {
         }
 
         impl CompiledRecipes {
-            /// Complete every named recipe of `registry`, or name the family
-            /// and field path of the first one a theme left unstated.
+            /// Complete every named recipe of `registry`, or name the path
+            /// of the first field a theme left unstated.
             pub(super) fn complete(
                 families: [ComponentRecipe; ComponentRecipeId::COUNT],
                 button: ButtonRecipe,
                 registry: &ComponentThemeRegistry,
-            ) -> Result<Self, (ComponentRecipeId, String)> {
+            ) -> Result<Self, String> {
                 Ok(Self {
                     families,
                     button,
                     $(
-                        $slot: RecipeDraft::complete(&registry.$slot)
-                            .map_err(|field| (<$recipe as Recipe>::FAMILY, field))?,
+                        $slot: RecipeDraft::complete(&registry.$slot)?,
                     )*
                 })
             }

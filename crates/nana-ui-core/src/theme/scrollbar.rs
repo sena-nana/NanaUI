@@ -56,7 +56,7 @@ recipe! {
     /// The Scrollbar family: what a bar paints with and when it shows.
     #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
     #[serde(deny_unknown_fields)]
-    pub struct ScrollbarRecipe, draft ScrollbarRecipeDraft, slot scrollbar(Scrollbar, RECIPE_SCROLLBAR) {
+    pub struct ScrollbarRecipe, draft ScrollbarRecipeDraft, slot scrollbar(RECIPE_SCROLLBAR) {
         /// The application's policy for every scroll view that does not choose
         /// its own: bars that hide on their own, resident bars, or none.
         pub visibility: ScrollbarVisibility,

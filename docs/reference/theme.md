@@ -822,7 +822,7 @@ cargo test -p component-gallery --bin ui-snapshots --features snapshots --locked
 
 `invalid` 是本轮第一个**叠加态**而不是互斥态：invalid 的 primary 按钮保留 primary 的填充。另外加一道 danger 描边。#100 §4 要求 recipe 说清哪些状态叠加。这是第一条。
 
-`ComponentRecipeId` 有 14 个 family。其中好几个今天都解析到 `Text`。它们仍各占一格：registry 存在的意义就是主题能单独移动一个 family 而不牵动其余。
+`ComponentRecipeId` 有 8 个 family（Button、Icon、Checkbox、Switch、Range、Card、Overlay、Indicator），每个都有绘制路径按这个 id 取默认前景色。registry 存在的意义就是主题能单独移动一个 family 而不牵动其余。有自己具名配方的组件（文本输入、选择器、菜单、滚动条）在配方里写前景色，不再另占一格：早先的 `TextInput` / `ListItem` / `Selection` / `Menu` / `Scrollbar` / `Content` 六格要么没有任何绘制路径读取，要么与具名配方重复（弹层文字读的是 `Menu` 这一格而不是 `MenuRecipe::item_foreground`），已删除。
 
 ### 7.7 代价
 
@@ -1005,7 +1005,7 @@ style.color_overrides = Some(Arc::new(modeler));
 - **补丁**：`ThemePatch::with_recipe(配方)` 与 `with_recipe_fields(草稿)`。两份补丁写同一配方时按字段合并，内层只盖住它写了的字段；`affected_mask` 是该配方的掩码，`describe_overrides` 列到字段（`recipes.input.field.border`）。
 - **主题包 JSON**：`"recipes": { "input": { "field": { "border": "Danger" } } }` 只改这一个字段。键在就算写了，`null` 也算（`"hover_background": null` 表示"没有悬停底色"）；键不在就沿用下层主题；未知键拒绝。
 
-**共用的字段组**。文本输入框和选择器的触发框是同一个盒子，它的底色、文字、占位符、常态/悬停/聚焦/禁用/无效边框和聚焦底混色只声明一次：`FieldChrome`，`InputRecipe::field` 与 `SelectRecipe::field` 都是它。字段组用 `recipe_part!` 声明，草稿随之嵌套（`FieldChromeDraft`），所以它在补丁和 JSON 里同样按字段写，缺字段时报完整路径。运行时两类控件经同一个函数把它画到样式上，各自只再补自己多出来的那几项（打开时的边框、`Select` 自己的聚焦边框）。
+**共用的字段组**。文本输入框和选择器的触发框是同一个盒子，它的底色、文字、占位符、常态/悬停/聚焦/禁用/无效边框和聚焦底混色只声明一次：`FieldChrome`，`InputRecipe::field` 与 `SelectRecipe::field` 都是它。字段组用 `recipe_part!` 声明，草稿随之嵌套（`FieldChromeDraft`），所以它在补丁和 JSON 里同样按字段写，缺字段时报完整路径（family 缺前景色则是 `families.Card.foreground`）。运行时两类控件经同一个函数把它画到样式上，各自只再补自己多出来的那几项（打开时的边框、`Select` 自己的聚焦边框）。
 
 这是 schema 2.0 的内容：配方可以只写部分字段，输入框与选择器的上述角色移进了 `field`。1.x 的主题包不再读取，需要把 `schema_version` 改成 2.0，并把 `input` / `select` 里这 11 个键挪进 `"field": { … }`；没碰这两个配方的包只需改版本号。
 

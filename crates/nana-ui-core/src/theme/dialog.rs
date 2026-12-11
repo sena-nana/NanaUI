@@ -140,7 +140,7 @@ recipe! {
     /// The dialog card's placement in its scrim and how it is divided.
     #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
     #[serde(deny_unknown_fields)]
-    pub struct DialogRecipe, draft DialogRecipeDraft, slot dialog(Overlay, RECIPE_DIALOG) {
+    pub struct DialogRecipe, draft DialogRecipeDraft, slot dialog(RECIPE_DIALOG) {
         /// Distance from the top of the scrim to the card, when [`Self::align`]
         /// is [`DialogAlign::Top`]. A card too tall to stand there moves up,
         /// never above the scrim's margin.

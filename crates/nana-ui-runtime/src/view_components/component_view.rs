@@ -208,9 +208,7 @@ pub(super) fn apply_input_recipe(
         return;
     }
     style.background = Some(recipe.field.background);
-    if recipe.field.foreground != nana_ui_core::InputRecipe::DEFAULT.field.foreground {
-        style.foreground = Some(recipe.field.foreground);
-    }
+    style.foreground = Some(recipe.field.foreground);
     style.apply_field_states(&recipe.field, invalid);
     if multiline {
         let layout = Arc::make_mut(&mut style.layout);

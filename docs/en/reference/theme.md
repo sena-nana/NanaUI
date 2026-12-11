@@ -822,7 +822,7 @@ This looks like it contradicts "choose A, not B" in §1.6. It is actually the op
 
 `invalid` is the first **stacked** state this round rather than a mutually exclusive one: an invalid primary button keeps the primary fill. Plus a danger border on top. #100 §4 requires the recipe to say which states stack. This is the first one.
 
-`ComponentRecipeId` has 14 families. Several of them resolve to `Text` today. They still each occupy a slot: the point of the registry is that a theme can move one family without disturbing the others.
+`ComponentRecipeId` has 8 families (Button, Icon, Checkbox, Switch, Range, Card, Overlay, Indicator), each one a paint path asks for its default foreground by. The point of the registry is that a theme can move one family without disturbing the others. A component with a named recipe of its own (text inputs, selects, menus, scrollbars) states its foreground there and has no slot here: the earlier `TextInput` / `ListItem` / `Selection` / `Menu` / `Scrollbar` / `Content` slots were either read by no paint path or duplicated a named recipe (popover text read the `Menu` slot rather than `MenuRecipe::item_foreground`), and are gone.
 
 ### 7.7 The cost
 
@@ -1005,7 +1005,7 @@ That makes three places behave alike:
 - **Patches**: `ThemePatch::with_recipe(recipe)` and `with_recipe_fields(draft)`. Two patches over the same recipe merge field by field, the inner one covering only what it states; `affected_mask` is that recipe's mask and `describe_overrides` lists fields (`recipes.input.field.border`).
 - **Theme package JSON**: `"recipes": { "input": { "field": { "border": "Danger" } } }` changes that one field. A key that is there is stated, `null` included (`"hover_background": null` means "no hover fill"); an absent key keeps the theme underneath; an unknown key is refused.
 
-**A shared group of fields.** A text input and a select trigger are the same box, and its fill, text, placeholder, resting/hovered/focused/disabled/invalid edge and focused fill mix are declared once: `FieldChrome`, which is both `InputRecipe::field` and `SelectRecipe::field`. A group is declared with `recipe_part!` and its draft nests (`FieldChromeDraft`), so a patch or a file states it field by field as well, and a missing field is reported by its whole path. At runtime both kinds of control paint it onto a style through one function and add only what is their own (the open edge, `Select`'s own focused edge).
+**A shared group of fields.** A text input and a select trigger are the same box, and its fill, text, placeholder, resting/hovered/focused/disabled/invalid edge and focused fill mix are declared once: `FieldChrome`, which is both `InputRecipe::field` and `SelectRecipe::field`. A group is declared with `recipe_part!` and its draft nests (`FieldChromeDraft`), so a patch or a file states it field by field as well, and a missing field is reported by its whole path (a family without a foreground is `families.Card.foreground`). At runtime both kinds of control paint it onto a style through one function and add only what is their own (the open edge, `Select`'s own focused edge).
 
 This is schema 2.0: a recipe may be stated in part, and those roles of the input and select recipes moved into `field`. A 1.x package is no longer read: set `schema_version` to 2.0 and move those 11 keys of `input` / `select` into `"field": { … }`; a package that touches neither recipe only needs the version.
 

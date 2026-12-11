@@ -293,12 +293,9 @@ pub enum ThemeCompileError {
         token: &'static str,
         weight: u16,
     },
-    /// A component family has no recipe.
-    MissingRecipe {
-        theme: ThemeId,
-        component: ComponentRecipeId,
-        slot: String,
-    },
+    /// A recipe field no theme layer states, by its path: a named recipe's
+    /// (`input.field.border`) or a family's (`families.Button.foreground`).
+    MissingRecipe { theme: ThemeId, slot: String },
     /// A button variant has no recipe slot.
     MissingButtonSlot {
         theme: ThemeId,
@@ -382,15 +379,9 @@ impl std::fmt::Display for ThemeCompileError {
                 f,
                 "theme `{theme}` color mix `{token}` weight exceeds 10000 basis points ({weight})"
             ),
-            Self::MissingRecipe {
-                theme,
-                component,
-                slot,
-            } => write!(
-                f,
-                "theme `{theme}` leaves `{}.{slot}` unset",
-                component.name()
-            ),
+            Self::MissingRecipe { theme, slot } => {
+                write!(f, "theme `{theme}` leaves `{slot}` unset")
+            }
             Self::MissingButtonSlot {
                 theme,
                 variant,
@@ -841,8 +832,7 @@ impl ThemeDefinition {
             let Some(foreground) = draft.foreground else {
                 return Err(ThemeCompileError::MissingRecipe {
                     theme: self.id.clone(),
-                    component: id,
-                    slot: "foreground".to_string(),
+                    slot: format!("families.{}.foreground", id.name()),
                 });
             };
             families[id.index()] = ComponentRecipe {
@@ -892,9 +882,8 @@ impl ThemeDefinition {
             ButtonRecipe::from_variants(variants, invalid_border),
             &self.components,
         )
-        .map_err(|(component, slot)| ThemeCompileError::MissingRecipe {
+        .map_err(|slot| ThemeCompileError::MissingRecipe {
             theme: self.id.clone(),
-            component,
             slot,
         })?;
         compiled.resolve_typography(self.typography);
@@ -1367,20 +1356,14 @@ const fn builtin_registry() -> ComponentThemeRegistry {
             let mut families = ComponentThemeRegistry::empty().families;
             families[Id::Button.index()] = ComponentRecipeDraft::plain(Role::Text);
             families[Id::Icon.index()] = ComponentRecipeDraft::plain(Role::Muted);
-            families[Id::TextInput.index()] = ComponentRecipeDraft::plain(Role::Text);
             families[Id::Checkbox.index()] =
                 ComponentRecipeDraft::checkable(Role::Muted, Role::AccentText);
             families[Id::Switch.index()] =
                 ComponentRecipeDraft::checkable(Role::Muted, Role::AccentText);
             families[Id::Range.index()] = ComponentRecipeDraft::plain(Role::Accent);
             families[Id::Card.index()] = ComponentRecipeDraft::plain(Role::Accent);
-            families[Id::ListItem.index()] = ComponentRecipeDraft::plain(Role::Accent);
-            families[Id::Selection.index()] = ComponentRecipeDraft::plain(Role::Text);
-            families[Id::Menu.index()] = ComponentRecipeDraft::plain(Role::Text);
             families[Id::Overlay.index()] = ComponentRecipeDraft::plain(Role::Text);
-            families[Id::Scrollbar.index()] = ComponentRecipeDraft::plain(Role::BorderStrong);
             families[Id::Indicator.index()] = ComponentRecipeDraft::plain(Role::Accent);
-            families[Id::Content.index()] = ComponentRecipeDraft::plain(Role::Text);
             families
         },
         button: builtin_button_recipe(),
@@ -2114,15 +2097,12 @@ mod tests {
     #[test]
     fn a_recipe_with_an_unset_slot_fails_closed() {
         let mut forgot_family = dark();
-        forgot_family.components.families[ComponentRecipeId::Scrollbar.index()] =
+        forgot_family.components.families[ComponentRecipeId::Card.index()] =
             ComponentRecipeDraft::default();
         assert!(matches!(
             forgot_family.compile(),
-            Err(ThemeCompileError::MissingRecipe {
-                component: ComponentRecipeId::Scrollbar,
-                slot,
-                ..
-            }) if slot == "foreground"
+            Err(ThemeCompileError::MissingRecipe { slot, .. })
+                if slot == "families.Card.foreground"
         ));
 
         let mut forgot_variant = dark();
@@ -2142,7 +2122,6 @@ mod tests {
         assert!(matches!(
             forgot_status.compile(),
             Err(ThemeCompileError::MissingRecipe {
-                component: ComponentRecipeId::Indicator,
                 slot,
                 ..
             }) if slot == "status.neutral"
@@ -2154,7 +2133,6 @@ mod tests {
         assert!(matches!(
             partial.compile(),
             Err(ThemeCompileError::MissingRecipe {
-                component: ComponentRecipeId::TextInput,
                 slot,
                 ..
             }) if slot == "input.field.focus_border"
@@ -2165,7 +2143,6 @@ mod tests {
         assert!(matches!(
             forgot_dialog.compile(),
             Err(ThemeCompileError::MissingRecipe {
-                component: ComponentRecipeId::Overlay,
                 slot,
                 ..
             }) if slot.starts_with("dialog.")
@@ -2176,7 +2153,6 @@ mod tests {
         assert!(matches!(
             forgot_scrollbar.compile(),
             Err(ThemeCompileError::MissingRecipe {
-                component: ComponentRecipeId::Scrollbar,
                 slot,
                 ..
             }) if slot.starts_with("scrollbar.")
@@ -2187,7 +2163,6 @@ mod tests {
         assert!(matches!(
             forgot_toast.compile(),
             Err(ThemeCompileError::MissingRecipe {
-                component: ComponentRecipeId::Overlay,
                 slot,
                 ..
             }) if slot.starts_with("toast.")
@@ -2198,50 +2173,28 @@ mod tests {
         assert!(matches!(
             forgot_shape.compile(),
             Err(ThemeCompileError::MissingRecipe {
-                component: ComponentRecipeId::Button,
                 slot,
                 ..
             }) if slot.starts_with("shape.")
         ));
 
-        for (clear, expected_component, expected_slot) in [
+        for (clear, expected_slot) in [
             (
                 (|d: &mut ThemeDefinition| d.components.input = Default::default())
                     as fn(&mut ThemeDefinition),
-                ComponentRecipeId::TextInput,
                 "input",
             ),
-            (
-                |d| d.components.select = Default::default(),
-                ComponentRecipeId::Selection,
-                "select",
-            ),
-            (
-                |d| d.components.tabs = Default::default(),
-                ComponentRecipeId::Selection,
-                "tabs",
-            ),
-            (
-                |d| d.components.tree_view = Default::default(),
-                ComponentRecipeId::Menu,
-                "tree_view",
-            ),
-            (
-                |d| d.components.menu = Default::default(),
-                ComponentRecipeId::Menu,
-                "menu",
-            ),
+            (|d| d.components.select = Default::default(), "select"),
+            (|d| d.components.tabs = Default::default(), "tabs"),
+            (|d| d.components.tree_view = Default::default(), "tree_view"),
+            (|d| d.components.menu = Default::default(), "menu"),
         ] {
             let mut missing = dark();
             clear(&mut missing);
             assert!(matches!(
                 missing.compile(),
-                Err(ThemeCompileError::MissingRecipe {
-                    component,
-                    slot,
-                    ..
-                }) if component == expected_component
-                    && slot.split('.').next() == Some(expected_slot)
+                Err(ThemeCompileError::MissingRecipe { slot, .. })
+                    if slot.split('.').next() == Some(expected_slot)
             ));
         }
 
@@ -2599,8 +2552,8 @@ mod tests {
             SemanticColorRole::Muted
         );
         assert_eq!(
-            recipes.foreground(ComponentRecipeId::Menu, true),
-            recipes.foreground(ComponentRecipeId::Menu, false)
+            recipes.foreground(ComponentRecipeId::Card, true),
+            recipes.foreground(ComponentRecipeId::Card, false)
         );
     }
 

@@ -229,7 +229,7 @@ recipe! {
     /// What a toast looks like, and how a stack of toasts moves.
     #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
     #[serde(deny_unknown_fields)]
-    pub struct ToastRecipe, draft ToastRecipeDraft, slot toast(Overlay, RECIPE_TOAST) {
+    pub struct ToastRecipe, draft ToastRecipeDraft, slot toast(RECIPE_TOAST) {
         /// How round its corners are.
         pub radius: RadiusTier,
         /// The surface it stands on.

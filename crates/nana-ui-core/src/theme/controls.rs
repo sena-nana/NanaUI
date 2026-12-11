@@ -67,7 +67,7 @@ recipe! {
     /// Recipe for single- and multi-line input controls (`TextInput`, `NumberInput`, `TextArea`).
     #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
     #[serde(deny_unknown_fields)]
-    pub struct InputRecipe, draft InputRecipeDraft, slot input(TextInput, RECIPE_INPUT) {
+    pub struct InputRecipe, draft InputRecipeDraft, slot input(RECIPE_INPUT) {
         parts {
             /// The box: fill, text, edge and their states.
             pub field: FieldChrome => FieldChromeDraft,
@@ -110,7 +110,7 @@ recipe! {
     /// Recipe for `Select`, `Dropdown`, and `SearchDropdown`.
     #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
     #[serde(deny_unknown_fields)]
-    pub struct SelectRecipe, draft SelectRecipeDraft, slot select(Selection, RECIPE_SELECT) {
+    pub struct SelectRecipe, draft SelectRecipeDraft, slot select(RECIPE_SELECT) {
         parts {
             /// The trigger's box: fill, text, edge and their states.
             pub field: FieldChrome => FieldChromeDraft,
@@ -174,7 +174,7 @@ recipe! {
     /// Recipe for `Tabs` strips and tab options.
     #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
     #[serde(deny_unknown_fields)]
-    pub struct TabsRecipe, draft TabsRecipeDraft, slot tabs(Selection, RECIPE_TABS) {
+    pub struct TabsRecipe, draft TabsRecipeDraft, slot tabs(RECIPE_TABS) {
         pub strip_gap: SpacingStep,
         pub option_padding_extra: SpacingStep,
         pub icon_gap: SpacingStep,
@@ -225,7 +225,7 @@ recipe! {
     /// Recipe for `TreeView` rows, icons, toggle indicators, and drag-drop marks.
     #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
     #[serde(deny_unknown_fields)]
-    pub struct TreeViewRecipe, draft TreeViewRecipeDraft, slot tree_view(Menu, RECIPE_TREE_VIEW) {
+    pub struct TreeViewRecipe, draft TreeViewRecipeDraft, slot tree_view(RECIPE_TREE_VIEW) {
         pub selected_background: SemanticColorRole,
         pub hover_background: Option<SemanticColorRole>,
         pub foreground: SemanticColorRole,
@@ -275,7 +275,7 @@ recipe! {
     /// Recipe for `ActionMenu`, `ContextMenu`, `Popover` menus, and `AppMenuBar`.
     #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
     #[serde(deny_unknown_fields)]
-    pub struct MenuRecipe, draft MenuRecipeDraft, slot menu(Menu, RECIPE_MENU) {
+    pub struct MenuRecipe, draft MenuRecipeDraft, slot menu(RECIPE_MENU) {
         pub surface_background: SemanticColorRole,
         pub surface_border: SemanticColorRole,
         pub surface_radius: RadiusTier,

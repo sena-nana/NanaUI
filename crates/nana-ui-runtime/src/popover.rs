@@ -1665,11 +1665,7 @@ impl MenuSurfaceVisual {
                 (fallback, paint)
             } else {
                 let menu_fg = style_model
-                    .color(
-                        theme
-                            .recipes()
-                            .foreground(nana_ui_core::ComponentRecipeId::Menu, false),
-                    )
+                    .color(theme.recipes().menu().item_foreground)
                     .as_rgba_array();
                 (Some(menu_fg), matching_text_paint(menu_fg))
             };

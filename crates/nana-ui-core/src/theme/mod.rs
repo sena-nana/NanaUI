@@ -134,7 +134,7 @@ macro_rules! recipe_part {
 /// ```text
 /// recipe! {
 ///     /// docs and derives of the recipe
-///     pub struct InputRecipe, draft InputRecipeDraft, slot input(TextInput, RECIPE_INPUT) {
+///     pub struct InputRecipe, draft InputRecipeDraft, slot input(RECIPE_INPUT) {
 ///         parts { pub field: FieldChrome => FieldChromeDraft, }
 ///         pub selection_background: SemanticColorRole,
 ///         …
@@ -146,14 +146,14 @@ macro_rules! recipe_part {
 /// first one missing); a patch states only what it changes.
 ///
 /// `slot` is the recipe's field in [`ComponentThemeRegistry`], [`RecipePatch`]
-/// and [`CompiledRecipes`], and its key in a theme file; the family is the one
-/// a missing field is reported under, the mask what a change to it dirties.
+/// and [`CompiledRecipes`], and its key in a theme file; the mask is what a
+/// change to it dirties.
 /// The slot must also be listed in [`for_each_recipe_slot!`], which is the one
 /// place those three structs get their fields from.
 macro_rules! recipe {
     (
         $(#[$meta:meta])*
-        pub struct $name:ident, draft $draft:ident, slot $slot:ident($family:ident, $mask:ident) {
+        pub struct $name:ident, draft $draft:ident, slot $slot:ident($mask:ident) {
             $($body:tt)*
         }
     ) => {
@@ -192,8 +192,6 @@ macro_rules! recipe {
         impl crate::theme::recipe::Recipe for $name {
             type Draft = $draft;
             const SLOT: &'static str = stringify!($slot);
-            const FAMILY: crate::theme::recipe::ComponentRecipeId =
-                crate::theme::recipe::ComponentRecipeId::$family;
             const MASK: crate::theme::dependency::ThemeDependencyMask =
                 crate::theme::dependency::ThemeDependencyMask::$mask;
 
