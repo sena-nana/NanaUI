@@ -1923,6 +1923,40 @@ mod tests {
         assert!(!*fired.lock().unwrap());
     }
 
+    /// A long menu keeps every option's label: options take their slots
+    /// from namespaces of their own, so the 31st option's background no
+    /// longer lands on the first option's label.
+    #[test]
+    fn a_long_context_menu_paints_every_option_in_a_slot_of_its_own() {
+        const OPTIONS: usize = 45;
+        let mut menu = ContextMenu::new(24.0, 36.0).items((0..OPTIONS).map(|index| {
+            ContextMenuItem::new(format!("item-{index}"), format!("Item {index}"))
+                .icon(nana_ui_core::Icon::Eye)
+        }));
+        // the highlighted option paints a background
+        menu.highlighted = Some(40);
+        let mut context = AppContext::new();
+        let menu = context.create_component(document(), menu).unwrap();
+        context
+            .layout_document(document(), crate::LayoutViewport::new(800.0, 4000.0))
+            .unwrap();
+        // through the handle, so the duplicate-slot check runs too
+        let out = context
+            .world()
+            .widget_paint(menu.stable_id())
+            .expect("menu paint");
+        assert_eq!(out.first_duplicate_slot(), None);
+        let in_namespace = |namespace: u32| {
+            out.ops
+                .iter()
+                .filter(|op| op.slot >> 32 == u64::from(namespace))
+                .count()
+        };
+        assert_eq!(in_namespace(crate::CONTEXT_MENU_LABELS), OPTIONS);
+        assert_eq!(in_namespace(crate::CONTEXT_MENU_ICONS), OPTIONS);
+        assert_eq!(in_namespace(crate::CONTEXT_MENU_BACKGROUNDS), 1);
+    }
+
     #[test]
     fn context_menu_selects_and_dismisses() {
         let mut menu = ContextMenu::new(24.0, 36.0).items([

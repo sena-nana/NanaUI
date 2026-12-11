@@ -1284,7 +1284,10 @@ fn menu_surface_paints_row_icon_and_iconless_labels() {
             &scene
                 .primitive(PrimitiveId {
                     node: id(3),
-                    slot: 80
+                    slot: nana_ui_runtime::scene_contract::widget_collection_slot(
+                        nana_ui_runtime::scene_contract::CONTEXT_MENU_ICONS,
+                        0
+                    )
                 })
                 .unwrap()
                 .kind
@@ -1295,7 +1298,10 @@ fn menu_surface_paints_row_icon_and_iconless_labels() {
         scene
             .primitive(PrimitiveId {
                 node: id(3),
-                slot: 40
+                slot: nana_ui_runtime::scene_contract::widget_collection_slot(
+                    nana_ui_runtime::scene_contract::CONTEXT_MENU_LABELS,
+                    0
+                )
             })
             .unwrap()
             .kind,
@@ -1305,7 +1311,10 @@ fn menu_surface_paints_row_icon_and_iconless_labels() {
         scene
             .primitive(PrimitiveId {
                 node: id(3),
-                slot: 41
+                slot: nana_ui_runtime::scene_contract::widget_collection_slot(
+                    nana_ui_runtime::scene_contract::CONTEXT_MENU_LABELS,
+                    1
+                )
             })
             .unwrap()
             .kind,
@@ -1315,7 +1324,10 @@ fn menu_surface_paints_row_icon_and_iconless_labels() {
         scene
             .primitive(PrimitiveId {
                 node: id(3),
-                slot: 81
+                slot: nana_ui_runtime::scene_contract::widget_collection_slot(
+                    nana_ui_runtime::scene_contract::CONTEXT_MENU_ICONS,
+                    1
+                )
             })
             .is_none()
     );
@@ -8322,7 +8334,7 @@ fn migrated_components_consume_runtime_subregion_geometry() {
         scene
             .primitive(PrimitiveId {
                 node: id(3),
-                slot: 6,
+                slot: nana_ui_runtime::RANGE_VALUE_TEXT_SLOT,
             })
             .unwrap()
             .kind,

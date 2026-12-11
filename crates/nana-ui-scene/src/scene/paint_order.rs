@@ -221,6 +221,10 @@ pub(super) fn primitive_paint_layer(slot: u64) -> u64 {
         namespace if namespace == u64::from(scene_contract::TREE_ICONS_NS) => 80,
         namespace if namespace == u64::from(scene_contract::TREE_TOGGLES_NS) => 80,
         namespace if namespace == u64::from(scene_contract::TREE_LABELS_NS) => 110,
+        // A context menu's options: backgrounds under labels, under icons.
+        namespace if namespace == u64::from(scene_contract::CONTEXT_MENU_BACKGROUNDS) => 10,
+        namespace if namespace == u64::from(scene_contract::CONTEXT_MENU_LABELS) => 40,
+        namespace if namespace == u64::from(scene_contract::CONTEXT_MENU_ICONS) => 80,
         namespace
             if (u64::from(nana_ui_runtime::scene_contract::WIDGET_VECTOR_LAYER_BASE)
                 ..=u64::from(nana_ui_runtime::scene_contract::WIDGET_VECTOR_LAYER_BASE | 0xFF))

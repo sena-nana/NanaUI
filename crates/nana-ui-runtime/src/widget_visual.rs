@@ -239,6 +239,12 @@ pub const SELECT_MENU_SCROLLBAR: u32 = 13;
 pub const CONTEXT_MENU_HINTS: u32 = 14;
 pub const CONTEXT_MENU_IMAGE_BACKDROPS: u32 = 15;
 pub const CONTEXT_MENU_IMAGES: u32 = 16;
+/// A context menu's option backgrounds, one slot per option.
+pub const CONTEXT_MENU_BACKGROUNDS: u32 = 25;
+/// A context menu's option labels, one slot per option.
+pub const CONTEXT_MENU_LABELS: u32 = 26;
+/// A context menu's option icons, one slot per option.
+pub const CONTEXT_MENU_ICONS: u32 = 27;
 pub const SELECT_MENU_IMAGE_BACKDROPS: u32 = 17;
 pub const SELECT_MENU_IMAGES: u32 = 18;
 
@@ -388,11 +394,16 @@ impl WidgetPaintOutput {
     /// primitives by slot, so a repeated slot drops all but the last op:
     /// a collection must take its slots from a namespace of its own
     /// ([`widget_collection_slot`]) rather than a fixed base plus index.
+    ///
+    /// A [`WidgetPaintOp::Vector`] is left out: the scene keys its
+    /// primitives in a vector namespace of their own and reads its slot only
+    /// as the layer to paint at, which it may share with an op of that slot.
     #[must_use]
     pub fn first_duplicate_slot(&self) -> Option<u64> {
         let mut seen = std::collections::HashSet::with_capacity(self.ops.len());
         self.ops
             .iter()
+            .filter(|tagged| !matches!(tagged.op, WidgetPaintOp::Vector { .. }))
             .map(|tagged| tagged.slot)
             .find(|slot| !seen.insert(*slot))
     }

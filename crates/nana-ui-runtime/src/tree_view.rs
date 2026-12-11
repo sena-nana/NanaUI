@@ -2547,9 +2547,12 @@ mod tests {
     fn many_rows_paint_every_primitive_in_a_slot_of_its_own() {
         const CHILDREN: usize = 44;
         let children = (0..CHILDREN).map(|index| {
-            TreeNode::leaf(Arc::from(format!("child-{index}")), format!("child {index}"))
-                .icon(Icon::Eye)
-                .toggles([index % 2 == 0, true])
+            TreeNode::leaf(
+                Arc::from(format!("child-{index}")),
+                format!("child {index}"),
+            )
+            .icon(Icon::Eye)
+            .toggles([index % 2 == 0, true])
         });
         let ids = ["root", "child-0", "child-30", "child-43"];
         let tree = TreeView::new([TreeNode::branch(Arc::from("root"), "root", true, children)

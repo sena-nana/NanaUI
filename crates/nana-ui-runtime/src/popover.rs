@@ -10,10 +10,11 @@ use nana_ui_core::{
 use crate::view_components::project_common;
 use crate::widget_visual::push_component_image;
 use crate::{
-    AccessibilityRole, AccessibilityState, AppContext, CONTEXT_MENU_HINTS,
-    CONTEXT_MENU_IMAGE_BACKDROPS, CONTEXT_MENU_IMAGES, ComponentElevation, ComponentTextRegion,
-    ComponentTriggerSurface, ComputedStyle, InteractionState, LayoutBox, MenuSurfaceKind,
-    MutationQueue, NodeKind, NodeStyle, SelectOptionData, SelectOptionGeometry, StableNodeId,
+    AccessibilityRole, AccessibilityState, AppContext, CONTEXT_MENU_BACKGROUNDS,
+    CONTEXT_MENU_HINTS, CONTEXT_MENU_ICONS, CONTEXT_MENU_IMAGE_BACKDROPS, CONTEXT_MENU_IMAGES,
+    CONTEXT_MENU_LABELS, ComponentElevation, ComponentTextRegion, ComponentTriggerSurface,
+    ComputedStyle, InteractionState, LayoutBox, MenuSurfaceKind, MutationQueue, NodeKind,
+    NodeStyle, SelectOptionData, SelectOptionGeometry, StableNodeId,
     TRIGGERED_OVERLAY_SURFACE_SLOT, TextHorizontalAlignment, TextVerticalAlignment,
     TriggeredMenuOverlay, UiWorld, WidgetFloatingOverlay, WidgetFloatingOverlayKind, WidgetGlyph,
     WidgetIcon, WidgetPaintCtx, WidgetPaintOp, WidgetPaintOutput, WidgetQuad, WidgetTaggedOp,
@@ -1743,7 +1744,7 @@ impl MenuSurfaceVisual {
         for (index, option) in geometry.options.iter().enumerate() {
             if let Some(background) = option.background {
                 out.push(
-                    10u64.saturating_add(index as u64),
+                    widget_collection_slot(CONTEXT_MENU_BACKGROUNDS, index),
                     WidgetPaintOp::Quad(WidgetQuad {
                         rect: option.bounds,
                         fill: Some(background),
@@ -1763,7 +1764,7 @@ impl MenuSurfaceVisual {
             }
             if let Some((icon, icon_bounds, color)) = option.icon {
                 out.push(
-                    80u64.saturating_add(index as u64),
+                    widget_collection_slot(CONTEXT_MENU_ICONS, index),
                     WidgetPaintOp::Icon(WidgetIcon {
                         bounds: icon_bounds,
                         glyph: WidgetGlyph::Icon(icon),
@@ -1774,7 +1775,7 @@ impl MenuSurfaceVisual {
                 );
             }
             out.push(
-                40u64.saturating_add(index as u64),
+                widget_collection_slot(CONTEXT_MENU_LABELS, index),
                 WidgetPaintOp::Text(WidgetText {
                     bounds: option.label.bounds,
                     content: option.label.content.clone(),
