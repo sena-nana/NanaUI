@@ -13,6 +13,7 @@
 mod coverage;
 mod discovery;
 mod face;
+pub(crate) use face::horizontal_spacing;
 #[cfg(all(test, feature = "raster"))]
 pub(crate) use face::map_char_for_test;
 #[cfg(feature = "svg")]

@@ -212,15 +212,11 @@ impl FaceShapers {
         // (WenQuanYi Zen Hei: every ideograph advances 0): a column would
         // stack them on one spot. A glyph that advances horizontally takes
         // one em down a column instead, as an ideograph's square body does.
-        let hmtx = {
-            use skrifa::raw::TableProvider;
-            input.vertical.then(|| font_ref.hmtx().ok()).flatten()
-        };
-        let spacing = |glyph: u32| {
-            hmtx.as_ref()
-                .and_then(|hmtx| hmtx.advance(skrifa::GlyphId::new(glyph)))
-                .is_some_and(|advance| advance > 0)
-        };
+        let horizontal = input
+            .vertical
+            .then(|| crate::font::horizontal_spacing(face.data.bytes(), face.data.index()))
+            .flatten();
+        let spacing = |glyph: u32| horizontal.as_ref().is_some_and(|spacing| spacing(glyph));
         Some(
             output
                 .glyph_infos()

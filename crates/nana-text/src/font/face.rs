@@ -365,6 +365,21 @@ pub fn read_coverage(data: &[u8], index: u32) -> CoverageSet {
     CoverageSet::from_sorted_codepoints(&codepoints)
 }
 
+/// Which glyphs the face advances along a horizontal line: those whose
+/// `hmtx` advance is above zero. `None` when the face cannot be read or has
+/// no `hmtx`.
+///
+/// Vertical shaping asks this of a glyph its `vmtx` gives no height: a glyph
+/// that takes room in a line takes room in a column too.
+pub fn horizontal_spacing(data: &[u8], index: u32) -> Option<impl Fn(u32) -> bool + '_> {
+    use skrifa::raw::TableProvider;
+    let hmtx = FontRef::from_index(data, index).ok()?.hmtx().ok()?;
+    Some(move |glyph: u32| {
+        hmtx.advance(skrifa::GlyphId::new(glyph))
+            .is_some_and(|advance| advance > 0)
+    })
+}
+
 /// Which glyphs have no outline, for a face drawn from `glyf` outlines
 /// alone: a glyph whose `loca` entry and the next one are equal is empty.
 /// `None` for any other face. A colour or bitmap face may leave a glyph's
