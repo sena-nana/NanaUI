@@ -10,35 +10,38 @@ use super::RadiusTier;
 use super::tokens::{ElevationRole, SpacingStep, TextWeight, TypographyTokens};
 use crate::style_model::{SemanticColorMix, SemanticColorRole};
 
-recipe! {
-    /// Recipe for single- and multi-line input controls (`TextInput`, `NumberInput`, `TextArea`).
+recipe_part! {
+    /// What a bordered field looks like at rest and in each state: text
+    /// inputs and select triggers are the same box, and state it once each
+    /// through this.
+    ///
+    /// The states stack the way a field's do: `invalid_border` replaces the
+    /// resting, hovered and focused edge alike, and the three `disabled_*`
+    /// roles replace everything.
     #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
     #[serde(deny_unknown_fields)]
-    pub struct InputRecipe, draft InputRecipeDraft, slot input(TextInput, RECIPE_INPUT) {
+    pub struct FieldChrome, draft FieldChromeDraft {
         pub background: SemanticColorRole,
         pub foreground: SemanticColorRole,
+        /// The text shown while the field holds no value.
+        pub placeholder: SemanticColorRole,
         pub border: SemanticColorRole,
         pub hover_border: SemanticColorRole,
         pub focus_border: SemanticColorRole,
+        /// The fill a focused field takes, mixed over its background.
         pub focus_background_mix: SemanticColorMix,
         pub disabled_foreground: SemanticColorRole,
         pub disabled_background: SemanticColorRole,
         pub disabled_border: SemanticColorRole,
         pub invalid_border: SemanticColorRole,
-        pub invalid_focus_border_width: f32,
-        pub selection_background: SemanticColorRole,
-        pub preedit_underline: SemanticColorRole,
-        pub placeholder: SemanticColorRole,
-        pub multiline_height_factor: f32,
-        pub multiline_line_height: f32,
-        pub additional_caret_alpha: f32,
     }
 }
 
-impl InputRecipe {
+impl FieldChrome {
     pub const DEFAULT: Self = Self {
         background: SemanticColorRole::Background,
         foreground: SemanticColorRole::Text,
+        placeholder: SemanticColorRole::Faint,
         border: SemanticColorRole::Border,
         hover_border: SemanticColorRole::BorderStrong,
         focus_border: SemanticColorRole::BorderStrong,
@@ -51,10 +54,39 @@ impl InputRecipe {
         disabled_background: SemanticColorRole::Subtle,
         disabled_border: SemanticColorRole::Border,
         invalid_border: SemanticColorRole::Danger,
+    };
+}
+
+impl Default for FieldChrome {
+    fn default() -> Self {
+        Self::DEFAULT
+    }
+}
+
+recipe! {
+    /// Recipe for single- and multi-line input controls (`TextInput`, `NumberInput`, `TextArea`).
+    #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+    #[serde(deny_unknown_fields)]
+    pub struct InputRecipe, draft InputRecipeDraft, slot input(TextInput, RECIPE_INPUT) {
+        parts {
+            /// The box: fill, text, edge and their states.
+            pub field: FieldChrome => FieldChromeDraft,
+        }
+        pub invalid_focus_border_width: f32,
+        pub selection_background: SemanticColorRole,
+        pub preedit_underline: SemanticColorRole,
+        pub multiline_height_factor: f32,
+        pub multiline_line_height: f32,
+        pub additional_caret_alpha: f32,
+    }
+}
+
+impl InputRecipe {
+    pub const DEFAULT: Self = Self {
+        field: FieldChrome::DEFAULT,
         invalid_focus_border_width: 2.0,
         selection_background: SemanticColorRole::AccentSoft,
         preedit_underline: SemanticColorRole::Accent,
-        placeholder: SemanticColorRole::Faint,
         multiline_height_factor: 3.0,
         multiline_line_height: 1.45,
         additional_caret_alpha: 0.55,
@@ -79,23 +111,19 @@ recipe! {
     #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
     #[serde(deny_unknown_fields)]
     pub struct SelectRecipe, draft SelectRecipeDraft, slot select(Selection, RECIPE_SELECT) {
-        pub background: SemanticColorRole,
+        parts {
+            /// The trigger's box: fill, text, edge and their states.
+            pub field: FieldChrome => FieldChromeDraft,
+        }
+        /// The trigger's fill while it cannot be opened.
         pub inactive_background: SemanticColorRole,
-        pub foreground: SemanticColorRole,
-        pub placeholder: SemanticColorRole,
         pub hint: SemanticColorRole,
         pub handle: SemanticColorRole,
-        pub border: SemanticColorRole,
+        /// The trigger's edge while its list is open.
         pub open_border: SemanticColorRole,
-        pub hover_border: SemanticColorRole,
-        pub focus_border: SemanticColorRole,
+        /// The focused edge of `Select` itself; `Dropdown` and
+        /// `SearchDropdown` take the field's.
         pub select_focus_border: SemanticColorRole,
-        #[serde(default = "default_select_focus_background_mix")]
-        pub focus_background_mix: SemanticColorMix,
-        pub disabled_foreground: SemanticColorRole,
-        pub disabled_background: SemanticColorRole,
-        pub disabled_border: SemanticColorRole,
-        pub invalid_border: SemanticColorRole,
         pub invalid_open_border_width: f32,
         pub bare_open_background: SemanticColorRole,
         pub bare_hover_background: SemanticColorRole,
@@ -109,26 +137,12 @@ recipe! {
 
 impl SelectRecipe {
     pub const DEFAULT: Self = Self {
-        background: SemanticColorRole::Background,
+        field: FieldChrome::DEFAULT,
         inactive_background: SemanticColorRole::Subtle,
-        foreground: SemanticColorRole::Text,
-        placeholder: SemanticColorRole::Faint,
         hint: SemanticColorRole::Muted,
         handle: SemanticColorRole::Muted,
-        border: SemanticColorRole::Border,
         open_border: SemanticColorRole::BorderSoft,
-        hover_border: SemanticColorRole::BorderStrong,
-        focus_border: SemanticColorRole::BorderStrong,
         select_focus_border: SemanticColorRole::BorderStrong,
-        focus_background_mix: SemanticColorMix::new(
-            SemanticColorRole::Background,
-            SemanticColorRole::Text,
-            0.95,
-        ),
-        disabled_foreground: SemanticColorRole::Faint,
-        disabled_background: SemanticColorRole::Subtle,
-        disabled_border: SemanticColorRole::Border,
-        invalid_border: SemanticColorRole::Danger,
         invalid_open_border_width: 2.0,
         bare_open_background: SemanticColorRole::Hover,
         bare_hover_background: SemanticColorRole::Hover,
@@ -154,10 +168,6 @@ impl Default for SelectRecipe {
     fn default() -> Self {
         Self::DEFAULT
     }
-}
-
-const fn default_select_focus_background_mix() -> SemanticColorMix {
-    SemanticColorMix::new(SemanticColorRole::Background, SemanticColorRole::Text, 0.95)
 }
 
 recipe! {

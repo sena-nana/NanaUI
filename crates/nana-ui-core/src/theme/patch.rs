@@ -871,17 +871,17 @@ macro_rules! recipe_patch {
 
         impl RecipePatch {
             fn named_is_empty(&self) -> bool {
-                true $( && self.$slot.is_empty() )*
+                true $( && RecipeDraft::is_empty(&self.$slot) )*
             }
 
             fn named_over(&self, merged: &mut Self) {
-                $( merged.$slot = self.$slot.over(&merged.$slot); )*
+                $( merged.$slot = RecipeDraft::over(&self.$slot, &merged.$slot); )*
             }
 
             fn named_mask(&self) -> ThemeDependencyMask {
                 let mut mask = ThemeDependencyMask::NONE;
                 $(
-                    if !self.$slot.is_empty() {
+                    if !RecipeDraft::is_empty(&self.$slot) {
                         mask = mask.union(<$recipe as Recipe>::MASK);
                     }
                 )*
@@ -889,16 +889,16 @@ macro_rules! recipe_patch {
             }
 
             fn apply_named_to_definition(&self, registry: &mut ComponentThemeRegistry) {
-                $( registry.$slot = self.$slot.over(&registry.$slot); )*
+                $( registry.$slot = RecipeDraft::over(&self.$slot, &registry.$slot); )*
             }
 
             fn apply_named_to_compiled(&self, recipes: &mut CompiledRecipes) {
-                $( self.$slot.apply(&mut recipes.$slot); )*
+                $( RecipeDraft::apply(&self.$slot, &mut recipes.$slot); )*
             }
 
             fn describe_named(&self, out: &mut Vec<(String, String)>) {
                 $(
-                    for field in self.$slot.stated() {
+                    for field in RecipeDraft::stated(&self.$slot) {
                         out.push((
                             format!("recipes.{}.{field}", <$recipe as Recipe>::SLOT),
                             "overridden".into(),

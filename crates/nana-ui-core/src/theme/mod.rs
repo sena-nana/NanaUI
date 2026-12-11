@@ -1,38 +1,38 @@
 use serde::{Deserialize, Serialize};
 
-/// Declares a named component recipe together with its authoring draft and
-/// its place in the registry.
+/// Declares a group of recipe fields together with its authoring draft.
 ///
 /// ```text
-/// recipe! {
-///     /// docs and derives of the recipe
-///     pub struct InputRecipe, draft InputRecipeDraft, slot input(TextInput, RECIPE_INPUT) {
-///         pub background: SemanticColorRole,
+/// recipe_part! {
+///     /// docs and derives of the struct
+///     pub struct FieldChrome, draft FieldChromeDraft {
+///         pub border: SemanticColorRole,
 ///         …
 ///     }
 /// }
 /// ```
 ///
-/// The recipe is the struct as written: every field present, what the
-/// runtime reads. The draft has the same fields, each optional: what a theme
-/// file or a patch states. A theme definition must end up stating every
-/// field (compilation names the first one missing); a patch states only what
-/// it changes, and two patches over the same recipe merge field by field.
+/// The struct is as written: every field present, what the runtime reads.
+/// The draft has the same fields, each optional: what a theme file or a patch
+/// states. Two drafts merge field by field, and completing a draft names the
+/// first field it leaves out.
 ///
-/// `slot` is the recipe's field in [`ComponentThemeRegistry`], [`RecipePatch`]
-/// and [`CompiledRecipes`], and its key in a theme file; the family is the one
-/// a missing slot is reported under, the mask what a change to it dirties.
-/// The slot must also be listed in [`for_each_recipe_slot!`], which is the one
-/// place those three structs get their fields from.
-macro_rules! recipe {
+/// A struct may start with `parts { pub name: Part => PartDraft, }`: fields
+/// that are themselves declared with this macro. Their drafts nest, so a
+/// part is stated field by field too (`"field": { "border": … }` in a theme
+/// file) and a missing field is reported by its whole path (`field.border`).
+/// That is how several recipes share one group of fields.
+macro_rules! recipe_part {
     (
         $(#[$meta:meta])*
-        pub struct $name:ident, draft $draft:ident, slot $slot:ident($family:ident, $mask:ident) {
+        pub struct $name:ident, draft $draft:ident {
+            $( parts { $( $(#[$pmeta:meta])* pub $part:ident : $pty:ident => $pdraft:ident, )* } )?
             $( $(#[$fmeta:meta])* pub $field:ident : $ty:ty, )*
         }
     ) => {
         $(#[$meta])*
         pub struct $name {
+            $($( $(#[$pmeta])* pub $part: $pty, )*)?
             $( $(#[$fmeta])* pub $field: $ty, )*
         }
 
@@ -42,6 +42,10 @@ macro_rules! recipe {
         #[derive(Debug, Clone, Copy, PartialEq, Default, serde::Serialize, serde::Deserialize)]
         #[serde(deny_unknown_fields)]
         pub struct $draft {
+            $($(
+                #[serde(default, skip_serializing_if = "crate::theme::recipe::states_nothing")]
+                pub $part: $pdraft,
+            )*)?
             $(
                 #[serde(
                     default,
@@ -54,11 +58,65 @@ macro_rules! recipe {
 
         impl $draft {
             /// A draft stating nothing.
-            pub const EMPTY: Self = Self { $( $field: None, )* };
+            pub const EMPTY: Self = Self {
+                $($( $part: $pdraft::EMPTY, )*)?
+                $( $field: None, )*
+            };
 
             /// A draft stating every field of `recipe`.
             pub const fn all(recipe: $name) -> Self {
-                Self { $( $field: Some(recipe.$field), )* }
+                Self {
+                    $($( $part: $pdraft::all(recipe.$part), )*)?
+                    $( $field: Some(recipe.$field), )*
+                }
+            }
+
+            /// Whether no field is stated.
+            pub fn is_empty(&self) -> bool {
+                true $($( && self.$part.is_empty() )*)? $( && self.$field.is_none() )*
+            }
+
+            /// `self` over `outer`: a field `self` states wins, the rest are
+            /// `outer`'s.
+            #[must_use]
+            pub fn over(&self, outer: &Self) -> Self {
+                Self {
+                    $($( $part: self.$part.over(&outer.$part), )*)?
+                    $( $field: self.$field.or(outer.$field), )*
+                }
+            }
+
+            /// Write the stated fields onto a complete value.
+            pub fn apply(&self, recipe: &mut $name) {
+                $($( self.$part.apply(&mut recipe.$part); )*)?
+                $( if let Some(value) = self.$field { recipe.$field = value; } )*
+            }
+
+            /// The complete value, or the path of the first field not stated.
+            pub fn complete(&self) -> Result<$name, String> {
+                Ok($name {
+                    $($(
+                        $part: self
+                            .$part
+                            .complete()
+                            .map_err(|field| format!(concat!(stringify!($part), ".{}"), field))?,
+                    )*)?
+                    $(
+                        $field: self.$field.ok_or_else(|| stringify!($field).to_string())?,
+                    )*
+                })
+            }
+
+            /// The paths of the stated fields, in declaration order.
+            pub fn stated(&self) -> Vec<String> {
+                let mut stated = Vec::new();
+                $($(
+                    for field in self.$part.stated() {
+                        stated.push(format!(concat!(stringify!($part), ".{}"), field));
+                    }
+                )*)?
+                $( if self.$field.is_some() { stated.push(stringify!($field).to_string()); } )*
+                stated
             }
         }
 
@@ -67,36 +125,67 @@ macro_rules! recipe {
                 Self::all(recipe)
             }
         }
+    };
+}
+
+/// Declares a named component recipe: a [`recipe_part!`] with a place in the
+/// registry.
+///
+/// ```text
+/// recipe! {
+///     /// docs and derives of the recipe
+///     pub struct InputRecipe, draft InputRecipeDraft, slot input(TextInput, RECIPE_INPUT) {
+///         parts { pub field: FieldChrome => FieldChromeDraft, }
+///         pub selection_background: SemanticColorRole,
+///         …
+///     }
+/// }
+/// ```
+///
+/// A theme definition must end up stating every field (compilation names the
+/// first one missing); a patch states only what it changes.
+///
+/// `slot` is the recipe's field in [`ComponentThemeRegistry`], [`RecipePatch`]
+/// and [`CompiledRecipes`], and its key in a theme file; the family is the one
+/// a missing field is reported under, the mask what a change to it dirties.
+/// The slot must also be listed in [`for_each_recipe_slot!`], which is the one
+/// place those three structs get their fields from.
+macro_rules! recipe {
+    (
+        $(#[$meta:meta])*
+        pub struct $name:ident, draft $draft:ident, slot $slot:ident($family:ident, $mask:ident) {
+            $($body:tt)*
+        }
+    ) => {
+        recipe_part! {
+            $(#[$meta])*
+            pub struct $name, draft $draft {
+                $($body)*
+            }
+        }
 
         impl crate::theme::recipe::RecipeDraft for $draft {
             type Recipe = $name;
 
             fn is_empty(&self) -> bool {
-                true $( && self.$field.is_none() )*
+                $draft::is_empty(self)
             }
 
             fn over(&self, outer: &Self) -> Self {
-                Self { $( $field: self.$field.or(outer.$field), )* }
+                $draft::over(self, outer)
             }
 
             fn apply(&self, recipe: &mut $name) {
-                $( if let Some(value) = self.$field { recipe.$field = value; } )*
+                $draft::apply(self, recipe)
             }
 
-            fn complete(&self) -> Result<$name, &'static str> {
-                Ok($name {
-                    $(
-                        $field: self
-                            .$field
-                            .ok_or(concat!(stringify!($slot), ".", stringify!($field)))?,
-                    )*
-                })
+            fn complete(&self) -> Result<$name, String> {
+                $draft::complete(self)
+                    .map_err(|field| format!(concat!(stringify!($slot), ".{}"), field))
             }
 
-            fn stated(&self) -> Vec<&'static str> {
-                let mut stated = Vec::new();
-                $( if self.$field.is_some() { stated.push(stringify!($field)); } )*
-                stated
+            fn stated(&self) -> Vec<String> {
+                $draft::stated(self)
             }
         }
 
@@ -165,8 +254,9 @@ pub mod tokens;
 
 pub use compiled::{CompiledTheme, builtin_theme, builtin_theme_arc};
 pub use controls::{
-    InputRecipe, InputRecipeDraft, MenuRecipe, MenuRecipeDraft, SelectRecipe, SelectRecipeDraft,
-    TabsRecipe, TabsRecipeDraft, TreeViewRecipe, TreeViewRecipeDraft,
+    FieldChrome, FieldChromeDraft, InputRecipe, InputRecipeDraft, MenuRecipe, MenuRecipeDraft,
+    SelectRecipe, SelectRecipeDraft, TabsRecipe, TabsRecipeDraft, TreeViewRecipe,
+    TreeViewRecipeDraft,
 };
 pub use definition::{
     DesignTokens, FoundationTokens, ThemeCompileError, ThemeDefinition, ThemeGeneration, ThemeId,

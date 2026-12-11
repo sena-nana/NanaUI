@@ -10,7 +10,7 @@ use crate::view_components::project_common;
 use crate::{
     AccessibilityRole, AccessibilityState, AppContext, ComponentView, Entity, InteractionState,
     MutationQueue, NodeKind, NodeStyle, SelectMenuScroll, SelectOptionData, SelectVisual,
-    SemanticPaint, StableNodeId, TextContent, TextInputState, UiWorld,
+    StableNodeId, TextContent, TextInputState, UiWorld,
 };
 
 #[derive(Debug, Clone, PartialEq)]
@@ -459,41 +459,21 @@ impl ComponentView for SearchDropdown {
         let recipe = world.node_theme(id).recipes().select();
         let mut style = self.style.clone();
         style.foreground = Some(if self.inactive() {
-            recipe.disabled_foreground
+            recipe.field.disabled_foreground
         } else if placeholder {
-            recipe.placeholder
+            recipe.field.placeholder
         } else {
-            recipe.foreground
+            recipe.field.foreground
         });
         style.background = Some(if self.inactive() {
             recipe.inactive_background
         } else {
-            recipe.background
+            recipe.field.background
         });
-        style.border = Some(if self.invalid {
-            recipe.invalid_border
-        } else if self.opened {
-            recipe.open_border
-        } else {
-            recipe.border
-        });
-        style.interaction.hovered.border = Some(if self.invalid {
-            recipe.invalid_border
-        } else {
-            recipe.hover_border
-        });
-        style.interaction.focused.border = Some(if self.invalid {
-            recipe.invalid_border
-        } else {
-            recipe.focus_border
-        });
-        style.interaction.focused.background_mix = Some(recipe.focus_background_mix);
-        style.interaction.disabled = SemanticPaint {
-            foreground: Some(recipe.disabled_foreground),
-            background: Some(recipe.disabled_background),
-            border: Some(recipe.disabled_border),
-            ..SemanticPaint::default()
-        };
+        style.apply_field_states(&recipe.field, self.invalid);
+        if !self.invalid && self.opened {
+            style.border = Some(recipe.open_border);
+        }
         project_common(
             id,
             world,

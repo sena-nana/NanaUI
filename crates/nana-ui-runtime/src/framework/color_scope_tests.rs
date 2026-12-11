@@ -872,9 +872,12 @@ fn input_recipe_overrides_reach_text_input_and_text_area() {
     let document = DocumentId::new(1).unwrap();
 
     let custom_input = InputRecipe {
-        background: SemanticColorRole::Surface,
-        border: SemanticColorRole::Accent,
-        placeholder: SemanticColorRole::Warning,
+        field: nana_ui_core::FieldChrome {
+            background: SemanticColorRole::Surface,
+            border: SemanticColorRole::Accent,
+            placeholder: SemanticColorRole::Warning,
+            ..nana_ui_core::FieldChrome::DEFAULT
+        },
         selection_background: SemanticColorRole::Danger,
         preedit_underline: SemanticColorRole::Success,
         invalid_focus_border_width: 4.0,
@@ -967,7 +970,10 @@ fn select_recipe_overrides_reach_select_dropdown_and_search_dropdown() {
     let document = DocumentId::new(1).unwrap();
 
     let custom_select = SelectRecipe {
-        background: SemanticColorRole::Surface,
+        field: nana_ui_core::FieldChrome {
+            background: SemanticColorRole::Surface,
+            ..nana_ui_core::FieldChrome::DEFAULT
+        },
         handle: SemanticColorRole::Warning,
         menu_selected_background: SemanticColorRole::AccentSoft,
         menu_elevation: ElevationRole::Overlay,

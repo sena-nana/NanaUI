@@ -207,32 +207,11 @@ pub(super) fn apply_input_recipe(
     if style_override {
         return;
     }
-    style.background = Some(recipe.background);
-    if recipe.foreground != nana_ui_core::InputRecipe::DEFAULT.foreground {
-        style.foreground = Some(recipe.foreground);
+    style.background = Some(recipe.field.background);
+    if recipe.field.foreground != nana_ui_core::InputRecipe::DEFAULT.field.foreground {
+        style.foreground = Some(recipe.field.foreground);
     }
-    style.border = Some(if invalid {
-        recipe.invalid_border
-    } else {
-        recipe.border
-    });
-    style.interaction.hovered.border = Some(if invalid {
-        recipe.invalid_border
-    } else {
-        recipe.hover_border
-    });
-    style.interaction.focused.border = Some(if invalid {
-        recipe.invalid_border
-    } else {
-        recipe.focus_border
-    });
-    style.interaction.focused.background_mix = Some(recipe.focus_background_mix);
-    style.interaction.disabled = SemanticPaint {
-        foreground: Some(recipe.disabled_foreground),
-        background: Some(recipe.disabled_background),
-        border: Some(recipe.disabled_border),
-        ..SemanticPaint::default()
-    };
+    style.apply_field_states(&recipe.field, invalid);
     if multiline {
         let layout = Arc::make_mut(&mut style.layout);
         if layout.theme.line_height.is_none()

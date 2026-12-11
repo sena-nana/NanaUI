@@ -258,8 +258,8 @@ impl ScrubField {
 
     fn effective_style(&self, recipe: &nana_ui_core::InputRecipe) -> NodeStyle {
         let mut style = self.style.clone();
-        style.interaction.focused.border = Some(recipe.focus_border);
-        style.interaction.focused.background_mix = Some(recipe.focus_background_mix);
+        style.interaction.focused.border = Some(recipe.field.focus_border);
+        style.interaction.focused.background_mix = Some(recipe.field.focus_background_mix);
         {
             let layout = Arc::make_mut(&mut style.layout);
             layout.direction = Some(FlexDirection::Row);

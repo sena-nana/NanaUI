@@ -653,7 +653,7 @@ mod tests {
 
         // Unknown schema fails closed on from_json.
         let future_schema = r#"{
-            "schema_version": { "major": 2, "minor": 0 },
+            "schema_version": { "major": 3, "minor": 0 },
             "id": "acme.future",
             "name": "Future"
         }"#;
@@ -662,9 +662,9 @@ mod tests {
             Err(ThemePackageError::UnsupportedSchema { .. })
         ));
 
-        // A pre-1.0 draft fails closed too.
+        // So does an earlier major.
         let draft_schema = r#"{
-            "schema_version": { "major": 0, "minor": 9 },
+            "schema_version": { "major": 1, "minor": 1 },
             "id": "acme.draft",
             "name": "Draft",
             "base": "nana.dark"
@@ -676,7 +676,7 @@ mod tests {
 
         // Unknown field fails closed.
         let unknown_field = r#"{
-            "schema_version": { "major": 1, "minor": 0 },
+            "schema_version": { "major": 2, "minor": 0 },
             "id": "acme.bad",
             "name": "Bad",
             "script": "alert(1)"
@@ -817,7 +817,7 @@ mod tests {
         ));
 
         let mut input = InputRecipe::DEFAULT;
-        input.focus_background_mix = crate::style_model::SemanticColorMix::from_parts(
+        input.field.focus_background_mix = crate::style_model::SemanticColorMix::from_parts(
             SemanticColorRole::Accent,
             Some(SemanticColorRole::Surface),
             10_001,
@@ -826,7 +826,7 @@ mod tests {
         assert!(matches!(
             bad_mix.apply_to_compiled(&base),
             Err(ThemeCompileError::ColorMixOutOfRange {
-                token: "input.focus_background_mix",
+                token: "input.field.focus_background_mix",
                 weight: 10_001,
                 ..
             })
@@ -835,14 +835,22 @@ mod tests {
 
     #[test]
     fn a_recipe_patch_states_fields_and_leaves_the_rest_of_the_recipe_alone() {
-        use crate::theme::{InputRecipeDraft, RecipeDraft, RecipePatch, TreeViewRecipeDraft};
+        use crate::theme::{
+            FieldChrome, FieldChromeDraft, InputRecipeDraft, RecipePatch, TreeViewRecipeDraft,
+        };
 
         let base = ThemeDefinition::NANA_DARK.compile().unwrap();
-        let border = ThemePatch::new().with_recipe_fields(InputRecipeDraft {
+        let field = |field: FieldChromeDraft| {
+            ThemePatch::new().with_recipe_fields(InputRecipeDraft {
+                field,
+                ..Default::default()
+            })
+        };
+        let border = field(FieldChromeDraft {
             border: Some(SemanticColorRole::Danger),
             ..Default::default()
         });
-        let hover = ThemePatch::new().with_recipe_fields(InputRecipeDraft {
+        let hover = field(FieldChromeDraft {
             hover_border: Some(SemanticColorRole::Warning),
             ..Default::default()
         });
@@ -852,8 +860,11 @@ mod tests {
         let both = hover.over(&border);
         let themed = both.apply_to_compiled(&base).unwrap();
         let expected = InputRecipe {
-            border: SemanticColorRole::Danger,
-            hover_border: SemanticColorRole::Warning,
+            field: FieldChrome {
+                border: SemanticColorRole::Danger,
+                hover_border: SemanticColorRole::Warning,
+                ..base.recipes().input().field
+            },
             ..*base.recipes().input()
         };
         assert_eq!(*themed.recipes().input(), expected);
@@ -863,9 +874,12 @@ mod tests {
         assert_eq!(
             both.describe_overrides(),
             vec![
-                ("recipes.input.border".to_string(), "overridden".to_string()),
                 (
-                    "recipes.input.hover_border".to_string(),
+                    "recipes.input.field.border".to_string(),
+                    "overridden".to_string()
+                ),
+                (
+                    "recipes.input.field.hover_border".to_string(),
                     "overridden".to_string()
                 ),
             ]
@@ -896,15 +910,20 @@ mod tests {
             serde_json::from_str::<RecipePatch>(r#"{ "tree_view": { "hovr": null } }"#).is_err()
         );
 
-        // A whole recipe, the only thing a 1.0 file could write, still reads:
-        // it is the draft that states every field.
+        // A part nests in a file as it does in Rust, and is stated field by
+        // field like the recipe around it.
+        let nested = r#"{ "select": { "field": { "border": "Danger" }, "hint": "Faint" } }"#;
+        let parsed: RecipePatch = serde_json::from_str(nested).unwrap();
+        assert_eq!(parsed.select.field.border, Some(SemanticColorRole::Danger));
+        assert_eq!(
+            parsed.select.stated(),
+            vec!["field.border".to_string(), "hint".to_string()]
+        );
+
+        // A whole recipe is the draft that states every field.
         let whole = serde_json::json!({ "input": InputRecipe::DEFAULT }).to_string();
         let parsed: RecipePatch = serde_json::from_str(&whole).unwrap();
         assert_eq!(parsed.input.complete(), Ok(InputRecipe::DEFAULT));
-        assert!(
-            ThemeSchemaVersion::new(1, 0).is_supported(),
-            "a 1.0 package still compiles"
-        );
     }
 
     #[test]

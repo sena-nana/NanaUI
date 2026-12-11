@@ -322,9 +322,12 @@ impl IntoView for SearchInput {
                 let is_focused = !is_disabled && focus_within.get();
                 let is_hovered = !is_disabled && hovered.get();
                 let (border_role, bg_mix) = if is_focused {
-                    (recipe.focus_border, Some(recipe.focus_background_mix))
+                    (
+                        recipe.field.focus_border,
+                        Some(recipe.field.focus_background_mix),
+                    )
                 } else if is_hovered {
-                    (recipe.hover_border, resting_background_mix)
+                    (recipe.field.hover_border, resting_background_mix)
                 } else {
                     (resting_border, resting_background_mix)
                 };
@@ -438,7 +441,11 @@ mod tests {
         assert_eq!(outer_focused.border, Some(SemanticColorRole::BorderStrong));
         assert_eq!(
             outer_focused.interaction.base.background_mix,
-            Some(nana_ui_core::InputRecipe::DEFAULT.focus_background_mix)
+            Some(
+                nana_ui_core::InputRecipe::DEFAULT
+                    .field
+                    .focus_background_mix
+            )
         );
 
         let inner_focused = cx.world().node_style(inner).unwrap();
@@ -523,7 +530,11 @@ mod tests {
                 .interaction
                 .base
                 .background_mix,
-            Some(nana_ui_core::InputRecipe::DEFAULT.focus_background_mix)
+            Some(
+                nana_ui_core::InputRecipe::DEFAULT
+                    .field
+                    .focus_background_mix
+            )
         );
         cx.activate_node(clear).unwrap();
         cx.flush_reactive().unwrap();

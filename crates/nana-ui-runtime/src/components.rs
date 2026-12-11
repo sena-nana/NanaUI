@@ -1643,6 +1643,52 @@ pub struct NodeStyle {
     pub theme_patch: Option<Arc<nana_ui_core::ThemePatch>>,
 }
 
+impl NodeStyle {
+    /// Paint a bordered field's edge in each state from the theme's
+    /// [`FieldChrome`](nana_ui_core::FieldChrome): the resting, hovered and
+    /// focused edge (all the invalid edge on an invalid field), the focused
+    /// fill and the disabled paint. Text inputs and select triggers are the
+    /// same box and both come through here; what a control adds (an open
+    /// edge, a placeholder colour) it writes afterwards.
+    pub(crate) fn apply_field_states(&mut self, field: &nana_ui_core::FieldChrome, invalid: bool) {
+        let edge = |role| Some(if invalid { field.invalid_border } else { role });
+        self.border = edge(field.border);
+        self.interaction.hovered.border = edge(field.hover_border);
+        self.interaction.focused.border = edge(field.focus_border);
+        self.interaction.focused.background_mix = Some(field.focus_background_mix);
+        self.interaction.disabled = SemanticPaint {
+            foreground: Some(field.disabled_foreground),
+            background: Some(field.disabled_background),
+            border: Some(field.disabled_border),
+            ..SemanticPaint::default()
+        };
+    }
+
+    /// Paint the frame of a field whose focus belongs to the parts inside
+    /// it: the frame cannot be focused or disabled itself, so it wears those
+    /// states of the [`FieldChrome`](nana_ui_core::FieldChrome) as its
+    /// resting paint.
+    pub(crate) fn apply_field_frame(
+        &mut self,
+        field: &nana_ui_core::FieldChrome,
+        disabled: bool,
+        focus_within: bool,
+        invalid: bool,
+    ) {
+        if disabled {
+            self.background = Some(field.disabled_background);
+            self.border = Some(field.disabled_border);
+            self.interaction.base.background_mix = None;
+        } else if focus_within {
+            self.border = Some(field.focus_border);
+            self.interaction.base.background_mix = Some(field.focus_background_mix);
+        }
+        if invalid {
+            self.border = Some(field.invalid_border);
+        }
+    }
+}
+
 impl Default for NodeStyle {
     fn default() -> Self {
         Self::visible()

@@ -1229,9 +1229,11 @@ impl UiWorld {
         // 只随焦点出现（多行编辑器才有附加光标）。
         let node_theme = self.node_theme(id);
         let input_recipe = node_theme.recipes().input();
-        let caret_color = style
-            .color
-            .unwrap_or_else(|| style_model.color(input_recipe.foreground).as_rgba_array());
+        let caret_color = style.color.unwrap_or_else(|| {
+            style_model
+                .color(input_recipe.field.foreground)
+                .as_rgba_array()
+        });
         let additional_caret_color = {
             let mut color = caret_color;
             color[3] *= input_recipe.additional_caret_alpha;
@@ -1775,11 +1777,15 @@ impl UiWorld {
                 color: Some(if presentation.placeholder {
                     text_input_placeholder_color(
                         &source.layout,
-                        style_model.color(input_recipe.placeholder).as_rgba_array(),
+                        style_model
+                            .color(input_recipe.field.placeholder)
+                            .as_rgba_array(),
                     )
                 } else {
                     style.color.unwrap_or_else(|| {
-                        style_model.color(input_recipe.foreground).as_rgba_array()
+                        style_model
+                            .color(input_recipe.field.foreground)
+                            .as_rgba_array()
                     })
                 }),
                 font_size: size.text_size_in(self.node_theme(id).typography()),

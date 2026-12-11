@@ -223,17 +223,12 @@ impl ColorField {
         let mut style = self.style.clone();
         // The frame is the field's only box, so it paints the text field's
         // states for the parts inside it.
-        if self.disabled {
-            style.background = Some(recipe.disabled_background);
-            style.border = Some(recipe.disabled_border);
-            style.interaction.base.background_mix = None;
-        } else if self.focus_within {
-            style.border = Some(recipe.focus_border);
-            style.interaction.base.background_mix = Some(recipe.focus_background_mix);
-        }
-        if self.invalid {
-            style.border = Some(recipe.invalid_border);
-        }
+        style.apply_field_frame(
+            &recipe.field,
+            self.disabled,
+            self.focus_within,
+            self.invalid,
+        );
         {
             let layout = std::sync::Arc::make_mut(&mut style.layout);
             layout.direction = Some(FlexDirection::Row);
@@ -1025,7 +1020,11 @@ mod tests {
                 .interaction
                 .base
                 .background_mix,
-            Some(nana_ui_core::InputRecipe::DEFAULT.focus_background_mix)
+            Some(
+                nana_ui_core::InputRecipe::DEFAULT
+                    .field
+                    .focus_background_mix
+            )
         );
     }
 
@@ -1994,7 +1993,11 @@ mod tests {
         );
         assert_eq!(
             style(&context).interaction.base.background_mix,
-            Some(nana_ui_core::InputRecipe::DEFAULT.focus_background_mix)
+            Some(
+                nana_ui_core::InputRecipe::DEFAULT
+                    .field
+                    .focus_background_mix
+            )
         );
         assert!(context.clear_focus(document).unwrap());
         assert_eq!(style(&context).border, Some(SemanticColorRole::Border));

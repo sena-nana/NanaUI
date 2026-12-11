@@ -78,9 +78,10 @@ pub struct ThemeSchemaVersion {
 impl ThemeSchemaVersion {
     /// The contract this build of NanaUI compiles.
     ///
-    /// 1.1 lets a recipe state some of its fields (a 1.0 file could only
-    /// replace a recipe whole, which 1.1 still reads).
-    pub const CURRENT: Self = Self::new(1, 1);
+    /// 2.0 lets a recipe state some of its fields, and moves the fill, text
+    /// and edge roles of the input and select recipes into their shared
+    /// `field` group, which is why a 1.x file is not read.
+    pub const CURRENT: Self = Self::new(2, 0);
 
     pub const fn new(major: u16, minor: u16) -> Self {
         Self { major, minor }
@@ -296,7 +297,7 @@ pub enum ThemeCompileError {
     MissingRecipe {
         theme: ThemeId,
         component: ComponentRecipeId,
-        slot: &'static str,
+        slot: String,
     },
     /// A button variant has no recipe slot.
     MissingButtonSlot {
@@ -841,7 +842,7 @@ impl ThemeDefinition {
                 return Err(ThemeCompileError::MissingRecipe {
                     theme: self.id.clone(),
                     component: id,
-                    slot: "foreground",
+                    slot: "foreground".to_string(),
                 });
             };
             families[id.index()] = ComponentRecipe {
@@ -1166,13 +1167,20 @@ fn validate_compiled_control_recipes(
         }
     }
     check.alpha("input.additional_caret_alpha", input.additional_caret_alpha);
-    check.color_mix("input.focus_background_mix", input.focus_background_mix);
+    check.color_mix(
+        "input.field.focus_background_mix",
+        input.field.focus_background_mix,
+    );
 
     let select = recipes.select();
     for (token, value) in select.lengths() {
         check.length(token, value);
     }
     check.font_weight("select.checkmark_weight", select.checkmark_weight);
+    check.color_mix(
+        "select.field.focus_background_mix",
+        select.field.focus_background_mix,
+    );
 
     let tree_view = recipes.tree_view();
     for (token, value) in tree_view.lengths() {
@@ -2112,9 +2120,9 @@ mod tests {
             forgot_family.compile(),
             Err(ThemeCompileError::MissingRecipe {
                 component: ComponentRecipeId::Scrollbar,
-                slot: "foreground",
+                slot,
                 ..
-            })
+            }) if slot == "foreground"
         ));
 
         let mut forgot_variant = dark();
@@ -2124,9 +2132,9 @@ mod tests {
             forgot_variant.compile(),
             Err(ThemeCompileError::MissingButtonSlot {
                 variant: "Primary",
-                slot: "hovered_background",
+                slot,
                 ..
-            })
+            }) if slot == "hovered_background"
         ));
 
         let mut forgot_status = dark();
@@ -2135,21 +2143,21 @@ mod tests {
             forgot_status.compile(),
             Err(ThemeCompileError::MissingRecipe {
                 component: ComponentRecipeId::Indicator,
-                slot: "status.neutral",
+                slot,
                 ..
-            })
+            }) if slot == "status.neutral"
         ));
 
         // A recipe stated in part is rejected by the field it leaves out.
         let mut partial = dark();
-        partial.components.input.focus_border = None;
+        partial.components.input.field.focus_border = None;
         assert!(matches!(
             partial.compile(),
             Err(ThemeCompileError::MissingRecipe {
                 component: ComponentRecipeId::TextInput,
-                slot: "input.focus_border",
+                slot,
                 ..
-            })
+            }) if slot == "input.field.focus_border"
         ));
 
         let mut forgot_dialog = dark();

@@ -354,41 +354,24 @@ impl Select {
     pub(crate) fn effective_style(&self, recipe: &nana_ui_core::SelectRecipe) -> NodeStyle {
         let mut style = self.style.clone();
         style.foreground = Some(if self.inactive() {
-            recipe.disabled_foreground
+            recipe.field.disabled_foreground
         } else if self.display_label().1 {
-            recipe.placeholder
+            recipe.field.placeholder
         } else {
-            recipe.foreground
+            recipe.field.foreground
         });
         style.background = Some(if self.inactive() {
             recipe.inactive_background
         } else {
-            recipe.background
+            recipe.field.background
         });
-        style.border = Some(if self.invalid {
-            recipe.invalid_border
-        } else if self.opened {
-            recipe.open_border
-        } else {
-            recipe.border
-        });
-        style.interaction.hovered.border = Some(if self.invalid {
-            recipe.invalid_border
-        } else {
-            recipe.hover_border
-        });
-        style.interaction.focused.border = Some(if self.invalid {
-            recipe.invalid_border
-        } else {
-            recipe.select_focus_border
-        });
-        style.interaction.focused.background_mix = Some(recipe.focus_background_mix);
-        style.interaction.disabled = SemanticPaint {
-            foreground: Some(recipe.disabled_foreground),
-            background: Some(recipe.disabled_background),
-            border: Some(recipe.disabled_border),
-            ..SemanticPaint::default()
-        };
+        style.apply_field_states(&recipe.field, self.invalid);
+        if !self.invalid && self.opened {
+            style.border = Some(recipe.open_border);
+        }
+        if !self.invalid {
+            style.interaction.focused.border = Some(recipe.select_focus_border);
+        }
         let has_explicit_height = style.layout.height.is_some();
         let needs_height = style.control_height.is_none() && !has_explicit_height;
         // The trigger's corner is the recipe's unless the application
@@ -1156,15 +1139,15 @@ pub(crate) fn select_geometry(
     let select_recipe = theme.recipes().select();
     let opacity = model.opacity;
     let color = |role| palette.get_in(role, opacity).as_rgba_array();
-    let faint_disabled = color(select_recipe.disabled_foreground);
+    let faint_disabled = color(select_recipe.field.disabled_foreground);
     let text_color = if placeholder {
-        color(select_recipe.placeholder)
+        color(select_recipe.field.placeholder)
     } else if matches!(style.foreground, SemanticColorRole::Faint) {
         faint_disabled
     } else {
         style
             .color
-            .unwrap_or_else(|| color(select_recipe.foreground))
+            .unwrap_or_else(|| color(select_recipe.field.foreground))
     };
     let handle_color = color(select_recipe.handle);
     let menu = opened.then(|| {

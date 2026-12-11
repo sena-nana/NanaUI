@@ -156,17 +156,12 @@ impl SizeField {
     }
     fn effective_style(&self, recipe: &nana_ui_core::InputRecipe) -> NodeStyle {
         let mut style = self.style.clone();
-        if self.disabled {
-            style.background = Some(recipe.disabled_background);
-            style.border = Some(recipe.disabled_border);
-            style.interaction.base.background_mix = None;
-        } else if self.focus_within {
-            style.border = Some(recipe.focus_border);
-            style.interaction.base.background_mix = Some(recipe.focus_background_mix);
-        }
-        if self.invalid {
-            style.border = Some(recipe.invalid_border);
-        }
+        style.apply_field_frame(
+            &recipe.field,
+            self.disabled,
+            self.focus_within,
+            self.invalid,
+        );
         style
     }
 }
@@ -711,7 +706,11 @@ mod tests {
                     .interaction
                     .base
                     .background_mix,
-                Some(nana_ui_core::InputRecipe::DEFAULT.focus_background_mix)
+                Some(
+                    nana_ui_core::InputRecipe::DEFAULT
+                        .field
+                        .focus_background_mix
+                )
             );
         }
         for (logical, physical) in [("Enter", "Enter"), (" ", "Space")] {

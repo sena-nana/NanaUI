@@ -1001,11 +1001,13 @@ style.color_overrides = Some(Arc::new(modeler));
 
 三处行为由此一致：
 
-- **定义**：`ThemeDefinition::with_recipe(配方)` 整体替换，`with_recipe_fields(草稿)` 只写几个字段；`with_dialog` / `with_toast` 等是前者的常量版。定义编译时每个字段都得写到，缺哪个就报哪个：`ThemeCompileError::MissingRecipe { slot: "input.focus_border", .. }`。
-- **补丁**：`ThemePatch::with_recipe(配方)` 与 `with_recipe_fields(草稿)`。两份补丁写同一配方时按字段合并，内层只盖住它写了的字段；`affected_mask` 是该配方的掩码，`describe_overrides` 列到字段（`recipes.input.border`）。
-- **主题包 JSON**：`"recipes": { "input": { "border": "Danger" } }` 只改这一个字段。键在就算写了，`null` 也算（`"hover_background": null` 表示"没有悬停底色"）；键不在就沿用下层主题；未知键拒绝。
+- **定义**：`ThemeDefinition::with_recipe(配方)` 整体替换，`with_recipe_fields(草稿)` 只写几个字段；`with_dialog` / `with_toast` 等是前者的常量版。定义编译时每个字段都得写到，缺哪个就报哪个：`ThemeCompileError::MissingRecipe { slot: "input.field.focus_border", .. }`。
+- **补丁**：`ThemePatch::with_recipe(配方)` 与 `with_recipe_fields(草稿)`。两份补丁写同一配方时按字段合并，内层只盖住它写了的字段；`affected_mask` 是该配方的掩码，`describe_overrides` 列到字段（`recipes.input.field.border`）。
+- **主题包 JSON**：`"recipes": { "input": { "field": { "border": "Danger" } } }` 只改这一个字段。键在就算写了，`null` 也算（`"hover_background": null` 表示"没有悬停底色"）；键不在就沿用下层主题；未知键拒绝。
 
-这是 schema 1.1 的内容。1.0 的包只能整份替换配方，1.1 仍然读得了它（写全字段的草稿）；反过来，只写部分字段的包在 1.0 的构建上读不了。
+**共用的字段组**。文本输入框和选择器的触发框是同一个盒子，它的底色、文字、占位符、常态/悬停/聚焦/禁用/无效边框和聚焦底混色只声明一次：`FieldChrome`，`InputRecipe::field` 与 `SelectRecipe::field` 都是它。字段组用 `recipe_part!` 声明，草稿随之嵌套（`FieldChromeDraft`），所以它在补丁和 JSON 里同样按字段写，缺字段时报完整路径。运行时两类控件经同一个函数把它画到样式上，各自只再补自己多出来的那几项（打开时的边框、`Select` 自己的聚焦边框）。
+
+这是 schema 2.0 的内容：配方可以只写部分字段，输入框与选择器的上述角色移进了 `field`。1.x 的主题包不再读取，需要把 `schema_version` 改成 2.0，并把 `input` / `select` 里这 11 个键挪进 `"field": { … }`；没碰这两个配方的包只需改版本号。
 
 新增一个具名配方只需两步：用 `recipe!` 声明结构体，并把它列进 `theme/mod.rs` 的 `for_each_recipe_slot!`。注册表、补丁、编译产物、合并、差分和诊断都从这张表生成。
 
@@ -1014,7 +1016,7 @@ style.color_overrides = Some(Arc::new(modeler));
 
 ## 11. 主题包、按需诊断与 DevTools 接口（#109）
 
-- **结构化 JSON 主题包（`ThemePackage`）与 fail-closed 校验**：定义 schema 信封（当前 1.1，兼容 1.0）（`id`、`name`、`base`、`patch` 及 `MAX_PACKAGE_BYTES` 等容量上限），包及嵌套子结构统一启用 `#[serde(deny_unknown_fields)]`，`ThemeDefinition::compile` 与 `validate_compiled_theme` 同步校验 `Easing::CubicBezier` 控制点有限性与 `x1/x2 in 0.0..=1.0` 范围以及 `SemanticColorMix` 权重 `<= 10_000` 基点，捕获 `ThemePackageProvenance`（`base_chain` 与各层覆写条目列表）。未迁移草稿与未知/越界字段均直接拒绝。
+- **结构化 JSON 主题包（`ThemePackage`）与 fail-closed 校验**：定义 schema 信封（当前 2.0）（`id`、`name`、`base`、`patch` 及 `MAX_PACKAGE_BYTES` 等容量上限），包及嵌套子结构统一启用 `#[serde(deny_unknown_fields)]`，`ThemeDefinition::compile` 与 `validate_compiled_theme` 同步校验 `Easing::CubicBezier` 控制点有限性与 `x1/x2 in 0.0..=1.0` 范围以及 `SemanticColorMix` 权重 `<= 10_000` 基点，捕获 `ThemePackageProvenance`（`base_chain` 与各层覆写条目列表）。未迁移草稿与未知/越界字段均直接拒绝。
 - **运行期按需检查（Zero Idle / Per-Frame Cost）**：`UiWorld` 与 `AppContext` 对外暴露按需查询方法（`nana_ui::theme` 与 `nana_ui::runtime` 均已再导出对应类型）：
   - `inspect_node_theme(id)` / `inspect_node_theme_with_registry(id, registry)` 返回 `ThemeNodeInspection`（`component`、有效主题 ID/代数/外观、`high_contrast`、当前 `active_scope` 与 `scope_generation`、`document_theme_override`、`scope_chain`、`color_overrides`、`dependency_mask`、`recipe_families`、`interaction_state`、`resolved_tokens`、`transitions`、`resolution_trace`、`package_provenance`、`last_invalidation` 与 `last_invalidation_status`）。
   - `last_theme_invalidation()` 返回 `LastThemeInvalidation`（触发源、`target_document`、`scope_root`、变更掩码、类别代数快照、命中/跳过/作用域/配方/布局种子计数、`resolve_styles` 折叠后的 `resolved_style_changed/unchanged`/`paint`/`text_shape`/`text_layout`/`layout`/`motion_policy` 计数，以及 `triggered_stages` / `stage_reasons`）。

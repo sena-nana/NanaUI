@@ -611,15 +611,15 @@ impl XYPad {
             style.border = Some(SemanticColorRole::Border);
         }
         if style.interaction.hovered.border.is_none() {
-            style.interaction.hovered.border = Some(recipe.hover_border);
+            style.interaction.hovered.border = Some(recipe.field.hover_border);
         }
         if !self.invalid {
-            style.interaction.focused.border = Some(recipe.focus_border);
-            style.interaction.focused.background_mix = Some(recipe.focus_background_mix);
+            style.interaction.focused.border = Some(recipe.field.focus_border);
+            style.interaction.focused.background_mix = Some(recipe.field.focus_background_mix);
         } else {
-            style.border = Some(recipe.invalid_border);
-            style.interaction.hovered.border = Some(recipe.invalid_border);
-            style.interaction.focused.border = Some(recipe.invalid_border);
+            style.border = Some(recipe.field.invalid_border);
+            style.interaction.hovered.border = Some(recipe.field.invalid_border);
+            style.interaction.focused.border = Some(recipe.field.invalid_border);
         }
         style
     }

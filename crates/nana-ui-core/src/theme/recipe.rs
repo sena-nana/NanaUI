@@ -71,10 +71,11 @@ pub trait RecipeDraft: Copy + Default + PartialEq + 'static {
     fn over(&self, outer: &Self) -> Self;
     /// Write the stated fields onto a complete recipe.
     fn apply(&self, recipe: &mut Self::Recipe);
-    /// The recipe, or the path (`slot.field`) of the first field not stated.
-    fn complete(&self) -> Result<Self::Recipe, &'static str>;
-    /// The names of the stated fields, in declaration order.
-    fn stated(&self) -> Vec<&'static str>;
+    /// The recipe, or the path (`slot.field`, `slot.part.field`) of the
+    /// first field not stated.
+    fn complete(&self) -> Result<Self::Recipe, String>;
+    /// The paths of the stated fields below the slot, in declaration order.
+    fn stated(&self) -> Vec<String>;
 }
 
 /// Deserialize a draft field that is present in the input. A missing key is
@@ -87,6 +88,11 @@ where
     T: Deserialize<'de>,
 {
     T::deserialize(deserializer).map(Some)
+}
+
+/// Whether a nested draft states nothing, so a file can leave it out.
+pub(crate) fn states_nothing<T: Default + PartialEq>(draft: &T) -> bool {
+    *draft == T::default()
 }
 
 /// Which component family a recipe describes.
@@ -495,14 +501,12 @@ macro_rules! registry_types {
                 families: [ComponentRecipe; ComponentRecipeId::COUNT],
                 button: ButtonRecipe,
                 registry: &ComponentThemeRegistry,
-            ) -> Result<Self, (ComponentRecipeId, &'static str)> {
+            ) -> Result<Self, (ComponentRecipeId, String)> {
                 Ok(Self {
                     families,
                     button,
                     $(
-                        $slot: registry
-                            .$slot
-                            .complete()
+                        $slot: RecipeDraft::complete(&registry.$slot)
                             .map_err(|field| (<$recipe as Recipe>::FAMILY, field))?,
                     )*
                 })

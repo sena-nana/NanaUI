@@ -9,7 +9,7 @@ use crate::view_components::project_common;
 use crate::{
     AccessibilityRole, AccessibilityState, AppContext, ComponentView, Entity, InteractionState,
     MutationQueue, NodeKind, NodeStyle, SelectMenuScroll, SelectOptionData, SelectVisual,
-    SemanticPaint, StableNodeId, TextContent, UiWorld,
+    StableNodeId, TextContent, UiWorld,
 };
 
 /// Option identity stays application-owned. Disabled options remain visible.
@@ -376,41 +376,21 @@ impl Dropdown {
         let mut style = self.style.clone();
         let (_, placeholder) = self.display_label();
         style.foreground = Some(if self.inactive() {
-            recipe.disabled_foreground
+            recipe.field.disabled_foreground
         } else if placeholder {
-            recipe.placeholder
+            recipe.field.placeholder
         } else {
-            recipe.foreground
+            recipe.field.foreground
         });
         style.background = Some(if self.inactive() {
             recipe.inactive_background
         } else {
-            recipe.background
+            recipe.field.background
         });
-        style.border = Some(if self.invalid {
-            recipe.invalid_border
-        } else if self.opened {
-            recipe.open_border
-        } else {
-            recipe.border
-        });
-        style.interaction.hovered.border = Some(if self.invalid {
-            recipe.invalid_border
-        } else {
-            recipe.hover_border
-        });
-        style.interaction.focused.border = Some(if self.invalid {
-            recipe.invalid_border
-        } else {
-            recipe.focus_border
-        });
-        style.interaction.focused.background_mix = Some(recipe.focus_background_mix);
-        style.interaction.disabled = SemanticPaint {
-            foreground: Some(recipe.disabled_foreground),
-            background: Some(recipe.disabled_background),
-            border: Some(recipe.disabled_border),
-            ..SemanticPaint::default()
-        };
+        style.apply_field_states(&recipe.field, self.invalid);
+        if !self.invalid && self.opened {
+            style.border = Some(recipe.open_border);
+        }
         let has_explicit_height = style.layout.height.is_some();
         {
             let layout = Arc::make_mut(&mut style.layout);
@@ -448,7 +428,7 @@ fn bare_field_style(
     recipe: &nana_ui_core::SelectRecipe,
 ) -> NodeStyle {
     style.background = open.then_some(recipe.bare_open_background);
-    style.border = invalid.then_some(recipe.invalid_border);
+    style.border = invalid.then_some(recipe.field.invalid_border);
     style.interaction.hovered.background = Some(recipe.bare_hover_background);
     style.interaction.hovered.border = style.border;
     style.interaction.pressed.background = Some(recipe.bare_pressed_background);
