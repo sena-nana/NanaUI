@@ -1377,15 +1377,8 @@ fn primitive_kind_name(kind: &ScenePrimitiveKind, _slot: &str) -> &'static str {
         ScenePrimitiveKind::Stroke { .. } => "stroke",
         ScenePrimitiveKind::Path { .. } => "path",
         ScenePrimitiveKind::LayerBegin { .. } | ScenePrimitiveKind::LayerEnd { .. } => "layer",
-        #[cfg(feature = "charts")]
-        ScenePrimitiveKind::Custom { node: custom, .. }
-            if custom.renders(nana_ui::runtime::scene_contract::CHART_RENDERER) =>
-        {
-            "chart"
-        }
-        ScenePrimitiveKind::Custom { node: custom, .. } if custom.is_host_texture() => {
-            "host-texture"
-        }
+        ScenePrimitiveKind::Chart { .. } => "chart",
+        ScenePrimitiveKind::HostTexture { .. } => "host-texture",
         ScenePrimitiveKind::Custom { .. } => "custom",
     }
 }

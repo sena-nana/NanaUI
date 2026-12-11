@@ -142,26 +142,27 @@ pub(super) fn validate_scene(
         let primitive = scene
             .primitive(*id)
             .ok_or(ScenePaintError::MissingNode(id.node))?;
-        let ScenePrimitiveKind::Custom { node: custom, .. } = &primitive.kind else {
-            continue;
-        };
-        if !custom.is_host_texture() {
-            let renderer = gpu_renderers
-                .and_then(|renderers| renderers.get(custom.renderer.as_ref()))
-                .ok_or(ScenePaintError::UnsupportedCustomRenderer(primitive.id))?;
-            match renderer.preparation_version(custom) {
-                Some(version) => resolved
-                    .renderers
-                    .push((Arc::as_ptr(&renderer) as *const () as usize, version)),
-                None => resolved.cacheable = false,
+        let texture = match &primitive.kind {
+            ScenePrimitiveKind::HostTexture { texture, .. } => texture,
+            ScenePrimitiveKind::Custom { node: custom, .. } => {
+                let renderer = gpu_renderers
+                    .and_then(|renderers| renderers.get(custom.renderer.as_ref()))
+                    .ok_or(ScenePaintError::UnsupportedCustomRenderer(primitive.id))?;
+                match renderer.preparation_version(custom) {
+                    Some(version) => resolved
+                        .renderers
+                        .push((Arc::as_ptr(&renderer) as *const () as usize, version)),
+                    None => resolved.cacheable = false,
+                }
+                continue;
             }
-            continue;
-        }
+            _ => continue,
+        };
         let Some(host_textures) = host_textures else {
             return Err(ScenePaintError::CustomPrimitive(primitive.id));
         };
         let binding = host_textures
-            .get(custom.resource.as_ref())
+            .get(texture.slot.as_ref())
             .ok_or(ScenePaintError::MissingCustomResource(primitive.id))?;
         // A registry the host forgot to rebuild after a device replacement
         // fails the frame here instead of reaching the backend.
@@ -278,7 +279,7 @@ mod tests {
                     matches!(
                         &primitive.kind,
                         ScenePrimitiveKind::Custom { node: custom, .. }
-                            if custom.renders(GPU_VIEW_RENDERER)
+                            if custom.renderer.as_ref() == GPU_VIEW_RENDERER
                     )
                 })
         )));

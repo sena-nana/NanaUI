@@ -151,9 +151,10 @@ pub enum ScenePrimitiveKind {
         /// for renderers that still lay text out themselves. Never a shaping
         /// backend's buffer.
         layout: Option<nana_ui_runtime::RetainedTextLayout>,
-        /// Decoration lines, outline and shadow layers, by byte range. When
-        /// present it is what the painter draws them from; `text_shadow`,
-        /// `underline` and `line_through` above stay for other readers.
+        /// Decoration lines, outline and shadow layers, by byte range: all
+        /// the painter draws of them. `text_shadow`, `underline` and
+        /// `line_through` above state the node's CSS for other readers and
+        /// draw nothing.
         rich: Option<Arc<SceneRichPaint>>,
         /// Per-glyph presentation: effects and a reveal the text shader
         /// samples on the motion clock. Not part of what the glyphs were
@@ -188,14 +189,31 @@ pub enum ScenePrimitiveKind {
         /// no extra heap and the painter keeps the solid uniform emit.
         pattern: Option<Box<StrokePattern>>,
     },
-    Custom {
-        node: CustomRenderNode,
-        /// `mask-image` / `-webkit-mask-image` alpha for HostTexture sampling.
+    /// A texture the host registered, sampled into the primitive's box.
+    HostTexture {
+        texture: SceneHostTexture,
+        /// `mask-image` / `-webkit-mask-image` alpha for the sampling.
         /// Same value as [`QuadSurfacePaint::mask`] (gradient or `url()`).
         mask: Option<nana_ui_core::MaskImage>,
         /// The rounding of the primitive's own box, in [`Self::Quad`]'s
-        /// corner order. A HostTexture draws its content in this shape.
+        /// corner order. The content is drawn in this shape.
         corner_radius: [f32; 4],
+    },
+    /// A chart's marks, drawn by the painter's chart pipeline.
+    Chart {
+        /// The marks. Type-erased so the scene stays clear of the chart
+        /// model; the painter reads it as `nana_ui_charts::ChartGpuPayload`.
+        payload: nana_ui_runtime::scene_contract::CustomGpuPayload,
+        /// Node-local ink of the marks when it reaches past the box.
+        ink_bounds: Option<nana_ui_core::LogicalRect>,
+    },
+    /// A node drawn by a renderer the host registered under
+    /// [`CustomRenderNode::renderer`].
+    Custom {
+        node: CustomRenderNode,
+        /// The node's `mask-image`. No painter applies it to an extension's
+        /// output; a renderer that cannot honour one reads it to refuse.
+        mask: Option<nana_ui_core::MaskImage>,
     },
     /// Triangles a node's `Painter` produced (Issue #217): path fills,
     /// strokes and shadows, already clipped and anti-aliased on the CPU.
@@ -265,7 +283,76 @@ pub struct NodeMask {
     pub size: [f32; 2],
 }
 
+/// What a [`ScenePrimitiveKind::HostTexture`] samples, and how.
+///
+/// The slot names the texture in the host's registry
+/// ([`nana_ui_runtime::TextureSlotName`]); nothing here is a GPU
+/// object. A `SceneResourceProducer` registered for the slot is handed this.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SceneHostTexture {
+    pub slot: Arc<str>,
+    /// The node's revision of the slot. Two primitives sampling one slot in
+    /// a frame must agree on it.
+    pub revision: u64,
+    pub fit: nana_ui_core::ContentFit,
+    pub sampling: nana_ui_core::ImageSampling,
+    /// Draw the alpha checkerboard under the texture.
+    pub checkerboard: bool,
+    /// Scale of the texture inside its fitted rect; `1.0` is the fit itself.
+    pub zoom: f32,
+}
+
+impl SceneHostTexture {
+    /// The slot sampled whole (`Fill`), resampled, at its own size.
+    pub fn new(slot: impl Into<Arc<str>>) -> Self {
+        Self {
+            slot: slot.into(),
+            revision: 0,
+            fit: nana_ui_core::ContentFit::Fill,
+            sampling: nana_ui_core::ImageSampling::Resample,
+            checkerboard: false,
+            zoom: 1.0,
+        }
+    }
+}
+
 impl ScenePrimitiveKind {
+    /// The primitive a node's [`CustomRenderNode`] draws as.
+    ///
+    /// Runtime names what draws a node by renderer; this is where the two
+    /// built-in names become their own kinds, so nothing downstream compares
+    /// a name. A chart node without marks has nothing built in to draw and
+    /// stays [`Self::Custom`].
+    pub fn from_custom_render(
+        node: CustomRenderNode,
+        mask: Option<nana_ui_core::MaskImage>,
+        corner_radius: [f32; 4],
+    ) -> Self {
+        if node.is_host_texture() {
+            return Self::HostTexture {
+                texture: SceneHostTexture {
+                    slot: node.resource,
+                    revision: node.revision,
+                    fit: node.fit,
+                    sampling: node.sampling,
+                    checkerboard: node.checkerboard,
+                    zoom: node.zoom,
+                },
+                mask,
+                corner_radius,
+            };
+        }
+        if node.renders(nana_ui_runtime::scene_contract::CHART_RENDERER)
+            && let Some(payload) = node.payload
+        {
+            return Self::Chart {
+                payload,
+                ink_bounds: node.ink_bounds,
+            };
+        }
+        Self::Custom { node, mask }
+    }
+
     /// If this primitive is a pure opaque solid-fill `Quad` with no border,
     /// rounding, shadow, image, mask, material, or filter, returns its fill
     /// color; otherwise `None`.
@@ -300,7 +387,8 @@ impl ScenePrimitiveKind {
             | Self::IconBatch { .. }
             | Self::Spinner { .. }
             | Self::Stroke { .. } => true,
-            Self::Custom { node, .. } => node.is_host_texture(),
+            Self::HostTexture { .. } => true,
+            Self::Chart { .. } | Self::Custom { .. } => false,
             Self::Path { node_mask, .. } => node_mask.is_none(),
             Self::LayerBegin { .. } | Self::LayerEnd { .. } => false,
         }
@@ -356,6 +444,8 @@ impl ScenePrimitiveKind {
             Self::QuadColorBatch { .. }
             | Self::IconBatch { .. }
             | Self::Stroke { .. }
+            | Self::HostTexture { .. }
+            | Self::Chart { .. }
             | Self::Custom { .. }
             | Self::LayerBegin { .. } => false,
         }

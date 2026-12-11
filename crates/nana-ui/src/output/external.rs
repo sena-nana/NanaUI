@@ -960,10 +960,8 @@ impl ExternalSurface {
                 let slots = plan.custom_nodes.iter().filter_map(|id| {
                     let primitive = scene.primitive(*id)?;
                     match &primitive.kind {
-                        nana_ui_scene::ScenePrimitiveKind::Custom { node, .. }
-                            if node.is_host_texture() =>
-                        {
-                            Some(node.resource.as_ref())
+                        nana_ui_scene::ScenePrimitiveKind::HostTexture { texture, .. } => {
+                            Some(texture.slot.as_ref())
                         }
                         _ => None,
                     }
@@ -1310,10 +1308,8 @@ fn referenced_texture_revision(
         plan.custom_nodes.iter().filter_map(|id| {
             let primitive = scene.primitive(*id)?;
             match &primitive.kind {
-                nana_ui_scene::ScenePrimitiveKind::Custom { node, .. }
-                    if node.is_host_texture() =>
-                {
-                    Some(node.resource.as_ref())
+                nana_ui_scene::ScenePrimitiveKind::HostTexture { texture, .. } => {
+                    Some(texture.slot.as_ref())
                 }
                 _ => None,
             }

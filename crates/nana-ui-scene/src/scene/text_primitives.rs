@@ -209,14 +209,10 @@ pub(super) fn inline_object_primitives(
                 if rect.width <= 0.0 || rect.height <= 0.0 {
                     continue;
                 }
-                ScenePrimitiveKind::Custom {
-                    node: nana_ui_runtime::CustomRenderNode {
+                ScenePrimitiveKind::HostTexture {
+                    texture: SceneHostTexture {
                         fit: nana_ui_core::ContentFit::Contain,
-                        ..nana_ui_runtime::CustomRenderNode::new(
-                            nana_ui_runtime::HOST_TEXTURE_RENDERER,
-                            Arc::clone(slot),
-                            0,
-                        )
+                        ..SceneHostTexture::new(Arc::clone(slot))
                     },
                     mask: None,
                     corner_radius: [0.0; 4],

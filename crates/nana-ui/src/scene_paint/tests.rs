@@ -2109,7 +2109,6 @@ fn axis_aligned_clips_do_not_dest_wrap() {
     let custom = ScenePrimitiveKind::Custom {
         node: CustomRenderNode::new("test.fill", "slot", 1),
         mask: None,
-        corner_radius: [0.0; 4],
     };
     let quad = ScenePrimitiveKind::Quad {
         background: Some(nana_ui_core::PaintColor::srgb([1.0, 0.0, 0.0, 1.0])),
@@ -2613,13 +2612,14 @@ fn host_texture_paints_in_document_order_with_runtime_button() {
         .primitives()
         .map(|primitive| match &primitive.kind {
             ScenePrimitiveKind::Quad { .. } => "quad",
-            ScenePrimitiveKind::Custom { .. } => "custom",
+            ScenePrimitiveKind::HostTexture { .. } => "host-texture",
             ScenePrimitiveKind::Text { .. } => "text",
             _ => "other",
         })
         .collect::<Vec<_>>();
     assert!(
-        order.iter().filter(|kind| **kind == "custom").count() == 1 && order.contains(&"quad"),
+        order.iter().filter(|kind| **kind == "host-texture").count() == 1
+            && order.contains(&"quad"),
         "runtime tree must emit background/overlay quads and one host texture, got {order:?}"
     );
     let pixels = readback_rgba(&device, &queue, encoder, &target, 64, 64);
@@ -2674,7 +2674,7 @@ fn two_host_texture_layers_paint_with_opaque_chrome_between() {
     assert_mixed_gpu_pass_counts(&painter);
     let custom = scene
         .primitives()
-        .filter(|primitive| matches!(primitive.kind, ScenePrimitiveKind::Custom { .. }))
+        .filter(|primitive| matches!(primitive.kind, ScenePrimitiveKind::HostTexture { .. }))
         .count();
     assert_eq!(custom, 2, "layered scene must sample two HostTexture nodes");
     let pixels = readback_rgba(&device, &queue, encoder, &target, 64, 64);
@@ -2712,9 +2712,14 @@ fn geometry_and_text_share_single_sampled_dest_pass() {
         has_text && has_quad,
         "Selected Button must emit fill + label"
     );
-    let has_gpu = scene
-        .primitives()
-        .any(|primitive| matches!(primitive.kind, ScenePrimitiveKind::Custom { .. }));
+    let has_gpu = scene.primitives().any(|primitive| {
+        matches!(
+            primitive.kind,
+            ScenePrimitiveKind::HostTexture { .. }
+                | ScenePrimitiveKind::Chart { .. }
+                | ScenePrimitiveKind::Custom { .. }
+        )
+    });
     assert!(!has_gpu);
     let target = test_target(&device, format, 64, 64);
     let viewport = ScenePaintViewport {
@@ -7790,13 +7795,13 @@ fn paint_masked_host_texture(mask: nana_ui_core::MaskImage) -> Vec<u8> {
     scene.apply_delta([node], []);
     let primitive = scene
         .primitives()
-        .find(|primitive| matches!(primitive.kind, ScenePrimitiveKind::Custom { .. }))
-        .expect("host texture custom");
+        .find(|primitive| matches!(primitive.kind, ScenePrimitiveKind::HostTexture { .. }))
+        .expect("host texture primitive");
     match &primitive.kind {
-        ScenePrimitiveKind::Custom { mask, .. } => {
-            assert!(mask.is_some(), "mask must travel onto HostTexture custom");
+        ScenePrimitiveKind::HostTexture { mask, .. } => {
+            assert!(mask.is_some(), "mask must travel onto the host texture");
         }
-        other => panic!("expected custom, got {other:?}"),
+        other => panic!("expected host texture, got {other:?}"),
     }
     let view = solid_texture_view(&device, &queue, format, 64, 64, wgpu::Color::RED);
     let registry = register_host_texture("layer", &view, 64, 64);
@@ -11396,10 +11401,10 @@ fn resource_encoding_failure_discards_the_whole_unsubmitted_frame() {
     impl SceneResourceProducer for Producer {
         fn encode(
             &self,
-            node: &CustomRenderNode,
+            used_by: crate::SceneResourceUse<'_>,
             mut context: SceneResourceEncodeContext<'_>,
         ) -> Result<(), String> {
-            if node.resource.as_ref() == "second" && self.fail.load(Ordering::Relaxed) {
+            if used_by.resource().as_ref() == "second" && self.fail.load(Ordering::Relaxed) {
                 return Err("production failed".into());
             }
             let _pass = nana_gpu::__framework::encoder(context.frame()).begin_render_pass(
@@ -11418,7 +11423,7 @@ fn resource_encoding_failure_discards_the_whole_unsubmitted_frame() {
             );
             Ok(())
         }
-        fn submitted(&self, _: &CustomRenderNode, _: &nana_gpu::GpuSubmission) {
+        fn submitted(&self, _: crate::SceneResourceUse<'_>, _: &nana_gpu::GpuSubmission) {
             self.submissions.fetch_add(1, Ordering::Relaxed);
         }
     }

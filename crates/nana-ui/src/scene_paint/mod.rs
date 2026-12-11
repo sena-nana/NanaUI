@@ -201,8 +201,8 @@ fn scene_uses_float_host_texture(
         scene
             .primitive(*id)
             .and_then(|primitive| match &primitive.kind {
-                ScenePrimitiveKind::Custom { node, .. } if node.is_host_texture() => {
-                    host_textures.get(node.resource.as_ref())
+                ScenePrimitiveKind::HostTexture { texture, .. } => {
+                    host_textures.get(texture.slot.as_ref())
                 }
                 _ => None,
             })
@@ -2035,30 +2035,18 @@ fn clip_dests_into(
     out: &mut Vec<FragmentClip>,
 ) {
     out.clear();
-    // Custom has no vertex clip so wrap every clip the scissor cannot express;
-    // built-ins wrap extras only.
-    let keep_innermost = matches!(
-        kind,
-        ScenePrimitiveKind::Custom { node: custom, .. }
-            if !custom.is_host_texture() && custom.payload.is_none()
-    );
-    if keep_innermost {
-        *out = clip::all_fragment_clips(clips, origin);
-    } else if matches!(
-        kind,
-        ScenePrimitiveKind::Text { .. }
-            | ScenePrimitiveKind::Stroke { .. }
-            | ScenePrimitiveKind::Spinner { .. }
-            | ScenePrimitiveKind::Path { .. }
-    ) || matches!(
-        kind,
-        ScenePrimitiveKind::Custom { node: custom, .. } if custom.payload.is_some()
-    ) {
+    *out = match kind {
+        // An extension renderer has no vertex clip, so wrap every clip the
+        // scissor cannot express; built-ins wrap extras only.
+        ScenePrimitiveKind::Custom { .. } => clip::all_fragment_clips(clips, origin),
         // Their shaders test the innermost polygon or ellipse themselves.
-        *out = mesh_extra_fragment_clips(clips, origin);
-    } else {
-        *out = extra_fragment_clips(clips, origin);
-    }
+        ScenePrimitiveKind::Text { .. }
+        | ScenePrimitiveKind::Stroke { .. }
+        | ScenePrimitiveKind::Spinner { .. }
+        | ScenePrimitiveKind::Path { .. }
+        | ScenePrimitiveKind::Chart { .. } => mesh_extra_fragment_clips(clips, origin),
+        _ => extra_fragment_clips(clips, origin),
+    };
 }
 
 #[cfg(test)]

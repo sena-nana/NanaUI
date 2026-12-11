@@ -1,7 +1,6 @@
 //! Scene primitives projection.
 
 use super::*;
-use nana_ui_runtime::HOST_TEXTURE_RENDERER;
 
 impl UiScene {
     fn resolve_overlay_mount_z(&self, node: &ExtractedNode, base_z: i32) -> i32 {
@@ -293,7 +292,14 @@ impl UiScene {
                 {
                     self.gpu_payload_live.insert(id, until);
                 }
-                let clips = if custom.is_host_texture() {
+                let kind = ScenePrimitiveKind::from_custom_render(
+                    custom,
+                    style.paint.mask.clone(),
+                    surface_corner_radii(style, bounds.width, bounds.height),
+                );
+                // A host texture is the box's own content and takes the
+                // surface's clips; a chart or an extension paints as content.
+                let clips = if matches!(kind, ScenePrimitiveKind::HostTexture { .. }) {
                     &surface_clips
                 } else {
                     &clips
@@ -308,11 +314,7 @@ impl UiScene {
                         opacity,
                         z_index: node.z_index,
                         document_order: node_order,
-                        kind: ScenePrimitiveKind::Custom {
-                            node: custom,
-                            mask: style.paint.mask.clone(),
-                            corner_radius: surface_corner_radii(style, bounds.width, bounds.height),
-                        },
+                        kind,
                     },
                     changes,
                 );
@@ -1116,6 +1118,11 @@ impl UiScene {
                     if text.force_horizontal_writing {
                         opentype.writing_mode = nana_ui_core::WritingModeSpec::HorizontalTb;
                     }
+                    let text_shadow = if unstyled_decor {
+                        None
+                    } else {
+                        node.source_style.layout.paint.primary_text_shadow()
+                    };
                     self.insert_primitive(
                         ScenePrimitive {
                             id: PrimitiveId { node: id, slot },
@@ -1153,11 +1160,7 @@ impl UiScene {
                                 horizontal_alignment: text.horizontal_alignment,
                                 vertical_alignment: text.vertical_alignment,
                                 spans,
-                                text_shadow: if unstyled_decor {
-                                    None
-                                } else {
-                                    node.source_style.layout.paint.primary_text_shadow()
-                                },
+                                text_shadow,
                                 underline: if unstyled_decor {
                                     false
                                 } else {
@@ -1193,16 +1196,19 @@ impl UiScene {
                                 },
                                 opentype,
                                 layout: retained.cloned(),
-                                rich: advanced_content
-                                    .then(|| {
-                                        crate::scene::SceneRichPaint::from_base(
-                                            crate::scene::css_text_effects(
-                                                &node.source_style.layout,
-                                            ),
-                                            node.rich_text.as_ref(),
-                                        )
-                                    })
-                                    .flatten(),
+                                // A component's own text draws its node's
+                                // first shadow and no other effect; text
+                                // standing in for the node's content draws
+                                // them all.
+                                rich: if advanced_content {
+                                    crate::scene::SceneRichPaint::from_base(
+                                        crate::scene::css_text_effects(&node.source_style.layout),
+                                        node.rich_text.as_ref(),
+                                    )
+                                } else {
+                                    text_shadow
+                                        .and_then(crate::scene::SceneRichPaint::from_text_shadow)
+                                },
                                 presentation: None,
                             },
                         },
@@ -1312,14 +1318,12 @@ impl UiScene {
                             opacity: op_opacity * image.opacity,
                             z_index,
                             document_order: node_order,
-                            kind: ScenePrimitiveKind::Custom {
-                                node: CustomRenderNode::new(
-                                    HOST_TEXTURE_RENDERER,
-                                    Arc::clone(&image.source),
-                                    0,
-                                )
-                                .with_fit(image.fit)
-                                .with_sampling(image.sampling),
+                            kind: ScenePrimitiveKind::HostTexture {
+                                texture: SceneHostTexture {
+                                    fit: image.fit,
+                                    sampling: image.sampling,
+                                    ..SceneHostTexture::new(Arc::clone(&image.source))
+                                },
                                 mask: None,
                                 corner_radius: image.corner_radius,
                             },
@@ -1422,11 +1426,11 @@ impl UiScene {
                             opacity: op_opacity,
                             z_index,
                             document_order: node_order,
-                            kind: ScenePrimitiveKind::Custom {
-                                node: custom.clone(),
-                                mask: node.source_style.layout.paint.mask.clone(),
-                                corner_radius: [0.0; 4],
-                            },
+                            kind: ScenePrimitiveKind::from_custom_render(
+                                custom.clone(),
+                                node.source_style.layout.paint.mask.clone(),
+                                [0.0; 4],
+                            ),
                         },
                         changes,
                     );

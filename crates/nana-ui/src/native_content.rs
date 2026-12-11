@@ -34,7 +34,7 @@ pub(crate) fn scene_has_native_content(scene: &UiScene) -> bool {
             matches!(
                 &primitive.kind,
                 ScenePrimitiveKind::Custom { node, .. }
-                    if node.renders(NATIVE_CONTENT_RENDERER)
+                    if node.renderer.as_ref() == NATIVE_CONTENT_RENDERER
             )
         })
     })
@@ -57,7 +57,7 @@ pub fn native_content_regions(
         let ScenePrimitiveKind::Custom { node, mask, .. } = &primitive.kind else {
             continue;
         };
-        if !node.renders(NATIVE_CONTENT_RENDERER) {
+        if node.renderer.as_ref() != NATIVE_CONTENT_RENDERER {
             continue;
         }
         if primitive.opacity != 1.0

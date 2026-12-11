@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use nana_gpu::{FrameContext, GpuContext, GpuSubmission, GpuTextureFormat};
 use nana_ui_runtime::CustomRenderNode;
-use nana_ui_scene::{PrimitiveId, ScenePrimitiveKind, UiScene};
+use nana_ui_scene::{PrimitiveId, SceneHostTexture, ScenePrimitiveKind, UiScene};
 
 use crate::ScenePresentationProfile;
 use crate::gpu_work::GpuWorkSink;
@@ -335,6 +335,55 @@ impl SceneResourceEncodeContext<'_> {
     }
 }
 
+/// What draws a produced resource this frame: the primitive a
+/// [`SceneResourceProducer`] is producing for.
+#[derive(Debug, Clone, Copy)]
+pub enum SceneResourceUse<'a> {
+    /// A host texture samples the slot.
+    HostTexture(&'a SceneHostTexture),
+    /// A registered renderer draws the node naming the resource.
+    Custom(&'a CustomRenderNode),
+}
+
+impl<'a> SceneResourceUse<'a> {
+    fn of(kind: &'a ScenePrimitiveKind) -> Option<Self> {
+        match kind {
+            ScenePrimitiveKind::HostTexture { texture, .. } => Some(Self::HostTexture(texture)),
+            ScenePrimitiveKind::Custom { node, .. } => Some(Self::Custom(node)),
+            _ => None,
+        }
+    }
+
+    /// The name the producer is registered under.
+    pub fn resource(&self) -> &'a Arc<str> {
+        match self {
+            Self::HostTexture(texture) => &texture.slot,
+            Self::Custom(node) => &node.resource,
+        }
+    }
+
+    /// The node's revision of the resource.
+    pub fn revision(&self) -> u64 {
+        match self {
+            Self::HostTexture(texture) => texture.revision,
+            Self::Custom(node) => node.revision,
+        }
+    }
+
+    fn to_owned(self) -> ProducedFor {
+        match self {
+            Self::HostTexture(texture) => ProducedFor::HostTexture(texture.clone()),
+            Self::Custom(node) => ProducedFor::Custom(node.clone()),
+        }
+    }
+}
+
+/// [`SceneResourceUse`] kept past the scene, for the submission callback.
+enum ProducedFor {
+    HostTexture(SceneHostTexture),
+    Custom(CustomRenderNode),
+}
+
 /// Advanced graph-scheduled offscreen on the HostTexture path.
 /// Prefer `prepare_window_frame`. Visible frames encode on the Surface encoder
 /// and submit with UI paint; hidden ticks encode without a Surface and submit
@@ -345,7 +394,7 @@ pub trait SceneResourceProducer: fmt::Debug + Send + Sync + 'static {
     /// skip production when every referenced producer reports an unchanged
     /// version. Change it whenever `encode` would change the sampled pixels.
     /// The default preserves existing always-changing producer behavior.
-    fn preparation_version(&self, _node: &CustomRenderNode) -> Option<u64> {
+    fn preparation_version(&self, _used_by: SceneResourceUse<'_>) -> Option<u64> {
         None
     }
 
@@ -354,11 +403,11 @@ pub trait SceneResourceProducer: fmt::Debug + Send + Sync + 'static {
     /// until all fallible encoding work has succeeded.
     fn encode(
         &self,
-        node: &CustomRenderNode,
+        used_by: SceneResourceUse<'_>,
         context: SceneResourceEncodeContext<'_>,
     ) -> Result<(), String>;
 
-    fn submitted(&self, _node: &CustomRenderNode, _submission: &GpuSubmission) {}
+    fn submitted(&self, _used_by: SceneResourceUse<'_>, _submission: &GpuSubmission) {}
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -415,30 +464,50 @@ impl SceneResourceProducerRegistry {
             let Some(primitive) = scene.primitive(*id) else {
                 continue;
             };
-            let ScenePrimitiveKind::Custom { node, .. } = &primitive.kind else {
+            let Some(used_by) = SceneResourceUse::of(&primitive.kind) else {
                 continue;
             };
-            let Some(producer) = self.producers.get(node.resource.as_ref()) else {
+            let Some(producer) = self.producers.get(used_by.resource().as_ref()) else {
                 continue;
             };
             used = true;
-            let Some(version) = producer.preparation_version(node) else {
+            let Some(version) = producer.preparation_version(used_by) else {
                 return (true, None);
             };
             id.hash(&mut revision);
-            node.renderer.hash(&mut revision);
-            node.revision.hash(&mut revision);
-            node.resource.hash(&mut revision);
-            node.fit.hash(&mut revision);
-            node.dedicated_pass.hash(&mut revision);
-            node.checkerboard.hash(&mut revision);
-            node.zoom.to_bits().hash(&mut revision);
-            node.sampling.hash(&mut revision);
-            node.params.is_some().hash(&mut revision);
-            if let Some(params) = &node.params {
-                params.len().hash(&mut revision);
-                for value in params.iter() {
-                    value.to_bits().hash(&mut revision);
+            // Everything the producer is handed.
+            match used_by {
+                SceneResourceUse::HostTexture(SceneHostTexture {
+                    slot,
+                    revision: texture_revision,
+                    fit,
+                    sampling,
+                    checkerboard,
+                    zoom,
+                }) => {
+                    slot.hash(&mut revision);
+                    texture_revision.hash(&mut revision);
+                    fit.hash(&mut revision);
+                    sampling.hash(&mut revision);
+                    checkerboard.hash(&mut revision);
+                    zoom.to_bits().hash(&mut revision);
+                }
+                SceneResourceUse::Custom(node) => {
+                    node.renderer.hash(&mut revision);
+                    node.revision.hash(&mut revision);
+                    node.resource.hash(&mut revision);
+                    node.fit.hash(&mut revision);
+                    node.dedicated_pass.hash(&mut revision);
+                    node.checkerboard.hash(&mut revision);
+                    node.zoom.to_bits().hash(&mut revision);
+                    node.sampling.hash(&mut revision);
+                    node.params.is_some().hash(&mut revision);
+                    if let Some(params) = &node.params {
+                        params.len().hash(&mut revision);
+                        for value in params.iter() {
+                            value.to_bits().hash(&mut revision);
+                        }
+                    }
                 }
             }
             (Arc::as_ptr(producer) as *const () as usize).hash(&mut revision);
@@ -466,25 +535,27 @@ impl SceneResourceProducerRegistry {
             let Some(primitive) = scene.primitive(*id) else {
                 continue;
             };
-            let ScenePrimitiveKind::Custom { node, .. } = &primitive.kind else {
+            let Some(used_by) = SceneResourceUse::of(&primitive.kind) else {
                 continue;
             };
-            let Some(producer) = self.producers.get(&node.resource) else {
+            let Some(producer) = self.producers.get(used_by.resource()) else {
                 continue;
             };
             producer
                 .encode(
-                    node,
+                    used_by,
                     SceneResourceEncodeContext {
                         gpu: &gpu,
                         frame: &mut *frame,
                     },
                 )
                 .map_err(|message| SceneResourceProduceError {
-                    resource: node.resource.clone(),
+                    resource: used_by.resource().clone(),
                     message,
                 })?;
-            prepared.nodes.push((node.clone(), Arc::clone(producer)));
+            prepared
+                .produced
+                .push((used_by.to_owned(), Arc::clone(producer)));
         }
         Ok(prepared)
     }
@@ -542,14 +613,18 @@ impl SceneGpuRendererRegistry {
 /// this value without `submitted` does not publish successful production.
 #[derive(Default)]
 pub struct PreparedSceneResources {
-    nodes: Vec<(CustomRenderNode, Arc<dyn SceneResourceProducer>)>,
+    produced: Vec<(ProducedFor, Arc<dyn SceneResourceProducer>)>,
 }
 
 impl PreparedSceneResources {
     /// The host queued this encode. Hidden ticks call this without presenting.
     pub fn submitted(self, submission: &GpuSubmission) {
-        for (node, producer) in self.nodes {
-            producer.submitted(&node, submission);
+        for (produced, producer) in self.produced {
+            let used_by = match &produced {
+                ProducedFor::HostTexture(texture) => SceneResourceUse::HostTexture(texture),
+                ProducedFor::Custom(node) => SceneResourceUse::Custom(node),
+            };
+            producer.submitted(used_by, submission);
         }
     }
 }
@@ -563,12 +638,12 @@ mod tests {
         #[derive(Debug)]
         struct StableProducer;
         impl SceneResourceProducer for StableProducer {
-            fn preparation_version(&self, _: &CustomRenderNode) -> Option<u64> {
+            fn preparation_version(&self, _: SceneResourceUse<'_>) -> Option<u64> {
                 Some(1)
             }
             fn encode(
                 &self,
-                _: &CustomRenderNode,
+                _: SceneResourceUse<'_>,
                 _: SceneResourceEncodeContext<'_>,
             ) -> Result<(), String> {
                 Ok(())
@@ -599,7 +674,7 @@ mod tests {
         assert!(first.0 && first.1.is_some());
         let custom = nodes[0].custom_render.as_mut().unwrap();
         let version = custom.revision;
-        custom.params = Some(Arc::from([0.5f32]));
+        custom.zoom = 2.0;
         assert_eq!(custom.revision, version);
         scene.apply_delta(nodes, []);
         assert_ne!(registry.retained_revision(&scene), first);

@@ -342,7 +342,7 @@ fn an_animated_sticker_fades_over_a_material_transition() {
             .primitives()
             .find(|primitive| {
                 primitive.node == view.stable_id()
-                    && matches!(primitive.kind, ScenePrimitiveKind::Custom { .. })
+                    && matches!(primitive.kind, ScenePrimitiveKind::HostTexture { .. })
             })
             .map(|primitive| primitive.opacity)
             .expect("the sticker paints")

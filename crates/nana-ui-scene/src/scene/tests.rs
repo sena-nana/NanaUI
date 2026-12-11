@@ -2741,7 +2741,7 @@ fn a_custom_render_node_keeps_its_paint_while_text_is_selected() {
     assert!(
         matches!(
             scene.primitive(custom_id).map(|primitive| &primitive.kind),
-            Some(ScenePrimitiveKind::Custom { .. })
+            Some(ScenePrimitiveKind::HostTexture { .. })
         ),
         "custom render paints before any selection exists"
     );
@@ -2758,7 +2758,7 @@ fn a_custom_render_node_keeps_its_paint_while_text_is_selected() {
     assert!(
         matches!(
             scene.primitive(custom_id).map(|primitive| &primitive.kind),
-            Some(ScenePrimitiveKind::Custom { .. })
+            Some(ScenePrimitiveKind::HostTexture { .. })
         ),
         "selecting text must not blank the custom-painted content"
     );
@@ -9785,14 +9785,14 @@ fn host_texture_custom_carries_css_mask() {
     scene.apply_delta([painted], []);
     let primitive = scene
         .primitives()
-        .find(|primitive| matches!(primitive.kind, ScenePrimitiveKind::Custom { .. }))
+        .find(|primitive| matches!(primitive.kind, ScenePrimitiveKind::HostTexture { .. }))
         .expect("host texture custom primitive");
     match &primitive.kind {
-        ScenePrimitiveKind::Custom { mask, node, .. } => {
-            assert_eq!(node.renderer.as_ref(), "nana.host-texture");
-            assert!(mask.is_some(), "mask must travel on the Custom primitive");
+        ScenePrimitiveKind::HostTexture { mask, texture, .. } => {
+            assert_eq!(texture.slot.as_ref(), "preview");
+            assert!(mask.is_some(), "mask must travel on the primitive");
         }
-        other => panic!("expected custom, got {other:?}"),
+        other => panic!("expected host texture, got {other:?}"),
     }
 }
 
@@ -9834,14 +9834,14 @@ fn css_mask_url_travels_on_quad_and_host_texture() {
     }
     let custom = scene
         .primitives()
-        .find(|primitive| matches!(primitive.kind, ScenePrimitiveKind::Custom { .. }))
+        .find(|primitive| matches!(primitive.kind, ScenePrimitiveKind::HostTexture { .. }))
         .expect("host texture custom");
     match &custom.kind {
-        ScenePrimitiveKind::Custom { mask, .. } => match mask {
+        ScenePrimitiveKind::HostTexture { mask, .. } => match mask {
             Some(nana_ui_core::MaskImage::Url(url)) => assert_eq!(url, "fade.png"),
-            other => panic!("expected url mask on custom, got {other:?}"),
+            other => panic!("expected url mask on host texture, got {other:?}"),
         },
-        other => panic!("expected custom, got {other:?}"),
+        other => panic!("expected host texture, got {other:?}"),
     }
 }
 
@@ -9870,7 +9870,7 @@ fn rasterized_svg_host_texture_skips_vector_children() {
     assert!(
         scene.primitives().any(|primitive| matches!(
             primitive.kind,
-            ScenePrimitiveKind::Custom { .. }
+            ScenePrimitiveKind::HostTexture { .. }
         ) && primitive.node == id(1)),
         "svg root still samples HostTexture"
     );
@@ -10634,21 +10634,26 @@ fn widget_custom_gpu_emits_one_custom_primitive_and_slotted_labels() {
     scene.apply_delta([widget], []);
     let custom: Vec<_> = scene
         .primitives()
-        .filter(|primitive| matches!(primitive.kind, ScenePrimitiveKind::Custom { .. }))
+        .filter(|primitive| matches!(primitive.kind, ScenePrimitiveKind::Chart { .. }))
         .collect();
     assert_eq!(custom.len(), 1, "every custom payload in one primitive");
-    let ScenePrimitiveKind::Custom { node, .. } = &custom[0].kind else {
+    let ScenePrimitiveKind::Chart {
+        payload,
+        ink_bounds,
+    } = &custom[0].kind
+    else {
         unreachable!()
     };
-    assert_eq!(
-        node.renderer.as_ref(),
-        nana_ui_runtime::scene_contract::CHART_RENDERER
-    );
-    assert_eq!(
-        node.payload
-            .as_ref()
-            .and_then(|payload| payload.downcast_ref::<u32>()),
-        Some(&42)
+    assert_eq!(payload.downcast_ref::<u32>(), Some(&42));
+    assert_eq!(ink_bounds.map(|ink| ink.width), Some(108.0));
+    // The marks draw in the built-in batches: no renderer to invoke.
+    assert!(
+        scene
+            .frame_plan()
+            .unwrap()
+            .operations
+            .iter()
+            .all(|operation| matches!(operation, RenderOperation::Draw(_)))
     );
     let labels = scene
         .primitives()
@@ -10677,6 +10682,69 @@ fn widget_custom_gpu_in_motion_keeps_the_scene_ticking() {
     assert!(scene.compositor_needs_tick());
     scene.apply_delta([], [widget.id]);
     assert!(!scene.gpu_payload_live());
+}
+
+/// Component text draws its node's first `text-shadow` and none of the
+/// node's other effects, from the same `rich` every other text draws from.
+#[test]
+fn component_text_carries_its_first_shadow_as_rich_paint() {
+    let shadow = |offset_x: f32| nana_ui_core::TextShadowSpec {
+        offset_x,
+        offset_y: -3.0,
+        blur_radius: -1.0,
+        color: nana_ui_core::PaintColor::srgb([0.0, 0.0, 0.0, 0.5]),
+    };
+    let mut widget = node(1, None, &[]);
+    widget.widget_paint = Some(Arc::new(widget_custom_gpu_paint(None)));
+    let mut layout = (*widget.source_style.layout).clone();
+    layout.paint.text_shadows.push(shadow(2.0));
+    layout.paint.text_shadows.push(shadow(9.0));
+    layout.text_ext = nana_ui_core::shared::Shared::new(nana_ui_core::TextStyleExt {
+        text_decoration: Some(nana_ui_core::TextDecorationLine {
+            underline: true,
+            line_through: false,
+            overline: false,
+        }),
+        ..Default::default()
+    });
+    widget.source_style.layout = Arc::new(layout);
+    let mut scene = UiScene::new();
+    scene.apply_delta([widget.clone()], []);
+    let mut labels = 0;
+    for primitive in scene.primitives() {
+        let ScenePrimitiveKind::Text {
+            text_shadow, rich, ..
+        } = &primitive.kind
+        else {
+            continue;
+        };
+        labels += 1;
+        assert_eq!(*text_shadow, Some(shadow(2.0)));
+        let rich = rich.as_ref().expect("the shadow is drawn from `rich`");
+        assert!(rich.runs.is_empty());
+        assert_eq!(
+            rich.base,
+            SceneTextEffects {
+                shadows: Arc::from([nana_ui_core::RichTextShadow {
+                    offset: [2.0, -3.0],
+                    blur_px: 0.0,
+                    spread_px: 0.0,
+                    color: nana_ui_core::PaintColor::srgb([0.0, 0.0, 0.0, 0.5]),
+                }]),
+                ..Default::default()
+            }
+        );
+        assert_eq!(rich.reach, 3.0);
+    }
+    assert_eq!(labels, 3);
+
+    // Without a shadow there is nothing to carry.
+    widget.source_style.layout = Arc::new(nana_ui_core::LayoutStyle::default());
+    scene.apply_delta([widget], []);
+    assert!(scene.primitives().all(|primitive| !matches!(
+        &primitive.kind,
+        ScenePrimitiveKind::Text { rich: Some(_), .. }
+    )));
 }
 
 #[cfg(feature = "graph-canvas")]
@@ -13307,8 +13375,8 @@ fn host_texture_pictures(
     let pictures = scene
         .primitives()
         .filter_map(|primitive| match &primitive.kind {
-            ScenePrimitiveKind::Custom { node, .. } if node.is_host_texture() => {
-                Some((primitive.node, Arc::clone(&node.resource), primitive.bounds))
+            ScenePrimitiveKind::HostTexture { texture, .. } => {
+                Some((primitive.node, Arc::clone(&texture.slot), primitive.bounds))
             }
             _ => None,
         })
@@ -13375,11 +13443,11 @@ fn menu_row_pictures_paint_their_host_texture_slot_over_a_placeholder_circle() {
             .primitives()
             .find(|primitive| {
                 primitive.node == *node
-                    && matches!(primitive.kind, ScenePrimitiveKind::Custom { .. })
+                    && matches!(primitive.kind, ScenePrimitiveKind::HostTexture { .. })
             })
             .unwrap();
-        let ScenePrimitiveKind::Custom {
-            node: custom,
+        let ScenePrimitiveKind::HostTexture {
+            texture: custom,
             corner_radius,
             ..
         } = &custom.kind
@@ -13510,7 +13578,7 @@ fn an_open_select_menu_paints_row_pictures_in_its_own_layer() {
     );
     let picture = scene
         .primitives()
-        .find(|primitive| matches!(primitive.kind, ScenePrimitiveKind::Custom { .. }))
+        .find(|primitive| matches!(primitive.kind, ScenePrimitiveKind::HostTexture { .. }))
         .unwrap();
     assert!(
         nana_ui_runtime::scene_contract::is_select_menu_slot(picture.id.slot),

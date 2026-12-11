@@ -88,13 +88,13 @@ const CASES: [&str; 6] = [
 struct StableProducer(AtomicUsize, AtomicBool);
 
 impl nana_ui::SceneResourceProducer for StableProducer {
-    fn preparation_version(&self, _: &nana_ui::runtime::CustomRenderNode) -> Option<u64> {
+    fn preparation_version(&self, _: nana_ui::SceneResourceUse<'_>) -> Option<u64> {
         Some(1)
     }
 
     fn encode(
         &self,
-        _: &nana_ui::runtime::CustomRenderNode,
+        _: nana_ui::SceneResourceUse<'_>,
         _: nana_ui::SceneResourceEncodeContext<'_>,
     ) -> Result<(), String> {
         if self.1.swap(false, Ordering::Relaxed) {

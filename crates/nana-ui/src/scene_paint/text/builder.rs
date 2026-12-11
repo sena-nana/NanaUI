@@ -5,7 +5,6 @@ use nana_ui_runtime::TextVerticalAlignment;
 use nana_ui_scene::{SceneGlyphPresentation, SceneRichPaint, SceneTextEffects, SceneTextSpan};
 use std::hash::{Hash, Hasher};
 use std::ops::Range;
-use std::sync::Arc;
 
 use super::super::clip::{self, LogicalRect};
 use super::super::color::{linear_from_srgb8, to_rgba8};
@@ -208,14 +207,6 @@ pub(super) fn hash_paint_color(
             alpha.to_bits().hash(hasher);
         }
     }
-}
-
-/// The effects `prepare` hands `build_entry`: the scene's, or the legacy
-/// single shadow of a primitive that carries none.
-#[derive(Clone, Copy)]
-pub(super) struct EffectSource<'a> {
-    pub(super) rich: Option<&'a SceneRichPaint>,
-    pub(super) legacy_shadow: Option<nana_ui_core::TextShadowSpec>,
 }
 
 /// Widest logical CSS blur radius a shadow is drawn with. Past it the kernel
@@ -439,31 +430,6 @@ pub(super) fn pack_glyph_fx(fx: &mut Vec<u32>, presentation: &SceneGlyphPresenta
         fx.extend_from_slice(&[effect, at.to_bits()]);
     }
     at as u32
-}
-
-/// A legacy `text_shadow` as the effects every other shadow is drawn from.
-pub(super) fn legacy_effects(shadow: nana_ui_core::TextShadowSpec) -> Option<Arc<SceneRichPaint>> {
-    SceneRichPaint::new(
-        SceneTextEffects {
-            shadows: Arc::from([nana_ui_core::RichTextShadow {
-                offset: [shadow.offset_x, shadow.offset_y],
-                blur_px: shadow.blur_radius.max(0.0),
-                spread_px: 0.0,
-                color: shadow.color,
-            }]),
-            ..SceneTextEffects::default()
-        },
-        Vec::new(),
-    )
-}
-
-pub(super) fn legacy_shadow_fingerprint(shadow: nana_ui_core::TextShadowSpec) -> u64 {
-    let mut hasher = ShapeHasher::default();
-    for value in [shadow.offset_x, shadow.offset_y, shadow.blur_radius] {
-        value.to_bits().hash(&mut hasher);
-    }
-    hash_paint_color(Some(shadow.color), &mut hasher);
-    hasher.finish() | 1
 }
 
 /// One entry stamp for its colours and its effects. Zero only when both are:

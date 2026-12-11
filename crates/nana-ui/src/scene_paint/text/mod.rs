@@ -61,9 +61,9 @@ use std::sync::Arc;
 
 use self::atlas::{AtlasPageKind, GlyphAtlasLimits, GlyphAtlasManager};
 use self::builder::{
-    EffectSource, ResolvedSpanColor, SolidQuad, SpanColors, combine_fingerprints, decoration_quads,
-    layer_effects, legacy_effects, legacy_shadow_fingerprint, measure, pack_glyph_fx,
-    place_solid_quads, push_entry_segment, run_color, text_box_origin, transformed_ink,
+    ResolvedSpanColor, SolidQuad, SpanColors, combine_fingerprints, decoration_quads,
+    layer_effects, measure, pack_glyph_fx, place_solid_quads, push_entry_segment, run_color,
+    text_box_origin, transformed_ink,
 };
 use self::counters::TargetCounters;
 pub use self::counters::TextGlyphCounters;
@@ -521,7 +521,6 @@ pub(super) struct TextPipeline {
     /// What the next [`Self::prepare`] draws besides its fill. One-shot,
     /// like the colour overrides.
     effects: Option<Arc<SceneRichPaint>>,
-    legacy_shadow: Option<nana_ui_core::TextShadowSpec>,
     /// What the next [`Self::prepare`] presents per glyph. One-shot.
     glyph_presentation: Option<Arc<SceneGlyphPresentation>>,
     /// The font-set generation this painter's caches were filled at. A
@@ -686,7 +685,6 @@ impl TextPipeline {
             layered: NanaGlyphBuffer::default(),
             solids: Vec::new(),
             effects: None,
-            legacy_shadow: None,
             glyph_presentation: None,
             font_generation: crate::text_engine::engine_font_generation(),
             resolve_requests: 0,
@@ -754,14 +752,9 @@ impl TextPipeline {
     }
 
     /// What the next [`Self::prepare`] draws besides its fill: the scene's
-    /// resolved effects, or — for a primitive that carries none — its legacy
-    /// single `text_shadow`. Consumed by that call, like the colour
-    /// overrides, so it cannot leak into the next paragraph.
-    pub(super) fn set_effects(
-        &mut self,
-        rich: Option<&Arc<SceneRichPaint>>,
-        legacy_shadow: Option<nana_ui_core::TextShadowSpec>,
-    ) {
+    /// resolved effects. Consumed by that call, like the colour overrides,
+    /// so it cannot leak into the next paragraph.
+    pub(super) fn set_effects(&mut self, rich: Option<&Arc<SceneRichPaint>>) {
         if let Some(rich) = rich {
             for effect in std::iter::once(&rich.base).chain(rich.runs.iter().map(|r| &r.effects)) {
                 if let Some(material) = &effect.material {
@@ -770,7 +763,6 @@ impl TextPipeline {
             }
         }
         self.effects = rich.cloned();
-        self.legacy_shadow = if rich.is_some() { None } else { legacy_shadow };
     }
 
     pub(super) fn set_paint_color_override(&mut self, color: Option<nana_ui_core::PaintColor>) {
@@ -1014,7 +1006,6 @@ impl TextPipeline {
         let linear_color_override = self.linear_color_override.take();
         let paint_color_override = self.paint_color_override.take();
         let effects = self.effects.take();
-        let legacy_shadow = self.legacy_shadow.take();
         let glyph_presentation = self.glyph_presentation.take();
         if content.is_empty() || bounds.width <= 0.0 || bounds.height <= 0.0 {
             return None;
@@ -1052,19 +1043,9 @@ impl TextPipeline {
         // so what they are is part of what its instances were built from —
         // and nothing else: a paragraph without them keeps the solid case's
         // zero.
-        let effects_fingerprint = match (&effects, legacy_shadow) {
-            (Some(effects), _) => effects.revision,
-            (None, Some(shadow)) => legacy_shadow_fingerprint(shadow),
-            (None, None) => 0,
-        };
+        let effects_fingerprint = effects.as_ref().map_or(0, |effects| effects.revision);
         let fingerprint = combine_fingerprints(colors.fingerprint, effects_fingerprint);
-        let reach = match (&effects, legacy_shadow) {
-            (Some(effects), _) => effects.reach,
-            (None, Some(shadow)) => {
-                shadow.offset_x.abs().max(shadow.offset_y.abs()) + shadow.blur_radius.max(0.0)
-            }
-            (None, None) => 0.0,
-        };
+        let reach = effects.as_ref().map_or(0.0, |effects| effects.reach);
         let _ = font_features;
         // Every path shapes with the full OpenType machinery. The scene still
         // carries the old `Auto | Advanced` distinction; `nana-text` has no
@@ -1416,10 +1397,7 @@ impl TextPipeline {
                     default_color,
                     &colors,
                     fingerprint,
-                    EffectSource {
-                        rich: effects.as_deref(),
-                        legacy_shadow,
-                    },
+                    effects.as_deref(),
                     content,
                     revision,
                     layout,
@@ -1665,7 +1643,7 @@ impl TextPipeline {
         // `colors` and the effects together, which is what the entry is
         // stamped with.
         fingerprint: u64,
-        effects: EffectSource<'_>,
+        rich: Option<&SceneRichPaint>,
         // The text the paragraph lays out: what a glyph's grapheme ordinal,
         // which its per-glyph presentation is looked up by, counts in.
         content: &str,
@@ -1701,16 +1679,15 @@ impl TextPipeline {
                     colors.color_at(cluster)
                 }
                 // The mark colour, or the character's own fill.
-                nana_text::GlyphSource::Emphasis => match effects
-                    .rich
-                    .and_then(|rich| rich.effects_at(cluster).emphasis_color)
-                {
-                    Some(paint) => ResolvedSpanColor {
-                        srgb: paint.to_srgb(),
-                        paint_color: Some(paint),
-                    },
-                    None => colors.color_at(cluster),
-                },
+                nana_text::GlyphSource::Emphasis => {
+                    match rich.and_then(|rich| rich.effects_at(cluster).emphasis_color) {
+                        Some(paint) => ResolvedSpanColor {
+                            srgb: paint.to_srgb(),
+                            paint_color: Some(paint),
+                        },
+                        None => colors.color_at(cluster),
+                    }
+                }
                 // A light ink unless the label names one.
                 nana_text::GlyphSource::Label(label) => ResolvedSpanColor {
                     srgb: layout.labels[label].color.unwrap_or([1.0, 1.0, 1.0, 1.0]),
@@ -1746,17 +1723,8 @@ impl TextPipeline {
         }
         // Effects: the same glyphs again under their shadows and outlines,
         // and the lines along their runs. Built here, where the layout is in
-        // hand; a legacy single shadow is resolved into the same form.
+        // hand.
         solids.clear();
-        let synthesized;
-        let rich = match (effects.rich, effects.legacy_shadow) {
-            (Some(rich), _) => Some(rich),
-            (None, Some(shadow)) => {
-                synthesized = legacy_effects(shadow);
-                synthesized.as_deref()
-            }
-            (None, None) => None,
-        };
         let fill_start = match rich {
             Some(rich) => {
                 let fill_start = layer_effects(resolved, rich, scale, layered);

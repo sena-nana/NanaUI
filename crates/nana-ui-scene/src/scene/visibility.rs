@@ -299,8 +299,12 @@ fn primitive_bounds(scene: &UiScene, id: PrimitiveId) -> Option<Bounds> {
             bounds.bottom += 4.0;
             return Some(bounds);
         }
-        ScenePrimitiveKind::Custom { node, .. } => {
-            if let Some(ink) = node.ink_bounds {
+        ScenePrimitiveKind::Chart { ink_bounds, .. }
+        | ScenePrimitiveKind::Custom {
+            node: CustomRenderNode { ink_bounds, .. },
+            ..
+        } => {
+            if let Some(ink) = ink_bounds {
                 bounds = Bounds {
                     left: ink.x,
                     top: ink.y,
@@ -309,6 +313,7 @@ fn primitive_bounds(scene: &UiScene, id: PrimitiveId) -> Option<Bounds> {
                 };
             }
         }
+        ScenePrimitiveKind::HostTexture { .. } => {}
         ScenePrimitiveKind::Icon { .. }
         | ScenePrimitiveKind::QuadColorBatch { .. }
         | ScenePrimitiveKind::IconBatch { .. }
@@ -317,7 +322,6 @@ fn primitive_bounds(scene: &UiScene, id: PrimitiveId) -> Option<Bounds> {
             content,
             size,
             vertical_alignment,
-            text_shadow,
             underline,
             line_through,
             opentype,
@@ -331,7 +335,6 @@ fn primitive_bounds(scene: &UiScene, id: PrimitiveId) -> Option<Bounds> {
                 content.as_str(),
                 *size,
                 *vertical_alignment,
-                *text_shadow,
                 *underline,
                 *line_through,
                 opentype,
@@ -406,7 +409,6 @@ fn text_primitive_bounds(
     content: &str,
     size: f32,
     vertical_alignment: nana_ui_runtime::TextVerticalAlignment,
-    text_shadow: Option<nana_ui_core::TextShadowSpec>,
     underline: bool,
     line_through: bool,
     opentype: &SceneTextOpenType,
@@ -641,8 +643,6 @@ fn text_primitive_bounds(
                 accumulate_shadow(shadow.offset, shadow.blur_px, shadow.spread_px);
             }
         }
-    } else if let Some(shadow) = text_shadow {
-        accumulate_shadow([shadow.offset_x, shadow.offset_y], shadow.blur_radius, 0.0);
     }
 
     let (presentation_offset, max_pulse_scale) = presentation.map_or((0.0, 1.0), |pres| {
@@ -1661,7 +1661,6 @@ mod tests {
             "AB",
             10.0,
             nana_ui_runtime::TextVerticalAlignment::Top,
-            None,
             false,
             false,
             &opentype,
@@ -1708,7 +1707,6 @@ mod tests {
             "AB",
             10.0,
             nana_ui_runtime::TextVerticalAlignment::Top,
-            None,
             false,
             false,
             &opentype,
@@ -1722,7 +1720,6 @@ mod tests {
             "AB",
             10.0,
             nana_ui_runtime::TextVerticalAlignment::Top,
-            None,
             false,
             false,
             &opentype,
@@ -1785,7 +1782,6 @@ mod tests {
             "AB",
             10.0,
             nana_ui_runtime::TextVerticalAlignment::Top,
-            None,
             false,
             false,
             &opentype,
@@ -1811,7 +1807,6 @@ mod tests {
             "AB",
             10.0,
             nana_ui_runtime::TextVerticalAlignment::Top,
-            None,
             false,
             false,
             &opentype,
@@ -1842,7 +1837,6 @@ mod tests {
             "AB",
             10.0,
             nana_ui_runtime::TextVerticalAlignment::Top,
-            None,
             false,
             false,
             &opentype,
@@ -1871,7 +1865,6 @@ mod tests {
             "AB",
             10.0,
             nana_ui_runtime::TextVerticalAlignment::Top,
-            None,
             false,
             false,
             &opentype,

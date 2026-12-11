@@ -20,9 +20,9 @@ pub use scene::{
     FramePlan, InsetShadowOverlay, LAYER_DEMOTE_HOLD, LAYER_PROMOTE_HOLD, LayerMask, LayerMaskMode,
     NodeMask, OpacityGroup, PathMesh, PathVertex, PrimitiveId, QuadSurfacePaint, SceneChangeMark,
     SceneChangeStamp, SceneChanges, SceneDelta, SceneDeltaStats, SceneDraw, SceneGlyphPresentation,
-    ScenePrimitive, ScenePrimitiveKind, SceneRect, SceneRichPaint, SceneRichRun, SceneTextEffects,
-    SceneTextOpenType, SceneTextSpan, StrokeCap, StrokePattern, UiScene, css_text_effects,
-    rich_fill_spans,
+    SceneHostTexture, ScenePrimitive, ScenePrimitiveKind, SceneRect, SceneRichPaint, SceneRichRun,
+    SceneTextEffects, SceneTextOpenType, SceneTextSpan, StrokeCap, StrokePattern, UiScene,
+    css_text_effects, rich_fill_spans,
 };
 
 pub use nana_ui_core::{

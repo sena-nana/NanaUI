@@ -1594,11 +1594,13 @@ A source with shape spans is cached under two revisions, `(content, shape)`, and
 
 A span's fill color is not in `rich`; it is merged into the existing `spans` (`rich_fill_spans`): the same color path as syntax highlighting and selection color, and existing spans win.
 
+Text a component paints itself (`WidgetPaintOp::Text`) draws only the first layer of its node's `text-shadow` and no other effect: the Scene gives it a `rich` holding that one shadow and no `runs` (`SceneRichPaint::from_text_shadow`). The primitive's `text_shadow` field only states the node's CSS; the painter does not read it.
+
 An ordinary text node no longer emits a full-box-width `Stroke` primitive for decoration lines. Markdown inline runs still use that old path.
 
 ### The painter: layered instances in one entry
 
-The painter first resolves a paragraph into fill glyphs as usual, then arranges them according to `rich` (or, without `rich`, the component text's single-layer `text_shadow`):
+The painter first resolves a paragraph into fill glyphs as usual, then arranges them according to `rich`:
 
 1. Shadow layers, the last CSS layer at the bottom. Blurred or spread ones are `GlyphRenderMode::Blur { radius_q, spread_q }`; sharp shadows reuse the fill bitmap directly;
 2. `TextStrokePlacement::Under` strokes, `GlyphRenderMode::Stroke { width_q, join }`;

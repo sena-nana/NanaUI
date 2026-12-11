@@ -87,7 +87,7 @@ title: Scene 提取
 
 `UiScene::frame_plan()`（`crates/nana-ui-scene/src/scene/composition.rs`）把保留图元序列编译为 `FramePlan { operations, preparations, custom_nodes }` 并缓存；`compile_frame_plan()` 是不走缓存的同一次编译，供审计和基准使用。编译只扫一遍图元：
 
-- 按 `SceneOrderKey` 全序逐个产出操作：无 payload 的 `Custom` 图元是 `InvokeCustom`，其余是 `Draw`——**严格保持文档遮挡顺序不变**，自定义渲染器因此能在普通 UI 之间编码真实的 pass；
+- 按 `SceneOrderKey` 全序逐个产出操作：`HostTexture` 与 `Custom` 图元是 `InvokeCustom`，其余（含 `Chart`）是 `Draw`——**严格保持文档遮挡顺序不变**，自定义渲染器因此能在普通 UI 之间编码真实的 pass；
 - 每个外部资源只准备一次，由它的第一个图元代表；`preparations` 按渲染器名分组、组内按资源名排序；
 - 若两个自定义节点以不同的 `(renderer, revision)` 声明同一个宿主纹理槽，`conflicting_external_resource()` 会在绘制前直接以 `FramePlanError::ConflictingExternalResource` 拒绝整帧。
 

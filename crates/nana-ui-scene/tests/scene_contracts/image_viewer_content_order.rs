@@ -48,7 +48,9 @@ fn image_viewer_texture_is_above_backdrop_and_below_controls_with_stage_clipping
         let custom = primitives
             .iter()
             .enumerate()
-            .filter(|(_, primitive)| matches!(primitive.kind, ScenePrimitiveKind::Custom { .. }))
+            .filter(|(_, primitive)| {
+                matches!(primitive.kind, ScenePrimitiveKind::HostTexture { .. })
+            })
             .collect::<Vec<_>>();
         assert_eq!(custom.len(), 1);
         let (index, image) = custom[0];
@@ -112,7 +114,7 @@ fn image_viewer_texture_is_above_backdrop_and_below_controls_with_stage_clipping
         let scene = runtime.scene().primitives().collect::<Vec<_>>();
         let image_at = scene
             .iter()
-            .position(|primitive| matches!(primitive.kind, ScenePrimitiveKind::Custom { .. }))
+            .position(|primitive| matches!(primitive.kind, ScenePrimitiveKind::HostTexture { .. }))
             .unwrap();
         let close_at = scene
             .iter()
@@ -134,7 +136,7 @@ fn image_viewer_texture_is_above_backdrop_and_below_controls_with_stage_clipping
         !runtime
             .scene()
             .primitives()
-            .any(|primitive| matches!(primitive.kind, ScenePrimitiveKind::Custom { .. }))
+            .any(|primitive| matches!(primitive.kind, ScenePrimitiveKind::HostTexture { .. }))
     );
 }
 
@@ -155,7 +157,7 @@ fn image_viewer_scene_receives_intrinsic_dimensions_from_retained_projection() {
     let image = runtime
         .scene()
         .primitives()
-        .find(|primitive| matches!(primitive.kind, ScenePrimitiveKind::Custom { .. }))
+        .find(|primitive| matches!(primitive.kind, ScenePrimitiveKind::HostTexture { .. }))
         .unwrap();
     assert_eq!((image.bounds.width, image.bounds.height), (72.0, 40.0));
     runtime
@@ -170,7 +172,7 @@ fn image_viewer_scene_receives_intrinsic_dimensions_from_retained_projection() {
     let image = runtime
         .scene()
         .primitives()
-        .find(|primitive| matches!(primitive.kind, ScenePrimitiveKind::Custom { .. }))
+        .find(|primitive| matches!(primitive.kind, ScenePrimitiveKind::HostTexture { .. }))
         .unwrap();
     assert!((image.bounds.width / image.bounds.height - 4.0).abs() < 0.001);
     assert!(image.bounds.width <= 800.0 && image.bounds.height <= 600.0);

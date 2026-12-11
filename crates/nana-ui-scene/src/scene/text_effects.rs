@@ -283,6 +283,23 @@ impl SceneRichPaint {
         }))
     }
 
+    /// One shadow under the whole text and nothing else: what component
+    /// text draws of its node's `text-shadow`.
+    pub fn from_text_shadow(shadow: nana_ui_core::TextShadowSpec) -> Option<Arc<Self>> {
+        Self::new(
+            SceneTextEffects {
+                shadows: Arc::from([nana_ui_core::RichTextShadow {
+                    offset: [shadow.offset_x, shadow.offset_y],
+                    blur_px: shadow.blur_radius.max(0.0),
+                    spread_px: 0.0,
+                    color: shadow.color,
+                }]),
+                ..SceneTextEffects::default()
+            },
+            Vec::new(),
+        )
+    }
+
     /// The effects governing byte `offset`.
     pub fn effects_at(&self, offset: usize) -> &SceneTextEffects {
         let index = self.runs.partition_point(|run| run.range.end <= offset);

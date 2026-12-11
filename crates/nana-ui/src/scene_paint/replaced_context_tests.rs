@@ -181,7 +181,7 @@ fn an_image_and_a_host_texture_share_one_fit() {
             ((64.0, 64.0), (64.0, 64.0)),
             ((150.0, 40.0), (20.0, 90.0)),
         ] {
-            // Where the host-texture path draws (`ScenePrimitiveKind::Custom`).
+            // Where the host-texture path draws (`ScenePrimitiveKind::HostTexture`).
             let host =
                 nana_ui_core::LogicalRect::new(0.0, 0.0, box_w, box_h).fitted(tex_w, tex_h, fit);
             // Where the `url()` path draws an `<img>` with this `object-fit`.

@@ -589,16 +589,14 @@ fn a_texture_object_is_drawn_by_the_host_texture_renderer() {
         .primitives()
         .filter(|primitive| primitive.node == id(LABEL))
         .filter_map(|primitive| match &primitive.kind {
-            ScenePrimitiveKind::Custom { node, .. } => Some((node.clone(), primitive.bounds)),
+            ScenePrimitiveKind::HostTexture { texture, .. } => {
+                Some((texture.clone(), primitive.bounds))
+            }
             _ => None,
         })
         .collect();
     assert_eq!(custom.len(), 1);
-    assert_eq!(
-        custom[0].0.renderer.as_ref(),
-        nana_ui_runtime::HOST_TEXTURE_RENDERER
-    );
-    assert_eq!(custom[0].0.resource.as_ref(), "sticker:dance");
+    assert_eq!(custom[0].0.slot.as_ref(), "sticker:dance");
     assert!((custom[0].1.width - 28.0).abs() < 0.01);
 }
 

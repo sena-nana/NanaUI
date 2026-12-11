@@ -77,8 +77,8 @@ pub use delta::{SceneDelta, SceneDeltaStats};
 pub use geometry::{AffineTransform, ClipRegion, ClipShape, SceneRect};
 pub use groups::{EdgeFadeMask, FilterGroup, InsetShadowOverlay, OpacityGroup};
 pub use kinds::{
-    LayerMask, LayerMaskMode, NodeMask, QuadSurfacePaint, ScenePrimitive, ScenePrimitiveKind,
-    StrokeCap, StrokePattern,
+    LayerMask, LayerMaskMode, NodeMask, QuadSurfacePaint, SceneHostTexture, ScenePrimitive,
+    ScenePrimitiveKind, StrokeCap, StrokePattern,
 };
 pub use slots::PrimitiveId;
 #[allow(unused_imports)]
@@ -507,13 +507,15 @@ impl UiScene {
         })
     }
 
-    /// The resource of every custom-render primitive the scene paints, in
-    /// paint order: the host textures it needs this frame. A node may paint
-    /// several (a menu's row pictures), so a host keeping textures alive
-    /// reads them here rather than from each node's own custom render.
+    /// The resource of every host-texture and custom-render primitive the
+    /// scene paints, in paint order: the slots and renderer resources it
+    /// needs this frame. A node may paint several (a menu's row pictures),
+    /// so a host keeping textures alive reads them here rather than from
+    /// each node's own custom render.
     pub fn custom_resources(&self) -> impl Iterator<Item = &str> {
         self.primitives()
             .filter_map(|primitive| match &primitive.kind {
+                ScenePrimitiveKind::HostTexture { texture, .. } => Some(texture.slot.as_ref()),
                 ScenePrimitiveKind::Custom { node, .. } => Some(node.resource.as_ref()),
                 _ => None,
             })

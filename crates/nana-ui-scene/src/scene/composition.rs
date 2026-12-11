@@ -59,19 +59,19 @@ impl UiScene {
         }
         // No conflict, so a resource has one renderer: keying by both
         // orders the preparations without a second map.
-        let mut prepared: BTreeMap<(&Arc<str>, &Arc<str>), PrimitiveId> = BTreeMap::new();
+        let mut prepared: BTreeMap<(Option<&str>, &str), PrimitiveId> = BTreeMap::new();
         let mut custom_nodes = Vec::new();
         let mut operations = Vec::new();
         for primitive in self.primitives() {
-            match &primitive.kind {
-                ScenePrimitiveKind::Custom { node: custom, .. } if custom.payload.is_none() => {
+            match external_claim(&primitive.kind) {
+                Some(claim) => {
                     prepared
-                        .entry((&custom.renderer, &custom.resource))
+                        .entry((claim.renderer, claim.resource))
                         .or_insert(primitive.id);
                     custom_nodes.push(primitive.id);
                     operations.push(RenderOperation::InvokeCustom(primitive.id));
                 }
-                _ => operations.push(RenderOperation::Draw(primitive.id)),
+                None => operations.push(RenderOperation::Draw(primitive.id)),
             }
         }
         let preparations = prepared.into_values().collect::<Vec<_>>();
@@ -94,22 +94,18 @@ impl UiScene {
     /// several views (the same cover as an avatar and as a plain texture view,
     /// say) can assert this stays `None` without building a plan.
     pub fn conflicting_external_resource(&self) -> Option<Arc<str>> {
-        let mut seen: BTreeMap<&Arc<str>, (&Arc<str>, u64)> = BTreeMap::new();
+        let mut seen: BTreeMap<&str, (Option<&str>, u64)> = BTreeMap::new();
         for primitive in self.primitives() {
-            let ScenePrimitiveKind::Custom { node: custom, .. } = &primitive.kind else {
+            let Some(claim) = external_claim(&primitive.kind) else {
                 continue;
             };
-            if custom.payload.is_some() {
-                continue;
-            }
-            let claim = (&custom.renderer, custom.revision);
-            match seen.get(&custom.resource) {
-                Some(previous) if *previous != claim => {
-                    return Some(Arc::clone(&custom.resource));
+            match seen.get(claim.resource) {
+                Some(previous) if *previous != (claim.renderer, claim.revision) => {
+                    return Some(Arc::from(claim.resource));
                 }
                 Some(_) => {}
                 None => {
-                    seen.insert(&custom.resource, claim);
+                    seen.insert(claim.resource, (claim.renderer, claim.revision));
                 }
             }
         }
@@ -119,26 +115,47 @@ impl UiScene {
     fn validate_plan_resources(&self, plan: &FramePlan) -> Result<(), FramePlanError> {
         let mut revisions = HashMap::new();
         for id in plan.custom_nodes.iter() {
-            let Some(ScenePrimitive {
-                kind: ScenePrimitiveKind::Custom { node, .. },
-                ..
-            }) = self.primitive(*id)
+            let Some(claim) = self
+                .primitive(*id)
+                .and_then(|primitive| external_claim(&primitive.kind))
             else {
                 continue;
             };
-            if node.payload.is_some() {
-                continue;
-            }
             if let Some(previous) =
-                revisions.insert(&node.resource, (&node.renderer, node.revision))
-                && previous != (&node.renderer, node.revision)
+                revisions.insert(claim.resource, (claim.renderer, claim.revision))
+                && previous != (claim.renderer, claim.revision)
             {
                 return Err(FramePlanError::ConflictingExternalResource(
-                    node.resource.to_string(),
+                    claim.resource.to_string(),
                 ));
             }
         }
         Ok(())
+    }
+}
+
+/// What a primitive drawn outside the built-in batches claims: a registry
+/// slot for a host texture, a renderer's resource for an extension.
+struct ExternalClaim<'a> {
+    /// `None` for a host texture: the painter samples it itself.
+    renderer: Option<&'a str>,
+    resource: &'a str,
+    revision: u64,
+}
+
+fn external_claim(kind: &ScenePrimitiveKind) -> Option<ExternalClaim<'_>> {
+    match kind {
+        ScenePrimitiveKind::HostTexture { texture, .. } => Some(ExternalClaim {
+            renderer: None,
+            resource: texture.slot.as_ref(),
+            revision: texture.revision,
+        }),
+        ScenePrimitiveKind::Custom { node, .. } => Some(ExternalClaim {
+            renderer: Some(node.renderer.as_ref()),
+            resource: node.resource.as_ref(),
+            revision: node.revision,
+        }),
+        _ => None,
     }
 }
 
@@ -153,15 +170,19 @@ pub(super) fn collect_plan_resources<'a>(
             | ScenePrimitiveKind::QuadBatch { surface, .. } => {
                 collect_surface_urls(surface, &mut urls);
             }
-            ScenePrimitiveKind::Custom { node, mask, .. } => {
+            ScenePrimitiveKind::HostTexture { texture, mask, .. } => {
                 if let Some(nana_ui_core::MaskImage::Url(url)) = mask {
                     urls.insert(Arc::from(url.as_str()));
                 }
-                if node.payload.is_none() && node.is_host_texture() {
-                    slots.insert(nana_ui_runtime::TextureSlotName::new(Arc::clone(
-                        &node.resource,
-                    )));
-                }
+                slots.insert(nana_ui_runtime::TextureSlotName::new(Arc::clone(
+                    &texture.slot,
+                )));
+            }
+            ScenePrimitiveKind::Custom {
+                mask: Some(nana_ui_core::MaskImage::Url(url)),
+                ..
+            } => {
+                urls.insert(Arc::from(url.as_str()));
             }
             _ => {}
         }
@@ -210,9 +231,9 @@ pub(super) fn primitive_has_summary_resource(kind: &ScenePrimitiveKind) -> bool 
                     .as_ref()
                     .is_some_and(|b| has_url(&b.source))
         }
-        ScenePrimitiveKind::Custom { node, mask, .. } => {
+        ScenePrimitiveKind::HostTexture { .. } => true,
+        ScenePrimitiveKind::Custom { mask, .. } => {
             matches!(mask, Some(nana_ui_core::MaskImage::Url(_)))
-                || (node.payload.is_none() && node.is_host_texture())
         }
         _ => false,
     }

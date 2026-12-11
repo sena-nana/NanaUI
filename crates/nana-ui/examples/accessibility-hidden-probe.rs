@@ -2,9 +2,8 @@
 
 //! Native UI Automation probe. Stdin commands: show, hide, quit.
 use nana_ui::runtime::{
-    AccessibilityRole, AccessibilityState, CustomRenderNode, Entity, FrameworkError, GpuView,
-    LayoutViewport, MeasureTextShaper, MutationQueue, NodeStyle, StableNodeId, Stack, Text,
-    TextInput,
+    AccessibilityRole, AccessibilityState, Entity, FrameworkError, GpuView, LayoutViewport,
+    MeasureTextShaper, MutationQueue, NodeStyle, StableNodeId, Stack, Text, TextInput,
 };
 use nana_ui::{
     ApplicationState, ApplicationWindow, RuntimeApplication, RuntimeProgramContext,
@@ -46,7 +45,7 @@ impl std::fmt::Debug for RetryProducer {
 impl SceneResourceProducer for RetryProducer {
     fn encode(
         &self,
-        _: &CustomRenderNode,
+        _: nana_ui::SceneResourceUse<'_>,
         _: SceneResourceEncodeContext<'_>,
     ) -> Result<(), String> {
         let phase = self.phase.load(Ordering::SeqCst);
@@ -78,7 +77,7 @@ impl SceneResourceProducer for RetryProducer {
         }
         Err("injected resource encoding failure".into())
     }
-    fn submitted(&self, _: &CustomRenderNode, _: &nana_ui::GpuSubmission) {
+    fn submitted(&self, _: nana_ui::SceneResourceUse<'_>, _: &nana_ui::GpuSubmission) {
         println!(
             "{}",
             serde_json::json!({"event":"producer_submitted", "phase":self.phase.load(Ordering::SeqCst)})

@@ -192,11 +192,12 @@ fn describe_primitive(primitive: &nana_ui_scene::ScenePrimitive) -> String {
         ),
         // A chart's marks: what they draw and the theme colours they draw
         // with; other custom nodes are the host's contents, not the theme's.
-        ScenePrimitiveKind::Custom { node, .. } => {
-            if node.renderer.as_ref() == nana_ui::runtime::scene_contract::CHART_RENDERER
-                && let Some(payload) = node.payload.as_ref().and_then(|payload| {
-                    payload.downcast_ref::<nana_ui::runtime::chart::ChartGpuPayload>()
-                })
+        ScenePrimitiveKind::HostTexture { .. } | ScenePrimitiveKind::Custom { .. } => {
+            format!("custom {head}")
+        }
+        ScenePrimitiveKind::Chart { payload, .. } => {
+            if let Some(payload) =
+                payload.downcast_ref::<nana_ui::runtime::chart::ChartGpuPayload>()
             {
                 let marks = &payload.marks;
                 format!(

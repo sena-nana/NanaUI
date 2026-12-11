@@ -87,7 +87,7 @@ Custom vector paths that an application records through the `Painter` API (`Pain
 
 `UiScene::frame_plan()` (`crates/nana-ui-scene/src/scene/composition.rs`) compiles the retained primitive sequence into `FramePlan { operations, preparations, custom_nodes }` and caches it. `compile_frame_plan()` is the same compile without the cache, for the audit and for benchmarks. The compile is one pass over the primitives:
 
-- It emits one operation per primitive in `SceneOrderKey` total order: a `Custom` primitive without a payload is `InvokeCustom`, everything else is `Draw`. **Document occlusion order is preserved exactly**, so a custom renderer can encode a real pass between ordinary UI items.
+- It emits one operation per primitive in `SceneOrderKey` total order: a `HostTexture` or `Custom` primitive is `InvokeCustom`, everything else (`Chart` included) is `Draw`. **Document occlusion order is preserved exactly**, so a custom renderer can encode a real pass between ordinary UI items.
 - Each external resource is prepared once, represented by its first primitive. `preparations` are grouped by renderer name and ordered by resource name within a group.
 - If two custom nodes declare the same host texture slot with different `(renderer, revision)`, `conflicting_external_resource()` rejects the whole frame with `FramePlanError::ConflictingExternalResource` before painting.
 

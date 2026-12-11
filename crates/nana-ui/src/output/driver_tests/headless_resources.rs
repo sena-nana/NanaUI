@@ -3,10 +3,11 @@ use super::*;
 use crate::{
     HostTexture, HostTextureAlphaMode, HostTextureRegistry, NanaTextShaper,
     SceneResourceEncodeContext, SceneResourceProducer, SceneResourceProducerRegistry,
+    SceneResourceUse,
 };
 use nana_gpu::{__framework as raw, FrameId, GpuSubmission};
 use nana_ui_core::LengthSpec;
-use nana_ui_runtime::{CustomRenderNode, GpuTextureView, LayoutViewport};
+use nana_ui_runtime::{GpuTextureView, LayoutViewport};
 use std::sync::{
     Arc, Mutex,
     atomic::{AtomicBool, AtomicU64, Ordering},
@@ -23,13 +24,13 @@ struct Producer {
 }
 
 impl SceneResourceProducer for Producer {
-    fn preparation_version(&self, _: &CustomRenderNode) -> Option<u64> {
+    fn preparation_version(&self, _: SceneResourceUse<'_>) -> Option<u64> {
         self.versioned.then(|| self.version.load(Ordering::Relaxed))
     }
 
     fn encode(
         &self,
-        _: &CustomRenderNode,
+        _: SceneResourceUse<'_>,
         mut context: SceneResourceEncodeContext<'_>,
     ) -> Result<(), String> {
         let frame = context.frame();
@@ -64,7 +65,7 @@ impl SceneResourceProducer for Producer {
         }
     }
 
-    fn submitted(&self, _: &CustomRenderNode, submission: &GpuSubmission) {
+    fn submitted(&self, _: SceneResourceUse<'_>, submission: &GpuSubmission) {
         self.submitted.lock().unwrap().push(submission.frame());
     }
 }

@@ -5,10 +5,11 @@ use super::*;
 
 impl UiScene {
     /// What a frame plan reads out of a primitive beyond its identity.
-    fn custom_binding(kind: &ScenePrimitiveKind) -> Option<(&Arc<str>, &Arc<str>)> {
+    fn custom_binding(kind: &ScenePrimitiveKind) -> Option<(Option<&str>, &str)> {
         match kind {
-            ScenePrimitiveKind::Custom { node, .. } if node.payload.is_none() => {
-                Some((&node.renderer, &node.resource))
+            ScenePrimitiveKind::HostTexture { texture, .. } => Some((None, texture.slot.as_ref())),
+            ScenePrimitiveKind::Custom { node, .. } => {
+                Some((Some(node.renderer.as_ref()), node.resource.as_ref()))
             }
             _ => None,
         }

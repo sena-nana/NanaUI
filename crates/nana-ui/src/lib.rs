@@ -375,7 +375,7 @@ pub use scene_gpu::{
     PreparedSceneResources, SceneGpuBatchNode, SceneGpuBatchPassContext, SceneGpuNode,
     SceneGpuPassContext, SceneGpuPrepareContext, SceneGpuRenderContext, SceneGpuRenderer,
     SceneGpuRendererRegistry, ScenePass, SceneResourceEncodeContext, SceneResourceProduceError,
-    SceneResourceProducer, SceneResourceProducerRegistry,
+    SceneResourceProducer, SceneResourceProducerRegistry, SceneResourceUse,
 };
 #[cfg(feature = "hosted")]
 pub use scene_host::run_runtime_with;

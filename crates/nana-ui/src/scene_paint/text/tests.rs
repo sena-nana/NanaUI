@@ -991,9 +991,8 @@ fn paint_effects(
     queue: &wgpu::Queue,
     pipeline: &mut TextPipeline,
     effects: Option<&Arc<SceneRichPaint>>,
-    shadow: Option<nana_ui_core::TextShadowSpec>,
 ) {
-    pipeline.set_effects(effects, shadow);
+    pipeline.set_effects(effects);
     paint_rich(device, queue, pipeline, &[]);
 }
 
@@ -1008,14 +1007,14 @@ fn material_parameter_changes_reuse_layout_and_atlas() {
         material: Some(material.clone().with_parameters(Arc::from([[1.; 4]]))),
         ..Default::default()
     });
-    paint_effects(&device, &queue, &mut pipeline, first.as_ref(), None);
+    paint_effects(&device, &queue, &mut pipeline, first.as_ref());
     let warm = pipeline.glyph_counters();
     let layouts = pipeline.shape_cache_stats();
     let next = effects(SceneTextEffects {
         material: Some(material.with_parameters(Arc::from([[0.5; 4]]))),
         ..Default::default()
     });
-    paint_effects(&device, &queue, &mut pipeline, next.as_ref(), None);
+    paint_effects(&device, &queue, &mut pipeline, next.as_ref());
     let changed = pipeline.glyph_counters();
     assert_eq!(
         pipeline.shape_cache_stats().1,
@@ -1024,7 +1023,7 @@ fn material_parameter_changes_reuse_layout_and_atlas() {
     );
     assert_eq!(changed.glyph_rasterized, warm.glyph_rasterized);
     assert_eq!(changed.glyph_upload_bytes, warm.glyph_upload_bytes);
-    paint_effects(&device, &queue, &mut pipeline, next.as_ref(), None);
+    paint_effects(&device, &queue, &mut pipeline, next.as_ref());
     let steady = pipeline.glyph_counters();
     assert_eq!(
         steady.text_instance_upload_bytes, changed.text_instance_upload_bytes,
@@ -1089,12 +1088,12 @@ fn repainting_an_outline_rebuilds_instances_without_relayout() {
     let (device, queue) = test_device();
     let mut pipeline = TextPipeline::new(&device, &queue, wgpu::TextureFormat::Rgba8Unorm);
     let black = effects(outline(2.0, [0.0, 0.0, 0.0, 1.0]));
-    paint_effects(&device, &queue, &mut pipeline, black.as_ref(), None);
+    paint_effects(&device, &queue, &mut pipeline, black.as_ref());
     let first = pipeline.glyph_counters();
     let (_, misses, _) = pipeline.shape_cache_stats();
 
     let white = effects(outline(2.0, [1.0, 1.0, 1.0, 1.0]));
-    paint_effects(&device, &queue, &mut pipeline, white.as_ref(), None);
+    paint_effects(&device, &queue, &mut pipeline, white.as_ref());
     let recolored = pipeline.glyph_counters();
     assert_eq!(
         recolored.text_instance_rebuilds - first.text_instance_rebuilds,
@@ -1112,7 +1111,7 @@ fn repainting_an_outline_rebuilds_instances_without_relayout() {
     );
 
     let wide = effects(outline(4.0, [1.0, 1.0, 1.0, 1.0]));
-    paint_effects(&device, &queue, &mut pipeline, wide.as_ref(), None);
+    paint_effects(&device, &queue, &mut pipeline, wide.as_ref());
     let widened = pipeline.glyph_counters();
     assert!(
         widened.glyph_rasterized > recolored.glyph_rasterized,
@@ -1124,7 +1123,7 @@ fn repainting_an_outline_rebuilds_instances_without_relayout() {
         "and still no relayout"
     );
 
-    paint_effects(&device, &queue, &mut pipeline, wide.as_ref(), None);
+    paint_effects(&device, &queue, &mut pipeline, wide.as_ref());
     let steady = pipeline.glyph_counters();
     assert_eq!(
         steady.text_instance_rebuilds,
@@ -1145,11 +1144,12 @@ fn a_steady_frame_with_a_blurred_shadow_rasterizes_and_uploads_nothing() {
         blur_radius: 6.0,
         color: [0.0, 0.0, 0.0, 0.6].into(),
     };
-    paint_effects(&device, &queue, &mut pipeline, None, Some(shadow));
+    let shadow = SceneRichPaint::from_text_shadow(shadow);
+    paint_effects(&device, &queue, &mut pipeline, shadow.as_ref());
     let first = pipeline.glyph_counters();
     assert!(first.glyph_rasterized > 0);
     for _ in 0..3 {
-        paint_effects(&device, &queue, &mut pipeline, None, Some(shadow));
+        paint_effects(&device, &queue, &mut pipeline, shadow.as_ref());
     }
     let steady = pipeline.glyph_counters();
     assert_eq!(steady.glyph_rasterized, first.glyph_rasterized, "no raster");
@@ -1194,7 +1194,7 @@ fn effects_are_instances_of_one_entry_in_paint_order() {
             nana_ui_core::RichTextShadow::new([3.0, 3.0], 4.0, paint([0.0, 0.0, 1.0, 0.5])),
         ]),
     });
-    paint_effects(&device, &queue, &mut pipeline, rich.as_ref(), None);
+    paint_effects(&device, &queue, &mut pipeline, rich.as_ref());
     let id = pipeline
         .target
         .entries
@@ -1767,7 +1767,7 @@ fn the_shader_turns_a_vertical_line_s_motion_where_the_cpu_evaluator_does() {
 fn a_live_presentation_rebuilds_and_uploads_no_glyph() {
     let (device, queue) = test_device();
     let mut pipeline = TextPipeline::new(&device, &queue, wgpu::TextureFormat::Rgba8Unorm);
-    paint_effects(&device, &queue, &mut pipeline, None, None);
+    paint_effects(&device, &queue, &mut pipeline, None);
     let first = pipeline.glyph_counters();
     let waved = presentation(
         vec![nana_ui_core::GlyphEffect::wave(4.0)],
