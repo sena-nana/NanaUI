@@ -539,7 +539,9 @@ fn toggle_node(nodes: &mut [TreeNode<Arc<str>>], id: &Arc<str>) -> bool {
     }
 }
 
-const TREE_TOGGLE_SLOTS: u64 = 1 << 32;
+/// The drop mark paints over every row primitive: a fixed slot past their
+/// layers (see [`crate::SLOT_NAMESPACE_LAYERS`]).
+const TREE_DROP_MARK_SLOT: u64 = u32::MAX as u64;
 
 /// Resolved flattened rows and drop mark for a mounted [`TreeView`].
 #[derive(Debug, Clone, PartialEq)]
@@ -646,19 +648,24 @@ impl WidgetVisual for TreeViewVisual {
             owns_node_text: true,
             ..WidgetPaintOutput::new()
         };
+        // Each kind of row primitive has a namespace of its own, indexed by
+        // row: a fixed base plus the row index lets one kind run into the
+        // next once there are more rows than the gap between the bases.
+        // Toggles take one slot per column of every row.
+        let toggle_stride = self.columns.len().max(1);
         for (row_index, row) in rows {
-            let index = u64::try_from(row_index).unwrap_or(u64::MAX);
-            // toggle columns: a slot range of their own, eight per row
             for (column, (icon, icon_bounds, color)) in row.toggles.iter().enumerate() {
                 // a column this row has no toggle in
                 if icon_bounds.width <= 0.0 {
                     continue;
                 }
-                let column = u64::try_from(column).unwrap_or(7).min(7);
                 out.push(
-                    TREE_TOGGLE_SLOTS
-                        .saturating_add(index.saturating_mul(8))
-                        .saturating_add(column),
+                    crate::widget_collection_slot(
+                        crate::TREE_TOGGLES_NS,
+                        row_index
+                            .saturating_mul(toggle_stride)
+                            .saturating_add(column),
+                    ),
                     WidgetPaintOp::Icon(WidgetIcon {
                         bounds: *icon_bounds,
                         glyph: WidgetGlyph::Icon(*icon),
@@ -670,7 +677,7 @@ impl WidgetVisual for TreeViewVisual {
             }
             if let Some(background) = row.background {
                 out.push(
-                    10u64.saturating_add(index),
+                    crate::widget_collection_slot(crate::TREE_ROW_BACKGROUNDS_NS, row_index),
                     WidgetPaintOp::Quad(WidgetQuad {
                         rect: row.bounds,
                         fill: Some(background),
@@ -689,7 +696,7 @@ impl WidgetVisual for TreeViewVisual {
                     font_weight: None,
                 };
                 out.push(
-                    40u64.saturating_add(index),
+                    crate::widget_collection_slot(crate::TREE_DISCLOSURES_NS, row_index),
                     WidgetPaintOp::Text(crate::widget_visual::widget_text_region(
                         &region,
                         ctx,
@@ -700,7 +707,7 @@ impl WidgetVisual for TreeViewVisual {
             }
             if let Some((icon, icon_bounds, color)) = row.icon {
                 out.push(
-                    80u64.saturating_add(index),
+                    crate::widget_collection_slot(crate::TREE_ICONS_NS, row_index),
                     WidgetPaintOp::Icon(WidgetIcon {
                         bounds: icon_bounds,
                         glyph: WidgetGlyph::Icon(icon),
@@ -711,7 +718,7 @@ impl WidgetVisual for TreeViewVisual {
                 );
             }
             out.push(
-                110u64.saturating_add(index),
+                crate::widget_collection_slot(crate::TREE_LABELS_NS, row_index),
                 WidgetPaintOp::Text(crate::widget_visual::widget_text_region(
                     &row.label,
                     ctx,
@@ -723,7 +730,7 @@ impl WidgetVisual for TreeViewVisual {
         // where a dragged row would land: a line between rows, or the row it would go into outlined
         if let Some(mark) = drop_mark {
             out.push(
-                TREE_TOGGLE_SLOTS - 1,
+                TREE_DROP_MARK_SLOT,
                 WidgetPaintOp::Quad(WidgetQuad {
                     rect: mark.bounds,
                     fill: (!mark.inside).then_some(mark.color),
@@ -2781,6 +2788,91 @@ mod tests {
         assert!(take(&plain_heard).is_empty());
         let (_, rows) = semantics(&plain, plain_tree);
         assert!(rows.iter().all(|row| row.children.is_empty()));
+    }
+
+    /// More visible rows than the gap between two fixed slot bases used to
+    /// leave: every row keeps its background, disclosure, icon, toggles and
+    /// label, each kind at its own layer.
+    #[test]
+    fn many_rows_paint_every_primitive_in_a_slot_of_its_own() {
+        const CHILDREN: usize = 44;
+        let children = (0..CHILDREN).map(|index| {
+            TreeNode::leaf(
+                Arc::from(format!("child-{index}")),
+                format!("child {index}"),
+            )
+            .icon(Icon::Eye)
+            .toggles([index % 2 == 0, true])
+        });
+        let ids = ["root", "child-0", "child-30", "child-43"];
+        let tree = TreeView::new([TreeNode::branch(Arc::from("root"), "root", true, children)
+            .icon(Icon::ShieldCheck)
+            .toggles([true, false])])
+        .columns([
+            TreeToggleColumn::new(Icon::Eye, "显示"),
+            TreeToggleColumn::new(Icon::ShieldCheck, "锁定"),
+        ])
+        .selection(selection(SelectionMode::Multiple, &ids));
+        let mut context = AppContext::new();
+        let tree = context.create_component(document(), tree).unwrap();
+        context
+            .layout_document(document(), crate::LayoutViewport::new(400.0, 2000.0))
+            .unwrap();
+        let rows = CHILDREN + 1;
+        // through the handle, so the duplicate-slot check runs too
+        let out = context
+            .world()
+            .widget_paint(tree.stable_id())
+            .expect("tree paint");
+        assert_eq!(out.first_duplicate_slot(), None);
+
+        let slots_in = |namespace: u32| {
+            out.ops
+                .iter()
+                .filter(|op| op.slot >> 32 == u64::from(namespace))
+                .map(|op| op.slot)
+                .collect::<Vec<_>>()
+        };
+        let labels = slots_in(crate::TREE_LABELS_NS);
+        let texts = out
+            .ops
+            .iter()
+            .filter(|op| matches!(op.op, WidgetPaintOp::Text(_)))
+            .count();
+        // one label per row, plus the root's disclosure triangle
+        assert_eq!(labels.len(), rows);
+        assert_eq!(texts, rows + 1);
+        assert_eq!(slots_in(crate::TREE_ICONS_NS).len(), rows);
+        assert_eq!(slots_in(crate::TREE_TOGGLES_NS).len(), rows * 2);
+        assert_eq!(slots_in(crate::TREE_DISCLOSURES_NS).len(), 1);
+        assert_eq!(slots_in(crate::TREE_ROW_BACKGROUNDS_NS).len(), ids.len());
+        let label_text = |row: usize| {
+            out.ops
+                .iter()
+                .find(|op| op.slot == crate::widget_collection_slot(crate::TREE_LABELS_NS, row))
+                .map(|op| match &op.op {
+                    WidgetPaintOp::Text(text) => text.content.to_string(),
+                    other => panic!("label slot holds {other:?}"),
+                })
+                .expect("every row has a label")
+        };
+        assert_eq!(label_text(0), "root");
+        assert_eq!(label_text(1), "child 0");
+        assert_eq!(label_text(rows - 1), format!("child {}", CHILDREN - 1));
+
+        // background < disclosure < icon and toggles < label, on any row
+        let layer =
+            |namespace, row| crate::slot_paint_layer(crate::widget_collection_slot(namespace, row));
+        for row in [0, 31, rows - 1] {
+            assert!(
+                layer(crate::TREE_ROW_BACKGROUNDS_NS, row) < layer(crate::TREE_DISCLOSURES_NS, row)
+            );
+            assert!(layer(crate::TREE_DISCLOSURES_NS, row) < layer(crate::TREE_ICONS_NS, row));
+            assert!(layer(crate::TREE_ICONS_NS, row) < layer(crate::TREE_LABELS_NS, row));
+            assert!(layer(crate::TREE_TOGGLES_NS, row * 2 + 1) < layer(crate::TREE_LABELS_NS, row));
+        }
+        // the last row's background still sits under the first row's label
+        assert!(layer(crate::TREE_ROW_BACKGROUNDS_NS, rows - 1) < layer(crate::TREE_LABELS_NS, 0));
     }
 
     #[test]

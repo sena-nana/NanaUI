@@ -239,6 +239,12 @@ pub const SELECT_MENU_SCROLLBAR: u32 = 13;
 pub const CONTEXT_MENU_HINTS: u32 = 14;
 pub const CONTEXT_MENU_IMAGE_BACKDROPS: u32 = 15;
 pub const CONTEXT_MENU_IMAGES: u32 = 16;
+/// A context menu's option backgrounds, one slot per option.
+pub const CONTEXT_MENU_BACKGROUNDS: u32 = 25;
+/// A context menu's option labels, one slot per option.
+pub const CONTEXT_MENU_LABELS: u32 = 26;
+/// A context menu's option icons, one slot per option.
+pub const CONTEXT_MENU_ICONS: u32 = 27;
 pub const SELECT_MENU_IMAGE_BACKDROPS: u32 = 17;
 pub const SELECT_MENU_IMAGES: u32 = 18;
 
@@ -255,10 +261,21 @@ pub const TEXT_INLINE_OBJECTS_NS: u32 = 7;
 /// A rich text editor's caret, over its glyphs.
 pub const TEXT_EDITOR_CARET_NS: u32 = 8;
 
+/// A tree view's row backgrounds, one slot per visible row.
+pub const TREE_ROW_BACKGROUNDS_NS: u32 = 20;
+/// A tree view's disclosure triangles, one slot per visible row.
+pub const TREE_DISCLOSURES_NS: u32 = 21;
+/// A tree view's row icons, one slot per visible row.
+pub const TREE_ICONS_NS: u32 = 22;
+/// A tree view's toggle columns, one slot per column of every visible row.
+pub const TREE_TOGGLES_NS: u32 = 23;
+/// A tree view's row labels, one slot per visible row.
+pub const TREE_LABELS_NS: u32 = 24;
+
 /// The slot namespaces that paint at a fixed layer of their node instead of
 /// at their own slot number, and that layer. The one table for it: a new
 /// namespace that must sort among a node's fixed slots is added here.
-pub const SLOT_NAMESPACE_LAYERS: [(u32, u64); 6] = [
+pub const SLOT_NAMESPACE_LAYERS: [(u32, u64); 14] = [
     // Behind the glyphs (layer 2), above a custom-rendered backdrop (layer
     // 1, which the much larger slot breaks the tie with).
     (DOCUMENT_TEXT_SELECTION_NS, 1),
@@ -267,6 +284,18 @@ pub const SLOT_NAMESPACE_LAYERS: [(u32, u64); 6] = [
     (TEXT_ATOM_LABELS_NS, 32),
     (TEXT_LINE_LABELS_NS, 40),
     (TEXT_DIAGNOSTIC_LABELS_NS, 58),
+    // A tree view's rows: backgrounds under disclosures, under icons and
+    // toggles, under labels, whatever the row count.
+    (TREE_ROW_BACKGROUNDS_NS, 10),
+    (TREE_DISCLOSURES_NS, 40),
+    (TREE_ICONS_NS, 80),
+    (TREE_TOGGLES_NS, 80),
+    (TREE_LABELS_NS, 110),
+    // A context menu's options: backgrounds under labels, under icons,
+    // whatever the option count.
+    (CONTEXT_MENU_BACKGROUNDS, 10),
+    (CONTEXT_MENU_LABELS, 40),
+    (CONTEXT_MENU_ICONS, 80),
 ];
 
 /// The layer of its node a primitive in `slot` paints at: a fixed slot is
@@ -467,6 +496,24 @@ impl WidgetPaintOutput {
     /// Pushes an already-configured [`WidgetTaggedOp`] in emission order.
     pub fn push_tagged(&mut self, tagged: WidgetTaggedOp) {
         self.ops.push(tagged);
+    }
+
+    /// The first slot two ops share, if any. The scene keys a node's
+    /// primitives by slot, so a repeated slot drops all but the last op:
+    /// a collection must take its slots from a namespace of its own
+    /// ([`widget_collection_slot`]) rather than a fixed base plus index.
+    ///
+    /// A [`WidgetPaintOp::Vector`] is left out: the scene keys its
+    /// primitives in a vector namespace of their own and reads its slot only
+    /// as the layer to paint at, which it may share with an op of that slot.
+    #[must_use]
+    pub fn first_duplicate_slot(&self) -> Option<u64> {
+        let mut seen = std::collections::HashSet::with_capacity(self.ops.len());
+        self.ops
+            .iter()
+            .filter(|tagged| !matches!(tagged.op, WidgetPaintOp::Vector { .. }))
+            .map(|tagged| tagged.slot)
+            .find(|slot| !seen.insert(*slot))
     }
 }
 
@@ -1240,7 +1287,17 @@ impl WidgetVisualHandle {
 
     /// Projects paint operations in node-local coordinates.
     pub fn paint(&self, ctx: &WidgetPaintCtx<'_>) -> WidgetPaintOutput {
-        self.0.paint(ctx)
+        let out = self.0.paint(ctx);
+        #[cfg(debug_assertions)]
+        if let Some(slot) = out.first_duplicate_slot() {
+            let visual = format!("{:?}", self.0);
+            let name = visual.split([' ', '{', '(']).next().unwrap_or_default();
+            panic!(
+                "{name} painted slot {slot:#x} twice: the scene keeps one primitive per slot, \
+                 so the later op silently replaces the earlier one"
+            );
+        }
+        out
     }
 }
 
