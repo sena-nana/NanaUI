@@ -7,9 +7,9 @@
 //! under one notification,
 //! `NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification`, posted on
 //! the workspace notification center. The first read of any of them installs
-//! one process-lifetime observer; each post marks every preference changed and
-//! the host compares the fresh value with the one it holds, so a post that did
-//! not move a flag reports nothing.
+//! one process-lifetime observer; each post marks all three settings changed
+//! and the host compares the fresh value with the one it holds, so a post that
+//! did not move a flag reports nothing.
 //!
 //! The notification is delivered on the main run loop, which is the host's
 //! event loop, so it needs no separate wake.
@@ -18,17 +18,19 @@ use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, NSObject};
 use objc2_foundation::NSString;
 
+use super::{SystemSetting, SystemSettingChanges};
+
 /// Which display option a read asks for.
 #[derive(Clone, Copy)]
-pub(crate) enum DisplayOption {
+pub(super) enum DisplayOption {
     IncreaseContrast,
     ReduceMotion,
     ReduceTransparency,
 }
 
 /// The current value of `option`, installing the change observer first.
-pub(crate) fn display_option(option: DisplayOption) -> bool {
-    observe_changes();
+pub(super) fn display_option(option: DisplayOption) -> bool {
+    observe();
     let workspace = shared_workspace();
     // SAFETY: the three getters exist on NSWorkspace since macOS 10.10
     // (contrast, transparency) and 10.12 (motion), below the deployment floor.
@@ -57,13 +59,17 @@ unsafe extern "C" {
     static NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification: &'static NSString;
 }
 
-fn observe_changes() {
+/// Install the process-lifetime display-options observer once.
+pub(super) fn observe() {
     static INSTALLED: std::sync::Once = std::sync::Once::new();
     INSTALLED.call_once(|| {
         let block = block2::RcBlock::new(|_notification: std::ptr::NonNull<AnyObject>| {
-            crate::contrast_preference::mark_changed();
-            crate::motion_preference::mark_changed();
-            crate::transparency_preference::mark_changed();
+            super::mark(
+                SystemSettingChanges::NONE
+                    .with(SystemSetting::HighContrast)
+                    .with(SystemSetting::ReducedMotion)
+                    .with(SystemSetting::ReducedTransparency),
+            );
         });
         let workspace = shared_workspace();
         // SAFETY: the workspace notification center outlives the process; a
@@ -87,7 +93,7 @@ fn observe_changes() {
 /// Post the display-options notification the way the system does, so a test
 /// observes the installed observer run.
 #[cfg(test)]
-pub(crate) fn post_change_for_test() {
+pub(super) fn post_change_for_test() {
     let workspace = shared_workspace();
     // SAFETY: posting a named notification with no object or user info.
     unsafe {

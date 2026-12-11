@@ -148,34 +148,40 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
     /// last turn: reduce motion, high contrast, reduce transparency and
     /// text size. Returns whether any did.
     fn sync_system_settings(&mut self, event_loop: &dyn ActiveEventLoop) -> bool {
+        use nana_window::{SystemSetting, SystemSettings};
+
+        let changes = SystemSettings::take_changes();
+        if changes.is_empty() {
+            return false;
+        }
         self.sync_system_setting(
             event_loop,
-            nana_window::take_reduced_motion_change,
-            nana_window::system_reduced_motion,
+            changes.contains(SystemSetting::ReducedMotion),
+            SystemSettings::reduced_motion,
             |host| Some(host.reduced_motion),
             |host, reduced| host.reduced_motion = reduced,
             Some(Self::sync_document_reduced_motion),
             |id, reduced| WindowEvent::ReducedMotionChanged { id, reduced },
         ) | self.sync_system_setting(
             event_loop,
-            nana_window::take_high_contrast_change,
-            nana_window::system_high_contrast,
+            changes.contains(SystemSetting::HighContrast),
+            SystemSettings::high_contrast,
             |host| Some(host.high_contrast),
             |host, high_contrast| host.high_contrast = high_contrast,
             Some(Self::apply_high_contrast),
             |id, high_contrast| WindowEvent::HighContrastChanged { id, high_contrast },
         ) | self.sync_system_setting(
             event_loop,
-            nana_window::take_reduced_transparency_change,
-            nana_window::system_reduced_transparency,
+            changes.contains(SystemSetting::ReducedTransparency),
+            SystemSettings::reduced_transparency,
             |host| Some(host.reduced_transparency),
             |host, reduced| host.reduced_transparency = reduced,
             None,
             |id, reduced| WindowEvent::ReducedTransparencyChanged { id, reduced },
         ) | self.sync_system_setting(
             event_loop,
-            nana_window::take_text_scale_change,
-            nana_window::system_text_scale,
+            changes.contains(SystemSetting::TextScale),
+            SystemSettings::text_scale,
             |host| host.text_scale,
             |host, scale| host.text_scale = Some(scale),
             None,
@@ -183,21 +189,21 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
         )
     }
 
-    /// One system setting: when the platform recorded a change and the
+    /// One system setting: when the platform marked it `changed` and the
     /// value differs from the one the host holds, store it, hand it to each
     /// window's document (`apply`) and tell the program.
     #[allow(clippy::too_many_arguments)]
     fn sync_system_setting<T: Copy + PartialEq>(
         &mut self,
         event_loop: &dyn ActiveEventLoop,
-        take_change: fn() -> bool,
+        changed: bool,
         read: fn() -> Option<T>,
         held: fn(&Self) -> Option<T>,
         hold: fn(&mut Self, T),
         apply: Option<fn(&mut Self, WindowId)>,
         event: fn(WindowId, T) -> WindowEvent,
     ) -> bool {
-        if !take_change() {
+        if !changed {
             return false;
         }
         let Some(value) = read() else {

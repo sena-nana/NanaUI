@@ -503,6 +503,8 @@ The main window and additional windows share the registry and the Device/Queue. 
 
 ### Reduced motion
 
+This section and the three after it (high contrast, reduced transparency, text size) share one platform interface, `nana_window::SystemSettings`: one read function per setting, `SystemSettings::observe(waker)` to install the platform listeners and the event-loop waker, and `SystemSettings::take_changes()`, which returns the set of settings (`SystemSettingChanges`, one bit per `SystemSetting`) that may have changed since the last call. The host takes that set at each `about_to_wait`, rereads the marked settings, and sends an event only for a value that differs.
+
 `RuntimeProgramContext::reduced_motion()` returns whether the system asks for reduced motion. It is read when the window is created. When the user toggles it at runtime, the host sends `WindowEvent::ReducedMotionChanged { id, reduced }` to every window, and later callback contexts read the new value. The application uses it to choose transition durations or turn off movement. NanaUI does not rewrite animations the application has declared.
 
 - Windows: reads "Show animations in Windows" (`SPI_GETCLIENTAREAANIMATION`; off means reduced motion). After the host window subclass receives `WM_SETTINGCHANGE` (`SPI_SETCLIENTAREAANIMATION`), it rereads at the next `about_to_wait`. The event is sent only when the value changes. No polling.
@@ -516,18 +518,18 @@ The main window and additional windows share the registry and the Device/Queue. 
 - Windows: reads `HCF_HIGHCONTRASTON` from `SPI_GETHIGHCONTRAST`. After the host window subclass receives `WM_SETTINGCHANGE` (`SPI_SETHIGHCONTRAST`), it rereads at the next `about_to_wait`. The event is sent only when the value changes. This is not DirectWrite text gamma.
 - macOS: reads "Increase contrast" (`NSWorkspace.accessibilityDisplayShouldIncreaseContrast`). Changes go through the same display options notification as reduced motion. The event is sent only when the value changes.
 - Linux: queries and subscribes to `org.freedesktop.portal.Settings` under `org.freedesktop.appearance` (`high-contrast`) with a bounded 500 ms D-Bus timeout; falls back to `None` (`false` in host) when no portal is present, and `SettingChanged` wakes the event loop when toggled.
-- Tests use `nana_window::force_high_contrast(Some(true))` to force the flag; `None` returns to reading the platform.
+- Tests use `nana_window::SystemSettings::force_high_contrast(Some(true))` to force the flag; `None` returns to reading the platform.
 
 ### Reduced transparency
 
-`RuntimeProgramContext::reduced_transparency()` returns whether the system asks for reduced transparency. It is read when the window is created. When it is toggled at runtime, the host sends `WindowEvent::ReducedTransparencyChanged { id, reduced }` to every window. NanaUI does not change materials for the application: the application uses it to switch to opaque surfaces (for example by not requesting a `MaterialEffect`). `nana_window::system_reduced_transparency()` / `take_reduced_transparency_change()` are the platform interfaces the host reads.
+`RuntimeProgramContext::reduced_transparency()` returns whether the system asks for reduced transparency. It is read when the window is created. When it is toggled at runtime, the host sends `WindowEvent::ReducedTransparencyChanged { id, reduced }` to every window. NanaUI does not change materials for the application: the application uses it to switch to opaque surfaces (for example by not requesting a `MaterialEffect`). The platform interface the host reads is `nana_window::SystemSettings::reduced_transparency()`.
 
 - macOS: reads "Reduce transparency" (`NSWorkspace.accessibilityDisplayShouldReduceTransparency`). Changes go through the same display options notification.
 - Windows and Linux: not reported (Windows "Transparency effects" is a personalization setting, not the accessibility preference meant here). Always `false`. No events are sent.
 
 ### System text size
 
-`RuntimeProgramContext::text_scale()` returns the system text size factor (`1.0` is the default size). It is read when the window is created. When it changes at runtime, the host sends `WindowEvent::TextScaleChanged { id, scale }` to every window. NanaUI does not apply it automatically: an application that offers "follow system" UI scaling reads it and passes it to `WindowHandle::set_content_zoom` ([Whole-window zoom](#whole-window-zoom)) or its own text styles. The platform interfaces are `nana_window::system_text_scale()` / `take_text_scale_change()` / `set_text_scale_waker(..)`.
+`RuntimeProgramContext::text_scale()` returns the system text size factor (`1.0` is the default size). It is read when the window is created. When it changes at runtime, the host sends `WindowEvent::TextScaleChanged { id, scale }` to every window. NanaUI does not apply it automatically: an application that offers "follow system" UI scaling reads it and passes it to `WindowHandle::set_content_zoom` ([Whole-window zoom](#whole-window-zoom)) or its own text styles. The platform interface is `nana_window::SystemSettings::text_scale()`.
 
 - Windows: reads "Text size" (`UISettings.TextScaleFactor`, 1.0–2.25). The process holds one `UISettings` subscribed to `TextScaleFactorChanged`. The event fires on a worker thread; the waker installed by the host wakes the event loop, and it rereads at the next `about_to_wait`. The event is sent only when the value changes.
 - macOS: there is no system-level text size (Dynamic Type is iOS only). Returns `None`, treated as `1.0`. No events are sent.

@@ -4,16 +4,20 @@
 //! Queries use a bounded 500 ms D-Bus timeout so desktops without XDG Desktop
 //! Portal fall back cleanly to `None`. Once initialized, a single background
 //! daemon listens for `SettingChanged` signals, updates the cached booleans,
-//! notifies `motion_preference` / `contrast_preference`, and invokes the
-//! registered accessibility preference waker.
+//! and marks the setting changed, which wakes the host.
+//!
+//! [`dbus_timeout`] is the bounded D-Bus wait the crate's other Linux
+//! services share.
 
+use std::sync::Once;
 use std::sync::atomic::{AtomicU8, Ordering};
-use std::sync::{Mutex, Once};
 use std::time::Duration;
 
 use futures_lite::future;
 use futures_lite::stream::StreamExt;
 use zbus::zvariant::OwnedValue;
+
+use super::SystemSetting;
 
 const PORTAL_TIMEOUT: Duration = Duration::from_millis(500);
 const PORTAL_SERVICE: &str = "org.freedesktop.portal.Desktop";
@@ -27,22 +31,17 @@ const KEY_HIGH_CONTRAST: &str = "high-contrast";
 static REDUCED_MOTION_CACHE: AtomicU8 = AtomicU8::new(0);
 static HIGH_CONTRAST_CACHE: AtomicU8 = AtomicU8::new(0);
 
-type Waker = Box<dyn Fn() + Send + Sync>;
-static WAKER: Mutex<Option<Waker>> = Mutex::new(None);
-
-pub(crate) fn set_waker(waker: impl Fn() + Send + Sync + 'static) {
-    if let Ok(mut slot) = WAKER.lock() {
-        *slot = Some(Box::new(waker));
-    }
+/// Probe the portal and start the listener once.
+pub(super) fn observe() {
     ensure_started();
 }
 
-pub(crate) fn reduced_motion() -> Option<bool> {
+pub(super) fn reduced_motion() -> Option<bool> {
     ensure_started();
     decode_cache(REDUCED_MOTION_CACHE.load(Ordering::Acquire))
 }
 
-pub(crate) fn high_contrast() -> Option<bool> {
+pub(super) fn high_contrast() -> Option<bool> {
     ensure_started();
     decode_cache(HIGH_CONTRAST_CACHE.load(Ordering::Acquire))
 }
@@ -76,14 +75,6 @@ fn ensure_started() {
             .name("nana-portal-settings".into())
             .spawn(listen_for_setting_changes);
     });
-}
-
-fn notify_waker() {
-    if let Ok(slot) = WAKER.lock()
-        && let Some(wake) = slot.as_ref()
-    {
-        wake();
-    }
 }
 
 pub(crate) async fn dbus_timeout<T>(
@@ -223,14 +214,12 @@ fn listen_for_setting_changes() {
             match key.as_str() {
                 KEY_REDUCED_MOTION => {
                     if REDUCED_MOTION_CACHE.swap(encoded, Ordering::AcqRel) != encoded {
-                        crate::motion_preference::mark_changed();
-                        notify_waker();
+                        super::mark_and_wake(SystemSetting::ReducedMotion);
                     }
                 }
                 KEY_HIGH_CONTRAST => {
                     if HIGH_CONTRAST_CACHE.swap(encoded, Ordering::AcqRel) != encoded {
-                        crate::contrast_preference::mark_changed();
-                        notify_waker();
+                        super::mark_and_wake(SystemSetting::HighContrast);
                     }
                 }
                 _ => {}

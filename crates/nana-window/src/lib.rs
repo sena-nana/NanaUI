@@ -17,11 +17,8 @@ mod color_sampler;
 mod color_sampler_linux;
 #[cfg(target_os = "windows")]
 mod color_sampler_windows;
-mod contrast_preference;
 #[cfg(target_os = "windows")]
 mod dcomp;
-#[cfg(target_os = "macos")]
-mod display_options;
 mod display_topology;
 mod file_dialog;
 mod ime;
@@ -31,18 +28,14 @@ mod live_frame;
 mod login_item;
 mod material;
 mod menu;
-mod motion_preference;
 mod notification;
 mod pen;
 mod platform;
-#[cfg(target_os = "linux")]
-mod portal_settings_linux;
 mod reveal;
 pub mod shadow;
 mod size_move;
 mod splash;
-mod text_scale_preference;
-mod transparency_preference;
+mod system_settings;
 mod tray;
 mod underlay;
 mod web_error;
@@ -86,9 +79,6 @@ pub use color_sampler::{
     ColorSamplerError, ColorSamplerHandle, ColorSamplerResult, ColorSamplerSupport,
     color_sampler_support, pick_screen_color,
 };
-pub use contrast_preference::{
-    force_high_contrast, system_high_contrast, take_high_contrast_change,
-};
 pub use display_topology::{
     has_native_display_topology_observer, set_display_topology_waker, take_display_topology_change,
 };
@@ -111,9 +101,6 @@ pub use menu::{
     Menu, MenuBar, MenuBarSupport, MenuEntry, MenuShortcut, install_application_menu_bar,
     install_menu_bar, installed_menu_bar, menu_bar_support, take_menu_activations,
 };
-pub use motion_preference::{
-    set_accessibility_preference_waker, system_reduced_motion, take_reduced_motion_change,
-};
 pub use notification::{
     NotificationAction, NotificationBackendKind, NotificationCapability, NotificationDismissReason,
     NotificationError, NotificationEvent, NotificationHost, NotificationOutcome,
@@ -130,8 +117,7 @@ pub use splash::{
     SplashPackageError, SplashRenderer, SplashSkip, SplashSpec, SplashStaticReason, SplashWork,
     validate_logo,
 };
-pub use text_scale_preference::{set_text_scale_waker, system_text_scale, take_text_scale_change};
-pub use transparency_preference::{system_reduced_transparency, take_reduced_transparency_change};
+pub use system_settings::{SystemSetting, SystemSettingChanges, SystemSettings};
 pub use tray::{
     Tray, TrayAttention, TrayOutcome, TraySupport, install_tray, install_tray_with_outcome,
     installed_tray, remove_tray, set_tray_attention, tray_support,

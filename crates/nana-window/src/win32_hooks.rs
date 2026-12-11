@@ -391,8 +391,7 @@ unsafe extern "system" fn window_hooks_proc(
 
     // Post-forward hooks.
     if message == WM_SETTINGCHANGE && hooks.observe_settings.get() {
-        crate::motion_preference::observe_setting_change(wparam);
-        crate::contrast_preference::observe_setting_change(wparam);
+        crate::system_settings::observe_setting_change(wparam);
     }
 
     let size_move = hooks.size_move.borrow().clone();

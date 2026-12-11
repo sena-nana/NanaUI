@@ -502,6 +502,8 @@ fn build(&mut self, window: &mut ApplicationWindow, context: &RuntimeProgramCont
 
 ### 减少动态效果
 
+本节与其后三节（高对比、减少透明度、文字大小）共用一个平台接口 `nana_window::SystemSettings`：每种设置一个读取函数，`SystemSettings::observe(waker)` 安装平台监听与事件循环唤醒器，`SystemSettings::take_changes()` 返回自上次调用以来可能变化的设置集合（`SystemSettingChanges`，每个 `SystemSetting` 一位）。宿主在每次 `about_to_wait` 取走这个集合，重新读取被标记的设置，只为确实变了的值发送事件。
+
 `RuntimeProgramContext::reduced_motion()` 返回系统是否要求减少动态效果。窗口创建时读取。用户在运行中切换时。宿主向每扇窗口发送 `WindowEvent::ReducedMotionChanged { id, reduced }`。之后的回调上下文读到新值。应用据此选择过渡时长或关闭位移。NanaUI 不替应用改写已声明的动画。
 
 - Windows：读取「在 Windows 中显示动画」（`SPI_GETCLIENTAREAANIMATION`。关闭即减少动态效果）。宿主窗口子类收到 `WM_SETTINGCHANGE`（`SPI_SETCLIENTAREAANIMATION`）后在下一次 `about_to_wait` 重新读取。只在值变化时发送事件。不轮询。
@@ -515,18 +517,18 @@ fn build(&mut self, window: &mut ApplicationWindow, context: &RuntimeProgramCont
 - Windows：读取 `SPI_GETHIGHCONTRAST` 的 `HCF_HIGHCONTRASTON`。宿主窗口子类收到 `WM_SETTINGCHANGE`（`SPI_SETHIGHCONTRAST`）后在下一次 `about_to_wait` 重新读取。只在值变化时发送事件。这不是 DirectWrite 的文字 gamma。
 - macOS：读取「增强对比度」（`NSWorkspace.accessibilityDisplayShouldIncreaseContrast`）。变化走与减少动态效果同一个显示选项通知。只在值变化时发送事件。
 - Linux：通过 `org.freedesktop.portal.Settings` 查询并订阅 `org.freedesktop.appearance` 的 `high-contrast`（500 ms 超时保护，缺少 Portal 时退回 `None`，宿主视为 `false`）；`SettingChanged` 信号唤醒事件循环并在值变化时派发 `HighContrastChanged`。
-- 测试用 `nana_window::force_high_contrast(Some(true))` 强制该标志，`None` 回到平台读取。
+- 测试用 `nana_window::SystemSettings::force_high_contrast(Some(true))` 强制该标志，`None` 回到平台读取。
 
 ### 减少透明度
 
-`RuntimeProgramContext::reduced_transparency()` 返回系统是否要求减少透明度。窗口创建时读取。运行中切换时宿主向每扇窗口发送 `WindowEvent::ReducedTransparencyChanged { id, reduced }`。NanaUI 不替应用改材质：应用据此改用不透明表面（例如不申请 `MaterialEffect`）。`nana_window::system_reduced_transparency()` / `take_reduced_transparency_change()` 是宿主读取的平台接口。
+`RuntimeProgramContext::reduced_transparency()` 返回系统是否要求减少透明度。窗口创建时读取。运行中切换时宿主向每扇窗口发送 `WindowEvent::ReducedTransparencyChanged { id, reduced }`。NanaUI 不替应用改材质：应用据此改用不透明表面（例如不申请 `MaterialEffect`）。宿主读取的平台接口是 `nana_window::SystemSettings::reduced_transparency()`。
 
 - macOS：读取「减少透明度」（`NSWorkspace.accessibilityDisplayShouldReduceTransparency`）。变化走同一个显示选项通知。
 - Windows 与 Linux：不上报（Windows 的「透明效果」是个性化设置，不是这里的辅助功能偏好）。恒为 `false`。不发送事件。
 
 ### 系统文字大小
 
-`RuntimeProgramContext::text_scale()` 返回系统文字大小系数（`1.0` 为默认大小）。窗口创建时读取。运行中变化时宿主向每扇窗口发送 `WindowEvent::TextScaleChanged { id, scale }`。NanaUI 不自动套用它：提供「跟随系统」界面缩放的应用读它，再交给 `WindowHandle::set_content_zoom`（[整窗缩放](#整窗缩放)）或自己的文字样式。平台接口是 `nana_window::system_text_scale()` / `take_text_scale_change()` / `set_text_scale_waker(..)`。
+`RuntimeProgramContext::text_scale()` 返回系统文字大小系数（`1.0` 为默认大小）。窗口创建时读取。运行中变化时宿主向每扇窗口发送 `WindowEvent::TextScaleChanged { id, scale }`。NanaUI 不自动套用它：提供「跟随系统」界面缩放的应用读它，再交给 `WindowHandle::set_content_zoom`（[整窗缩放](#整窗缩放)）或自己的文字样式。平台接口是 `nana_window::SystemSettings::text_scale()`。
 
 - Windows：读取「文本大小」（`UISettings.TextScaleFactor`，1.0–2.25）。进程内持有一个订阅了 `TextScaleFactorChanged` 的 `UISettings`。该事件在工作线程触发，宿主装好的唤醒器把事件循环叫醒，在下一次 `about_to_wait` 重新读取。只在值变化时发送事件。
 - macOS：没有系统级文字大小（动态字体只在 iOS）。返回 `None`，按 `1.0` 处理。不发送事件。

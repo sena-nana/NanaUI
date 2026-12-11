@@ -606,23 +606,20 @@ pub(super) fn complete_startup<Program: RuntimeProgram>(
         nana_ui_runtime::view::set_task_wake(move || task_wake.wake());
     }
     let geometry = window_geometry(window.as_ref(), settings.system_caption);
-    let reduced_motion = nana_window::system_reduced_motion().unwrap_or(false);
-    let high_contrast = nana_window::system_high_contrast().unwrap_or(false);
-    let reduced_transparency = nana_window::system_reduced_transparency().unwrap_or(false);
+    let reduced_motion = nana_window::SystemSettings::reduced_motion().unwrap_or(false);
+    let high_contrast = nana_window::SystemSettings::high_contrast().unwrap_or(false);
+    let reduced_transparency =
+        nana_window::SystemSettings::reduced_transparency().unwrap_or(false);
     {
         let wake = Arc::clone(&host_work);
-        nana_window::set_text_scale_waker(move || wake.wake());
-    }
-    {
-        let wake = Arc::clone(&host_work);
-        nana_window::set_accessibility_preference_waker(move || wake.wake());
+        nana_window::SystemSettings::observe(move || wake.wake());
     }
     {
         let wake = Arc::clone(&host_work);
         nana_window::set_display_topology_waker(move || wake.wake());
     }
     let last_displays = display::display_infos(event_loop);
-    let text_scale = nana_window::system_text_scale();
+    let text_scale = nana_window::SystemSettings::text_scale();
     let notifications = nana_window::NotificationHost::new();
     {
         let wake = Arc::clone(&host_work);

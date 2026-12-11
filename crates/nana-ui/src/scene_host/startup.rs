@@ -563,7 +563,7 @@ impl<Message: Send + 'static> PendingStartup<Message> {
             &spec,
             &png,
             FallbackColor::rgba(red, green, blue, alpha),
-            nana_window::system_reduced_motion().unwrap_or(false),
+            nana_window::SystemSettings::reduced_motion().unwrap_or(false),
         );
         SplashStep::Done(splash, outcome)
     }

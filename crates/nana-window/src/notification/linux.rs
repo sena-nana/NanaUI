@@ -304,7 +304,7 @@ async fn with_timeout<T>(
     fut: impl std::future::Future<Output = T>,
     label: &str,
 ) -> Result<T, NotificationError> {
-    crate::portal_settings_linux::dbus_timeout(DBUS_TIMEOUT, fut)
+    crate::system_settings::linux::dbus_timeout(DBUS_TIMEOUT, fut)
         .await
         .ok_or_else(|| NotificationError::Unavailable(format!("{label} timed out")))
 }
