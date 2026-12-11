@@ -72,6 +72,8 @@ const PRESSURE_POOL: u32 = 20_000;
 const HEX_TWICE: &str = "0123456789abcdef0123456789abcdef";
 const PRESSURE_SIZES: [f32; 6] = [32.0, 44.0, 56.0, 72.0, 88.0, 104.0];
 
+/// Labels per translucent panel of [`Workload::RevealPanels`].
+const LABELS_PER_PANEL: usize = 8;
 /// The panel [`Workload::Reveal`] prints over.
 const REVEAL_PANEL: [f32; 4] = [0.16, 0.18, 0.24, 1.0];
 /// How far the presentation clock moves between [`Workload::Reveal`] frames.
@@ -160,6 +162,24 @@ enum Workload {
     /// still and only the motion clock moves, so this is the frame a
     /// typewriter effect costs at every present.
     Reveal,
+    /// [`Self::Reveal`] with one label typing and every other standing still:
+    /// a line printing itself inside a screen that is otherwise finished.
+    /// What a frame costs then is what the painter redraws around the one
+    /// label whose glyphs move.
+    RevealOne,
+    /// [`Self::RevealOne`] behind translucent panels, one for every
+    /// [`LABELS_PER_PANEL`] labels and all painted before any text: a line
+    /// typing over a backdrop that is expensive to paint and never changes.
+    /// Each panel is a group of its own, so this is the frame whose cost
+    /// depends most on how much of what stands still is painted again.
+    RevealPanels,
+    /// [`Self::RevealPanels`] with every label typing: text that is live
+    /// over most of the target, behind which the same panels stand still.
+    RevealPanelsAll,
+    /// [`Self::RevealPanelsAll`] with the panels after the ticker instead of
+    /// before it: the same frame once one line of text is painted before
+    /// what stands still.
+    RevealPanelsAllLate,
 }
 
 impl Workload {
@@ -182,11 +202,15 @@ impl Workload {
             Self::MultiWindow => "multi-window",
             Self::Zoom => "zoom",
             Self::Reveal => "reveal",
+            Self::RevealOne => "reveal-one",
+            Self::RevealPanels => "reveal-panels",
+            Self::RevealPanelsAll => "reveal-panels-all",
+            Self::RevealPanelsAllLate => "reveal-panels-all-late",
             Self::Reflow => "reflow",
         }
     }
 
-    const ALL: [Self; 18] = [
+    const ALL: [Self; 22] = [
         Self::Static,
         Self::StaticUnique,
         Self::Color,
@@ -204,6 +228,10 @@ impl Workload {
         Self::MultiWindow,
         Self::Zoom,
         Self::Reveal,
+        Self::RevealOne,
+        Self::RevealPanels,
+        Self::RevealPanelsAll,
+        Self::RevealPanelsAllLate,
         Self::Reflow,
     ];
 
@@ -214,6 +242,39 @@ impl Workload {
             Self::MutateRandomSettle => WARMUP_FRAMES + SETTLE_CHURN_FRAMES,
             _ => WARMUP_FRAMES,
         }
+    }
+
+    /// Whether glyphs type themselves out while the scene stands still.
+    fn reveals(self) -> bool {
+        matches!(
+            self,
+            Self::Reveal
+                | Self::RevealOne
+                | Self::RevealPanels
+                | Self::RevealPanelsAll
+                | Self::RevealPanelsAllLate
+        )
+    }
+
+    /// Whether translucent panels stand behind the labels.
+    fn panels(self) -> bool {
+        matches!(
+            self,
+            Self::RevealPanels | Self::RevealPanelsAll | Self::RevealPanelsAllLate
+        )
+    }
+
+    /// Whether those panels are painted before the first text.
+    fn panels_first(self) -> bool {
+        !matches!(self, Self::RevealPanelsAllLate)
+    }
+
+    /// Whether every label types, rather than the one in the middle.
+    fn reveals_all(self) -> bool {
+        matches!(
+            self,
+            Self::Reveal | Self::RevealPanelsAll | Self::RevealPanelsAllLate
+        )
     }
 
     /// Whether the workload is an animation, and therefore worth running at
@@ -229,6 +290,10 @@ impl Workload {
                 | Self::TableScrollX
                 | Self::Zoom
                 | Self::Reveal
+                | Self::RevealOne
+                | Self::RevealPanels
+                | Self::RevealPanelsAll
+                | Self::RevealPanelsAllLate
         )
     }
 }
@@ -512,6 +577,25 @@ fn run(
         build.insert(column, sheet, None);
         build.set_style(sheet, sheet_style(logical[0] as f32 + SHEET_OVERHANG));
     }
+    // The panels of `RevealPanels`, in the cells the first labels would
+    // take and, unless the workload wants them late, before the ticker, so
+    // that no text is painted before them.
+    let panels = if workload.panels() {
+        count / LABELS_PER_PANEL
+    } else {
+        0
+    };
+    for index in 0..panels {
+        let panel = StableNodeId::new(5_000_000 + 2 * index as u64).expect("panel");
+        let face = StableNodeId::new(5_000_001 + 2 * index as u64).expect("panel face");
+        build.create(panel, document_id, NodeKind::Element { tag: "div".into() });
+        build.insert(column, panel, workload.panels_first().then_some(ticker));
+        build.set_style(panel, backdrop_panel_style(LABEL, Some(0.8)));
+        build.create(face, document_id, NodeKind::Element { tag: "div".into() });
+        build.insert(panel, face, None);
+        build.set_style(face, backdrop_panel_style([LABEL[0] * 0.5, LABEL[1]], None));
+    }
+    let count = count - panels;
     let mut rows = Vec::with_capacity(count);
     for index in 0..count {
         let label = StableNodeId::new(4 + index as u64).expect("label");
@@ -531,12 +615,12 @@ fn run(
             },
         );
         build.set_style(label, label_style(cell));
-        if workload == Workload::Reveal {
+        if workload.reveals_all() || (workload.reveals() && index == count / 2) {
             build.set_glyph_presentation(label, Some(reveal_presentation()));
         }
         rows.push(label);
     }
-    if workload == Workload::Reveal {
+    if workload.reveals() {
         let mut style = column_style(None, None);
         Arc::make_mut(&mut style.layout).paint_colors.background =
             Some(nana_ui_core::PaintColor::srgb(REVEAL_PANEL));
@@ -580,6 +664,8 @@ fn run(
     let mut gpu = Vec::new();
     let mut encode = Vec::new();
     let mut draw_calls = 0usize;
+    let mut direct_frames = 0usize;
+    let mut partial_frames = 0usize;
     let mut warm = None;
     let mut warm_glyph = None;
     let mut warm_shape = None;
@@ -597,14 +683,14 @@ fn run(
             &rows,
             frame,
         );
-        if workload == Workload::Reveal {
+        if workload.reveals() {
             // What a host does before each present while glyphs are live.
             document.sync_presentation_clock(REVEAL_STEP * frame as u32);
         }
         let flush_started = std::time::Instant::now();
         document.flush(viewport, &mut shaper).expect("flush");
         let flush_elapsed = flush_started.elapsed();
-        if workload == Workload::Reveal {
+        if workload.reveals() {
             assert!(
                 document.scene().glyph_presentation_live(),
                 "every sampled reveal frame has glyphs still to show"
@@ -619,7 +705,7 @@ fn run(
         for (window, view) in std::iter::once(&target).chain(second.as_ref()).enumerate() {
             // One window paints the way a single-window host does, so these
             // cells stay comparable with every earlier report.
-            painter
+            let outcome = painter
                 .paint(
                     nana_ui::PaintRequest::new(
                         document.scene(),
@@ -630,6 +716,10 @@ fn run(
                     .maybe_target_id(second.is_some().then_some(RenderTargetId(window as u64))),
                 )
                 .expect("paint");
+            if frame >= warmup {
+                direct_frames += usize::from(outcome.used_direct_routing);
+                partial_frames += usize::from(outcome.used_partial_damage);
+            }
             let timings = painter.last_gpu_timings().expect("timed frame");
             frame_batch += timings.batch;
             frame_upload += timings.gpu_upload;
@@ -665,6 +755,16 @@ fn run(
     let mut counters = BTreeMap::new();
     // Every draw the painter recorded, the dest blit included.
     counters.insert("draw_calls".to_string(), draw_calls as f64 / per_frame);
+    // Paints straight onto the target, and paints that repainted only part of
+    // the dest it keeps: which way the painter took the frame.
+    counters.insert(
+        "direct_paints".to_string(),
+        direct_frames as f64 / per_frame,
+    );
+    counters.insert(
+        "partial_damage_paints".to_string(),
+        partial_frames as f64 / per_frame,
+    );
     let mut delta = |name: &str, after: u64, before: u64| {
         counters.insert(
             name.to_string(),
@@ -942,7 +1042,11 @@ fn mutate(
             queue.set_scroll_offset(column, ScrollOffset { x, y: 0.0 });
         }
         // The clock moves; see `run`.
-        Workload::Reveal => {}
+        Workload::Reveal
+        | Workload::RevealOne
+        | Workload::RevealPanels
+        | Workload::RevealPanelsAll
+        | Workload::RevealPanelsAllLate => {}
         Workload::Reflow => {
             let grown = if frame.is_multiple_of(2) { 0.5 } else { 0.0 };
             queue.set_style(ticker, label_style([LABEL[0], LABEL[1] + grown]));
@@ -1002,6 +1106,17 @@ fn label_style(cell: [f32; 2]) -> NodeStyle {
         }),
         ..NodeStyle::default()
     }
+}
+
+/// One panel of [`Workload::RevealPanels`], or the face inside it. A
+/// translucent box holding another is a group: its two fills blend once, as
+/// one layer.
+fn backdrop_panel_style(size: [f32; 2], opacity: Option<f32>) -> NodeStyle {
+    let mut style = label_style(size);
+    let layout = Arc::make_mut(&mut style.layout);
+    layout.opacity = opacity;
+    layout.paint_colors.background = Some(nana_ui_core::PaintColor::srgb([0.3, 0.5, 0.4, 1.0]));
+    style
 }
 
 /// The panel [`Workload::TransformPanel`] animates.
