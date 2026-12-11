@@ -721,7 +721,7 @@ mod part_publication {
         assert!(label.x + label.width <= hint.x);
         assert!(hint.x + hint.width <= handle.x);
         let generation = cx.world().layout_generation();
-        cx.update_component(select, |select, _| select.highlighted = Some(1))
+        cx.update_component(select, |select, _| select.menu.highlighted = Some(1))
             .unwrap();
         let work = product_frame(&mut cx, document, viewport, &mut shaper);
         assert_eq!(work.execution.measure_nodes, 0);

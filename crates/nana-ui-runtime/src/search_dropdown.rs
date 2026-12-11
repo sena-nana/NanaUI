@@ -9,8 +9,8 @@ use crate::select::{field_style_for_size, menu_option_label, select_option_at};
 use crate::view_components::project_common;
 use crate::{
     AccessibilityRole, AccessibilityState, AppContext, ComponentView, Entity, InteractionState,
-    MutationQueue, NodeKind, NodeStyle, SelectMenuScroll, SelectOptionData, SelectVisual,
-    StableNodeId, TextContent, TextInputState, UiWorld,
+    ListboxState, MutationQueue, NodeKind, NodeStyle, SelectOptionData, SelectVisual, StableNodeId,
+    TextContent, TextInputState, UiWorld,
 };
 
 #[derive(Debug, Clone, PartialEq)]
@@ -61,11 +61,9 @@ pub struct SearchDropdown {
     pub disabled: bool,
     pub loading: bool,
     pub invalid: bool,
-    pub opened: bool,
-    pub highlighted: Option<usize>,
-    /// How the open menu is scrolled. See [`SelectMenuScroll`]; a new query
-    /// starts it over.
-    pub menu_scroll: SelectMenuScroll,
+    /// Whether the menu is open, where its highlight is and how it is
+    /// scrolled. See [`ListboxState`].
+    pub menu: ListboxState,
     pub state: TextInputState,
     /// Visual mounting scope for the open dropdown menu (defaults to
     /// [`nana_ui_core::OverlayMount::NearestModal`]). The field itself
@@ -92,9 +90,7 @@ impl SearchDropdown {
             disabled: false,
             loading: false,
             invalid: false,
-            opened: false,
-            highlighted: None,
-            menu_scroll: SelectMenuScroll::default(),
+            menu: ListboxState::default(),
             state: TextInputState::new(""),
             overlay_mount: nana_ui_core::OverlayMount::NearestModal,
             style: field_style_for_size(ControlSize::Medium),
@@ -141,13 +137,8 @@ impl SearchDropdown {
     }
 
     pub fn opened(mut self, opened: bool) -> Self {
-        self.opened = opened;
-        if opened {
-            self.highlighted = self.first_visible();
-        } else {
-            self.highlighted = None;
-        }
-        self.menu_scroll = SelectMenuScroll::default();
+        let highlighted = self.first_visible();
+        self.menu.set_opened(opened, || highlighted);
         self
     }
 
@@ -176,7 +167,7 @@ impl SearchDropdown {
     }
 
     pub fn display_label(&self) -> (Arc<str>, bool) {
-        if self.opened && !self.inactive() {
+        if self.menu.opened && !self.inactive() {
             if self.query_text().is_empty() {
                 return (
                     self.placeholder.clone().unwrap_or_else(|| Arc::from("")),
@@ -214,25 +205,17 @@ impl SearchDropdown {
         if self.inactive() {
             return None;
         }
-        self.opened = !self.opened;
-        self.menu_scroll = SelectMenuScroll::default();
-        if self.opened {
-            self.highlighted = self.first_visible();
-            Some(SearchDropdownEvent::Opened)
+        let highlighted = self.first_visible();
+        self.menu.set_opened(!self.menu.opened, || highlighted);
+        Some(if self.menu.opened {
+            SearchDropdownEvent::Opened
         } else {
-            self.highlighted = None;
-            Some(SearchDropdownEvent::Closed)
-        }
+            SearchDropdownEvent::Closed
+        })
     }
 
     pub fn close(&mut self) -> Option<SearchDropdownEvent> {
-        if !self.opened {
-            return None;
-        }
-        self.opened = false;
-        self.highlighted = None;
-        self.menu_scroll = SelectMenuScroll::default();
-        Some(SearchDropdownEvent::Closed)
+        self.menu.close().then_some(SearchDropdownEvent::Closed)
     }
 
     pub fn set_query(&mut self, query: impl Into<String>) -> SearchDropdownEvent {
@@ -244,30 +227,22 @@ impl SearchDropdown {
 
     /// A new query lists other rows: highlight the first and show it.
     fn highlight_first_match(&mut self) {
-        self.highlighted = self.first_visible();
-        self.menu_scroll.offset = None;
+        self.menu.highlighted = self.first_visible();
+        self.menu.scroll.offset = None;
     }
 
     pub fn highlight_delta(&mut self, delta: i32) -> bool {
-        if self.inactive() || !self.opened {
+        if self.inactive() {
             return false;
         }
-        let query = self.query_text();
-        let next = crate::wrap_step::wrap_step(
-            self.options.len(),
-            self.highlighted,
-            crate::wrap_step::WrapStep::By(delta),
-            |index| option_matches(&self.options[index], query),
-        );
-        if next.is_none() || next == self.highlighted {
-            return false;
-        }
-        self.highlighted = next;
-        true
+        let (options, query) = (&self.options, self.state.value.as_str());
+        self.menu.step(options.len(), delta, |index| {
+            option_matches(&options[index], query)
+        })
     }
 
     pub fn commit_highlighted(&mut self) -> Option<SearchDropdownEvent> {
-        let index = self.highlighted?;
+        let index = self.menu.highlighted?;
         self.select_index(index)
     }
 
@@ -339,7 +314,7 @@ impl SearchDropdown {
     /// The highlighted option's row in the open menu, which lists only the
     /// options the query matches.
     pub(crate) fn highlighted_visible(&self) -> Option<usize> {
-        let highlighted = self.highlighted?;
+        let highlighted = self.menu.highlighted?;
         self.visible_indices()
             .into_iter()
             .position(|index| index == highlighted)
@@ -383,13 +358,9 @@ impl ComponentView for SearchDropdown {
         // The filter field's text state is the user's typing, not application
         // props: a refresh must not reset the caret mid-query.
         if next.inactive() {
-            next.opened = false;
-            next.highlighted = None;
-            next.menu_scroll = SelectMenuScroll::default();
+            next.menu.close();
         } else if self.value == next.value && self.options == next.options {
-            next.opened = self.opened;
-            next.highlighted = self.highlighted;
-            next.menu_scroll = self.menu_scroll;
+            next.menu.carry(&self.menu);
             next.state = self.state.clone();
         }
         *self = next;
@@ -419,13 +390,13 @@ impl ComponentView for SearchDropdown {
             image: None,
             placeholder,
             size: self.size,
-            opened: self.opened && !self.inactive(),
+            opened: self.menu.opened && !self.inactive(),
             invalid: self.invalid,
             loading: self.loading,
             options: self.option_data().into(),
             highlighted: self.highlighted_visible(),
-            menu_scroll: self.menu_scroll,
-            menu_room: crate::select::menu_room(self.opened && !self.inactive(), id, world),
+            menu_scroll: self.menu.scroll,
+            menu_room: crate::select::menu_room(self.menu.opened && !self.inactive(), id, world),
             checkable: false,
             fit_options: false,
             overlay_mount: self.overlay_mount,
@@ -435,7 +406,7 @@ impl ComponentView for SearchDropdown {
         }
         // While open the query input owns the node text; `SetTextInput`
         // rewrites it either way, so the label goes in after the input is gone.
-        if self.opened && !self.inactive() {
+        if self.menu.opened && !self.inactive() {
             if world
                 .text_input(id)
                 .is_none_or(|current| current != self.state)
@@ -471,7 +442,7 @@ impl ComponentView for SearchDropdown {
             recipe.field.background
         });
         style.apply_field_states(&recipe.field, self.invalid);
-        if !self.invalid && self.opened {
+        if !self.invalid && self.menu.opened {
             style.border = Some(recipe.open_border);
         }
         project_common(
@@ -490,8 +461,8 @@ impl ComponentView for SearchDropdown {
                 disabled: self.inactive(),
                 busy: self.loading,
                 invalid: self.invalid,
-                editable: self.opened && !self.inactive(),
-                selected: Some(self.opened && !self.inactive()),
+                editable: self.menu.opened && !self.inactive(),
+                selected: Some(self.menu.opened && !self.inactive()),
                 ..AccessibilityState::default()
             },
         );
@@ -505,7 +476,7 @@ pub(crate) fn activate_search_dropdown_at(
     x: f32,
     y: f32,
 ) -> Option<SearchDropdownEvent> {
-    if dropdown.opened {
+    if dropdown.menu.opened {
         if let Some(menu) = menu
             && let Some(visible) = select_option_at(menu, x, y)
         {
@@ -576,7 +547,7 @@ mod tests {
         assert_eq!(dropdown.visible_indices(), vec![1]);
         let event = dropdown.select_index(1).expect("select");
         assert_eq!(event, SearchDropdownEvent::Select(Arc::from("2")));
-        assert!(!dropdown.opened);
+        assert!(!dropdown.menu.opened);
         assert_eq!(dropdown.value.as_deref(), Some("2"));
     }
 

@@ -66,7 +66,7 @@ widget(
 
 ## 属性
 
-`SearchDropdown::new(value)` 的 `value` 是当前选中值，可以是 `None`。其它可配置字段有 `placeholder`、`size`、`disabled`、`loading`、`invalid`、`opened` 和 `highlighted`；查询通过 `.query(...)` 设置、由 `query_text()` 读取。
+`SearchDropdown::new(value)` 的 `value` 是当前选中值，可以是 `None`。其它可配置字段有 `placeholder`、`size`、`disabled`、`loading`、`invalid`，以及 `menu`（`ListboxState`）里的 `opened` 和 `highlighted`；查询通过 `.query(...)` 设置、由 `query_text()` 读取。
 
 | 属性 | 类型 | 说明 |
 | --- | --- | --- |
@@ -78,9 +78,9 @@ widget(
 | `disabled` | — | 字段。禁用时 `inactive`，`toggle_open` 不发事件，打开不会发出 `Opened` |
 | `loading` | — | 字段。加载时同样 `inactive`，`toggle_open` 不发事件 |
 | `invalid` | — | 字段 |
-| `opened` | — | 字段 |
-| `highlighted` | — | 字段。`set_query` 把高亮移到第一项；`close` 在开着时清掉高亮 |
-| `menu_scroll` | — | 字段。菜单的滚动位置；`set_query` 让菜单回到第一个匹配项。菜单的展开、滚动和滚动条见 [Select 的菜单](https://github.com/sena-nana/NanaUI/blob/main/docs/components/select.md#菜单) |
+| `menu.opened` | — | 字段 |
+| `menu.highlighted` | — | 字段。`set_query` 把高亮移到第一项；`close` 在开着时清掉高亮 |
+| `menu.scroll` | — | 字段。菜单的滚动位置；`set_query` 让菜单回到第一个匹配项。菜单的展开、滚动和滚动条见 [Select 的菜单](https://github.com/sena-nana/NanaUI/blob/main/docs/components/select.md#菜单) |
 
 ## 事件
 

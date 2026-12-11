@@ -52,9 +52,9 @@ widget(Dropdown::single(value))
 | `disabled` | 字段 | 禁用时 `toggle_open` 不发事件 |
 | `loading` | 字段 | 加载时 `toggle_open` 不发事件 |
 | `invalid` | 字段 | 校验态 |
-| `opened` | 字段 | 菜单是否打开 |
-| `highlighted` | 字段 | 当前高亮项 |
-| `menu_scroll` | 字段 | 菜单的滚动位置。菜单的展开、滚动和滚动条见 [Select 的菜单](https://github.com/sena-nana/NanaUI/blob/main/docs/components/select.md#菜单) |
+| `menu.opened` | 字段 | 菜单是否打开 |
+| `menu.highlighted` | 字段 | 当前高亮项 |
+| `menu.scroll` | 字段 | 菜单的滚动位置。`menu` 是与 Select、SearchDropdown 共用的 `ListboxState`。菜单的展开、滚动和滚动条见 [Select 的菜单](https://github.com/sena-nana/NanaUI/blob/main/docs/components/select.md#菜单) |
 | `bare_trigger` | 字段 | 静止时去掉填充和描边，用作工具条上的选择器；悬停和展开仍有底色，校验态仍描红边 |
 
 ## 事件

@@ -127,7 +127,7 @@ layout.min_width = Some(LengthSpec::Px(122.0));
 - 右侧有一条滚动条，尺寸和配色与 [ScrollView](https://github.com/sena-nana/NanaUI/blob/main/docs/components/scroll-view.md) 的一样，取自主题的 `ScrollbarMetrics` 和 `ScrollbarRecipe`。菜单开着、装不下时一直显示；主题的显示策略是 `Always` 时带常驻轨道，是 `Hidden` 时不画，滚轮和键盘照常。指针移到滚动条上时滑块变粗、换成悬停色；拖动滑块滚动选项；按在空轨道上时滑块先对准按下的位置，再接着拖；拖动被取消时回到按下前的位置。选项让出滚动条那一条，滑块不会压住文字和高亮。
 - 点到的就是画在指针下的那一项：只有在菜单里看得见的部分接受点击，滚动条那一条不算选项。页面滚过之后也一样。
 
-滚动位置和高亮一样是交互状态（`Select::menu_scroll`，类型 `SelectMenuScroll`）：菜单每次打开都重新开始；应用刷新时值和选项没变就保留。[Dropdown](https://github.com/sena-nana/NanaUI/blob/main/docs/components/dropdown.md) 和 [SearchDropdown](https://github.com/sena-nana/NanaUI/blob/main/docs/components/search-dropdown.md) 用的是同一个菜单，表现相同；SearchDropdown 的查询词变了时，回到第一个匹配项。
+滚动位置和高亮一样是交互状态（`Select::menu`，类型 `ListboxState`：`opened`、`highlighted` 和 `scroll` 三个字段，`scroll` 的类型是 `SelectMenuScroll`）：菜单每次打开都重新开始；应用刷新时值和选项没变就保留。[Dropdown](https://github.com/sena-nana/NanaUI/blob/main/docs/components/dropdown.md) 和 [SearchDropdown](https://github.com/sena-nana/NanaUI/blob/main/docs/components/search-dropdown.md) 用的是同一个菜单，表现相同；SearchDropdown 的查询词变了时，回到第一个匹配项。
 
 ## 读屏
 
@@ -151,7 +151,7 @@ layout.min_width = Some(LengthSpec::Px(122.0));
 
 菜单每打开一次、每收起一次，都各发一次 `SelectToggled { open }`。不管是怎么收起的都会发：点框、选中一项（包括再选一次已显示的那一项）、回车、Escape、点到别处、焦点离开（Tab 或应用改了焦点），或者应用刷新时删了选项、禁用了控件、置为加载中。写入的状态和原来一样时不发，比如对开着的菜单再要求打开一次，或者刷新时值和选项都没变。同一次操作里先发 `SelectChanged`，再发 `SelectToggled`。
 
-`open` 说的是菜单有没有显示出来：控件禁用或加载中时菜单不显示，算收起。应用直接把 `disabled` 或 `loading` 写回 `false` 而 `opened` 还是 `true` 时，菜单重新显示，也会发一次 `open: true`。
+`open` 说的是菜单有没有显示出来：控件禁用或加载中时菜单不显示，算收起。应用直接把 `disabled` 或 `loading` 写回 `false` 而 `menu.opened` 还是 `true` 时，菜单重新显示，也会发一次 `open: true`。
 
 焦点离开时菜单随之收起，和浏览器原生的 `<select>` 一样。
 

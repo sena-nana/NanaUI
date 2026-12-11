@@ -6,9 +6,9 @@ use crate::view_components::project_common;
 use crate::{
     AccessibilityRole, AccessibilityState, AppContext, ComponentElevation, ComponentImage,
     ComponentTextRegion, ComputedStyle, Entity, InteractionState, InteractionStyle, LayoutBox,
-    MutationQueue, NodeKind, NodeStyle, SelectMenuGeometry, SelectMenuScroll, SelectOptionData,
-    SemanticPaint, StableNodeId, TextContent, TextHorizontalAlignment, TextVerticalAlignment,
-    TextureSlotName, UiWorld,
+    ListboxState, MutationQueue, NodeKind, NodeStyle, SelectMenuGeometry, SelectMenuScroll,
+    SelectOptionData, SemanticPaint, StableNodeId, TextContent, TextHorizontalAlignment,
+    TextVerticalAlignment, TextureSlotName, UiWorld,
 };
 
 /// Width of the drop-down arrow at the end of the field.
@@ -123,10 +123,9 @@ pub struct Select {
     pub disabled: bool,
     pub loading: bool,
     pub invalid: bool,
-    pub opened: bool,
-    pub highlighted: Option<usize>,
-    /// How the open menu is scrolled. See [`SelectMenuScroll`].
-    pub menu_scroll: SelectMenuScroll,
+    /// Whether the menu is open, where its highlight is and how it is
+    /// scrolled. See [`ListboxState`].
+    pub menu: ListboxState,
     /// Size the field's content to its widest option and its arrow, as a
     /// native `<select>` sizes itself, rather than to the label it shows.
     /// See [`Self::fit_options`].
@@ -158,9 +157,7 @@ impl Select {
             disabled: false,
             loading: false,
             invalid: false,
-            opened: false,
-            highlighted: None,
-            menu_scroll: SelectMenuScroll::default(),
+            menu: ListboxState::default(),
             fit_options: false,
             overlay_mount: nana_ui_core::OverlayMount::NearestModal,
             style: field_style_for_size(ControlSize::Medium),
@@ -244,13 +241,8 @@ impl Select {
     }
 
     pub fn opened(mut self, opened: bool) -> Self {
-        self.opened = opened;
-        if opened {
-            self.highlighted = self.selected_index().or_else(|| self.first_enabled());
-        } else {
-            self.highlighted = None;
-        }
-        self.menu_scroll = SelectMenuScroll::default();
+        let highlighted = self.selected_index().or_else(|| self.first_enabled());
+        self.menu.set_opened(opened, || highlighted);
         self
     }
 
@@ -260,7 +252,7 @@ impl Select {
 
     /// Whether the menu is shown: open, and the field not disabled or loading.
     fn menu_open(&self) -> bool {
-        self.opened && !self.inactive()
+        self.menu.opened && !self.inactive()
     }
 
     pub fn selected_index(&self) -> Option<usize> {
@@ -296,41 +288,26 @@ impl Select {
         if self.inactive() {
             return false;
         }
-        self.opened = !self.opened;
-        if self.opened {
-            self.highlighted = self.selected_index().or_else(|| self.first_enabled());
-        } else {
-            self.highlighted = None;
-        }
-        self.menu_scroll = SelectMenuScroll::default();
+        let highlighted = self.selected_index().or_else(|| self.first_enabled());
+        self.menu.set_opened(!self.menu.opened, || highlighted);
         true
     }
 
     pub fn close(&mut self) {
-        self.opened = false;
-        self.highlighted = None;
-        self.menu_scroll = SelectMenuScroll::default();
+        self.menu.close();
     }
 
     pub fn highlight_delta(&mut self, delta: i32) -> bool {
-        if self.inactive() || !self.opened {
+        if self.inactive() {
             return false;
         }
-        let next = crate::wrap_step::wrap_step(
-            self.options.len(),
-            self.highlighted,
-            crate::wrap_step::WrapStep::By(delta),
-            |index| !self.options[index].disabled,
-        );
-        if next.is_none() || next == self.highlighted {
-            return false;
-        }
-        self.highlighted = next;
-        true
+        let options = &self.options;
+        self.menu
+            .step(options.len(), delta, |index| !options[index].disabled)
     }
 
     pub fn commit_highlighted(&mut self) -> Option<SelectChanged> {
-        let index = self.highlighted?;
+        let index = self.menu.highlighted?;
         self.select_index(index)
     }
 
@@ -366,7 +343,7 @@ impl Select {
             recipe.field.background
         });
         style.apply_field_states(&recipe.field, self.invalid);
-        if !self.invalid && self.opened {
+        if !self.invalid && self.menu.opened {
             style.border = Some(recipe.open_border);
         }
         if !self.invalid {
@@ -388,7 +365,7 @@ impl Select {
             }
             // The resting edge is the theme's hairline; an invalid open
             // trigger takes the width the installed recipe spent for it.
-            let invalid_open = self.invalid && self.opened;
+            let invalid_open = self.invalid && self.menu.opened;
             layout.border_width = Some(if invalid_open {
                 recipe.invalid_open_border_width
             } else {
@@ -423,7 +400,7 @@ impl crate::ComponentView for Select {
         activate_at: Some(crate::AppContext::activate_select_at),
         close_options: Some(|context, entity| {
             context.update_component(entity, |select, _| {
-                if !select.opened {
+                if !select.menu.opened {
                     return false;
                 }
                 select.close();
@@ -453,9 +430,7 @@ impl crate::ComponentView for Select {
         if next.inactive() {
             next.close();
         } else if self.value == next.value && self.options == next.options {
-            next.opened = self.opened;
-            next.highlighted = self.highlighted;
-            next.menu_scroll = self.menu_scroll;
+            next.menu.carry(&self.menu);
         }
         *self = next;
     }
@@ -512,8 +487,8 @@ impl crate::ComponentView for Select {
                     mark: crate::MenuItemMark::Radio(self.value.as_deref() == Some(&*option.value)),
                 })
                 .collect(),
-            highlighted: self.highlighted,
-            menu_scroll: self.menu_scroll,
+            highlighted: self.menu.highlighted,
+            menu_scroll: self.menu.scroll,
             menu_room: menu_room(self.menu_open(), id, world),
             checkable: false,
             fit_options: self.fit_options,
@@ -1988,8 +1963,8 @@ mod tests {
             &mut select,
             Select::new(Some("a")).options(options).invalid(true),
         );
-        assert!(select.opened);
-        assert_eq!(select.highlighted, Some(1));
+        assert!(select.menu.opened);
+        assert_eq!(select.menu.highlighted, Some(1));
         assert!(select.invalid);
     }
 
@@ -2001,16 +1976,16 @@ mod tests {
             &mut select,
             Select::new(Some("b")).options(options.clone()),
         );
-        assert!(!select.opened);
-        assert_eq!(select.highlighted, None);
+        assert!(!select.menu.opened);
+        assert_eq!(select.menu.highlighted, None);
         assert_eq!(select.value.as_deref(), Some("b"));
         select.toggle_open();
         crate::ComponentView::reconcile(
             &mut select,
             Select::new(Some("b")).options([options[1].clone()]),
         );
-        assert!(!select.opened);
-        assert_eq!(select.highlighted, None);
+        assert!(!select.menu.opened);
+        assert_eq!(select.menu.highlighted, None);
     }
 
     #[test]
@@ -2021,8 +1996,8 @@ mod tests {
                 .opened(true);
             let next = select.clone().disabled(!loading).loading(loading);
             crate::ComponentView::reconcile(&mut select, next);
-            assert!(!select.opened);
-            assert_eq!(select.highlighted, None);
+            assert!(!select.menu.opened);
+            assert_eq!(select.menu.highlighted, None);
         }
     }
 
@@ -2123,13 +2098,13 @@ mod tests {
     fn select_toggle_and_commit_skip_disabled_options() {
         let mut select = sample();
         assert!(select.toggle_open());
-        assert!(select.opened);
-        assert_eq!(select.highlighted, Some(0));
+        assert!(select.menu.opened);
+        assert_eq!(select.menu.highlighted, Some(0));
         assert!(select.highlight_delta(1));
-        assert_eq!(select.highlighted, Some(2));
+        assert_eq!(select.menu.highlighted, Some(2));
         let changed = select.commit_highlighted().expect("commit preview");
         assert_eq!(changed.value.as_ref(), "preview");
-        assert!(!select.opened);
+        assert!(!select.menu.opened);
         assert_eq!(select.value.as_deref(), Some("preview"));
         assert!(select.select_index(1).is_none());
     }
@@ -2668,7 +2643,8 @@ mod tests {
             assert!(context.toggle_select(select).unwrap());
             frame(context, shaper);
         };
-        let opened = |context: &AppContext| context.read(select, |select| select.opened).unwrap();
+        let opened =
+            |context: &AppContext| context.read(select, |select| select.menu.opened).unwrap();
 
         // The field opens and closes it; asking again for what it is sends
         // nothing.
@@ -2886,7 +2862,9 @@ mod tests {
             assert!(context.adjust_focused_select(document(), 1).unwrap());
             let row = step % 40;
             assert_eq!(
-                context.read(select, |select| select.highlighted).unwrap(),
+                context
+                    .read(select, |select| select.menu.highlighted)
+                    .unwrap(),
                 Some(row)
             );
             let menu = open_menu(&context, select);
@@ -2922,7 +2900,7 @@ mod tests {
         let mut select = Select::new(Some("v0"))
             .options(long_options(40))
             .opened(true);
-        select.menu_scroll.offset = Some(120.0);
+        select.menu.scroll.offset = Some(120.0);
         // A refresh of unrelated props keeps the interaction's scroll.
         crate::ComponentView::reconcile(
             &mut select,
@@ -2930,12 +2908,12 @@ mod tests {
                 .options(long_options(40))
                 .invalid(true),
         );
-        assert_eq!(select.menu_scroll.offset, Some(120.0));
+        assert_eq!(select.menu.scroll.offset, Some(120.0));
         // Closing forgets it, so the next opening shows the chosen option.
         select.close();
-        assert_eq!(select.menu_scroll, SelectMenuScroll::default());
+        assert_eq!(select.menu.scroll, SelectMenuScroll::default());
         assert!(select.toggle_open());
-        assert_eq!(select.menu_scroll, SelectMenuScroll::default());
+        assert_eq!(select.menu.scroll, SelectMenuScroll::default());
     }
 
     #[test]

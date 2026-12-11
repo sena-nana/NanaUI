@@ -52,9 +52,9 @@ The open menu works like [Select's screen reader support](select.md#screen-reade
 | `disabled` | field | While disabled, `toggle_open` emits no event |
 | `loading` | field | While loading, `toggle_open` emits no event |
 | `invalid` | field | Validation state |
-| `opened` | field | Whether the menu is open |
-| `highlighted` | field | Currently highlighted item |
-| `menu_scroll` | field | Menu scroll position. For menu expansion, scrolling, and the scrollbar, see [Select's menu](select.md#menu) |
+| `menu.opened` | field | Whether the menu is open |
+| `menu.highlighted` | field | Currently highlighted item |
+| `menu.scroll` | field | Menu scroll position. `menu` is the `ListboxState` shared with Select and SearchDropdown. For menu expansion, scrolling, and the scrollbar, see [Select's menu](select.md#menu) |
 | `bare_trigger` | field | Drops the fill and border at rest, for use as a picker on a toolbar; hover and the open state still get a background, and the validation state still draws a red border |
 
 ## Events

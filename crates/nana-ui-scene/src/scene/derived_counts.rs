@@ -514,8 +514,8 @@ mod tests {
                         SelectOption::new("b", "Beta"),
                     ];
                     if (r, c) == (3, 1) {
-                        select.opened = true;
-                        select.highlighted = Some(0);
+                        select.menu.opened = true;
+                        select.menu.highlighted = Some(0);
                     }
                     let select = cx.create_detached_component(document, select).unwrap();
                     cx.append_child(cell, select).unwrap();

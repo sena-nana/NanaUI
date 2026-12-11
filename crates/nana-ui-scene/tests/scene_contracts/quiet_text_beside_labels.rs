@@ -84,7 +84,7 @@ fn a_long_select_menu_keeps_every_row_and_its_hints() {
     // The 31st row's highlight once took the first row's label slot.
     document
         .context_mut()
-        .update_component(select, |select, _| select.highlighted = Some(30))
+        .update_component(select, |select, _| select.menu.highlighted = Some(30))
         .unwrap();
     flush(&mut document);
     let texts = texts(&document, select.stable_id());

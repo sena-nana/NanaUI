@@ -66,7 +66,7 @@ The open menu is a list box under the field, like [Select's screen reader suppor
 
 ## Properties
 
-The `value` of `SearchDropdown::new(value)` is the currently selected value and can be `None`. Other configurable fields are `placeholder`, `size`, `disabled`, `loading`, `invalid`, `opened`, and `highlighted`; the query is set with `.query(...)` and read with `query_text()`.
+The `value` of `SearchDropdown::new(value)` is the currently selected value and can be `None`. Other configurable fields are `placeholder`, `size`, `disabled`, `loading`, `invalid`, and `opened` and `highlighted` inside `menu` (a `ListboxState`); the query is set with `.query(...)` and read with `query_text()`.
 
 | Property | Type | Description |
 | --- | --- | --- |
@@ -78,9 +78,9 @@ The `value` of `SearchDropdown::new(value)` is the currently selected value and 
 | `disabled` | — | Field. While disabled it is `inactive`, `toggle_open` emits no event, and opening does not emit `Opened` |
 | `loading` | — | Field. While loading it is likewise `inactive` and `toggle_open` emits no event |
 | `invalid` | — | Field |
-| `opened` | — | Field |
-| `highlighted` | — | Field. `set_query` moves the highlight to the first item; `close` clears the highlight when open |
-| `menu_scroll` | — | Field. The menu's scroll position; `set_query` returns the menu to the first match. For menu placement, scrolling, and scrollbar, see [Select's menu](https://github.com/sena-nana/NanaUI/blob/main/docs/components/select.md#菜单) |
+| `menu.opened` | — | Field |
+| `menu.highlighted` | — | Field. `set_query` moves the highlight to the first item; `close` clears the highlight when open |
+| `menu.scroll` | — | Field. The menu's scroll position; `set_query` returns the menu to the first match. For menu placement, scrolling, and scrollbar, see [Select's menu](https://github.com/sena-nana/NanaUI/blob/main/docs/components/select.md#菜单) |
 
 ## Events
 

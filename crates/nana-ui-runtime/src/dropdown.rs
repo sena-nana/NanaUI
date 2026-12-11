@@ -8,8 +8,8 @@ use crate::select::{menu_option_label, select_option_at};
 use crate::view_components::project_common;
 use crate::{
     AccessibilityRole, AccessibilityState, AppContext, ComponentView, Entity, InteractionState,
-    MutationQueue, NodeKind, NodeStyle, SelectMenuScroll, SelectOptionData, SelectVisual,
-    StableNodeId, TextContent, UiWorld,
+    ListboxState, MutationQueue, NodeKind, NodeStyle, SelectMenuScroll, SelectOptionData,
+    SelectVisual, StableNodeId, TextContent, UiWorld,
 };
 
 /// Option identity stays application-owned. Disabled options remain visible.
@@ -83,10 +83,9 @@ pub struct Dropdown {
     pub disabled: bool,
     pub loading: bool,
     pub invalid: bool,
-    pub opened: bool,
-    pub highlighted: Option<usize>,
-    /// How the open menu is scrolled. See [`SelectMenuScroll`].
-    pub menu_scroll: SelectMenuScroll,
+    /// Whether the menu is open, where its highlight is and how it is
+    /// scrolled. See [`ListboxState`].
+    pub menu: ListboxState,
     /// Resting field has no fill and no border, like a toolbar picker. Hover
     /// and the open state still wash it so the hit target stays visible.
     pub bare_trigger: bool,
@@ -130,9 +129,7 @@ impl Dropdown {
             disabled: false,
             loading: false,
             invalid: false,
-            opened: false,
-            highlighted: None,
-            menu_scroll: SelectMenuScroll::default(),
+            menu: ListboxState::default(),
             bare_trigger: false,
             fit_options: false,
             overlay_mount: nana_ui_core::OverlayMount::NearestModal,
@@ -210,13 +207,13 @@ impl Dropdown {
     }
 
     pub fn opened(mut self, opened: bool) -> Self {
-        self.opened = opened;
+        self.menu.opened = opened;
         if opened {
-            self.highlighted = self.selected_index().or_else(|| self.first_enabled());
+            self.menu.highlighted = self.selected_index().or_else(|| self.first_enabled());
         } else {
-            self.highlighted = None;
+            self.menu.highlighted = None;
         }
-        self.menu_scroll = SelectMenuScroll::default();
+        self.menu.scroll = SelectMenuScroll::default();
         self
     }
 
@@ -271,46 +268,30 @@ impl Dropdown {
         if self.inactive() {
             return None;
         }
-        self.opened = !self.opened;
-        self.menu_scroll = SelectMenuScroll::default();
-        if self.opened {
-            self.highlighted = self.selected_index().or_else(|| self.first_enabled());
-            Some(DropdownEvent::Opened)
+        let highlighted = self.selected_index().or_else(|| self.first_enabled());
+        self.menu.set_opened(!self.menu.opened, || highlighted);
+        Some(if self.menu.opened {
+            DropdownEvent::Opened
         } else {
-            self.highlighted = None;
-            Some(DropdownEvent::Closed)
-        }
+            DropdownEvent::Closed
+        })
     }
 
     pub fn close(&mut self) -> Option<DropdownEvent<Arc<str>>> {
-        if !self.opened {
-            return None;
-        }
-        self.opened = false;
-        self.highlighted = None;
-        self.menu_scroll = SelectMenuScroll::default();
-        Some(DropdownEvent::Closed)
+        self.menu.close().then_some(DropdownEvent::Closed)
     }
 
     pub fn highlight_delta(&mut self, delta: i32) -> bool {
-        if self.inactive() || !self.opened {
+        if self.inactive() {
             return false;
         }
-        let next = crate::wrap_step::wrap_step(
-            self.options.len(),
-            self.highlighted,
-            crate::wrap_step::WrapStep::By(delta),
-            |index| !self.options[index].disabled,
-        );
-        if next.is_none() || next == self.highlighted {
-            return false;
-        }
-        self.highlighted = next;
-        true
+        let options = &self.options;
+        self.menu
+            .step(options.len(), delta, |index| !options[index].disabled)
     }
 
     pub fn commit_highlighted(&mut self) -> Option<DropdownEvent<Arc<str>>> {
-        let index = self.highlighted?;
+        let index = self.menu.highlighted?;
         self.select_index(index)
     }
 
@@ -388,7 +369,7 @@ impl Dropdown {
             recipe.field.background
         });
         style.apply_field_states(&recipe.field, self.invalid);
-        if !self.invalid && self.opened {
+        if !self.invalid && self.menu.opened {
             style.border = Some(recipe.open_border);
         }
         let has_explicit_height = style.layout.height.is_some();
@@ -399,7 +380,7 @@ impl Dropdown {
             }
             // As `Select`: the resting edge is the theme's hairline, an
             // invalid open field the recipe's width.
-            let invalid_open = self.invalid && self.opened;
+            let invalid_open = self.invalid && self.menu.opened;
             layout.border_width = Some(if invalid_open {
                 recipe.invalid_open_border_width
             } else {
@@ -415,7 +396,7 @@ impl Dropdown {
             style.control_height = Some(nana_ui_core::ControlHeight::Exact(self.size));
         }
         if self.bare_trigger {
-            style = bare_field_style(style, self.opened, self.invalid, recipe);
+            style = bare_field_style(style, self.menu.opened, self.invalid, recipe);
         }
         style
     }
@@ -480,13 +461,9 @@ impl ComponentView for Dropdown {
         // keyboard highlight and its scroll belong to the interaction in
         // flight, and survive a refresh that did not touch those props.
         if next.inactive() {
-            next.opened = false;
-            next.highlighted = None;
-            next.menu_scroll = SelectMenuScroll::default();
+            next.menu.close();
         } else if self.selection == next.selection && self.options == next.options {
-            next.opened = self.opened;
-            next.highlighted = self.highlighted;
-            next.menu_scroll = self.menu_scroll;
+            next.menu.carry(&self.menu);
         }
         *self = next;
     }
@@ -514,13 +491,13 @@ impl ComponentView for Dropdown {
             image: None,
             placeholder,
             size: self.size,
-            opened: self.opened && !self.inactive(),
+            opened: self.menu.opened && !self.inactive(),
             invalid: self.invalid,
             loading: self.loading,
             options: self.option_data().into(),
-            highlighted: self.highlighted,
-            menu_scroll: self.menu_scroll,
-            menu_room: crate::select::menu_room(self.opened && !self.inactive(), id, world),
+            highlighted: self.menu.highlighted,
+            menu_scroll: self.menu.scroll,
+            menu_room: crate::select::menu_room(self.menu.opened && !self.inactive(), id, world),
             checkable: matches!(self.selection, DropdownSelection::Multiple(_)),
             fit_options: self.fit_options,
             overlay_mount: self.overlay_mount,
@@ -561,7 +538,7 @@ impl ComponentView for Dropdown {
                 disabled: self.inactive(),
                 busy: self.loading,
                 invalid: self.invalid,
-                selected: Some(self.opened && !self.inactive()),
+                selected: Some(self.menu.opened && !self.inactive()),
                 ..AccessibilityState::default()
             },
         );
@@ -575,7 +552,7 @@ pub(crate) fn activate_dropdown_at(
     x: f32,
     y: f32,
 ) -> Option<DropdownEvent<Arc<str>>> {
-    if dropdown.opened {
+    if dropdown.menu.opened {
         if let Some(menu) = menu
             && let Some(index) = select_option_at(menu, x, y)
         {
@@ -632,7 +609,7 @@ mod tests {
         let mut dropdown = Dropdown::single(Some("a"))
             .options(options.clone())
             .opened(true);
-        dropdown.highlighted = Some(1);
+        dropdown.menu.highlighted = Some(1);
 
         // The shape an application refresh takes: rebuild from state.
         crate::ComponentView::reconcile(
@@ -642,18 +619,18 @@ mod tests {
                 .invalid(true),
         );
         assert!(
-            dropdown.opened,
+            dropdown.menu.opened,
             "an unrelated prop change keeps the menu open"
         );
-        assert_eq!(dropdown.highlighted, Some(1));
+        assert_eq!(dropdown.menu.highlighted, Some(1));
 
         // A real selection change does replace the interaction.
         crate::ComponentView::reconcile(
             &mut dropdown,
             Dropdown::single(Some("b")).options(options),
         );
-        assert!(!dropdown.opened);
-        assert_eq!(dropdown.highlighted, None);
+        assert!(!dropdown.menu.opened);
+        assert_eq!(dropdown.menu.highlighted, None);
     }
 
     use super::*;
@@ -751,11 +728,11 @@ mod tests {
     #[test]
     fn toggle_does_not_close_a_multiple_menu_and_skips_disabled() {
         let mut dropdown = sample().opened(true);
-        assert!(dropdown.opened);
+        assert!(dropdown.menu.opened);
         assert!(dropdown.select_index(1).is_none());
         let event = dropdown.select_index(0).expect("toggle 关闭");
         assert_eq!(event, DropdownEvent::Toggle(Arc::from("0")));
-        assert!(dropdown.opened);
+        assert!(dropdown.menu.opened);
         match &dropdown.selection {
             DropdownSelection::Multiple(values) => {
                 assert_eq!(values.as_slice(), [Arc::<str>::from("100")]);
@@ -774,7 +751,7 @@ mod tests {
             .opened(true);
         let event = dropdown.select_index(1).expect("select");
         assert_eq!(event, DropdownEvent::Select(Arc::from("preview")));
-        assert!(!dropdown.opened);
+        assert!(!dropdown.menu.opened);
     }
 
     #[test]

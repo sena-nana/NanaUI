@@ -399,9 +399,9 @@ impl crate::AppContext {
         while let Some(id) = stack.pop() {
             if open::<crate::ActionMenu>(self, id, |menu| menu.popover.open)
                 || open::<crate::Popover>(self, id, |popover| popover.open)
-                || open::<crate::Select>(self, id, |select| select.opened)
-                || open::<crate::Dropdown>(self, id, |dropdown| dropdown.opened)
-                || open::<crate::SearchDropdown>(self, id, |dropdown| dropdown.opened)
+                || open::<crate::Select>(self, id, |select| select.menu.opened)
+                || open::<crate::Dropdown>(self, id, |dropdown| dropdown.menu.opened)
+                || open::<crate::SearchDropdown>(self, id, |dropdown| dropdown.menu.opened)
                 || open::<crate::ColorField>(self, id, |field| field.opened || field.sampling)
             {
                 return true;
@@ -1370,20 +1370,20 @@ mod tests {
         cx.append_child(root, color).unwrap();
         let locked = |cx: &AppContext| cx.overlay_locks(document, root.stable_id()).menu_open;
         assert!(!locked(&cx));
-        cx.update_component(select, |view, _| view.opened = true)
+        cx.update_component(select, |view, _| view.menu.opened = true)
             .unwrap();
         assert!(locked(&cx));
-        cx.update_component(select, |view, _| view.opened = false)
+        cx.update_component(select, |view, _| view.menu.opened = false)
             .unwrap();
-        cx.update_component(dropdown, |view, _| view.opened = true)
-            .unwrap();
-        assert!(locked(&cx));
-        cx.update_component(dropdown, |view, _| view.opened = false)
-            .unwrap();
-        cx.update_component(search, |view, _| view.opened = true)
+        cx.update_component(dropdown, |view, _| view.menu.opened = true)
             .unwrap();
         assert!(locked(&cx));
-        cx.update_component(search, |view, _| view.opened = false)
+        cx.update_component(dropdown, |view, _| view.menu.opened = false)
+            .unwrap();
+        cx.update_component(search, |view, _| view.menu.opened = true)
+            .unwrap();
+        assert!(locked(&cx));
+        cx.update_component(search, |view, _| view.menu.opened = false)
             .unwrap();
         cx.update_component(color, |view, _| view.opened = true)
             .unwrap();

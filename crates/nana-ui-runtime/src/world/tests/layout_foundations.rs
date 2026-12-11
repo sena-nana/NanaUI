@@ -1584,7 +1584,7 @@ mod containing_block {
         // still shown keeps its node.
         page.context
             .update_component(page.select, |select, _| {
-                select.menu_scroll.offset = Some(300.0)
+                select.menu.scroll.offset = Some(300.0)
             })
             .unwrap();
         page.frame(640.0, false);
@@ -1767,7 +1767,10 @@ mod containing_block {
             );
             assert_eq!(
                 page.context
-                    .read(page.select, |select| (select.value.clone(), select.opened))
+                    .read(page.select, |select| (
+                        select.value.clone(),
+                        select.menu.opened
+                    ))
                     .unwrap(),
                 (Some("v3".into()), false),
                 "{action}"

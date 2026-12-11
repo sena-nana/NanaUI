@@ -2689,10 +2689,10 @@ fn escape_closes_focused_field_options_without_committing() {
         })
         .unwrap();
     context
-        .update_component(select, |field, _| field.highlighted = Some(1))
+        .update_component(select, |field, _| field.menu.highlighted = Some(1))
         .unwrap();
     context
-        .update_component(dropdown, |field, _| field.highlighted = Some(1))
+        .update_component(dropdown, |field, _| field.menu.highlighted = Some(1))
         .unwrap();
     let selection = context
         .read(dropdown, |field| field.selection.clone())
@@ -2724,20 +2724,23 @@ fn escape_closes_focused_field_options_without_committing() {
     }
     assert_eq!(
         context
-            .read(select, |field| (field.opened, field.value.clone()))
+            .read(select, |field| (field.menu.opened, field.value.clone()))
             .unwrap(),
         (false, Some(Arc::from("a")))
     );
     assert_eq!(
         context
-            .read(dropdown, |field| (field.opened, field.selection.clone()))
+            .read(dropdown, |field| (
+                field.menu.opened,
+                field.selection.clone()
+            ))
             .unwrap(),
         (false, selection)
     );
     assert_eq!(
         context
             .read(search, |field| (
-                field.opened,
+                field.menu.opened,
                 field.value.clone(),
                 field.query_text().to_owned(),
                 field.state.clone()
@@ -3496,12 +3499,16 @@ fn a_composing_search_dropdown_keeps_its_list_navigation() {
     context
         .set_ime_preedit(document, "に".into(), None)
         .unwrap();
-    let before = context.read(search, |field| field.highlighted).unwrap();
+    let before = context
+        .read(search, |field| field.menu.highlighted)
+        .unwrap();
     TestInput::default()
         .dispatch(&mut context, document, &plain_key("ArrowDown"))
         .unwrap();
     assert_ne!(
-        context.read(search, |field| field.highlighted).unwrap(),
+        context
+            .read(search, |field| field.menu.highlighted)
+            .unwrap(),
         before,
         "a composite surface is not a plain editor: its list still moves"
     );

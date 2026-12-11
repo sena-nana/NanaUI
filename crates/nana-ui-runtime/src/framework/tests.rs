@@ -5271,9 +5271,9 @@ fn accessibility_combo_actions_open_and_close_a_select() {
             .unwrap()
     };
     assert!(act(&mut context, AccessibilityAction::Expand));
-    assert!(context.read(select, |select| select.opened).unwrap());
+    assert!(context.read(select, |select| select.menu.opened).unwrap());
     assert!(act(&mut context, AccessibilityAction::Collapse));
-    assert!(!context.read(select, |select| select.opened).unwrap());
+    assert!(!context.read(select, |select| select.menu.opened).unwrap());
 }
 
 #[test]
@@ -8555,7 +8555,7 @@ fn component_default_edges_and_gaps_follow_the_installed_theme() {
         .stable_id();
     // An invalid open trigger keeps the width its recipe spent for it.
     let mut open = crate::Select::new(None::<&str>).invalid(true);
-    open.opened = true;
+    open.menu.opened = true;
     let open = context
         .create_component(document, open)
         .unwrap()
@@ -14494,7 +14494,7 @@ fn closing_a_search_dropdown_leaves_its_label_as_the_node_text() {
     assert_eq!(context.world().text(search.stable_id()), Some("Be"));
 
     context
-        .update_component(search, |search, _| search.opened = false)
+        .update_component(search, |search, _| search.menu.opened = false)
         .unwrap();
 
     assert_eq!(context.world().text(search.stable_id()), Some("Alpha"));

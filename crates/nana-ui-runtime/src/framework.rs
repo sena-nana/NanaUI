@@ -365,7 +365,7 @@ impl EditableText for SearchDropdown {
     type Change = SearchDropdownEvent;
 
     fn accepts_input(&self) -> bool {
-        self.opened && !self.inactive()
+        self.menu.opened && !self.inactive()
     }
 
     fn replace_selection(&mut self, text: &str) -> bool {
@@ -4271,11 +4271,11 @@ impl AppContext {
         if let Some(entity) = select {
             return self
                 .update_component(entity, |select, cx| {
-                    let opened = select.opened;
+                    let opened = select.menu.opened;
                     if let Some(changed) = select.select_index(row) {
                         cx.emit(changed);
                     }
-                    opened && !select.opened
+                    opened && !select.menu.opened
                 })
                 .map(Some);
         }

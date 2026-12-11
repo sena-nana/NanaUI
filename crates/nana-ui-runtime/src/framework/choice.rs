@@ -12,7 +12,7 @@ impl AppContext {
             return Ok(false);
         }
         self.update_component(entity, |select, _| {
-            if select.opened == opened {
+            if select.menu.opened == opened {
                 false
             } else if opened {
                 select.toggle_open()
@@ -32,7 +32,7 @@ impl AppContext {
             return Ok(false);
         }
         self.update_component(entity, |dropdown, cx| {
-            if dropdown.opened == opened {
+            if dropdown.menu.opened == opened {
                 return false;
             }
             if opened {
@@ -58,7 +58,7 @@ impl AppContext {
             return Ok(false);
         }
         self.update_component(entity, |dropdown, cx| {
-            if dropdown.opened == opened {
+            if dropdown.menu.opened == opened {
                 return false;
             }
             let event = if opened {
@@ -93,7 +93,7 @@ impl AppContext {
         }
         // The menu and the field are laid out under any scroll above them.
         let (x, y) = self.menu_point(entity.id, x, y);
-        let opened = self.read(entity, |select| select.opened)?;
+        let opened = self.read(entity, |select| select.menu.opened)?;
         if opened {
             if let Some(menu) = self.open_select_menu(entity.id)
                 && let Some(index) = crate::select::select_option_at(&menu, x, y)
@@ -104,7 +104,7 @@ impl AppContext {
                     if let Some(changed) = select.select_index(index) {
                         cx.emit(changed);
                     }
-                    !select.opened
+                    !select.menu.opened
                 });
             }
             let Some(field) = self.world.component_layout_box(entity.id) else {
@@ -143,15 +143,15 @@ impl AppContext {
         }
         let menu = self.open_select_menu(target);
         self.update_component(entity, |select, _| {
-            if !select.opened {
+            if !select.menu.opened {
                 return select.toggle_open();
             }
             let moved = select.highlight_delta(delta);
             if moved {
                 crate::select::reveal_menu_row(
-                    &mut select.menu_scroll,
+                    &mut select.menu.scroll,
                     menu.as_ref(),
-                    select.highlighted,
+                    select.menu.highlighted,
                 );
             }
             moved
@@ -180,7 +180,7 @@ impl AppContext {
         }
         let menu = self.open_select_menu(target);
         self.update_component(entity, |dropdown, cx| {
-            if !dropdown.opened {
+            if !dropdown.menu.opened {
                 return if let Some(event) = dropdown.toggle_open() {
                     cx.emit(event);
                     true
@@ -191,9 +191,9 @@ impl AppContext {
             let moved = dropdown.highlight_delta(delta);
             if moved {
                 crate::select::reveal_menu_row(
-                    &mut dropdown.menu_scroll,
+                    &mut dropdown.menu.scroll,
                     menu.as_ref(),
-                    dropdown.highlighted,
+                    dropdown.menu.highlighted,
                 );
             }
             moved
@@ -241,11 +241,11 @@ impl AppContext {
             return Ok(false);
         }
         self.update_component(Entity::<Select>::from_stable_id(target), |select, cx| {
-            let opened = select.opened;
+            let opened = select.menu.opened;
             if let Some(changed) = select.commit_highlighted() {
                 cx.emit(changed);
             }
-            opened && !select.opened
+            opened && !select.menu.opened
         })
     }
 
@@ -270,7 +270,7 @@ impl AppContext {
         if self.read(entity, SearchDropdown::inactive)? {
             return Ok(false);
         }
-        if self.read(entity, |dropdown| dropdown.opened)? {
+        if self.read(entity, |dropdown| dropdown.menu.opened)? {
             return Ok(false);
         }
         self.update_component(entity, |dropdown, cx| {
@@ -336,7 +336,7 @@ impl AppContext {
         }
         let menu = self.open_select_menu(target);
         self.update_component(entity, |dropdown, cx| {
-            if !dropdown.opened {
+            if !dropdown.menu.opened {
                 return if let Some(event) = dropdown.toggle_open() {
                     cx.emit(event);
                     true
@@ -347,7 +347,7 @@ impl AppContext {
             let moved = dropdown.highlight_delta(delta);
             if moved {
                 let row = dropdown.highlighted_visible();
-                crate::select::reveal_menu_row(&mut dropdown.menu_scroll, menu.as_ref(), row);
+                crate::select::reveal_menu_row(&mut dropdown.menu.scroll, menu.as_ref(), row);
             }
             moved
         })

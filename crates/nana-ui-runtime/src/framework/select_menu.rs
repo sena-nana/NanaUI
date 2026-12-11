@@ -6,8 +6,8 @@
 //! field's activation ([`AppContext::activate_select_at`] and its siblings).
 use super::*;
 use crate::{
-    Dropdown, NodePointer, NodePointerHooks, NodeWheel, SearchDropdown, Select, SelectMenuDrag,
-    SelectMenuGeometry, SelectMenuScroll,
+    Dropdown, ListboxState, NodePointer, NodePointerHooks, NodeWheel, SearchDropdown, Select,
+    SelectMenuDrag, SelectMenuGeometry, SelectMenuScroll,
 };
 
 type HandledResult = Result<bool, FrameworkError>;
@@ -36,71 +36,52 @@ pub(super) struct MenuWheelGlide {
 
 /// A field that opens a Select menu: the state these hooks drive.
 pub(crate) trait MenuField: ComponentView {
-    fn menu_open(&self) -> bool;
-    fn menu_scroll(&self) -> SelectMenuScroll;
-    fn menu_scroll_mut(&mut self) -> &mut SelectMenuScroll;
+    fn inactive(&self) -> bool;
+    fn menu(&self) -> &ListboxState;
+    fn menu_mut(&mut self) -> &mut ListboxState;
+    fn menu_open(&self) -> bool {
+        self.menu().opened && !MenuField::inactive(self)
+    }
+    fn menu_scroll(&self) -> SelectMenuScroll {
+        self.menu().scroll
+    }
+    fn menu_scroll_mut(&mut self) -> &mut SelectMenuScroll {
+        &mut self.menu_mut().scroll
+    }
     /// The menu row the highlight is on.
-    fn highlighted_row(&self) -> Option<usize>;
+    fn highlighted_row(&self) -> Option<usize> {
+        self.menu().highlighted
+    }
     /// Put the highlight on menu row `row`, an enabled one.
-    fn highlight_row(&mut self, row: usize);
+    fn highlight_row(&mut self, row: usize) {
+        self.menu_mut().highlighted = Some(row);
+    }
+}
+
+macro_rules! menu_field_state {
+    () => {
+        fn inactive(&self) -> bool {
+            Self::inactive(self)
+        }
+        fn menu(&self) -> &ListboxState {
+            &self.menu
+        }
+        fn menu_mut(&mut self) -> &mut ListboxState {
+            &mut self.menu
+        }
+    };
 }
 
 impl MenuField for Select {
-    fn menu_open(&self) -> bool {
-        self.opened && !self.inactive()
-    }
-
-    fn menu_scroll(&self) -> SelectMenuScroll {
-        self.menu_scroll
-    }
-
-    fn menu_scroll_mut(&mut self) -> &mut SelectMenuScroll {
-        &mut self.menu_scroll
-    }
-
-    fn highlighted_row(&self) -> Option<usize> {
-        self.highlighted
-    }
-
-    fn highlight_row(&mut self, row: usize) {
-        self.highlighted = Some(row);
-    }
+    menu_field_state!();
 }
 
 impl MenuField for Dropdown {
-    fn menu_open(&self) -> bool {
-        self.opened && !self.inactive()
-    }
-
-    fn menu_scroll(&self) -> SelectMenuScroll {
-        self.menu_scroll
-    }
-
-    fn menu_scroll_mut(&mut self) -> &mut SelectMenuScroll {
-        &mut self.menu_scroll
-    }
-
-    fn highlighted_row(&self) -> Option<usize> {
-        self.highlighted
-    }
-
-    fn highlight_row(&mut self, row: usize) {
-        self.highlighted = Some(row);
-    }
+    menu_field_state!();
 }
 
 impl MenuField for SearchDropdown {
-    fn menu_open(&self) -> bool {
-        self.opened && !self.inactive()
-    }
-
-    fn menu_scroll(&self) -> SelectMenuScroll {
-        self.menu_scroll
-    }
-
-    fn menu_scroll_mut(&mut self) -> &mut SelectMenuScroll {
-        &mut self.menu_scroll
-    }
+    menu_field_state!();
 
     fn highlighted_row(&self) -> Option<usize> {
         self.highlighted_visible()
@@ -109,7 +90,7 @@ impl MenuField for SearchDropdown {
     /// The menu lists only the options the query matches.
     fn highlight_row(&mut self, row: usize) {
         if let Some(index) = self.visible_indices().get(row) {
-            self.highlighted = Some(*index);
+            self.menu.highlighted = Some(*index);
         }
     }
 }

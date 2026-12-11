@@ -119,7 +119,7 @@ fn option_count_and_size_refresh_menu_hits_but_highlighting_does_not() {
     );
     doc.context_mut()
         .update_component(select, |control, _| {
-            control.highlighted = Some(2);
+            control.menu.highlighted = Some(2);
         })
         .unwrap();
     let work = doc.context_mut().take_system_work();
@@ -237,7 +237,7 @@ fn an_overflowing_menu_paints_only_the_rows_it_shows_inside_its_border() {
     // Scrolling repaints the menu; what the pointer hits is the same surface.
     doc.context_mut()
         .update_component(select, |select, _| {
-            select.menu_scroll.offset = Some(150.0);
+            select.menu.scroll.offset = Some(150.0);
         })
         .unwrap();
     let work = doc.context_mut().take_system_work();
@@ -246,7 +246,7 @@ fn an_overflowing_menu_paints_only_the_rows_it_shows_inside_its_border() {
     // Scrolled as one small edit, so the scene takes it as a delta.
     doc.context_mut()
         .update_component(select, |select, _| {
-            select.menu_scroll.offset = Some(300.0);
+            select.menu.scroll.offset = Some(300.0);
         })
         .unwrap();
     flush(&mut doc);

@@ -1004,7 +1004,7 @@ fn select_recipe_overrides_reach_select_dropdown_and_search_dropdown() {
     let mut scoped_dropdown = crate::Dropdown::multiple(["a"])
         .options([crate::DropdownOption::new("a", "Alpha")])
         .opened(true);
-    scoped_dropdown.highlighted = Some(0);
+    scoped_dropdown.menu.highlighted = Some(0);
     let scoped_dropdown = context.create_component(document, scoped_dropdown).unwrap();
     let scoped_search = context
         .create_component(

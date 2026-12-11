@@ -1454,6 +1454,76 @@ pub struct SelectMenuScroll {
     pub drag: Option<SelectMenuDrag>,
 }
 
+/// The interaction state of a field that opens a list of options: whether the
+/// list is open, which option the keyboard is on, and how the list is
+/// scrolled.
+///
+/// `Select`, `Dropdown` and `SearchDropdown` each hold one. It is the user's,
+/// not the application's: opening starts it over, closing clears it, and a
+/// props refresh that leaves the value and the options alone carries it
+/// across ([`ListboxState::carry`]).
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct ListboxState {
+    pub opened: bool,
+    /// The option the keyboard highlight is on, an index into the field's
+    /// options.
+    pub highlighted: Option<usize>,
+    /// How the open list is scrolled. See [`SelectMenuScroll`].
+    pub scroll: SelectMenuScroll,
+}
+
+impl ListboxState {
+    /// Open with the highlight on `highlighted`, scrolled to show it.
+    pub fn open(&mut self, highlighted: Option<usize>) {
+        *self = Self {
+            opened: true,
+            highlighted,
+            scroll: SelectMenuScroll::default(),
+        };
+    }
+
+    /// Close and forget the highlight and the scroll. Whether it was open.
+    pub fn close(&mut self) -> bool {
+        let was_open = self.opened;
+        *self = Self::default();
+        was_open
+    }
+
+    /// Open with `highlighted` when `opened`, closed otherwise.
+    pub fn set_opened(&mut self, opened: bool, highlighted: impl FnOnce() -> Option<usize>) {
+        if opened {
+            self.open(highlighted());
+        } else {
+            self.close();
+        }
+    }
+
+    /// Move the highlight `delta` options on among the `len` that
+    /// `selectable` admits, wrapping at the ends. Whether it moved; a closed
+    /// list has no highlight to move.
+    pub fn step(&mut self, len: usize, delta: i32, selectable: impl Fn(usize) -> bool) -> bool {
+        if !self.opened {
+            return false;
+        }
+        let next = crate::wrap_step::wrap_step(
+            len,
+            self.highlighted,
+            crate::wrap_step::WrapStep::By(delta),
+            selectable,
+        );
+        if next.is_none() || next == self.highlighted {
+            return false;
+        }
+        self.highlighted = next;
+        true
+    }
+
+    /// Take over the interaction `previous` was in the middle of.
+    pub fn carry(&mut self, previous: &Self) {
+        *self = *previous;
+    }
+}
+
 /// The box, in a select field's own layout coordinates, its open menu can be
 /// seen in: the window, cut by every clip above the field, through the
 /// scroll offsets between them. The menu opens down or up into it and is

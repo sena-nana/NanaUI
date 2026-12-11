@@ -267,7 +267,7 @@ fn the_keyboard_ends_a_glide() {
         .unwrap();
     context.advance_animations(start + Duration::from_millis(40));
     context
-        .update_component(select, |select, _| select.menu_scroll.offset = Some(10.0))
+        .update_component(select, |select, _| select.menu.scroll.offset = Some(10.0))
         .unwrap();
     context.advance_animations(start + Duration::from_secs(1));
     assert_eq!(menu_of(&context, id).scroll, 10.0);
@@ -342,7 +342,7 @@ fn dragging_the_thumb_scrolls_the_rows_without_choosing_one() {
         .unwrap();
     assert!(
         context
-            .read(select, |select| select.menu_scroll.hot)
+            .read(select, |select| select.menu.scroll.hot)
             .unwrap()
     );
     assert!(menu_of(&context, id).scrollbar.unwrap().thumb.width > resting);
@@ -376,7 +376,9 @@ fn dragging_the_thumb_scrolls_the_rows_without_choosing_one() {
     );
     assert!((menu_of(&context, id).scroll - expected).abs() < 0.01);
     assert_eq!(
-        context.read(select, |select| select.highlighted).unwrap(),
+        context
+            .read(select, |select| select.menu.highlighted)
+            .unwrap(),
         Some(0)
     );
     // The release ends the drag where it is; nothing is chosen and the menu
@@ -388,9 +390,9 @@ fn dragging_the_thumb_scrolls_the_rows_without_choosing_one() {
             &pointer_at(PointerPhase::Up, x, y + 40.0),
         )
         .unwrap();
-    let scroll = context.read(select, |select| select.menu_scroll).unwrap();
+    let scroll = context.read(select, |select| select.menu.scroll).unwrap();
     assert!(scroll.drag.is_none());
-    assert!(context.read(select, |select| select.opened).unwrap());
+    assert!(context.read(select, |select| select.menu.opened).unwrap());
     assert!((menu_of(&context, id).scroll - expected).abs() < 0.01);
     assert!(changes.lock().unwrap().is_empty());
 }
@@ -427,7 +429,7 @@ fn a_press_on_bare_track_jumps_there_and_a_cancel_goes_back() {
         )
         .unwrap();
     assert_eq!(menu_of(&context, id).scroll, 0.0);
-    let scroll = context.read(select, |select| select.menu_scroll).unwrap();
+    let scroll = context.read(select, |select| select.menu.scroll).unwrap();
     assert!(scroll.drag.is_none() && !scroll.hot);
 }
 
@@ -448,7 +450,9 @@ fn arrow_keys_bring_the_highlighted_row_into_view() {
             .unwrap();
     }
     assert_eq!(
-        context.read(select, |select| select.highlighted).unwrap(),
+        context
+            .read(select, |select| select.menu.highlighted)
+            .unwrap(),
         Some(25)
     );
     let menu = menu_of(&context, id);
@@ -471,8 +475,11 @@ fn the_row_under_the_pointer_takes_the_highlight() {
         Select::new(Some("v1")).options(choices).opened(true),
     );
     let id = select.stable_id();
-    let highlighted =
-        |context: &AppContext| context.read(select, |select| select.highlighted).unwrap();
+    let highlighted = |context: &AppContext| {
+        context
+            .read(select, |select| select.menu.highlighted)
+            .unwrap()
+    };
     let menu = menu_of(&context, id);
     assert!(menu.scrollbar.is_none());
     assert_eq!(highlighted(&context), Some(1));
@@ -516,7 +523,9 @@ fn the_highlight_follows_the_pointer_without_moving_the_rows() {
     for row in [(0..40).find(shown), (0..40).rfind(shown)].map(Option::unwrap) {
         hover(&mut context, &mut adapter, centre(menu.options[row].bounds));
         assert_eq!(
-            context.read(select, |select| select.highlighted).unwrap(),
+            context
+                .read(select, |select| select.menu.highlighted)
+                .unwrap(),
             Some(row)
         );
         assert_eq!(menu_of(&context, id).scroll, menu.scroll);
@@ -559,7 +568,7 @@ fn a_press_chooses_the_row_drawn_under_it_in_a_scrolled_page() {
         }
     };
     click(&mut adapter, &mut context, (x, y));
-    assert!(context.read(select, |select| select.opened).unwrap());
+    assert!(context.read(select, |select| select.menu.opened).unwrap());
     context.rebuild_hit_test(document());
     let menu = menu_of(&context, id);
     // It opens where the window shows it: under the field the page scrolled
@@ -649,7 +658,9 @@ fn a_search_highlights_the_match_under_the_pointer() {
     let mut adapter = TestInput::default();
     hover(&mut context, &mut adapter, centre(menu.options[2].bounds));
     assert_eq!(
-        context.read(search, |search| search.highlighted).unwrap(),
+        context
+            .read(search, |search| search.menu.highlighted)
+            .unwrap(),
         Some(31)
     );
 }
