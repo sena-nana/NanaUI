@@ -1081,7 +1081,7 @@ mod stack_preset_tests {
     }
 
     #[test]
-    fn checkbox_caps_corner_radius_for_rounded_square_look_under_large_radius_sm() {
+    fn checkbox_indicator_paints_the_theme_radius_step_uncapped() {
         let mut context = crate::AppContext::new();
         let document = DocumentId::new(1).unwrap();
         let theme = nana_ui_core::ThemeDefinition::NANA_DARK
@@ -1103,9 +1103,9 @@ mod stack_preset_tests {
             crate::WidgetPaintOp::Quad(quad) => quad.corner_radius[0],
             other => panic!("expected quad for checkbox indicator, got {other:?}"),
         };
-        assert!(
-            radius <= 4.5,
-            "checkbox indicator must stay a rounded square rather than a circle (got {radius})"
+        assert_eq!(
+            radius, 8.0,
+            "the theme's radius step reaches the indicator as stated"
         );
     }
 

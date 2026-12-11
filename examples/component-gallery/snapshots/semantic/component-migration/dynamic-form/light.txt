@@ -64,7 +64,7 @@ state: inspector
   quad #15/0 137.00,142.00 186.00x28.00 opacity=1.00 bg=#f7f8faff border=#e3e5e8ff border_width=1.00 radius=6.00/6.00/6.00/6.00 shadow=none
   text #94/2 144.00,149.50 22.76x13.00 opacity=1.00 color=#1a1a1fff size=13.00 weight=500 line_height=Absolute(13.0) tracking=0.00 italic=false underline=false line_through=false spans=0 shadow=false
   text #54/2 37.00,179.50 96.00x13.00 opacity=1.00 color=#5a616eff size=13.00 weight=400 line_height=Absolute(13.0) tracking=0.00 italic=false underline=false line_through=false spans=0 shadow=false
-  quad #17/3 137.00,179.00 14.00x14.00 opacity=1.00 bg=#4991d7ff border=#4991d7ff border_width=1.00 radius=4.00/4.00/4.00/4.00 shadow=none
+  quad #17/3 137.00,179.00 14.00x14.00 opacity=1.00 bg=#4991d7ff border=#4991d7ff border_width=1.00 radius=6.00/6.00/6.00/6.00 shadow=none
   text #17/4 137.00,179.00 14.00x14.00 opacity=1.00 color=#ffffffff size=10.50 weight=700 line_height=normal tracking=0.00 italic=false underline=false line_through=false spans=0 shadow=false
   text #58/2 37.00,209.50 96.00x13.00 opacity=1.00 color=#5a616eff size=13.00 weight=400 line_height=Absolute(13.0) tracking=0.00 italic=false underline=false line_through=false spans=0 shadow=false
   quad #19/0 137.00,202.00 186.00x28.00 opacity=1.00 bg=#ffffffff border=#e3e5e8ff border_width=1.00 radius=6.00/6.00/6.00/6.00 shadow=none

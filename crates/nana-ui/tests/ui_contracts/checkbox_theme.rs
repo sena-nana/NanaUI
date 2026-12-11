@@ -52,9 +52,7 @@ fn checkbox_indicator_label_and_check_follow_the_theme_without_losing_focus_or_t
     theme.typography.line = 32.0;
     theme.typography.bold = 800;
     theme.tokens.border.hairline = 3.0;
-    // Below the cap a box's own size puts on its corner (28% of its side),
-    // so the step is what paints.
-    theme.tokens.metrics.radius_sm = 6.0;
+    theme.tokens.metrics.radius_sm = 10.0;
     cx.set_theme_definition(&theme).unwrap();
     settle(&mut cx, doc, &mut shaper);
     let paint = cx.world().widget_paint(checkbox.stable_id()).unwrap();
@@ -105,7 +103,7 @@ fn checkbox_indicator_label_and_check_follow_the_theme_without_losing_focus_or_t
         panic!("indicator quad");
     };
     assert_eq!(*border_width, 3.0);
-    assert_eq!(*corner_radius, [6.0; 4]);
+    assert_eq!(*corner_radius, [10.0; 4]);
     let ScenePrimitiveKind::Text { weight, .. } = &primitive(&scene, checkbox.stable_id(), 4).kind
     else {
         panic!("check glyph");
