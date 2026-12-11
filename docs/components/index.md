@@ -97,6 +97,7 @@
 - [CommandPalette](./command-palette.md) — 命令面板。真正的 dispatch 和快捷键存盘由你做。
 - [Toast](./toast.md) — 被动通知。装配后带进度、一个动作和关闭按钮；移除由你做。
 - [ToastStack](./toast-stack.md) — 通知角。先量后显、排队、进退场；放在模态层之上时模态打开也可按。
+- [DockedCallout](./docked-callout.md) — 停在安全区一角的引导卡与信标：步骤内锁角、让位成胶囊、换步时 FLIP 滑动；步骤和内容由你提供。
 
 浮层由框架放在窗口里。打开、关闭、锚点和焦点归还见 [控件](../reference/components.md)。
 

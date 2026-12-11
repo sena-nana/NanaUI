@@ -97,6 +97,7 @@ Each item has its own page with a property table and an event table. The example
 - [CommandPalette](./command-palette.md) — Command palette. You do the actual dispatch and save shortcuts.
 - [Toast](./toast.md) — Passive notification. Once assembled, it has progress, one action, and a close button; you remove it.
 - [ToastStack](./toast-stack.md) — Notification corner. Measures before showing, queues, and animates in and out; placed above the modal layer, it stays pressable while a modal is open.
+- [DockedCallout](./docked-callout.md) — A guide card docked in a corner of a safe area, with beacons: holds its corner within a step, gives way as a capsule, slides (FLIP) on a step change; steps and content are yours.
 
 The framework places overlays in the window. For opening, closing, anchors, and focus return, see [Controls](../reference/components.md).
 

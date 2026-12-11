@@ -151,6 +151,7 @@ pub use rich_text_editor::{
     RichTextEditorEvent, RichTypingStylePolicy,
 };
 pub use rich_text_view::RichTextView;
+pub mod docked_callout;
 mod schedule;
 mod search_dropdown;
 mod select;
@@ -297,6 +298,10 @@ pub use dock::{
     DockNode, DockPanel, DockSurfaceSpec, DockWorkspace, DockWorkspaceEvent, MAIN_SURFACE_ID,
     MAX_SPLIT_RATIO, MIN_SPLIT_RATIO, clamp_ratio, dock_nudge_split_ratio,
     dock_split_child_lengths, dock_split_ratio_from_pointer, dock_surface_window_key,
+};
+pub use docked_callout::{
+    BeaconSlide, CardSlide, CornerDock, DOCK_CLEARANCE, DockCorner, DockPick, DockedCallout,
+    DockedCalloutFrame, DockedCalloutStep,
 };
 pub use drag_overlay::{
     CrossWindowDragHandoff, CursorFollower, CursorFollowerPlacement, DragOverlay,

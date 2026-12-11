@@ -311,6 +311,7 @@ const zhSidebar = {
         { text: "CommandPalette", link: "/components/command-palette" },
         { text: "Toast", link: "/components/toast" },
         { text: "ToastStack", link: "/components/toast-stack" },
+        { text: "DockedCallout", link: "/components/docked-callout" },
       ],
     },
     {
