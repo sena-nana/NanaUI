@@ -41,7 +41,7 @@ fn switch_track(context: &AppContext, id: StableNodeId) -> [f32; 4] {
         .find(|tagged| tagged.slot == 4)
         .map(|tagged| &tagged.op)
     {
-        Some(crate::WidgetPaintOp::Quad(quad)) => quad.fill.expect("switch track fill"),
+        Some(crate::WidgetPaintOp::Quad(quad)) => quad.fill.expect("switch track fill").to_srgb(),
         other => panic!("not a switch track quad: {other:?}"),
     }
 }
@@ -54,7 +54,7 @@ fn badge_foreground(context: &AppContext, id: StableNodeId) -> [f32; 4] {
         .find(|tagged| tagged.slot == 3)
         .map(|tagged| &tagged.op)
     {
-        Some(crate::WidgetPaintOp::Quad(quad)) => quad.fill.expect("badge dot fill"),
+        Some(crate::WidgetPaintOp::Quad(quad)) => quad.fill.expect("badge dot fill").to_srgb(),
         other => panic!("not a badge dot quad: {other:?}"),
     }
 }
@@ -851,14 +851,14 @@ fn scoped_chart_and_chart_tooltip_reflect_theme_scope_tokens() {
     let (root_chart_color, _) = first_text_color_and_weight(root_chart.stable_id());
     assert_eq!(
         scoped_chart_color,
-        Some(ORANGE.as_rgba_array()),
+        Some(ORANGE.as_rgba_array().into()),
         "scoped chart axis text reads ThemeScope's overridden Text role"
     );
     assert_ne!(scoped_chart_color, root_chart_color);
 
     let (scoped_tip_color, scoped_tip_weight) = first_text_color_and_weight(scoped_tip.stable_id());
     let (root_tip_color, root_tip_weight) = first_text_color_and_weight(root_tip.stable_id());
-    assert_eq!(scoped_tip_color, Some(ORANGE.as_rgba_array()));
+    assert_eq!(scoped_tip_color, Some(ORANGE.as_rgba_array().into()));
     assert_eq!(scoped_tip_weight, Some(650));
     assert_ne!(scoped_tip_color, root_tip_color);
     assert_ne!(scoped_tip_weight, root_tip_weight);
@@ -929,11 +929,11 @@ fn input_recipe_overrides_reach_text_input_and_text_area() {
     );
     assert_eq!(
         scoped_geom.text.color,
-        Some(theme(&context, SemanticColorRole::Warning))
+        Some(theme(&context, SemanticColorRole::Warning).into())
     );
     assert_eq!(
         scoped_geom.selection_color,
-        theme(&context, SemanticColorRole::Danger)
+        (theme(&context, SemanticColorRole::Danger)).into()
     );
     assert_eq!(
         scoped_geom.preedit_color,
@@ -1247,7 +1247,7 @@ fn tree_view_recipe_overrides_reach_rows_toggles_and_drop_mark() {
     );
     assert_eq!(
         scoped_layout.rows[0].label.color,
-        Some(theme(&context, SemanticColorRole::Warning))
+        Some(theme(&context, SemanticColorRole::Warning).into())
     );
     assert_eq!(scoped_layout.rows[0].label.font_weight, Some(700));
     assert_eq!(
@@ -1277,7 +1277,8 @@ fn tree_view_recipe_overrides_reach_rows_toggles_and_drop_mark() {
         .expect("drop outline quad");
     assert_eq!(
         drop_quad.border,
-        Some((theme(&context, SemanticColorRole::Warning), 3.0))
+        (Some((theme(&context, SemanticColorRole::Warning), 3.0)))
+            .map(|(color, width)| (color.into(), width))
     );
 }
 
@@ -1359,7 +1360,7 @@ fn menu_recipe_overrides_reach_menus_and_menu_bar() {
         .unwrap();
     assert_eq!(
         item1_geom.label.color,
-        Some(theme(&context, SemanticColorRole::Warning))
+        Some(theme(&context, SemanticColorRole::Warning).into())
     );
     assert_eq!(
         item1_geom.label.font_weight,

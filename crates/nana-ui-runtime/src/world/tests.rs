@@ -4161,13 +4161,13 @@ fn inlay_display_regions_get_muted_spans_in_extraction() {
         .iter()
         .find(|span| span.start == 4 && span.end == 6)
         .expect("inlay region colored");
-    assert_eq!(inlay_span.color, muted, "inlay 整段 Muted 灰字");
+    assert_eq!(inlay_span.color, muted.into(), "inlay 整段 Muted 灰字");
     // 其余 span 不与 inlay 区间重叠（重映射起点越过插入文本）。
     assert!(
         extracted
             .text_spans
             .iter()
-            .filter(|span| !(span.start == 4 && span.end == 6 && span.color == muted))
+            .filter(|span| !(span.start == 4 && span.end == 6 && span.color == muted.into()))
             .all(|span| span.end <= 4 || span.start >= 6),
         "值空间 span 不覆盖插入文本"
     );
@@ -5108,7 +5108,7 @@ fn bracket_pair_colors_cycle_by_nesting_depth_and_dim_unmatched() {
             .iter()
             .find(|span| span.start == start && span.end == end)
             .unwrap_or_else(|| panic!("missing bracket span {start}..{end}"));
-        assert_eq!(span.color, depth_color(depth));
+        assert_eq!(span.color, depth_color(depth).into());
     }
 }
 
@@ -5344,12 +5344,13 @@ fn bracket_colors_override_syntax_spans_on_bracket_characters() {
     let bracket = spans.iter().find(|span| span.start == 3).unwrap();
     assert_eq!(
         bracket.color,
-        world
+        (world
             .invalidation
             .style_model
             .palette
             .accent
-            .as_rgba_array()
+            .as_rgba_array())
+        .into()
     );
 }
 
@@ -12639,14 +12640,12 @@ fn inlay_glyph_merge_lets_inlay_color_win_on_overlap() {
             ExtractedTextSpan {
                 start: 0,
                 end: 4,
-                color: red,
-                paint_color: None,
+                color: red.into(),
             },
             ExtractedTextSpan {
                 start: 6,
                 end: 10,
-                color: green,
-                paint_color: None,
+                color: green.into(),
             },
         ],
         &[(1usize, 3usize), (6, 8)],
@@ -12661,32 +12660,27 @@ fn inlay_glyph_merge_lets_inlay_color_win_on_overlap() {
             ExtractedTextSpan {
                 start: 0,
                 end: 1,
-                color: red,
-                paint_color: None,
+                color: red.into(),
             },
             ExtractedTextSpan {
                 start: 1,
                 end: 3,
-                color: muted,
-                paint_color: None,
+                color: muted.into(),
             },
             ExtractedTextSpan {
                 start: 3,
                 end: 4,
-                color: red,
-                paint_color: None,
+                color: red.into(),
             },
             ExtractedTextSpan {
                 start: 6,
                 end: 8,
-                color: muted,
-                paint_color: None,
+                color: muted.into(),
             },
             ExtractedTextSpan {
                 start: 8,
                 end: 10,
-                color: green,
-                paint_color: None,
+                color: green.into(),
             },
         ]
     );

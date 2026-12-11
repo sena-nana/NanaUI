@@ -745,20 +745,9 @@ impl crate::WidgetVisual for ButtonVisual {
                 ..ctx.content
             });
         let (_, effective_loading) = self.effective_in(ctx.id, ctx.world);
-        let fg = ctx.text_color();
-        let fg_paint = ctx.matching_text_paint(fg);
-        let background = ctx
-            .style
-            .paint_colors
-            .background
-            .map(nana_ui_core::PaintColor::to_srgb)
-            .or(ctx.style.background);
-        let border_color = ctx
-            .style
-            .paint_colors
-            .border
-            .map(nana_ui_core::PaintColor::to_srgb)
-            .or(ctx.style.border_color);
+        let fg = ctx.text_paint();
+        let background = ctx.background_paint();
+        let border_color = ctx.border_paint();
         let border_width = if ctx.style.border_color.is_some() {
             ctx.source_style.layout.resolved_border_width()
         } else {
@@ -781,7 +770,6 @@ impl crate::WidgetVisual for ButtonVisual {
                     bounds,
                     glyph: crate::WidgetGlyph::Icon(glyph),
                     color: Some(fg),
-                    paint_color: fg_paint,
                     align_to_adjacent_text: false,
                 }),
             );
@@ -793,7 +781,6 @@ impl crate::WidgetVisual for ButtonVisual {
                     bounds,
                     glyph: crate::WidgetGlyph::Icon(glyph),
                     color: Some(fg),
-                    paint_color: fg_paint,
                     align_to_adjacent_text: false,
                 }),
             );
@@ -804,7 +791,6 @@ impl crate::WidgetVisual for ButtonVisual {
                 bounds: label_bounds,
                 content: Arc::clone(&self.label).into(),
                 color: Some(fg),
-                paint_color: fg_paint,
                 font_size: ctx.style.font_size,
                 font_weight: ctx.style.font_weight,
                 horizontal_alignment: TextHorizontalAlignment::Center,
@@ -825,21 +811,16 @@ impl crate::WidgetVisual for ButtonVisual {
             }),
         );
         if let Some(bounds) = spinner {
-            let spinner_fg = ctx
-                .style
-                .paint_colors
-                .color
-                .map(nana_ui_core::PaintColor::to_srgb)
-                .or(ctx.style.color)
-                .unwrap_or_else(|| {
-                    ctx.style_model
-                        .color(
-                            ctx.theme
-                                .recipes()
-                                .foreground(nana_ui_core::ComponentRecipeId::Button, false),
-                        )
-                        .as_rgba_array()
-                });
+            let spinner_fg = ctx.style.text_paint().unwrap_or_else(|| {
+                ctx.style_model
+                    .color(
+                        ctx.theme
+                            .recipes()
+                            .foreground(nana_ui_core::ComponentRecipeId::Button, false),
+                    )
+                    .as_rgba_array()
+                    .into()
+            });
             out.push(
                 3,
                 crate::WidgetPaintOp::Icon(crate::WidgetIcon {
@@ -848,7 +829,6 @@ impl crate::WidgetVisual for ButtonVisual {
                         phase: (self.loading_phase.clamp(0.0, 1.0) * 8.0).floor() as u8 % 8,
                     },
                     color: Some(spinner_fg),
-                    paint_color: ctx.matching_text_paint(spinner_fg),
                     align_to_adjacent_text: false,
                 }),
             );
@@ -891,21 +871,16 @@ impl crate::WidgetVisual for IconVisual {
             .min(ctx.bounds.height);
         let x = ctx.bounds.x + (ctx.bounds.width - extent) / 2.0;
         let y = ctx.bounds.y + (ctx.bounds.height - extent) / 2.0;
-        let fg = ctx
-            .style
-            .paint_colors
-            .color
-            .map(nana_ui_core::PaintColor::to_srgb)
-            .or(ctx.style.color)
-            .unwrap_or_else(|| {
-                ctx.style_model
-                    .color(
-                        ctx.theme
-                            .recipes()
-                            .foreground(nana_ui_core::ComponentRecipeId::Icon, false),
-                    )
-                    .as_rgba_array()
-            });
+        let fg = ctx.style.text_paint().unwrap_or_else(|| {
+            ctx.style_model
+                .color(
+                    ctx.theme
+                        .recipes()
+                        .foreground(nana_ui_core::ComponentRecipeId::Icon, false),
+                )
+                .as_rgba_array()
+                .into()
+        });
         let mut out = crate::WidgetPaintOutput {
             suppresses_in_flow_descendants: true,
             ..crate::WidgetPaintOutput::new()
@@ -921,7 +896,6 @@ impl crate::WidgetVisual for IconVisual {
                 },
                 glyph: crate::WidgetGlyph::Icon(self.icon),
                 color: Some(fg),
-                paint_color: ctx.matching_text_paint(fg),
                 align_to_adjacent_text: true,
             }),
         );

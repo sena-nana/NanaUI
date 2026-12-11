@@ -7920,7 +7920,10 @@ mod modal_theme_colors {
 
     /// The colours of a modal's title, description and body copy, as the
     /// geometry query reports them and as extraction paints them.
-    fn text_colors(cx: &AppContext, id: StableNodeId) -> [[Option<[f32; 4]>; 3]; 2] {
+    fn text_colors(
+        cx: &AppContext,
+        id: StableNodeId,
+    ) -> [[Option<nana_ui_core::PaintColor>; 3]; 2] {
         let queried = {
             let geometry = cx.world().modal_frame_geometry(id).unwrap();
             [
@@ -7986,10 +7989,10 @@ mod modal_theme_colors {
                 assert_eq!(colors[0], colors[1], "the query reports what is painted");
                 let text = theme_text(&cx);
                 if !matches!(modal, Modal::Confirm { danger: true }) {
-                    assert_eq!(colors[0][0], Some(text), "{modal:?}");
+                    assert_eq!(colors[0][0], Some(text.into()), "{modal:?}");
                 }
                 if matches!(modal, Modal::Confirm { .. }) {
-                    assert_eq!(colors[0][2], Some(text), "{modal:?}");
+                    assert_eq!(colors[0][2], Some(text.into()), "{modal:?}");
                 }
                 if previous.0 != text {
                     // The text colour moved, so the colours did too: the checks

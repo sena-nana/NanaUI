@@ -859,8 +859,7 @@ impl crate::WidgetVisual for CalendarHeatmapVisual {
                 crate::WidgetPaintOp::QuadBatch(crate::WidgetQuadBatch {
                     bounds,
                     rects: rects.into(),
-                    colors: crate::WidgetBatchColors::Uniform(color),
-                    fill_paint: None,
+                    colors: crate::WidgetBatchColors::Uniform(color.into()),
                     border: None,
                     corner_radius: [ctx.chrome_radii.xs; 4],
                 }),
@@ -871,7 +870,6 @@ impl crate::WidgetVisual for CalendarHeatmapVisual {
                 40u64.saturating_add(index as u64),
                 crate::WidgetPaintOp::Text(crate::widget_visual::widget_text_region(
                     label,
-                    ctx,
                     TextHorizontalAlignment::Start,
                     false,
                 )),
@@ -882,7 +880,7 @@ impl crate::WidgetVisual for CalendarHeatmapVisual {
                 70,
                 crate::WidgetPaintOp::Quad(crate::WidgetQuad {
                     rect: hover.ring,
-                    border: Some((hover.ring_color, 1.5)),
+                    border: Some((hover.ring_color.into(), 1.5)),
                     corner_radius: [ctx.chrome_radii.xs + 1.0; 4],
                     ..Default::default()
                 }),
@@ -891,8 +889,8 @@ impl crate::WidgetVisual for CalendarHeatmapVisual {
                 71,
                 crate::WidgetPaintOp::Quad(crate::WidgetQuad {
                     rect: hover.tooltip,
-                    fill: Some(hover.tooltip_fill),
-                    border: Some((hover.tooltip_border, 1.0)),
+                    fill: Some(hover.tooltip_fill.into()),
+                    border: Some((hover.tooltip_border.into(), 1.0)),
                     corner_radius: [TooltipConfig::RADIUS; 4],
                     ..Default::default()
                 }),
@@ -901,7 +899,6 @@ impl crate::WidgetVisual for CalendarHeatmapVisual {
                 72,
                 crate::WidgetPaintOp::Text(crate::widget_visual::widget_text_region(
                     &hover.title,
-                    ctx,
                     TextHorizontalAlignment::Start,
                     false,
                 )),
@@ -960,7 +957,7 @@ fn calendar_hover_chrome(
                 height: font_size,
             },
             content: crate::TextValue::from(title),
-            color: Some(palette.text.as_rgba_array()),
+            color: Some(palette.text.as_rgba_array().into()),
             font_size,
             font_weight: None,
         },
@@ -990,7 +987,7 @@ fn calendar_axis_label_region(
             height: font_size + nana_ui_core::space::XXS,
         },
         content: Arc::clone(text).into(),
-        color: Some(palette.muted.as_rgba_array()),
+        color: Some(palette.muted.as_rgba_array().into()),
         font_size,
         font_weight: None,
     }

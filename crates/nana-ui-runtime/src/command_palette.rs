@@ -12,7 +12,7 @@ use crate::query::query_matches;
 use crate::view_components::project_common;
 use crate::{
     AccessibilityRole, AccessibilityState, ComponentElevation, ComponentTextRegion, ComponentView,
-    ComputedStyle, InteractionState, LayoutBox, MutationQueue, NodeKind, NodeStyle, StableNodeId,
+    InteractionState, LayoutBox, MutationQueue, NodeKind, NodeStyle, StableNodeId,
     TextHorizontalAlignment, TextInputState, UiWorld, WidgetPaintCtx, WidgetPaintOp,
     WidgetPaintOutput, WidgetQuad, WidgetTaggedOp, WidgetVisual,
 };
@@ -323,11 +323,7 @@ pub struct CommandPaletteLayout {
 impl CommandPaletteLayout {
     /// Lowers this resolved layout into node-local widget paint operations.
     #[must_use]
-    pub fn to_widget_paint(
-        &self,
-        chrome_radii: nana_ui_core::ChromeRadii,
-        style: &ComputedStyle,
-    ) -> WidgetPaintOutput {
+    pub fn to_widget_paint(&self, chrome_radii: nana_ui_core::ChromeRadii) -> WidgetPaintOutput {
         let overlay = |slot: u64, op: WidgetPaintOp| {
             WidgetTaggedOp::new(slot, op)
                 .with_min_z_index(1_000)
@@ -341,7 +337,7 @@ impl CommandPaletteLayout {
             10,
             WidgetPaintOp::Quad(WidgetQuad {
                 rect: self.scrim,
-                fill: Some([0.0, 0.0, 0.0, 0.45]),
+                fill: Some([0.0, 0.0, 0.0, 0.45].into()),
                 use_parent_clips: true,
                 ..WidgetQuad::default()
             }),
@@ -350,11 +346,7 @@ impl CommandPaletteLayout {
             11,
             WidgetPaintOp::Quad(WidgetQuad {
                 rect: self.surface,
-                fill: Some(self.background),
-                fill_paint: crate::widget_visual::matching_paint_color(
-                    style.paint_colors.background,
-                    self.background,
-                ),
+                fill: Some(self.background.into()),
                 corner_radius: [chrome_radii.md; 4],
                 elevation: Some(self.elevation),
                 use_parent_clips: true,
@@ -363,9 +355,8 @@ impl CommandPaletteLayout {
         ));
         out.push_tagged(overlay(
             20,
-            WidgetPaintOp::Text(crate::widget_visual::styled_text_region(
+            WidgetPaintOp::Text(crate::widget_visual::widget_text_region(
                 &self.title,
-                style,
                 TextHorizontalAlignment::Start,
                 true,
             )),
@@ -374,16 +365,8 @@ impl CommandPaletteLayout {
             12,
             WidgetPaintOp::Quad(WidgetQuad {
                 rect: self.input_box,
-                fill: Some(self.input_background),
-                fill_paint: crate::widget_visual::matching_paint_color(
-                    style.paint_colors.background,
-                    self.input_background,
-                ),
-                border: Some((self.input_border, 1.0)),
-                border_paint: crate::widget_visual::matching_paint_color(
-                    style.paint_colors.border,
-                    self.input_border,
-                ),
+                fill: Some(self.input_background.into()),
+                border: Some((self.input_border.into(), 1.0)),
                 corner_radius: [chrome_radii.field; 4],
                 use_parent_clips: true,
                 ..WidgetQuad::default()
@@ -391,9 +374,8 @@ impl CommandPaletteLayout {
         ));
         out.push_tagged(overlay(
             21,
-            WidgetPaintOp::Text(crate::widget_visual::styled_text_region(
+            WidgetPaintOp::Text(crate::widget_visual::widget_text_region(
                 &self.input,
-                style,
                 TextHorizontalAlignment::Start,
                 true,
             )),
@@ -401,9 +383,8 @@ impl CommandPaletteLayout {
         if let Some(empty) = &self.empty {
             out.push_tagged(overlay(
                 22,
-                WidgetPaintOp::Text(crate::widget_visual::styled_text_region(
+                WidgetPaintOp::Text(crate::widget_visual::widget_text_region(
                     empty,
-                    style,
                     TextHorizontalAlignment::Start,
                     true,
                 )),
@@ -416,11 +397,7 @@ impl CommandPaletteLayout {
                     23u64.saturating_add(index),
                     WidgetPaintOp::Quad(WidgetQuad {
                         rect: row.bounds,
-                        fill: Some(background),
-                        fill_paint: crate::widget_visual::matching_paint_color(
-                            style.paint_colors.background,
-                            background,
-                        ),
+                        fill: Some(background.into()),
                         corner_radius: [chrome_radii.menu_row; 4],
                         use_parent_clips: true,
                         ..WidgetQuad::default()
@@ -429,9 +406,8 @@ impl CommandPaletteLayout {
             }
             out.push_tagged(overlay(
                 40u64.saturating_add(index),
-                WidgetPaintOp::Text(crate::widget_visual::styled_text_region(
+                WidgetPaintOp::Text(crate::widget_visual::widget_text_region(
                     &row.label,
-                    style,
                     TextHorizontalAlignment::Start,
                     true,
                 )),
@@ -439,9 +415,8 @@ impl CommandPaletteLayout {
             if let Some(category) = &row.category {
                 out.push_tagged(overlay(
                     70u64.saturating_add(index),
-                    WidgetPaintOp::Text(crate::widget_visual::styled_text_region(
+                    WidgetPaintOp::Text(crate::widget_visual::widget_text_region(
                         category,
-                        style,
                         TextHorizontalAlignment::Start,
                         true,
                     )),
@@ -450,9 +425,8 @@ impl CommandPaletteLayout {
             if let Some(shortcut) = &row.shortcut {
                 out.push_tagged(overlay(
                     100u64.saturating_add(index),
-                    WidgetPaintOp::Text(crate::widget_visual::styled_text_region(
+                    WidgetPaintOp::Text(crate::widget_visual::widget_text_region(
                         shortcut,
-                        style,
                         TextHorizontalAlignment::End,
                         true,
                     )),
@@ -526,7 +500,7 @@ impl WidgetVisual for CommandPaletteVisual {
             ctx.theme.typography(),
             ctx.world.chrome_text_measure(ctx.id),
         );
-        layout.to_widget_paint(ctx.chrome_radii, ctx.style)
+        layout.to_widget_paint(ctx.chrome_radii)
     }
 }
 
@@ -590,7 +564,7 @@ pub(crate) fn command_palette_geometry(
             height: nana_ui_core::space::PAGE_TIGHT + nana_ui_core::space::XXS,
         },
         content: Arc::clone(title).into(),
-        color: Some(palette.text.as_rgba_array()),
+        color: Some(palette.text.as_rgba_array().into()),
         font_size: typography.heading,
         font_weight: Some(typography.semibold),
     };
@@ -616,9 +590,9 @@ pub(crate) fn command_palette_geometry(
             Arc::clone(query).into()
         },
         color: Some(if query.is_empty() {
-            palette.faint.as_rgba_array()
+            palette.faint.as_rgba_array().into()
         } else {
-            palette.text.as_rgba_array()
+            palette.text.as_rgba_array().into()
         }),
         font_size: ControlSize::Medium.text_size(),
         font_weight: None,
@@ -632,7 +606,7 @@ pub(crate) fn command_palette_geometry(
             height: row_height,
         },
         content: Arc::clone(label).into(),
-        color: Some(palette.muted.as_rgba_array()),
+        color: Some(palette.muted.as_rgba_array().into()),
         font_size: typography.meta,
         font_weight: None,
     });
@@ -656,7 +630,7 @@ pub(crate) fn command_palette_geometry(
                         height: typography.line,
                     },
                     content: Arc::clone(shortcut).into(),
-                    color: Some(palette.muted.as_rgba_array()),
+                    color: Some(palette.muted.as_rgba_array().into()),
                     font_size: typography.hint,
                     font_weight: None,
                 }
@@ -675,7 +649,7 @@ pub(crate) fn command_palette_geometry(
                     height: typography.line,
                 },
                 content: Arc::clone(&row.label).into(),
-                color: Some(palette.text.as_rgba_array()),
+                color: Some(palette.text.as_rgba_array().into()),
                 font_size: typography.meta,
                 font_weight: Some(typography.medium),
             };
@@ -687,7 +661,7 @@ pub(crate) fn command_palette_geometry(
                     height: typography.meta,
                 },
                 content: Arc::clone(category).into(),
-                color: Some(palette.muted.as_rgba_array()),
+                color: Some(palette.muted.as_rgba_array().into()),
                 font_size: typography.hint,
                 font_weight: None,
             });

@@ -319,7 +319,6 @@ mod tests {
                         bounds: title_region.bounds,
                         content: title_region.content,
                         color: title_region.color,
-                        paint_color: None,
                         font_size: title_region.font_size,
                         font_weight: title_region.font_weight,
                         horizontal_alignment: nana_ui_runtime::TextHorizontalAlignment::Start,

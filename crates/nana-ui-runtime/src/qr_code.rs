@@ -212,10 +212,8 @@ impl crate::WidgetVisual for QrCodeVisual {
             0,
             crate::WidgetPaintOp::Quad(crate::WidgetQuad {
                 rect: field,
-                fill: Some([1.0, 1.0, 1.0, 1.0]),
-                fill_paint: None,
+                fill: Some([1.0, 1.0, 1.0, 1.0].into()),
                 border: None,
-                border_paint: None,
                 corner_radius: [ctx.chrome_radii.md.max(0.0); 4],
                 elevation: None,
                 use_parent_clips: false,
@@ -247,8 +245,7 @@ impl crate::WidgetVisual for QrCodeVisual {
                     crate::WidgetPaintOp::QuadBatch(crate::WidgetQuadBatch {
                         bounds: field,
                         rects: Arc::from(dark),
-                        colors: crate::WidgetBatchColors::Uniform([0.0, 0.0, 0.0, 1.0]),
-                        fill_paint: None,
+                        colors: crate::WidgetBatchColors::Uniform([0.0, 0.0, 0.0, 1.0].into()),
                         border: None,
                         corner_radius: [0.0; 4],
                     }),

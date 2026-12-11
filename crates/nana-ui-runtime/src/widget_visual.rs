@@ -10,7 +10,7 @@ use std::any::Any;
 use std::fmt;
 use std::sync::Arc;
 
-use nana_ui_core::{CompiledTheme, StyleModelRef};
+use nana_ui_core::{CompiledTheme, PaintColor, StyleModelRef};
 
 use crate::{
     ComponentElevation, ComponentTextRegion, ComputedStyle, LayoutBox, LineCap, NodeStyle,
@@ -103,23 +103,37 @@ impl WidgetPaintCtx<'_> {
             })
     }
 
-    /// Matching authored wide-gamut text paint color when `target` still matches it.
-    pub fn matching_text_paint(&self, target: [f32; 4]) -> Option<nana_ui_core::PaintColor> {
-        matching_paint_color(self.style.paint_colors.color, target)
-    }
-
-    /// Matching authored wide-gamut background paint color when `target` still matches it.
-    pub fn matching_background_paint(&self, target: [f32; 4]) -> Option<nana_ui_core::PaintColor> {
-        matching_paint_color(self.style.paint_colors.background, target)
-    }
-
-    /// Matching authored wide-gamut border paint color when `target` still matches it.
-    pub fn matching_border_paint(&self, target: [f32; 4]) -> Option<nana_ui_core::PaintColor> {
-        matching_paint_color(self.style.paint_colors.border, target)
-    }
-
     pub fn secondary_text_color(&self) -> [f32; 4] {
         self.world.secondary_text_color(self.id)
+    }
+
+    /// The node's text colour as a slot paints it: what the author wrote,
+    /// in the space they wrote it, else [`Self::text_color`].
+    pub fn text_paint(&self) -> PaintColor {
+        self.style.text_paint().unwrap_or_else(|| {
+            self.style_model
+                .color(SemanticColorRole::Text)
+                .as_rgba_array()
+                .into()
+        })
+    }
+
+    /// The node's background as a slot paints it
+    /// ([`ComputedStyle::background_paint`]).
+    pub fn background_paint(&self) -> Option<PaintColor> {
+        self.style.background_paint()
+    }
+
+    /// The node's border colour as a slot paints it
+    /// ([`ComputedStyle::border_paint`]).
+    pub fn border_paint(&self) -> Option<PaintColor> {
+        self.style.border_paint()
+    }
+
+    /// [`Self::secondary_text_color`] as a slot paints it. A theme colour:
+    /// always resolved sRGB.
+    pub fn secondary_text_paint(&self) -> PaintColor {
+        self.secondary_text_color().into()
     }
 
     /// Reads an active or held scalar track directly from [`PresentationStore`]
@@ -177,13 +191,6 @@ impl WidgetPaintCtx<'_> {
     }
 }
 
-pub(crate) fn matching_paint_color(
-    authored: Option<nana_ui_core::PaintColor>,
-    target: [f32; 4],
-) -> Option<nana_ui_core::PaintColor> {
-    authored.filter(|paint| paint.to_srgb() == target)
-}
-
 /// Intrinsics contributed by a [`WidgetVisual`] beside node text during measure.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct WidgetVisualContent {
@@ -195,8 +202,10 @@ pub struct WidgetVisualContent {
 /// Overrides applied to the node's own `slot: 0` background/border/elevation surface.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct WidgetRootSurface {
-    pub background: Option<Option<[f32; 4]>>,
-    pub border_color: Option<Option<[f32; 4]>>,
+    /// `None` keeps the node's own background; `Some(None)` paints none.
+    pub background: Option<Option<PaintColor>>,
+    /// `None` keeps the node's own border colour; `Some(None)` paints none.
+    pub border_color: Option<Option<PaintColor>>,
     pub border_width: Option<f32>,
     pub fallback_elevation: Option<ComponentElevation>,
 }
@@ -570,7 +579,8 @@ pub enum WidgetPaintOp {
         bounds: LayoutBox,
         rects: Arc<[LayoutBox]>,
         icon: nana_ui_core::Icon,
-        color: Option<[f32; 4]>,
+        /// `None` paints the glyphs black.
+        color: Option<PaintColor>,
     },
     Image(WidgetImage),
     Stroke(WidgetStroke),
@@ -584,7 +594,7 @@ pub enum WidgetPaintOp {
     },
     FocusRing {
         bounds: LayoutBox,
-        color: [f32; 4],
+        color: PaintColor,
         extra_outset: f32,
     },
 }
@@ -593,10 +603,9 @@ pub enum WidgetPaintOp {
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct WidgetQuad {
     pub rect: LayoutBox,
-    pub fill: Option<[f32; 4]>,
-    pub fill_paint: Option<nana_ui_core::PaintColor>,
-    pub border: Option<([f32; 4], f32)>,
-    pub border_paint: Option<nana_ui_core::PaintColor>,
+    pub fill: Option<PaintColor>,
+    /// Colour and width.
+    pub border: Option<(PaintColor, f32)>,
     pub corner_radius: [f32; 4],
     pub elevation: Option<ComponentElevation>,
     pub use_parent_clips: bool,
@@ -608,8 +617,10 @@ pub struct WidgetQuad {
 /// Color source for [`WidgetQuadBatch`].
 #[derive(Debug, Clone, PartialEq)]
 pub enum WidgetBatchColors {
-    Uniform([f32; 4]),
-    Selection([f32; 4]),
+    Uniform(PaintColor),
+    /// A text selection's fill.
+    Selection(PaintColor),
+    /// One colour per rectangle; by contract resolved sRGB.
     PerQuad(Arc<[[f32; 4]]>),
     None,
 }
@@ -620,8 +631,7 @@ pub struct WidgetQuadBatch {
     pub bounds: LayoutBox,
     pub rects: Arc<[LayoutBox]>,
     pub colors: WidgetBatchColors,
-    pub fill_paint: Option<nana_ui_core::PaintColor>,
-    pub border: Option<([f32; 4], f32)>,
+    pub border: Option<(PaintColor, f32)>,
     pub corner_radius: [f32; 4],
 }
 
@@ -642,8 +652,8 @@ pub enum WidgetRetainedText {
 pub struct WidgetText {
     pub bounds: LayoutBox,
     pub content: TextValue,
-    pub color: Option<[f32; 4]>,
-    pub paint_color: Option<nana_ui_core::PaintColor>,
+    /// `None` is the node's text colour.
+    pub color: Option<PaintColor>,
     pub font_size: f32,
     pub font_weight: Option<u16>,
     pub horizontal_alignment: TextHorizontalAlignment,
@@ -673,7 +683,6 @@ impl Default for WidgetText {
             bounds: LayoutBox::default(),
             content: TextValue::from(""),
             color: None,
-            paint_color: None,
             font_size: nana_ui_core::TypographyTokens::DEFAULT.section,
             font_weight: None,
             horizontal_alignment: TextHorizontalAlignment::default(),
@@ -721,8 +730,8 @@ pub enum WidgetGlyph {
 pub struct WidgetIcon {
     pub bounds: LayoutBox,
     pub glyph: WidgetGlyph,
-    pub color: Option<[f32; 4]>,
-    pub paint_color: Option<nana_ui_core::PaintColor>,
+    /// `None` is the node's text colour.
+    pub color: Option<PaintColor>,
     /// When `true`, align Y vertically to the adjacent text glyph center on this node or its parent.
     pub align_to_adjacent_text: bool,
 }
@@ -743,7 +752,8 @@ pub struct WidgetImage {
 pub struct WidgetStroke {
     pub points: Vec<[f32; 2]>,
     pub width: f32,
-    pub color: [f32; 4],
+    /// Painted from its sRGB projection.
+    pub color: PaintColor,
     pub cap: LineCap,
     pub dash: Option<Vec<f32>>,
     /// When `true`, horizontal and vertical strokes snap to half-pixel device
@@ -1253,17 +1263,6 @@ impl PartialEq for WidgetVisualHandle {
 /// Projects a [`ComponentTextRegion`] into a standard single-line widget text op.
 pub(crate) fn widget_text_region(
     region: &ComponentTextRegion,
-    ctx: &WidgetPaintCtx<'_>,
-    horizontal_alignment: TextHorizontalAlignment,
-    ellipsis: bool,
-) -> WidgetText {
-    styled_text_region(region, ctx.style, horizontal_alignment, ellipsis)
-}
-
-/// Projects a [`ComponentTextRegion`] into a standard single-line widget text op using `style`.
-pub(crate) fn styled_text_region(
-    region: &ComponentTextRegion,
-    style: &ComputedStyle,
     horizontal_alignment: TextHorizontalAlignment,
     ellipsis: bool,
 ) -> WidgetText {
@@ -1271,9 +1270,6 @@ pub(crate) fn styled_text_region(
         bounds: region.bounds,
         content: region.content.clone(),
         color: region.color,
-        paint_color: region
-            .color
-            .and_then(|c| matching_paint_color(style.paint_colors.color, c)),
         font_size: region.font_size,
         font_weight: region.font_weight,
         horizontal_alignment,
@@ -1359,7 +1355,7 @@ pub(crate) fn push_contrast_ring_quads(
             first_slot + offset,
             WidgetPaintOp::Quad(WidgetQuad {
                 rect,
-                border: Some((color, width)),
+                border: Some((color.into(), width)),
                 corner_radius: [rect.width.max(rect.height) / 2.0; 4],
                 ..WidgetQuad::default()
             }),
@@ -1382,7 +1378,7 @@ pub(crate) fn push_component_image(
         backdrop_slot,
         WidgetPaintOp::Quad(WidgetQuad {
             rect: image.bounds,
-            fill: Some(image.placeholder),
+            fill: Some(image.placeholder.into()),
             corner_radius: radius,
             ..WidgetQuad::default()
         }),

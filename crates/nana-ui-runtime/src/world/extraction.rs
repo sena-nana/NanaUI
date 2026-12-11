@@ -293,28 +293,19 @@ impl UiWorld {
         } else {
             Vec::new()
         };
-        let selection_paint_color = style.paint_colors.selection_color;
-        let selection_color = selection_paint_color
-            .map(nana_ui_core::PaintColor::to_srgb)
-            .or(style.selection_color);
+        let selection_color = style
+            .paint_colors
+            .selection_color
+            .or(style.selection_color.map(nana_ui_core::PaintColor::srgb));
         if let (Some(selection), Some(color)) = (document_selection, selection_color) {
             let (start, end) = selection.ordered();
-            text_spans = merge_inlay_glyph_spans_with_paint(
-                text_spans,
-                &[(start, end)],
-                color,
-                selection_paint_color,
-            );
+            text_spans = merge_inlay_glyph_spans_with_paint(text_spans, &[(start, end)], color);
         }
         if editable && let Some(color) = selection_color {
             let editor_selections = self.editor_selection_display_spans(id);
             if !editor_selections.is_empty() {
-                text_spans = merge_inlay_glyph_spans_with_paint(
-                    text_spans,
-                    &editor_selections,
-                    color,
-                    selection_paint_color,
-                );
+                text_spans =
+                    merge_inlay_glyph_spans_with_paint(text_spans, &editor_selections, color);
             }
         }
         let document_text_selection = document_selection
@@ -811,8 +802,7 @@ impl UiWorld {
                             .map(move |(start, end)| ExtractedTextSpan {
                                 start,
                                 end,
-                                color: model.color(span.color).as_rgba_array(),
-                                paint_color: None,
+                                color: model.color(span.color).as_rgba_array().into(),
                             })
                             .collect::<Vec<_>>()
                     })

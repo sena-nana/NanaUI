@@ -72,10 +72,15 @@ fn a_focused_field_deepens_its_fill_and_takes_the_focus_border() {
         fill,
         model.color(SemanticColorRole::Background).as_rgba_array()
     );
-    assert_eq!(background, Some(fill));
+    assert_eq!(background, Some(fill.into()));
     assert_eq!(
         border,
-        Some(model.color(SemanticColorRole::BorderStrong).as_rgba_array())
+        Some(
+            model
+                .color(SemanticColorRole::BorderStrong)
+                .as_rgba_array()
+                .into()
+        )
     );
 }
 

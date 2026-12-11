@@ -372,13 +372,10 @@ impl crate::WidgetVisual for CheckboxVisual {
             3,
             crate::WidgetPaintOp::Quad(crate::WidgetQuad {
                 rect: indicator,
-                fill: ctx.style.background,
-                fill_paint: ctx.style.paint_colors.background,
+                fill: ctx.background_paint(),
                 border: ctx
-                    .style
-                    .border_color
+                    .border_paint()
                     .map(|color| (color, ctx.theme.border().hairline)),
-                border_paint: ctx.style.paint_colors.border,
                 corner_radius: [ctx.chrome_radii.sm; 4],
                 ..crate::WidgetQuad::default()
             }),
@@ -395,8 +392,7 @@ impl crate::WidgetVisual for CheckboxVisual {
                         width: (extent - dash_inset * 2.0).max(0.0),
                         height: dash_height,
                     },
-                    fill: Some(fg),
-                    fill_paint: ctx.matching_text_paint(fg),
+                    fill: Some(fg.into()),
                     corner_radius: [dash_height / 2.0; 4],
                     ..crate::WidgetQuad::default()
                 }),
@@ -407,8 +403,7 @@ impl crate::WidgetVisual for CheckboxVisual {
                 crate::WidgetPaintOp::Text(crate::WidgetText {
                     bounds: indicator,
                     content: crate::TextValue::from("✓"),
-                    color: Some(fg),
-                    paint_color: ctx.matching_text_paint(fg),
+                    color: Some(fg.into()),
                     font_size: extent * 0.75,
                     font_weight: Some(ctx.theme.typography().bold),
                     horizontal_alignment: crate::TextHorizontalAlignment::Center,
@@ -960,7 +955,7 @@ impl crate::WidgetVisual for SwitchVisual {
             width: thumb_extent,
             height: thumb_extent,
         };
-        let label_color = ctx.text_color();
+        let label_color = ctx.text_paint();
         let mut out = crate::WidgetPaintOutput {
             owns_node_text: true,
             root_surface: Some(crate::WidgetRootSurface {
@@ -976,7 +971,6 @@ impl crate::WidgetVisual for SwitchVisual {
                 bounds: label_bounds,
                 content: crate::TextValue::from(Arc::clone(&self.label)),
                 color: Some(label_color),
-                paint_color: ctx.matching_text_paint(label_color),
                 font_size: self.size.text_size_in(ctx.theme.typography()),
                 font_weight: Some(ctx.theme.typography().medium),
                 horizontal_alignment: crate::TextHorizontalAlignment::Start,
@@ -999,14 +993,13 @@ impl crate::WidgetVisual for SwitchVisual {
             }),
         );
         if let Some((hint, hint_bounds)) = self.hint.as_ref().zip(hint_bounds) {
-            let hint_color = ctx.secondary_text_color();
+            let hint_color = ctx.secondary_text_paint();
             out.push(
                 3,
                 crate::WidgetPaintOp::Text(crate::WidgetText {
                     bounds: hint_bounds,
                     content: crate::TextValue::from(Arc::clone(hint)),
                     color: Some(hint_color),
-                    paint_color: ctx.matching_text_paint(hint_color),
                     font_size: self.size.caption_size_in(ctx.theme.typography()),
                     font_weight: Some(ctx.theme.typography().regular),
                     horizontal_alignment: crate::TextHorizontalAlignment::Start,
@@ -1033,10 +1026,8 @@ impl crate::WidgetVisual for SwitchVisual {
             4,
             crate::WidgetPaintOp::Quad(crate::WidgetQuad {
                 rect: control,
-                fill: Some(track_background),
-                fill_paint: ctx.matching_background_paint(track_background),
-                border: Some((track_border, border_width)),
-                border_paint: ctx.matching_border_paint(track_border),
+                fill: Some(track_background.into()),
+                border: Some((track_border.into(), border_width)),
                 corner_radius: [control.height / 2.0; 4],
                 ..crate::WidgetQuad::default()
             }),
@@ -1045,8 +1036,7 @@ impl crate::WidgetVisual for SwitchVisual {
             5,
             crate::WidgetPaintOp::Quad(crate::WidgetQuad {
                 rect: thumb,
-                fill: Some(thumb_background),
-                fill_paint: ctx.matching_text_paint(thumb_background),
+                fill: Some(thumb_background.into()),
                 corner_radius: [thumb_extent / 2.0; 4],
                 ..crate::WidgetQuad::default()
             }),
@@ -1075,8 +1065,7 @@ impl crate::WidgetVisual for SwitchVisual {
                     glyph: crate::WidgetGlyph::Spinner {
                         phase: (self.loading_phase.clamp(0.0, 1.0) * 8.0).floor() as u8 % 8,
                     },
-                    color: Some(spinner_fg),
-                    paint_color: ctx.matching_text_paint(spinner_fg),
+                    color: Some(spinner_fg.into()),
                     align_to_adjacent_text: false,
                 }),
             );
@@ -1092,11 +1081,7 @@ impl crate::WidgetVisual for SwitchVisual {
                         height: control.height + 8.0 * border_width,
                     },
                     fill: None,
-                    border: ctx
-                        .style
-                        .border_color
-                        .map(|color| (color, 2.0 * border_width)),
-                    border_paint: ctx.style.paint_colors.border,
+                    border: ctx.border_paint().map(|color| (color, 2.0 * border_width)),
                     corner_radius: [control.height / 2.0 + 4.0 * border_width; 4],
                     ..crate::WidgetQuad::default()
                 }),

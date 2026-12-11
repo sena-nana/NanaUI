@@ -956,8 +956,7 @@ pub(in crate::world) fn merge_bracket_glyph_spans(
                 merged.push(ExtractedTextSpan {
                     start,
                     end,
-                    color: bracket_color(depth),
-                    paint_color: None,
+                    color: bracket_color(depth).into(),
                 });
             }
             bracket_index += 1;
@@ -970,14 +969,12 @@ pub(in crate::world) fn merge_bracket_glyph_spans(
                     start: cursor,
                     end: start,
                     color: span.color,
-                    paint_color: span.paint_color,
                 });
             }
             merged.push(ExtractedTextSpan {
                 start: start.max(cursor),
                 end,
-                color: bracket_color(depth),
-                paint_color: None,
+                color: bracket_color(depth).into(),
             });
             cursor = end.max(cursor);
             bracket_index += 1;
@@ -987,7 +984,6 @@ pub(in crate::world) fn merge_bracket_glyph_spans(
                 start: cursor,
                 end: span.end,
                 color: span.color,
-                paint_color: span.paint_color,
             });
         }
     }
@@ -997,8 +993,7 @@ pub(in crate::world) fn merge_bracket_glyph_spans(
             merged.push(ExtractedTextSpan {
                 start,
                 end,
-                color: bracket_color(depth),
-                paint_color: None,
+                color: bracket_color(depth).into(),
             });
         }
         bracket_index += 1;
@@ -1015,14 +1010,13 @@ pub(in crate::world) fn merge_inlay_glyph_spans(
     inlays: &[(usize, usize)],
     color: [f32; 4],
 ) -> Vec<ExtractedTextSpan> {
-    merge_inlay_glyph_spans_with_paint(spans, inlays, color, None)
+    merge_inlay_glyph_spans_with_paint(spans, inlays, color.into())
 }
 
 pub(in crate::world) fn merge_inlay_glyph_spans_with_paint(
     mut spans: Vec<ExtractedTextSpan>,
     inlays: &[(usize, usize)],
-    color: [f32; 4],
-    paint_color: Option<nana_ui_core::PaintColor>,
+    color: nana_ui_core::PaintColor,
 ) -> Vec<ExtractedTextSpan> {
     if inlays.is_empty() {
         return spans;
@@ -1034,12 +1028,7 @@ pub(in crate::world) fn merge_inlay_glyph_spans_with_paint(
         while inlay_index < inlays.len() && inlays[inlay_index].1 <= span.start {
             let &(start, end) = &inlays[inlay_index];
             if start < end {
-                merged.push(ExtractedTextSpan {
-                    start,
-                    end,
-                    color,
-                    paint_color,
-                });
+                merged.push(ExtractedTextSpan { start, end, color });
             }
             inlay_index += 1;
         }
@@ -1051,18 +1040,12 @@ pub(in crate::world) fn merge_inlay_glyph_spans_with_paint(
                     start: cursor,
                     end: start,
                     color: span.color,
-                    paint_color: span.paint_color,
                 });
             }
             // inlay 区间以 inlay 色整段胜出（与前置/尾 flush 同款补发，
             // 重叠路径不吞段）。
             if start < end {
-                merged.push(ExtractedTextSpan {
-                    start,
-                    end,
-                    color,
-                    paint_color,
-                });
+                merged.push(ExtractedTextSpan { start, end, color });
             }
             cursor = end.max(cursor);
             inlay_index += 1;
@@ -1072,19 +1055,13 @@ pub(in crate::world) fn merge_inlay_glyph_spans_with_paint(
                 start: cursor,
                 end: span.end,
                 color: span.color,
-                paint_color: span.paint_color,
             });
         }
     }
     while inlay_index < inlays.len() {
         let &(start, end) = &inlays[inlay_index];
         if start < end {
-            merged.push(ExtractedTextSpan {
-                start,
-                end,
-                color,
-                paint_color,
-            });
+            merged.push(ExtractedTextSpan { start, end, color });
         }
         inlay_index += 1;
     }
@@ -2223,7 +2200,7 @@ pub(in crate::world) fn completion_popup_geometry(
                         height: row_height,
                     },
                     content: crate::TextValue::from(item.detail.as_str()),
-                    color: Some(palette.muted.as_rgba_array()),
+                    color: Some(palette.muted.as_rgba_array().into()),
                     font_size,
                     font_weight: None,
                 });
@@ -2240,7 +2217,7 @@ pub(in crate::world) fn completion_popup_geometry(
                         height: row_height,
                     },
                     content: crate::TextValue::from(item.kind_label.as_str()),
-                    color: Some(palette.faint.as_rgba_array()),
+                    color: Some(palette.faint.as_rgba_array().into()),
                     font_size,
                     font_weight: None,
                 });
@@ -2252,7 +2229,7 @@ pub(in crate::world) fn completion_popup_geometry(
                     height: row_height,
                 },
                 content: crate::TextValue::from(item.doc.as_str()),
-                color: Some(palette.muted.as_rgba_array()),
+                color: Some(palette.muted.as_rgba_array().into()),
                 font_size,
                 font_weight: None,
             });
@@ -2271,7 +2248,7 @@ pub(in crate::world) fn completion_popup_geometry(
                         height: row_height,
                     },
                     content: crate::TextValue::from(item.label.as_str()),
-                    color: Some(palette.text.as_rgba_array()),
+                    color: Some(palette.text.as_rgba_array().into()),
                     font_size,
                     font_weight: None,
                 },
@@ -2335,7 +2312,7 @@ pub(in crate::world) fn hover_popup_geometry(
             height: title_height,
         },
         content: crate::TextValue::from(state.doc.title.as_str()),
-        color: Some(palette.text.as_rgba_array()),
+        color: Some(palette.text.as_rgba_array().into()),
         font_size,
         font_weight: Some(theme.typography().semibold),
     };
@@ -2350,7 +2327,7 @@ pub(in crate::world) fn hover_popup_geometry(
                 height: line_height,
             },
             content: crate::TextValue::from(*line),
-            color: Some(palette.muted.as_rgba_array()),
+            color: Some(palette.muted.as_rgba_array().into()),
             font_size,
             font_weight: None,
         })
@@ -2455,7 +2432,7 @@ pub(in crate::world) fn signature_popup_geometry(
                     height: line_height,
                 },
                 content: crate::TextValue::from(content),
-                color: Some(color),
+                color: Some(color.into()),
                 font_size,
                 font_weight: weight,
             }
@@ -3826,13 +3803,15 @@ impl UiWorld {
                 },
                 content: label.into(),
                 color: Some(
-                    self.node_style_model(id)
+                    (self
+                        .node_style_model(id)
                         .color(if count > *limit {
                             nana_ui_core::SemanticColorRole::Danger
                         } else {
                             nana_ui_core::SemanticColorRole::Muted
                         })
-                        .as_rgba_array(),
+                        .as_rgba_array())
+                    .into(),
                 ),
                 font_size,
                 font_weight: weight,
@@ -3899,9 +3878,11 @@ impl UiWorld {
                 },
                 content: suffix.as_ref().into(),
                 color: Some(
-                    self.node_style_model(id)
+                    (self
+                        .node_style_model(id)
                         .color(nana_ui_core::SemanticColorRole::Muted)
-                        .as_rgba_array(),
+                        .as_rgba_array())
+                    .into(),
                 ),
                 font_size,
                 font_weight: weight,

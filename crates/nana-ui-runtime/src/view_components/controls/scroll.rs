@@ -524,8 +524,10 @@ impl crate::WidgetVisual for ScrollbarVisual {
                         crate::scrollbar_chrome_slot(first),
                         crate::WidgetPaintOp::Quad(crate::WidgetQuad {
                             rect: bar.track,
-                            fill: Some(background),
-                            border: bar.track_border.map(|color| (color, bar.border_width)),
+                            fill: Some(background.into()),
+                            border: bar
+                                .track_border
+                                .map(|color| (color.into(), bar.border_width)),
                             corner_radius: [bar.track_radius; 4],
                             ..crate::WidgetQuad::default()
                         }),
@@ -535,8 +537,10 @@ impl crate::WidgetVisual for ScrollbarVisual {
                     crate::scrollbar_chrome_slot(first + 1),
                     crate::WidgetPaintOp::Quad(crate::WidgetQuad {
                         rect: bar.thumb,
-                        fill: Some(bar.thumb_background),
-                        border: bar.thumb_border.map(|color| (color, bar.border_width)),
+                        fill: Some(bar.thumb_background.into()),
+                        border: bar
+                            .thumb_border
+                            .map(|color| (color.into(), bar.border_width)),
                         corner_radius: [bar.thumb_radius; 4],
                         ..crate::WidgetQuad::default()
                     }),

@@ -876,10 +876,6 @@ impl crate::WidgetVisual for SelectVisual {
                 bounds: geometry.label.bounds,
                 content: geometry.label.content,
                 color: geometry.label.color,
-                paint_color: geometry
-                    .label
-                    .color
-                    .and_then(|color| ctx.matching_text_paint(color)),
                 font_size: geometry.label.font_size,
                 font_weight: geometry.label.font_weight,
                 horizontal_alignment: TextHorizontalAlignment::Start,
@@ -896,7 +892,6 @@ impl crate::WidgetVisual for SelectVisual {
                     bounds: hint.bounds,
                     content: hint.content,
                     color: hint.color,
-                    paint_color: hint.color.and_then(|color| ctx.matching_text_paint(color)),
                     font_size: hint.font_size,
                     font_weight: hint.font_weight,
                     horizontal_alignment: TextHorizontalAlignment::Start,
@@ -919,7 +914,7 @@ impl crate::WidgetVisual for SelectVisual {
                         width,
                         height: hairline,
                     },
-                    fill: Some(geometry.handle_color),
+                    fill: Some(geometry.handle_color.into()),
                     ..Default::default()
                 }),
             );
@@ -938,10 +933,8 @@ impl crate::WidgetVisual for SelectVisual {
                     crate::SELECT_MENU_SURFACE_SLOT,
                     crate::WidgetPaintOp::Quad(crate::WidgetQuad {
                         rect: menu.surface,
-                        fill: Some(menu.background),
-                        fill_paint: ctx.matching_background_paint(menu.background),
-                        border: Some((menu.border, menu.border_width)),
-                        border_paint: ctx.matching_border_paint(menu.border),
+                        fill: Some(menu.background.into()),
+                        border: Some((menu.border.into(), menu.border_width)),
                         corner_radius: [menu_radius; 4],
                         elevation: Some(menu.elevation),
                         ..Default::default()
@@ -975,8 +968,7 @@ impl crate::WidgetVisual for SelectVisual {
                                 height: option.bounds.height,
                             },
                             content: crate::TextValue::from("✓"),
-                            color: Some(menu_foreground),
-                            paint_color: ctx.matching_text_paint(menu_foreground),
+                            color: Some(menu_foreground.into()),
                             font_size: option.label.font_size,
                             font_weight: Some(select_recipe.checkmark_weight),
                             horizontal_alignment: TextHorizontalAlignment::Center,
@@ -991,8 +983,7 @@ impl crate::WidgetVisual for SelectVisual {
                         crate::widget_collection_slot(crate::SELECT_MENU_BACKGROUNDS, index),
                         crate::WidgetPaintOp::Quad(crate::WidgetQuad {
                             rect: option.bounds,
-                            fill: Some(background),
-                            fill_paint: ctx.matching_background_paint(background),
+                            fill: Some(background.into()),
                             corner_radius: [ctx.chrome_radii.menu_row; 4],
                             ..Default::default()
                         }),
@@ -1013,10 +1004,6 @@ impl crate::WidgetVisual for SelectVisual {
                         bounds: option.label.bounds,
                         content: option.label.content.clone(),
                         color: option.label.color,
-                        paint_color: option
-                            .label
-                            .color
-                            .and_then(|color| ctx.matching_text_paint(color)),
                         font_size: option.label.font_size,
                         font_weight: option.label.font_weight,
                         horizontal_alignment: TextHorizontalAlignment::Start,
@@ -1036,9 +1023,6 @@ impl crate::WidgetVisual for SelectVisual {
                             bounds: hint.bounds,
                             content: hint.content.clone(),
                             color: hint.color,
-                            paint_color: hint
-                                .color
-                                .and_then(|color| ctx.matching_text_paint(color)),
                             font_size: hint.font_size,
                             font_weight: hint.font_weight,
                             horizontal_alignment: TextHorizontalAlignment::End,
@@ -1055,8 +1039,8 @@ impl crate::WidgetVisual for SelectVisual {
                         crate::widget_collection_slot(crate::SELECT_MENU_SCROLLBAR, 0),
                         crate::WidgetPaintOp::Quad(crate::WidgetQuad {
                             rect: bar.track,
-                            fill: Some(background),
-                            border: bar.track_border.map(|c| (c, bar.border_width)),
+                            fill: Some(background.into()),
+                            border: bar.track_border.map(|c| (c.into(), bar.border_width)),
                             corner_radius: [bar.track_radius; 4],
                             ..Default::default()
                         }),
@@ -1066,8 +1050,8 @@ impl crate::WidgetVisual for SelectVisual {
                     crate::widget_collection_slot(crate::SELECT_MENU_SCROLLBAR, 1),
                     crate::WidgetPaintOp::Quad(crate::WidgetQuad {
                         rect: bar.thumb,
-                        fill: Some(bar.thumb_background),
-                        border: bar.thumb_border.map(|c| (c, bar.border_width)),
+                        fill: Some(bar.thumb_background.into()),
+                        border: bar.thumb_border.map(|c| (c.into(), bar.border_width)),
                         corner_radius: [bar.thumb_radius; 4],
                         ..Default::default()
                     }),
@@ -1113,6 +1097,7 @@ pub(crate) fn select_geometry(
     let opacity = model.opacity;
     let color = |role| palette.get_in(role, opacity).as_rgba_array();
     let faint_disabled = color(select_recipe.field.disabled_foreground);
+    let recipe_chosen = placeholder || matches!(style.foreground, SemanticColorRole::Faint);
     let text_color = if placeholder {
         color(select_recipe.field.placeholder)
     } else if matches!(style.foreground, SemanticColorRole::Faint) {
@@ -1122,6 +1107,11 @@ pub(crate) fn select_geometry(
             .color
             .unwrap_or_else(|| color(select_recipe.field.foreground))
     };
+    // The node's own colour stays in the space it was written in.
+    let label_color = (!recipe_chosen)
+        .then(|| style.color_in_authored_space())
+        .flatten()
+        .unwrap_or_else(|| text_color.into());
     let handle_color = color(select_recipe.handle);
     let menu = opened.then(|| {
         select_menu_geometry(
@@ -1152,9 +1142,9 @@ pub(crate) fn select_geometry(
                     content: Arc::clone(hint).into(),
                     // A field that has gone faint takes its hint with it.
                     color: Some(if text_color == faint_disabled {
-                        text_color
+                        text_color.into()
                     } else {
-                        color(select_recipe.hint)
+                        color(select_recipe.hint).into()
                     }),
                     font_size: size.caption_size_in(theme.typography()),
                     font_weight: None,
@@ -1172,7 +1162,7 @@ pub(crate) fn select_geometry(
         label: ComponentTextRegion {
             bounds: label_box,
             content: Arc::clone(label).into(),
-            color: Some(text_color),
+            color: Some(label_color),
             font_size: size.text_size_in(theme.typography()),
             font_weight: None,
         },
@@ -1321,11 +1311,14 @@ fn select_menu_geometry(
                 label: ComponentTextRegion {
                     bounds: label_box,
                     content: Arc::clone(&option.label).into(),
-                    color: Some(color(if option.disabled {
-                        menu.item_disabled_foreground
-                    } else {
-                        menu.item_foreground
-                    })),
+                    color: Some(
+                        color(if option.disabled {
+                            menu.item_disabled_foreground
+                        } else {
+                            menu.item_foreground
+                        })
+                        .into(),
+                    ),
                     font_size: size.text_size_in(theme.typography()),
                     font_weight: None,
                 },
@@ -1457,7 +1450,7 @@ fn menu_option_hint(
     Some(ComponentTextRegion {
         bounds: hint_bounds?,
         content: Arc::clone(hint).into(),
-        color: Some(palette.get_in(role, opacity).as_rgba_array()),
+        color: Some(palette.get_in(role, opacity).as_rgba_array().into()),
         font_size: hint_size,
         font_weight: None,
     })
@@ -2337,13 +2330,13 @@ mod tests {
             "after its label"
         );
         assert!(hint.font_size < label.font_size, "a step smaller");
-        assert_eq!(hint.color, muted);
+        assert_eq!(hint.color, muted.map(Into::into));
         let menu = menu.as_ref().expect("an open select draws its menu");
         let row = &menu.options[0];
         let row_hint = row.hint.as_ref().expect("a row with room draws its hint");
         assert!(row.label.bounds.x + row.label.bounds.width < row_hint.bounds.x);
         assert!(row_hint.bounds.x + row_hint.bounds.width <= row.bounds.x + row.bounds.width);
-        assert_eq!(row_hint.color, muted);
+        assert_eq!(row_hint.color, muted.map(Into::into));
         assert_eq!(
             &*row.label.content, "Head",
             "the label no longer carries it"

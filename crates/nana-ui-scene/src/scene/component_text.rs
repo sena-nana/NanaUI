@@ -72,8 +72,7 @@ pub(super) fn scene_text_spans_with_adopt(
         .map(|span| SceneTextSpan {
             start: span.start,
             end: span.end,
-            color: slot_color(span.paint_color, Some(span.color))
-                .expect("a span has a resolved colour"),
+            color: span.color,
         })
         .collect();
     rich_fill_spans(content, node.rich_text.as_ref(), spans)

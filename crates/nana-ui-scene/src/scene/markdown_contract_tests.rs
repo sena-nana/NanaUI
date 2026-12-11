@@ -471,7 +471,7 @@ fn markdown_fenced_code_spans_and_gfm_alerts_extract_and_follow_theme() {
     assert!(runtime.scene().primitives().any(|p| matches!(
         &p.kind,
         ScenePrimitiveKind::Stroke { color, .. }
-            if p.node == id && *color == light_accent
+            if p.node == id && *color == light_accent.into()
     )));
     let mut expected_tint = light_accent;
     expected_tint[3] *= 0.08;

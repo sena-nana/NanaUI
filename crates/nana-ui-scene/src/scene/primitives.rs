@@ -170,30 +170,34 @@ impl UiScene {
                 .widget_paint
                 .as_deref()
                 .and_then(|w| w.root_surface.as_ref());
-            let (surface_background, surface_border_color, surface_border_width) =
-                if let Some(rs) = widget_root {
-                    (
-                        rs.background.unwrap_or(surface_background),
-                        rs.border_color.unwrap_or(surface_border_color),
-                        rs.border_width.unwrap_or(surface_border_width),
-                    )
-                } else {
-                    (
-                        surface_background,
-                        surface_border_color,
-                        surface_border_width,
-                    )
-                };
-            let bg_paint = if widget_root.is_some_and(|rs| rs.background.is_some()) {
-                matching_paint_color(style.paint_colors.background, surface_background)
-            } else {
-                style.paint_colors.background
+            // What the surface paints: the painter's override as it gave
+            // it, else the node's own colour in the space it was written in.
+            let background_slot = match widget_root.and_then(|rs| rs.background) {
+                Some(background) => background,
+                None => style
+                    .paint_colors
+                    .background
+                    .or(surface_background.map(nana_ui_core::PaintColor::srgb)),
             };
-            let border_paint = if widget_root.is_some_and(|rs| rs.border_color.is_some()) {
-                matching_paint_color(style.paint_colors.border, surface_border_color)
-            } else {
-                style.paint_colors.border
+            let border_slot = match widget_root.and_then(|rs| rs.border_color) {
+                Some(border) => border,
+                None => style
+                    .paint_colors
+                    .border
+                    .or(surface_border_color.map(nana_ui_core::PaintColor::srgb)),
             };
+            // The resolved colours decide whether there is a surface at all.
+            let surface_background = match widget_root.and_then(|rs| rs.background) {
+                Some(background) => background.map(nana_ui_core::PaintColor::to_srgb),
+                None => surface_background,
+            };
+            let surface_border_color = match widget_root.and_then(|rs| rs.border_color) {
+                Some(border) => border.map(nana_ui_core::PaintColor::to_srgb),
+                None => surface_border_color,
+            };
+            let surface_border_width = widget_root
+                .and_then(|rs| rs.border_width)
+                .unwrap_or(surface_border_width);
             if !node
                 .widget_paint
                 .as_deref()
@@ -221,8 +225,8 @@ impl UiScene {
                         z_index: node.z_index,
                         document_order: node_order,
                         kind: ScenePrimitiveKind::Quad {
-                            background: super::slot_color(bg_paint, surface_background),
-                            border_color: super::slot_color(border_paint, surface_border_color),
+                            background: background_slot,
+                            border_color: border_slot,
                             border_width: surface_border_width,
                             corner_radius: surface_corner_radii(style, bounds.width, bounds.height),
                             shadow: style
@@ -510,14 +514,11 @@ impl UiScene {
                     document_order: node_order,
                     kind: ScenePrimitiveKind::Text {
                         content: text.value.clone(),
-                        color: super::slot_color(
-                            node.style.paint_colors.color,
-                            node.style
-                                .paint_colors
-                                .color
-                                .map(nana_ui_core::PaintColor::to_srgb)
-                                .or(node.style.color),
-                        ),
+                        color: node
+                            .style
+                            .paint_colors
+                            .color
+                            .or(node.style.color.map(nana_ui_core::PaintColor::srgb)),
                         size: node.style.font_size,
                         weight: node.style.font_weight,
                         family: node.style.font_family.as_deref().map(str::to_owned),
@@ -707,8 +708,8 @@ impl UiScene {
                         240,
                         bounds,
                         VisualQuadStyle {
-                            background: Some(overlay.fill),
-                            border_color: Some(overlay.border),
+                            background: Some(overlay.fill.into()),
+                            border_color: Some(overlay.border.into()),
                             border_width: 2.0,
                             corner_radius: radius,
                         },
@@ -847,7 +848,7 @@ impl UiScene {
                         z_index,
                         document_order: node_order,
                     };
-                    let mut primitive = visual_quad_with_paint(
+                    let mut primitive = visual_quad(
                         &visual_context,
                         slot,
                         scene_rect(quad.rect),
@@ -857,8 +858,6 @@ impl UiScene {
                             border_width: quad.border.map_or(0.0, |(_, width)| width),
                             corner_radius: quad.corner_radius,
                         },
-                        quad.fill_paint,
-                        quad.border_paint,
                     );
                     if let ScenePrimitiveKind::Quad {
                         shadow, surface, ..
@@ -903,7 +902,7 @@ impl UiScene {
                                 z_index,
                                 document_order: node_order,
                             };
-                            let mut primitive = visual_quad_batch(
+                            let primitive = visual_quad_batch(
                                 &visual_context,
                                 slot,
                                 batch.rects.iter().copied().map(scene_rect),
@@ -914,18 +913,6 @@ impl UiScene {
                                     corner_radius: batch.corner_radius,
                                 },
                             );
-                            if let ScenePrimitiveKind::QuadBatch { background, .. } =
-                                &mut primitive.kind
-                            {
-                                if let Some(fill_paint) = batch.fill_paint {
-                                    *background = Some(fill_paint);
-                                } else if matches!(batch.colors, WidgetBatchColors::Selection(_))
-                                    && let Some(selection_paint) =
-                                        node.style.paint_colors.selection_background
-                                {
-                                    *background = Some(selection_paint);
-                                }
-                            }
                             self.insert_primitive(primitive, changes);
                         }
                         WidgetBatchColors::None => {
@@ -1016,21 +1003,12 @@ impl UiScene {
                 WidgetPaintOp::Text(text) => {
                     let (op_transform, mut op_clips, z_index, op_opacity) =
                         resolve_placement(tagged, false);
-                    let paint_color = text.paint_color.or_else(|| {
-                        node.style
-                            .paint_colors
-                            .color
-                            .filter(|paint| text.color.is_none_or(|c| c == paint.to_srgb()))
-                    });
-                    let fallback_color = text
+                    // A text op with no colour takes the node's text colour.
+                    let text_color = text.color.or(node
+                        .style
+                        .paint_colors
                         .color
-                        .or_else(|| {
-                            node.style
-                                .paint_colors
-                                .color
-                                .map(nana_ui_core::PaintColor::to_srgb)
-                        })
-                        .or(node.style.color);
+                        .or(node.style.color.map(nana_ui_core::PaintColor::srgb)));
                     let spans = if text.suppress_spans || text.overlay_chrome {
                         Vec::new()
                     } else {
@@ -1135,7 +1113,7 @@ impl UiScene {
                             document_order: node_order,
                             kind: ScenePrimitiveKind::Text {
                                 content: text.content.clone(),
-                                color: super::slot_color(paint_color, fallback_color),
+                                color: text_color,
                                 size: text.font_size,
                                 weight: text.font_weight,
                                 family: (!unstyled)
@@ -1238,20 +1216,7 @@ impl UiScene {
                         document_order: node_order,
                     };
                     self.insert_primitive(
-                        visual_quad_with_paint(
-                            &visual_context,
-                            slot,
-                            ring_rect,
-                            ring_style,
-                            None,
-                            matching_paint_color(node.style.paint_colors.color, Some(*color))
-                                .or_else(|| {
-                                    matching_paint_color(
-                                        node.style.paint_colors.border,
-                                        Some(*color),
-                                    )
-                                }),
-                        ),
+                        visual_quad(&visual_context, slot, ring_rect, ring_style),
                         changes,
                     );
                 }
@@ -1274,13 +1239,12 @@ impl UiScene {
                         }
                         icon_bounds.y = y - base.y;
                     }
-                    let paint_color = icon.paint_color.or_else(|| {
-                        node.style
-                            .paint_colors
-                            .color
-                            .filter(|paint| icon.color.is_none_or(|c| c == paint.to_srgb()))
-                    });
-                    let color = super::slot_color(paint_color, icon.color.or(node.style.color));
+                    // An icon op with no colour takes the node's text colour.
+                    let color = icon.color.or(node
+                        .style
+                        .paint_colors
+                        .color
+                        .or(node.style.color.map(nana_ui_core::PaintColor::srgb)));
                     let kind = match icon.glyph {
                         WidgetGlyph::Icon(glyph) => ScenePrimitiveKind::Icon { icon: glyph, color },
                         WidgetGlyph::Spinner { phase } => {

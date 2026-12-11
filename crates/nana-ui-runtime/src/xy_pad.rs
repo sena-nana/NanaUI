@@ -798,11 +798,7 @@ impl XYPadLayout {
                     slot,
                     WidgetPaintOp::Quad(WidgetQuad {
                         rect: axis,
-                        fill: Some(self.axis_color),
-                        fill_paint: crate::widget_visual::matching_paint_color(
-                            style.paint_colors.color,
-                            self.axis_color,
-                        ),
+                        fill: Some(self.axis_color.into()),
                         ..WidgetQuad::default()
                     }),
                 );
@@ -845,11 +841,12 @@ impl XYPadLayout {
                         WidgetPaintOp::Quad(WidgetQuad {
                             rect: frame,
                             fill: None,
-                            border: Some((color, self.border_width)),
-                            border_paint: crate::widget_visual::matching_paint_color(
-                                style.paint_colors.border,
-                                color,
-                            ),
+                            border: Some((
+                                style
+                                    .border_color_in_authored_space()
+                                    .unwrap_or_else(|| color.into()),
+                                self.border_width,
+                            )),
                             corner_radius,
                             ..WidgetQuad::default()
                         }),
@@ -882,11 +879,7 @@ impl XYPadLayout {
                 thumb_slot,
                 WidgetPaintOp::Quad(WidgetQuad {
                     rect: self.thumb,
-                    fill: Some(self.thumb_color),
-                    fill_paint: crate::widget_visual::matching_paint_color(
-                        style.paint_colors.color,
-                        self.thumb_color,
-                    ),
+                    fill: Some(self.thumb_color.into()),
                     corner_radius: [999.0; 4],
                     ..WidgetQuad::default()
                 }),

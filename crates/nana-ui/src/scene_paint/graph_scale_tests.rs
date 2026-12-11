@@ -68,11 +68,9 @@ fn graph_canvas_large_families_survive_gpu_updates_and_shrink() {
                 0.0,
             ));
         }
-        node.widget_paint = Some(Arc::new(layout.to_widget_paint(
-            node.layout,
-            node.chrome_radii,
-            &node.style,
-        )));
+        node.widget_paint = Some(Arc::new(
+            layout.to_widget_paint(node.layout, node.chrome_radii),
+        ));
         scene.apply_delta([node], []);
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("large graph families"),

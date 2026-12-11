@@ -584,11 +584,10 @@ impl UiScene {
                     } => (
                         offset_rect(*rect, origin),
                         ScenePrimitiveKind::Quad {
-                            background: super::slot_color(*fill_color_space, *fill),
-                            border_color: super::slot_color(
-                                *border_color_space,
-                                border.map(|(color, _)| color),
-                            ),
+                            background: fill_color_space
+                                .or(fill.map(nana_ui_core::PaintColor::srgb)),
+                            border_color: border_color_space
+                                .or(border.map(|(color, _)| nana_ui_core::PaintColor::srgb(color))),
                             border_width: border.map_or(0.0, |(_, width)| width),
                             corner_radius: *radii,
                             shadow: *shadow,
@@ -635,7 +634,7 @@ impl UiScene {
                                     .map(|p| [p[0] + origin[0], p[1] + origin[1]])
                                     .collect(),
                                 width: *stroke_width,
-                                color: *color,
+                                color: (*color).into(),
                                 widths: Vec::new(),
                                 cap: *cap,
                                 pattern: None,
@@ -719,7 +718,9 @@ impl UiScene {
                         offset_rect(*rect, origin),
                         ScenePrimitiveKind::Icon {
                             icon: *icon,
-                            color: super::slot_color(*paint_color, Some(*color)),
+                            color: Some(
+                                paint_color.unwrap_or(nana_ui_core::PaintColor::srgb(*color)),
+                            ),
                         },
                         local_clips(local),
                         under(local_transform),
@@ -873,7 +874,7 @@ pub(super) fn custom_text(
 ) -> ScenePrimitiveKind {
     ScenePrimitiveKind::Text {
         content: text.content.to_string().into(),
-        color: super::slot_color(paint_color, Some(color)),
+        color: Some(paint_color.unwrap_or(nana_ui_core::PaintColor::srgb(color))),
         size: text.size,
         weight: text.weight,
         family: text

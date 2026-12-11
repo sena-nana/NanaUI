@@ -854,22 +854,15 @@ mod tests {
             extracted.document_text_selection_color,
             [1.0, 0.0, 0.0, 1.0]
         );
+        // In the space the author wrote it, when they wrote one.
+        let expected_span_color = expected_selection_paint
+            .unwrap_or(nana_ui_core::PaintColor::srgb([0.0, 1.0, 0.0, 1.0]));
         assert!(
-            extracted.text_spans.iter().any(|span| {
-                span.color
-                    == expected_selection_paint
-                        .map(nana_ui_core::PaintColor::to_srgb)
-                        .unwrap_or([0.0, 1.0, 0.0, 1.0])
-                    && span.start < span.end
-            }),
+            extracted
+                .text_spans
+                .iter()
+                .any(|span| span.color == expected_span_color && span.start < span.end),
             "author ::selection color must overlay the selected range, spans={:?}",
-            extracted.text_spans
-        );
-        assert!(
-            extracted.text_spans.iter().any(|span| {
-                span.paint_color == expected_selection_paint && span.start < span.end
-            }),
-            "author ::selection metadata must reach extracted spans, spans={:?}",
             extracted.text_spans
         );
     }

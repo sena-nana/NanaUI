@@ -1172,8 +1172,7 @@ impl WidgetVisual for KeyCaptureLayerVisual {
                 10,
                 WidgetPaintOp::Quad(WidgetQuad {
                     rect: layout.badge.bounds,
-                    fill: Some(background),
-                    fill_paint: ctx.matching_background_paint(background),
+                    fill: Some(background.into()),
                     corner_radius: [ctx.chrome_radii.sm; 4],
                     ..WidgetQuad::default()
                 }),
@@ -1183,7 +1182,6 @@ impl WidgetVisual for KeyCaptureLayerVisual {
             11,
             WidgetPaintOp::Text(crate::widget_visual::widget_text_region(
                 &layout.badge,
-                ctx,
                 TextHorizontalAlignment::Center,
                 false,
             )),
@@ -1252,10 +1250,14 @@ impl WidgetVisual for KeymapLayerVisual {
             10,
             WidgetPaintOp::Quad(WidgetQuad {
                 rect: layout.badge.bounds,
-                fill: ctx.style.background.or(layout
-                    .badge
-                    .color
-                    .map(|color| [color[0], color[1], color[2], 0.12])),
+                fill: ctx
+                    .style
+                    .background
+                    .or(layout.badge.color.map(|color| {
+                        let [r, g, b, _] = color.to_srgb();
+                        [r, g, b, 0.12]
+                    }))
+                    .map(Into::into),
                 corner_radius: [ctx.chrome_radii.sm; 4],
                 ..WidgetQuad::default()
             }),
@@ -1264,7 +1266,6 @@ impl WidgetVisual for KeymapLayerVisual {
             11,
             WidgetPaintOp::Text(crate::widget_visual::widget_text_region(
                 &layout.badge,
-                ctx,
                 TextHorizontalAlignment::Center,
                 false,
             )),
@@ -1300,9 +1301,15 @@ fn key_badge_region(
         },
         content: TextValue::from(label),
         color: Some(if muted {
-            palette.color(SemanticColorRole::Muted).as_rgba_array()
+            palette
+                .color(SemanticColorRole::Muted)
+                .as_rgba_array()
+                .into()
         } else {
-            palette.color(SemanticColorRole::Text).as_rgba_array()
+            palette
+                .color(SemanticColorRole::Text)
+                .as_rgba_array()
+                .into()
         }),
         font_size,
         font_weight: Some(font_weight),

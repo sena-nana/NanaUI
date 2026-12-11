@@ -1163,7 +1163,7 @@ impl ActionMenuItemVisual {
                 height: bounds.height,
             },
             content: crate::TextValue::from("✓"),
-            color: Some(color),
+            color: Some(color.into()),
             font_size: glyph_size,
             font_weight: Some(select.checkmark_weight),
         })
@@ -1327,23 +1327,17 @@ impl crate::WidgetVisual for ActionMenuItemVisual {
                 crate::WidgetPaintOp::Icon(crate::WidgetIcon {
                     bounds,
                     glyph: crate::WidgetGlyph::Icon(icon),
-                    color: Some(color),
-                    paint_color: ctx.matching_text_paint(color),
+                    color: Some(color.into()),
                     align_to_adjacent_text: false,
                 }),
             );
         }
-        let label_paint = geometry
-            .label
-            .color
-            .and_then(|color| ctx.matching_text_paint(color));
         out.push(
             2,
             crate::WidgetPaintOp::Text(crate::WidgetText {
                 bounds: geometry.label.bounds,
                 content: geometry.label.content,
                 color: geometry.label.color,
-                paint_color: label_paint,
                 font_size: geometry.label.font_size,
                 font_weight: geometry.label.font_weight,
                 horizontal_alignment: crate::TextHorizontalAlignment::Start,
@@ -1354,14 +1348,12 @@ impl crate::WidgetVisual for ActionMenuItemVisual {
             }),
         );
         if let Some(hint) = geometry.hint {
-            let hint_paint = hint.color.and_then(|color| ctx.matching_text_paint(color));
             out.push(
                 4,
                 crate::WidgetPaintOp::Text(crate::WidgetText {
                     bounds: hint.bounds,
                     content: hint.content,
                     color: hint.color,
-                    paint_color: hint_paint,
                     font_size: hint.font_size,
                     font_weight: hint.font_weight,
                     horizontal_alignment: crate::TextHorizontalAlignment::End,
@@ -1378,14 +1370,12 @@ impl crate::WidgetVisual for ActionMenuItemVisual {
             &ctx.style_model.palette,
             ctx.theme,
         ) {
-            let mark_paint = mark.color.and_then(|color| ctx.matching_text_paint(color));
             out.push(
                 7,
                 crate::WidgetPaintOp::Text(crate::WidgetText {
                     bounds: mark.bounds,
                     content: mark.content,
                     color: mark.color,
-                    paint_color: mark_paint,
                     font_size: mark.font_size,
                     font_weight: mark.font_weight,
                     horizontal_alignment: crate::TextHorizontalAlignment::Center,
@@ -1463,12 +1453,14 @@ pub(crate) fn action_menu_item_geometry_from_parts(
         .filter(|_| image.is_none())
         .zip(leading)
         .map(|(icon, bounds)| (icon, bounds, icon_color));
-    let foreground = if disabled {
-        color(menu.item_disabled_foreground)
+    let foreground: nana_ui_core::PaintColor = if disabled {
+        color(menu.item_disabled_foreground).into()
     } else if danger {
-        color(menu.item_danger_foreground)
+        color(menu.item_danger_foreground).into()
     } else {
-        style.color.unwrap_or_else(|| color(menu.item_foreground))
+        style
+            .color_in_authored_space()
+            .unwrap_or_else(|| color(menu.item_foreground).into())
     };
     ActionMenuItemGeometry {
         icon,
@@ -1483,7 +1475,7 @@ pub(crate) fn action_menu_item_geometry_from_parts(
         hint: hint.map(|hint| ComponentTextRegion {
             bounds: part_bounds(parts, LayoutPartKind::Hint).unwrap_or_default(),
             content: Arc::clone(hint).into(),
-            color: Some(color(menu.item_hint)),
+            color: Some(color(menu.item_hint).into()),
             font_size: theme.typography().hint,
             font_weight: None,
         }),
@@ -1591,9 +1583,9 @@ pub(crate) fn context_menu_geometry_in(
                 Arc::clone(query.expect("searchable query")).into()
             },
             color: Some(if empty {
-                palette.faint.as_rgba_array()
+                palette.faint.as_rgba_array().into()
             } else {
-                color(menu.item_foreground)
+                color(menu.item_foreground).into()
             }),
             font_size: ControlSize::Small.text_size_in(theme.typography()),
             font_weight: None,
@@ -1665,11 +1657,14 @@ pub(crate) fn context_menu_geometry_in(
                 label: ComponentTextRegion {
                     bounds: label_box,
                     content: Arc::clone(&option.label).into(),
-                    color: Some(color(if option.disabled {
-                        menu.item_disabled_foreground
-                    } else {
-                        menu.item_foreground
-                    })),
+                    color: Some(
+                        color(if option.disabled {
+                            menu.item_disabled_foreground
+                        } else {
+                            menu.item_foreground
+                        })
+                        .into(),
+                    ),
                     font_size: size.text_size_in(theme.typography()),
                     font_weight: Some(theme.typography().weight(menu.item_label_weight)),
                 },
@@ -1677,11 +1672,14 @@ pub(crate) fn context_menu_geometry_in(
                 hint: hint_box.map(|bounds| ComponentTextRegion {
                     bounds,
                     content: option.hint.clone().unwrap_or_default().into(),
-                    color: Some(color(if option.disabled {
-                        menu.item_disabled_foreground
-                    } else {
-                        menu.item_hint
-                    })),
+                    color: Some(
+                        color(if option.disabled {
+                            menu.item_disabled_foreground
+                        } else {
+                            menu.item_hint
+                        })
+                        .into(),
+                    ),
                     font_size: size.caption_size(),
                     font_weight: None,
                 }),

@@ -114,8 +114,7 @@ impl WidgetVisual for GraphMinimapVisual {
                 WidgetPaintOp::QuadBatch(WidgetQuadBatch {
                     bounds: crate::widget_visual::union_layout_rects(&layout.nodes),
                     rects: Arc::from(layout.nodes),
-                    colors: WidgetBatchColors::Uniform(layout.node_fill),
-                    fill_paint: None,
+                    colors: WidgetBatchColors::Uniform(layout.node_fill.into()),
                     border: None,
                     corner_radius: [0.0; 4],
                 }),
@@ -126,8 +125,8 @@ impl WidgetVisual for GraphMinimapVisual {
                 11,
                 WidgetPaintOp::Quad(WidgetQuad {
                     rect: indicator,
-                    fill: Some(layout.indicator_fill),
-                    border: Some((layout.indicator_border, 1.5)),
+                    fill: Some(layout.indicator_fill.into()),
+                    border: Some((layout.indicator_border.into(), 1.5)),
                     ..WidgetQuad::default()
                 }),
             );

@@ -1028,11 +1028,36 @@ pub struct TriggeredMenuOverlay {
     pub bare_surface: bool,
 }
 
+/// An authored paint value a slot may carry to the scene. A theme reference
+/// is not one: style resolution replaces those with the colour of the
+/// node's scope, and one that reached a slot unresolved would be painted in
+/// the default theme, so the slot falls back to the resolved colour.
+pub(crate) fn authored_paint(
+    paint: Option<nana_ui_core::PaintColor>,
+) -> Option<nana_ui_core::PaintColor> {
+    paint.filter(|paint| !paint.is_theme_dynamic())
+}
+
+/// `resolved` as a paint value: `authored` while `resolved` is still its
+/// sRGB projection, else `resolved` itself.
+fn in_authored_space(
+    resolved: Option<[f32; 4]>,
+    authored: Option<nana_ui_core::PaintColor>,
+) -> Option<nana_ui_core::PaintColor> {
+    let resolved = resolved?;
+    Some(
+        authored_paint(authored)
+            .filter(|paint| paint.to_srgb() == resolved)
+            .unwrap_or_else(|| resolved.into()),
+    )
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct ComponentTextRegion {
     pub bounds: LayoutBox,
     pub content: TextValue,
-    pub color: Option<[f32; 4]>,
+    /// `None` is the node's text colour.
+    pub color: Option<nana_ui_core::PaintColor>,
     pub font_size: f32,
     pub font_weight: Option<u16>,
 }
@@ -1390,11 +1415,12 @@ pub struct TextInputGeometry {
     /// sticky scroll 钉住行（开启选项且滚动视口落在宿主喂入的折叠区间
     /// 内部时存在；slot 80-82）。
     pub sticky_line: Option<TextStickyLineGeometry>,
-    pub background: Option<[f32; 4]>,
-    pub border: Option<[f32; 4]>,
+    pub background: Option<nana_ui_core::PaintColor>,
+    pub border: Option<nana_ui_core::PaintColor>,
     pub border_width: f32,
-    pub focus_ring: Option<[f32; 4]>,
-    pub selection_color: [f32; 4],
+    pub focus_ring: Option<nana_ui_core::PaintColor>,
+    pub selection_color: nana_ui_core::PaintColor,
+    /// Resolved sRGB: the caret is drawn from the projection.
     pub caret_color: [f32; 4],
     pub preedit_color: [f32; 4],
     pub steppers: Option<NumberSteppers>,
@@ -2529,6 +2555,58 @@ impl ComputedStyle {
     /// other property, starts off.
     pub fn used_text_typography(&self) -> nana_ui_core::UsedTextTypography {
         self.inherited.used_text_typography()
+    }
+
+    /// The background a slot paints: what the author wrote, in the space
+    /// they wrote it, else the resolved [`Self::background`].
+    ///
+    /// `background` and `paint_colors.background` are two records of one
+    /// slot. These accessors are where a painter reads them as one value:
+    /// a slot carries a [`nana_ui_core::PaintColor`] and nothing downstream
+    /// compares the two again.
+    pub fn background_paint(&self) -> Option<nana_ui_core::PaintColor> {
+        authored_paint(self.paint_colors.background).or(self.background.map(Into::into))
+    }
+
+    /// The text colour a slot paints: what the author wrote (or the node
+    /// inherited), in the space it was written, else the resolved
+    /// [`Self::color`]. `None` leaves the colour to the component's recipe.
+    pub fn text_paint(&self) -> Option<nana_ui_core::PaintColor> {
+        authored_paint(self.paint_colors.color).or(self.color.map(Into::into))
+    }
+
+    /// The selection fill a slot paints: what the author wrote (or the node
+    /// inherited), in the space it was written, else the resolved
+    /// [`Self::selection_background`].
+    pub fn selection_background_paint(&self) -> Option<nana_ui_core::PaintColor> {
+        authored_paint(self.paint_colors.selection_background)
+            .or(self.selection_background.map(Into::into))
+    }
+
+    /// The border colour a slot paints: what the author wrote, in the space
+    /// they wrote it, else the resolved [`Self::border_color`].
+    pub fn border_paint(&self) -> Option<nana_ui_core::PaintColor> {
+        authored_paint(self.paint_colors.border).or(self.border_color.map(Into::into))
+    }
+
+    /// The resolved [`Self::color`] in the space the author wrote it. A
+    /// state laid over the resolved colour (a busy action's muting, a
+    /// transition's sample) is not what the author wrote, and is painted as
+    /// resolved.
+    pub fn color_in_authored_space(&self) -> Option<nana_ui_core::PaintColor> {
+        in_authored_space(self.color, self.paint_colors.color)
+    }
+
+    /// The resolved [`Self::background`] in the space the author wrote it;
+    /// see [`Self::color_in_authored_space`].
+    pub fn background_in_authored_space(&self) -> Option<nana_ui_core::PaintColor> {
+        in_authored_space(self.background, self.paint_colors.background)
+    }
+
+    /// The resolved [`Self::border_color`] in the space the author wrote
+    /// it; see [`Self::color_in_authored_space`].
+    pub fn border_color_in_authored_space(&self) -> Option<nana_ui_core::PaintColor> {
+        in_authored_space(self.border_color, self.paint_colors.border)
     }
 
     pub(crate) fn has_local_paint(&self) -> bool {
@@ -5224,10 +5302,9 @@ pub struct DropHoverOverlay {
 pub struct ExtractedTextSpan {
     pub start: usize,
     pub end: usize,
-    pub color: [f32; 4],
-    /// Explicit authoring-space foreground, such as CSS `::selection`.
-    /// `color` remains the compatibility value for legacy renderers.
-    pub paint_color: Option<nana_ui_core::PaintColor>,
+    /// The run's colour, in the space it was written in: a syntax or
+    /// bracket colour is sRGB, CSS `::selection` may be wider.
+    pub color: nana_ui_core::PaintColor,
 }
 
 #[cfg(test)]

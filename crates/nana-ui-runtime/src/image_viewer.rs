@@ -122,7 +122,7 @@ impl ImageViewerVisual {
                 .map(|(text, region)| ComponentTextRegion {
                     bounds: region,
                     content: Arc::clone(text).into(),
-                    color: Some(palette.text.as_rgba_array()),
+                    color: Some(palette.text.as_rgba_array().into()),
                     font_size: typography.meta,
                     font_weight: Some(typography.semibold),
                 }),
@@ -133,7 +133,7 @@ impl ImageViewerVisual {
                 .map(|(text, region)| ComponentTextRegion {
                     bounds: region,
                     content: Arc::clone(text).into(),
-                    color: Some(palette.muted.as_rgba_array()),
+                    color: Some(palette.muted.as_rgba_array().into()),
                     font_size: typography.hint,
                     font_weight: None,
                 }),
@@ -183,7 +183,7 @@ impl WidgetVisual for ImageViewerVisual {
             10,
             WidgetPaintOp::Quad(WidgetQuad {
                 rect: layout.scrim,
-                fill: Some(layout.scrim_color),
+                fill: Some(layout.scrim_color.into()),
                 ..WidgetQuad::default()
             }),
         );
@@ -191,7 +191,7 @@ impl WidgetVisual for ImageViewerVisual {
             11,
             WidgetPaintOp::Quad(WidgetQuad {
                 rect: layout.surface,
-                fill: Some(layout.surface_color),
+                fill: Some(layout.surface_color.into()),
                 corner_radius: [ctx.chrome_radii.md; 4],
                 ..WidgetQuad::default()
             }),
@@ -200,7 +200,7 @@ impl WidgetVisual for ImageViewerVisual {
             12,
             WidgetPaintOp::Quad(WidgetQuad {
                 rect: layout.stage,
-                fill: Some(layout.stage_color),
+                fill: Some(layout.stage_color.into()),
                 ..WidgetQuad::default()
             }),
         );
@@ -221,7 +221,6 @@ impl WidgetVisual for ImageViewerVisual {
                 15,
                 WidgetPaintOp::Text(crate::widget_visual::widget_text_region(
                     name,
-                    ctx,
                     TextHorizontalAlignment::Start,
                     true,
                 )),
@@ -232,7 +231,6 @@ impl WidgetVisual for ImageViewerVisual {
                 16,
                 WidgetPaintOp::Text(crate::widget_visual::widget_text_region(
                     metadata,
-                    ctx,
                     TextHorizontalAlignment::Start,
                     true,
                 )),

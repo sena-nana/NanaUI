@@ -220,11 +220,8 @@ fn selectable_text_regions(
         content: Arc::clone(text).into(),
         color: Some(
             style
-                .paint_colors
-                .color
-                .map(nana_ui_core::PaintColor::to_srgb)
-                .or(style.color)
-                .unwrap_or_else(|| palette.text.as_rgba_array()),
+                .text_paint()
+                .unwrap_or_else(|| palette.text.as_rgba_array().into()),
         ),
         font_size: style.font_size,
         font_weight: style.font_weight,
@@ -357,14 +354,21 @@ impl NativeMarkdownLayout {
                 WidgetPaintOp::QuadBatch(WidgetQuadBatch {
                     bounds: crate::widget_visual::union_layout_rects(&self.selection),
                     rects: Arc::from(self.selection.as_slice()),
-                    colors: WidgetBatchColors::Uniform(self.selection_color),
-                    fill_paint: style.paint_colors.selection_background,
+                    colors: WidgetBatchColors::Uniform(
+                        crate::components::authored_paint(style.paint_colors.selection_background)
+                            .unwrap_or_else(|| self.selection_color.into()),
+                    ),
                     border: None,
                     corner_radius: [0.0; 4],
                 }),
             );
         }
-        let color = self.text.color.unwrap_or([0.8, 0.8, 0.8, 1.0]);
+        let text_paint = self
+            .text
+            .color
+            .unwrap_or(nana_ui_core::PaintColor::srgb([0.8, 0.8, 0.8, 1.0]));
+        // Tints, rules and inked pictures derive from its sRGB projection.
+        let color = text_paint.to_srgb();
         for (index, command) in self.drawing.commands.iter().enumerate() {
             let base_slot = (index as u64).saturating_mul(4);
             let slot = 1025u64.saturating_add(base_slot);
@@ -435,6 +439,7 @@ impl NativeMarkdownLayout {
                     code,
                     color: run_color,
                 } => {
+                    let run_paint = run_color.map_or(text_paint, nana_ui_core::PaintColor::from);
                     let color = run_color.unwrap_or(color);
                     if *code {
                         let mut tint = color;
@@ -443,7 +448,7 @@ impl NativeMarkdownLayout {
                             1024u64.saturating_add(base_slot),
                             WidgetPaintOp::Quad(WidgetQuad {
                                 rect: *bounds,
-                                fill: Some(tint),
+                                fill: Some(tint.into()),
                                 corner_radius: [2.0; 4],
                                 ..WidgetQuad::default()
                             }),
@@ -457,7 +462,7 @@ impl NativeMarkdownLayout {
                             WidgetPaintOp::Stroke(WidgetStroke {
                                 points: vec![[bounds.x, y], [bounds.x + bounds.width, y]],
                                 width,
-                                color,
+                                color: color.into(),
                                 cap: LineCap::Butt,
                                 dash: None,
                                 snap_hairline: false,
@@ -471,7 +476,7 @@ impl NativeMarkdownLayout {
                             WidgetPaintOp::Stroke(WidgetStroke {
                                 points: vec![[bounds.x, y], [bounds.x + bounds.width, y]],
                                 width,
-                                color,
+                                color: color.into(),
                                 cap: LineCap::Butt,
                                 dash: None,
                                 snap_hairline: false,
@@ -483,11 +488,7 @@ impl NativeMarkdownLayout {
                         WidgetPaintOp::Text(WidgetText {
                             bounds: *bounds,
                             content: text.clone().into(),
-                            color: Some(color),
-                            paint_color: crate::widget_visual::matching_paint_color(
-                                style.paint_colors.color,
-                                color,
-                            ),
+                            color: Some(run_paint),
                             font_size: *size,
                             font_weight: Some(*weight),
                             horizontal_alignment: TextHorizontalAlignment::Start,
@@ -518,7 +519,7 @@ impl NativeMarkdownLayout {
                         WidgetPaintOp::Stroke(WidgetStroke {
                             points: points.clone(),
                             width: *width,
-                            color: line_color.unwrap_or(color),
+                            color: line_color.unwrap_or(color).into(),
                             cap: LineCap::Round,
                             dash: None,
                             snap_hairline: false,
@@ -548,8 +549,8 @@ impl NativeMarkdownLayout {
                         slot,
                         WidgetPaintOp::Quad(WidgetQuad {
                             rect: *bounds,
-                            fill: Some(fill),
-                            border,
+                            fill: Some(fill.into()),
+                            border: border.map(|(color, width)| (color.into(), width)),
                             corner_radius: [*radius; 4],
                             ..WidgetQuad::default()
                         }),
@@ -561,7 +562,7 @@ impl NativeMarkdownLayout {
                         WidgetPaintOp::Quad(WidgetQuad {
                             rect: *bounds,
                             fill: None,
-                            border: Some((color, 1.0)),
+                            border: Some((color.into(), 1.0)),
                             corner_radius: [*radius; 4],
                             ..WidgetQuad::default()
                         }),
@@ -628,8 +629,12 @@ impl WidgetVisual for SelectableRichTextVisual {
                 WidgetPaintOp::QuadBatch(WidgetQuadBatch {
                     bounds: crate::widget_visual::union_layout_rects(&layout.selection),
                     rects: Arc::from(layout.selection),
-                    colors: WidgetBatchColors::Uniform(layout.selection_color),
-                    fill_paint: ctx.style.paint_colors.selection_background,
+                    colors: WidgetBatchColors::Uniform(
+                        crate::components::authored_paint(
+                            ctx.style.paint_colors.selection_background,
+                        )
+                        .unwrap_or_else(|| layout.selection_color.into()),
+                    ),
                     border: None,
                     corner_radius: [0.0; 4],
                 }),
@@ -637,7 +642,6 @@ impl WidgetVisual for SelectableRichTextVisual {
         }
         let mut text = crate::widget_visual::widget_text_region(
             &layout.text,
-            ctx,
             TextHorizontalAlignment::Start,
             false,
         );

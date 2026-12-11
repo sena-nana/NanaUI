@@ -1368,9 +1368,9 @@ impl ReorderListVisual {
                     },
                     content: Arc::clone(&row.label).into(),
                     color: Some(if row.disabled {
-                        palette.muted.as_rgba_array()
+                        palette.muted.as_rgba_array().into()
                     } else {
-                        palette.text.as_rgba_array()
+                        palette.text.as_rgba_array().into()
                     }),
                     font_size: self.size.text_size(),
                     font_weight: None,
@@ -1458,8 +1458,7 @@ impl crate::WidgetVisual for ReorderListVisual {
                 crate::WidgetPaintOp::QuadBatch(crate::WidgetQuadBatch {
                     bounds: crate::widget_visual::union_layout_rects(&rects),
                     rects: Arc::from(rects),
-                    colors: crate::WidgetBatchColors::Uniform(color),
-                    fill_paint: None,
+                    colors: crate::WidgetBatchColors::Uniform(color.into()),
                     border: None,
                     corner_radius: [ctx.chrome_radii.list_item; 4],
                 }),
@@ -1476,7 +1475,7 @@ impl crate::WidgetVisual for ReorderListVisual {
                     crate::WidgetPaintOp::Quad(crate::WidgetQuad {
                         rect: row,
                         fill: None,
-                        border: Some((color, 1.5)),
+                        border: Some((color.into(), 1.5)),
                         corner_radius: [ctx.chrome_radii.list_item; 4],
                         ..crate::WidgetQuad::default()
                     }),
@@ -1493,8 +1492,8 @@ impl crate::WidgetVisual for ReorderListVisual {
                     13,
                     crate::WidgetPaintOp::Quad(crate::WidgetQuad {
                         rect: row,
-                        fill: Some([r, g, b, a * 0.12]),
-                        border: Some((color, 2.0)),
+                        fill: Some([r, g, b, a * 0.12].into()),
+                        border: Some((color.into(), 2.0)),
                         corner_radius: [ctx.chrome_radii.list_item; 4],
                         ..crate::WidgetQuad::default()
                     }),
@@ -1508,7 +1507,7 @@ impl crate::WidgetVisual for ReorderListVisual {
                     11,
                     crate::WidgetPaintOp::Quad(crate::WidgetQuad {
                         rect: line,
-                        fill: Some(color),
+                        fill: Some(color.into()),
                         ..crate::WidgetQuad::default()
                     }),
                 )
@@ -1589,7 +1588,6 @@ impl crate::WidgetVisual for ReorderListVisual {
                 40u64.saturating_add(index as u64),
                 crate::WidgetPaintOp::Text(crate::widget_visual::widget_text_region(
                     label,
-                    ctx,
                     crate::TextHorizontalAlignment::Start,
                     true,
                 )),

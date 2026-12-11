@@ -4079,7 +4079,7 @@ fn text_input_placeholder_uses_layout_color_and_opacity() {
 
     match context.world().text_input_geometry(input.stable_id()) {
         Some(crate::TextInputGeometry { text, .. }) => {
-            assert_eq!(text.color, Some([1.0, 0.0, 0.0, 0.5]));
+            assert_eq!(text.color, Some([1.0, 0.0, 0.0, 0.5].into()));
         }
         other => panic!("expected text input geometry, got {other:?}"),
     }
@@ -7838,9 +7838,8 @@ fn segmented_dividers_take_the_border_colour_of_the_theme_they_are_in() {
             .iter()
             .map(|placed| match &placed.op {
                 crate::WidgetPaintOp::Quad(quad) => quad
-                    .fill_paint
+                    .fill
                     .map(nana_ui_core::PaintColor::to_srgb)
-                    .or(quad.fill)
                     .expect("a divider has a colour"),
                 other => panic!("a segmented control paints only dividers, got {other:?}"),
             })
@@ -9507,7 +9506,7 @@ fn a_focused_rows_secondary_text_follows_its_label() {
     };
     assert_eq!(
         colors(&context),
-        Some(step_back(palette.text)),
+        Some(step_back(palette.text).into()),
         "an unfocused row's detail is its label's colour one step back"
     );
 
@@ -9517,7 +9516,7 @@ fn a_focused_rows_secondary_text_follows_its_label() {
         .unwrap();
     assert_eq!(
         colors(&context),
-        Some(palette.focus_text.as_rgba_array()),
+        Some(palette.focus_text.as_rgba_array().into()),
         "a focused row fills with focus_surface, so its detail has to follow \
          the label onto focus_text instead of staying resolved against the \
          surface underneath"
@@ -9554,12 +9553,15 @@ fn a_disabled_rows_secondary_text_fades_with_its_label() {
     let [r, g, b, a] = nana_ui_core::SemanticPalette::dark().faint.as_rgba_array();
     assert_eq!(
         detail,
-        Some([
-            r,
-            g,
-            b,
-            a * nana_ui_core::OpacityTokens::DARK.secondary_text
-        ])
+        Some(
+            [
+                r,
+                g,
+                b,
+                a * nana_ui_core::OpacityTokens::DARK.secondary_text
+            ]
+            .into()
+        )
     );
 }
 
@@ -13967,7 +13969,10 @@ fn an_installed_family_recipe_reaches_a_live_node_without_reprojecting_it() {
             })
     };
     let palette = nana_ui_core::SemanticPalette::dark();
-    assert_eq!(foreground(&context), Some(palette.accent.as_rgba_array()));
+    assert_eq!(
+        foreground(&context),
+        Some(palette.accent.as_rgba_array().into())
+    );
 
     let mut definition = nana_ui_core::ThemeDefinition::NANA_DARK;
     definition.components.families[nana_ui_core::ComponentRecipeId::Indicator.index()] =
@@ -13977,7 +13982,7 @@ fn an_installed_family_recipe_reaches_a_live_node_without_reprojecting_it() {
     assert!(context.set_theme_definition(&definition).unwrap());
     assert_eq!(
         foreground(&context),
-        Some(palette.success.as_rgba_array()),
+        Some(palette.success.as_rgba_array().into()),
         "a family recipe resolves at extract, so the node needs no reprojection"
     );
 }

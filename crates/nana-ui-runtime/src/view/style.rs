@@ -3366,12 +3366,22 @@ mod site_tests {
             .world()
             .text_input_geometry(default_input)
             .expect("default input geometry");
-        let styled_ph = styled_input_geom.text.color.expect("placeholder color");
+        let styled_ph = styled_input_geom
+            .text
+            .color
+            .expect("placeholder color")
+            .to_srgb();
         assert!((styled_ph[0] - 0.8).abs() < 1e-4);
         assert!((styled_ph[1] - 0.2).abs() < 1e-4);
         assert!((styled_ph[2] - 0.1).abs() < 1e-4);
         assert!((styled_ph[3] - 0.5).abs() < 1e-4);
-        assert_ne!(default_input_geom.text.color, Some(styled_ph));
+        assert_ne!(
+            default_input_geom
+                .text
+                .color
+                .map(nana_ui_core::PaintColor::to_srgb),
+            Some(styled_ph)
+        );
 
         // 2. Selection background applied on TextArea; default uses theme fallback.
         let styled_area_geom = cx
@@ -3382,7 +3392,10 @@ mod site_tests {
             .world()
             .text_input_geometry(default_area)
             .expect("default area geometry");
-        assert_eq!(styled_area_geom.selection_color, [0.1, 0.6, 0.2, 0.4]);
+        assert_eq!(
+            styled_area_geom.selection_color,
+            [0.1, 0.6, 0.2, 0.4].into()
+        );
         assert_ne!(
             default_area_geom.selection_color,
             styled_area_geom.selection_color
@@ -3403,8 +3416,7 @@ mod site_tests {
             styled_extracted.text_spans.iter().any(|span| {
                 span.start == 6
                     && span.end == 14
-                    && span.color == [1.0, 1.0, 0.0, 1.0]
-                    && span.paint_color == Some(PaintColor::srgb([1.0, 1.0, 0.0, 1.0]))
+                    && span.color == PaintColor::srgb([1.0, 1.0, 0.0, 1.0])
             }),
             "expected selection foreground span on styled TextArea, got {:?}",
             styled_extracted.text_spans

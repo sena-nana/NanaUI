@@ -118,7 +118,7 @@ mod tests {
                 .map(|span| (
                     span.start,
                     span.end,
-                    palette.color(span.color).as_rgba_array()
+                    palette.color(span.color).as_rgba_array().into()
                 ))
                 .collect::<Vec<_>>()
         );

@@ -991,8 +991,7 @@ impl crate::WidgetVisual for ToastVisual {
                         crate::WidgetPaintOp::Icon(crate::WidgetIcon {
                             bounds,
                             glyph: crate::WidgetGlyph::Icon(glyph),
-                            color: Some(tone_color),
-                            paint_color: None,
+                            color: Some(tone_color.into()),
                             align_to_adjacent_text: false,
                         }),
                     );
@@ -1002,7 +1001,7 @@ impl crate::WidgetVisual for ToastVisual {
                         1,
                         crate::WidgetPaintOp::Quad(crate::WidgetQuad {
                             rect: bounds,
-                            fill: Some(tone_color),
+                            fill: Some(tone_color.into()),
                             corner_radius: [999.0; 4],
                             ..crate::WidgetQuad::default()
                         }),
@@ -1019,14 +1018,14 @@ impl crate::WidgetVisual for ToastVisual {
                             bounds,
                             content: crate::TextValue::from(Arc::clone(&self.title)),
                             color: Some(
-                                ctx.style_model
+                                (ctx.style_model
                                     .color(SemanticColorRole::Text)
-                                    .as_rgba_array(),
+                                    .as_rgba_array())
+                                .into(),
                             ),
                             font_size: recipe.title.size,
                             font_weight: recipe.title.weight,
                         },
-                        ctx,
                         TextHorizontalAlignment::Start,
                         true,
                     )),
@@ -1043,11 +1042,10 @@ impl crate::WidgetVisual for ToastVisual {
                         &crate::ComponentTextRegion {
                             bounds,
                             content: crate::TextValue::from(Arc::clone(description)),
-                            color: Some(ctx.secondary_text_color()),
+                            color: Some(ctx.secondary_text_color().into()),
                             font_size: recipe.description.size,
                             font_weight: recipe.description.weight,
                         },
-                        ctx,
                         TextHorizontalAlignment::Start,
                         true,
                     )),
@@ -1060,11 +1058,10 @@ impl crate::WidgetVisual for ToastVisual {
                         &crate::ComponentTextRegion {
                             bounds: dismiss,
                             content: crate::TextValue::from("×"),
-                            color: ctx.style.color,
+                            color: ctx.style.color_in_authored_space(),
                             font_size: ctx.theme.typography().card_title,
                             font_weight: None,
                         },
-                        ctx,
                         TextHorizontalAlignment::Center,
                         false,
                     )),

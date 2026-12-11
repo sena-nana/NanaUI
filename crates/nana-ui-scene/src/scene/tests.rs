@@ -369,7 +369,7 @@ fn stroke_visibility_uses_points_and_caps_beyond_the_nominal_node_box() {
                 points: vec![[500.0, 500.0], [550.0, 550.0]],
                 width: 2.0,
                 widths: vec![20.0, 2.0],
-                color: [1.0; 4],
+                color: [1.0; 4].into(),
                 cap: StrokeCap::Square,
                 pattern: None,
             },
@@ -489,8 +489,7 @@ fn extracted_text_spans_travel_on_the_text_primitive() {
     labeled.text_spans = vec![nana_ui_runtime::scene_contract::ExtractedTextSpan {
         start: 0,
         end: 2,
-        color: [0.2, 0.6, 1.0, 1.0],
-        paint_color: None,
+        color: [0.2, 0.6, 1.0, 1.0].into(),
     }];
     let mut scene = UiScene::new();
     scene.apply_delta([labeled], []);
@@ -591,7 +590,7 @@ fn text_input_clip_em_padding_uses_computed_font_size() {
                 height: 16.0,
             },
             content: nana_ui_runtime::TextValue::from("hi"),
-            color: Some([1.0; 4]),
+            color: Some([1.0; 4].into()),
             font_size: 32.0,
             font_weight: None,
         },
@@ -604,7 +603,7 @@ fn text_input_clip_em_padding_uses_computed_font_size() {
         border: None,
         border_width: 0.0,
         focus_ring: None,
-        selection_color: [0.0; 4],
+        selection_color: ([0.0; 4]).into(),
         caret_color: [0.0; 4],
         preedit_color: [0.0; 4],
         occurrence_markers: Vec::new(),
@@ -812,8 +811,7 @@ fn selection_option_emits_surface_text_icon_and_focus_slots() {
                     height: 26.0,
                 },
                 content: nana_ui_runtime::TextValue::from("Preview"),
-                color: Some([1.0, 1.0, 1.0, 1.0]),
-                paint_color: None,
+                color: Some([1.0, 1.0, 1.0, 1.0].into()),
                 font_size: 13.0,
                 font_weight: Some(500),
                 horizontal_alignment: TextHorizontalAlignment::Start,
@@ -847,8 +845,7 @@ fn selection_option_emits_surface_text_icon_and_focus_slots() {
                 glyph: nana_ui_runtime::scene_contract::WidgetGlyph::Icon(
                     nana_ui_core::Icon::Search,
                 ),
-                color: Some([0.8, 0.8, 0.8, 1.0]),
-                paint_color: None,
+                color: Some([0.8, 0.8, 0.8, 1.0].into()),
                 align_to_adjacent_text: false,
             },
         ),
@@ -861,7 +858,7 @@ fn selection_option_emits_surface_text_icon_and_focus_slots() {
                 y: 0.0,
                 ..option.layout
             },
-            color: [0.2, 0.6, 1.0, 1.0],
+            color: [0.2, 0.6, 1.0, 1.0].into(),
             extra_outset: 1.0,
         },
     );
@@ -1180,7 +1177,7 @@ fn menu_surface_paints_row_icon_and_iconless_labels() {
                         height: 26.0,
                     },
                     content: nana_ui_runtime::TextValue::from("Add"),
-                    color: Some([1.0, 1.0, 1.0, 1.0]),
+                    color: Some([1.0, 1.0, 1.0, 1.0].into()),
                     font_size: 12.0,
                     font_weight: Some(500),
                 },
@@ -1217,7 +1214,7 @@ fn menu_surface_paints_row_icon_and_iconless_labels() {
                         height: 26.0,
                     },
                     content: nana_ui_runtime::TextValue::from("Rename"),
-                    color: Some([1.0, 1.0, 1.0, 1.0]),
+                    color: Some([1.0, 1.0, 1.0, 1.0].into()),
                     font_size: 12.0,
                     font_weight: Some(500),
                 },
@@ -2878,7 +2875,7 @@ fn editor_input_with_markers_and_line_labels() -> (ExtractedNode, nana_ui_runtim
                 height: 48.0,
             },
             content: nana_ui_runtime::TextValue::from("a\nb\nc"),
-            color: Some([1.0; 4]),
+            color: Some([1.0; 4].into()),
             font_size: 13.0,
             font_weight: None,
         },
@@ -2939,7 +2936,7 @@ fn editor_input_with_markers_and_line_labels() -> (ExtractedNode, nana_ui_runtim
         border: None,
         border_width: 0.0,
         focus_ring: None,
-        selection_color: [0.0; 4],
+        selection_color: ([0.0; 4]).into(),
         caret_color: [0.0; 4],
         preedit_color: [0.0; 4],
         occurrence_markers: Vec::new(),
@@ -2992,7 +2989,7 @@ fn long_editor_line_numbers_and_diagnostics_survive_updates_without_collisions()
                     height: 16.0,
                 },
                 content: nana_ui_runtime::TextValue::from(format!("error {index}")),
-                color: Some([1.0; 4]),
+                color: Some([1.0; 4].into()),
                 font_size: type_scale::HINT,
                 font_weight: None,
             },
@@ -3019,7 +3016,7 @@ fn long_editor_line_numbers_and_diagnostics_survive_updates_without_collisions()
                 height: 16.0,
             },
             content: nana_ui_runtime::TextValue::from("sticky"),
-            color: Some([1.0; 4]),
+            color: Some([1.0; 4].into()),
             font_size: 13.0,
             font_weight: None,
         },
@@ -3169,7 +3166,7 @@ fn text_input_match_markers_paint_as_batches_and_current_match_emphasizes() {
                 height: 32.0,
             },
             content: nana_ui_runtime::TextValue::from("ab ab"),
-            color: Some([1.0; 4]),
+            color: Some([1.0; 4].into()),
             font_size: 13.0,
             font_weight: None,
         },
@@ -3229,7 +3226,7 @@ fn text_input_match_markers_paint_as_batches_and_current_match_emphasizes() {
         border: None,
         border_width: 0.0,
         focus_ring: None,
-        selection_color: [0.0; 4],
+        selection_color: ([0.0; 4]).into(),
         caret_color: [0.0; 4],
         preedit_color: [0.0; 4],
         occurrence_markers: Vec::new(),
@@ -3310,7 +3307,7 @@ fn text_input_color_swatches_paint_as_one_per_item_color_batch_and_clear_with_fe
                 height: 32.0,
             },
             content: nana_ui_runtime::TextValue::from("red green"),
-            color: Some([1.0; 4]),
+            color: Some([1.0; 4].into()),
             font_size: 13.0,
             font_weight: None,
         },
@@ -3360,7 +3357,7 @@ fn text_input_color_swatches_paint_as_one_per_item_color_batch_and_clear_with_fe
         border: None,
         border_width: 0.0,
         focus_ring: None,
-        selection_color: [0.0; 4],
+        selection_color: ([0.0; 4]).into(),
         caret_color: [0.0; 4],
         preedit_color: [0.0; 4],
         occurrence_markers: Vec::new(),
@@ -3395,7 +3392,7 @@ fn text_input_color_swatches_paint_as_one_per_item_color_batch_and_clear_with_fe
     };
     assert_eq!(bounds.len(), 2);
     assert_eq!(colors, &vec![[0.9, 0.2, 0.2, 0.5], [0.2, 0.9, 0.3, 1.0]]);
-    assert_eq!(*border_color, Some([0.5, 0.5, 0.5, 1.0]));
+    assert_eq!(*border_color, Some([0.5, 0.5, 0.5, 1.0].into()));
     assert_eq!(*border_width, 1.0);
 
     // 清空宿主 feed 后 swatch 图元消失。
@@ -3422,7 +3419,7 @@ fn text_input_minimap_paints_panel_bars_and_indicator_batches() {
                 height: 80.0,
             },
             content: nana_ui_runtime::TextValue::from("a\nb"),
-            color: Some([1.0; 4]),
+            color: Some([1.0; 4].into()),
             font_size: 13.0,
             font_weight: None,
         },
@@ -3497,7 +3494,7 @@ fn text_input_minimap_paints_panel_bars_and_indicator_batches() {
         border: None,
         border_width: 0.0,
         focus_ring: None,
-        selection_color: [0.0; 4],
+        selection_color: ([0.0; 4]).into(),
         caret_color: [0.0; 4],
         preedit_color: [0.0; 4],
         steppers: None,
@@ -3592,7 +3589,7 @@ fn occurrence_whitespace_and_wrap_guides_paint_in_dedicated_slots() {
                 height: 42.0,
             },
             content: nana_ui_runtime::TextValue::from("a b\tc"),
-            color: Some([1.0; 4]),
+            color: Some([1.0; 4].into()),
             font_size: 13.0,
             font_weight: None,
         },
@@ -3697,7 +3694,7 @@ fn occurrence_whitespace_and_wrap_guides_paint_in_dedicated_slots() {
         border: None,
         border_width: 0.0,
         focus_ring: None,
-        selection_color: [0.0; 4],
+        selection_color: ([0.0; 4]).into(),
         caret_color: [0.0; 4],
         preedit_color: [0.0; 4],
         steppers: None,
@@ -3742,7 +3739,7 @@ fn occurrence_whitespace_and_wrap_guides_paint_in_dedicated_slots() {
     };
     assert_eq!(arrow_bounds.len(), 1);
     assert_eq!(*icon, Icon::ArrowRight);
-    assert_eq!(*color, Some(faint));
+    assert_eq!(*color, Some(faint.into()));
     // wrap guide 批次：两条全高竖线。
     let ScenePrimitiveKind::QuadBatch {
         bounds, background, ..
@@ -3772,7 +3769,7 @@ fn text_input_without_editor_extras_paints_no_occurrence_whitespace_or_wrap_slot
                 height: 14.0,
             },
             content: nana_ui_runtime::TextValue::from("plain"),
-            color: Some([1.0; 4]),
+            color: Some([1.0; 4].into()),
             font_size: 13.0,
             font_weight: None,
         },
@@ -3807,7 +3804,7 @@ fn text_input_without_editor_extras_paints_no_occurrence_whitespace_or_wrap_slot
         border: None,
         border_width: 0.0,
         focus_ring: None,
-        selection_color: [0.0; 4],
+        selection_color: ([0.0; 4]).into(),
         caret_color: [0.0; 4],
         preedit_color: [0.0; 4],
         steppers: None,
@@ -3854,7 +3851,7 @@ fn git_gutter_input(
                 height: 56.0,
             },
             content: nana_ui_runtime::TextValue::from("a\nb\nc\nd"),
-            color: Some([1.0; 4]),
+            color: Some([1.0; 4].into()),
             font_size: 13.0,
             font_weight: None,
         },
@@ -3909,7 +3906,7 @@ fn git_gutter_input(
         border: None,
         border_width: 0.0,
         focus_ring: None,
-        selection_color: [0.0; 4],
+        selection_color: ([0.0; 4]).into(),
         caret_color: [0.0; 4],
         preedit_color: [0.0; 4],
         occurrence_markers: Vec::new(),
@@ -4100,7 +4097,7 @@ fn text_input_sticky_line_paints_panel_divider_and_head_text() {
                 height: 14.0,
             },
             content: nana_ui_runtime::TextValue::from("fn outer() {"),
-            color: Some([1.0; 4]),
+            color: Some([1.0; 4].into()),
             font_size: 13.0,
             font_weight: None,
         },
@@ -4186,7 +4183,7 @@ fn fold_gutter_marks_paint_as_two_batches_and_survive_beyond_the_slot_cap() {
                 height: 350.0,
             },
             content: nana_ui_runtime::TextValue::from("fn a() {}"),
-            color: Some([1.0; 4]),
+            color: Some([1.0; 4].into()),
             font_size: 13.0,
             font_weight: None,
         },
@@ -4220,7 +4217,7 @@ fn fold_gutter_marks_paint_as_two_batches_and_survive_beyond_the_slot_cap() {
         border: None,
         border_width: 0.0,
         focus_ring: None,
-        selection_color: [0.0; 4],
+        selection_color: ([0.0; 4]).into(),
         caret_color: [0.0; 4],
         preedit_color: [0.0; 4],
         occurrence_markers: Vec::new(),
@@ -4328,7 +4325,7 @@ fn tab_arrows_paint_as_one_batch_and_survive_beyond_the_slot_cap() {
                 height: 350.0,
             },
             content: nana_ui_runtime::TextValue::from("\t".repeat(TABS)),
-            color: Some([1.0; 4]),
+            color: Some([1.0; 4].into()),
             font_size: 13.0,
             font_weight: None,
         },
@@ -4363,7 +4360,7 @@ fn tab_arrows_paint_as_one_batch_and_survive_beyond_the_slot_cap() {
         border: None,
         border_width: 0.0,
         focus_ring: None,
-        selection_color: [0.0; 4],
+        selection_color: ([0.0; 4]).into(),
         caret_color: [0.0; 4],
         preedit_color: [0.0; 4],
         steppers: None,
@@ -4392,7 +4389,7 @@ fn tab_arrows_paint_as_one_batch_and_survive_beyond_the_slot_cap() {
     };
     assert_eq!(arrows.len(), TABS);
     assert_eq!(*icon, Icon::ArrowRight);
-    assert_eq!(*color, Some([0.5, 0.5, 0.5, 1.0]));
+    assert_eq!(*color, Some([0.5, 0.5, 0.5, 1.0].into()));
     for (index, arrow) in arrows.iter().enumerate() {
         let expected_cell_x = 10.0 + (index % 40) as f32 * 10.0;
         let expected_cell_y = (index / 40) as f32 * 14.0;
@@ -4434,7 +4431,7 @@ fn text_input_paints_additional_cursors_as_a_batch_beside_the_primary_caret() {
                 height: 48.0,
             },
             content: nana_ui_runtime::TextValue::from("a\nb\nc"),
-            color: Some([1.0; 4]),
+            color: Some([1.0; 4].into()),
             font_size: 13.0,
             font_weight: None,
         },
@@ -4465,7 +4462,7 @@ fn text_input_paints_additional_cursors_as_a_batch_beside_the_primary_caret() {
         border: None,
         border_width: 0.0,
         focus_ring: None,
-        selection_color: [0.0; 4],
+        selection_color: ([0.0; 4]).into(),
         caret_color: [0.0; 4],
         preedit_color: [0.0; 4],
         occurrence_markers: Vec::new(),
@@ -4545,7 +4542,7 @@ fn text_input_editor_chrome_paints_caret_line_brackets_and_indent_guides() {
                 height: 48.0,
             },
             content: nana_ui_runtime::TextValue::from("ab"),
-            color: Some([1.0; 4]),
+            color: Some([1.0; 4].into()),
             font_size: 13.0,
             font_weight: None,
         },
@@ -4624,7 +4621,7 @@ fn text_input_editor_chrome_paints_caret_line_brackets_and_indent_guides() {
         border: None,
         border_width: 0.0,
         focus_ring: None,
-        selection_color: [0.0; 4],
+        selection_color: ([0.0; 4]).into(),
         caret_color: [0.0; 4],
         preedit_color: [0.0; 4],
         occurrence_markers: Vec::new(),
@@ -4731,7 +4728,7 @@ fn text_input_geometry_paints_selection_text_caret_preedit_and_focus_in_order() 
                 height: 32.0,
             },
             content: nana_ui_runtime::TextValue::from("release/next"),
-            color: Some([1.0; 4]),
+            color: Some([1.0; 4].into()),
             font_size: 13.0,
             font_weight: None,
         },
@@ -4765,11 +4762,11 @@ fn text_input_geometry_paints_selection_text_caret_preedit_and_focus_in_order() 
                 height: 1.0,
             },
         ],
-        background: Some([0.1, 0.1, 0.1, 1.0]),
-        border: Some([0.3, 0.3, 0.3, 1.0]),
+        background: Some([0.1, 0.1, 0.1, 1.0].into()),
+        border: Some([0.3, 0.3, 0.3, 1.0].into()),
         border_width: 1.0,
-        focus_ring: Some([0.2, 0.6, 1.0, 1.0]),
-        selection_color: [0.2, 0.4, 0.7, 0.4],
+        focus_ring: Some([0.2, 0.6, 1.0, 1.0].into()),
+        selection_color: [0.2, 0.4, 0.7, 0.4].into(),
         caret_color: [0.2, 0.6, 1.0, 1.0],
         preedit_color: [0.2, 0.6, 1.0, 1.0],
         occurrence_markers: Vec::new(),
@@ -4866,7 +4863,7 @@ fn input_text_geometry(multiline: bool) -> nana_ui_runtime::TextInputGeometry {
                 height: 32.0,
             },
             content: nana_ui_runtime::TextValue::from("release/next"),
-            color: Some([1.0; 4]),
+            color: Some([1.0; 4].into()),
             font_size: 13.0,
             font_weight: None,
         },
@@ -4879,7 +4876,7 @@ fn input_text_geometry(multiline: bool) -> nana_ui_runtime::TextInputGeometry {
         border: None,
         border_width: 0.0,
         focus_ring: None,
-        selection_color: [0.2, 0.4, 0.7, 0.4],
+        selection_color: [0.2, 0.4, 0.7, 0.4].into(),
         caret_color: [0.2, 0.6, 1.0, 1.0],
         preedit_color: [0.2, 0.6, 1.0, 1.0],
         occurrence_markers: Vec::new(),
@@ -4923,7 +4920,6 @@ fn feedback_geometry_emits_semantic_quad_text_and_icon_primitives() {
                 },
                 content: content.into(),
                 color: None,
-                paint_color: None,
                 font_size: size,
                 font_weight: weight,
                 horizontal_alignment: TextHorizontalAlignment::Start,
@@ -4956,7 +4952,7 @@ fn feedback_geometry_emits_semantic_quad_text_and_icon_primitives() {
     let mut badge_paint = nana_ui_runtime::scene_contract::WidgetPaintOutput {
         owns_node_text: true,
         root_surface: Some(nana_ui_runtime::scene_contract::WidgetRootSurface {
-            background: Some(Some([0.1, 0.8, 0.4, 0.12])),
+            background: Some(Some([0.1, 0.8, 0.4, 0.12].into())),
             ..Default::default()
         }),
         ..nana_ui_runtime::scene_contract::WidgetPaintOutput::new()
@@ -4972,7 +4968,7 @@ fn feedback_geometry_emits_semantic_quad_text_and_icon_primitives() {
                     width: 3.0,
                     height: 3.0,
                 },
-                fill: Some([0.1, 0.8, 0.4, 1.0]),
+                fill: Some([0.1, 0.8, 0.4, 1.0].into()),
                 corner_radius: [1.5; 4],
                 ..Default::default()
             },
@@ -4996,7 +4992,7 @@ fn feedback_geometry_emits_semantic_quad_text_and_icon_primitives() {
                     width: 5.0,
                     height: 5.0,
                 },
-                border: Some(([0.9, 0.2, 0.2, 1.0], 1.0)),
+                border: Some(([0.9, 0.2, 0.2, 1.0].into(), 1.0)),
                 corner_radius: [2.5; 4],
                 ..Default::default()
             },
@@ -5048,8 +5044,7 @@ fn feedback_geometry_emits_semantic_quad_text_and_icon_primitives() {
                     glyph: nana_ui_runtime::scene_contract::WidgetGlyph::Icon(
                         nana_ui_core::Icon::Folder,
                     ),
-                    color: Some([0.5, 0.5, 0.5, 1.0]),
-                    paint_color: None,
+                    color: Some([0.5, 0.5, 0.5, 1.0].into()),
                     align_to_adjacent_text: false,
                 },
             ),
@@ -5266,7 +5261,6 @@ fn labeled_value_and_card_text_primitives_enable_ellipsis() {
                     },
                     content: content.into(),
                     color: None,
-                    paint_color: None,
                     font_size: 12.0,
                     font_weight: None,
                     horizontal_alignment,
@@ -5318,7 +5312,6 @@ fn labeled_value_and_card_text_primitives_enable_ellipsis() {
                 },
                 content: nana_ui_runtime::TextValue::from("渲染管线 / Render Pipeline Settings"),
                 color: None,
-                paint_color: None,
                 font_size: 13.0,
                 font_weight: Some(600),
                 horizontal_alignment: TextHorizontalAlignment::Start,
@@ -5397,7 +5390,6 @@ fn action_menu_item_label_and_hint_text_primitives_enable_ellipsis() {
                 },
                 content: nana_ui_runtime::TextValue::from(content),
                 color: None,
-                paint_color: None,
                 font_size: 13.0,
                 font_weight: None,
                 horizontal_alignment: align,
@@ -5427,8 +5419,7 @@ fn action_menu_item_label_and_hint_text_primitives_enable_ellipsis() {
                 glyph: nana_ui_runtime::scene_contract::WidgetGlyph::Icon(
                     nana_ui_core::Icon::Folder,
                 ),
-                color: Some([0.8, 0.8, 0.8, 1.0]),
-                paint_color: None,
+                color: Some([0.8, 0.8, 0.8, 1.0].into()),
                 align_to_adjacent_text: false,
             },
         ),
@@ -5506,7 +5497,7 @@ fn modal_frame_emits_distinct_scrim_surface_and_intrinsic_text_slots() {
             height,
         },
         content: nana_ui_runtime::TextValue::from(content),
-        color: Some([1.0; 4]),
+        color: Some([1.0; 4].into()),
         font_size: size,
         font_weight: weight,
     };
@@ -5679,7 +5670,7 @@ fn modal_frame_paints_the_recipe_radius_and_section_dividers() {
                 height: 17.0,
             },
             content: nana_ui_runtime::TextValue::from("新建文件夹"),
-            color: Some([1.0; 4]),
+            color: Some([1.0; 4].into()),
             font_size: 14.0,
             font_weight: Some(600),
         },
@@ -5790,7 +5781,7 @@ fn a_modal_frames_layer_fades_and_turns_its_card_not_its_scrim() {
         title: ComponentTextRegion {
             bounds: surface,
             content: nana_ui_runtime::TextValue::from("导出"),
-            color: Some([1.0; 4]),
+            color: Some([1.0; 4].into()),
             font_size: 14.0,
             font_weight: Some(600),
         },
@@ -5915,7 +5906,7 @@ fn command_palette_title_and_query_sort_above_surface_quads() {
             height,
         },
         content: nana_ui_runtime::TextValue::from(content),
-        color: Some([1.0; 4]),
+        color: Some([1.0; 4].into()),
         font_size: size,
         font_weight: weight,
     };
@@ -5956,9 +5947,7 @@ fn command_palette_title_and_query_sort_above_surface_quads() {
             inset: false,
         },
     };
-    palette.widget_paint = Some(Arc::new(
-        layout.to_widget_paint(palette.chrome_radii, &palette.style),
-    ));
+    palette.widget_paint = Some(Arc::new(layout.to_widget_paint(palette.chrome_radii)));
 
     let mut scene = UiScene::default();
     scene.apply_delta([palette], []);
@@ -6051,7 +6040,7 @@ fn docked_drawer_extends_the_flush_edge_so_clipping_squares_that_side() {
                 height: 17.0,
             },
             content: nana_ui_runtime::TextValue::from("Inspector"),
-            color: Some([1.0; 4]),
+            color: Some([1.0; 4].into()),
             font_size: 14.0,
             font_weight: Some(600),
         },
@@ -6102,8 +6091,7 @@ fn confirm_action_scene_restores_label_after_busy_spinner_clears() {
             nana_ui_runtime::scene_contract::WidgetText {
                 bounds,
                 content: nana_ui_runtime::TextValue::from("Delete"),
-                color: Some([1.0; 4]),
-                paint_color: None,
+                color: Some([1.0; 4].into()),
                 font_size: 13.0,
                 font_weight: Some(500),
                 horizontal_alignment: TextHorizontalAlignment::Center,
@@ -6133,7 +6121,7 @@ fn confirm_action_scene_restores_label_after_busy_spinner_clears() {
     let mut busy_paint = nana_ui_runtime::scene_contract::WidgetPaintOutput {
         owns_node_text: true,
         root_surface: Some(nana_ui_runtime::scene_contract::WidgetRootSurface {
-            background: Some(Some([0.8, 0.1, 0.1, 1.0])),
+            background: Some(Some([0.8, 0.1, 0.1, 1.0].into())),
             border_color: Some(None),
             border_width: Some(0.0),
             ..Default::default()
@@ -6153,7 +6141,6 @@ fn confirm_action_scene_restores_label_after_busy_spinner_clears() {
                 },
                 glyph: nana_ui_runtime::scene_contract::WidgetGlyph::Spinner { phase: 4 },
                 color: None,
-                paint_color: None,
                 align_to_adjacent_text: false,
             },
         ),
@@ -6175,7 +6162,7 @@ fn confirm_action_scene_restores_label_after_busy_spinner_clears() {
     let mut restored_paint = nana_ui_runtime::scene_contract::WidgetPaintOutput {
         owns_node_text: true,
         root_surface: Some(nana_ui_runtime::scene_contract::WidgetRootSurface {
-            background: Some(Some([0.2, 0.4, 0.8, 1.0])),
+            background: Some(Some([0.2, 0.4, 0.8, 1.0].into())),
             border_color: Some(None),
             border_width: Some(0.0),
             ..Default::default()
@@ -6232,8 +6219,7 @@ fn empty_state_separates_intrinsic_clip_from_focused_action_root_clip() {
                         height: 30.0,
                     },
                     content: nana_ui_runtime::TextValue::from("Title"),
-                    color: Some([1.0; 4]),
-                    paint_color: None,
+                    color: Some([1.0; 4].into()),
                     font_size: 13.0,
                     font_weight: Some(600),
                     horizontal_alignment: nana_ui_runtime::TextHorizontalAlignment::Start,
@@ -6270,8 +6256,7 @@ fn empty_state_separates_intrinsic_clip_from_focused_action_root_clip() {
                     glyph: nana_ui_runtime::scene_contract::WidgetGlyph::Icon(
                         nana_ui_core::Icon::Folder,
                     ),
-                    color: Some([0.5, 0.5, 0.5, 1.0]),
-                    paint_color: None,
+                    color: Some([0.5, 0.5, 0.5, 1.0].into()),
                     align_to_adjacent_text: false,
                 },
             ),
@@ -6290,8 +6275,7 @@ fn empty_state_separates_intrinsic_clip_from_focused_action_root_clip() {
                         height: 40.0,
                     },
                     content: nana_ui_runtime::TextValue::from("Message"),
-                    color: Some([0.7; 4]),
-                    paint_color: None,
+                    color: Some(([0.7; 4]).into()),
                     font_size: 12.0,
                     font_weight: None,
                     horizontal_alignment: nana_ui_runtime::TextHorizontalAlignment::Start,
@@ -6326,7 +6310,7 @@ fn empty_state_separates_intrinsic_clip_from_focused_action_root_clip() {
     let mut action_paint = nana_ui_runtime::scene_contract::WidgetPaintOutput {
         owns_node_text: true,
         root_surface: Some(nana_ui_runtime::scene_contract::WidgetRootSurface {
-            background: Some(Some([0.2, 0.4, 0.8, 1.0])),
+            background: Some(Some([0.2, 0.4, 0.8, 1.0].into())),
             border_color: Some(None),
             border_width: Some(0.0),
             ..Default::default()
@@ -6343,8 +6327,7 @@ fn empty_state_separates_intrinsic_clip_from_focused_action_root_clip() {
                     ..action.layout
                 },
                 content: nana_ui_runtime::TextValue::from("Action"),
-                color: Some([1.0; 4]),
-                paint_color: None,
+                color: Some([1.0; 4].into()),
                 font_size: 13.0,
                 font_weight: None,
                 horizontal_alignment: TextHorizontalAlignment::Center,
@@ -6373,7 +6356,7 @@ fn empty_state_separates_intrinsic_clip_from_focused_action_root_clip() {
                 y: 0.0,
                 ..action.layout
             },
-            color: [0.3, 0.6, 1.0, 1.0],
+            color: [0.3, 0.6, 1.0, 1.0].into(),
             extra_outset: 0.0,
         },
     );
@@ -6505,8 +6488,8 @@ fn standard_control_visuals_expand_without_backend_tag_matching() {
         nana_ui_runtime::scene_contract::WidgetPaintOp::Quad(
             nana_ui_runtime::scene_contract::WidgetQuad {
                 rect: indicator_rect,
-                fill: Some([0.2, 0.5, 0.9, 1.0]),
-                border: Some(([0.1, 0.2, 0.3, 1.0], 1.0)),
+                fill: Some([0.2, 0.5, 0.9, 1.0].into()),
+                border: Some(([0.1, 0.2, 0.3, 1.0].into(), 1.0)),
                 ..Default::default()
             },
         ),
@@ -6518,7 +6501,6 @@ fn standard_control_visuals_expand_without_backend_tag_matching() {
                 bounds: indicator_rect,
                 content: "✓".into(),
                 color: None,
-                paint_color: None,
                 font_size: indicator * 0.75,
                 font_weight: Some(700),
                 horizontal_alignment: TextHorizontalAlignment::Center,
@@ -7052,7 +7034,7 @@ fn scrollbar_paint(
                         width: 8.0,
                         height: 116.0,
                     },
-                    fill: Some(track_background),
+                    fill: Some(track_background.into()),
                     corner_radius: [4.0; 4],
                     ..Default::default()
                 },
@@ -7069,7 +7051,7 @@ fn scrollbar_paint(
                     width: 6.0,
                     height: 70.0,
                 },
-                fill: Some([0.6, 0.6, 0.6, 1.0]),
+                fill: Some([0.6, 0.6, 0.6, 1.0].into()),
                 corner_radius: [3.0; 4],
                 ..Default::default()
             },
@@ -7209,8 +7191,8 @@ fn scrollbar_skin_thickness_still_paints_ordinary_quads() {
                     width: 4.0,
                     height: 120.0,
                 },
-                fill: Some([0.2, 0.2, 0.2, 1.0]),
-                border: Some(([0.3, 0.3, 0.3, 0.5], 1.0)),
+                fill: Some([0.2, 0.2, 0.2, 1.0].into()),
+                border: Some(([0.3, 0.3, 0.3, 0.5].into(), 1.0)),
                 corner_radius: [2.0; 4],
                 ..Default::default()
             },
@@ -7226,8 +7208,8 @@ fn scrollbar_skin_thickness_still_paints_ordinary_quads() {
                     width: 4.0,
                     height: 48.0,
                 },
-                fill: Some([1.0, 0.0, 0.0, 1.0]),
-                border: Some(([0.0, 0.0, 0.0, 0.8], 1.0)),
+                fill: Some([1.0, 0.0, 0.0, 1.0].into()),
+                border: Some(([0.0, 0.0, 0.0, 0.8].into(), 1.0)),
                 corner_radius: [2.0; 4],
                 ..Default::default()
             },
@@ -7389,7 +7371,6 @@ fn focused_icon_does_not_paint_an_external_ring() {
                     nana_ui_core::Icon::Settings,
                 ),
                 color: None,
-                paint_color: None,
                 align_to_adjacent_text: true,
             },
         ),
@@ -7439,7 +7420,7 @@ fn focused_list_item_paints_an_external_keyboard_ring() {
                 y: 0.0,
                 ..item.layout
             },
-            color: [0.2, 0.6, 1.0, 1.0],
+            color: [0.2, 0.6, 1.0, 1.0].into(),
             extra_outset: 0.0,
         },
     );
@@ -7500,7 +7481,7 @@ fn the_theme_focus_ring_sets_the_ring_stroke_and_offset() {
                 y: 0.0,
                 ..item.layout
             },
-            color: [0.2, 0.6, 1.0, 1.0],
+            color: [0.2, 0.6, 1.0, 1.0].into(),
             extra_outset: 0.0,
         },
     );
@@ -7587,7 +7568,6 @@ fn compact_leading_icon_centers_on_the_parent_text_line() {
                     nana_ui_core::Icon::Workspace,
                 ),
                 color: None,
-                paint_color: None,
                 align_to_adjacent_text: true,
             },
         ),
@@ -7872,8 +7852,7 @@ fn migrated_components_consume_runtime_subregion_geometry() {
                 glyph: nana_ui_runtime::scene_contract::WidgetGlyph::Icon(
                     nana_ui_core::Icon::Search,
                 ),
-                color: Some([0.1, 0.6, 0.9, 1.0]),
-                paint_color: None,
+                color: Some([0.1, 0.6, 0.9, 1.0].into()),
                 align_to_adjacent_text: true,
             },
         ),
@@ -7904,8 +7883,7 @@ fn migrated_components_consume_runtime_subregion_geometry() {
                     height: 18.0,
                 },
                 content: nana_ui_runtime::TextValue::from("Enabled"),
-                color: Some([0.9, 0.9, 0.9, 1.0]),
-                paint_color: None,
+                color: Some([0.9, 0.9, 0.9, 1.0].into()),
                 font_size: 13.0,
                 font_weight: Some(500),
                 horizontal_alignment: TextHorizontalAlignment::Start,
@@ -7937,8 +7915,7 @@ fn migrated_components_consume_runtime_subregion_geometry() {
                     height: 16.0,
                 },
                 content: nana_ui_runtime::TextValue::from("Starts with the workspace"),
-                color: Some([0.6, 0.6, 0.6, 1.0]),
-                paint_color: None,
+                color: Some([0.6, 0.6, 0.6, 1.0].into()),
                 font_size: 12.0,
                 font_weight: Some(400),
                 horizontal_alignment: TextHorizontalAlignment::Start,
@@ -7969,8 +7946,8 @@ fn migrated_components_consume_runtime_subregion_geometry() {
                     width: 30.0,
                     height: 16.0,
                 },
-                fill: Some([0.2, 0.5, 0.9, 1.0]),
-                border: Some(([0.1, 0.4, 0.8, 1.0], 1.0)),
+                fill: Some([0.2, 0.5, 0.9, 1.0].into()),
+                border: Some(([0.1, 0.4, 0.8, 1.0].into(), 1.0)),
                 corner_radius: [8.0; 4],
                 ..Default::default()
             },
@@ -7986,7 +7963,7 @@ fn migrated_components_consume_runtime_subregion_geometry() {
                     width: 10.0,
                     height: 10.0,
                 },
-                fill: Some([1.0, 1.0, 1.0, 1.0]),
+                fill: Some([1.0, 1.0, 1.0, 1.0].into()),
                 corner_radius: [5.0; 4],
                 ..Default::default()
             },
@@ -8003,7 +7980,7 @@ fn migrated_components_consume_runtime_subregion_geometry() {
                     height: 24.0,
                 },
                 fill: None,
-                border: Some(([0.3, 0.6, 1.0, 1.0], 2.0)),
+                border: Some(([0.3, 0.6, 1.0, 1.0].into(), 2.0)),
                 corner_radius: [12.0; 4],
                 ..Default::default()
             },
@@ -8130,7 +8107,6 @@ fn migrated_components_consume_runtime_subregion_geometry() {
                 },
                 content: nana_ui_runtime::TextValue::from("Actions"),
                 color: None,
-                paint_color: None,
                 font_size: 13.0,
                 font_weight: Some(600),
                 horizontal_alignment: TextHorizontalAlignment::Start,
@@ -8164,7 +8140,6 @@ fn migrated_components_consume_runtime_subregion_geometry() {
                 },
                 glyph: nana_ui_runtime::scene_contract::WidgetGlyph::Spinner { phase: 4 },
                 color: None,
-                paint_color: None,
                 align_to_adjacent_text: false,
             },
         ),
@@ -8499,7 +8474,6 @@ fn graph_canvas_high_slots_stay_in_paint_order_across_incremental_updates() {
         height: 120.0,
     };
     let chrome_radii = nana_ui_core::ChromeRadii::default();
-    let style = Arc::new(ComputedStyle::default());
     let paint = |edges: Vec<(Vec<[f32; 2]>, [f32; 4])>| {
         Arc::new(
             nana_ui_runtime::GraphCanvasLayout {
@@ -8515,7 +8489,7 @@ fn graph_canvas_high_slots_stay_in_paint_order_across_incremental_updates() {
                 separator_color: [0.2, 0.2, 0.2, 1.0],
                 ..Default::default()
             }
-            .to_widget_paint(layout, chrome_radii, &style),
+            .to_widget_paint(layout, chrome_radii),
         )
     };
     let mut canvas = node(1, None, &[]);
@@ -8594,7 +8568,7 @@ fn new_component_geometry_paints_owned_quads_and_skips_generic_text() {
                 height: 48.0,
             },
             content: nana_ui_runtime::TextValue::from("hello"),
-            color: Some([1.0, 1.0, 1.0, 1.0]),
+            color: Some([1.0, 1.0, 1.0, 1.0].into()),
             font_size: 13.0,
             font_weight: None,
         },
@@ -8694,8 +8668,7 @@ fn host_and_child_text_extract_one_visible_text_primitive() {
                     height: 20.0,
                 },
                 content: nana_ui_runtime::TextValue::from("Open"),
-                color: Some([0.1, 0.1, 0.1, 1.0]),
-                paint_color: None,
+                color: Some([0.1, 0.1, 0.1, 1.0].into()),
                 font_size: 13.0,
                 font_weight: Some(500),
                 horizontal_alignment: nana_ui_runtime::TextHorizontalAlignment::Center,
@@ -8759,7 +8732,6 @@ fn card_body_text_is_painted_independently_of_its_optional_title() {
                         },
                         content: nana_ui_runtime::TextValue::from(content),
                         color: None,
-                        paint_color: None,
                         font_size: 13.0,
                         font_weight: None,
                         horizontal_alignment: TextHorizontalAlignment::Start,
@@ -8831,7 +8803,6 @@ fn card_child_list_item_keeps_its_label() {
                 },
                 content: nana_ui_runtime::TextValue::from("Outputs"),
                 color: None,
-                paint_color: None,
                 font_size: 13.0,
                 font_weight: Some(600),
                 horizontal_alignment: TextHorizontalAlignment::Start,
@@ -9901,7 +9872,6 @@ fn icon_visual_skips_vector_children() {
                     nana_ui_core::Icon::Search,
                 ),
                 color: None,
-                paint_color: None,
                 align_to_adjacent_text: true,
             },
         ),
@@ -9961,7 +9931,6 @@ fn an_icon_visual_still_paints_the_surface_it_only_hosts() {
                     nana_ui_core::Icon::Search,
                 ),
                 color: None,
-                paint_color: None,
                 align_to_adjacent_text: true,
             },
         ),
@@ -10011,7 +9980,7 @@ fn completion_and_hover_overlays_paint_above_editor_layers() {
     let text_region = |content: &str, bounds: LayoutBox| ComponentTextRegion {
         bounds,
         content: nana_ui_runtime::TextValue::from(content),
-        color: Some([0.9, 0.9, 0.9, 1.0]),
+        color: Some([0.9, 0.9, 0.9, 1.0].into()),
         font_size: 12.0,
         font_weight: None,
     };
@@ -10100,7 +10069,7 @@ fn completion_and_hover_overlays_paint_above_editor_layers() {
         border: None,
         border_width: 0.0,
         focus_ring: None,
-        selection_color: [0.0; 4],
+        selection_color: ([0.0; 4]).into(),
         caret_color: [0.0; 4],
         preedit_color: [0.0; 4],
         occurrence_markers: Vec::new(),
@@ -10173,7 +10142,7 @@ fn completion_doc_rows_and_hover_overlay_coexist_without_slot_clashes() {
     let text_region = |content: &str, bounds: LayoutBox| ComponentTextRegion {
         bounds,
         content: nana_ui_runtime::TextValue::from(content),
-        color: Some([0.9, 0.9, 0.9, 1.0]),
+        color: Some([0.9, 0.9, 0.9, 1.0].into()),
         font_size: 12.0,
         font_weight: None,
     };
@@ -10248,7 +10217,7 @@ fn completion_doc_rows_and_hover_overlay_coexist_without_slot_clashes() {
         border: None,
         border_width: 0.0,
         focus_ring: None,
-        selection_color: [0.0; 4],
+        selection_color: ([0.0; 4]).into(),
         caret_color: [0.0; 4],
         preedit_color: [0.0; 4],
         occurrence_markers: Vec::new(),
@@ -10310,7 +10279,7 @@ fn editor_completion_popup_paints_above_following_siblings() {
     let text_region = |content: &str, bounds: LayoutBox| ComponentTextRegion {
         bounds,
         content: nana_ui_runtime::TextValue::from(content),
-        color: Some([0.9, 0.9, 0.9, 1.0]),
+        color: Some([0.9, 0.9, 0.9, 1.0].into()),
         font_size: 12.0,
         font_weight: None,
     };
@@ -10370,7 +10339,7 @@ fn editor_completion_popup_paints_above_following_siblings() {
         border: None,
         border_width: 0.0,
         focus_ring: None,
-        selection_color: [0.0; 4],
+        selection_color: ([0.0; 4]).into(),
         caret_color: [0.0; 4],
         preedit_color: [0.0; 4],
         occurrence_markers: Vec::new(),
@@ -10436,7 +10405,7 @@ fn text_input_main_text_region_keeps_display_space_spans_but_labels_do_not() {
             height: 60.0,
         },
         content: nana_ui_runtime::TextValue::from(content),
-        color: Some([0.9, 0.9, 0.9, 1.0]),
+        color: Some([0.9, 0.9, 0.9, 1.0].into()),
         font_size: 12.0,
         font_weight: None,
     };
@@ -10485,7 +10454,7 @@ fn text_input_main_text_region_keeps_display_space_spans_but_labels_do_not() {
         border: None,
         border_width: 0.0,
         focus_ring: None,
-        selection_color: [0.0; 4],
+        selection_color: ([0.0; 4]).into(),
         caret_color: [0.0; 4],
         preedit_color: [0.0; 4],
         occurrence_markers: Vec::new(),
@@ -10501,14 +10470,12 @@ fn text_input_main_text_region_keeps_display_space_spans_but_labels_do_not() {
         nana_ui_runtime::scene_contract::ExtractedTextSpan {
             start: 0,
             end: 4,
-            color: [1.0, 0.0, 0.0, 1.0],
-            paint_color: None,
+            color: [1.0, 0.0, 0.0, 1.0].into(),
         },
         nana_ui_runtime::scene_contract::ExtractedTextSpan {
             start: 13,
             end: 16,
-            color: [0.0, 1.0, 0.0, 1.0],
-            paint_color: None,
+            color: [0.0, 1.0, 0.0, 1.0].into(),
         },
     ];
 
@@ -10601,8 +10568,7 @@ fn widget_custom_gpu_paint(
                     height: 16.0,
                 },
                 content: label.into(),
-                color: Some([1.0; 4]),
-                paint_color: None,
+                color: Some([1.0; 4].into()),
                 font_size: 12.0,
                 font_weight: None,
                 horizontal_alignment: TextHorizontalAlignment::Start,
@@ -10759,7 +10725,7 @@ fn large_graph_primitive_families_do_not_overwrite_each_other() {
     let text = ComponentTextRegion {
         bounds,
         content: "label".into(),
-        color: Some([1.0; 4]),
+        color: Some([1.0; 4].into()),
         font_size: 13.0,
         font_weight: None,
     };
@@ -10780,7 +10746,7 @@ fn large_graph_primitive_families_do_not_overwrite_each_other() {
                 separator_color: [0.3; 4],
                 ..Default::default()
             }
-            .to_widget_paint(bounds, canvas.chrome_radii, &canvas.style),
+            .to_widget_paint(bounds, canvas.chrome_radii),
         )
     };
     let mut scene = UiScene::new();
@@ -12967,8 +12933,7 @@ fn a_toast_paints_its_recipe_mark_and_lift() {
                         nana_ui_runtime::scene_contract::WidgetIcon {
                             bounds: indicator_box,
                             glyph: nana_ui_runtime::scene_contract::WidgetGlyph::Icon(glyph),
-                            color: Some(tone),
-                            paint_color: None,
+                            color: Some(tone.into()),
                             align_to_adjacent_text: false,
                         },
                     ),
@@ -12979,7 +12944,7 @@ fn a_toast_paints_its_recipe_mark_and_lift() {
                     nana_ui_runtime::scene_contract::WidgetPaintOp::Quad(
                         nana_ui_runtime::scene_contract::WidgetQuad {
                             rect: indicator_box,
-                            fill: Some(tone),
+                            fill: Some(tone.into()),
                             corner_radius: [8.0; 4],
                             ..Default::default()
                         },
@@ -12998,8 +12963,7 @@ fn a_toast_paints_its_recipe_mark_and_lift() {
                         height: 12.0,
                     },
                     content: nana_ui_runtime::TextValue::from("Saved"),
-                    color: Some([0.87, 0.87, 0.87, 1.0]),
-                    paint_color: None,
+                    color: Some([0.87, 0.87, 0.87, 1.0].into()),
                     font_size: 12.0,
                     font_weight: Some(600),
                     horizontal_alignment: TextHorizontalAlignment::Start,
@@ -13098,7 +13062,7 @@ fn an_assembled_toast_paints_no_text_regions_of_its_own() {
                     width: 6.0,
                     height: 6.0,
                 },
-                fill: Some(tone),
+                fill: Some(tone.into()),
                 corner_radius: [3.0; 4],
                 ..Default::default()
             },
@@ -13146,7 +13110,7 @@ fn character_counter_paints_outside_the_shared_editor_clip_and_updates_increment
         text: ComponentTextRegion {
             bounds: label_bounds,
             content: "40/40".into(),
-            color: Some([0.5, 0.5, 0.5, 1.0]),
+            color: Some([0.5, 0.5, 0.5, 1.0].into()),
             font_size: 11.0,
             font_weight: None,
         },
@@ -13190,7 +13154,7 @@ fn character_counter_paints_outside_the_shared_editor_clip_and_updates_increment
     );
     if let Some(counter) = geometry.character_counter.as_mut() {
         counter.text.content = "41/40".into();
-        counter.text.color = Some([1.0, 0.0, 0.0, 1.0]);
+        counter.text.color = Some([1.0, 0.0, 0.0, 1.0].into());
     }
     set_text_input_paint(&mut input, &geometry);
     scene.apply_delta([input.clone()], []);
@@ -13877,7 +13841,7 @@ fn modal_frame_child_focus_change_updates_focus_inset_clip() {
         title: ComponentTextRegion {
             bounds: surface,
             content: nana_ui_runtime::TextValue::from("Modal"),
-            color: Some([1.0; 4]),
+            color: Some([1.0; 4].into()),
             font_size: 14.0,
             font_weight: None,
         },
@@ -14227,7 +14191,7 @@ fn scrolled_text_input_with_stationary_self_clip_is_not_culled_by_local_translat
                 height: 30.0,
             },
             content: nana_ui_runtime::TextValue::from(content),
-            color: Some([1.0; 4]),
+            color: Some([1.0; 4].into()),
             font_size: 14.0,
             font_weight: None,
         },
@@ -14240,7 +14204,7 @@ fn scrolled_text_input_with_stationary_self_clip_is_not_culled_by_local_translat
         border: None,
         border_width: 0.0,
         focus_ring: None,
-        selection_color: [0.0; 4],
+        selection_color: ([0.0; 4]).into(),
         caret_color: [0.0; 4],
         preedit_color: [0.0; 4],
         occurrence_markers: Vec::new(),
@@ -14630,6 +14594,197 @@ fn an_overlay_without_a_mount_of_its_own_hangs_from_the_nearest_modal_frame() {
     };
     assert_eq!(mount(false), VisualParent::Root);
     assert_eq!(mount(true), VisualParent::Modal(id(1)));
+}
+
+/// Every widget slot paints the colour its painter gave it, in the space it
+/// was given in. The node's own authored colours are not read back onto a
+/// slot, whether or not they project onto the same sRGB value.
+#[test]
+fn a_widget_slot_paints_the_colour_its_painter_gave_it() {
+    use nana_ui_core::PaintColor;
+    use nana_ui_runtime::scene_contract::{
+        WidgetBatchColors, WidgetPaintOp, WidgetPaintOutput, WidgetQuadBatch, WidgetRootSurface,
+        WidgetStroke,
+    };
+
+    let wide = PaintColor::Oklch {
+        l: 0.7,
+        c: 0.3,
+        h: Some(150.0),
+        alpha: 1.0,
+    };
+    let linear = PaintColor::LinearScRgb {
+        channels: [0.5, 0.3, 0.7],
+        alpha: 1.0,
+    };
+    // What the component chose: the same sRGB value as the node's colour.
+    let chosen = PaintColor::srgb(linear.to_srgb());
+    let rect = LayoutBox {
+        x: 4.0,
+        y: 4.0,
+        width: 8.0,
+        height: 8.0,
+    };
+
+    let mut item = node(1, None, &[]);
+    {
+        let style = style_mut(&mut item);
+        let mut colors = (*style.paint_colors).clone();
+        colors.color = Some(linear);
+        colors.background = Some(linear);
+        colors.border = Some(linear);
+        colors.selection_background = Some(linear);
+        style.paint_colors = colors.into();
+        style.color = Some(linear.to_srgb());
+        style.background = Some(linear.to_srgb());
+        style.border_color = Some(linear.to_srgb());
+    }
+    let mut paint = WidgetPaintOutput {
+        root_surface: Some(WidgetRootSurface {
+            background: Some(Some(wide)),
+            border_color: Some(Some(chosen)),
+            border_width: Some(1.0),
+            ..Default::default()
+        }),
+        ..WidgetPaintOutput::new()
+    };
+    paint.push(
+        1,
+        WidgetPaintOp::QuadBatch(WidgetQuadBatch {
+            bounds: rect,
+            rects: Arc::from([rect]),
+            colors: WidgetBatchColors::Uniform(wide),
+            border: Some((wide, 1.0)),
+            corner_radius: [0.0; 4],
+        }),
+    );
+    paint.push(
+        2,
+        WidgetPaintOp::QuadBatch(WidgetQuadBatch {
+            bounds: rect,
+            rects: Arc::from([rect]),
+            colors: WidgetBatchColors::Selection(chosen),
+            border: None,
+            corner_radius: [0.0; 4],
+        }),
+    );
+    paint.push(
+        3,
+        WidgetPaintOp::QuadBatch(WidgetQuadBatch {
+            bounds: rect,
+            rects: Arc::from([rect]),
+            colors: WidgetBatchColors::PerQuad(Arc::from([[0.1, 0.2, 0.3, 1.0]])),
+            border: Some((wide, 1.0)),
+            corner_radius: [0.0; 4],
+        }),
+    );
+    paint.push(
+        4,
+        WidgetPaintOp::IconBatch {
+            bounds: rect,
+            rects: Arc::from([rect]),
+            icon: nana_ui_core::Icon::Search,
+            color: Some(wide),
+        },
+    );
+    paint.push(
+        5,
+        WidgetPaintOp::Stroke(WidgetStroke {
+            points: vec![[0.0, 0.0], [8.0, 8.0]],
+            width: 1.0,
+            color: wide,
+            cap: nana_ui_runtime::LineCap::Butt,
+            dash: None,
+            snap_hairline: false,
+        }),
+    );
+    paint.push(
+        6,
+        WidgetPaintOp::FocusRing {
+            bounds: rect,
+            color: wide,
+            extra_outset: 0.0,
+        },
+    );
+    paint.push(
+        7,
+        WidgetPaintOp::FocusRing {
+            bounds: rect,
+            color: chosen,
+            extra_outset: 0.0,
+        },
+    );
+    item.widget_paint = Some(Arc::new(paint));
+
+    let mut scene = UiScene::new();
+    scene.apply_delta([item], []);
+    let kind = |slot| {
+        scene
+            .primitive(PrimitiveId { node: id(1), slot })
+            .unwrap_or_else(|| panic!("slot {slot} paints"))
+            .kind
+            .clone()
+    };
+
+    let ScenePrimitiveKind::Quad {
+        background,
+        border_color,
+        ..
+    } = kind(0)
+    else {
+        panic!("the root surface is a quad");
+    };
+    assert_eq!(background, Some(wide));
+    assert_eq!(border_color, Some(chosen));
+
+    let ScenePrimitiveKind::QuadBatch {
+        background,
+        border_color,
+        ..
+    } = kind(1)
+    else {
+        panic!("a uniform batch");
+    };
+    assert_eq!((background, border_color), (Some(wide), Some(wide)));
+
+    let ScenePrimitiveKind::QuadBatch { background, .. } = kind(2) else {
+        panic!("a selection batch");
+    };
+    assert_eq!(background, Some(chosen));
+
+    let ScenePrimitiveKind::QuadColorBatch {
+        colors,
+        border_color,
+        ..
+    } = kind(3)
+    else {
+        panic!("a per-quad batch");
+    };
+    assert_eq!(colors, vec![[0.1, 0.2, 0.3, 1.0]]);
+    assert_eq!(border_color, Some(wide));
+
+    let ScenePrimitiveKind::IconBatch { color, .. } = kind(4) else {
+        panic!("an icon batch");
+    };
+    assert_eq!(color, Some(wide));
+
+    let ScenePrimitiveKind::Stroke { color, .. } = kind(5) else {
+        panic!("a stroke");
+    };
+    assert_eq!(color, wide);
+
+    for (slot, expected) in [(6, wide), (7, chosen)] {
+        let ScenePrimitiveKind::Quad {
+            background,
+            border_color,
+            ..
+        } = kind(slot)
+        else {
+            panic!("a focus ring is a quad");
+        };
+        assert_eq!(background, None);
+        assert_eq!(border_color, Some(expected), "slot {slot}");
+    }
 }
 
 #[cfg(debug_assertions)]

@@ -41,7 +41,7 @@ pub(super) fn focus_ring_quad(
     bounds: SceneRect,
     ring: nana_ui_core::FocusRingMetrics,
     extra_gap: f32,
-    color: [f32; 4],
+    color: nana_ui_core::PaintColor,
 ) -> (SceneRect, VisualQuadStyle) {
     let (width, offset) = focus_ring_stroke(ring);
     let outset = offset + extra_gap + width;
@@ -72,17 +72,17 @@ pub(super) struct VisualPrimitiveContext<'a> {
 }
 
 pub(super) struct VisualQuadStyle {
-    pub(super) background: Option<[f32; 4]>,
-    pub(super) border_color: Option<[f32; 4]>,
+    pub(super) background: Option<nana_ui_core::PaintColor>,
+    pub(super) border_color: Option<nana_ui_core::PaintColor>,
     pub(super) border_width: f32,
     pub(super) corner_radius: [f32; 4],
 }
 
 impl VisualQuadStyle {
     /// 纯色填充：无边框、直角。装饰条、参考线、高亮底色共用。
-    pub(super) fn solid(background: [f32; 4]) -> Self {
+    pub(super) fn solid(background: impl Into<nana_ui_core::PaintColor>) -> Self {
         Self {
-            background: Some(background),
+            background: Some(background.into()),
             border_color: None,
             border_width: 0.0,
             corner_radius: corner_radii(0.0),
@@ -109,60 +109,14 @@ pub(super) fn visual_quad(
         z_index: context.z_index,
         document_order: context.document_order,
         kind: ScenePrimitiveKind::Quad {
-            background: style.background.map(nana_ui_core::PaintColor::srgb),
-            border_color: style.border_color.map(nana_ui_core::PaintColor::srgb),
+            background: style.background,
+            border_color: style.border_color,
             border_width: style.border_width,
             corner_radius: style.corner_radius,
             shadow: None,
             surface: Box::default(),
         },
     }
-}
-
-/// Build a component quad that keeps an explicit authoring-space colour.
-/// Component geometry resolves its slots to sRGB in `VisualQuadStyle`;
-/// where the node's authored colour is still that slot's colour, the quad
-/// carries the authored value instead, so the GPU converts it to linear scRGB
-/// without an sRGB round trip.
-pub(super) fn visual_quad_with_paint(
-    context: &VisualPrimitiveContext<'_>,
-    slot: u64,
-    bounds: SceneRect,
-    style: VisualQuadStyle,
-    background_color: Option<nana_ui_core::PaintColor>,
-    border_color_space: Option<nana_ui_core::PaintColor>,
-) -> ScenePrimitive {
-    let mut primitive = visual_quad(context, slot, bounds, style);
-    if let ScenePrimitiveKind::Quad {
-        background,
-        border_color,
-        ..
-    } = &mut primitive.kind
-    {
-        *background = background_color.or(*background);
-        *border_color = border_color_space.or(*border_color);
-    }
-    primitive
-}
-
-/// The one colour a scene slot paints: the authored value when there is one,
-/// else the resolved sRGB colour.
-pub(crate) fn slot_color(
-    paint: Option<nana_ui_core::PaintColor>,
-    resolved: Option<[f32; 4]>,
-) -> Option<nana_ui_core::PaintColor> {
-    paint.or(resolved.map(nana_ui_core::PaintColor::srgb))
-}
-
-/// Keep explicit metadata only when it describes the resolved legacy colour
-/// used by a component slot. A widget visual often has separate semantic
-/// colours for its track, thumb, or indicator, so blindly copying the node's
-/// PaintColor would tint the wrong slot.
-pub(super) fn matching_paint_color(
-    paint: Option<nana_ui_core::PaintColor>,
-    legacy: Option<[f32; 4]>,
-) -> Option<nana_ui_core::PaintColor> {
-    paint.filter(|paint| legacy == Some(paint.to_srgb()))
 }
 
 /// `ring_color` is the node's resolved [`nana_ui_runtime::NodeStyle::ring`]:
@@ -246,7 +200,7 @@ pub(super) fn visual_stroke(
     bounds: SceneRect,
     points: Vec<[f32; 2]>,
     width: f32,
-    color: [f32; 4],
+    color: nana_ui_core::PaintColor,
 ) -> ScenePrimitive {
     // Graph/TimeSeries keep `pattern: None`. SVG pathLength stays in SVG markup (resvg).
     ScenePrimitive {
@@ -323,8 +277,8 @@ pub(super) fn visual_quad_batch(
     batch_primitive(context, slot, quad_bounds, |bounds| {
         ScenePrimitiveKind::QuadBatch {
             bounds,
-            background: style.background.map(nana_ui_core::PaintColor::srgb),
-            border_color: style.border_color.map(nana_ui_core::PaintColor::srgb),
+            background: style.background,
+            border_color: style.border_color,
             border_width: style.border_width,
             corner_radius: style.corner_radius,
             shadow: None,

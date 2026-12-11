@@ -1,3 +1,4 @@
+mod authored_paint_colors;
 mod child_placement_records;
 mod corner_shape;
 mod editable_text_node;

@@ -388,8 +388,7 @@ impl crate::WidgetVisual for ListItemVisual {
                     crate::WidgetPaintOp::Text(crate::WidgetText {
                         bounds,
                         content: Arc::clone(text).into(),
-                        color: Some(secondary),
-                        paint_color: ctx.matching_text_paint(secondary),
+                        color: Some(secondary.into()),
                         font_size: meta_size,
                         font_weight: regular_weight,
                         horizontal_alignment,

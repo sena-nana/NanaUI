@@ -1029,12 +1029,13 @@ impl RangeVisual {
                 bounds,
                 content: content.into(),
                 color: Some(if muted {
-                    secondary
+                    secondary.into()
                 } else {
-                    style.color.unwrap_or_else(|| {
+                    style.color_in_authored_space().unwrap_or_else(|| {
                         style_model
                             .color(nana_ui_core::SemanticColorRole::Text)
                             .as_rgba_array()
+                            .into()
                     })
                 }),
                 font_size: size,
@@ -1179,12 +1180,12 @@ impl RangeVisual {
                                 .color(nana_ui_core::SemanticColorRole::Text)
                                 .as_rgba_array();
                             if contrast(body, warning) > contrast(on_accent, warning) {
-                                body
+                                body.into()
                             } else {
-                                on_accent
+                                on_accent.into()
                             }
                         }
-                        None => on_accent,
+                        None => on_accent.into(),
                     });
                 }
                 crate::RangeValueThumb {
@@ -1295,16 +1296,14 @@ impl RangeVisual {
                         .zip([TextHorizontalAlignment::End, TextHorizontalAlignment::Start]),
                 )
             {
-                let mut text =
-                    crate::widget_visual::styled_text_region(region, style, alignment, true);
+                let mut text = crate::widget_visual::widget_text_region(region, alignment, true);
                 text.tabular_nums = true;
                 out.push(slot, crate::WidgetPaintOp::Text(text));
             }
         }
         if let Some(thumb) = geometry.value_thumb.as_ref().filter(|thumb| !thumb.editing) {
-            let mut text = crate::widget_visual::styled_text_region(
+            let mut text = crate::widget_visual::widget_text_region(
                 &thumb.text,
-                style,
                 TextHorizontalAlignment::Center,
                 true,
             );
@@ -1314,9 +1313,8 @@ impl RangeVisual {
         if let Some(label) = &geometry.label {
             out.push(
                 2,
-                crate::WidgetPaintOp::Text(crate::widget_visual::styled_text_region(
+                crate::WidgetPaintOp::Text(crate::widget_visual::widget_text_region(
                     label,
-                    style,
                     TextHorizontalAlignment::Start,
                     true,
                 )),
@@ -1325,9 +1323,8 @@ impl RangeVisual {
         if !geometry.value.content.is_empty() {
             out.push(
                 6,
-                crate::WidgetPaintOp::Text(crate::widget_visual::styled_text_region(
+                crate::WidgetPaintOp::Text(crate::widget_visual::widget_text_region(
                     &geometry.value,
-                    style,
                     TextHorizontalAlignment::End,
                     true,
                 )),
@@ -1336,9 +1333,8 @@ impl RangeVisual {
         if let Some(unit) = &geometry.unit {
             out.push(
                 7,
-                crate::WidgetPaintOp::Text(crate::widget_visual::styled_text_region(
+                crate::WidgetPaintOp::Text(crate::widget_visual::widget_text_region(
                     unit,
-                    style,
                     TextHorizontalAlignment::Start,
                     true,
                 )),
@@ -1377,9 +1373,7 @@ impl RangeVisual {
             ),
             _ => (piece, [rail_radius; 4]),
         };
-        let border_as_fill_paint = style.border_color.and_then(|color| {
-            crate::widget_visual::matching_paint_color(style.paint_colors.border, color)
-        });
+        let border_as_fill = style.border_color_in_authored_space();
         if let Some(thumb) = value_thumb {
             let capsule = thumb.capsule;
             let half = capsule.width / 2.0;
@@ -1404,8 +1398,7 @@ impl RangeVisual {
                 3,
                 crate::WidgetPaintOp::Quad(crate::WidgetQuad {
                     rect: after,
-                    fill: style.border_color,
-                    fill_paint: border_as_fill_paint,
+                    fill: border_as_fill,
                     corner_radius: after_radius,
                     ..crate::WidgetQuad::default()
                 }),
@@ -1414,8 +1407,7 @@ impl RangeVisual {
                 4,
                 crate::WidgetPaintOp::Quad(crate::WidgetQuad {
                     rect: before,
-                    fill: style.background,
-                    fill_paint: style.paint_colors.background,
+                    fill: style.background_paint(),
                     corner_radius: [rail_radius; 4],
                     ..crate::WidgetQuad::default()
                 }),
@@ -1441,8 +1433,7 @@ impl RangeVisual {
                 3,
                 crate::WidgetPaintOp::Quad(crate::WidgetQuad {
                     rect: plain,
-                    fill: style.border_color,
-                    fill_paint: border_as_fill_paint,
+                    fill: border_as_fill,
                     corner_radius: plain_radius,
                     ..crate::WidgetQuad::default()
                 }),
@@ -1454,8 +1445,7 @@ impl RangeVisual {
                         width: rail.width * ratio,
                         ..rail
                     },
-                    fill: style.background,
-                    fill_paint: style.paint_colors.background,
+                    fill: style.background_paint(),
                     corner_radius: [rail_radius; 4],
                     ..crate::WidgetQuad::default()
                 }),
@@ -1496,7 +1486,7 @@ impl RangeVisual {
                             width: end - start,
                             ..rail
                         },
-                        fill: Some(caution.color),
+                        fill: Some(caution.color.into()),
                         corner_radius: [
                             radius(round_start),
                             radius(round_end),
@@ -1527,14 +1517,10 @@ impl RangeVisual {
                 marker_base + index as u64,
                 crate::WidgetPaintOp::Quad(crate::WidgetQuad {
                     rect: tick,
-                    fill: zone_fill.or(style.background),
-                    fill_paint: if zone_fill.is_some() {
-                        None
-                    } else {
-                        style.paint_colors.background
-                    },
-                    border: style.border_color.map(|color| (color, border_width)),
-                    border_paint: style.paint_colors.border,
+                    fill: zone_fill
+                        .map(Into::into)
+                        .or_else(|| style.background_paint()),
+                    border: style.border_paint().map(|color| (color, border_width)),
                     corner_radius: [border_width; 4],
                     ..crate::WidgetQuad::default()
                 }),
@@ -1563,8 +1549,8 @@ impl RangeVisual {
                         tick_slot,
                         crate::WidgetPaintOp::Quad(crate::WidgetQuad {
                             rect,
-                            fill: tick.filled.then_some(tick.color),
-                            border: (!tick.filled).then_some((tick.color, stroke)),
+                            fill: tick.filled.then_some(tick.color.into()),
+                            border: (!tick.filled).then_some((tick.color.into(), stroke)),
                             corner_radius: [(w / 2.0).min(border_width); 4],
                             ..crate::WidgetQuad::default()
                         }),
@@ -1584,8 +1570,8 @@ impl RangeVisual {
                         tick_slot,
                         crate::WidgetPaintOp::Quad(crate::WidgetQuad {
                             rect,
-                            fill: tick.filled.then_some(tick.color),
-                            border: (!tick.filled).then_some((tick.color, stroke)),
+                            fill: tick.filled.then_some(tick.color.into()),
+                            border: (!tick.filled).then_some((tick.color.into(), stroke)),
                             corner_radius: [d / 2.0; 4],
                             ..crate::WidgetQuad::default()
                         }),
@@ -1677,7 +1663,7 @@ impl RangeVisual {
                     };
                     crate::WidgetQuad {
                         rect,
-                        fill: Some(ind_color),
+                        fill: Some(ind_color.into()),
                         corner_radius: [dot / 2.0; 4],
                         ..crate::WidgetQuad::default()
                     }
@@ -1695,11 +1681,9 @@ impl RangeVisual {
         let caution_thumb = caution
             .filter(|caution| caution.thumb)
             .map(|caution| caution.color);
-        let thumb_paint = if caution_thumb.is_some() {
-            None
-        } else {
-            style.paint_colors.background
-        };
+        let thumb_fill = caution_thumb
+            .map(Into::into)
+            .or_else(|| style.background_paint());
         let thumb_rect = match value_thumb {
             Some(thumb) => thumb.capsule,
             None => crate::LayoutBox {
@@ -1715,8 +1699,7 @@ impl RangeVisual {
                     thumb_slot,
                     crate::WidgetPaintOp::Quad(crate::WidgetQuad {
                         rect: thumb_rect,
-                        fill: caution_thumb.or(style.background),
-                        fill_paint: thumb_paint,
+                        fill: thumb_fill,
                         corner_radius: [thumb_rect.height / 2.0; 4],
                         ..crate::WidgetQuad::default()
                     }),
@@ -1732,10 +1715,8 @@ impl RangeVisual {
                     thumb_slot,
                     crate::WidgetPaintOp::Quad(crate::WidgetQuad {
                         rect: thumb_rect,
-                        fill: caution_thumb.or(style.background),
-                        fill_paint: thumb_paint,
-                        border: style.border_color.map(|color| (color, border_width)),
-                        border_paint: style.paint_colors.border,
+                        fill: thumb_fill,
+                        border: style.border_paint().map(|color| (color, border_width)),
                         corner_radius: [thumb_extent / 2.0; 4],
                         ..crate::WidgetQuad::default()
                     }),
@@ -1767,11 +1748,7 @@ impl RangeVisual {
                 focus_slot,
                 crate::WidgetPaintOp::Quad(crate::WidgetQuad {
                     rect: ring,
-                    border: Some((focus_color, ring_width)),
-                    border_paint: crate::widget_visual::matching_paint_color(
-                        style.paint_colors.color,
-                        focus_color,
-                    ),
+                    border: Some((focus_color.into(), ring_width)),
                     corner_radius: [ring.width.min(ring.height) / 2.0; 4],
                     ..crate::WidgetQuad::default()
                 }),
@@ -2112,7 +2089,7 @@ mod tests {
             .iter()
             .filter_map(|op| match &op.op {
                 crate::scene_contract::WidgetPaintOp::Quad(q)
-                    if op.slot == 6 && q.fill == geometry.indicator_color =>
+                    if op.slot == 6 && q.fill == geometry.indicator_color.map(Into::into) =>
                 {
                     Some(q)
                 }

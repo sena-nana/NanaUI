@@ -62,10 +62,11 @@ impl crate::WidgetVisual for PathTextVisual {
                 ctx.style.font_weight,
             )
         });
-        let color = ctx.style.color.unwrap_or_else(|| {
+        let color = ctx.style.color_in_authored_space().unwrap_or_else(|| {
             ctx.style_model
                 .color(crate::SemanticColorRole::Text)
                 .as_rgba_array()
+                .into()
         });
         let mut out = crate::WidgetPaintOutput {
             owns_node_text: true,
@@ -78,7 +79,6 @@ impl crate::WidgetVisual for PathTextVisual {
                 bounds: ctx.content,
                 content: Arc::<str>::from(shortened).into(),
                 color: Some(color),
-                paint_color: ctx.matching_text_paint(color),
                 font_size: ctx.style.font_size,
                 font_weight: ctx.style.font_weight,
                 horizontal_alignment: crate::TextHorizontalAlignment::Start,

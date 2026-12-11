@@ -116,8 +116,11 @@ pub enum ScenePrimitiveKind {
     /// decorative overlays only.
     QuadColorBatch {
         bounds: Vec<SceneRect>,
+        /// One fill per quad. By contract resolved sRGB: these are swatches
+        /// and markers whose colours are data, never an authored paint
+        /// value, so they stay 16 bytes apiece.
         colors: Vec<[f32; 4]>,
-        border_color: Option<[f32; 4]>,
+        border_color: Option<nana_ui_core::PaintColor>,
         border_width: f32,
         corner_radius: [f32; 4],
     },
@@ -172,7 +175,7 @@ pub enum ScenePrimitiveKind {
     IconBatch {
         bounds: Vec<SceneRect>,
         icon: Icon,
-        color: Option<[f32; 4]>,
+        color: Option<nana_ui_core::PaintColor>,
     },
     Spinner {
         phase: u8,
@@ -181,7 +184,7 @@ pub enum ScenePrimitiveKind {
     Stroke {
         points: Vec<[f32; 2]>,
         width: f32,
-        color: [f32; 4],
+        color: nana_ui_core::PaintColor,
         /// Per-point stroke widths. Empty means every vertex uses [`Self::Stroke::width`].
         widths: Vec<f32>,
         cap: StrokeCap,
@@ -434,16 +437,21 @@ impl ScenePrimitiveKind {
                         .as_ref()
                         .is_some_and(|r| rich_paint_has_extended_color(r))
             }
-            Self::Icon { color, .. } | Self::Spinner { color, .. } => {
+            Self::Icon { color, .. }
+            | Self::Spinner { color, .. }
+            | Self::IconBatch { color, .. } => {
                 color.is_some_and(nana_ui_core::PaintColor::is_extended_srgb)
+            }
+            // The per-quad fills are resolved sRGB by contract.
+            Self::QuadColorBatch { border_color, .. } => {
+                border_color.is_some_and(nana_ui_core::PaintColor::is_extended_srgb)
             }
             Self::Path { mesh, .. } => path_mesh_has_extended_color(mesh),
             Self::LayerEnd { mask } => mask
                 .as_ref()
                 .is_some_and(|m| path_mesh_has_extended_color(&m.mesh)),
-            Self::QuadColorBatch { .. }
-            | Self::IconBatch { .. }
-            | Self::Stroke { .. }
+            // A stroke is painted from its colour's sRGB projection.
+            Self::Stroke { .. }
             | Self::HostTexture { .. }
             | Self::Chart { .. }
             | Self::Custom { .. }
@@ -567,7 +575,8 @@ pub struct StrokePattern {
     /// this field; CSS does not extract it (generic SVG is resvg).
     pub path_length: f32,
     /// Per-point colors. Used only when `len` matches the stroke point count;
-    /// each segment takes the color of its start vertex.
+    /// each segment takes the color of its start vertex. By contract
+    /// resolved sRGB: a sampled ramp, never an authored paint value.
     pub colors: Vec<[f32; 4]>,
 }
 

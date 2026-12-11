@@ -1044,8 +1044,7 @@ mod tests {
                         height: 24.0,
                     },
                     glyph: WidgetGlyph::Spinner { phase },
-                    color: Some([0.9, 0.9, 0.9, 1.0]),
-                    paint_color: None,
+                    color: Some([0.9, 0.9, 0.9, 1.0].into()),
                     align_to_adjacent_text: false,
                 }),
             );

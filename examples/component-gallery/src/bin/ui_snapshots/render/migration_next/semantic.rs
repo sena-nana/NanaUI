@@ -109,7 +109,7 @@ fn describe_primitive(primitive: &nana_ui_scene::ScenePrimitive) -> String {
             "quad-color-batch {head} count={} colors={} border={} border_width={} radius={}",
             bounds.len(),
             colors.len(),
-            rgba(*border_color),
+            color(*border_color),
             number(*border_width),
             radius(*corner_radius),
         ),
@@ -152,7 +152,7 @@ fn describe_primitive(primitive: &nana_ui_scene::ScenePrimitive) -> String {
         } => format!(
             "icon-batch {head} count={} icon={icon:?} color={}",
             bounds.len(),
-            rgba(*icon_color),
+            color(*icon_color),
         ),
         // The phase is the animation clock, not a design value. Recording it
         // would make every re-run of a spinner fixture a baseline change.
@@ -170,7 +170,7 @@ fn describe_primitive(primitive: &nana_ui_scene::ScenePrimitive) -> String {
             "stroke {head} points={} width={} color={} cap={cap:?}",
             points.len(),
             number(*width),
-            rgba(Some(*stroke_color)),
+            color(Some(*stroke_color)),
         ),
         // A painted node's triangles: their count and the theme colour they
         // were resolved to.

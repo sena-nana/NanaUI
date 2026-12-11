@@ -1633,9 +1633,6 @@ impl MenuSurfaceVisual {
             geometry_on_page: self.open,
             ..WidgetPaintOutput::default()
         };
-        let matching_text_paint = |target: [f32; 4]| {
-            crate::widget_visual::matching_paint_color(style.paint_colors.color, target)
-        };
         if let Some(chrome) = geometry.trigger_surface
             && (chrome.background.is_some() || chrome.border.is_some())
         {
@@ -1659,26 +1656,23 @@ impl MenuSurfaceVisual {
                 1,
                 WidgetPaintOp::Quad(WidgetQuad {
                     rect: chrome.bounds,
-                    fill: chrome.background,
-                    border: chrome.border.map(|border| (border, 1.0)),
+                    fill: chrome.background.map(Into::into),
+                    border: chrome.border.map(|border| (border.into(), 1.0)),
                     corner_radius,
                     ..WidgetQuad::default()
                 }),
             );
         }
         if let Some((icon, icon_bounds)) = geometry.trigger_icon {
-            let (color, paint_color) = if let Some(ref label) = geometry.trigger {
-                let fallback = label.color.or(style.color);
-                let paint = style
-                    .paint_colors
-                    .color
-                    .filter(|paint| label.color.is_none_or(|c| c == paint.to_srgb()));
-                (fallback, paint)
+            let color = if let Some(ref label) = geometry.trigger {
+                label.color.or_else(|| style.text_paint())
             } else {
-                let menu_fg = style_model
-                    .color(theme.recipes().menu().item_foreground)
-                    .as_rgba_array();
-                (Some(menu_fg), matching_text_paint(menu_fg))
+                Some(
+                    style_model
+                        .color(theme.recipes().menu().item_foreground)
+                        .as_rgba_array()
+                        .into(),
+                )
             };
             out.push(
                 2,
@@ -1686,7 +1680,6 @@ impl MenuSurfaceVisual {
                     bounds: icon_bounds,
                     glyph: WidgetGlyph::Icon(icon),
                     color,
-                    paint_color,
                     align_to_adjacent_text: false,
                 }),
             );
@@ -1702,7 +1695,6 @@ impl MenuSurfaceVisual {
                     bounds: trigger.bounds,
                     content: trigger.content.clone(),
                     color: trigger.color,
-                    paint_color: trigger.color.and_then(matching_text_paint),
                     font_size: trigger.font_size,
                     font_weight: trigger.font_weight,
                     horizontal_alignment: TextHorizontalAlignment::Start,
@@ -1713,16 +1705,15 @@ impl MenuSurfaceVisual {
             );
         }
         if let Some((icon, icon_bounds)) = geometry.trigger_trailing_icon {
-            let (color, paint_color) = if let Some(ref label) = geometry.trigger {
-                let fallback = label.color.or(style.color);
-                let paint = style
-                    .paint_colors
-                    .color
-                    .filter(|paint| label.color.is_none_or(|c| c == paint.to_srgb()));
-                (fallback, paint)
+            let color = if let Some(ref label) = geometry.trigger {
+                label.color.or_else(|| style.text_paint())
             } else {
-                let muted = style_model.color(SemanticColorRole::Muted).as_rgba_array();
-                (Some(muted), matching_text_paint(muted))
+                Some(
+                    style_model
+                        .color(SemanticColorRole::Muted)
+                        .as_rgba_array()
+                        .into(),
+                )
             };
             out.push(
                 4,
@@ -1730,7 +1721,6 @@ impl MenuSurfaceVisual {
                     bounds: icon_bounds,
                     glyph: WidgetGlyph::Icon(icon),
                     color,
-                    paint_color,
                     align_to_adjacent_text: true,
                 }),
             );
@@ -1744,8 +1734,8 @@ impl MenuSurfaceVisual {
                 .resolve(style_model.metrics);
             let quad = WidgetQuad {
                 rect: geometry.surface,
-                fill: Some(geometry.background),
-                border: Some((geometry.border, 1.0)),
+                fill: Some(geometry.background.into()),
+                border: Some((geometry.border.into(), 1.0)),
                 corner_radius: [surface_radius; 4],
                 elevation: Some(geometry.elevation),
                 use_parent_clips: geometry.trigger_surface.is_none(),
@@ -1765,8 +1755,8 @@ impl MenuSurfaceVisual {
                 3,
                 WidgetPaintOp::Quad(WidgetQuad {
                     rect: field,
-                    fill: Some(geometry.background),
-                    border: Some((geometry.border, 1.0)),
+                    fill: Some(geometry.background.into()),
+                    border: Some((geometry.border.into(), 1.0)),
                     corner_radius: [chrome_radii.field; 4],
                     ..WidgetQuad::default()
                 }),
@@ -1779,7 +1769,6 @@ impl MenuSurfaceVisual {
                     bounds: search.bounds,
                     content: search.content.clone(),
                     color: search.color,
-                    paint_color: search.color.and_then(matching_text_paint),
                     font_size: search.font_size,
                     font_weight: search.font_weight,
                     horizontal_alignment: TextHorizontalAlignment::Start,
@@ -1795,7 +1784,7 @@ impl MenuSurfaceVisual {
                     10u64.saturating_add(index as u64),
                     WidgetPaintOp::Quad(WidgetQuad {
                         rect: option.bounds,
-                        fill: Some(background),
+                        fill: Some(background.into()),
                         corner_radius: [chrome_radii.menu_row; 4],
                         ..WidgetQuad::default()
                     }),
@@ -1816,8 +1805,7 @@ impl MenuSurfaceVisual {
                     WidgetPaintOp::Icon(WidgetIcon {
                         bounds: icon_bounds,
                         glyph: WidgetGlyph::Icon(icon),
-                        color: Some(color),
-                        paint_color: matching_text_paint(color),
+                        color: Some(color.into()),
                         align_to_adjacent_text: false,
                     }),
                 );
@@ -1828,7 +1816,6 @@ impl MenuSurfaceVisual {
                     bounds: option.label.bounds,
                     content: option.label.content.clone(),
                     color: option.label.color,
-                    paint_color: option.label.color.and_then(matching_text_paint),
                     font_size: option.label.font_size,
                     font_weight: option.label.font_weight,
                     horizontal_alignment: TextHorizontalAlignment::Start,
@@ -1848,7 +1835,6 @@ impl MenuSurfaceVisual {
                         bounds: hint.bounds,
                         content: hint.content.clone(),
                         color: hint.color,
-                        paint_color: hint.color.and_then(matching_text_paint),
                         font_size: hint.font_size,
                         font_weight: hint.font_weight,
                         horizontal_alignment: TextHorizontalAlignment::End,
@@ -1910,7 +1896,11 @@ pub(crate) fn menu_surface_geometry(
             .map(|(value, bounds)| ComponentTextRegion {
                 bounds,
                 content: Arc::clone(value).into(),
-                color: Some(style.color.unwrap_or_else(|| palette.text.as_rgba_array())),
+                color: Some(
+                    style
+                        .color_in_authored_space()
+                        .unwrap_or_else(|| palette.text.as_rgba_array().into()),
+                ),
                 font_size: style.font_size,
                 font_weight: None,
             }),

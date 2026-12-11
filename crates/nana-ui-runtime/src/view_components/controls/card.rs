@@ -437,14 +437,13 @@ impl crate::WidgetVisual for CardVisual {
             .as_ref()
             .zip(ctx.content_part(crate::LayoutPartKind::Header))
         {
-            let text_color = ctx.text_color();
+            let text_color = ctx.text_paint();
             out.push(
                 2,
                 crate::WidgetPaintOp::Text(crate::WidgetText {
                     bounds,
                     content: Arc::clone(title).into(),
                     color: Some(text_color),
-                    paint_color: ctx.matching_text_paint(text_color),
                     font_size: ctx.theme.typography().body,
                     font_weight: Some(ctx.theme.typography().semibold),
                     horizontal_alignment: TextHorizontalAlignment::Start,
@@ -492,8 +491,7 @@ impl crate::WidgetVisual for CardVisual {
                     glyph: crate::WidgetGlyph::Spinner {
                         phase: (self.loading_phase.clamp(0.0, 1.0) * 8.0).floor() as u8 % 8,
                     },
-                    color: Some(spinner_fg),
-                    paint_color: ctx.matching_text_paint(spinner_fg),
+                    color: Some(spinner_fg.into()),
                     align_to_adjacent_text: false,
                 }),
             );

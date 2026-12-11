@@ -1052,7 +1052,7 @@ pub(super) fn prepare_or_reuse_batch(
                         affine,
                         persp,
                         Some(nana_ui_core::PaintColor::srgb(*color)),
-                        border_color.map(nana_ui_core::PaintColor::srgb),
+                        *border_color,
                         *border_width,
                         *corner_radius,
                         no_shadow,
@@ -1117,7 +1117,7 @@ pub(super) fn prepare_or_reuse_batch(
                         encode.transform_origin,
                         scale,
                         *icon,
-                        nana_ui_core::PaintColor::srgb(color.unwrap_or([0.0, 0.0, 0.0, 1.0])),
+                        color.unwrap_or(nana_ui_core::PaintColor::srgb([0.0, 0.0, 0.0, 1.0])),
                         opacity,
                         vertex_clip,
                         Some(gpu_work),
@@ -1187,7 +1187,11 @@ pub(super) fn prepare_or_reuse_batch(
                         colors,
                     },
                     mesh_affine(affine, persp),
-                    *color,
+                    // A stroke is packed from sRGB like its per-point
+                    // colours, which keeps values outside `[0, 1]` unclamped
+                    // on the way to linear; an authoring-space colour is
+                    // projected onto sRGB first.
+                    color.to_srgb(),
                     opacity,
                     frag_clip,
                     path_length,

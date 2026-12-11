@@ -115,12 +115,13 @@ impl ModalFrameVisual {
                 bounds,
                 content: content.into(),
                 color: Some(if muted {
-                    secondary
+                    secondary.into()
                 } else {
-                    style.color.unwrap_or_else(|| {
+                    style.color_in_authored_space().unwrap_or_else(|| {
                         style_model
                             .color(nana_ui_core::SemanticColorRole::Text)
                             .as_rgba_array()
+                            .into()
                     })
                 }),
                 font_size: size,
@@ -178,7 +179,7 @@ impl ModalFrameVisual {
         // A danger dialog speaks in the status recipe's danger tone,
         // over whatever colour the node's text would take, unless
         // the recipe marks danger some other way.
-        let title_color = if self.danger && recipe.danger_title {
+        let title_color: nana_ui_core::PaintColor = if self.danger && recipe.danger_title {
             style_model
                 .color(
                     theme
@@ -187,8 +188,9 @@ impl ModalFrameVisual {
                         .role(nana_ui_core::StatusTone::Danger),
                 )
                 .as_rgba_array()
+                .into()
         } else {
-            style.color.unwrap_or_else(|| {
+            style.color_in_authored_space().unwrap_or_else(|| {
                 style_model
                     .color(
                         theme
@@ -196,6 +198,7 @@ impl ModalFrameVisual {
                             .foreground(nana_ui_core::ComponentRecipeId::Overlay, false),
                     )
                     .as_rgba_array()
+                    .into()
             })
         };
         let overlay_shadow = theme.shadow(nana_ui_core::ElevationRole::Overlay);
@@ -313,7 +316,7 @@ impl ModalFrameVisual {
                 crate::MODAL_SCRIM_SLOT,
                 crate::WidgetPaintOp::Quad(crate::WidgetQuad {
                     rect: geometry.scrim,
-                    fill: Some(geometry.scrim_color),
+                    fill: Some(geometry.scrim_color.into()),
                     backdrop_blur: geometry.scrim_blur,
                     ..Default::default()
                 }),
@@ -347,7 +350,7 @@ impl ModalFrameVisual {
                 11,
                 crate::WidgetPaintOp::Quad(crate::WidgetQuad {
                     rect: surface_bounds,
-                    fill: Some(geometry.background),
+                    fill: Some(geometry.background.into()),
                     corner_radius: [radius; 4],
                     elevation: Some(geometry.elevation),
                     ..Default::default()
@@ -375,7 +378,7 @@ impl ModalFrameVisual {
                     slot,
                     crate::WidgetPaintOp::Quad(crate::WidgetQuad {
                         rect,
-                        fill: Some(color),
+                        fill: Some(color.into()),
                         ..Default::default()
                     }),
                 );
@@ -1128,7 +1131,7 @@ impl crate::WidgetVisual for ModalBackdropVisual {
                 crate::MODAL_SCRIM_SLOT,
                 crate::WidgetPaintOp::Quad(crate::WidgetQuad {
                     rect: ctx.bounds,
-                    fill: Some(scrim_color),
+                    fill: Some(scrim_color.into()),
                     backdrop_blur,
                     ..Default::default()
                 }),
@@ -2351,7 +2354,7 @@ mod tests {
             title,
             ..
         } = modal_geometry(&cx, dialog.stable_id());
-        assert_eq!(title.color, Some(danger));
+        assert_eq!(title.color, Some(danger.into()));
         let recipe = nana_ui_core::DialogRecipe::DEFAULT;
         let icon_box = cx.world().canonical_layout_box(icon.stable_id()).unwrap();
         let close_box = cx.world().canonical_layout_box(close.stable_id()).unwrap();
@@ -2400,9 +2403,9 @@ mod tests {
         cx.assemble_confirm_dialog(confirm).unwrap();
         shaped_layout(&mut cx, document, 800.0, 600.0);
         let ModalFrameGeometry { title, .. } = modal_geometry(&cx, plain.stable_id());
-        assert_eq!(title.color, Some(text));
+        assert_eq!(title.color, Some(text.into()));
         let ModalFrameGeometry { title, .. } = modal_geometry(&cx, confirm.stable_id());
-        assert_eq!(title.color, Some(danger));
+        assert_eq!(title.color, Some(danger.into()));
     }
 
     /// A title content slot takes the title text's place in the header
@@ -2979,7 +2982,7 @@ mod tests {
             panic!("modal geometry")
         };
         assert_eq!((title.font_size, title.font_weight), (15.0, Some(700)));
-        assert_ne!(title.color, Some(danger), "danger shows elsewhere");
+        assert_ne!(title.color, Some(danger.into()), "danger shows elsewhere");
         assert!(
             title.bounds.width <= surface.width * 0.4 + 0.01,
             "{title:?} runs past the tab of {surface:?}"
@@ -4020,7 +4023,7 @@ mod tests {
             .as_rgba_array();
         match &output.ops[0].op {
             crate::WidgetPaintOp::Quad(quad) => {
-                assert_eq!(quad.fill, Some(expected_scrim));
+                assert_eq!(quad.fill, Some(expected_scrim.into()));
                 assert_eq!(quad.backdrop_blur, 0.0);
                 assert!(quad.elevation.is_none());
             }

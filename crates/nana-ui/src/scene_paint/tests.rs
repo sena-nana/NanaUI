@@ -654,11 +654,9 @@ fn graph_canvas_stroke_node(
         separator_color: [0.0, 0.0, 0.0, 0.0],
         ..Default::default()
     };
-    node.widget_paint = Some(Arc::new(layout.to_widget_paint(
-        node.layout,
-        node.chrome_radii,
-        &node.style,
-    )));
+    node.widget_paint = Some(Arc::new(
+        layout.to_widget_paint(node.layout, node.chrome_radii),
+    ));
     node
 }
 
@@ -931,7 +929,7 @@ fn tapered_stroke_paints_uneven_capsule_on_gpu() {
         ScenePrimitiveKind::Stroke {
             points: vec![[8.0, 32.0], [56.0, 32.0]],
             width: 2.0,
-            color: [1.0, 0.0, 0.0, 1.0],
+            color: [1.0, 0.0, 0.0, 1.0].into(),
             widths: vec![12.0, 4.0],
             cap: StrokeCap::Round,
             pattern: None,
@@ -1011,7 +1009,7 @@ fn non_uniform_affine_stroke_covers_stretched_ellipse_on_gpu() {
         ScenePrimitiveKind::Stroke {
             points: vec![[24.0, 32.0], [40.0, 32.0]],
             width: 8.0,
-            color: [1.0, 0.0, 0.0, 1.0],
+            color: [1.0, 0.0, 0.0, 1.0].into(),
             widths: Vec::new(),
             cap: StrokeCap::Round,
             pattern: None,
@@ -1077,7 +1075,7 @@ fn butt_stroke_cuts_round_end_caps_on_gpu() {
         ScenePrimitiveKind::Stroke {
             points: vec![[16.0, 32.0], [48.0, 32.0]],
             width: 8.0,
-            color: [1.0, 0.0, 0.0, 1.0],
+            color: [1.0, 0.0, 0.0, 1.0].into(),
             widths: Vec::new(),
             cap: StrokeCap::Butt,
             pattern: None,
@@ -1133,7 +1131,7 @@ fn square_stroke_extends_flat_caps_on_gpu() {
         ScenePrimitiveKind::Stroke {
             points: vec![[16.0, 32.0], [48.0, 32.0]],
             width: 8.0,
-            color: [1.0, 0.0, 0.0, 1.0],
+            color: [1.0, 0.0, 0.0, 1.0].into(),
             widths: Vec::new(),
             cap: StrokeCap::Square,
             pattern: None,
@@ -1184,7 +1182,7 @@ fn dashed_stroke_skips_gaps_on_gpu() {
         ScenePrimitiveKind::Stroke {
             points: vec![[8.0, 32.0], [56.0, 32.0]],
             width: 8.0,
-            color: [1.0, 0.0, 0.0, 1.0],
+            color: [1.0, 0.0, 0.0, 1.0].into(),
             widths: Vec::new(),
             cap: StrokeCap::Butt,
             pattern: Some(Box::new(StrokePattern {
@@ -1413,7 +1411,7 @@ fn per_point_stroke_colors_paint_on_gpu() {
         ScenePrimitiveKind::Stroke {
             points: vec![[8.0, 32.0], [32.0, 32.0], [56.0, 32.0]],
             width: 8.0,
-            color: [1.0, 0.0, 0.0, 1.0],
+            color: [1.0, 0.0, 0.0, 1.0].into(),
             widths: Vec::new(),
             cap: StrokeCap::Butt,
             pattern: Some(Box::new(StrokePattern {
@@ -1571,8 +1569,7 @@ fn spinner_ticks_paint_capsule_coverage_on_gpu() {
                     height: 24.0,
                 },
                 glyph: nana_ui_runtime::scene_contract::WidgetGlyph::Spinner { phase: 0 },
-                color: Some([1.0, 0.0, 0.0, 1.0]),
-                paint_color: None,
+                color: Some([1.0, 0.0, 0.0, 1.0].into()),
                 align_to_adjacent_text: false,
             },
         ),
@@ -2188,7 +2185,7 @@ fn mesh_polygon_clip_stays_in_gpu_clip_not_dest() {
     let stroke = ScenePrimitiveKind::Stroke {
         points: vec![[8.0, 32.0], [56.0, 32.0]],
         width: 8.0,
-        color: [1.0, 0.0, 0.0, 1.0],
+        color: [1.0, 0.0, 0.0, 1.0].into(),
         widths: Vec::new(),
         cap: StrokeCap::Round,
         pattern: None,
@@ -6150,7 +6147,7 @@ fn selected_button_fill(context: &AppContext, id: nana_ui_runtime::StableNodeId)
         .and_then(|surface| surface.background)
         .flatten()
     {
-        Some(fill) => fill,
+        Some(fill) => fill.to_srgb(),
         other => panic!("expected opaque Button root_surface fill, got {other:?}"),
     }
 }
@@ -10161,8 +10158,7 @@ fn an_icon_a_transform_scales_is_rasterized_at_the_size_it_is_seen() {
                     glyph: nana_ui_runtime::scene_contract::WidgetGlyph::Icon(
                         nana_ui_core::Icon::Search,
                     ),
-                    color: Some([1.0; 4]),
-                    paint_color: None,
+                    color: Some([1.0; 4].into()),
                     align_to_adjacent_text: true,
                 },
             ),
@@ -10228,8 +10224,7 @@ fn an_icon_squeezed_along_one_axis_keeps_its_ink_at_any_sub_pixel_phase() {
                     glyph: nana_ui_runtime::scene_contract::WidgetGlyph::Icon(
                         nana_ui_core::Icon::Search,
                     ),
-                    color: Some([1.0; 4]),
-                    paint_color: None,
+                    color: Some([1.0; 4].into()),
                     align_to_adjacent_text: true,
                 },
             ),
@@ -10590,8 +10585,7 @@ fn adjacent_icons_batch_into_one_draw_whatever_their_glyphs() {
                             height: size,
                         },
                         glyph: nana_ui_runtime::scene_contract::WidgetGlyph::Icon(glyph),
-                        color: Some([1.0; 4]),
-                        paint_color: None,
+                        color: Some([1.0; 4].into()),
                         align_to_adjacent_text: true,
                     },
                 ),
@@ -11583,8 +11577,7 @@ fn alternating_live_targets_keep_prepared_geometry_text_and_bindings() {
                                 nana_ui_core::Icon::Close
                             },
                         ),
-                        color: Some([1.0; 4]),
-                        paint_color: None,
+                        color: Some([1.0; 4].into()),
                         align_to_adjacent_text: true,
                     },
                 ),
@@ -17527,8 +17520,7 @@ fn gpu_motion_text_icon_path_and_host_texture_evaluate_on_gpu() {
                 height: 16.0,
             },
             glyph: WidgetGlyph::Icon(nana_ui_core::Icon::Search),
-            color: Some([1.0, 1.0, 1.0, 1.0]),
-            paint_color: None,
+            color: Some([1.0, 1.0, 1.0, 1.0].into()),
             align_to_adjacent_text: true,
         }),
     );
@@ -19919,8 +19911,7 @@ fn spinner_phase_update_uses_partial_damage_with_pixel_parity() {
                     height: 24.0,
                 },
                 glyph: WidgetGlyph::Spinner { phase },
-                color: Some([0.9, 0.92, 0.96, 1.0]),
-                paint_color: None,
+                color: Some([0.9, 0.92, 0.96, 1.0].into()),
                 align_to_adjacent_text: false,
             }),
         );

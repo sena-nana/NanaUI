@@ -214,9 +214,13 @@ impl crate::TextInputVisual {
                     bounds: rects_bounds(&rects),
                     rects,
                     colors: WidgetBatchColors::Uniform(
-                        geometry.text.color.unwrap_or([0.5, 0.5, 0.5, 1.0]),
+                        // The grip is drawn from the text colour's projection.
+                        geometry
+                            .text
+                            .color
+                            .map_or([0.5, 0.5, 0.5, 1.0], nana_ui_core::PaintColor::to_srgb)
+                            .into(),
                     ),
-                    fill_paint: None,
                     border: None,
                     corner_radius: [0.0; 4],
                 }),
@@ -252,8 +256,7 @@ impl crate::TextInputVisual {
                             height: extent,
                         },
                         glyph: WidgetGlyph::Icon(icon),
-                        color: Some(color),
-                        paint_color: None,
+                        color: Some(color.into()),
                         align_to_adjacent_text: false,
                     }),
                 );
@@ -272,7 +275,6 @@ impl crate::TextInputVisual {
                     bounds: rects_bounds(&rects),
                     rects,
                     colors: WidgetBatchColors::Selection(geometry.selection_color),
-                    fill_paint: None,
                     border: None,
                     corner_radius: [0.0; 4],
                 }),
@@ -321,8 +323,7 @@ impl crate::TextInputVisual {
                     WidgetPaintOp::QuadBatch(WidgetQuadBatch {
                         bounds: rects_bounds(&rects),
                         rects,
-                        colors: WidgetBatchColors::Uniform(color),
-                        fill_paint: None,
+                        colors: WidgetBatchColors::Uniform(color.into()),
                         border: None,
                         corner_radius: [0.0; 4],
                     }),
@@ -350,8 +351,7 @@ impl crate::TextInputVisual {
                     WidgetPaintOp::QuadBatch(WidgetQuadBatch {
                         bounds: rects_bounds(&rects),
                         rects,
-                        colors: WidgetBatchColors::Uniform(collapsed[0].color),
-                        fill_paint: None,
+                        colors: WidgetBatchColors::Uniform(collapsed[0].color.into()),
                         border: None,
                         corner_radius: [0.0; 4],
                     }),
@@ -365,8 +365,7 @@ impl crate::TextInputVisual {
                         bounds: rects_bounds(&rects),
                         rects,
                         colors: WidgetBatchColors::None,
-                        fill_paint: None,
-                        border: Some((expanded[0].color, 1.0)),
+                        border: Some((expanded[0].color.into(), 1.0)),
                         corner_radius: [0.0; 4],
                     }),
                 );
@@ -387,7 +386,7 @@ impl crate::TextInputVisual {
                             height: label.height,
                         },
                         content: TextValue::from(label.number.to_string().as_str()),
-                        color: Some(geometry.line_labels_color),
+                        color: Some(geometry.line_labels_color.into()),
                         font_size: geometry.line_labels_font_size,
                         font_weight: None,
                     };
@@ -408,7 +407,7 @@ impl crate::TextInputVisual {
                 widget_collection_slot(TEXT_DIAGNOSTIC_MARKERS_NS, marker_index),
                 WidgetPaintOp::Quad(WidgetQuad {
                     rect: scroll_rect(*rect),
-                    fill: Some(*color),
+                    fill: Some((*color).into()),
                     ..WidgetQuad::default()
                 }),
             )));
@@ -432,8 +431,7 @@ impl crate::TextInputVisual {
                 WidgetPaintOp::QuadBatch(WidgetQuadBatch {
                     bounds: rects_bounds(&rects),
                     rects,
-                    colors: WidgetBatchColors::Uniform(normal_matches[0].color),
-                    fill_paint: None,
+                    colors: WidgetBatchColors::Uniform(normal_matches[0].color.into()),
                     border: None,
                     corner_radius: [0.0; 4],
                 }),
@@ -449,8 +447,7 @@ impl crate::TextInputVisual {
                 WidgetPaintOp::QuadBatch(WidgetQuadBatch {
                     bounds: rects_bounds(&rects),
                     rects,
-                    colors: WidgetBatchColors::Uniform(current_matches[0].color),
-                    fill_paint: None,
+                    colors: WidgetBatchColors::Uniform(current_matches[0].color.into()),
                     border: None,
                     corner_radius: [0.0; 4],
                 }),
@@ -470,8 +467,7 @@ impl crate::TextInputVisual {
                     bounds: rects_bounds(&rects),
                     rects,
                     colors: WidgetBatchColors::PerQuad(colors),
-                    fill_paint: None,
-                    border: Some((geometry.swatch_border_color, 1.0)),
+                    border: Some((geometry.swatch_border_color.into(), 1.0)),
                     corner_radius: [2.0; 4],
                 }),
             )));
@@ -482,7 +478,7 @@ impl crate::TextInputVisual {
                 .atom_chips
                 .iter()
                 .find_map(|chip| chip.label.color)
-                .unwrap_or([0.12, 0.12, 0.14, 1.0]);
+                .unwrap_or([0.12, 0.12, 0.14, 1.0].into());
             let chip_rects: Arc<[LayoutBox]> = geometry
                 .atom_chips
                 .iter()
@@ -493,9 +489,8 @@ impl crate::TextInputVisual {
                 WidgetPaintOp::QuadBatch(WidgetQuadBatch {
                     bounds: rects_bounds(&chip_rects),
                     rects: chip_rects,
-                    colors: WidgetBatchColors::Uniform(geometry.atom_chips[0].background),
-                    fill_paint: None,
-                    border: Some((geometry.atom_chips[0].border, 1.0)),
+                    colors: WidgetBatchColors::Uniform(geometry.atom_chips[0].background.into()),
+                    border: Some((geometry.atom_chips[0].border.into(), 1.0)),
                     corner_radius: [4.0; 4],
                 }),
             )));
@@ -540,7 +535,7 @@ impl crate::TextInputVisual {
                     1,
                     WidgetPaintOp::Quad(WidgetQuad {
                         rect,
-                        fill: Some(color),
+                        fill: Some(color.into()),
                         ..WidgetQuad::default()
                     }),
                 )
@@ -559,8 +554,7 @@ impl crate::TextInputVisual {
                 WidgetPaintOp::QuadBatch(WidgetQuadBatch {
                     bounds: rects_bounds(&rects),
                     rects,
-                    colors: WidgetBatchColors::Uniform(geometry.indent_guides[0].1),
-                    fill_paint: None,
+                    colors: WidgetBatchColors::Uniform(geometry.indent_guides[0].1.into()),
                     border: None,
                     corner_radius: [0.0; 4],
                 }),
@@ -578,8 +572,7 @@ impl crate::TextInputVisual {
                 WidgetPaintOp::QuadBatch(WidgetQuadBatch {
                     bounds: rects_bounds(&rects),
                     rects,
-                    colors: WidgetBatchColors::Uniform(geometry.occurrence_markers[0].1),
-                    fill_paint: None,
+                    colors: WidgetBatchColors::Uniform(geometry.occurrence_markers[0].1.into()),
                     border: None,
                     corner_radius: [0.0; 4],
                 }),
@@ -610,8 +603,7 @@ impl crate::TextInputVisual {
                     WidgetPaintOp::QuadBatch(WidgetQuadBatch {
                         bounds: rects_bounds(&dots),
                         rects: dots,
-                        colors: WidgetBatchColors::Uniform(geometry.whitespace_color),
-                        fill_paint: None,
+                        colors: WidgetBatchColors::Uniform(geometry.whitespace_color.into()),
                         border: None,
                         corner_radius: [999.0; 4],
                     }),
@@ -639,7 +631,7 @@ impl crate::TextInputVisual {
                         bounds: rects_bounds(&arrows),
                         rects: arrows,
                         icon: nana_ui_core::Icon::ArrowRight,
-                        color: Some(geometry.whitespace_color),
+                        color: Some(geometry.whitespace_color.into()),
                     },
                 )));
             }
@@ -656,8 +648,7 @@ impl crate::TextInputVisual {
                 WidgetPaintOp::QuadBatch(WidgetQuadBatch {
                     bounds: rects_bounds(&rects),
                     rects,
-                    colors: WidgetBatchColors::Uniform(geometry.wrap_guides[0].1),
-                    fill_paint: None,
+                    colors: WidgetBatchColors::Uniform(geometry.wrap_guides[0].1.into()),
                     border: None,
                     corner_radius: [0.0; 4],
                 }),
@@ -670,7 +661,7 @@ impl crate::TextInputVisual {
                     70,
                     WidgetPaintOp::Quad(WidgetQuad {
                         rect: minimap.panel,
-                        fill: Some(minimap.panel_color),
+                        fill: Some(minimap.panel_color.into()),
                         ..WidgetQuad::default()
                     }),
                 )
@@ -685,8 +676,7 @@ impl crate::TextInputVisual {
                     WidgetPaintOp::QuadBatch(WidgetQuadBatch {
                         bounds: rects_bounds(&rects),
                         rects,
-                        colors: WidgetBatchColors::Uniform(minimap.bar_color),
-                        fill_paint: None,
+                        colors: WidgetBatchColors::Uniform(minimap.bar_color.into()),
                         border: None,
                         corner_radius: [0.0; 4],
                     }),
@@ -699,7 +689,7 @@ impl crate::TextInputVisual {
                         72,
                         WidgetPaintOp::Quad(WidgetQuad {
                             rect: indicator,
-                            fill: Some(minimap.indicator_color),
+                            fill: Some(minimap.indicator_color.into()),
                             ..WidgetQuad::default()
                         }),
                     )
@@ -718,7 +708,7 @@ impl crate::TextInputVisual {
                         slot,
                         WidgetPaintOp::Quad(WidgetQuad {
                             rect,
-                            fill: Some(color),
+                            fill: Some(color.into()),
                             ..WidgetQuad::default()
                         }),
                     )
@@ -750,8 +740,7 @@ impl crate::TextInputVisual {
                     bounds: rects_bounds(&rects),
                     rects,
                     colors: WidgetBatchColors::None,
-                    fill_paint: None,
-                    border: Some((geometry.bracket_markers[0].1, 1.0)),
+                    border: Some((geometry.bracket_markers[0].1.into(), 1.0)),
                     corner_radius: [0.0; 4],
                 }),
             )));
@@ -762,7 +751,7 @@ impl crate::TextInputVisual {
                 6,
                 WidgetPaintOp::Quad(WidgetQuad {
                     rect: scroll_rect(rect),
-                    fill: Some(color),
+                    fill: Some(color.into()),
                     ..WidgetQuad::default()
                 }),
             )));
@@ -773,7 +762,7 @@ impl crate::TextInputVisual {
                 4,
                 WidgetPaintOp::Quad(WidgetQuad {
                     rect: scroll_rect(caret),
-                    fill: Some(geometry.caret_color),
+                    fill: Some(geometry.caret_color.into()),
                     ..WidgetQuad::default()
                 }),
             )));
@@ -791,8 +780,7 @@ impl crate::TextInputVisual {
                 WidgetPaintOp::QuadBatch(WidgetQuadBatch {
                     bounds: rects_bounds(&rects),
                     rects,
-                    colors: WidgetBatchColors::Uniform(geometry.additional_caret_color),
-                    fill_paint: None,
+                    colors: WidgetBatchColors::Uniform(geometry.additional_caret_color.into()),
                     border: None,
                     corner_radius: [0.0; 4],
                 }),
@@ -807,8 +795,7 @@ impl crate::TextInputVisual {
                 WidgetPaintOp::QuadBatch(WidgetQuadBatch {
                     bounds: rects_bounds(&rects),
                     rects,
-                    colors: WidgetBatchColors::Uniform(geometry.preedit_color),
-                    fill_paint: None,
+                    colors: WidgetBatchColors::Uniform(geometry.preedit_color.into()),
                     border: None,
                     corner_radius: [0.0; 4],
                 }),
@@ -849,8 +836,8 @@ impl crate::TextInputVisual {
                     slot,
                     WidgetPaintOp::Quad(WidgetQuad {
                         rect,
-                        fill: Some(background),
-                        border: Some((border_color, 1.0)),
+                        fill: Some(background.into()),
+                        border: Some((border_color.into(), 1.0)),
                         corner_radius: [6.0; 4],
                         ..WidgetQuad::default()
                     }),
@@ -906,7 +893,7 @@ impl crate::TextInputVisual {
                         91,
                         WidgetPaintOp::Quad(WidgetQuad {
                             rect: popup.rows[index].bounds,
-                            fill: Some(popup.selected_background),
+                            fill: Some(popup.selected_background.into()),
                             ..WidgetQuad::default()
                         }),
                     )
@@ -983,7 +970,7 @@ impl crate::TextInputVisual {
                         141,
                         WidgetPaintOp::Quad(WidgetQuad {
                             rect: active.bounds,
-                            fill: Some(popup.active_background),
+                            fill: Some(popup.active_background.into()),
                             ..WidgetQuad::default()
                         }),
                     )
@@ -1285,7 +1272,7 @@ impl UiWorld {
                     height: label.rect.height,
                 },
                 content: crate::TextValue::from(label.text.as_str()),
-                color: Some(marker_color(label.severity)),
+                color: Some(marker_color(label.severity).into()),
                 font_size: size.text_size_in(self.node_theme(id).typography()),
                 font_weight: None,
             })
@@ -1318,8 +1305,12 @@ impl UiWorld {
                 mapped.icon_bounds = map_chip_box(chip.icon_bounds);
                 mapped.label.bounds = map_chip_box(chip.label.bounds);
                 if mapped.label.color.is_none() {
-                    mapped.label.color =
-                        Some(style_model.color(SemanticColorRole::Text).as_rgba_array());
+                    mapped.label.color = Some(
+                        style_model
+                            .color(SemanticColorRole::Text)
+                            .as_rgba_array()
+                            .into(),
+                    );
                 }
                 mapped.background = style_model.color(SemanticColorRole::Subtle).as_rgba_array();
                 mapped.border = style_model.color(SemanticColorRole::Border).as_rgba_array();
@@ -1686,7 +1677,11 @@ impl UiWorld {
                             height: line_height,
                         },
                         content: crate::TextValue::from(&value[head_line_start..head_line_end]),
-                        color: Some(caret_color),
+                        color: Some(
+                            style
+                                .color_in_authored_space()
+                                .unwrap_or_else(|| caret_color.into()),
+                        ),
                         font_size: size.text_size_in(self.node_theme(id).typography()),
                         font_weight: style.font_weight,
                     },
@@ -1781,11 +1776,13 @@ impl UiWorld {
                             .color(input_recipe.field.placeholder)
                             .as_rgba_array(),
                     )
+                    .into()
                 } else {
-                    style.color.unwrap_or_else(|| {
+                    style.color_in_authored_space().unwrap_or_else(|| {
                         style_model
                             .color(input_recipe.field.foreground)
                             .as_rgba_array()
+                            .into()
                     })
                 }),
                 font_size: size.text_size_in(self.node_theme(id).typography()),
@@ -1880,16 +1877,8 @@ impl UiWorld {
             },
             minimap,
             sticky_line,
-            background: style
-                .paint_colors
-                .background
-                .map(nana_ui_core::PaintColor::to_srgb)
-                .or(style.background),
-            border: style
-                .paint_colors
-                .border
-                .map(nana_ui_core::PaintColor::to_srgb)
-                .or(style.border_color),
+            background: style.background_paint(),
+            border: style.border_paint(),
             border_width: {
                 let width = if style.border_color.is_some() {
                     source.layout.resolved_border_width()
@@ -1903,16 +1892,12 @@ impl UiWorld {
                 }
             },
             focus_ring: None,
-            selection_color: style
-                .paint_colors
-                .selection_background
-                .map(nana_ui_core::PaintColor::to_srgb)
-                .or(style.selection_background)
-                .unwrap_or_else(|| {
-                    style_model
-                        .color(input_recipe.selection_background)
-                        .as_rgba_array()
-                }),
+            selection_color: style.selection_background_paint().unwrap_or_else(|| {
+                style_model
+                    .color(input_recipe.selection_background)
+                    .as_rgba_array()
+                    .into()
+            }),
             caret_color,
             additional_caret_color,
             preedit_color: style_model

@@ -273,7 +273,6 @@ impl crate::WidgetVisual for LevelMeterVisual {
             .style_model
             .color(ctx.theme.recipes().status().role(self.tone))
             .as_rgba_array();
-        let fg_paint = ctx.matching_text_paint(fg);
         let mut out = crate::WidgetPaintOutput {
             suppress_root_surface: true,
             ..crate::WidgetPaintOutput::new()
@@ -282,10 +281,8 @@ impl crate::WidgetVisual for LevelMeterVisual {
             3,
             crate::WidgetPaintOp::Quad(crate::WidgetQuad {
                 rect: track,
-                fill: ctx.style.background,
-                fill_paint: ctx.style.paint_colors.background,
+                fill: ctx.background_paint(),
                 border: None,
-                border_paint: None,
                 corner_radius,
                 elevation: None,
                 use_parent_clips: false,
@@ -298,10 +295,8 @@ impl crate::WidgetVisual for LevelMeterVisual {
             4,
             crate::WidgetPaintOp::Quad(crate::WidgetQuad {
                 rect: fill,
-                fill: Some(fg),
-                fill_paint: fg_paint,
+                fill: Some(fg.into()),
                 border: None,
-                border_paint: None,
                 corner_radius,
                 elevation: None,
                 use_parent_clips: false,

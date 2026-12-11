@@ -662,8 +662,7 @@ impl WidgetVisual for TreeViewVisual {
                     WidgetPaintOp::Icon(WidgetIcon {
                         bounds: *icon_bounds,
                         glyph: WidgetGlyph::Icon(*icon),
-                        color: Some(*color),
-                        paint_color: ctx.matching_text_paint(*color),
+                        color: Some((*color).into()),
                         align_to_adjacent_text: false,
                     }),
                 );
@@ -673,8 +672,7 @@ impl WidgetVisual for TreeViewVisual {
                     10u64.saturating_add(index),
                     WidgetPaintOp::Quad(WidgetQuad {
                         rect: row.bounds,
-                        fill: Some(background),
-                        fill_paint: ctx.matching_background_paint(background),
+                        fill: Some(background.into()),
                         corner_radius: [ctx.chrome_radii.tree_row; 4],
                         ..WidgetQuad::default()
                     }),
@@ -692,7 +690,6 @@ impl WidgetVisual for TreeViewVisual {
                     40u64.saturating_add(index),
                     WidgetPaintOp::Text(crate::widget_visual::widget_text_region(
                         &region,
-                        ctx,
                         TextHorizontalAlignment::Center,
                         false,
                     )),
@@ -704,8 +701,7 @@ impl WidgetVisual for TreeViewVisual {
                     WidgetPaintOp::Icon(WidgetIcon {
                         bounds: icon_bounds,
                         glyph: WidgetGlyph::Icon(icon),
-                        color: Some(color),
-                        paint_color: ctx.matching_text_paint(color),
+                        color: Some(color.into()),
                         align_to_adjacent_text: false,
                     }),
                 );
@@ -714,7 +710,6 @@ impl WidgetVisual for TreeViewVisual {
                 110u64.saturating_add(index),
                 WidgetPaintOp::Text(crate::widget_visual::widget_text_region(
                     &row.label,
-                    ctx,
                     TextHorizontalAlignment::Start,
                     true,
                 )),
@@ -726,10 +721,10 @@ impl WidgetVisual for TreeViewVisual {
                 TREE_TOGGLE_SLOTS - 1,
                 WidgetPaintOp::Quad(WidgetQuad {
                     rect: mark.bounds,
-                    fill: (!mark.inside).then_some(mark.color),
+                    fill: (!mark.inside).then_some(mark.color.into()),
                     border: mark
                         .inside
-                        .then_some((mark.color, tree_recipe.drop_outline_width)),
+                        .then_some((mark.color.into(), tree_recipe.drop_outline_width)),
                     corner_radius: [ctx.chrome_radii.tree_row; 4],
                     ..WidgetQuad::default()
                 }),
@@ -983,11 +978,14 @@ fn tree_view_geometry_range(
                             height: row_height,
                         },
                         content: Arc::clone(&row.label).into(),
-                        color: Some(color(if row.disabled {
-                            recipe.disabled_foreground
-                        } else {
-                            recipe.foreground
-                        })),
+                        color: Some(
+                            color(if row.disabled {
+                                recipe.disabled_foreground
+                            } else {
+                                recipe.foreground
+                            })
+                            .into(),
+                        ),
                         font_size: size.text_size(),
                         font_weight: row.selected.then_some(recipe.selected_weight),
                     },

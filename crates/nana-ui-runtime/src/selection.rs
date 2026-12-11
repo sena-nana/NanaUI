@@ -455,7 +455,7 @@ impl crate::WidgetVisual for SegmentedControlVisual {
                     // quad's paint colour is for an authored colour that
                     // `fill` cannot hold; a role left unresolved in it is
                     // resolved downstream against the default theme.
-                    fill: Some(divider_color),
+                    fill: Some(divider_color.into()),
                     ..crate::WidgetQuad::default()
                 }),
             );
@@ -613,10 +613,11 @@ impl crate::WidgetVisual for SelectionOptionVisual {
         let label_bounds = ctx
             .content_part(crate::LayoutPartKind::TextContent)
             .unwrap_or(ctx.content);
-        let label_color = ctx.style.color.unwrap_or_else(|| {
+        let label_color = ctx.style.color_in_authored_space().unwrap_or_else(|| {
             ctx.style_model
                 .color(SemanticColorRole::Text)
                 .as_rgba_array()
+                .into()
         });
         out.push(
             2,
@@ -628,7 +629,6 @@ impl crate::WidgetVisual for SelectionOptionVisual {
                     font_size: ctx.style.font_size,
                     font_weight: ctx.style.font_weight,
                 },
-                ctx,
                 if indicator_box.is_some() {
                     TextHorizontalAlignment::Start
                 } else {
@@ -665,10 +665,7 @@ impl crate::WidgetVisual for SelectionOptionVisual {
                 8,
                 crate::WidgetPaintOp::Quad(crate::WidgetQuad {
                     rect: ring,
-                    border: Some((ring_color, if self.selected { 2.0 } else { 1.0 })),
-                    border_paint: ctx
-                        .matching_text_paint(ring_color)
-                        .or_else(|| ctx.matching_border_paint(ring_color)),
+                    border: Some((ring_color.into(), if self.selected { 2.0 } else { 1.0 })),
                     corner_radius: [ring.height / 2.0; 4],
                     ..crate::WidgetQuad::default()
                 }),
@@ -684,8 +681,7 @@ impl crate::WidgetVisual for SelectionOptionVisual {
                     9,
                     crate::WidgetPaintOp::Quad(crate::WidgetQuad {
                         rect: dot,
-                        fill: Some(dot_color),
-                        fill_paint: ctx.matching_text_paint(dot_color),
+                        fill: Some(dot_color.into()),
                         corner_radius: [dot.height / 2.0; 4],
                         ..crate::WidgetQuad::default()
                     }),
@@ -696,10 +692,11 @@ impl crate::WidgetVisual for SelectionOptionVisual {
             .icon
             .zip(ctx.content_part(crate::LayoutPartKind::LeadingContent))
         {
-            let color = ctx.style.color.unwrap_or_else(|| {
+            let color = ctx.style.color_in_authored_space().unwrap_or_else(|| {
                 ctx.style_model
                     .color(SemanticColorRole::Muted)
                     .as_rgba_array()
+                    .into()
             });
             out.push(
                 3,
@@ -707,7 +704,6 @@ impl crate::WidgetVisual for SelectionOptionVisual {
                     bounds,
                     glyph: crate::WidgetGlyph::Icon(icon),
                     color: Some(color),
-                    paint_color: ctx.matching_text_paint(color),
                     align_to_adjacent_text: false,
                 }),
             );
@@ -717,10 +713,11 @@ impl crate::WidgetVisual for SelectionOptionVisual {
                 7,
                 crate::WidgetPaintOp::FocusRing {
                     bounds: ctx.bounds,
-                    color: ctx
+                    color: (ctx
                         .style_model
                         .color(SemanticColorRole::FocusBorder)
-                        .as_rgba_array(),
+                        .as_rgba_array())
+                    .into(),
                     extra_outset: 1.0,
                 },
             );

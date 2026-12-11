@@ -2,7 +2,7 @@ use std::any::Any;
 use std::sync::Arc;
 use std::time::Duration;
 
-use crate::widget_visual::{styled_text_region, widget_text_region};
+use crate::widget_visual::widget_text_region;
 use crate::{
     AccessibilityRole, AccessibilityState, AlignSpec, AnimationDirection, AnimationFillMode,
     AnimationIteration, AnimationPlayState, AnimationPlayback, AnimationSpec, ComponentTextRegion,
@@ -366,7 +366,7 @@ impl WidgetVisual for StatusBadgeVisual {
             suppress_root_surface: false,
             owns_node_text: true,
             root_surface: Some(WidgetRootSurface {
-                background: Some(Some(background)),
+                background: Some(Some(background.into())),
                 border_color: Some(None),
                 border_width: Some(0.0),
                 ..WidgetRootSurface::default()
@@ -379,11 +379,10 @@ impl WidgetVisual for StatusBadgeVisual {
                 &ComponentTextRegion {
                     bounds: label_bounds,
                     content: TextValue::from(Arc::clone(&self.label)),
-                    color: Some(foreground),
+                    color: Some(foreground.into()),
                     font_size: text_size,
                     font_weight: Some(ctx.theme.typography().medium),
                 },
-                ctx,
                 TextHorizontalAlignment::Start,
                 true,
             )),
@@ -392,7 +391,7 @@ impl WidgetVisual for StatusBadgeVisual {
             3,
             WidgetPaintOp::Quad(WidgetQuad {
                 rect: indicator,
-                fill: Some(foreground),
+                fill: Some(foreground.into()),
                 corner_radius: [999.0; 4],
                 ..WidgetQuad::default()
             }),
@@ -590,11 +589,10 @@ impl WidgetVisual for ValidationMessageVisual {
             &ComponentTextRegion {
                 bounds: label_bounds,
                 content: TextValue::from(Arc::clone(&self.message)),
-                color: Some(foreground),
+                color: Some(foreground.into()),
                 font_size: ctx.style.font_size,
                 font_weight: ctx.style.font_weight,
             },
-            ctx,
             TextHorizontalAlignment::Start,
             ctx.source_style.layout.uses_text_ellipsis(),
         );
@@ -620,7 +618,7 @@ impl WidgetVisual for ValidationMessageVisual {
             3,
             WidgetPaintOp::Quad(WidgetQuad {
                 rect: indicator,
-                border: Some((foreground, 1.0)),
+                border: Some((foreground.into(), 1.0)),
                 corner_radius: [999.0; 4],
                 ..WidgetQuad::default()
             }),
@@ -808,9 +806,12 @@ impl EmptyStateVisual {
             bounds: part(LayoutPartKind::Header),
             content: Arc::clone(&self.title).into(),
             color: Some(if self.compact {
-                secondary
+                secondary.into()
             } else {
-                style_model.color(SemanticColorRole::Text).as_rgba_array()
+                style_model
+                    .color(SemanticColorRole::Text)
+                    .as_rgba_array()
+                    .into()
             }),
             font_size: title_size,
             font_weight: Some(typography.semibold),
@@ -818,7 +819,7 @@ impl EmptyStateVisual {
         let message = self.message.as_ref().map(|message| ComponentTextRegion {
             bounds: part(LayoutPartKind::Detail),
             content: Arc::clone(message).into(),
-            color: Some(secondary),
+            color: Some(secondary.into()),
             font_size: message_size,
             font_weight: None,
         });
@@ -927,12 +928,7 @@ impl WidgetVisual for EmptyStateVisual {
             clips_descendants: true,
             ..Default::default()
         };
-        let mut title = styled_text_region(
-            &geom.title,
-            ctx.style,
-            TextHorizontalAlignment::Start,
-            false,
-        );
+        let mut title = widget_text_region(&geom.title, TextHorizontalAlignment::Start, false);
         title.wrap = true;
         title.vertical_alignment = TextVerticalAlignment::Top;
         title.line_height = Some(None);
@@ -946,8 +942,7 @@ impl WidgetVisual for EmptyStateVisual {
                     WidgetPaintOp::Icon(WidgetIcon {
                         bounds,
                         glyph: crate::WidgetGlyph::Icon(icon),
-                        color: Some(color),
-                        paint_color: ctx.matching_text_paint(color),
+                        color: Some(color.into()),
                         align_to_adjacent_text: false,
                     }),
                 )
@@ -955,12 +950,8 @@ impl WidgetVisual for EmptyStateVisual {
             );
         }
         if let Some(message_region) = &geom.message {
-            let mut message = styled_text_region(
-                message_region,
-                ctx.style,
-                TextHorizontalAlignment::Start,
-                false,
-            );
+            let mut message =
+                widget_text_region(message_region, TextHorizontalAlignment::Start, false);
             message.wrap = true;
             message.vertical_alignment = TextVerticalAlignment::Top;
             message.line_height = Some(None);
@@ -1378,14 +1369,14 @@ impl WidgetVisual for LabeledValueVisual {
                     bounds: label_bounds,
                     content: TextValue::from(Arc::clone(&self.label)),
                     color: Some(
-                        ctx.style_model
+                        (ctx.style_model
                             .color(SemanticColorRole::Faint)
-                            .as_rgba_array(),
+                            .as_rgba_array())
+                        .into(),
                     ),
                     font_size: ctx.theme.typography().hint,
                     font_weight: None,
                 },
-                ctx,
                 TextHorizontalAlignment::Start,
                 true,
             )),
@@ -1396,11 +1387,15 @@ impl WidgetVisual for LabeledValueVisual {
                 &ComponentTextRegion {
                     bounds: value_bounds,
                     content: value_text,
-                    color: Some(ctx.style_model.color(self.value_role).as_rgba_array()),
+                    color: Some(
+                        ctx.style_model
+                            .color(self.value_role)
+                            .as_rgba_array()
+                            .into(),
+                    ),
                     font_size: value_size,
                     font_weight: Some(self.value_weight),
                 },
-                ctx,
                 TextHorizontalAlignment::End,
                 true,
             )),
@@ -1416,14 +1411,14 @@ impl WidgetVisual for LabeledValueVisual {
                         bounds: hint_bounds,
                         content: TextValue::from(Arc::clone(hint)),
                         color: Some(
-                            ctx.style_model
+                            (ctx.style_model
                                 .color(SemanticColorRole::Faint)
-                                .as_rgba_array(),
+                                .as_rgba_array())
+                            .into(),
                         ),
                         font_size: ctx.theme.typography().hint,
                         font_weight: None,
                     },
-                    ctx,
                     TextHorizontalAlignment::Start,
                     true,
                 )),
@@ -1933,15 +1928,15 @@ impl WidgetVisual for ProgressVisual {
                     &ComponentTextRegion {
                         bounds,
                         content: TextValue::from(Arc::clone(label)),
-                        color: Some(ctx.style.color.unwrap_or_else(|| {
+                        color: Some(ctx.style.color_in_authored_space().unwrap_or_else(|| {
                             ctx.style_model
                                 .color(SemanticColorRole::Text)
                                 .as_rgba_array()
+                                .into()
                         })),
                         font_size: typography.meta,
                         font_weight: Some(typography.medium),
                     },
-                    ctx,
                     TextHorizontalAlignment::Start,
                     true,
                 )),
@@ -1951,8 +1946,7 @@ impl WidgetVisual for ProgressVisual {
             3,
             WidgetPaintOp::Quad(WidgetQuad {
                 rect: track,
-                fill: ctx.style.background,
-                fill_paint: ctx.style.paint_colors.background,
+                fill: ctx.background_paint(),
                 corner_radius: [corner_radius; 4],
                 ..WidgetQuad::default()
             }),
@@ -1961,8 +1955,7 @@ impl WidgetVisual for ProgressVisual {
             4,
             WidgetPaintOp::Quad(WidgetQuad {
                 rect: fill,
-                fill: Some(fill_color),
-                fill_paint: ctx.matching_text_paint(fill_color),
+                fill: Some(fill_color.into()),
                 corner_radius: [corner_radius; 4],
                 ..WidgetQuad::default()
             }),
@@ -1974,11 +1967,10 @@ impl WidgetVisual for ProgressVisual {
                     &ComponentTextRegion {
                         bounds: cancel,
                         content: TextValue::from("×"),
-                        color: ctx.style.color,
+                        color: ctx.style.color_in_authored_space(),
                         font_size: ctx.theme.typography().card_title,
                         font_weight: None,
                     },
-                    ctx,
                     TextHorizontalAlignment::Center,
                     false,
                 )),
@@ -2174,7 +2166,6 @@ impl crate::WidgetVisual for SpinnerVisual {
             .recipes()
             .foreground(nana_ui_core::ComponentRecipeId::Indicator, false);
         let fg = ctx.style_model.color(role).as_rgba_array();
-        let paint_color = ctx.matching_text_paint(fg);
         let phase = (self.phase.clamp(0.0, 1.0) * 8.0).floor() as u8 % 8;
         let mut out = crate::WidgetPaintOutput {
             suppress_root_surface: true,
@@ -2190,8 +2181,7 @@ impl crate::WidgetVisual for SpinnerVisual {
                     height: extent,
                 },
                 glyph: crate::WidgetGlyph::Spinner { phase },
-                color: Some(fg),
-                paint_color,
+                color: Some(fg.into()),
                 align_to_adjacent_text: false,
             }),
         );
@@ -2395,7 +2385,8 @@ mod tests {
                 .as_ref()
                 .and_then(|surface| surface.background)
                 .flatten()
-                .expect("status badge background");
+                .expect("status badge background")
+                .to_srgb();
             let WidgetPaintOp::Text(label) = &paint
                 .ops
                 .iter()
@@ -2418,7 +2409,7 @@ mod tests {
                 dot.rect,
                 label.clone(),
                 background,
-                dot.fill.expect("status badge foreground"),
+                dot.fill.expect("status badge foreground").to_srgb(),
             )
         };
         let (indicator, label, background, foreground) = badge_paint(&context);
@@ -3777,7 +3768,7 @@ mod tests {
         assert_eq!(track.height, 3.0);
         assert_eq!(corner_radius, 1.5, "still a pill");
         assert!((fill.rect.width - 25.0).abs() < 0.01);
-        assert_eq!(fill.fill, Some(palette.warning.as_rgba_array()));
+        assert_eq!(fill.fill, Some(palette.warning.as_rgba_array().into()));
 
         context
             .update_component(progress, |progress, _| {
@@ -3804,7 +3795,7 @@ mod tests {
             crate::WidgetPaintOp::Quad(quad) => quad.fill,
             other => panic!("progress fill: {other:?}"),
         };
-        assert_eq!(plain_fill, Some(palette.accent.as_rgba_array()));
+        assert_eq!(plain_fill, Some(palette.accent.as_rgba_array().into()));
     }
 
     /// An indeterminate bar has no amount to report: assistive technology
@@ -3907,7 +3898,9 @@ mod tests {
             .and_then(|paint| {
                 paint.ops.iter().find_map(|op| {
                     (op.slot == 4).then_some(&op.op).and_then(|op| match op {
-                        crate::WidgetPaintOp::Quad(quad) => quad.fill,
+                        crate::WidgetPaintOp::Quad(quad) => {
+                            quad.fill.map(nana_ui_core::PaintColor::to_srgb)
+                        }
                         _ => None,
                     })
                 })

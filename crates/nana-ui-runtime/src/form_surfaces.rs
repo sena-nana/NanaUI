@@ -330,11 +330,10 @@ impl crate::WidgetVisual for FormFieldVisual {
                 &crate::ComponentTextRegion {
                     bounds: label_bounds,
                     content: crate::TextValue::from(Arc::clone(&self.label)),
-                    color: Some(ctx.style_model.color(label_role).as_rgba_array()),
+                    color: Some(ctx.style_model.color(label_role).as_rgba_array().into()),
                     font_size: label_size,
                     font_weight: Some(label_weight),
                 },
-                ctx,
                 crate::TextHorizontalAlignment::Start,
                 true,
             )),
@@ -351,11 +350,10 @@ impl crate::WidgetVisual for FormFieldVisual {
                             height: support_height,
                         }),
                         content: crate::TextValue::from(Arc::clone(message)),
-                        color: Some(ctx.style_model.color(support_role).as_rgba_array()),
+                        color: Some(ctx.style_model.color(support_role).as_rgba_array().into()),
                         font_size: typography.hint,
                         font_weight: None,
                     },
-                    ctx,
                     crate::TextHorizontalAlignment::Start,
                     true,
                 )),
@@ -373,10 +371,7 @@ impl crate::WidgetVisual for FormFieldVisual {
                         width: diameter,
                         height: diameter,
                     },
-                    border: Some((indicator_color, 1.0)),
-                    border_paint: ctx
-                        .matching_text_paint(indicator_color)
-                        .or_else(|| ctx.matching_border_paint(indicator_color)),
+                    border: Some((indicator_color.into(), 1.0)),
                     corner_radius: [999.0; 4],
                     ..crate::WidgetQuad::default()
                 }),

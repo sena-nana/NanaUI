@@ -31,8 +31,8 @@ use crate::custom_paint::{PaintOp, PaintPath, PaintRecording, ResolvedPaint};
 use crate::view_components::project_common;
 use crate::{
     AccessibilityRole, AccessibilityState, AppContext, ComponentTextRegion, ComponentView,
-    ComputedStyle, CustomRenderNode, HOST_TEXTURE_RENDERER, InteractionState, InteractionStyle,
-    LayoutBox, LineCap, MutationQueue, NodeKind, NodeStyle, SemanticPaint, StableNodeId,
+    CustomRenderNode, HOST_TEXTURE_RENDERER, InteractionState, InteractionStyle, LayoutBox,
+    LineCap, MutationQueue, NodeKind, NodeStyle, SemanticPaint, StableNodeId,
     TextHorizontalAlignment, UiWorld, WidgetBatchColors, WidgetPaintCtx, WidgetPaintOp,
     WidgetPaintOutput, WidgetQuad, WidgetQuadBatch, WidgetStroke, WidgetVisual,
 };
@@ -245,7 +245,6 @@ impl GraphCanvasLayout {
         &self,
         bounds: LayoutBox,
         chrome_radii: nana_ui_core::ChromeRadii,
-        style: &ComputedStyle,
     ) -> WidgetPaintOutput {
         let mut out = WidgetPaintOutput::new();
         out.owns_node_text = true;
@@ -255,7 +254,7 @@ impl GraphCanvasLayout {
             10,
             WidgetPaintOp::Quad(WidgetQuad {
                 rect: bounds,
-                fill: Some(self.background),
+                fill: Some(self.background.into()),
                 ..WidgetQuad::default()
             }),
         );
@@ -265,8 +264,7 @@ impl GraphCanvasLayout {
                 WidgetPaintOp::QuadBatch(WidgetQuadBatch {
                     bounds: crate::widget_visual::union_layout_rects(&self.grid),
                     rects: Arc::from(self.grid.as_slice()),
-                    colors: WidgetBatchColors::Uniform(self.grid_color),
-                    fill_paint: None,
+                    colors: WidgetBatchColors::Uniform(self.grid_color.into()),
                     border: None,
                     corner_radius: [0.0; 4],
                 }),
@@ -290,7 +288,7 @@ impl GraphCanvasLayout {
                         WidgetPaintOp::Stroke(WidgetStroke {
                             points: vec![w1, [ax, ay], w2],
                             width: 1.6,
-                            color: marker.color,
+                            color: marker.color.into(),
                             cap: LineCap::Round,
                             dash: None,
                             snap_hairline: false,
@@ -368,7 +366,7 @@ impl GraphCanvasLayout {
                 WidgetPaintOp::Stroke(WidgetStroke {
                     points: points.clone(),
                     width: 1.6,
-                    color: *color,
+                    color: (*color).into(),
                     cap: LineCap::Round,
                     dash,
                     snap_hairline: false,
@@ -380,17 +378,16 @@ impl GraphCanvasLayout {
                 graph_slot(2, index),
                 WidgetPaintOp::Quad(WidgetQuad {
                     rect: *node_bounds,
-                    fill: Some(*fill),
-                    border: border.map(|color| (color, 1.0)),
+                    fill: Some((*fill).into()),
+                    border: border.map(|color| (color.into(), 1.0)),
                     corner_radius: [chrome_radii.sm; 4],
                     ..WidgetQuad::default()
                 }),
             );
             out.push(
                 graph_slot(4, index),
-                WidgetPaintOp::Text(crate::widget_visual::styled_text_region(
+                WidgetPaintOp::Text(crate::widget_visual::widget_text_region(
                     label,
-                    style,
                     TextHorizontalAlignment::Start,
                     true,
                 )),
@@ -402,8 +399,7 @@ impl GraphCanvasLayout {
                 WidgetPaintOp::QuadBatch(WidgetQuadBatch {
                     bounds: crate::widget_visual::union_layout_rects(&self.separators),
                     rects: Arc::from(self.separators.as_slice()),
-                    colors: WidgetBatchColors::Uniform(self.separator_color),
-                    fill_paint: None,
+                    colors: WidgetBatchColors::Uniform(self.separator_color.into()),
                     border: None,
                     corner_radius: [0.0; 4],
                 }),
@@ -415,7 +411,7 @@ impl GraphCanvasLayout {
                 graph_slot(3, 1 + index),
                 WidgetPaintOp::Quad(WidgetQuad {
                     rect: *accent_bounds,
-                    fill: Some(*accent_color),
+                    fill: Some((*accent_color).into()),
                     corner_radius: [corner, 0.0, 0.0, corner],
                     ..WidgetQuad::default()
                 }),
@@ -426,8 +422,8 @@ impl GraphCanvasLayout {
                 graph_slot(5, index),
                 WidgetPaintOp::Quad(WidgetQuad {
                     rect: *port,
-                    fill: Some(*fill),
-                    border: Some((*border, *border_width)),
+                    fill: Some((*fill).into()),
+                    border: Some(((*border).into(), *border_width)),
                     corner_radius: [999.0; 4],
                     ..WidgetQuad::default()
                 }),
@@ -436,17 +432,16 @@ impl GraphCanvasLayout {
         for (index, (label, alignment)) in self.port_labels.iter().enumerate() {
             out.push(
                 graph_slot(6, index),
-                WidgetPaintOp::Text(crate::widget_visual::styled_text_region(
-                    label, style, *alignment, true,
+                WidgetPaintOp::Text(crate::widget_visual::widget_text_region(
+                    label, *alignment, true,
                 )),
             );
         }
         for (index, label) in self.edge_labels.iter().enumerate() {
             out.push(
                 graph_slot(7, index),
-                WidgetPaintOp::Text(crate::widget_visual::styled_text_region(
+                WidgetPaintOp::Text(crate::widget_visual::widget_text_region(
                     label,
-                    style,
                     TextHorizontalAlignment::Center,
                     true,
                 )),
@@ -555,7 +550,7 @@ impl GraphCanvasVisual {
                     edge_labels.push(ComponentTextRegion {
                         bounds: label_bounds,
                         content: Arc::clone(label).into(),
-                        color: Some(palette.muted.as_rgba_array()),
+                        color: Some(palette.muted.as_rgba_array().into()),
                         font_size: typography.hint,
                         font_weight: None,
                     });
@@ -630,7 +625,7 @@ impl GraphCanvasVisual {
                         height: 0.0,
                     }),
                     content: Arc::clone(&node.label).into(),
-                    color: Some(palette.text.as_rgba_array()),
+                    color: Some(palette.text.as_rgba_array().into()),
                     font_size: (typography.meta * self.viewport_zoom)
                         .clamp(NODE_TITLE_SIZE_MIN, typography.body),
                     font_weight: Some(typography.medium),
@@ -785,7 +780,7 @@ impl WidgetVisual for GraphCanvasVisual {
 
     fn paint(&self, ctx: &WidgetPaintCtx<'_>) -> WidgetPaintOutput {
         self.layout_at_in(ctx.bounds, &ctx.style_model.palette, ctx.theme)
-            .to_widget_paint(ctx.bounds, ctx.chrome_radii, ctx.style)
+            .to_widget_paint(ctx.bounds, ctx.chrome_radii)
     }
 }
 
@@ -951,7 +946,7 @@ fn port_label_region(
                 height,
             },
             content: Arc::clone(&port.label).into(),
-            color: Some(color),
+            color: Some(color.into()),
             font_size: PORT_LABEL_SIZE,
             font_weight: None,
         },
@@ -3177,11 +3172,7 @@ mod tests {
         // Source Circle + Target FilledArrow + Ortho Target Arrow = 3 markers.
         assert_eq!(layout_data.edge_markers.len(), 3);
 
-        let paint = layout_data.to_widget_paint(
-            bounds,
-            nana_ui_core::ChromeRadii::default(),
-            &ComputedStyle::default(),
-        );
+        let paint = layout_data.to_widget_paint(bounds, nana_ui_core::ChromeRadii::default());
         // Should contain a Vector op for filled markers (Circle + FilledArrow),
         // dashed Stroke for straight edge, and a Stroke for open Arrow marker.
         assert!(paint.ops.iter().any(|op| matches!(
