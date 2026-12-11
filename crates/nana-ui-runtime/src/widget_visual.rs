@@ -248,6 +248,17 @@ pub const TEXT_DIAGNOSTIC_LABELS_NS: u32 = 3;
 pub const TEXT_ATOM_ICONS_NS: u32 = 4;
 pub const TEXT_ATOM_LABELS_NS: u32 = 5;
 
+/// A tree view's row backgrounds, one slot per visible row.
+pub const TREE_ROW_BACKGROUNDS_NS: u32 = 20;
+/// A tree view's disclosure triangles, one slot per visible row.
+pub const TREE_DISCLOSURES_NS: u32 = 21;
+/// A tree view's row icons, one slot per visible row.
+pub const TREE_ICONS_NS: u32 = 22;
+/// A tree view's toggle columns, one slot per column of every visible row.
+pub const TREE_TOGGLES_NS: u32 = 23;
+/// A tree view's row labels, one slot per visible row.
+pub const TREE_LABELS_NS: u32 = 24;
+
 /// Namespace base (`0xFFFF_FE00 | slot`) allowing a [`WidgetPaintOp::Vector`] in
 /// slot `1..=255` to sort at its own fixed component slot layer.
 pub const WIDGET_VECTOR_LAYER_BASE: u32 = 0xFFFF_FE00;
@@ -371,6 +382,19 @@ impl WidgetPaintOutput {
     /// Pushes an already-configured [`WidgetTaggedOp`] in emission order.
     pub fn push_tagged(&mut self, tagged: WidgetTaggedOp) {
         self.ops.push(tagged);
+    }
+
+    /// The first slot two ops share, if any. The scene keys a node's
+    /// primitives by slot, so a repeated slot drops all but the last op:
+    /// a collection must take its slots from a namespace of its own
+    /// ([`widget_collection_slot`]) rather than a fixed base plus index.
+    #[must_use]
+    pub fn first_duplicate_slot(&self) -> Option<u64> {
+        let mut seen = std::collections::HashSet::with_capacity(self.ops.len());
+        self.ops
+            .iter()
+            .map(|tagged| tagged.slot)
+            .find(|slot| !seen.insert(*slot))
     }
 }
 
@@ -1149,7 +1173,17 @@ impl WidgetVisualHandle {
 
     /// Projects paint operations in node-local coordinates.
     pub fn paint(&self, ctx: &WidgetPaintCtx<'_>) -> WidgetPaintOutput {
-        self.0.paint(ctx)
+        let out = self.0.paint(ctx);
+        #[cfg(debug_assertions)]
+        if let Some(slot) = out.first_duplicate_slot() {
+            let visual = format!("{:?}", self.0);
+            let name = visual.split([' ', '{', '(']).next().unwrap_or_default();
+            panic!(
+                "{name} painted slot {slot:#x} twice: the scene keeps one primitive per slot, \
+                 so the later op silently replaces the earlier one"
+            );
+        }
+        out
     }
 }
 

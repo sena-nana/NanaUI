@@ -204,6 +204,7 @@ pub(super) fn has_custom_paint(nodes: &SceneNodes, node: StableNodeId) -> bool {
 }
 
 pub(super) fn primitive_paint_layer(slot: u64) -> u64 {
+    use nana_ui_runtime::scene_contract;
     match slot >> 32 {
         // Behind the glyphs (layer 2), above a custom-rendered backdrop
         // (layer 1, broken by the much larger slot).
@@ -213,6 +214,13 @@ pub(super) fn primitive_paint_layer(slot: u64) -> u64 {
         namespace if namespace == u64::from(TEXT_DIAGNOSTIC_LABELS) => 58,
         namespace if namespace == u64::from(TEXT_ATOM_ICONS) => 27,
         namespace if namespace == u64::from(TEXT_ATOM_LABELS) => 32,
+        // A tree view's rows: backgrounds under disclosures, under icons and
+        // toggles, under labels, whatever the row count.
+        namespace if namespace == u64::from(scene_contract::TREE_ROW_BACKGROUNDS_NS) => 10,
+        namespace if namespace == u64::from(scene_contract::TREE_DISCLOSURES_NS) => 40,
+        namespace if namespace == u64::from(scene_contract::TREE_ICONS_NS) => 80,
+        namespace if namespace == u64::from(scene_contract::TREE_TOGGLES_NS) => 80,
+        namespace if namespace == u64::from(scene_contract::TREE_LABELS_NS) => 110,
         namespace
             if (u64::from(nana_ui_runtime::scene_contract::WIDGET_VECTOR_LAYER_BASE)
                 ..=u64::from(nana_ui_runtime::scene_contract::WIDGET_VECTOR_LAYER_BASE | 0xFF))
