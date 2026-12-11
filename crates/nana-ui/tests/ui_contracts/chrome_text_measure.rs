@@ -337,8 +337,8 @@ fn line_number_gutter_is_measured_once_an_engine_has_shaped() {
             )
         })
         .fold(0.0, f32::max);
-    // The numbers end one small step before the text's first column.
-    let gutter = (18.0 + 3.0 * digit + nana_ui_core::space::SM).ceil();
+    // The numbers end one extra-large step before the text's first column.
+    let gutter = (18.0 + 3.0 * digit + nana_ui_core::space::XL).ceil();
     let first = padding_left(&cx, area.stable_id());
     assert_eq!(first, gutter);
     assert_ne!(first, before, "the engine reprojected the gutter");
