@@ -1249,6 +1249,11 @@ struct LifecycleHub {
     system_reduced_motion: bool,
     /// The application's own choice, which wins over the system's.
     reduced_motion_override: Option<bool>,
+    /// Lines one wheel notch scrolls, `[horizontal, vertical]`, as the host
+    /// last reported them; `None` is one line.
+    system_wheel_scroll_lines: Option<[f32; 2]>,
+    /// The application's own lines per notch, which win over the system's.
+    wheel_scroll_lines_override: Option<[f32; 2]>,
     /// `ColorField` nodes waiting for the host to launch a native screen color sampler.
     color_pick_requests: Vec<StableNodeId>,
 }
@@ -1803,6 +1808,43 @@ impl AppContext {
     /// [`Self::set_system_reduced_motion`], whatever the application chose.
     pub fn system_reduced_motion(&self) -> bool {
         self.lifecycle.system_reduced_motion
+    }
+
+    /// The system's wheel scroll amount: how many lines one wheel notch
+    /// scrolls, `[horizontal, vertical]`. A line wheel delta counts notches;
+    /// scrolling multiplies it by [`Self::wheel_scroll_lines`], while wheel
+    /// hooks (zoom, value steps) take the notches as they are. The hosted
+    /// runtime reports it when a window's document is created and whenever
+    /// it changes; an embedding host calls this itself. A negative or
+    /// non-finite count is ignored.
+    pub fn set_system_wheel_scroll_lines(&mut self, lines: [f32; 2]) {
+        if valid_wheel_scroll_lines(lines) {
+            self.lifecycle.system_wheel_scroll_lines = Some(lines);
+        }
+    }
+
+    /// The application's own lines per notch, over the system's (a fixed
+    /// scroll distance of its own). [`Self::follow_system_wheel_scroll_lines`]
+    /// drops it. A negative or non-finite count is ignored.
+    pub fn set_wheel_scroll_lines(&mut self, lines: [f32; 2]) {
+        if valid_wheel_scroll_lines(lines) {
+            self.lifecycle.wheel_scroll_lines_override = Some(lines);
+        }
+    }
+
+    /// Scroll by the system's lines per notch again (the default).
+    pub fn follow_system_wheel_scroll_lines(&mut self) {
+        self.lifecycle.wheel_scroll_lines_override = None;
+    }
+
+    /// The lines one wheel notch scrolls, `[horizontal, vertical]`: the
+    /// application's [`Self::set_wheel_scroll_lines`], else the system's,
+    /// else one each.
+    pub fn wheel_scroll_lines(&self) -> [f32; 2] {
+        self.lifecycle
+            .wheel_scroll_lines_override
+            .or(self.lifecycle.system_wheel_scroll_lines)
+            .unwrap_or([1.0, 1.0])
     }
 
     /// Hand the effective preference to the world and, when it moved, to
@@ -5427,4 +5469,9 @@ pub(super) fn reprojects_on_mount(type_id: TypeId) -> bool {
     type_id == TypeId::of::<TextArea>()
         || type_id == TypeId::of::<crate::Progress>()
         || is_menu_surface(type_id)
+}
+
+/// A lines-per-notch pair scrolling can use: finite and not negative.
+fn valid_wheel_scroll_lines(lines: [f32; 2]) -> bool {
+    lines.iter().all(|line| line.is_finite() && *line >= 0.0)
 }

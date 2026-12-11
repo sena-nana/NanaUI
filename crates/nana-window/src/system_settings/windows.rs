@@ -1,6 +1,7 @@
 //! Windows readers for the system settings.
 //!
-//! Reduce motion and high contrast are `SystemParametersInfoW` reads; their
+//! Reduce motion, high contrast and the wheel scroll amount are
+//! `SystemParametersInfoW` reads; their
 //! `WM_SETTINGCHANGE` broadcast reaches the host's per-window subclass, which
 //! hands the `wparam` to [`super::observe_setting_change`]. Text size is
 //! `UISettings.TextScaleFactor`, whose change event arrives on a worker
@@ -53,6 +54,34 @@ pub(super) fn high_contrast() -> Option<bool> {
         SystemParametersInfoW(SPI_GETHIGHCONTRAST, info.cb_size, (&raw mut info).cast(), 0)
     };
     (ok != 0).then_some(info.flags & HCF_HIGHCONTRASTON != 0)
+}
+
+/// "Lines to scroll each time" and "characters to scroll horizontally"
+/// (Settings > Bluetooth & devices > Mouse), as `[horizontal, vertical]`.
+/// "One screen at a time" (`WHEEL_PAGESCROLL`) has no line count; a notch
+/// then scrolls the system default of three lines.
+pub(super) fn wheel_scroll_lines() -> Option<[f32; 2]> {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        SPI_GETWHEELSCROLLCHARS, SPI_GETWHEELSCROLLLINES,
+    };
+
+    const WHEEL_PAGESCROLL: u32 = u32::MAX;
+    const DEFAULT_LINES: u32 = 3;
+    let read = |action| {
+        let mut lines = 0u32;
+        // SAFETY: both actions write one UINT to pvParam.
+        let ok = unsafe { SystemParametersInfoW(action, 0, (&raw mut lines).cast(), 0) };
+        let lines = if lines == WHEEL_PAGESCROLL {
+            DEFAULT_LINES
+        } else {
+            lines
+        };
+        (ok != 0).then_some(lines as f32)
+    };
+    Some([
+        read(SPI_GETWHEELSCROLLCHARS)?,
+        read(SPI_GETWHEELSCROLLLINES)?,
+    ])
 }
 
 /// "Text size" (Settings > Accessibility), 1.0 to 2.25.

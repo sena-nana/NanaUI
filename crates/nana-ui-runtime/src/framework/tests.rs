@@ -1013,7 +1013,21 @@ fn plugin_pointer_hooks_hear_hover_drags_and_wheel() {
     // The hook declined: the wheel goes on to whatever scrolls.
     let declined = input.route(&mut context, turn(-5.0)).unwrap();
     assert!(!declined.handled);
+    // A line notch reaches a hook as one line extent, whatever the system
+    // scrolls a notch by: that amount is for scrolling only.
+    context.set_system_wheel_scroll_lines([3.0, 7.0]);
+    let notch = InputPayload::Wheel(WheelInput {
+        pointer_id: nana_ui_input::PointerId(0),
+        x: 10.0,
+        y: 10.0,
+        delta_x: 0.0,
+        delta_y: 1.0,
+        unit: WheelUnit::Lines,
+        modifiers: InputModifiers::default(),
+    });
+    assert!(input.route(&mut context, notch).unwrap().handled);
     let heard = HEARD.lock().unwrap().clone();
+    assert!(heard.contains(&"wheel 60".to_owned()), "{heard:?}");
     assert_eq!(heard[0], "move 10 20 false");
     assert!(heard.contains(&"press 10 20".to_owned()), "{heard:?}");
     assert!(heard.contains(&"move 150 20 true".to_owned()), "{heard:?}");

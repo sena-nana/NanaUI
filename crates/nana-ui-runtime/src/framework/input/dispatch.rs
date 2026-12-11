@@ -17,7 +17,9 @@ use crate::{
     TextDeleteKind, TextLineDirection, TextShaper,
 };
 
-/// Logical pixels one wheel line scrolls.
+/// Logical pixels one wheel line scrolls. A line wheel delta counts
+/// notches; scrolling multiplies it by the system's lines per notch
+/// ([`AppContext::wheel_scroll_lines`]), hooks take one extent per notch.
 pub(crate) const LINE_SCROLL_EXTENT: f32 = 60.0;
 /// Rows PageUp and PageDown move a focused table by.
 const TABLE_PAGE_ROWS: usize = 10;
@@ -672,9 +674,17 @@ impl AppContext {
         // vertical turns it horizontal before it routes.
         let (dx, dy) = (*delta_x, *delta_y);
         let scale = if *line_delta { LINE_SCROLL_EXTENT } else { 1.0 };
+        // Only scrolling follows the system's lines per notch: a zoom or a
+        // value step on the wheel moves the same per notch whatever the
+        // user set there.
+        let [lines_x, lines_y] = if *line_delta {
+            self.wheel_scroll_lines()
+        } else {
+            [1.0, 1.0]
+        };
         let delta = ScrollOffset {
-            x: -dx * scale,
-            y: -dy * scale,
+            x: -dx * scale * lines_x,
+            y: -dy * scale * lines_y,
         };
         let overlay = self.route_overlay_pointer(
             document,

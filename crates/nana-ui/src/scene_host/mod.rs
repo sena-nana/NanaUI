@@ -278,6 +278,9 @@ struct WindowManager<Program: RuntimeProgram> {
     high_contrast: bool,
     reduced_transparency: bool,
     text_scale: Option<f32>,
+    /// Lines one wheel notch scrolls, `[horizontal, vertical]`; `None` where
+    /// the platform has no such setting.
+    wheel_scroll_lines: Option<[f32; 2]>,
     settings: WindowDescriptor,
     chrome: HashMap<WindowId, WindowChromeSession>,
     bind_after_present: HashSet<WindowId>,

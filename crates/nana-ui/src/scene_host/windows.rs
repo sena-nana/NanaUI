@@ -1195,6 +1195,7 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
         });
         self.window_themes.insert(id, initial_theme);
         self.sync_document_reduced_motion(id);
+        self.sync_document_wheel_scroll_lines(id);
         self.sync_document_eyedropper(id);
         self.window_ids.insert(window.id(), id);
         self.apply_high_contrast(id);

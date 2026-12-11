@@ -502,7 +502,7 @@ fn build(&mut self, window: &mut ApplicationWindow, context: &RuntimeProgramCont
 
 ### 减少动态效果
 
-本节与其后三节（高对比、减少透明度、文字大小）共用一个平台接口 `nana_window::SystemSettings`：每种设置一个读取函数，`SystemSettings::observe(waker)` 安装平台监听与事件循环唤醒器，`SystemSettings::take_changes()` 返回自上次调用以来可能变化的设置集合（`SystemSettingChanges`，每个 `SystemSetting` 一位）。宿主在每次 `about_to_wait` 取走这个集合，重新读取被标记的设置，只为确实变了的值发送事件。
+本节与其后四节（高对比、减少透明度、文字大小、滚轮滚动量）共用一个平台接口 `nana_window::SystemSettings`：每种设置一个读取函数，`SystemSettings::observe(waker)` 安装平台监听与事件循环唤醒器，`SystemSettings::take_changes()` 返回自上次调用以来可能变化的设置集合（`SystemSettingChanges`，每个 `SystemSetting` 一位）。宿主在每次 `about_to_wait` 取走这个集合，重新读取被标记的设置，只为确实变了的值发送事件。
 
 `RuntimeProgramContext::reduced_motion()` 返回系统是否要求减少动态效果。窗口创建时读取。用户在运行中切换时。宿主向每扇窗口发送 `WindowEvent::ReducedMotionChanged { id, reduced }`。之后的回调上下文读到新值。应用据此选择过渡时长或关闭位移。NanaUI 不替应用改写已声明的动画。
 
@@ -533,6 +533,13 @@ fn build(&mut self, window: &mut ApplicationWindow, context: &RuntimeProgramCont
 - Windows：读取「文本大小」（`UISettings.TextScaleFactor`，1.0–2.25）。进程内持有一个订阅了 `TextScaleFactorChanged` 的 `UISettings`。该事件在工作线程触发，宿主装好的唤醒器把事件循环叫醒，在下一次 `about_to_wait` 重新读取。只在值变化时发送事件。
 - macOS：没有系统级文字大小（动态字体只在 iOS）。返回 `None`，按 `1.0` 处理。不发送事件。
 - Linux：没有可移植的系统文字大小。返回 `None`。不发送事件。
+
+### 滚轮滚动量
+
+滚轮事件的行增量（`WheelUnit::Lines`）在所有平台上都是滚轮格数：一格为 `1.0`。系统「一次滚动的行数」只作用于滚动：原生宿主在窗口初始化和每次变化时对窗口文档调用 `AppContext::set_system_wheel_scroll_lines([横向, 纵向])`，滚动容器把一格乘以 `AppContext::wheel_scroll_lines()`（再乘 `LINE_SCROLL_EXTENT`）。默认跟随系统；应用要让每格固定滚动一段距离时调用 `AppContext::set_wheel_scroll_lines([横向, 纵向])`，它优先于系统值，之后的系统变化不再改动它；`follow_system_wheel_scroll_lines()` 恢复跟随系统。滚轮钩子（缩放、数值步进、画布与时间线缩放）和直接读取 `InputPayload::Wheel` 的程序拿到的仍是格数，每格的量不随这项设置变化。不发送窗口事件。平台接口是 `nana_window::SystemSettings::wheel_scroll_lines()`。自己持有 `AppContext` 的嵌入式宿主要自己调用 `set_system_wheel_scroll_lines`，系统值和应用值都没有时按每格一行。
+
+- Windows：读取「一次滚动的行数」（`SPI_GETWHEELSCROLLLINES`）与「一次水平滚动的字符数」（`SPI_GETWHEELSCROLLCHARS`）；「一次滚动一个屏幕」按系统默认的三行处理。winit 窗口关闭 `use_system_scroll_speed`，事件里不再含这项系数。宿主窗口子类收到 `WM_SETTINGCHANGE`（`SPI_SETWHEELSCROLLLINES` / `SPI_SETWHEELSCROLLCHARS`）后在下一次 `about_to_wait` 重新读取。
+- macOS 与 Linux：系统在事件到达窗口前已经换算滚动速度。返回 `None`，按每格一行处理。
 
 ### 显示器与全屏
 

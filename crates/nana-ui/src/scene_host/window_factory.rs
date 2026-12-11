@@ -620,6 +620,7 @@ pub(super) fn complete_startup<Program: RuntimeProgram>(
     }
     let last_displays = display::display_infos(event_loop);
     let text_scale = nana_window::SystemSettings::text_scale();
+    let wheel_scroll_lines = nana_window::SystemSettings::wheel_scroll_lines();
     let notifications = nana_window::NotificationHost::new();
     {
         let wake = Arc::clone(&host_work);
@@ -783,6 +784,7 @@ pub(super) fn complete_startup<Program: RuntimeProgram>(
         high_contrast,
         reduced_transparency,
         text_scale,
+        wheel_scroll_lines,
         settings,
         chrome: HashMap::new(),
         bind_after_present: HashSet::new(),
@@ -815,6 +817,7 @@ pub(super) fn complete_startup<Program: RuntimeProgram>(
         .program
         .sync_animation_clock(ready.animation_clock.epoch());
     ready.sync_document_reduced_motion(WindowId::PRIMARY);
+    ready.sync_document_wheel_scroll_lines(WindowId::PRIMARY);
     ready.sync_document_eyedropper(WindowId::PRIMARY);
     ready.apply_high_contrast(WindowId::PRIMARY);
     match early_painter {
@@ -1329,9 +1332,15 @@ fn apply_scene_window_chrome(
         let attributes = attributes.with_decorations(chrome.decorations);
         #[cfg(target_os = "windows")]
         let attributes = {
+            // A line wheel delta counts notches, as on the other platforms:
+            // winit would otherwise multiply it by the system's lines per
+            // notch, and every zoom or value step on the wheel would change
+            // with that setting. Scrolling applies it itself
+            // (`SystemSettings::wheel_scroll_lines`).
             let mut win = WindowAttributesWindows::default()
                 .with_no_redirection_bitmap(chrome.no_redirection_bitmap)
-                .with_undecorated_shadow(chrome.undecorated_shadow);
+                .with_undecorated_shadow(chrome.undecorated_shadow)
+                .with_use_system_scroll_speed(false);
             if !chrome.decorations {
                 win = win.with_corner_preference(if chrome.rounded_corners {
                     CornerPreference::Round

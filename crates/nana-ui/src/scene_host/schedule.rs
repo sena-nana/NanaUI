@@ -144,9 +144,9 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
         self.sync_appearance();
         self.apply_update(event_loop, update, None);
     }
-    /// Deliver the system accessibility settings that changed since the
-    /// last turn: reduce motion, high contrast, reduce transparency and
-    /// text size. Returns whether any did.
+    /// Deliver the system settings that changed since the last turn:
+    /// reduce motion, high contrast, reduce transparency, text size and the
+    /// wheel scroll amount. Returns whether any did.
     fn sync_system_settings(&mut self, event_loop: &dyn ActiveEventLoop) -> bool {
         use nana_window::{SystemSetting, SystemSettings};
 
@@ -186,7 +186,36 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
             |host, scale| host.text_scale = Some(scale),
             None,
             |id, scale| WindowEvent::TextScaleChanged { id, scale },
-        )
+        ) | self.sync_wheel_scroll_lines(changes.contains(SystemSetting::WheelScrollLines))
+    }
+
+    /// The wheel scroll amount, when the platform marked it `changed` and it
+    /// moved: every window's document scrolls by the new amount. Programs
+    /// hear nothing; it changes how far scrolling goes, not what they show.
+    fn sync_wheel_scroll_lines(&mut self, changed: bool) -> bool {
+        if !changed {
+            return false;
+        }
+        let lines = nana_window::SystemSettings::wheel_scroll_lines();
+        if lines.is_none() || lines == self.wheel_scroll_lines {
+            return false;
+        }
+        self.wheel_scroll_lines = lines;
+        for id in self.known_window_ids() {
+            self.sync_document_wheel_scroll_lines(id);
+        }
+        true
+    }
+
+    /// Report the system's lines per wheel notch to `id`'s document, which
+    /// scrolls by them ([`nana_ui_runtime::AppContext::wheel_scroll_lines`]).
+    pub(super) fn sync_document_wheel_scroll_lines(&mut self, id: WindowId) {
+        let Some(lines) = self.wheel_scroll_lines else {
+            return;
+        };
+        let _ = self.program.write_document(id, |document| {
+            document.context_mut().set_system_wheel_scroll_lines(lines);
+        });
     }
 
     /// One system setting: when the platform marked it `changed` and the

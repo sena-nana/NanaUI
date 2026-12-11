@@ -83,6 +83,40 @@ fn line_wheel_has_intermediate_positions_and_finishes_without_a_deadline() {
 }
 
 #[test]
+fn a_line_notch_scrolls_the_system_lines_per_notch_and_pixels_stay_as_given() {
+    let (mut cx, scroll, mut input) = fixture();
+    assert_eq!(cx.wheel_scroll_lines(), [1.0, 1.0]);
+    cx.set_system_wheel_scroll_lines([2.0, 3.0]);
+    // A count that is not one is ignored.
+    cx.set_system_wheel_scroll_lines([f32::NAN, -1.0]);
+    assert_eq!(cx.wheel_scroll_lines(), [2.0, 3.0]);
+    assert!(wheel(&mut cx, &mut input, WheelUnit::Lines, -1.0, -1.0));
+    advance(&mut cx, 500);
+    assert_eq!(offset(&cx, scroll), ScrollOffset { x: 120.0, y: 180.0 });
+    input.set_now(Duration::from_millis(500));
+    assert!(wheel(&mut cx, &mut input, WheelUnit::Pixels, 0.0, 10.0));
+    assert_eq!(offset(&cx, scroll), ScrollOffset { x: 120.0, y: 170.0 });
+}
+
+#[test]
+fn the_applications_lines_per_notch_win_over_the_systems_until_it_follows_again() {
+    let (mut cx, scroll, mut input) = fixture();
+    cx.set_system_wheel_scroll_lines([3.0, 3.0]);
+    cx.set_wheel_scroll_lines([1.0, 1.0]);
+    // A later system report does not take the application's choice back.
+    cx.set_system_wheel_scroll_lines([5.0, 5.0]);
+    assert!(wheel(&mut cx, &mut input, WheelUnit::Lines, 0.0, -1.0));
+    advance(&mut cx, 500);
+    assert_eq!(offset(&cx, scroll).y, 60.0);
+    cx.follow_system_wheel_scroll_lines();
+    assert_eq!(cx.wheel_scroll_lines(), [5.0, 5.0]);
+    input.set_now(Duration::from_millis(500));
+    assert!(wheel(&mut cx, &mut input, WheelUnit::Lines, 0.0, -1.0));
+    advance(&mut cx, 1000);
+    assert_eq!(offset(&cx, scroll).y, 360.0);
+}
+
+#[test]
 fn consecutive_notches_accumulate_and_reverse_from_the_visible_position() {
     let (mut cx, scroll, mut input) = fixture();
     wheel(&mut cx, &mut input, WheelUnit::Lines, 0.0, -1.0);

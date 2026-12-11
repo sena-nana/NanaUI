@@ -503,7 +503,7 @@ The main window and additional windows share the registry and the Device/Queue. 
 
 ### Reduced motion
 
-This section and the three after it (high contrast, reduced transparency, text size) share one platform interface, `nana_window::SystemSettings`: one read function per setting, `SystemSettings::observe(waker)` to install the platform listeners and the event-loop waker, and `SystemSettings::take_changes()`, which returns the set of settings (`SystemSettingChanges`, one bit per `SystemSetting`) that may have changed since the last call. The host takes that set at each `about_to_wait`, rereads the marked settings, and sends an event only for a value that differs.
+This section and the four after it (high contrast, reduced transparency, text size, wheel scroll amount) share one platform interface, `nana_window::SystemSettings`: one read function per setting, `SystemSettings::observe(waker)` to install the platform listeners and the event-loop waker, and `SystemSettings::take_changes()`, which returns the set of settings (`SystemSettingChanges`, one bit per `SystemSetting`) that may have changed since the last call. The host takes that set at each `about_to_wait`, rereads the marked settings, and sends an event only for a value that differs.
 
 `RuntimeProgramContext::reduced_motion()` returns whether the system asks for reduced motion. It is read when the window is created. When the user toggles it at runtime, the host sends `WindowEvent::ReducedMotionChanged { id, reduced }` to every window, and later callback contexts read the new value. The application uses it to choose transition durations or turn off movement. NanaUI does not rewrite animations the application has declared.
 
@@ -534,6 +534,13 @@ This section and the three after it (high contrast, reduced transparency, text s
 - Windows: reads "Text size" (`UISettings.TextScaleFactor`, 1.0–2.25). The process holds one `UISettings` subscribed to `TextScaleFactorChanged`. The event fires on a worker thread; the waker installed by the host wakes the event loop, and it rereads at the next `about_to_wait`. The event is sent only when the value changes.
 - macOS: there is no system-level text size (Dynamic Type is iOS only). Returns `None`, treated as `1.0`. No events are sent.
 - Linux: there is no portable system text size. Returns `None`. No events are sent.
+
+### Wheel scroll amount
+
+A wheel event's line delta (`WheelUnit::Lines`) counts wheel notches on every platform: one notch is `1.0`. The system's "lines to scroll each time" applies to scrolling only: the native host calls `AppContext::set_system_wheel_scroll_lines([horizontal, vertical])` on the window's document when the window is initialized and whenever the setting changes, and a scroll container multiplies a notch by `AppContext::wheel_scroll_lines()` (then by `LINE_SCROLL_EXTENT`). It follows the system by default; an application that wants each notch to scroll a fixed distance calls `AppContext::set_wheel_scroll_lines([horizontal, vertical])`, which wins over the system value and is not touched by later system changes; `follow_system_wheel_scroll_lines()` follows the system again. Wheel hooks (zoom, value steps, canvas and timeline zoom) and programs that read `InputPayload::Wheel` directly still get notches, so a notch moves them the same whatever this setting says. No window event is sent. The platform interface is `nana_window::SystemSettings::wheel_scroll_lines()`. An embedded host that owns its `AppContext` calls `set_system_wheel_scroll_lines` itself; with neither a system nor an application value, a notch scrolls one line.
+
+- Windows: reads "Lines to scroll each time" (`SPI_GETWHEELSCROLLLINES`) and "Characters to scroll horizontally" (`SPI_GETWHEELSCROLLCHARS`); "One screen at a time" counts as the system default of three lines. winit windows turn `use_system_scroll_speed` off, so events no longer carry this factor. After the host window subclass receives `WM_SETTINGCHANGE` (`SPI_SETWHEELSCROLLLINES` / `SPI_SETWHEELSCROLLCHARS`), it rereads at the next `about_to_wait`.
+- macOS and Linux: the system scales scrolling before the event reaches the window. Returns `None`, treated as one line per notch.
 
 ### Displays and fullscreen
 

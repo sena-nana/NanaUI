@@ -12,6 +12,7 @@
 //! | high contrast | `SPI_GETHIGHCONTRAST` | `NSWorkspace` display option | portal `high-contrast` |
 //! | reduce transparency | not reported | `NSWorkspace` display option | not reported |
 //! | text size | `UISettings.TextScaleFactor` | none | none |
+//! | wheel scroll amount | `SPI_GETWHEELSCROLLLINES` / `SPI_GETWHEELSCROLLCHARS` | none | none |
 //!
 //! A setting the platform does not report reads `None`. Windows'
 //! "Transparency effects" switch is a personalization setting, not an
@@ -28,6 +29,12 @@
 //! High contrast is not DirectWrite text gamma (`system_contrast`). NanaUI
 //! does not apply the text-size factor itself; an application that offers
 //! "follow system" scaling reads it and sets its own zoom.
+//!
+//! The wheel scroll amount is how many lines one wheel notch scrolls. It
+//! applies to scrolling only: a wheel event itself reports notches, so a
+//! zoom, a value step or anything else the wheel drives moves the same
+//! amount whatever the user set here. macOS and Linux scale the wheel in the
+//! system before it reaches the window and report none.
 
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Mutex, PoisonError};
@@ -50,15 +57,18 @@ pub enum SystemSetting {
     ReducedTransparency,
     /// The system text-size factor.
     TextScale,
+    /// How many lines one wheel notch scrolls.
+    WheelScrollLines,
 }
 
 impl SystemSetting {
     /// Every setting, in bit order.
-    pub const ALL: [Self; 4] = [
+    pub const ALL: [Self; 5] = [
         Self::ReducedMotion,
         Self::HighContrast,
         Self::ReducedTransparency,
         Self::TextScale,
+        Self::WheelScrollLines,
     ];
 
     const fn bit(self) -> u8 {
@@ -228,6 +238,22 @@ impl SystemSettings {
             None
         }
     }
+
+    /// How far one wheel notch scrolls, in lines: `[horizontal, vertical]`.
+    /// Scrolling multiplies a notch by it; nothing else the wheel drives
+    /// does. `None` when the platform has no such setting (macOS and Linux
+    /// scale the wheel before the window sees it) or the read failed;
+    /// callers treat that as one line a notch.
+    pub fn wheel_scroll_lines() -> Option<[f32; 2]> {
+        #[cfg(target_os = "windows")]
+        {
+            windows::wheel_scroll_lines()
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            None
+        }
+    }
 }
 
 /// Mark `changes` for the next [`SystemSettings::take_changes`]. For a change
@@ -254,6 +280,10 @@ fn mark_and_wake(changes: impl Into<SystemSettingChanges>) {
 const SPI_SETHIGHCONTRAST: usize = 0x0043;
 #[cfg(any(target_os = "windows", test))]
 const SPI_SETCLIENTAREAANIMATION: usize = 0x1043;
+#[cfg(any(target_os = "windows", test))]
+const SPI_SETWHEELSCROLLLINES: usize = 0x0069;
+#[cfg(any(target_os = "windows", test))]
+const SPI_SETWHEELSCROLLCHARS: usize = 0x006D;
 
 /// Record a `WM_SETTINGCHANGE` broadcast whose `wparam` names the setting.
 #[cfg(any(target_os = "windows", test))]
@@ -261,6 +291,9 @@ pub(crate) fn observe_setting_change(wparam: usize) {
     match wparam {
         SPI_SETCLIENTAREAANIMATION => mark(SystemSetting::ReducedMotion),
         SPI_SETHIGHCONTRAST => mark(SystemSetting::HighContrast),
+        SPI_SETWHEELSCROLLLINES | SPI_SETWHEELSCROLLCHARS => {
+            mark(SystemSetting::WheelScrollLines);
+        }
         _ => {}
     }
 }
@@ -316,6 +349,12 @@ mod tests {
         assert_eq!(
             SystemSettings::take_changes(),
             SystemSetting::HighContrast.into()
+        );
+        observe_setting_change(SPI_SETWHEELSCROLLLINES);
+        observe_setting_change(SPI_SETWHEELSCROLLCHARS);
+        assert_eq!(
+            SystemSettings::take_changes(),
+            SystemSetting::WheelScrollLines.into()
         );
     }
 
@@ -391,6 +430,14 @@ mod tests {
         assert_eq!(normalized_text_scale(1.25), Some(1.25));
         assert_eq!(normalized_text_scale(0.0), None);
         assert_eq!(normalized_text_scale(f32::NAN), None);
+    }
+
+    #[test]
+    fn only_windows_reports_a_wheel_scroll_amount() {
+        assert_eq!(
+            SystemSettings::wheel_scroll_lines().is_some(),
+            cfg!(target_os = "windows")
+        );
     }
 
     #[test]
