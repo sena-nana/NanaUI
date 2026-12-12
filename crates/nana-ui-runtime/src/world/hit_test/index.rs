@@ -29,7 +29,13 @@ pub(in crate::world) struct HitIndex {
     /// ([`HitEntry::pinned`]): a move of a box above one builds it again.
     /// Ids whose entry has since gone or stopped being pinned cost a check.
     pub(super) pinned: HashSet<StableNodeId>,
-    /// The open levels and pending children of a [`Self::visit_hits`] walk,
+    /// Entries with a `z-index` whose hit parent opens no stacking context
+    /// ([`HitEntry::stacking`]): their level counts in a context further up,
+    /// so a walk by tree can meet them out of paint order
+    /// ([`Self::visit_roots`] says whether it did). Only while there is one
+    /// does a hit query look past the first hit.
+    pub(super) raised: HashSet<StableNodeId>,
+    /// The open levels and pending children of a [`Self::visit_roots`] walk,
     /// kept between queries so a pointer move allocates nothing once they
     /// have grown to the tree's depth.
     pub(super) visit_scratch: std::cell::RefCell<HitVisitScratch>,
@@ -44,7 +50,8 @@ pub(in crate::world) struct HitIndex {
 #[derive(Default)]
 pub(super) struct HitVisitScratch {
     pub(super) open: Vec<OpenHit>,
-    /// Every open level's pending children, each level's in a range of it.
+    /// The roots at the point, then every open level's pending children,
+    /// each level's in a range of it.
     pub(super) children: Vec<StableNodeId>,
 }
 
@@ -67,6 +74,14 @@ pub(in crate::world) struct IndexedHit {
     pub(super) bounds: Bounds,
     pub(super) child_bounds: BoundsTree,
     pub(super) sibling_slot: usize,
+}
+
+impl HitEntry {
+    /// Whether this entry's `z-index` counts beyond `parent`, which holds
+    /// it: see [`HitIndex::raised`].
+    fn is_raised_in(&self, parent: &HitEntry) -> bool {
+        self.z_index != 0 && !parent.stacking
+    }
 }
 
 pub(super) fn hit_bounds(entry: &HitEntry) -> Bounds {
@@ -175,6 +190,48 @@ pub(super) fn union_bounds(a: LayoutBox, b: LayoutBox) -> LayoutBox {
 }
 
 impl HitIndex {
+    /// Whether some entry's place in the tree may not be its paint order,
+    /// wherever it stands: one that hangs from the viewport or its clip
+    /// parent, or a raised one ([`Self::raised`]) with a box between the two.
+    pub(super) fn holds_boxes_out_of_tree_order(&self) -> bool {
+        !self.viewport_roots.is_empty()
+            || !self.escaped.is_empty()
+            || self.raised.iter().any(|&id| self.may_be_misplaced(id))
+    }
+
+    /// [`Self::is_misplaced`] for a raised entry at no point: whether any
+    /// box the tree puts between it and its paint order is there at all.
+    fn may_be_misplaced(&self, id: StableNodeId) -> bool {
+        let Some(raised) = self.entries.get(&id) else {
+            return false;
+        };
+        let z_index = raised.entry.z_index;
+        let mut holder = raised.parent;
+        while let Some(hit) = holder.and_then(|id| self.entries.get(&id)) {
+            if hit.entry.stacking {
+                return false;
+            }
+            if z_index < 0 {
+                // Under its holder, which the tree puts behind it.
+                return true;
+            }
+            let siblings = match hit.parent {
+                Some(parent) => &self.entries[&parent].children,
+                None => &self.roots,
+            };
+            // In paint order, so the next one is the lowest of those after.
+            let next = siblings[hit.sibling_slot + 1..].iter().flatten().next();
+            if next.is_some_and(|next| {
+                let next = &self.entries[next].entry;
+                (next.z_index, next.order) < (z_index, hit.entry.order)
+            }) {
+                return true;
+            }
+            holder = hit.parent;
+        }
+        false
+    }
+
     #[cfg(test)]
     pub(super) fn from_forest(forest: Vec<HitEntry>) -> Self {
         let mut index = Self::default();
@@ -269,6 +326,14 @@ impl HitIndex {
         let mut entries = hashbrown::HashMap::with_capacity(n);
         let mut escaped = HashSet::new();
         let mut pinned = HashSet::new();
+        let raised = built
+            .iter()
+            .filter(|node| {
+                node.parent
+                    .is_some_and(|parent| node.entry.is_raised_in(&built[parent].entry))
+            })
+            .map(|node| node.entry.id)
+            .collect();
         for (index, node) in built.into_iter().enumerate() {
             if node.entry.escaped {
                 escaped.insert(node.entry.id);
@@ -304,6 +369,7 @@ impl HitIndex {
             viewport_roots: HashSet::new(),
             escaped,
             pinned,
+            raised,
             visit_scratch: Default::default(),
             shifted: false,
         }
@@ -332,8 +398,12 @@ impl HitIndex {
         let open = |index: &mut Self,
                     mut entry: HitEntry,
                     parent: Option<StableNodeId>,
+                    raised: bool,
                     sibling_slot: usize,
                     offset: [f32; 2]| {
+            if raised {
+                index.raised.insert(entry.id);
+            }
             if entry.escaped {
                 index.escaped.insert(entry.id);
             }
@@ -365,12 +435,16 @@ impl HitIndex {
                 sibling_slot,
             }
         };
-        let mut levels = vec![open(self, entry, parent, sibling_slot, offset)];
+        let raised = parent
+            .and_then(|parent| self.entries.get(&parent))
+            .is_some_and(|parent| entry.is_raised_in(&parent.entry));
+        let mut levels = vec![open(self, entry, parent, raised, sibling_slot, offset)];
         while let Some(level) = levels.last_mut() {
             if let Some((slot, child)) = level.children.next() {
                 let parent = Some(level.entry.id);
+                let raised = child.is_raised_in(&level.entry);
                 let offset = level.child_offset;
-                let child = open(self, child, parent, slot, offset);
+                let child = open(self, child, parent, raised, slot, offset);
                 levels.push(child);
                 continue;
             }
@@ -551,6 +625,7 @@ impl HitIndex {
             self.viewport_roots.remove(&id);
             self.escaped.remove(&id);
             self.pinned.remove(&id);
+            self.raised.remove(&id);
             let node = self.entries.remove(&id).unwrap();
             pending.extend(node.children.into_iter().flatten().map(|child| (child, id)));
         }
@@ -560,6 +635,7 @@ impl HitIndex {
         self.viewport_roots.remove(&id);
         self.escaped.remove(&id);
         self.pinned.remove(&id);
+        self.raised.remove(&id);
         let Some(node) = self.entries.remove(&id) else {
             return;
         };
@@ -603,6 +679,7 @@ impl HitIndex {
         {
             self.escaped.remove(&root);
             self.pinned.remove(&root);
+            self.raised.remove(&root);
             let old = self.entries.remove(&root).unwrap();
             self.remove_descendants(old.children, root);
             self.insert_tree(entry.unwrap(), parent, offset, old.sibling_slot);

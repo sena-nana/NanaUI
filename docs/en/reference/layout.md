@@ -986,7 +986,9 @@ Do not rely on your app raising the whole card's `z_index`.
 
 This is not the full CSS Appendix E. Negative z layers, transform creating its own layer, and so on are not all done.
 
-Hit testing still walks the tree. z inside a group compares only among siblings.
+**Hit order is paint order.** When the parent opens no stacking context, a child's `z-index` compares in the context further out: the child paints above the parent's later siblings and takes the pointer before them; at a negative level it paints under the parent, and the parent takes the pointer where they overlap. Under a parent with a `z-index`, `isolation: isolate` or a `Painter`, the child's level stays inside the parent.
+
+The hit index is still walked by tree. Only where a box at the pointer paints in another place than the tree holds it are the candidates at that point ranked by paint order; a full-window layer with a `z-index` is not, as long as nothing covers its parent there. The gate is `scene_contracts/stacking_level_order.rs`.
 
 **Text.** You can use font size, font weight, font family, line height, letter spacing, and color.
 

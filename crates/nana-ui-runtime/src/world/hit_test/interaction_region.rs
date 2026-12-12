@@ -292,12 +292,7 @@ fn build_snapshot(
         };
     }
 
-    let mut ordered_nodes = Vec::new();
     let index = world.hit_index.hit_test_index.get(&document);
-    if let Some(index) = index {
-        collect_front_to_back_nodes(index, &mut ordered_nodes);
-    }
-
     let mut above_resize = Vec::new();
     let mut below_resize = Vec::new();
     let mut source_rect_count = 0usize;
@@ -327,15 +322,9 @@ fn build_snapshot(
     }
 
     if let Some(index) = index {
-        for id in ordered_nodes {
-            if world.motion_blocks_input(id) {
-                continue;
-            }
-            let Some(candidate) =
-                classify_node(world, document, index, id, compositor_motion, viewport)
-            else {
-                continue;
-            };
+        for candidate in
+            front_to_back_candidates(world, document, index, compositor_motion, viewport)
+        {
             source_rect_count += 1;
             if candidate.class == NativeHitTestClass::PassThrough {
                 // A hole carves what is behind it in both passes: controls
@@ -392,6 +381,35 @@ fn build_snapshot(
     }
 }
 
+/// The document's region boxes, the one in front first: the order the pointer
+/// takes them in where they overlap.
+fn front_to_back_candidates(
+    world: &UiWorld,
+    document: DocumentId,
+    index: &HitIndex,
+    compositor_motion: bool,
+    viewport: RegionBox,
+) -> Vec<Candidate> {
+    let mut nodes = Vec::new();
+    collect_front_to_back_nodes(index, &mut nodes);
+    let mut candidates: Vec<(StableNodeId, Candidate)> = nodes
+        .into_iter()
+        .filter(|&id| !world.motion_blocks_input(id))
+        .filter_map(|id| {
+            classify_node(world, document, index, id, compositor_motion, viewport)
+                .map(|candidate| (id, candidate))
+        })
+        .collect();
+    if index.holds_boxes_out_of_tree_order() {
+        world.sort_front_to_back(index, &mut candidates);
+    }
+    candidates
+        .into_iter()
+        .map(|(_, candidate)| candidate)
+        .collect()
+}
+
+/// Every entry, front to back by tree.
 fn collect_front_to_back_nodes(index: &HitIndex, out: &mut Vec<StableNodeId>) {
     enum Step {
         Enter(StableNodeId),
@@ -1037,6 +1055,80 @@ mod tests {
         assert_eq!(snap.classify(150.0, 20.0), NativeHitTestClass::Client);
         assert_eq!(snap.classify(370.0, 20.0), NativeHitTestClass::Client);
         assert_eq!(snap.classify(200.0, 200.0), NativeHitTestClass::PassThrough);
+    }
+
+    /// Where two boxes overlap, the region is the box the pointer takes
+    /// there: one that stands at its own level or at the viewport, not in
+    /// its parent's place.
+    #[test]
+    fn a_region_belongs_to_the_box_the_pointer_takes_there() {
+        // A grip in a parent, under (or over) a hole that comes after it.
+        let region = |grip: fn(&mut LayoutStyle), parent: fn(&mut LayoutStyle)| {
+            let d = doc();
+            let mut world = UiWorld::new();
+            let mut q = MutationQueue::new();
+            let styled = |behavior: Option<HitTestBehavior>, edit: fn(&mut LayoutStyle)| {
+                let mut style = NodeStyle::default();
+                let layout = Arc::make_mut(&mut style.layout);
+                layout.hit_test = behavior;
+                edit(layout);
+                style
+            };
+            for (id, above, bounds, style) in [
+                (
+                    nid(1),
+                    None,
+                    rect_box(0.0, 0.0, 400.0, 300.0),
+                    styled(None, |_| {}),
+                ),
+                (
+                    nid(2),
+                    Some(nid(1)),
+                    rect_box(0.0, 0.0, 200.0, 200.0),
+                    styled(Some(HitTestBehavior::Drag), parent),
+                ),
+                (
+                    nid(3),
+                    Some(nid(2)),
+                    rect_box(0.0, 0.0, 40.0, 40.0),
+                    styled(Some(HitTestBehavior::Client), grip),
+                ),
+                (
+                    nid(4),
+                    Some(nid(1)),
+                    rect_box(0.0, 0.0, 100.0, 100.0),
+                    styled(Some(HitTestBehavior::PassThrough), |_| {}),
+                ),
+            ] {
+                add_box(&mut q, d, id, above, bounds, id != nid(1), style);
+            }
+            world.commit(q).unwrap();
+            sync_world(&mut world, d);
+            let hit = world.hit_test(d, 20.0, 20.0);
+            let mut builder = WindowInteractionRegionBuilder::default();
+            let snap = builder
+                .update(&world, d, forward_cfg(400.0, 300.0, 0.0))
+                .expect("initial snapshot");
+            // Beside the grip the hole stays, and past the hole the parent.
+            assert_eq!(snap.classify(70.0, 70.0), NativeHitTestClass::PassThrough);
+            assert_eq!(snap.classify(150.0, 150.0), NativeHitTestClass::Drag);
+            (hit, snap.classify(20.0, 20.0))
+        };
+        let grip = (Some(nid(3)), NativeHitTestClass::Client);
+        let hole = (Some(nid(4)), NativeHitTestClass::PassThrough);
+        let raised = |layout: &mut LayoutStyle| layout.z_index = Some(5);
+        assert_eq!(region(|_| {}, |_| {}), hole, "in its parent's place");
+        assert_eq!(region(raised, |_| {}), grip, "over the later hole");
+        assert_eq!(
+            region(raised, |layout| layout.isolation = true),
+            hole,
+            "kept inside its isolated parent"
+        );
+        assert_eq!(
+            region(|layout| layout.position = PositionSpec::Fixed, |_| {}),
+            hole,
+            "at the viewport, before the hole in the document"
+        );
     }
 
     #[test]

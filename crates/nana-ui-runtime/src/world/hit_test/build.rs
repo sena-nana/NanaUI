@@ -385,6 +385,7 @@ impl UiWorld {
                         child_clips: Vec::new(),
                         path_clips: Vec::new(),
                         z_index: 0,
+                        stacking: false,
                         order: position,
                         hittable,
                         menu: None,
@@ -687,6 +688,7 @@ impl UiWorld {
             .flatten()
             .map(|menu| own_space(menu, page_origin()));
             reads_page |= menu.is_some();
+            let z_index = self.own_z_index(id);
             let index = built.len();
             built.push(BuiltHit {
                 entry: HitEntry {
@@ -702,7 +704,8 @@ impl UiWorld {
                     self_clips,
                     child_clips,
                     path_clips,
-                    z_index: self.own_z_index(id),
+                    z_index,
+                    stacking: crate::scene_contract::forms_stacking_context(node_style, z_index),
                     order: position,
                     hittable,
                     menu,

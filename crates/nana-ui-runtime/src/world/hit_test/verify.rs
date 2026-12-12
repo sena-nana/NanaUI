@@ -106,6 +106,8 @@ impl UiWorld {
                     && a.local_children == b.local_children
                     && a.hittable == b.hittable
                     && a.z_index == b.z_index
+                    && a.stacking == b.stacking
+                    && index.raised.contains(&id) == fresh.raised.contains(&id)
                     && a.menu == b.menu
                     && a.escaped == b.escaped
                     && a.path_clips.is_empty() == b.path_clips.is_empty(),

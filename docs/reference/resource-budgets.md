@@ -25,7 +25,7 @@
 
 1. **测量**和**视图建树**已全部改为堆上显式工作栈迭代，不再依赖 `stacker`（工作区 `0` 处 `stacker` 依赖）：测量（`measure_node`）在 `layout_engine/measure.rs` 中使用显式 `Vec` 工作栈执行（调用栈深度 O(1)，`stack_budget` 实测每层测量栈固定为 `0 B`）；视图建树（`mount_view*` 经 `ViewBuilder::run_trampoline` 的显式 `ViewTask` 堆栈配合 `enter_nest` / `leave_nest`）同样以迭代方式挂载嵌套视图，不受线程调用栈深度限制。
 2. **放置**是有界递归：一次调用最多下降 `recursion::SPAN` 层（`release` 24 层、`debug` 8 层、测试构建 2 层），再往下的节点只写下自己的盒子，子树作为 `Boundary` 排进 `PassIntrinsicCache::boundaries`，由最外层调用按入队顺序放完再返回。`layout_engine::recursion::level` 通过 `crate::stack::remaining`（原生线程栈边界查询）为放置递归定价并记入 `WorkCounters`。递归深度与树深无关，不需要 `stacker::grow`。见 [布局 · 布局递归与栈](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/layout.md#布局递归与栈)。
-3. **其余所有树遍历**都必须用循环或堆上的显式栈，不得按深度递归。这次改掉的：命中索引建树（`HitIndex::insert_tree`）、命中查询（`HitIndex::visit_hits`）与命中树计数（`count_hit_entries`）、样式解析沿祖先链（`resolve_style`）、行盒查询（`holds_line_box_in`）、原子基线沿祖先上溯（`atom_baseline_reads_content`）。新增遍历时用 `scripts/audit-stack-frames.py` 和下面的门禁验证。
+3. **其余所有树遍历**都必须用循环或堆上的显式栈，不得按深度递归。这次改掉的：命中索引建树（`HitIndex::insert_tree`）、命中查询（`HitIndex::walk_hits`）与命中树计数（`count_hit_entries`）、样式解析沿祖先链（`resolve_style`）、行盒查询（`holds_line_box_in`）、原子基线沿祖先上溯（`atom_baseline_reads_content`）。新增遍历时用 `scripts/audit-stack-frames.py` 和下面的门禁验证。
 4. **应用自己的嵌套模型**分两类，见下「应用模型的嵌套」：深度没有上限的（树视图的数据）一律不按深度递归；面板切分树（Dock、PaneTree、区域布局）有结构上限 `MAX_SPLIT_DEPTH`，在上限之内递归。
 5. **解析运行时内容**（Markdown、Mermaid 图、CSS、ICU 消息、绘制脚本）的递归跟着输入的嵌套深度走，所以每一处都有深度上限或改成了循环，见下「运行时内容的嵌套」。超出上限时返回解析错误、跳过那一段或按纯文本降级，不会 panic。
 

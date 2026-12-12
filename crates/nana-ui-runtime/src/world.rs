@@ -472,6 +472,11 @@ struct HitEntry {
     /// presentation transforms can be sampled at hit-test time.
     path_clips: Vec<crate::world::hit_test::HitPathClip>,
     z_index: i32,
+    /// Whether the box opens a stacking context
+    /// ([`crate::scene_contract::forms_stacking_context`]): what it holds is
+    /// ordered inside it. A box with a `z-index` whose hit parent opens none
+    /// is ordered above its parent, where the tree does not put it.
+    stacking: bool,
     order: usize,
     hittable: bool,
     menu: Option<LayoutBox>,

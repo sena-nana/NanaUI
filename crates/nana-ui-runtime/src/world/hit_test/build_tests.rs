@@ -660,6 +660,114 @@ fn fixed_overlay_hits_above_later_siblings_of_an_isolating_parent() {
     );
 }
 
+/// Full-size layers with a `z-index` in a host that opens no stacking
+/// context, the way a product stacks its floating slots: the host is the
+/// only box there, so every layer is met in its place and no hit is ranked.
+/// Once something covers the host, the points it covers are, and those alone.
+#[test]
+fn a_raised_layer_is_ranked_only_where_something_covers_its_host() {
+    const ROOT: u64 = 1;
+    const HOST: u64 = 2;
+    const LAYER: u64 = 3;
+    const PANE: u64 = 4;
+    const COVER: u64 = 5;
+    let mut world = UiWorld::new();
+    let document = DocumentId::new(1).unwrap();
+    let id = |value| StableNodeId::new(value).unwrap();
+    let mut queue = MutationQueue::new();
+    for (node, parent, size, hittable) in [
+        (ROOT, None, 400.0, true),
+        (HOST, Some(ROOT), 400.0, false),
+        (LAYER, Some(HOST), 400.0, false),
+        (PANE, Some(LAYER), 200.0, true),
+        (COVER, Some(ROOT), 100.0, false),
+    ] {
+        queue.create(id(node), document, NodeKind::Element { tag: "div".into() });
+        if let Some(parent) = parent {
+            queue.insert(id(parent), id(node), None);
+        }
+        queue.write_layout(
+            id(node),
+            LayoutBox {
+                x: 0.0,
+                y: 0.0,
+                width: size,
+                height: size,
+            },
+        );
+        queue.set_interaction(
+            id(node),
+            InteractionState {
+                pointer_events: hittable,
+                focusable: false,
+            },
+        );
+    }
+    let level = |z_index| NodeStyle {
+        layout: Arc::new(LayoutStyle {
+            position: PositionSpec::Absolute,
+            z_index,
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    queue.set_style(id(LAYER), level(Some(11)));
+    world.commit(queue).unwrap();
+    world
+        .resolve_styles(&world.document_order(document))
+        .unwrap();
+    world.rebuild_hit_test(document);
+    // The topmost hit of the walk alone, and whether it says to rank.
+    let walk = |world: &UiWorld, at: f32| {
+        let mut first = None;
+        let index = &world.hit_index.hit_test_index[&document];
+        let ranked = index.visit_roots(at, at, &mut |node| {
+            first = Some(node);
+            true
+        });
+        (first, ranked)
+    };
+    assert!(
+        world.hit_index.hit_test_index[&document]
+            .raised
+            .contains(&id(LAYER))
+    );
+    for (at, hit) in [(50.0, PANE), (150.0, PANE), (300.0, ROOT)] {
+        assert_eq!(
+            walk(&world, at),
+            (Some(id(hit)), false),
+            "nothing covers {at}"
+        );
+    }
+
+    let patch = |world: &mut UiWorld, node, queue: MutationQueue| {
+        world.commit(queue).unwrap();
+        world.resolve_styles(&[node]).unwrap();
+        assert!(world.rebuild_hit_test_scoped(document, &[node]));
+    };
+    let mut queue = MutationQueue::new();
+    queue.set_interaction(
+        id(COVER),
+        InteractionState {
+            pointer_events: true,
+            focusable: false,
+        },
+    );
+    patch(&mut world, id(COVER), queue);
+    assert_eq!(walk(&world, 50.0), (Some(id(COVER)), true));
+    assert_eq!(walk(&world, 150.0), (Some(id(PANE)), false));
+    assert_eq!(world.hit_test(document, 50.0, 50.0), Some(id(PANE)));
+
+    let mut queue = MutationQueue::new();
+    queue.set_style(id(LAYER), level(None));
+    patch(&mut world, id(LAYER), queue);
+    assert_eq!(walk(&world, 50.0), (Some(id(COVER)), false));
+    assert!(
+        world.hit_index.hit_test_index[&document].raised.is_empty(),
+        "a layer without a level leaves the set"
+    );
+}
+
 #[test]
 fn viewport_fixed_overlap_preserves_select_menu_layer_and_inactive_fast_path() {
     let mut context = crate::AppContext::new();

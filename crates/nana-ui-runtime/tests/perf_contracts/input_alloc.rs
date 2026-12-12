@@ -7,6 +7,7 @@
 //! - uncaptured moves across a flat column, hover changing every event;
 //! - the same inside a scroll viewport, where hit testing orders candidates
 //!   by paint;
+//! - the same over a box that paints out of tree order;
 //! - moves while a node holds the pointer's capture;
 //! - moves that cross rows, changing hover on every event.
 //!
@@ -17,12 +18,12 @@
 use crate::{ALLOCATIONS, COUNTING};
 use std::cell::Cell;
 
-use nana_ui_core::{LengthSpec, OverflowSpec};
+use nana_ui_core::{LengthSpec, OverflowSpec, PositionSpec};
 use nana_ui_input::{InputPayload, PointerInput, PointerPhase};
 use nana_ui_runtime::view::widget;
 use nana_ui_runtime::{
-    AppContext, DocumentId, HeadlessInput, LayoutViewport, MeasureTextShaper, MutationQueue,
-    StableNodeId, Stack, SystemWork, Text,
+    AppContext, DocumentId, HeadlessInput, InteractionState, LayoutViewport, MeasureTextShaper,
+    MutationQueue, StableNodeId, Stack, SystemWork, Text,
 };
 
 const ROWS: usize = 60;
@@ -144,6 +145,46 @@ fn assert_no_frame_work(work: &SystemWork) {
     );
 }
 
+/// Puts the text of `row` on a level of its own, spread over the rows after
+/// it, under a column-wide cover that comes later: the tree meets the cover
+/// first, and paint order the text.
+fn raise_text(context: &mut AppContext, document: DocumentId, row: usize) -> StableNodeId {
+    let world = context.world();
+    let root = world.document_order(document)[0];
+    let rows = world.node(root).unwrap().children.clone();
+    let text = world.node(rows[row]).unwrap().children[0];
+    let cover = *rows.last().unwrap();
+    let place = |context: &AppContext, node, z_index| {
+        let mut style = context.world().node_style(node).unwrap().clone();
+        let layout = std::sync::Arc::make_mut(&mut style.layout);
+        layout.position = PositionSpec::Absolute;
+        layout.offset_left = Some(LengthSpec::Px(0.0));
+        layout.offset_top = Some(LengthSpec::Px(0.0));
+        layout.width = Some(LengthSpec::Px(WIDTH));
+        layout.height = Some(LengthSpec::Px(HEIGHT));
+        layout.z_index = z_index;
+        style
+    };
+    let mut queue = MutationQueue::new();
+    queue.set_style(text, place(context, text, Some(1)));
+    queue.set_style(cover, place(context, cover, None));
+    queue.set_interaction(
+        text,
+        InteractionState {
+            pointer_events: true,
+            focusable: false,
+        },
+    );
+    context.commit_mutations(queue).unwrap();
+    let nodes = context.world().document_order(document);
+    context.resolve_styles(&nodes).unwrap();
+    context
+        .layout_document(document, LayoutViewport::new(WIDTH, HEIGHT))
+        .unwrap();
+    context.rebuild_hit_test(document);
+    text
+}
+
 /// Allocations and hit queries a run of `count` moves along one row costs,
 /// after a warm-up.
 fn steady_moves(context: &mut AppContext, document: DocumentId, count: usize) -> (u64, u64) {
@@ -177,6 +218,15 @@ fn steady_pointer_moves_allocate_nothing_and_hit_test_once() {
         (0, 240),
         "uncaptured moves in a scroll viewport: (allocations, hit queries)"
     );
+
+    let (mut context, document) = column(false);
+    let raised = raise_text(&mut context, document, 2);
+    assert_eq!(
+        steady_moves(&mut context, document, 240),
+        (0, 240),
+        "uncaptured moves over a raised box: (allocations, hit queries)"
+    );
+    assert_eq!(context.world().pointer_hover(document, 1), Some(raised));
 
     let (mut context, document) = column(false);
     // Hold the row the pointer rests on, as a press on it would.

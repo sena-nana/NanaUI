@@ -15,6 +15,9 @@ pub(in crate::world) struct HitPaintKey {
     groups: Vec<(i32, usize)>,
     pub(super) path: Vec<usize>,
     pub(super) chain: Vec<StableNodeId>,
+    /// The visual parents from the candidate up: each node, whether it
+    /// stands for its floating surface, and the level that gives it.
+    steps: Vec<(StableNodeId, bool, Option<i32>)>,
 }
 
 impl HitPaintKey {
@@ -22,6 +25,7 @@ impl HitPaintKey {
         self.groups.clear();
         self.path.clear();
         self.chain.clear();
+        self.steps.clear();
     }
 }
 
@@ -53,6 +57,25 @@ impl Ord for HitPaintKey {
     }
 }
 
+/// What a node's own state makes of it in paint order.
+#[derive(Debug, Clone, Copy)]
+struct PaintFacts {
+    /// Where it is mounted, when not in its parent.
+    mount: Option<crate::VisualParent>,
+    /// The `z-index` its style writes.
+    style_z: Option<i32>,
+    fixed: bool,
+    /// Its level in the stacking context around it.
+    level: i32,
+    /// Whether it keeps the order of what it holds to itself, as Scene's
+    /// stacking groups do.
+    group: bool,
+}
+
+/// The facts of the nodes one query has asked about. The boxes it ranks
+/// share their ancestors, so each is worked out once.
+type PaintFactsMemo = crate::NodeMap<PaintFacts>;
+
 /// Scratch for [`UiWorld::hit_test`]: the candidates at the point and the
 /// best and current paint keys, reused across queries.
 #[derive(Debug, Default)]
@@ -60,6 +83,7 @@ pub(in crate::world) struct HitScratch {
     pub(super) candidates: Vec<StableNodeId>,
     pub(super) best: HitPaintKey,
     pub(super) current: HitPaintKey,
+    facts: PaintFactsMemo,
 }
 
 impl UiWorld {
@@ -85,12 +109,15 @@ impl UiWorld {
     // them into an enclosing modal, `TopLayer`, or inline under their parent.
     // Hit order uses the same visual parent chain as `UiScene`, so floating
     // overlays match paint stacking inside and outside modals.
+    //
+    // `at` is the point hit: a target's open menu there ranks at the menu's
+    // level. Without one the key is the box's own.
     fn hit_paint_key(
         &self,
         index: &HitIndex,
         target: StableNodeId,
-        x: f32,
-        y: f32,
+        at: Option<(f32, f32)>,
+        facts: &mut PaintFactsMemo,
         key: &mut HitPaintKey,
     ) {
         key.clear();
@@ -110,10 +137,11 @@ impl UiWorld {
                 .map_or(0, |pos| key.chain.len() - pos)
         };
         let triggered_surface = self.overlays_a11y.triggered_overlays.contains(&target)
-            && self.hanging_surface_contains(target, x, y);
-        let menu_hit = !triggered_surface && self.menu_region_contains(index, target, x, y);
+            && at.is_some_and(|(x, y)| self.hanging_surface_contains(target, x, y));
+        let menu_hit = !triggered_surface
+            && at.is_some_and(|(x, y)| self.menu_region_contains(index, target, x, y));
         let select_menu = menu_hit && self.overlays_a11y.select_menus.contains(&target);
-        let mut steps: Vec<(StableNodeId, bool, Option<i32>)> = Vec::new();
+        let steps = &mut key.steps;
         let mut cursor = Some((target, triggered_surface || select_menu));
         let mut remaining = self.nodes.len().saturating_add(1);
         while let Some((id, overlay_surface)) = cursor {
@@ -162,9 +190,13 @@ impl UiWorld {
                 }
                 continue;
             }
-            let explicit_vp = self.overlay_mount_visual_parent(id, false);
-            let style_z = self.hit_motion_layout(id).z_index;
-            match explicit_vp {
+            let PaintFacts {
+                mount,
+                style_z,
+                fixed,
+                ..
+            } = self.paint_facts(id, facts);
+            match mount {
                 Some(crate::VisualParent::Root) => {
                     steps.push((
                         id,
@@ -205,7 +237,7 @@ impl UiWorld {
                 }
                 None => {
                     steps.push((id, false, None));
-                    if self.hit_motion_layout(id).position == PositionSpec::Fixed {
+                    if fixed {
                         break;
                     }
                     cursor = self.parent_id(id).map(|parent| (parent, false));
@@ -222,49 +254,9 @@ impl UiWorld {
                 key.groups.push((level, path_len));
                 continue;
             }
-            let node = self.record(id);
-            let style = self.hit_motion_layout(id);
-            // Its own level, as Scene keys it: an ancestor's `z-index` is
-            // already in the group above, not this node's.
-            let own_z = style.z_index.unwrap_or_else(|| self.own_z_index(id));
-            level = z_override.unwrap_or(own_z);
-            let children = node
-                .hierarchy
-                .children
-                .iter()
-                .any(|child| self.is_mounted(*child));
-            let opacity = self
-                .sampled_compositor_opacity(id)
-                .unwrap_or_else(|| style.opacity.unwrap_or(1.0))
-                .clamp(0.0, 1.0);
-            let filter_group = style
-                .paint
-                .filter
-                .filter(|filter| !filter.is_identity())
-                .is_some_and(|filter| {
-                    filter.blur_radius > 0.0
-                        || filter.drop_shadow.is_some()
-                        || children
-                        || node.has_text
-                        || self.nodes.custom_render(id).is_some()
-                });
-            // A scroll view whose bars can show groups what it holds, so its
-            // bars paint over it: hit order cuts there too.
-            let scrollbar_chrome = self
-                .nodes
-                .widget_visual(id)
-                .is_some_and(|w| w.is(crate::VisualRole::SCROLLBAR_CHROME));
-            let modal_frame = self
-                .nodes
-                .widget_visual(id)
-                .is_some_and(|w| w.is(crate::VisualRole::MODAL_FRAME));
-            let group = modal_frame
-                || (children
-                    && (crate::scene_contract::forms_stacking_context(&style, own_z)
-                        || (opacity > 0.0 && opacity < 1.0)
-                        || scrollbar_chrome))
-                || filter_group
-                || !style.paint.mix_blend.is_normal();
+            let facts = self.paint_facts(id, facts);
+            level = z_override.unwrap_or(facts.level);
+            let group = facts.group;
             if group || id == target {
                 let z = if id == target && !group && menu_hit {
                     level.max(crate::popover::MENU_OVERLAY_Z_INDEX)
@@ -274,6 +266,83 @@ impl UiWorld {
                 key.groups.push((z, path_len));
             }
         }
+    }
+
+    /// `id`'s [`PaintFacts`], remembered in `memo`.
+    fn paint_facts(&self, id: StableNodeId, memo: &mut PaintFactsMemo) -> PaintFacts {
+        if let Some(&known) = memo.get(&id) {
+            return known;
+        }
+        let node = self.record(id);
+        let style = self.hit_motion_layout(id);
+        // Its own level, as Scene keys it: an ancestor's `z-index` is
+        // already in the group above, not this node's.
+        let own_z = style.z_index.unwrap_or_else(|| self.own_z_index(id));
+        let children = node
+            .hierarchy
+            .children
+            .iter()
+            .any(|child| self.is_mounted(*child));
+        let opacity = self
+            .sampled_compositor_opacity(id)
+            .unwrap_or_else(|| style.opacity.unwrap_or(1.0))
+            .clamp(0.0, 1.0);
+        let filter_group = style
+            .paint
+            .filter
+            .filter(|filter| !filter.is_identity())
+            .is_some_and(|filter| {
+                filter.blur_radius > 0.0
+                    || filter.drop_shadow.is_some()
+                    || children
+                    || node.has_text
+                    || self.nodes.custom_render(id).is_some()
+            });
+        // A scroll view whose bars can show groups what it holds, so its
+        // bars paint over it: hit order cuts there too.
+        let scrollbar_chrome = self
+            .nodes
+            .widget_visual(id)
+            .is_some_and(|w| w.is(crate::VisualRole::SCROLLBAR_CHROME));
+        let modal_frame = self
+            .nodes
+            .widget_visual(id)
+            .is_some_and(|w| w.is(crate::VisualRole::MODAL_FRAME));
+        // A painted node keeps its children between its two paint
+        // phases, and an edge fade composites what it holds as one.
+        let edge_fade = style.overflow_y.clips()
+            && style
+                .paint
+                .scroll_edge_fade
+                .is_some_and(nana_ui_core::ScrollEdgeFade::is_active);
+        let group = modal_frame
+            || self.node_painter(id).is_some()
+            || (children
+                && (crate::scene_contract::forms_stacking_context(&style, own_z)
+                    || (opacity > 0.0 && opacity < 1.0)
+                    || scrollbar_chrome
+                    || edge_fade))
+            || filter_group
+            || !style.paint.mix_blend.is_normal();
+        let facts = PaintFacts {
+            mount: self.overlay_mount_visual_parent(id, false),
+            style_z: style.z_index,
+            fixed: style.position == PositionSpec::Fixed,
+            level: own_z,
+            group,
+        };
+        memo.insert(id, facts);
+        facts
+    }
+
+    /// Sorts `boxes` by the paint order of their nodes, the topmost first.
+    pub(super) fn sort_front_to_back<T>(&self, index: &HitIndex, boxes: &mut [(StableNodeId, T)]) {
+        let mut facts = PaintFactsMemo::default();
+        boxes.sort_by_cached_key(|(id, _)| {
+            let mut key = HitPaintKey::default();
+            self.hit_paint_key(index, *id, None, &mut facts, &mut key);
+            std::cmp::Reverse(key)
+        });
     }
 
     /// Whether `target`'s menu region (an open select menu, a hover card's
@@ -494,24 +563,23 @@ impl UiWorld {
             .hit_test_queries
             .set(self.hit_index.hit_test_queries.get() + 1);
         let mut candidates = Vec::new();
-        let Some(forest) = self.collect_hit_candidates(document, x, y, &mut candidates) else {
+        let Some((forest, ranked)) = self.collect_hit_candidates(document, x, y, &mut candidates)
+        else {
             return candidates;
         };
-        if forest.viewport_hit_at(x, y)
-            || self.select_menu_at(forest, document, x, y)
-            || self.has_compositor_transform_overlay_for(document)
-            || self.hanging_surfaces_at(document, x, y).next().is_some()
-        {
+        if ranked {
+            let mut facts = PaintFactsMemo::default();
             candidates.sort_by_cached_key(|id| {
                 let mut key = HitPaintKey::default();
-                self.hit_paint_key(forest, *id, x, y, &mut key);
+                self.hit_paint_key(forest, *id, Some((x, y)), &mut facts, &mut key);
                 std::cmp::Reverse(key)
             });
         }
         candidates
     }
 
-    /// Hits at `(x, y)` in visit order, motion-blocked ones dropped. `None`
+    /// Hits at `(x, y)` in visit order, motion-blocked ones dropped, with
+    /// the index and whether paint order ranks them otherwise there. `None`
     /// when the document has no hit index.
     fn collect_hit_candidates(
         &self,
@@ -519,29 +587,33 @@ impl UiWorld {
         x: f32,
         y: f32,
         candidates: &mut Vec<StableNodeId>,
-    ) -> Option<&HitIndex> {
+    ) -> Option<(&HitIndex, bool)> {
         candidates.clear();
         let forest = self.hit_index.hit_test_index.get(&document)?;
-        if self.has_compositor_transform_overlay_for(document) {
+        let mut ranked = if self.has_compositor_transform_overlay_for(document) {
             self.visit_presentation_roots(forest, x, y, &mut |id| {
                 candidates.push(id);
                 false
             });
+            true
         } else {
             forest.visit_roots(x, y, &mut |id| {
                 candidates.push(id);
                 false
-            });
-        }
+            })
+        };
         // An open menu's surface is not in its trigger's branch of the
         // index: it hangs above the page, out of the trigger's clips.
         for id in self.hanging_surfaces_at(document, x, y) {
+            ranked = true;
             if !candidates.contains(&id) {
                 candidates.push(id);
             }
         }
         candidates.retain(|id| !self.motion_blocks_input(*id));
-        Some(forest)
+        ranked =
+            ranked || forest.viewport_hit_at(x, y) || self.select_menu_at(forest, document, x, y);
+        Some((forest, ranked))
     }
 
     /// Open triggered menus (Popover, ActionMenu, HoverCard) of `document`
@@ -587,7 +659,8 @@ impl UiWorld {
     ///
     /// Walks the same order as [`Self::hit_test_candidates`] but returns at the
     /// first hit, so pointer dispatch on every move does not collect and then
-    /// discard the full candidate list.
+    /// discard the full candidate list. Only where a box there paints out of
+    /// tree order are the candidates ranked.
     pub fn hit_test(&self, document: DocumentId, x: f32, y: f32) -> Option<StableNodeId> {
         self.hit_index
             .hit_test_queries
@@ -606,16 +679,23 @@ impl UiWorld {
         }
         let forest = self.hit_index.hit_test_index.get(&document)?;
         let mut found = None;
-        if self.has_compositor_transform_overlay_for(document) {
-            self.visit_presentation_roots(forest, x, y, &mut |id| {
-                found = Some(id);
-                true
-            });
+        let misplaced = if self.has_compositor_transform_overlay_for(document) {
+            // That walk does not look for misplaced boxes.
+            !forest.raised.is_empty() || {
+                self.visit_presentation_roots(forest, x, y, &mut |id| {
+                    found = Some(id);
+                    true
+                });
+                false
+            }
         } else {
             forest.visit_roots(x, y, &mut |id| {
                 found = Some(id);
                 true
-            });
+            })
+        };
+        if misplaced {
+            return self.topmost_candidate(document, x, y);
         }
         found
     }
@@ -671,6 +751,7 @@ impl UiWorld {
         let index = self.hit_index.hit_test_index.get(&document)?;
         let mut hit_key: Option<HitPaintKey> = None;
         let mut candidate_key = HitPaintKey::default();
+        let mut facts = PaintFactsMemo::default();
         let mut best: Option<(StableNodeId, HitPaintKey)> = None;
         for &id in &self.scroll.containers {
             if self.document_of(id) != Some(document) || !self.is_mounted(id) {
@@ -693,11 +774,11 @@ impl UiWorld {
             {
                 continue;
             }
-            self.hit_paint_key(index, id, x, y, &mut candidate_key);
+            self.hit_paint_key(index, id, Some((x, y)), &mut facts, &mut candidate_key);
             if let Some(hit_id) = hit {
                 let floor = hit_key.get_or_insert_with(|| {
                     let mut key = HitPaintKey::default();
-                    self.hit_paint_key(index, hit_id, x, y, &mut key);
+                    self.hit_paint_key(index, hit_id, Some((x, y)), &mut facts, &mut key);
                     key
                 });
                 if candidate_key <= *floor {
@@ -727,18 +808,16 @@ impl UiWorld {
             candidates,
             best,
             current,
+            facts,
         } = &mut *scratch;
-        let forest = self.collect_hit_candidates(document, x, y, candidates)?;
-        if !forest.viewport_hit_at(x, y)
-            && !self.select_menu_at(forest, document, x, y)
-            && !self.has_compositor_transform_overlay_for(document)
-            && self.hanging_surfaces_at(document, x, y).next().is_none()
-        {
+        let (forest, ranked) = self.collect_hit_candidates(document, x, y, candidates)?;
+        if !ranked {
             return candidates.first().copied();
         }
+        facts.clear();
         let mut top = None;
         for &id in candidates.iter() {
-            self.hit_paint_key(forest, id, x, y, current);
+            self.hit_paint_key(forest, id, Some((x, y)), facts, current);
             if top.is_none() || *current > *best {
                 std::mem::swap(best, current);
                 top = Some(id);

@@ -98,6 +98,74 @@ fn commit_button(
     world.rebuild_hit_test(document(1));
 }
 
+/// A box with a `z-index` under a parent that opens no stacking context is
+/// hit over the parent's later sibling while it slides too, where it is shown.
+#[test]
+fn a_sliding_raised_box_is_hit_over_its_parents_later_sibling() {
+    const ROOT: u64 = 1;
+    const PARENT: u64 = 2;
+    const RAISED: u64 = 3;
+    const LATER: u64 = 4;
+    let mut world = UiWorld::new();
+    let mut queue = MutationQueue::new();
+    for (id, parent, size) in [
+        (ROOT, None, 200.0),
+        (PARENT, Some(ROOT), 200.0),
+        (RAISED, Some(PARENT), 40.0),
+        (LATER, Some(ROOT), 200.0),
+    ] {
+        queue.create(
+            node(id),
+            document(1),
+            NodeKind::Element { tag: "div".into() },
+        );
+        if let Some(parent) = parent {
+            queue.insert(node(parent), node(id), None);
+        }
+        queue.write_layout(node(id), box_at(0.0, 0.0, size, size));
+        queue.set_interaction(
+            node(id),
+            InteractionState {
+                pointer_events: true,
+                focusable: false,
+            },
+        );
+    }
+    let target = PaintTransform {
+        e: 80.0,
+        ..PaintTransform::default()
+    };
+    let mut style = style_with_transform(target);
+    Arc::make_mut(&mut style.layout).z_index = Some(5);
+    queue.set_style(node(RAISED), style);
+    queue.start_animation(transform_overlay(
+        1,
+        node(RAISED),
+        PaintTransform::default(),
+        target,
+    ));
+    world.commit(queue).unwrap();
+    world
+        .resolve_styles(&world.document_order(document(1)))
+        .unwrap();
+    world.advance_animations(Duration::ZERO);
+    world.rebuild_hit_test(document(1));
+    world.advance_animations(Duration::from_millis(50));
+
+    for (x, hit) in [(10.0, LATER), (60.0, RAISED), (100.0, LATER)] {
+        assert_eq!(
+            world.hit_test(document(1), x, 10.0),
+            Some(node(hit)),
+            "at {x}, halfway from 0 to 80"
+        );
+        assert_eq!(
+            world.hit_test_candidates(document(1), x, 10.0).first(),
+            Some(&node(hit)),
+            "the candidates at {x}"
+        );
+    }
+}
+
 #[test]
 fn hit_test_follows_presentation_translate_not_logical_target() {
     let mut world = UiWorld::new();

@@ -109,9 +109,11 @@ impl UiWorld {
                 }
             }
         }
-        // A box that turns fixed hangs from the viewport, and one whose
-        // stacking moved takes another place among its siblings: both are
-        // structural, for the subtree patch.
+        // A box that turns fixed hangs from the viewport, one whose stacking
+        // moved takes another place among its siblings, and one that opens
+        // or ends a stacking context holds or frees the levels of its
+        // children ([`HitIndex::raised`]): all are structural, for the
+        // subtree patch.
         if fresh.escaped
             || fresh.persp != [0.0, 0.0]
             || fresh.local_children != held.local_children
@@ -119,6 +121,7 @@ impl UiWorld {
             || fresh.scroll != held.scroll
             || !Arc::ptr_eq(&fresh.source_children, &held.source_children)
             || fresh.z_index != held.z_index
+            || fresh.stacking != held.stacking
             || self
                 .layout_style(id)
                 .is_none_or(|style| style.position == PositionSpec::Fixed)
