@@ -257,7 +257,6 @@ impl UiWorld {
             bool,
         )> = Vec::new();
         let mut deferred = Vec::new();
-        let mut memo = AncestorMemo::default();
         let visuals = self.nodes.has_widget_visuals();
         let plain_layout = !self.has_layout_length_overlays()
             && self.overlays_a11y.overlay_host_nodes.is_empty()
@@ -703,7 +702,7 @@ impl UiWorld {
                     self_clips,
                     child_clips,
                     path_clips,
-                    z_index: self.stacking_z_index_memo(id, &mut memo),
+                    z_index: self.own_z_index(id),
                     order: position,
                     hittable,
                     menu,

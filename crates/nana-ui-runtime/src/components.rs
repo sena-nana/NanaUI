@@ -5020,6 +5020,20 @@ pub struct ExtractedLayout {
     pub sticky_boxes: crate::StickyBoxes,
 }
 
+/// Whether a box with `layout` and its own `z_index` (as
+/// [`ExtractedNode::z_index`] carries it) is a paint stacking context: what
+/// it holds sorts inside it, and it sorts as one among the boxes of the
+/// context around it. Scene paint order and Runtime hit order both ask this,
+/// so the pointer goes where the paint is.
+///
+/// `isolation` and any style `z-index` open one
+/// ([`nana_ui_core::LayoutStyle::creates_paint_stacking_context`]), and so
+/// does a `z-index` the Runtime gives (an open menu's content, a reorder
+/// preview).
+pub fn forms_stacking_context(layout: &nana_ui_core::LayoutStyle, z_index: i32) -> bool {
+    layout.creates_paint_stacking_context() || z_index != 0
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct ExtractedNode {
     /// Canonical geometry facts exported at extraction time in the node's own
@@ -5086,6 +5100,8 @@ pub struct ExtractedNode {
     /// again has to reach the same answer, and `white-space` plus "is this a
     /// multiline editor" is not something the scene can see.
     pub text_preserve_lines: bool,
+    /// The node's own `z-index` (0 for `auto`): its level in the stacking
+    /// context it sits in, never an ancestor's. See [`forms_stacking_context`].
     pub z_index: i32,
     pub focused: bool,
     /// Whether the node is a text editor: its text is shaped as one and

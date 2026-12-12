@@ -606,8 +606,8 @@ pub mod scene_contract {
         ExtractedNode, ExtractedTextSpan, MenuItemMark, MenuSurfaceKind, NumberSteppers,
         OverlayHostState, PointerCaptureChange, RichEditorMarks, ScrollbarBar, ScrollbarBars,
         TriggeredMenuOverlay, VisualParent, decode_virtual_menu_item, decode_virtual_tree_item,
-        decode_virtual_tree_toggle, menu_row_index, menu_row_slots, virtual_listbox_id,
-        virtual_menu_item_id, virtual_tree_item_id, virtual_tree_toggle_id,
+        decode_virtual_tree_toggle, forms_stacking_context, menu_row_index, menu_row_slots,
+        virtual_listbox_id, virtual_menu_item_id, virtual_tree_item_id, virtual_tree_toggle_id,
     };
     pub use crate::framework::{EditableHooks, TypeBehavior};
     pub use crate::layout_engine::parts::{

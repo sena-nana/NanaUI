@@ -964,7 +964,11 @@ For an out-of-flow box with `aspect-ratio`, the height is derived from the width
 
 These rules are the same in every context (CSS Sizing 4 §5.1). The ratio converts between the box `box-sizing` names: `border-box; padding: 6px; width: 120px; max-width: 60px; aspect-ratio: 1.5` gives a 60×40 border box, and `content-box; padding: 6px; width: 120px` gives a 120×80 content box and a 132×92 border box. The derived height is then constrained by the box's own `min-height` / `max-height`: the example plus `min-height: 50px` gives 60×50. The auto height of a flow container also reads this height (#393, gate A in `world/tests/layout_foundations.rs`, css-parity `T-S23`).
 
-**Stacking context subset.** Scene sorts by `(z_index, document_order)`. It treats an isolated group as one layer. These groups are: a group whose `opacity` is between 0 and 1, `isolation: isolate`, and a `position` other than static with a written `z-index`.
+**Stacking context subset.** Scene sorts by `(z_index, document_order)`. It treats an isolated group as one layer. These groups are: a group whose `opacity` is between 0 and 1, `isolation: isolate`, and a box with a written `z-index`.
+
+In CSS, `z-index` applies to positioned boxes and to flex and grid items whether or not they are positioned (Flexbox §9.3, Grid §9). NanaUI has no block layout: every box whose parent is not inline is a flex, grid, layers or free item, so a `z-index` always applies and always opens a stacking context. The one difference from CSS: under an inline parent, CSS ignores a static box's `z-index`, and NanaUI still applies it.
+
+Each box's `z_index` is its own level in the stacking context it sits in, 0 when unset, never inherited from an ancestor. An ancestor's `z-index` only orders the whole group against siblings outside it, never what is inside: in a floating pane at `z-index: 11`, the body without a `z-index` is on level 0 and the resize handle at `z-index: 1` paints above it, and takes the pointer there. A level the Runtime gives (an open menu's content, a live reorder preview) likewise counts for that node only, and likewise opens a group. Paint order and hit order ask the same question (`scene_contract::forms_stacking_context`); the gate is `scene_contracts/stacking_context_order.rs`.
 
 A high-z child does not paint above a sibling outside the group that comes later.
 

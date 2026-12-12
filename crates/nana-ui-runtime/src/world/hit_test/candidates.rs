@@ -212,19 +212,22 @@ impl UiWorld {
                 }
             }
         }
-        let mut inherited_z = 0;
+        let mut level = 0;
         for &(id, overlay_surface, z_override) in steps.iter().rev() {
             let path_len = dom_len(id);
             if overlay_surface {
-                inherited_z = z_override
+                level = z_override
                     .unwrap_or(crate::popover::MENU_OVERLAY_Z_INDEX)
-                    .max(inherited_z);
-                key.groups.push((inherited_z, path_len));
+                    .max(level);
+                key.groups.push((level, path_len));
                 continue;
             }
             let node = self.record(id);
             let style = self.hit_motion_layout(id);
-            inherited_z = z_override.unwrap_or_else(|| style.z_index.unwrap_or(inherited_z));
+            // Its own level, as Scene keys it: an ancestor's `z-index` is
+            // already in the group above, not this node's.
+            let own_z = style.z_index.unwrap_or_else(|| self.own_z_index(id));
+            level = z_override.unwrap_or(own_z);
             let children = node
                 .hierarchy
                 .children
@@ -257,16 +260,16 @@ impl UiWorld {
                 .is_some_and(|w| w.is(crate::VisualRole::MODAL_FRAME));
             let group = modal_frame
                 || (children
-                    && (style.creates_paint_stacking_context()
+                    && (crate::scene_contract::forms_stacking_context(&style, own_z)
                         || (opacity > 0.0 && opacity < 1.0)
                         || scrollbar_chrome))
                 || filter_group
                 || !style.paint.mix_blend.is_normal();
             if group || id == target {
                 let z = if id == target && !group && menu_hit {
-                    inherited_z.max(crate::popover::MENU_OVERLAY_Z_INDEX)
+                    level.max(crate::popover::MENU_OVERLAY_Z_INDEX)
                 } else {
-                    inherited_z
+                    level
                 };
                 key.groups.push((z, path_len));
             }

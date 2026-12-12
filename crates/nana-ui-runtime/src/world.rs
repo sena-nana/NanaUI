@@ -519,7 +519,6 @@ struct PainterHit {
 #[derive(Default)]
 struct AncestorMemo {
     live: HashMap<StableNodeId, bool>,
-    stacking: HashMap<StableNodeId, i32>,
     inline_visible: HashMap<StableNodeId, bool>,
     /// Paint color filled this extract pass after a palette epoch change.
     color: HashMap<StableNodeId, [f32; 4]>,

@@ -73,7 +73,7 @@ title: Scene 提取
 
 - **祖先变换与滚动顺序（`compute_ancestor_state`，`scene.rs:2176`）**：`AffineTransform`（`:62`）包含 `2×3` 仿射分量与 `[f32; 2]` 射影行。`compute_ancestor_state` 自根向叶遍历祖先链（遇到 `PositionSpec::Fixed` 祖先时重置几何与裁剪链，但保留外层结构性不透明度），依次收集祖先的 `overflow` 裁剪区、模态框裁剪区与 `clip-path`；**最后才乘上容器自身的 `scroll_offset`**——因此滚动内容会被容器自身的 overflow 框正确裁剪，而容器裁剪框本身不会跟着内容滚走。
 - **共享裁剪链（`Arc<[ClipRegion]>`）**：每条 `ScenePrimitive` 的 `clips: Arc<[ClipRegion]>` 直接共享同一裁剪作用域下的 `Arc` 切片（`:1257`），避免为成百上千个同容器子图元重复克隆裁剪数组。
-- **全序键（`SceneOrderKey`，`scene.rs:1299`）**：由外到内每级层叠上下文（opacity 组、`isolation: isolate`、带 `z_index` 的定位节点）的 `(z_index, document_order)` 栈前缀 `stack` + `paint_layer` + `slot` + `node` 组成。它保证任何隔离组或带 `z-index` 的子树在绘制序列中严格连续，绝不被外部兄弟节点穿插打断。
+- **全序键（`SceneOrderKey`，`scene.rs:1299`）**：由外到内每级层叠上下文（opacity 组、`isolation: isolate`、带 `z_index` 的节点）的 `(z_index, document_order)` 栈前缀 `stack` + `paint_layer` + `slot` + `node` 组成。它保证任何隔离组或带 `z-index` 的子树在绘制序列中严格连续，绝不被外部兄弟节点穿插打断。
 
 ### 4. `apply_delta` 的三档增量失效规则
 

@@ -28,7 +28,10 @@ fn is_stacking_group(nodes: &SceneNodes, node: &KeptNode) -> bool {
         || is_opacity_group(nodes, node)
         || SceneTraits::has(node, SceneTraits::STACKING_BOUNDARY)
         || (has_extracted_child(nodes, node)
-            && (node.source_style.layout.creates_paint_stacking_context()
+            && (nana_ui_runtime::scene_contract::forms_stacking_context(
+                &node.source_style.layout,
+                node.z_index,
+            )
                 // Its bars paint over everything it holds: see
                 // `SCROLLBAR_CHROME`. Whether they show right now does not
                 // matter, so revealing them never re-sorts the subtree.

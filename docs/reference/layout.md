@@ -958,7 +958,11 @@ Select、Dropdown、SearchDropdown 的菜单不是布局盒子，是字段的组
 
 这几条所有 context 都一样（CSS Sizing 4 §5.1）。比例在 `box-sizing` 指定的盒子之间换算：`border-box; padding: 6px; width: 120px; max-width: 60px; aspect-ratio: 1.5` 的边框盒是 60×40，`content-box; padding: 6px; width: 120px` 的内容盒是 120×80、边框盒 132×92。换算出的高度再受盒子自己的 `min-height` / `max-height` 约束：上例加 `min-height: 50px` 得 60×50。流内容器的 auto 高度读的也是这个高度（#393，门禁 `world/tests/layout_foundations.rs` 的 A，css-parity `T-S23`）。
 
-**层叠上下文子集。** Scene 按 `(z_index, document_order)` 排序。它把隔离组当成一层。这些组是：`opacity` 介于 0 和 1 的组、`isolation: isolate`，以及 `position` 非 static 且写了 `z-index`。
+**层叠上下文子集。** Scene 按 `(z_index, document_order)` 排序。它把隔离组当成一层。这些组是：`opacity` 介于 0 和 1 的组、`isolation: isolate`，以及写了 `z-index` 的盒子。
+
+CSS 里 `z-index` 作用于定位盒子，也作用于不论是否定位的 flex 和 grid 子项（Flexbox §9.3、Grid §9）。NanaUI 没有块布局：父级不是行内的盒子都是 flex、grid、layers 或 free 子项，所以 `z-index` 总是生效，也总是开一个层叠上下文。父级是行内时 CSS 会忽略静态盒子的 `z-index`，NanaUI 照样生效，这是唯一的差别。
+
+每个盒子的 `z_index` 是它自己在所在层叠上下文里的层级，没写就是 0，不从祖先继承。祖先的 `z-index` 只决定整组和组外兄弟的先后，不改组内的顺序：`z-index: 11` 的浮窗里，没写 `z-index` 的正文在 0 层，`z-index: 1` 的缩放手柄画在正文之上，指针也落在手柄上。Runtime 另给的层级（打开的菜单内容、拖动中的重排预览）同样只算那个节点自己的，并同样开组。绘制序和命中序用同一个判断（`scene_contract::forms_stacking_context`），门禁 `scene_contracts/stacking_context_order.rs`。
 
 高 z 的子项不会画到组外、后出现的兄弟之上。
 

@@ -217,10 +217,17 @@ fn a_live_drag_moves_rows_only_on_the_presentation_layer() {
         .expect("reorder list layout");
     assert_eq!((layout.insert, layout.dragged), (None, None));
 
-    // The carried row and what it holds stack over the other rows, under an
-    // open menu.
-    assert_eq!(rows.z_index(rows.rows[0]), REORDER_PREVIEW_Z_INDEX);
-    assert_eq!(rows.z_index(rows.inner[0]), REORDER_PREVIEW_Z_INDEX);
+    // The carried row stacks over the other rows, under an open menu. It
+    // opens a stacking context at that level, so what it holds goes with it
+    // while keeping its own level inside it (the scene contract
+    // `reorder_preview_stacking` checks the paint).
+    let carried = &rows.context.world().extract_nodes(&[rows.rows[0]])[0];
+    assert_eq!(carried.z_index, REORDER_PREVIEW_Z_INDEX);
+    assert!(crate::scene_contract::forms_stacking_context(
+        &carried.source_style.layout,
+        carried.z_index
+    ));
+    assert_eq!(rows.z_index(rows.inner[0]), 0);
     assert_eq!(rows.z_index(rows.rows[1]), 0);
     const { assert!(REORDER_PREVIEW_Z_INDEX < crate::MENU_OVERLAY_Z_INDEX) };
 }

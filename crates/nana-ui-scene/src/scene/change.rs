@@ -631,7 +631,10 @@ mod read {
             (
                 paint.filter.filter(|filter| !filter.is_identity()),
                 paint.mix_blend,
-                self.style().creates_paint_stacking_context(),
+                nana_ui_runtime::scene_contract::forms_stacking_context(
+                    self.style(),
+                    self.node.z_index,
+                ),
             )
         }
 

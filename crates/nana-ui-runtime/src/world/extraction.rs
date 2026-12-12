@@ -3,7 +3,21 @@
 use super::*;
 
 impl UiWorld {
-    pub(super) fn stacking_z_index_memo(&self, id: StableNodeId, memo: &mut AncestorMemo) -> i32 {
+    /// The node's own `z-index`: its level among the boxes of the stacking
+    /// context it sits in, 0 for `auto`.
+    ///
+    /// It is never an ancestor's. An ancestor with a `z-index` opens a
+    /// stacking context ([`crate::scene_contract::forms_stacking_context`]); Scene and the hit
+    /// order place it, with everything it holds, by its own `z-index`, and
+    /// order what it holds inside it by theirs. Taking the ancestor's value
+    /// would put every `auto` box it holds above a sibling with a smaller
+    /// `z-index` (a floating pane at `z-index: 11` covering its own resize
+    /// handles at `z-index: 1`).
+    ///
+    /// Besides the style, the content of an open triggered menu sits at
+    /// [`crate::popover::MENU_OVERLAY_Z_INDEX`] and a live reorder preview at
+    /// its drag level.
+    pub(in crate::world) fn own_z_index(&self, id: StableNodeId) -> i32 {
         #[cfg(feature = "controls")]
         let previews = !self.motion.reorder_previews.is_empty();
         #[cfg(not(feature = "controls"))]
@@ -11,42 +25,17 @@ impl UiWorld {
         if self.invalidation.z_index_nodes == 0 && !previews {
             return 0;
         }
-        memo.chain.clear();
-        let mut current = Some(id);
-        let mut z_index = 0;
-        while let Some(node) = current {
-            if let Some(&known) = memo.stacking.get(&node) {
-                z_index = known;
-                break;
-            }
-            if !self.nodes.contains(node) {
-                break;
-            };
-            let z = self
-                .nodes
-                .get(node)
-                .and_then(|record| record.style.layout.z_index)
-                .or_else(|| {
-                    self.parent_triggered_overlay(node)
-                        .map(|_| crate::popover::MENU_OVERLAY_Z_INDEX)
-                });
-            #[cfg(feature = "controls")]
-            let z = z.or_else(|| self.reorder_preview_z_index(node));
-            if let Some(z) = z {
-                z_index = z;
-                memo.stacking.insert(node, z);
-                break;
-            }
-            memo.chain.push(node);
-            current = self
-                .nodes
-                .get(node)
-                .and_then(|record| record.hierarchy.parent);
-        }
-        for node in memo.chain.drain(..) {
-            memo.stacking.insert(node, z_index);
-        }
-        z_index
+        let z = self
+            .nodes
+            .get(id)
+            .and_then(|record| record.style.layout.z_index)
+            .or_else(|| {
+                self.parent_triggered_overlay(id)
+                    .map(|_| crate::popover::MENU_OVERLAY_Z_INDEX)
+            });
+        #[cfg(feature = "controls")]
+        let z = z.or_else(|| self.reorder_preview_z_index(id));
+        z.unwrap_or(0)
     }
 }
 
@@ -349,7 +338,7 @@ impl UiWorld {
             local_layout,
             layout_frame,
             scroll_offset: self.rich_editor_scroll_offset(id).unwrap_or(scroll_offset),
-            z_index: self.stacking_z_index_memo(id, memo),
+            z_index: self.own_z_index(id),
             source_style,
             style,
             text,

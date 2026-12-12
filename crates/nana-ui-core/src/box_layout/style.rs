@@ -2325,9 +2325,16 @@ impl LayoutStyle {
     }
 
     /// Paint-order stacking context (not compositing). Opacity groups are
-    /// separate in Scene; this covers `isolation` and positioned + `z-index`.
+    /// separate in Scene; this covers `isolation` and any `z-index`.
+    ///
+    /// CSS lets `z-index` apply to positioned boxes and to flex and grid
+    /// items whatever their position (Flexbox §9.3, Grid §9). NanaUI has no
+    /// block layout: every box whose parent is not inline is a flex, grid,
+    /// layers or free item, so a `z-index` always applies and always opens a
+    /// stacking context. What the box holds orders inside that context and
+    /// never takes the box's `z-index` as its own.
     pub fn creates_paint_stacking_context(&self) -> bool {
-        self.isolation || (self.z_index.is_some() && self.position.is_positioned())
+        self.isolation || self.z_index.is_some()
     }
 
     /// 子项主轴 Length：Row→width，Column→height。

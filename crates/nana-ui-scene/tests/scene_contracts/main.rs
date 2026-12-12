@@ -28,6 +28,7 @@ mod scroll_edge_fade;
 mod select_popup_hit;
 #[cfg(feature = "controls")]
 mod sidebar_row_label_paints_once;
+mod stacking_context_order;
 mod sticky_scroll;
 mod turned_container;
 mod viewport_frames;
