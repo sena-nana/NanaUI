@@ -852,13 +852,19 @@ fn ensure_dock_close_button(
     existing: Option<(StableNodeId, CloseTarget)>,
     target_id: Arc<str>,
 ) -> Result<(StableNodeId, CloseTarget), FrameworkError> {
+    // The framework's current word: a consumer may have replaced it since.
+    let label = Arc::clone(&context.world().framework_strings().dock_close);
     if let Some((btn_id, target_slot)) = existing {
         if let Ok(mut guard) = target_slot.0.lock() {
             *guard = target_id;
         }
+        let button = Entity::<IconButton>::from_stable_id(btn_id);
+        if context.read(button, |button| button.label != label)? {
+            context.update_component(button, |button, _| button.label = label)?;
+        }
         return Ok((btn_id, target_slot));
     }
-    let btn = context.create_detached_component(document, IconButton::tool(Icon::Close, "关闭"))?;
+    let btn = context.create_detached_component(document, IconButton::tool(Icon::Close, label))?;
     let target_slot = Arc::new(Mutex::new(target_id));
     let observer_slot = Arc::clone(&target_slot);
     let dock_entity = Entity::<Dock>::from_stable_id(root_id);
@@ -1747,6 +1753,7 @@ mod tests {
     };
     use super::super::*;
     use crate::tabs::Tabs;
+    use crate::view_components::IconButton;
     use crate::{
         AppContext, DocumentId, Entity, InteractionState, LayoutBox, MAX_SPLIT_DEPTH,
         MutationQueue, NodeKind, StableNodeId, Text,
@@ -3323,6 +3330,23 @@ mod tests {
             .find(|(id, _)| id.as_ref() == "diff")
             .expect("active diff tab close button")
             .1;
+
+        let label_of = |context: &AppContext, id| {
+            context
+                .read(Entity::<IconButton>::from_stable_id(id), |button| {
+                    button.label.to_string()
+                })
+                .unwrap()
+        };
+        assert_eq!(label_of(&context, diff_close), "关闭");
+        context
+            .set_framework_strings(nana_ui_core::FrameworkStrings::en_us())
+            .unwrap();
+        let renamed = context.dock_close_buttons(dock);
+        assert!(renamed.iter().any(|(_, id)| *id == diff_close));
+        for (_, id) in renamed {
+            assert_eq!(label_of(&context, id), "Close");
+        }
 
         assert!(context.activate_node(diff_close).unwrap());
         assert!(!context.read(dock, |dock| dock.is_visible("diff")).unwrap());

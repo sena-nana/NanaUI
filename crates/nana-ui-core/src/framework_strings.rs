@@ -258,6 +258,12 @@ framework_strings! {
         en: "Close file",
         ja: "ファイルを閉じる"
     };
+    /// The close button of a closable dock pane.
+    dock_close = "dock.close" => {
+        zh: "关闭",
+        en: "Close",
+        ja: "閉じる"
+    };
     size_field_label = "size_field.label" => {
         zh: "尺寸",
         en: "Size",
