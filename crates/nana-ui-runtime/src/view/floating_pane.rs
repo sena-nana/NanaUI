@@ -2155,12 +2155,21 @@ impl FloatingPane {
     /// Omit the default rectangular surface, border, shadow, resize-handle
     /// hover wash, and `overflow: hidden` clip so custom-painted silhouettes
     /// render unclipped.
+    ///
+    /// Without a [`Self::painter`] such a pane draws no surface of its own, so
+    /// points its children leave free reach whatever lies behind it.
     pub fn chromeless(mut self, chromeless: bool) -> Self {
         self.chromeless = chromeless;
         self
     }
 
     /// Attach a custom [`NodePainter`] to the pane's outer shell.
+    ///
+    /// A pane that draws a surface stops the pointer there, its empty content
+    /// area included. On a [`Self::chromeless`] pane the painter decides where
+    /// that surface is: [`Painter::hit_painted_outline`] (or
+    /// [`Painter::hit_test`]) lets the parts of the rectangle it leaves
+    /// unpainted through.
     pub fn painter(mut self, painter: impl Into<NodePainter>) -> Self {
         self.painter = Some(painter.into());
         self
@@ -2498,6 +2507,14 @@ impl IntoView for FloatingPane {
                     l.paint.elevation = Some(ElevationRole::Overlay);
                 })
         };
+        // A drawn surface stops the pointer wherever no child takes it, also
+        // when the pane hangs from a pass-through (`pointer-events: none`)
+        // layer. A pane that draws nothing lets those points through.
+        if !chromeless || self.painter.is_some() {
+            shell = shell.hittable().with_layout(|l| {
+                l.pointer_events = Some(PointerEventsSpec::Auto);
+            });
+        }
         if let Some(painter) = self.painter {
             shell.node_style_mut().painter = Some(painter);
         }
@@ -2763,6 +2780,125 @@ mod tests {
             cx.pointer_target(document, 260.0, 110.0),
             Some(north_handle)
         );
+    }
+
+    /// Fills the pane below its 28px header band and leaves the band empty.
+    struct BodyOutlinePainter;
+
+    impl Painter for BodyOutlinePainter {
+        fn paint(&self, cx: &mut PaintContext<'_>) {
+            let mut body = cx.bounds();
+            body.y += 28.0;
+            body.height -= 28.0;
+            let mut path = PaintPath::new();
+            path.rect(body);
+            cx.fill_path(&path, PaintColor::Role(SemanticColorRole::Surface));
+        }
+
+        fn hit_painted_outline(&self) -> bool {
+            true
+        }
+
+        fn paint_key(&self) -> u64 {
+            1
+        }
+    }
+
+    #[test]
+    fn a_pane_stops_the_pointer_where_it_draws_a_surface() {
+        use crate::HeadlessInput;
+        use nana_ui_input::{
+            InputModifiers, InputPayload, PointerId, PointerInput, PointerPhase, WheelInput,
+            WheelUnit,
+        };
+
+        // Empty content below a short text, and the header band's middle gap.
+        let blank = (260.0, 240.0);
+        let gap = (280.0, 90.0);
+        let hits = |configure: fn(FloatingPane) -> FloatingPane| {
+            let document = DocumentId::new(1).unwrap();
+            let mut cx = AppContext::new();
+            let rect = signal(FloatingPaneRect::new(100.0, 80.0, 320.0, 240.0));
+            let stage_ref = node_ref();
+            let view = cx
+                .mount_view_root(document, move || {
+                    let stage = widget(Stack::fill_column(0.0).hittable()).node_ref(stage_ref);
+                    let tab = widget(Stack::row(0.0).with_layout(|l| {
+                        l.width = Some(LengthSpec::Px(90.0));
+                        l.height = Some(LengthSpec::Px(28.0));
+                    }));
+                    let trailing = widget(Stack::row(0.0).with_layout(|l| {
+                        l.width = Some(LengthSpec::Px(32.0));
+                        l.height = Some(LengthSpec::Px(24.0));
+                    }));
+                    let pane = configure(
+                        floating_pane(rect, text("Body"))
+                            .viewport((800.0, 600.0))
+                            .header_parts(tab, trailing),
+                    );
+                    let layer = widget(Stack::column(0.0).with_layout(|l| {
+                        l.set_absolute_fill();
+                        l.pointer_events = Some(PointerEventsSpec::None);
+                    }))
+                    .children(pane);
+                    widget(Stack::fill_column(0.0))
+                        .children((stage, layer))
+                        .into_any()
+                })
+                .unwrap();
+            cx.flush_reactive().unwrap();
+            cx.layout_document(document, LayoutViewport::new(800.0, 600.0))
+                .unwrap();
+            cx.rebuild_hit_test(document);
+
+            let stage = stage_ref.get_untracked().unwrap();
+            let layer = cx.world().node(view.roots()[0]).unwrap().children[1];
+            let shell = cx.world().node(layer).unwrap().children[0];
+            let mut input = HeadlessInput::bind(&mut cx, document);
+            // Whether the pane, not the stage behind it, gets a wheel turn
+            // and a press there.
+            let mut stops = |(x, y): (f32, f32)| {
+                let mut hit = |payload| {
+                    let hit = input.route(&mut cx, payload).unwrap().pointer_hit;
+                    assert!(hit == Some(stage) || hit == Some(shell), "hit={hit:?}");
+                    hit == Some(shell)
+                };
+                let wheeled = hit(InputPayload::Wheel(WheelInput {
+                    pointer_id: PointerId(1),
+                    x,
+                    y,
+                    delta_x: 0.0,
+                    delta_y: -1.0,
+                    unit: WheelUnit::Lines,
+                    modifiers: InputModifiers::default(),
+                }));
+                let pressed = hit(InputPayload::Pointer(PointerInput::mouse(
+                    PointerPhase::Down,
+                    x,
+                    y,
+                )));
+                hit(InputPayload::Pointer(PointerInput::mouse(
+                    PointerPhase::Up,
+                    x,
+                    y,
+                )));
+                assert_eq!(wheeled, pressed);
+                pressed
+            };
+            (stops(blank), stops(gap))
+        };
+
+        // The default rectangular surface covers the whole pane.
+        assert_eq!(hits(|pane| pane), (true, true));
+        // A painted silhouette covers what it paints; its cutout passes through.
+        assert_eq!(
+            hits(|pane| pane
+                .chromeless(true)
+                .painter(NodePainter::new(BodyOutlinePainter))),
+            (true, false)
+        );
+        // Nothing drawn, nothing stopped.
+        assert_eq!(hits(|pane| pane.chromeless(true)), (false, false));
     }
 
     #[test]
