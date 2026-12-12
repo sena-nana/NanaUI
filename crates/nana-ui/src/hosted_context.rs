@@ -1109,9 +1109,13 @@ impl HostedGpuShared {
         self.acquire(surface).map(Into::into)
     }
     pub(crate) fn present_frame(&self, frame: wgpu::SurfaceTexture) {
-        __framework::with_submission_lock(&self.gpu, || {
-            __framework::queue(&self.gpu).present(frame);
-        });
+        __framework::present_with_submission_lock(
+            &self.gpu,
+            __framework::PresentKind::Window,
+            || {
+                __framework::queue(&self.gpu).present(frame);
+            },
+        );
     }
 
     pub(crate) fn present_frame_with_damage(
@@ -1119,9 +1123,13 @@ impl HostedGpuShared {
         frame: wgpu::SurfaceTexture,
         dirty_rects: &[[u32; 4]],
     ) {
-        __framework::with_submission_lock(&self.gpu, || {
-            __framework::queue(&self.gpu).present_with_damage(frame, dirty_rects);
-        });
+        __framework::present_with_submission_lock(
+            &self.gpu,
+            __framework::PresentKind::Window,
+            || {
+                __framework::queue(&self.gpu).present_with_damage(frame, dirty_rects);
+            },
+        );
     }
 
     #[cfg(feature = "wgpu-interop")]

@@ -16,6 +16,12 @@ use crate::{SurfacePresentMode, WindowsNativeVisual};
 
 const RECONFIGURE_WAIT_BUDGET: Duration = Duration::from_millis(50);
 
+/// How long a producer skips frames for want of a frame-latency signal before
+/// an acquire waits for it as any swapchain does. A frame acquired and then
+/// discarded consumes its signal and no present gives it back, so a surface
+/// that only ever skipped could stay frozen.
+const STARVED_LIMIT: Duration = Duration::from_secs(1);
+
 /// Result of [`WindowsNativeSurface::configure_with_status`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NativeSurfaceConfigureStatus {
@@ -35,6 +41,9 @@ pub enum NativeSurfaceError {
     NeedsReconfigure,
     /// Acquiring a backbuffer timed out for this frame.
     Timeout,
+    /// The compositor still holds every frame the swapchain may queue. Skip
+    /// this frame and try again later; nothing is wrong with the surface.
+    NoFrameRoom,
     /// The GPU reported out-of-memory while acquiring a backbuffer.
     OutOfMemory,
     /// The surface has not been configured yet.
@@ -227,6 +236,37 @@ struct NativeSurfaceBackend {
     surface: wgpu::Surface<'static>,
     capabilities: wgpu::SurfaceCapabilities,
     config: Option<wgpu::SurfaceConfiguration>,
+    /// Since when every acquire found no frame room.
+    starved_since: Option<Instant>,
+}
+
+impl NativeSurfaceBackend {
+    /// Whether the next frame may be acquired without waiting for the
+    /// compositor.
+    fn take_frame_room(&self) -> bool {
+        // SAFETY: the hal surface is only used for this call, while
+        // `self.surface` keeps it alive.
+        let Some(surface) = (unsafe { self.surface.as_hal::<wgpu::hal::api::Dx12>() }) else {
+            return true;
+        };
+        // A failed wait is the swapchain's problem; the acquire reports it.
+        surface
+            .reserve_frame_latency(Duration::ZERO)
+            .unwrap_or(true)
+    }
+}
+
+/// Whether to acquire now: with room, or after [`STARVED_LIMIT`] without any.
+fn may_acquire(room: bool, starved_since: &mut Option<Instant>, now: Instant) -> bool {
+    if room {
+        *starved_since = None;
+        return true;
+    }
+    if now.duration_since(*starved_since.get_or_insert(now)) < STARVED_LIMIT {
+        return false;
+    }
+    *starved_since = None;
+    true
 }
 
 /// Thread-safe handle to a DirectComposition DXGI swapchain attached to a
@@ -334,6 +374,7 @@ impl WindowsNativeSurface {
                     surface,
                     capabilities,
                     config: None,
+                    starved_since: None,
                 },
                 true,
             )),
@@ -491,7 +532,10 @@ impl WindowsNativeSurface {
     /// for `(expected_width, expected_height, expected_format)`.
     ///
     /// Returns `Ok(None)` without blocking when the swapchain has not caught
-    /// up to a resize/format change yet.
+    /// up to a resize/format change yet, and
+    /// [`NativeSurfaceError::NoFrameRoom`] without blocking while the
+    /// compositor holds every frame the swapchain may queue: a producer with
+    /// other consumers must not run at this surface's refresh.
     pub fn acquire_frame(
         &self,
         expected_width: u32,
@@ -540,6 +584,11 @@ impl WindowsNativeSurface {
             return Ok(None);
         }
         let configured_size = [config.width, config.height];
+        let room = state.backend.take_frame_room();
+        if !may_acquire(room, &mut state.backend.starved_since, Instant::now()) {
+            nana_diagnostics::metric!(nana_diagnostics::framework::gpu::NATIVE_PRESENT_SKIPPED);
+            return Err(NativeSurfaceError::NoFrameRoom);
+        }
         let surface_texture = match state.backend.surface.get_current_texture() {
             wgpu::CurrentSurfaceTexture::Success(frame) => frame,
             wgpu::CurrentSurfaceTexture::Suboptimal(frame) => {
@@ -613,14 +662,18 @@ impl WindowsNativeSurface {
             .state
             .lock()
             .unwrap_or_else(|e| e.into_inner());
-        __framework::with_submission_lock(&self.gpu, || {
-            let queue = __framework::queue(&self.gpu);
-            if let Some(rect) = valid_damage {
-                queue.present_with_damage(surface_texture, &[rect]);
-            } else {
-                queue.present(surface_texture);
-            }
-        });
+        __framework::present_with_submission_lock(
+            &self.gpu,
+            __framework::PresentKind::Native,
+            || {
+                let queue = __framework::queue(&self.gpu);
+                if let Some(rect) = valid_damage {
+                    queue.present_with_damage(surface_texture, &[rect]);
+                } else {
+                    queue.present(surface_texture);
+                }
+            },
+        );
         state
             .presented_buffers
             .mark_presented(configure_generation, buffer_index);
@@ -651,6 +704,20 @@ fn clamp_damage_rect(rect: [u32; 4], size: [u32; 2]) -> Option<[u32; 4]> {
 #[cfg(test)]
 mod tests {
     use super::{FlightRelease, clamp_damage_rect};
+
+    #[test]
+    fn a_surface_without_frame_room_skips_until_the_starved_limit() {
+        use super::{STARVED_LIMIT, may_acquire};
+        let start = std::time::Instant::now();
+        let mut since = None;
+        assert!(may_acquire(true, &mut since, start));
+        assert!(!may_acquire(false, &mut since, start));
+        assert!(!may_acquire(false, &mut since, start + STARVED_LIMIT / 2));
+        // Room in between starts the count again.
+        assert!(may_acquire(true, &mut since, start + STARVED_LIMIT / 2));
+        assert!(!may_acquire(false, &mut since, start + STARVED_LIMIT));
+        assert!(may_acquire(false, &mut since, start + STARVED_LIMIT * 2));
+    }
 
     #[test]
     fn damage_rect_clamping_handles_bounds_and_empty_rects() {

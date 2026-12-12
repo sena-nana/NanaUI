@@ -606,6 +606,13 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
         stage_clock.mark(&stage::PRESENTATION_PRESENT_NS);
         self.note_native_live_resize_presented(id);
         crate::host_diagnostics::frame_presented(frame_started, submit, gpu_work);
+        if id == WindowId::PRIMARY {
+            crate::host_diagnostics::record_refresh_rate(
+                self.window_contexts
+                    .get(&id)
+                    .and_then(|host| host.refresh_rate_millihertz),
+            );
+        }
         if let Some(host) = self.window_contexts.get_mut(&id) {
             self.graphics.apply_pending_reconfigure(&mut host.surface);
         }

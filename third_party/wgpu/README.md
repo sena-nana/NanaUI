@@ -326,6 +326,17 @@ embedded host-texture viewport) to keep prior backbuffer contents via
 - **`wgpu-core`**: skips zero-init clearing (`init = !ast.preserved`) for
   preserved backbuffers so `LoadOp::Load` does not trigger a full-surface clear.
 
+### Asking a DX12 surface for frame room without waiting
+
+`Surface::get_current_texture` waits up to a second on DXGI's frame-latency
+signal, which stalls a producer that also feeds other outputs.
+
+- **`wgpu_hal::dx12::Surface::reserve_frame_latency(&self, Duration)`**
+  (additive, reached through `Surface::as_hal`): takes the signal within the
+  given time and remembers it, so the next acquire does not wait; `false` when
+  no frame may start yet. The acquire is unchanged for callers that never
+  reserve. Test: `fork_surface::dx12_frame_latency`.
+
 ### Vulkan `Device::buffer_from_raw` and raw-buffer memory counter fix
 
 Mirrors `vulkan::Device::texture_from_raw` and the DX12/Metal/GLES

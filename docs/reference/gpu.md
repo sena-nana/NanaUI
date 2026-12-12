@@ -237,6 +237,8 @@ python perf/stack_attribution.py --scope "upload::record" $S/dx12-text-mutate-1p
 - **生产者**（视频、模型、`CustomRenderNode` 背后的离屏工作、`FrameExchange` 的拷贝）使用 `begin_producer_frame`。它不占帧槽，所以生产者再忙也不会让窗口帧拿不到槽；预算满时 `begin_producer_frame` 阻塞到本通道最早的提交完成，`try_begin_producer_frame` 非阻塞 `poll` 一次后返回 `None`。`FrameContext::submit` 在取 `submission_order` 锁**之前**再按预算检查一次（并发录制的多个生产者也不会超额），所以等待永远不会挡住另一条通道的提交。`FrameExchange::copy_from` 已走生产者通道，预算满时返回 `CopyOutcome::PoolFull`。
 - **宿主帧**由帧槽定节奏。帧槽全被未提交的录制占住时，帧会无槽运行（`gpu.frame_slots_exhausted`）；这些帧仍受同一上限约束，提交前等待本通道最早的提交，而不是无限堆积。
 - 计数是保守的：一条提交只有在完成回调或一次等待证明它已完成后才离开，所以真实的队列深度不会超过统计值。`GpuPolicyStats` 报告 `producer_submission_waits`、`producer_submissions_peak` 与 `presentation_submission_waits`；指标 `gpu.submission_budget_waits` 计等待次数。
+- 提交与呈现在同一把提交顺序锁里进行，一次阻塞的 `Present` 会拖住所有提交。诊断把等锁与锁内操作分开记录：`gpu.submit.{presentation,producer}.{lock_wait,queue}`、`gpu.present.{window,native}` 及各自的 `.lock_wait`（`native` 是合成视觉上的 `WindowsNativeSurface`）。
+- `WindowsNativeSurface` 取帧不等合成器：交换链允许排队的帧都还没被取走时返回 `NativeSurfaceError::NoFrameRoom`，生产端跳过这一帧继续工作，`gpu.present.native.skipped` 计次数。连续 1 秒没有空位时，取帧退回普通的等待，避免取到又丢弃的帧耗尽信号后画面停住。
 - 默认值 2：一条在执行、一条已备好，足以让生产者保持忙碌，又不会让它在合成器前排出多帧工作。每帧工作很轻、需要更多并行的生产者可以调高；单帧很重的生产者应保持 1–2。
 
 **预算管不到的地方**（如实说明）：

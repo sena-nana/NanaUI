@@ -630,6 +630,10 @@ struct SwapChain {
     /// FIFO of currently acquired backbuffer indices awaiting present or
     /// discard (NanaUI fork).
     acquired_indices: VecDeque<usize>,
+    /// The frame-latency signal was already taken by
+    /// [`Surface::reserve_frame_latency`], so the next acquire does not wait
+    /// for another one (NanaUI fork).
+    latency_reserved: bool,
 }
 
 enum SurfaceTarget {
@@ -670,6 +674,35 @@ impl Surface {
     /// Handle is only valid while the swap chain is alive.
     pub unsafe fn waitable_handle(&self) -> Option<Foundation::HANDLE> {
         self.swap_chain.read().as_ref()?.waitable
+    }
+
+    /// Takes this swap chain's frame-latency signal, waiting at most
+    /// `timeout`, so that the next acquire returns without waiting. `false`
+    /// when the compositor still holds every frame the latency allows: the
+    /// caller may skip the frame instead of stalling its thread in
+    /// `acquire_texture` (NanaUI fork).
+    ///
+    /// `true` without a signal to take (unconfigured surface, or a device that
+    /// does not wait on the waitable object): the acquire reports what is
+    /// wrong, or does not wait.
+    pub fn reserve_frame_latency(
+        &self,
+        timeout: core::time::Duration,
+    ) -> Result<bool, crate::SurfaceError> {
+        if !matches!(
+            self.options.latency_waitable_object,
+            wgt::Dx12UseFrameLatencyWaitableObject::Wait
+        ) {
+            return Ok(true);
+        }
+        let mut swapchain = self.swap_chain.write();
+        let Some(sc) = swapchain.as_mut() else {
+            return Ok(true);
+        };
+        if !sc.latency_reserved {
+            sc.latency_reserved = unsafe { sc.wait(Some(timeout)) }?;
+        }
+        Ok(sc.latency_reserved)
     }
 }
 
@@ -1754,6 +1787,7 @@ impl crate::Surface for Surface {
             first_present_done: false,
             buffer_initialized: alloc::vec![false; swap_chain_buffer as usize],
             acquired_indices: VecDeque::new(),
+            latency_reserved: false,
         });
 
         Ok(())
@@ -1783,7 +1817,9 @@ impl crate::Surface for Surface {
             wgt::Dx12UseFrameLatencyWaitableObject::None
             | wgt::Dx12UseFrameLatencyWaitableObject::DontWait => {}
             wgt::Dx12UseFrameLatencyWaitableObject::Wait => {
-                unsafe { sc.wait(timeout) }?;
+                if !mem::take(&mut sc.latency_reserved) {
+                    unsafe { sc.wait(timeout) }?;
+                }
             }
         }
 

@@ -2,7 +2,7 @@
 //! diagnostics are off: one relaxed load per call site.
 
 use std::sync::OnceLock;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use nana_diagnostics::framework::{gpu, host};
@@ -49,6 +49,21 @@ pub(crate) fn record_adapter(info: &wgpu::AdapterInfo) {
             "gpu.vendor_device",
             format!("{:04x}:{:04x}", info.vendor, info.device),
         );
+    }
+}
+
+/// Record the refresh rate of the display the primary window is on, when it
+/// changed: whether a present waited for a refresh can only be read against it.
+pub(crate) fn record_refresh_rate(millihertz: Option<u32>) {
+    static RECORDED: AtomicU32 = AtomicU32::new(0);
+    let Some(rate) = millihertz else {
+        return;
+    };
+    if RECORDED.swap(rate, Ordering::Relaxed) == rate {
+        return;
+    }
+    if let Some(diagnostics) = nana_diagnostics::global() {
+        diagnostics.set_session_info("gpu.presentation.refresh_millihertz", rate.to_string());
     }
 }
 

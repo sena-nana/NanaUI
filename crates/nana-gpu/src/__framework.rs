@@ -81,6 +81,42 @@ pub fn with_submission_lock<R>(gpu: &GpuContext, f: impl FnOnce() -> R) -> R {
     f()
 }
 
+/// Which swapchain a present is timed as.
+#[derive(Clone, Copy)]
+pub enum PresentKind {
+    /// A window's own swapchain.
+    Window,
+    /// A native surface on a composition visual.
+    Native,
+}
+
+/// [`with_submission_lock`] for a present, timing the wait for the lock apart
+/// from the present itself: a present that blocks holds the lock meanwhile.
+pub fn present_with_submission_lock<R>(
+    gpu: &GpuContext,
+    kind: PresentKind,
+    f: impl FnOnce() -> R,
+) -> R {
+    use nana_diagnostics::framework::gpu as metrics;
+    let asked = std::time::Instant::now();
+    let (result, waited, presented) = with_submission_lock(gpu, || {
+        let locked = std::time::Instant::now();
+        let result = f();
+        (result, locked.duration_since(asked), locked.elapsed())
+    });
+    match kind {
+        PresentKind::Window => {
+            nana_diagnostics::metric!(metrics::WINDOW_PRESENT_LOCK_WAIT_NS, waited);
+            nana_diagnostics::metric!(metrics::WINDOW_PRESENT_NS, presented);
+        }
+        PresentKind::Native => {
+            nana_diagnostics::metric!(metrics::NATIVE_PRESENT_LOCK_WAIT_NS, waited);
+            nana_diagnostics::metric!(metrics::NATIVE_PRESENT_NS, presented);
+        }
+    }
+    result
+}
+
 /// Record a loss reported outside WGPU's callback (an embedder's own
 /// notification).
 pub fn mark_lost(gpu: &GpuContext, report: GpuDeviceLost) {

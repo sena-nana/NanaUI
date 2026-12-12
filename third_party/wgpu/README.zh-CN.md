@@ -128,6 +128,12 @@ NanaUI 在 Apple 平台上通过 `Device::create_shader_module_passthrough` 直�
 - **`wgpu-hal` DX12**：将 DXGI 交换链配置为 `DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL`，跨建链/`ResizeBuffers` 追踪每个后缓冲的初始化状态，并在符合 DXGI 规则时使用裁剪后的 `RECT` 调用 `Present1`。
 - **`wgpu-core`**：对 `preserved == true` 的后缓冲跳过初次全屏清零标记（`init = !ast.preserved`），避免 `LoadOp::Load` 触发隐式全屏清屏。
 
+### 不等待地询问 DX12 surface 有没有空位
+
+`Surface::get_current_texture` 最多等 DXGI 的帧延迟信号一秒，还要供给其他输出的生产端会被它拖住。
+
+- **`wgpu_hal::dx12::Surface::reserve_frame_latency(&self, Duration)`**（新增，经 `Surface::as_hal` 使用）：在给定时间内取走信号并记住，下一次取帧不再等待；还不能开始新帧时返回 `false`。从不预留的调用方取帧行为不变。测试：`fork_surface::dx12_frame_latency`。
+
 ### Vulkan `Device::buffer_from_raw` 与原始缓冲内存计数修复
 
 对齐 `vulkan::Device::texture_from_raw` 以及 DX12/Metal/GLES 的 `Device::buffer_from_raw`，使 Linux Vulkan 宿主可直接接管外部专用内存的 `vk::Buffer`（消除字节型共享槽如 NDI UYVA 导出中每帧多余的 GPU 内部拷贝）。

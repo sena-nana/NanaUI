@@ -368,6 +368,39 @@ pub mod gpu {
     /// oldest unfinished submission: the submission budget at work.
     pub static SUBMISSION_BUDGET_WAITS: Metric =
         Metric::counter(D, 67, "gpu.submission_budget_waits", "count");
+    // Who holds the shared queue and who waits for it. A blocked `Present` is
+    // made under the submission-order lock, so it stalls every other lane.
+    histogram!(
+        /// A presentation frame waiting for the submission-order lock: another
+        /// thread was submitting or presenting.
+        pub PRESENTATION_LOCK_WAIT_NS, D, 71, "gpu.submit.presentation.lock_wait", "ns");
+    histogram!(
+        /// `Queue::submit` alone for a presentation frame, inside the lock.
+        pub PRESENTATION_QUEUE_NS, D, 72, "gpu.submit.presentation.queue", "ns");
+    histogram!(
+        /// A producer frame waiting for the submission-order lock.
+        pub PRODUCER_LOCK_WAIT_NS, D, 73, "gpu.submit.producer.lock_wait", "ns");
+    histogram!(
+        /// `Queue::submit` alone for a producer frame, inside the lock.
+        pub PRODUCER_QUEUE_NS, D, 74, "gpu.submit.producer.queue", "ns");
+    histogram!(
+        /// A window swapchain present waiting for the submission-order lock.
+        pub WINDOW_PRESENT_LOCK_WAIT_NS, D, 75, "gpu.present.window.lock_wait", "ns");
+    histogram!(
+        /// A window swapchain's `Present` alone, inside the lock.
+        pub WINDOW_PRESENT_NS, D, 76, "gpu.present.window", "ns");
+    histogram!(
+        /// A native (composition visual) swapchain present waiting for the
+        /// submission-order lock.
+        pub NATIVE_PRESENT_LOCK_WAIT_NS, D, 77, "gpu.present.native.lock_wait", "ns");
+    histogram!(
+        /// A native (composition visual) swapchain's `Present` alone, inside the
+        /// lock.
+        pub NATIVE_PRESENT_NS, D, 78, "gpu.present.native", "ns");
+    /// Native surface frames skipped because the compositor had not yet
+    /// released one: the producer went on instead of waiting.
+    pub static NATIVE_PRESENT_SKIPPED: Metric =
+        Metric::counter(D, 79, "gpu.present.native.skipped", "count");
     /// Frame binding observed a live exchange epoch gap and retained the last
     /// presented frame until its replacement was published.
     pub static FRAME_BINDING_REPLACEMENT_GAPS: Metric =
@@ -1225,6 +1258,15 @@ mod tests {
             &gpu::UPLOAD_RING_WAITS,
             &gpu::FRAME_SLOT_WAITS,
             &gpu::SUBMISSION_BUDGET_WAITS,
+            &gpu::PRESENTATION_LOCK_WAIT_NS,
+            &gpu::PRESENTATION_QUEUE_NS,
+            &gpu::PRODUCER_LOCK_WAIT_NS,
+            &gpu::PRODUCER_QUEUE_NS,
+            &gpu::WINDOW_PRESENT_LOCK_WAIT_NS,
+            &gpu::WINDOW_PRESENT_NS,
+            &gpu::NATIVE_PRESENT_LOCK_WAIT_NS,
+            &gpu::NATIVE_PRESENT_NS,
+            &gpu::NATIVE_PRESENT_SKIPPED,
             &gpu::FRAME_BINDING_REPLACEMENT_GAPS,
             &gpu::FRAME_BINDING_PLACEHOLDER_BINDS,
             &gpu::FRAME_BINDING_REPLACEMENTS,

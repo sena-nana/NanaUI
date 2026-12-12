@@ -4,6 +4,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
+use nana_diagnostics::framework::gpu as metrics;
+
 use crate::policy::TransientResourceKey;
 use crate::{DeviceGeneration, FrameSlotId, GpuContext};
 
@@ -233,6 +235,9 @@ impl FrameContext {
         // Turned into an in-flight entry by `submitted` below; an unwind
         // before that gives the room back.
         let reservation = Reservation(Some(policy.lane(self.lane)));
+        let lock_asked = Instant::now();
+        let lock_wait;
+        let queue_time;
         let index = {
             // Makes token order match actual queue order.
             let _order = self
@@ -241,6 +246,7 @@ impl FrameContext {
                 .submission_order
                 .lock()
                 .unwrap_or_else(|e| e.into_inner());
+            lock_wait = lock_asked.elapsed();
             // Writes queued outside a frame (or by a dropped one) are taken
             // in submission order: taken earlier, by a submitter that queues
             // later, they would land after a frame recorded against them.
@@ -254,12 +260,14 @@ impl FrameContext {
                 self.take_uploads(),
             );
             let upload_chunk = uploads.as_ref().map(|uploads| uploads.chunk);
+            let queue_started = Instant::now();
             let index = self.gpu.inner.queue.submit(
                 uploads
                     .map(|uploads| uploads.commands)
                     .into_iter()
                     .chain([commands]),
             );
+            queue_time = queue_started.elapsed();
             if let Some(chunk) = upload_chunk {
                 self.gpu.inner.upload_ring.submitted(chunk, index.clone());
             }
@@ -333,6 +341,16 @@ impl FrameContext {
             (index, submission)
         };
         let cpu_duration = started.elapsed();
+        match self.lane {
+            FrameLane::Presentation => {
+                nana_diagnostics::metric!(metrics::PRESENTATION_LOCK_WAIT_NS, lock_wait);
+                nana_diagnostics::metric!(metrics::PRESENTATION_QUEUE_NS, queue_time);
+            }
+            FrameLane::Producer => {
+                nana_diagnostics::metric!(metrics::PRODUCER_LOCK_WAIT_NS, lock_wait);
+                nana_diagnostics::metric!(metrics::PRODUCER_QUEUE_NS, queue_time);
+            }
+        }
         self.on_discard.clear();
         for (owner, key) in self.retained.drain(..) {
             owner.settle(key, self.id);
