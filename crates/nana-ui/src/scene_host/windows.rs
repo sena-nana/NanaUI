@@ -1,10 +1,9 @@
 //! Scene host windows coordination.
 
 use super::*;
-use crate::winit_input::{
-    FrameMoveStep, PRIMARY_MOUSE_BUTTON, PointerDescriptor, frame_move_step, held_mouse_button,
-    system_appearance_from_winit,
-};
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+use crate::winit_input::{FrameMoveStep, PRIMARY_MOUSE_BUTTON, frame_move_step, held_mouse_button};
+use crate::winit_input::{PointerDescriptor, system_appearance_from_winit};
 use nana_diagnostics::{framework::window as diagnostics_window, metric};
 
 pub(super) fn effective_window_hidden(

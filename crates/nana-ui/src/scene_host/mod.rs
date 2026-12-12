@@ -298,6 +298,7 @@ struct WindowManager<Program: RuntimeProgram> {
     startup: startup::HostStartup,
     input_generations: HashMap<WindowId, u64>,
     clipboard: nana_ui_platform::SharedClipboardHost,
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
     cursor_cache: nana_window::cursor::PlatformCursorCache,
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     winit_custom_cursors: HashMap<(u64, u32), winit::cursor::CustomCursor>,

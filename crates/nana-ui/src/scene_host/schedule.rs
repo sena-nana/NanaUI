@@ -301,8 +301,8 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
 
     pub(super) fn about_to_wait(&mut self, event_loop: &dyn ActiveEventLoop) {
         if !self.turn_dirty && !self.about_to_wait_has_external_work(event_loop) {
-            let os_changed = self.sync_system_settings(event_loop)
-                | self.sync_display_topology(event_loop);
+            let os_changed =
+                self.sync_system_settings(event_loop) | self.sync_display_topology(event_loop);
             if !os_changed {
                 return;
             }
@@ -749,11 +749,7 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
         self.window_frame_demand_with_present(id, self.can_present(id))
     }
 
-    fn window_frame_demand_with_present(
-        &mut self,
-        id: WindowId,
-        can_present: bool,
-    ) -> FrameDemand {
+    fn window_frame_demand_with_present(&mut self, id: WindowId, can_present: bool) -> FrameDemand {
         let program = self.program.frame_demand(id);
         // A sliced layout left subtrees out of view to place: each frame's
         // flush continues it, so frames keep coming until it is done.

@@ -2474,13 +2474,18 @@ mod tests {
         let src = source(&gpu, 4, 1, wgpu::TextureUsages::COPY_SRC);
         assert_eq!(exchange.copy_from(&src, 1), CopyOutcome::Submitted);
         let before_full = exchange.stats().pool_full;
+        // The check polls the device once, and a software adapter may have
+        // finished the copy by then: a write is refused exactly while the
+        // copy is still unfinished.
+        let refused = exchange
+            .try_begin_write(4, 4, GpuTextureFormat::RGBA8_UNORM)
+            .err();
+        let unfinished = gpu.policy().producer_submissions_in_flight() > 0;
+        assert_eq!(refused, unfinished.then_some(WriteAcquireError::PoolFull));
         assert_eq!(
-            exchange
-                .try_begin_write(4, 4, GpuTextureFormat::RGBA8_UNORM)
-                .err(),
-            Some(WriteAcquireError::PoolFull)
+            exchange.stats().pool_full,
+            before_full + u64::from(unfinished)
         );
-        assert_eq!(exchange.stats().pool_full, before_full + 1);
 
         wait(&gpu);
         let slot = exchange

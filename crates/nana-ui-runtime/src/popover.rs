@@ -2086,12 +2086,7 @@ pub fn resolve_corner_surface(
     vertical: PopoverPlacement,
     gap: f32,
 ) -> LayoutBox {
-    let anchor = LayoutBox {
-        x: point.0,
-        y: point.1,
-        width: 0.0,
-        height: 0.0,
-    };
+    let anchor = LayoutBox::point(point.0, point.1);
     let along = |placement| {
         resolve_anchored_surface(
             anchor,

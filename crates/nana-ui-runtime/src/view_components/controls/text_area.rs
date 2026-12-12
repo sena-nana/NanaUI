@@ -64,8 +64,9 @@ impl CodeEditing {
             }
             "go" => Self::new("//", "\t"),
             "wgsl" => Self::wgsl(),
-            "rs" | "c" | "cpp" | "cc" | "cxx" | "h" | "hpp" | "java" | "kt" | "kts" | "swift"
-            | "cs" | "dart" | "zig" | "proto" | _ => Self::new("//", "    "),
+            // Rust, C/C++, Java, Kotlin, Swift, C#, Dart, Zig, protobuf and
+            // whatever is not listed.
+            _ => Self::new("//", "    "),
         }
     }
 }

@@ -2230,12 +2230,7 @@ impl AppContext {
         use nana_ui_core::{PopoverAlignment, PopoverPlacement};
         let (anchor, side, alignment, overflow) = match config.placement {
             TooltipPlacement::FollowCursor => (
-                crate::LayoutBox {
-                    x: cursor.0,
-                    y: cursor.1,
-                    width: 0.0,
-                    height: 0.0,
-                },
+                crate::LayoutBox::point(cursor.0, cursor.1),
                 PopoverPlacement::Top,
                 PopoverAlignment::Start,
                 AnchorOverflow::Shift,

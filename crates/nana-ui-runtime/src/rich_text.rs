@@ -821,10 +821,8 @@ impl UiWorld {
             id,
             blocks,
             LayoutBox {
-                x: 0.0,
-                y: 0.0,
                 width,
-                height: 0.0,
+                ..LayoutBox::default()
             },
         );
         let lines: Vec<(&MarkdownBlockGeometry, &GraphemeGeometry)> = geometry
@@ -3032,12 +3030,14 @@ pub(crate) fn text_rect_at(origin: LayoutBox, rect: nana_text::TextRect) -> Layo
     }
 }
 
+#[cfg(test)]
 pub(crate) fn layout_markdown(blocks: &[MarkdownBlock], bounds: LayoutBox) -> MarkdownGeometry {
     layout_markdown_measured(blocks, bounds, None, 0)
 }
 
 /// `measure_key` names the fonts and shaping behind `measure`: diagrams
 /// cache their layout under it.
+#[cfg(test)]
 pub(crate) fn layout_markdown_measured(
     blocks: &[MarkdownBlock],
     bounds: LayoutBox,

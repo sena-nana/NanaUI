@@ -535,7 +535,11 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
         let _ = self.sync_display_topology_inner(event_loop, true);
     }
 
-    fn sync_display_topology_inner(&mut self, event_loop: &dyn ActiveEventLoop, force: bool) -> bool {
+    fn sync_display_topology_inner(
+        &mut self,
+        event_loop: &dyn ActiveEventLoop,
+        force: bool,
+    ) -> bool {
         let native_notified = nana_window::take_display_topology_change();
         let has_native_observer = nana_window::has_native_display_topology_observer();
         if !force

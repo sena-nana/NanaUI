@@ -345,7 +345,9 @@ mod tests {
         unsafe { SendMessageW(window.0, WM_ENTERSIZEMOVE, 0, 0) };
         assert!(hook.is_active());
         assert!(!hook.is_resizing());
-        unsafe { SendMessageW(window.0, 0x0005 /* WM_SIZE */, 0, 0) };
+        unsafe {
+            SendMessageW(window.0, 0x0005 /* WM_SIZE */, 0, 0)
+        };
         assert!(hook.is_resizing());
         let entered = count.load(Ordering::Relaxed);
         pump(window.0);

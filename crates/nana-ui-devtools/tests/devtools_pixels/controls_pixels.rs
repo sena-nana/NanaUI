@@ -138,7 +138,7 @@ fn search_input_paints_single_outer_border_focused_and_unfocused() {
 }
 
 #[test]
-fn textarea_line_numbers_renders_sm_gutter_gap() {
+fn textarea_line_numbers_renders_xl_gutter_gap() {
     if !offscreen::pixels_available() {
         return;
     }
@@ -190,9 +190,9 @@ fn textarea_line_numbers_renders_sm_gutter_gap() {
     let label_right = label_x + label_bounds.width;
     let separation = geometry.text.bounds.x - label_right;
     assert!(
-        (separation - nana_ui_core::space::SM).abs() < 0.01,
-        "expected SpacingStep::Sm ({}) gutter gap, got {separation}",
-        nana_ui_core::space::SM
+        (separation - nana_ui_core::space::XL).abs() < 0.01,
+        "expected SpacingStep::Xl ({}) gutter gap, got {separation}",
+        nana_ui_core::space::XL
     );
 
     let stride = size.width as usize;

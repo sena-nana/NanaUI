@@ -196,8 +196,11 @@ pub(crate) fn fresh_context() -> GpuContext {
     let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
         label: Some("nana-ui test device"),
         // What the hosted context asks for too, when the adapter has it.
-        required_features: adapter.features()
-            & (wgpu::Features::DUAL_SOURCE_BLENDING | wgpu::Features::PIPELINE_CACHE),
+        // Without the precompiled stages a DX12 device compiles every family
+        // with FXC, and an isolated child test times out before it paints.
+        required_features: (adapter.features()
+            & (wgpu::Features::DUAL_SOURCE_BLENDING | wgpu::Features::PIPELINE_CACHE))
+            | __framework::precompiled_stage_features(&adapter),
         required_limits: wgpu::Limits::default(),
         memory_hints: wgpu::MemoryHints::MemoryUsage,
         trace: wgpu::Trace::Off,

@@ -1207,7 +1207,7 @@ mod raster_support {
         }
         let num_entries = u16::from_be_bytes([doc_list[0], doc_list[1]]) as usize;
         let records = doc_list.get(2..2usize.checked_add(num_entries.checked_mul(12)?)?)?;
-        for record in records.chunks_exact(12) {
+        for record in records.as_chunks::<12>().0 {
             let start_gid = u16::from_be_bytes([record[0], record[1]]);
             let end_gid = u16::from_be_bytes([record[2], record[3]]);
             if glyph_id >= start_gid && glyph_id <= end_gid {

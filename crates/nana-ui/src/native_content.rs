@@ -206,6 +206,7 @@ pub(crate) struct NativeContentMirror {
 )]
 impl NativeContentMirror {
     /// Resolves what this frame owes the compositor under unit scale.
+    #[cfg(test)]
     pub fn sync(
         &mut self,
         scene: &UiScene,

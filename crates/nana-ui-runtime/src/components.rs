@@ -3515,6 +3515,15 @@ impl ScrollMetrics {
 }
 
 impl LayoutBox {
+    /// An empty box at `(x, y)`: a point to anchor to.
+    pub(crate) fn point(x: f32, y: f32) -> Self {
+        Self {
+            x,
+            y,
+            ..Self::default()
+        }
+    }
+
     /// The x of the right edge.
     pub fn right(self) -> f32 {
         self.x + self.width

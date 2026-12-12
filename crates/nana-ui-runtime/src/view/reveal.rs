@@ -111,20 +111,14 @@ mod tests {
         let doc = DocumentId::new(1).unwrap();
         let root_ref = node_ref();
         let target_ref = node_ref();
-        cx.mount_view_root(doc, {
-            let root_ref = root_ref.clone();
-            let target_ref = target_ref.clone();
-            move || {
-                let reveal = RevealState::new();
-                let trail = reveal_within(
-                    reveal,
-                    row().children(text("act")).node_ref(target_ref.clone()),
-                    || false,
-                );
-                reveal
-                    .listen(row().children(trail))
-                    .node_ref(root_ref.clone())
-            }
+        cx.mount_view_root(doc, move || {
+            let reveal = RevealState::new();
+            let trail = reveal_within(
+                reveal,
+                row().children(text("act")).node_ref(target_ref),
+                || false,
+            );
+            reveal.listen(row().children(trail)).node_ref(root_ref)
         })
         .unwrap();
 

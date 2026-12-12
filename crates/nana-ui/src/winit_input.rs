@@ -8,9 +8,11 @@ use std::borrow::Cow;
 use std::io;
 use std::time::Duration;
 
+#[cfg(any(test, target_os = "macos", target_os = "windows"))]
+pub(crate) use nana_ui_input::held_mouse_button;
 pub(crate) use nana_ui_input::{
     DragTransferTracker, PRIMARY_MOUSE_BUTTON, PenFramePatch, PointerDescriptor, PointerState,
-    ScreenSpace, held_mouse_button, shift_wheel_axes,
+    ScreenSpace, shift_wheel_axes,
 };
 #[cfg(test)]
 pub(crate) use nana_ui_input::{mouse_button_mask, screen_position};

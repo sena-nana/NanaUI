@@ -867,6 +867,9 @@ mod tests {
         );
     }
 
+    /// Needs a real directory in the `:`-separated `XDG_DATA_DIRS`, which a
+    /// Windows drive letter cannot be in.
+    #[cfg(not(windows))]
     #[test]
     fn linux_fhs_data_comes_from_the_xdg_data_dir_that_holds_the_manifest() {
         static SEQ: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);

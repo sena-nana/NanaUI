@@ -891,11 +891,11 @@ mod tests {
                     );
                 }
 
-                if iter % 3 == 0 {
+                if iter.is_multiple_of(3) {
                     std::thread::sleep(Duration::from_micros(150));
                 }
 
-                if iter % 7 == 0 {
+                if iter.is_multiple_of(7) {
                     // Explicit discard/drop path (never marks presented, flags reconfigure).
                     drop(frame);
                 } else {
@@ -908,9 +908,7 @@ mod tests {
                     state
                         .presented_buffers
                         .mark_presented(frame.generation, frame.buffer_index);
-                    frame
-                        .lease
-                        .disarm(&mut state, &prod_coord.frame_released);
+                    frame.lease.disarm(&mut state, &prod_coord.frame_released);
                 }
             }
         });

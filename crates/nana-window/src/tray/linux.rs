@@ -229,7 +229,7 @@ fn convert_menu_entries(entries: &[crate::MenuEntry], next_id: &mut i32) -> Vec<
     out
 }
 
-fn find_item<'a>(items: &'a [DbusMenuItem], target_id: i32) -> Option<&'a DbusMenuItem> {
+fn find_item(items: &[DbusMenuItem], target_id: i32) -> Option<&DbusMenuItem> {
     for item in items {
         if item.id == target_id {
             return Some(item);

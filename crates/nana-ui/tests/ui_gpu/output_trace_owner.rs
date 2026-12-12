@@ -9,9 +9,19 @@ fn context() -> GpuContext {
     let adapter =
         pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))
             .expect("actual GPU adapter required");
-    let (device, queue) =
-        pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default()))
-            .expect("actual GPU required");
+    // What the hosted device asks for on DX12, to load the precompiled stages:
+    // without it every family compiles with FXC, which outlasts the child
+    // test's deadline.
+    let required_features = if adapter.get_info().backend == wgpu::Backend::Dx12 {
+        adapter.features() & wgpu::Features::PASSTHROUGH_SHADERS
+    } else {
+        wgpu::Features::empty()
+    };
+    let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+        required_features,
+        ..Default::default()
+    }))
+    .expect("actual GPU required");
     GpuContext::from_wgpu(adapter, device, queue)
 }
 

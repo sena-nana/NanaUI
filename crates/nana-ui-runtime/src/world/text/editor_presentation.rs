@@ -2105,10 +2105,8 @@ pub(in crate::world) fn anchored_overlay_panel(
     // 行就是锚点：零宽，行高即锚点高。走全框架共用的锚定定位。
     crate::popover::resolve_anchored_surface(
         LayoutBox {
-            x: anchor.x,
-            y: anchor.line_top,
-            width: 0.0,
             height: anchor.line_height,
+            ..LayoutBox::point(anchor.x, anchor.line_top)
         },
         width,
         height,

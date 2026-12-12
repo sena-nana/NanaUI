@@ -29,7 +29,7 @@ use std::time::Duration;
 use crate::LayoutBox;
 
 /// Room kept between a docked card and anything it must leave clear.
-pub const DOCK_CLEARANCE: f32 = 8.0;
+pub const DOCK_CLEARANCE: f32 = nana_ui_core::space::MD;
 
 /// A corner of a [`CornerDock`]'s area.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

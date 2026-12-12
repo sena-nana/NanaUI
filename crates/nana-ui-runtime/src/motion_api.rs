@@ -132,7 +132,7 @@ impl<'a> NodeMotion<'a> {
             from,
             to,
             duration: nana_ui_core::motion::OVERLAY_FADE,
-            easing: Easing::EaseOutCubic,
+            easing: STANDARD_EASING,
             delay: Duration::ZERO,
             fill_mode: AnimationFillMode::Backwards,
             started: false,
@@ -698,7 +698,8 @@ impl Drop for SharedElementBuilder<'_> {
     }
 }
 
-/// The default theme's settling curve, until a fold names its own.
+/// The default theme's settling curve, until a fold or clip morph names its
+/// own.
 const STANDARD_EASING: Easing =
     nana_ui_core::MotionTokens::DEFAULT.easing(nana_ui_core::EasingRole::Standard);
 

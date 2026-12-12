@@ -189,8 +189,12 @@ impl WindowSessionBuilder {
             )?
         };
         let skip_taskbar_report = windows::descriptor_skip_taskbar(window.as_ref(), &self.settings);
-        let (monitor, refresh_rate_millihertz) =
-            display::resolve_window_monitor(window.as_ref(), (None, None), &self.geometry, displays);
+        let (monitor, refresh_rate_millihertz) = display::resolve_window_monitor(
+            window.as_ref(),
+            (None, None),
+            &self.geometry,
+            displays,
+        );
         let pending_fullscreen = self.settings.fullscreen;
         let control_visible = self.settings.visible;
         let reported_hidden = !control_visible || window.is_minimized() == Some(true);
@@ -608,8 +612,7 @@ pub(super) fn complete_startup<Program: RuntimeProgram>(
     let geometry = window_geometry(window.as_ref(), settings.system_caption);
     let reduced_motion = nana_window::SystemSettings::reduced_motion().unwrap_or(false);
     let high_contrast = nana_window::SystemSettings::high_contrast().unwrap_or(false);
-    let reduced_transparency =
-        nana_window::SystemSettings::reduced_transparency().unwrap_or(false);
+    let reduced_transparency = nana_window::SystemSettings::reduced_transparency().unwrap_or(false);
     {
         let wake = Arc::clone(&host_work);
         nana_window::SystemSettings::observe(move || wake.wake());
@@ -802,6 +805,7 @@ pub(super) fn complete_startup<Program: RuntimeProgram>(
         startup: host_startup,
         input_generations: HashMap::from([(WindowId::PRIMARY, 1)]),
         clipboard: host_services::process_clipboard(),
+        #[cfg(any(target_os = "macos", target_os = "windows"))]
         cursor_cache: nana_window::cursor::PlatformCursorCache::default(),
         #[cfg(not(any(target_os = "macos", target_os = "windows")))]
         winit_custom_cursors: HashMap::new(),
@@ -1406,7 +1410,7 @@ pub(super) fn window_geometry_with_reference_scale(
     }
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 pub(super) fn geometry_maximized(window: &dyn winit::window::Window) -> bool {
     geometry_maximized_with_covers(window, covers_display(window))
 }
@@ -1418,11 +1422,6 @@ fn geometry_maximized_with_covers(window: &dyn winit::window::Window, covers: bo
     } else {
         nana_window::native_window_maximized(window).unwrap_or(false)
     }
-}
-
-#[cfg(not(target_os = "macos"))]
-pub(super) fn geometry_maximized(window: &dyn winit::window::Window) -> bool {
-    geometry_maximized_with_covers(window, covers_display(window))
 }
 
 #[cfg(not(target_os = "macos"))]

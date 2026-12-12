@@ -800,7 +800,11 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
 
     /// Report a pen that left the window or its sensing range, which the
     /// backend does not deliver (see [`nana_window::PenInput`]).
-    pub(super) fn deliver_pen_leave(&mut self, event_loop: &dyn ActiveEventLoop, id: WindowId) -> bool {
+    pub(super) fn deliver_pen_leave(
+        &mut self,
+        event_loop: &dyn ActiveEventLoop,
+        id: WindowId,
+    ) -> bool {
         if !self
             .window_contexts
             .get(&id)

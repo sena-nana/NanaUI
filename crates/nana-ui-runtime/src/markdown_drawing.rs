@@ -289,10 +289,6 @@ pub(crate) fn block_drawing(block: &MarkdownBlock) -> Option<MarkdownDrawing> {
     }
 }
 
-pub(crate) fn document(blocks: &[MarkdownBlock], bounds: LayoutBox) -> MarkdownDrawing {
-    document_with_options(blocks, bounds, false)
-}
-
 pub(crate) fn document_with_options(
     blocks: &[MarkdownBlock],
     bounds: LayoutBox,

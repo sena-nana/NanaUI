@@ -305,19 +305,19 @@ static WL_EMPTY_TYPES: SyncInterfaces<4> = SyncInterfaces([
 ]);
 
 static WL_REGISTRY_REQUESTS: SyncMessages<1> = SyncMessages([wayland_sys::common::wl_message {
-    name: b"bind\0".as_ptr().cast(),
+    name: c"bind".as_ptr(),
     signature: WL_REGISTRY_BIND_SIG.as_ptr().cast(),
     types: WL_EMPTY_TYPES.0.as_ptr(),
 }]);
 
 static WL_REGISTRY_EVENTS: SyncMessages<2> = SyncMessages([
     wayland_sys::common::wl_message {
-        name: b"global\0".as_ptr().cast(),
+        name: c"global".as_ptr(),
         signature: WL_REGISTRY_GLOBAL_SIG.as_ptr().cast(),
         types: WL_EMPTY_TYPES.0.as_ptr(),
     },
     wayland_sys::common::wl_message {
-        name: b"global_remove\0".as_ptr().cast(),
+        name: c"global_remove".as_ptr(),
         signature: WL_REGISTRY_GLOBAL_REMOVE_SIG.as_ptr().cast(),
         types: WL_EMPTY_TYPES.0.as_ptr(),
     },
@@ -335,12 +335,12 @@ static WL_REGISTRY_INTERFACE: wayland_sys::common::wl_interface =
 
 static WL_REGION_REQUESTS: SyncMessages<2> = SyncMessages([
     wayland_sys::common::wl_message {
-        name: b"destroy\0".as_ptr().cast(),
+        name: c"destroy".as_ptr(),
         signature: WL_REGION_DESTROY_SIG.as_ptr().cast(),
         types: WL_EMPTY_TYPES.0.as_ptr(),
     },
     wayland_sys::common::wl_message {
-        name: b"add\0".as_ptr().cast(),
+        name: c"add".as_ptr(),
         signature: WL_REGION_ADD_SIG.as_ptr().cast(),
         types: WL_EMPTY_TYPES.0.as_ptr(),
     },
@@ -360,12 +360,12 @@ static WL_COMPOSITOR_TYPES: SyncInterfaces<2> =
 
 static WL_COMPOSITOR_REQUESTS: SyncMessages<2> = SyncMessages([
     wayland_sys::common::wl_message {
-        name: b"create_surface\0".as_ptr().cast(),
+        name: c"create_surface".as_ptr(),
         signature: WL_COMPOSITOR_CREATE_SURFACE_SIG.as_ptr().cast(),
         types: WL_EMPTY_TYPES.0.as_ptr(),
     },
     wayland_sys::common::wl_message {
-        name: b"create_region\0".as_ptr().cast(),
+        name: c"create_region".as_ptr(),
         signature: WL_COMPOSITOR_CREATE_REGION_SIG.as_ptr().cast(),
         types: WL_COMPOSITOR_TYPES.0.as_ptr().wrapping_add(1),
     },

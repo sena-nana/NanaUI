@@ -212,15 +212,15 @@ fn listen_for_setting_changes() {
             };
             let encoded = encode_cache(Some(flag));
             match key.as_str() {
-                KEY_REDUCED_MOTION => {
-                    if REDUCED_MOTION_CACHE.swap(encoded, Ordering::AcqRel) != encoded {
-                        super::mark_and_wake(SystemSetting::ReducedMotion);
-                    }
+                KEY_REDUCED_MOTION
+                    if REDUCED_MOTION_CACHE.swap(encoded, Ordering::AcqRel) != encoded =>
+                {
+                    super::mark_and_wake(SystemSetting::ReducedMotion);
                 }
-                KEY_HIGH_CONTRAST => {
-                    if HIGH_CONTRAST_CACHE.swap(encoded, Ordering::AcqRel) != encoded {
-                        super::mark_and_wake(SystemSetting::HighContrast);
-                    }
+                KEY_HIGH_CONTRAST
+                    if HIGH_CONTRAST_CACHE.swap(encoded, Ordering::AcqRel) != encoded =>
+                {
+                    super::mark_and_wake(SystemSetting::HighContrast);
                 }
                 _ => {}
             }

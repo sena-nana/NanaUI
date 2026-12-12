@@ -347,11 +347,7 @@ impl TreeView {
         Some(event)
     }
 
-    fn intrinsic_height_for(
-        &self,
-        row_count: usize,
-        metrics: nana_ui_core::ThemeMetrics,
-    ) -> f32 {
+    fn intrinsic_height_for(&self, row_count: usize, metrics: nana_ui_core::ThemeMetrics) -> f32 {
         let count = row_count.max(1) as f32;
         count * self.size.height_in(metrics) + (count - 1.0) * metrics.tree.row_gap
     }
@@ -587,7 +583,11 @@ impl WidgetVisual for TreeViewVisual {
         }
     }
 
-    fn introduced(&self, world: &mut crate::UiWorld, id: crate::StableNodeId) -> crate::VisualReplace {
+    fn introduced(
+        &self,
+        world: &mut crate::UiWorld,
+        id: crate::StableNodeId,
+    ) -> crate::VisualReplace {
         let _ = (world, id);
         crate::VisualReplace {
             accessibility: true,
@@ -818,9 +818,8 @@ pub(crate) fn tree_view_geometry(
     .into_iter()
     .map(|(_, row)| row)
     .collect();
-    let drop = drop.and_then(|intent| {
-        tree_drop_mark(bounds, rows, intent, size, palette, metrics, theme)
-    });
+    let drop =
+        drop.and_then(|intent| tree_drop_mark(bounds, rows, intent, size, palette, metrics, theme));
     TreeViewLayout {
         rows: geometry,
         drop,
@@ -1655,10 +1654,7 @@ impl AppContext {
                 let metrics_theme = self.world().node_theme(tree.stable_id()).metrics();
                 let row_height = size.height_in(metrics_theme);
                 let stride = (row_height + metrics_theme.tree.row_gap).max(1.0);
-                let offset_y = self
-                    .world()
-                    .scroll_offset(scroll_id)
-                    .map_or(0.0, |o| o.y);
+                let offset_y = self.world().scroll_offset(scroll_id).map_or(0.0, |o| o.y);
                 let min_y = scroll_metrics.map_or(0.0, |m| m.min_offset().y);
                 let scroll_top = offset_y - min_y;
                 let tree_box = self.world().component_layout_box(tree.stable_id());
@@ -2867,12 +2863,20 @@ mod tests {
         let scroll_id = order
             .iter()
             .copied()
-            .find(|&id| context.read(Entity::<ScrollView>::from_stable_id(id), |_| ()).is_ok())
+            .find(|&id| {
+                context
+                    .read(Entity::<ScrollView>::from_stable_id(id), |_| ())
+                    .is_ok()
+            })
             .expect("mounted scroll view");
         let tree_id = order
             .iter()
             .copied()
-            .find(|&id| context.read(Entity::<TreeView>::from_stable_id(id), |_| ()).is_ok())
+            .find(|&id| {
+                context
+                    .read(Entity::<TreeView>::from_stable_id(id), |_| ())
+                    .is_ok()
+            })
             .expect("mounted tree view");
         let scroll = Entity::<ScrollView>::from_stable_id(scroll_id);
         let tree = Entity::<TreeView>::from_stable_id(tree_id);
@@ -2908,8 +2912,8 @@ mod tests {
                 world: context.world(),
                 bounds,
                 content,
-                style: &style,
-                source_style: &source_style,
+                style,
+                source_style,
                 style_model,
                 theme,
                 chrome_radii: nana_ui_core::ChromeRadii::resolve(
@@ -2976,8 +2980,8 @@ mod tests {
                 world: context.world(),
                 bounds,
                 content,
-                style: &style,
-                source_style: &source_style,
+                style,
+                source_style,
                 style_model,
                 theme,
                 chrome_radii: nana_ui_core::ChromeRadii::resolve(
@@ -2997,7 +3001,10 @@ mod tests {
             "scrolling must update paint_window in O(1) without rebuilding rows"
         );
         let (start1, end1) = scrolled_window.expect("scrolled window");
-        assert!(start1 > 20, "expected scrolled window start > 20, got {start1}");
+        assert!(
+            start1 > 20,
+            "expected scrolled window start > 20, got {start1}"
+        );
         assert!(end1 > start1 && (end1 - start1) < 40);
         assert!(scrolled_texts > 0 && scrolled_texts < 40);
 

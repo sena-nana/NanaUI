@@ -9,7 +9,9 @@
 //!   host event loop's `about_to_wait` pass.
 
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+#[cfg(any(target_os = "windows", test))]
+use std::sync::atomic::AtomicUsize;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 static CHANGED: AtomicBool = AtomicBool::new(false);
 #[cfg(any(target_os = "windows", test))]

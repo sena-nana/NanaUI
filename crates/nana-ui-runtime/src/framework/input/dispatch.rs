@@ -518,8 +518,10 @@ impl AppContext {
                     if early == crate::framework::PressOutcome::Consumed {
                         return Ok(CONSUMED);
                     }
-                    if early == crate::framework::PressOutcome::Claimed {
-                    } else if *button == 0 && self.press_within_ancestors(&press)? {
+                    if early == crate::framework::PressOutcome::Claimed
+                        || (*button == 0 && self.press_within_ancestors(&press)?)
+                    {
+                        // The press is already taken.
                     } else if *button == 0
                         && let Some(handles) = self
                             .capabilities
