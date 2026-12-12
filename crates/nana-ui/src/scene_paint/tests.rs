@@ -5040,6 +5040,105 @@ fn a_blurred_shadow_snaps_as_its_box_does() {
     }
 }
 
+#[test]
+fn rounded_overflow_hidden_does_not_clip_own_outer_shadow() {
+    let (device, queue) = test_device();
+    let black = [0.0, 0.0, 0.0, 1.0];
+    let shadow = nana_ui_core::BoxShadowSpec {
+        offset_x: 0.0,
+        offset_y: 2.0,
+        blur_radius: 8.0,
+        spread_radius: 0.0,
+        color: [0.0, 1.0, 0.0, 1.0].into(),
+        inset: false,
+    };
+    let make_pill = |overflow: nana_ui_core::OverflowSpec| {
+        let layout = nana_ui_core::LayoutStyle {
+            overflow_x: overflow,
+            overflow_y: overflow,
+            border_radius: Some(12.0),
+            paint_colors: nana_ui_core::PaintColorSlots {
+                background: Some(nana_ui_core::PaintColor::srgb(black)),
+                ..Default::default()
+            }
+            .into(),
+            paint: nana_ui_core::PaintStyle {
+                box_shadows: vec![shadow.clone()],
+                ..Default::default()
+            }
+            .into(),
+            ..Default::default()
+        };
+        extracted_div(1, &[], 16.0, 20.0, 32.0, 24.0, layout, Some(black))
+    };
+
+    let render = |nodes: Vec<ExtractedNode>| {
+        let mut scene = UiScene::new();
+        scene.apply_delta(nodes, []);
+        let mut painter = SceneWgpuPainter::for_test(wgpu::TextureFormat::Rgba8Unorm);
+        paint_scene_rgba(
+            &device,
+            &queue,
+            &mut painter,
+            &scene,
+            [64.0, 64.0],
+            [64, 64],
+            1.0,
+        )
+    };
+
+    let visible_pixels = render(vec![make_pill(nana_ui_core::OverflowSpec::Visible)]);
+    let hidden_pixels = render(vec![make_pill(nana_ui_core::OverflowSpec::Hidden)]);
+    assert_eq!(
+        hidden_pixels, visible_pixels,
+        "overflow: hidden must not clip the pill's own outer shadow"
+    );
+    for (x, y) in [(12, 32), (32, 16), (32, 47)] {
+        let p = pixel(&hidden_pixels, 64, x, y);
+        assert!(
+            p[1] > 10,
+            "expected outer green shadow outside pill bounds at ({x}, {y}), got {p:?}"
+        );
+    }
+
+    // Adding an overflowing red child must still clip the child to the pill's
+    // rounded corners while preserving the outer shadow outside the bounding box.
+    let mut parent = make_pill(nana_ui_core::OverflowSpec::Hidden);
+    parent.children = Arc::new(vec![StableNodeId::new(2).unwrap()]);
+    let red = [1.0, 0.0, 0.0, 1.0];
+    let child_layout = nana_ui_core::LayoutStyle {
+        paint_colors: nana_ui_core::PaintColorSlots {
+            background: Some(nana_ui_core::PaintColor::srgb(red)),
+            ..Default::default()
+        }
+        .into(),
+        ..Default::default()
+    };
+    let mut child = extracted_div(2, &[], 12.0, 16.0, 40.0, 32.0, child_layout, Some(red));
+    child.parent = Some(StableNodeId::new(1).unwrap());
+    let with_child_pixels = render(vec![parent, child]);
+
+    // Inside pill center: red child shows through.
+    let center = pixel(&with_child_pixels, 64, 32, 32);
+    assert!(
+        center[0] > 240 && center[1] < 10,
+        "center should show red child, got {center:?}"
+    );
+    // Just inside bounding box corner (outside the r=12 rounded corner): child
+    // is clipped away, only outer shadow remains (no red).
+    let corner = pixel(&with_child_pixels, 64, 17, 21);
+    assert!(
+        corner[0] < 10 && corner[1] > 10,
+        "rounded corner outside pill should clip red child while keeping shadow, got {corner:?}"
+    );
+    // Outside bounding box: outer shadow still renders without red child leak.
+    let outside = pixel(&with_child_pixels, 64, 32, 47);
+    assert!(
+        outside[0] < 10 && outside[1] > 10,
+        "outside pill bounds should keep outer shadow without child leak, got {outside:?}"
+    );
+}
+
 fn hosted_preview_scene(device: &wgpu::Device) -> (UiScene, HostTextureRegistry) {
     let mut context = AppContext::new();
     let document = DocumentId::new(1).unwrap();

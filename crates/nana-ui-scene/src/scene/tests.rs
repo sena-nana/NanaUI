@@ -1695,12 +1695,25 @@ fn rounded_overflow_clips_children_to_its_corners() {
     );
 }
 
-/// The rounding cuts what a box contains, not the box's own fill and border:
-/// those already have its shape, and a second rounded cut would thin their
-/// anti-aliased corners.
+/// The node's own `overflow: hidden` clips its content and descendants, not
+/// its own surface `Quad` (so outer `box-shadow` / `elevation` and `outline`
+/// can extend past the border box), while inherited parent clips and own
+/// `clip-path` still clip the surface.
 #[test]
-fn rounded_overflow_leaves_the_boxs_own_surface_square_clipped() {
-    let mut frame = node(1, None, &[]);
+fn rounded_overflow_clips_content_without_clipping_own_surface() {
+    let mut parent = node(1, None, &[2]);
+    parent.layout = LayoutBox {
+        x: 0.0,
+        y: 0.0,
+        width: 100.0,
+        height: 80.0,
+    };
+    let parent_layout = Arc::make_mut(&mut parent.source_style.layout);
+    parent_layout.overflow_x = nana_ui_core::OverflowSpec::Hidden;
+    parent_layout.overflow_y = nana_ui_core::OverflowSpec::Hidden;
+    parent_layout.border_radius = Some(6.0);
+
+    let mut frame = node(2, Some(1), &[]);
     frame.layout = LayoutBox {
         x: 0.0,
         y: 0.0,
@@ -1713,20 +1726,61 @@ fn rounded_overflow_leaves_the_boxs_own_surface_square_clipped() {
     layout.border_radius = Some(8.0);
     style_mut(&mut frame).background = Some([1.0, 1.0, 1.0, 1.0]);
     frame.custom_render = Some(CustomRenderNode::new("test", "resource", 0));
+
     let mut scene = UiScene::new();
-    scene.apply_delta([frame], []);
-    let clips = |slot| {
+    scene.apply_delta([parent.clone(), frame.clone()], []);
+    let clips = |scene: &UiScene, slot| {
         scene
             .primitives()
-            .find(|primitive| primitive.id.slot == slot)
+            .find(|primitive| primitive.node == id(2) && primitive.id.slot == slot)
             .expect("primitive")
             .clips
             .iter()
             .map(|clip| clip.corner_radius())
             .collect::<Vec<_>>()
     };
-    assert_eq!(clips(0), vec![0.0], "own fill");
-    assert_eq!(clips(1), vec![8.0], "own content");
+    assert_eq!(
+        clips(&scene, 0),
+        vec![6.0],
+        "own surface keeps only inherited parent clip"
+    );
+    assert_eq!(
+        clips(&scene, 1),
+        vec![6.0, 8.0],
+        "own content keeps parent + own overflow clip"
+    );
+
+    // Without a parent clip, own surface has no overflow clip at all, while own
+    // `clip-path` still clips both surface and content.
+    frame.parent = None;
+    let mut no_parent_scene = UiScene::new();
+    no_parent_scene.apply_delta([frame.clone()], []);
+    assert!(
+        clips(&no_parent_scene, 0).is_empty(),
+        "own surface must not be clipped by its own overflow"
+    );
+    assert_eq!(clips(&no_parent_scene, 1), vec![8.0], "own content");
+
+    Arc::make_mut(&mut frame.source_style.layout)
+        .paint
+        .clip_path = Some(nana_ui_core::ClipPath::Inset(nana_ui_core::ClipInset {
+        top: nana_ui_core::LengthSpec::Px(2.0),
+        right: nana_ui_core::LengthSpec::Px(2.0),
+        bottom: nana_ui_core::LengthSpec::Px(2.0),
+        left: nana_ui_core::LengthSpec::Px(2.0),
+        round: Some(nana_ui_core::LengthSpec::Px(4.0)),
+    }));
+    no_parent_scene.apply_delta([frame], []);
+    assert_eq!(
+        clips(&no_parent_scene, 0),
+        vec![4.0],
+        "own surface still keeps own clip-path"
+    );
+    assert_eq!(
+        clips(&no_parent_scene, 1),
+        vec![8.0, 4.0],
+        "own content keeps own overflow + clip-path"
+    );
 }
 
 #[test]

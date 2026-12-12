@@ -102,19 +102,18 @@ impl UiScene {
             chain.extend(clip_path.clone());
             chain.into()
         };
-        // The overflow clip's rounding is for what the box contains. The box's
-        // own fill and border already have that shape, and cutting them with
-        // it again would fade their anti-aliased corners, so they keep the
-        // plain border-box rectangle. So does its host texture, which the
-        // painter rounds with the same radii.
-        let surface_clips: Arc<[ClipRegion]> = match &overflow {
-            Some(region) if region.corner_radius() > 0.0 => {
+        // The node's own overflow clip cuts its content, not its own surface:
+        // fill, border and host texture already stay inside the box's rounded
+        // shape, while outer shadows (`elevation` / `box-shadow`) and outlines
+        // must extend past the border box. Only inherited clips and the node's
+        // own `clip-path` clip its surface.
+        let surface_clips: Arc<[ClipRegion]> = match &clip_path {
+            Some(region) => {
                 let mut chain = parent_clips.to_vec();
-                chain.push(ClipRegion::axis_aligned(region.bounds, region.transform));
-                chain.extend(clip_path.clone());
+                chain.push(region.clone());
                 chain.into()
             }
-            _ => Arc::clone(&clips),
+            None => Arc::clone(&parent_clips),
         };
         let text_input_clips: Arc<[ClipRegion]> =
             if let Some(clip) = node.widget_paint.as_deref().and_then(|w| w.content_clip) {
@@ -721,16 +720,7 @@ impl UiScene {
         if let Some(built) = custom_paint {
             // The node's own overflow clip cuts its content, not its own
             // appearance: a painted shadow must survive `overflow: hidden`.
-            let paint_clips: Arc<[ClipRegion]> =
-                match clip_path_region(style, bounds, AffineTransform::IDENTITY) {
-                    Some(region) => {
-                        let mut chain = parent_clips.to_vec();
-                        chain.push(region);
-                        chain.into()
-                    }
-                    None => Arc::clone(&parent_clips),
-                };
-            self.emit_custom_paint(&node, &built, &paint_clips, opacity, node_order, changes);
+            self.emit_custom_paint(&node, &built, &surface_clips, opacity, node_order, changes);
         }
     }
 
