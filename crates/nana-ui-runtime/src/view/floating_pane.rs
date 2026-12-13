@@ -53,23 +53,26 @@ impl From<ResizeCorner> for WindowResizeEdge {
     }
 }
 
-/// Edge insets (in logical pixels) offsetting resize handles inward from the
-/// outer shell bounds.
+/// Where a floating pane's resize handles sit inside its shell, in logical
+/// pixels inward from the shell's bounds.
 ///
-/// Useful on non-rectangular chromeless panes (for example a pane whose main
-/// body starts below a raised top tab) so edge and corner handles align to the
-/// true body silhouette while transparent cutouts remain pass-through.
+/// Each edge strip has its own inset from its side, and each corner grip
+/// its own offset from its corner; an edge runs between the grips at its
+/// two ends. By default a corner sits where its two edges' insets meet, so
+/// the handles trace an inset rectangle. Placing corners apart lets the
+/// handles follow any chromeless silhouette (for example a body whose top
+/// edge starts below a raised tab while the tab's own corner stays a grip),
+/// with transparent cutouts left pass-through.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct ResizeHandleInsets {
     pub top: f32,
     pub right: f32,
     pub bottom: f32,
     pub left: f32,
-    /// Top inset of the west edge and the northwest corner where the left
-    /// wall rises above `top`, as on a tab raised from the body's top-left:
-    /// that corner then resizes at the tab's drawn top-left corner and the
-    /// west edge runs up the tab's wall. `None` uses `top`.
-    pub left_top: Option<f32>,
+    /// Each corner grip's `[horizontal, vertical]` offset from its own
+    /// corner of the shell (northwest, northeast, southwest, southeast);
+    /// `None` puts it where the two adjoining edges' insets meet.
+    pub corners: [Option<[f32; 2]>; 4],
 }
 
 impl ResizeHandleInsets {
@@ -78,7 +81,7 @@ impl ResizeHandleInsets {
         right: 0.0,
         bottom: 0.0,
         left: 0.0,
-        left_top: None,
+        corners: [None; 4],
     };
 
     pub fn new(top: f32, right: f32, bottom: f32, left: f32) -> Self {
@@ -87,19 +90,43 @@ impl ResizeHandleInsets {
             right: clamp_inset(right),
             bottom: clamp_inset(bottom),
             left: clamp_inset(left),
-            left_top: None,
+            corners: [None; 4],
         }
     }
 
-    /// Starts the west edge and the northwest corner `top` from the shell's
-    /// top instead of [`Self::top`] (see [`Self::left_top`]).
-    pub fn with_left_top(mut self, top: f32) -> Self {
-        self.left_top = Some(clamp_inset(top));
+    /// Places the grip of `corner` (a diagonal [`WindowResizeEdge`]) at
+    /// `horizontal`, `vertical` inward from that corner of the shell. The two
+    /// edges meeting there then start at that grip. Other edges are ignored.
+    pub fn with_corner(mut self, corner: WindowResizeEdge, horizontal: f32, vertical: f32) -> Self {
+        if let Some(slot) = corner_slot(corner) {
+            self.corners[slot] = Some([clamp_inset(horizontal), clamp_inset(vertical)]);
+        }
         self
     }
 
-    fn west_top(&self) -> f32 {
-        self.left_top.unwrap_or(self.top)
+    /// The `[horizontal, vertical]` offset of `corner`'s grip from its
+    /// corner of the shell.
+    pub fn corner(&self, corner: WindowResizeEdge) -> [f32; 2] {
+        let fallback = match corner {
+            WindowResizeEdge::NorthWest => [self.left, self.top],
+            WindowResizeEdge::NorthEast => [self.right, self.top],
+            WindowResizeEdge::SouthWest => [self.left, self.bottom],
+            WindowResizeEdge::SouthEast => [self.right, self.bottom],
+            _ => return [0.0; 2],
+        };
+        corner_slot(corner)
+            .and_then(|slot| self.corners[slot])
+            .unwrap_or(fallback)
+    }
+}
+
+fn corner_slot(corner: WindowResizeEdge) -> Option<usize> {
+    match corner {
+        WindowResizeEdge::NorthWest => Some(0),
+        WindowResizeEdge::NorthEast => Some(1),
+        WindowResizeEdge::SouthWest => Some(2),
+        WindowResizeEdge::SouthEast => Some(3),
+        _ => None,
     }
 }
 
@@ -1472,52 +1499,70 @@ impl FloatingResizeHandle {
         layout.pointer_events = Some(PointerEventsSpec::Auto);
         layout.z_index = Some(1);
         layout.cursor = Some(edge_cursor(edge));
+        let corner = |c| insets.corner(c);
         match edge {
             WindowResizeEdge::North => {
+                let (nw, ne) = (
+                    corner(WindowResizeEdge::NorthWest),
+                    corner(WindowResizeEdge::NorthEast),
+                );
                 layout.offset_top = Some(LengthSpec::Px(insets.top));
-                layout.offset_left = Some(LengthSpec::Px(insets.left + corner_extent));
-                layout.offset_right = Some(LengthSpec::Px(insets.right + corner_extent));
+                layout.offset_left = Some(LengthSpec::Px(nw[0] + corner_extent));
+                layout.offset_right = Some(LengthSpec::Px(ne[0] + corner_extent));
                 layout.height = Some(LengthSpec::Px(strip_thickness));
             }
             WindowResizeEdge::South => {
+                let (sw, se) = (
+                    corner(WindowResizeEdge::SouthWest),
+                    corner(WindowResizeEdge::SouthEast),
+                );
                 layout.offset_bottom = Some(LengthSpec::Px(insets.bottom));
-                layout.offset_left = Some(LengthSpec::Px(insets.left + corner_extent));
-                layout.offset_right = Some(LengthSpec::Px(insets.right + corner_extent));
+                layout.offset_left = Some(LengthSpec::Px(sw[0] + corner_extent));
+                layout.offset_right = Some(LengthSpec::Px(se[0] + corner_extent));
                 layout.height = Some(LengthSpec::Px(strip_thickness));
             }
             WindowResizeEdge::West => {
+                let (nw, sw) = (
+                    corner(WindowResizeEdge::NorthWest),
+                    corner(WindowResizeEdge::SouthWest),
+                );
                 layout.offset_left = Some(LengthSpec::Px(insets.left));
-                layout.offset_top = Some(LengthSpec::Px(insets.west_top() + corner_extent));
-                layout.offset_bottom = Some(LengthSpec::Px(insets.bottom + corner_extent));
+                layout.offset_top = Some(LengthSpec::Px(nw[1] + corner_extent));
+                layout.offset_bottom = Some(LengthSpec::Px(sw[1] + corner_extent));
                 layout.width = Some(LengthSpec::Px(strip_thickness));
             }
             WindowResizeEdge::East => {
+                let (ne, se) = (
+                    corner(WindowResizeEdge::NorthEast),
+                    corner(WindowResizeEdge::SouthEast),
+                );
                 layout.offset_right = Some(LengthSpec::Px(insets.right));
-                layout.offset_top = Some(LengthSpec::Px(insets.top + corner_extent));
-                layout.offset_bottom = Some(LengthSpec::Px(insets.bottom + corner_extent));
+                layout.offset_top = Some(LengthSpec::Px(ne[1] + corner_extent));
+                layout.offset_bottom = Some(LengthSpec::Px(se[1] + corner_extent));
                 layout.width = Some(LengthSpec::Px(strip_thickness));
             }
-            WindowResizeEdge::NorthWest => {
-                layout.offset_top = Some(LengthSpec::Px(insets.west_top()));
-                layout.offset_left = Some(LengthSpec::Px(insets.left));
-                layout.width = Some(LengthSpec::Px(corner_extent));
-                layout.height = Some(LengthSpec::Px(corner_extent));
-            }
-            WindowResizeEdge::NorthEast => {
-                layout.offset_top = Some(LengthSpec::Px(insets.top));
-                layout.offset_right = Some(LengthSpec::Px(insets.right));
-                layout.width = Some(LengthSpec::Px(corner_extent));
-                layout.height = Some(LengthSpec::Px(corner_extent));
-            }
-            WindowResizeEdge::SouthWest => {
-                layout.offset_bottom = Some(LengthSpec::Px(insets.bottom));
-                layout.offset_left = Some(LengthSpec::Px(insets.left));
-                layout.width = Some(LengthSpec::Px(corner_extent));
-                layout.height = Some(LengthSpec::Px(corner_extent));
-            }
-            WindowResizeEdge::SouthEast => {
-                layout.offset_bottom = Some(LengthSpec::Px(insets.bottom));
-                layout.offset_right = Some(LengthSpec::Px(insets.right));
+            WindowResizeEdge::NorthWest
+            | WindowResizeEdge::NorthEast
+            | WindowResizeEdge::SouthWest
+            | WindowResizeEdge::SouthEast => {
+                let [h, v] = corner(edge);
+                let (h, v) = (Some(LengthSpec::Px(h)), Some(LengthSpec::Px(v)));
+                if matches!(
+                    edge,
+                    WindowResizeEdge::NorthWest | WindowResizeEdge::NorthEast
+                ) {
+                    layout.offset_top = v;
+                } else {
+                    layout.offset_bottom = v;
+                }
+                if matches!(
+                    edge,
+                    WindowResizeEdge::NorthWest | WindowResizeEdge::SouthWest
+                ) {
+                    layout.offset_left = h;
+                } else {
+                    layout.offset_right = h;
+                }
                 layout.width = Some(LengthSpec::Px(corner_extent));
                 layout.height = Some(LengthSpec::Px(corner_extent));
             }
@@ -1962,11 +2007,16 @@ impl FloatingResizeHandles {
         self
     }
 
-    /// Starts the west edge and the northwest corner `top` from the top
-    /// (see [`ResizeHandleInsets::left_top`]); call after
-    /// [`Self::resize_handle_insets`].
-    pub fn resize_handle_left_top(mut self, top: f32) -> Self {
-        self.insets = self.insets.with_left_top(top);
+    /// Places the grip of `corner` (a diagonal [`WindowResizeEdge`]) apart
+    /// from the edge insets (see [`ResizeHandleInsets::with_corner`]); call
+    /// after [`Self::resize_handle_insets`].
+    pub fn resize_handle_corner(
+        mut self,
+        corner: WindowResizeEdge,
+        horizontal: f32,
+        vertical: f32,
+    ) -> Self {
+        self.insets = self.insets.with_corner(corner, horizontal, vertical);
         self
     }
 
@@ -2181,12 +2231,19 @@ impl FloatingPane {
         self
     }
 
-    /// Starts the west edge and the northwest corner `top` from the top, for
-    /// a tab raised from the body's top-left (see
-    /// [`ResizeHandleInsets::left_top`]); call after
+    /// Places the grip of `corner` (a diagonal [`WindowResizeEdge`]) apart
+    /// from the edge insets, so the handles can follow a non-rectangular
+    /// silhouette (see [`ResizeHandleInsets::with_corner`]); call after
     /// [`Self::resize_handle_insets`].
-    pub fn resize_handle_left_top(mut self, top: f32) -> Self {
-        self.resize_handle_insets = self.resize_handle_insets.with_left_top(top);
+    pub fn resize_handle_corner(
+        mut self,
+        corner: WindowResizeEdge,
+        horizontal: f32,
+        vertical: f32,
+    ) -> Self {
+        self.resize_handle_insets = self
+            .resize_handle_insets
+            .with_corner(corner, horizontal, vertical);
         self
     }
 
@@ -2821,7 +2878,7 @@ mod tests {
     }
 
     #[test]
-    fn raised_left_top_puts_the_northwest_corner_at_the_tab_top() {
+    fn a_corner_placed_apart_moves_its_grip_and_where_its_edges_start() {
         let document = DocumentId::new(1).unwrap();
         let mut cx = AppContext::new();
         let rect = signal(FloatingPaneRect::new(100.0, 80.0, 320.0, 240.0));
@@ -2839,7 +2896,7 @@ mod tests {
                     .viewport((800.0, 600.0))
                     .resize_edges(ResizeEdges::All)
                     .resize_handle_insets(30.0, 0.0, 0.0, 0.0)
-                    .resize_handle_left_top(0.0)
+                    .resize_handle_corner(WindowResizeEdge::NorthWest, 0.0, 0.0)
                     .chromeless(true)
                     .header_parts(tab, trailing)
                     .header_fill_drag(true);
@@ -2866,7 +2923,7 @@ mod tests {
                 })
                 .unwrap()
         };
-        // The tab's drawn top-left corner resizes instead of dragging.
+        // The northwest grip sits on the tab's top-left corner, over the drag tab.
         assert_eq!(
             cx.pointer_target(document, 103.0, 83.0),
             Some(handle(WindowResizeEdge::NorthWest))
