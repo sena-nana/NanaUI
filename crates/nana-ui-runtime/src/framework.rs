@@ -567,6 +567,7 @@ type ErasedEventHandler = Box<
             &mut VecDeque<BoxedEvent>,
             &mut Vec<ProgramMessage>,
             Duration,
+            nana_ui_input::InputModifiers,
         ) -> bool
         + Send,
 >;
@@ -827,6 +828,7 @@ pub struct ViewContext<'a, V: View> {
     events: &'a mut VecDeque<BoxedEvent>,
     program_messages: &'a mut Vec<ProgramMessage>,
     now: Duration,
+    modifiers: nana_ui_input::InputModifiers,
     reassemble: bool,
 }
 
@@ -855,6 +857,14 @@ impl<V: View> ViewContext<'_, V> {
     /// The document's current animation clock sample for starting tracks.
     pub const fn now(&self) -> Duration {
         self.now
+    }
+
+    /// The modifier keys held by the pointer, wheel or key input whose
+    /// routing raised this update: a Ctrl+click on a button reads `control`
+    /// in its [`crate::Activate`] handler. Empty for whatever no such input
+    /// raised (an accessibility action, a programmatic update, a timer).
+    pub const fn modifiers(&self) -> nana_ui_input::InputModifiers {
+        self.modifiers
     }
 
     pub fn mutations(&mut self) -> &mut MutationQueue {
@@ -4557,6 +4567,7 @@ impl AppContext {
                 events: &mut events,
                 program_messages: &mut program_messages,
                 now: self.component_lifecycle.now,
+                modifiers: self.input.routing_modifiers,
                 reassemble: false,
             },
         );
@@ -4571,6 +4582,7 @@ impl AppContext {
                 events: &mut events,
                 program_messages: &mut program_messages,
                 now: self.component_lifecycle.now,
+                modifiers: self.input.routing_modifiers,
                 reassemble: false,
             },
         );
@@ -4848,6 +4860,7 @@ impl AppContext {
                 events: &mut events,
                 program_messages: &mut program_messages,
                 now: self.component_lifecycle.now,
+                modifiers: self.input.routing_modifiers,
                 reassemble: false,
             },
         );

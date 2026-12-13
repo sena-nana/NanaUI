@@ -586,6 +586,52 @@ fn a_routed_click_flushes_its_bindings_and_invalidates_the_frame() {
     assert!(!cx.has_pending_reactive());
 }
 
+#[test]
+fn an_activate_handler_reads_the_modifiers_its_click_held() {
+    use nana_ui_input::{InputModifiers, InputPayload, PointerInput, PointerPhase};
+
+    let mut cx = AppContext::new();
+    let document = DocumentId::new(1).unwrap();
+    let heard = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let press = std::cell::Cell::new(None);
+    let sink = std::sync::Arc::clone(&heard);
+    cx.mount_view_root(document, || {
+        let button_ref = entity_ref::<Button>();
+        press.set(Some(button_ref));
+        column().children((button("按").entity_ref(button_ref).on_cx(
+            move |_: &mut Button, _: &crate::Activate, cx| {
+                sink.lock().unwrap().push(cx.modifiers().control);
+            },
+        ),))
+    })
+    .unwrap();
+    let press = press.get().unwrap().get().unwrap();
+    cx.layout_document(document, LayoutViewport::new(320.0, 240.0))
+        .unwrap();
+    cx.rebuild_hit_test(document);
+    let target = cx.world().layout_box(press.stable_id()).unwrap();
+    let (x, y) = (
+        target.x + target.width / 2.0,
+        target.y + target.height / 2.0,
+    );
+    let mut input = crate::HeadlessInput::bind(&mut cx, document);
+    for control in [true, false] {
+        for phase in [PointerPhase::Down, PointerPhase::Up] {
+            let mut pointer = PointerInput::mouse(phase, x, y);
+            pointer.modifiers = InputModifiers {
+                control,
+                ..InputModifiers::empty()
+            };
+            input
+                .route(&mut cx, InputPayload::Pointer(pointer))
+                .unwrap();
+        }
+    }
+    // a press outside routing (an accessibility action) holds none
+    cx.activate_button(press).unwrap();
+    assert_eq!(*heard.lock().unwrap(), [true, false, false]);
+}
+
 #[derive(Clone, PartialEq, Debug)]
 struct Theme(&'static str);
 

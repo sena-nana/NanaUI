@@ -26,8 +26,8 @@ use std::time::{Duration, Instant};
 
 use nana_ui_input::{
     CanonicalInputEvent, CompositionInput, DeviceId, EndpointGeneration, HostServices, InputClaim,
-    InputDisposition, InputEndpoint, InputPayload, InputSequence, InputSourceId, InputTimestamp,
-    KeyState, PointerId, PointerInput, PointerPhase, PointerType, WheelInput,
+    InputDisposition, InputEndpoint, InputModifiers, InputPayload, InputSequence, InputSourceId,
+    InputTimestamp, KeyState, PointerId, PointerInput, PointerPhase, PointerType, WheelInput,
 };
 
 use super::OverlayActivity;
@@ -317,6 +317,10 @@ pub(crate) struct InputState {
     /// Each pointer's latest sample details (buttons, modifiers, pressure,
     /// multi-click count) for the node pointer hooks.
     pub(super) pointer_details: HashMap<(DocumentId, u64), super::hooks::PointerDetail>,
+    /// The modifiers of the pointer, wheel or key event being routed, for
+    /// the handlers it runs ([`crate::ViewContext::modifiers`]); empty
+    /// between events.
+    pub(crate) routing_modifiers: InputModifiers,
     /// The button whose press a node's pointer hooks captured.
     pub(super) hook_buttons: HashMap<(DocumentId, u64), i16>,
     /// Each document's in-app menu bar that is open or holds the keyboard.
@@ -359,6 +363,7 @@ impl Default for InputState {
             counters: InputCounters::default(),
             pressed_buttons: HashMap::new(),
             pointer_details: HashMap::new(),
+            routing_modifiers: InputModifiers::empty(),
             hook_buttons: HashMap::new(),
             menu_bars: HashMap::new(),
             menu_alt: false,
@@ -691,7 +696,14 @@ impl AppContext {
         text_shaper: Option<&mut dyn TextShaper>,
     ) -> Result<InputRouteOutcome, InputRouteError> {
         let started = Instant::now();
+        self.input.routing_modifiers = match &event.payload {
+            InputPayload::Pointer(pointer) => pointer.modifiers,
+            InputPayload::Wheel(wheel) => wheel.modifiers,
+            InputPayload::Key(key) => key.modifiers,
+            _ => InputModifiers::empty(),
+        };
         let result = self.route_validated(event, claim, services, text_shaper);
+        self.input.routing_modifiers = InputModifiers::empty();
         match &result {
             Ok(_) => {
                 self.input.counters.events_routed += 1;

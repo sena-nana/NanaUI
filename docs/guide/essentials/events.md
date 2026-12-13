@@ -101,6 +101,8 @@ text(body).on(move |event: &TextClamped| clamped.set(event.clamped))
 
 `on` 和 `on_activate` 拿不到组件，也拿不到 `ViewContext`。用 `on_cx`。闭包是 `FnMut(&mut 组件, &事件, &mut ViewContext)`。模板里把 `on:Activate={…}` 写成三个参数，展开的就是它。两个参数及以下展开成 `.on::<Activate>`。
 
+`cx.modifiers()` 是触发这次事件的指针、滚轮或按键输入按着的修饰键：按住 Ctrl 点按钮，`Activate` 处理器读到 `control` 为真，可以据此做「Ctrl+点击」的另一种操作。不是这类输入引起的事件（读屏的激活、程序里的更新、计时器）读到的是空的。
+
 `cx.dispatch_program(msg)` 按消息的 Rust 类型合并，同一帧里同类型只留最后一条。`cx.dispatch_program_all(msg)` 按派发顺序全部保留，下一帧进 `RuntimeProgram::update`。应用的 `Message` 通常是一个枚举，那就是同一种类型。
 
 ::: warning

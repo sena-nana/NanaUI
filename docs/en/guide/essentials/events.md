@@ -101,6 +101,8 @@ text(body).on(move |event: &TextClamped| clamped.set(event.clamped))
 
 `on` and `on_activate` get neither the component nor a `ViewContext`. Use `on_cx`. The closure is `FnMut(&mut Component, &Event, &mut ViewContext)`. Writing `on:Activate={…}` with three parameters in a template expands to it. Two parameters or fewer expand to `.on::<Activate>`.
 
+`cx.modifiers()` holds the modifier keys of the pointer, wheel or key input that raised the event: a Ctrl+click on a button reads `control` in its `Activate` handler, so the handler can give Ctrl+click an operation of its own. An event no such input raised (a screen reader's activation, a programmatic update, a timer) reads none.
+
 `cx.dispatch_program(msg)` merges by the message's Rust type, keeping only the last of a type in one frame. `cx.dispatch_program_all(msg)` keeps every message in dispatch order, and they enter `RuntimeProgram::update` on the next frame. An application's `Message` is usually an enum, so all of them are the same type.
 
 ::: warning

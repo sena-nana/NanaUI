@@ -52,7 +52,8 @@ impl ErasedOn {
                       mutations: &mut MutationQueue,
                       events: &mut VecDeque<BoxedEvent>,
                       program_messages: &mut Vec<ProgramMessage>,
-                      now: Duration| {
+                      now: Duration,
+                      modifiers: nana_ui_input::InputModifiers| {
                     let view = view
                         .downcast_mut::<V>()
                         .expect("handler is registered for its view type");
@@ -66,6 +67,7 @@ impl ErasedOn {
                         events,
                         program_messages,
                         now,
+                        modifiers,
                         reassemble: false,
                     };
                     handler(view, event, &mut cx);
@@ -648,6 +650,7 @@ impl AppContext {
                         events,
                         program_messages,
                         self.component_lifecycle.now,
+                        self.input.routing_modifiers,
                     );
                     continue;
                 }
@@ -674,6 +677,7 @@ impl AppContext {
                     events,
                     program_messages,
                     self.component_lifecycle.now,
+                    self.input.routing_modifiers,
                 );
                 if before_stack.as_ref().is_some_and(|before| {
                     !asked && observer.downcast_ref::<crate::Stack>() == Some(before)
