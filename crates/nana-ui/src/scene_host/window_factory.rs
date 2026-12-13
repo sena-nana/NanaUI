@@ -1308,6 +1308,16 @@ pub(super) const fn surface_mode_for(target: WindowSurfaceTarget) -> crate::Host
     }
 }
 
+/// Win32 class of every scene window, in place of winit's `Window Class`.
+///
+/// OBS window capture on "Automatic" picks its method by class name alone:
+/// a class containing `Chrome` gets Windows Graphics Capture, anything else
+/// BitBlt. A DirectComposition window has no redirection bitmap, so BitBlt
+/// reads nothing and the capture is black; Graphics Capture records what DWM
+/// composes, every visual included.
+#[cfg(target_os = "windows")]
+const WINDOWS_CLASS_NAME: &str = "NanaUI_ChromeWindow";
+
 fn apply_scene_window_chrome(
     attributes: winit::window::WindowAttributes,
     settings: &WindowDescriptor,
@@ -1342,6 +1352,7 @@ fn apply_scene_window_chrome(
             // with that setting. Scrolling applies it itself
             // (`SystemSettings::wheel_scroll_lines`).
             let mut win = WindowAttributesWindows::default()
+                .with_class_name(WINDOWS_CLASS_NAME)
                 .with_no_redirection_bitmap(chrome.no_redirection_bitmap)
                 .with_undecorated_shadow(chrome.undecorated_shadow)
                 .with_use_system_scroll_speed(false);

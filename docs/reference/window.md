@@ -130,6 +130,8 @@ DX12 的 HWND swapchain 硬编码只上报 `Opaque`（`wgpu-hal` `dx12/adapter.r
 
 `WS_EX_NOREDIRECTIONBITMAP` 归呈现路径、不归材质：DirectComposition 把 visual 画在重定向位图**之上**。合成窗口必须没有那张位图。否则底下的不透明表面会透出来。普通路径的窗口则一律保留它。它的 swapchain 很可能正在往里呈现。实测 NRB + HWND + `Opaque` 这个组合在创建、稳态出帧、`ResizeBuffers`、零尺寸往返四项上都正常。所以保留它不是妥协。
 
+没有重定向位图，BitBlt 从窗口 DC 读不到画面：OBS 的窗口捕获在「自动」方式下只按窗口类名挑方法，类名含 `Chrome`（或在它的少数整名名单里）才用 Windows Graphics Capture，其余一律 BitBlt，结果是黑屏。所以宿主把每扇场景窗口的 Win32 类名设为 `NanaUI_ChromeWindow`（不用 winit 默认的 `Window Class`），让「自动」选中 Graphics Capture；它录 DWM 合成的结果，窗口上的每层 visual 都在。OBS 的游戏捕获钩子在整个进程里只锁定第一条调用 `Present` 的交换链，不看它属于哪扇窗口；一扇窗口有界面与内容两条交换链、或进程有多扇窗口时，它抓到哪一层不确定，框架不保证游戏捕获。
+
 玻璃（`DwmExtendFrameIntoClientArea`）只铺给**还有重定向位图**的透明窗：DX12 的 HWND swapchain 只谈得到 `Opaque`。逐像素 alpha 全靠这张玻璃。合成窗创建时就带 `WS_EX_NOREDIRECTIONBITMAP`。像素来自已经谈成 `PreMultiplied` 的 DirectComposition visual。再铺玻璃只会让 DWM 去混合一张不存在的表面。从 Mica / Acrylic 切过来时还要把先前铺上的玻璃收回（margin `0`）。材质层读 HWND 上那个创建时的 ex-style 位。不另开一条 API。Mica / Acrylic 本身就是 DWM 的 frame。仍无条件 `ExtendFrame(-1)`。
 
 ### 一份 presentation，一个 chrome 权威
