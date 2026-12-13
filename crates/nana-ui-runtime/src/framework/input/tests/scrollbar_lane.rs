@@ -578,3 +578,93 @@ fn clipped_pointer_events_none_scroll_view_lane_cannot_be_grabbed() {
         None
     );
 }
+
+/// An open popover whose trigger scrolls with a view hangs above the page:
+/// its items and the surface around them paint over the view's bar, so a
+/// press there is the popover's, not the bar's, and does not dismiss it.
+#[test]
+fn an_open_popover_over_the_lane_keeps_the_press() {
+    let mut context = AppContext::new();
+    let mut style = NodeStyle::default();
+    {
+        let layout = Arc::make_mut(&mut style.layout);
+        layout.width = Some(LengthSpec::Px(200.0));
+        layout.height = Some(LengthSpec::Px(120.0));
+    }
+    let scroll = context
+        .create_component(
+            document(),
+            ScrollView::new(ScrollAxes::Vertical)
+                .scrollbars(ScrollbarVisibility::Always)
+                .style(style),
+        )
+        .unwrap();
+    let popover = context
+        .create_detached_component(
+            document(),
+            crate::Popover::new()
+                .trigger("Open")
+                .open(true)
+                .width(240.0)
+                .padding(16.0),
+        )
+        .unwrap();
+    context.append_child(scroll, popover).unwrap();
+    let item = context
+        .create_detached_component(
+            document(),
+            Stack::row(0.0).hittable().with_layout(|layout| {
+                layout.width = Some(LengthSpec::Px(200.0));
+                layout.height = Some(LengthSpec::Px(40.0));
+            }),
+        )
+        .unwrap();
+    context.append_child(popover, item).unwrap();
+    for _ in 0..5 {
+        let row = context
+            .create_detached_component(document(), hittable_row(40.0))
+            .unwrap();
+        context.append_child(scroll, row).unwrap();
+    }
+    context
+        .layout_document(document(), crate::LayoutViewport::new(400.0, 300.0))
+        .unwrap();
+    context.rebuild_hit_test(document());
+    let lane = bar(&context, scroll).lane;
+    let item_box = context.world().layout_box(item.stable_id()).unwrap();
+    let x = lane.x + lane.width / 2.0;
+    assert!(
+        item_box.x < x && x < item_box.x + item_box.width,
+        "the item {item_box:?} hangs across the lane {lane:?}"
+    );
+    let open = |context: &AppContext| context.read(popover, |popover| popover.open).unwrap();
+    let mut adapter = TestInput::default();
+    let mut ms = 0;
+    // On an item, then on the surface's padding above it.
+    for (y, owner) in [
+        (item_box.y + item_box.height / 2.0, item.stable_id()),
+        (item_box.y - 8.0, popover.stable_id()),
+    ] {
+        for phase in [PointerPhase::Move, PointerPhase::Down, PointerPhase::Up] {
+            ms += 10;
+            adapter
+                .dispatch_at(
+                    &mut context,
+                    document(),
+                    &pointer_at(phase, x, y),
+                    Duration::from_millis(ms),
+                )
+                .unwrap();
+            if phase == PointerPhase::Move {
+                assert_eq!(
+                    context.world().pointer_hover(document(), 1),
+                    Some(owner),
+                    "at y {y}"
+                );
+                assert_eq!(hot(&context, scroll), None, "at y {y}");
+            }
+        }
+        assert!(open(&context), "a press at y {y} stays in the popover");
+        assert_eq!(context.world().pointer_capture(document(), 1), None);
+    }
+}

@@ -5363,6 +5363,24 @@ impl UiWorld {
         (overlay.trigger_content != Some(id)).then_some(parent)
     }
 
+    /// Whether `id` hangs from the viewport rather than sitting in its
+    /// ancestors: a viewport-fixed box, an item an open triggered menu
+    /// places, or that menu itself where `at` is on the surface it hangs
+    /// (elsewhere the menu's box is its in-flow trigger). The clips, scroll
+    /// and scrollbars of its ancestors do not reach it.
+    pub(crate) fn hangs_from_viewport(&self, id: StableNodeId, at: Option<(f32, f32)>) -> bool {
+        if !self.nodes.contains(id) {
+            return false;
+        }
+        self.node_style(id)
+            .is_some_and(|style| style.layout.position == PositionSpec::Fixed)
+            || self.parent_triggered_overlay_id(id).is_some()
+            || at.is_some_and(|(x, y)| {
+                self.overlays_a11y.triggered_overlays.contains(&id)
+                    && self.hanging_surface_contains(id, x, y)
+            })
+    }
+
     pub(crate) fn resolve_overlay_mount(
         &self,
         id: StableNodeId,

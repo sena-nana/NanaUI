@@ -850,7 +850,7 @@ impl AppContext {
         hit: Option<StableNodeId>,
     ) -> Option<(StableNodeId, nana_ui_core::ScrollbarAxis)> {
         hit.into_iter()
-            .flat_map(|hit| self.enclosing_scroll_views(hit))
+            .flat_map(|hit| self.enclosing_scroll_views(hit, Some((x, y))))
             .find_map(|id| self.scrollbar_axis_at(id, x, y).map(|axis| (id, axis)))
     }
 
@@ -982,8 +982,8 @@ impl AppContext {
         previous: Option<StableNodeId>,
         target: Option<StableNodeId>,
     ) -> Result<(), FrameworkError> {
-        let entered = target.map_or_else(Vec::new, |id| self.enclosing_scroll_views(id));
-        let left = previous.map_or_else(Vec::new, |id| self.enclosing_scroll_views(id));
+        let entered = target.map_or_else(Vec::new, |id| self.enclosing_scroll_views(id, None));
+        let left = previous.map_or_else(Vec::new, |id| self.enclosing_scroll_views(id, None));
         if left == entered {
             return Ok(());
         }
@@ -1013,22 +1013,28 @@ impl AppContext {
     }
 
     /// The scroll views at or above `id`, innermost first, up to the first
-    /// viewport-fixed surface: a menu or popover mounted inside a scroll view
-    /// paints outside it, so pointing at it is not pointing at the view.
-    pub(super) fn enclosing_scroll_views(&self, id: StableNodeId) -> Vec<StableNodeId> {
+    /// box that hangs from the viewport: a menu or popover mounted inside a
+    /// scroll view paints outside it, so pointing at it is not pointing at
+    /// the view. `at` is the point on `id`, which tells an open menu's
+    /// surface from its in-flow trigger.
+    pub(super) fn enclosing_scroll_views(
+        &self,
+        id: StableNodeId,
+        at: Option<(f32, f32)>,
+    ) -> Vec<StableNodeId> {
         let mut views = Vec::new();
         let mut current = Some(id);
+        let mut at = at;
         while let Some(id) = current {
             if self.is_scroll_view(id) {
                 views.push(id);
             }
-            if self
-                .world
-                .node_style(id)
-                .is_some_and(|style| style.layout.position == nana_ui_core::PositionSpec::Fixed)
-            {
+            if self.world.hangs_from_viewport(id, at) {
                 break;
             }
+            // Only the hit itself is on the point: an ancestor menu was
+            // reached from inside it, its trigger or its items.
+            at = None;
             current = self.world.parent_id(id);
         }
         views
