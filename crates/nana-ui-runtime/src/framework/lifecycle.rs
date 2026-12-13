@@ -1610,6 +1610,36 @@ impl AppContext {
         Ok(())
     }
 
+    /// The hovered nodes whose tooltip shows or waits out its delay.
+    pub(super) fn hovered_tooltips(&self) -> Vec<StableNodeId> {
+        self.world
+            .hovered_nodes()
+            .filter(|target| {
+                self.component_lifecycle
+                    .tooltips
+                    .get(target)
+                    .is_some_and(|tooltip| tooltip.open || tooltip.show_at.is_some())
+            })
+            .collect()
+    }
+
+    /// A commit takes the hover from a node it makes inert, disables or
+    /// covers, with no pointer event to say the pointer left. Put away the
+    /// tooltips of `targets` ([`Self::hovered_tooltips`] before the commit)
+    /// no pointer is over any more: left open, one would show again with its
+    /// target, and no pointer would be there to leave it.
+    pub(super) fn leave_tooltips_that_lost_their_hover(
+        &mut self,
+        targets: &[StableNodeId],
+    ) -> Result<(), FrameworkError> {
+        for &target in targets {
+            if !self.world.hovered_nodes().any(|hovered| hovered == target) {
+                self.leave_tooltip(target)?;
+            }
+        }
+        Ok(())
+    }
+
     /// Whether `target` is the trigger of a surface that is showing: the
     /// node a popover, an action menu or a hover card hangs from, or anything
     /// inside the content the application drew as that trigger. Its tooltip

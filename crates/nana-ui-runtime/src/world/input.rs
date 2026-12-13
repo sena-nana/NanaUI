@@ -127,6 +127,11 @@ impl UiWorld {
             .copied()
     }
 
+    /// The nodes the pointers of every document are over, one per pointer.
+    pub(crate) fn hovered_nodes(&self) -> impl Iterator<Item = StableNodeId> + '_ {
+        self.input.pointer_hover.values().copied()
+    }
+
     /// The nodes the pointers of `document` are over, one per pointer.
     pub(crate) fn pointer_hover_targets(
         &self,

@@ -3,7 +3,7 @@
 //! none, and Escape reaches what is under it.
 
 use super::*;
-use crate::view::{button, entity_ref, row, widget, with_refs};
+use crate::view::{StyledComponent, button, entity_ref, row, widget, with_refs};
 use crate::{
     Entity, IconButton, LayoutBox, LayoutViewport, LengthSpec, MeasureTextShaper, Popover, Stack,
 };
@@ -356,4 +356,61 @@ fn escape_hides_a_hover_tip_without_keeping_the_key() {
         !disposition.prevent_default,
         "the key is still the application's: {disposition:?}"
     );
+}
+
+impl Fixture {
+    /// Writes the layout style of the row the button sits in, as a host does
+    /// to the window it closes.
+    fn restyle_row(&mut self, edit: impl FnOnce(&mut nana_ui_core::LayoutStyle)) {
+        let row = self.cx.world().parent_id(self.button.stable_id()).unwrap();
+        self.cx
+            .update_component(Entity::<Stack>::from_stable_id(row), |row, _| {
+                edit(row.node_style_mut().layout_mut());
+            })
+            .unwrap();
+        // The frame resolves inherited inertness before it places the hits.
+        let work = self.cx.world_mut().take_system_work();
+        self.cx.world_mut().resolve_styles(&work.style).unwrap();
+        self.layout();
+    }
+}
+
+/// A window closed by its own button goes inert under the pointer and is
+/// shown again later. Going inert takes the hover from the button with no
+/// pointer event to say so, and the tip goes with it: left open, it would
+/// show with the window's next opening, and no pointer would be there to
+/// leave it.
+#[test]
+fn a_tip_leaves_with_the_hover_its_button_loses_to_an_inert_window() {
+    let mut fixture = Fixture::toolbar(TooltipPlacement::FollowCursor);
+    fixture.move_to(fixture.center(fixture.button.stable_id()), 10);
+    assert!(fixture.tip_shown());
+
+    fixture.restyle_row(|layout| layout.inert = true);
+    assert_eq!(fixture.hovered(), None);
+    assert!(!fixture.tip_shown(), "the tip leaves with the hover");
+
+    fixture.restyle_row(|layout| layout.hidden = true);
+    fixture.move_to((1.0, 1.0), 20);
+    fixture.restyle_row(|layout| {
+        layout.hidden = false;
+        layout.inert = false;
+    });
+    fixture.cx.advance_animations(Duration::from_secs(1));
+    assert!(!fixture.tip_shown(), "the window opens without the tip");
+
+    // The button tips again once it is hovered again.
+    fixture.move_to(fixture.center(fixture.button.stable_id()), 1100);
+    assert!(fixture.tip_shown());
+}
+
+/// The same for a tip still waiting out its delay: it has nothing to open
+/// for once the hover is gone.
+#[test]
+fn a_waiting_tip_is_dropped_with_the_hover_its_button_loses() {
+    let mut fixture = Fixture::with_popover(false, 500);
+    fixture.move_to(fixture.center(fixture.button.stable_id()), 10);
+    fixture.restyle_row(|layout| layout.inert = true);
+    fixture.cx.advance_animations(Duration::from_secs(1));
+    assert!(!fixture.tip_shown());
 }

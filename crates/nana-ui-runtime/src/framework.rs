@@ -2451,6 +2451,7 @@ impl AppContext {
             })
             .collect();
         let captures_before = self.world.pointer_capture_change_count();
+        let hovered_tooltips = self.hovered_tooltips();
         let (report, parked, inserted) = self
             .world
             .commit_with_mount_lifecycle(mutations, placements)
@@ -2549,6 +2550,7 @@ impl AppContext {
         }
         suspended?;
         self.end_drags_that_lost_their_capture(&lost_captures)?;
+        self.leave_tooltips_that_lost_their_hover(&hovered_tooltips)?;
         if !selected_style_targets.is_empty() {
             self.sync_interactive_style_nodes(&selected_style_targets);
         }
