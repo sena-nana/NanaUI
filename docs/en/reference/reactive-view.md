@@ -266,7 +266,7 @@ column().children((
 
 ## Container size
 
-To choose an arrangement by the width a container actually gets (two columns side by side if they fit, otherwise stacked), listen for its `SizeChanged { width, height }`: it is sent after the layout commit when the node's box **changed size** (first layout, window resize, a sibling grew and squeezed it). It is sent only to the node that listens for it. A layout that does not change the size sends nothing. Like `ScrollViewportChanged`, it arrives after layout. The signal change takes effect on the next frame. You do not need to read the layout box every frame.
+To choose an arrangement by the width a container actually gets (two columns side by side if they fit, otherwise stacked), listen for its `SizeChanged { width, height }`: it is sent after the layout commit when the node's box **changed size** (first layout, window resize, a sibling grew and squeezed it). It is sent only to the node that listens for it. A layout that does not change the size sends nothing. Like `ScrollViewportChanged`, it arrives after layout. The signal change takes effect on the next frame. You do not need to read the layout box every frame. A branch or row playing its leave transition, with its subtree, hears no more `SizeChanged` or `TextClamped`: its scope is already disposed.
 
 :::api
 

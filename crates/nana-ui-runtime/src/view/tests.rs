@@ -5450,6 +5450,58 @@ fn a_listening_container_hears_the_size_layout_gave_it() {
     assert!(!two_columns.get_untracked());
 }
 
+/// A branch playing its leave hears no more of its size: its scope is gone,
+/// so a handler reading the branch's own signals would read disposed ones.
+#[test]
+fn a_leaving_branch_hears_no_size_changes() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::time::Duration;
+    let (mut cx, document, parent) = setup();
+    cx.advance_animations(Duration::from_secs(10));
+    let calls = Arc::new(AtomicUsize::new(0));
+    let heard = Arc::clone(&calls);
+    let flag = std::cell::Cell::new(None);
+    let bound = &flag;
+    cx.mount_view(parent, move || {
+        let open = signal(true);
+        bound.set(Some(open));
+        when(open, move || {
+            let own = signal(1.0f32);
+            let heard = Arc::clone(&heard);
+            column()
+                .on(move |event: &crate::SizeChanged| {
+                    heard.fetch_add(1, Ordering::SeqCst);
+                    own.set(event.width + own.get());
+                })
+                .children(widget(Stack::column(0.0).with_layout(|layout| {
+                    layout.height = Some(LengthSpec::Px(40.0));
+                })))
+        })
+        .transition(Transition::fade(Duration::from_millis(200)))
+    })
+    .unwrap();
+    cx.layout_document(document, LayoutViewport::new(400.0, 300.0))
+        .unwrap();
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    let branch = children(&cx, parent)[0];
+
+    flag.get().unwrap().set(false);
+    cx.flush_reactive().unwrap();
+    assert!(cx.world().contains(branch), "it stays while it leaves");
+    cx.layout_document(document, LayoutViewport::new(320.0, 300.0))
+        .unwrap();
+    cx.flush_reactive().unwrap();
+    assert_eq!(
+        cx.world().layout_box(branch).map(|bounds| bounds.width),
+        Some(320.0),
+        "the leaving branch was resized"
+    );
+    assert_eq!(calls.load(Ordering::SeqCst), 1, "and did not hear it");
+    cx.advance_animations(Duration::from_secs(11));
+    assert!(!cx.world().contains(branch));
+}
+
 /// A title bar is shown and hidden from a view like any styled element (a
 /// fullscreen player hides the window's bar).
 #[test]

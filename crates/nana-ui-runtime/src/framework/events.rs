@@ -269,6 +269,24 @@ impl AppContext {
         Ok(())
     }
 
+    /// Stop telling `root` and its descendants of their size and text clamp:
+    /// a subtree playing its leave has had its scope disposed, so the
+    /// handlers it declared would read signals that are gone.
+    pub(super) fn stop_lifecycle_watches(&mut self, root: StableNodeId) {
+        let world = &self.world;
+        let lifecycle = &mut self.lifecycle;
+        if !lifecycle.size_watchers.is_empty() {
+            lifecycle
+                .size_watchers
+                .retain(|&id, _| !world.is_descendant_or_self(id, root));
+        }
+        if !lifecycle.clamp_watchers.is_empty() {
+            lifecycle
+                .clamp_watchers
+                .retain(|&id, _| !world.is_descendant_or_self(id, root));
+        }
+    }
+
     /// Send [`SizeChanged`] to each listening node of `document` whose box
     /// the layout pass that just committed gave a new size.
     pub(super) fn announce_size_changes(

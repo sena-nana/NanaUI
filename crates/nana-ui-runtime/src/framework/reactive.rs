@@ -1851,6 +1851,7 @@ impl AppContext {
             mutations.request_focus(document, None);
         }
         self.commit_mutations(mutations)?;
+        self.stop_lifecycle_watches(root);
         self.reactive
             .leaving
             .insert(root, Leaving { animation, moves });
