@@ -65,6 +65,11 @@ pub struct ResizeHandleInsets {
     pub right: f32,
     pub bottom: f32,
     pub left: f32,
+    /// Top inset of the west edge and the northwest corner where the left
+    /// wall rises above `top`, as on a tab raised from the body's top-left:
+    /// that corner then resizes at the tab's drawn top-left corner and the
+    /// west edge runs up the tab's wall. `None` uses `top`.
+    pub left_top: Option<f32>,
 }
 
 impl ResizeHandleInsets {
@@ -73,17 +78,33 @@ impl ResizeHandleInsets {
         right: 0.0,
         bottom: 0.0,
         left: 0.0,
+        left_top: None,
     };
 
     pub fn new(top: f32, right: f32, bottom: f32, left: f32) -> Self {
-        let clamp = |v: f32| if v.is_finite() { v.max(0.0) } else { 0.0 };
         Self {
-            top: clamp(top),
-            right: clamp(right),
-            bottom: clamp(bottom),
-            left: clamp(left),
+            top: clamp_inset(top),
+            right: clamp_inset(right),
+            bottom: clamp_inset(bottom),
+            left: clamp_inset(left),
+            left_top: None,
         }
     }
+
+    /// Starts the west edge and the northwest corner `top` from the shell's
+    /// top instead of [`Self::top`] (see [`Self::left_top`]).
+    pub fn with_left_top(mut self, top: f32) -> Self {
+        self.left_top = Some(clamp_inset(top));
+        self
+    }
+
+    fn west_top(&self) -> f32 {
+        self.left_top.unwrap_or(self.top)
+    }
+}
+
+fn clamp_inset(v: f32) -> f32 {
+    if v.is_finite() { v.max(0.0) } else { 0.0 }
 }
 
 /// Outer margins (in logical pixels) around a [`FloatingPaneRect`] representing
@@ -1466,7 +1487,7 @@ impl FloatingResizeHandle {
             }
             WindowResizeEdge::West => {
                 layout.offset_left = Some(LengthSpec::Px(insets.left));
-                layout.offset_top = Some(LengthSpec::Px(insets.top + corner_extent));
+                layout.offset_top = Some(LengthSpec::Px(insets.west_top() + corner_extent));
                 layout.offset_bottom = Some(LengthSpec::Px(insets.bottom + corner_extent));
                 layout.width = Some(LengthSpec::Px(strip_thickness));
             }
@@ -1477,7 +1498,7 @@ impl FloatingResizeHandle {
                 layout.width = Some(LengthSpec::Px(strip_thickness));
             }
             WindowResizeEdge::NorthWest => {
-                layout.offset_top = Some(LengthSpec::Px(insets.top));
+                layout.offset_top = Some(LengthSpec::Px(insets.west_top()));
                 layout.offset_left = Some(LengthSpec::Px(insets.left));
                 layout.width = Some(LengthSpec::Px(corner_extent));
                 layout.height = Some(LengthSpec::Px(corner_extent));
@@ -1941,6 +1962,14 @@ impl FloatingResizeHandles {
         self
     }
 
+    /// Starts the west edge and the northwest corner `top` from the top
+    /// (see [`ResizeHandleInsets::left_top`]); call after
+    /// [`Self::resize_handle_insets`].
+    pub fn resize_handle_left_top(mut self, top: f32) -> Self {
+        self.insets = self.insets.with_left_top(top);
+        self
+    }
+
     /// Toggle whether hovering a handle paints a hover wash (`false` by default
     /// for standalone chromeless handles).
     pub fn show_hover_fill(mut self, show: bool) -> Self {
@@ -2149,6 +2178,15 @@ impl FloatingPane {
     /// keeping transparent cutouts pass-through.
     pub fn resize_handle_insets(mut self, top: f32, right: f32, bottom: f32, left: f32) -> Self {
         self.resize_handle_insets = ResizeHandleInsets::new(top, right, bottom, left);
+        self
+    }
+
+    /// Starts the west edge and the northwest corner `top` from the top, for
+    /// a tab raised from the body's top-left (see
+    /// [`ResizeHandleInsets::left_top`]); call after
+    /// [`Self::resize_handle_insets`].
+    pub fn resize_handle_left_top(mut self, top: f32) -> Self {
+        self.resize_handle_insets = self.resize_handle_insets.with_left_top(top);
         self
     }
 
@@ -2779,6 +2817,69 @@ mod tests {
         assert_eq!(
             cx.pointer_target(document, 260.0, 110.0),
             Some(north_handle)
+        );
+    }
+
+    #[test]
+    fn raised_left_top_puts_the_northwest_corner_at_the_tab_top() {
+        let document = DocumentId::new(1).unwrap();
+        let mut cx = AppContext::new();
+        let rect = signal(FloatingPaneRect::new(100.0, 80.0, 320.0, 240.0));
+        let view = cx
+            .mount_view_root(document, move || {
+                let tab = widget(Stack::row(0.0).with_layout(|l| {
+                    l.width = Some(LengthSpec::Px(120.0));
+                    l.height = Some(LengthSpec::Px(30.0));
+                }));
+                let trailing = widget(Stack::row(0.0).hittable().with_layout(|l| {
+                    l.width = Some(LengthSpec::Px(32.0));
+                    l.height = Some(LengthSpec::Px(24.0));
+                }));
+                let pane = floating_pane(rect, text("Body"))
+                    .viewport((800.0, 600.0))
+                    .resize_edges(ResizeEdges::All)
+                    .resize_handle_insets(30.0, 0.0, 0.0, 0.0)
+                    .resize_handle_left_top(0.0)
+                    .chromeless(true)
+                    .header_parts(tab, trailing)
+                    .header_fill_drag(true);
+                widget(Stack::fill_column(0.0)).children(pane).into_any()
+            })
+            .unwrap();
+        cx.flush_reactive().unwrap();
+        cx.layout_document(document, LayoutViewport::new(800.0, 600.0))
+            .unwrap();
+        cx.rebuild_hit_test(document);
+
+        let shell = cx.world().node(view.roots()[0]).unwrap().children[0];
+        let children = cx.world().node(shell).unwrap().children.clone();
+        let handle = |edge: WindowResizeEdge| {
+            let label = edge_label(edge);
+            children
+                .iter()
+                .copied()
+                .find(|id| {
+                    cx.world()
+                        .accessibility(*id)
+                        .and_then(|a| a.label.as_deref().map(|l| l == label))
+                        .unwrap_or(false)
+                })
+                .unwrap()
+        };
+        // The tab's drawn top-left corner resizes instead of dragging.
+        assert_eq!(
+            cx.pointer_target(document, 103.0, 83.0),
+            Some(handle(WindowResizeEdge::NorthWest))
+        );
+        // The west edge runs up the tab's wall.
+        assert_eq!(
+            cx.pointer_target(document, 102.0, 95.0),
+            Some(handle(WindowResizeEdge::West))
+        );
+        // The northeast corner stays at the body's top-right, below the shoulder.
+        assert_eq!(
+            cx.pointer_target(document, 417.0, 113.0),
+            Some(handle(WindowResizeEdge::NorthEast))
         );
     }
 
