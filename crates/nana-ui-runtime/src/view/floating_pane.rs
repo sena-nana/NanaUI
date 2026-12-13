@@ -20,7 +20,7 @@ use crate::custom_paint::{PaintColor, StrokeStyle};
 use crate::{
     AccessibilityRole, AccessibilityState, Activate, ComponentView, Entity, InteractionState,
     LayoutBox, MutationQueue, NodeKind, NodePainter, NodeStyle, PaintContext, PaintPath, Painter,
-    PointerDragPhase, PointerDragged, StableNodeId, Stack, UiWorld,
+    PointerDragPhase, PointerDragged, SizeChanged, StableNodeId, Stack, UiWorld,
 };
 
 /// Default proximity threshold (in logical pixels) for magnetic snapping.
@@ -1337,26 +1337,85 @@ fn keyboard_delta_for_edge(edge: WindowResizeEdge, key: &str, step: f32) -> Opti
     }
 }
 
+/// Where a pane's shell stands, and how tall: the rect's height, or (when
+/// the height follows the content) whatever layout gives it between the
+/// limits.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct ShellGeometry {
+    rect: FloatingPaneRect,
+    content_height: Option<(f32, f32)>,
+}
+
+impl ShellGeometry {
+    /// `(height, min_height, max_height)` as the shell's layout spells them.
+    fn heights(&self) -> [Option<LengthSpec>; 3] {
+        match self.content_height {
+            Some((min, max)) => [None, Some(LengthSpec::Px(min)), Some(LengthSpec::Px(max))],
+            None => [Some(LengthSpec::Px(self.rect.height)), None, None],
+        }
+    }
+}
+
 struct FloatingPaneRectWrite;
 
-impl FieldWrite<Stack, FloatingPaneRect> for FloatingPaneRectWrite {
+impl FieldWrite<Stack, ShellGeometry> for FloatingPaneRectWrite {
     const FIELD: &'static str = "FloatingPane.rect";
 
-    fn write(target: &mut Stack, rect: FloatingPaneRect) {
+    fn write(target: &mut Stack, geometry: ShellGeometry) {
+        let rect = geometry.rect;
+        let [height, min_height, max_height] = geometry.heights();
         let layout = Arc::make_mut(&mut target.node_style_mut().layout);
         layout.position = PositionSpec::Absolute;
         layout.offset_left = Some(LengthSpec::Px(rect.x));
         layout.offset_top = Some(LengthSpec::Px(rect.y));
         layout.width = Some(LengthSpec::Px(rect.width));
-        layout.height = Some(LengthSpec::Px(rect.height));
+        layout.height = height;
+        layout.min_height = min_height;
+        layout.max_height = max_height;
     }
 
-    fn differs(target: &Stack, rect: &FloatingPaneRect) -> bool {
+    fn differs(target: &Stack, geometry: &ShellGeometry) -> bool {
+        let rect = geometry.rect;
+        let [height, min_height, max_height] = geometry.heights();
         let layout = &target.node_style().layout;
         layout.offset_left != Some(LengthSpec::Px(rect.x))
             || layout.offset_top != Some(LengthSpec::Px(rect.y))
             || layout.width != Some(LengthSpec::Px(rect.width))
-            || layout.height != Some(LengthSpec::Px(rect.height))
+            || layout.height != height
+            || layout.min_height != min_height
+            || layout.max_height != max_height
+    }
+}
+
+/// The height limits a following pane lays out between: its own, and no
+/// taller than `bounds` leave inside the envelope.
+fn content_height_limits(
+    min_size: (f32, f32),
+    max_size: Option<(f32, f32)>,
+    bounds: LayoutBox,
+    insets: EnvelopeInsets,
+) -> (f32, f32) {
+    let min = min_size.1.max(1.0);
+    let room = bounds.height - insets.top - insets.bottom;
+    let max = max_size.map_or(f32::INFINITY, |(_, h)| h).min(room);
+    (min, max.max(min))
+}
+
+/// The user set the height by hand: it stops following the content.
+fn release_height(follow: Option<Signal<bool>>) {
+    if let Some(follow) = follow
+        && follow.get_untracked()
+    {
+        follow.set(false);
+    }
+}
+
+/// Back to the default: the height follows the content again.
+fn restore_height(follow: Option<Signal<bool>>) {
+    if let Some(follow) = follow
+        && !follow.get_untracked()
+    {
+        follow.set(true);
     }
 }
 
@@ -1792,6 +1851,7 @@ fn build_resize_handles(
     aspect_ratio: Option<f32>,
     keyboard_step: f32,
     snap: SnapState,
+    height_follow: Option<Signal<bool>>,
     on_change: Option<RectChangeCallback>,
 ) -> Vec<AnyView> {
     let strip_thickness = nana_ui_core::SpacingTokens::DEFAULT.resolve(SpacingStep::Sm);
@@ -1801,6 +1861,9 @@ fn build_resize_handles(
     let mut handles = Vec::with_capacity(edges.list().len());
     for &edge in edges.list() {
         let resize_origin: Arc<Mutex<Option<FloatingPaneRect>>> = Arc::new(Mutex::new(None));
+        // Whether the height followed the content when this resize began,
+        // so a cancelled resize gives it back.
+        let follow_origin: Arc<Mutex<Option<bool>>> = Arc::new(Mutex::new(None));
         let resize_cb = on_change.clone();
         let bounds_drag = Arc::clone(&bounds);
         let snap_drag = snap.clone();
@@ -1826,6 +1889,7 @@ fn build_resize_handles(
                     let next = snap_key.clamp_rect(reset_target, area, min_size, max_size);
                     snap_key.emit_guides(Vec::new());
                     snap_key.emit_preview(next);
+                    restore_height(height_follow);
                     publish_rect(rect, &key_cb, next);
                     return true;
                 }
@@ -1858,6 +1922,9 @@ fn build_resize_handles(
                     max_size,
                 );
                 snap_key.emit_preview(next);
+                if next.height != current.height {
+                    release_height(height_follow);
+                }
                 publish_rect(rect, &key_cb, next);
                 true
             });
@@ -1875,6 +1942,7 @@ fn build_resize_handles(
             PointerDragPhase::Started => {
                 let start = rect.get_untracked();
                 *resize_origin.lock().unwrap() = Some(start);
+                *follow_origin.lock().unwrap() = height_follow.map(|f| f.get_untracked());
                 snap_drag.emit_guides(Vec::new());
                 snap_drag.emit_preview(start);
             }
@@ -1892,16 +1960,25 @@ fn build_resize_handles(
                         max_size,
                     );
                     snap_drag.emit_preview(next);
+                    if next.height != start.height {
+                        release_height(height_follow);
+                    }
                     publish_rect(rect, &resize_cb, next);
                 }
             }
             PointerDragPhase::Ended => {
                 *resize_origin.lock().unwrap() = None;
+                *follow_origin.lock().unwrap() = None;
                 snap_drag.emit_guides(Vec::new());
                 snap_drag.emit_preview(rect.get_untracked());
             }
             PointerDragPhase::Cancelled => {
                 snap_drag.emit_guides(Vec::new());
+                if let (Some(follow), Some(true)) =
+                    (height_follow, follow_origin.lock().unwrap().take())
+                {
+                    follow.set(true);
+                }
                 if let Some(start) = resize_origin.lock().unwrap().take() {
                     snap_drag.emit_preview(start);
                     publish_rect(rect, &resize_cb, start);
@@ -2104,6 +2181,7 @@ impl IntoView for FloatingResizeHandles {
             self.aspect_ratio,
             self.keyboard_step,
             self.snap,
+            None,
             self.on_change,
         );
         handles.build(vb);
@@ -2131,6 +2209,7 @@ pub struct FloatingPane {
     header_trailing: Option<AnyView>,
     header_fill_drag: bool,
     content: AnyView,
+    height_follow: Option<Signal<bool>>,
     on_change: Option<RectChangeCallback>,
 }
 
@@ -2163,6 +2242,7 @@ pub fn floating_pane<V: IntoView>(rect: Signal<FloatingPaneRect>, content: V) ->
         header_trailing: None,
         header_fill_drag: false,
         content: content.into_any(),
+        height_follow: None,
         on_change: None,
     }
 }
@@ -2395,6 +2475,27 @@ impl FloatingPane {
         self.on_change = Some(Arc::new(Mutex::new(Box::new(handler))));
         self
     }
+
+    /// While `follow` is `true`, the pane is as tall as its header and
+    /// content lay out, between [`Self::min_size`] and [`Self::max_size`]
+    /// and no taller than the bounds; the rect's height is not imposed but
+    /// read back from layout, published to `rect` and [`Self::on_change`],
+    /// and the pane moves up when it grows past the bounds' bottom. Past
+    /// the limit the content area shrinks, so a `ScrollView` filling it
+    /// scrolls (other content is clipped). Content fills the pane with
+    /// `flex_grow` and `min_height: 0`, not `height: Fill`: `Fill` takes all
+    /// the room the limit leaves, so the pane would always be at its max.
+    ///
+    /// The explicit size wins once the user resizes the height: a resize
+    /// handle that moves the top or bottom edge, by pointer or keyboard,
+    /// sets `follow` to `false` (width-only resizes keep it). Resetting to
+    /// [`Self::default_rect`] (header double-click, `Home` on a handle)
+    /// sets it back to `true`. The application owns `follow`, so it can
+    /// keep the choice with the rect.
+    pub fn height_from_content(mut self, follow: Signal<bool>) -> Self {
+        self.height_follow = Some(follow);
+        self
+    }
 }
 
 impl IntoView for FloatingPane {
@@ -2409,6 +2510,7 @@ impl IntoView for FloatingPane {
         let drag_preview_transform = self.drag_preview_transform;
         let drag_preview: Signal<Option<(f32, f32)>> = signal(None);
         let snap = self.snap;
+        let height_follow = self.height_follow;
 
         let mut children: Vec<AnyView> = Vec::new();
 
@@ -2453,6 +2555,7 @@ impl IntoView for FloatingPane {
                         let clamped = snap_reset.clamp_rect(reset_target, area, min_size, max_size);
                         snap_reset.emit_guides(Vec::new());
                         snap_reset.emit_preview(clamped);
+                        restore_height(height_follow);
                         publish_rect(rect, &reset_cb, clamped);
                     }
                 });
@@ -2576,13 +2679,14 @@ impl IntoView for FloatingPane {
                 !chromeless,
                 rect,
                 default_rect,
-                bounds,
+                Arc::clone(&bounds),
                 min_size,
                 max_size,
                 aspect_ratio,
                 self.keyboard_step,
-                snap,
-                on_change,
+                snap.clone(),
+                height_follow,
+                on_change.clone(),
             ));
         }
 
@@ -2613,12 +2717,54 @@ impl IntoView for FloatingPane {
         if let Some(painter) = self.painter {
             shell.node_style_mut().painter = Some(painter);
         }
-        let initial = rect.get_untracked();
-        FloatingPaneRectWrite::write(&mut shell, initial);
+        let geometry = {
+            let bounds = Arc::clone(&bounds);
+            let snap = snap.clone();
+            move || {
+                let rect = rect.get();
+                let content_height = height_follow.filter(|follow| follow.get()).map(|_| {
+                    let area = bounds.lock().unwrap().resolve();
+                    let insets = snap.resolve_insets(rect, area);
+                    content_height_limits(min_size, max_size, area, insets)
+                });
+                ShellGeometry {
+                    rect,
+                    content_height,
+                }
+            }
+        };
+        FloatingPaneRectWrite::write(&mut shell, super::untrack(&geometry));
 
         let mut shell_el = widget(shell)
-            .prop::<FloatingPaneRect, FloatingPaneRectWrite>(move || rect.get())
+            .prop::<ShellGeometry, FloatingPaneRectWrite>(geometry)
             .children(children);
+        if let Some(follow) = height_follow {
+            // Layout gave the shell its height: the rect takes it, and the
+            // pane moves up when it now reaches past the bounds.
+            shell_el = shell_el.on(move |size: &SizeChanged| {
+                if !follow.get_untracked() || !size.height.is_finite() {
+                    return;
+                }
+                let current = rect.get_untracked();
+                if current.height == size.height {
+                    return;
+                }
+                let area = super::untrack(|| bounds.lock().unwrap().resolve());
+                let measured = FloatingPaneRect {
+                    height: size.height,
+                    ..current
+                };
+                let next = snap.clamp_rect(measured, area, min_size, max_size);
+                publish_rect(
+                    rect,
+                    &on_change,
+                    FloatingPaneRect {
+                        height: size.height,
+                        ..next
+                    },
+                );
+            });
+        }
         if drag_preview_transform {
             shell_el = shell_el
                 .prop::<Option<(f32, f32)>, FloatingDragPreviewWrite>(move || drag_preview.get());
@@ -3537,5 +3683,193 @@ mod tests {
             input.pointer(&mut cx, PointerPhase::Up, hx, hy).unwrap();
         }
         assert_eq!(rect.get_untracked(), first_default);
+    }
+
+    /// A pane whose height follows its content: a 28px header over a
+    /// scroll view of `count` 40px rows, inside `safe`.
+    fn following_pane(
+        rect: Signal<FloatingPaneRect>,
+        follow: Signal<bool>,
+        count: Signal<usize>,
+        safe: LayoutBox,
+    ) -> AnyView {
+        use crate::{ScrollAxes, ScrollView};
+        let rows: Vec<AnyView> = (0..10)
+            .map(|at| {
+                widget(Stack::column(0.0).with_layout(|l| {
+                    l.width = Some(LengthSpec::Fill);
+                    l.height = Some(LengthSpec::Px(40.0));
+                }))
+                .visible(move || count.get() > at)
+                .into_any()
+            })
+            .collect();
+        // Grows into the pane and shrinks with it: not `height: Fill`,
+        // which takes the whole limit.
+        let body = widget(ScrollView::new(ScrollAxes::Vertical).with_layout(|l| {
+            l.width = Some(LengthSpec::Fill);
+            l.flex_grow = Some(1.0);
+            l.min_height = Some(LengthSpec::Px(0.0));
+        }))
+        .children(widget(Stack::column(0.0).width(LengthSpec::Fill)).children(rows));
+        floating_pane(rect, body)
+            .safe_area(safe)
+            .min_size(180.0, 60.0)
+            .max_size(640.0, 300.0)
+            .resize_edges(ResizeEdges::All)
+            .header(widget(Stack::row(0.0).with_layout(|l| {
+                l.width = Some(LengthSpec::Fill);
+                l.height = Some(LengthSpec::Px(28.0));
+            })))
+            .height_from_content(follow)
+            .into_any()
+    }
+
+    /// Lays out until the rect stops taking the height layout gave.
+    fn settle(cx: &mut AppContext, document: DocumentId) {
+        for _ in 0..4 {
+            cx.flush_reactive().unwrap();
+            cx.layout_document(document, LayoutViewport::new(960.0, 720.0))
+                .unwrap();
+        }
+        cx.flush_reactive().unwrap();
+    }
+
+    #[test]
+    fn a_following_pane_is_as_tall_as_its_content_and_scrolls_past_its_max() {
+        let document = DocumentId::new(1).unwrap();
+        let mut cx = AppContext::new();
+        // Taller than one row needs: the content, not this, decides.
+        let rect = signal(FloatingPaneRect::new(100.0, 80.0, 300.0, 240.0));
+        let follow = signal(true);
+        let count = signal(1usize);
+        let safe = LayoutBox {
+            x: 0.0,
+            y: 0.0,
+            width: 960.0,
+            height: 720.0,
+        };
+        let view = cx
+            .mount_view_root(document, move || following_pane(rect, follow, count, safe))
+            .unwrap();
+        settle(&mut cx, document);
+        let shell = view.roots()[0];
+        let shell_height = |cx: &AppContext| cx.world().layout_box(shell).unwrap().height;
+
+        // One row: header and row inside the hairline, nothing under them.
+        assert_eq!(shell_height(&cx), 70.0);
+        assert_eq!(rect.get_untracked().height, 70.0);
+        assert_eq!(rect.get_untracked().y, 80.0, "it grows down, in place");
+
+        // More rows: taller.
+        count.set(4);
+        settle(&mut cx, document);
+        assert_eq!(shell_height(&cx), 190.0);
+        assert_eq!(rect.get_untracked().height, 190.0);
+
+        // Past the max: the pane stops there and its scroll view scrolls.
+        count.set(10);
+        settle(&mut cx, document);
+        assert_eq!(shell_height(&cx), 300.0);
+        assert_eq!(rect.get_untracked().height, 300.0);
+        let content = cx.world().node(shell).unwrap().children[1];
+        let scroll = cx.world().node(content).unwrap().children[0];
+        assert_eq!(cx.world().layout_box(scroll).unwrap().height, 270.0);
+
+        // Fewer again: it shrinks back.
+        count.set(2);
+        settle(&mut cx, document);
+        assert_eq!(rect.get_untracked().height, 110.0);
+    }
+
+    #[test]
+    fn a_following_pane_moves_up_rather_than_past_the_bounds_bottom() {
+        let document = DocumentId::new(1).unwrap();
+        let mut cx = AppContext::new();
+        let safe = LayoutBox {
+            x: 0.0,
+            y: 0.0,
+            width: 960.0,
+            height: 400.0,
+        };
+        let rect = signal(FloatingPaneRect::new(100.0, 300.0, 300.0, 70.0));
+        let follow = signal(true);
+        let count = signal(1usize);
+        cx.mount_view_root(document, move || following_pane(rect, follow, count, safe))
+            .unwrap();
+        settle(&mut cx, document);
+        assert_eq!(rect.get_untracked().y, 300.0);
+
+        count.set(5);
+        settle(&mut cx, document);
+        let grown = rect.get_untracked();
+        assert_eq!(grown.height, 230.0);
+        assert_eq!(
+            grown.y + grown.height,
+            400.0,
+            "its bottom stays on the bounds"
+        );
+    }
+
+    #[test]
+    fn resizing_the_height_by_hand_stops_it_following_and_reset_restores_it() {
+        let document = DocumentId::new(1).unwrap();
+        let mut cx = AppContext::new();
+        let rect = signal(FloatingPaneRect::new(100.0, 80.0, 300.0, 240.0));
+        let follow = signal(true);
+        let count = signal(2usize);
+        let safe = LayoutBox {
+            x: 0.0,
+            y: 0.0,
+            width: 960.0,
+            height: 720.0,
+        };
+        let view = cx
+            .mount_view_root(document, move || following_pane(rect, follow, count, safe))
+            .unwrap();
+        settle(&mut cx, document);
+        assert_eq!(rect.get_untracked().height, 110.0);
+        let shell = view.roots()[0];
+        let handles = cx.world().node(shell).unwrap().children.clone();
+        // `ResizeEdges::All` lists N, S, W, E, then the corners.
+        let handle = |edge: WindowResizeEdge| {
+            let at = ResizeEdges::All
+                .list()
+                .iter()
+                .position(|&listed| listed == edge)
+                .unwrap();
+            handles[2 + at]
+        };
+        let key = |name: &'static str| {
+            KeyInput::named(name, name, KeyState::Pressed, InputModifiers::default())
+        };
+
+        // Wider: the height still follows.
+        cx.focus_node(document, handle(WindowResizeEdge::East))
+            .unwrap();
+        assert!(cx.dispatch_focused_key(document, &key("ArrowRight")));
+        assert!(follow.get_untracked());
+        settle(&mut cx, document);
+        assert_eq!(rect.get_untracked().height, 110.0);
+
+        // Taller by hand: the size the user gave wins over the content.
+        cx.focus_node(document, handle(WindowResizeEdge::South))
+            .unwrap();
+        assert!(cx.dispatch_focused_key(document, &key("ArrowDown")));
+        assert!(!follow.get_untracked());
+        settle(&mut cx, document);
+        let explicit = rect.get_untracked().height;
+        assert_eq!(explicit, 126.0);
+        assert_eq!(cx.world().layout_box(shell).unwrap().height, explicit);
+        count.set(5);
+        settle(&mut cx, document);
+        assert_eq!(rect.get_untracked().height, explicit);
+        assert_eq!(cx.world().layout_box(shell).unwrap().height, explicit);
+
+        // Reset: back to following.
+        assert!(cx.dispatch_focused_key(document, &key("Home")));
+        assert!(follow.get_untracked());
+        settle(&mut cx, document);
+        assert_eq!(rect.get_untracked().height, 230.0);
     }
 }
