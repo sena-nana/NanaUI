@@ -8,7 +8,7 @@ It parses Mermaid source into a typed model, then lays it out into a `DiagramSce
 
 All 34 diagram types listed in `DiagramKind::ALL` are implemented natively, including flowchart, sequence, class, state, er, gantt, pie, mindmap, timeline, gitgraph, sankey, xychart, and more.
 
-This crate does not touch fonts, the GPU, or the UI tree; text widths are supplied by the caller through `TextMeasure`. Recognizing `mermaid` fences in Markdown and recording against the theme happens in the `rich-text` feature of [`nana-ui-runtime`](../nana-ui-runtime); applications generally do not call this crate directly.
+This crate does not touch fonts, the GPU, or the UI tree; text widths are supplied by the caller through `TextMeasure`. Recognizing `mermaid` fences in Markdown and recording against the theme happens in the `rich-text` feature of [`nana-ui-runtime`](../nana-ui-runtime). Applications that hold a graph as data build it with the typed models in `typed`, emphasise nodes and edges with `Emphasis`, and show it through the runtime's `DiagramView` (`diagram` feature).
 
 ## Example
 

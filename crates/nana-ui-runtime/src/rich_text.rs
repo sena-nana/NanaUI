@@ -856,30 +856,6 @@ impl UiWorld {
         let last = baseline(*lines.last()?);
         Some((first, last))
     }
-
-    /// A laid-out diagram recorded against the installed theme, reused
-    /// until the palette epoch moves.
-    pub(crate) fn diagram_drawing(
-        &self,
-        scene: &Arc<nana_ui_diagram::DiagramScene>,
-        scale: f32,
-    ) -> crate::markdown_diagram::DiagramDrawing {
-        let epoch = self.palette_epoch;
-        let mut held = self.diagram_recordings.borrow_mut();
-        held.retain(|(e, _)| *e == epoch);
-        if let Some((_, drawing)) = held
-            .iter()
-            .find(|(_, d)| Arc::ptr_eq(&d.scene, scene) && d.scale == scale)
-        {
-            return drawing.clone();
-        }
-        let drawing = crate::markdown_diagram::record(scene, self.theme(), scale);
-        if held.len() >= 64 {
-            held.remove(0);
-        }
-        held.push((epoch, drawing.clone()));
-        drawing
-    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

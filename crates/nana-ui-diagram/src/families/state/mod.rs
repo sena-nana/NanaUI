@@ -54,6 +54,8 @@ pub(crate) struct Composite {
 
 #[derive(Debug, Clone)]
 pub(crate) struct Transition {
+    /// Set by typed models ([`crate::typed`]); Mermaid transitions have none.
+    pub id: Option<String>,
     pub from: usize,
     pub to: usize,
     pub label: Option<Label>,

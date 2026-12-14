@@ -28,6 +28,7 @@ enum Body {
 
 pub(super) fn layout(model: &Model, cx: &mut LayoutCx<'_>) -> Result<DiagramScene, DiagramError> {
     let m = *cx.metrics;
+    let emphasis = cx.emphasis;
     let font = cx.font();
     let small = cx.small_font();
     let wrap = cx.wrap_width("state.wrappingWidth");
@@ -264,8 +265,14 @@ pub(super) fn layout(model: &Model, cx: &mut LayoutCx<'_>) -> Result<DiagramScen
                 graphkit::attach(&mut points, &outline, placed.nodes[n], at_end);
             }
         }
-        let (stroke, head) = if i < model.transitions.len() {
-            (style::edge_stroke(), Some(Marker::Arrow))
+        let (stroke, head) = if let Some(t) = model.transitions.get(i) {
+            let stroke = style::edge_stroke();
+            let stroke = if emphasis.has_edge(t.id.as_deref()) {
+                style::emphasized_line(stroke)
+            } else {
+                stroke
+            };
+            (stroke, Some(Marker::Arrow))
         } else {
             (
                 Stroke::hairline(style::NOTE_STROKE).dash(Dash::Dashed),
@@ -276,7 +283,11 @@ pub(super) fn layout(model: &Model, cx: &mut LayoutCx<'_>) -> Result<DiagramScen
     }
     for (i, laid) in edge_labels.iter().enumerate() {
         if let (Some(laid), Some(center)) = (laid, placed.edges[i].label) {
-            out.chip(laid, center, chip_pad);
+            if emphasis.has_edge(model.transitions[i].id.as_deref()) {
+                out.chip_emphasized(laid, center, chip_pad);
+            } else {
+                out.chip(laid, center, chip_pad);
+            }
         }
     }
 
@@ -284,8 +295,14 @@ pub(super) fn layout(model: &Model, cx: &mut LayoutCx<'_>) -> Result<DiagramScen
     for (n, body) in bodies.iter().enumerate() {
         let state = &model.states[owners[n]];
         let rect = placed.nodes[n];
+        let emphasized = emphasis.has_node(&state.id);
         let paint = graphkit::node_paint(&state.style);
-        let solid = graphkit::solid_ink(paint.fill);
+        let (paint, solid) = if emphasized {
+            (paint.emphasized(), style::EMPHASIS_LINE)
+        } else {
+            let solid = graphkit::solid_ink(paint.fill);
+            (paint, solid)
+        };
         match state.kind {
             Kind::Start => out.fill(Geom::Ellipse(rect), solid),
             Kind::End => {

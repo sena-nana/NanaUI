@@ -31,6 +31,21 @@ pub struct Label {
 }
 
 impl Label {
+    /// Text exactly as given: `\n` breaks lines, nothing else is markup.
+    /// Typed diagram models label with this, so a name that happens to
+    /// contain `<b>` or `&amp;` shows those characters.
+    pub fn literal(text: &str) -> Self {
+        let mut lines = text
+            .split('\n')
+            .map(|line| vec![Run::plain(line)])
+            .collect();
+        trim_lines(&mut lines);
+        Self {
+            lines,
+            markdown: false,
+        }
+    }
+
     /// Plain text: entity codes, `<br>` breaks and the simple inline tags
     /// (`<b>`, `<strong>`, `<i>`, `<em>`, `<code>`). Other tags are dropped.
     pub fn plain(text: &str) -> Self {

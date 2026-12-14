@@ -2558,6 +2558,13 @@ fn finish_measure_container(
             geometry.bounds.height,
         );
     }
+    #[cfg(feature = "diagram")]
+    if let Some(visual) = nodes.world.widget_visual_as::<crate::DiagramViewVisual>(id)
+        && let Some(scene) = nodes.world.diagram_view_scene(id, visual)
+    {
+        let [width, height] = crate::diagram_view::content_size(&scene, content_available.width);
+        content = Size::new(width, height);
+    }
     if let Some(natural) = natural {
         content = Size::new(
             content.width.max(natural.width),

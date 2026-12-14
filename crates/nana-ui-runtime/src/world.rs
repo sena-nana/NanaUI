@@ -854,9 +854,9 @@ pub struct UiWorld {
     pub(crate) palette_epoch: u64,
     /// Shared text engine installed by host formatting/shaping for rich-text painters.
     pub(crate) paint_text_engine: Option<nana_text::SharedTextEngine>,
-    /// Markdown diagrams recorded against the theme, keyed by palette epoch.
-    #[cfg(feature = "rich-text")]
-    pub(crate) diagram_recordings: RefCell<Vec<(u64, crate::markdown_diagram::DiagramDrawing)>>,
+    /// Diagrams recorded against the theme, keyed by palette epoch.
+    #[cfg(feature = "diagram")]
+    pub(crate) diagram_recordings: RefCell<Vec<(u64, crate::diagram_record::DiagramDrawing)>>,
 }
 
 const _: () = assert!(std::mem::size_of::<UiWorld>() < 4096);
@@ -885,7 +885,7 @@ impl UiWorld {
             overlays_a11y: Box::default(),
             palette_epoch: 1,
             paint_text_engine: None,
-            #[cfg(feature = "rich-text")]
+            #[cfg(feature = "diagram")]
             diagram_recordings: RefCell::new(Vec::new()),
         }
     }

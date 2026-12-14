@@ -85,6 +85,34 @@ impl SceneBuilder {
     /// An edge label on a surface chip, centred on `center`. Returns the
     /// chip's rectangle.
     pub fn chip(&mut self, text: &LaidText, center: [f32; 2], pad: [f32; 2]) -> Rect {
+        self.chip_inked(
+            text,
+            center,
+            pad,
+            Stroke::hairline(style::CHIP_STROKE),
+            style::MUTED,
+        )
+    }
+
+    /// The label chip of an emphasised edge: accent outline and text.
+    pub fn chip_emphasized(&mut self, text: &LaidText, center: [f32; 2], pad: [f32; 2]) -> Rect {
+        self.chip_inked(
+            text,
+            center,
+            pad,
+            style::emphasized_line(Stroke::hairline(style::CHIP_STROKE)),
+            style::ACCENT_TEXT,
+        )
+    }
+
+    fn chip_inked(
+        &mut self,
+        text: &LaidText,
+        center: [f32; 2],
+        pad: [f32; 2],
+        outline: Stroke,
+        ink: Ink,
+    ) -> Rect {
         let rect = Rect::centered(
             center,
             [text.width + 2.0 * pad[0], text.height + 2.0 * pad[1]],
@@ -92,9 +120,9 @@ impl SceneBuilder {
         self.shape(
             Geom::rounded(rect, style::CHIP_CORNER),
             Some(style::CHIP_FILL),
-            Some(Stroke::hairline(style::CHIP_STROKE)),
+            Some(outline),
         );
-        self.text_centered(text, center, style::MUTED);
+        self.text_centered(text, center, ink);
         rect
     }
 

@@ -97,6 +97,7 @@ descriptors! {
     CALENDAR_HEATMAP => { type_id: "nana.calendar-heatmap", tags: &["calendar-heatmap"], feature: "calendar" },
     IMAGE_VIEWER => { type_id: "nana.image-viewer", tags: &["image-viewer"], feature: "image-viewer" },
     NATIVE_MARKDOWN => { type_id: "nana.native-markdown", tags: &["native-markdown"], feature: "rich-text" },
+    DIAGRAM_VIEW => { type_id: "nana.diagram-view", tags: &["diagram-view"], feature: "diagram" },
     GRAPH_CANVAS => { type_id: "nana.graph-canvas", tags: &["graph-canvas"], feature: "graph-canvas" },
     WORKSPACE => { type_id: "nana.workspace", tags: &["workspace"] },
     DOCK => { type_id: "nana.dock", tags: &["dock"], feature: "dock" },

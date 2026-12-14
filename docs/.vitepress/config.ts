@@ -290,6 +290,7 @@ const zhSidebar = {
         { text: "Tooltip", link: "/components/tooltip" },
         { text: "ValidationMessage", link: "/components/validation-message" },
         { text: "QrCode", link: "/components/qr-code" },
+        { text: "DiagramView", link: "/components/diagram-view" },
         { text: "ImageViewer", link: "/components/image-viewer" },
         { text: "NativeMarkdown", link: "/components/native-markdown" },
         { text: "CalendarHeatmap", link: "/components/calendar-heatmap" },

@@ -17,6 +17,10 @@ pub enum DiagramError {
     },
     /// The source or the drawing grew past a [`crate::Limits`] bound.
     TooLarge(LimitKind),
+    /// A typed model ([`crate::typed`]) refers to an id it does not have.
+    UnknownId { id: String },
+    /// A typed model gives two elements of one kind the same id.
+    DuplicateId { id: String },
 }
 
 impl DiagramError {
@@ -40,6 +44,8 @@ impl fmt::Display for DiagramError {
                 message,
             } => write!(f, "{line}:{column}: {message}"),
             Self::TooLarge(kind) => write!(f, "diagram exceeds the {kind:?} limit"),
+            Self::UnknownId { id } => write!(f, "no element has the id `{id}`"),
+            Self::DuplicateId { id } => write!(f, "two elements have the id `{id}`"),
         }
     }
 }

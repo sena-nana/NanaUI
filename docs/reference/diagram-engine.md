@@ -1,6 +1,6 @@
 # 原生图表引擎（nana-ui-diagram）
 
-`NativeMarkdown` 里的 ` ```mermaid ` / ` ```mmd ` 围栏由 `nana-ui-diagram` 解析和布局，产出与主题无关的矢量显示列表，再由 Runtime 按当前主题录成自绘（`PaintRecording`），Scene 细分成 GPU 路径网格与普通文字图元。全程不经 SVG 字符串，也不做 CPU 栅格化，任意缩放比都清晰。
+`NativeMarkdown` 里的 ` ```mermaid ` / ` ```mmd ` 围栏由 `nana-ui-diagram` 解析和布局，产出与主题无关的矢量显示列表，再由 Runtime 按当前主题录成自绘（`PaintRecording`），Scene 细分成 GPU 路径网格与普通文字图元。全程不经 SVG 字符串，也不做 CPU 栅格化，任意缩放比都清晰。单独显示一张图用 [`DiagramView`](https://github.com/sena-nana/NanaUI/blob/main/docs/components/diagram-view.md)（feature `diagram`），它走同一条管线。
 
 ## 管线与缓存
 
@@ -8,7 +8,7 @@
 | --- | --- | --- | --- |
 | 解析 | `nana_ui_diagram::parse` | 源码 | 源码变化 |
 | 布局 | `nana_ui_diagram::layout` | 源码 × 测宽身份（引擎、字体代数、字体族与字距）× 尺寸参数 | 源码或字体变化 |
-| 录制 | `nana-ui-runtime` `markdown_diagram::record` | 布局结果 × 调色板代数 × 缩放 | 换主题、栏宽比自然宽度更窄 |
+| 录制 | `nana-ui-runtime` `diagram_record::record` | 布局结果 × 调色板代数 × 缩放 | 换主题、栏宽比自然宽度更窄 |
 | 细分 | `nana-ui-scene` `emit_markdown_diagrams` | 录制 | 录制变化 |
 
 - 布局在 `layout_block` 里每个围栏只算一次，测量、几何与输入三条路径共用同一个 `Arc<DiagramScene>`。
@@ -94,6 +94,20 @@
 
 `theme`、`themeVariables` 等主题设置会被读入但不生效：颜色始终来自 NanaUI 主题。`accTitle` / `accDescr` 写入无障碍名称与描述。
 
+## 类型化模型与强调
+
+已经把图存成数据的程序不必拼 Mermaid 文本再解析回来：`nana_ui_diagram::typed` 为图示类型提供类型化模型，`build(&Limits)` 检查后返回和 `parse` 一样的 `Parsed`，之后的布局、强调、摘要和 `DiagramView` 对两种来源一视同仁。模型里的 id 和标签按原文使用，标签里没有标记；连线指向不存在的 id 返回 `DiagramError::UnknownId`，id 重复返回 `DuplicateId`。目前有状态图 `StateDiagram`（`StateNode`、`StateTransition`、`StateKind`），其他类型需要时各加一个模型，共用这套构建与错误约定。
+
+`Emphasis` 是与图示类型无关的强调输入：一组节点 id、一组连线 id，交给 `layout_with`（`layout` 等于空强调）。强调只改颜色与线宽，不移动任何元素，所以同一张图换强调时尺寸和位置不变。各类型自己决定强调的画法，但只用下面的主题角色：
+
+| 元素 | 填充 | 描边 / 文字 |
+| --- | --- | --- |
+| 强调的节点 | `AccentSoft` | `Accent` 粗线（保留虚线）；文字 `AccentOnSoft` |
+| 强调的连线与箭头 | — | `Accent` 粗线 |
+| 强调连线的标签 | `Surface` 底片 | `Accent` 粗线；文字 `AccentText` |
+
+读强调的类型：state（状态 id 与类型化连线 id；Mermaid 写的连线没有 id）。其他类型暂时按空强调画。
+
 ## 失败与上限
 
 - 未知头、语法错误、超限：围栏按 ` ```mermaid ` 代码块显示（面板 + 源码），不会出现半张图。
@@ -107,12 +121,13 @@
 cargo test -p nana-ui-diagram
 NANA_DIAGRAM_BLESS=1 cargo test -p nana-ui-diagram --test diagram golden   # 有意改动后重写 golden
 cargo test -p nana-ui-runtime --features rich-text --lib markdown
+cargo test -p nana-ui-runtime --features diagram --lib diagram_view
 cargo test -p nana-ui-scene --features rich-text --lib markdown
 cargo run -p nana-ui-devtools --features runtime-agent,nana-ui/components --example diagram-probe -- target/diagram-probe
 cargo run --release -p nana-ui-diagram --features benchmark --bin nana-diagram-benchmark
 ```
 
-- `tests/golden/<类型>/*.txt`：用固定测宽 `FixedMeasure` 生成的显示列表文本。
+- `tests/golden/<类型>/*.txt`：用固定测宽 `FixedMeasure` 生成的显示列表文本；`tests/golden/typed/` 是类型化模型加强调的结果。
 - `tests/corpus.rs`：坐标有限、落在画布内、结果确定、节点不重叠、裁剪成对。
 - `tests/robustness.rs`：每个行前缀与随机字节变异不 panic；超限给出 `TooLarge`。
 - `diagram-probe` 走真实 Scene 与 GPU，按明暗主题 × 1×/2× 出 PNG。

@@ -48,7 +48,7 @@ pub enum MarkdownDrawingCommand {
     /// `bounds`' origin.
     Diagram {
         bounds: LayoutBox,
-        drawing: crate::markdown_diagram::DiagramDrawing,
+        drawing: crate::diagram_record::DiagramDrawing,
     },
 }
 
@@ -304,7 +304,7 @@ pub(crate) fn document_with_options(
         &geometry,
         &MarkdownPaint {
             metrics: nana_ui_core::UI_METRICS,
-            record: &|scene, scale| crate::markdown_diagram::record(scene, theme, scale),
+            record: &|scene, scale| crate::diagram_record::record(scene, theme, scale),
             color: &|role| theme.style_model().color(role).as_rgba_array(),
             strings: &strings,
             code_spans: &|_, _| None,
@@ -330,8 +330,8 @@ pub(crate) struct MarkdownPaint<'a> {
 
 /// How a laid-out diagram becomes a recording: against the world's theme,
 /// through its recording cache.
-pub(crate) type DiagramRecorder<'a> = dyn Fn(&Arc<nana_ui_diagram::DiagramScene>, f32) -> crate::markdown_diagram::DiagramDrawing
-    + 'a;
+pub(crate) type DiagramRecorder<'a> =
+    dyn Fn(&Arc<nana_ui_diagram::DiagramScene>, f32) -> crate::diagram_record::DiagramDrawing + 'a;
 
 pub(crate) fn document_with_geometry(
     blocks: &[MarkdownBlock],
@@ -861,7 +861,7 @@ mod tests {
             &geometry,
             &MarkdownPaint {
                 metrics: nana_ui_core::UI_METRICS,
-                record: &|scene, scale| crate::markdown_diagram::record(scene, theme, scale),
+                record: &|scene, scale| crate::diagram_record::record(scene, theme, scale),
                 color: &|role| theme.style_model().color(role).as_rgba_array(),
                 strings: &strings,
                 code_spans: &|_, _| None,

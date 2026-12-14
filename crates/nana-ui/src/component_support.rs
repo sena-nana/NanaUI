@@ -160,6 +160,7 @@ component_catalog! {
     KEYMAP_LAYER => { id: "keymap-layer", name: "KeymapLayer", family: Control, feature: None, compiled: true, capabilities: [Keyboard, Focus] },
     NATIVE_MARKDOWN => { id: "native-markdown", name: "NativeMarkdown", family: Data, feature: Some("rich-text"), compiled: nana_ui_runtime::component_descriptors::NATIVE_MARKDOWN.compiled, capabilities: [Render, Pointer, Keyboard, Focus, Accessibility] },
     SELECTABLE_RICH_TEXT => { id: "selectable-rich-text", name: "SelectableRichText", family: Data, feature: Some("rich-text"), compiled: nana_ui_runtime::component_descriptors::NATIVE_MARKDOWN.compiled, capabilities: [Render, Pointer, Keyboard, Focus, Accessibility] },
+    DIAGRAM_VIEW => { id: "diagram-view", name: "DiagramView", family: Data, feature: Some("diagram"), compiled: nana_ui_runtime::component_descriptors::DIAGRAM_VIEW.compiled, capabilities: [Render, Accessibility] },
     QR_CODE => { id: "qr-code", name: "QrCodeCanvas", family: Data, feature: None, compiled: true, capabilities: [Render, Accessibility] },
     GRAPH_CANVAS => { id: "graph-canvas", name: "GraphCanvas", family: Data, feature: Some("graph-canvas"), compiled: nana_ui_runtime::component_descriptors::GRAPH_CANVAS.compiled, capabilities: [Render, Pointer, Keyboard, Focus, Accessibility, Gpu] },
     GRAPH_MINIMAP => { id: "graph-minimap", name: "GraphMinimap", family: Data, feature: Some("graph-canvas"), compiled: nana_ui_runtime::component_descriptors::GRAPH_CANVAS.compiled, capabilities: [Render, Pointer, Accessibility] },
@@ -301,6 +302,7 @@ mod tests {
             component_ids::TOAST_STACK,
             component_ids::XY_PAD,
             component_ids::QR_CODE,
+            component_ids::DIAGRAM_VIEW,
             component_ids::SELECT,
             component_ids::POPOVER,
             component_ids::ACTION_MENU,
@@ -372,6 +374,16 @@ mod tests {
         let _: nana_ui_runtime::SelectableRichText = crate::runtime::SelectableRichText::new([]);
         let _: nana_ui_runtime::ImageViewer =
             crate::runtime::ImageViewer::new(nana_ui_runtime::ImageViewerContent::None);
+    }
+
+    #[cfg(feature = "diagram")]
+    #[test]
+    fn diagram_view_public_export_takes_typed_models() {
+        use crate::runtime::diagram::typed::{Direction, StateDiagram, StateNode};
+        let model = StateDiagram::new(Direction::LR).state(StateNode::new("idle"));
+        let _: nana_ui_runtime::DiagramView = crate::runtime::DiagramView::state(model)
+            .expect("one state builds")
+            .emphasis(crate::runtime::diagram::Emphasis::new().node("idle"));
     }
 
     #[cfg(all(feature = "graph-canvas", feature = "gpu"))]

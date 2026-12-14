@@ -78,6 +78,7 @@
 - [Tooltip](./tooltip.md) — 提示。角色是 tooltip，标签就是显示的文字。
 - [ValidationMessage](./validation-message.md) — 校验文案。和控件上的 `invalid`、`FormField` 上的 `error` 是三份显示。
 - [QrCode](./qr-code.md) — 二维码。不可聚焦，角色是图像。
+- [DiagramView](./diagram-view.md) — 只读图示：类型化状态图或 Mermaid 源码，按 id 强调节点和连线，按宽度缩小。角色是图像。
 - [ImageViewer](./image-viewer.md) — 遮罩、表面、舞台和说明行。
 - [NativeMarkdown](./native-markdown.md) — 原生 Markdown：使用 RaTeX 绘制公式，原生 `nana-ui-diagram` 绘制全部 34 种 Mermaid 图，复制取自选区快照。
 - [CalendarHeatmap](./calendar-heatmap.md) — 日历热力。日期、数值和标题由你提供。

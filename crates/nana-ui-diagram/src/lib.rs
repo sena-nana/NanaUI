@@ -20,9 +20,12 @@ pub mod limits;
 pub mod source;
 pub mod style;
 pub mod text;
+pub mod typed;
 
+mod emphasis;
 mod families;
 
+pub use emphasis::Emphasis;
 pub use error::{DiagramError, LimitKind, Warning};
 pub use ir::dump::dump;
 pub use ir::{
@@ -214,7 +217,27 @@ pub fn layout(
     metrics: &DiagramMetrics,
     limits: &Limits,
 ) -> Result<DiagramScene, DiagramError> {
-    let mut cx = families::LayoutCx::new(measure, metrics, limits, &parsed.config, &parsed.meta);
+    layout_with(parsed, measure, metrics, limits, &Emphasis::NONE)
+}
+
+/// [`layout`] with some nodes and edges emphasised. Emphasis only recolours:
+/// every element keeps its place and size, so the scene for an emphasis
+/// lines up with the plain one.
+pub fn layout_with(
+    parsed: &Parsed,
+    measure: &dyn TextMeasure,
+    metrics: &DiagramMetrics,
+    limits: &Limits,
+    emphasis: &Emphasis,
+) -> Result<DiagramScene, DiagramError> {
+    let mut cx = families::LayoutCx::new(
+        measure,
+        metrics,
+        limits,
+        &parsed.config,
+        &parsed.meta,
+        emphasis,
+    );
     let mut scene = families::layout(&parsed.model, &mut cx)?;
     scene.summary = parsed.summary();
     limits.check_scene(&scene)?;

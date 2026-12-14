@@ -78,6 +78,7 @@ Each item has its own page with a property table and an event table. The example
 - [Tooltip](./tooltip.md) — Tooltip. The role is tooltip, and the label is the displayed text.
 - [ValidationMessage](./validation-message.md) — Validation text. Together with `invalid` on the control and `error` on `FormField`, it is one of three separate displays.
 - [QrCode](./qr-code.md) — QR code. Not focusable; the role is image.
+- [DiagramView](./diagram-view.md) — Read-only diagram: a typed state diagram or Mermaid source, nodes and edges emphasised by id, scaled down to fit. The role is image.
 - [ImageViewer](./image-viewer.md) — Scrim, surface, stage, and caption row.
 - [NativeMarkdown](./native-markdown.md) — Native Markdown with RaTeX math and native `nana-ui-diagram` rendering for all 34 Mermaid diagram types; copying takes a snapshot of its selection.
 - [CalendarHeatmap](./calendar-heatmap.md) — Calendar heatmap. You supply dates, values, and titles.

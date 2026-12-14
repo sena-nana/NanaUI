@@ -1,0 +1,21 @@
+size 608.1 60.1
+summary nodes=4 edges=4 groups=0
+shape path M22,31.3 L63.3,31.3 stroke=SemanticColorMix{first:Text,second:Some(BorderStrong),weight:5500}/hairline/Solid
+shape path M70,31.3 L61.6,34.8 L63.1,31.3 L61.6,27.8 Z fill=SemanticColorMix{first:Text,second:Some(BorderStrong),weight:5500} stroke=SemanticColorMix{first:Text,second:Some(BorderStrong),weight:5500}/hairline/Solid
+shape path M167,19.2 L302.6,19.2 stroke=SemanticColorMix{first:Text,second:Some(BorderStrong),weight:5500}/hairline/Solid
+shape path M309.3,19.2 L300.9,22.7 L302.4,19.2 L300.9,15.7 Z fill=SemanticColorMix{first:Text,second:Some(BorderStrong),weight:5500} stroke=SemanticColorMix{first:Text,second:Some(BorderStrong),weight:5500}/hairline/Solid
+shape path M309.3,43.4 L173.7,43.4 stroke=SemanticColorMix{first:Text,second:Some(BorderStrong),weight:5500}/hairline/Solid
+shape path M167,43.4 L175.4,39.9 L173.8,43.4 L175.4,46.9 Z fill=SemanticColorMix{first:Text,second:Some(BorderStrong),weight:5500} stroke=SemanticColorMix{first:Text,second:Some(BorderStrong),weight:5500}/hairline/Solid
+shape path M398.1,31.3 L519.8,31.3 stroke=Accent/thick/Solid
+shape path M526.5,31.3 L518.1,34.8 L519.6,31.3 L518.1,27.8 Z fill=Accent stroke=Accent/thick/Solid
+shape rect 191 9 94.3 20.4 r=Xs fill=Surface stroke=BorderSoft/hairline/Solid
+text 196.4 10.8 83.5 16.8 size=12 w=400 ink=Muted "lost · 0.5 s"
+shape rect 422.1 21.1 80.4 20.4 r=Xs fill=Surface stroke=Accent/thick/Solid
+text 427.5 22.9 69.6 16.8 size=12 w=400 ink=AccentText "idle · 5 s"
+shape ellipse 8 24.3 14 14 fill=Text
+shape rect 70 11.5 97 39.6 r=Md fill=Surface stroke=BorderStrong/hairline/Solid
+text 86 21.5 65 19.6 size=14 w=400 ink=Text "Tracking"
+shape rect 309.3 11.5 88.8 39.6 r=Md fill=AccentSoft stroke=Accent/thick/Solid
+text 325.3 21.5 56.8 19.6 size=14 w=400 ink=AccentOnSoft "Holding"
+shape rect 526.5 11.5 72.6 39.6 r=Md fill=Surface stroke=BorderStrong/hairline/Solid
+text 542.5 21.5 40.6 19.6 size=14 w=400 ink=Text "Sleep"

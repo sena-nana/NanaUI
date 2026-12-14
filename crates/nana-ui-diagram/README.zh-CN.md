@@ -8,7 +8,7 @@ NanaUI 的原生 Mermaid 引擎，不依赖浏览器。
 
 `DiagramKind::ALL` 列出的 34 种图都由原生实现，包括 flowchart、sequence、class、state、er、gantt、pie、mindmap、timeline、gitgraph、sankey、xychart 等。
 
-本 crate 不接触字体、GPU 和界面树，文字宽度由调用方经 `TextMeasure` 提供。Markdown 里 `mermaid` 围栏的识别和按主题录制在 [`nana-ui-runtime`](../nana-ui-runtime) 的 `rich-text` feature 里，应用一般不直接调用这里。
+本 crate 不接触字体、GPU 和界面树，文字宽度由调用方经 `TextMeasure` 提供。Markdown 里 `mermaid` 围栏的识别和按主题录制在 [`nana-ui-runtime`](../nana-ui-runtime) 的 `rich-text` feature 里。已经把图存成数据的应用用 `typed` 里的类型化模型构建，用 `Emphasis` 强调节点和连线，再经 Runtime 的 `DiagramView`（`diagram` feature）显示。
 
 ## 示例
 

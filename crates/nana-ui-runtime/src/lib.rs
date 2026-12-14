@@ -100,6 +100,10 @@ mod motion_api;
 mod mutation;
 mod native_content;
 pub use browser_view::BrowserView;
+#[cfg(feature = "diagram")]
+mod diagram_record;
+#[cfg(feature = "diagram")]
+mod diagram_view;
 mod i18n;
 #[cfg(feature = "rich-text")]
 mod markdown_diagram;
@@ -138,8 +142,10 @@ pub use responsive::{
 };
 #[cfg(feature = "controls")]
 mod reorder_list;
-#[cfg(feature = "rich-text")]
-pub use markdown_diagram::DiagramDrawing;
+#[cfg(feature = "diagram")]
+pub use diagram_record::DiagramDrawing;
+#[cfg(feature = "diagram")]
+pub use diagram_view::{DiagramView, DiagramViewVisual};
 #[cfg(feature = "rich-text")]
 pub use markdown_drawing::{MarkdownDrawing, MarkdownDrawingCommand};
 #[cfg(feature = "rich-text")]
@@ -452,6 +458,8 @@ pub use nana_ui_core::{
     KeyedOrder, SelectionGesture, SelectionMode, SelectionModifiers, SelectionMove, SelectionOrder,
     SelectionState, SelectionStep, SingleSelection, TableColumn, keyed_order,
 };
+#[cfg(feature = "diagram")]
+pub use nana_ui_diagram as diagram;
 pub use nana_ui_input::{
     FocusDirection, InputModifiers, LogicalKey, NavigationInput, NavigationIntent, NavigationSource,
 };

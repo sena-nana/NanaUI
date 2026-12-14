@@ -63,6 +63,7 @@ components = [
     "calendar",
     "charts",
     "controls",
+    "diagram",
     "diff-view",
     "dock",
     "graph-canvas",
@@ -79,6 +80,8 @@ area-layout = ["nana-ui-runtime/area-layout"]
 calendar = ["nana-ui-runtime/calendar", "nana-ui-scene/calendar"]
 charts = ["dep:nana-ui-charts", "nana-ui-runtime/charts", "nana-ui-scene/charts"]
 controls = ["nana-ui-runtime/controls", "nana-ui-scene/controls"]
+# `DiagramView` and the typed diagram models (`nana_ui::runtime::diagram`).
+diagram = ["nana-ui-runtime/diagram"]
 # `DiffView`.
 diff-view = ["nana-ui-runtime/diff-view"]
 # `Dock` / `DockPanel` / `DockWorkspace`, and their host adapters:

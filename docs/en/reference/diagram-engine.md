@@ -1,6 +1,6 @@
 # Native Diagram Engine (nana-ui-diagram)
 
-` ```mermaid ` / ` ```mmd ` fences in `NativeMarkdown` are parsed and laid out by `nana-ui-diagram`, which produces a theme-neutral vector display list. The Runtime then records it as custom paint (`PaintRecording`) against the current theme, and the Scene tessellates it into GPU path meshes and ordinary text primitives. No SVG strings are involved at any point and there is no CPU rasterization, so diagrams are sharp at any scale factor.
+` ```mermaid ` / ` ```mmd ` fences in `NativeMarkdown` are parsed and laid out by `nana-ui-diagram`, which produces a theme-neutral vector display list. The Runtime then records it as custom paint (`PaintRecording`) against the current theme, and the Scene tessellates it into GPU path meshes and ordinary text primitives. No SVG strings are involved at any point and there is no CPU rasterization, so diagrams are sharp at any scale factor. To show one diagram on its own, use [`DiagramView`](https://github.com/sena-nana/NanaUI/blob/main/docs/en/components/diagram-view.md) (feature `diagram`), which goes through the same pipeline.
 
 ## Pipeline and caching
 
@@ -8,7 +8,7 @@
 | --- | --- | --- | --- |
 | Parse | `nana_ui_diagram::parse` | Source | The source changes |
 | Layout | `nana_ui_diagram::layout` | Source × measurement identity (engine, font generation, font family, and letter spacing) × size parameters | The source or fonts change |
-| Record | `nana-ui-runtime` `markdown_diagram::record` | Layout result × palette generation × scale | The theme changes, or the column becomes narrower than the natural width |
+| Record | `nana-ui-runtime` `diagram_record::record` | Layout result × palette generation × scale | The theme changes, or the column becomes narrower than the natural width |
 | Tessellate | `nana-ui-scene` `emit_markdown_diagrams` | Recording | The recording changes |
 
 - Layout runs only once per fence in `layout_block`; the measurement, geometry, and input paths share the same `Arc<DiagramScene>`.
@@ -94,6 +94,20 @@ Only the frontmatter `title` and `config:`, plus the layout-affecting keys in `%
 
 Theme settings such as `theme` and `themeVariables` are read but have no effect: colors always come from the NanaUI theme. `accTitle` / `accDescr` are written to the accessible name and description.
 
+## Typed models and emphasis
+
+A program that already holds its graph as data need not write Mermaid text and have it parsed back: `nana_ui_diagram::typed` has typed models for diagram types, whose `build(&Limits)` checks the model and returns the same `Parsed` that `parse` does, so layout, emphasis, summaries and `DiagramView` treat both sources alike. Ids and labels are used as written, and labels carry no markup; a transition to an id that does not exist is `DiagramError::UnknownId`, and a repeated id is `DuplicateId`. The state diagram has one, `StateDiagram` (`StateNode`, `StateTransition`, `StateKind`); other types add a model of their own when they need one, under the same build and error conventions.
+
+`Emphasis` is an emphasis input that is the same for every diagram type: a set of node ids and a set of edge ids, passed to `layout_with` (`layout` is the empty emphasis). Emphasis only changes colours and line weights and never moves anything, so the same diagram keeps its size and positions when its emphasis changes. Each type decides how it draws emphasis, but only with these theme roles:
+
+| Element | Fill | Stroke / text |
+| --- | --- | --- |
+| Emphasised node | `AccentSoft` | thick `Accent` (dash kept); text `AccentOnSoft` |
+| Emphasised edge and arrowhead | — | thick `Accent` |
+| Label of an emphasised edge | `Surface` chip | thick `Accent`; text `AccentText` |
+
+Types that read emphasis: state (state ids, and the ids of typed transitions; transitions written in Mermaid have none). The others draw as if the emphasis were empty for now.
+
 ## Failures and limits
 
 - Unknown header, syntax error, or limit exceeded: the fence is shown as a ` ```mermaid ` code block (panel + source). A half-drawn diagram never appears.
@@ -107,12 +121,13 @@ Theme settings such as `theme` and `themeVariables` are read but have no effect:
 cargo test -p nana-ui-diagram
 NANA_DIAGRAM_BLESS=1 cargo test -p nana-ui-diagram --test diagram golden   # rewrite golden files after an intentional change
 cargo test -p nana-ui-runtime --features rich-text --lib markdown
+cargo test -p nana-ui-runtime --features diagram --lib diagram_view
 cargo test -p nana-ui-scene --features rich-text --lib markdown
 cargo run -p nana-ui-devtools --features runtime-agent,nana-ui/components --example diagram-probe -- target/diagram-probe
 cargo run --release -p nana-ui-diagram --features benchmark --bin nana-diagram-benchmark
 ```
 
-- `tests/golden/<kind>/*.txt`: display list text generated with the fixed measurement `FixedMeasure`.
+- `tests/golden/<kind>/*.txt`: display list text generated with the fixed measurement `FixedMeasure`; `tests/golden/typed/` holds typed models with emphasis.
 - `tests/corpus.rs`: coordinates are finite, inside the canvas, and deterministic; nodes do not overlap; clips are paired.
 - `tests/robustness.rs`: no panic on every line prefix or on random byte mutations; exceeding limits yields `TooLarge`.
 - `diagram-probe` goes through the real Scene and GPU and outputs PNGs for light/dark themes × 1×/2×.

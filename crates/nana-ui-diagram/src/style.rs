@@ -35,6 +35,11 @@ pub const DANGER: Ink = Ink::Role(R::Danger);
 pub const SUCCESS: Ink = Ink::Role(R::Success);
 pub const WARNING: Ink = Ink::Role(R::Warning);
 pub const HIGHLIGHT: Ink = Ink::Role(R::Highlight);
+/// Emphasised elements ([`crate::Emphasis`]): an accent-tinted body, an
+/// accent outline and accent lines, drawn thick.
+pub const EMPHASIS_FILL: Ink = Ink::Role(R::AccentSoft);
+pub const EMPHASIS_LINE: Ink = ACCENT;
+pub const EMPHASIS_TEXT: Ink = Ink::Role(R::AccentOnSoft);
 /// Grid and axis lines.
 pub const GRID: Ink = Ink::Role(R::BorderSoft);
 pub const AXIS: Ink = Ink::Role(R::Border);
@@ -116,5 +121,25 @@ impl Paint {
         self.weight = author.font_weight.or(self.weight);
         self.italic = author.italic.unwrap_or(self.italic);
         self
+    }
+
+    /// The same body, emphasised: theme accent over an author's colours,
+    /// with the outline's dash kept.
+    pub fn emphasized(self) -> Self {
+        Self {
+            fill: EMPHASIS_FILL,
+            stroke: emphasized_line(self.stroke),
+            text: EMPHASIS_TEXT,
+            ..self
+        }
+    }
+}
+
+/// A line or outline, emphasised: accent and thick, dash and ends kept.
+pub fn emphasized_line(stroke: Stroke) -> Stroke {
+    Stroke {
+        ink: EMPHASIS_LINE,
+        width: StrokeWidth::Thick,
+        ..stroke
     }
 }

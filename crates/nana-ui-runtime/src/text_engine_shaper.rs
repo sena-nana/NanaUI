@@ -289,7 +289,7 @@ impl NanaTextEngineShaper {
 /// Rich-text geometry places graphemes one by one; asking the engine for a
 /// whole run at once is what keeps kerning, ligatures and joining forms the
 /// ones the painter draws when it shapes the same run.
-#[cfg(feature = "rich-text")]
+#[cfg(any(feature = "rich-text", feature = "diagram"))]
 pub(crate) fn grapheme_advances(
     engine: &SharedTextEngine,
     text: &str,
@@ -348,7 +348,7 @@ pub(crate) fn first_line_baseline(
         .filter(|value| value.is_finite())
 }
 
-#[cfg(feature = "rich-text")]
+#[cfg(any(feature = "rich-text", feature = "diagram"))]
 fn finite_or_zero(value: f32) -> f32 {
     if value.is_finite() && value > 0.0 {
         value

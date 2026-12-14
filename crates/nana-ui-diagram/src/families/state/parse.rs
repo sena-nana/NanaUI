@@ -233,7 +233,12 @@ impl Parser<'_, '_> {
             .filter(|l| !l.is_empty())
             .map(|l| self.cx.label(l))
             .transpose()?;
-        self.transitions.push(Transition { from, to, label });
+        self.transitions.push(Transition {
+            id: None,
+            from,
+            to,
+            label,
+        });
         Ok(())
     }
 

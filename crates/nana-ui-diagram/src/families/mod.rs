@@ -7,7 +7,8 @@ use crate::layout::Spacing;
 use crate::source::Config;
 use crate::text::{FontSpec, Label, LaidText, Measurer, TextMeasure};
 use crate::{
-    DiagramError, DiagramKind, DiagramMetrics, DiagramScene, Limits, Meta, Summary, Warning, style,
+    DiagramError, DiagramKind, DiagramMetrics, DiagramScene, Emphasis, Limits, Meta, Summary,
+    Warning, style,
 };
 
 pub(crate) mod cursor;
@@ -168,6 +169,8 @@ pub(crate) struct LayoutCx<'a> {
     pub limits: &'a Limits,
     pub config: &'a Config,
     pub meta: &'a Meta,
+    /// What the caller emphasises; families that do not read it ignore it.
+    pub emphasis: &'a Emphasis,
 }
 
 impl<'a> LayoutCx<'a> {
@@ -177,6 +180,7 @@ impl<'a> LayoutCx<'a> {
         limits: &'a Limits,
         config: &'a Config,
         meta: &'a Meta,
+        emphasis: &'a Emphasis,
     ) -> Self {
         Self {
             text: Measurer::new(measure, metrics.line_height),
@@ -184,6 +188,7 @@ impl<'a> LayoutCx<'a> {
             limits,
             config,
             meta,
+            emphasis,
         }
     }
 
