@@ -120,8 +120,6 @@ impl crate::TextInputVisual {
         };
 
         let mut out = WidgetPaintOutput::new();
-        out.owns_node_text = true;
-        out.suppress_root_surface = false;
         out.root_surface = Some(WidgetRootSurface {
             background: Some(geometry.background),
             border_color: Some(geometry.border),
@@ -133,12 +131,14 @@ impl crate::TextInputVisual {
             .as_ref()
             .map(|c| c.editor_bounds)
             .or_else(|| geometry.suffix.as_ref().map(|s| s.editor_bounds));
-        out.content_clip = Some(editor_bounds.unwrap_or(LayoutBox {
+        // What is edited is cut to the area it is edited in.
+        let editor_clip = editor_bounds.unwrap_or(LayoutBox {
             x: bounds.x + border + padding.left,
             y: bounds.y + border + padding.top,
             width: (bounds.width - border * 2.0 - padding.left - padding.right).max(0.0),
             height: (bounds.height - border * 2.0 - padding.top - padding.bottom).max(0.0),
-        }));
+        });
+        out.drop_hover_clip = Some(editor_clip);
 
         let multiline = geometry.multiline;
         let vertical_alignment = if multiline {
@@ -160,7 +160,8 @@ impl crate::TextInputVisual {
                 op
             }
         };
-        let tag_scrolled_content = |op: WidgetTaggedOp| tag_scrolled(op).with_content_clip();
+        let tag_scrolled_content =
+            |op: WidgetTaggedOp| tag_scrolled(op).with_extra_clip(editor_clip);
 
         let editor_text = |region: &ComponentTextRegion,
                            horizontal_alignment: crate::TextHorizontalAlignment,
@@ -192,7 +193,7 @@ impl crate::TextInputVisual {
         }
         if let Some(counter) = &geometry.character_counter {
             let mut text = editor_text(&counter.text, crate::TextHorizontalAlignment::End, false);
-            text.force_horizontal_writing = true;
+            text.writing = crate::WidgetTextWriting::Horizontal;
             out.push_tagged(
                 WidgetTaggedOp::new(26, WidgetPaintOp::Text(text))
                     .with_extra_clip(counter.text.bounds),
@@ -283,7 +284,7 @@ impl crate::TextInputVisual {
         {
             let mut text =
                 editor_text(&geometry.text, crate::TextHorizontalAlignment::Start, false);
-            text.adopt_node_text_spans = true;
+            text.spans = crate::WidgetTextSpans::Node;
             if let Some(scroll) = geometry.scroll {
                 text.bounds.x = scroll.text_x;
             }
@@ -539,7 +540,7 @@ impl crate::TextInputVisual {
                         ..WidgetQuad::default()
                     }),
                 )
-                .with_content_clip(),
+                .with_extra_clip(editor_clip),
             );
         }
 
@@ -665,7 +666,7 @@ impl crate::TextInputVisual {
                         ..WidgetQuad::default()
                     }),
                 )
-                .with_content_clip(),
+                .with_extra_clip(editor_clip),
             );
             let rects: Arc<[LayoutBox]> = std::iter::once(minimap.separator)
                 .chain(minimap.bars.iter().copied())
@@ -681,7 +682,7 @@ impl crate::TextInputVisual {
                         corner_radius: [0.0; 4],
                     }),
                 )
-                .with_content_clip(),
+                .with_extra_clip(editor_clip),
             );
             if let Some(indicator) = minimap.indicator {
                 out.push_tagged(
@@ -693,7 +694,7 @@ impl crate::TextInputVisual {
                             ..WidgetQuad::default()
                         }),
                     )
-                    .with_content_clip(),
+                    .with_extra_clip(editor_clip),
                 );
             }
         }
@@ -712,7 +713,7 @@ impl crate::TextInputVisual {
                             ..WidgetQuad::default()
                         }),
                     )
-                    .with_content_clip(),
+                    .with_extra_clip(editor_clip),
                 );
             }
             out.push_tagged(
@@ -724,7 +725,7 @@ impl crate::TextInputVisual {
                         false,
                     )),
                 )
-                .with_content_clip(),
+                .with_extra_clip(editor_clip),
             );
         }
 
@@ -853,21 +854,22 @@ impl crate::TextInputVisual {
                 out.push_tagged(
                     WidgetTaggedOp::new(
                         slot,
-                        WidgetPaintOp::Text(
-                            WidgetText {
-                                bounds: region.bounds,
-                                content: region.content.clone(),
-                                color: region.color,
-                                font_size: region.font_size,
-                                font_weight: region.font_weight,
-                                horizontal_alignment,
-                                vertical_alignment: TextVerticalAlignment::Center,
-                                wrap: false,
-                                ellipsis: true,
-                                ..WidgetText::default()
-                            }
-                            .with_overlay_chrome(),
-                        ),
+                        WidgetPaintOp::Text(WidgetText {
+                            bounds: region.bounds,
+                            content: region.content.clone(),
+                            color: region.color,
+                            font_size: region.font_size,
+                            font_weight: region.font_weight,
+                            horizontal_alignment,
+                            vertical_alignment: TextVerticalAlignment::Center,
+                            wrap: false,
+                            ellipsis: true,
+                            // On the popup's own surface: the field's
+                            // font, none of its spans or decorations.
+                            inherit: crate::WidgetTextInherit::FontOnly,
+                            spans: crate::WidgetTextSpans::None,
+                            ..WidgetText::default()
+                        }),
                     )
                     .with_floating_overlay(),
                 );
@@ -1069,7 +1071,7 @@ impl crate::WidgetVisual for crate::TextInputVisual {
 
     fn paint(&self, ctx: &crate::WidgetPaintCtx<'_>) -> crate::WidgetPaintOutput {
         let Some(mut geometry) = self.geometry_for(ctx.world, ctx.id, ctx.style) else {
-            return crate::WidgetPaintOutput::default();
+            return crate::WidgetPaintOutput::with_node_text();
         };
         if ctx.world.caret_hidden(ctx.id) {
             // The hidden half of the blink. The caret's geometry stays

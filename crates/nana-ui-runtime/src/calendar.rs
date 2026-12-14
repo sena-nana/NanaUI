@@ -838,8 +838,7 @@ impl crate::WidgetVisual for CalendarHeatmapVisual {
             ctx.world.chrome_text_measure(ctx.id),
         );
         let mut out = crate::WidgetPaintOutput {
-            owns_node_text: true,
-            suppress_root_surface: true,
+            root_paint: crate::RootSurfacePaint::CssOnly,
             ..crate::WidgetPaintOutput::new()
         };
         let mut groups: Vec<([f32; 4], Vec<LayoutBox>)> = Vec::new();

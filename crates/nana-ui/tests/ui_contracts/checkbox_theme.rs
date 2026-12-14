@@ -66,7 +66,7 @@ fn checkbox_indicator_label_and_check_follow_the_theme_without_losing_focus_or_t
         panic!("checkbox indicator quad");
     };
     let indicator = indicator_quad.rect;
-    let label_bounds = paint.node_text_bounds.expect("checkbox label bounds");
+    let label_bounds = paint.node_text_box().expect("checkbox label bounds");
     let changed = cx.world().layout_box(checkbox.stable_id()).unwrap();
     assert!(changed.width > original.width && changed.height > original.height);
     assert_eq!(cx.world().focused(doc), Some(checkbox.stable_id()));

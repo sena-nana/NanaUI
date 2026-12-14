@@ -205,8 +205,8 @@ impl crate::WidgetVisual for QrCodeVisual {
             height: module_size * (self.width as f32 + quiet * 2.0),
         };
         let mut out = crate::WidgetPaintOutput {
-            suppress_root_surface: true,
-            ..crate::WidgetPaintOutput::new()
+            root_paint: crate::RootSurfacePaint::CssOnly,
+            ..crate::WidgetPaintOutput::with_node_text()
         };
         out.push(
             0,

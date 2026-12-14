@@ -1163,8 +1163,7 @@ impl WidgetVisual for KeyCaptureLayerVisual {
             ctx.world.chrome_text_measure(ctx.id),
         );
         let mut out = WidgetPaintOutput {
-            owns_node_text: true,
-            suppress_root_surface: true,
+            root_paint: crate::RootSurfacePaint::CssOnly,
             ..WidgetPaintOutput::new()
         };
         if let Some(background) = layout.background {
@@ -1242,8 +1241,7 @@ impl WidgetVisual for KeymapLayerVisual {
             ctx.world.chrome_text_measure(ctx.id),
         );
         let mut out = WidgetPaintOutput {
-            owns_node_text: true,
-            suppress_root_surface: true,
+            root_paint: crate::RootSurfacePaint::CssOnly,
             ..WidgetPaintOutput::new()
         };
         out.push(

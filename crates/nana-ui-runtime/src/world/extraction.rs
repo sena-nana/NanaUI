@@ -225,14 +225,14 @@ impl UiWorld {
                 layout_mut.resolve_theme_colors(model);
             }
             // A background paint colour is CSS surface paint to the Scene: it
-            // draws the root quad even under `suppress_root_surface`. A widget
+            // draws the root quad even under `RootSurfacePaint::CssOnly`. A widget
             // that paints its own surface (a range's fill and thumb) takes the
             // animated colour from its computed style instead, so a hover
             // fade must not lay that colour over its whole box for the
             // length of the fade. One the author gave a background keeps it.
-            let widget_owns_surface = widget_paint.as_deref().is_some_and(|paint| {
-                paint.suppress_root_surface || paint.suppress_css_root_surface
-            });
+            let widget_owns_surface = widget_paint
+                .as_deref()
+                .is_some_and(|paint| paint.root_paint != crate::RootSurfacePaint::Style);
             if let Some(bg) = overlay_bg
                 && (!widget_owns_surface || layout_mut.paint_colors.background.is_some())
             {

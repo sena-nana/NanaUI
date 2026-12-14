@@ -1803,6 +1803,11 @@ fn live_typography_tokens_update_card_form_field_and_select_without_type_scale()
             .iter()
             .filter_map(|tagged| match &tagged.op {
                 crate::WidgetPaintOp::Text(t) => Some((t.font_size, t.font_weight)),
+                // A card title is the node's text in the card's typography.
+                crate::WidgetPaintOp::NodeText(crate::WidgetNodeText {
+                    style: Some(style),
+                    ..
+                }) => Some((style.font_size, style.font_weight)),
                 _ => None,
             })
             .collect()

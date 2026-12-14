@@ -220,6 +220,10 @@ impl crate::WidgetVisual for ListItemVisual {
         other.downcast_ref::<Self>().is_some_and(|rhs| self == rhs)
     }
 
+    fn role(&self) -> crate::VisualRole {
+        crate::VisualRole::TEXT_HOST
+    }
+
     fn theme_dependency_mask(&self) -> nana_ui_core::ThemeDependencyMask {
         nana_ui_core::ThemeDependencyMask::COLOR_ANY
             .union(nana_ui_core::ThemeDependencyMask::METRICS)
@@ -360,17 +364,18 @@ impl crate::WidgetVisual for ListItemVisual {
                 .as_rgba_array()
         });
         let secondary = ctx.world.row_secondary_text_color(ctx.id, primary);
-        let node_text_bounds = self
+        // The row's label is its node's text, in the content slot's box
+        // when it has one; the icons under the row align to that box.
+        let text_box = self
             .content
             .and_then(|slot| ctx.slot_box(slot))
             .or_else(|| part(crate::LayoutPartKind::TextContent))
-            .or(Some(ctx.content));
-        let mut out = crate::WidgetPaintOutput {
-            aligns_child_icon_to_text: true,
-            node_text_bounds,
-            child_text_suppression: crate::WidgetChildTextSuppression::Allow,
-            ..crate::WidgetPaintOutput::default()
-        };
+            .unwrap_or(ctx.content);
+        let mut out = crate::WidgetPaintOutput::default();
+        out.push(
+            crate::NODE_TEXT_SLOT,
+            crate::WidgetPaintOp::NodeText(crate::WidgetNodeText::at(text_box)),
+        );
         let meta_size = ctx.theme.typography().meta;
         let regular_weight = Some(ctx.theme.typography().regular);
         let vertical_alignment = ctx.source_style.text_vertical_alignment;
@@ -399,13 +404,10 @@ impl crate::WidgetVisual for ListItemVisual {
                         italic: None,
                         underline: None,
                         line_through: None,
-                        suppress_spans: false,
                         preserve_lines: None,
-                        unstyled_glyph: false,
                         line_height: Some(Some(nana_ui_core::LineHeightSpec::Absolute(
                             bounds.height,
                         ))),
-                        retained_text: crate::WidgetRetainedText::None,
                         tabular_nums: false,
                         ..Default::default()
                     }),

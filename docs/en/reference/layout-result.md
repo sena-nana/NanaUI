@@ -46,6 +46,26 @@ Each control's `WidgetVisual::paint` (producing `WidgetPaintOutput`) and dedicat
 
 Component content parts are solved in inline fixed-length slots (`layout_engine::parts::ContentParts`; `CONTENT_PART_SLOTS` is four: Toast's indicator, title, description, and close button are exactly four), not allocated per node. Only parts that exist are published to `LayoutResult.parts`, so the slot count neither changes the shape of published results nor adds to per-node resident memory. Code that reads parts (the geometry projection, paragraph budgets, native text reuse checks) looks them up by part type, not by slot.
 
+### Node text is painted only where the output places it
+
+A node's own text (`node.text`) is no longer inferred by the Scene from a set of flags; `WidgetPaintOp::NodeText(WidgetNodeText)` in `WidgetPaintOutput.ops` places it explicitly. A node without a `WidgetVisual` still paints its text in its content box; **a node with a visual paints no node text unless its output holds a `NodeText`**. A custom `WidgetVisual` that wants to keep the node's text must push that op itself: start from `WidgetPaintOutput::with_node_text()` (content box, the node's own typography and every text capability), or push `WidgetNodeText::at(bounds)` to put it in a box of its own. To let a later op cover the same slot, put `NodeText` first (the later write to a slot wins).
+
+- `style: None` takes the full node-text path: span backgrounds, document selection, glyph presentation and inline objects are all there. `style: Some(WidgetTextStyleOverride)` paints the node's string in the component's typography as a single glyph run (the same reduced path as `WidgetPaintOp::Text`); `adopt` decides whether the node's already laid-out `text_layout` is reused (`Always`, or `WhenRich`: when the node has rich text or children), and `clip: OnOverflow` clips to the placement box on overflow.
+- When a component's label is not necessarily the node's text, use `WidgetNodeText::or_own(slot, content, ctx.node_text())`: it places the node's text when `content` equals it and otherwise falls back to a `WidgetPaintOp::Text` in the same style. Button, ActionMenuItem, the Card title, and a modal frame's title / description / body go through it; `ModalFrameVisual::paint_with_geometry` takes a `node_text` argument for that reason.
+- Whether a parent already paints a `#text` child: under a parent visual with `VisualRole::TITLE_TEXT` or `TEXT_HOST`, only the child equal to the parent's text counts as painted; under a parent visual that places no node text, the visual paints every `#text` child itself; otherwise (no visual, or a visual that places the node's text) it depends on whether the parent has text.
+
+The same change folds the `WidgetPaintOutput` / `WidgetText` flags as follows (every old name is removed):
+
+| Old | New |
+| --- | --- |
+| `owns_node_text`, `node_text_bounds` | `WidgetPaintOp::NodeText`; read the placement box with `WidgetPaintOutput::node_text_box()` |
+| `child_text_suppression`, `WidgetChildTextSuppression` | `VisualRole::TITLE_TEXT` / `TEXT_HOST` and the rule above |
+| `WidgetText.retained_text`, `WidgetRetainedText` | a `WidgetNodeText` with a `style` (`adopt`, `clip`) |
+| `suppress_root_surface`, `suppress_css_root_surface` | `root_paint: RootSurfacePaint` (`Style` / `CssOnly` / `None`) |
+| `content_clip` + `WidgetTaggedOp::with_content_clip()` | `WidgetTaggedOp::with_extra_clip(rect)`; TextInput's drop-hover clip is `drop_hover_clip` |
+| `geometry_on_page`, `has_scrollbar_chrome`, `clips_descendants`, `suppresses_in_flow_descendants`, `aligns_child_icon_to_text`, `owns_custom_render` | `WidgetVisual::role()`: `READS_PAGE`, `SCROLLBAR_CHROME`, `CLIPS_DESCENDANTS`, `REPLACES_FLOW_CONTENT`, `TEXT_HOST`; custom rendering is derived from the ops. Runtime writes `WidgetPaintOutput.role` after `paint()`, so a visual does not fill it in |
+| `WidgetText`'s `unstyled_glyph`, `suppress_spans`, `adopt_node_text_spans`, `force_horizontal_writing`, `overlay_chrome`, `advanced_shaping` | `inherit: WidgetTextInherit` (`Node` / `FontOnly` / `None`), `spans: WidgetTextSpans` (`NodeIfSameText` / `Node` / `None`), `writing: WidgetTextWriting` (`Node` / `Horizontal`) |
+
 ## See also
 
 - [Layout Engine (architecture)](/learn/runtime-layout) · [Runtime and Scene](runtime-scene.md) · [Layout (Rust)](rust-layout.md) · [Layout (CSS Subset)](layout.md)

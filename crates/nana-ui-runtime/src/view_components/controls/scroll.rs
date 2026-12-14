@@ -502,10 +502,9 @@ impl crate::WidgetVisual for ScrollbarVisual {
     }
 
     fn paint(&self, ctx: &crate::WidgetPaintCtx<'_>) -> crate::WidgetPaintOutput {
-        let mut out = crate::WidgetPaintOutput {
-            has_scrollbar_chrome: self.has_scrollbar_chrome(),
-            ..crate::WidgetPaintOutput::new()
-        };
+        // A scroll container's own text stays its node's: the bars only
+        // paint over it.
+        let mut out = crate::WidgetPaintOutput::with_node_text();
         if let Some(bars) = self.bars_in(
             ctx.id,
             ctx.world,

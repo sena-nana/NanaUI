@@ -105,8 +105,8 @@ impl WidgetVisual for GraphMinimapVisual {
             &ctx.style_model.palette,
             ctx.style_model.opacity,
         );
-        let mut out = WidgetPaintOutput::new();
-        out.suppress_root_surface = true;
+        let mut out = WidgetPaintOutput::with_node_text();
+        out.root_paint = crate::RootSurfacePaint::CssOnly;
 
         if !layout.nodes.is_empty() {
             out.push(

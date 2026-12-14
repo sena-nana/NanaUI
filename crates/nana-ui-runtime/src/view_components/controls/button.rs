@@ -754,7 +754,6 @@ impl crate::WidgetVisual for ButtonVisual {
             0.0
         };
         let mut out = crate::WidgetPaintOutput {
-            owns_node_text: true,
             root_surface: Some(crate::WidgetRootSurface {
                 background: Some(background),
                 border_color: Some(border_color),
@@ -785,30 +784,23 @@ impl crate::WidgetVisual for ButtonVisual {
                 }),
             );
         }
-        out.push(
-            2,
-            crate::WidgetPaintOp::Text(crate::WidgetText {
-                bounds: label_bounds,
-                content: Arc::clone(&self.label).into(),
-                color: Some(fg),
-                font_size: ctx.style.font_size,
-                font_weight: ctx.style.font_weight,
-                horizontal_alignment: TextHorizontalAlignment::Center,
-                vertical_alignment: TextVerticalAlignment::Center,
-                ellipsis: true,
-                wrap: false,
-                max_lines: None,
-                italic: None,
-                underline: None,
-                line_through: None,
-                suppress_spans: false,
-                preserve_lines: None,
-                unstyled_glyph: false,
-                line_height: None,
-                retained_text: crate::WidgetRetainedText::NodeTextIfRich,
-                tabular_nums: false,
-                ..Default::default()
-            }),
+        out.push_tagged(
+            crate::WidgetNodeText {
+                bounds: crate::NodeTextBounds::At(label_bounds),
+                clip: crate::NodeTextClip::None,
+                adopt: crate::NodeTextAdopt::WhenRich,
+                style: Some(Box::new(crate::WidgetTextStyleOverride {
+                    color: Some(fg),
+                    font_size: ctx.style.font_size,
+                    font_weight: ctx.style.font_weight,
+                    horizontal_alignment: TextHorizontalAlignment::Center,
+                    vertical_alignment: TextVerticalAlignment::Center,
+                    ellipsis: true,
+                    wrap: false,
+                    ..Default::default()
+                })),
+            }
+            .or_own(2, Arc::clone(&self.label).into(), ctx.node_text()),
         );
         if let Some(bounds) = spinner {
             let spinner_fg = ctx.style.text_paint().unwrap_or_else(|| {
@@ -863,6 +855,10 @@ impl crate::WidgetVisual for IconVisual {
         true
     }
 
+    fn role(&self) -> crate::VisualRole {
+        crate::VisualRole::REPLACES_FLOW_CONTENT
+    }
+
     fn paint(&self, ctx: &crate::WidgetPaintCtx<'_>) -> crate::WidgetPaintOutput {
         let extent = self
             .size
@@ -881,10 +877,7 @@ impl crate::WidgetVisual for IconVisual {
                 .as_rgba_array()
                 .into()
         });
-        let mut out = crate::WidgetPaintOutput {
-            suppresses_in_flow_descendants: true,
-            ..crate::WidgetPaintOutput::new()
-        };
+        let mut out = crate::WidgetPaintOutput::with_node_text();
         out.push(
             3,
             crate::WidgetPaintOp::Icon(crate::WidgetIcon {

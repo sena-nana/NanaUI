@@ -1033,7 +1033,7 @@ mod tests {
         let make_spinner = |phase: u8| {
             let mut n = quad_node(2, Some(1), &[], 120.0, 80.0, 24.0, 24.0, [0.0; 4]);
             Arc::make_mut(&mut n.style).background = None;
-            let mut paint = WidgetPaintOutput::new();
+            let mut paint = WidgetPaintOutput::with_node_text();
             paint.push(
                 3,
                 WidgetPaintOp::Icon(WidgetIcon {
@@ -1131,7 +1131,7 @@ mod tests {
                     body_root: None,
                     scrim_slot: None,
                 }),
-                ..Default::default()
+                ..nana_ui_runtime::scene_contract::WidgetPaintOutput::with_node_text()
             }));
             host
         };

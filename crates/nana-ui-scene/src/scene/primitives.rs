@@ -115,17 +115,6 @@ impl UiScene {
             }
             None => Arc::clone(&parent_clips),
         };
-        let text_input_clips: Arc<[ClipRegion]> =
-            if let Some(clip) = node.widget_paint.as_deref().and_then(|w| w.content_clip) {
-                let mut content_clips = clips.to_vec();
-                content_clips.push(ClipRegion::axis_aligned(
-                    scene_rect(clip),
-                    AffineTransform::IDENTITY,
-                ));
-                content_clips.into()
-            } else {
-                Arc::clone(&clips)
-            };
         let node_order = self.node_order.get(&id).copied().unwrap_or_default();
         let visible = node.style.visible && opacity > 0.0 && !self_backface_hidden;
         // A painted node's geometry must be registered before its first
@@ -197,16 +186,14 @@ impl UiScene {
             let surface_border_width = widget_root
                 .and_then(|rs| rs.border_width)
                 .unwrap_or(surface_border_width);
-            if !node
+            let root_paint = node
                 .widget_paint
                 .as_deref()
-                .is_some_and(|w| w.suppress_css_root_surface)
+                .map_or(RootSurfacePaint::Style, |w| w.root_paint);
+            if root_paint != RootSurfacePaint::None
                 && (style.has_surface_paint()
                     || style.paints_any_border()
-                    || (!node
-                        .widget_paint
-                        .as_ref()
-                        .is_some_and(|w| w.suppress_root_surface)
+                    || (root_paint == RootSurfacePaint::Style
                         && (node.style.background.is_some()
                             || surface_background.is_some()
                             || node.style.border_color.is_some()
@@ -286,7 +273,7 @@ impl UiScene {
             let viewer_owns_content = node
                 .widget_paint
                 .as_deref()
-                .is_some_and(|p| p.owns_custom_render);
+                .is_some_and(|p| p.paints_custom_render());
             if let Some(custom) = node.custom_render.clone()
                 && !viewer_owns_content
             {
@@ -322,327 +309,31 @@ impl UiScene {
                     changes,
                 );
             }
-            let component_owns_text = node.widget_paint.as_ref().is_some_and(|w| w.owns_node_text);
-            if let Some(text) = node.text.as_ref().filter(|text| {
-                // An empty rich editor has no glyphs but still its caret.
-                (!text.value.is_empty() || node.rich_editor.is_some())
-                    && !component_owns_text
-                    && !self.parent_already_paints_text(&node)
-            }) {
-                let padding = style.resolved_padding_against(Some(bounds.width));
-                let border = style.resolved_border_width();
-                let mut text_bounds = SceneRect {
-                    x: bounds.x + border + padding.left,
-                    y: bounds.y + border + padding.top,
-                    width: (bounds.width - border * 2.0 - padding.left - padding.right).max(0.0),
-                    height: (bounds.height - border * 2.0 - padding.top - padding.bottom).max(0.0),
-                };
-                // A checkbox's label sits where layout published its
-                // `TextContent` part, beside the indicator part; the scene
-                // keeps no copy of the indicator's room.
-                if let Some(label_bounds) = node
-                    .widget_paint
-                    .as_deref()
-                    .and_then(|w| w.node_text_bounds)
-                {
-                    text_bounds = scene_rect(label_bounds);
-                }
-                // A rich editor is a text node, so its own scroll translates
-                // glyphs and marks together; the surrounding chrome stays put.
-                if node.rich_editor.is_some() {
-                    text_bounds.x -= node.scroll_offset.x;
-                    text_bounds.y -= node.scroll_offset.y;
-                }
-                if let (Some(rich), Some(layout)) = (&node.rich_text, &node.text_layout)
-                    && rich.text() == text.value.as_str()
-                {
-                    let backgrounds = crate::scene::rich_span_background_primitives(
-                        &VisualPrimitiveContext {
-                            node: id,
-                            transform: AffineTransform::IDENTITY,
-                            clips: &clips,
-                            opacity,
-                            z_index: node.z_index,
-                            document_order: node_order,
-                        },
-                        text_bounds,
-                        node.source_style.text_vertical_alignment,
-                        layout,
-                        rich,
-                    );
-                    for primitive in backgrounds {
-                        self.insert_primitive(primitive, changes);
-                    }
-                }
-                if !node.document_text_selection.is_empty() {
-                    // Slot 1 sits under the glyph run at slot 2 (same as
-                    // TextInput selection): CSS `::selection` background is
-                    // behind text; span color still tints the glyphs.
-                    let mut selection = visual_quad_batch(
-                        &VisualPrimitiveContext {
-                            node: id,
-                            transform: AffineTransform::IDENTITY,
-                            clips: &clips,
-                            opacity,
-                            z_index: node.z_index,
-                            document_order: node_order,
-                        },
-                        // Not slot 1: that is the custom-render primitive's,
-                        // and `insert_primitive` would have one silently
-                        // replace the other on any node that has both.
-                        collection_slot(DOCUMENT_TEXT_SELECTION, DOCUMENT_SELECTION_INDEX),
-                        node.document_text_selection.iter().map(|line| SceneRect {
-                            x: text_bounds.x + line.x,
-                            y: text_bounds.y + line.y,
-                            width: line.width,
-                            height: line.height,
-                        }),
-                        VisualQuadStyle::solid(node.document_text_selection_color),
-                    );
-                    if let ScenePrimitiveKind::QuadBatch { background, .. } = &mut selection.kind {
-                        *background = node.style.paint_colors.selection_background.or(*background);
-                    }
-                    self.insert_primitive(selection, changes);
-                }
-                // Presentation only: the painter samples it on the motion
-                // clock; the scene keeps asking for frames while it moves.
-                let mut glyph_presentation =
-                    node.glyph_presentation.as_ref().and_then(|presentation| {
-                        crate::scene::SceneGlyphPresentation::new(
-                            text.value.as_str(),
-                            node.rich_text.as_ref(),
-                            presentation,
-                            node.style.writing_mode,
-                        )
-                    });
-                if let Some(presentation) = &mut glyph_presentation {
-                    if (presentation.transitions.entrance.is_some()
-                        || presentation.transitions.exit.is_some())
-                        && presentation.transitions.viewport.is_none()
-                    {
-                        let mut viewport = text_bounds;
-                        let intersect = |viewport: &mut SceneRect, rect: SceneRect| {
-                            let x = viewport.x.max(rect.x);
-                            let y = viewport.y.max(rect.y);
-                            let right = (viewport.x + viewport.width).min(rect.x + rect.width);
-                            let bottom = (viewport.y + viewport.height).min(rect.y + rect.height);
-                            *viewport = SceneRect {
-                                x,
-                                y,
-                                width: (right - x).max(0.),
-                                height: (bottom - y).max(0.),
-                            };
-                        };
-                        // Inherited clips are on the page; the text is where
-                        // its node stands, which a move changes.
-                        let [ox, oy] = self.paint_origin(&node);
-                        self.origin_bound.insert(id);
-                        if let Some(inverse) = invert_affine(
-                            transform
-                                .then(AffineTransform::from_matrix([1.0, 0.0, 0.0, 1.0, ox, oy])),
-                        ) {
-                            for clip in parent_clips.iter() {
-                                if let Some(rect) = super::visibility::transform(
-                                    clip.bounds,
-                                    inverse.then(clip.transform),
-                                ) {
-                                    intersect(&mut viewport, rect);
-                                }
-                            }
-                        }
-                        for own_clip in overflow.iter().chain(clip_path.iter()) {
-                            if let Some(rect) =
-                                super::visibility::transform(own_clip.bounds, own_clip.transform)
-                            {
-                                intersect(&mut viewport, rect);
-                            }
-                        }
-                        Arc::make_mut(presentation).transitions.viewport =
-                            Some(nana_ui_core::LogicalRect::new(
-                                viewport.x - text_bounds.x,
-                                viewport.y - text_bounds.y,
-                                viewport.width,
-                                viewport.height,
-                            ));
-                    }
-                    self.glyph_live.insert(id, presentation.live_until());
-                }
-                let editor_marks = node
-                    .rich_editor
-                    .as_ref()
-                    .zip(node.text_layout.as_ref())
-                    .map(|(marks, layout)| {
-                        let caret_color = node
-                            .style
-                            .paint_colors
-                            .color
-                            .map(nana_ui_core::PaintColor::to_srgb)
-                            .or(node.style.color)
-                            .unwrap_or([0.0, 0.0, 0.0, 1.0]);
-                        crate::scene::rich_editor_mark_primitives(
-                            &VisualPrimitiveContext {
-                                node: id,
-                                transform: AffineTransform::IDENTITY,
-                                clips: &clips,
-                                opacity,
-                                z_index: node.z_index,
-                                document_order: node_order,
-                            },
-                            text_bounds,
-                            node.source_style.text_vertical_alignment,
-                            layout,
-                            marks,
-                            node.document_text_selection_color,
-                            node.style.paint_colors.selection_background,
-                            caret_color,
-                            node.style.paint_colors.color,
-                        )
-                    });
-                let (editor_selection, editor_caret) = editor_marks.unwrap_or_default();
-                for primitive in editor_selection {
-                    self.insert_primitive(primitive, changes);
-                }
-                let glyphs = (!text.value.is_empty()).then(|| ScenePrimitive {
-                    id: PrimitiveId { node: id, slot: 2 },
-                    node: id,
-                    bounds: text_bounds,
-                    transform: AffineTransform::IDENTITY,
-                    clips: clips.clone(),
-                    opacity,
-                    z_index: node.z_index,
-                    document_order: node_order,
-                    kind: ScenePrimitiveKind::Text {
-                        content: text.value.clone(),
-                        color: node
-                            .style
-                            .paint_colors
-                            .color
-                            .or(node.style.color.map(nana_ui_core::PaintColor::srgb)),
-                        size: node.style.font_size,
-                        weight: node.style.font_weight,
-                        family: node.style.font_family.as_deref().map(str::to_owned),
-                        line_height: node.style.line_height,
-                        letter_spacing: node.style.letter_spacing,
-                        wrap: style.text_wraps(),
-                        ellipsis: style.uses_text_ellipsis(),
-                        max_lines: style.resolved_line_clamp(),
-                        shaping: if node.editable {
-                            TextShaping::Advanced
-                        } else {
-                            TextShaping::Auto
-                        },
-                        horizontal_alignment: node.source_style.text_horizontal_alignment,
-                        vertical_alignment: node.source_style.text_vertical_alignment,
-                        spans: crate::scene::rich_fill_spans(
-                            text.value.as_str(),
-                            node.rich_text.as_ref(),
-                            scene_text_spans(&node, None, &text.value),
-                        ),
-                        text_shadow: style.paint.primary_text_shadow(),
-                        underline: style.text_ext.text_decoration.is_some_and(|d| d.underline),
-                        line_through: style
-                            .text_ext
-                            .text_decoration
-                            .is_some_and(|d| d.line_through),
-                        font_features: style.text_ext.font_features.clone().unwrap_or_default(),
-                        italic: node.style.italic,
-                        wrap_break: style.text_wrap_break(),
-                        opentype: SceneTextOpenType {
-                            // What this node was *measured* with, carried by
-                            // the Runtime rather than re-derived here: a
-                            // renderer that lays the text out again has to
-                            // reach the same answer, and neither `white-space`
-                            // nor "is this a multiline editor" is visible from
-                            // the scene.
-                            preserve_lines: node.text_preserve_lines,
-                            ..SceneTextOpenType::from_computed(&node.style)
-                        },
-                        layout: node.text_layout.clone(),
-                        // Decorations, outline and shadows are drawn by the
-                        // text painter from the paragraph's own lines and
-                        // runs, not as strokes across the whole box.
-                        rich: crate::scene::SceneRichPaint::from_base(
-                            crate::scene::SceneTextEffects {
-                                // Inherited, unlike the rest of the node's
-                                // own CSS effects.
-                                emphasis_color: node.style.text_emphasis.color.paint(),
-                                ..crate::scene::css_text_effects(style)
-                            },
-                            node.rich_text.as_ref(),
-                        ),
-                        presentation: glyph_presentation.clone(),
+            let text_env = NodeTextEnv {
+                bounds,
+                transform,
+                parent_clips: &parent_clips,
+                overflow: &overflow,
+                clip_path: &clip_path,
+            };
+            // A node with no visual paints its own text. One with a visual
+            // paints it where the visual places it
+            // (`WidgetPaintOp::NodeText`), and not at all otherwise.
+            if node.widget_paint.is_none() {
+                self.emit_node_text(
+                    &node,
+                    &text_env,
+                    None,
+                    nana_ui_runtime::scene_contract::NODE_TEXT_SLOT,
+                    &TextPlace {
+                        transform: AffineTransform::IDENTITY,
+                        clips: Arc::clone(&clips),
+                        z_index: node.z_index,
+                        opacity,
                     },
-                });
-                if let Some(glyphs) = glyphs {
-                    self.insert_primitive(glyphs, changes);
-                }
-                if let (Some(rich), Some(layout)) = (&node.rich_text, &node.text_layout)
-                    && !rich.objects().is_empty()
-                {
-                    let objects = inline_object_primitives(
-                        &VisualPrimitiveContext {
-                            node: id,
-                            transform: AffineTransform::IDENTITY,
-                            clips: &clips,
-                            opacity,
-                            z_index: node.z_index,
-                            document_order: node_order,
-                        },
-                        text_bounds,
-                        node.source_style.text_vertical_alignment,
-                        layout,
-                        rich,
-                        node.rich_editor
-                            .as_ref()
-                            .is_some_and(|marks| marks.show_editor_objects),
-                    );
-                    if let Some(presentation) = &glyph_presentation {
-                        use unicode_segmentation::UnicodeSegmentation;
-                        let content = text.value.as_str();
-                        let held: Vec<crate::scene::GlyphObject> = objects
-                            .iter()
-                            .filter_map(|primitive| {
-                                // A tag's pill and a label's picture move with
-                                // their object too.
-                                let index = (primitive.id.slot & 0xffff_ffff) as usize
-                                    & (crate::scene::RICH_TAG_BASE - 1);
-                                let placed = layout.layout.objects.get(index)?;
-                                Some(crate::scene::GlyphObject {
-                                    slot: primitive.id.slot,
-                                    target: presentation.transitions.viewport.map_or(
-                                        text_bounds,
-                                        |r| SceneRect {
-                                            x: text_bounds.x + r.x,
-                                            y: text_bounds.y + r.y,
-                                            width: r.width,
-                                            height: r.height,
-                                        },
-                                    ),
-                                    ordinal: content
-                                        .get(..placed.offset)
-                                        .map_or(0, |before| before.graphemes(true).count())
-                                        as u32,
-                                    center: [
-                                        primitive.bounds.x + primitive.bounds.width * 0.5,
-                                        primitive.bounds.y + primitive.bounds.height * 0.5,
-                                    ],
-                                    opacity: primitive.opacity,
-                                    transform: primitive.transform,
-                                })
-                            })
-                            .collect();
-                        self.glyph_objects
-                            .insert(id, (Arc::clone(presentation), held.into()));
-                        // They turn about centres on the page.
-                        self.origin_bound.insert(id);
-                    }
-                    for primitive in objects {
-                        self.insert_primitive(primitive, changes);
-                    }
-                }
-                if let Some(caret) = editor_caret {
-                    self.insert_primitive(caret, changes);
-                }
+                    node_order,
+                    changes,
+                );
             }
             let page_origin = self.paint_origin(&node);
             let (overlay_visual_z, overlay_visual_opacity) = if let Some(overlay) = node
@@ -666,30 +357,14 @@ impl UiScene {
             } else {
                 (0, 1.0)
             };
-            let visual_context = VisualPrimitiveContext {
-                node: id,
-                transform: AffineTransform::IDENTITY,
-                clips: if node
-                    .widget_paint
-                    .as_deref()
-                    .is_some_and(|w| w.content_clip.is_some())
-                {
-                    &text_input_clips
-                } else {
-                    &clips
-                },
-                opacity,
-                z_index: node.z_index,
-                document_order: node_order,
-            };
             if let Some(widget_paint) = node.widget_paint.as_deref() {
                 self.emit_widget_paint(
                     &node,
                     widget_paint,
+                    &text_env,
                     page_origin,
                     &clips,
                     &parent_clips,
-                    &text_input_clips,
                     opacity,
                     overlay_visual_z,
                     overlay_visual_opacity,
@@ -701,9 +376,28 @@ impl UiScene {
             }
             if let Some(overlay) = node.drop_hover {
                 let radius = corner_radii(style.border_radius.unwrap_or(0.0));
+                let hover_clips: Arc<[ClipRegion]> =
+                    match node.widget_paint.as_deref().and_then(|w| w.drop_hover_clip) {
+                        Some(clip) => {
+                            let mut chain = clips.to_vec();
+                            chain.push(ClipRegion::axis_aligned(
+                                scene_rect(clip),
+                                AffineTransform::IDENTITY,
+                            ));
+                            chain.into()
+                        }
+                        None => Arc::clone(&clips),
+                    };
                 self.insert_primitive(
                     visual_quad(
-                        &visual_context,
+                        &VisualPrimitiveContext {
+                            node: id,
+                            transform: AffineTransform::IDENTITY,
+                            clips: &hover_clips,
+                            opacity,
+                            z_index: node.z_index,
+                            document_order: node_order,
+                        },
                         240,
                         bounds,
                         VisualQuadStyle {
@@ -729,10 +423,10 @@ impl UiScene {
         &mut self,
         node: &KeptNode,
         paint: &nana_ui_runtime::scene_contract::WidgetPaintOutput,
+        text_env: &NodeTextEnv<'_>,
         page_origin: [f32; 2],
         clips: &Arc<[ClipRegion]>,
         parent_clips: &Arc<[ClipRegion]>,
-        content_clips: &Arc<[ClipRegion]>,
         opacity: f32,
         overlay_visual_z: i32,
         overlay_visual_opacity: f32,
@@ -768,9 +462,7 @@ impl UiScene {
                     None => (Arc::clone(parent_clips), node.z_index, opacity),
                 }
             } else {
-                let base = if tagged.use_content_clip {
-                    content_clips
-                } else if force_parent_clips || tagged.use_parent_clips {
+                let base = if force_parent_clips || tagged.use_parent_clips {
                     parent_clips
                 } else {
                     clips
@@ -991,197 +683,74 @@ impl UiScene {
                     );
                 }
                 WidgetPaintOp::Text(text) => {
-                    let (op_transform, mut op_clips, z_index, op_opacity) =
-                        resolve_placement(tagged, false);
-                    // A text op with no colour takes the node's text colour.
-                    let text_color = text.color.or(node
-                        .style
-                        .paint_colors
-                        .color
-                        .or(node.style.color.map(nana_ui_core::PaintColor::srgb)));
-                    let spans = if text.suppress_spans || text.overlay_chrome {
-                        Vec::new()
-                    } else {
-                        let base = super::scene_text_spans_with_adopt(
-                            node,
-                            None,
-                            text.content.as_str(),
-                            text.adopt_node_text_spans,
-                        );
-                        if let Some(rich) = text.rich_text.as_ref() {
-                            crate::scene::rich_fill_spans(text.content.as_str(), Some(rich), base)
-                        } else {
-                            base
-                        }
-                    };
-                    let unstyled = text.unstyled_glyph;
-                    let unstyled_decor = unstyled || text.overlay_chrome;
-                    let advanced_content = if text.overlay_chrome {
-                        false
-                    } else {
-                        match text.retained_text {
-                            nana_ui_runtime::scene_contract::WidgetRetainedText::None => false,
-                            nana_ui_runtime::scene_contract::WidgetRetainedText::NodeTextIfRich => {
-                                (node.rich_text.is_some() || !node.children.is_empty())
-                                    && node
-                                        .text
-                                        .as_ref()
-                                        .is_some_and(|n| n.value.as_str() == text.content.as_str())
-                            }
-                            nana_ui_runtime::scene_contract::WidgetRetainedText::AlwaysClipOverflow => node
-                                .text
-                                .as_ref()
-                                .is_some_and(|n| n.value.as_str() == text.content.as_str()),
-                        }
-                    };
-                    let retained = advanced_content
-                        .then_some(node.text_layout.as_ref())
-                        .flatten();
-                    let mut text_bounds = scene_rect(text.bounds);
-                    if let Some(retained) = retained
-                        && !retained.layout.is_vertical()
-                        && retained.layout.constraints.max_width_px != Some(text.bounds.width)
-                    {
-                        text_bounds.x -= retained.layout.bounds.x;
-                        text_bounds.width = retained
-                            .layout
-                            .constraints
-                            .max_width_px
-                            .unwrap_or(text_bounds.width);
-                    }
-                    if text.retained_text
-                        == nana_ui_runtime::scene_contract::WidgetRetainedText::AlwaysClipOverflow
-                        && retained.is_none_or(|r| r.layout.overflow != Default::default())
-                    {
-                        let mut clipped = op_clips.to_vec();
-                        clipped.push(ClipRegion::axis_aligned(
-                            scene_rect(text.bounds),
-                            op_transform,
-                        ));
-                        op_clips = clipped.into();
-                    }
-                    let mut font_features = if unstyled_decor {
-                        Vec::new()
-                    } else {
-                        node.source_style
-                            .layout
-                            .text_ext
-                            .font_features
-                            .clone()
-                            .unwrap_or_default()
-                    };
-                    if text.tabular_nums
-                        && !font_features.iter().any(|feature| feature.tag == *b"tnum")
-                    {
-                        font_features.push(nana_ui_core::FontFeatureSetting::new(*b"tnum", 1));
-                    }
-                    let mut opentype = if unstyled_decor {
-                        SceneTextOpenType::default()
-                    } else {
-                        SceneTextOpenType {
-                            preserve_lines: text.preserve_lines.unwrap_or(node.text_preserve_lines),
-                            ..SceneTextOpenType::from_computed(&node.style)
-                        }
-                    };
-                    if text.force_horizontal_writing {
-                        opentype.writing_mode = nana_ui_core::WritingModeSpec::HorizontalTb;
-                    }
-                    let text_shadow = if unstyled_decor {
-                        None
-                    } else {
-                        node.source_style.layout.paint.primary_text_shadow()
-                    };
-                    self.insert_primitive(
-                        ScenePrimitive {
-                            id: PrimitiveId { node: id, slot },
-                            node: id,
-                            bounds: text_bounds,
-                            transform: op_transform,
-                            clips: op_clips,
-                            opacity: op_opacity,
+                    let (transform, clips, z_index, opacity) = resolve_placement(tagged, false);
+                    self.emit_text_run(
+                        node,
+                        text,
+                        false,
+                        false,
+                        slot,
+                        TextPlace {
+                            transform,
+                            clips,
                             z_index,
-                            document_order: node_order,
-                            kind: ScenePrimitiveKind::Text {
-                                content: text.content.clone(),
-                                color: text_color,
-                                size: text.font_size,
-                                weight: text.font_weight,
-                                family: (!unstyled)
-                                    .then(|| node.style.font_family.as_deref().map(str::to_owned))
-                                    .flatten(),
-                                line_height: text.line_height.unwrap_or_else(|| {
-                                    (!unstyled).then_some(node.style.line_height).flatten()
-                                }),
-                                letter_spacing: if unstyled {
-                                    0.0
-                                } else {
-                                    node.style.letter_spacing
-                                },
-                                wrap: text.wrap,
-                                ellipsis: text.ellipsis,
-                                max_lines: text.max_lines.and_then(|n| u16::try_from(n).ok()),
-                                shaping: if text.advanced_shaping || node.editable {
-                                    TextShaping::Advanced
-                                } else {
-                                    TextShaping::Auto
-                                },
-                                horizontal_alignment: text.horizontal_alignment,
-                                vertical_alignment: text.vertical_alignment,
-                                spans,
-                                text_shadow,
-                                underline: if unstyled_decor {
-                                    false
-                                } else {
-                                    text.underline.unwrap_or_else(|| {
-                                        node.source_style
-                                            .layout
-                                            .text_ext
-                                            .text_decoration
-                                            .is_some_and(|d| d.underline)
-                                    })
-                                },
-                                line_through: if unstyled_decor {
-                                    false
-                                } else {
-                                    text.line_through.unwrap_or_else(|| {
-                                        node.source_style
-                                            .layout
-                                            .text_ext
-                                            .text_decoration
-                                            .is_some_and(|d| d.line_through)
-                                    })
-                                },
-                                font_features,
-                                italic: if unstyled_decor {
-                                    false
-                                } else {
-                                    text.italic.unwrap_or(node.style.italic)
-                                },
-                                wrap_break: if unstyled_decor {
-                                    nana_ui_core::TextWrapBreak::Word
-                                } else {
-                                    node.source_style.layout.text_wrap_break()
-                                },
-                                opentype,
-                                layout: retained.cloned(),
-                                // A component's own text draws its node's
-                                // first shadow and no other effect; text
-                                // standing in for the node's content draws
-                                // them all.
-                                rich: if advanced_content {
-                                    crate::scene::SceneRichPaint::from_base(
-                                        crate::scene::css_text_effects(&node.source_style.layout),
-                                        node.rich_text.as_ref(),
-                                    )
-                                } else {
-                                    text_shadow
-                                        .and_then(crate::scene::SceneRichPaint::from_text_shadow)
-                                },
-                                presentation: None,
-                            },
+                            opacity,
                         },
+                        node_order,
                         changes,
                     );
+                }
+                WidgetPaintOp::NodeText(node_text) => {
+                    use nana_ui_runtime::scene_contract::{
+                        NodeTextAdopt, NodeTextBounds, NodeTextClip,
+                    };
+                    let (transform, clips, z_index, opacity) = resolve_placement(tagged, false);
+                    let place = TextPlace {
+                        transform,
+                        clips,
+                        z_index,
+                        opacity,
+                    };
+                    let at = match node_text.bounds {
+                        NodeTextBounds::At(at) => Some(at),
+                        NodeTextBounds::ContentBox => None,
+                    };
+                    match node_text.style.as_deref() {
+                        None => self
+                            .emit_node_text(node, text_env, at, slot, &place, node_order, changes),
+                        // The component's typography over the node's
+                        // string: the glyph run alone.
+                        Some(style) => {
+                            if let Some(content) = node.text.as_ref() {
+                                let bounds = at.unwrap_or_else(|| {
+                                    let content = node_content_box(node, text_env.bounds);
+                                    LayoutBox {
+                                        x: content.x,
+                                        y: content.y,
+                                        width: content.width,
+                                        height: content.height,
+                                    }
+                                });
+                                let text = style.text(bounds, content.value.clone());
+                                let adopt = match node_text.adopt {
+                                    NodeTextAdopt::Always => true,
+                                    NodeTextAdopt::WhenRich => {
+                                        node.rich_text.is_some() || !node.children.is_empty()
+                                    }
+                                };
+                                self.emit_text_run(
+                                    node,
+                                    &text,
+                                    adopt,
+                                    node_text.clip == NodeTextClip::OnOverflow,
+                                    slot,
+                                    place,
+                                    node_order,
+                                    changes,
+                                );
+                            }
+                        }
+                    }
                 }
                 WidgetPaintOp::FocusRing {
                     bounds: ring_bounds,
@@ -1399,6 +968,556 @@ impl UiScene {
             self.emit_widget_vector_paint(node, &vectors, clips, opacity, node_order, changes);
         }
     }
+
+    /// The node's own text: its glyphs at `slot`, and with them what only
+    /// the node's text has — rich span backgrounds, the document selection,
+    /// the glyph presentation, a rich editor's marks, inline objects.
+    ///
+    /// This is the one place a node's text is laid out from the node's own
+    /// style and its retained layout. `at` places it in a box other than
+    /// the node's content box.
+    #[allow(clippy::too_many_arguments)]
+    fn emit_node_text(
+        &mut self,
+        node: &KeptNode,
+        env: &NodeTextEnv<'_>,
+        at: Option<LayoutBox>,
+        slot: u64,
+        place: &TextPlace,
+        node_order: usize,
+        changes: &mut DeltaChanges,
+    ) {
+        let Some(text) = node.text.as_ref().filter(|text| {
+            // An empty rich editor has no glyphs but still its caret.
+            (!text.value.is_empty() || node.rich_editor.is_some())
+                && !self.parent_already_paints_text(node)
+        }) else {
+            return;
+        };
+        let id = node.id;
+        let style = node.source_style.layout.as_ref();
+        let bounds = env.bounds;
+        let clips = &place.clips;
+        let opacity = place.opacity;
+        let z_index = place.z_index;
+        let mut text_bounds = node_content_box(node, bounds);
+        // A checkbox's label sits where layout published its
+        // `TextContent` part, beside the indicator part; the scene
+        // keeps no copy of the indicator's room.
+        if let Some(at) = at {
+            text_bounds = scene_rect(at);
+        }
+        // A rich editor is a text node, so its own scroll translates
+        // glyphs and marks together; the surrounding chrome stays put.
+        if node.rich_editor.is_some() {
+            text_bounds.x -= node.scroll_offset.x;
+            text_bounds.y -= node.scroll_offset.y;
+        }
+        if let (Some(rich), Some(layout)) = (&node.rich_text, &node.text_layout)
+            && rich.text() == text.value.as_str()
+        {
+            let backgrounds = crate::scene::rich_span_background_primitives(
+                &VisualPrimitiveContext {
+                    node: id,
+                    transform: place.transform,
+                    clips,
+                    opacity,
+                    z_index,
+                    document_order: node_order,
+                },
+                text_bounds,
+                node.source_style.text_vertical_alignment,
+                layout,
+                rich,
+            );
+            for primitive in backgrounds {
+                self.insert_primitive(primitive, changes);
+            }
+        }
+        if !node.document_text_selection.is_empty() {
+            // Slot 1 sits under the glyph run at slot 2 (same as
+            // TextInput selection): CSS `::selection` background is
+            // behind text; span color still tints the glyphs.
+            let mut selection = visual_quad_batch(
+                &VisualPrimitiveContext {
+                    node: id,
+                    transform: place.transform,
+                    clips,
+                    opacity,
+                    z_index,
+                    document_order: node_order,
+                },
+                // Not slot 1: that is the custom-render primitive's,
+                // and `insert_primitive` would have one silently
+                // replace the other on any node that has both.
+                collection_slot(DOCUMENT_TEXT_SELECTION, DOCUMENT_SELECTION_INDEX),
+                node.document_text_selection.iter().map(|line| SceneRect {
+                    x: text_bounds.x + line.x,
+                    y: text_bounds.y + line.y,
+                    width: line.width,
+                    height: line.height,
+                }),
+                VisualQuadStyle::solid(node.document_text_selection_color),
+            );
+            if let ScenePrimitiveKind::QuadBatch { background, .. } = &mut selection.kind {
+                *background = node.style.paint_colors.selection_background.or(*background);
+            }
+            self.insert_primitive(selection, changes);
+        }
+        // Presentation only: the painter samples it on the motion
+        // clock; the scene keeps asking for frames while it moves.
+        let mut glyph_presentation = node.glyph_presentation.as_ref().and_then(|presentation| {
+            crate::scene::SceneGlyphPresentation::new(
+                text.value.as_str(),
+                node.rich_text.as_ref(),
+                presentation,
+                node.style.writing_mode,
+            )
+        });
+        if let Some(presentation) = &mut glyph_presentation {
+            if (presentation.transitions.entrance.is_some()
+                || presentation.transitions.exit.is_some())
+                && presentation.transitions.viewport.is_none()
+            {
+                let mut viewport = text_bounds;
+                let intersect = |viewport: &mut SceneRect, rect: SceneRect| {
+                    let x = viewport.x.max(rect.x);
+                    let y = viewport.y.max(rect.y);
+                    let right = (viewport.x + viewport.width).min(rect.x + rect.width);
+                    let bottom = (viewport.y + viewport.height).min(rect.y + rect.height);
+                    *viewport = SceneRect {
+                        x,
+                        y,
+                        width: (right - x).max(0.),
+                        height: (bottom - y).max(0.),
+                    };
+                };
+                // Inherited clips are on the page; the text is where
+                // its node stands, which a move changes.
+                let [ox, oy] = self.paint_origin(node);
+                self.origin_bound.insert(id);
+                if let Some(inverse) = invert_affine(
+                    env.transform
+                        .then(AffineTransform::from_matrix([1.0, 0.0, 0.0, 1.0, ox, oy])),
+                ) {
+                    for clip in env.parent_clips.iter() {
+                        if let Some(rect) =
+                            super::visibility::transform(clip.bounds, inverse.then(clip.transform))
+                        {
+                            intersect(&mut viewport, rect);
+                        }
+                    }
+                }
+                for own_clip in env.overflow.iter().chain(env.clip_path.iter()) {
+                    if let Some(rect) =
+                        super::visibility::transform(own_clip.bounds, own_clip.transform)
+                    {
+                        intersect(&mut viewport, rect);
+                    }
+                }
+                Arc::make_mut(presentation).transitions.viewport =
+                    Some(nana_ui_core::LogicalRect::new(
+                        viewport.x - text_bounds.x,
+                        viewport.y - text_bounds.y,
+                        viewport.width,
+                        viewport.height,
+                    ));
+            }
+            self.glyph_live.insert(id, presentation.live_until());
+        }
+        let editor_marks = node
+            .rich_editor
+            .as_ref()
+            .zip(node.text_layout.as_ref())
+            .map(|(marks, layout)| {
+                let caret_color = node
+                    .style
+                    .paint_colors
+                    .color
+                    .map(nana_ui_core::PaintColor::to_srgb)
+                    .or(node.style.color)
+                    .unwrap_or([0.0, 0.0, 0.0, 1.0]);
+                crate::scene::rich_editor_mark_primitives(
+                    &VisualPrimitiveContext {
+                        node: id,
+                        transform: place.transform,
+                        clips,
+                        opacity,
+                        z_index,
+                        document_order: node_order,
+                    },
+                    text_bounds,
+                    node.source_style.text_vertical_alignment,
+                    layout,
+                    marks,
+                    node.document_text_selection_color,
+                    node.style.paint_colors.selection_background,
+                    caret_color,
+                    node.style.paint_colors.color,
+                )
+            });
+        let (editor_selection, editor_caret) = editor_marks.unwrap_or_default();
+        for primitive in editor_selection {
+            self.insert_primitive(primitive, changes);
+        }
+        let glyphs = (!text.value.is_empty()).then(|| ScenePrimitive {
+            id: PrimitiveId { node: id, slot },
+            node: id,
+            bounds: text_bounds,
+            transform: place.transform,
+            clips: clips.clone(),
+            opacity,
+            z_index,
+            document_order: node_order,
+            kind: ScenePrimitiveKind::Text {
+                content: text.value.clone(),
+                color: node
+                    .style
+                    .paint_colors
+                    .color
+                    .or(node.style.color.map(nana_ui_core::PaintColor::srgb)),
+                size: node.style.font_size,
+                weight: node.style.font_weight,
+                family: node.style.font_family.as_deref().map(str::to_owned),
+                line_height: node.style.line_height,
+                letter_spacing: node.style.letter_spacing,
+                wrap: style.text_wraps(),
+                ellipsis: style.uses_text_ellipsis(),
+                max_lines: style.resolved_line_clamp(),
+                shaping: if node.editable {
+                    TextShaping::Advanced
+                } else {
+                    TextShaping::Auto
+                },
+                horizontal_alignment: node.source_style.text_horizontal_alignment,
+                vertical_alignment: node.source_style.text_vertical_alignment,
+                spans: crate::scene::rich_fill_spans(
+                    text.value.as_str(),
+                    node.rich_text.as_ref(),
+                    scene_text_spans(node, &text.value, WidgetTextSpans::NodeIfSameText),
+                ),
+                text_shadow: style.paint.primary_text_shadow(),
+                underline: style.text_ext.text_decoration.is_some_and(|d| d.underline),
+                line_through: style
+                    .text_ext
+                    .text_decoration
+                    .is_some_and(|d| d.line_through),
+                font_features: style.text_ext.font_features.clone().unwrap_or_default(),
+                italic: node.style.italic,
+                wrap_break: style.text_wrap_break(),
+                opentype: SceneTextOpenType {
+                    // What this node was *measured* with, carried by
+                    // the Runtime rather than re-derived here: a
+                    // renderer that lays the text out again has to
+                    // reach the same answer, and neither `white-space`
+                    // nor "is this a multiline editor" is visible from
+                    // the scene.
+                    preserve_lines: node.text_preserve_lines,
+                    ..SceneTextOpenType::from_computed(&node.style)
+                },
+                layout: node.text_layout.clone(),
+                // Decorations, outline and shadows are drawn by the
+                // text painter from the paragraph's own lines and
+                // runs, not as strokes across the whole box.
+                rich: crate::scene::SceneRichPaint::from_base(
+                    crate::scene::SceneTextEffects {
+                        // Inherited, unlike the rest of the node's
+                        // own CSS effects.
+                        emphasis_color: node.style.text_emphasis.color.paint(),
+                        ..crate::scene::css_text_effects(style)
+                    },
+                    node.rich_text.as_ref(),
+                ),
+                presentation: glyph_presentation.clone(),
+            },
+        });
+        if let Some(glyphs) = glyphs {
+            self.insert_primitive(glyphs, changes);
+        }
+        if let (Some(rich), Some(layout)) = (&node.rich_text, &node.text_layout)
+            && !rich.objects().is_empty()
+        {
+            let objects = inline_object_primitives(
+                &VisualPrimitiveContext {
+                    node: id,
+                    transform: place.transform,
+                    clips,
+                    opacity,
+                    z_index,
+                    document_order: node_order,
+                },
+                text_bounds,
+                node.source_style.text_vertical_alignment,
+                layout,
+                rich,
+                node.rich_editor
+                    .as_ref()
+                    .is_some_and(|marks| marks.show_editor_objects),
+            );
+            if let Some(presentation) = &glyph_presentation {
+                use unicode_segmentation::UnicodeSegmentation;
+                let content = text.value.as_str();
+                let held: Vec<crate::scene::GlyphObject> = objects
+                    .iter()
+                    .filter_map(|primitive| {
+                        // A tag's pill and a label's picture move with
+                        // their object too.
+                        let index = (primitive.id.slot & 0xffff_ffff) as usize
+                            & (crate::scene::RICH_TAG_BASE - 1);
+                        let placed = layout.layout.objects.get(index)?;
+                        Some(crate::scene::GlyphObject {
+                            slot: primitive.id.slot,
+                            target: presentation.transitions.viewport.map_or(text_bounds, |r| {
+                                SceneRect {
+                                    x: text_bounds.x + r.x,
+                                    y: text_bounds.y + r.y,
+                                    width: r.width,
+                                    height: r.height,
+                                }
+                            }),
+                            ordinal: content
+                                .get(..placed.offset)
+                                .map_or(0, |before| before.graphemes(true).count())
+                                as u32,
+                            center: [
+                                primitive.bounds.x + primitive.bounds.width * 0.5,
+                                primitive.bounds.y + primitive.bounds.height * 0.5,
+                            ],
+                            opacity: primitive.opacity,
+                            transform: primitive.transform,
+                        })
+                    })
+                    .collect();
+                self.glyph_objects
+                    .insert(id, (Arc::clone(presentation), held.into()));
+                // They turn about centres on the page.
+                self.origin_bound.insert(id);
+            }
+            for primitive in objects {
+                self.insert_primitive(primitive, changes);
+            }
+        }
+        if let Some(caret) = editor_caret {
+            self.insert_primitive(caret, changes);
+        }
+    }
+
+    /// One run of text a component places: shaped from the run's own
+    /// string and style. `adopt_layout` has it stand in for the node's
+    /// text instead, with the node's retained layout and every CSS text
+    /// effect; `clip_overflow` then cuts it to its box when that layout
+    /// overflows, or when there is none.
+    #[allow(clippy::too_many_arguments)]
+    fn emit_text_run(
+        &mut self,
+        node: &KeptNode,
+        text: &nana_ui_runtime::scene_contract::WidgetText,
+        adopt_layout: bool,
+        clip_overflow: bool,
+        slot: u64,
+        place: TextPlace,
+        node_order: usize,
+        changes: &mut DeltaChanges,
+    ) {
+        let id = node.id;
+        let TextPlace {
+            transform: op_transform,
+            clips: mut op_clips,
+            z_index,
+            opacity: op_opacity,
+        } = place;
+        // A text op with no colour takes the node's text colour.
+        let text_color = text.color.or(node
+            .style
+            .paint_colors
+            .color
+            .or(node.style.color.map(nana_ui_core::PaintColor::srgb)));
+        let spans = if text.spans == WidgetTextSpans::None {
+            Vec::new()
+        } else {
+            let base = super::scene_text_spans(node, text.content.as_str(), text.spans);
+            if let Some(rich) = text.rich_text.as_ref() {
+                crate::scene::rich_fill_spans(text.content.as_str(), Some(rich), base)
+            } else {
+                base
+            }
+        };
+        let unstyled = text.inherit == WidgetTextInherit::None;
+        let unstyled_decor = text.inherit != WidgetTextInherit::Node;
+        let retained = adopt_layout.then_some(node.text_layout.as_ref()).flatten();
+        let mut text_bounds = scene_rect(text.bounds);
+        if let Some(retained) = retained
+            && !retained.layout.is_vertical()
+            && retained.layout.constraints.max_width_px != Some(text.bounds.width)
+        {
+            text_bounds.x -= retained.layout.bounds.x;
+            text_bounds.width = retained
+                .layout
+                .constraints
+                .max_width_px
+                .unwrap_or(text_bounds.width);
+        }
+        if clip_overflow && retained.is_none_or(|r| r.layout.overflow != Default::default()) {
+            let mut clipped = op_clips.to_vec();
+            clipped.push(ClipRegion::axis_aligned(
+                scene_rect(text.bounds),
+                op_transform,
+            ));
+            op_clips = clipped.into();
+        }
+        let mut font_features = if unstyled_decor {
+            Vec::new()
+        } else {
+            node.source_style
+                .layout
+                .text_ext
+                .font_features
+                .clone()
+                .unwrap_or_default()
+        };
+        if text.tabular_nums && !font_features.iter().any(|feature| feature.tag == *b"tnum") {
+            font_features.push(nana_ui_core::FontFeatureSetting::new(*b"tnum", 1));
+        }
+        let mut opentype = if unstyled_decor {
+            SceneTextOpenType::default()
+        } else {
+            SceneTextOpenType {
+                preserve_lines: text.preserve_lines.unwrap_or(node.text_preserve_lines),
+                ..SceneTextOpenType::from_computed(&node.style)
+            }
+        };
+        if text.writing == WidgetTextWriting::Horizontal {
+            opentype.writing_mode = nana_ui_core::WritingModeSpec::HorizontalTb;
+        }
+        let text_shadow = if unstyled_decor {
+            None
+        } else {
+            node.source_style.layout.paint.primary_text_shadow()
+        };
+        self.insert_primitive(
+            ScenePrimitive {
+                id: PrimitiveId { node: id, slot },
+                node: id,
+                bounds: text_bounds,
+                transform: op_transform,
+                clips: op_clips,
+                opacity: op_opacity,
+                z_index,
+                document_order: node_order,
+                kind: ScenePrimitiveKind::Text {
+                    content: text.content.clone(),
+                    color: text_color,
+                    size: text.font_size,
+                    weight: text.font_weight,
+                    family: (!unstyled)
+                        .then(|| node.style.font_family.as_deref().map(str::to_owned))
+                        .flatten(),
+                    line_height: text
+                        .line_height
+                        .unwrap_or_else(|| (!unstyled).then_some(node.style.line_height).flatten()),
+                    letter_spacing: if unstyled {
+                        0.0
+                    } else {
+                        node.style.letter_spacing
+                    },
+                    wrap: text.wrap,
+                    ellipsis: text.ellipsis,
+                    max_lines: text.max_lines.and_then(|n| u16::try_from(n).ok()),
+                    shaping: if node.editable {
+                        TextShaping::Advanced
+                    } else {
+                        TextShaping::Auto
+                    },
+                    horizontal_alignment: text.horizontal_alignment,
+                    vertical_alignment: text.vertical_alignment,
+                    spans,
+                    text_shadow,
+                    underline: if unstyled_decor {
+                        false
+                    } else {
+                        text.underline.unwrap_or_else(|| {
+                            node.source_style
+                                .layout
+                                .text_ext
+                                .text_decoration
+                                .is_some_and(|d| d.underline)
+                        })
+                    },
+                    line_through: if unstyled_decor {
+                        false
+                    } else {
+                        text.line_through.unwrap_or_else(|| {
+                            node.source_style
+                                .layout
+                                .text_ext
+                                .text_decoration
+                                .is_some_and(|d| d.line_through)
+                        })
+                    },
+                    font_features,
+                    italic: if unstyled_decor {
+                        false
+                    } else {
+                        text.italic.unwrap_or(node.style.italic)
+                    },
+                    wrap_break: if unstyled_decor {
+                        nana_ui_core::TextWrapBreak::Word
+                    } else {
+                        node.source_style.layout.text_wrap_break()
+                    },
+                    opentype,
+                    layout: retained.cloned(),
+                    // A component's own text draws its node's
+                    // first shadow and no other effect; text
+                    // standing in for the node's content draws
+                    // them all.
+                    rich: if adopt_layout {
+                        crate::scene::SceneRichPaint::from_base(
+                            crate::scene::css_text_effects(&node.source_style.layout),
+                            node.rich_text.as_ref(),
+                        )
+                    } else {
+                        text_shadow.and_then(crate::scene::SceneRichPaint::from_text_shadow)
+                    },
+                    presentation: None,
+                },
+            },
+            changes,
+        );
+    }
+}
+
+/// The node's content box in its own coordinates, `bounds` being its
+/// border box: where its text goes unless a visual places it elsewhere.
+fn node_content_box(node: &ExtractedNode, bounds: SceneRect) -> SceneRect {
+    let style = node.source_style.layout.as_ref();
+    let padding = style.resolved_padding_against(Some(bounds.width));
+    let border = style.resolved_border_width();
+    SceneRect {
+        x: bounds.x + border + padding.left,
+        y: bounds.y + border + padding.top,
+        width: (bounds.width - border * 2.0 - padding.left - padding.right).max(0.0),
+        height: (bounds.height - border * 2.0 - padding.top - padding.bottom).max(0.0),
+    }
+}
+
+/// What a node's build knows that placing its text reads.
+struct NodeTextEnv<'a> {
+    /// The node's border box in its own coordinates.
+    bounds: SceneRect,
+    /// The node's transform on the page, its ancestors' included.
+    transform: AffineTransform,
+    parent_clips: &'a [ClipRegion],
+    overflow: &'a Option<ClipRegion>,
+    clip_path: &'a Option<ClipRegion>,
+}
+
+/// Where one text primitive goes among its node's.
+struct TextPlace {
+    transform: AffineTransform,
+    clips: Arc<[ClipRegion]>,
+    z_index: i32,
+    opacity: f32,
 }
 
 fn invert_affine(transform: AffineTransform) -> Option<AffineTransform> {

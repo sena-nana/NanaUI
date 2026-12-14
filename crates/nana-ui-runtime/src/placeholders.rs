@@ -274,8 +274,8 @@ impl crate::WidgetVisual for LevelMeterVisual {
             .color(ctx.theme.recipes().status().role(self.tone))
             .as_rgba_array();
         let mut out = crate::WidgetPaintOutput {
-            suppress_root_surface: true,
-            ..crate::WidgetPaintOutput::new()
+            root_paint: crate::RootSurfacePaint::CssOnly,
+            ..crate::WidgetPaintOutput::with_node_text()
         };
         out.push(
             3,

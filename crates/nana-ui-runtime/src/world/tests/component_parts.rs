@@ -43,13 +43,10 @@ mod part_publication {
         );
         assert_eq!(cx.world().len(), 2);
         let paint = cx.world().widget_paint(button.stable_id()).unwrap();
-        let Some(crate::WidgetPaintOp::Text(label)) =
-            paint.ops.iter().find(|op| op.slot == 2).map(|op| &op.op)
-        else {
-            panic!("button")
-        };
-        assert!(label.bounds.width > 0.0);
-        assert_eq!(label.content.as_ref(), "Save");
+        // The label is the node's text, placed in the button's typography.
+        let label = paint.node_text_box().expect("button");
+        assert!(label.width > 0.0);
+        assert_eq!(cx.world().extracted_text(button.stable_id()), Some("Save"));
         let fresh = cx
             .create_detached_component(document, Button::new("Save").icon(Icon::Add))
             .unwrap();
@@ -186,12 +183,8 @@ mod part_publication {
             y: origin[1] + bounds.y,
             ..bounds
         };
-        let Some(crate::WidgetPaintOp::Text(label)) =
-            paint.ops.iter().find(|op| op.slot == 2).map(|op| &op.op)
-        else {
-            panic!("button")
-        };
-        let label_bounds = to_page(label.bounds);
+        let label = paint.node_text_box().expect("button");
+        let label_bounds = to_page(label);
         let icon = match paint.ops.iter().find(|op| op.slot == 4).map(|op| &op.op) {
             Some(crate::WidgetPaintOp::Icon(icon)) => to_page(icon.bounds),
             other => panic!("button leading icon: {other:?}"),
@@ -389,7 +382,7 @@ mod part_publication {
                     _ => None,
                 })
             };
-            let content = paint.node_text_bounds;
+            let content = paint.node_text_box();
             let note_bounds = op_bounds(4);
             let detail_bounds = op_bounds(3);
             assert_eq!(content, part(LayoutPartKind::TextContent));
@@ -1095,13 +1088,13 @@ mod part_publication {
             );
             let paint = world.widget_paint(card.stable_id()).unwrap();
             let origin = world.layout_origin(card.stable_id()).unwrap();
-            let title_bounds = match paint.ops.iter().find(|op| op.slot == 2).map(|op| &op.op) {
-                Some(crate::WidgetPaintOp::Text(text)) => crate::LayoutBox {
-                    x: origin[0] + text.bounds.x,
-                    y: origin[1] + text.bounds.y,
-                    ..text.bounds
+            let title_bounds = match paint.node_text_box() {
+                Some(bounds) => crate::LayoutBox {
+                    x: origin[0] + bounds.x,
+                    y: origin[1] + bounds.y,
+                    ..bounds
                 },
-                other => panic!("card title op: {other:?}"),
+                None => panic!("card title is the node's text: {:?}", paint.ops),
             };
             let actual = paint
                 .ops
@@ -1435,7 +1428,7 @@ mod part_publication {
             crate::WidgetPaintOp::Quad(quad) => quad.rect,
             other => panic!("checkbox indicator: {other:?}"),
         };
-        let painted_label = paint.node_text_bounds.expect("checkbox label");
+        let painted_label = paint.node_text_box().expect("checkbox label");
         assert_eq!(painted, indicator);
         assert_eq!(painted_label, label);
         // The text fragments sit in the label part, not over the indicator.
@@ -1578,7 +1571,7 @@ mod part_publication {
                 crate::WidgetPaintOp::Quad(quad) => quad.rect,
                 other => panic!("checkbox indicator: {other:?}"),
             };
-            let label = paint.node_text_bounds.expect("checkbox label");
+            let label = paint.node_text_box().expect("checkbox label");
             assert_eq!(indicator, part_of(&cx, id, LayoutPartKind::Indicator));
             assert_eq!(label, part_of(&cx, id, LayoutPartKind::TextContent));
             let (mut cold, ..) = build(display);
@@ -4013,7 +4006,16 @@ mod part_publication {
                 let copy = world.layout_box(world.child_ids(id)[0]).unwrap();
                 assert_eq!(copy.x, content.x + lead);
                 let paint = world.widget_paint(id).expect("toast paint");
-                let op_of = |slot| paint.ops.iter().find(|op| op.slot == slot).map(|op| &op.op);
+                // What the toast draws itself: its node's own text is not it.
+                let op_of = |slot| {
+                    paint
+                        .ops
+                        .iter()
+                        .find(|op| {
+                            op.slot == slot && !matches!(op.op, crate::WidgetPaintOp::NodeText(_))
+                        })
+                        .map(|op| &op.op)
+                };
                 let indicator = op_of(1).map(|op| match op {
                     crate::WidgetPaintOp::Quad(quad) => quad.rect,
                     crate::WidgetPaintOp::Icon(icon) => icon.bounds,
@@ -4199,7 +4201,16 @@ mod part_publication {
             product_frame(&mut cx, document, viewport, &mut shaper);
             for (index, &id) in ids.iter().enumerate() {
                 let paint = cx.world().widget_paint(id).expect("toast paint");
-                let op_of = |slot| paint.ops.iter().find(|op| op.slot == slot).map(|op| &op.op);
+                // What the toast draws itself: its node's own text is not it.
+                let op_of = |slot| {
+                    paint
+                        .ops
+                        .iter()
+                        .find(|op| {
+                            op.slot == slot && !matches!(op.op, crate::WidgetPaintOp::NodeText(_))
+                        })
+                        .map(|op| &op.op)
+                };
                 let indicator = op_of(1).map(|op| match op {
                     crate::WidgetPaintOp::Quad(quad) => quad.rect,
                     crate::WidgetPaintOp::Icon(icon) => icon.bounds,
@@ -4831,7 +4842,7 @@ mod list_item_hidden_leading {
         page.cx
             .world()
             .widget_paint(page.row.stable_id())
-            .and_then(|paint| paint.node_text_bounds)
+            .and_then(|paint| paint.node_text_box())
     }
 
     /// The row with its leading child hidden, as it is laid out: like the same
@@ -5406,7 +5417,14 @@ mod control_parts {
         Option<crate::LayoutBox>,
     ) {
         let paint = cx.world().widget_paint(id).expect("progress paint");
-        let op_of = |slot| paint.ops.iter().find(|op| op.slot == slot).map(|op| &op.op);
+        // What the toast draws itself: its node's own text is not it.
+        let op_of = |slot| {
+            paint
+                .ops
+                .iter()
+                .find(|op| op.slot == slot && !matches!(op.op, crate::WidgetPaintOp::NodeText(_)))
+                .map(|op| &op.op)
+        };
         let track = match op_of(3).unwrap() {
             crate::WidgetPaintOp::Quad(quad) => quad.rect,
             other => panic!("progress track: {other:?}"),

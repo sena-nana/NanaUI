@@ -69,7 +69,7 @@ pub(super) fn is_scrollbar_chrome_slot(slot: u64) -> bool {
 pub(super) fn has_scrollbar_chrome(node: &ExtractedNode) -> bool {
     node.widget_paint
         .as_deref()
-        .is_some_and(|paint| paint.has_scrollbar_chrome)
+        .is_some_and(|paint| paint.role.contains(VisualRole::SCROLLBAR_CHROME))
 }
 
 pub(super) fn is_triggered_overlay_surface(id: PrimitiveId) -> bool {

@@ -643,7 +643,6 @@ impl WidgetVisual for TreeViewVisual {
             )
         });
         let mut out = WidgetPaintOutput {
-            owns_node_text: true,
             ..WidgetPaintOutput::new()
         };
         for (row_index, row) in rows {

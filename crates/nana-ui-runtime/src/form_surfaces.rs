@@ -320,8 +320,7 @@ impl crate::WidgetVisual for FormFieldVisual {
             crate::layout_engine::parts::part_bounds(&parts, crate::LayoutPartKind::LeadingContent);
 
         let mut out = crate::WidgetPaintOutput {
-            suppress_root_surface: true,
-            owns_node_text: true,
+            root_paint: crate::RootSurfacePaint::CssOnly,
             ..crate::WidgetPaintOutput::new()
         };
         out.push(

@@ -300,15 +300,16 @@ mod tests {
                 scrim_opacity: 1.0,
                 surface_paint: None,
             };
-            parent.widget_paint = Some(Arc::new(
-                modal_visual.paint_with_geometry(&modal_geom, parent.layout),
-            ));
+            parent.widget_paint = Some(Arc::new(modal_visual.paint_with_geometry(
+                &modal_geom,
+                parent.layout,
+                None,
+            )));
         } else {
             parent.layout = surface;
             let mut paint = nana_ui_runtime::scene_contract::WidgetPaintOutput {
-                owns_node_text: true,
-                suppress_root_surface: true,
-                clips_descendants: true,
+                root_paint: nana_ui_runtime::scene_contract::RootSurfacePaint::CssOnly,
+                role: VisualRole::CLIPS_DESCENDANTS,
                 ..nana_ui_runtime::scene_contract::WidgetPaintOutput::new()
             };
             let title_region = title(parent.layout);
@@ -329,11 +330,8 @@ mod tests {
                         italic: None,
                         underline: None,
                         line_through: None,
-                        suppress_spans: false,
                         preserve_lines: None,
-                        unstyled_glyph: false,
                         line_height: Some(None),
-                        retained_text: nana_ui_runtime::scene_contract::WidgetRetainedText::None,
                         tabular_nums: false,
                         ..Default::default()
                     },

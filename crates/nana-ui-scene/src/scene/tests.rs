@@ -1,6 +1,7 @@
 use nana_ui_core::{UI_METRICS, type_scale};
 use std::sync::Arc;
 
+use nana_ui_runtime::scene_contract::ComponentTextRegion;
 use nana_ui_runtime::{
     ComputedStyle, CustomRenderNode, LayoutBox, NodeKind, NodeStyle, TextContent, TextMatchMarker,
 };
@@ -38,6 +39,37 @@ fn set_text_input_paint(input: &mut ExtractedNode, geometry: &nana_ui_runtime::T
     ));
 }
 
+/// The op a component pushes for a label in its own typography: the node's
+/// text placed in that style when `node_text` is the label, else a run of
+/// the component's own.
+fn styled_node_text(
+    slot: u64,
+    text: nana_ui_runtime::scene_contract::WidgetText,
+    adopt: nana_ui_runtime::scene_contract::NodeTextAdopt,
+    clip: nana_ui_runtime::scene_contract::NodeTextClip,
+    node_text: Option<&str>,
+) -> nana_ui_runtime::scene_contract::WidgetTaggedOp {
+    nana_ui_runtime::scene_contract::WidgetNodeText {
+        bounds: nana_ui_runtime::scene_contract::NodeTextBounds::At(text.bounds),
+        clip,
+        adopt,
+        style: Some(Box::new(
+            nana_ui_runtime::scene_contract::WidgetTextStyleOverride {
+                color: text.color,
+                font_size: text.font_size,
+                font_weight: text.font_weight,
+                horizontal_alignment: text.horizontal_alignment,
+                vertical_alignment: text.vertical_alignment,
+                ellipsis: text.ellipsis,
+                wrap: text.wrap,
+                max_lines: text.max_lines,
+                line_height: text.line_height,
+                preserve_lines: text.preserve_lines,
+            },
+        )),
+    }
+    .or_own(slot, text.content, node_text)
+}
 fn node(value: u64, parent: Option<u64>, children: &[u64]) -> ExtractedNode {
     ExtractedNode {
         extracted_layout: None,
@@ -797,7 +829,6 @@ fn selection_option_emits_surface_text_icon_and_focus_slots() {
         ..Default::default()
     };
     let mut paint = nana_ui_runtime::scene_contract::WidgetPaintOutput {
-        owns_node_text: true,
         ..nana_ui_runtime::scene_contract::WidgetPaintOutput::new()
     };
     paint.push(
@@ -822,11 +853,9 @@ fn selection_option_emits_surface_text_icon_and_focus_slots() {
                 italic: None,
                 underline: None,
                 line_through: None,
-                suppress_spans: true,
+                spans: nana_ui_runtime::scene_contract::WidgetTextSpans::None,
                 preserve_lines: None,
-                unstyled_glyph: false,
                 line_height: None,
-                retained_text: nana_ui_runtime::scene_contract::WidgetRetainedText::None,
                 tabular_nums: false,
                 ..Default::default()
             },
@@ -4984,11 +5013,9 @@ fn feedback_geometry_emits_semantic_quad_text_and_icon_primitives() {
                 italic: None,
                 underline: None,
                 line_through: None,
-                suppress_spans: true,
+                spans: nana_ui_runtime::scene_contract::WidgetTextSpans::None,
                 preserve_lines: None,
-                unstyled_glyph: false,
                 line_height: None,
-                retained_text: nana_ui_runtime::scene_contract::WidgetRetainedText::None,
                 tabular_nums: false,
                 ..Default::default()
             },
@@ -5004,7 +5031,6 @@ fn feedback_geometry_emits_semantic_quad_text_and_icon_primitives() {
         ..Default::default()
     });
     let mut badge_paint = nana_ui_runtime::scene_contract::WidgetPaintOutput {
-        owns_node_text: true,
         root_surface: Some(nana_ui_runtime::scene_contract::WidgetRootSurface {
             background: Some(Some([0.1, 0.8, 0.4, 0.12].into())),
             ..Default::default()
@@ -5032,7 +5058,6 @@ fn feedback_geometry_emits_semantic_quad_text_and_icon_primitives() {
 
     let mut validation = node(2, None, &[]);
     let mut validation_paint = nana_ui_runtime::scene_contract::WidgetPaintOutput {
-        owns_node_text: true,
         ..nana_ui_runtime::scene_contract::WidgetPaintOutput::new()
     };
     validation_paint.push(2, widget_text("Required", 0.0, 11.0, None));
@@ -5062,9 +5087,8 @@ fn feedback_geometry_emits_semantic_quad_text_and_icon_primitives() {
         height: 52.0,
     };
     let mut empty_paint = nana_ui_runtime::scene_contract::WidgetPaintOutput {
-        owns_node_text: true,
-        suppress_root_surface: true,
-        clips_descendants: true,
+        root_paint: nana_ui_runtime::scene_contract::RootSurfacePaint::CssOnly,
+        role: nana_ui_runtime::scene_contract::VisualRole::CLIPS_DESCENDANTS,
         ..nana_ui_runtime::scene_contract::WidgetPaintOutput::new()
     };
     empty_paint.push_tagged(
@@ -5126,7 +5150,6 @@ fn feedback_geometry_emits_semantic_quad_text_and_icon_primitives() {
 
     let mut labeled = node(4, None, &[]);
     let mut labeled_paint = nana_ui_runtime::scene_contract::WidgetPaintOutput {
-        owns_node_text: true,
         ..nana_ui_runtime::scene_contract::WidgetPaintOutput::new()
     };
     labeled_paint.push(2, widget_text("Revision", 0.0, 11.0, None));
@@ -5141,9 +5164,8 @@ fn feedback_geometry_emits_semantic_quad_text_and_icon_primitives() {
         height: 84.0,
     };
     let mut compact_paint = nana_ui_runtime::scene_contract::WidgetPaintOutput {
-        owns_node_text: true,
-        suppress_root_surface: true,
-        clips_descendants: true,
+        root_paint: nana_ui_runtime::scene_contract::RootSurfacePaint::CssOnly,
+        role: nana_ui_runtime::scene_contract::VisualRole::CLIPS_DESCENDANTS,
         ..nana_ui_runtime::scene_contract::WidgetPaintOutput::new()
     };
     compact_paint.push_tagged(
@@ -5300,7 +5322,6 @@ fn labeled_value_and_card_text_primitives_enable_ellipsis() {
 
     let mut labeled = node(1, None, &[]);
     let mut labeled_paint = nana_ui_runtime::scene_contract::WidgetPaintOutput {
-        owns_node_text: true,
         ..nana_ui_runtime::scene_contract::WidgetPaintOutput::new()
     };
     let widget_region =
@@ -5325,11 +5346,9 @@ fn labeled_value_and_card_text_primitives_enable_ellipsis() {
                     italic: None,
                     underline: None,
                     line_through: None,
-                    suppress_spans: true,
+                    spans: nana_ui_runtime::scene_contract::WidgetTextSpans::None,
                     preserve_lines: None,
-                    unstyled_glyph: false,
                     line_height: None,
-                    retained_text: nana_ui_runtime::scene_contract::WidgetRetainedText::None,
                     tabular_nums: false,
                     ..Default::default()
                 },
@@ -5347,46 +5366,39 @@ fn labeled_value_and_card_text_primitives_enable_ellipsis() {
 
     let mut card = node(2, None, &[]);
     let mut card_paint = nana_ui_runtime::scene_contract::WidgetPaintOutput {
-        owns_node_text: true,
-        child_text_suppression:
-            nana_ui_runtime::scene_contract::WidgetChildTextSuppression::Matching(Arc::from(
-                "渲染管线",
-            )),
+        role: nana_ui_runtime::scene_contract::VisualRole::TITLE_TEXT,
         ..nana_ui_runtime::scene_contract::WidgetPaintOutput::new()
     };
-    card_paint.push(
+    card_paint.push_tagged(styled_node_text(
         2,
-        nana_ui_runtime::scene_contract::WidgetPaintOp::Text(
-            nana_ui_runtime::scene_contract::WidgetText {
-                bounds: LayoutBox {
-                    x: 10.0,
-                    y: 8.0,
-                    width: 60.0,
-                    height: 18.0,
-                },
-                content: nana_ui_runtime::TextValue::from("渲染管线 / Render Pipeline Settings"),
-                color: None,
-                font_size: 13.0,
-                font_weight: Some(600),
-                horizontal_alignment: TextHorizontalAlignment::Start,
-                vertical_alignment: TextVerticalAlignment::Center,
-                ellipsis: true,
-                wrap: false,
-                max_lines: Some(1),
-                italic: None,
-                underline: None,
-                line_through: None,
-                suppress_spans: false,
-                preserve_lines: Some(false),
-                unstyled_glyph: false,
-                line_height: Some(Some(nana_ui_core::LineHeightSpec::Absolute(18.0))),
-                retained_text:
-                    nana_ui_runtime::scene_contract::WidgetRetainedText::AlwaysClipOverflow,
-                tabular_nums: false,
-                ..Default::default()
+        nana_ui_runtime::scene_contract::WidgetText {
+            bounds: LayoutBox {
+                x: 10.0,
+                y: 8.0,
+                width: 60.0,
+                height: 18.0,
             },
-        ),
-    );
+            content: nana_ui_runtime::TextValue::from("渲染管线 / Render Pipeline Settings"),
+            color: None,
+            font_size: 13.0,
+            font_weight: Some(600),
+            horizontal_alignment: TextHorizontalAlignment::Start,
+            vertical_alignment: TextVerticalAlignment::Center,
+            ellipsis: true,
+            wrap: false,
+            max_lines: Some(1),
+            italic: None,
+            underline: None,
+            line_through: None,
+            preserve_lines: Some(false),
+            line_height: Some(Some(nana_ui_core::LineHeightSpec::Absolute(18.0))),
+            tabular_nums: false,
+            ..Default::default()
+        },
+        nana_ui_runtime::scene_contract::NodeTextAdopt::Always,
+        nana_ui_runtime::scene_contract::NodeTextClip::OnOverflow,
+        None,
+    ));
     card.widget_paint = Some(Arc::new(card_paint));
 
     let mut scene = UiScene::new();
@@ -5449,7 +5461,6 @@ fn action_menu_item_label_and_hint_text_primitives_enable_ellipsis() {
                 horizontal_alignment: align,
                 vertical_alignment: TextVerticalAlignment::Center,
                 ellipsis: true,
-                retained_text: nana_ui_runtime::scene_contract::WidgetRetainedText::NodeTextIfRich,
                 ..Default::default()
             },
         )
@@ -5457,7 +5468,6 @@ fn action_menu_item_label_and_hint_text_primitives_enable_ellipsis() {
 
     let mut item = node(1, None, &[]);
     let mut paint = nana_ui_runtime::scene_contract::WidgetPaintOutput {
-        owns_node_text: true,
         ..nana_ui_runtime::scene_contract::WidgetPaintOutput::new()
     };
     paint.push(
@@ -5597,9 +5607,11 @@ fn modal_frame_emits_distinct_scrim_surface_and_intrinsic_text_slots() {
         scrim_opacity: 1.0,
         surface_paint: None,
     };
-    modal.widget_paint = Some(Arc::new(
-        visual.paint_with_geometry(&geometry, modal.layout),
-    ));
+    modal.widget_paint = Some(Arc::new(visual.paint_with_geometry(
+        &geometry,
+        modal.layout,
+        None,
+    )));
     let mut scene = UiScene::default();
     scene.apply_delta([modal.clone()], []);
     assert!(matches!(
@@ -5661,9 +5673,11 @@ fn modal_frame_emits_distinct_scrim_surface_and_intrinsic_text_slots() {
     // A title content slot leaves the title text empty: nothing is drawn
     // for it, and the description stays.
     geometry.title.content = nana_ui_runtime::TextValue::from("");
-    modal.widget_paint = Some(Arc::new(
-        visual.paint_with_geometry(&geometry, modal.layout),
-    ));
+    modal.widget_paint = Some(Arc::new(visual.paint_with_geometry(
+        &geometry,
+        modal.layout,
+        None,
+    )));
     scene.apply_delta([modal], []);
     let slot = |slot| scene.primitive(PrimitiveId { node: id(50), slot });
     assert!(slot(12).is_none());
@@ -5750,9 +5764,11 @@ fn modal_frame_paints_the_recipe_radius_and_section_dividers() {
         scrim_opacity: 1.0,
         surface_paint: None,
     };
-    modal.widget_paint = Some(Arc::new(
-        visual.paint_with_geometry(&geometry, modal.layout),
-    ));
+    modal.widget_paint = Some(Arc::new(visual.paint_with_geometry(
+        &geometry,
+        modal.layout,
+        None,
+    )));
     let mut scene = UiScene::default();
     scene.apply_delta([modal], []);
     let quad = |slot| {
@@ -5861,9 +5877,11 @@ fn a_modal_frames_layer_fades_and_turns_its_card_not_its_scrim() {
         scrim_opacity: 0.4,
         surface_paint: None,
     };
-    modal.widget_paint = Some(Arc::new(
-        visual.paint_with_geometry(&geometry, modal.layout),
-    ));
+    modal.widget_paint = Some(Arc::new(visual.paint_with_geometry(
+        &geometry,
+        modal.layout,
+        None,
+    )));
     let mut scene = UiScene::default();
     scene.apply_delta([modal], []);
     let track = |track, property, from, to| {
@@ -6120,9 +6138,11 @@ fn docked_drawer_extends_the_flush_edge_so_clipping_squares_that_side() {
         scrim_opacity: 1.0,
         surface_paint: None,
     };
-    drawer.widget_paint = Some(Arc::new(
-        visual.paint_with_geometry(&geometry, drawer.layout),
-    ));
+    drawer.widget_paint = Some(Arc::new(visual.paint_with_geometry(
+        &geometry,
+        drawer.layout,
+        None,
+    )));
     let mut scene = UiScene::default();
     scene.apply_delta([drawer], []);
     let surface = scene
@@ -6156,11 +6176,8 @@ fn confirm_action_scene_restores_label_after_busy_spinner_clears() {
                 italic: None,
                 underline: None,
                 line_through: None,
-                suppress_spans: false,
                 preserve_lines: None,
-                unstyled_glyph: false,
                 line_height: None,
-                retained_text: nana_ui_runtime::scene_contract::WidgetRetainedText::NodeTextIfRich,
                 tabular_nums: false,
                 ..Default::default()
             },
@@ -6173,7 +6190,6 @@ fn confirm_action_scene_restores_label_after_busy_spinner_clears() {
         height: 24.0,
     };
     let mut busy_paint = nana_ui_runtime::scene_contract::WidgetPaintOutput {
-        owns_node_text: true,
         root_surface: Some(nana_ui_runtime::scene_contract::WidgetRootSurface {
             background: Some(Some([0.8, 0.1, 0.1, 1.0].into())),
             border_color: Some(None),
@@ -6214,7 +6230,6 @@ fn confirm_action_scene_restores_label_after_busy_spinner_clears() {
     ));
 
     let mut restored_paint = nana_ui_runtime::scene_contract::WidgetPaintOutput {
-        owns_node_text: true,
         root_surface: Some(nana_ui_runtime::scene_contract::WidgetRootSurface {
             background: Some(Some([0.2, 0.4, 0.8, 1.0].into())),
             border_color: Some(None),
@@ -6256,9 +6271,8 @@ fn empty_state_separates_intrinsic_clip_from_focused_action_root_clip() {
     };
     let mut empty = node(10, None, &[11]);
     let mut empty_paint = nana_ui_runtime::scene_contract::WidgetPaintOutput {
-        owns_node_text: true,
-        suppress_root_surface: true,
-        clips_descendants: true,
+        root_paint: nana_ui_runtime::scene_contract::RootSurfacePaint::CssOnly,
+        role: nana_ui_runtime::scene_contract::VisualRole::CLIPS_DESCENDANTS,
         ..nana_ui_runtime::scene_contract::WidgetPaintOutput::new()
     };
     empty_paint.push_tagged(
@@ -6284,11 +6298,8 @@ fn empty_state_separates_intrinsic_clip_from_focused_action_root_clip() {
                     italic: None,
                     underline: None,
                     line_through: None,
-                    suppress_spans: false,
                     preserve_lines: None,
-                    unstyled_glyph: false,
                     line_height: Some(None),
-                    retained_text: nana_ui_runtime::scene_contract::WidgetRetainedText::None,
                     tabular_nums: false,
                     ..Default::default()
                 },
@@ -6340,11 +6351,8 @@ fn empty_state_separates_intrinsic_clip_from_focused_action_root_clip() {
                     italic: None,
                     underline: None,
                     line_through: None,
-                    suppress_spans: false,
                     preserve_lines: None,
-                    unstyled_glyph: false,
                     line_height: Some(None),
-                    retained_text: nana_ui_runtime::scene_contract::WidgetRetainedText::None,
                     tabular_nums: false,
                     ..Default::default()
                 },
@@ -6362,7 +6370,6 @@ fn empty_state_separates_intrinsic_clip_from_focused_action_root_clip() {
     };
     action.focused = true;
     let mut action_paint = nana_ui_runtime::scene_contract::WidgetPaintOutput {
-        owns_node_text: true,
         root_surface: Some(nana_ui_runtime::scene_contract::WidgetRootSurface {
             background: Some(Some([0.2, 0.4, 0.8, 1.0].into())),
             border_color: Some(None),
@@ -6392,11 +6399,8 @@ fn empty_state_separates_intrinsic_clip_from_focused_action_root_clip() {
                 italic: None,
                 underline: None,
                 line_through: None,
-                suppress_spans: false,
                 preserve_lines: None,
-                unstyled_glyph: false,
                 line_height: None,
-                retained_text: nana_ui_runtime::scene_contract::WidgetRetainedText::NodeTextIfRich,
                 tabular_nums: false,
                 ..Default::default()
             },
@@ -6528,13 +6532,18 @@ fn standard_control_visuals_expand_without_backend_tag_matching() {
         height: indicator,
     };
     let mut checkbox_paint = nana_ui_runtime::scene_contract::WidgetPaintOutput {
-        suppress_root_surface: true,
-        node_text_bounds: Some(LayoutBox {
-            x: 24.0,
-            y: 0.0,
-            width: 76.0,
-            height: 80.0,
-        }),
+        root_paint: nana_ui_runtime::scene_contract::RootSurfacePaint::CssOnly,
+        ops: vec![nana_ui_runtime::scene_contract::WidgetTaggedOp::new(
+            nana_ui_runtime::scene_contract::NODE_TEXT_SLOT,
+            nana_ui_runtime::scene_contract::WidgetPaintOp::NodeText(
+                nana_ui_runtime::scene_contract::WidgetNodeText::at(LayoutBox {
+                    x: 24.0,
+                    y: 0.0,
+                    width: 76.0,
+                    height: 80.0,
+                }),
+            ),
+        )],
         ..nana_ui_runtime::scene_contract::WidgetPaintOutput::new()
     };
     checkbox_paint.push(
@@ -6565,11 +6574,9 @@ fn standard_control_visuals_expand_without_backend_tag_matching() {
                 italic: None,
                 underline: None,
                 line_through: None,
-                suppress_spans: true,
+                spans: nana_ui_runtime::scene_contract::WidgetTextSpans::None,
                 preserve_lines: None,
-                unstyled_glyph: false,
                 line_height: None,
-                retained_text: nana_ui_runtime::scene_contract::WidgetRetainedText::None,
                 tabular_nums: false,
                 ..Default::default()
             },
@@ -7071,8 +7078,9 @@ fn scrollbar_paint(
     track_background: Option<[f32; 4]>,
 ) -> nana_ui_runtime::scene_contract::WidgetPaintOutput {
     let mut out = nana_ui_runtime::scene_contract::WidgetPaintOutput {
-        has_scrollbar_chrome: visibility != nana_ui_core::ScrollbarVisibility::Hidden,
-        ..nana_ui_runtime::scene_contract::WidgetPaintOutput::new()
+        role: nana_ui_runtime::scene_contract::VisualRole::SCROLLBAR_CHROME
+            .when(visibility != nana_ui_core::ScrollbarVisibility::Hidden),
+        ..nana_ui_runtime::scene_contract::WidgetPaintOutput::with_node_text()
     };
     let Some(thumb_y) = thumb_y else {
         return out;
@@ -7232,8 +7240,8 @@ fn scrollbar_chrome_paints_ordinary_quads_over_the_scrollport() {
 #[test]
 fn scrollbar_skin_thickness_still_paints_ordinary_quads() {
     let mut paint = nana_ui_runtime::scene_contract::WidgetPaintOutput {
-        has_scrollbar_chrome: true,
-        ..nana_ui_runtime::scene_contract::WidgetPaintOutput::new()
+        role: nana_ui_runtime::scene_contract::VisualRole::SCROLLBAR_CHROME,
+        ..nana_ui_runtime::scene_contract::WidgetPaintOutput::with_node_text()
     };
     paint.push(
         scrollbar_chrome_slot(2),
@@ -7408,8 +7416,8 @@ fn focused_icon_does_not_paint_an_external_ring() {
     };
     icon.focused = true;
     let mut paint = nana_ui_runtime::scene_contract::WidgetPaintOutput {
-        suppresses_in_flow_descendants: true,
-        ..nana_ui_runtime::scene_contract::WidgetPaintOutput::new()
+        role: nana_ui_runtime::scene_contract::VisualRole::REPLACES_FLOW_CONTENT,
+        ..nana_ui_runtime::scene_contract::WidgetPaintOutput::with_node_text()
     };
     paint.push(
         3,
@@ -7463,8 +7471,8 @@ fn focused_list_item_paints_an_external_keyboard_ring() {
     };
     item.focused = true;
     let mut paint = nana_ui_runtime::scene_contract::WidgetPaintOutput {
-        aligns_child_icon_to_text: true,
-        ..nana_ui_runtime::scene_contract::WidgetPaintOutput::new()
+        role: nana_ui_runtime::scene_contract::VisualRole::TEXT_HOST,
+        ..nana_ui_runtime::scene_contract::WidgetPaintOutput::with_node_text()
     };
     paint.push(
         7,
@@ -7524,8 +7532,8 @@ fn the_theme_focus_ring_sets_the_ring_stroke_and_offset() {
     };
     item.focused = true;
     let mut paint = nana_ui_runtime::scene_contract::WidgetPaintOutput {
-        aligns_child_icon_to_text: true,
-        ..nana_ui_runtime::scene_contract::WidgetPaintOutput::new()
+        role: nana_ui_runtime::scene_contract::VisualRole::TEXT_HOST,
+        ..nana_ui_runtime::scene_contract::WidgetPaintOutput::with_node_text()
     };
     paint.push(
         7,
@@ -7589,8 +7597,8 @@ fn compact_leading_icon_centers_on_the_parent_text_line() {
     });
     row.widget_paint = Some(Arc::new(
         nana_ui_runtime::scene_contract::WidgetPaintOutput {
-            aligns_child_icon_to_text: true,
-            ..nana_ui_runtime::scene_contract::WidgetPaintOutput::new()
+            role: nana_ui_runtime::scene_contract::VisualRole::TEXT_HOST,
+            ..nana_ui_runtime::scene_contract::WidgetPaintOutput::with_node_text()
         },
     ));
     row.source_style.text_vertical_alignment = TextVerticalAlignment::Center;
@@ -7605,8 +7613,8 @@ fn compact_leading_icon_centers_on_the_parent_text_line() {
         height: 12.0,
     };
     let mut paint = nana_ui_runtime::scene_contract::WidgetPaintOutput {
-        suppresses_in_flow_descendants: true,
-        ..nana_ui_runtime::scene_contract::WidgetPaintOutput::new()
+        role: nana_ui_runtime::scene_contract::VisualRole::REPLACES_FLOW_CONTENT,
+        ..nana_ui_runtime::scene_contract::WidgetPaintOutput::with_node_text()
     };
     paint.push(
         3,
@@ -7890,8 +7898,8 @@ fn migrated_components_consume_runtime_subregion_geometry() {
         height: 32.0,
     };
     let mut icon_paint = nana_ui_runtime::scene_contract::WidgetPaintOutput {
-        suppresses_in_flow_descendants: true,
-        ..nana_ui_runtime::scene_contract::WidgetPaintOutput::new()
+        role: nana_ui_runtime::scene_contract::VisualRole::REPLACES_FLOW_CONTENT,
+        ..nana_ui_runtime::scene_contract::WidgetPaintOutput::with_node_text()
     };
     icon_paint.push(
         3,
@@ -7918,7 +7926,6 @@ fn migrated_components_consume_runtime_subregion_geometry() {
 
     let mut switch = node(2, None, &[]);
     let mut switch_paint = nana_ui_runtime::scene_contract::WidgetPaintOutput {
-        owns_node_text: true,
         root_surface: Some(nana_ui_runtime::scene_contract::WidgetRootSurface {
             border_color: Some(None),
             border_width: Some(0.0),
@@ -7948,11 +7955,8 @@ fn migrated_components_consume_runtime_subregion_geometry() {
                 italic: None,
                 underline: None,
                 line_through: None,
-                suppress_spans: false,
                 preserve_lines: None,
-                unstyled_glyph: false,
                 line_height: Some(Some(nana_ui_core::LineHeightSpec::Absolute(18.0))),
-                retained_text: nana_ui_runtime::scene_contract::WidgetRetainedText::None,
                 tabular_nums: false,
                 ..Default::default()
             },
@@ -7980,11 +7984,8 @@ fn migrated_components_consume_runtime_subregion_geometry() {
                 italic: None,
                 underline: None,
                 line_through: None,
-                suppress_spans: false,
                 preserve_lines: None,
-                unstyled_glyph: false,
                 line_height: Some(Some(nana_ui_core::LineHeightSpec::Absolute(16.0))),
-                retained_text: nana_ui_runtime::scene_contract::WidgetRetainedText::None,
                 tabular_nums: false,
                 ..Default::default()
             },
@@ -8127,11 +8128,7 @@ fn migrated_components_consume_runtime_subregion_geometry() {
     style_mut(&mut card).background = Some([0.12, 0.12, 0.12, 1.0]);
     style_mut(&mut card).border_color = Some([0.3, 0.3, 0.3, 1.0]);
     let mut card_paint = nana_ui_runtime::scene_contract::WidgetPaintOutput {
-        owns_node_text: true,
-        child_text_suppression:
-            nana_ui_runtime::scene_contract::WidgetChildTextSuppression::Matching(Arc::from(
-                "Actions",
-            )),
+        role: nana_ui_runtime::scene_contract::VisualRole::TITLE_TEXT,
         root_surface: Some(nana_ui_runtime::scene_contract::WidgetRootSurface {
             background: None,
             border_color: None,
@@ -8149,39 +8146,36 @@ fn migrated_components_consume_runtime_subregion_geometry() {
         }),
         ..nana_ui_runtime::scene_contract::WidgetPaintOutput::new()
     };
-    card_paint.push(
+    card_paint.push_tagged(styled_node_text(
         2,
-        nana_ui_runtime::scene_contract::WidgetPaintOp::Text(
-            nana_ui_runtime::scene_contract::WidgetText {
-                bounds: LayoutBox {
-                    x: 10.0,
-                    y: 8.0,
-                    width: 50.0,
-                    height: 18.0,
-                },
-                content: nana_ui_runtime::TextValue::from("Actions"),
-                color: None,
-                font_size: 13.0,
-                font_weight: Some(600),
-                horizontal_alignment: TextHorizontalAlignment::Start,
-                vertical_alignment: TextVerticalAlignment::Center,
-                ellipsis: true,
-                wrap: false,
-                max_lines: Some(1),
-                italic: None,
-                underline: None,
-                line_through: None,
-                suppress_spans: false,
-                preserve_lines: Some(false),
-                unstyled_glyph: false,
-                line_height: Some(Some(nana_ui_core::LineHeightSpec::Absolute(18.0))),
-                retained_text:
-                    nana_ui_runtime::scene_contract::WidgetRetainedText::AlwaysClipOverflow,
-                tabular_nums: false,
-                ..Default::default()
+        nana_ui_runtime::scene_contract::WidgetText {
+            bounds: LayoutBox {
+                x: 10.0,
+                y: 8.0,
+                width: 50.0,
+                height: 18.0,
             },
-        ),
-    );
+            content: nana_ui_runtime::TextValue::from("Actions"),
+            color: None,
+            font_size: 13.0,
+            font_weight: Some(600),
+            horizontal_alignment: TextHorizontalAlignment::Start,
+            vertical_alignment: TextVerticalAlignment::Center,
+            ellipsis: true,
+            wrap: false,
+            max_lines: Some(1),
+            italic: None,
+            underline: None,
+            line_through: None,
+            preserve_lines: Some(false),
+            line_height: Some(Some(nana_ui_core::LineHeightSpec::Absolute(18.0))),
+            tabular_nums: false,
+            ..Default::default()
+        },
+        nana_ui_runtime::scene_contract::NodeTextAdopt::Always,
+        nana_ui_runtime::scene_contract::NodeTextClip::OnOverflow,
+        None,
+    ));
     card_paint.push(
         3,
         nana_ui_runtime::scene_contract::WidgetPaintOp::Icon(
@@ -8206,13 +8200,18 @@ fn migrated_components_consume_runtime_subregion_geometry() {
     });
     list_item.widget_paint = Some(Arc::new(
         nana_ui_runtime::scene_contract::WidgetPaintOutput {
-            aligns_child_icon_to_text: true,
-            node_text_bounds: Some(LayoutBox {
-                x: 30.0,
-                y: 6.0,
-                width: 55.0,
-                height: 22.0,
-            }),
+            role: nana_ui_runtime::scene_contract::VisualRole::TEXT_HOST,
+            ops: vec![nana_ui_runtime::scene_contract::WidgetTaggedOp::new(
+                nana_ui_runtime::scene_contract::NODE_TEXT_SLOT,
+                nana_ui_runtime::scene_contract::WidgetPaintOp::NodeText(
+                    nana_ui_runtime::scene_contract::WidgetNodeText::at(LayoutBox {
+                        x: 30.0,
+                        y: 6.0,
+                        width: 55.0,
+                        height: 22.0,
+                    }),
+                ),
+            )],
             ..nana_ui_runtime::scene_contract::WidgetPaintOutput::new()
         },
     ));
@@ -8710,39 +8709,36 @@ fn host_and_child_text_extract_one_visible_text_primitive() {
         value: "Open".into(),
     });
     let mut paint = nana_ui_runtime::scene_contract::WidgetPaintOutput::new();
-    paint.owns_node_text = true;
-    paint.push(
+    paint.push_tagged(styled_node_text(
         2,
-        nana_ui_runtime::scene_contract::WidgetPaintOp::Text(
-            nana_ui_runtime::scene_contract::WidgetText {
-                bounds: LayoutBox {
-                    x: 8.0,
-                    y: 8.0,
-                    width: 48.0,
-                    height: 20.0,
-                },
-                content: nana_ui_runtime::TextValue::from("Open"),
-                color: Some([0.1, 0.1, 0.1, 1.0].into()),
-                font_size: 13.0,
-                font_weight: Some(500),
-                horizontal_alignment: nana_ui_runtime::TextHorizontalAlignment::Center,
-                vertical_alignment: nana_ui_runtime::TextVerticalAlignment::Center,
-                ellipsis: true,
-                wrap: false,
-                max_lines: None,
-                italic: None,
-                underline: None,
-                line_through: None,
-                suppress_spans: false,
-                preserve_lines: None,
-                unstyled_glyph: false,
-                line_height: None,
-                retained_text: nana_ui_runtime::scene_contract::WidgetRetainedText::NodeTextIfRich,
-                tabular_nums: false,
-                ..Default::default()
+        nana_ui_runtime::scene_contract::WidgetText {
+            bounds: LayoutBox {
+                x: 8.0,
+                y: 8.0,
+                width: 48.0,
+                height: 20.0,
             },
-        ),
-    );
+            content: nana_ui_runtime::TextValue::from("Open"),
+            color: Some([0.1, 0.1, 0.1, 1.0].into()),
+            font_size: 13.0,
+            font_weight: Some(500),
+            horizontal_alignment: nana_ui_runtime::TextHorizontalAlignment::Center,
+            vertical_alignment: nana_ui_runtime::TextVerticalAlignment::Center,
+            ellipsis: true,
+            wrap: false,
+            max_lines: None,
+            italic: None,
+            underline: None,
+            line_through: None,
+            preserve_lines: None,
+            line_height: None,
+            tabular_nums: false,
+            ..Default::default()
+        },
+        nana_ui_runtime::scene_contract::NodeTextAdopt::WhenRich,
+        nana_ui_runtime::scene_contract::NodeTextClip::None,
+        Some("Open"),
+    ));
     button.widget_paint = Some(Arc::new(paint));
     let mut scene = UiScene::new();
     scene.apply_delta([button, text_node(2, 1, "Open")], []);
@@ -8762,51 +8758,40 @@ fn card_body_text_is_painted_independently_of_its_optional_title() {
     for title in [None, Some("Card heading")] {
         let mut card = node(1, None, &[2, 3]);
         let mut card_paint = nana_ui_runtime::scene_contract::WidgetPaintOutput {
-            owns_node_text: true,
-            child_text_suppression: match title {
-                Some(title) => {
-                    nana_ui_runtime::scene_contract::WidgetChildTextSuppression::Matching(
-                        Arc::from(title),
-                    )
-                }
-                None => nana_ui_runtime::scene_contract::WidgetChildTextSuppression::Allow,
-            },
+            role: nana_ui_runtime::scene_contract::VisualRole::TITLE_TEXT,
             ..nana_ui_runtime::scene_contract::WidgetPaintOutput::new()
         };
         if let Some(content) = title {
-            card_paint.push(
+            card_paint.push_tagged(styled_node_text(
                 2,
-                nana_ui_runtime::scene_contract::WidgetPaintOp::Text(
-                    nana_ui_runtime::scene_contract::WidgetText {
-                        bounds: LayoutBox {
-                            x: 10.0,
-                            y: 8.0,
-                            width: 160.0,
-                            height: 18.0,
-                        },
-                        content: nana_ui_runtime::TextValue::from(content),
-                        color: None,
-                        font_size: 13.0,
-                        font_weight: None,
-                        horizontal_alignment: TextHorizontalAlignment::Start,
-                        vertical_alignment: TextVerticalAlignment::Center,
-                        ellipsis: true,
-                        wrap: false,
-                        max_lines: Some(1),
-                        italic: None,
-                        underline: None,
-                        line_through: None,
-                        suppress_spans: false,
-                        preserve_lines: Some(false),
-                        unstyled_glyph: false,
-                        line_height: Some(Some(nana_ui_core::LineHeightSpec::Absolute(18.0))),
-                        retained_text:
-                            nana_ui_runtime::scene_contract::WidgetRetainedText::AlwaysClipOverflow,
-                        tabular_nums: false,
-                        ..Default::default()
+                nana_ui_runtime::scene_contract::WidgetText {
+                    bounds: LayoutBox {
+                        x: 10.0,
+                        y: 8.0,
+                        width: 160.0,
+                        height: 18.0,
                     },
-                ),
-            );
+                    content: nana_ui_runtime::TextValue::from(content),
+                    color: None,
+                    font_size: 13.0,
+                    font_weight: None,
+                    horizontal_alignment: TextHorizontalAlignment::Start,
+                    vertical_alignment: TextVerticalAlignment::Center,
+                    ellipsis: true,
+                    wrap: false,
+                    max_lines: Some(1),
+                    italic: None,
+                    underline: None,
+                    line_through: None,
+                    preserve_lines: Some(false),
+                    line_height: Some(Some(nana_ui_core::LineHeightSpec::Absolute(18.0))),
+                    tabular_nums: false,
+                    ..Default::default()
+                },
+                nana_ui_runtime::scene_contract::NodeTextAdopt::Always,
+                nana_ui_runtime::scene_contract::NodeTextClip::OnOverflow,
+                None,
+            ));
         }
         card.widget_paint = Some(Arc::new(card_paint));
         let mut scene = UiScene::new();
@@ -8832,52 +8817,141 @@ fn card_body_text_is_painted_independently_of_its_optional_title() {
 }
 
 #[test]
+fn a_visual_that_places_no_node_text_paints_its_text_children_itself() {
+    // A dialog frame: no text of its own, the body string a `#text` child
+    // the frame draws in a region.
+    let mut frame = node(1, None, &[2]);
+    frame.widget_paint = Some(Arc::new(
+        nana_ui_runtime::scene_contract::WidgetPaintOutput::new(),
+    ));
+    let mut scene = UiScene::new();
+    scene.apply_delta([frame, text_node(2, 1, "Body")], []);
+    assert_eq!(visible_text_count(&scene, &[id(2)]), 0);
+
+    // One that places its node's text follows the node: with no text of
+    // its own the child is content and paints itself.
+    let mut plain = node(3, None, &[4]);
+    plain.widget_paint = Some(Arc::new(
+        nana_ui_runtime::scene_contract::WidgetPaintOutput::with_node_text(),
+    ));
+    scene.apply_delta([plain, text_node(4, 3, "Body")], []);
+    assert_eq!(visible_text_count(&scene, &[id(4)]), 1);
+}
+
+#[test]
+fn a_titled_parent_paints_only_the_child_spelling_its_title() {
+    let mut card = node(1, None, &[2, 3]);
+    card.text = Some(TextContent {
+        value: "Title".into(),
+    });
+    card.widget_paint = Some(Arc::new(
+        nana_ui_runtime::scene_contract::WidgetPaintOutput {
+            role: nana_ui_runtime::scene_contract::VisualRole::TITLE_TEXT,
+            ..nana_ui_runtime::scene_contract::WidgetPaintOutput::new()
+        },
+    ));
+    let mut scene = UiScene::new();
+    scene.apply_delta(
+        [card, text_node(2, 1, "Title"), text_node(3, 1, "Body")],
+        [],
+    );
+    assert_eq!(visible_text_count(&scene, &[id(2)]), 0);
+    assert_eq!(visible_text_count(&scene, &[id(3)]), 1);
+}
+
+#[test]
+fn a_styled_node_text_paints_the_nodes_string_in_the_components_typography() {
+    let styled = || {
+        let mut paint = nana_ui_runtime::scene_contract::WidgetPaintOutput::new();
+        paint.push(
+            7,
+            nana_ui_runtime::scene_contract::WidgetPaintOp::NodeText(
+                nana_ui_runtime::scene_contract::WidgetNodeText {
+                    bounds: nana_ui_runtime::scene_contract::NodeTextBounds::At(LayoutBox {
+                        x: 4.0,
+                        y: 2.0,
+                        width: 60.0,
+                        height: 20.0,
+                    }),
+                    style: Some(Box::new(
+                        nana_ui_runtime::scene_contract::WidgetTextStyleOverride {
+                            font_size: 21.0,
+                            ..Default::default()
+                        },
+                    )),
+                    ..Default::default()
+                },
+            ),
+        );
+        Arc::new(paint)
+    };
+    let mut labelled = node(1, None, &[]);
+    labelled.text = Some(TextContent {
+        value: "Save".into(),
+    });
+    labelled.widget_paint = Some(styled());
+    // The same op on a node with no text places nothing.
+    let mut empty = node(2, None, &[]);
+    empty.widget_paint = Some(styled());
+    let mut scene = UiScene::new();
+    scene.apply_delta([labelled, empty], []);
+
+    let run = scene
+        .primitive(PrimitiveId {
+            node: id(1),
+            slot: 7,
+        })
+        .expect("the node's text at the op's slot");
+    match &run.kind {
+        ScenePrimitiveKind::Text { content, size, .. } => {
+            assert_eq!(content.as_str(), "Save");
+            assert_eq!(*size, 21.0);
+        }
+        other => panic!("expected a text run, got {other:?}"),
+    }
+    assert_eq!(visible_text_count(&scene, &[id(2)]), 0);
+}
+
+#[test]
 fn card_child_list_item_keeps_its_label() {
     let mut card = node(1, None, &[2]);
     card.text = Some(TextContent {
         value: "Outputs".into(),
     });
     let mut card_paint = nana_ui_runtime::scene_contract::WidgetPaintOutput {
-        owns_node_text: true,
-        child_text_suppression:
-            nana_ui_runtime::scene_contract::WidgetChildTextSuppression::Matching(Arc::from(
-                "Outputs",
-            )),
+        role: nana_ui_runtime::scene_contract::VisualRole::TITLE_TEXT,
         ..nana_ui_runtime::scene_contract::WidgetPaintOutput::new()
     };
-    card_paint.push(
+    card_paint.push_tagged(styled_node_text(
         2,
-        nana_ui_runtime::scene_contract::WidgetPaintOp::Text(
-            nana_ui_runtime::scene_contract::WidgetText {
-                bounds: LayoutBox {
-                    x: 10.0,
-                    y: 8.0,
-                    width: 80.0,
-                    height: 18.0,
-                },
-                content: nana_ui_runtime::TextValue::from("Outputs"),
-                color: None,
-                font_size: 13.0,
-                font_weight: Some(600),
-                horizontal_alignment: TextHorizontalAlignment::Start,
-                vertical_alignment: TextVerticalAlignment::Center,
-                ellipsis: true,
-                wrap: false,
-                max_lines: Some(1),
-                italic: None,
-                underline: None,
-                line_through: None,
-                suppress_spans: false,
-                preserve_lines: Some(false),
-                unstyled_glyph: false,
-                line_height: Some(Some(nana_ui_core::LineHeightSpec::Absolute(18.0))),
-                retained_text:
-                    nana_ui_runtime::scene_contract::WidgetRetainedText::AlwaysClipOverflow,
-                tabular_nums: false,
-                ..Default::default()
+        nana_ui_runtime::scene_contract::WidgetText {
+            bounds: LayoutBox {
+                x: 10.0,
+                y: 8.0,
+                width: 80.0,
+                height: 18.0,
             },
-        ),
-    );
+            content: nana_ui_runtime::TextValue::from("Outputs"),
+            color: None,
+            font_size: 13.0,
+            font_weight: Some(600),
+            horizontal_alignment: TextHorizontalAlignment::Start,
+            vertical_alignment: TextVerticalAlignment::Center,
+            ellipsis: true,
+            wrap: false,
+            max_lines: Some(1),
+            italic: None,
+            underline: None,
+            line_through: None,
+            preserve_lines: Some(false),
+            line_height: Some(Some(nana_ui_core::LineHeightSpec::Absolute(18.0))),
+            tabular_nums: false,
+            ..Default::default()
+        },
+        nana_ui_runtime::scene_contract::NodeTextAdopt::Always,
+        nana_ui_runtime::scene_contract::NodeTextClip::OnOverflow,
+        Some("Outputs"),
+    ));
     card.widget_paint = Some(Arc::new(card_paint));
 
     let mut item = node(2, Some(1), &[]);
@@ -8889,13 +8963,18 @@ fn card_child_list_item_keeps_its_label() {
     });
     item.widget_paint = Some(Arc::new(
         nana_ui_runtime::scene_contract::WidgetPaintOutput {
-            aligns_child_icon_to_text: true,
-            node_text_bounds: Some(LayoutBox {
-                x: 10.0,
-                y: 36.0,
-                width: 160.0,
-                height: 36.0,
-            }),
+            role: nana_ui_runtime::scene_contract::VisualRole::TEXT_HOST,
+            ops: vec![nana_ui_runtime::scene_contract::WidgetTaggedOp::new(
+                nana_ui_runtime::scene_contract::NODE_TEXT_SLOT,
+                nana_ui_runtime::scene_contract::WidgetPaintOp::NodeText(
+                    nana_ui_runtime::scene_contract::WidgetNodeText::at(LayoutBox {
+                        x: 10.0,
+                        y: 36.0,
+                        width: 160.0,
+                        height: 36.0,
+                    }),
+                ),
+            )],
             ..nana_ui_runtime::scene_contract::WidgetPaintOutput::new()
         },
     ));
@@ -9909,8 +9988,8 @@ fn rasterized_svg_host_texture_skips_vector_children() {
 fn icon_visual_skips_vector_children() {
     let mut icon = node(1, None, &[2]);
     let mut icon_paint = nana_ui_runtime::scene_contract::WidgetPaintOutput {
-        suppresses_in_flow_descendants: true,
-        ..nana_ui_runtime::scene_contract::WidgetPaintOutput::new()
+        role: nana_ui_runtime::scene_contract::VisualRole::REPLACES_FLOW_CONTENT,
+        ..nana_ui_runtime::scene_contract::WidgetPaintOutput::with_node_text()
     };
     icon_paint.push(
         3,
@@ -9968,8 +10047,8 @@ fn icon_visual_skips_vector_children() {
 fn an_icon_visual_still_paints_the_surface_it_only_hosts() {
     let mut icon = node(1, None, &[2]);
     let mut icon_paint = nana_ui_runtime::scene_contract::WidgetPaintOutput {
-        suppresses_in_flow_descendants: true,
-        ..nana_ui_runtime::scene_contract::WidgetPaintOutput::new()
+        role: nana_ui_runtime::scene_contract::VisualRole::REPLACES_FLOW_CONTENT,
+        ..nana_ui_runtime::scene_contract::WidgetPaintOutput::with_node_text()
     };
     icon_paint.push(
         3,
@@ -10596,8 +10675,8 @@ fn widget_custom_gpu_paint(
     });
 
     let mut output = WidgetPaintOutput {
-        suppress_root_surface: true,
-        ..WidgetPaintOutput::new()
+        root_paint: nana_ui_runtime::scene_contract::RootSurfacePaint::CssOnly,
+        ..WidgetPaintOutput::with_node_text()
     };
     output.push(
         11,
@@ -10633,11 +10712,8 @@ fn widget_custom_gpu_paint(
                 italic: None,
                 underline: None,
                 line_through: None,
-                suppress_spans: false,
                 preserve_lines: None,
-                unstyled_glyph: false,
                 line_height: None,
-                retained_text: nana_ui_runtime::scene_contract::WidgetRetainedText::None,
                 tabular_nums: false,
                 ..Default::default()
             }),
@@ -12966,7 +13042,6 @@ fn a_toast_paints_its_recipe_mark_and_lift() {
             height: 45.0,
         };
         let mut paint = nana_ui_runtime::scene_contract::WidgetPaintOutput {
-            owns_node_text: true,
             root_surface: Some(nana_ui_runtime::scene_contract::WidgetRootSurface {
                 fallback_elevation: Some(lift),
                 ..Default::default()
@@ -13028,11 +13103,9 @@ fn a_toast_paints_its_recipe_mark_and_lift() {
                     italic: None,
                     underline: None,
                     line_through: None,
-                    suppress_spans: true,
+                    spans: nana_ui_runtime::scene_contract::WidgetTextSpans::None,
                     preserve_lines: None,
-                    unstyled_glyph: false,
                     line_height: None,
-                    retained_text: nana_ui_runtime::scene_contract::WidgetRetainedText::None,
                     tabular_nums: false,
                     ..Default::default()
                 },
@@ -13103,7 +13176,6 @@ fn an_assembled_toast_paints_no_text_regions_of_its_own() {
         height: 38.0,
     };
     let mut paint = nana_ui_runtime::scene_contract::WidgetPaintOutput {
-        owns_node_text: true,
         ..nana_ui_runtime::scene_contract::WidgetPaintOutput::new()
     };
     paint.push(
@@ -13921,7 +13993,7 @@ fn modal_frame_child_focus_change_updates_focus_inset_clip() {
         scrim_opacity: 0.4,
         surface_paint: None,
     };
-    let mut paint = visual.paint_with_geometry(&geometry, modal.layout);
+    let mut paint = visual.paint_with_geometry(&geometry, modal.layout, None);
     // Point `body_root` at grandchild (3) so wrapper (2) stays outside body while grandchild (3) is inside.
     if let Some(modal_clip) = paint.modal_frame.as_mut() {
         modal_clip.body_root = Some(id(3));
@@ -14288,11 +14360,18 @@ fn scrolled_text_input_with_stationary_self_clip_is_not_culled_by_local_translat
         signature_popup: None,
     };
     set_text_input_paint(&mut input, &geometry);
+    let node_text = input.text.as_ref().map(|text| text.value.to_string());
     if let Some(wp) = input.widget_paint.as_mut() {
         for tagged in &mut std::sync::Arc::make_mut(wp).ops {
-            if let nana_ui_runtime::scene_contract::WidgetPaintOp::Text(text) = &mut tagged.op {
-                text.retained_text =
-                    nana_ui_runtime::scene_contract::WidgetRetainedText::AlwaysClipOverflow;
+            if let nana_ui_runtime::scene_contract::WidgetPaintOp::Text(text) = &tagged.op {
+                let placed = styled_node_text(
+                    tagged.slot,
+                    text.clone(),
+                    nana_ui_runtime::scene_contract::NodeTextAdopt::Always,
+                    nana_ui_runtime::scene_contract::NodeTextClip::OnOverflow,
+                    node_text.as_deref(),
+                );
+                tagged.op = placed.op;
             }
         }
     }
@@ -14469,14 +14548,14 @@ fn a_modal_frame_whose_record_goes_on_the_page_cuts_its_children_where_the_recor
     let frame_paint = |on_page: bool| {
         Some(Arc::new(
             nana_ui_runtime::scene_contract::WidgetPaintOutput {
-                geometry_on_page: on_page,
+                role: nana_ui_runtime::scene_contract::VisualRole::READS_PAGE.when(on_page),
                 modal_frame: Some(nana_ui_runtime::scene_contract::WidgetModalFrame {
                     surface,
                     body: surface,
                     body_root: None,
                     scrim_slot: None,
                 }),
-                ..Default::default()
+                ..nana_ui_runtime::scene_contract::WidgetPaintOutput::with_node_text()
             },
         ))
     };
@@ -14536,8 +14615,8 @@ fn a_record_on_the_page_that_moves_is_built_again() {
         host.local_layout = host.layout;
         host.widget_paint = Some(Arc::new(
             nana_ui_runtime::scene_contract::WidgetPaintOutput {
-                geometry_on_page: on_page,
-                ..Default::default()
+                role: nana_ui_runtime::scene_contract::VisualRole::READS_PAGE.when(on_page),
+                ..nana_ui_runtime::scene_contract::WidgetPaintOutput::with_node_text()
             },
         ));
         style_mut(&mut host).background = Some([0.5, 0.5, 0.5, 1.0]);
@@ -14578,7 +14657,7 @@ fn modal_frame_paint() -> Option<Arc<nana_ui_runtime::scene_contract::WidgetPain
                 body_root: None,
                 scrim_slot: None,
             }),
-            ..Default::default()
+            ..nana_ui_runtime::scene_contract::WidgetPaintOutput::with_node_text()
         },
     ))
 }
@@ -14700,7 +14779,7 @@ fn a_widget_slot_paints_the_colour_its_painter_gave_it() {
             border_width: Some(1.0),
             ..Default::default()
         }),
-        ..WidgetPaintOutput::new()
+        ..WidgetPaintOutput::with_node_text()
     };
     paint.push(
         1,

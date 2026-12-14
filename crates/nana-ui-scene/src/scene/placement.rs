@@ -132,7 +132,7 @@ pub(super) fn offset_rect(rect: SceneRect, [x, y]: [f32; 2]) -> SceneRect {
 pub(super) fn record_on_page(node: &ExtractedNode) -> bool {
     node.widget_paint
         .as_deref()
-        .is_some_and(|w| w.geometry_on_page)
+        .is_some_and(|w| w.role.contains(VisualRole::READS_PAGE))
 }
 
 /// Uncached `placed_origin` respecting `placement_live`: returns the

@@ -330,7 +330,6 @@ impl CommandPaletteLayout {
                 .with_parent_clips()
         };
         let mut out = WidgetPaintOutput {
-            owns_node_text: true,
             ..WidgetPaintOutput::new()
         };
         out.push_tagged(overlay(

@@ -468,7 +468,7 @@ impl UiScene {
         if ancestor
             .widget_paint
             .as_deref()
-            .is_some_and(|w| w.clips_descendants)
+            .is_some_and(|w| w.role.contains(VisualRole::CLIPS_DESCENDANTS))
         {
             clips.push(ClipRegion::axis_aligned(
                 SceneRect {

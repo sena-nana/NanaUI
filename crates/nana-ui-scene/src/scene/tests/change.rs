@@ -817,7 +817,7 @@ fn a_box_that_starts_to_float_a_surface_hands_its_children_other_branches() {
                 overlay_mount: nana_ui_core::OverlayMount::TopLayer,
                 trigger_content: None,
             }),
-            ..Default::default()
+            ..nana_ui_runtime::scene_contract::WidgetPaintOutput::with_node_text()
         }));
         record
     };
@@ -880,8 +880,8 @@ fn a_box_whose_record_goes_on_the_page_is_projected_and_cut_again() {
     let leaf = |geometry_on_page| {
         let mut record = node(4, Some(2), &[]);
         record.widget_paint = Some(Arc::new(WidgetPaintOutput {
-            geometry_on_page,
-            ..Default::default()
+            role: nana_ui_runtime::scene_contract::VisualRole::READS_PAGE.when(geometry_on_page),
+            ..nana_ui_runtime::scene_contract::WidgetPaintOutput::with_node_text()
         }));
         record
     };
@@ -1716,8 +1716,8 @@ fn nested(second: ExtractedNode, middle: ExtractedNode) -> UiScene {
 /// beside it.
 fn glyph(mut record: ExtractedNode, over: bool) -> ExtractedNode {
     record.widget_paint = Some(Arc::new(WidgetPaintOutput {
-        suppresses_in_flow_descendants: over,
-        ..Default::default()
+        role: nana_ui_runtime::scene_contract::VisualRole::REPLACES_FLOW_CONTENT.when(over),
+        ..nana_ui_runtime::scene_contract::WidgetPaintOutput::with_node_text()
     }));
     record
 }
@@ -2401,7 +2401,7 @@ fn a_surface_given_another_transform_under_one_presented_for_it_drops_the_cullin
                 overlay_mount: nana_ui_core::OverlayMount::TopLayer,
                 trigger_content: trigger.then(|| id(4)),
             }),
-            ..Default::default()
+            ..nana_ui_runtime::scene_contract::WidgetPaintOutput::with_node_text()
         }));
         record.compositor.request_layer = requested;
         record

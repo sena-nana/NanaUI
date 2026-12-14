@@ -28,7 +28,8 @@ use nana_ui_core::{
     MixBlendMode, WordBreakSpec, WritingModeSpec, icon_y_on_text_glyph_center,
 };
 use nana_ui_runtime::scene_contract::{
-    ComponentElevation, ComponentTextRegion, ExtractedMove, ExtractedNode,
+    ComponentElevation, ExtractedMove, ExtractedNode, RootSurfacePaint, VisualRole,
+    WidgetTextInherit, WidgetTextSpans, WidgetTextWriting,
 };
 use nana_ui_runtime::{
     CustomRenderNode, LayoutBox, NodeKind, NodeMap, NodeSet, StableNodeId, TextHorizontalAlignment,

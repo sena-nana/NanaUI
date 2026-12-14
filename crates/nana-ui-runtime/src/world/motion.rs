@@ -1554,7 +1554,7 @@ mod tests {
         let thumb_fill = |cx: &AppContext| {
             let node = cx.world().extract_nodes(&[range.stable_id()]).remove(0);
             let paint = node.widget_paint.expect("range paints itself");
-            assert!(paint.suppress_root_surface);
+            assert_eq!(paint.root_paint, crate::RootSurfacePaint::CssOnly);
             let fill = paint
                 .ops
                 .iter()
@@ -1621,10 +1621,9 @@ mod tests {
         tick(&mut cx, 0);
         let surface = |cx: &AppContext| {
             let node = cx.world().extract_nodes(&[hue]).remove(0);
-            assert!(
-                node.widget_paint
-                    .expect("range paints itself")
-                    .suppress_root_surface
+            assert_eq!(
+                node.widget_paint.expect("range paints itself").root_paint,
+                crate::RootSurfacePaint::CssOnly
             );
             (
                 node.source_style.layout.has_surface_paint(),

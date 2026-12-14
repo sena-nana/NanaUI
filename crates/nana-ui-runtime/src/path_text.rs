@@ -69,8 +69,7 @@ impl crate::WidgetVisual for PathTextVisual {
                 .into()
         });
         let mut out = crate::WidgetPaintOutput {
-            owns_node_text: true,
-            suppress_root_surface: true,
+            root_paint: crate::RootSurfacePaint::CssOnly,
             ..crate::WidgetPaintOutput::new()
         };
         out.push(
@@ -89,11 +88,8 @@ impl crate::WidgetVisual for PathTextVisual {
                 italic: None,
                 underline: None,
                 line_through: None,
-                suppress_spans: false,
                 preserve_lines: None,
-                unstyled_glyph: false,
                 line_height: None,
-                retained_text: crate::WidgetRetainedText::None,
                 tabular_nums: false,
                 ..Default::default()
             }),

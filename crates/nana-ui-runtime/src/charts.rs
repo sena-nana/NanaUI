@@ -519,8 +519,8 @@ impl WidgetVisual for ChartVisual {
 
     fn paint(&self, ctx: &WidgetPaintCtx<'_>) -> WidgetPaintOutput {
         let mut output = WidgetPaintOutput {
-            suppress_root_surface: true,
-            ..WidgetPaintOutput::new()
+            root_paint: crate::RootSurfacePaint::CssOnly,
+            ..WidgetPaintOutput::with_node_text()
         };
         let origin = [ctx.bounds.x, ctx.bounds.y];
         let at = |p: [f32; 2]| [origin[0] + p[0], origin[1] + p[1]];
@@ -673,11 +673,8 @@ impl WidgetVisual for ChartVisual {
                     italic: None,
                     underline: None,
                     line_through: None,
-                    suppress_spans: false,
                     preserve_lines: None,
-                    unstyled_glyph: false,
                     line_height: None,
-                    retained_text: crate::WidgetRetainedText::None,
                     tabular_nums: false,
                     ..Default::default()
                 }),
@@ -715,7 +712,7 @@ impl WidgetVisual for ChartTooltipVisual {
     }
 
     fn paint(&self, ctx: &WidgetPaintCtx<'_>) -> WidgetPaintOutput {
-        let mut output = WidgetPaintOutput::new();
+        let mut output = WidgetPaintOutput::with_node_text();
         let measure = ChromeLabelMeasure(ctx.world.chrome_text_measure(ctx.id));
         let palette = ctx.style_model.palette;
         let typography = ctx.theme.typography();
@@ -750,11 +747,8 @@ impl WidgetVisual for ChartTooltipVisual {
                         italic: None,
                         underline: None,
                         line_through: None,
-                        suppress_spans: false,
                         preserve_lines: None,
-                        unstyled_glyph: false,
                         line_height: None,
-                        retained_text: crate::WidgetRetainedText::None,
                         tabular_nums: false,
                         ..Default::default()
                     }),
@@ -852,7 +846,7 @@ mod tests {
             .widget_paint
             .as_deref()
             .expect("chart widget_paint");
-        assert!(paint.suppress_root_surface);
+        assert_eq!(paint.root_paint, crate::RootSurfacePaint::CssOnly);
         let custom: Vec<_> = paint
             .ops
             .iter()

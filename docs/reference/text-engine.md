@@ -1632,7 +1632,7 @@ SceneWgpuPainter::text     阴影 → 填充下描边 → 下划线 → 填充 �
 
 span 的填充色不在 `rich` 里，而是并进已有的 `spans`（`rich_fill_spans`）：和语法高亮、选区色是同一条颜色路径，已有的 span 优先。
 
-组件自绘的文字（`WidgetPaintOp::Text`）只画节点的第一层 `text-shadow`，不画其它效果：Scene 为它产出只含这一层阴影、没有 `runs` 的 `rich`（`SceneRichPaint::from_text_shadow`）。图元上的 `text_shadow` 字段只陈述节点的 CSS，画笔不读它。
+组件自绘的文字（`WidgetPaintOp::Text`，以及带 `style` 的 `WidgetPaintOp::NodeText`）只画节点的第一层 `text-shadow`，不画其它效果：Scene 为它产出只含这一层阴影、没有 `runs` 的 `rich`（`SceneRichPaint::from_text_shadow`）。图元上的 `text_shadow` 字段只陈述节点的 CSS，画笔不读它。
 
 普通文本节点不再为装饰线另出整框宽的 `Stroke` 图元。Markdown 的行内 run 还用那条旧路径。
 

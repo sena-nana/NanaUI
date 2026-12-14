@@ -415,11 +415,6 @@ impl crate::WidgetVisual for CardVisual {
 
     fn paint(&self, ctx: &crate::WidgetPaintCtx<'_>) -> crate::WidgetPaintOutput {
         let mut out = crate::WidgetPaintOutput {
-            owns_node_text: true,
-            child_text_suppression: match &self.title {
-                Some(title) => crate::WidgetChildTextSuppression::Matching(Arc::clone(title)),
-                None => crate::WidgetChildTextSuppression::Allow,
-            },
             root_surface: (self.kind == nana_ui_core::CardKind::Raised).then(|| {
                 crate::WidgetRootSurface {
                     background: None,
@@ -438,30 +433,27 @@ impl crate::WidgetVisual for CardVisual {
             .zip(ctx.content_part(crate::LayoutPartKind::Header))
         {
             let text_color = ctx.text_paint();
-            out.push(
-                2,
-                crate::WidgetPaintOp::Text(crate::WidgetText {
-                    bounds,
-                    content: Arc::clone(title).into(),
-                    color: Some(text_color),
-                    font_size: ctx.theme.typography().body,
-                    font_weight: Some(ctx.theme.typography().semibold),
-                    horizontal_alignment: TextHorizontalAlignment::Start,
-                    vertical_alignment: TextVerticalAlignment::Center,
-                    ellipsis: true,
-                    wrap: false,
-                    max_lines: Some(1),
-                    italic: None,
-                    underline: None,
-                    line_through: None,
-                    suppress_spans: false,
-                    preserve_lines: Some(false),
-                    unstyled_glyph: false,
-                    line_height: Some(Some(nana_ui_core::LineHeightSpec::Absolute(bounds.height))),
-                    retained_text: crate::WidgetRetainedText::AlwaysClipOverflow,
-                    tabular_nums: false,
-                    ..Default::default()
-                }),
+            out.push_tagged(
+                crate::WidgetNodeText {
+                    bounds: crate::NodeTextBounds::At(bounds),
+                    clip: crate::NodeTextClip::OnOverflow,
+                    adopt: crate::NodeTextAdopt::Always,
+                    style: Some(Box::new(crate::WidgetTextStyleOverride {
+                        color: Some(text_color),
+                        font_size: ctx.theme.typography().body,
+                        font_weight: Some(ctx.theme.typography().semibold),
+                        horizontal_alignment: TextHorizontalAlignment::Start,
+                        vertical_alignment: TextVerticalAlignment::Center,
+                        ellipsis: true,
+                        wrap: false,
+                        max_lines: Some(1),
+                        preserve_lines: Some(false),
+                        line_height: Some(Some(nana_ui_core::LineHeightSpec::Absolute(
+                            bounds.height,
+                        ))),
+                    })),
+                }
+                .or_own(2, Arc::clone(title).into(), ctx.node_text()),
             );
         }
         if self.loading {

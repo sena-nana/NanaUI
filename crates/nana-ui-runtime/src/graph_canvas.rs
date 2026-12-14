@@ -247,8 +247,7 @@ impl GraphCanvasLayout {
         chrome_radii: nana_ui_core::ChromeRadii,
     ) -> WidgetPaintOutput {
         let mut out = WidgetPaintOutput::new();
-        out.owns_node_text = true;
-        out.suppress_root_surface = true;
+        out.root_paint = crate::RootSurfacePaint::CssOnly;
 
         out.push(
             10,

@@ -3536,6 +3536,14 @@ impl UiWorld {
             .then(|| self.nodes.text_content(id).value.as_str())
     }
 
+    /// The text `id` is extracted with ([`ExtractedNode::text`]): a text
+    /// node's always, an element's only when it has any.
+    pub(crate) fn extracted_text(&self, id: StableNodeId) -> Option<&str> {
+        let node = self.nodes.get(id)?;
+        (matches!(node.kind.as_ref(), NodeKind::Text) || node.has_text)
+            .then(|| self.nodes.text_content(id).value.as_str())
+    }
+
     pub fn document_text_selection(
         &self,
         document: DocumentId,

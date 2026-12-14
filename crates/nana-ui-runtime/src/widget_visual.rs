@@ -156,6 +156,12 @@ impl WidgetPaintCtx<'_> {
         self.world.is_focus_visible_node(self.id)
     }
 
+    /// The node's own text as `UiScene` receives it, which a
+    /// [`WidgetNodeText`] places: `None` for an element with none.
+    pub fn node_text(&self) -> Option<&str> {
+        self.world.extracted_text(self.id)
+    }
+
     pub fn is_focused(&self) -> bool {
         self.world.is_focused_node(self.id)
     }
@@ -210,15 +216,18 @@ pub struct WidgetRootSurface {
     pub fallback_elevation: Option<ComponentElevation>,
 }
 
-/// Policy controlling whether child elements' plain text is suppressed when the parent paints text.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub enum WidgetChildTextSuppression {
+/// What of the node's own `slot: 0` surface `UiScene` paints under a
+/// [`WidgetVisual`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum RootSurfacePaint {
+    /// The node's style background and border, and its CSS surface paint.
     #[default]
-    RespectOwnsNodeText,
-    Suppress,
-    Allow,
-    /// Suppress only when the child plain text matches this value (for example a Card's title).
-    Matching(Arc<str>),
+    Style,
+    /// CSS surface paint and borders only: the automatic node-style
+    /// background quad is left out.
+    CssOnly,
+    /// Nothing: the widget renders its own surface primitive.
+    None,
 }
 
 /// Slot namespace reserved for [`ScrollView`] chrome overlays so bars sort above
@@ -381,44 +390,73 @@ pub fn is_floating_overlay_slot(paint: &WidgetPaintOutput, slot: u64) -> bool {
 /// Output produced by [`WidgetVisual::paint`] in node-local logical coordinates.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct WidgetPaintOutput {
+    /// What the visual paints. The node's own text is painted only where
+    /// an op places it ([`WidgetPaintOp::NodeText`], or start from
+    /// [`Self::with_node_text`]): an output with no such op paints none of
+    /// it, and none of the node's `#text` children.
     pub ops: Vec<WidgetTaggedOp>,
-    /// When `true`, `UiScene` suppresses default node text emission because this
-    /// widget projects its own text primitives.
-    pub owns_node_text: bool,
-    /// When `true`, `UiScene` suppresses the automatic node-style root background
-    /// quad (`slot: 0`) while still honoring CSS surface paint / borders.
-    pub suppress_root_surface: bool,
-    /// When `true`, `UiScene` suppresses even CSS surface/border slot `0` paint
-    /// because the widget renders its own surface primitive.
-    pub suppress_css_root_surface: bool,
-    /// When `true`, `UiScene` suppresses automatic `node.custom_render` emission at
-    /// slot `1` because the widget emits its own [`WidgetPaintOp::CustomGpu`].
-    pub owns_custom_render: bool,
-    /// When `true`, this scroll container paints scrollbar chrome above descendants.
-    pub has_scrollbar_chrome: bool,
-    /// When `true`, in-flow descendants under this node are skipped because the
-    /// painted glyph replaces vector child markup.
-    pub suppresses_in_flow_descendants: bool,
-    /// When `true`, `UiScene` clips descendant primitives to this node's layout box.
-    pub clips_descendants: bool,
-    /// When `true`, compact child [`WidgetIcon`] nodes with `align_to_adjacent_text`
-    /// treat this parent as a text host (using `node_text_bounds` when set, else its box).
-    pub aligns_child_icon_to_text: bool,
-    /// When `true`, emitted geometry is already resolved in page coordinates.
-    pub geometry_on_page: bool,
+    /// What the visual that painted this is to the framework
+    /// ([`WidgetVisual::role`]), as it stood when it painted. Written by
+    /// [`WidgetVisualHandle::paint`], not by the visual: `UiScene` reads
+    /// from it that the output is on the page ([`VisualRole::READS_PAGE`]),
+    /// that scrollbars paint over descendants
+    /// ([`VisualRole::SCROLLBAR_CHROME`]), that descendants are clipped
+    /// ([`VisualRole::CLIPS_DESCENDANTS`]) or replaced
+    /// ([`VisualRole::REPLACES_FLOW_CONTENT`]), and that child icons align
+    /// to this node's text ([`VisualRole::TEXT_HOST`]).
+    pub role: VisualRole,
+    /// What of the node's own root surface (`slot: 0`) `UiScene` paints.
+    pub root_paint: RootSurfacePaint,
     pub root_surface: Option<WidgetRootSurface>,
-    pub node_text_bounds: Option<LayoutBox>,
-    pub child_text_suppression: WidgetChildTextSuppression,
     pub presentation_pivot: Option<[f32; 2]>,
     pub floating_overlay: Option<WidgetFloatingOverlay>,
     pub modal_frame: Option<WidgetModalFrame>,
-    pub content_clip: Option<LayoutBox>,
+    /// The box a drop-hover overlay on this node is cut to; `None` is the
+    /// node's own clips. A text field gives the area its text is edited in.
+    pub drop_hover_clip: Option<LayoutBox>,
 }
 
 impl WidgetPaintOutput {
-    /// Creates an empty output.
+    /// Creates an empty output. It paints none of the node's own text:
+    /// see [`Self::with_node_text`].
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// An output that paints the node's own text where a node without a
+    /// visual paints it: in its content box, at [`NODE_TEXT_SLOT`]. For a
+    /// visual that draws beside or over its node's text and leaves the
+    /// text itself to the node.
+    pub fn with_node_text() -> Self {
+        let mut out = Self::default();
+        out.push(
+            NODE_TEXT_SLOT,
+            WidgetPaintOp::NodeText(WidgetNodeText::default()),
+        );
+        out
+    }
+
+    /// Whether the output places the node's own text
+    /// ([`WidgetPaintOp::NodeText`]). Under a visual that places none of
+    /// it, `UiScene` paints no `#text` child of the node either: the
+    /// visual draws what text the node holds itself.
+    pub fn places_node_text(&self) -> bool {
+        self.ops
+            .iter()
+            .any(|tagged| matches!(tagged.op, WidgetPaintOp::NodeText(_)))
+    }
+
+    /// The box the output places the node's own text in, when it places it
+    /// in one of its own ([`NodeTextBounds::At`]); `None` when it places
+    /// it in the node's content box or not at all.
+    pub fn node_text_box(&self) -> Option<LayoutBox> {
+        self.ops.iter().find_map(|tagged| match &tagged.op {
+            WidgetPaintOp::NodeText(WidgetNodeText {
+                bounds: NodeTextBounds::At(bounds),
+                ..
+            }) => Some(*bounds),
+            _ => None,
+        })
     }
 
     /// The rectangle of the quad painted in `slot`, in the coordinates the
@@ -468,6 +506,15 @@ impl WidgetPaintOutput {
         }
     }
 
+    /// Whether the output draws the node's custom render itself, with a
+    /// [`WidgetPaintOp::CustomGpu`]: `UiScene` then leaves the automatic one
+    /// at slot `1` out.
+    pub fn paints_custom_render(&self) -> bool {
+        self.ops
+            .iter()
+            .any(|tagged| matches!(tagged.op, WidgetPaintOp::CustomGpu { .. }))
+    }
+
     /// Pushes a tagged paint operation in emission order.
     pub fn push(&mut self, slot: u64, op: WidgetPaintOp) {
         self.ops.push(WidgetTaggedOp::new(slot, op));
@@ -489,7 +536,6 @@ pub struct WidgetTaggedOp {
     pub use_parent_clips: bool,
     pub extra_clip: Option<LayoutBox>,
     pub in_floating_overlay: bool,
-    pub use_content_clip: bool,
     pub rounded_extra_clip: Option<(LayoutBox, f32)>,
     pub opacity_multiplier: f32,
     pub local_translation: Option<[f32; 2]>,
@@ -506,7 +552,6 @@ impl WidgetTaggedOp {
             use_parent_clips: false,
             extra_clip: None,
             in_floating_overlay: false,
-            use_content_clip: false,
             rounded_extra_clip: None,
             opacity_multiplier: 1.0,
             local_translation: None,
@@ -543,12 +588,6 @@ impl WidgetTaggedOp {
         self
     }
 
-    /// Emits this primitive under [`WidgetPaintOutput::content_clip`] instead of outer clips.
-    pub fn with_content_clip(mut self) -> Self {
-        self.use_content_clip = true;
-        self
-    }
-
     /// Appends a rounded clip region (e.g. popup viewport inset from surface border).
     pub fn with_rounded_extra_clip(mut self, clip: LayoutBox, radius: f32) -> Self {
         self.rounded_extra_clip = Some((clip, radius));
@@ -573,7 +612,12 @@ impl WidgetTaggedOp {
 pub enum WidgetPaintOp {
     Quad(WidgetQuad),
     QuadBatch(WidgetQuadBatch),
+    /// A string of the component's own. It never reads the node's retained
+    /// text layout.
     Text(WidgetText),
+    /// Where the node's own text goes. A node with a visual paints its
+    /// text only where the visual places it with this.
+    NodeText(WidgetNodeText),
     Icon(WidgetIcon),
     IconBatch {
         bounds: LayoutBox,
@@ -635,16 +679,188 @@ pub struct WidgetQuadBatch {
     pub corner_radius: [f32; 4],
 }
 
-/// Policy for adopting a node's retained shaped [`RetainedTextLayout`] onto [`WidgetText`].
+/// The slot a node's own glyph run is painted in.
+pub const NODE_TEXT_SLOT: u64 = 2;
+
+/// The box a [`WidgetNodeText`] lays the node's text out in.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub enum NodeTextBounds {
+    /// The node's content box: its border box inside border and padding.
+    #[default]
+    ContentBox,
+    /// A box in the node's own coordinates.
+    At(LayoutBox),
+}
+
+/// Whether a styled [`WidgetNodeText`] is cut to its box.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum WidgetRetainedText {
-    /// Shape from this op's plain string & styling; ignore `node.text_layout`.
+pub enum NodeTextClip {
     #[default]
     None,
-    /// Adopt `node.text_layout` when rich text or child nodes are present and `node.text` matches.
-    NodeTextIfRich,
-    /// Always adopt `node.text_layout` when `node.text` matches and clip overflow to bounds.
-    AlwaysClipOverflow,
+    /// Cut to the box when the node's retained layout overflows it, or when
+    /// the text is shaped without one.
+    OnOverflow,
+}
+
+/// When a styled [`WidgetNodeText`] takes the node's retained text layout,
+/// and with it every CSS text effect of the node, instead of shaping the
+/// node's string by its own style.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum NodeTextAdopt {
+    #[default]
+    Always,
+    /// Only when the node has rich text or child nodes.
+    WhenRich,
+}
+
+/// Where a node's own text — its string and its retained layout — is
+/// painted ([`WidgetPaintOp::NodeText`]).
+///
+/// With no `style` this is the node's text as the node itself lays it out
+/// and styles it, with everything only a node's text has: rich span
+/// backgrounds, the document selection, glyph presentation, a rich
+/// editor's marks and inline objects. `clip` and `adopt` are not read. A
+/// node takes one such placement.
+///
+/// With a `style` the component's typography replaces the node's and only
+/// the glyph run is painted; `adopt` says when the node's retained layout
+/// is used and `clip` whether the run is cut to its box.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct WidgetNodeText {
+    pub bounds: NodeTextBounds,
+    pub clip: NodeTextClip,
+    pub adopt: NodeTextAdopt,
+    pub style: Option<Box<WidgetTextStyleOverride>>,
+}
+
+impl WidgetNodeText {
+    /// The node's text in `bounds`, laid out and styled as the node's.
+    pub fn at(bounds: LayoutBox) -> Self {
+        Self {
+            bounds: NodeTextBounds::At(bounds),
+            ..Self::default()
+        }
+    }
+
+    /// The op that paints `content` at `slot`: this placement when
+    /// `content` is the node's text (`node_text`, from
+    /// [`WidgetPaintCtx::node_text`]), else a run of the component's own
+    /// with the same style, which reads nothing of the node's text.
+    ///
+    /// Only for a styled placement in a box: an unstyled one has no style
+    /// to give the run.
+    pub fn or_own(self, slot: u64, content: TextValue, node_text: Option<&str>) -> WidgetTaggedOp {
+        if node_text == Some(content.as_str()) {
+            return WidgetTaggedOp::new(slot, WidgetPaintOp::NodeText(self));
+        }
+        let bounds = match self.bounds {
+            NodeTextBounds::At(bounds) => bounds,
+            NodeTextBounds::ContentBox => LayoutBox::default(),
+        };
+        let style = self.style.map(|style| *style).unwrap_or_default();
+        let op = WidgetTaggedOp::new(slot, WidgetPaintOp::Text(style.text(bounds, content)));
+        match self.clip {
+            NodeTextClip::OnOverflow => op.with_extra_clip(bounds),
+            NodeTextClip::None => op,
+        }
+    }
+}
+
+/// The typography a styled [`WidgetNodeText`] paints the node's text in,
+/// in place of the node's own. What it does not state — family, letter
+/// spacing, decorations, italic, font features — stays the node's.
+#[derive(Debug, Clone, PartialEq)]
+pub struct WidgetTextStyleOverride {
+    /// `None` is the node's text colour.
+    pub color: Option<PaintColor>,
+    pub font_size: f32,
+    pub font_weight: Option<u16>,
+    pub horizontal_alignment: TextHorizontalAlignment,
+    pub vertical_alignment: TextVerticalAlignment,
+    pub ellipsis: bool,
+    pub wrap: bool,
+    pub max_lines: Option<usize>,
+    /// `None` is the node's line height; `Some(None)` is the font's.
+    pub line_height: Option<Option<nana_ui_core::LineHeightSpec>>,
+    /// `None` is what the node was measured with.
+    pub preserve_lines: Option<bool>,
+}
+
+impl Default for WidgetTextStyleOverride {
+    fn default() -> Self {
+        let text = WidgetText::default();
+        Self {
+            color: text.color,
+            font_size: text.font_size,
+            font_weight: text.font_weight,
+            horizontal_alignment: text.horizontal_alignment,
+            vertical_alignment: text.vertical_alignment,
+            ellipsis: text.ellipsis,
+            wrap: text.wrap,
+            max_lines: text.max_lines,
+            line_height: text.line_height,
+            preserve_lines: text.preserve_lines,
+        }
+    }
+}
+
+impl WidgetTextStyleOverride {
+    /// A run of `content` in `bounds` with this style.
+    pub fn text(&self, bounds: LayoutBox, content: TextValue) -> WidgetText {
+        WidgetText {
+            bounds,
+            content,
+            color: self.color,
+            font_size: self.font_size,
+            font_weight: self.font_weight,
+            horizontal_alignment: self.horizontal_alignment,
+            vertical_alignment: self.vertical_alignment,
+            ellipsis: self.ellipsis,
+            wrap: self.wrap,
+            max_lines: self.max_lines,
+            line_height: self.line_height,
+            preserve_lines: self.preserve_lines,
+            ..WidgetText::default()
+        }
+    }
+}
+
+/// What a [`WidgetText`] run takes from its node's text style beyond what
+/// the run states itself.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum WidgetTextInherit {
+    /// Everything the run leaves open: family, line height, letter spacing,
+    /// font features, OpenType settings, shadow, decorations, italic and
+    /// the wrap break.
+    #[default]
+    Node,
+    /// Family, line height and letter spacing only: text on a surface the
+    /// node hangs over itself, which the node's decorations do not reach.
+    FontOnly,
+    /// Nothing: a glyph drawn as a mark, not as the node's text.
+    None,
+}
+
+/// Which of its node's text spans a [`WidgetText`] run is coloured by.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum WidgetTextSpans {
+    /// The node's spans when the run spells the node's text, else none.
+    #[default]
+    NodeIfSameText,
+    /// The node's spans whatever the run spells: they were produced for
+    /// this run's string, not the node's.
+    Node,
+    None,
+}
+
+/// The writing mode a [`WidgetText`] run is laid out in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum WidgetTextWriting {
+    /// The node's.
+    #[default]
+    Node,
+    /// Horizontal, whatever the node's is.
+    Horizontal,
 }
 
 /// Positioned text run primitive.
@@ -664,17 +880,13 @@ pub struct WidgetText {
     pub italic: Option<bool>,
     pub underline: Option<bool>,
     pub line_through: Option<bool>,
-    pub suppress_spans: bool,
     pub preserve_lines: Option<bool>,
-    pub unstyled_glyph: bool,
     pub line_height: Option<Option<nana_ui_core::LineHeightSpec>>,
-    pub retained_text: WidgetRetainedText,
     pub tabular_nums: bool,
-    pub adopt_node_text_spans: bool,
-    pub advanced_shaping: bool,
     pub rich_text: Option<nana_ui_core::RichText>,
-    pub force_horizontal_writing: bool,
-    pub overlay_chrome: bool,
+    pub inherit: WidgetTextInherit,
+    pub spans: WidgetTextSpans,
+    pub writing: WidgetTextWriting,
 }
 
 impl Default for WidgetText {
@@ -693,28 +905,14 @@ impl Default for WidgetText {
             italic: None,
             underline: None,
             line_through: None,
-            suppress_spans: false,
             preserve_lines: None,
-            unstyled_glyph: false,
             line_height: None,
-            retained_text: WidgetRetainedText::default(),
             tabular_nums: false,
-            adopt_node_text_spans: false,
-            advanced_shaping: false,
             rich_text: None,
-            force_horizontal_writing: false,
-            overlay_chrome: false,
+            inherit: WidgetTextInherit::default(),
+            spans: WidgetTextSpans::default(),
+            writing: WidgetTextWriting::default(),
         }
-    }
-}
-
-impl WidgetText {
-    /// Uses overlay-chrome text defaults (no spans, shadows, decorations, font
-    /// features, italic, OpenType settings, or retained rich layout).
-    #[must_use]
-    pub fn with_overlay_chrome(mut self) -> Self {
-        self.overlay_chrome = true;
-        self
     }
 }
 
@@ -791,6 +989,11 @@ pub trait WidgetVisual: Any + fmt::Debug + Send + Sync {
     }
 
     /// Projects this widget's node-local paint operations for extraction.
+    ///
+    /// The node's own text is painted only where the output places it: a
+    /// visual that keeps it pushes [`WidgetPaintOp::NodeText`] (or starts
+    /// from [`WidgetPaintOutput::with_node_text`]); an output without one
+    /// paints none of it.
     fn paint(&self, ctx: &WidgetPaintCtx<'_>) -> WidgetPaintOutput;
 
     /// What this visual is to the framework, as it stands now: the one
@@ -967,6 +1170,13 @@ impl VisualRole {
     pub const CLIPS_DESCENDANTS: Self = Self(1 << 9);
     /// The visual shapes and measures text of its own that sizes the node.
     pub const OWNS_INTRINSIC_TEXT: Self = Self(1 << 10);
+    /// What the visual paints stands in for the node's in-flow descendants,
+    /// which are not painted: a glyph in place of vector child markup.
+    pub const REPLACES_FLOW_CONTENT: Self = Self(1 << 11);
+    /// The node hosts text for the compact icons under it: a child icon
+    /// that aligns to adjacent text aligns to where this node's text is
+    /// placed, whether or not the node has text.
+    pub const TEXT_HOST: Self = Self(1 << 12);
 
     #[inline]
     pub const fn union(self, other: Self) -> Self {
@@ -1250,7 +1460,9 @@ impl WidgetVisualHandle {
 
     /// Projects paint operations in node-local coordinates.
     pub fn paint(&self, ctx: &WidgetPaintCtx<'_>) -> WidgetPaintOutput {
-        self.0.paint(ctx)
+        let mut out = self.0.paint(ctx);
+        out.role = self.0.role();
+        out
     }
 }
 
@@ -1280,11 +1492,8 @@ pub(crate) fn widget_text_region(
         italic: None,
         underline: None,
         line_through: None,
-        suppress_spans: false,
         preserve_lines: None,
-        unstyled_glyph: false,
         line_height: None,
-        retained_text: WidgetRetainedText::None,
         tabular_nums: false,
         ..Default::default()
     }

@@ -136,7 +136,7 @@ fn as_menu(mut host: ExtractedNode) -> ExtractedNode {
             overlay_mount: nana_ui_core::OverlayMount::TopLayer,
             trigger_content: None,
         }),
-        ..Default::default()
+        ..WidgetPaintOutput::with_node_text()
     }));
     host
 }
@@ -156,7 +156,7 @@ fn as_modal_frame(mut host: ExtractedNode) -> ExtractedNode {
             body_root: None,
             scrim_slot: None,
         }),
-        ..Default::default()
+        ..WidgetPaintOutput::with_node_text()
     }));
     host
 }
@@ -255,7 +255,7 @@ fn assert_repaints_like_cold(
 /// `host` as a widget that is neither: only what it is changes between the
 /// two records, not whether a widget paints it.
 fn plain(mut host: ExtractedNode) -> ExtractedNode {
-    host.widget_paint = Some(Arc::new(WidgetPaintOutput::default()));
+    host.widget_paint = Some(Arc::new(WidgetPaintOutput::with_node_text()));
     host
 }
 

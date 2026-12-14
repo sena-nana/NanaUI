@@ -1419,7 +1419,7 @@ pub(super) fn inherited_component_clip(node: &ExtractedNode) -> Option<Inherited
     }
     node.widget_paint
         .as_deref()
-        .is_some_and(|w| w.clips_descendants)
+        .is_some_and(|w| w.role.contains(VisualRole::CLIPS_DESCENDANTS))
         .then(|| InheritedComponentClip::Descendants(UiScene::record_box(node)))
 }
 

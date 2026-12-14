@@ -862,7 +862,6 @@ impl crate::WidgetVisual for SelectVisual {
             fitted,
         );
         let mut out = crate::WidgetPaintOutput {
-            owns_node_text: true,
             ..crate::WidgetPaintOutput::new()
         };
         if let Some(image) = geometry.image.as_ref() {

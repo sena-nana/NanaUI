@@ -3864,7 +3864,7 @@ mod tests {
                     overlay_mount: nana_ui_core::OverlayMount::TopLayer,
                     trigger_content: None,
                 }),
-                ..Default::default()
+                ..nana_ui_runtime::scene_contract::WidgetPaintOutput::with_node_text()
             }));
             host
         };

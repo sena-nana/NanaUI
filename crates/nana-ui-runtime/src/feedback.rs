@@ -363,8 +363,6 @@ impl WidgetVisual for StatusBadgeVisual {
         let mut background = foreground;
         background[3] *= 0.12;
         let mut out = WidgetPaintOutput {
-            suppress_root_surface: false,
-            owns_node_text: true,
             root_surface: Some(WidgetRootSurface {
                 background: Some(Some(background.into())),
                 border_color: Some(None),
@@ -609,8 +607,7 @@ impl WidgetVisual for ValidationMessageVisual {
             .map(usize::from);
 
         let mut out = WidgetPaintOutput {
-            suppress_root_surface: true,
-            owns_node_text: true,
+            root_paint: crate::RootSurfacePaint::CssOnly,
             ..WidgetPaintOutput::new()
         };
         out.push(2, WidgetPaintOp::Text(text));
@@ -923,9 +920,7 @@ impl WidgetVisual for EmptyStateVisual {
             ctx.secondary_text_color(),
         );
         let mut output = WidgetPaintOutput {
-            owns_node_text: true,
-            suppress_root_surface: true,
-            clips_descendants: true,
+            root_paint: crate::RootSurfacePaint::CssOnly,
             ..Default::default()
         };
         let mut title = widget_text_region(&geom.title, TextHorizontalAlignment::Start, false);
@@ -1337,8 +1332,7 @@ impl WidgetVisual for LabeledValueVisual {
 
     fn paint(&self, ctx: &WidgetPaintCtx<'_>) -> WidgetPaintOutput {
         let mut out = WidgetPaintOutput {
-            suppress_root_surface: true,
-            owns_node_text: true,
+            root_paint: crate::RootSurfacePaint::CssOnly,
             ..WidgetPaintOutput::new()
         };
         let parts = ctx.content_parts();
@@ -1917,8 +1911,7 @@ impl WidgetVisual for ProgressVisual {
         };
 
         let mut out = WidgetPaintOutput {
-            suppress_root_surface: true,
-            owns_node_text: true,
+            root_paint: crate::RootSurfacePaint::CssOnly,
             ..WidgetPaintOutput::new()
         };
         if let Some((label, bounds)) = self.label.as_ref().zip(part(LayoutPartKind::Label)) {
@@ -2168,8 +2161,8 @@ impl crate::WidgetVisual for SpinnerVisual {
         let fg = ctx.style_model.color(role).as_rgba_array();
         let phase = (self.phase.clamp(0.0, 1.0) * 8.0).floor() as u8 % 8;
         let mut out = crate::WidgetPaintOutput {
-            suppress_root_surface: true,
-            ..crate::WidgetPaintOutput::new()
+            root_paint: crate::RootSurfacePaint::CssOnly,
+            ..crate::WidgetPaintOutput::with_node_text()
         };
         out.push(
             3,

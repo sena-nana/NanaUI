@@ -175,9 +175,7 @@ impl WidgetVisual for ImageViewerVisual {
             ctx.theme.typography(),
         );
         let mut out = WidgetPaintOutput::new();
-        out.owns_node_text = true;
-        out.suppress_root_surface = true;
-        out.owns_custom_render = true;
+        out.root_paint = crate::RootSurfacePaint::CssOnly;
 
         out.push(
             10,

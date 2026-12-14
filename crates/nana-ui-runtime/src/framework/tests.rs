@@ -7850,6 +7850,7 @@ fn segmented_dividers_take_the_border_colour_of_the_theme_they_are_in() {
             .expect("a segmented control paints its dividers")
             .ops
             .iter()
+            .filter(|placed| !matches!(placed.op, crate::WidgetPaintOp::NodeText(_)))
             .map(|placed| match &placed.op {
                 crate::WidgetPaintOp::Quad(quad) => quad
                     .fill
@@ -9450,7 +9451,7 @@ fn a_rows_note_follows_its_label_and_gives_way_first() {
             })
         };
         (
-            paint.node_text_bounds.expect("a label box"),
+            paint.node_text_box().expect("a label box"),
             text_op(4),
             text_op(3),
         )
@@ -11477,7 +11478,7 @@ fn component_size_kind_and_fallback_geometry_preserve_design_contracts() {
         .layout_box(leading.stable_id())
         .expect("leading layout box expected");
     let content = paint
-        .node_text_bounds
+        .node_text_box()
         .expect("list item text bounds expected");
     let trailing = context
         .world()

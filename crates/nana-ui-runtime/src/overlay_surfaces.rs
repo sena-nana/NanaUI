@@ -294,13 +294,17 @@ impl ModalFrameVisual {
     }
 
     /// Emits node-local [`crate::WidgetPaintOutput`] operations from precomputed `geometry`.
+    ///
+    /// `node_text` is the frame node's own text
+    /// ([`crate::WidgetPaintCtx::node_text`]): the region that carries it is
+    /// placed as the node's text, the others as runs of the frame's own.
     pub fn paint_with_geometry(
         &self,
         geometry: &ModalFrameGeometry,
         bounds: crate::LayoutBox,
+        node_text: Option<&str>,
     ) -> crate::WidgetPaintOutput {
         let mut output = crate::WidgetPaintOutput {
-            owns_node_text: true,
             presentation_pivot: Some(geometry.presentation_pivot(bounds)),
             modal_frame: Some(crate::WidgetModalFrame {
                 surface: geometry.surface,
@@ -385,22 +389,24 @@ impl ModalFrameVisual {
             }
         }
         let mut emit_text = |slot: u64, region: &crate::ComponentTextRegion| {
-            output.push(
-                slot,
-                crate::WidgetPaintOp::Text(crate::WidgetText {
-                    bounds: region.bounds,
-                    content: region.content.clone(),
-                    color: region.color,
-                    font_size: region.font_size,
-                    font_weight: region.font_weight,
-                    horizontal_alignment: crate::TextHorizontalAlignment::Start,
-                    vertical_alignment: crate::TextVerticalAlignment::Top,
-                    ellipsis: true,
-                    wrap: true,
-                    line_height: Some(None),
-                    retained_text: crate::WidgetRetainedText::NodeTextIfRich,
-                    ..Default::default()
-                }),
+            output.push_tagged(
+                crate::WidgetNodeText {
+                    bounds: crate::NodeTextBounds::At(region.bounds),
+                    clip: crate::NodeTextClip::None,
+                    adopt: crate::NodeTextAdopt::WhenRich,
+                    style: Some(Box::new(crate::WidgetTextStyleOverride {
+                        color: region.color,
+                        font_size: region.font_size,
+                        font_weight: region.font_weight,
+                        horizontal_alignment: crate::TextHorizontalAlignment::Start,
+                        vertical_alignment: crate::TextVerticalAlignment::Top,
+                        ellipsis: true,
+                        wrap: true,
+                        line_height: Some(None),
+                        ..Default::default()
+                    })),
+                }
+                .or_own(slot, region.content.clone(), node_text),
             );
         };
         if !geometry.title.content.is_empty() {
@@ -518,9 +524,9 @@ impl crate::WidgetVisual for ModalFrameVisual {
             ctx.style_model,
             ctx.theme,
         ) else {
-            return crate::WidgetPaintOutput::default();
+            return crate::WidgetPaintOutput::with_node_text();
         };
-        self.paint_with_geometry(&geometry, ctx.bounds)
+        self.paint_with_geometry(&geometry, ctx.bounds, ctx.node_text())
     }
 }
 
@@ -1114,7 +1120,7 @@ impl crate::WidgetVisual for ModalBackdropVisual {
     }
 
     fn paint(&self, ctx: &crate::WidgetPaintCtx<'_>) -> crate::WidgetPaintOutput {
-        let mut output = crate::WidgetPaintOutput::default();
+        let mut output = crate::WidgetPaintOutput::with_node_text();
         let scrim_color = ctx
             .style_model
             .color(nana_ui_core::SemanticColorRole::ModalScrim)
@@ -4015,13 +4021,18 @@ mod tests {
             theme,
             chrome_radii: nana_ui_core::ChromeRadii::default(),
         });
-        assert_eq!(output.ops.len(), 1, "only the scrim quad should be emitted");
-        assert_eq!(output.ops[0].slot, crate::MODAL_SCRIM_SLOT);
+        // Beside its node's own text it emits the scrim quad and nothing else.
+        assert!(matches!(
+            output.ops[0].op,
+            crate::WidgetPaintOp::NodeText(_)
+        ));
+        assert_eq!(output.ops.len(), 2, "only the scrim quad should be emitted");
+        assert_eq!(output.ops[1].slot, crate::MODAL_SCRIM_SLOT);
         let expected_scrim = theme
             .style_model()
             .color(nana_ui_core::SemanticColorRole::ModalScrim)
             .as_rgba_array();
-        match &output.ops[0].op {
+        match &output.ops[1].op {
             crate::WidgetPaintOp::Quad(quad) => {
                 assert_eq!(quad.fill, Some(expected_scrim.into()));
                 assert_eq!(quad.backdrop_blur, 0.0);

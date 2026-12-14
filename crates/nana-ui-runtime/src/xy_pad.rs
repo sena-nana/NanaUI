@@ -765,7 +765,7 @@ impl XYPadLayout {
         style: &ComputedStyle,
         source_style: &NodeStyle,
     ) -> WidgetPaintOutput {
-        let mut out = WidgetPaintOutput::new();
+        let mut out = WidgetPaintOutput::with_node_text();
         let layered = self.backdrop_paint.is_some()
             || self.domain == XYPadDomain::Ellipse
             || !self.markers.is_empty();
@@ -1849,9 +1849,11 @@ mod tests {
         let extracted_1 = context.world().extract_nodes(&[pad.stable_id()]);
         assert_eq!(calls.load(Ordering::SeqCst), 1);
         let paint_1 = extracted_1[0].widget_paint.as_ref().unwrap();
-        // Slot 1 must be the backdrop Vector op, before axes (2, 3), markers (4), frame (5), thumb (6).
-        assert_eq!(paint_1.ops[0].slot, 1);
-        assert!(matches!(paint_1.ops[0].op, WidgetPaintOp::Vector { .. }));
+        // After the node's own text, slot 1 must be the backdrop Vector op,
+        // before axes (2, 3), markers (4), frame (5), thumb (6).
+        assert!(matches!(paint_1.ops[0].op, WidgetPaintOp::NodeText(_)));
+        assert_eq!(paint_1.ops[1].slot, 1);
+        assert!(matches!(paint_1.ops[1].op, WidgetPaintOp::Vector { .. }));
         assert_eq!(paint_1.ops.last().unwrap().slot, 6);
 
         // Changing XYPad.value (drag) while keeping the same paint_key must NOT re-invoke backdrop paint.

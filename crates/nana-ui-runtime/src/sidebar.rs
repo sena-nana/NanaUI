@@ -2508,7 +2508,7 @@ mod tests {
         let Some(label_box) = context
             .world()
             .widget_paint(row.stable_id())
-            .and_then(|paint| paint.node_text_bounds)
+            .and_then(|paint| paint.node_text_box())
         else {
             panic!("row should keep a label content box");
         };
@@ -2606,7 +2606,7 @@ mod tests {
         let label_box = context
             .world()
             .widget_paint(row.stable_id())
-            .and_then(|paint| paint.node_text_bounds)
+            .and_then(|paint| paint.node_text_box())
             .expect("row should keep a label content box at rest");
         assert!(
             label_box.width > 48.0,
@@ -2674,7 +2674,7 @@ mod tests {
         let label_box = context
             .world()
             .widget_paint(row.stable_id())
-            .and_then(|paint| paint.node_text_bounds)
+            .and_then(|paint| paint.node_text_box())
             .expect("row should keep a label content box on hover");
         assert!(
             tools_box.x > row_box.x + row_box.width * 0.5,

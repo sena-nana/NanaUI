@@ -1443,8 +1443,7 @@ impl crate::WidgetVisual for ReorderListVisual {
             ctx.style_model.metrics,
         );
         let mut out = crate::WidgetPaintOutput::new();
-        out.owns_node_text = true;
-        out.suppress_root_surface = true;
+        out.root_paint = crate::RootSurfacePaint::CssOnly;
 
         let selected: Vec<_> = layout
             .rows

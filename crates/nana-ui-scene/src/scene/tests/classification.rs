@@ -57,7 +57,7 @@ fn menu(mut node: ExtractedNode, trigger_content: Option<u64>) -> ExtractedNode 
             overlay_mount: nana_ui_core::OverlayMount::TopLayer,
             trigger_content: trigger_content.map(id),
         }),
-        ..Default::default()
+        ..nana_ui_runtime::scene_contract::WidgetPaintOutput::with_node_text()
     }));
     node
 }
@@ -333,7 +333,7 @@ fn an_inline_overlay_a_menu_places_hangs_from_the_menus_surface() {
                 overlay_mount: nana_ui_core::OverlayMount::Inline,
                 trigger_content: None,
             }),
-            ..Default::default()
+            ..nana_ui_runtime::scene_contract::WidgetPaintOutput::with_node_text()
         }));
         select
     };
@@ -378,7 +378,7 @@ fn a_box_that_starts_or_stops_cutting_each_child_cuts_it_in_that_delta() {
                 body_root: None,
                 scrim_slot: None,
             }),
-            ..Default::default()
+            ..nana_ui_runtime::scene_contract::WidgetPaintOutput::with_node_text()
         }));
         host
     };
@@ -670,7 +670,7 @@ fn nearest_modal_menu(mut node: ExtractedNode) -> ExtractedNode {
             overlay_mount: nana_ui_core::OverlayMount::NearestModal,
             trigger_content: None,
         }),
-        ..Default::default()
+        ..nana_ui_runtime::scene_contract::WidgetPaintOutput::with_node_text()
     }));
     node
 }
@@ -718,7 +718,7 @@ fn hung_tree(host: Host, hung: Hung) -> Vec<ExtractedNode> {
             overlay_mount: nana_ui_core::OverlayMount::TopLayer,
             trigger_content: None,
         }),
-        ..Default::default()
+        ..nana_ui_runtime::scene_contract::WidgetPaintOutput::with_node_text()
     }));
     let outside = raised(
         tinted(boxed(6, Some(1), &[8], [22.0, 32.0, 30.0, 20.0]), 0.7),

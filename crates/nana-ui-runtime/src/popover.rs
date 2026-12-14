@@ -1628,9 +1628,7 @@ impl MenuSurfaceVisual {
         chrome_radii: nana_ui_core::ChromeRadii,
     ) -> WidgetPaintOutput {
         let mut out = WidgetPaintOutput {
-            owns_node_text: true,
-            suppress_css_root_surface: true,
-            geometry_on_page: self.open,
+            root_paint: crate::RootSurfacePaint::None,
             ..WidgetPaintOutput::default()
         };
         if let Some(chrome) = geometry.trigger_surface

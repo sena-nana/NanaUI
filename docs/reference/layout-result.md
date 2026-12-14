@@ -46,6 +46,26 @@ measure 和 placement 的 child flow 与脱流分类直接消费 `ParticipationK
 
 组件内容部件求解时放在内联的定长槽里（`layout_engine::parts::ContentParts`，`CONTENT_PART_SLOTS` 为四格：Toast 的指示、标题、说明、关闭按钮恰好四个），不为节点分配；发布到 `LayoutResult.parts` 的只有存在的部件，所以槽数既不改变已发布结果的形状，也不增加节点常驻内存。读部件的地方（几何投影、段落预算、native 文本复用判定）都按部件类型取，不按槽位。
 
+### 节点文字只在输出放置它的地方画
+
+节点自己的文字（`node.text`）不再由 Scene 按一组旗标推断，而是由 `WidgetPaintOutput.ops` 里的 `WidgetPaintOp::NodeText(WidgetNodeText)` 显式放置。没有 `WidgetVisual` 的节点照旧在内容盒画文字；**有 visual 的节点，输出里没有 `NodeText` 就不画节点文字**。自定义 `WidgetVisual` 若要保留节点文字，必须自己推入这条 op：从 `WidgetPaintOutput::with_node_text()` 起步（内容盒、节点自己的排版与全部文字能力），或推入 `WidgetNodeText::at(bounds)` 把它放进自己的盒子；想让后面的 op 盖住同一个 slot，就把 `NodeText` 放在最前（同一 slot 后写者胜）。
+
+- `style: None` 走节点文字的完整路径：span 背景、文档选区、字形呈现、行内对象都在。`style: Some(WidgetTextStyleOverride)` 用组件自己的排版画节点的字符串，只出一条字形 run（与 `WidgetPaintOp::Text` 同一条精简路径）；`adopt` 决定是否复用节点已排好的 `text_layout`（`Always`，或 `WhenRich`：节点有 rich text 或子节点时），`clip: OnOverflow` 在溢出时裁到放置盒。
+- 组件的标签不一定就是节点文字时，用 `WidgetNodeText::or_own(slot, content, ctx.node_text())`：`content` 等于节点文字就放置节点文字，否则退成同样样式的 `WidgetPaintOp::Text`。Button、ActionMenuItem、Card 标题、模态框的标题 / 说明 / 正文都走它；`ModalFrameVisual::paint_with_geometry` 因此多一个 `node_text` 参数。
+- 父节点是否已经画了 `#text` 子节点：父 visual 带 `VisualRole::TITLE_TEXT` 或 `TEXT_HOST` 时，只有与父文字相同的那个子节点算已画；父 visual 不放置节点文字时，子 `#text` 一律由它自己画；其余情况（没有 visual，或 visual 放置了节点文字）看父节点是否有文字。
+
+同一次改动里 `WidgetPaintOutput` / `WidgetText` 的旗标收拢如下（旧名均已删除）：
+
+| 旧 | 新 |
+| --- | --- |
+| `owns_node_text`、`node_text_bounds` | `WidgetPaintOp::NodeText`；读放置盒用 `WidgetPaintOutput::node_text_box()` |
+| `child_text_suppression`、`WidgetChildTextSuppression` | `VisualRole::TITLE_TEXT` / `TEXT_HOST` 与上面的规则 |
+| `WidgetText.retained_text`、`WidgetRetainedText` | 带 `style` 的 `WidgetNodeText`（`adopt`、`clip`） |
+| `suppress_root_surface`、`suppress_css_root_surface` | `root_paint: RootSurfacePaint`（`Style` / `CssOnly` / `None`） |
+| `content_clip` + `WidgetTaggedOp::with_content_clip()` | `WidgetTaggedOp::with_extra_clip(rect)`；TextInput 的拖放悬停裁剪是 `drop_hover_clip` |
+| `geometry_on_page`、`has_scrollbar_chrome`、`clips_descendants`、`suppresses_in_flow_descendants`、`aligns_child_icon_to_text`、`owns_custom_render` | `WidgetVisual::role()`：`READS_PAGE`、`SCROLLBAR_CHROME`、`CLIPS_DESCENDANTS`、`REPLACES_FLOW_CONTENT`、`TEXT_HOST`；自绘渲染从 ops 推出。`WidgetPaintOutput.role` 由 Runtime 在 `paint()` 之后写入，visual 不必自己填 |
+| `WidgetText` 的 `unstyled_glyph`、`suppress_spans`、`adopt_node_text_spans`、`force_horizontal_writing`、`overlay_chrome`、`advanced_shaping` | `inherit: WidgetTextInherit`（`Node` / `FontOnly` / `None`）、`spans: WidgetTextSpans`（`NodeIfSameText` / `Node` / `None`）、`writing: WidgetTextWriting`（`Node` / `Horizontal`） |
+
 ## 参见
 
 - [布局引擎（架构学习）](/learn/runtime-layout) · [Runtime 与 Scene](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/runtime-scene.md) · [布局（Rust）](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/rust-layout.md) · [布局（CSS 子集）](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/layout.md)

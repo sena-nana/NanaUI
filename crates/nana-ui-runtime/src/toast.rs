@@ -974,14 +974,20 @@ impl crate::WidgetVisual for ToastVisual {
             .color(ctx.theme.recipes().status().role(self.tone.status()))
             .as_rgba_array();
         let mut out = crate::WidgetPaintOutput {
-            suppress_root_surface: false,
-            owns_node_text: !self.assembled,
             root_surface: Some(crate::WidgetRootSurface {
                 fallback_elevation: elevation,
                 ..crate::WidgetRootSurface::default()
             }),
             ..crate::WidgetPaintOutput::new()
         };
+        // An assembled toast's text is its node's; one drawn whole draws
+        // its own below.
+        if self.assembled {
+            out.push(
+                crate::NODE_TEXT_SLOT,
+                crate::WidgetPaintOp::NodeText(crate::WidgetNodeText::default()),
+            );
+        }
         if let Some(bounds) = part(crate::LayoutPartKind::LeadingContent) {
             match recipe.indicator {
                 nana_ui_core::ToastIndicator::Glyph { glyphs, .. } => {
@@ -1914,7 +1920,8 @@ mod tests {
         let glyph = |context: &AppContext, id| {
             let paint = context.world().widget_paint(id).expect("toast paint");
             assert!(
-                paint.ops.iter().all(|op| !matches!(op.slot, 2..=4)),
+                paint.ops.iter().all(|op| !matches!(op.slot, 2..=4)
+                    || matches!(op.op, crate::WidgetPaintOp::NodeText(_))),
                 "assembled toast does not emit parts"
             );
             match paint.ops.iter().find(|op| op.slot == 1).map(|op| &op.op) {

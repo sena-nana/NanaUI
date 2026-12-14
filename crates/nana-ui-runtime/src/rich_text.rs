@@ -345,8 +345,7 @@ impl NativeMarkdownLayout {
     #[must_use]
     pub fn to_widget_paint(&self, style: &ComputedStyle) -> WidgetPaintOutput {
         let mut out = WidgetPaintOutput::new();
-        out.owns_node_text = true;
-        out.suppress_root_surface = true;
+        out.root_paint = crate::RootSurfacePaint::CssOnly;
 
         if !self.selection.is_empty() {
             out.push(
@@ -499,11 +498,9 @@ impl NativeMarkdownLayout {
                             italic: Some(*italic),
                             underline: Some(*underline),
                             line_through: Some(*line_through),
-                            suppress_spans: true,
+                            spans: crate::WidgetTextSpans::None,
                             preserve_lines: None,
-                            unstyled_glyph: false,
                             line_height: None,
-                            retained_text: crate::WidgetRetainedText::None,
                             tabular_nums: false,
                             ..Default::default()
                         }),
@@ -620,8 +617,7 @@ impl WidgetVisual for SelectableRichTextVisual {
             &ctx.style_model.palette,
         );
         let mut out = WidgetPaintOutput::new();
-        out.owns_node_text = true;
-        out.suppress_root_surface = true;
+        out.root_paint = crate::RootSurfacePaint::CssOnly;
 
         if !layout.selection.is_empty() {
             out.push(

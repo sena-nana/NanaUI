@@ -1284,8 +1284,7 @@ impl RangeVisual {
         focus_ring: nana_ui_core::FocusRingMetrics,
     ) -> crate::WidgetPaintOutput {
         let mut out = crate::WidgetPaintOutput {
-            owns_node_text: true,
-            suppress_root_surface: true,
+            root_paint: crate::RootSurfacePaint::CssOnly,
             ..crate::WidgetPaintOutput::new()
         };
         if let Some(bounds) = &geometry.bounds {

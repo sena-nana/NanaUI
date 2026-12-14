@@ -1130,3 +1130,41 @@ fn nearest_modal_overlay_escapes_inner_scroll_fade_stays_under_higher_modal_and_
         "TopLayer popover must win hit testing above higher Modal 2"
     );
 }
+
+/// A scroll view draws its bars beside its node's own text and leaves the
+/// text to the node: the node's glyph run is still painted, in the slot a
+/// node's text is painted in.
+#[test]
+fn a_scroll_views_own_text_is_still_painted_under_its_bars() {
+    use nana_ui_scene::{PrimitiveId, ScenePrimitiveKind};
+    let (mut runtime, scroll, _) = scroll_view(None, 10);
+    let mut queue = nana_ui_runtime::MutationQueue::new();
+    queue.set_text(
+        scroll.stable_id(),
+        TextContent {
+            value: "Scrolled".into(),
+        },
+    );
+    runtime.context_mut().commit_mutations(queue).unwrap();
+    flush(&mut runtime);
+    let paint = runtime
+        .context_mut()
+        .world()
+        .widget_paint(scroll.stable_id())
+        .expect("a scroll view paints its bars");
+    assert!(
+        paint.ops.len() > 1,
+        "the bars are painted, so this is the node's visual: {paint:?}"
+    );
+    let text = runtime
+        .scene()
+        .primitive(PrimitiveId {
+            node: scroll.stable_id(),
+            slot: 2,
+        })
+        .expect("the scroll view's own text");
+    let ScenePrimitiveKind::Text { content, .. } = &text.kind else {
+        panic!("slot 2 holds the node's text: {:?}", text.kind);
+    };
+    assert_eq!(content.as_str(), "Scrolled");
+}

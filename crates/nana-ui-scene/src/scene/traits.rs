@@ -102,10 +102,16 @@ impl SceneTraits {
             if paint.modal_frame.is_some() {
                 bits |= Self::STACKING_BOUNDARY.0;
             }
-            if paint.geometry_on_page {
+            if paint
+                .role
+                .contains(nana_ui_runtime::scene_contract::VisualRole::READS_PAGE)
+            {
                 bits |= Self::ON_PAGE.0;
             }
-            if paint.suppresses_in_flow_descendants {
+            if paint
+                .role
+                .contains(nana_ui_runtime::scene_contract::VisualRole::REPLACES_FLOW_CONTENT)
+            {
                 bits |= Self::PAINTS_OVER_FLOW.0;
             }
         }

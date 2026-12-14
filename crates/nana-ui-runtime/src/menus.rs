@@ -1314,7 +1314,6 @@ impl crate::WidgetVisual for ActionMenuItemVisual {
         let geometry =
             self.geometry_from_parts(ctx.style, &ctx.style_model.palette, ctx.theme, &parts);
         let mut out = crate::WidgetPaintOutput {
-            owns_node_text: true,
             ..crate::WidgetPaintOutput::new()
         };
         if let Some(image) = geometry.image.as_ref() {
@@ -1332,20 +1331,22 @@ impl crate::WidgetVisual for ActionMenuItemVisual {
                 }),
             );
         }
-        out.push(
-            2,
-            crate::WidgetPaintOp::Text(crate::WidgetText {
-                bounds: geometry.label.bounds,
-                content: geometry.label.content,
-                color: geometry.label.color,
-                font_size: geometry.label.font_size,
-                font_weight: geometry.label.font_weight,
-                horizontal_alignment: crate::TextHorizontalAlignment::Start,
-                vertical_alignment: TextVerticalAlignment::Center,
-                ellipsis: true,
-                retained_text: crate::WidgetRetainedText::NodeTextIfRich,
-                ..Default::default()
-            }),
+        out.push_tagged(
+            crate::WidgetNodeText {
+                bounds: crate::NodeTextBounds::At(geometry.label.bounds),
+                clip: crate::NodeTextClip::None,
+                adopt: crate::NodeTextAdopt::WhenRich,
+                style: Some(Box::new(crate::WidgetTextStyleOverride {
+                    color: geometry.label.color,
+                    font_size: geometry.label.font_size,
+                    font_weight: geometry.label.font_weight,
+                    horizontal_alignment: crate::TextHorizontalAlignment::Start,
+                    vertical_alignment: TextVerticalAlignment::Center,
+                    ellipsis: true,
+                    ..Default::default()
+                })),
+            }
+            .or_own(2, geometry.label.content, ctx.node_text()),
         );
         if let Some(hint) = geometry.hint {
             out.push(

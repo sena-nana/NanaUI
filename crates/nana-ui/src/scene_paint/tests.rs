@@ -1557,7 +1557,7 @@ fn spinner_ticks_paint_capsule_coverage_on_gpu() {
         nana_ui_core::LayoutStyle::default(),
         None,
     );
-    let mut spinner_paint = nana_ui_runtime::scene_contract::WidgetPaintOutput::new();
+    let mut spinner_paint = nana_ui_runtime::scene_contract::WidgetPaintOutput::with_node_text();
     spinner_paint.push(
         3,
         nana_ui_runtime::scene_contract::WidgetPaintOp::Icon(
@@ -10241,8 +10241,8 @@ fn an_icon_a_transform_scales_is_rasterized_at_the_size_it_is_seen() {
         let at = 32.0 - size * 0.5;
         let mut icon = colored_quad_node(1, at, at, size, size, [0.0; 4]);
         let mut paint = nana_ui_runtime::scene_contract::WidgetPaintOutput {
-            suppresses_in_flow_descendants: true,
-            ..nana_ui_runtime::scene_contract::WidgetPaintOutput::new()
+            role: nana_ui_runtime::scene_contract::VisualRole::REPLACES_FLOW_CONTENT,
+            ..nana_ui_runtime::scene_contract::WidgetPaintOutput::with_node_text()
         };
         paint.push(
             3,
@@ -10307,8 +10307,8 @@ fn an_icon_squeezed_along_one_axis_keeps_its_ink_at_any_sub_pixel_phase() {
     let ink = |phase: f32| {
         let mut icon = colored_quad_node(1, 16.0, 16.0 + phase, 32.0, 32.0, [0.0; 4]);
         let mut paint = nana_ui_runtime::scene_contract::WidgetPaintOutput {
-            suppresses_in_flow_descendants: true,
-            ..nana_ui_runtime::scene_contract::WidgetPaintOutput::new()
+            role: nana_ui_runtime::scene_contract::VisualRole::REPLACES_FLOW_CONTENT,
+            ..nana_ui_runtime::scene_contract::WidgetPaintOutput::with_node_text()
         };
         paint.push(
             3,
@@ -10670,8 +10670,8 @@ fn adjacent_icons_batch_into_one_draw_whatever_their_glyphs() {
             );
             icon.parent = Some(StableNodeId::new(1).unwrap());
             let mut icon_paint = nana_ui_runtime::scene_contract::WidgetPaintOutput {
-                suppresses_in_flow_descendants: true,
-                ..nana_ui_runtime::scene_contract::WidgetPaintOutput::new()
+                role: nana_ui_runtime::scene_contract::VisualRole::REPLACES_FLOW_CONTENT,
+                ..nana_ui_runtime::scene_contract::WidgetPaintOutput::with_node_text()
             };
             icon_paint.push(
                 3,
@@ -11656,8 +11656,8 @@ fn alternating_live_targets_keep_prepared_geometry_text_and_bindings() {
             );
             let mut icon = colored_quad_node(1000, 4.0, 4.0, 16.0, 16.0, [0.0; 4]);
             let mut icon_paint = nana_ui_runtime::scene_contract::WidgetPaintOutput {
-                suppresses_in_flow_descendants: true,
-                ..nana_ui_runtime::scene_contract::WidgetPaintOutput::new()
+                role: nana_ui_runtime::scene_contract::VisualRole::REPLACES_FLOW_CONTENT,
+                ..nana_ui_runtime::scene_contract::WidgetPaintOutput::with_node_text()
             };
             icon_paint.push(
                 3,
@@ -17607,8 +17607,8 @@ fn gpu_motion_text_icon_path_and_host_texture_evaluate_on_gpu() {
         height: 22.0,
     };
 
-    let mut icon_paint = WidgetPaintOutput::new();
-    icon_paint.suppresses_in_flow_descendants = true;
+    let mut icon_paint = WidgetPaintOutput::with_node_text();
+    icon_paint.role = nana_ui_runtime::scene_contract::VisualRole::REPLACES_FLOW_CONTENT;
     icon_paint.push(
         1,
         WidgetPaintOp::Icon(WidgetIcon {
@@ -19999,7 +19999,7 @@ fn spinner_phase_update_uses_partial_damage_with_pixel_parity() {
     let make_spinner = |phase: u8| {
         let mut node = extracted_div(2, &[], 48.0, 36.0, 24.0, 24.0, Default::default(), None);
         node.local_layout = node.layout;
-        let mut paint = WidgetPaintOutput::new();
+        let mut paint = WidgetPaintOutput::with_node_text();
         paint.push(
             3,
             WidgetPaintOp::Icon(WidgetIcon {

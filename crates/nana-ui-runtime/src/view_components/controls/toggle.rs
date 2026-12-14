@@ -363,11 +363,15 @@ impl crate::WidgetVisual for CheckboxVisual {
         );
         let fg = ctx.style_model.color(fg_role).as_rgba_array();
         let mut out = crate::WidgetPaintOutput {
-            suppress_root_surface: true,
-            owns_node_text: false,
-            node_text_bounds: Some(label_bounds),
+            root_paint: crate::RootSurfacePaint::CssOnly,
             ..crate::WidgetPaintOutput::new()
         };
+        // The label sits where layout published the `TextContent` part,
+        // beside the indicator.
+        out.push(
+            crate::NODE_TEXT_SLOT,
+            crate::WidgetPaintOp::NodeText(crate::WidgetNodeText::at(label_bounds)),
+        );
         out.push(
             3,
             crate::WidgetPaintOp::Quad(crate::WidgetQuad {
@@ -414,11 +418,10 @@ impl crate::WidgetVisual for CheckboxVisual {
                     italic: None,
                     underline: None,
                     line_through: None,
-                    suppress_spans: true,
+                    spans: crate::WidgetTextSpans::None,
                     preserve_lines: None,
-                    unstyled_glyph: true,
+                    inherit: crate::WidgetTextInherit::None,
                     line_height: None,
-                    retained_text: crate::WidgetRetainedText::None,
                     tabular_nums: false,
                     ..Default::default()
                 }),
@@ -957,7 +960,6 @@ impl crate::WidgetVisual for SwitchVisual {
         };
         let label_color = ctx.text_paint();
         let mut out = crate::WidgetPaintOutput {
-            owns_node_text: true,
             root_surface: Some(crate::WidgetRootSurface {
                 border_color: Some(None),
                 border_width: Some(0.0),
@@ -981,13 +983,10 @@ impl crate::WidgetVisual for SwitchVisual {
                 italic: None,
                 underline: None,
                 line_through: None,
-                suppress_spans: false,
                 preserve_lines: None,
-                unstyled_glyph: false,
                 line_height: Some(Some(nana_ui_core::LineHeightSpec::Absolute(
                     label_bounds.height,
                 ))),
-                retained_text: crate::WidgetRetainedText::None,
                 tabular_nums: false,
                 ..Default::default()
             }),
@@ -1010,13 +1009,10 @@ impl crate::WidgetVisual for SwitchVisual {
                     italic: None,
                     underline: None,
                     line_through: None,
-                    suppress_spans: false,
                     preserve_lines: None,
-                    unstyled_glyph: false,
                     line_height: Some(Some(nana_ui_core::LineHeightSpec::Absolute(
                         hint_bounds.height,
                     ))),
-                    retained_text: crate::WidgetRetainedText::None,
                     tabular_nums: false,
                     ..Default::default()
                 }),

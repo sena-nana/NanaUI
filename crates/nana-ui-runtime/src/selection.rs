@@ -408,9 +408,7 @@ impl crate::WidgetVisual for SegmentedControlVisual {
 
     fn paint(&self, ctx: &crate::WidgetPaintCtx<'_>) -> crate::WidgetPaintOutput {
         let mut out = crate::WidgetPaintOutput {
-            suppress_root_surface: false,
-            owns_node_text: false,
-            ..crate::WidgetPaintOutput::new()
+            ..crate::WidgetPaintOutput::with_node_text()
         };
         if self.visible_options.len() < 2 {
             return out;
@@ -605,8 +603,6 @@ impl crate::WidgetVisual for SelectionOptionVisual {
 
     fn paint(&self, ctx: &crate::WidgetPaintCtx<'_>) -> crate::WidgetPaintOutput {
         let mut out = crate::WidgetPaintOutput {
-            suppress_root_surface: false,
-            owns_node_text: true,
             ..crate::WidgetPaintOutput::new()
         };
         let indicator_box = ctx.content_part(crate::LayoutPartKind::Indicator);
