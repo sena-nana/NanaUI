@@ -842,8 +842,9 @@ mod tests {
     fn staged_forwards_every_runtime_program_hook() {
         fn methods<'a>(source: &'a str, header: &str) -> Vec<&'a str> {
             let body = &source[source.find(header).expect("the block exists")..];
-            let body = &body[..body.find("\n}\n").expect("the block closes")];
+            // `lines` drops a `\r` too, so a CRLF checkout finds the end.
             body.lines()
+                .take_while(|line| *line != "}")
                 .filter_map(|line| line.strip_prefix("    fn "))
                 .map(|rest| {
                     let end = rest

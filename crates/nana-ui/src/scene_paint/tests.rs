@@ -5063,7 +5063,7 @@ fn rounded_overflow_hidden_does_not_clip_own_outer_shadow() {
             }
             .into(),
             paint: nana_ui_core::PaintStyle {
-                box_shadows: vec![shadow.clone()],
+                box_shadows: vec![shadow],
                 ..Default::default()
             }
             .into(),
