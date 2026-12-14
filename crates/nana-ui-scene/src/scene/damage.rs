@@ -1129,7 +1129,6 @@ mod tests {
                     surface,
                     body: surface,
                     body_root: None,
-                    scrim_slot: None,
                 }),
                 ..nana_ui_runtime::scene_contract::WidgetPaintOutput::with_node_text()
             }));

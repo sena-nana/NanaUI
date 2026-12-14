@@ -609,6 +609,11 @@ pub struct ScenePrimitive {
     pub opacity: f32,
     pub z_index: i32,
     pub document_order: usize,
+    /// Painted outside the layer its node presents (a modal frame's scrim):
+    /// the node's own fade and its own group leave it out, and it shows by
+    /// its own opacity under what the node inherits. The painter says so
+    /// ([`nana_ui_runtime::scene_contract::WidgetQuad::outside_own_layer`]).
+    pub outside_own_layer: bool,
     pub kind: ScenePrimitiveKind,
 }
 

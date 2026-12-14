@@ -154,7 +154,6 @@ fn as_modal_frame(mut host: ExtractedNode) -> ExtractedNode {
             surface: whole,
             body: whole,
             body_root: None,
-            scrim_slot: None,
         }),
         ..WidgetPaintOutput::with_node_text()
     }));

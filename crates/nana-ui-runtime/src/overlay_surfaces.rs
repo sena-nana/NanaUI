@@ -310,7 +310,6 @@ impl ModalFrameVisual {
                 surface: geometry.surface,
                 body: geometry.body,
                 body_root: self.slots.body,
-                scrim_slot: Some(crate::MODAL_SCRIM_SLOT),
             }),
             ..Default::default()
         };
@@ -322,6 +321,7 @@ impl ModalFrameVisual {
                     rect: geometry.scrim,
                     fill: Some(geometry.scrim_color.into()),
                     backdrop_blur: geometry.scrim_blur,
+                    outside_own_layer: true,
                     ..Default::default()
                 }),
             )

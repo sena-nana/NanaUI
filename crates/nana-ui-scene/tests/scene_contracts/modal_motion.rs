@@ -236,3 +236,78 @@ fn reduced_motion_has_no_first_frame_gap() {
     }
     assert_eq!(scene.compositor_layer_count(), 0);
 }
+
+/// Two modal frames open at once, mid-entrance: each scrim paints under its
+/// own card and outside that card's fade group, and the later frame's scrim
+/// paints over the earlier frame's card.
+#[test]
+fn stacked_dialogs_paint_each_scrim_under_its_own_card_and_over_the_one_below() {
+    let document = DocumentId::new(1).unwrap();
+    let mut runtime = RuntimeDocument::new(document);
+    let cx = runtime.context_mut();
+    let mut open = Vec::new();
+    for title in ["下层", "上层"] {
+        let host = cx.create_component(document, OverlayHost::new()).unwrap();
+        let dialog = cx
+            .create_detached_component(document, Dialog::new(title))
+            .unwrap();
+        cx.append_child(host, dialog).unwrap();
+        open.push((host, dialog));
+    }
+    advance(&mut runtime, 1000);
+    for (host, dialog) in &open {
+        assert!(
+            runtime
+                .context_mut()
+                .activate_overlay(*host, *dialog)
+                .unwrap()
+        );
+    }
+    for millis in [1008, 1030, 1600] {
+        advance(&mut runtime, millis);
+        let scene = runtime.scene();
+        let painted: Vec<PrimitiveId> = scene.primitives().map(|primitive| primitive.id).collect();
+        let at = |node: StableNodeId, slot: u64| {
+            painted
+                .iter()
+                .position(|id| *id == PrimitiveId { node, slot })
+                .unwrap_or_else(|| panic!("{millis}: {node:?} paints no slot {slot}"))
+        };
+        let [below, above] = [open[0].1.stable_id(), open[1].1.stable_id()];
+        assert!(at(below, 10) < at(below, 11), "{millis}: scrim under card");
+        assert!(
+            at(below, 11) < at(above, 10),
+            "{millis}: the upper scrim dims the lower card"
+        );
+        assert!(at(above, 10) < at(above, 11), "{millis}: scrim under card");
+        for node in [below, above] {
+            let scrim = scene
+                .draw_primitive(PrimitiveId { node, slot: 10 })
+                .unwrap();
+            assert!(
+                scrim.primitive.outside_own_layer,
+                "{millis}: the scrim says it is outside its frame's layer"
+            );
+            assert!(
+                scene
+                    .primitive_opacity_groups(scrim.primitive)
+                    .iter()
+                    .all(|group| group.node != node),
+                "{millis}: {node:?}'s scrim is in its own card's fade group"
+            );
+            let card = scene
+                .draw_primitive(PrimitiveId { node, slot: 11 })
+                .unwrap();
+            assert!(!card.primitive.outside_own_layer);
+            if millis < 1100 {
+                assert!(
+                    scene
+                        .primitive_opacity_groups(card.primitive)
+                        .iter()
+                        .any(|group| group.node == node),
+                    "{millis}: {node:?}'s card fades as its frame's group"
+                );
+            }
+        }
+    }
+}

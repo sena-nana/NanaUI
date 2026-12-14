@@ -15,6 +15,7 @@ mod modal_motion;
 mod modal_surface_paint;
 mod moved_extraction;
 mod popover_trigger_style;
+mod presented_golden;
 mod quiet_text_beside_labels;
 mod reclassified_paint_order;
 #[cfg(feature = "controls")]

@@ -397,6 +397,7 @@ fn stroke_visibility_uses_points_and_caps_beyond_the_nominal_node_box() {
             opacity: 1.0,
             z_index: 0,
             document_order: 0,
+            outside_own_layer: false,
             kind: ScenePrimitiveKind::Stroke {
                 points: vec![[500.0, 500.0], [550.0, 550.0]],
                 width: 2.0,
@@ -14553,7 +14554,6 @@ fn a_modal_frame_whose_record_goes_on_the_page_cuts_its_children_where_the_recor
                     surface,
                     body: surface,
                     body_root: None,
-                    scrim_slot: None,
                 }),
                 ..nana_ui_runtime::scene_contract::WidgetPaintOutput::with_node_text()
             },
@@ -14655,7 +14655,6 @@ fn modal_frame_paint() -> Option<Arc<nana_ui_runtime::scene_contract::WidgetPain
                 surface: whole,
                 body: whole,
                 body_root: None,
-                scrim_slot: None,
             }),
             ..nana_ui_runtime::scene_contract::WidgetPaintOutput::with_node_text()
         },

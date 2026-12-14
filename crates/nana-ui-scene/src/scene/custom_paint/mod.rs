@@ -740,6 +740,7 @@ impl UiScene {
                         opacity: primitive_opacity,
                         z_index: node.z_index,
                         document_order: node_order,
+                        outside_own_layer: false,
                         kind,
                     },
                     changes,

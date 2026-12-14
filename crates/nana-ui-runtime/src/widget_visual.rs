@@ -374,7 +374,6 @@ pub struct WidgetModalFrame {
     pub surface: LayoutBox,
     pub body: LayoutBox,
     pub body_root: Option<StableNodeId>,
-    pub scrim_slot: Option<u64>,
 }
 
 /// Whether `slot` belongs to the floating overlay layer of `paint`.
@@ -656,6 +655,12 @@ pub struct WidgetQuad {
     pub content_image: Option<nana_ui_core::BackgroundImage>,
     pub background_image: Option<nana_ui_core::BackgroundImage>,
     pub backdrop_blur: f32,
+    /// Painted outside the layer its node presents: the node's own fade,
+    /// and the group that composites the rest of its paint, leave this quad
+    /// out, and it shows by its own opacity under what the node inherits (a
+    /// modal frame's scrim, which fades on a clock of its own while the
+    /// frame's layer fades and moves the card).
+    pub outside_own_layer: bool,
 }
 
 /// Color source for [`WidgetQuadBatch`].

@@ -108,6 +108,7 @@ pub(super) fn visual_quad(
         opacity: context.opacity,
         z_index: context.z_index,
         document_order: context.document_order,
+        outside_own_layer: false,
         kind: ScenePrimitiveKind::Quad {
             background: style.background,
             border_color: style.border_color,
@@ -215,6 +216,7 @@ pub(super) fn visual_stroke(
         opacity: context.opacity,
         z_index: context.z_index,
         document_order: context.document_order,
+        outside_own_layer: false,
         kind: ScenePrimitiveKind::Stroke {
             points,
             width,
@@ -263,6 +265,7 @@ pub(super) fn batch_primitive(
         opacity: context.opacity,
         z_index: context.z_index,
         document_order: context.document_order,
+        outside_own_layer: false,
         kind: kind(quad_bounds),
     }
 }

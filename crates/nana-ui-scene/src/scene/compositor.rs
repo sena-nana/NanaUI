@@ -1147,32 +1147,56 @@ impl UiScene {
         self.layered_paint_opacity(super::VisualNode::Node(node), logical_opacity, true)
     }
 
-    /// [`Self::compositor_paint_opacity`] for one primitive: a modal frame's
-    /// scrim leaves out its node's own layer, which fades the card; triggered
+    /// [`Self::compositor_paint_opacity`] for one primitive: one painted
+    /// outside its node's layer ([`super::ScenePrimitive::outside_own_layer`],
+    /// a modal frame's scrim) leaves out that layer, which fades the card; triggered
     /// overlay surfaces and select menus use [`super::VisualNode::Overlay`] so
     /// their trigger stays unaffected and their floating surface follows its
     /// [`nana_ui_core::OverlayMount`].
     pub fn compositor_primitive_opacity(&self, primitive: &super::ScenePrimitive) -> f32 {
         let vn = super::primitive_visual_node(&self.nodes, primitive);
-        self.layered_paint_opacity(vn, primitive.opacity, !self.is_modal_scrim(primitive))
-    }
-
-    /// Whether `primitive` is a modal frame's scrim.
-    pub(super) fn is_modal_scrim(&self, primitive: &super::ScenePrimitive) -> bool {
-        self.nodes.get(&primitive.node).is_some_and(|node| {
-            node.widget_paint
-                .as_deref()
-                .and_then(|w| w.modal_frame.as_ref())
-                .is_some_and(|modal| modal.scrim_slot == Some(primitive.id.slot))
-        })
+        self.layered_paint_opacity(vn, primitive.opacity, !primitive.outside_own_layer)
     }
 
     fn layered_paint_opacity(&self, vn: super::VisualNode, logical_opacity: f32, own: bool) -> f32 {
         if !self.compositor.has_presentation() {
             return logical_opacity.clamp(0.0, 1.0);
         }
-        let factor = self.derived_projection().layer_factor(vn, own);
+        let tables = self.derived_projection();
+        let factor = if own {
+            tables.layer_factor(vn)
+        } else {
+            // Outside its node's own layer: under the layers above it.
+            super::visual_parent_of(&self.nodes, vn).map_or(1.0, |above| tables.layer_factor(above))
+        };
         (logical_opacity * factor).clamp(0.0, 1.0)
+    }
+
+    /// The opacity track the painter evaluates for a primitive of `vn`, and
+    /// the layer opacity it stands for. One painted outside its node's own
+    /// layer (`own` false) takes the track its node inherits instead: the
+    /// visual parent's, unless the node or that parent composites as a
+    /// group, which holds every track above it.
+    fn gpu_opacity_for(
+        &self,
+        tables: &super::derived::SceneProjectionTables,
+        vn: super::VisualNode,
+        own: bool,
+    ) -> (u32, Option<f32>) {
+        if own {
+            return tables.gpu_opacity(vn);
+        }
+        if matches!(vn, super::VisualNode::Overlay(_))
+            || super::visual_is_opacity_group(&self.nodes, vn)
+        {
+            return (0, None);
+        }
+        match super::visual_parent_of(&self.nodes, vn) {
+            Some(above) if !super::visual_is_opacity_group(&self.nodes, above) => {
+                tables.gpu_opacity(above)
+            }
+            _ => (0, None),
+        }
     }
 
     /// What this visual node's own layer does to the opacity below it: the
@@ -1263,8 +1287,9 @@ impl UiScene {
         if !self.compositor.has_presentation() {
             return (0, 0);
         }
-        self.derived_projection()
-            .gpu_motion_ids(super::VisualNode::Node(node), true)
+        let tables = self.derived_projection();
+        let vn = super::VisualNode::Node(node);
+        (tables.gpu_transform_id(vn), tables.gpu_opacity(vn).0)
     }
 
     /// World transform and pivot encoded for GPU evaluate. The transform is
@@ -1281,7 +1306,7 @@ impl UiScene {
             return (composed, [0.0, 0.0]);
         }
         let tables = self.derived_projection();
-        let (transform_id, _) = tables.gpu_motion_ids(super::VisualNode::Node(node), true);
+        let transform_id = tables.gpu_transform_id(super::VisualNode::Node(node));
         let Some(extracted) = self.nodes.get(&node).filter(|_| transform_id != 0) else {
             return (composed, [0.0, 0.0]);
         };
@@ -1313,7 +1338,7 @@ impl UiScene {
         }
         let tables = self.derived_projection();
         Self::apply_gpu_opacity_divisor(
-            tables.gpu_opacity_divisor(super::VisualNode::Node(node), true),
+            tables.gpu_opacity(super::VisualNode::Node(node)),
             paint_opacity,
         )
     }
@@ -1369,7 +1394,7 @@ impl UiScene {
             &primitive.kind,
             composed,
             paint_opacity,
-            !self.is_modal_scrim(primitive),
+            !primitive.outside_own_layer,
         )
     }
 
@@ -1383,7 +1408,8 @@ impl UiScene {
     ) -> CompositorPaintEncode {
         if kind.evaluates_compositor_motion_on_gpu() && self.compositor.has_presentation() {
             let tables = self.derived_projection();
-            let motion_ids = tables.gpu_motion_ids(vn, own_opacity);
+            let gpu_opacity = self.gpu_opacity_for(&tables, vn, own_opacity);
+            let motion_ids = (tables.gpu_transform_id(vn), gpu_opacity.0);
             let (transform, transform_origin) = match vn {
                 super::VisualNode::Node(node) if motion_ids.0 != 0 => {
                     if let Some(extracted) = self.nodes.get(&node) {
@@ -1412,10 +1438,7 @@ impl UiScene {
                 }
                 _ => (composed, [0.0, 0.0]),
             };
-            let opacity = Self::apply_gpu_opacity_divisor(
-                tables.gpu_opacity_divisor(vn, own_opacity),
-                paint_opacity,
-            );
+            let opacity = Self::apply_gpu_opacity_divisor(gpu_opacity, paint_opacity);
             let (bounds_motion_id, clip_bounds) = match vn {
                 super::VisualNode::Node(node)
                     if matches!(kind, super::ScenePrimitiveKind::Quad { .. }) =>

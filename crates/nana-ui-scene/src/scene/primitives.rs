@@ -210,6 +210,7 @@ impl UiScene {
                         opacity,
                         z_index: node.z_index,
                         document_order: node_order,
+                        outside_own_layer: false,
                         kind: ScenePrimitiveKind::Quad {
                             background: background_slot,
                             border_color: border_slot,
@@ -304,6 +305,7 @@ impl UiScene {
                         opacity,
                         z_index: node.z_index,
                         document_order: node_order,
+                        outside_own_layer: false,
                         kind,
                     },
                     changes,
@@ -541,6 +543,7 @@ impl UiScene {
                             corner_radius: quad.corner_radius,
                         },
                     );
+                    primitive.outside_own_layer = quad.outside_own_layer;
                     if let ScenePrimitiveKind::Quad {
                         shadow, surface, ..
                     } = &mut primitive.kind
@@ -820,6 +823,7 @@ impl UiScene {
                             opacity: op_opacity,
                             z_index,
                             document_order: node_order,
+                            outside_own_layer: false,
                             kind,
                         },
                         changes,
@@ -841,6 +845,7 @@ impl UiScene {
                             opacity: op_opacity * image.opacity,
                             z_index,
                             document_order: node_order,
+                            outside_own_layer: false,
                             kind: ScenePrimitiveKind::HostTexture {
                                 texture: SceneHostTexture {
                                     fit: image.fit,
@@ -949,6 +954,7 @@ impl UiScene {
                             opacity: op_opacity,
                             z_index,
                             document_order: node_order,
+                            outside_own_layer: false,
                             kind: ScenePrimitiveKind::from_custom_render(
                                 custom.clone(),
                                 node.source_style.layout.paint.mask.clone(),
@@ -1169,6 +1175,7 @@ impl UiScene {
             opacity,
             z_index,
             document_order: node_order,
+            outside_own_layer: false,
             kind: ScenePrimitiveKind::Text {
                 content: text.value.clone(),
                 color: node
@@ -1404,6 +1411,7 @@ impl UiScene {
                 opacity: op_opacity,
                 z_index,
                 document_order: node_order,
+                outside_own_layer: false,
                 kind: ScenePrimitiveKind::Text {
                     content: text.content.clone(),
                     color: text_color,

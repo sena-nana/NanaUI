@@ -376,7 +376,6 @@ fn a_box_that_starts_or_stops_cutting_each_child_cuts_it_in_that_delta() {
                 surface,
                 body: surface,
                 body_root: None,
-                scrim_slot: None,
             }),
             ..nana_ui_runtime::scene_contract::WidgetPaintOutput::with_node_text()
         }));
@@ -711,7 +710,6 @@ fn hung_tree(host: Host, hung: Hung) -> Vec<ExtractedNode> {
             surface,
             body: surface,
             body_root: None,
-            scrim_slot: None,
         }),
         floating_overlay: (host == Host::Menu).then_some(WidgetFloatingOverlay {
             kind: WidgetFloatingOverlayKind::TriggeredSurface,

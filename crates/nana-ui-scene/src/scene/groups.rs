@@ -163,8 +163,9 @@ impl UiScene {
         }
     }
 
-    /// Destination groups for this draw. A modal scrim inherits outer groups,
-    /// but never the card's own opacity: it has an independent presence track.
+    /// Destination groups for this draw. A primitive painted outside its
+    /// node's layer (a modal scrim) inherits outer groups, but never the
+    /// node's own, which fades the card: it has an independent presence track.
     /// Triggered overlay surfaces (`VisualNode::Overlay`) strip bypassed
     /// scroll edge fades; scrollbars strip their own scroll container's edge fade.
     pub fn primitive_opacity_groups(&self, primitive: &ScenePrimitive) -> Arc<[OpacityGroup]> {
@@ -174,10 +175,14 @@ impl UiScene {
         {
             return empty_opacity_groups();
         }
-        if self.is_modal_scrim(primitive) {
-            return self
-                .derived_projection()
-                .inherited_node_opacity_groups(primitive.node);
+        if primitive.outside_own_layer {
+            // Outside its node's own group: in the ones the node inherits.
+            let vn = VisualNode::Node(primitive.node);
+            let Some(above) = visual_parent_of(&self.nodes, vn) else {
+                return empty_opacity_groups();
+            };
+            let groups = self.derived_projection().opacity_groups(above);
+            return inherited_visual_opacity_groups(&self.nodes, above, vn, groups);
         }
         let vn = primitive_visual_node(&self.nodes, primitive);
         let groups = self.derived_projection().opacity_groups(vn);

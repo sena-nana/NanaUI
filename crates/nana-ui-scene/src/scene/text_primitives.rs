@@ -281,6 +281,7 @@ pub(super) fn inline_object_primitives(
                         opacity: context.opacity,
                         z_index: context.z_index,
                         document_order: context.document_order,
+                        outside_own_layer: false,
                         kind: custom_paint::image_quad(
                             source,
                             nana_ui_runtime::ImageFit::Cover,
@@ -335,6 +336,7 @@ pub(super) fn inline_object_primitives(
             opacity: context.opacity,
             z_index: context.z_index,
             document_order: context.document_order,
+            outside_own_layer: false,
             kind,
         });
     }

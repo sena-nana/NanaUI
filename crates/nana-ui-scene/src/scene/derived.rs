@@ -27,7 +27,6 @@ pub(super) struct NodeGpuMotion {
     pub(super) transform_id: u32,
     pub(super) clip_id: u32,
     pub(super) node_opacity: (u32, Option<f32>),
-    pub(super) scrim_opacity: (u32, Option<f32>),
     pub(super) overlay_opacity: (u32, Option<f32>),
 }
 
@@ -44,12 +43,9 @@ pub(super) struct SceneProjectionTables {
     pub(super) empty_clips: Arc<[ClipRegion]>,
     pub(super) placed_clips: HashMap<PrimitiveId, (u64, Arc<[ClipRegion]>)>,
     pub(super) node_opacity_groups: Vec<Arc<[OpacityGroup]>>,
-    pub(super) inherited_node_opacity_groups: Vec<Arc<[OpacityGroup]>>,
     pub(super) overlay_opacity_groups: Vec<Option<Arc<[OpacityGroup]>>>,
     pub(super) node_layer_factor: Vec<f32>,
-    pub(super) node_inherited_layer_factor: Vec<f32>,
     pub(super) overlay_layer_factor: Vec<f32>,
-    pub(super) overlay_inherited_layer_factor: Vec<f32>,
     pub(super) gpu_motion: Vec<NodeGpuMotion>,
 }
 
@@ -105,22 +101,15 @@ impl SceneProjectionTables {
                                     transform_id,
                                     clip_id,
                                     node_opacity,
-                                    scrim_opacity,
                                     overlay_opacity,
                                 } = *held;
-                                (
-                                    transform_id,
-                                    clip_id,
-                                    node_opacity,
-                                    scrim_opacity,
-                                    overlay_opacity,
-                                ) != (
-                                    fresh.transform_id,
-                                    fresh.clip_id,
-                                    fresh.node_opacity,
-                                    fresh.scrim_opacity,
-                                    fresh.overlay_opacity,
-                                )
+                                (transform_id, clip_id, node_opacity, overlay_opacity)
+                                    != (
+                                        fresh.transform_id,
+                                        fresh.clip_id,
+                                        fresh.node_opacity,
+                                        fresh.overlay_opacity,
+                                    )
                             }),
                     ),
                 ]
@@ -134,12 +123,9 @@ impl SceneProjectionTables {
             node_world_transforms,
             hanging_transforms,
             node_opacity_groups,
-            inherited_node_opacity_groups,
             overlay_opacity_groups,
             node_layer_factor,
-            node_inherited_layer_factor,
             overlay_layer_factor,
-            overlay_inherited_layer_factor,
         ]
         .into_iter()
         .find_map(|(table, differs)| differs.then_some(table))
@@ -194,57 +180,29 @@ impl SceneProjectionTables {
         }
     }
 
-    pub(super) fn inherited_node_opacity_groups(&self, id: StableNodeId) -> Arc<[OpacityGroup]> {
-        if self.inherited_node_opacity_groups.is_empty() {
-            return empty_opacity_groups();
-        }
-        self.node_index
-            .get(&id)
-            .map_or_else(empty_opacity_groups, |&idx| {
-                Arc::clone(&self.inherited_node_opacity_groups[idx])
-            })
-    }
-
-    pub(super) fn layer_factor(&self, vn: VisualNode, own: bool) -> f32 {
+    /// What `vn`'s layers do to the opacity of what it paints: its own
+    /// layer's factor over every one above it.
+    pub(super) fn layer_factor(&self, vn: VisualNode) -> f32 {
         if self.node_layer_factor.is_empty() {
             return 1.0;
         }
         let Some(&idx) = self.node_index.get(&vn.node_id()) else {
             return 1.0;
         };
-        match (vn, own) {
-            (VisualNode::Node(_), true) => self.node_layer_factor[idx],
-            (VisualNode::Node(_), false) => self.node_inherited_layer_factor[idx],
-            (VisualNode::Overlay(_), true) => self.overlay_layer_factor[idx],
-            (VisualNode::Overlay(_), false) => self.overlay_inherited_layer_factor[idx],
+        match vn {
+            VisualNode::Node(_) => self.node_layer_factor[idx],
+            VisualNode::Overlay(_) => self.overlay_layer_factor[idx],
         }
     }
 
-    pub(super) fn gpu_motion_ids(&self, vn: VisualNode, own_opacity: bool) -> (u32, u32) {
-        if self.gpu_motion.is_empty() {
-            return (0, 0);
-        }
-        let Some(&idx) = self.node_index.get(&vn.node_id()) else {
-            return (0, 0);
-        };
-        let entry = self.gpu_motion[idx];
+    /// The transform track of `vn`'s own layer, `0` for none.
+    pub(super) fn gpu_transform_id(&self, vn: VisualNode) -> u32 {
         match vn {
-            VisualNode::Node(_) => {
-                let op = if own_opacity {
-                    entry.node_opacity.0
-                } else {
-                    entry.scrim_opacity.0
-                };
-                (entry.transform_id, op)
-            }
-            VisualNode::Overlay(_) => (
-                0,
-                if own_opacity {
-                    entry.overlay_opacity.0
-                } else {
-                    0
-                },
-            ),
+            VisualNode::Node(id) if !self.gpu_motion.is_empty() => self
+                .node_index
+                .get(&id)
+                .map_or(0, |&idx| self.gpu_motion[idx].transform_id),
+            _ => 0,
         }
     }
 
@@ -258,11 +216,10 @@ impl SceneProjectionTables {
         self.gpu_motion[idx].clip_id
     }
 
-    pub(super) fn gpu_opacity_divisor(
-        &self,
-        vn: VisualNode,
-        own_opacity: bool,
-    ) -> (u32, Option<f32>) {
+    /// The opacity track the painter evaluates for what `vn` paints, and
+    /// the layer opacity it stands for: `vn`'s own, else the nearest one
+    /// above it that no group between them composites.
+    pub(super) fn gpu_opacity(&self, vn: VisualNode) -> (u32, Option<f32>) {
         if self.gpu_motion.is_empty() {
             return (0, None);
         }
@@ -271,20 +228,8 @@ impl SceneProjectionTables {
         };
         let entry = self.gpu_motion[idx];
         match vn {
-            VisualNode::Node(_) => {
-                if own_opacity {
-                    entry.node_opacity
-                } else {
-                    entry.scrim_opacity
-                }
-            }
-            VisualNode::Overlay(_) => {
-                if own_opacity {
-                    entry.overlay_opacity
-                } else {
-                    (0, None)
-                }
-            }
+            VisualNode::Node(_) => entry.node_opacity,
+            VisualNode::Overlay(_) => entry.overlay_opacity,
         }
     }
 }
@@ -429,12 +374,9 @@ impl UiScene {
 
         let (
             node_opacity_groups,
-            inherited_node_opacity_groups,
             overlay_opacity_groups,
             node_layer_factor,
-            node_inherited_layer_factor,
             overlay_layer_factor,
-            overlay_inherited_layer_factor,
             gpu_motion,
         ) = if needs_groups || has_presentation {
             self.compute_visual_tables(
@@ -446,16 +388,7 @@ impl UiScene {
                 has_presentation,
             )
         } else {
-            (
-                Vec::new(),
-                Vec::new(),
-                Vec::new(),
-                Vec::new(),
-                Vec::new(),
-                Vec::new(),
-                Vec::new(),
-                Vec::new(),
-            )
+            (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new())
         };
 
         SceneProjectionTables {
@@ -468,12 +401,9 @@ impl UiScene {
             empty_clips,
             placed_clips,
             node_opacity_groups,
-            inherited_node_opacity_groups,
             overlay_opacity_groups,
             node_layer_factor,
-            node_inherited_layer_factor,
             overlay_layer_factor,
-            overlay_inherited_layer_factor,
             gpu_motion,
         }
     }
@@ -743,10 +673,7 @@ impl UiScene {
         has_presentation: bool,
     ) -> (
         Vec<Arc<[OpacityGroup]>>,
-        Vec<Arc<[OpacityGroup]>>,
         Vec<Option<Arc<[OpacityGroup]>>>,
-        Vec<f32>,
-        Vec<f32>,
         Vec<f32>,
         Vec<f32>,
         Vec<NodeGpuMotion>,
@@ -756,11 +683,6 @@ impl UiScene {
         let mut state: Vec<u8> = vec![0; total]; // 0 = unvisited, 1 = on stack, 2 = done
 
         let mut node_groups = if needs_groups {
-            vec![empty_opacity_groups(); n]
-        } else {
-            Vec::new()
-        };
-        let mut inherited_node_groups = if needs_groups {
             vec![empty_opacity_groups(); n]
         } else {
             Vec::new()
@@ -776,17 +698,7 @@ impl UiScene {
         } else {
             Vec::new()
         };
-        let mut node_inherited_factor = if has_presentation {
-            vec![1.0; n]
-        } else {
-            Vec::new()
-        };
         let mut overlay_factor = if has_presentation {
-            vec![1.0; n]
-        } else {
-            Vec::new()
-        };
-        let mut overlay_inherited_factor = if has_presentation {
             vec![1.0; n]
         } else {
             Vec::new()
@@ -904,9 +816,6 @@ impl UiScene {
                         }
                         _ => empty_opacity_groups(),
                     };
-                    if slot < n {
-                        inherited_node_groups[idx] = Arc::clone(&base);
-                    }
                     let own = self.visual_node_own_opacity_group_at(vn, placed_origins[idx]);
                     let full = if let Some(own) = own {
                         let mut groups = base.to_vec();
@@ -936,10 +845,8 @@ impl UiScene {
                     let own_factor = self.visual_layer_opacity_factor(vn);
                     let total_factor = inherited_factor * own_factor;
                     if slot < n {
-                        node_inherited_factor[idx] = inherited_factor;
                         node_factor[idx] = total_factor;
                     } else {
-                        overlay_inherited_factor[idx] = inherited_factor;
                         overlay_factor[idx] = total_factor;
                     }
 
@@ -970,7 +877,6 @@ impl UiScene {
                     active_gpu_opacity[slot] = with_own;
                     if slot < n {
                         gpu_motion[idx].node_opacity = with_own;
-                        gpu_motion[idx].scrim_opacity = anc_op;
                     } else {
                         gpu_motion[idx].overlay_opacity = with_own;
                     }
@@ -982,12 +888,9 @@ impl UiScene {
 
         (
             node_groups,
-            inherited_node_groups,
             overlay_groups,
             node_factor,
-            node_inherited_factor,
             overlay_factor,
-            overlay_inherited_factor,
             gpu_motion,
         )
     }
