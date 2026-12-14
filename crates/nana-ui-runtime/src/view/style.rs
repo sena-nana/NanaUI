@@ -1682,29 +1682,41 @@ impl<C> Classes<C> {
 /// Dynamic Layer 0+1+2 style composition binding installed into
 /// `NodeBindings::composed_style`, which always runs BEFORE Layer 3
 /// (`direct` and `dynamic`) reactive bindings.
+///
+/// `f` gets the active mask of the layout written last and answers the
+/// mask it reads now with that mask's layout, or `None` when the layout is
+/// a function of the mask alone and the mask has not moved: a re-run that
+/// keeps the classes then never reaches the site's shared cache.
 struct ComposedStyleProp<F> {
     f: F,
-    last: Option<Arc<LayoutStyle>>,
-    pending: Option<Arc<LayoutStyle>>,
+    last: Option<(u64, Arc<LayoutStyle>)>,
+    pending: Option<(u64, Arc<LayoutStyle>)>,
 }
 
-impl<C: StyledComponent, F: Fn() -> Arc<LayoutStyle> + Send> DynProp<C> for ComposedStyleProp<F> {
+impl<C: StyledComponent, F: FnMut(Option<u64>) -> Option<(u64, Arc<LayoutStyle>)> + Send> DynProp<C>
+    for ComposedStyleProp<F>
+{
     fn evaluate(&mut self, _current: &C) -> bool {
-        let next = (self.f)();
-        let changed = match &self.last {
-            Some(prev) => !Arc::ptr_eq(prev, &next) && **prev != *next,
-            None => true,
+        let Some((active, next)) = (self.f)(self.last.as_ref().map(|(active, _)| *active)) else {
+            return false;
         };
-        if changed {
-            self.pending = Some(next);
+        match &mut self.last {
+            // The layout written last is this mask's layout too.
+            Some((last_active, prev)) if Arc::ptr_eq(prev, &next) || **prev == *next => {
+                *last_active = active;
+                false
+            }
+            _ => {
+                self.pending = Some((active, next));
+                true
+            }
         }
-        changed
     }
 
     fn write(&mut self, target: &mut C) {
-        if let Some(next) = self.pending.take() {
-            self.last = Some(Arc::clone(&next));
-            target.node_style_mut().layout = next;
+        if let Some((active, next)) = self.pending.take() {
+            target.node_style_mut().layout = Arc::clone(&next);
+            self.last = Some((active, next));
         }
     }
 
@@ -1846,7 +1858,10 @@ fn apply_site<C: StyledComponent + ComponentView>(
         bindings.responsive = Some(binding);
         pending
     });
-    let composed = move || {
+    // Without `@media` or a hot sheet, base and inline layer are fixed, so
+    // the layout and the responsive rule follow from the mask alone.
+    let by_mask = media_signal.is_none() && hot_styles.is_none();
+    let composed = move |last: Option<u64>| {
         let mut active = conditions
             .iter()
             .enumerate()
@@ -1860,8 +1875,11 @@ fn apply_site<C: StyledComponent + ComponentView>(
         if let Some(mask) = &motion_mask {
             mask.store(active, Ordering::Relaxed);
         }
+        if by_mask && last == Some(active) {
+            return None;
+        }
         let env = media_signal.map(|sig| sig.get());
-        if let Some(hot_sheet) = hot_styles.and_then(|sig| sig.get()) {
+        let layout = if let Some(hot_sheet) = hot_styles.and_then(|sig| sig.get()) {
             if let Some(pending) = &pending {
                 let rule = site.responsive_hot(&base, active, &hot_sheet, inline.as_deref(), at);
                 *pending.lock().unwrap_or_else(PoisonError::into_inner) = Some(rule);
@@ -1877,7 +1895,8 @@ fn apply_site<C: StyledComponent + ComponentView>(
                 *pending.lock().unwrap_or_else(PoisonError::into_inner) = Some(rule);
             }
             site.compose_layered_arc(&base, active, inline.as_ref(), env.as_ref())
-        }
+        };
+        Some((active, layout))
     };
     bindings.composed_style = Some(DynBinding {
         prop: Box::new(ComposedStyleProp {

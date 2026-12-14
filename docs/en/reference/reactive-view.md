@@ -823,7 +823,7 @@ Conclusions:
 - Mount and update time: `.vue` is within 3% of idiomatic hand-written code, that is, within noise.
 - Constant folding: the naive style also binds values that never change. That costs 2 more effects and about 830 B resident per row, and mounting is about 5% slower. `.vue` gets the idiomatic result automatically through folding.
 - `constant(..)` still occupies a signal slot. So `.vue` uses about 68 B more per row than idiomatic hand-written code.
-- Conditional classes: `.vue` is about 11% slower than hand-written code when switching. Each row rerun computes a class mask and locks `StyleSite` for a table lookup. A hand-written `FieldWrite` compares one field directly.
+- Conditional classes: `.vue` is still slower than hand-written code when switching. Each row rerun calls its condition closures and computes a class mask. A hand-written `FieldWrite` compares one field directly. While the class mask holds, the binding no longer reaches `StyleSite` (see the second measurement below).
 - Hot reload: debug builds default to `hot(true)`. Every purely static text node becomes an effect that reads the replacement table. Measuring that generated code separately in release: B and C cost 1 more effect and about 315–330 B resident per row, and C mounts about 3% slower.
 - Compilation: the build script compiles 9 `.vue` files (`views/` once, `bench/` twice) in about 0.25 s.
 
@@ -836,6 +836,16 @@ This measurement found and fixed a problem: for elements with conditional classe
 | Switch the selected row among 1,000 | 134 µs | 83 µs |
 
 `tests/view_memory.rs` asserts that the compiled version's resident memory per row exceeds the hand-written version's by no more than 512 B. Reverting the fix makes this test fail.
+
+A second measurement (2026-12-14, another machine running Windows; absolute numbers do not compare with the two tables above) found that switching the selected row reruns the condition of all 5,000 rows while only 2 of them change, yet every row locked `StyleSite`, looked up its base layout through weak pointers, queried the composition cache and pruned it. The binding now remembers the class mask of the layout it wrote last. When the element has no `@media` rule and no development hot sheet, its base layout and inline layer are fixed, so the layout follows from the mask alone: an unchanged mask is unchanged at once, without touching `StyleSite`. `view!` and Rust's `.class_when` use the same binding and gain the same. The two binaries ran alternately 3 times each, minimum shown:
+
+| Item | `.vue` before | `.vue` after | Builder | `css!` |
+| --- | --- | --- | --- | --- |
+| Switch the selected row among 5,000 | 1,011 µs | 722 µs | 621 µs | 556 µs |
+| Switch the selected row among 1,000 | 176 µs | 124 µs | 111 µs | 115 µs |
+| B resident per row | 2,755 B | 2,771 B | 2,659 B | 2,659 B |
+
+The remaining gap (about 16–30% at 5,000 rows, 8–12% at 1,000) is in the condition closure calls and the larger per-row binding state. The extra 16 B per row is the class mask the binding remembers.
 
 ## Tracing and inspection
 
