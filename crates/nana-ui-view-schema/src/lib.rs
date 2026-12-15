@@ -240,6 +240,7 @@ macro_rules! for_each_control {
             Chip => chip(label: text) for Chip {
                 content: InlineContent = inline,
                 label: Arc<str> = set,
+                accessible_name: Option<Arc<str>> = set,
                 selected: bool = set,
                 disabled: bool = set,
             }

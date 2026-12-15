@@ -23,7 +23,7 @@ heading_row(
 
 ## 工具悬出
 
-`heading_tools(tools)` 是没有外观、没有竖向内边距的工具栏。工具用 `IconButton::tool(icon, label)`（紧凑，目标 `COMPACT_TARGET`，默认 24×24，标签同时是提示）或紧凑菜单。
+`heading_tools(tools)` 是没有外观、没有竖向内边距的工具栏。工具用 `IconButton::tool(icon, label)`（紧凑，目标 `COMPACT_TARGET`，默认 24×24，标签同时是提示）或紧凑菜单；在几个短名之间切换用 `SegmentedControl::compact(true)`，和工具一样高。
 
 紧凑目标比标题的行盒高。工具栏默认**悬出**：上下各留出 `heading_overhang()`（`(COMPACT_TARGET − 行盒) / 2`，默认 4px）的负外边距，不撑高标题行。所以：
 

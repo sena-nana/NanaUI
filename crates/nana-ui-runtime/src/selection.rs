@@ -180,6 +180,7 @@ pub struct SegmentedControl {
     pub(crate) fill: bool,
     pub(crate) wrap: bool,
     pub(crate) size: ControlSize,
+    pub(crate) compact: bool,
     pub(crate) options: Vec<StableNodeId>,
     pub(crate) visible_options: Arc<[StableNodeId]>,
     pub(crate) selected: Option<StableNodeId>,
@@ -194,6 +195,12 @@ impl SegmentedControl {
         (self.size, self.chrome, self.fill)
     }
 
+    /// Whether it stands at the compact target: [`Self::compact`] on the
+    /// segmented chrome, the only one with a heading-tool form.
+    pub(crate) fn is_compact(&self) -> bool {
+        self.compact && self.chrome == SelectionChrome::Segmented
+    }
+
     pub fn new() -> Self {
         let mut control = Self {
             label: None,
@@ -202,6 +209,7 @@ impl SegmentedControl {
             fill: false,
             wrap: true,
             size: ControlSize::Medium,
+            compact: false,
             options: Vec::new(),
             visible_options: Arc::from([]),
             selected: None,
@@ -242,6 +250,24 @@ impl SegmentedControl {
         self.size = size;
         self.refresh_style();
     }
+
+    /// A heading's choice: as tall as [`crate::IconButton::tool`] and
+    /// [`crate::Button::tool`] (the compact target,
+    /// [`crate::view::COMPACT_TARGET`], 24px by default) with the small
+    /// step's type and inset, so it stands in [`crate::view::heading_tools`]
+    /// beside those tools without growing the heading line. The track's
+    /// padding and rule stay; the options are what gets shorter. Segmented
+    /// chrome only. Independent of [`Self::size`]: turning it off restores
+    /// the declared size.
+    pub fn compact(mut self, compact: bool) -> Self {
+        self.compact = compact;
+        self.refresh_style();
+        self
+    }
+
+    pub const fn compact_value(&self) -> bool {
+        self.compact
+    }
     pub fn fill(mut self, fill: bool) -> Self {
         self.fill = fill;
         self.refresh_style();
@@ -264,10 +290,21 @@ impl SegmentedControl {
     }
 
     fn refresh_style(&mut self) {
-        self.style = selection_chrome_style(self.chrome, self.size, self.fill);
-        if self.wrap && self.chrome == SelectionChrome::Segmented {
+        let compact = self.is_compact();
+        let wrap = self.wrap && self.chrome == SelectionChrome::Segmented;
+        let step = if compact { COMPACT_STEP } else { self.size };
+        self.style = selection_chrome_style(self.chrome, step, self.fill);
+        if compact {
+            // The compact target is a spacing step, not a size step: the
+            // box names it in place of a control height.
+            self.style.control_height = None;
+            compact_target_height(&mut self.style, wrap);
+        }
+        if wrap {
             // One line keeps the control's height; more lines grow it.
-            self.style.control_height = Some(nana_ui_core::ControlHeight::Min(self.size));
+            if !compact {
+                self.style.control_height = Some(nana_ui_core::ControlHeight::Min(self.size));
+            }
             let layout = Arc::make_mut(&mut self.style.layout);
             if self.fill {
                 layout.width = Some(LengthSpec::Fill);
@@ -732,6 +769,8 @@ pub struct SegmentedOption {
     pub(crate) chrome: SelectionChrome,
     pub(crate) fill: bool,
     pub(crate) wrap: bool,
+    /// Its control is [`SegmentedControl::compact`].
+    pub(crate) compact: bool,
     /// The control that is placing this option, for the projection that
     /// runs before the option is attached to it (see
     /// [`segmented_track_radius`]).
@@ -754,6 +793,7 @@ impl SegmentedOption {
             chrome: SelectionChrome::Segmented,
             fill: false,
             wrap: false,
+            compact: false,
             track: None,
             first_in_group: false,
             last_in_group: false,
@@ -828,6 +868,24 @@ impl SegmentedOption {
         self.refresh_style();
     }
 
+    pub(crate) fn apply_compact(&mut self, compact: bool) {
+        if self.compact == compact {
+            return;
+        }
+        self.compact = compact;
+        self.refresh_style();
+    }
+
+    /// The size step its type, inset and glyph take: the small step at the
+    /// compact target, else its own.
+    pub(crate) fn step(&self) -> ControlSize {
+        if self.compact && self.chrome == SelectionChrome::Segmented {
+            COMPACT_STEP
+        } else {
+            self.size
+        }
+    }
+
     pub(crate) fn apply_wrap(&mut self, wrap: bool) {
         let wrap = wrap && self.chrome == SelectionChrome::Segmented;
         if self.wrap == wrap {
@@ -839,7 +897,7 @@ impl SegmentedOption {
 
     fn refresh_style(&mut self) {
         let hidden = self.style.layout.hidden;
-        self.style = segmented_option_style(self.size, self.chrome, self.fill);
+        self.style = segmented_option_style(self.step(), self.chrome, self.fill);
         Arc::make_mut(&mut self.style.layout).hidden = hidden;
         if self.wrap {
             let layout = Arc::make_mut(&mut self.style.layout);
@@ -851,6 +909,27 @@ impl SegmentedOption {
             layout.white_space = nana_ui_core::WhiteSpaceSpec::Normal;
             layout.text_ext.overflow_wrap = Some(nana_ui_core::OverflowWrapSpec::Anywhere);
         }
+    }
+}
+
+/// The size step whose type and inset a compact segmented control takes,
+/// as [`crate::Button::tool`] does.
+const COMPACT_STEP: ControlSize = ControlSize::Small;
+
+/// Give `style` the compact target's height ([`crate::view::COMPACT_TARGET`]),
+/// as a floor only when the control wraps onto more lines.
+fn compact_target_height(style: &mut NodeStyle, floor_only: bool) {
+    let target = crate::view::COMPACT_TARGET;
+    let px = Some(LengthSpec::Px(
+        nana_ui_core::SpacingTokens::DEFAULT.resolve(target),
+    ));
+    let intent = Some(crate::theme_intent::space(target));
+    let layout = Arc::make_mut(&mut style.layout);
+    layout.min_height = px;
+    layout.theme.min_height.clone_from(&intent);
+    if !floor_only {
+        layout.height = px;
+        layout.theme.height = intent;
     }
 }
 
@@ -1133,12 +1212,13 @@ impl ComponentView for SegmentedOption {
                 },
             );
         }
+        let step = self.step();
         let visual = SelectionOptionVisual {
             label: Arc::clone(&self.label),
             icon: self.icon,
             selected: self.selected,
             disabled: self.disabled,
-            size: self.size,
+            size: step,
             show_focus_ring: matches!(self.chrome, SelectionChrome::Radio),
             indicator: matches!(self.chrome, SelectionChrome::Radio),
         };
@@ -1189,9 +1269,12 @@ impl ComponentView for SegmentedOption {
                 }
             }
             if matches!(self.chrome, SelectionChrome::Segmented) {
-                let height = Some(LengthSpec::Px(
-                    (self.size.height_in(metrics) - node_theme.spacing().sm).max(0.0),
-                ));
+                let track = if self.compact {
+                    node_theme.spacing().resolve(crate::view::COMPACT_TARGET)
+                } else {
+                    self.size.height_in(metrics)
+                };
+                let height = Some(LengthSpec::Px((track - node_theme.spacing().sm).max(0.0)));
                 if self.wrap {
                     layout.min_height = height;
                 } else {
@@ -1209,12 +1292,12 @@ impl ComponentView for SegmentedOption {
                 nana_ui_core::RADIO_ROW_INSET
             } else if tabs {
                 let tabs_recipe = node_theme.recipes().tabs();
-                self.size.padding_x_in(metrics)
+                step.padding_x_in(metrics)
                     + node_theme
                         .spacing()
                         .resolve(tabs_recipe.option_padding_extra)
             } else {
-                self.size.padding_x_in(metrics) + node_theme.spacing().xxs
+                step.padding_x_in(metrics) + node_theme.spacing().xxs
             };
             // The same inset as theme intent: the size step's control
             // padding plus the chrome's extra step, so the authored style
@@ -1225,7 +1308,7 @@ impl ComponentView for SegmentedOption {
                 } else {
                     nana_ui_core::SpacingStep::Xxs
                 };
-                ThemeExpr::from(ThemeToken::ControlPadding(self.size.into()))
+                ThemeExpr::from(ThemeToken::ControlPadding(step.into()))
                     .plus(ThemeToken::Space(extra).into())
             });
             let layout = Arc::make_mut(&mut effective_style.layout);

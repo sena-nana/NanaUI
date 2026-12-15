@@ -25,6 +25,10 @@ pub struct Chip {
     pub label: Arc<str>,
     /// Canonical styled or mixed content. `None` uses the plain label.
     pub content: Option<Arc<crate::InlineContent>>,
+    /// Spoken name in place of the visible one (`aria-label`): for a chip
+    /// whose text alone does not say what activating it does, or several
+    /// sharing one visible word. `None` (or empty) keeps the visible label.
+    pub accessible_name: Option<Arc<str>>,
     pub selected: bool,
     pub disabled: bool,
     pub dismissible: bool,
@@ -53,6 +57,7 @@ impl Chip {
         Self {
             label: label.into(),
             content: None,
+            accessible_name: None,
             selected: false,
             disabled: false,
             dismissible: false,
@@ -61,6 +66,14 @@ impl Chip {
             style: NodeStyle::default(),
             close: None,
         }
+    }
+
+    /// See [`Self::accessible_name`](field@Self::accessible_name); an empty
+    /// name is none.
+    pub fn accessible_name(mut self, name: impl Into<Arc<str>>) -> Self {
+        let name = name.into();
+        self.accessible_name = (!name.is_empty()).then_some(name);
+        self
     }
 
     pub fn selected(mut self, selected: bool) -> Self {
@@ -229,7 +242,11 @@ impl ComponentView for Chip {
             },
             AccessibilityState {
                 role: AccessibilityRole::Button,
-                label: self.content.is_none().then(|| Arc::clone(label)),
+                label: self
+                    .accessible_name
+                    .clone()
+                    .filter(|name| !name.is_empty())
+                    .or_else(|| self.content.is_none().then(|| Arc::clone(label))),
                 disabled: self.disabled,
                 selected: Some(self.selected),
                 ..AccessibilityState::default()
@@ -382,6 +399,43 @@ mod tests {
                 .selected,
             Some(true)
         );
+    }
+
+    #[test]
+    fn accessible_name_replaces_the_spoken_label_only_when_set() {
+        let mut context = AppContext::new();
+        let named = context
+            .create_component(
+                document(),
+                Chip::new("Rust").accessible_name("Edit collection Rust"),
+            )
+            .unwrap();
+        let plain = context
+            .create_component(document(), Chip::new("Go").accessible_name(""))
+            .unwrap();
+        let spoken = |context: &AppContext, chip: Entity<Chip>| {
+            context
+                .world()
+                .accessibility(chip.stable_id())
+                .unwrap()
+                .label
+                .clone()
+        };
+        assert_eq!(
+            spoken(&context, named).as_deref(),
+            Some("Edit collection Rust")
+        );
+        assert_eq!(
+            context.world().text(named.stable_id()),
+            Some("Rust"),
+            "the chip still shows its label"
+        );
+        assert_eq!(spoken(&context, plain).as_deref(), Some("Go"));
+
+        context
+            .update_component(named, |chip, _| chip.accessible_name = None)
+            .unwrap();
+        assert_eq!(spoken(&context, named).as_deref(), Some("Rust"));
     }
 
     #[test]

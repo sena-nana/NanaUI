@@ -46,6 +46,22 @@ SegmentedControl::new().size(ControlSize::Small).fill(true)
 
 The semantic component entry point accepts `fill` and `wrap` boolean attributes and uses the same layout as the Rust constructor. Without `wrap`, it wraps by default, like `SegmentedControl::new()`; only `wrap="false"` (or `0`, `no`) keeps it on one row.
 
+## Compact
+
+`.compact(true)` makes the control as tall as a heading tool: the whole track is the compact target `COMPACT_TARGET` (the theme's `SpacingStep::Page`, 24px by default, the same number as `IconButton::tool` and `Button::tool`), with the Small step's type and inset. The track's padding and hairline stay; the options are what gets shorter. In `heading_tools` it stands beside icon tools at their height and does not make the heading row taller.
+
+Compact and `.size` are independent: turning compact off returns to the declared size. Only the horizontal segmented chrome uses it; the radio and Tabs chromes ignore it. Wrapping works as usual, and on one row the height is the compact target.
+
+```rust
+heading_row(
+    text("Priority"),
+    heading_tools(widget(SegmentedControl::new().compact(true)).children((
+        segmented_option("Priority").selected(by_priority).on_select(priority),
+        segmented_option("State").selected(by_state).on_select(state),
+    ))),
+)
+```
+
 ## Vertical
 
 `radio_group()` uses the same selection but stacks vertically with rings. `radio_group()` suits places where option descriptions are long and need a vertical layout; its selection contract is the same as the horizontal segmented control.
@@ -87,6 +103,7 @@ The `option` in `SegmentedSelectionRequested` is that item's `StableNodeId`. Use
 | `.size` | — | Control size. `new` defaults to medium |
 | `.fill` | — | `true` makes the options share the width equally. Not stretched by default |
 | `.wrap` | `bool` | Horizontal segmented options wrap when the width is not enough; on by default; combined with fill, each row divides equally |
+| `.compact` | `bool` | As tall as a heading tool (`COMPACT_TARGET`, 24px by default), with the Small step's type and inset; leaves `.size` alone, and turning it off restores it |
 | Option `label` | — | `segmented_option(label)` |
 | `.selected` | — | Whether this item is the current choice. The control does not keep product state for you; the next binding states it again as you wrote it |
 | `.disabled` | — | Disables this item. Skipped by roving focus while staying in layout |

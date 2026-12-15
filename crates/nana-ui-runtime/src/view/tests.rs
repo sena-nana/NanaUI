@@ -4205,6 +4205,71 @@ fn a_labelled_heading_tool_is_as_tall_as_an_icon_tool() {
     );
 }
 
+/// A compact segmented control is as tall as an icon tool, wrapping or not,
+/// so a heading choice keeps the heading line's height; its options sit
+/// inside its track.
+#[test]
+fn a_compact_segmented_control_is_as_tall_as_an_icon_tool() {
+    let (mut cx, document, parent) = setup();
+    let line = cx
+        .world()
+        .theme()
+        .typography()
+        .line_height(nana_ui_core::LineRole::Line);
+    let choice = |wrap: bool| {
+        widget(crate::SegmentedControl::new().compact(true).wrap(wrap)).children((
+            segmented_option("优先级").selected(|| true),
+            segmented_option("状态"),
+        ))
+    };
+    let view = cx
+        .mount_view(parent, move || {
+            heading_row(
+                text("优先级"),
+                heading_tools(crate::view::row().children((
+                    widget(crate::IconButton::tool(nana_ui_core::Icon::Add, "添加")),
+                    choice(true),
+                    choice(false),
+                ))),
+            )
+        })
+        .unwrap();
+    cx.layout_document(document, LayoutViewport::new(480.0, 240.0))
+        .unwrap();
+    let row = view.roots()[0];
+    let [_, tools] = children(&cx, row)[..] else {
+        panic!("title and tools");
+    };
+    let mut leaves = children(&cx, tools);
+    while leaves.len() == 1 {
+        leaves = children(&cx, leaves[0]);
+    }
+    let [icon, wrapping, single] = leaves[..] else {
+        panic!("three tools, got {}", leaves.len());
+    };
+    let rect = |id| cx.world().layout_box(id).unwrap();
+    let tool = rect(icon);
+    assert_eq!(tool.height, 24.0);
+    assert_eq!(rect(row).height, line, "the heading line keeps its height");
+    for control in [wrapping, single] {
+        let track = rect(control);
+        assert_eq!(track.height, tool.height, "{track:?} beside {tool:?}");
+        assert_eq!(track.y, tool.y);
+        for option in children(&cx, control) {
+            let option = rect(option);
+            assert!(
+                option.y > track.y && option.y + option.height < track.y + track.height,
+                "{option:?} inside {track:?}"
+            );
+        }
+    }
+    cx.read(
+        Entity::<crate::SegmentedOption>::from_stable_id(children(&cx, single)[0]),
+        |option| assert_eq!(option.step(), nana_ui_core::ControlSize::Small),
+    )
+    .unwrap();
+}
+
 /// A settings group marks its first and last shown row, whichever rows are
 /// shown, reading through a keyed list and a conditional block to their
 /// rows; other content takes a place without being marked.

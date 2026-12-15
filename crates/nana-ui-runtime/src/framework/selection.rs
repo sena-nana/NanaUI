@@ -438,8 +438,14 @@ impl AppContext {
             }
         }
         let raw_selected_id = selected.map(Entity::stable_id);
-        let (size, chrome, fill, wrap) = self.read(control, |control| {
-            (control.size, control.chrome, control.fill, control.wrap)
+        let (size, chrome, fill, wrap, compact) = self.read(control, |control| {
+            (
+                control.size,
+                control.chrome,
+                control.fill,
+                control.wrap,
+                control.is_compact(),
+            )
         })?;
         let current = self.read(control, |control| {
             (
@@ -493,6 +499,7 @@ impl AppContext {
                     && option.chrome == chrome
                     && option.fill == fill
                     && option.wrap == (wrap && chrome == crate::SelectionChrome::Segmented)
+                    && option.compact == compact
                     && option.selected == expected_selected
                     && option.track == Some(control.id)
                     && option.first_in_group == expected_first
@@ -545,6 +552,7 @@ impl AppContext {
             next.set_size = vis_pos.and(vis_len);
             next.synchronize_surface(size, chrome, fill);
             next.apply_wrap(wrap);
+            next.apply_compact(compact);
             next.project(option.id, &self.world, &mut mutations);
             staged_options.push((option.id, next));
         }

@@ -4408,11 +4408,9 @@ impl AppContext {
         // SAFETY: `TypeId` matched `SegmentedOption`.
         let option = unsafe { &mut *std::ptr::from_mut(staged).cast::<SegmentedOption>() };
         option.synchronize_surface(size, chrome, fill);
-        option.apply_wrap(
-            parent
-                .and_then(|view| view.downcast_ref::<SegmentedControl>())
-                .is_some_and(SegmentedControl::wrap_value),
-        );
+        let control = parent.and_then(|view| view.downcast_ref::<SegmentedControl>());
+        option.apply_wrap(control.is_some_and(SegmentedControl::wrap_value));
+        option.apply_compact(control.is_some_and(SegmentedControl::is_compact));
     }
 
     /// Update a low-level [`View`], deliver closure events, then atomically

@@ -23,7 +23,7 @@ heading_row(
 
 ## Tool overhang
 
-`heading_tools(tools)` is a toolbar with no appearance and no vertical padding. Tools use `IconButton::tool(icon, label)` (compact, target `COMPACT_TARGET`, 24×24 by default, with the label doubling as the tooltip) or a compact menu.
+`heading_tools(tools)` is a toolbar with no appearance and no vertical padding. Tools use `IconButton::tool(icon, label)` (compact, target `COMPACT_TARGET`, 24×24 by default, with the label doubling as the tooltip) or a compact menu; a choice between a few short names uses `SegmentedControl::compact(true)`, as tall as the tools.
 
 The compact target is taller than the title's line box. By default the toolbar **overhangs**: it takes a negative margin of `heading_overhang()` (`(COMPACT_TARGET − line box) / 2`, 4px by default) above and below, so it does not make the heading row taller. As a result:
 

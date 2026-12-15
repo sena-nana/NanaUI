@@ -6,7 +6,7 @@
 
 Child text and `label` both write this one field.
 
-The fields are `label: Arc<str>`, `selected: bool`, `disabled: bool`. The event is `on_activate`, of type `Activate`. The handler takes no arguments. There is no `model`. Activation does not change `selected` itself.
+The fields are `label: Arc<str>`, `accessible_name: Option<Arc<str>>`, `selected: bool`, `disabled: bool`. The event is `on_activate`, of type `Activate`. The handler takes no arguments. There is no `model`. Activation does not change `selected` itself.
 
 :::api
 
@@ -50,6 +50,8 @@ Against `Button`: a button is an action, with no token `selected` and no close. 
 
 A Chip is not a list item. For accessibility the body is an activatable Button, with `selected` mapped to the selected state; the close button is another focusable Button.
 
+The body's spoken name is its visible text by default. When the text alone does not say what activating it does (clicking a collection's name edits that collection, say), give it another spoken name with `accessible_name`: `chip("Rust").accessible_name(Some("Edit collection Rust".into()))`, or `Chip::accessible_name("Edit collection Rust")` on the component. When set, only it is spoken and the chip still shows `label`; unset or empty, the visible text is spoken as before.
+
 ## Size
 
 The default size is `ControlSize::Small`. `Chip::size` changes it, and it is not in the field table.
@@ -59,6 +61,7 @@ The default size is `ControlSize::Small`. `Chip::size` changes it, and it is not
 | Property | Type | Description |
 | --- | --- | --- |
 | `label` | `Arc<str>` | Constructor argument. Child text and `label` both write this one field |
+| `accessible_name` | `Option<Arc<str>>` | The spoken name in place of the visible text; `None` or empty speaks the visible text. The chip still shows `label` |
 | `selected` | `bool` | When true the background is Selected, otherwise Subtle. The application writes this state. There is no `model`. Activation does not change `selected` itself |
 | `disabled` | `bool` | While true the chip emits no events and cannot be focused. While disabled, neither the body nor the close button emits events |
 | `dismissible` | — | On the `Chip` component, not in the field table. `dismissible(true)`. The view function has no `.dismissible`. Write a constant switch once with `.bind`, and assembly follows it |

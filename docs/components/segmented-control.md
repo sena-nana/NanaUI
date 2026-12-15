@@ -46,6 +46,22 @@ SegmentedControl::new().size(ControlSize::Small).fill(true)
 
 语义组件入口接受 `fill` 和 `wrap` 布尔属性，与 Rust 构造器采用同一套布局。没写 `wrap` 时和 `SegmentedControl::new()` 一样默认换行；写 `wrap="false"`（或 `0`、`no`）才保持一行。
 
+## 紧凑
+
+`.compact(true)` 让分段控件和标题工具一样高：整条高度是紧凑目标 `COMPACT_TARGET`（主题的 `SpacingStep::Page`，默认 24px，和 `IconButton::tool`、`Button::tool` 同一个数），文字、内边距取 Small 档。外框的留白和细边不变，变矮的是选项。放进 `heading_tools` 时和图标工具并排、一样高，不撑高标题行。
+
+紧凑和 `.size` 互不影响：关掉紧凑就回到声明的档位。只对横排分段外观生效，竖排圆环与 Tabs 外观忽略它。换行照常，一行时高度就是紧凑目标。
+
+```rust
+heading_row(
+    text("优先级"),
+    heading_tools(widget(SegmentedControl::new().compact(true)).children((
+        segmented_option("优先级").selected(by_priority).on_select(priority),
+        segmented_option("状态").selected(by_state).on_select(state),
+    ))),
+)
+```
+
 ## 竖排
 
 `radio_group()` 用同一套选择，改成竖排的圆环。`radio_group()` 适合选项说明较长、需要竖排的地方，选择合同和横排分段是同一份。
@@ -87,6 +103,7 @@ SegmentedControl::new().size(ControlSize::Small).fill(true)
 | `.size` | — | 控件档。`new` 默认中号 |
 | `.fill` | — | `true` 让选项平分宽度。默认不拉满 |
 | `.wrap` | `bool` | 横向分段选项在宽度不够时换行，默认开启；与 fill 组合时同行均分 |
+| `.compact` | `bool` | 和标题工具一样高（`COMPACT_TARGET`，默认 24px），文字与内边距取 Small 档；不改 `.size`，关掉即恢复 |
 | 选项 `label` | — | `segmented_option(label)` |
 | `.selected` | — | 这一项是不是当前选择。控件不替你保存产品状态，下一次绑定按你写的再说一遍 |
 | `.disabled` | — | 禁掉这一项。键盘焦点漫游会跳过禁用项，布局仍占位 |

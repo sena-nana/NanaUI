@@ -6,7 +6,7 @@
 
 子文本和 `label` 都写成这一个字段。
 
-字段是 `label: Arc<str>`、`selected: bool`、`disabled: bool`。事件是 `on_activate`，类型为 `Activate`。处理器不接收参数。没有 `model`。激活不自己改 `selected`。
+字段是 `label: Arc<str>`、`accessible_name: Option<Arc<str>>`、`selected: bool`、`disabled: bool`。事件是 `on_activate`，类型为 `Activate`。处理器不接收参数。没有 `model`。激活不自己改 `selected`。
 
 :::api
 
@@ -50,6 +50,8 @@ chip("Rust").selected(picked).on_activate(toggle)
 
 Chip 不是 list item。无障碍上，本体是一个可激活的 Button，`selected` 映射选中；关闭钮是另一个可聚焦的 Button。
 
+本体的读屏名默认是显示的文字。文字本身说不清点它做什么时（比如点集合名是编辑这个集合），用 `accessible_name` 给它另一个读屏名：`chip("Rust").accessible_name(Some("编辑集合 Rust".into()))`，组件上是 `Chip::accessible_name("编辑集合 Rust")`。设了就只念它，屏幕上照旧显示 `label`；不设或设成空串，照旧念显示的文字。
+
 ## 尺寸
 
 默认尺寸是 `ControlSize::Small`。`Chip::size` 可以改，不在字段表里。
@@ -59,6 +61,7 @@ Chip 不是 list item。无障碍上，本体是一个可激活的 Button，`sel
 | 属性 | 类型 | 说明 |
 | --- | --- | --- |
 | `label` | `Arc<str>` | 构造参数。子文本和 `label` 都写成这一个字段 |
+| `accessible_name` | `Option<Arc<str>>` | 读屏名，替代显示的文字；`None` 或空串时念显示的文字。屏幕上照旧显示 `label` |
 | `selected` | `bool` | 为真时底是 Selected，否则是 Subtle。这个状态由应用写。没有 `model`。激活不自己改 `selected` |
 | `disabled` | `bool` | 为真时不发事件，也不可聚焦。禁用时本体和关闭钮都不发事件 |
 | `dismissible` | — | 在组件 `Chip` 上，不在字段表里。`dismissible(true)`。视图函数没有 `.dismissible`。常量开关用 `.bind` 写一次，装配会跟着走 |
