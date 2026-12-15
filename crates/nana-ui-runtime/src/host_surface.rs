@@ -331,12 +331,12 @@ impl HostSurface {
 
     fn effective_style(&self) -> NodeStyle {
         let mut style = crate::gpu_slots::fill_layout(&self.texture.style);
+        let has_radius_tier = style.radius_tier().is_some();
         let layout = Arc::make_mut(&mut style.layout);
         if layout.opacity.is_none() || self.texture.opacity != 1.0 {
             layout.opacity = Some(crate::gpu_slots::finite_opacity(self.texture.opacity));
         }
-        if (layout.border_radius.is_none() && style.radius.is_none())
-            || self.texture.corner_radius > 0.0
+        if (layout.border_radius.is_none() && !has_radius_tier) || self.texture.corner_radius > 0.0
         {
             layout.border_radius =
                 Some(crate::gpu_slots::finite_radius(self.texture.corner_radius));

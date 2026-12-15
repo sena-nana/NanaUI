@@ -56,10 +56,7 @@ fn row_style() -> Arc<LayoutStyle> {
 }
 
 fn label_style(foreground: SemanticColorRole) -> NodeStyle {
-    NodeStyle {
-        foreground: Some(foreground),
-        ..NodeStyle::default()
-    }
+    NodeStyle::default().foreground(foreground)
 }
 
 fn chip_style(background: SemanticColorRole) -> NodeStyle {
@@ -69,9 +66,9 @@ fn chip_style(background: SemanticColorRole) -> NodeStyle {
             height: Some(LengthSpec::Px(12.0)),
             ..LayoutStyle::default()
         }),
-        background: Some(background),
         ..NodeStyle::default()
     }
+    .surface(background)
 }
 
 /// Root → column → rows × (row → label, chip). Moving the column's
@@ -447,9 +444,9 @@ fn a_button_moved_by_an_inserted_row_paints_like_a_cold_scene() {
                     height: Some(LengthSpec::Px(20.0)),
                     ..LayoutStyle::default()
                 }),
-                background: Some(SemanticColorRole::Accent),
                 ..NodeStyle::default()
-            },
+            }
+            .surface(SemanticColorRole::Accent),
         );
         runtime.context_mut().commit_mutations(queue).unwrap();
         flush(&mut runtime);
@@ -460,9 +457,9 @@ fn a_button_moved_by_an_inserted_row_paints_like_a_cold_scene() {
 fn boxed(layout: LayoutStyle, background: Option<SemanticColorRole>) -> NodeStyle {
     NodeStyle {
         layout: Arc::new(layout),
-        background,
         ..NodeStyle::default()
     }
+    .with_background(background)
 }
 
 fn px(value: f32) -> Option<LengthSpec> {
@@ -1366,9 +1363,9 @@ fn layout_length_animation_inside_fixed_boundary_has_constant_work_counters() {
                     direction: Some(FlexDirection::Column),
                     ..LayoutStyle::default()
                 }),
-                background: Some(SemanticColorRole::Surface),
                 ..NodeStyle::default()
-            },
+            }
+            .surface(SemanticColorRole::Surface),
         );
         queue.create(wrapping_text, document, NodeKind::Text);
         queue.insert(animated_panel, wrapping_text, None);
@@ -1385,9 +1382,9 @@ fn layout_length_animation_inside_fixed_boundary_has_constant_work_counters() {
                     width: Some(LengthSpec::Fill),
                     ..LayoutStyle::default()
                 }),
-                foreground: Some(SemanticColorRole::Text),
                 ..NodeStyle::default()
-            },
+            }
+            .foreground(SemanticColorRole::Text),
         );
         queue.create(fixed_text, document, NodeKind::Text);
         queue.insert(animated_panel, fixed_text, None);
@@ -1405,9 +1402,9 @@ fn layout_length_animation_inside_fixed_boundary_has_constant_work_counters() {
                     height: Some(LengthSpec::Px(20.0)),
                     ..LayoutStyle::default()
                 }),
-                foreground: Some(SemanticColorRole::Text),
                 ..NodeStyle::default()
-            },
+            }
+            .foreground(SemanticColorRole::Text),
         );
         for index in 0..sibling_count {
             let card = id(100 + index as u64 * 2);

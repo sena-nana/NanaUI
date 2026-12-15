@@ -496,7 +496,7 @@ mod tests {
             .effective_style()
             .layout;
         assert_eq!(
-            ListItem::new("行").style.control_padding_x,
+            ListItem::new("行").style.control_padding_x_step(),
             Some(nana_ui_core::ControlPadding::ListItem)
         );
         assert_eq!(bled.margin_left, Some(px(-inset)));
@@ -1019,17 +1019,17 @@ mod stack_preset_tests {
 
         let (world, bare_id) = project_one(&TextArea::new("hello").bare(true));
         let bare_style = world.node_style(bare_id).unwrap();
-        assert_eq!(bare_style.background, None);
-        assert_eq!(bare_style.border, None);
-        assert_eq!(bare_style.control_padding_x, None);
-        assert_eq!(bare_style.control_padding_y, None);
+        assert_eq!(bare_style.background_role(), None);
+        assert_eq!(bare_style.border_role(), None);
+        assert_eq!(bare_style.control_padding_x_step(), None);
+        assert_eq!(bare_style.control_padding_y_step(), None);
         assert_eq!(bare_style.layout.border_width, Some(0.0));
         assert!(bare_style.interaction.focused.is_empty());
 
         let (world, round_id) = project_one(&IconButton::new(Icon::ArrowUp, "send").round(true));
         let round_style = world.node_style(round_id).unwrap();
         assert_eq!(
-            round_style.square,
+            round_style.square_size(),
             Some(SquareSize::Control(nana_ui_core::ControlSize::Medium))
         );
         assert_eq!(round_style.layout.border_radius, Some(FULL_RADIUS));

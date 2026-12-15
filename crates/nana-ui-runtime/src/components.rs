@@ -34,51 +34,6 @@ pub use nana_text::Affinity as TextAffinity;
 static DEFAULT_LAYOUT_STYLE: LazyLock<Arc<LayoutStyle>> =
     LazyLock::new(|| Arc::new(LayoutStyle::default()));
 
-/// Clears each theme expression on `merged` whose field `over` writes as a
-/// number without an expression of its own: the number is the later word.
-fn drop_expressions_over_numbers(
-    merged: &mut nana_ui_core::LayoutStyle,
-    over: &nana_ui_core::LayoutStyle,
-) {
-    macro_rules! yield_to_numbers {
-        ($($field:ident),* $(,)?) => {$(
-            if over.$field.is_some()
-                && over.theme.$field.is_none()
-                && merged.theme.$field.is_some()
-            {
-                merged.theme.$field = None;
-            }
-        )*};
-    }
-    yield_to_numbers!(
-        gap,
-        row_gap,
-        column_gap,
-        padding,
-        padding_top,
-        padding_right,
-        padding_bottom,
-        padding_left,
-        margin,
-        margin_top,
-        margin_right,
-        margin_bottom,
-        margin_left,
-        width,
-        height,
-        min_width,
-        max_width,
-        min_height,
-        max_height,
-        flex_basis,
-        font_size,
-        font_weight,
-        line_height,
-        border_width,
-        border_radius,
-    );
-}
-
 pub(crate) fn layout_style_is_default(style: &Arc<LayoutStyle>) -> bool {
     Arc::ptr_eq(style, &DEFAULT_LAYOUT_STYLE)
 }
@@ -1633,109 +1588,28 @@ impl InteractionStyle {
 
 nana_ui_core::shared::shared_default!(InteractionStyle);
 
+fn role_from_paint_slot(slot: Option<nana_ui_core::PaintColor>) -> Option<SemanticColorRole> {
+    match slot {
+        Some(nana_ui_core::PaintColor::ThemeRole { role }) => Some(role),
+        _ => None,
+    }
+}
+
+fn token_expr(token: nana_ui_core::ThemeToken) -> Option<nana_ui_core::ThemeExpr> {
+    Some(nana_ui_core::ThemeExpr::token(token))
+}
+
 #[derive(Debug, Clone)]
 pub struct NodeStyle {
     pub layout: Arc<LayoutStyle>,
-    pub foreground: Option<SemanticColorRole>,
-    pub background: Option<SemanticColorRole>,
-    /// Border colour by theme role. The border's width is
-    /// `layout.border_width`, and like a CSS `border` it takes layout space:
-    /// it sits between the box's edge and its padding. See [`Self::border`].
-    pub border: Option<SemanticColorRole>,
-    /// Ring colour by theme role: a stroke painted outside the border box,
-    /// the CSS `outline`. Its width is `layout.paint.outline`, and it takes
-    /// no layout space, so changing it never moves anything. See
-    /// [`Self::ring`].
-    pub ring: Option<SemanticColorRole>,
-    /// Radius step, resolved against the installed [`nana_ui_core::ThemeMetrics`].
-    ///
-    /// Same shape as [`Self::background`] one field up: the component names
-    /// the design step and the theme decides the number. Writing
-    /// `layout.border_radius = Some(UI_METRICS.radius_sm)` instead spends the
-    /// token at construction time, and no theme installed afterwards can move
-    /// it — which is why the Appearance radius setting could not reach a
-    /// control. When this is set it wins over `layout.border_radius`.
-    pub radius: Option<nana_ui_core::RadiusTier>,
-    /// Per-corner radius steps — top-left, top-right, bottom-right,
-    /// bottom-left — resolved against the installed
-    /// [`nana_ui_core::ThemeMetrics`] into `layout.paint.border_radii`.
-    ///
-    /// The four-corner form of [`Self::radius`], for shapes whose corners are
-    /// not all the same step. `None` is a square corner: two blocks joined
-    /// edge to edge round their outer corners and meet flush, and any radius
-    /// at the join — even the smallest step — leaves a notch where the two
-    /// curves part. Spending `paint.border_radii` directly
-    /// fixes those numbers at construction, so an Appearance radius change
-    /// would move every uniform corner in the window and leave these behind.
-    /// When set it wins over [`Self::radius`], as `border_radii` already wins
-    /// over `border_radius` when the box is painted.
-    pub corner_radii: Option<[Option<nana_ui_core::RadiusTier>; 4]>,
-    /// Which component's corner this is, so the installed theme's
-    /// [`nana_ui_core::ShapeRecipe`] picks the radius step and its
-    /// [`nana_ui_core::ThemeMetrics`] the pixels — both at style resolution,
-    /// so a theme installed later reaches a node already on screen.
-    ///
-    /// Built-in buttons, icon buttons and tags name their role here instead
-    /// of a step in [`Self::radius`]. It answers only for corners nobody
-    /// else decided: a step in [`Self::radius`] or [`Self::corner_radii`]
-    /// wins over it, and a number a caller's style writes over a component's
-    /// drops it ([`Self::overlaid`]). Clearing [`Self::radius`] does not
-    /// clear this; set it to `None` too for a square corner.
-    pub shape: Option<nana_ui_core::ShapeRole>,
-    /// Control-size step for this node's own box, resolved against the
-    /// installed [`nana_ui_core::ThemeMetrics`]. Sibling of [`Self::radius`].
-    ///
-    /// `ControlSize::height()` resolves against the compile-time constant, so
-    /// a control that called it had already fixed its height before any theme
-    /// was installed. Naming the step here keeps the decision open.
-    pub control_height: Option<nana_ui_core::ControlHeight>,
-    /// Control-size step for this node's horizontal inset, resolved against
-    /// the installed [`nana_ui_core::ThemeMetrics`]. Sibling of
-    /// [`Self::control_height`] on the other axis, and separate from it
-    /// because a node picks the two independently. When set it writes both
-    /// `layout.padding_left` and `layout.padding_right`.
-    pub control_padding_x: Option<nana_ui_core::ControlPadding>,
-    /// Vertical counterpart of [`Self::control_padding_x`]. A multiline field
-    /// names `Field` here so the same token can inset the block axis without
-    /// also changing a single-line field's line box.
-    pub control_padding_y: Option<nana_ui_core::ControlPadding>,
-    /// Panel / card inset. Fills unset padding edges from
-    /// [`nana_ui_core::ThemeMetrics::panel_padding_x`] / `panel_padding_y`.
-    pub surface_padding: Option<nana_ui_core::SurfacePadding>,
-    /// Square min box (`min_width` and `min_height`), resolved against the
-    /// installed metrics. Icon buttons name [`nana_ui_core::SquareSize::IconButton`]
-    /// so a density setting can move them. It is the box when nothing else
-    /// says: an axis whose `width` / `height` the layout writes keeps that.
-    pub square: Option<nana_ui_core::SquareSize>,
-    /// Type step, resolved against the installed
-    /// [`nana_ui_core::TypographyTokens`] into `layout.font_size`. Sibling of
-    /// [`Self::radius`]: a node that wrote `font_size = type_scale::BODY`
-    /// spent the token at construction, and a theme that moves the scale
-    /// could not reach it. When set it wins over `layout.font_size`.
-    pub type_role: Option<nana_ui_core::TypeRole>,
-    /// Weight step, resolved into `layout.font_weight` the same way.
-    pub type_weight: Option<nana_ui_core::TextWeight>,
-    /// Gap step between children, resolved against the installed
-    /// [`nana_ui_core::SpacingTokens`] into `layout.gap`.
-    pub gap_step: Option<nana_ui_core::SpacingStep>,
-    /// Inset steps, horizontal then vertical, resolved against the installed
-    /// [`nana_ui_core::SpacingTokens`] into the four padding edges.
-    pub padding_step: Option<[nana_ui_core::SpacingStep; 2]>,
     pub interaction: nana_ui_core::shared::Shared<InteractionStyle>,
     pub text_horizontal_alignment: TextHorizontalAlignment,
     pub text_vertical_alignment: TextVerticalAlignment,
     /// 节点自绘（Issue #217）。挂上后由 painter 决定这个节点自己的外观，
     /// 子节点照常绘制；见 [`crate::Painter`]。
     pub painter: Option<crate::NodePainter>,
-    /// This node's own values for some theme colour roles, for it and its
-    /// whole subtree (Issue #104, colours only). Every role this node and its
-    /// descendants resolve -- their fills, text, borders, interaction states
-    /// and the parts a component draws (a switch's track, a badge's tone) --
-    /// reads these first; a nested scope wins role by role. `None` leaves the
-    /// installed theme's colours. See [`nana_ui_core::ColorOverrides`].
-    pub color_overrides: Option<Arc<nana_ui_core::ColorOverrides>>,
     /// Sparse typed theme patch scoping this node and its descendants
-    /// (`ThemeScope`, Issue #104).
+    /// (`ThemeScope`, Issue #104), including subtree colour overrides (`colors`).
     pub theme_patch: Option<Arc<nana_ui_core::ThemePatch>>,
 }
 
@@ -1748,7 +1622,7 @@ impl NodeStyle {
     /// edge, a placeholder colour) it writes afterwards.
     pub(crate) fn apply_field_states(&mut self, field: &nana_ui_core::FieldChrome, invalid: bool) {
         let edge = |role| Some(if invalid { field.invalid_border } else { role });
-        self.border = edge(field.border);
+        self.set_border(edge(field.border));
         self.interaction.hovered.border = edge(field.hover_border);
         self.interaction.focused.border = edge(field.focus_border);
         self.interaction.focused.background_mix = Some(field.focus_background_mix);
@@ -1772,15 +1646,15 @@ impl NodeStyle {
         invalid: bool,
     ) {
         if disabled {
-            self.background = Some(field.disabled_background);
-            self.border = Some(field.disabled_border);
+            self.set_background(Some(field.disabled_background));
+            self.set_border(Some(field.disabled_border));
             self.interaction.base.background_mix = None;
         } else if focus_within {
-            self.border = Some(field.focus_border);
+            self.set_border(Some(field.focus_border));
             self.interaction.base.background_mix = Some(field.focus_background_mix);
         }
         if invalid {
-            self.border = Some(field.invalid_border);
+            self.set_border(Some(field.invalid_border));
         }
     }
 }
@@ -1799,50 +1673,16 @@ impl PartialEq for NodeStyle {
     fn eq(&self, other: &Self) -> bool {
         let Self {
             layout,
-            foreground,
-            background,
-            border,
-            ring,
-            radius,
-            corner_radii,
-            shape,
-            control_height,
-            control_padding_x,
-            control_padding_y,
-            surface_padding,
-            square,
-            type_role,
-            type_weight,
-            gap_step,
-            padding_step,
             interaction,
             text_horizontal_alignment,
             text_vertical_alignment,
             painter,
-            color_overrides,
             theme_patch,
         } = self;
-        foreground == &other.foreground
-            && background == &other.background
-            && border == &other.border
-            && ring == &other.ring
-            && radius == &other.radius
-            && corner_radii == &other.corner_radii
-            && shape == &other.shape
-            && control_height == &other.control_height
-            && control_padding_x == &other.control_padding_x
-            && control_padding_y == &other.control_padding_y
-            && surface_padding == &other.surface_padding
-            && square == &other.square
-            && type_role == &other.type_role
-            && type_weight == &other.type_weight
-            && gap_step == &other.gap_step
-            && padding_step == &other.padding_step
-            && text_horizontal_alignment == &other.text_horizontal_alignment
+        text_horizontal_alignment == &other.text_horizontal_alignment
             && text_vertical_alignment == &other.text_vertical_alignment
             && interaction == &other.interaction
             && painter == &other.painter
-            && color_overrides == &other.color_overrides
             && theme_patch == &other.theme_patch
             && (Arc::ptr_eq(layout, &other.layout) || **layout == *other.layout)
     }
@@ -1856,14 +1696,7 @@ impl NodeStyle {
     /// check. A node that passes it resolves to its parent's computed style.
     pub(crate) fn computed_style_is_inherited(&self) -> bool {
         (layout_style_is_default(&self.layout) || !self.layout.overrides_computed_style())
-            && self.foreground.is_none()
-            && self.background.is_none()
-            && self.border.is_none()
-            && self.ring.is_none()
-            && self.type_role.is_none()
-            && self.type_weight.is_none()
             && self.interaction.is_shared_default()
-            && self.color_overrides.is_none()
             && self.theme_patch.is_none()
     }
 
@@ -1902,35 +1735,11 @@ impl NodeStyle {
     ///
     /// A step yields to a number `over` writes for what it decides: a
     /// corner radius (`layout.border_radius`, `layout.paint.border_radii`)
-    /// drops this style's [`Self::radius`], [`Self::corner_radii`] and
-    /// [`Self::shape`], a
-    /// `layout.height` its [`Self::control_height`], and a horizontal or
-    /// vertical padding its [`Self::control_padding_x`] or
-    /// [`Self::control_padding_y`]; a step resolves over the number
-    /// otherwise. A theme expression on this style's layout yields the same
-    /// way to a number `over` writes for that field without one of its own,
-    /// as a literal CSS declaration clears its expression.
+    /// drops this style's theme radius / shape expressions, a `layout.height`
+    /// drops its control height expression, and a literal CSS declaration
+    /// clears its matching theme expression.
     pub(crate) fn overlaid(self, over: &NodeStyle) -> NodeStyle {
         let layout = &over.layout;
-        let writes_radius = layout.border_radius.is_some() || layout.paint.border_radii.is_some();
-        let writes_padding_x = layout.padding.is_some()
-            || layout.padding_left.is_some()
-            || layout.padding_right.is_some();
-        let writes_padding_y = layout.padding.is_some()
-            || layout.padding_top.is_some()
-            || layout.padding_bottom.is_some();
-        let (radius, corner_radii, shape) = if writes_radius {
-            (over.radius, over.corner_radii, over.shape)
-        } else {
-            (
-                over.radius.or(self.radius),
-                over.corner_radii.or(self.corner_radii),
-                over.shape.or(self.shape),
-            )
-        };
-        fn unless<T>(written: bool, base: Option<T>) -> Option<T> {
-            base.filter(|_| !written)
-        }
         let interaction = if self.interaction.is_shared_default() {
             over.interaction.clone()
         } else if over.interaction.is_shared_default() {
@@ -1960,31 +1769,20 @@ impl NodeStyle {
                 self.layout
             } else {
                 let mut merged = self.layout.overlaid(layout);
-                drop_expressions_over_numbers(&mut merged, layout);
+                merged.theme.clear_over_numbers(layout);
+                if layout.height.is_some()
+                    && layout.theme.min_height.is_none()
+                    && merged
+                        .theme
+                        .min_height
+                        .as_ref()
+                        .and_then(|e| e.single_token())
+                        .is_some_and(|t| matches!(t, nana_ui_core::ThemeToken::Control(_)))
+                {
+                    merged.theme.min_height = None;
+                }
                 Arc::new(merged)
             },
-            foreground: over.foreground.or(self.foreground),
-            background: over.background.or(self.background),
-            border: over.border.or(self.border),
-            ring: over.ring.or(self.ring),
-            radius,
-            corner_radii,
-            shape,
-            control_height: over
-                .control_height
-                .or(unless(layout.height.is_some(), self.control_height)),
-            control_padding_x: over
-                .control_padding_x
-                .or(unless(writes_padding_x, self.control_padding_x)),
-            control_padding_y: over
-                .control_padding_y
-                .or(unless(writes_padding_y, self.control_padding_y)),
-            surface_padding: over.surface_padding.or(self.surface_padding),
-            square: over.square.or(self.square),
-            type_role: over.type_role.or(self.type_role),
-            type_weight: over.type_weight.or(self.type_weight),
-            gap_step: over.gap_step.or(self.gap_step),
-            padding_step: over.padding_step.or(self.padding_step),
             interaction,
             text_horizontal_alignment: if over.text_horizontal_alignment
                 == unset.text_horizontal_alignment
@@ -2001,35 +1799,21 @@ impl NodeStyle {
                 over.text_vertical_alignment
             },
             painter: over.painter.clone().or(self.painter),
-            color_overrides: over.color_overrides.clone().or(self.color_overrides),
-            theme_patch: over.theme_patch.clone().or(self.theme_patch),
+            theme_patch: match (&over.theme_patch, &self.theme_patch) {
+                (Some(over_patch), Some(base_patch)) => Some(Arc::new(over_patch.over(base_patch))),
+                (Some(over_patch), None) => Some(Arc::clone(over_patch)),
+                (None, base) => base.clone(),
+            },
         }
     }
 
     pub fn visible() -> Self {
         Self {
             layout: Arc::clone(&DEFAULT_LAYOUT_STYLE),
-            foreground: None,
-            background: None,
-            border: None,
-            ring: None,
-            radius: None,
-            corner_radii: None,
-            shape: None,
-            control_height: None,
-            control_padding_x: None,
-            control_padding_y: None,
-            surface_padding: None,
-            square: None,
-            type_role: None,
-            type_weight: None,
-            gap_step: None,
-            padding_step: None,
             interaction: Default::default(),
             text_horizontal_alignment: TextHorizontalAlignment::Start,
             text_vertical_alignment: TextVerticalAlignment::Top,
             painter: None,
-            color_overrides: None,
             theme_patch: None,
         }
     }
@@ -2054,6 +1838,49 @@ impl NodeStyle {
         self
     }
 
+    /// Subtree color overrides stored in `self.theme_patch`, if any.
+    pub fn theme_colors(&self) -> Option<&nana_ui_core::ColorOverrides> {
+        self.theme_patch.as_ref().and_then(|p| p.colors.as_ref())
+    }
+
+    /// Replace or clear subtree color overrides inside `self.theme_patch`.
+    pub fn set_theme_colors(&mut self, overrides: Option<nana_ui_core::ColorOverrides>) {
+        match overrides.filter(|o| !o.is_empty()) {
+            Some(colors) => {
+                let mut next = self
+                    .theme_patch
+                    .as_deref()
+                    .cloned()
+                    .unwrap_or_else(nana_ui_core::ThemePatch::new);
+                next.colors = Some(colors);
+                self.theme_patch = Some(Arc::new(next));
+            }
+            None => {
+                if let Some(prev) = &self.theme_patch
+                    && prev.colors.is_some()
+                {
+                    let mut next = (**prev).clone();
+                    next.colors = None;
+                    self.theme_patch = (!next.is_empty()).then(|| Arc::new(next));
+                }
+            }
+        }
+    }
+
+    /// Merge `overrides` on top of any existing `self.theme_patch` colors.
+    pub fn merge_theme_colors(&mut self, overrides: nana_ui_core::ColorOverrides) {
+        if overrides.is_empty() {
+            return;
+        }
+        let next = self
+            .theme_patch
+            .as_deref()
+            .cloned()
+            .unwrap_or_else(nana_ui_core::ThemePatch::new)
+            .with_colors(overrides);
+        self.theme_patch = (!next.is_empty()).then(|| Arc::new(next));
+    }
+
     /// Bind a layout field to an expression resolved against the installed theme.
     pub fn theme(
         mut self,
@@ -2066,92 +1893,628 @@ impl NodeStyle {
         self
     }
 
-    /// Name the type step instead of spending it. See [`Self::type_role`].
+    pub fn foreground_role(&self) -> Option<SemanticColorRole> {
+        role_from_paint_slot(self.layout.paint_colors.color)
+    }
+
+    pub fn set_foreground(&mut self, role: Option<SemanticColorRole>) {
+        let color = role.map(nana_ui_core::PaintColor::theme_role);
+        if self.layout.paint_colors.color != color {
+            Arc::make_mut(&mut self.layout).paint_colors.color = color;
+        }
+    }
+
+    pub fn background_role(&self) -> Option<SemanticColorRole> {
+        role_from_paint_slot(self.layout.paint_colors.background)
+    }
+
+    pub fn set_background(&mut self, role: Option<SemanticColorRole>) {
+        let color = role.map(nana_ui_core::PaintColor::theme_role);
+        if self.layout.paint_colors.background != color {
+            Arc::make_mut(&mut self.layout).paint_colors.background = color;
+        }
+    }
+
+    pub fn border_role(&self) -> Option<SemanticColorRole> {
+        role_from_paint_slot(self.layout.paint_colors.border)
+    }
+
+    pub fn set_border(&mut self, role: Option<SemanticColorRole>) {
+        let color = role.map(nana_ui_core::PaintColor::theme_role);
+        if self.layout.paint_colors.border != color {
+            Arc::make_mut(&mut self.layout).paint_colors.border = color;
+        }
+    }
+
+    pub fn ring_role(&self) -> Option<SemanticColorRole> {
+        role_from_paint_slot(self.layout.paint_colors.outline)
+    }
+
+    pub fn set_ring(&mut self, role: Option<SemanticColorRole>) {
+        let color = role.map(nana_ui_core::PaintColor::theme_role);
+        if self.layout.paint_colors.outline != color {
+            Arc::make_mut(&mut self.layout).paint_colors.outline = color;
+        }
+    }
+
+    pub fn type_role_step(&self) -> Option<nana_ui_core::TypeRole> {
+        match self
+            .layout
+            .theme
+            .font_size
+            .as_ref()
+            .and_then(nana_ui_core::ThemeExpr::single_token)
+        {
+            Some(nana_ui_core::ThemeToken::Type(role)) => Some(role),
+            _ => None,
+        }
+    }
+
+    pub fn set_type_role(&mut self, role: Option<nana_ui_core::TypeRole>) {
+        let expr = role.and_then(|r| token_expr(nana_ui_core::ThemeToken::Type(r)));
+        if self.layout.theme.font_size != expr {
+            Arc::make_mut(&mut self.layout).theme.font_size = expr;
+        }
+    }
+
+    /// Name the type step instead of spending it.
     pub fn type_role(mut self, role: nana_ui_core::TypeRole) -> Self {
-        self.type_role = Some(role);
+        self.set_type_role(Some(role));
         self
     }
 
-    /// Name the weight step. See [`Self::type_weight`].
+    pub fn type_weight_step(&self) -> Option<nana_ui_core::TextWeight> {
+        match self
+            .layout
+            .theme
+            .font_weight
+            .as_ref()
+            .and_then(nana_ui_core::ThemeExpr::single_token)
+        {
+            Some(nana_ui_core::ThemeToken::Weight(w)) => Some(w),
+            _ => None,
+        }
+    }
+
+    pub fn set_type_weight(&mut self, weight: Option<nana_ui_core::TextWeight>) {
+        let expr = weight.and_then(|w| token_expr(nana_ui_core::ThemeToken::Weight(w)));
+        if self.layout.theme.font_weight != expr {
+            Arc::make_mut(&mut self.layout).theme.font_weight = expr;
+        }
+    }
+
+    /// Name the weight step.
     pub fn type_weight(mut self, weight: nana_ui_core::TextWeight) -> Self {
-        self.type_weight = Some(weight);
+        self.set_type_weight(Some(weight));
         self
+    }
+
+    pub fn gap_step_value(&self) -> Option<nana_ui_core::SpacingStep> {
+        match self
+            .layout
+            .theme
+            .gap
+            .as_ref()
+            .and_then(nana_ui_core::ThemeExpr::single_token)
+        {
+            Some(nana_ui_core::ThemeToken::Space(step)) => Some(step),
+            _ => None,
+        }
+    }
+
+    pub fn set_gap_step(&mut self, step: Option<nana_ui_core::SpacingStep>) {
+        let expr = step.and_then(|s| token_expr(nana_ui_core::ThemeToken::Space(s)));
+        if self.layout.theme.gap != expr {
+            Arc::make_mut(&mut self.layout).theme.gap = expr;
+        }
     }
 
     /// Name the gap step between children, or the [`nana_ui_core::SpacingRole`]
-    /// that stands for it. See [`Self::gap_step`].
+    /// that stands for it.
     pub fn gap_step(mut self, step: impl Into<nana_ui_core::SpacingStep>) -> Self {
-        self.gap_step = Some(step.into());
+        self.set_gap_step(Some(step.into()));
         self
     }
 
-    /// Name the inset steps, horizontal then vertical. See
-    /// [`Self::padding_step`].
+    pub fn padding_step_value(&self) -> Option<[nana_ui_core::SpacingStep; 2]> {
+        let x = match self
+            .layout
+            .theme
+            .padding_left
+            .as_ref()
+            .and_then(nana_ui_core::ThemeExpr::single_token)
+        {
+            Some(nana_ui_core::ThemeToken::Space(step)) => step,
+            _ => return None,
+        };
+        let y = match self
+            .layout
+            .theme
+            .padding_top
+            .as_ref()
+            .and_then(nana_ui_core::ThemeExpr::single_token)
+        {
+            Some(nana_ui_core::ThemeToken::Space(step)) => step,
+            _ => return None,
+        };
+        Some([x, y])
+    }
+
+    pub fn set_padding_step(&mut self, steps: Option<[nana_ui_core::SpacingStep; 2]>) {
+        let layout = Arc::make_mut(&mut self.layout);
+        match steps {
+            Some([x, y]) => {
+                let x_expr = token_expr(nana_ui_core::ThemeToken::Space(x));
+                let y_expr = token_expr(nana_ui_core::ThemeToken::Space(y));
+                layout.padding = None;
+                layout.theme.padding = None;
+                layout.theme.padding_left = x_expr.clone();
+                layout.theme.padding_right = x_expr;
+                layout.theme.padding_top = y_expr.clone();
+                layout.theme.padding_bottom = y_expr;
+            }
+            None => {
+                layout.theme.padding_left = None;
+                layout.theme.padding_right = None;
+                layout.theme.padding_top = None;
+                layout.theme.padding_bottom = None;
+            }
+        }
+    }
+
+    /// Name the inset steps, horizontal then vertical.
     pub fn padding_step(
         mut self,
         x: nana_ui_core::SpacingStep,
         y: nana_ui_core::SpacingStep,
     ) -> Self {
-        self.padding_step = Some([x, y]);
+        self.set_padding_step(Some([x, y]));
         self
     }
 
-    /// Name the radius step instead of spending it. See [`Self::radius`].
+    pub fn radius_tier(&self) -> Option<nana_ui_core::RadiusTier> {
+        match self
+            .layout
+            .theme
+            .border_radius
+            .as_ref()
+            .and_then(nana_ui_core::ThemeExpr::single_token)
+        {
+            Some(nana_ui_core::ThemeToken::Radius(tier)) => Some(tier),
+            _ => None,
+        }
+    }
+
+    pub fn set_radius(&mut self, tier: Option<nana_ui_core::RadiusTier>) {
+        match tier {
+            Some(tier) => {
+                let expr = token_expr(nana_ui_core::ThemeToken::Radius(tier));
+                if self.layout.theme.border_radius != expr {
+                    Arc::make_mut(&mut self.layout).theme.border_radius = expr;
+                }
+            }
+            None => {
+                if self.radius_tier().is_some() {
+                    Arc::make_mut(&mut self.layout).theme.border_radius = None;
+                }
+            }
+        }
+    }
+
+    /// Name the radius step instead of spending it.
     pub fn radius(mut self, tier: nana_ui_core::RadiusTier) -> Self {
-        self.radius = Some(tier);
+        self.set_radius(Some(tier));
         self
+    }
+
+    pub fn shape_role(&self) -> Option<nana_ui_core::ShapeRole> {
+        match self
+            .layout
+            .theme
+            .border_radius
+            .as_ref()
+            .and_then(nana_ui_core::ThemeExpr::single_token)
+        {
+            Some(nana_ui_core::ThemeToken::Shape(role)) => Some(role),
+            _ => None,
+        }
+    }
+
+    pub fn set_shape(&mut self, role: Option<nana_ui_core::ShapeRole>) {
+        match role {
+            Some(role) => {
+                let expr = token_expr(nana_ui_core::ThemeToken::Shape(role));
+                if self.layout.theme.border_radius != expr {
+                    Arc::make_mut(&mut self.layout).theme.border_radius = expr;
+                }
+            }
+            None => {
+                if self.shape_role().is_some() {
+                    Arc::make_mut(&mut self.layout).theme.border_radius = None;
+                }
+            }
+        }
     }
 
     /// Name the component whose corner this is, so the installed theme's
-    /// [`nana_ui_core::ShapeRecipe`] picks the step. See [`Self::shape`].
+    /// [`nana_ui_core::ShapeRecipe`] picks the step.
     pub fn shape(mut self, role: nana_ui_core::ShapeRole) -> Self {
-        self.shape = Some(role);
+        self.set_shape(Some(role));
         self
     }
 
-    /// Drop every corner intent — [`Self::radius`], [`Self::corner_radii`]
-    /// and [`Self::shape`] — so the box is square unless its layout writes a
-    /// radius. Clearing `radius` alone leaves a component's shape role
-    /// rounding it.
+    /// Drop every corner intent — radius, corner radii and shape — so the box
+    /// is square unless its layout writes a literal radius.
     pub fn clear_corners(&mut self) {
-        self.radius = None;
-        self.corner_radii = None;
-        self.shape = None;
+        let theme = &self.layout.theme;
+        if theme.has_radius() {
+            let layout = Arc::make_mut(&mut self.layout);
+            layout.theme.border_radius = None;
+            layout.theme.border_top_left_radius = None;
+            layout.theme.border_top_right_radius = None;
+            layout.theme.border_bottom_right_radius = None;
+            layout.theme.border_bottom_left_radius = None;
+        }
     }
 
-    /// Name a radius step per corner. See [`Self::corner_radii`].
+    pub fn corner_radii_tiers(&self) -> Option<[Option<nana_ui_core::RadiusTier>; 4]> {
+        fn corner(
+            expr: Option<&nana_ui_core::ThemeExpr>,
+        ) -> Option<Option<nana_ui_core::RadiusTier>> {
+            let expr = expr?;
+            match expr.single_token() {
+                Some(nana_ui_core::ThemeToken::Radius(tier)) => Some(Some(tier)),
+                None if expr.terms.is_empty() && expr.constant == 0.0 => Some(None),
+                _ => None,
+            }
+        }
+        let t = &self.layout.theme;
+        Some([
+            corner(t.border_top_left_radius.as_ref())?,
+            corner(t.border_top_right_radius.as_ref())?,
+            corner(t.border_bottom_right_radius.as_ref())?,
+            corner(t.border_bottom_left_radius.as_ref())?,
+        ])
+    }
+
+    pub fn set_corner_radii(&mut self, tiers: Option<[Option<nana_ui_core::RadiusTier>; 4]>) {
+        let layout = Arc::make_mut(&mut self.layout);
+        match tiers {
+            Some([tl, tr, br, bl]) => {
+                let encode = |tier: Option<nana_ui_core::RadiusTier>| match tier {
+                    Some(t) => token_expr(nana_ui_core::ThemeToken::Radius(t)),
+                    None => Some(nana_ui_core::ThemeExpr::px(0.0)),
+                };
+                layout.theme.border_top_left_radius = encode(tl);
+                layout.theme.border_top_right_radius = encode(tr);
+                layout.theme.border_bottom_right_radius = encode(br);
+                layout.theme.border_bottom_left_radius = encode(bl);
+            }
+            None => {
+                layout.theme.border_top_left_radius = None;
+                layout.theme.border_top_right_radius = None;
+                layout.theme.border_bottom_right_radius = None;
+                layout.theme.border_bottom_left_radius = None;
+            }
+        }
+    }
+
+    /// Name a radius step per corner.
     pub fn corner_radii(mut self, tiers: [Option<nana_ui_core::RadiusTier>; 4]) -> Self {
-        self.corner_radii = Some(tiers);
+        self.set_corner_radii(Some(tiers));
         self
     }
 
-    /// Name the control-height step. See [`Self::control_height`].
+    pub fn control_height_step(&self) -> Option<nana_ui_core::ControlHeight> {
+        if let Some(nana_ui_core::ThemeToken::Control(size)) = self
+            .layout
+            .theme
+            .height
+            .as_ref()
+            .and_then(nana_ui_core::ThemeExpr::single_token)
+        {
+            return Some(nana_ui_core::ControlHeight::Exact(size));
+        }
+        if let Some(nana_ui_core::ThemeToken::Control(size)) = self
+            .layout
+            .theme
+            .min_height
+            .as_ref()
+            .and_then(nana_ui_core::ThemeExpr::single_token)
+        {
+            return Some(nana_ui_core::ControlHeight::Min(size));
+        }
+        None
+    }
+
+    pub fn set_control_height(&mut self, height: Option<nana_ui_core::ControlHeight>) {
+        let layout = Arc::make_mut(&mut self.layout);
+        if matches!(
+            layout
+                .theme
+                .height
+                .as_ref()
+                .and_then(nana_ui_core::ThemeExpr::single_token),
+            Some(nana_ui_core::ThemeToken::Control(_))
+        ) {
+            layout.theme.height = None;
+        }
+        if matches!(
+            layout
+                .theme
+                .min_height
+                .as_ref()
+                .and_then(nana_ui_core::ThemeExpr::single_token),
+            Some(nana_ui_core::ThemeToken::Control(_))
+        ) {
+            layout.theme.min_height = None;
+        }
+        match height {
+            Some(nana_ui_core::ControlHeight::Exact(size)) => {
+                layout.theme.height = token_expr(nana_ui_core::ThemeToken::Control(size));
+            }
+            Some(nana_ui_core::ControlHeight::Min(size)) => {
+                layout.theme.min_height = token_expr(nana_ui_core::ThemeToken::Control(size));
+            }
+            None => {}
+        }
+    }
+
+    /// Name the control-height step.
     pub fn control_height(mut self, height: nana_ui_core::ControlHeight) -> Self {
-        self.control_height = Some(height);
+        self.set_control_height(Some(height));
         self
     }
 
-    /// Name the horizontal-inset step. See [`Self::control_padding_x`].
+    pub fn control_padding_x_step(&self) -> Option<nana_ui_core::ControlPadding> {
+        match self
+            .layout
+            .theme
+            .padding_left
+            .as_ref()
+            .and_then(nana_ui_core::ThemeExpr::single_token)
+        {
+            Some(nana_ui_core::ThemeToken::ControlPadding(p)) => Some(p),
+            _ => None,
+        }
+    }
+
+    pub fn set_control_padding_x(&mut self, padding: Option<nana_ui_core::ControlPadding>) {
+        match padding {
+            Some(p) => {
+                let expr = token_expr(nana_ui_core::ThemeToken::ControlPadding(p));
+                let layout = Arc::make_mut(&mut self.layout);
+                layout.theme.padding_left = expr.clone();
+                layout.theme.padding_right = expr;
+            }
+            None => {
+                let layout = &self.layout;
+                let clear_l = matches!(
+                    layout
+                        .theme
+                        .padding_left
+                        .as_ref()
+                        .and_then(nana_ui_core::ThemeExpr::single_token),
+                    Some(nana_ui_core::ThemeToken::ControlPadding(_))
+                );
+                let clear_r = matches!(
+                    layout
+                        .theme
+                        .padding_right
+                        .as_ref()
+                        .and_then(nana_ui_core::ThemeExpr::single_token),
+                    Some(nana_ui_core::ThemeToken::ControlPadding(_))
+                );
+                if clear_l || clear_r {
+                    let layout = Arc::make_mut(&mut self.layout);
+                    if clear_l {
+                        layout.theme.padding_left = None;
+                    }
+                    if clear_r {
+                        layout.theme.padding_right = None;
+                    }
+                }
+            }
+        }
+    }
+
+    /// Name the horizontal-inset step.
     pub fn control_padding_x(mut self, padding: nana_ui_core::ControlPadding) -> Self {
-        self.control_padding_x = Some(padding);
+        self.set_control_padding_x(Some(padding));
         self
     }
 
-    /// Name the vertical-inset step. See [`Self::control_padding_y`].
+    pub fn control_padding_y_step(&self) -> Option<nana_ui_core::ControlPadding> {
+        match self
+            .layout
+            .theme
+            .padding_top
+            .as_ref()
+            .and_then(nana_ui_core::ThemeExpr::single_token)
+        {
+            Some(nana_ui_core::ThemeToken::ControlPadding(p)) => Some(p),
+            _ => None,
+        }
+    }
+
+    pub fn set_control_padding_y(&mut self, padding: Option<nana_ui_core::ControlPadding>) {
+        match padding {
+            Some(p) => {
+                let expr = token_expr(nana_ui_core::ThemeToken::ControlPadding(p));
+                let layout = Arc::make_mut(&mut self.layout);
+                layout.theme.padding_top = expr.clone();
+                layout.theme.padding_bottom = expr;
+            }
+            None => {
+                let layout = &self.layout;
+                let clear_t = matches!(
+                    layout
+                        .theme
+                        .padding_top
+                        .as_ref()
+                        .and_then(nana_ui_core::ThemeExpr::single_token),
+                    Some(nana_ui_core::ThemeToken::ControlPadding(_))
+                );
+                let clear_b = matches!(
+                    layout
+                        .theme
+                        .padding_bottom
+                        .as_ref()
+                        .and_then(nana_ui_core::ThemeExpr::single_token),
+                    Some(nana_ui_core::ThemeToken::ControlPadding(_))
+                );
+                if clear_t || clear_b {
+                    let layout = Arc::make_mut(&mut self.layout);
+                    if clear_t {
+                        layout.theme.padding_top = None;
+                    }
+                    if clear_b {
+                        layout.theme.padding_bottom = None;
+                    }
+                }
+            }
+        }
+    }
+
+    /// Name the vertical-inset step.
     pub fn control_padding_y(mut self, padding: nana_ui_core::ControlPadding) -> Self {
-        self.control_padding_y = Some(padding);
+        self.set_control_padding_y(Some(padding));
         self
     }
 
-    /// Name the panel inset. See [`Self::surface_padding`].
+    pub fn surface_padding_step(&self) -> Option<nana_ui_core::SurfacePadding> {
+        match self
+            .layout
+            .theme
+            .padding_left
+            .as_ref()
+            .and_then(nana_ui_core::ThemeExpr::single_token)
+        {
+            Some(nana_ui_core::ThemeToken::SurfacePaddingX(p)) => Some(p),
+            _ => None,
+        }
+    }
+
+    pub fn set_surface_padding(&mut self, padding: Option<nana_ui_core::SurfacePadding>) {
+        match padding {
+            Some(p) => {
+                let x = token_expr(nana_ui_core::ThemeToken::SurfacePaddingX(p));
+                let y = match p {
+                    nana_ui_core::SurfacePadding::Panel => {
+                        token_expr(nana_ui_core::ThemeToken::SurfacePaddingY(p))
+                    }
+                    nana_ui_core::SurfacePadding::PanelX => None,
+                };
+                let layout = Arc::make_mut(&mut self.layout);
+                layout.theme.padding_left = x.clone();
+                layout.theme.padding_right = x;
+                if y.is_some()
+                    || matches!(
+                        layout
+                            .theme
+                            .padding_top
+                            .as_ref()
+                            .and_then(nana_ui_core::ThemeExpr::single_token),
+                        Some(nana_ui_core::ThemeToken::SurfacePaddingY(_))
+                    )
+                {
+                    layout.theme.padding_top = y.clone();
+                    layout.theme.padding_bottom = y;
+                }
+            }
+            None => {
+                let layout = &self.layout;
+                let has_x = matches!(
+                    layout
+                        .theme
+                        .padding_left
+                        .as_ref()
+                        .and_then(nana_ui_core::ThemeExpr::single_token),
+                    Some(nana_ui_core::ThemeToken::SurfacePaddingX(_))
+                );
+                let has_y = matches!(
+                    layout
+                        .theme
+                        .padding_top
+                        .as_ref()
+                        .and_then(nana_ui_core::ThemeExpr::single_token),
+                    Some(nana_ui_core::ThemeToken::SurfacePaddingY(_))
+                );
+                if has_x || has_y {
+                    let layout = Arc::make_mut(&mut self.layout);
+                    if has_x {
+                        layout.theme.padding_left = None;
+                        layout.theme.padding_right = None;
+                    }
+                    if has_y {
+                        layout.theme.padding_top = None;
+                        layout.theme.padding_bottom = None;
+                    }
+                }
+            }
+        }
+    }
+
+    /// Name the panel inset.
     pub fn surface_padding(mut self, padding: nana_ui_core::SurfacePadding) -> Self {
-        self.surface_padding = Some(padding);
+        self.set_surface_padding(Some(padding));
         self
     }
 
-    /// Name the square min box. See [`Self::square`].
+    pub fn square_size(&self) -> Option<nana_ui_core::SquareSize> {
+        match self
+            .layout
+            .theme
+            .min_width
+            .as_ref()
+            .and_then(nana_ui_core::ThemeExpr::single_token)
+        {
+            Some(nana_ui_core::ThemeToken::Square(size)) => Some(size),
+            _ => None,
+        }
+    }
+
+    pub fn set_square(&mut self, size: Option<nana_ui_core::SquareSize>) {
+        match size {
+            Some(s) => {
+                let expr = token_expr(nana_ui_core::ThemeToken::Square(s));
+                let layout = Arc::make_mut(&mut self.layout);
+                layout.theme.min_width = expr.clone();
+                layout.theme.min_height = expr;
+            }
+            None => {
+                let clear_w = matches!(
+                    self.layout
+                        .theme
+                        .min_width
+                        .as_ref()
+                        .and_then(nana_ui_core::ThemeExpr::single_token),
+                    Some(nana_ui_core::ThemeToken::Square(_))
+                );
+                let clear_h = matches!(
+                    self.layout
+                        .theme
+                        .min_height
+                        .as_ref()
+                        .and_then(nana_ui_core::ThemeExpr::single_token),
+                    Some(nana_ui_core::ThemeToken::Square(_))
+                );
+                if clear_w || clear_h {
+                    let layout = Arc::make_mut(&mut self.layout);
+                    if clear_w {
+                        layout.theme.min_width = None;
+                    }
+                    if clear_h {
+                        layout.theme.min_height = None;
+                    }
+                }
+            }
+        }
+    }
+
+    /// Name the square min box.
     pub fn square(mut self, size: nana_ui_core::SquareSize) -> Self {
-        self.square = Some(size);
+        self.set_square(Some(size));
         self
     }
 
@@ -2171,9 +2534,98 @@ impl NodeStyle {
         self
     }
 
+    /// Set semantic foreground color role (builder).
+    pub fn foreground(mut self, role: SemanticColorRole) -> Self {
+        self.set_foreground(Some(role));
+        self
+    }
+
+    pub fn with_foreground(mut self, role: Option<SemanticColorRole>) -> Self {
+        self.set_foreground(role);
+        self
+    }
+
+    pub fn with_background(mut self, role: Option<SemanticColorRole>) -> Self {
+        self.set_background(role);
+        self
+    }
+
+    pub fn with_border_role(mut self, role: Option<SemanticColorRole>) -> Self {
+        self.set_border(role);
+        self
+    }
+
+    pub fn with_ring_role(mut self, role: Option<SemanticColorRole>) -> Self {
+        self.set_ring(role);
+        self
+    }
+
+    pub fn with_radius(mut self, tier: Option<nana_ui_core::RadiusTier>) -> Self {
+        self.set_radius(tier);
+        self
+    }
+
+    pub fn with_shape(mut self, role: Option<nana_ui_core::ShapeRole>) -> Self {
+        self.set_shape(role);
+        self
+    }
+
+    pub fn with_corner_radii(
+        mut self,
+        tiers: Option<[Option<nana_ui_core::RadiusTier>; 4]>,
+    ) -> Self {
+        self.set_corner_radii(tiers);
+        self
+    }
+
+    pub fn with_control_height(mut self, height: Option<nana_ui_core::ControlHeight>) -> Self {
+        self.set_control_height(height);
+        self
+    }
+
+    pub fn with_control_padding_x(mut self, padding: Option<nana_ui_core::ControlPadding>) -> Self {
+        self.set_control_padding_x(padding);
+        self
+    }
+
+    pub fn with_control_padding_y(mut self, padding: Option<nana_ui_core::ControlPadding>) -> Self {
+        self.set_control_padding_y(padding);
+        self
+    }
+
+    pub fn with_surface_padding(mut self, padding: Option<nana_ui_core::SurfacePadding>) -> Self {
+        self.set_surface_padding(padding);
+        self
+    }
+
+    pub fn with_square(mut self, size: Option<nana_ui_core::SquareSize>) -> Self {
+        self.set_square(size);
+        self
+    }
+
+    pub fn with_type_role(mut self, role: Option<nana_ui_core::TypeRole>) -> Self {
+        self.set_type_role(role);
+        self
+    }
+
+    pub fn with_type_weight(mut self, weight: Option<nana_ui_core::TextWeight>) -> Self {
+        self.set_type_weight(weight);
+        self
+    }
+
+    pub fn with_gap_step(mut self, step: Option<nana_ui_core::SpacingStep>) -> Self {
+        self.set_gap_step(step);
+        self
+    }
+
+    pub fn with_padding_step(mut self, steps: Option<[nana_ui_core::SpacingStep; 2]>) -> Self {
+        self.set_padding_step(steps);
+        self
+    }
+
     /// 设置语义背景色角色。
     pub fn surface(mut self, role: SemanticColorRole) -> Self {
-        self.background = Some(role);
+        self.set_background(Some(role));
         self.interaction.base.background = None;
         self.interaction.base.background_mix = None;
         self
@@ -2266,7 +2718,7 @@ impl NodeStyle {
     /// state stroke that moves nothing, change only the colour, or use
     /// [`Self::ring`].
     pub fn border(mut self, role: SemanticColorRole, width: f32) -> Self {
-        self.border = Some(role);
+        self.set_border(Some(role));
         self.interaction.base.border = None;
         self.interaction.base.border_mix = None;
         let layout = Arc::make_mut(&mut self.layout);
@@ -2280,7 +2732,7 @@ impl NodeStyle {
     /// without moving anything. A width of `0` removes it.
     pub fn ring(mut self, role: SemanticColorRole, width: f32) -> Self {
         let width = width.max(0.0);
-        self.ring = (width > 0.0).then_some(role);
+        self.set_ring((width > 0.0).then_some(role));
         Arc::make_mut(&mut self.layout).paint.outline = nana_ui_core::OutlineSpec {
             width,
             style: if width > 0.0 {
@@ -2322,10 +2774,6 @@ pub struct InheritedStyleExt {
     /// (`lang`), else its parent's, else the application's default, else the
     /// text engine's fallback. `None` when none of them names one.
     pub language: Option<nana_text::font::LanguageTag>,
-    /// The colour scope this node resolves in: its own
-    /// [`NodeStyle::color_overrides`] written over its parent's scope.
-    /// Inherited; `None` is the installed theme.
-    pub color_scope: Option<Arc<nana_ui_core::ColorOverrides>>,
     /// Effective [`nana_ui_core::ThemeScopeId`] inherited by this node and its
     /// descendants (`ThemeScopeId::ROOT` when no ancestor has a `theme_patch`).
     pub theme_scope: nana_ui_core::ThemeScopeId,

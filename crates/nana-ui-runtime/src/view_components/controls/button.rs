@@ -89,24 +89,6 @@ static BUTTON_DEFAULT_STYLE: std::sync::LazyLock<NodeStyle> = std::sync::LazyLoc
     layout.adaptation = Some(nana_ui_core::dynamic_layout::AdaptationProfile::shared_control());
     NodeStyle {
         layout: Arc::new(layout),
-        foreground: Some(nana_ui_core::SemanticColorRole::Text),
-        background: None,
-        border: None,
-        ring: None,
-        radius: None,
-        corner_radii: None,
-        shape: Some(nana_ui_core::ShapeRole::Button),
-        control_height: Some(nana_ui_core::ControlHeight::Min(
-            nana_ui_core::ControlSize::Medium,
-        )),
-        control_padding_x: Some(nana_ui_core::ControlPadding::Standard),
-        control_padding_y: None,
-        surface_padding: None,
-        square: None,
-        type_role: None,
-        type_weight: None,
-        gap_step: None,
-        padding_step: None,
         interaction: crate::InteractionStyle {
             hovered: SemanticPaint {
                 background: Some(nana_ui_core::SemanticColorRole::Hover),
@@ -129,9 +111,14 @@ static BUTTON_DEFAULT_STYLE: std::sync::LazyLock<NodeStyle> = std::sync::LazyLoc
         text_horizontal_alignment: TextHorizontalAlignment::Center,
         text_vertical_alignment: TextVerticalAlignment::Center,
         painter: None,
-        color_overrides: None,
         theme_patch: None,
     }
+    .with_foreground(Some(nana_ui_core::SemanticColorRole::Text))
+    .with_shape(Some(nana_ui_core::ShapeRole::Button))
+    .with_control_height(Some(nana_ui_core::ControlHeight::Min(
+        nana_ui_core::ControlSize::Medium,
+    )))
+    .with_control_padding_x(Some(nana_ui_core::ControlPadding::Standard))
 });
 
 impl Button {
@@ -232,9 +219,13 @@ impl Button {
     /// the layout used to wipe those defaults when they were baked into it, and
     /// a caller who hands over a complete box owns its height, inset and corners.
     pub fn layout(mut self, layout: Arc<nana_ui_core::LayoutStyle>) -> Self {
+        let paint_colors = self.style.layout.paint_colors.clone();
         self.style.layout = layout;
-        self.style.control_height = None;
-        self.style.control_padding_x = None;
+        if self.style.layout.paint_colors.is_shared_default() && !paint_colors.is_shared_default() {
+            Arc::make_mut(&mut self.style.layout).paint_colors = paint_colors;
+        }
+        self.style.set_control_height(None);
+        self.style.set_control_padding_x(None);
         self.style.clear_corners();
         self
     }
@@ -242,8 +233,9 @@ impl Button {
     pub fn size(mut self, size: nana_ui_core::ControlSize) -> Self {
         self.size = size;
         // The step, not the pixels: the installed metrics decide the height.
-        self.style.control_height = Some(nana_ui_core::ControlHeight::Min(size));
-        self.style.control_padding_x = Some(size.into());
+        self.style
+            .set_control_height(Some(nana_ui_core::ControlHeight::Min(size)));
+        self.style.set_control_padding_x(Some(size.into()));
         let layout = Arc::make_mut(&mut self.style.layout);
         layout.font_size = Some(size.text_size());
         layout.theme.control_typography(size);
@@ -487,23 +479,24 @@ impl ComponentView for Button {
             // from `BUTTON_DEFAULT_STYLE` (or set a mix override for that slot).
             let defaults = &*BUTTON_DEFAULT_STYLE;
             let variant = recipe.variant(self.kind);
-            if effective_style.foreground == defaults.foreground
+            if effective_style.layout.paint_colors.color == defaults.layout.paint_colors.color
                 && effective_style.interaction.base.foreground.is_none()
                 && effective_style.interaction.base.foreground_mix.is_none()
             {
-                effective_style.foreground = Some(variant.foreground);
+                effective_style.set_foreground(Some(variant.foreground));
             }
-            if effective_style.background == defaults.background
+            if effective_style.layout.paint_colors.background
+                == defaults.layout.paint_colors.background
                 && effective_style.interaction.base.background.is_none()
                 && effective_style.interaction.base.background_mix.is_none()
             {
-                effective_style.background = variant.background;
+                effective_style.set_background(variant.background);
             }
-            if effective_style.border == defaults.border
+            if effective_style.layout.paint_colors.border == defaults.layout.paint_colors.border
                 && effective_style.interaction.base.border.is_none()
                 && effective_style.interaction.base.border_mix.is_none()
             {
-                effective_style.border = variant.border;
+                effective_style.set_border(variant.border);
             }
             if variant.border.is_none()
                 && effective_style.interaction.disabled.border
@@ -530,7 +523,7 @@ impl ComponentView for Button {
             // keeps its fill and gains a stroke in every state. Issue #100 §4
             // asks recipes to say which states stack; this is that one.
             let border = Some(recipe.invalid_border);
-            effective_style.border = border;
+            effective_style.set_border(border);
             effective_style.interaction.hovered.border = border;
             effective_style.interaction.pressed.border = border;
             effective_style.interaction.focused.border = border;
@@ -939,8 +932,8 @@ pub struct IconButtonTooltip {
 
 impl IconButton {
     pub fn new(icon: nana_ui_core::Icon, label: impl Into<Arc<str>>) -> Self {
-        let mut style = NodeStyle {
-            foreground: Some(nana_ui_core::SemanticColorRole::Muted),
+        let style = NodeStyle {
+            layout: control_layout(),
             interaction: crate::InteractionStyle {
                 selected: SemanticPaint {
                     foreground: Some(nana_ui_core::SemanticColorRole::AccentOnSoft),
@@ -975,14 +968,14 @@ impl IconButton {
                 ..crate::InteractionStyle::default()
             }
             .into(),
-            shape: Some(nana_ui_core::ShapeRole::IconButton),
-            control_padding_x: Some(nana_ui_core::ControlPadding::Compact),
-            square: Some(nana_ui_core::SquareSize::IconButton),
             text_horizontal_alignment: TextHorizontalAlignment::Center,
             text_vertical_alignment: TextVerticalAlignment::Center,
             ..NodeStyle::default()
-        };
-        style.layout = control_layout();
+        }
+        .with_foreground(Some(nana_ui_core::SemanticColorRole::Muted))
+        .with_shape(Some(nana_ui_core::ShapeRole::IconButton))
+        .with_control_padding_x(Some(nana_ui_core::ControlPadding::Compact))
+        .with_square(Some(nana_ui_core::SquareSize::IconButton));
         Self {
             icon,
             label: label.into(),
@@ -1014,7 +1007,8 @@ impl IconButton {
     }
     pub fn size(mut self, size: nana_ui_core::ControlSize) -> Self {
         self.size = size;
-        self.style.square = Some(nana_ui_core::SquareSize::Control(size));
+        self.style
+            .set_square(Some(nana_ui_core::SquareSize::Control(size)));
         self
     }
     /// A heading tool with the theme's page-spacing target and Body glyph.
@@ -1190,7 +1184,7 @@ impl ComponentView for IconButton {
         if self.round {
             effective_style.clear_corners();
             if !self.compact {
-                effective_style.square = Some(nana_ui_core::SquareSize::Control(self.size));
+                effective_style.set_square(Some(nana_ui_core::SquareSize::Control(self.size)));
             }
             let layout = Arc::make_mut(&mut effective_style.layout);
             layout.border_radius = Some(nana_ui_core::FULL_RADIUS);
@@ -1234,18 +1228,18 @@ impl ComponentView for IconButton {
 /// The colours an [`IconButton`] of `kind` paints with, written over `style`.
 /// Skipped for a button that opted into [`IconButton::colors_from_style`].
 fn kind_colors(kind: nana_ui_core::ButtonKind, selected: bool, style: &mut NodeStyle) {
-    style.background = match kind {
+    style.set_background(match kind {
         nana_ui_core::ButtonKind::Primary => Some(nana_ui_core::SemanticColorRole::Accent),
         nana_ui_core::ButtonKind::Subtle => Some(nana_ui_core::SemanticColorRole::Subtle),
         nana_ui_core::ButtonKind::Selected => Some(nana_ui_core::SemanticColorRole::Selected),
         _ => None,
-    };
-    style.foreground = Some(match kind {
+    });
+    style.set_foreground(Some(match kind {
         nana_ui_core::ButtonKind::Primary => nana_ui_core::SemanticColorRole::AccentText,
         nana_ui_core::ButtonKind::Warning => nana_ui_core::SemanticColorRole::Warning,
         nana_ui_core::ButtonKind::Danger => nana_ui_core::SemanticColorRole::Danger,
         _ => nana_ui_core::SemanticColorRole::Muted,
-    });
+    }));
     style.interaction.hovered.background = Some(match kind {
         nana_ui_core::ButtonKind::Primary => nana_ui_core::SemanticColorRole::AccentStrong,
         nana_ui_core::ButtonKind::Subtle
@@ -1271,8 +1265,8 @@ fn kind_colors(kind: nana_ui_core::ButtonKind, selected: bool, style: &mut NodeS
     style.interaction.selected_pressed.background =
         Some(nana_ui_core::SemanticColorRole::AccentSoftPressed);
     if selected {
-        style.background = Some(nana_ui_core::SemanticColorRole::AccentSoft);
-        style.foreground = Some(nana_ui_core::SemanticColorRole::AccentOnSoft);
+        style.set_background(Some(nana_ui_core::SemanticColorRole::AccentSoft));
+        style.set_foreground(Some(nana_ui_core::SemanticColorRole::AccentOnSoft));
     }
 }
 
@@ -1296,9 +1290,9 @@ impl IconGlyph {
             themed_size: Some(nana_ui_core::ThemeToken::Type(nana_ui_core::TypeRole::Meta).into()),
             decorative: false,
             style: NodeStyle {
-                foreground: Some(nana_ui_core::SemanticColorRole::Muted),
                 ..NodeStyle::default()
-            },
+            }
+            .with_foreground(Some(nana_ui_core::SemanticColorRole::Muted)),
         }
     }
 
@@ -1331,7 +1325,7 @@ impl IconGlyph {
     }
 
     pub fn role(mut self, role: nana_ui_core::SemanticColorRole) -> Self {
-        self.style.foreground = Some(role);
+        self.style.set_foreground(Some(role));
         self
     }
 

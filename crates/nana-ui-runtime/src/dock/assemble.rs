@@ -2149,7 +2149,7 @@ mod tests {
                 .contains(&content)
         );
         let style = context.world().node_style(dock.stable_id()).unwrap();
-        assert_eq!(style.background, Some(SemanticColorRole::Surface));
+        assert_eq!(style.background_role(), Some(SemanticColorRole::Surface));
         assert_eq!(style.layout.height, Some(LengthSpec::Fill));
         assert_eq!(style.layout.overflow_y, OverflowSpec::Hidden);
         assert_eq!(
@@ -2181,7 +2181,7 @@ mod tests {
         context.assemble_dock(dock).unwrap();
         let overlay = visible_overlay(&context, dock.stable_id()).expect("overlay");
         let style = context.world().node_style(overlay).unwrap();
-        assert_eq!(style.background, Some(SemanticColorRole::AccentSoft));
+        assert_eq!(style.background_role(), Some(SemanticColorRole::AccentSoft));
         assert_eq!(style.layout.width, Some(LengthSpec::Percent(50.0)));
         assert_eq!(style.layout.position, PositionSpec::Absolute);
         assert_eq!(
@@ -2245,7 +2245,7 @@ mod tests {
         );
         let mark = find_tag(&context, dock.stable_id(), "dock-handle-mark")[0];
         assert_eq!(
-            context.world().node_style(mark).unwrap().background,
+            context.world().node_style(mark).unwrap().background_role(),
             Some(SemanticColorRole::BorderStrong)
         );
     }
@@ -2258,9 +2258,9 @@ mod tests {
             .create_component(document(), DockPanel::new().padding(8.0).content(child))
             .unwrap();
         let style = context.world().node_style(panel.stable_id()).unwrap();
-        assert_eq!(style.background, Some(SemanticColorRole::Surface));
-        assert_eq!(style.foreground, Some(SemanticColorRole::Text));
-        assert_eq!(style.border, Some(SemanticColorRole::BorderSoft));
+        assert_eq!(style.background_role(), Some(SemanticColorRole::Surface));
+        assert_eq!(style.foreground_role(), Some(SemanticColorRole::Text));
+        assert_eq!(style.border_role(), Some(SemanticColorRole::BorderSoft));
         assert_eq!(style.layout.border_width, Some(nana_ui_core::HAIRLINE));
         assert_eq!(style.layout.border_radius, Some(0.0));
         assert_eq!(style.layout.width, Some(LengthSpec::Fill));
@@ -3506,7 +3506,7 @@ mod tests {
         context.assemble_dock(dock).unwrap();
 
         let root_style = context.world().node_style(dock.stable_id()).unwrap();
-        assert_eq!(root_style.background, None);
+        assert_eq!(root_style.background_role(), None);
 
         let chrome = context
             .assembled_slot::<DockChrome>(dock.stable_id())
@@ -3516,14 +3516,20 @@ mod tests {
             panic!("expected split chrome");
         };
         let primary_style = context.world().node_style(first.frame()).unwrap();
-        assert_eq!(primary_style.background, None);
-        assert_eq!(primary_style.border, None);
+        assert_eq!(primary_style.background_role(), None);
+        assert_eq!(primary_style.border_role(), None);
 
         let card_style = context.world().node_style(second.frame()).unwrap();
-        assert_eq!(card_style.background, Some(SemanticColorRole::Raised));
-        assert_eq!(card_style.border, Some(SemanticColorRole::BorderSoft));
+        assert_eq!(
+            card_style.background_role(),
+            Some(SemanticColorRole::Raised)
+        );
+        assert_eq!(
+            card_style.border_role(),
+            Some(SemanticColorRole::BorderSoft)
+        );
         assert_eq!(card_style.layout.border_width, Some(nana_ui_core::HAIRLINE));
-        assert_eq!(card_style.radius, Some(nana_ui_core::RadiusTier::Lg));
+        assert_eq!(card_style.radius_tier(), Some(nana_ui_core::RadiusTier::Lg));
         assert_eq!(
             card_style.layout.paint.elevation,
             Some(nana_ui_core::ElevationRole::Surface)

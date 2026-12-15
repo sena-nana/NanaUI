@@ -528,8 +528,8 @@ impl RangeSpanField {
                 layout.width = Some(LengthSpec::Fill);
             }
         }
-        if !vertical && style.control_height.is_none() && style.layout.height.is_none() {
-            style.control_height = Some(ControlHeight::Min(self.size));
+        if !vertical && style.control_height_step().is_none() && style.layout.height.is_none() {
+            style.set_control_height(Some(ControlHeight::Min(self.size)));
         }
         style.painter = Some(NodePainter::new(TrackPainter {
             vertical,

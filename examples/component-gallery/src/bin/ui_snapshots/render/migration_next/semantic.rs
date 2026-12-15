@@ -115,30 +115,52 @@ fn describe_primitive(primitive: &nana_ui_scene::ScenePrimitive) -> String {
         ),
         ScenePrimitiveKind::Text {
             color: text_color,
-            size,
-            weight,
-            line_height,
-            letter_spacing,
-            italic,
-            underline,
-            line_through,
             spans,
-            text_shadow,
+            layout,
+            fallback,
+            rich,
             ..
-        } => format!(
-            "text {head} color={} size={} weight={} line_height={} tracking={} italic={} \
-             underline={} line_through={} spans={} shadow={}",
-            color(*text_color),
-            number(*size),
-            weight.map_or_else(|| "inherit".to_owned(), |value| value.to_string()),
-            line_height.map_or_else(|| "normal".to_owned(), |value| format!("{value:?}")),
-            number(*letter_spacing),
-            italic,
-            underline,
-            line_through,
-            spans.len(),
-            text_shadow.is_some(),
-        ),
+        } => {
+            let rich_summary = rich.as_deref().map_or_else(
+                || "underline=false line_through=false shadow=false".to_owned(),
+                |rich| {
+                    format!(
+                        "underline={} line_through={} shadow={}",
+                        rich.base.underline.is_some(),
+                        rich.base.line_through.is_some(),
+                        !rich.base.shadows.is_empty(),
+                    )
+                },
+            );
+            if let Some(fb) = fallback {
+                format!(
+                    "text {head} color={} size={} weight={} line_height={} tracking={} italic={} \
+                     {rich_summary} spans={}",
+                    color(*text_color),
+                    number(fb.size),
+                    fb.weight
+                        .map_or_else(|| "inherit".to_owned(), |value| value.to_string()),
+                    fb.line_height
+                        .map_or_else(|| "normal".to_owned(), |value| format!("{value:?}")),
+                    number(fb.letter_spacing),
+                    fb.italic,
+                    spans.len(),
+                )
+            } else if let Some(retained) = layout {
+                format!(
+                    "text {head} color={} retained_lines={} {rich_summary} spans={}",
+                    color(*text_color),
+                    retained.layout.lines.len(),
+                    spans.len(),
+                )
+            } else {
+                format!(
+                    "text {head} color={} {rich_summary} spans={}",
+                    color(*text_color),
+                    spans.len(),
+                )
+            }
+        }
         ScenePrimitiveKind::Icon {
             icon,
             color: icon_color,

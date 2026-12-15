@@ -142,8 +142,6 @@ pub(crate) fn reads_offered_block_extent(style: &nana_ui_core::LayoutStyle) -> b
                 || grid.columns.is_some()
                 || grid.rows_subgrid
                 || grid.columns_subgrid
-                || grid.rows_unsupported.is_some()
-                || grid.columns_unsupported.is_some()
                 || grid.rows_repeat.is_some()
                 || grid.columns_repeat.is_some()
                 || grid

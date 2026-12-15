@@ -2612,7 +2612,7 @@ fn a_composite_in_a_slot_assembles_before_the_composite_that_takes_it() {
     assert_eq!(
         cx.world()
             .node_style(page.stable_id())
-            .and_then(|style| style.radius),
+            .and_then(|style| style.radius_tier()),
         Some(RadiusTier::Lg)
     );
 }
@@ -4405,7 +4405,7 @@ fn a_stack_takes_mixes_and_a_full_radius_from_its_builder() {
     assert_eq!(style.interaction.base.background_mix, Some(wash));
     assert_eq!(style.interaction.base.border_mix, Some(rim));
     assert_eq!(style.layout.border_width, Some(1.0));
-    assert_eq!(style.radius, Some(RadiusTier::Full));
+    assert_eq!(style.radius_tier(), Some(RadiusTier::Full));
     assert_eq!(
         RadiusTier::Full.resolve(nana_ui_core::UI_METRICS),
         nana_ui_core::FULL_RADIUS
@@ -7039,7 +7039,7 @@ fn a_footer_bar_and_an_expansion_body_keep_their_lines() {
         Some(nana_ui_core::HAIRLINE)
     );
     assert_eq!(
-        style.border,
+        style.border_role(),
         Some(nana_ui_core::SemanticColorRole::BorderSoft)
     );
     assert!((one.y - (bar_box.y + nana_ui_core::space::XL + nana_ui_core::HAIRLINE)).abs() < 0.5);
@@ -7162,7 +7162,7 @@ fn a_settings_rows_error_shows_on_its_notice_line() {
     );
     assert_eq!(cx.world().text(text), Some("Another app uses this port"));
     assert_eq!(
-        cx.world().node_style(text).unwrap().foreground,
+        cx.world().node_style(text).unwrap().foreground_role(),
         Some(nana_ui_core::SemanticColorRole::Danger)
     );
     assert!(!hidden(&cx, hint), "the hint stays");
@@ -7428,7 +7428,7 @@ fn focused_list_item_moves_muted_descendants_to_focus_text_unless_plated() {
             let note = entity_ref::<Text>();
             let seal = entity_ref::<Text>();
             let mut plate = Stack::row(0.0).node_style();
-            plate.background = Some(SemanticColorRole::Subtle);
+            plate.set_background(Some(SemanticColorRole::Subtle));
             let view = list_item("双机直播").children((
                 widget(Text::new("说明").color(SemanticColorRole::Muted)).entity_ref(note),
                 widget(Stack::row(0.0).style(plate))
@@ -8788,7 +8788,7 @@ mod issue420_boxless_fragments {
         cx.layout_document(document, LayoutViewport::new(400.0, 300.0))
             .unwrap();
         assert_eq!(
-            cx.world().node_style(card_id).unwrap().border,
+            cx.world().node_style(card_id).unwrap().border_role(),
             Some(SemanticColorRole::Accent)
         );
         assert_eq!(cx.world().canonical_layout_box(card_id).unwrap(), before);

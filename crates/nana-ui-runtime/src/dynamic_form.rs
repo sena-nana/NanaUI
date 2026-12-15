@@ -1420,7 +1420,7 @@ fn mount_band(
         let mut bar = Stack::bar(nana_ui_core::space::SM);
         {
             let style = bar.style_mut();
-            style.foreground = Some(SemanticColorRole::Text);
+            style.set_foreground(Some(SemanticColorRole::Text));
             let layout = Arc::make_mut(&mut style.layout);
             layout.width = Some(LengthSpec::Fill);
             layout.flex_grow = Some(1.0);
@@ -1434,7 +1434,7 @@ fn mount_band(
             )?;
             if let Some(summary) = text.summary {
                 let mut note = Text::new(summary.to_string());
-                note.style.foreground = Some(SemanticColorRole::Muted);
+                note.style.set_foreground(Some(SemanticColorRole::Muted));
                 Arc::make_mut(&mut note.style.layout).hidden = state.expanded;
                 band.child("note", note)?;
             }
@@ -1454,7 +1454,7 @@ fn mount_band(
         let details = section.with_child("details", under, |details| {
             if let Some(description) = text.description {
                 let mut about = Text::new(description.to_string());
-                about.style.foreground = Some(SemanticColorRole::Muted);
+                about.style.set_foreground(Some(SemanticColorRole::Muted));
                 Arc::make_mut(&mut about.style.layout).hidden = !state.described;
                 details.child("description", about)?;
             }
@@ -1852,7 +1852,9 @@ fn mount_settings_control<C: ComponentView>(
         // its help button, and never shorter than a small control.
         described.label_column = Some(retained.look.label_column);
         described.hint_placement = Some(HintPlacement::Help);
-        described.style.control_height = Some(ControlHeight::Min(ControlSize::Small));
+        described
+            .style
+            .set_control_height(Some(ControlHeight::Min(ControlSize::Small)));
     } else {
         // A settings row keeps its hint's line, with a hint or without.
         described.hint = Some(text.hint.clone().unwrap_or_default());

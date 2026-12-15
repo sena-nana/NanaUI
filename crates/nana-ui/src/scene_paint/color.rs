@@ -168,6 +168,124 @@ pub(super) fn orthographic_scaled(width: u32, height: u32, scale: f32) -> [f32; 
     matrix
 }
 
+/// Converts linear scRGB `[r, g, b]` to OKLab `[L, a, b]`.
+#[allow(clippy::excessive_precision)]
+pub(super) fn linear_to_oklab([r, g, b]: [f32; 3]) -> [f32; 3] {
+    let l = (0.412_221_47 * r + 0.536_332_55 * g + 0.051_445_995 * b).cbrt();
+    let m = (0.211_903_5 * r + 0.680_699_5 * g + 0.107_396_96 * b).cbrt();
+    let s = (0.088_302_46 * r + 0.281_718_85 * g + 0.629_978_7 * b).cbrt();
+    [
+        0.210_454_26 * l + 0.793_617_8 * m - 0.004_072_047 * s,
+        1.977_998_5 * l - 2.428_592_2 * m + 0.450_593_7 * s,
+        0.025_904_037 * l + 0.782_771_77 * m - 0.808_675_77 * s,
+    ]
+}
+
+/// Premultiplies `[r, g, b, a]` with finite, clamped alpha.
+pub(super) fn premultiply_rgba([r, g, b, a]: [f32; 4]) -> [f32; 4] {
+    let alpha = normalized_alpha(a);
+    [r * alpha, g * alpha, b * alpha, alpha]
+}
+
+/// Recovers straight `[r, g, b, a]` from premultiplied channels.
+pub(super) fn unpremultiply_rgba([r, g, b, a]: [f32; 4]) -> [f32; 4] {
+    if a <= 0.0 {
+        [0.0; 4]
+    } else {
+        [r / a, g / a, b / a, a]
+    }
+}
+
+/// Premultiplied colour of sorted stops at `t` using caller-supplied position and straight colour accessors.
+pub(super) fn sample_premultiplied_stops_by<T>(
+    stops: &[T],
+    t: f32,
+    pos: impl Fn(&T) -> f32,
+    color: impl Fn(&T) -> [f32; 4],
+) -> [f32; 4] {
+    if stops.is_empty() {
+        return [0.0; 4];
+    }
+    let Some(next) = stops.iter().position(|stop| pos(stop) >= t) else {
+        return premultiply_rgba(color(&stops[stops.len() - 1]));
+    };
+    if next == 0 {
+        return premultiply_rgba(color(&stops[0]));
+    }
+    let o0 = pos(&stops[next - 1]);
+    let o1 = pos(&stops[next]);
+    let k = if o1 > o0 {
+        ((t - o0) / (o1 - o0)).clamp(0.0, 1.0)
+    } else {
+        1.0
+    };
+    let p0 = premultiply_rgba(color(&stops[next - 1]));
+    let p1 = premultiply_rgba(color(&stops[next]));
+    std::array::from_fn(|i| p0[i] + (p1[i] - p0[i]) * k)
+}
+
+/// Premultiplied colour of sorted `(offset, straight_color)` stops at `t`.
+pub(super) fn sample_premultiplied_stops(stops: &[(f32, [f32; 4])], t: f32) -> [f32; 4] {
+    sample_premultiplied_stops_by(stops, t, |s| s.0, |s| s.1)
+}
+
+/// Whether every stop is a plain sRGB colour. CSS interpolates those in
+/// sRGB; a stop in a colour space of its own keeps the whole gradient in
+/// linear scRGB, which also preserves extended values.
+pub(super) fn stops_interpolate_in_srgb(stops: &[nana_ui_core::GradientStop]) -> bool {
+    stops
+        .iter()
+        .all(|stop| matches!(stop.color, nana_ui_core::PaintColor::Srgb { .. }))
+}
+
+/// Packs up to 8 CSS gradient stops into premultiplied `(count, colors, positions)`.
+pub(super) fn pack_css_stop_arrays(
+    stops: &[nana_ui_core::GradientStop],
+    srgb: bool,
+) -> (u32, [[f32; 4]; 8], [f32; 8]) {
+    let count = stops.len().min(8) as u32;
+    let mut colors = [[0.0; 4]; 8];
+    let mut positions = [0.0; 8];
+    for (index, stop) in stops.iter().take(8).enumerate() {
+        let straight = if srgb {
+            stop.color.to_srgb()
+        } else {
+            pack_paint_color(stop.color)
+        };
+        colors[index] = premultiply_rgba(straight);
+        positions[index] = stop.position;
+    }
+    (count, colors, positions)
+}
+
+/// Evaluates sorted CSS gradient stops at `t` into premultiplied linear scRGB.
+pub(super) fn sample_css_gradient_stops(t: f32, stops: &[nana_ui_core::GradientStop]) -> [f32; 4] {
+    if stops.is_empty() {
+        return [0.0; 4];
+    }
+    let srgb = stops_interpolate_in_srgb(stops);
+    let sampled = sample_premultiplied_stops_by(
+        stops,
+        t,
+        |stop| stop.position,
+        |stop| {
+            if srgb {
+                stop.color.to_srgb()
+            } else {
+                pack_paint_color(stop.color)
+            }
+        },
+    );
+    if !srgb {
+        return sampled;
+    }
+    if sampled[3] <= 0.0 {
+        return [0.0; 4];
+    }
+    let [r, g, b, a] = pack_linear(unpremultiply_rgba(sampled));
+    [r * a, g * a, b * a, a]
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

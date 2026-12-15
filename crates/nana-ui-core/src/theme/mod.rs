@@ -27,12 +27,14 @@ macro_rules! recipe_part {
         $(#[$meta:meta])*
         pub struct $name:ident, draft $draft:ident {
             $( parts { $( $(#[$pmeta:meta])* pub $part:ident : $pty:ident => $pdraft:ident, )* } )?
+            $( optional { $( $(#[$ometa:meta])* pub $ofield:ident : $oinner:ty, )* } )?
             $( $(#[$fmeta:meta])* pub $field:ident : $ty:ty, )*
         }
     ) => {
         $(#[$meta])*
         pub struct $name {
             $($( $(#[$pmeta])* pub $part: $pty, )*)?
+            $($( $(#[$ometa])* pub $ofield: Option<$oinner>, )*)?
             $( $(#[$fmeta])* pub $field: $ty, )*
         }
 
@@ -45,6 +47,10 @@ macro_rules! recipe_part {
             $($(
                 #[serde(default, skip_serializing_if = "crate::theme::recipe::states_nothing")]
                 pub $part: $pdraft,
+            )*)?
+            $($(
+                #[serde(default, skip_serializing_if = "Option::is_none")]
+                pub $ofield: Option<$oinner>,
             )*)?
             $(
                 #[serde(
@@ -60,6 +66,7 @@ macro_rules! recipe_part {
             /// A draft stating nothing.
             pub const EMPTY: Self = Self {
                 $($( $part: $pdraft::EMPTY, )*)?
+                $($( $ofield: None, )*)?
                 $( $field: None, )*
             };
 
@@ -67,13 +74,17 @@ macro_rules! recipe_part {
             pub const fn all(recipe: $name) -> Self {
                 Self {
                     $($( $part: $pdraft::all(recipe.$part), )*)?
+                    $($( $ofield: recipe.$ofield, )*)?
                     $( $field: Some(recipe.$field), )*
                 }
             }
 
             /// Whether no field is stated.
             pub fn is_empty(&self) -> bool {
-                true $($( && self.$part.is_empty() )*)? $( && self.$field.is_none() )*
+                true
+                    $($( && self.$part.is_empty() )*)?
+                    $($( && self.$ofield.is_none() )*)?
+                    $( && self.$field.is_none() )*
             }
 
             /// `self` over `outer`: a field `self` states wins, the rest are
@@ -82,6 +93,7 @@ macro_rules! recipe_part {
             pub fn over(&self, outer: &Self) -> Self {
                 Self {
                     $($( $part: self.$part.over(&outer.$part), )*)?
+                    $($( $ofield: self.$ofield.or(outer.$ofield), )*)?
                     $( $field: self.$field.or(outer.$field), )*
                 }
             }
@@ -89,6 +101,7 @@ macro_rules! recipe_part {
             /// Write the stated fields onto a complete value.
             pub fn apply(&self, recipe: &mut $name) {
                 $($( self.$part.apply(&mut recipe.$part); )*)?
+                $($( if let Some(value) = self.$ofield { recipe.$ofield = Some(value); } )*)?
                 $( if let Some(value) = self.$field { recipe.$field = value; } )*
             }
 
@@ -101,6 +114,7 @@ macro_rules! recipe_part {
                             .complete()
                             .map_err(|field| format!(concat!(stringify!($part), ".{}"), field))?,
                     )*)?
+                    $($( $ofield: self.$ofield, )*)?
                     $(
                         $field: self.$field.ok_or_else(|| stringify!($field).to_string())?,
                     )*
@@ -115,6 +129,7 @@ macro_rules! recipe_part {
                         stated.push(format!(concat!(stringify!($part), ".{}"), field));
                     }
                 )*)?
+                $($( if self.$ofield.is_some() { stated.push(stringify!($ofield).to_string()); } )*)?
                 $( if self.$field.is_some() { stated.push(stringify!($field).to_string()); } )*
                 stated
             }
@@ -123,6 +138,66 @@ macro_rules! recipe_part {
         impl From<$name> for $draft {
             fn from(recipe: $name) -> Self {
                 Self::all(recipe)
+            }
+        }
+    };
+}
+
+/// Declares a sparse patch struct over a token bundle (`ThemeMetrics`,
+/// `SpacingTokens`, `OpacityTokens`, etc.) with `from_tokens`, `is_empty`,
+/// `apply`, `over`, and `affected_mask`.
+macro_rules! token_patch {
+    (
+        $(#[$meta:meta])*
+        pub struct $patch:ident for $target:ident {
+            $( pub $field:ident : $ty:ty => $($mask:ident)|+, )*
+        }
+    ) => {
+        $(#[$meta])*
+        #[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+        #[serde(deny_unknown_fields)]
+        pub struct $patch {
+            $(
+                #[serde(default, skip_serializing_if = "Option::is_none")]
+                pub $field: Option<$ty>,
+            )*
+        }
+
+        impl $patch {
+            pub fn from_tokens(target: $target) -> Self {
+                Self {
+                    $( $field: Some(target.$field), )*
+                }
+            }
+
+            pub fn is_empty(&self) -> bool {
+                *self == Self::default()
+            }
+
+            pub fn apply(&self, mut target: $target) -> $target {
+                $(
+                    if let Some(v) = self.$field {
+                        target.$field = v;
+                    }
+                )*
+                target
+            }
+
+            #[must_use]
+            pub fn over(&self, outer: &Self) -> Self {
+                Self {
+                    $( $field: self.$field.or(outer.$field), )*
+                }
+            }
+
+            pub fn affected_mask(&self) -> crate::theme::dependency::ThemeDependencyMask {
+                let mut mask = crate::theme::dependency::ThemeDependencyMask::NONE;
+                $(
+                    if self.$field.is_some() {
+                        $( mask = mask.union(crate::theme::dependency::ThemeDependencyMask::$mask); )+
+                    }
+                )*
+                mask
             }
         }
     };
@@ -801,7 +876,7 @@ impl From<crate::ControlSize> for ControlPadding {
 /// Not a [`ControlPadding`]: a card is not a large button, and the theme
 /// carries a dedicated `panel_padding_*` pair. `Panel` writes both axes;
 /// `PanelX` is the tab-strip case that only insets horizontally.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum SurfacePadding {
     /// Cards, settings groups, form surfaces.
     Panel,
@@ -828,7 +903,7 @@ impl SurfacePadding {
 /// [`crate::ControlSize`] on them is a different step — a Small icon button is
 /// not "the icon-button metric", it is the compact control height on both
 /// axes.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum SquareSize {
     IconButton,
     Control(crate::ControlSize),

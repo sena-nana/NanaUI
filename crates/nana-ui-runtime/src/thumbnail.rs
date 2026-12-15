@@ -280,17 +280,17 @@ impl Thumbnail {
 
     fn effective_style(&self, _world: &UiWorld) -> NodeStyle {
         let mut style = self.style.clone();
-        style.background = match self.state {
+        style.set_background(match self.state {
             ThumbnailState::Ready => None,
             _ => Some(SemanticColorRole::Subtle),
-        };
-        style.border = None;
-        style.foreground = Some(SemanticColorRole::Muted);
+        });
+        style.set_border(None);
+        style.set_foreground(Some(SemanticColorRole::Muted));
         let unset_width = style.layout.width.is_none();
         let unset_height = style.layout.height.is_none();
         // A host that names a tier or a length keeps it; only an unrounded
         // thumbnail takes the compact default.
-        let unset_radius = style.layout.border_radius.is_none() && style.radius.is_none();
+        let unset_radius = style.layout.border_radius.is_none() && style.radius_tier().is_none();
         let aspect = sanitize_aspect(self.aspect);
         {
             let layout = Arc::make_mut(&mut style.layout);
@@ -307,13 +307,13 @@ impl Thumbnail {
             }
         }
         if unset_radius {
-            style.radius = Some(RadiusTier::Xs);
+            style.set_radius(Some(RadiusTier::Xs));
         }
         if unset_height {
-            style.control_height = Some(ControlHeight::Exact(self.size));
+            style.set_control_height(Some(ControlHeight::Exact(self.size)));
         }
         if unset_width && aspect == DEFAULT_ASPECT {
-            style.square = Some(SquareSize::Control(self.size));
+            style.set_square(Some(SquareSize::Control(self.size)));
         }
         style
     }
@@ -793,16 +793,22 @@ mod tests {
     #[test]
     fn host_radius_tier_is_kept() {
         let (world, id) = mount(Thumbnail::empty());
-        assert_eq!(world.node_style(id).unwrap().radius, Some(RadiusTier::Xs));
+        assert_eq!(
+            world.node_style(id).unwrap().radius_tier(),
+            Some(RadiusTier::Xs)
+        );
         let mut style = NodeStyle::default();
-        style.radius = Some(RadiusTier::Md);
+        style.set_radius(Some(RadiusTier::Md));
         let (world, id) = mount(Thumbnail::new("stage.thumb").style(style));
-        assert_eq!(world.node_style(id).unwrap().radius, Some(RadiusTier::Md));
+        assert_eq!(
+            world.node_style(id).unwrap().radius_tier(),
+            Some(RadiusTier::Md)
+        );
         let mut style = NodeStyle::default();
         Arc::make_mut(&mut style.layout).border_radius = Some(6.0);
         let (world, id) = mount(Thumbnail::empty().style(style));
         let node = world.node_style(id).unwrap();
-        assert_eq!(node.radius, None);
+        assert_eq!(node.radius_tier(), None);
         assert_eq!(node.layout.border_radius, Some(6.0));
     }
 

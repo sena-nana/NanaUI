@@ -1106,7 +1106,7 @@ impl UiWorld {
             editor_options,
             ..
         } = visual;
-        let style_model = self.node_style_model_with(id, style.color_scope.as_deref());
+        let style_model = self.node_style_model(id);
         let bounds = self.component_layout_box(id)?;
         let mut source = NodeStyle::clone(&self.nodes.get(id)?.style);
         source.layout = Arc::clone(&self.record(id).resolved_layout);
@@ -1774,6 +1774,7 @@ impl UiWorld {
                 color: Some(if presentation.placeholder {
                     text_input_placeholder_color(
                         &source.layout,
+                        style_model,
                         style_model
                             .color(input_recipe.field.placeholder)
                             .as_rgba_array(),

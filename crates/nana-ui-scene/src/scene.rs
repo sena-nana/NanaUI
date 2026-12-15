@@ -12,7 +12,9 @@ mod visibility;
 pub use composition::FramePlan;
 use visibility::VisibilityIndex;
 mod custom_paint;
-pub use custom_paint::{PathMesh, PathVertex};
+pub use custom_paint::{
+    DashPattern, PathMesh, PathVertex, dash_phase_at, normalize_dash_pattern, walk_dashed_segment,
+};
 mod order;
 mod placement;
 use placement::{offset_rect, record_on_page};
@@ -33,7 +35,7 @@ use nana_ui_runtime::scene_contract::{
 };
 use nana_ui_runtime::{
     CustomRenderNode, LayoutBox, NodeKind, NodeMap, NodeSet, StableNodeId, TextHorizontalAlignment,
-    TextShaping, TextVerticalAlignment,
+    TextVerticalAlignment,
 };
 
 use crate::{FramePlanError, RenderOperation};
@@ -78,8 +80,8 @@ pub use delta::{SceneDelta, SceneDeltaStats};
 pub use geometry::{AffineTransform, ClipRegion, ClipShape, SceneRect};
 pub use groups::{EdgeFadeMask, FilterGroup, InsetShadowOverlay, OpacityGroup};
 pub use kinds::{
-    LayerMask, LayerMaskMode, NodeMask, QuadSurfacePaint, SceneHostTexture, ScenePrimitive,
-    ScenePrimitiveKind, StrokeCap, StrokePattern,
+    FallbackTextSpec, LayerMask, LayerMaskMode, NodeMask, QuadSurfacePaint, SceneHostTexture,
+    ScenePrimitive, ScenePrimitiveKind, StrokeCap, StrokePattern, retained_text_layout_matches_box,
 };
 pub use slots::PrimitiveId;
 #[allow(unused_imports)]

@@ -49,7 +49,7 @@ impl UiWorld {
         style: &mut Arc<ComputedStyle>,
         inherited_color: Option<[f32; 4]>,
     ) -> Option<[f32; 4]> {
-        let model = self.node_style_model_with(id, style.color_scope.as_deref());
+        let model = self.node_style_model(id);
         let (foreground, color, background, border_color) =
             self.palette_paint_colors(id, inherited_color, model);
         let ring_color = self.palette_ring_color(id, model);
@@ -174,7 +174,7 @@ impl UiWorld {
         }
         // The colours this node paints in: the active scope theme under its
         // colour scope.
-        let model = self.node_style_model_with(id, style.color_scope.as_deref());
+        let model = self.node_style_model(id);
         if !self.inline_presentation_visible_memo(id, memo) {
             let style = Arc::make_mut(&mut style);
             style.visible = false;

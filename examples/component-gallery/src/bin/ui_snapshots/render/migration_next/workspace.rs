@@ -168,9 +168,9 @@ pub(super) fn mount_runtime_pane_chrome(
 /// the baseline *are* the tree.
 fn pane_leaf_style() -> NodeStyle {
     let mut style = slot_label_style();
-    style.background = Some(SemanticColorRole::Surface);
-    style.border = Some(SemanticColorRole::Border);
-    style.radius = Some(nana_ui_core::RadiusTier::Sm);
+    style.set_background(Some(SemanticColorRole::Surface));
+    style.set_border(Some(SemanticColorRole::Border));
+    style.set_radius(Some(nana_ui_core::RadiusTier::Sm));
     let layout = Arc::make_mut(&mut style.layout);
     layout.width = Some(LengthSpec::Fill);
     layout.height = Some(LengthSpec::Fill);

@@ -435,7 +435,7 @@ mod part_publication {
         let generation = cx.world().layout_generation();
         let mut q = MutationQueue::new();
         let mut style = cx.world().node_style(row.stable_id()).unwrap().clone();
-        style.foreground = Some(crate::SemanticColorRole::Danger);
+        style.set_foreground(Some(crate::SemanticColorRole::Danger));
         q.set_style(row.stable_id(), style);
         cx.commit_mutations(q).unwrap();
         let work = product_frame(&mut cx, document, viewport, &mut shaper);
@@ -1923,7 +1923,7 @@ mod part_publication {
             let style = world.node_style(id).unwrap();
             assert_eq!(style.layout.min_height, None);
             assert_eq!(
-                style.control_height,
+                style.control_height_step(),
                 Some(nana_ui_core::ControlHeight::Min(ControlSize::Medium))
             );
             // Paint reads the parts and nothing else.
@@ -3109,7 +3109,7 @@ mod part_publication {
             true,
             None,
         );
-        view.style.control_height = None;
+        view.style.set_control_height(None);
         view.style.text_vertical_alignment = crate::TextVerticalAlignment::Top;
         Arc::make_mut(&mut view.style.layout).height = Some(LengthSpec::Px(60.0));
         let option = cx.create_component(document, view).unwrap();

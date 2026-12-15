@@ -259,20 +259,20 @@ impl AppTitleBar {
     fn effective_style(&self, world: &UiWorld, id: StableNodeId) -> NodeStyle {
         let columns = title_bar_has_columns(world, id);
         let mut style = self.style.clone();
-        style.foreground = Some(if self.is_over_media() {
+        style.set_foreground(Some(if self.is_over_media() {
             SemanticColorRole::OnMedia
         } else {
             SemanticColorRole::Text
-        });
-        style.background =
-            (self.backdrop == TitleBarBackdrop::Themed).then_some(SemanticColorRole::Titlebar);
+        }));
+        style.set_background(
+            (self.backdrop == TitleBarBackdrop::Themed).then_some(SemanticColorRole::Titlebar),
+        );
         if self.is_over_media() {
             style.painter = Some(crate::NodePainter::new(MediaScrimPainter));
         }
         style.text_horizontal_alignment = TextHorizontalAlignment::Center;
         style.text_vertical_alignment = TextVerticalAlignment::Center;
         let layout = Arc::make_mut(&mut style.layout);
-        layout.paint_colors.background = None;
         layout.direction = Some(FlexDirection::Row);
         layout.align_items = AlignSpec::Center;
         layout.justify_content = JustifySpec::Start;
@@ -672,9 +672,9 @@ impl AppTitleBarControls {
     fn effective_style(&self) -> NodeStyle {
         let mut style = self.style.clone();
         if self.capsule {
-            style.background = Some(SemanticColorRole::Surface);
-            style.border = Some(SemanticColorRole::BorderSoft);
-            style.radius = Some(nana_ui_core::RadiusTier::Full);
+            style.set_background(Some(SemanticColorRole::Surface));
+            style.set_border(Some(SemanticColorRole::BorderSoft));
+            style.set_radius(Some(nana_ui_core::RadiusTier::Full));
         }
         let layout = Arc::make_mut(&mut style.layout);
         layout.hit_test = Some(nana_ui_core::HitTestBehavior::Client);
@@ -1240,7 +1240,7 @@ fn project_window_control(
             );
             // Round in a capsule, so a hover fill follows its ends.
             if round {
-                style.radius = Some(nana_ui_core::RadiusTier::Full);
+                style.set_radius(Some(nana_ui_core::RadiusTier::Full));
             }
             style
         },
@@ -1273,7 +1273,7 @@ fn window_control_style(
             background_mix: Some(background_mix),
             ..crate::SemanticPaint::default()
         };
-        style.foreground = Some(SemanticColorRole::OnMedia);
+        style.set_foreground(Some(SemanticColorRole::OnMedia));
         let (hovered, pressed) = if danger {
             (
                 SemanticColorMix::alpha(SemanticColorRole::Danger, 1.0),
@@ -1519,11 +1519,16 @@ mod tests {
                 .unwrap();
             let style = context.world().node_style(bar.stable_id()).unwrap();
             assert_eq!(
-                style.background,
+                style.background_role(),
                 (!transparent).then_some(SemanticColorRole::Titlebar)
             );
-            assert!(style.layout.paint_colors.background.is_none());
-            assert_eq!(style.foreground, Some(SemanticColorRole::Text));
+            assert_eq!(
+                style.layout.paint_colors.background,
+                (!transparent).then_some(nana_ui_core::PaintColor::theme_role(
+                    SemanticColorRole::Titlebar
+                ))
+            );
+            assert_eq!(style.foreground_role(), Some(SemanticColorRole::Text));
             assert_eq!(
                 context
                     .world()
@@ -1678,9 +1683,14 @@ mod tests {
             style.layout.font_weight,
             Some(nana_ui_core::TypographyTokens::DEFAULT.semibold)
         );
-        assert_eq!(style.foreground, Some(SemanticColorRole::Text));
-        assert_eq!(style.background, Some(SemanticColorRole::Titlebar));
-        assert!(style.layout.paint_colors.background.is_none());
+        assert_eq!(style.foreground_role(), Some(SemanticColorRole::Text));
+        assert_eq!(style.background_role(), Some(SemanticColorRole::Titlebar));
+        assert_eq!(
+            style.layout.paint_colors.background,
+            Some(nana_ui_core::PaintColor::theme_role(
+                SemanticColorRole::Titlebar
+            ))
+        );
         assert_eq!(style.layout.direction, Some(FlexDirection::Row));
         let chrome = WindowChrome::platform_default();
         // Unassembled, a native bar has no placeholder and pads the band clear.
@@ -2135,9 +2145,9 @@ mod tests {
             "the capsule keeps the bar's edge inset"
         );
         let style = world.node_style(controls).unwrap();
-        assert_eq!(style.background, Some(SemanticColorRole::Surface));
-        assert_eq!(style.border, Some(SemanticColorRole::BorderSoft));
-        assert_eq!(style.radius, Some(nana_ui_core::RadiusTier::Full));
+        assert_eq!(style.background_role(), Some(SemanticColorRole::Surface));
+        assert_eq!(style.border_role(), Some(SemanticColorRole::BorderSoft));
+        assert_eq!(style.radius_tier(), Some(nana_ui_core::RadiusTier::Full));
         let buttons = world.node(controls).unwrap().children.clone();
         assert_eq!(buttons.len(), 3);
         for (index, button) in buttons.iter().enumerate() {
@@ -2151,9 +2161,9 @@ mod tests {
                     + index as f32 * (WINDOW_CONTROL_WIDTH + WINDOW_CONTROL_GAP)
             );
             let style = world.node_style(*button).unwrap();
-            assert_eq!(style.radius, Some(nana_ui_core::RadiusTier::Full));
+            assert_eq!(style.radius_tier(), Some(nana_ui_core::RadiusTier::Full));
             // On the plate the buttons drop the on-media foreground.
-            assert_ne!(style.foreground, Some(SemanticColorRole::OnMedia));
+            assert_ne!(style.foreground_role(), Some(SemanticColorRole::OnMedia));
         }
     }
 
@@ -2184,8 +2194,8 @@ mod tests {
         assert_eq!(plate.height, CONTROLS_CAPSULE_HEIGHT);
         assert_eq!(plate.y, (TITLE_BAR_HEIGHT - CONTROLS_CAPSULE_HEIGHT) / 2.0);
         let style = world.node_style(controls).unwrap();
-        assert_eq!(style.background, Some(SemanticColorRole::Surface));
-        assert_eq!(style.radius, Some(nana_ui_core::RadiusTier::Full));
+        assert_eq!(style.background_role(), Some(SemanticColorRole::Surface));
+        assert_eq!(style.radius_tier(), Some(nana_ui_core::RadiusTier::Full));
     }
 
     /// A wide centre column gives way before the trailing cluster and the

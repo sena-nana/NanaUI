@@ -79,20 +79,38 @@ fn painted_height(
         })
         .expect("the message paints");
     let ScenePrimitiveKind::Text {
-        size,
-        line_height,
-        letter_spacing,
-        wrap,
-        ..
+        layout, fallback, ..
     } = &primitive.kind
     else {
         unreachable!()
     };
+    let (size, line_height, letter_spacing, wrap) = match (layout.as_ref(), fallback.as_deref()) {
+        (Some(retained), None) => (
+            retained
+                .layout
+                .runs
+                .first()
+                .map_or(14.0, |run| run.font_size_px),
+            retained
+                .layout
+                .lines
+                .first()
+                .map(|line| nana_ui_core::LineHeightSpec::Absolute(line.bounds.height)),
+            runtime
+                .context()
+                .world()
+                .computed_style(primitive.node)
+                .map_or(0.0, |s| s.letter_spacing),
+            retained.layout.constraints.wrap.is_some(),
+        ),
+        (_, Some(fb)) => (fb.size, fb.line_height, fb.letter_spacing, fb.wrap),
+        (None, None) => unreachable!(),
+    };
     assert!(wrap, "the message wraps");
     let style = ComputedStyle::with(|s| {
-        s.font_size = *size;
-        s.line_height = *line_height;
-        s.letter_spacing = *letter_spacing;
+        s.font_size = size;
+        s.line_height = line_height;
+        s.letter_spacing = letter_spacing;
     });
     let bounds = LayoutBox {
         x: primitive.bounds.x,

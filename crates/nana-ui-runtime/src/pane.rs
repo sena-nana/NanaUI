@@ -126,8 +126,8 @@ impl PaneChrome {
 
     fn root_style(&self) -> NodeStyle {
         let mut style = self.style.clone();
-        style.background = None;
-        style.border = None;
+        style.set_background(None);
+        style.set_border(None);
         let layout = Arc::make_mut(&mut style.layout);
         layout.direction = Some(FlexDirection::Column);
         layout.align_items = AlignSpec::Stretch;
@@ -143,7 +143,7 @@ impl PaneChrome {
 
     fn header_style(&self, metrics: nana_ui_core::ThemeMetrics) -> NodeStyle {
         let mut style = NodeStyle::default();
-        style.background = Some(self.header_background());
+        style.set_background(Some(self.header_background()));
         let layout = Arc::make_mut(&mut style.layout);
         let height = chrome_height(metrics);
         layout.direction = Some(FlexDirection::Row);
@@ -204,7 +204,7 @@ impl PaneChrome {
             return;
         }
         let mut style = world.node_style(id).cloned().unwrap_or_default();
-        style.background = None;
+        style.set_background(None);
         style.text_vertical_alignment = crate::TextVerticalAlignment::Center;
         let layout = Arc::make_mut(&mut style.layout);
         layout.flex_grow = Some(1.0);
@@ -230,7 +230,7 @@ impl PaneChrome {
             return;
         }
         let mut style = world.node_style(id).cloned().unwrap_or_default();
-        style.background = None;
+        style.set_background(None);
         let layout = Arc::make_mut(&mut style.layout);
         layout.flex_grow = Some(1.0);
         layout.flex_shrink = Some(1.0);
@@ -351,8 +351,8 @@ fn project_chrome_action(
         mutations.set_widget_visual_handle(id, None);
     }
     let mut style = NodeStyle::default();
-    style.foreground = Some(SemanticColorRole::Accent);
-    style.background = None;
+    style.set_foreground(Some(SemanticColorRole::Accent));
+    style.set_background(None);
     style.text_vertical_alignment = crate::TextVerticalAlignment::Center;
     let layout = Arc::make_mut(&mut style.layout);
     crate::theme_intent::font(layout, nana_ui_core::TypeRole::Hint);
@@ -923,9 +923,16 @@ mod tests {
                 tag: "pane-chrome".into(),
             }
         );
-        assert_eq!(context.world().node_style(id).unwrap().background, None);
         assert_eq!(
-            context.world().node_style(header).unwrap().background,
+            context.world().node_style(id).unwrap().background_role(),
+            None
+        );
+        assert_eq!(
+            context
+                .world()
+                .node_style(header)
+                .unwrap()
+                .background_role(),
             Some(SemanticColorRole::Surface)
         );
         assert_eq!(
@@ -955,9 +962,16 @@ mod tests {
                 chrome.active = false;
             })
             .unwrap();
-        assert_eq!(context.world().node_style(id).unwrap().background, None);
         assert_eq!(
-            context.world().node_style(header).unwrap().background,
+            context.world().node_style(id).unwrap().background_role(),
+            None
+        );
+        assert_eq!(
+            context
+                .world()
+                .node_style(header)
+                .unwrap()
+                .background_role(),
             Some(SemanticColorRole::Faint)
         );
     }
@@ -1119,7 +1133,11 @@ mod tests {
             })
         );
         assert_eq!(
-            context.world().node_style(action).unwrap().foreground,
+            context
+                .world()
+                .node_style(action)
+                .unwrap()
+                .foreground_role(),
             Some(SemanticColorRole::Muted)
         );
         assert!(
@@ -1127,7 +1145,7 @@ mod tests {
                 .world()
                 .node_style(action)
                 .unwrap()
-                .background
+                .background_role()
                 .is_none()
         );
         assert_eq!(

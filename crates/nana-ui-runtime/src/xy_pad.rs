@@ -602,13 +602,13 @@ impl XYPad {
                     }));
             }
         } else if layout.border_radius.is_none() {
-            style.radius = Some(nana_ui_core::RadiusTier::Sm);
+            style.set_radius(Some(nana_ui_core::RadiusTier::Sm));
         }
-        if style.background.is_none() {
-            style.background = Some(SemanticColorRole::Subtle);
+        if style.layout.paint_colors.background.is_none() {
+            style.set_background(Some(SemanticColorRole::Subtle));
         }
-        if style.border.is_none() {
-            style.border = Some(SemanticColorRole::Border);
+        if style.layout.paint_colors.border.is_none() {
+            style.set_border(Some(SemanticColorRole::Border));
         }
         if style.interaction.hovered.border.is_none() {
             style.interaction.hovered.border = Some(recipe.field.hover_border);
@@ -617,7 +617,7 @@ impl XYPad {
             style.interaction.focused.border = Some(recipe.field.focus_border);
             style.interaction.focused.background_mix = Some(recipe.field.focus_background_mix);
         } else {
-            style.border = Some(recipe.field.invalid_border);
+            style.set_border(Some(recipe.field.invalid_border));
             style.interaction.hovered.border = Some(recipe.field.invalid_border);
             style.interaction.focused.border = Some(recipe.field.invalid_border);
         }
@@ -1072,7 +1072,7 @@ impl UiWorld {
         } else {
             0.0
         };
-        let style_model = self.node_style_model_with(id, style.color_scope.as_deref());
+        let style_model = self.node_style_model(id);
         Some(visual.layout_at_in(
             bounds,
             style,
@@ -1121,9 +1121,6 @@ fn field_style(size: ControlSize) -> NodeStyle {
             border_width: Some(nana_ui_core::HAIRLINE),
             ..nana_ui_core::LayoutStyle::default()
         }),
-        radius: Some(nana_ui_core::RadiusTier::Sm),
-        background: Some(SemanticColorRole::Subtle),
-        border: Some(SemanticColorRole::Border),
         interaction: InteractionStyle {
             hovered: SemanticPaint {
                 border: Some(SemanticColorRole::BorderStrong),
@@ -1141,6 +1138,9 @@ fn field_style(size: ControlSize) -> NodeStyle {
         .into(),
         ..NodeStyle::default()
     }
+    .with_radius(Some(nana_ui_core::RadiusTier::Sm))
+    .with_background(Some(SemanticColorRole::Subtle))
+    .with_border_role(Some(SemanticColorRole::Border))
 }
 
 fn valid_range(min: f32, max: f32) -> (f32, f32) {
@@ -1513,7 +1513,7 @@ mod tests {
             )
             .unwrap();
         let style = context.world().node_style(pad.stable_id()).unwrap();
-        assert_eq!(style.border, Some(SemanticColorRole::Danger));
+        assert_eq!(style.border_role(), Some(SemanticColorRole::Danger));
         assert_eq!(
             style.interaction.hovered.border,
             Some(SemanticColorRole::Danger)

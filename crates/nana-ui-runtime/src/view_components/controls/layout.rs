@@ -563,7 +563,7 @@ impl Stack {
 
     /// 语义背景色。
     pub fn surface(mut self, role: nana_ui_core::SemanticColorRole) -> Self {
-        self.style_mut().background = Some(role);
+        self.style_mut().set_background(Some(role));
         self
     }
 

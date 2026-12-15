@@ -1313,10 +1313,12 @@ fn a_box_the_runtime_moves_with_what_sticks_in_it_comes_as_a_move() {
     use nana_ui_core::{FlexDirection, LengthSpec};
     use nana_ui_runtime::{DocumentId, LayoutViewport, MeasureTextShaper, MutationQueue};
     let px = |value: f32| Some(LengthSpec::Px(value));
-    let boxed = |layout: LayoutStyle| NodeStyle {
-        layout: Arc::new(layout),
-        background: Some(nana_ui_core::SemanticColorRole::Accent),
-        ..NodeStyle::default()
+    let boxed = |layout: LayoutStyle| {
+        NodeStyle {
+            layout: Arc::new(layout),
+            ..NodeStyle::default()
+        }
+        .surface(nana_ui_core::SemanticColorRole::Accent)
     };
     let sized = |width: f32, height: f32| LayoutStyle {
         width: px(width),

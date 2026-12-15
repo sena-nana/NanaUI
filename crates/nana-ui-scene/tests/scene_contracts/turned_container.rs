@@ -50,9 +50,9 @@ fn px(value: f32) -> Option<LengthSpec> {
 fn boxed(layout: LayoutStyle, background: Option<SemanticColorRole>) -> NodeStyle {
     NodeStyle {
         layout: Arc::new(layout),
-        background,
         ..NodeStyle::default()
     }
+    .with_background(background)
 }
 
 fn turn(angle: f32, scale: f32) -> PaintTransform {

@@ -1654,9 +1654,9 @@ mod tests {
         create.insert(root, parent, None);
         create.insert(parent, child, None);
         let mut style = NodeStyle {
-            foreground: Some(SemanticColorRole::Text),
             ..NodeStyle::default()
-        };
+        }
+        .with_foreground(Some(SemanticColorRole::Text));
         style.interaction.hovered.foreground = Some(SemanticColorRole::Accent);
         create.set_style(parent, style);
         create.set_interaction(

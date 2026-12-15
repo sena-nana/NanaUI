@@ -52,7 +52,7 @@ mod upload;
 use nana_text::{TextEngine as _, TextLayout};
 use nana_ui_core::sort::CompactSort as _;
 use nana_ui_core::{LineHeightSpec, TextAlignSpec};
-use nana_ui_runtime::{TextHorizontalAlignment, TextShaping, TextVerticalAlignment};
+use nana_ui_runtime::{TextHorizontalAlignment, TextVerticalAlignment};
 use nana_ui_scene::{SceneGlyphPresentation, SceneRichPaint, SceneTextOpenType, SceneTextSpan};
 use std::cell::Cell;
 use std::collections::HashMap;
@@ -555,22 +555,9 @@ pub(super) struct TextRequest<'a> {
     pub(super) scale_factor: f32,
     pub(super) content: &'a str,
     pub(super) color: Option<[f32; 4]>,
-    pub(super) size: f32,
-    pub(super) weight: Option<u16>,
-    pub(super) family: Option<&'a str>,
-    pub(super) line_height: Option<LineHeightSpec>,
-    pub(super) wrap: bool,
-    pub(super) wrap_break: nana_ui_core::TextWrapBreak,
-    pub(super) italic: bool,
-    pub(super) ellipsis: bool,
-    pub(super) max_lines: Option<u16>,
-    pub(super) shaping: TextShaping,
-    pub(super) horizontal: TextHorizontalAlignment,
     pub(super) vertical: TextVerticalAlignment,
     pub(super) spans: &'a [SceneTextSpan],
-    pub(super) letter_spacing: f32,
-    pub(super) font_features: &'a [nana_ui_core::FontFeatureSetting],
-    pub(super) opentype: &'a SceneTextOpenType,
+    pub(super) fallback: Option<&'a nana_ui_scene::FallbackTextSpec>,
     pub(super) affine: [f32; 6],
     pub(super) persp: [f32; 2],
     pub(super) fragment_clip: clip::FragmentClip,
@@ -978,22 +965,9 @@ impl TextPipeline {
             scale_factor,
             content,
             color,
-            size,
-            weight,
-            family,
-            line_height,
-            wrap,
-            wrap_break,
-            italic,
-            ellipsis,
-            max_lines,
-            shaping,
-            horizontal,
             vertical,
             spans,
-            letter_spacing,
-            font_features,
-            opentype,
+            fallback,
             affine,
             persp,
             fragment_clip,
@@ -1016,13 +990,66 @@ impl TextPipeline {
         } else {
             1.0
         };
-        let size = size.max(f32::MIN_POSITIVE);
-        let line_height = match line_height {
-            Some(LineHeightSpec::Relative(value)) => size * value,
-            Some(LineHeightSpec::Absolute(value)) => value,
-            None => size * 1.2,
-        }
-        .max(f32::MIN_POSITIVE);
+        // The layout Runtime *measured* this node with, when it measured into
+        // the box this paints into.
+        let retained_paragraph = text_layout
+            .filter(|retained| {
+                nana_ui_scene::retained_text_layout_matches_box(
+                    retained,
+                    nana_ui_scene::SceneRect {
+                        x: bounds.x,
+                        y: bounds.y,
+                        width: bounds.width,
+                        height: bounds.height,
+                    },
+                )
+            })
+            .map(|retained| Arc::clone(&retained.layout));
+        let (size, line_height, writing) = match (fallback, &retained_paragraph) {
+            (Some(fb), _) => {
+                let s = fb.size.max(f32::MIN_POSITIVE);
+                let lh = match fb.line_height {
+                    Some(LineHeightSpec::Relative(value)) => s * value,
+                    Some(LineHeightSpec::Absolute(value)) => value,
+                    None => s * 1.2,
+                }
+                .max(f32::MIN_POSITIVE);
+                let w = retained_paragraph.as_ref().map_or_else(
+                    || {
+                        nana_ui_core::WritingContext::new(
+                            fb.opentype.writing_mode,
+                            fb.opentype.direction,
+                        )
+                    },
+                    |paragraph| paragraph.writing_context(),
+                );
+                (s, lh, w)
+            }
+            (None, Some(paragraph)) => {
+                let s = paragraph
+                    .runs
+                    .iter()
+                    .map(|run| run.font_size_px)
+                    .find(|font_size| font_size.is_finite() && *font_size > 0.0)
+                    .or_else(|| {
+                        paragraph
+                            .lines
+                            .first()
+                            .map(|line| line.metrics.ascent_px + line.metrics.descent_px)
+                    })
+                    .unwrap_or(14.0)
+                    .max(f32::MIN_POSITIVE);
+                let lh = paragraph
+                    .lines
+                    .first()
+                    .map(|line| line.bounds.height)
+                    .filter(|height| height.is_finite() && *height > 0.0)
+                    .unwrap_or(s * 1.2)
+                    .max(f32::MIN_POSITIVE);
+                (s, lh, paragraph.writing_context())
+            }
+            (None, None) => return None,
+        };
         // Laid out in **logical** px, which is what makes a layout reusable
         // across device scales and identical to the one Runtime measured the
         // same node with. The device scale enters at resolve time, where it
@@ -1047,45 +1074,6 @@ impl TextPipeline {
         let effects_fingerprint = effects.as_ref().map_or(0, |effects| effects.revision);
         let fingerprint = combine_fingerprints(colors.fingerprint, effects_fingerprint);
         let reach = effects.as_ref().map_or(0.0, |effects| effects.reach);
-        let _ = font_features;
-        // Every path shapes with the full OpenType machinery. The scene still
-        // carries the old `Auto | Advanced` distinction; `nana-text` has no
-        // reduced mode to select, and a reduced one changed advances enough to
-        // wrap text that fit the Runtime content box.
-        let (TextShaping::Auto | TextShaping::Advanced) = shaping;
-        let align = match horizontal {
-            TextHorizontalAlignment::Start => TextAlignSpec::Start,
-            TextHorizontalAlignment::Center => TextAlignSpec::Center,
-            TextHorizontalAlignment::End => TextAlignSpec::End,
-        };
-        // The layout Runtime *measured* this node with, when it measured into
-        // the box this paints into.
-        //
-        // Taking it is the difference between measurement and paint being the
-        // same paragraph and being two paragraphs that agree by construction:
-        // every constraint the Runtime decided — wrap, ellipsis, max-lines,
-        // `white-space`, direction — arrives already decided instead of being
-        // rebuilt from the scene's description of it. It also costs one float
-        // compare where laying out again costs a hash of the whole string.
-        //
-        // The one thing that has to hold is the alignment box: the glyphs are
-        // placed inside the line budget — `max_width_px`, or `max_height_px`
-        // for vertical text — and this paints them at the box's start edge,
-        // so a node whose paint box is not the box it was measured into (a
-        // switch with a trailing control, a list item whose content geometry
-        // overrides the text box) falls back to laying out for itself rather
-        // than drawing centred text off-centre.
-        let retained_paragraph = text_layout
-            .filter(|retained| {
-                let layout = &retained.layout;
-                let (budget, line_box) = if layout.is_vertical() {
-                    (layout.constraints.max_height_px, bounds.height.max(0.0))
-                } else {
-                    (layout.constraints.max_width_px, box_width)
-                };
-                budget == Some(line_box)
-            })
-            .map(|retained| Arc::clone(&retained.layout));
         // Nothing the shape key is made of can have changed: the scene has not
         // rewritten this primitive since these glyphs were resolved, and
         // neither the device scale nor the font set has moved. Assembling the
@@ -1142,23 +1130,9 @@ impl TextPipeline {
                 (retained_paragraph_id(paragraph.id), w, h)
             }
             (None, None) => {
-                let layout = self.lay_out(
-                    content,
-                    family,
-                    weight,
-                    size,
-                    line_height,
-                    letter_spacing,
-                    italic,
-                    wrap,
-                    wrap_break,
-                    ellipsis,
-                    max_lines,
-                    box_width,
-                    box_height,
-                    align,
-                    opentype,
-                );
+                let fb = fallback?;
+                let layout =
+                    self.lay_out_fallback(content, fb, size, line_height, box_width, box_height);
                 let hash = unretained_paragraph_id(layout.id);
                 let (w, h) = measure(&layout);
                 laid_out = Some(layout);
@@ -1170,7 +1144,6 @@ impl TextPipeline {
         // paragraph is drawn right-aligned against its own column stack (see
         // `build_entry`), and the box adds whatever it has beyond that stack
         // on the left.
-        let writing = nana_ui_core::WritingContext::new(opentype.writing_mode, opentype.direction);
         let mut aligned = if !writing.is_vertical() {
             text_box_origin(bounds, vertical, laid_out_height)
         } else if writing.block_reversed() {
@@ -1362,22 +1335,14 @@ impl TextPipeline {
             }
             None => {
                 let fallback_layout = if retained_paragraph.is_none() && laid_out.is_none() {
-                    Some(self.lay_out(
+                    let fb = fallback?;
+                    Some(self.lay_out_fallback(
                         content,
-                        family,
-                        weight,
+                        fb,
                         size,
                         line_height,
-                        letter_spacing,
-                        italic,
-                        wrap,
-                        wrap_break,
-                        ellipsis,
-                        max_lines,
                         box_width,
                         box_height,
-                        align,
-                        opentype,
                     ))
                 } else {
                     None
@@ -1516,6 +1481,39 @@ impl TextPipeline {
         target.presentation_index.insert(bits, index);
         target.last_presentation = Some((inputs, index));
         index
+    }
+
+    fn lay_out_fallback(
+        &mut self,
+        content: &str,
+        fallback: &nana_ui_scene::FallbackTextSpec,
+        size: f32,
+        line_height: f32,
+        max_width_px: f32,
+        max_height_px: f32,
+    ) -> Arc<TextLayout> {
+        let align = match fallback.horizontal_alignment {
+            TextHorizontalAlignment::Start => TextAlignSpec::Start,
+            TextHorizontalAlignment::Center => TextAlignSpec::Center,
+            TextHorizontalAlignment::End => TextAlignSpec::End,
+        };
+        self.lay_out(
+            content,
+            fallback.family.as_deref(),
+            fallback.weight,
+            size,
+            line_height,
+            fallback.letter_spacing,
+            fallback.italic,
+            fallback.wrap,
+            fallback.wrap_break,
+            fallback.ellipsis,
+            fallback.max_lines,
+            max_width_px,
+            max_height_px,
+            align,
+            &fallback.opentype,
+        )
     }
 
     /// Lay one paragraph out through the process-wide `nana-text` engine.

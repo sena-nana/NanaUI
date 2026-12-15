@@ -136,7 +136,7 @@ impl IntoView for TooltipGlyph {
             .compact(true)
             .with_tooltip(initial_tooltip);
         if let Some(role) = role {
-            base.style.foreground = Some(role);
+            base.style.set_foreground(Some(role));
         }
         {
             let layout = std::sync::Arc::make_mut(&mut base.style.layout);

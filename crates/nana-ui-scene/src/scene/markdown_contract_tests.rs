@@ -314,10 +314,13 @@ fn inline_code_emits_bordered_chip_and_monospace_text() {
             )
         })
         .expect("inline code text primitive");
-    let ScenePrimitiveKind::Text { family, .. } = &code_text.kind else {
+    let ScenePrimitiveKind::Text {
+        fallback: Some(fb), ..
+    } = &code_text.kind
+    else {
         unreachable!();
     };
-    assert_eq!(family.as_deref(), Some("monospace"));
+    assert_eq!(fb.family.as_deref(), Some("monospace"));
     assert!(chip_quad.bounds.x < code_text.bounds.x);
     assert!(chip_quad.bounds.width > code_text.bounds.width);
 }

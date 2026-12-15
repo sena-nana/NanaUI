@@ -210,16 +210,16 @@ impl HoverCard {
     fn icon_trigger_style(&self) -> NodeStyle {
         let size = sanitize_size(self.trigger_size);
         let mut style = NodeStyle {
-            foreground: Some(SemanticColorRole::Muted),
             ..NodeStyle::default()
-        };
+        }
+        .with_foreground(Some(SemanticColorRole::Muted));
         style.interaction.hovered.background = Some(SemanticColorRole::Hover);
         style.interaction.hovered.foreground = Some(SemanticColorRole::Text);
         style.interaction.pressed.background = Some(SemanticColorRole::Active);
         style.interaction.pressed.foreground = Some(SemanticColorRole::Text);
         let layout = Arc::make_mut(&mut style.layout);
         apply_trigger_size(layout, size);
-        style.radius = Some(nana_ui_core::RadiusTier::Sm);
+        style.set_radius(Some(nana_ui_core::RadiusTier::Sm));
         style
     }
 
@@ -228,11 +228,11 @@ impl HoverCard {
     fn image_trigger_style(&self) -> NodeStyle {
         let size = sanitize_size(self.trigger_size);
         let mut style = NodeStyle {
-            background: Some(SemanticColorRole::Subtle),
             ..NodeStyle::default()
-        };
+        }
+        .with_background(Some(SemanticColorRole::Subtle));
         if self.custom_render().is_some() {
-            style.background = None;
+            style.set_background(None);
         }
         let layout = Arc::make_mut(&mut style.layout);
         apply_trigger_size(layout, size);
@@ -1144,7 +1144,10 @@ mod tests {
         assert_eq!(custom.renderer.as_ref(), HOST_TEXTURE_RENDERER);
         assert!(context.world().text(id).is_none_or(|text| text.is_empty()));
         let style = context.world().node_style(id).unwrap();
-        assert!(style.background.is_none(), "loaded avatars paint no chrome");
+        assert!(
+            style.background_role().is_none(),
+            "loaded avatars paint no chrome"
+        );
         assert_eq!(
             context
                 .read(card, |card| card.trigger.as_ref().to_owned())
@@ -1163,7 +1166,7 @@ mod tests {
         );
         let placeholder_style = context.world().node_style(placeholder.stable_id()).unwrap();
         assert_eq!(
-            placeholder_style.background,
+            placeholder_style.background_role(),
             Some(SemanticColorRole::Subtle)
         );
     }
@@ -1186,8 +1189,8 @@ mod tests {
         assert_eq!(style.layout.align_self, None);
         assert_eq!(style.layout.width, Some(LengthSpec::Px(28.0)));
         assert_eq!(style.layout.height, Some(LengthSpec::Px(28.0)));
-        assert!(style.background.is_none());
-        assert!(style.border.is_none());
+        assert!(style.background_role().is_none());
+        assert!(style.border_role().is_none());
         let bounds = context
             .world()
             .canonical_layout_box(card.stable_id())

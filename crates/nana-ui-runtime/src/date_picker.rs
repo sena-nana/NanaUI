@@ -334,7 +334,7 @@ impl AppContext {
                 let layout = Arc::make_mut(&mut button.style.layout);
                 layout.width = Some(LengthSpec::Px(28.0));
                 if !cell.in_month {
-                    button.style.foreground = Some(SemanticColorRole::Faint);
+                    button.style.set_foreground(Some(SemanticColorRole::Faint));
                 }
             })?;
             if created {

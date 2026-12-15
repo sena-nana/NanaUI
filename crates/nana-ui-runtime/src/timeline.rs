@@ -449,7 +449,7 @@ impl TimelineEditor {
             layout.height = Some(LengthSpec::Fill);
             layout.min_height = Some(LengthSpec::Px(TIMELINE_RULER + TIMELINE_ROW));
         }
-        style.background = Some(SemanticColorRole::Background);
+        style.set_background(Some(SemanticColorRole::Background));
         Self {
             tracks: tracks.into_iter().collect(),
             fps: 30.0,

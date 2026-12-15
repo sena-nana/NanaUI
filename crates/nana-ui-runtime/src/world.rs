@@ -3857,7 +3857,7 @@ impl UiWorld {
         visual: &crate::WidgetVisualHandle,
         style: &ComputedStyle,
     ) -> Option<crate::WidgetPaintOutput> {
-        let style_model = self.node_style_model_with(id, style.color_scope.as_deref());
+        let style_model = self.node_style_model(id);
         let node_theme = self.node_theme(id);
         let bounds = self.component_layout_box(id)?;
         let mut source_style = NodeStyle::clone(&self.nodes.get(id)?.style);
@@ -4413,11 +4413,11 @@ impl UiWorld {
     /// Active horizontal and vertical scrollbar bars derived for `id` in page coordinates.
     pub fn scrollbar_bars(&self, id: StableNodeId) -> Option<crate::ScrollbarBars> {
         let visual = self.widget_visual_as::<crate::ScrollbarVisual>(id)?;
-        let style = self.painted_style(id)?;
+        self.painted_style(id)?;
         let previous = self.invalidation.geometry_frame.replace(None);
         let bounds = self.component_layout_box(id);
         let resolved = &self.record(id).resolved_layout;
-        let style_model = self.node_style_model_with(id, style.color_scope.as_deref());
+        let style_model = self.node_style_model(id);
         let node_theme = self.node_theme(id);
         let bars = bounds
             .and_then(|bounds| visual.bars_in(id, self, bounds, resolved, style_model, node_theme));
@@ -4435,11 +4435,11 @@ impl UiWorld {
     /// Page-space geometry of a [`crate::EmptyStateVisual`] node, matching extraction.
     pub fn empty_state_geometry(&self, id: StableNodeId) -> Option<crate::EmptyStateGeometry> {
         let visual = self.widget_visual_as::<crate::EmptyStateVisual>(id)?;
-        let style = self.painted_style(id)?;
+        self.painted_style(id)?;
         let previous = self.invalidation.geometry_frame.replace(None);
         let bounds = self.component_layout_box(id);
         let content = self.component_content_box(id);
-        let style_model = self.node_style_model_with(id, style.color_scope.as_deref());
+        let style_model = self.node_style_model(id);
         let secondary = self.secondary_text_color(id);
         let geometry = bounds.zip(content).map(|(bounds, content)| {
             visual.geometry_in(id, self, bounds, content, style_model, secondary)
@@ -4463,7 +4463,7 @@ impl UiWorld {
         let visual = self.widget_visual_as::<crate::ActionMenuItemVisual>(id)?;
         let style = self.painted_style(id)?;
         let previous = self.invalidation.geometry_frame.replace(None);
-        let style_model = self.node_style_model_with(id, style.color_scope.as_deref());
+        let style_model = self.node_style_model(id);
         let parts = self.component_content_parts(id);
         let geometry =
             visual.geometry_from_parts(&style, &style_model.palette, self.node_theme(id), &parts);
@@ -4506,7 +4506,7 @@ impl UiWorld {
         let style = self.painted_style(id)?;
         let previous = self.invalidation.geometry_frame.replace(None);
         let bounds = self.component_layout_box(id);
-        let style_model = self.node_style_model_with(id, style.color_scope.as_deref());
+        let style_model = self.node_style_model(id);
         let node_theme = self.node_theme(id);
         let parts = self.component_content_parts(id);
         let (menu_room, viewport) =
@@ -4535,7 +4535,7 @@ impl UiWorld {
         let style = self.painted_style(id)?;
         let previous = self.invalidation.geometry_frame.replace(None);
         let bounds = self.component_layout_box(id);
-        let style_model = self.node_style_model_with(id, style.color_scope.as_deref());
+        let style_model = self.node_style_model(id);
         let geometry = bounds.map(|bounds| {
             visual.geometry_for(id, self, bounds, &style, style_model, self.node_theme(id))
         });
@@ -4549,7 +4549,7 @@ impl UiWorld {
         let style = self.painted_style(id)?;
         let previous = self.invalidation.geometry_frame.replace(None);
         let bounds = self.component_layout_box(id);
-        let style_model = self.node_style_model_with(id, style.color_scope.as_deref());
+        let style_model = self.node_style_model(id);
         let geometry = bounds.and_then(|bounds| {
             visual.geometry_for(id, self, bounds, &style, style_model, self.node_theme(id))
         });
@@ -4563,7 +4563,7 @@ impl UiWorld {
         let style = self.painted_style(id)?;
         let previous = self.invalidation.geometry_frame.replace(None);
         let content = self.component_content_box(id);
-        let style_model = self.node_style_model_with(id, style.color_scope.as_deref());
+        let style_model = self.node_style_model(id);
         let secondary = self.secondary_text_color(id);
         let geometry = content
             .map(|content| visual.geometry_in(id, self, content, &style, style_model, secondary));
@@ -8129,14 +8129,10 @@ fn validate_text_metrics(id: StableNodeId, metrics: TextMetrics) -> Result<(), U
 }
 
 fn node_presentation_eq(left: &NodeStyle, right: &NodeStyle) -> bool {
-    left.foreground == right.foreground
-        && left.background == right.background
-        && left.border == right.border
-        && left.interaction == right.interaction
+    left.interaction == right.interaction
         && left.text_horizontal_alignment == right.text_horizontal_alignment
         && left.text_vertical_alignment == right.text_vertical_alignment
         && left.painter == right.painter
-        && left.color_overrides == right.color_overrides
         && left.theme_patch == right.theme_patch
 }
 

@@ -273,9 +273,8 @@ fn colour_opacity_and_transform_changes_never_reach_shaping_or_layout() {
         ("colour", || {
             label_style(LayoutStyle::default().color([0.9, 0.1, 0.1, 1.0]))
         }),
-        ("semantic foreground", || NodeStyle {
-            foreground: Some(SemanticColorRole::Accent),
-            ..NodeStyle::default()
+        ("semantic foreground", || {
+            NodeStyle::default().foreground(SemanticColorRole::Accent)
         }),
         ("opacity", || {
             label_style(LayoutStyle {
@@ -1765,26 +1764,59 @@ fn a_named_language_reaches_the_text_under_it_and_the_scene() {
         queue.set_language(row_id(1), nana_ui_runtime::LanguageTag::new("ja"));
     });
     settle(&mut runtime, &mut shaper);
-    let language_of = |label: StableNodeId| {
+    assert_eq!(
         runtime
+            .context()
+            .world()
+            .computed_style(label_id(1))
+            .expect("label 1 style")
+            .language,
+        nana_ui_runtime::LanguageTag::new("ja")
+    );
+    assert_eq!(
+        runtime
+            .context()
+            .world()
+            .computed_style(label_id(0))
+            .expect("label 0 style")
+            .language,
+        None
+    );
+    assert_eq!(
+        runtime.context().world().text_revisions(label_id(0)),
+        untouched,
+        "a sibling row's text was invalidated"
+    );
+
+    // Without a retained layout, the scene carries the inherited language on
+    // `fallback.opentype` so fallback shaping uses the same language.
+    let (mut fallback_runtime, _) = document(numbered(2));
+    let mut fallback_shaper = MeasureTextShaper;
+    let viewport = LayoutViewport::new(300.0, 200.0);
+    fallback_runtime
+        .flush(viewport, &mut fallback_shaper)
+        .unwrap();
+    commit(&mut fallback_runtime, |queue| {
+        queue.set_language(row_id(1), nana_ui_runtime::LanguageTag::new("ja"));
+    });
+    fallback_runtime
+        .flush(viewport, &mut fallback_shaper)
+        .unwrap();
+    let language_of = |label: StableNodeId| {
+        fallback_runtime
             .scene()
             .primitives()
             .find_map(|primitive| match &primitive.kind {
-                ScenePrimitiveKind::Text { opentype, .. } if primitive.node == label => {
-                    Some(opentype.language.clone())
-                }
+                ScenePrimitiveKind::Text {
+                    fallback: Some(fb), ..
+                } if primitive.node == label => Some(fb.opentype.language.clone()),
                 _ => None,
             })
-            .expect("the label paints text")
+            .expect("the label paints fallback text")
     };
     assert_eq!(
         language_of(label_id(1)),
         nana_ui_runtime::LanguageTag::new("ja")
     );
     assert_eq!(language_of(label_id(0)), None);
-    assert_eq!(
-        runtime.context().world().text_revisions(label_id(0)),
-        untouched,
-        "a sibling row's text was invalidated"
-    );
 }

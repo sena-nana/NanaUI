@@ -287,7 +287,7 @@ pub use custom_paint::{
     PaintTextMetrics, PaintTextShadow, PaintTextStroke, Painter, PathBooleanOp, PathVerb,
     PatternRepeat, Radius, ResolvedGradient, ResolvedPaint, ResolvedPaintTextDecoration,
     ResolvedPaintTextEffects, ResolvedPaintTextStroke, ResolvedPattern, StrokeStyle, TextureRegion,
-    affine_multiply,
+    affine_multiply, flatten_cubic, flatten_path, flatten_quad,
 };
 pub use data_table::{
     TABLE_RESIZE_HANDLE, TableColumnResized, TableSelectionRequested, selection_modifiers,

@@ -212,7 +212,7 @@ fn slot_style(kind: SlotKind, hidden: bool) -> NodeStyle {
         layout.hidden = hidden;
     }
     if matches!(kind, SlotKind::Tabs) {
-        style.surface_padding = Some(nana_ui_core::SurfacePadding::PanelX);
+        style.set_surface_padding(Some(nana_ui_core::SurfacePadding::PanelX));
     }
     style
 }

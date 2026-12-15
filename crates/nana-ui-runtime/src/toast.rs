@@ -235,9 +235,9 @@ impl Toast {
         let recipe = node_theme.recipes().toast();
         let metrics = node_theme.metrics();
         let mut style = self.style.clone();
-        style.foreground = Some(SemanticColorRole::Text);
-        style.background = Some(recipe.background);
-        style.border = recipe.border;
+        style.set_foreground(Some(SemanticColorRole::Text));
+        style.set_background(Some(recipe.background));
+        style.set_border(recipe.border);
         style.text_vertical_alignment = crate::TextVerticalAlignment::Center;
         let layout = Arc::make_mut(&mut style.layout);
         // A placed toast owns its width; only an unplaced one fills its row.
@@ -268,9 +268,9 @@ impl Toast {
         let recipe = node_theme.recipes().toast();
         let metrics = node_theme.metrics();
         let mut style = self.style.clone();
-        style.foreground = Some(SemanticColorRole::Text);
-        style.background = Some(recipe.background);
-        style.border = recipe.border;
+        style.set_foreground(Some(SemanticColorRole::Text));
+        style.set_background(Some(recipe.background));
+        style.set_border(recipe.border);
         let layout = Arc::make_mut(&mut style.layout);
         // As wide as its copy needs, up to what its place allows; a placed
         // toast keeps the width it was given.
@@ -396,9 +396,9 @@ impl ToastParts {
 /// (0: as many as it takes).
 fn copy_style(text: RecipeText, role: SemanticColorRole, lines: u16) -> NodeStyle {
     let mut style = NodeStyle {
-        foreground: Some(role),
         ..NodeStyle::default()
-    };
+    }
+    .with_foreground(Some(role));
     let layout = Arc::make_mut(&mut style.layout);
     layout.font_size = Some(text.size);
     layout.font_weight = text.weight;
@@ -634,7 +634,7 @@ impl AppContext {
                     .clone()
                     .kind(recipe.action_kind)
                     .size(recipe.control_size);
-                next.style.radius = Some(recipe.control_radius);
+                next.style.set_radius(Some(recipe.control_radius));
                 if let Some(label) = &action
                     && next.label != **label
                 {
@@ -656,7 +656,7 @@ impl AppContext {
                     .clone()
                     .kind(ButtonKind::Text)
                     .size(recipe.control_size);
-                next.style.radius = Some(recipe.control_radius);
+                next.style.set_radius(Some(recipe.control_radius));
                 if next.label != close_label {
                     next.label = Arc::clone(&close_label);
                 }
@@ -1135,9 +1135,9 @@ mod tests {
         ));
         assert_eq!(context.world().text(id), Some("Saved"));
         let style = context.world().node_style(id).unwrap();
-        assert_eq!(style.background, Some(SemanticColorRole::Surface));
-        assert_eq!(style.border, Some(SemanticColorRole::Border));
-        assert_eq!(style.foreground, Some(SemanticColorRole::Text));
+        assert_eq!(style.background_role(), Some(SemanticColorRole::Surface));
+        assert_eq!(style.border_role(), Some(SemanticColorRole::Border));
+        assert_eq!(style.foreground_role(), Some(SemanticColorRole::Text));
         assert_eq!(style.layout.border_width, Some(nana_ui_core::HAIRLINE));
         assert_eq!(
             style.layout.border_radius,
@@ -1485,7 +1485,7 @@ mod tests {
         assert!(context.set_theme_definition(&definition).unwrap());
 
         let style = context.world().node_style(id).unwrap();
-        assert_eq!(style.border, Some(SemanticColorRole::BorderSoft));
+        assert_eq!(style.border_role(), Some(SemanticColorRole::BorderSoft));
         assert_eq!(style.layout.border_width, Some(nana_ui_core::HAIRLINE));
         assert_eq!(
             style.layout.border_radius,
@@ -1522,7 +1522,7 @@ mod tests {
         });
         assert!(context.set_theme_definition(&bare).unwrap());
         let style = context.world().node_style(id).unwrap();
-        assert_eq!(style.border, None);
+        assert_eq!(style.border_role(), None);
         assert_eq!(style.layout.border_width, None);
         let (indicator, glyph, title, _) = geometry(&context);
         assert_eq!((indicator, glyph), (None, None));
@@ -1610,7 +1610,7 @@ mod tests {
             let metrics = context.world().theme_metrics();
             for id in [parts.action, parts.close] {
                 let style = context.world().node_style(id).unwrap();
-                assert_eq!(style.radius, Some(tier));
+                assert_eq!(style.radius_tier(), Some(tier));
                 assert_eq!(
                     context.world().layout_box(id).unwrap().height,
                     recipe.control_size.height_in(metrics)
@@ -1744,7 +1744,7 @@ mod tests {
         assert!(!hidden(&context, parts.percent));
         assert_eq!(text_of(&context, parts.percent), "40%");
         let style = context.world().node_style(parts.percent).unwrap();
-        assert_eq!(style.foreground, Some(SemanticColorRole::Muted));
+        assert_eq!(style.foreground_role(), Some(SemanticColorRole::Muted));
         assert_eq!(
             style.layout.text_ext.font_features,
             Some(vec![FontFeatureSetting::new(*b"tnum", 1)])

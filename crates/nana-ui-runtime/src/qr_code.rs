@@ -413,8 +413,8 @@ mod tests {
             style.layout.min_height,
             Some(LengthSpec::Px(QrCode::MIN_SIZE))
         );
-        assert_eq!(style.background, None);
-        assert_eq!(style.foreground, None);
+        assert_eq!(style.background_role(), None);
+        assert_eq!(style.foreground_role(), None);
         assert_eq!(context.world().interaction(id), Some(inert()));
         assert!(matches!(
             context.world().widget_visual_as::<QrCodeVisual>(id),

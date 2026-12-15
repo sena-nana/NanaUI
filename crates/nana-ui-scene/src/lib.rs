@@ -16,13 +16,15 @@ pub use plan::{FramePlanError, RenderOperation};
 pub use runtime_document::{RuntimeDocument, RuntimeFrameUpdate};
 pub use scene::{
     AffineTransform, ClipRegion, ClipShape, CompositorLayer, CompositorLayerId,
-    CompositorLayerKind, CompositorMotionBinding, CompositorPaintEncode, EdgeFadeMask, FilterGroup,
-    FramePlan, InsetShadowOverlay, LAYER_DEMOTE_HOLD, LAYER_PROMOTE_HOLD, LayerMask, LayerMaskMode,
-    NodeMask, OpacityGroup, PathMesh, PathVertex, PrimitiveId, QuadSurfacePaint, SceneChangeMark,
-    SceneChangeStamp, SceneChanges, SceneDelta, SceneDeltaStats, SceneDraw, SceneGlyphPresentation,
-    SceneHostTexture, ScenePrimitive, ScenePrimitiveKind, SceneRect, SceneRichPaint, SceneRichRun,
-    SceneTextEffects, SceneTextOpenType, SceneTextSpan, StrokeCap, StrokePattern, UiScene,
-    css_text_effects, rich_fill_spans,
+    CompositorLayerKind, CompositorMotionBinding, CompositorPaintEncode, DashPattern, EdgeFadeMask,
+    FallbackTextSpec, FilterGroup, FramePlan, InsetShadowOverlay, LAYER_DEMOTE_HOLD,
+    LAYER_PROMOTE_HOLD, LayerMask, LayerMaskMode, NodeMask, OpacityGroup, PathMesh, PathVertex,
+    PrimitiveId, QuadSurfacePaint, SceneChangeMark, SceneChangeStamp, SceneChanges, SceneDelta,
+    SceneDeltaStats, SceneDraw, SceneGlyphPresentation, SceneHostTexture, ScenePrimitive,
+    ScenePrimitiveKind, SceneRect, SceneRichPaint, SceneRichRun, SceneTextEffects,
+    SceneTextOpenType, SceneTextSpan, StrokeCap, StrokePattern, UiScene, css_text_effects,
+    dash_phase_at, normalize_dash_pattern, retained_text_layout_matches_box, rich_fill_spans,
+    walk_dashed_segment,
 };
 
 pub use nana_ui_core::{

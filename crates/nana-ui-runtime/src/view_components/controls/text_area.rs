@@ -314,11 +314,11 @@ impl TextArea {
             node_theme,
         );
         if self.bare {
-            effective_style.background = None;
-            effective_style.border = None;
+            effective_style.set_background(None);
+            effective_style.set_border(None);
             effective_style.clear_corners();
-            effective_style.control_padding_x = None;
-            effective_style.control_padding_y = None;
+            effective_style.set_control_padding_x(None);
+            effective_style.set_control_padding_y(None);
             effective_style.interaction.hovered.border = None;
             effective_style.interaction.pressed.border = None;
             effective_style.interaction.focused = crate::SemanticPaint::default();
@@ -378,8 +378,8 @@ impl TextArea {
             } else {
                 (size.height_in(world.theme_metrics()) - line).max(2.0 * border)
             };
-            effective_style.control_padding_y = None;
-            effective_style.control_height = None;
+            effective_style.set_control_padding_y(None);
+            effective_style.set_control_height(None);
             let layout = Arc::make_mut(&mut effective_style.layout);
             layout.height = None;
             layout.min_height = Some(nana_ui_core::LengthSpec::Px(
@@ -403,7 +403,7 @@ impl TextArea {
         }
         if footer_band > 0.0 {
             let padding = effective_style
-                .control_padding_y
+                .control_padding_y_step()
                 .map(|padding| padding.resolve(world.theme_metrics()));
             let top = padding.unwrap_or_else(|| effective_style.layout.resolved_padding().top);
             let bottom =
@@ -412,15 +412,15 @@ impl TextArea {
             layout.position = nana_ui_core::PositionSpec::Relative;
             layout.padding_top = Some(nana_ui_core::LengthSpec::Px(top));
             layout.padding_bottom = Some(nana_ui_core::LengthSpec::Px(bottom + footer_band));
-            effective_style.control_padding_y = None;
+            effective_style.set_control_padding_y(None);
         }
         if self.uses_adaptive_footer() && !expanded_footer && self.trailing_action.is_some() {
             let padding = effective_style
-                .control_padding_x
+                .control_padding_x_step()
                 .map(|padding| padding.resolve(world.theme_metrics()))
                 .unwrap_or_else(|| effective_style.layout.resolved_padding().right);
             let left_padding = effective_style
-                .control_padding_x
+                .control_padding_x_step()
                 .map(|padding| padding.resolve(world.theme_metrics()))
                 .unwrap_or_else(|| effective_style.layout.resolved_padding().left);
             let layout = Arc::make_mut(&mut effective_style.layout);
@@ -429,7 +429,7 @@ impl TextArea {
                 padding + nana_ui_core::ControlSize::Small.height_in(world.theme_metrics()) + 4.0,
             ));
             layout.padding_left = Some(nana_ui_core::LengthSpec::Px(left_padding));
-            effective_style.control_padding_x = None;
+            effective_style.set_control_padding_x(None);
         }
         if self.resize_vertical
             && let Some(height) = self.resized_height
@@ -468,7 +468,7 @@ impl TextArea {
             let gutter_gap = world.node_theme(id).spacing().xl;
             let gutter = 18.0 + digits as f32 * digit_width + gutter_gap;
             let named = effective_style
-                .control_padding_x
+                .control_padding_x_step()
                 .map(|padding| padding.resolve(world.theme_metrics()))
                 .unwrap_or(0.0);
             let field_pad = named.max(effective_style.layout.resolved_padding().left);
@@ -480,7 +480,7 @@ impl TextArea {
             }
             // The gutter is a spent number on this axis; keep the resolver
             // from writing Field padding back over it.
-            effective_style.control_padding_x = None;
+            effective_style.set_control_padding_x(None);
         }
         effective_style
     }
@@ -493,10 +493,10 @@ impl TextArea {
         let padding = style.layout.resolved_padding();
         (
             style
-                .control_padding_x
+                .control_padding_x_step()
                 .map_or(padding.right, |padding| padding.resolve(metrics)),
             style
-                .control_padding_y
+                .control_padding_y_step()
                 .map_or(padding.bottom, |padding| padding.resolve(metrics)),
         )
     }

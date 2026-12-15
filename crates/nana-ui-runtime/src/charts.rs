@@ -434,11 +434,11 @@ fn tooltip_style() -> NodeStyle {
             z_index: Some(1_000),
             ..nana_ui_core::LayoutStyle::default()
         }),
-        background: Some(SemanticColorRole::Surface),
-        border: Some(SemanticColorRole::BorderSoft),
-        foreground: Some(SemanticColorRole::Text),
         ..NodeStyle::default()
     }
+    .with_background(Some(SemanticColorRole::Surface))
+    .with_border_role(Some(SemanticColorRole::BorderSoft))
+    .with_foreground(Some(SemanticColorRole::Text))
 }
 
 impl ComponentView for ChartTooltip {

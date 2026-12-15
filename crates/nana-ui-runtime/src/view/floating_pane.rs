@@ -2920,7 +2920,7 @@ mod tests {
 
         // Chromeless shell has no clipping overflow and no default border/background.
         let shell_style = cx.world().node_style(shell_id).unwrap();
-        assert_eq!(shell_style.background, None);
+        assert_eq!(shell_style.background_role(), None);
         assert_eq!(shell_style.layout.overflow_x, OverflowSpec::Visible);
 
         // Verify diagonal and axial resize cursors are projected on handles.

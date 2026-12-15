@@ -957,7 +957,6 @@ impl StyleSite {
             let layer01 = self.compose_in(composed, base, active, env);
             let mut layout = (*layer01).clone();
             inline.apply(&mut layout);
-            layout.drop_inert_physical_edges();
             let layout = Arc::new(layout);
             composed.by_inline.insert(
                 key,
@@ -972,7 +971,6 @@ impl StyleSite {
         let layer01 = self.compose_in(composed, base, active, env);
         let mut layout = (*layer01).clone();
         inline.apply(&mut layout);
-        layout.drop_inert_physical_edges();
         Arc::new(layout)
     }
 
@@ -1018,7 +1016,6 @@ impl StyleSite {
                         .map(|(_, patch, _)| *patch),
                 );
                 inline.apply(&mut styled);
-                styled.drop_inert_physical_edges();
                 StyleVariant::between(&authored, &styled)
             })
             .collect();
@@ -1056,7 +1053,6 @@ impl StyleSite {
         if let Some(inline) = inline {
             inline.apply(&mut layout);
         }
-        layout.drop_inert_physical_edges();
         Arc::new(layout)
     }
 
@@ -1121,7 +1117,6 @@ impl StyleSite {
                 if let Some(inline) = inline {
                     inline.apply(&mut styled);
                 }
-                styled.drop_inert_physical_edges();
                 StyleVariant::between(&authored, &styled)
             })
             .collect();
@@ -1423,151 +1418,145 @@ impl Class {
     }
 }
 
-/// One Layer 2 author inline override (`.css(css!{...})` or static Rust
-/// layout/paint builder override). Applied after Layer 1 stylesheet rules and
-/// before Layer 3 reactive Rust prop bindings.
-#[derive(Clone)]
-pub(crate) enum InlineOverride {
-    Site(&'static StyleSite),
-    Patch(&'static StylePatch),
-    Gap(nana_ui_core::LengthSpec),
-    Padding(Option<nana_ui_core::LengthSpec>),
-    Margin(Option<nana_ui_core::LengthSpec>),
-    Width(Option<nana_ui_core::LengthSpec>),
-    Height(Option<nana_ui_core::LengthSpec>),
-    MinWidth(Option<nana_ui_core::LengthSpec>),
-    MaxWidth(Option<nana_ui_core::LengthSpec>),
-    MinHeight(Option<nana_ui_core::LengthSpec>),
-    MaxHeight(Option<nana_ui_core::LengthSpec>),
-    FlexGrow(Option<f32>),
-    FlexShrink(Option<f32>),
-    Direction(Option<nana_ui_core::FlexDirection>),
-    Opacity(f32),
-    Transform(Option<nana_ui_core::PaintTransform>),
-    Fill(Option<nana_ui_core::PaintColor>),
-    Ink(Option<nana_ui_core::PaintColor>),
-    Edge(Option<nana_ui_core::PaintColor>),
-    Ring(Option<nana_ui_core::PaintColor>),
-    Elevation(Option<nana_ui_core::ElevationRole>),
-    Hidden(bool),
+/// Single table for bindable inline/reactive layout properties shared between
+/// [`InlineOverride`] here and [`crate::view::controls`] `FieldWrite` writers.
+macro_rules! with_inline_layout_props {
+    ($cb:ident) => {
+        $cb! {
+            direct {
+                Width => LayoutWidth: width: Option<nana_ui_core::LengthSpec>, plain;
+                Height => LayoutHeight: height: Option<nana_ui_core::LengthSpec>, plain;
+                MinWidth => LayoutMinWidth: min_width: Option<nana_ui_core::LengthSpec>, plain;
+                MaxWidth => LayoutMaxWidth: max_width: Option<nana_ui_core::LengthSpec>, plain;
+                MinHeight => LayoutMinHeight: min_height: Option<nana_ui_core::LengthSpec>, plain;
+                MaxHeight => LayoutMaxHeight: max_height: Option<nana_ui_core::LengthSpec>, plain;
+                FlexGrow => LayoutFlexGrow: flex_grow: Option<f32>, opt_f32_bits;
+                FlexShrink => LayoutFlexShrink: flex_shrink: Option<f32>, opt_f32_bits;
+                Direction => LayoutDirection: direction: Option<nana_ui_core::FlexDirection>, plain;
+            }
+            wrapped_some {
+                Opacity => Opacity: opacity: f32, f32_bits;
+            }
+            shared_opt {
+                Transform => Transform: transforms.transform: Option<nana_ui_core::PaintTransform>;
+                Fill => Fill: paint_colors.background: Option<nana_ui_core::PaintColor>;
+                Ink => Ink: paint_colors.color: Option<nana_ui_core::PaintColor>;
+                Edge => Edge: paint_colors.border: Option<nana_ui_core::PaintColor>;
+                Ring => Ring: paint_colors.outline: Option<nana_ui_core::PaintColor>;
+                Elevation => Elevation: paint.elevation: Option<nana_ui_core::ElevationRole>;
+            }
+        }
+    };
 }
 
-impl InlineOverride {
-    fn apply(&self, layout: &mut LayoutStyle) {
-        match self {
-            Self::Site(site) => {
-                for &(needs, patch, query) in site.rules {
-                    if needs == 0 && query.is_none() {
-                        patch.apply(layout);
-                    }
-                }
-            }
-            Self::Patch(patch) => patch.apply(layout),
-            Self::Gap(gap) => {
-                layout.gap = Some(*gap);
-                layout.row_gap = None;
-                layout.column_gap = None;
-            }
-            Self::Padding(padding) => {
-                layout.padding = *padding;
-                if padding.is_some() {
-                    layout.padding_top = None;
-                    layout.padding_right = None;
-                    layout.padding_bottom = None;
-                    layout.padding_left = None;
-                    if !layout.logical_edges.is_shared_default() {
-                        layout.logical_edges.padding = Default::default();
-                    }
-                }
-            }
-            Self::Margin(margin) => {
-                layout.margin = *margin;
-                if margin.is_some() {
-                    layout.margin_top = None;
-                    layout.margin_right = None;
-                    layout.margin_bottom = None;
-                    layout.margin_left = None;
-                    if !layout.logical_edges.is_shared_default() {
-                        layout.logical_edges.margin = Default::default();
-                    }
-                }
-            }
-            Self::Width(v) => layout.width = *v,
-            Self::Height(v) => layout.height = *v,
-            Self::MinWidth(v) => layout.min_width = *v,
-            Self::MaxWidth(v) => layout.max_width = *v,
-            Self::MinHeight(v) => layout.min_height = *v,
-            Self::MaxHeight(v) => layout.max_height = *v,
-            Self::FlexGrow(v) => layout.flex_grow = *v,
-            Self::FlexShrink(v) => layout.flex_shrink = *v,
-            Self::Direction(v) => layout.direction = *v,
-            Self::Opacity(v) => layout.opacity = Some(*v),
-            Self::Transform(v) => {
-                if layout.transforms.transform != *v {
-                    layout.transforms.transform = *v;
-                }
-            }
-            Self::Fill(v) => {
-                if layout.paint_colors.background != *v {
-                    layout.paint_colors.background = *v;
-                }
-            }
-            Self::Ink(v) => {
-                if layout.paint_colors.color != *v {
-                    layout.paint_colors.color = *v;
-                }
-            }
-            Self::Edge(v) => {
-                if layout.paint_colors.border != *v {
-                    layout.paint_colors.border = *v;
-                }
-            }
-            Self::Ring(v) => {
-                if layout.paint_colors.outline != *v {
-                    layout.paint_colors.outline = *v;
-                }
-            }
-            Self::Elevation(v) => {
-                if layout.paint.elevation != *v {
-                    layout.paint.elevation = *v;
-                }
-            }
-            Self::Hidden(v) => layout.hidden = *v,
-        }
-    }
+pub(crate) use with_inline_layout_props;
+
+macro_rules! inline_prop_eq {
+    (plain, $a:expr, $b:expr) => {
+        $a == $b
+    };
+    (opt_f32_bits, $a:expr, $b:expr) => {
+        $a.map(f32::to_bits) == $b.map(f32::to_bits)
+    };
+    (f32_bits, $a:expr, $b:expr) => {
+        $a.to_bits() == $b.to_bits()
+    };
 }
 
-impl PartialEq for InlineOverride {
-    fn eq(&self, other: &Self) -> bool {
-        match (self, other) {
-            (Self::Site(a), Self::Site(b)) => std::ptr::eq(*a, *b),
-            (Self::Patch(a), Self::Patch(b)) => std::ptr::eq(*a, *b),
-            (Self::Gap(a), Self::Gap(b)) => a == b,
-            (Self::Padding(a), Self::Padding(b)) => a == b,
-            (Self::Margin(a), Self::Margin(b)) => a == b,
-            (Self::Width(a), Self::Width(b)) => a == b,
-            (Self::Height(a), Self::Height(b)) => a == b,
-            (Self::MinWidth(a), Self::MinWidth(b)) => a == b,
-            (Self::MaxWidth(a), Self::MaxWidth(b)) => a == b,
-            (Self::MinHeight(a), Self::MinHeight(b)) => a == b,
-            (Self::MaxHeight(a), Self::MaxHeight(b)) => a == b,
-            (Self::FlexGrow(a), Self::FlexGrow(b)) => a.map(f32::to_bits) == b.map(f32::to_bits),
-            (Self::FlexShrink(a), Self::FlexShrink(b)) => {
-                a.map(f32::to_bits) == b.map(f32::to_bits)
-            }
-            (Self::Direction(a), Self::Direction(b)) => a == b,
-            (Self::Opacity(a), Self::Opacity(b)) => a.to_bits() == b.to_bits(),
-            (Self::Transform(a), Self::Transform(b)) => a == b,
-            (Self::Fill(a), Self::Fill(b)) => a == b,
-            (Self::Ink(a), Self::Ink(b)) => a == b,
-            (Self::Edge(a), Self::Edge(b)) => a == b,
-            (Self::Ring(a), Self::Ring(b)) => a == b,
-            (Self::Elevation(a), Self::Elevation(b)) => a == b,
-            (Self::Hidden(a), Self::Hidden(b)) => a == b,
-            _ => false,
+macro_rules! define_inline_override {
+    (
+        direct { $($d_var:ident => $d_writer:ident : $d_field:ident : $d_ty:ty, $d_eq:ident;)* }
+        wrapped_some { $($w_var:ident => $w_writer:ident : $w_field:ident : $w_ty:ty, $w_eq:ident;)* }
+        shared_opt { $($s_var:ident => $s_writer:ident : $s_group:ident . $s_field:ident : $s_ty:ty;)* }
+    ) => {
+        /// One Layer 2 author inline override (`.css(css!{...})` or static Rust
+        /// layout/paint builder override). Applied after Layer 1 stylesheet rules and
+        /// before Layer 3 reactive Rust prop bindings.
+        #[derive(Clone)]
+        pub(crate) enum InlineOverride {
+            Site(&'static StyleSite),
+            Patch(&'static StylePatch),
+            Gap(nana_ui_core::LengthSpec),
+            Padding(Option<nana_ui_core::LengthSpec>),
+            Margin(Option<nana_ui_core::LengthSpec>),
+            Hidden(bool),
+            $($d_var($d_ty),)*
+            $($w_var($w_ty),)*
+            $($s_var($s_ty),)*
         }
-    }
+
+        impl InlineOverride {
+            fn apply(&self, layout: &mut LayoutStyle) {
+                match self {
+                    Self::Site(site) => {
+                        for &(needs, patch, query) in site.rules {
+                            if needs == 0 && query.is_none() {
+                                patch.apply(layout);
+                            }
+                        }
+                    }
+                    Self::Patch(patch) => patch.apply(layout),
+                    Self::Gap(gap) => {
+                        layout.gap = Some(*gap);
+                        layout.row_gap = None;
+                        layout.column_gap = None;
+                    }
+                    Self::Padding(padding) => {
+                        layout.padding = *padding;
+                        if padding.is_some() {
+                            layout.padding_top = None;
+                            layout.padding_right = None;
+                            layout.padding_bottom = None;
+                            layout.padding_left = None;
+                            if !layout.logical_edges.is_shared_default() {
+                                layout.logical_edges.padding = Default::default();
+                            }
+                        }
+                    }
+                    Self::Margin(margin) => {
+                        layout.margin = *margin;
+                        if margin.is_some() {
+                            layout.margin_top = None;
+                            layout.margin_right = None;
+                            layout.margin_bottom = None;
+                            layout.margin_left = None;
+                            if !layout.logical_edges.is_shared_default() {
+                                layout.logical_edges.margin = Default::default();
+                            }
+                        }
+                    }
+                    Self::Hidden(v) => layout.hidden = *v,
+                    $(Self::$d_var(v) => layout.$d_field = *v,)*
+                    $(Self::$w_var(v) => layout.$w_field = Some(*v),)*
+                    $(Self::$s_var(v) => {
+                        if layout.$s_group.$s_field != *v {
+                            layout.$s_group.$s_field = *v;
+                        }
+                    })*
+                }
+            }
+        }
+
+        impl PartialEq for InlineOverride {
+            fn eq(&self, other: &Self) -> bool {
+                match (self, other) {
+                    (Self::Site(a), Self::Site(b)) => std::ptr::eq(*a, *b),
+                    (Self::Patch(a), Self::Patch(b)) => std::ptr::eq(*a, *b),
+                    (Self::Gap(a), Self::Gap(b)) => a == b,
+                    (Self::Padding(a), Self::Padding(b)) => a == b,
+                    (Self::Margin(a), Self::Margin(b)) => a == b,
+                    (Self::Hidden(a), Self::Hidden(b)) => a == b,
+                    $((Self::$d_var(a), Self::$d_var(b)) => inline_prop_eq!($d_eq, a, b),)*
+                    $((Self::$w_var(a), Self::$w_var(b)) => inline_prop_eq!($w_eq, a, b),)*
+                    $((Self::$s_var(a), Self::$s_var(b)) => a == b,)*
+                    _ => false,
+                }
+            }
+        }
+    };
 }
+
+with_inline_layout_props!(define_inline_override);
 
 /// Ordered Layer 2 overrides attached to an element.
 #[derive(Default, Clone, PartialEq)]
@@ -1592,7 +1581,6 @@ impl InlineLayer {
         }
         let mut layout = (**base).clone();
         self.apply(&mut layout);
-        layout.drop_inert_physical_edges();
         Arc::new(layout)
     }
 }
@@ -1971,10 +1959,6 @@ fn apply(base: &LayoutStyle, patches: impl Iterator<Item = &'static StylePatch>)
     for patch in patches {
         patch.apply(&mut layout);
     }
-    // Every patch is in, so the cascade is settled: a physical edge record
-    // with no logical edge to order against decides nothing, and dropping it
-    // gives the box the intent Rust states for the same edges.
-    layout.drop_inert_physical_edges();
     layout
 }
 
@@ -3315,7 +3299,7 @@ mod site_tests {
         use nana_ui_core::PaintColor;
 
         static INPUT_PSEUDO_PATCH: StylePatch = StylePatch::new(|layout| {
-            layout.text_ext.placeholder_color = Some([0.8, 0.2, 0.1, 1.0]);
+            layout.paint_colors.placeholder_color = Some(PaintColor::srgb([0.8, 0.2, 0.1, 1.0]));
             layout.text_ext.placeholder_opacity = Some(0.5);
             layout.paint_colors.selection_background = Some(PaintColor::srgb([0.1, 0.6, 0.2, 0.4]));
             layout.paint_colors.selection_color = Some(PaintColor::srgb([1.0, 1.0, 0.0, 1.0]));

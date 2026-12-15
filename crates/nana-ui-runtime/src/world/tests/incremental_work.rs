@@ -330,9 +330,9 @@ mod invalidation_classification {
                         color: [0.0, 0.0, 0.0, 0.4].into(),
                         inset: false,
                     });
-                    style.foreground = Some(SemanticColorRole::Accent);
-                    style.background = Some(SemanticColorRole::Surface);
-                    style.border = Some(SemanticColorRole::Border);
+                    style.set_foreground(Some(SemanticColorRole::Accent));
+                    style.set_background(Some(SemanticColorRole::Surface));
+                    style.set_border(Some(SemanticColorRole::Border));
                 }),
             ),
             (
@@ -2273,9 +2273,9 @@ mod scaling_matrix {
             layout.direction = Some(FlexDirection::Row);
             NodeStyle {
                 layout: Arc::new(layout),
-                background: painted.then_some(SemanticColorRole::Selected),
                 ..NodeStyle::default()
             }
+            .with_background(painted.then_some(SemanticColorRole::Selected))
         }
 
         fn flex_style(self) -> NodeStyle {
@@ -4145,7 +4145,7 @@ pub(super) mod theme_invalidation {
         /// Put `button` on the roomy padding step: design intent alone.
         fn make_roomy(&mut self, button: StableNodeId) {
             let mut style = self.world().node_style(button).unwrap().clone();
-            style.control_padding_x = Some(ControlPadding::Roomy);
+            style.set_control_padding_x(Some(ControlPadding::Roomy));
             let mut queue = MutationQueue::new();
             queue.set_style(button, style);
             self.context.commit_mutations(queue).unwrap();

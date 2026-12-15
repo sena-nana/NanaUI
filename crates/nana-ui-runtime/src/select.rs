@@ -330,34 +330,34 @@ impl Select {
 
     pub(crate) fn effective_style(&self, recipe: &nana_ui_core::SelectRecipe) -> NodeStyle {
         let mut style = self.style.clone();
-        style.foreground = Some(if self.inactive() {
+        style.set_foreground(Some(if self.inactive() {
             recipe.field.disabled_foreground
         } else if self.display_label().1 {
             recipe.field.placeholder
         } else {
             recipe.field.foreground
-        });
-        style.background = Some(if self.inactive() {
+        }));
+        style.set_background(Some(if self.inactive() {
             recipe.inactive_background
         } else {
             recipe.field.background
-        });
+        }));
         style.apply_field_states(&recipe.field, self.invalid);
         if !self.invalid && self.menu.opened {
-            style.border = Some(recipe.open_border);
+            style.set_border(Some(recipe.open_border));
         }
         if !self.invalid {
             style.interaction.focused.border = Some(recipe.select_focus_border);
         }
         let has_explicit_height = style.layout.height.is_some();
-        let needs_height = style.control_height.is_none() && !has_explicit_height;
+        let needs_height = style.control_height_step().is_none() && !has_explicit_height;
         // The trigger's corner is the recipe's unless the application
         // named a step or wrote a number of its own.
         let needs_radius = style.layout.border_radius.is_none()
             && style.layout.paint.border_radii.is_none()
-            && style.radius.is_none()
-            && style.corner_radii.is_none()
-            && style.shape.is_none();
+            && style.radius_tier().is_none()
+            && style.corner_radii_tiers().is_none()
+            && style.shape_role().is_none();
         {
             let layout = Arc::make_mut(&mut style.layout);
             if layout.width.is_none() {
@@ -377,16 +377,16 @@ impl Select {
             layout.white_space = nana_ui_core::WhiteSpaceSpec::Nowrap;
         }
         if needs_radius {
-            style.shape = Some(nana_ui_core::ShapeRole::Select);
+            style.set_shape(Some(nana_ui_core::ShapeRole::Select));
         }
         if has_explicit_height {
             // A CSS/host box is a spent number; don't let the size step
             // write over it.
-            style.control_height = None;
+            style.set_control_height(None);
         } else if needs_height {
-            style.control_height = Some(nana_ui_core::ControlHeight::Exact(self.size));
+            style.set_control_height(Some(nana_ui_core::ControlHeight::Exact(self.size)));
         }
-        style.control_padding_x = Some(self.size.into());
+        style.set_control_padding_x(Some(self.size.into()));
         style.text_vertical_alignment = TextVerticalAlignment::Center;
         style
     }
@@ -1743,8 +1743,8 @@ pub(crate) fn window_room(
 /// `size()` builders use this instead of rebuilding the whole [`NodeStyle`], so
 /// a style the caller supplied keeps its colors, borders and interaction paints.
 pub(crate) fn apply_field_size(style: &mut NodeStyle, size: ControlSize) {
-    style.control_height = Some(nana_ui_core::ControlHeight::Exact(size));
-    style.control_padding_x = Some(size.into());
+    style.set_control_height(Some(nana_ui_core::ControlHeight::Exact(size)));
+    style.set_control_padding_x(Some(size.into()));
 }
 
 pub(crate) fn field_style_for_size(size: ControlSize) -> NodeStyle {
@@ -1755,12 +1755,6 @@ pub(crate) fn field_style_for_size(size: ControlSize) -> NodeStyle {
             white_space: nana_ui_core::WhiteSpaceSpec::Nowrap,
             ..nana_ui_core::LayoutStyle::default()
         }),
-        shape: Some(nana_ui_core::ShapeRole::Select),
-        control_height: Some(nana_ui_core::ControlHeight::Exact(size)),
-        control_padding_x: Some(size.into()),
-        foreground: Some(SemanticColorRole::Text),
-        background: Some(SemanticColorRole::Background),
-        border: Some(SemanticColorRole::Border),
         interaction: InteractionStyle {
             hovered: SemanticPaint {
                 border: Some(SemanticColorRole::BorderStrong),
@@ -1779,6 +1773,12 @@ pub(crate) fn field_style_for_size(size: ControlSize) -> NodeStyle {
         text_vertical_alignment: TextVerticalAlignment::Center,
         ..NodeStyle::default()
     }
+    .with_shape(Some(nana_ui_core::ShapeRole::Select))
+    .with_control_height(Some(nana_ui_core::ControlHeight::Exact(size)))
+    .with_control_padding_x(Some(size.into()))
+    .with_foreground(Some(SemanticColorRole::Text))
+    .with_background(Some(SemanticColorRole::Background))
+    .with_border_role(Some(SemanticColorRole::Border))
 }
 
 static SELECT_A11Y: crate::framework::A11yBehavior = crate::framework::A11yBehavior {
@@ -1923,7 +1923,7 @@ mod tests {
     #[test]
     fn size_keeps_caller_supplied_style_and_only_rewrites_size_metrics() {
         let mut custom = field_style_for_size(ControlSize::Medium);
-        custom.background = Some(SemanticColorRole::Selected);
+        custom.set_background(Some(SemanticColorRole::Selected));
         Arc::make_mut(&mut custom.layout).border_radius = Some(17.0);
 
         let select = Select::new(Some("a"))
@@ -1931,15 +1931,18 @@ mod tests {
             .size(ControlSize::Large);
 
         // Caller-owned paint and geometry survive `size()`.
-        assert_eq!(select.style.background, Some(SemanticColorRole::Selected));
+        assert_eq!(
+            select.style.background_role(),
+            Some(SemanticColorRole::Selected)
+        );
         assert_eq!(select.style.layout.border_radius, Some(17.0));
         // Metrics that `ControlSize` owns are refreshed as named steps.
         assert_eq!(
-            select.style.control_height,
+            select.style.control_height_step(),
             Some(nana_ui_core::ControlHeight::Exact(ControlSize::Large))
         );
         assert_eq!(
-            select.style.control_padding_x,
+            select.style.control_padding_x_step(),
             Some(ControlSize::Large.into())
         );
     }
@@ -2028,11 +2031,11 @@ mod tests {
         ));
         assert_eq!(context.world().text(id), Some("Code"));
         let style = context.world().node_style(id).unwrap();
-        assert_eq!(style.background, Some(SemanticColorRole::Background));
-        assert_eq!(style.border, Some(SemanticColorRole::Border));
+        assert_eq!(style.background_role(), Some(SemanticColorRole::Background));
+        assert_eq!(style.border_role(), Some(SemanticColorRole::Border));
         // The field names the radius step; the number is produced at extract
         // against the installed metrics (Issue #101 F1).
-        assert_eq!(style.shape, Some(nana_ui_core::ShapeRole::Select));
+        assert_eq!(style.shape_role(), Some(nana_ui_core::ShapeRole::Select));
         assert_eq!(
             context.world().extract_nodes(&[id])[0]
                 .source_style
@@ -2114,7 +2117,7 @@ mod tests {
             .create_component(document(), sample().invalid(true).opened(true))
             .unwrap();
         let style = context.world().node_style(select.stable_id()).unwrap();
-        assert_eq!(style.border, Some(SemanticColorRole::Danger));
+        assert_eq!(style.border_role(), Some(SemanticColorRole::Danger));
         assert_eq!(style.layout.border_width, Some(2.0));
         assert!(matches!(
             context
@@ -2162,7 +2165,7 @@ mod tests {
         let select = context.create_component(document(), sample()).unwrap();
         let style = context.world().node_style(select.stable_id()).unwrap();
         assert_eq!(
-            style.control_height,
+            style.control_height_step(),
             Some(nana_ui_core::ControlHeight::Exact(ControlSize::Medium))
         );
         assert_eq!(style.layout.width, Some(LengthSpec::Fill));

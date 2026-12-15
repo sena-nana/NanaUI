@@ -10,7 +10,7 @@ const ORANGE: SemanticColor = SemanticColor::rgb8(230, 120, 20);
 
 fn scoped_stack(overrides: Option<ColorOverrides>) -> crate::Stack {
     let mut stack = crate::Stack::column(0.0);
-    stack.style_mut().color_overrides = overrides.map(Arc::new);
+    stack.style_mut().set_theme_colors(overrides);
     stack
 }
 
@@ -74,7 +74,9 @@ fn an_override_answers_for_the_node_itself() {
     let mut stack = scoped_stack(Some(
         ColorOverrides::new().with(SemanticColorRole::Subtle, PURPLE),
     ));
-    stack.style_mut().background = Some(SemanticColorRole::Subtle);
+    stack
+        .style_mut()
+        .set_background(Some(SemanticColorRole::Subtle));
     let stack = context.create_component(document, stack).unwrap();
     layout(&mut context, document);
     assert_eq!(
@@ -140,7 +142,9 @@ fn an_inner_scope_wins_role_by_role() {
     let mut inner = scoped_stack(Some(
         ColorOverrides::new().with(SemanticColorRole::Accent, ORANGE),
     ));
-    inner.style_mut().background = Some(SemanticColorRole::Subtle);
+    inner
+        .style_mut()
+        .set_background(Some(SemanticColorRole::Subtle));
     let inner = context.create_component(document, inner).unwrap();
     let switch = context
         .create_component(document, crate::Switch::new("Nested", true))
@@ -185,7 +189,7 @@ fn removing_the_override_gives_the_theme_back() {
         PURPLE.as_rgba_array()
     );
     context
-        .update_component(outer, |stack, _| stack.style_mut().color_overrides = None)
+        .update_component(outer, |stack, _| stack.style_mut().set_theme_colors(None))
         .unwrap();
     layout(&mut context, document);
     assert_eq!(
@@ -194,7 +198,7 @@ fn removing_the_override_gives_the_theme_back() {
     );
     context
         .update_component(outer, |stack, _| {
-            stack.style_mut().color_overrides = Some(Arc::new(
+            stack.style_mut().set_theme_colors(Some(
                 ColorOverrides::new().with(SemanticColorRole::Accent, ORANGE),
             ));
         })

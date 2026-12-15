@@ -149,12 +149,12 @@ impl AppContext {
         };
         let secondary_style = |hidden: bool, is_detail: bool| {
             let mut style = NodeStyle {
-                foreground: Some(nana_ui_core::SemanticColorRole::Muted),
-                type_role: Some(nana_ui_core::TypeRole::Meta),
-                type_weight: Some(nana_ui_core::TextWeight::Regular),
                 text_vertical_alignment: crate::TextVerticalAlignment::Center,
                 ..NodeStyle::default()
-            };
+            }
+            .with_foreground(Some(nana_ui_core::SemanticColorRole::Muted))
+            .with_type_role(Some(nana_ui_core::TypeRole::Meta))
+            .with_type_weight(Some(nana_ui_core::TextWeight::Regular));
             let layout = Arc::make_mut(&mut style.layout);
             // Match `list_text_parts`: `detail` fills whatever room `line`
             // leaves (down to `min_secondary_width` = `SpacingStep::Xxxl`) so

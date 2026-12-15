@@ -715,13 +715,13 @@ fn media_controls_and_theme_roles_bind_from_a_template() {
     assert_eq!(
         cx.read(Entity::<Text>::from_stable_id(at(&cx, "count")), |t| t
             .style
-            .foreground)
+            .foreground_role())
             .unwrap(),
         Some(SemanticColorRole::Accent)
     );
     assert_eq!(
         cx.read(Entity::<Stack>::from_stable_id(card), |s| {
-            nana_ui_runtime::view::StyledComponent::node_style(s).background
+            nana_ui_runtime::view::StyledComponent::node_style(s).background_role()
         })
         .unwrap(),
         Some(SemanticColorRole::Subtle)
@@ -2661,7 +2661,10 @@ mod styles {
         let field = cx.world().node(scroller).unwrap().children[0];
         let field_layout = layout_of(&cx, field);
         assert_eq!(
-            field_layout.text_ext.placeholder_color,
+            field_layout
+                .paint_colors
+                .placeholder_color
+                .map(|c| c.to_srgb()),
             Some([1.0, 0.0, 0.0, 1.0])
         );
         assert_eq!(field_layout.text_ext.placeholder_opacity, Some(0.6));

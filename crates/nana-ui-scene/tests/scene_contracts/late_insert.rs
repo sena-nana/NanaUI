@@ -45,9 +45,9 @@ fn style(height: f32) -> NodeStyle {
             flex_shrink: Some(0.0),
             ..LayoutStyle::default()
         }),
-        background: Some(SemanticColorRole::Accent),
         ..NodeStyle::default()
     }
+    .surface(SemanticColorRole::Accent)
 }
 
 fn element(queue: &mut MutationQueue, node: u64, parent: Option<u64>, height: f32) {

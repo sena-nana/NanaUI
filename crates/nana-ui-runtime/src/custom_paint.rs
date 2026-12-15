@@ -2250,11 +2250,19 @@ fn point_sane(p: [f32; 2]) -> bool {
         .all(|v| v.is_finite() && v.abs() <= MAX_PATH_COORDINATE)
 }
 
-fn path_is_drawable(path: &PaintPath) -> bool {
+fn apply_affine(t: Affine, p: [f32; 2]) -> [f32; 2] {
+    [
+        t[0] * p[0] + t[2] * p[1] + t[4],
+        t[1] * p[0] + t[3] * p[1] + t[5],
+    ]
+}
+
+fn path_is_drawable(path: &PaintPath, t: Affine) -> bool {
+    let sane = |p: [f32; 2]| point_sane(apply_affine(t, p));
     path.verbs().iter().all(|verb| match *verb {
-        PathVerb::MoveTo(p) | PathVerb::LineTo(p) => point_sane(p),
-        PathVerb::QuadTo(c, p) => point_sane(c) && point_sane(p),
-        PathVerb::CubicTo(a, b, p) => point_sane(a) && point_sane(b) && point_sane(p),
+        PathVerb::MoveTo(p) | PathVerb::LineTo(p) => sane(p),
+        PathVerb::QuadTo(c, p) => sane(c) && sane(p),
+        PathVerb::CubicTo(a, b, p) => sane(a) && sane(b) && sane(p),
         PathVerb::Close => true,
     })
 }
@@ -2273,7 +2281,8 @@ fn lerp2(a: [f32; 2], b: [f32; 2], t: f32) -> [f32; 2] {
     [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]
 }
 
-fn flatten_quad(
+/// Adaptive quadratic Bezier curve flattener.
+pub fn flatten_quad(
     p0: [f32; 2],
     p1: [f32; 2],
     p2: [f32; 2],
@@ -2294,7 +2303,8 @@ fn flatten_quad(
     flatten_quad(c, b, p2, tol_sq, depth + 1, out);
 }
 
-fn flatten_cubic(
+/// Adaptive cubic Bezier curve flattener.
+pub fn flatten_cubic(
     p0: [f32; 2],
     p1: [f32; 2],
     p2: [f32; 2],
@@ -2320,16 +2330,20 @@ fn flatten_cubic(
     flatten_cubic(p0123, p123, p23, p3, tol_sq, depth + 1, out);
 }
 
-/// Sub-paths as polylines in the path's own coordinates, flattened at
-/// [`PATH_FLATTEN_TOLERANCE`], with whether each was closed.
-fn polylines(path: &PaintPath) -> Vec<(Vec<[f32; 2]>, bool)> {
-    if !path_is_drawable(path) {
+/// Flattens `path` under `transform` at `tolerance` into `(points, closed)` sub-path polylines.
+pub fn flatten_path(
+    path: &PaintPath,
+    transform: Affine,
+    tolerance: f32,
+) -> Vec<(Vec<[f32; 2]>, bool)> {
+    if !tolerance.is_finite() || !path_is_drawable(path, transform) {
         return Vec::new();
     }
-    let tol_sq = PATH_FLATTEN_TOLERANCE * PATH_FLATTEN_TOLERANCE;
+    let tol = tolerance.max(1e-6);
+    let tol_sq = tol * tol;
     let mut out: Vec<(Vec<[f32; 2]>, bool)> = Vec::new();
     let mut current: Vec<[f32; 2]> = Vec::new();
-    let mut start = [0.0f32; 2];
+    let mut start = apply_affine(transform, [0.0, 0.0]);
     let finish = |current: &mut Vec<[f32; 2]>, out: &mut Vec<(Vec<[f32; 2]>, bool)>, closed| {
         if current.len() > 1 {
             out.push((std::mem::take(current), closed));
@@ -2341,23 +2355,30 @@ fn polylines(path: &PaintPath) -> Vec<(Vec<[f32; 2]>, bool)> {
         let from = current.last().copied().unwrap_or(start);
         match *verb {
             PathVerb::MoveTo(p) => {
+                let p = apply_affine(transform, p);
                 finish(&mut current, &mut out, false);
                 current.push(p);
                 start = p;
             }
             PathVerb::LineTo(p) => {
+                let p = apply_affine(transform, p);
                 if current.is_empty() {
                     current.push(from);
                 }
                 current.push(p);
             }
             PathVerb::QuadTo(c, p) => {
+                let c = apply_affine(transform, c);
+                let p = apply_affine(transform, p);
                 if current.is_empty() {
                     current.push(from);
                 }
                 flatten_quad(from, c, p, tol_sq, 0, &mut current);
             }
             PathVerb::CubicTo(c1, c2, p) => {
+                let c1 = apply_affine(transform, c1);
+                let c2 = apply_affine(transform, c2);
+                let p = apply_affine(transform, p);
                 if current.is_empty() {
                     current.push(from);
                 }
@@ -2371,6 +2392,12 @@ fn polylines(path: &PaintPath) -> Vec<(Vec<[f32; 2]>, bool)> {
     }
     finish(&mut current, &mut out, false);
     out
+}
+
+/// Sub-paths as polylines in the path's own coordinates, flattened at
+/// [`PATH_FLATTEN_TOLERANCE`], with whether each was closed.
+fn polylines(path: &PaintPath) -> Vec<(Vec<[f32; 2]>, bool)> {
+    flatten_path(path, AFFINE_IDENTITY, PATH_FLATTEN_TOLERANCE)
 }
 
 fn path_to_overlay_shapes(path: &PaintPath) -> Vec<Vec<Vec<[f64; 2]>>> {

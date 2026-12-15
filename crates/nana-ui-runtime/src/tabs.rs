@@ -424,8 +424,8 @@ impl ComponentView for Tabs {
             node_theme.spacing().resolve(tabs_recipe.strip_gap),
         ));
         layout.theme.gap = Some(crate::theme_intent::space(tabs_recipe.strip_gap));
-        style.background = None;
-        style.border = None;
+        style.set_background(None);
+        style.set_border(None);
         project_common(
             id,
             world,

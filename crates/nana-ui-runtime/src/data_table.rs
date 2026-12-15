@@ -767,11 +767,11 @@ mod tests {
             Some(true)
         );
         assert_eq!(
-            grid.cx.world().node_style(cell).unwrap().background,
+            grid.cx.world().node_style(cell).unwrap().background_role(),
             Some(SemanticColorRole::Selected)
         );
         assert_eq!(
-            grid.cx.world().node_style(other).unwrap().background,
+            grid.cx.world().node_style(other).unwrap().background_role(),
             Some(SemanticColorRole::Surface)
         );
         let spoken = grid.cx.world().project_accessibility(document());

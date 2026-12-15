@@ -133,10 +133,7 @@ pub(super) fn labeled_text(
     weight: u16,
     width: Option<LengthSpec>,
 ) -> Text {
-    let mut style = NodeStyle {
-        foreground: Some(color),
-        ..NodeStyle::default()
-    };
+    let mut style = NodeStyle::default().foreground(color);
     let layout = std::sync::Arc::make_mut(&mut style.layout);
     layout.font_size = Some(size);
     layout.font_weight = Some(weight);
@@ -555,10 +552,8 @@ impl ComponentView for HostStack {
     }
 
     fn project(&self, id: StableNodeId, world: &UiWorld, mutations: &mut MutationQueue) {
-        let mut style = NodeStyle {
-            background: self.background,
-            ..NodeStyle::default()
-        };
+        let mut style = NodeStyle::default();
+        style.set_background(self.background);
         let layout = std::sync::Arc::make_mut(&mut style.layout);
         // A flex line: `align` and `justify` place the children, which a
         // block container would stretch across instead.

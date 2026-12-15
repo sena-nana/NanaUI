@@ -237,7 +237,7 @@ impl ColorField {
             layout.gap = Some(LengthSpec::Px(0.0));
             layout.width = Some(LengthSpec::Fill);
         }
-        style.control_height = Some(nana_ui_core::ControlHeight::Min(self.size));
+        style.set_control_height(Some(nana_ui_core::ControlHeight::Min(self.size)));
         style
     }
 }
@@ -683,8 +683,8 @@ impl AppContext {
 /// end edge (the text keeps its own end inset).
 fn field_style(size: ControlSize) -> NodeStyle {
     let mut style = NodeStyle::default();
-    style.background = Some(SemanticColorRole::Background);
-    style.border = Some(SemanticColorRole::Border);
+    style.set_background(Some(SemanticColorRole::Background));
+    style.set_border(Some(SemanticColorRole::Border));
     {
         let layout = std::sync::Arc::make_mut(&mut style.layout);
         layout.padding_left = Some(LengthSpec::Px(SWATCH_INSET));
@@ -693,8 +693,8 @@ fn field_style(size: ControlSize) -> NodeStyle {
         layout.padding_right = Some(LengthSpec::Px(0.0));
         layout.border_width = Some(nana_ui_core::HAIRLINE);
     }
-    style.shape = Some(nana_ui_core::ShapeRole::Field);
-    style.control_height = Some(nana_ui_core::ControlHeight::Min(size));
+    style.set_shape(Some(nana_ui_core::ShapeRole::Field));
+    style.set_control_height(Some(nana_ui_core::ControlHeight::Min(size)));
     style
 }
 
@@ -713,10 +713,10 @@ fn entry_frame(field: &ColorField, recipe: &nana_ui_core::InputRecipe) -> Stack 
 /// focus and invalid states instead (see [`ColorField::effective_style`]).
 fn hex_input(field: &ColorField) -> TextInput {
     let mut input = TextInput::new(format_hex(field.value)).size(field.size);
-    input.style.background = None;
-    input.style.border = None;
+    input.style.set_background(None);
+    input.style.set_border(None);
     input.style.clear_corners();
-    input.style.control_height = None;
+    input.style.set_control_height(None);
     input.style.interaction = crate::InteractionStyle {
         disabled: crate::SemanticPaint {
             foreground: Some(SemanticColorRole::Faint),
@@ -883,7 +883,7 @@ fn swatch_well(value: [f32; 4], side: f32, scale: f32) -> Stack {
             .scaled(scale),
         );
     }
-    style.border = Some(swatch_border_role(value));
+    style.set_border(Some(swatch_border_role(value)));
     Stack::row(0.0).style(style)
 }
 
@@ -1007,7 +1007,7 @@ mod tests {
                 .world()
                 .node_style(field.stable_id())
                 .unwrap()
-                .border
+                .border_role()
         };
         assert_eq!(border(&context), Some(SemanticColorRole::Border));
         assert!(context.focus_node(document, hex).unwrap());
@@ -1107,7 +1107,10 @@ mod tests {
             "hex {hex:?} inside {frame:?}"
         );
         let hex_style = world.node_style(snapshot.hex.unwrap()).unwrap();
-        assert_eq!((hex_style.background, hex_style.border), (None, None));
+        assert_eq!(
+            (hex_style.background_role(), hex_style.border_role()),
+            (None, None)
+        );
         assert!(hex.width > 40.0, "the hex input still reads, {hex:?}");
         // The well is the picker's trigger, first in the field; the closed
         // picker's surface is not laid out in the row, so neither its sliders
@@ -1824,7 +1827,7 @@ mod tests {
                 .unwrap();
             context.assemble_color_field(field).unwrap();
             let swatch = context.read(field, |f| f.swatch).unwrap().unwrap();
-            context.world().node_style(swatch).unwrap().border
+            context.world().node_style(swatch).unwrap().border_role()
         };
 
         assert_eq!(
@@ -1946,14 +1949,17 @@ mod tests {
         assert!(hex_box.x + hex_box.width <= row_box.x + row_box.width + 0.5);
         let row_style = world.node_style(row).unwrap();
         assert_eq!(
-            (row_style.background, row_style.border),
+            (row_style.background_role(), row_style.border_role()),
             (
                 Some(SemanticColorRole::Background),
                 Some(SemanticColorRole::Border)
             )
         );
         let field_style = world.node_style(field.stable_id()).unwrap();
-        assert_eq!((field_style.background, field_style.border), (None, None));
+        assert_eq!(
+            (field_style.background_role(), field_style.border_role()),
+            (None, None)
+        );
         assert!(!snapshot.clone().opened(true).opened, "nothing to open");
 
         // The eyedropper still samples, and the pick shows in place.
@@ -1988,7 +1994,7 @@ mod tests {
         let style = |context: &AppContext| context.world().node_style(row).unwrap().clone();
         assert!(context.focus_node(document, snapshot.hex.unwrap()).unwrap());
         assert_eq!(
-            style(&context).border,
+            style(&context).border_role(),
             Some(SemanticColorRole::BorderStrong)
         );
         assert_eq!(
@@ -2000,15 +2006,24 @@ mod tests {
             )
         );
         assert!(context.clear_focus(document).unwrap());
-        assert_eq!(style(&context).border, Some(SemanticColorRole::Border));
+        assert_eq!(
+            style(&context).border_role(),
+            Some(SemanticColorRole::Border)
+        );
         context
             .update_component(field, |field, _| field.invalid = true)
             .unwrap();
-        assert_eq!(style(&context).border, Some(SemanticColorRole::Danger));
+        assert_eq!(
+            style(&context).border_role(),
+            Some(SemanticColorRole::Danger)
+        );
         context
             .update_component(field, |field, _| field.disabled = true)
             .unwrap();
-        assert_eq!(style(&context).background, Some(SemanticColorRole::Subtle));
+        assert_eq!(
+            style(&context).background_role(),
+            Some(SemanticColorRole::Subtle)
+        );
     }
 
     /// Dragging the inline pad and hue reports live and committed colours

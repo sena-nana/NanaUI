@@ -29,6 +29,7 @@ mod icon_data;
 pub mod layout;
 pub mod layout_frontier;
 mod layout_overlay;
+mod layout_schema;
 mod layout_style_api;
 pub mod layout_style_change;
 pub mod material;

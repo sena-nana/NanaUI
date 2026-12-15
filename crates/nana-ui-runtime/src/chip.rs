@@ -116,13 +116,13 @@ impl Chip {
 
     fn effective_style(&self) -> NodeStyle {
         let mut style = self.style.clone();
-        style.foreground = Some(SemanticColorRole::Text);
-        style.background = Some(if self.selected {
+        style.set_foreground(Some(SemanticColorRole::Text));
+        style.set_background(Some(if self.selected {
             SemanticColorRole::Selected
         } else {
             SemanticColorRole::Subtle
-        });
-        style.border = (!self.selected).then_some(SemanticColorRole::BorderSoft);
+        }));
+        style.set_border((!self.selected).then_some(SemanticColorRole::BorderSoft));
         style.interaction.hovered.background = Some(if self.selected {
             SemanticColorRole::SelectedHover
         } else {
@@ -169,8 +169,8 @@ impl Chip {
                 nana_ui_core::dynamic_layout::AdaptationProfile::shared_control,
             );
         }
-        style.control_padding_x = Some(ControlPadding::Compact);
-        style.control_height = Some(ControlHeight::Min(ControlSize::Small));
+        style.set_control_padding_x(Some(ControlPadding::Compact));
+        style.set_control_height(Some(ControlHeight::Min(ControlSize::Small)));
         style
     }
 }
@@ -298,7 +298,7 @@ impl AppContext {
         self.update_component(close, |button, _| {
             button.disabled = snapshot.disabled;
             button.label = close_label;
-            button.style.square = None;
+            button.style.set_square(None);
             let layout = Arc::make_mut(&mut button.style.layout);
             layout.hidden = false;
             layout.position = PositionSpec::Absolute;

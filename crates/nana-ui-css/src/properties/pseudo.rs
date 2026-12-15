@@ -76,14 +76,14 @@ pub(crate) fn compile_pseudo_property(
                         "invalid `::placeholder` color",
                     )
                 })?;
-                let rgba = parsed.to_srgb_opt().ok_or_else(|| {
+                let paint = parsed.into_paint().ok_or_else(|| {
                     CssDiag::error(
                         span,
                         DiagCode::InvalidValue,
                         "`currentColor` is not supported for `::placeholder` color",
                     )
                 })?;
-                Ok(vec![StyleOp::PlaceholderColor(Some(rgba))])
+                Ok(vec![StyleOp::PlaceholderColor(Some(paint))])
             }
             "opacity" => {
                 let [cv] = trim_ws(values) else {

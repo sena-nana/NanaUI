@@ -72,6 +72,13 @@ pub struct BoundsDump {
     pub height: f32,
 }
 
+#[derive(Serialize, Deserialize)]
+#[serde(remote = "Affinity", rename_all = "kebab-case")]
+enum AffinitySerde {
+    Upstream,
+    Downstream,
+}
+
 /// `nana-ui-runtime` deliberately carries no serde derives, so the wire shape of
 /// a text selection is defined here rather than by adding a serialization
 /// surface to a product crate for a dev-only consumer.
@@ -81,7 +88,7 @@ pub struct SelectionDump {
     pub focus: usize,
     /// 见 `TextSelection::affinity`：`focus` 落在软换行 / BiDi 边界时 caret
     /// 画在哪一侧。a11y 自己没有 affinity，这里投影的是 Runtime 的状态。
-    #[serde(default, skip_serializing_if = "is_downstream")]
+    #[serde(default, skip_serializing_if = "is_downstream", with = "AffinitySerde")]
     pub affinity: Affinity,
 }
 

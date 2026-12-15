@@ -923,7 +923,11 @@ fn selection_option_emits_surface_text_icon_and_focus_slots() {
     ));
     assert!(matches!(
         scene.primitive(PrimitiveId { node: id(7), slot: 2 }).unwrap().kind,
-        ScenePrimitiveKind::Text { ref content, wrap: false, .. } if content == "Preview"
+        ScenePrimitiveKind::Text {
+            ref content,
+            fallback: Some(ref fb),
+            ..
+        } if content == "Preview" && !fb.wrap
     ));
     assert_eq!(
         primitive_icon(
@@ -2790,14 +2794,14 @@ fn text_primitive_preserves_content_box_and_paint_semantics() {
     assert!(matches!(
         primitive.kind,
         ScenePrimitiveKind::Text {
-            line_height: Some(LineHeightSpec::Absolute(18.0)),
-            wrap: false,
-            ellipsis: true,
-            horizontal_alignment: TextHorizontalAlignment::Center,
             vertical_alignment: TextVerticalAlignment::Center,
             color: Some(nana_ui_core::PaintColor::Oklch { .. }),
+            fallback: Some(ref fb),
             ..
-        }
+        } if fb.line_height == Some(LineHeightSpec::Absolute(18.0))
+            && !fb.wrap
+            && fb.ellipsis
+            && fb.horizontal_alignment == TextHorizontalAlignment::Center
     ));
 }
 
@@ -4891,10 +4895,10 @@ fn text_input_geometry_paints_selection_text_caret_preedit_and_focus_in_order() 
         scene.primitive(PrimitiveId { node: id(1), slot: 2 }).unwrap().kind,
         ScenePrimitiveKind::Text {
             ref content,
-            wrap: true,
             vertical_alignment: TextVerticalAlignment::Top,
+            fallback: Some(ref fb),
             ..
-        } if content == "release/next"
+        } if content == "release/next" && fb.wrap
     ));
     for slot in [1, 5] {
         let id = PrimitiveId { node: id(1), slot };
@@ -4925,10 +4929,10 @@ fn text_input_geometry_paints_selection_text_caret_preedit_and_focus_in_order() 
             .unwrap()
             .kind,
         ScenePrimitiveKind::Text {
-            wrap: false,
             vertical_alignment: TextVerticalAlignment::Center,
+            fallback: Some(ref fb),
             ..
-        }
+        } if !fb.wrap
     ));
 }
 
@@ -5253,7 +5257,10 @@ fn feedback_geometry_emits_semantic_quad_text_and_icon_primitives() {
             })
             .unwrap()
             .kind,
-        ScenePrimitiveKind::Text { size: 12.0, .. }
+        ScenePrimitiveKind::Text {
+            fallback: Some(ref fb),
+            ..
+        } if fb.size == 12.0
     ));
     assert!(matches!(
         scene
@@ -5264,11 +5271,10 @@ fn feedback_geometry_emits_semantic_quad_text_and_icon_primitives() {
             .unwrap()
             .kind,
         ScenePrimitiveKind::Text {
-            wrap: true,
-            horizontal_alignment: TextHorizontalAlignment::Start,
             vertical_alignment: TextVerticalAlignment::Top,
+            fallback: Some(ref fb),
             ..
-        }
+        } if fb.wrap && fb.horizontal_alignment == TextHorizontalAlignment::Start
     ));
     assert!(matches!(
         scene
@@ -5279,11 +5285,10 @@ fn feedback_geometry_emits_semantic_quad_text_and_icon_primitives() {
             .unwrap()
             .kind,
         ScenePrimitiveKind::Text {
-            wrap: true,
-            horizontal_alignment: TextHorizontalAlignment::Start,
             vertical_alignment: TextVerticalAlignment::Top,
+            fallback: Some(ref fb),
             ..
-        }
+        } if fb.wrap && fb.horizontal_alignment == TextHorizontalAlignment::Start
     ));
     assert!(matches!(
         scene
@@ -5294,10 +5299,9 @@ fn feedback_geometry_emits_semantic_quad_text_and_icon_primitives() {
             .unwrap()
             .kind,
         ScenePrimitiveKind::Text {
-            size: type_scale::HINT,
-            weight: None,
+            fallback: Some(ref fb),
             ..
-        }
+        } if fb.size == type_scale::HINT && fb.weight.is_none()
     ));
     assert!(matches!(
         scene
@@ -5308,10 +5312,9 @@ fn feedback_geometry_emits_semantic_quad_text_and_icon_primitives() {
             .unwrap()
             .kind,
         ScenePrimitiveKind::Text {
-            size: 12.0,
-            weight: Some(600),
+            fallback: Some(ref fb),
             ..
-        }
+        } if fb.size == 12.0 && fb.weight == Some(600)
     ));
 }
 
@@ -5413,10 +5416,9 @@ fn labeled_value_and_card_text_primitives_enable_ellipsis() {
             .unwrap()
             .kind,
         ScenePrimitiveKind::Text {
-            ellipsis: true,
-            horizontal_alignment: TextHorizontalAlignment::Start,
+            fallback: Some(ref fb),
             ..
-        }
+        } if fb.ellipsis && fb.horizontal_alignment == TextHorizontalAlignment::Start
     ));
     assert!(matches!(
         scene
@@ -5427,10 +5429,9 @@ fn labeled_value_and_card_text_primitives_enable_ellipsis() {
             .unwrap()
             .kind,
         ScenePrimitiveKind::Text {
-            ellipsis: true,
-            horizontal_alignment: TextHorizontalAlignment::End,
+            fallback: Some(ref fb),
             ..
-        }
+        } if fb.ellipsis && fb.horizontal_alignment == TextHorizontalAlignment::End
     ));
     assert!(matches!(
         scene
@@ -5440,7 +5441,10 @@ fn labeled_value_and_card_text_primitives_enable_ellipsis() {
             })
             .unwrap()
             .kind,
-        ScenePrimitiveKind::Text { ellipsis: true, .. }
+        ScenePrimitiveKind::Text {
+            fallback: Some(ref fb),
+            ..
+        } if fb.ellipsis
     ));
 }
 
@@ -5520,10 +5524,9 @@ fn action_menu_item_label_and_hint_text_primitives_enable_ellipsis() {
             .unwrap()
             .kind,
         ScenePrimitiveKind::Text {
-            ellipsis: true,
-            horizontal_alignment: TextHorizontalAlignment::Start,
+            fallback: Some(ref fb),
             ..
-        }
+        } if fb.ellipsis && fb.horizontal_alignment == TextHorizontalAlignment::Start
     ));
     assert!(matches!(
         scene
@@ -5534,10 +5537,9 @@ fn action_menu_item_label_and_hint_text_primitives_enable_ellipsis() {
             .unwrap()
             .kind,
         ScenePrimitiveKind::Text {
-            ellipsis: true,
-            horizontal_alignment: TextHorizontalAlignment::End,
+            fallback: Some(ref fb),
             ..
-        }
+        } if fb.ellipsis && fb.horizontal_alignment == TextHorizontalAlignment::End
     ));
 }
 
@@ -5657,10 +5659,9 @@ fn modal_frame_emits_distinct_scrim_surface_and_intrinsic_text_slots() {
             .unwrap()
             .kind,
         ScenePrimitiveKind::Text {
-            wrap: true,
-            horizontal_alignment: TextHorizontalAlignment::Start,
+            fallback: Some(ref fb),
             ..
-        }
+        } if fb.wrap && fb.horizontal_alignment == TextHorizontalAlignment::Start
     ));
     assert!(
         scene
@@ -8352,9 +8353,9 @@ fn migrated_components_consume_runtime_subregion_geometry() {
             .unwrap()
             .kind,
         ScenePrimitiveKind::Text {
-            horizontal_alignment: TextHorizontalAlignment::End,
+            fallback: Some(ref fb),
             ..
-        }
+        } if fb.horizontal_alignment == TextHorizontalAlignment::End
     ));
     assert!(matches!(
         scene
@@ -8403,7 +8404,10 @@ fn migrated_components_consume_runtime_subregion_geometry() {
             })
             .unwrap()
             .kind,
-        ScenePrimitiveKind::Text { ellipsis: true, .. }
+        ScenePrimitiveKind::Text {
+            fallback: Some(ref fb),
+            ..
+        } if fb.ellipsis
     ));
     assert_eq!(
         scene
@@ -8660,9 +8664,9 @@ fn new_component_geometry_paints_owned_quads_and_skips_generic_text() {
             .map(|primitive| &primitive.kind),
         Some(ScenePrimitiveKind::Text {
             content,
-            wrap: false,
+            fallback: Some(fb),
             ..
-        }) if content == "hello"
+        }) if content == "hello" && !fb.wrap
     ));
     let text_primitives = scene
         .primitives()
@@ -8902,9 +8906,13 @@ fn a_styled_node_text_paints_the_nodes_string_in_the_components_typography() {
         })
         .expect("the node's text at the op's slot");
     match &run.kind {
-        ScenePrimitiveKind::Text { content, size, .. } => {
+        ScenePrimitiveKind::Text {
+            content,
+            fallback: Some(fb),
+            ..
+        } => {
             assert_eq!(content.as_str(), "Save");
-            assert_eq!(*size, 21.0);
+            assert_eq!(fb.size, 21.0);
         }
         other => panic!("expected a text run, got {other:?}"),
     }
@@ -9451,14 +9459,11 @@ fn css_box_shadow_layers_outline_and_line_clamp_travel() {
         .expect("text");
     match &text.kind {
         ScenePrimitiveKind::Text {
-            max_lines,
-            ellipsis,
-            wrap,
-            ..
+            fallback: Some(fb), ..
         } => {
-            assert_eq!(*max_lines, Some(2));
-            assert!(*ellipsis);
-            assert!(*wrap);
+            assert_eq!(fb.max_lines, Some(2));
+            assert!(fb.ellipsis);
+            assert!(fb.wrap);
         }
         other => panic!("expected text, got {other:?}"),
     }
@@ -9816,17 +9821,12 @@ fn border_image_travels_on_quad() {
 }
 
 #[test]
-fn unsupported_border_image_does_not_travel_on_quad() {
+fn empty_border_image_does_not_travel_on_quad() {
     let mut painted = node(1, None, &[]);
     painted.source_style = NodeStyle {
         layout: Arc::new(nana_ui_core::LayoutStyle {
             paint: nana_ui_core::PaintStyle {
-                unsupported_border_image: true,
-                border_image: Some(nana_ui_core::BorderImageSpec {
-                    source: nana_ui_core::BackgroundImage::url("frame.png"),
-                    slice: [nana_ui_core::BorderImageSlice::Number(30.0); 4],
-                    fill: true,
-                }),
+                border_image: None,
                 ..Default::default()
             }
             .into(),
@@ -9848,7 +9848,7 @@ fn unsupported_border_image_does_not_travel_on_quad() {
         ScenePrimitiveKind::Quad { surface, .. } => {
             assert!(
                 surface.border_image.is_none(),
-                "sticky unsupported must not project a 9-slice"
+                "border_image: None must not project a 9-slice"
             );
         }
         other => panic!("expected quad, got {other:?}"),
@@ -10806,14 +10806,10 @@ fn component_text_carries_its_first_shadow_as_rich_paint() {
     scene.apply_delta([widget.clone()], []);
     let mut labels = 0;
     for primitive in scene.primitives() {
-        let ScenePrimitiveKind::Text {
-            text_shadow, rich, ..
-        } = &primitive.kind
-        else {
+        let ScenePrimitiveKind::Text { rich, .. } = &primitive.kind else {
             continue;
         };
         labels += 1;
-        assert_eq!(*text_shadow, Some(shadow(2.0)));
         let rich = rich.as_ref().expect("the shadow is drawn from `rich`");
         assert!(rich.runs.is_empty());
         assert_eq!(

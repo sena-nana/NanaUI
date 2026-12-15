@@ -1412,7 +1412,7 @@ fn parse_color(value: &Value, color_parser: ColorParser<'_>) -> Result<PaintColo
         let role = |value: &Value| {
             value
                 .as_str()
-                .and_then(SemanticColorRole::from_css_token_name)
+                .and_then(SemanticColorRole::from_token_name)
                 .ok_or_else(|| "a colour mix names semantic roles".to_string())
         };
         let ratio = |value: &Value| {
@@ -1453,7 +1453,7 @@ fn parse_color(value: &Value, color_parser: ColorParser<'_>) -> Result<PaintColo
     if let Some(color) = color_parser.and_then(|parse| parse(text)) {
         return Ok(PaintColor::Authoring(color));
     }
-    SemanticColorRole::from_css_token_name(text)
+    SemanticColorRole::from_token_name(text)
         .map(PaintColor::Role)
         .ok_or_else(|| format!("unknown colour `{text}`"))
 }

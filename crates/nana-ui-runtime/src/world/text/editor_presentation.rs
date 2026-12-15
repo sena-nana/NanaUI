@@ -10,11 +10,14 @@ use crate::world::*;
 
 pub(in crate::world) fn text_input_placeholder_color(
     layout: &LayoutStyle,
+    style_model: StyleModelRef,
     faint: [f32; 4],
 ) -> [f32; 4] {
-    let text_ext = &*layout.text_ext;
-    let mut color = text_ext.placeholder_color.unwrap_or(faint);
-    if let Some(opacity) = text_ext.placeholder_opacity {
+    let mut color = layout
+        .paint_colors
+        .placeholder_color
+        .map_or(faint, |pc| pc.resolve(style_model).to_srgb());
+    if let Some(opacity) = layout.text_ext.placeholder_opacity {
         color[3] = (color[3] * opacity).clamp(0.0, 1.0);
     }
     color

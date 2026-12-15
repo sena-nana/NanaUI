@@ -64,22 +64,22 @@ pub(super) fn write_evidence(
         Component::Textarea => primitive(2).is_some_and(|primitive| {
             has_own_clip(primitive)
                 && matches!(
-                    primitive.kind,
+                    &primitive.kind,
                     ScenePrimitiveKind::Text {
-                        wrap: true,
                         vertical_alignment: TextVerticalAlignment::Top,
+                        fallback: Some(fb),
                         ..
-                    }
+                    } if fb.wrap
                 )
         }),
         Component::TextInput => primitive(2).is_some_and(|primitive| {
             matches!(
-                primitive.kind,
+                &primitive.kind,
                 ScenePrimitiveKind::Text {
-                    wrap: false,
                     vertical_alignment: TextVerticalAlignment::Center,
+                    fallback: Some(fb),
                     ..
-                }
+                } if !fb.wrap
             )
         }),
         _ => true,
@@ -288,7 +288,7 @@ pub(super) fn write_evidence(
             let fills = world
                 .extract_nodes(&[*id])
                 .first()
-                .is_some_and(|node| node.style.background.is_some());
+                .is_some_and(|node| node.style.background_role().is_some());
             let surface_is_quad = option_surface
                 .map(|primitive| matches!(primitive.kind, ScenePrimitiveKind::Quad { .. }));
             if surface_is_quad == Some(false) || (fills && surface_is_quad.is_none()) {
@@ -426,37 +426,39 @@ pub(super) fn write_evidence(
         })
     };
     let feedback_geometry_ok = match fixture.component {
-        Component::StatusBadge => paint_quad(3)
-            .zip(paint_text(2))
-            .is_some_and(|(indicator, label)| {
-                label.content.as_ref() == status_badge_label(fixture.state)
-                    && (label.font_size - nana_ui::theme::type_scale::HINT).abs() < 0.01
-                    && label.font_weight == Some(nana_ui::theme::type_scale::MEDIUM)
-                    && label.bounds.x - (indicator.rect.x + indicator.rect.width) >= 4.9
-                    && primitive(0).is_some_and(|primitive| {
-                        matches!(primitive.kind, ScenePrimitiveKind::Quad { .. })
-                    })
-                    && primitive(2).is_some_and(|primitive| {
-                        matches!(
-                            &primitive.kind,
-                            ScenePrimitiveKind::Text {
-                                size,
-                                weight: Some(nana_ui::theme::type_scale::MEDIUM),
-                                ..
-                            } if (*size - nana_ui::theme::type_scale::HINT).abs() < 0.01
-                        )
-                    })
-                    && primitive(3).is_some_and(|primitive| {
-                        matches!(
-                            primitive.kind,
-                            ScenePrimitiveKind::Quad {
-                                background: Some(_),
-                                border_width,
-                                ..
-                            } if border_width == 0.0
-                        )
-                    })
-            }),
+        Component::StatusBadge => {
+            paint_quad(3)
+                .zip(paint_text(2))
+                .is_some_and(|(indicator, label)| {
+                    label.content.as_ref() == status_badge_label(fixture.state)
+                        && (label.font_size - nana_ui::theme::type_scale::HINT).abs() < 0.01
+                        && label.font_weight == Some(nana_ui::theme::type_scale::MEDIUM)
+                        && label.bounds.x - (indicator.rect.x + indicator.rect.width) >= 4.9
+                        && primitive(0).is_some_and(|primitive| {
+                            matches!(primitive.kind, ScenePrimitiveKind::Quad { .. })
+                        })
+                        && primitive(2).is_some_and(|primitive| {
+                            matches!(
+                                &primitive.kind,
+                                ScenePrimitiveKind::Text {
+                                    fallback: Some(fb),
+                                    ..
+                                } if fb.weight == Some(nana_ui::theme::type_scale::MEDIUM)
+                                    && (fb.size - nana_ui::theme::type_scale::HINT).abs() < 0.01
+                            )
+                        })
+                        && primitive(3).is_some_and(|primitive| {
+                            matches!(
+                                primitive.kind,
+                                ScenePrimitiveKind::Quad {
+                                    background: Some(_),
+                                    border_width,
+                                    ..
+                                } if border_width == 0.0
+                            )
+                        })
+                })
+        }
         Component::ValidationMessage => {
             paint_quad(3)
                 .zip(paint_text(2))
@@ -471,10 +473,10 @@ pub(super) fn write_evidence(
                             matches!(
                                 &primitive.kind,
                                 ScenePrimitiveKind::Text {
-                                    size,
-                                    weight: Some(nana_ui::theme::type_scale::REGULAR),
+                                    fallback: Some(fb),
                                     ..
-                                } if (*size - nana_ui::theme::type_scale::HINT).abs() < 0.01
+                                } if fb.weight == Some(nana_ui::theme::type_scale::REGULAR)
+                                    && (fb.size - nana_ui::theme::type_scale::HINT).abs() < 0.01
                             )
                         })
                         && primitive(3).is_some_and(|primitive| {
@@ -559,37 +561,50 @@ pub(super) fn write_evidence(
                     && extreme_clip_ok
             },
         ),
-        Component::LabeledValue => paint_text(2).zip(paint_text(3)).is_some_and(|(label, value)| {
-            let expected_weight = if fixture.state == "strong" {
-                nana_ui::theme::type_scale::SEMIBOLD
-            } else {
-                nana_ui::theme::type_scale::MEDIUM
-            };
-            let action = world
-                .widget_visual_as::<nana_ui::runtime::LabeledValueVisual>(runtime.target)
-                .and_then(|visual| visual.action)
-                .filter(|slot| {
-                    world
-                        .node_style(*slot)
-                        .is_none_or(|style| !style.layout.omits_box())
+        Component::LabeledValue => {
+            paint_text(2)
+                .zip(paint_text(3))
+                .is_some_and(|(label, value)| {
+                    let expected_weight = if fixture.state == "strong" {
+                        nana_ui::theme::type_scale::SEMIBOLD
+                    } else {
+                        nana_ui::theme::type_scale::MEDIUM
+                    };
+                    let action = world
+                        .widget_visual_as::<nana_ui::runtime::LabeledValueVisual>(runtime.target)
+                        .and_then(|visual| visual.action)
+                        .filter(|slot| {
+                            world
+                                .node_style(*slot)
+                                .is_none_or(|style| !style.layout.omits_box())
+                        })
+                        .and_then(|slot| world.layout_box(slot));
+                    label.content.as_ref() == "Revision"
+                        && value.content.as_ref() == "42"
+                        && (label.font_size - nana_ui::theme::type_scale::HINT).abs() < 0.01
+                        && (value.font_size - nana_ui::theme::type_scale::META).abs() < 0.01
+                        && value.font_weight == Some(expected_weight)
+                        && label.bounds.x + label.bounds.width <= value.bounds.x + 0.01
+                        && label.bounds.y < value.bounds.y + value.bounds.height
+                        && value.bounds.y < label.bounds.y + label.bounds.height
+                        && (action.is_some() == (fixture.state == "action"))
+                        && primitive(2).is_some_and(|primitive| {
+                            matches!(
+                                &primitive.kind,
+                                ScenePrimitiveKind::Text { fallback: Some(fb), .. }
+                                    if (fb.size - nana_ui::theme::type_scale::HINT).abs() < 0.01
+                            )
+                        })
+                        && primitive(3).is_some_and(|primitive| {
+                            matches!(
+                                &primitive.kind,
+                                ScenePrimitiveKind::Text { fallback: Some(fb), .. }
+                                    if (fb.size - nana_ui::theme::type_scale::META).abs() < 0.01
+                                        && fb.weight == Some(expected_weight)
+                            )
+                        })
                 })
-                .and_then(|slot| world.layout_box(slot));
-            label.content.as_ref() == "Revision"
-                && value.content.as_ref() == "42"
-                && (label.font_size - nana_ui::theme::type_scale::HINT).abs() < 0.01
-                && (value.font_size - nana_ui::theme::type_scale::META).abs() < 0.01
-                && value.font_weight == Some(expected_weight)
-                && label.bounds.x + label.bounds.width <= value.bounds.x + 0.01
-                && label.bounds.y < value.bounds.y + value.bounds.height
-                && value.bounds.y < label.bounds.y + label.bounds.height
-                && (action.is_some() == (fixture.state == "action"))
-                && primitive(2).is_some_and(|primitive| {
-                    matches!(primitive.kind, ScenePrimitiveKind::Text { size, .. } if (size - nana_ui::theme::type_scale::HINT).abs() < 0.01)
-                })
-                && primitive(3).is_some_and(|primitive| {
-                    matches!(primitive.kind, ScenePrimitiveKind::Text { size, weight: Some(weight), .. } if (size - nana_ui::theme::type_scale::META).abs() < 0.01 && weight == expected_weight)
-                })
-        }),
+        }
         _ => true,
     };
     let tooltip = matches!(

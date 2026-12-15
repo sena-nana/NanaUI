@@ -53,9 +53,9 @@ fn positioned(position: PositionSpec, z_index: i32, background: SemanticColorRol
             z_index: Some(z_index),
             ..LayoutStyle::default()
         }),
-        background: Some(background),
         ..NodeStyle::default()
     }
+    .surface(background)
 }
 
 /// How the boxes of a page are styled: `HELD`'s position and z-index,
@@ -94,9 +94,9 @@ fn records((held, held_z, later_z, opacity): Boxes) -> Vec<ExtractedNode> {
                     direction: Some(FlexDirection::Column),
                     ..LayoutStyle::default()
                 }),
-                background: Some(SemanticColorRole::Surface),
                 ..NodeStyle::default()
-            },
+            }
+            .surface(SemanticColorRole::Surface),
         ),
         (
             HELD,

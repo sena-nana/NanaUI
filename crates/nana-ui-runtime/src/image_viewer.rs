@@ -913,10 +913,10 @@ fn navigation_pill() -> Stack {
         layout.border_width = Some(nana_ui_core::HAIRLINE);
     });
     let style = pill.style_mut();
-    style.background = Some(SemanticColorRole::Surface);
-    style.border = Some(SemanticColorRole::BorderSoft);
-    style.foreground = Some(SemanticColorRole::Text);
-    style.radius = Some(RadiusTier::Md);
+    style.set_background(Some(SemanticColorRole::Surface));
+    style.set_border(Some(SemanticColorRole::BorderSoft));
+    style.set_foreground(Some(SemanticColorRole::Text));
+    style.set_radius(Some(RadiusTier::Md));
     pill
 }
 
@@ -1219,7 +1219,7 @@ fn overlay_style() -> NodeStyle {
     let layout = Arc::make_mut(&mut style.layout);
     layout.overflow_x = OverflowSpec::Hidden;
     layout.overflow_y = OverflowSpec::Hidden;
-    style.background = Some(SemanticColorRole::Background);
+    style.set_background(Some(SemanticColorRole::Background));
     style
 }
 

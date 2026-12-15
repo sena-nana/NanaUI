@@ -126,9 +126,9 @@ impl FormField {
     fn effective_style(&self) -> NodeStyle {
         let (label_size, gap, label_color, label_weight) = form_field_density(self.size);
         let mut style = self.style.clone();
-        style.foreground = Some(label_color);
-        style.background = None;
-        style.border = None;
+        style.set_foreground(Some(label_color));
+        style.set_background(None);
+        style.set_border(None);
         let layout = Arc::make_mut(&mut style.layout);
         layout.width = Some(LengthSpec::Percent(100.0));
         layout.direction = Some(FlexDirection::Column);
@@ -414,13 +414,13 @@ impl InteractiveCard {
 
     fn effective_style(&self) -> NodeStyle {
         let mut style = self.style.clone();
-        style.foreground = Some(SemanticColorRole::Text);
-        style.background = Some(if self.selected {
+        style.set_foreground(Some(SemanticColorRole::Text));
+        style.set_background(Some(if self.selected {
             SemanticColorRole::Selected
         } else {
             SemanticColorRole::Surface
-        });
-        style.border = self.selected.then_some(SemanticColorRole::BorderSoft);
+        }));
+        style.set_border(self.selected.then_some(SemanticColorRole::BorderSoft));
         style.interaction = InteractionStyle {
             selected: SemanticPaint {
                 background: Some(SemanticColorRole::Selected),
@@ -477,8 +477,8 @@ impl InteractiveCard {
                 0.0
             });
         }
-        style.surface_padding = Some(nana_ui_core::SurfacePadding::Panel);
-        style.radius = Some(nana_ui_core::RadiusTier::Md);
+        style.set_surface_padding(Some(nana_ui_core::SurfacePadding::Panel));
+        style.set_radius(Some(nana_ui_core::RadiusTier::Md));
         style
     }
 }
@@ -633,7 +633,7 @@ mod tests {
                 .world()
                 .node_style(medium.stable_id())
                 .unwrap()
-                .foreground,
+                .foreground_role(),
             Some(SemanticColorRole::Text)
         );
         assert!(
@@ -641,7 +641,7 @@ mod tests {
                 .world()
                 .node_style(medium.stable_id())
                 .unwrap()
-                .border
+                .border_role()
                 .is_none()
         );
 
@@ -655,7 +655,7 @@ mod tests {
             )
             .unwrap();
         let style = context.world().node_style(small.stable_id()).unwrap();
-        assert_eq!(style.foreground, Some(SemanticColorRole::Muted));
+        assert_eq!(style.foreground_role(), Some(SemanticColorRole::Muted));
         assert_eq!(style.layout.font_size, Some(nana_ui_core::type_scale::HINT));
         assert_eq!(
             style.layout.font_weight,
@@ -693,7 +693,7 @@ mod tests {
             })
         ));
         let style = context.world().node_style(id).unwrap();
-        assert_eq!(style.background, Some(SemanticColorRole::Selected));
+        assert_eq!(style.background_role(), Some(SemanticColorRole::Selected));
         assert_eq!(style.layout.border_width, Some(nana_ui_core::HAIRLINE));
         assert_eq!(
             context.world().interaction(id),

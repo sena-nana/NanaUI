@@ -1550,10 +1550,9 @@ mod tests {
             let mut windows = BTreeMap::new();
             let primary_doc_id = DocumentId::new(1).unwrap();
             let mut doc = RuntimeDocument::new(primary_doc_id);
-            let root = Stack::column(0.0).style(NodeStyle {
-                background: Some(SemanticColorRole::Accent),
-                ..NodeStyle::default()
-            });
+            let mut root_style = NodeStyle::default();
+            root_style.set_background(Some(SemanticColorRole::Accent));
+            let root = Stack::column(0.0).style(root_style);
             doc.context_mut()
                 .create_component(primary_doc_id, root)
                 .map_err(|e| e.to_string())?;
@@ -1584,10 +1583,9 @@ mod tests {
             let doc_id = DocumentId::new(*next).unwrap();
             *next += 1;
             let mut doc = RuntimeDocument::new(doc_id);
-            let root = Stack::column(0.0).style(NodeStyle {
-                background: Some(SemanticColorRole::Accent),
-                ..NodeStyle::default()
-            });
+            let mut root_style = NodeStyle::default();
+            root_style.set_background(Some(SemanticColorRole::Accent));
+            let root = Stack::column(0.0).style(root_style);
             doc.context_mut()
                 .create_component(doc_id, root)
                 .map_err(|e| e.to_string())?;

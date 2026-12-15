@@ -146,7 +146,7 @@ pub fn kbd_glyph(icon: Icon) -> AnyView {
     let mut glyph = IconGlyph::new(icon)
         .size_role(nana_ui_core::TypeRole::Meta)
         .decorative();
-    glyph.style.foreground = Some(SemanticColorRole::Text);
+    glyph.style.set_foreground(Some(SemanticColorRole::Text));
     widget(keycap_face()).children(widget(glyph)).into_any()
 }
 
@@ -876,7 +876,7 @@ pub fn footer_bar() -> Stack {
             layout.border_sides.top_width = Some(nana_ui_core::HAIRLINE);
         });
     let mut style = stack.node_style();
-    style.border = Some(SemanticColorRole::BorderSoft);
+    style.set_border(Some(SemanticColorRole::BorderSoft));
     stack.style(style)
 }
 

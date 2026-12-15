@@ -440,9 +440,9 @@ fn header_style() -> NodeStyle {
         layout.padding_left = Some(LengthSpec::Px(nana_ui_core::space::XS));
         layout.cursor = Some(CursorSpec::Pointer);
     }
-    style.background = Some(SemanticColorRole::Subtle);
-    style.radius = Some(nana_ui_core::RadiusTier::Sm);
-    style.control_height = Some(nana_ui_core::ControlHeight::Exact(ControlSize::Small));
+    style.set_background(Some(SemanticColorRole::Subtle));
+    style.set_radius(Some(nana_ui_core::RadiusTier::Sm));
+    style.set_control_height(Some(nana_ui_core::ControlHeight::Exact(ControlSize::Small)));
     style.interaction.hovered.background = Some(SemanticColorRole::Hover);
     style
 }
@@ -468,7 +468,7 @@ fn row_style() -> NodeStyle {
         layout.flex_wrap = nana_ui_core::FlexWrap::Wrap;
         layout.min_height = Some(LengthSpec::Px(0.0));
     }
-    style.control_height = Some(nana_ui_core::ControlHeight::Min(ControlSize::Small));
+    style.set_control_height(Some(nana_ui_core::ControlHeight::Min(ControlSize::Small)));
     style
 }
 
@@ -483,13 +483,13 @@ fn label_style(width: f32, mixed: bool, disabled: bool) -> NodeStyle {
         layout.overflow_x = OverflowSpec::Hidden;
         layout.font_size = Some(ControlSize::Small.text_size());
     }
-    style.foreground = Some(if disabled {
+    style.set_foreground(Some(if disabled {
         SemanticColorRole::Faint
     } else if mixed {
         SemanticColorRole::Text
     } else {
         SemanticColorRole::Muted
-    });
+    }));
     style
 }
 
@@ -533,7 +533,7 @@ fn reason_style(width: f32, shown: bool) -> NodeStyle {
         crate::theme_intent::font(layout, nana_ui_core::TypeRole::Hint);
         layout.display = (!shown).then_some(DisplaySpec::None);
     }
-    style.foreground = Some(SemanticColorRole::Faint);
+    style.set_foreground(Some(SemanticColorRole::Faint));
     style
 }
 
@@ -786,11 +786,13 @@ impl AppContext {
             .stable_id();
         let mut mark = Text::new("");
         mark.decorative = true;
-        mark.style.foreground = Some(SemanticColorRole::Muted);
+        mark.style.set_foreground(Some(SemanticColorRole::Muted));
         let mark = self.create_detached_component(document, mark)?.stable_id();
         let mut title = Text::new("");
         title.decorative = true;
-        title.style.type_weight = Some(nana_ui_core::TextWeight::Semibold);
+        title
+            .style
+            .set_type_weight(Some(nana_ui_core::TextWeight::Semibold));
         let title = self.create_detached_component(document, title)?.stable_id();
         self.append_children(header, &[mark, title])?;
         let body = self

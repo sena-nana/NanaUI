@@ -203,11 +203,11 @@ impl AppContext {
             if text.value != snapshot.label.as_ref() {
                 text.value = snapshot.label.to_string();
             }
-            text.style.foreground = Some(if snapshot.selected {
+            text.style.set_foreground(Some(if snapshot.selected {
                 SemanticColorRole::Text
             } else {
                 SemanticColorRole::Faint
-            });
+            }));
             let layout = Arc::make_mut(&mut text.style.layout);
             // 名字过长省略号截断:不换行 + 收缩 + 挂在 tab 的最大宽度下。
             layout.white_space = nana_ui_core::WhiteSpaceSpec::Nowrap;
@@ -246,7 +246,7 @@ impl AppContext {
 /// 未保存圆点:与名字同行的小号 Muted 圆点。
 fn unsaved_dot() -> Text {
     let mut text = Text::new("●");
-    text.style.foreground = Some(SemanticColorRole::Muted);
+    text.style.set_foreground(Some(SemanticColorRole::Muted));
     let layout = Arc::make_mut(&mut text.style.layout);
     layout.font_size = Some(FILE_TAB_DOT_SIZE);
     text
@@ -340,7 +340,9 @@ mod tests {
 
         assert!(!context.read(dot, |text| text.style.layout.hidden).unwrap());
         let (value, foreground) = context
-            .read(name, |text| (text.value.clone(), text.style.foreground))
+            .read(name, |text| {
+                (text.value.clone(), text.style.foreground_role())
+            })
             .unwrap();
         assert_eq!(value, "效果.toyung");
         assert_eq!(foreground, Some(SemanticColorRole::Text));

@@ -1,6 +1,7 @@
 //! Unit tests for `scene_paint::text`.
 
 use super::*;
+use nana_ui_runtime::TextShaping;
 use nana_ui_scene::SceneTextEffects;
 
 const SHAPE_CACHE_CAP: usize = 512;
@@ -82,12 +83,12 @@ impl TextPipeline {
         italic: bool,
         ellipsis: bool,
         max_lines: Option<u16>,
-        shaping: TextShaping,
+        _shaping: TextShaping,
         horizontal: TextHorizontalAlignment,
         vertical: TextVerticalAlignment,
         spans: &[SceneTextSpan],
         letter_spacing: f32,
-        font_features: &[nana_ui_core::FontFeatureSetting],
+        _font_features: &[nana_ui_core::FontFeatureSetting],
         opentype: &SceneTextOpenType,
         affine: [f32; 6],
         persp: [f32; 2],
@@ -99,6 +100,20 @@ impl TextPipeline {
         text_layout: Option<&nana_ui_runtime::RetainedTextLayout>,
         opaque_backdrop: bool,
     ) -> Option<PreparedText> {
+        let fallback = nana_ui_scene::FallbackTextSpec {
+            size,
+            weight,
+            family: family.map(str::to_owned),
+            line_height,
+            letter_spacing,
+            wrap,
+            ellipsis,
+            max_lines,
+            horizontal_alignment: horizontal,
+            italic,
+            wrap_break,
+            opentype: opentype.clone(),
+        };
         self.inner.prepare(
             &mut self.target,
             device,
@@ -108,22 +123,9 @@ impl TextPipeline {
                 scale_factor,
                 content,
                 color,
-                size,
-                weight,
-                family,
-                line_height,
-                wrap,
-                wrap_break,
-                italic,
-                ellipsis,
-                max_lines,
-                shaping,
-                horizontal,
                 vertical,
                 spans,
-                letter_spacing,
-                font_features,
-                opentype,
+                fallback: Some(&fallback),
                 affine,
                 persp,
                 fragment_clip,

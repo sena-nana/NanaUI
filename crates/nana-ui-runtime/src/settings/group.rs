@@ -73,9 +73,9 @@ impl SettingsCard {
             style = style.radius(nana_ui_core::RadiusTier::Lg).painter(
                 crate::view::RaisedSurfacePainter(nana_ui_core::RadiusTier::Lg),
             );
-            style
-                .surface_padding
-                .get_or_insert(nana_ui_core::SurfacePadding::Panel);
+            if style.surface_padding_step().is_none() {
+                style.set_surface_padding(Some(nana_ui_core::SurfacePadding::Panel));
+            }
         }
         Arc::make_mut(&mut style.layout)
             .width
@@ -598,26 +598,28 @@ impl SettingsCollapsibleCard {
         card.accessible_name = self.accessible_name.clone();
         card.accessible_role = Some(AccessibilityRole::Button);
         let mut style = self.style.clone();
-        if style.radius.is_none() && style.layout.border_radius.is_none() {
-            style.radius = Some(nana_ui_core::RadiusTier::Md);
+        if style.radius_tier().is_none() && style.layout.border_radius.is_none() {
+            style.set_radius(Some(nana_ui_core::RadiusTier::Md));
         }
         match self.header_chrome {
             CollapsibleHeaderChrome::Plain => {
-                if style.surface_padding.is_none() && style.layout.padding.is_none() {
-                    style.surface_padding = Some(nana_ui_core::SurfacePadding::Panel);
+                if style.surface_padding_step().is_none() && style.layout.padding.is_none() {
+                    style.set_surface_padding(Some(nana_ui_core::SurfacePadding::Panel));
                 }
             }
             CollapsibleHeaderChrome::Band => {
-                style.surface_padding = None;
+                style.set_surface_padding(None);
             }
         }
-        if style.border.is_none() {
-            let resting_border = style.background.unwrap_or(SemanticColorRole::Surface);
-            style.border = Some(if self.highlighted {
+        if style.border_role().is_none() {
+            let resting_border = style
+                .background_role()
+                .unwrap_or(SemanticColorRole::Surface);
+            style.set_border(Some(if self.highlighted {
                 SemanticColorRole::Accent
             } else {
                 resting_border
-            });
+            }));
         }
         {
             let layout = Arc::make_mut(&mut style.layout);
@@ -753,13 +755,13 @@ fn project_summary_slot(id: StableNodeId, world: &UiWorld, mutations: &mut Mutat
     let layout = current.layout.as_ref();
     let needs_width = layout.width.is_none();
     let needs_grow = layout.flex_grow.is_none();
-    let needs_color = current.foreground != Some(SemanticColorRole::Text);
+    let needs_color = current.foreground_role() != Some(SemanticColorRole::Text);
     if !needs_width && !needs_grow && !needs_color {
         return;
     }
     let mut style = current.clone();
     if needs_color {
-        style.foreground = Some(SemanticColorRole::Text);
+        style.set_foreground(Some(SemanticColorRole::Text));
     }
     let layout = Arc::make_mut(&mut style.layout);
     if needs_width {
@@ -781,7 +783,9 @@ fn disclosure_icon_kind(expanded: bool) -> Icon {
 
 impl SettingsCollapsibleCard {
     fn corner_tier(&self) -> nana_ui_core::RadiusTier {
-        self.style.radius.unwrap_or(nana_ui_core::RadiusTier::Md)
+        self.style
+            .radius_tier()
+            .unwrap_or(nana_ui_core::RadiusTier::Md)
     }
 
     fn project_slots(&self, world: &UiWorld, mutations: &mut MutationQueue) {
@@ -840,16 +844,16 @@ impl SettingsCollapsibleHeader {
         layout.gap = Some(LengthSpec::Px(COLLAPSIBLE_HEADER_GAP));
         layout.theme.gap = Some(crate::theme_intent::space(nana_ui_core::SpacingStep::Md));
         if self.chrome == CollapsibleHeaderChrome::Band {
-            style.background = Some(SemanticColorRole::Header);
-            style.surface_padding = Some(nana_ui_core::SurfacePadding::PanelX);
-            style.control_height = Some(nana_ui_core::ControlHeight::Min(self.size));
+            style.set_background(Some(SemanticColorRole::Header));
+            style.set_surface_padding(Some(nana_ui_core::SurfacePadding::PanelX));
+            style.set_control_height(Some(nana_ui_core::ControlHeight::Min(self.size)));
             let corner = Some(self.corner);
-            style.corner_radii = Some(if self.expanded {
+            style.set_corner_radii(Some(if self.expanded {
                 [corner, corner, None, None]
             } else {
                 [corner; 4]
-            });
-            style.border = self.expanded.then_some(SemanticColorRole::BorderSoft);
+            }));
+            style.set_border(self.expanded.then_some(SemanticColorRole::BorderSoft));
             let layout = Arc::make_mut(&mut style.layout);
             layout.border_width = Some(0.0);
             layout.border_sides.bottom_width = self.expanded.then_some(nana_ui_core::HAIRLINE);
@@ -894,7 +898,7 @@ struct SettingsCollapsibleBody {
 impl SettingsCollapsibleBody {
     fn style(&self) -> NodeStyle {
         let mut style = NodeStyle::default();
-        style.surface_padding = Some(nana_ui_core::SurfacePadding::Panel);
+        style.set_surface_padding(Some(nana_ui_core::SurfacePadding::Panel));
         let layout = Arc::make_mut(&mut style.layout);
         layout.direction = Some(FlexDirection::Column);
         layout.width = Some(LengthSpec::Fill);
@@ -940,7 +944,7 @@ pub(super) struct SettingsCollapsibleDivider {
 impl SettingsCollapsibleDivider {
     fn style(&self) -> NodeStyle {
         let mut style = NodeStyle::default();
-        style.background = Some(SemanticColorRole::BorderSoft);
+        style.set_background(Some(SemanticColorRole::BorderSoft));
         let layout = Arc::make_mut(&mut style.layout);
         layout.width = Some(LengthSpec::Fill);
         layout.height = Some(LengthSpec::Px(nana_ui_core::HAIRLINE));
@@ -1007,9 +1011,9 @@ impl ComponentView for SettingsDisclosure {
             mutations.set_widget_visual(id, Some(visual));
         }
         let mut style = NodeStyle::default();
-        style.foreground = Some(SemanticColorRole::Muted);
-        style.square = Some(nana_ui_core::SquareSize::Control(self.size));
-        style.control_height = Some(nana_ui_core::ControlHeight::Exact(self.size));
+        style.set_foreground(Some(SemanticColorRole::Muted));
+        style.set_square(Some(nana_ui_core::SquareSize::Control(self.size)));
+        style.set_control_height(Some(nana_ui_core::ControlHeight::Exact(self.size)));
         {
             let layout = Arc::make_mut(&mut style.layout);
             layout.aspect_ratio = Some(1.0);

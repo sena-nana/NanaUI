@@ -28,10 +28,6 @@ fn checkbox_style_for(size: nana_ui_core::ControlSize) -> NodeStyle {
     crate::theme_intent::weight(&mut layout, nana_ui_core::TextWeight::Regular);
     NodeStyle {
         layout: Arc::new(layout),
-        control_height: Some(nana_ui_core::ControlHeight::Min(size)),
-        foreground: Some(nana_ui_core::SemanticColorRole::Text),
-        background: Some(nana_ui_core::SemanticColorRole::Background),
-        border: Some(nana_ui_core::SemanticColorRole::BorderStrong),
         interaction: crate::InteractionStyle {
             selected: SemanticPaint {
                 background: Some(nana_ui_core::SemanticColorRole::Accent),
@@ -75,6 +71,10 @@ fn checkbox_style_for(size: nana_ui_core::ControlSize) -> NodeStyle {
         text_vertical_alignment: TextVerticalAlignment::Center,
         ..NodeStyle::default()
     }
+    .with_control_height(Some(nana_ui_core::ControlHeight::Min(size)))
+    .with_foreground(Some(nana_ui_core::SemanticColorRole::Text))
+    .with_background(Some(nana_ui_core::SemanticColorRole::Background))
+    .with_border_role(Some(nana_ui_core::SemanticColorRole::BorderStrong))
 }
 
 fn switch_style() -> NodeStyle {
@@ -85,8 +85,6 @@ fn switch_style() -> NodeStyle {
     crate::theme_intent::weight(&mut layout, nana_ui_core::TextWeight::Medium);
     NodeStyle {
         layout: Arc::new(layout),
-        foreground: Some(nana_ui_core::SemanticColorRole::Text),
-        radius: Some(nana_ui_core::RadiusTier::Sm),
         interaction: crate::InteractionStyle {
             hovered: SemanticPaint {
                 background: Some(nana_ui_core::SemanticColorRole::Hover),
@@ -107,6 +105,8 @@ fn switch_style() -> NodeStyle {
         text_vertical_alignment: TextVerticalAlignment::Center,
         ..NodeStyle::default()
     }
+    .with_foreground(Some(nana_ui_core::SemanticColorRole::Text))
+    .with_radius(Some(nana_ui_core::RadiusTier::Sm))
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -202,7 +202,7 @@ impl ComponentView for Checkbox {
         }
         let mut effective_style = self.style.clone();
         if self.invalid {
-            effective_style.border = Some(nana_ui_core::SemanticColorRole::Danger);
+            effective_style.set_border(Some(nana_ui_core::SemanticColorRole::Danger));
             effective_style.interaction.hovered.border =
                 Some(nana_ui_core::SemanticColorRole::Danger);
             effective_style.interaction.pressed.border =
@@ -500,8 +500,9 @@ impl Switch {
     }
     pub fn size(mut self, size: nana_ui_core::ControlSize) -> Self {
         self.size = size;
-        self.style.control_height = Some(nana_ui_core::ControlHeight::Min(size));
-        self.style.control_padding_x = Some(size.into());
+        self.style
+            .set_control_height(Some(nana_ui_core::ControlHeight::Min(size)));
+        self.style.set_control_padding_x(Some(size.into()));
         Arc::make_mut(&mut self.style.layout)
             .theme
             .control_typography(size);
@@ -619,9 +620,9 @@ impl ComponentView for Switch {
         // intent write the control height back over it.
         if effective_style.layout.height.is_some() || effective_style.layout.theme.height.is_some()
         {
-            effective_style.control_height = None;
-        } else if effective_style.control_height.is_none() {
-            effective_style.control_height = Some(nana_ui_core::ControlHeight::Min(self.size));
+            effective_style.set_control_height(None);
+        } else if effective_style.control_height_step().is_none() {
+            effective_style.set_control_height(Some(nana_ui_core::ControlHeight::Min(self.size)));
         }
         // Only when the caller spent no inset of its own, the way the control
         // height right above is guarded.
@@ -642,11 +643,11 @@ impl ComponentView for Switch {
         let authored_inset = effective_style.layout.padding.is_some()
             || effective_style.layout.padding_left.is_some()
             || effective_style.layout.padding_right.is_some();
-        if effective_style.control_padding_x.is_none() && !authored_inset && !bare {
-            effective_style.control_padding_x = Some(self.size.into());
+        if effective_style.control_padding_x_step().is_none() && !authored_inset && !bare {
+            effective_style.set_control_padding_x(Some(self.size.into()));
         }
         if self.invalid {
-            effective_style.border = Some(nana_ui_core::SemanticColorRole::Danger);
+            effective_style.set_border(Some(nana_ui_core::SemanticColorRole::Danger));
         }
         // A bare switch is its track, and the track already answers hover and
         // press (geometry tints its fill and border). The box wash a labelled

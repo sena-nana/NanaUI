@@ -83,7 +83,7 @@ pub fn sidebar_top_bar_tool_button(icon: Icon, label: impl Into<Arc<str>>) -> Ic
         layout.margin_right = Some(LengthSpec::Px(ROW_PADDING_RIGHT));
         layout.theme.margin_right = Some(crate::theme_intent::space(nana_ui_core::SpacingStep::Md));
     }
-    button.style.control_padding_x = None;
+    button.style.set_control_padding_x(None);
     button
 }
 
@@ -126,9 +126,9 @@ fn sidebar_tool_button(
         layout.padding_right = Some(LengthSpec::Px(0.0));
         layout.margin_right = Some(LengthSpec::Px(trailing_margin));
     }
-    button.style.square = None;
-    button.style.control_padding_x = None;
-    button.style.radius = Some(nana_ui_core::RadiusTier::Sm);
+    button.style.set_square(None);
+    button.style.set_control_padding_x(None);
+    button.style.set_radius(Some(nana_ui_core::RadiusTier::Sm));
     button
 }
 
@@ -276,7 +276,12 @@ impl SidebarFrame {
     fn effective_style(&self) -> NodeStyle {
         let mut style = self.style.clone();
         let layout = Arc::make_mut(&mut style.layout);
-        layout.paint_colors.background = None;
+        if !matches!(
+            layout.paint_colors.background,
+            Some(nana_ui_core::PaintColor::ThemeRole { .. })
+        ) {
+            layout.paint_colors.background = None;
+        }
         layout.direction = Some(layout.direction.unwrap_or(FlexDirection::Column));
         layout.align_items = AlignSpec::Stretch;
         layout.width = Some(layout.width.unwrap_or(LengthSpec::Fill));
@@ -530,18 +535,21 @@ impl SidebarRow {
             },
         );
         // Only the default: an author who set an explicit px radius or shape keeps it.
-        if layout.border_radius.is_none() && style.radius.is_none() && style.shape.is_none() {
-            style.shape = Some(nana_ui_core::ShapeRole::ListItem);
+        if layout.border_radius.is_none()
+            && style.radius_tier().is_none()
+            && style.shape_role().is_none()
+        {
+            style.set_shape(Some(nana_ui_core::ShapeRole::ListItem));
         }
-        style.control_height = Some(nana_ui_core::ControlHeight::Exact(self.size));
+        style.set_control_height(Some(nana_ui_core::ControlHeight::Exact(self.size)));
         // Default rows share Text; the Selected plate marks the current route.
-        style.foreground = Some(match (self.tone, self.state) {
+        style.set_foreground(Some(match (self.tone, self.state) {
             (SidebarRowTone::Warning, _) => SemanticColorRole::Warning,
             (SidebarRowTone::Error, _) => SemanticColorRole::Danger,
             (_, SidebarRowState::Disabled) => SemanticColorRole::Faint,
             _ => SemanticColorRole::Text,
-        });
-        style.background = None;
+        }));
+        style.set_background(None);
         style.interaction = InteractionStyle {
             selected: SemanticPaint {
                 background: Some(SemanticColorRole::Selected),
@@ -1055,11 +1063,12 @@ impl SidebarSection {
 
     fn header_style(&self) -> NodeStyle {
         let mut style = NodeStyle::default();
-        style.foreground = Some(SemanticColorRole::Faint);
-        style.background =
-            (self.header_hovered && self.toggleable()).then_some(SemanticColorRole::Hover);
+        style.set_foreground(Some(SemanticColorRole::Faint));
+        style.set_background(
+            (self.header_hovered && self.toggleable()).then_some(SemanticColorRole::Hover),
+        );
         style.text_vertical_alignment = crate::TextVerticalAlignment::Center;
-        style.control_height = Some(nana_ui_core::ControlHeight::Exact(self.size));
+        style.set_control_height(Some(nana_ui_core::ControlHeight::Exact(self.size)));
         let layout = Arc::make_mut(&mut style.layout);
         layout.direction = Some(FlexDirection::Row);
         layout.align_items = AlignSpec::Center;
@@ -1078,7 +1087,7 @@ impl SidebarSection {
         layout.text_overflow_ellipsis = true;
         layout.flex_grow = Some(0.0);
         layout.flex_shrink = Some(0.0);
-        style.radius = Some(nana_ui_core::RadiusTier::Sm);
+        style.set_radius(Some(nana_ui_core::RadiusTier::Sm));
         style
     }
 
@@ -1089,10 +1098,13 @@ impl SidebarSection {
         layout.width = Some(LengthSpec::Fill);
         layout.align_items = AlignSpec::Stretch;
         // Only the default: an author who set an explicit px radius or shape keeps it.
-        if layout.border_radius.is_none() && style.radius.is_none() && style.shape.is_none() {
-            style.shape = Some(nana_ui_core::ShapeRole::ListItem);
+        if layout.border_radius.is_none()
+            && style.radius_tier().is_none()
+            && style.shape_role().is_none()
+        {
+            style.set_shape(Some(nana_ui_core::ShapeRole::ListItem));
         }
-        style.foreground = Some(SemanticColorRole::Faint);
+        style.set_foreground(Some(SemanticColorRole::Faint));
         style.interaction = if self.toggleable() {
             InteractionStyle {
                 pressed: SemanticPaint {
@@ -1300,7 +1312,7 @@ fn disclosure_icon_kind(expansion: f32) -> Icon {
 
 fn disclosure_host_style(visible: bool) -> NodeStyle {
     let mut style = NodeStyle::default();
-    style.foreground = Some(SemanticColorRole::Faint);
+    style.set_foreground(Some(SemanticColorRole::Faint));
     let layout = Arc::make_mut(&mut style.layout);
     let default_meta = nana_ui_core::TypographyTokens::DEFAULT.meta;
     layout.width = Some(LengthSpec::Px(default_meta));
@@ -1320,7 +1332,7 @@ fn disclosure_host_style(visible: bool) -> NodeStyle {
 
 fn title_slot_style() -> NodeStyle {
     let mut style = NodeStyle::default();
-    style.foreground = Some(SemanticColorRole::Faint);
+    style.set_foreground(Some(SemanticColorRole::Faint));
     style.text_vertical_alignment = crate::TextVerticalAlignment::Center;
     let layout = Arc::make_mut(&mut style.layout);
     crate::theme_intent::font(layout, nana_ui_core::TypeRole::Hint);
@@ -1336,7 +1348,7 @@ fn title_slot_style() -> NodeStyle {
 
 fn count_slot_style(visible: bool) -> NodeStyle {
     let mut style = NodeStyle::default();
-    style.foreground = Some(SemanticColorRole::Faint);
+    style.set_foreground(Some(SemanticColorRole::Faint));
     style.text_vertical_alignment = crate::TextVerticalAlignment::Center;
     let layout = Arc::make_mut(&mut style.layout);
     crate::theme_intent::font(layout, nana_ui_core::TypeRole::Hint);
@@ -1348,7 +1360,7 @@ fn count_slot_style(visible: bool) -> NodeStyle {
 
 fn body_port_style(expansion: f32, empty_text: Option<&str>, content_height: f32) -> NodeStyle {
     let mut style = NodeStyle::default();
-    style.foreground = Some(SemanticColorRole::Faint);
+    style.set_foreground(Some(SemanticColorRole::Faint));
     let layout = Arc::make_mut(&mut style.layout);
     layout.direction = Some(FlexDirection::Column);
     layout.align_items = AlignSpec::Stretch;
@@ -1678,14 +1690,14 @@ impl SidebarFooterButton {
 
 fn footer_button_style(size: ControlSize, selected: bool) -> NodeStyle {
     let mut style = NodeStyle::default();
-    style.foreground = Some(if selected {
+    style.set_foreground(Some(if selected {
         SemanticColorRole::Text
     } else {
         SemanticColorRole::Muted
-    });
+    }));
     // Selected idle fill is invisible on the sidebar surface; keep selected
     // as a brighter glyph, not a Selected plate.
-    style.background = None;
+    style.set_background(None);
     style.text_horizontal_alignment = crate::TextHorizontalAlignment::Center;
     style.text_vertical_alignment = crate::TextVerticalAlignment::Center;
     style.interaction = InteractionStyle {
@@ -1731,9 +1743,9 @@ fn footer_button_style(size: ControlSize, selected: bool) -> NodeStyle {
         layout.padding_top = Some(LengthSpec::Px(0.0));
         layout.padding_bottom = Some(LengthSpec::Px(0.0));
     }
-    style.radius = Some(nana_ui_core::RadiusTier::Sm);
-    style.square = Some(nana_ui_core::SquareSize::Control(size));
-    style.control_height = Some(nana_ui_core::ControlHeight::Exact(size));
+    style.set_radius(Some(nana_ui_core::RadiusTier::Sm));
+    style.set_square(Some(nana_ui_core::SquareSize::Control(size)));
+    style.set_control_height(Some(nana_ui_core::ControlHeight::Exact(size)));
     style
 }
 
@@ -2350,8 +2362,8 @@ mod tests {
         );
         assert_eq!(context.world().text(id), Some("工作区"));
         let style = context.world().node_style(id).unwrap();
-        assert_eq!(style.foreground, Some(SemanticColorRole::Warning));
-        assert_eq!(style.background, None);
+        assert_eq!(style.foreground_role(), Some(SemanticColorRole::Warning));
+        assert_eq!(style.background_role(), None);
         assert_eq!(
             style.interaction.selected.background,
             Some(SemanticColorRole::Selected)
@@ -2388,7 +2400,7 @@ mod tests {
         );
         let icon_style = context.world().node_style(leading.stable_id()).unwrap();
         let icon_layout = &icon_style.layout;
-        assert_eq!(icon_style.foreground, None);
+        assert_eq!(icon_style.foreground_role(), None);
         assert_eq!(icon_layout.width, Some(LengthSpec::Px(ROW_ICON_SIZE)));
         assert_eq!(icon_layout.height, Some(LengthSpec::Px(ROW_ICON_SIZE)));
         assert!(context.world().interaction(id).unwrap().focusable);
@@ -2915,13 +2927,37 @@ mod tests {
         let active_style = context.world().node_style(active.stable_id()).unwrap();
         let ancestor_style = context.world().node_style(ancestor.stable_id()).unwrap();
         let disabled_style = context.world().node_style(disabled.stable_id()).unwrap();
-        assert_eq!(idle_style.foreground, Some(SemanticColorRole::Text));
-        assert_eq!(active_style.foreground, Some(SemanticColorRole::Text));
-        assert_eq!(ancestor_style.foreground, Some(SemanticColorRole::Text));
-        assert_eq!(disabled_style.foreground, Some(SemanticColorRole::Faint));
-        assert_eq!(idle_style.layout.paint_colors.color, None);
-        assert_eq!(active_style.layout.paint_colors.color, None);
-        assert_eq!(ancestor_style.layout.paint_colors.color, None);
+        assert_eq!(idle_style.foreground_role(), Some(SemanticColorRole::Text));
+        assert_eq!(
+            active_style.foreground_role(),
+            Some(SemanticColorRole::Text)
+        );
+        assert_eq!(
+            ancestor_style.foreground_role(),
+            Some(SemanticColorRole::Text)
+        );
+        assert_eq!(
+            disabled_style.foreground_role(),
+            Some(SemanticColorRole::Faint)
+        );
+        assert_eq!(
+            idle_style.layout.paint_colors.color,
+            Some(nana_ui_core::PaintColor::theme_role(
+                SemanticColorRole::Text
+            ))
+        );
+        assert_eq!(
+            active_style.layout.paint_colors.color,
+            Some(nana_ui_core::PaintColor::theme_role(
+                SemanticColorRole::Text
+            ))
+        );
+        assert_eq!(
+            ancestor_style.layout.paint_colors.color,
+            Some(nana_ui_core::PaintColor::theme_role(
+                SemanticColorRole::Text
+            ))
+        );
         assert_eq!(
             active_style.interaction.selected.background,
             Some(SemanticColorRole::Selected)
@@ -3546,7 +3582,7 @@ mod tests {
                 .world()
                 .node_style(settings.stable_id())
                 .unwrap()
-                .foreground,
+                .foreground_role(),
             Some(SemanticColorRole::Muted)
         );
         assert_eq!(
@@ -3554,7 +3590,7 @@ mod tests {
                 .world()
                 .node_style(settings.stable_id())
                 .unwrap()
-                .background,
+                .background_role(),
             None
         );
     }
@@ -3616,10 +3652,13 @@ mod tests {
                 .is_none()
         );
         let selected_style = context.world().node_style(selected_id).unwrap();
-        assert_eq!(selected_style.foreground, Some(SemanticColorRole::Text));
-        assert_eq!(selected_style.background, None);
+        assert_eq!(
+            selected_style.foreground_role(),
+            Some(SemanticColorRole::Text)
+        );
+        assert_eq!(selected_style.background_role(), None);
         assert_ne!(
-            selected_style.foreground,
+            selected_style.foreground_role(),
             Some(SemanticColorRole::AccentOnSoft)
         );
         assert_eq!(selected_style.interaction.selected.background, None);
@@ -3628,11 +3667,11 @@ mod tests {
             Some(SemanticColorRole::Text)
         );
         assert_eq!(
-            selected_style.square,
+            selected_style.square_size(),
             Some(nana_ui_core::SquareSize::Control(ControlSize::Small))
         );
         assert_eq!(
-            selected_style.control_height,
+            selected_style.control_height_step(),
             Some(nana_ui_core::ControlHeight::Exact(ControlSize::Small))
         );
         let extracted = &context.world().extract_nodes(&[selected_id])[0]
@@ -3673,8 +3712,8 @@ mod tests {
             .create_component(document(), SidebarRow::new("Session"))
             .unwrap();
         let node = context.world().node_style(row.stable_id()).unwrap();
-        assert_eq!(node.shape, Some(nana_ui_core::ShapeRole::ListItem));
-        assert_eq!(node.radius, None);
+        assert_eq!(node.shape_role(), Some(nana_ui_core::ShapeRole::ListItem));
+        assert_eq!(node.radius_tier(), None);
 
         let extracted = &context.world().extract_nodes(&[row.stable_id()])[0].source_style;
         assert_eq!(

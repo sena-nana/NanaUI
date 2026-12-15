@@ -37,30 +37,21 @@ pub enum ContainerType {
 /// mode and the bottom in a vertical RTL one. So both are kept as specified and
 /// resolved through [`crate::WritingContext`] when the box's context is final
 /// ([`LayoutStyle::resolve_logical_box_edges`]).
+/// Logical padding / margin / inset edges kept alongside their resolved
+/// physical fields (`padding_*`, `margin_*`, `offset_*`).
 ///
-/// Cascade order between a logical and a physical declaration of the same edge
-/// is kept with generation stamps: the later one wins, whichever kind it is.
+/// The physical fields hold the values used by layout and are re-resolved
+/// when [`LayoutStyle::dir`], [`LayoutStyle::writing_mode`], or
+/// [`TextStyleExt::text_orientation`] changes.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct LogicalEdges {
     pub inline_start: Option<LengthSpec>,
     pub inline_end: Option<LengthSpec>,
     pub block_start: Option<LengthSpec>,
     pub block_end: Option<LengthSpec>,
-    pub phys_top: Option<LengthSpec>,
-    pub phys_right: Option<LengthSpec>,
-    pub phys_bottom: Option<LengthSpec>,
-    pub phys_left: Option<LengthSpec>,
-    /// Generation of each field above, in the same order.
-    pub generations: [u32; 8],
-    pub next_gen: u32,
-    /// Physical edges (top, right, bottom, left as bits 0–3) the last
-    /// [`Self::resolve_into`] wrote from a logical edge, so a later context in
-    /// which no logical edge lands there clears them instead of leaving the old
-    /// value behind.
-    pub derived: u8,
 }
 
-/// Index of a logical edge in [`LogicalEdges::generations`].
+/// Index of a logical edge in [`LogicalEdges`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LogicalEdge {
     InlineStart = 0,
@@ -77,21 +68,6 @@ impl LogicalEdges {
             || self.block_end.is_some()
     }
 
-    /// Physical records and no logical edge: nothing for them to order
-    /// against (see [`LayoutStyle::has_inert_physical_edges`]).
-    pub fn has_only_physical(&self) -> bool {
-        !self.has_logical()
-            && (self.phys_top.is_some()
-                || self.phys_right.is_some()
-                || self.phys_bottom.is_some()
-                || self.phys_left.is_some())
-    }
-
-    fn stamp(&mut self, slot: usize) {
-        self.next_gen = self.next_gen.saturating_add(1);
-        self.generations[slot] = self.next_gen;
-    }
-
     pub fn set(&mut self, edge: LogicalEdge, spec: Option<LengthSpec>) {
         *match edge {
             LogicalEdge::InlineStart => &mut self.inline_start,
@@ -99,7 +75,6 @@ impl LogicalEdges {
             LogicalEdge::BlockStart => &mut self.block_start,
             LogicalEdge::BlockEnd => &mut self.block_end,
         } = spec;
-        self.stamp(edge as usize);
     }
 
     pub fn set_start(&mut self, spec: Option<LengthSpec>) {
@@ -110,85 +85,27 @@ impl LogicalEdges {
         self.set(LogicalEdge::InlineEnd, spec);
     }
 
-    /// Records a physical declaration of `edge`, so a logical one declared
-    /// before it loses and one declared after wins.
-    pub fn set_phys(&mut self, edge: crate::PhysicalEdge, spec: Option<LengthSpec>) {
-        let slot = 4 + Self::phys_slot(edge);
-        *self.phys_mut(edge) = spec;
-        self.stamp(slot);
+    fn landings(
+        &self,
+        context: crate::WritingContext,
+    ) -> [(crate::PhysicalEdge, Option<LengthSpec>); 4] {
+        [
+            (context.inline_start(), self.inline_start),
+            (context.inline_end(), self.inline_end),
+            (context.block_start(), self.block_start),
+            (context.block_end(), self.block_end),
+        ]
     }
 
-    pub fn set_phys_left(&mut self, spec: Option<LengthSpec>) {
-        self.set_phys(crate::PhysicalEdge::Left, spec);
-    }
-
-    pub fn set_phys_right(&mut self, spec: Option<LengthSpec>) {
-        self.set_phys(crate::PhysicalEdge::Right, spec);
-    }
-
-    const fn phys_slot(edge: crate::PhysicalEdge) -> usize {
-        match edge {
-            crate::PhysicalEdge::Top => 0,
-            crate::PhysicalEdge::Right => 1,
-            crate::PhysicalEdge::Bottom => 2,
-            crate::PhysicalEdge::Left => 3,
-        }
-    }
-
-    fn phys_mut(&mut self, edge: crate::PhysicalEdge) -> &mut Option<LengthSpec> {
-        match edge {
-            crate::PhysicalEdge::Top => &mut self.phys_top,
-            crate::PhysicalEdge::Right => &mut self.phys_right,
-            crate::PhysicalEdge::Bottom => &mut self.phys_bottom,
-            crate::PhysicalEdge::Left => &mut self.phys_left,
-        }
-    }
-
-    fn phys(&self, edge: crate::PhysicalEdge) -> Option<LengthSpec> {
-        match edge {
-            crate::PhysicalEdge::Top => self.phys_top,
-            crate::PhysicalEdge::Right => self.phys_right,
-            crate::PhysicalEdge::Bottom => self.phys_bottom,
-            crate::PhysicalEdge::Left => self.phys_left,
-        }
-    }
-
-    /// The used value of the physical `edge` in `context`: the later of its
-    /// own declaration and the logical edge that lands on it.
+    /// The value of the logical edge landing on `edge` in `context`, if any.
     pub fn used(
         &self,
         edge: crate::PhysicalEdge,
         context: crate::WritingContext,
     ) -> Option<LengthSpec> {
-        let logical = [
-            (
-                context.inline_start(),
-                self.inline_start,
-                LogicalEdge::InlineStart,
-            ),
-            (
-                context.inline_end(),
-                self.inline_end,
-                LogicalEdge::InlineEnd,
-            ),
-            (
-                context.block_start(),
-                self.block_start,
-                LogicalEdge::BlockStart,
-            ),
-            (context.block_end(), self.block_end, LogicalEdge::BlockEnd),
-        ]
-        .into_iter()
-        .find(|(landing, _, _)| *landing == edge)
-        .map(|(_, value, which)| (value, self.generations[which as usize]));
-        let physical = (self.phys(edge), self.generations[4 + Self::phys_slot(edge)]);
-        match (logical, physical) {
-            (Some((Some(value), logical_gen)), (Some(phys), phys_gen)) => {
-                Some(if phys_gen >= logical_gen { phys } else { value })
-            }
-            (Some((Some(value), _)), (None, _)) => Some(value),
-            (_, (phys, _)) => phys,
-        }
+        self.landings(context)
+            .into_iter()
+            .find_map(|(landing, value)| (landing == edge).then_some(value).flatten())
     }
 
     pub fn used_left(&self, context: crate::WritingContext) -> Option<LengthSpec> {
@@ -199,52 +116,66 @@ impl LogicalEdges {
         self.used(crate::PhysicalEdge::Right, context)
     }
 
-    /// Writes the used value of every physical edge a declaration here
-    /// decides, in `context`, and leaves the rest alone.
-    ///
-    /// An edge a logical edge lands on takes the later of that and its own
-    /// physical declaration. An edge with only a recorded physical declaration
-    /// takes it. An edge this wrote from a logical edge last time, and which
-    /// nothing lands on now, is cleared — the logical edge moved away. Any
-    /// other edge keeps what the style already had, so a physical edge set
-    /// directly on a hand-built style survives.
+    /// Writes the physical edges that logical edges land on in `context` and
+    /// leaves all other physical edges untouched.
     pub fn resolve_into(
-        &mut self,
+        &self,
         context: crate::WritingContext,
         top: &mut Option<LengthSpec>,
         right: &mut Option<LengthSpec>,
         bottom: &mut Option<LengthSpec>,
         left: &mut Option<LengthSpec>,
     ) {
-        let landings = [
-            (context.inline_start(), self.inline_start),
-            (context.inline_end(), self.inline_end),
-            (context.block_start(), self.block_start),
-            (context.block_end(), self.block_end),
-        ];
-        let edges = [
-            (crate::PhysicalEdge::Top, top),
-            (crate::PhysicalEdge::Right, right),
-            (crate::PhysicalEdge::Bottom, bottom),
-            (crate::PhysicalEdge::Left, left),
-        ];
-        let mut derived = 0u8;
-        for (edge, field) in edges {
-            let bit = 1u8 << Self::phys_slot(edge);
-            let lands = landings
+        for (edge, value) in self.landings(context) {
+            if value.is_none() {
+                continue;
+            }
+            let target = match edge {
+                crate::PhysicalEdge::Top => &mut *top,
+                crate::PhysicalEdge::Right => &mut *right,
+                crate::PhysicalEdge::Bottom => &mut *bottom,
+                crate::PhysicalEdge::Left => &mut *left,
+            };
+            *target = value;
+        }
+    }
+
+    /// Re-projects logical edges across a writing-context change from
+    /// `old_context` to `new_context`, clearing physical edges that were
+    /// occupied by a logical edge in `old_context` when no logical edge lands
+    /// on them in `new_context` and the physical slot still holds the old
+    /// projected value.
+    #[allow(clippy::too_many_arguments)]
+    pub fn resolve_context_change(
+        &self,
+        old_context: crate::WritingContext,
+        new_context: crate::WritingContext,
+        top: &mut Option<LengthSpec>,
+        right: &mut Option<LengthSpec>,
+        bottom: &mut Option<LengthSpec>,
+        left: &mut Option<LengthSpec>,
+    ) {
+        let new_landings = self.landings(new_context);
+        for (old_edge, old_value) in self.landings(old_context) {
+            if old_value.is_none() {
+                continue;
+            }
+            let covered_in_new = new_landings
                 .iter()
-                .any(|(landing, value)| *landing == edge && value.is_some());
-            let recorded = self.generations[4 + Self::phys_slot(edge)] > 0;
-            if lands {
-                *field = self.used(edge, context);
-                derived |= bit;
-            } else if recorded {
-                *field = self.phys(edge);
-            } else if self.derived & bit != 0 {
-                *field = None;
+                .any(|(new_edge, new_value)| *new_edge == old_edge && new_value.is_some());
+            if !covered_in_new {
+                let target = match old_edge {
+                    crate::PhysicalEdge::Top => &mut *top,
+                    crate::PhysicalEdge::Right => &mut *right,
+                    crate::PhysicalEdge::Bottom => &mut *bottom,
+                    crate::PhysicalEdge::Left => &mut *left,
+                };
+                if *target == old_value {
+                    *target = None;
+                }
             }
         }
-        self.derived = derived;
+        self.resolve_into(new_context, top, right, bottom, left);
     }
 
     /// Pure read-only version of [`Self::resolve_into`] that returns physical
@@ -254,32 +185,18 @@ impl LogicalEdges {
         context: crate::WritingContext,
         base: [Option<LengthSpec>; 4],
     ) -> [Option<LengthSpec>; 4] {
-        let landings = [
-            (context.inline_start(), self.inline_start),
-            (context.inline_end(), self.inline_end),
-            (context.block_start(), self.block_start),
-            (context.block_end(), self.block_end),
-        ];
-        let edges = [
-            crate::PhysicalEdge::Top,
-            crate::PhysicalEdge::Right,
-            crate::PhysicalEdge::Bottom,
-            crate::PhysicalEdge::Left,
-        ];
         let mut out = base;
-        for (idx, edge) in edges.into_iter().enumerate() {
-            let bit = 1u8 << Self::phys_slot(edge);
-            let lands = landings
-                .iter()
-                .any(|(landing, value)| *landing == edge && value.is_some());
-            let recorded = self.generations[4 + Self::phys_slot(edge)] > 0;
-            if lands {
-                out[idx] = self.used(edge, context);
-            } else if recorded {
-                out[idx] = self.phys(edge);
-            } else if self.derived & bit != 0 {
-                out[idx] = None;
+        for (edge, value) in self.landings(context) {
+            if value.is_none() {
+                continue;
             }
+            let idx = match edge {
+                crate::PhysicalEdge::Top => 0,
+                crate::PhysicalEdge::Right => 1,
+                crate::PhysicalEdge::Bottom => 2,
+                crate::PhysicalEdge::Left => 3,
+            };
+            out[idx] = value;
         }
         out
     }
@@ -355,10 +272,8 @@ pub struct TextStyleExt {
     pub dominant_baseline: Option<DominantBaselineSpec>,
     /// CSS `vertical-align` (non-inherited; applies to inline-level boxes).
     pub vertical_align: VerticalAlignSpec,
-    /// `::placeholder` color on a text input (RGBA 0..=1). Not a generated box.
-    pub placeholder_color: Option<[f32; 4]>,
     /// `::placeholder` opacity multiplier. Combined with
-    /// [`Self::placeholder_color`] (or theme faint) at TextInput paint.
+    /// [`crate::PaintColorSlots::placeholder_color`] (or theme faint) at TextInput paint.
     pub placeholder_opacity: Option<f32>,
 }
 
@@ -572,161 +487,26 @@ pub struct LayoutStyle {
 impl LayoutStyle {
     /// Compare every field except [`Self::opacity`] without cloning `self`.
     pub fn eq_ignoring_opacity(&self, other: &Self) -> bool {
-        let Self {
-            theme,
-            paint_colors,
-            layout_isolation,
-            direction,
-            dir,
-            writing_mode,
-            flex_reverse,
-            order,
-            flex_wrap,
-            equal_wrap,
-            display,
-            box_sizing,
-            position,
-            anchor,
-            z_index,
-            isolation,
-            transforms,
-            gap,
-            row_gap,
-            column_gap,
-            padding,
-            padding_top,
-            padding_right,
-            padding_bottom,
-            padding_left,
-            margin,
-            margin_top,
-            margin_right,
-            margin_bottom,
-            margin_left,
-            offset_top,
-            offset_right,
-            offset_bottom,
-            offset_left,
-            logical_edges,
-            width,
-            height,
-            min_width,
-            max_width,
-            min_height,
-            max_height,
-            allow_shrink,
-            align_items,
-            align_self,
-            align_content,
-            justify_content,
-            justify_items,
-            justify_self,
-            flex_grow,
-            flex_shrink,
-            flex_basis,
-            adaptation,
-            overflow_x,
-            overflow_y,
-            text_overflow_ellipsis,
-            pointer_events,
-            hit_test,
-            inert,
-            cursor,
-            user_select,
-            white_space,
-            aspect_ratio,
-            text_align,
-            font_size,
-            font_weight,
-            font_italic,
-            line_height,
-            text_ext,
-            grid,
-            hidden,
-            paint,
-            opacity: _,
-            border_radius,
-            border_width,
-            border_style,
-            border_sides,
-            container,
-        } = self;
-        *theme == other.theme
-            && *paint_colors == other.paint_colors
-            && *layout_isolation == other.layout_isolation
-            && *direction == other.direction
-            && *dir == other.dir
-            && *writing_mode == other.writing_mode
-            && *flex_reverse == other.flex_reverse
-            && *order == other.order
-            && *flex_wrap == other.flex_wrap
-            && *equal_wrap == other.equal_wrap
-            && *display == other.display
-            && *box_sizing == other.box_sizing
-            && *position == other.position
-            && *anchor == other.anchor
-            && *z_index == other.z_index
-            && *isolation == other.isolation
-            && *transforms == other.transforms
-            && *gap == other.gap
-            && *row_gap == other.row_gap
-            && *column_gap == other.column_gap
-            && *padding == other.padding
-            && *padding_top == other.padding_top
-            && *padding_right == other.padding_right
-            && *padding_bottom == other.padding_bottom
-            && *padding_left == other.padding_left
-            && *margin == other.margin
-            && *margin_top == other.margin_top
-            && *margin_right == other.margin_right
-            && *margin_bottom == other.margin_bottom
-            && *margin_left == other.margin_left
-            && *offset_top == other.offset_top
-            && *offset_right == other.offset_right
-            && *offset_bottom == other.offset_bottom
-            && *offset_left == other.offset_left
-            && *logical_edges == other.logical_edges
-            && *width == other.width
-            && *height == other.height
-            && *min_width == other.min_width
-            && *max_width == other.max_width
-            && *min_height == other.min_height
-            && *max_height == other.max_height
-            && *allow_shrink == other.allow_shrink
-            && *align_items == other.align_items
-            && *align_self == other.align_self
-            && *align_content == other.align_content
-            && *justify_content == other.justify_content
-            && *justify_items == other.justify_items
-            && *justify_self == other.justify_self
-            && *flex_grow == other.flex_grow
-            && *flex_shrink == other.flex_shrink
-            && *flex_basis == other.flex_basis
-            && *adaptation == other.adaptation
-            && *overflow_x == other.overflow_x
-            && *overflow_y == other.overflow_y
-            && *text_overflow_ellipsis == other.text_overflow_ellipsis
-            && *pointer_events == other.pointer_events
-            && *hit_test == other.hit_test
-            && *inert == other.inert
-            && *cursor == other.cursor
-            && *user_select == other.user_select
-            && *white_space == other.white_space
-            && *aspect_ratio == other.aspect_ratio
-            && *text_align == other.text_align
-            && *font_size == other.font_size
-            && *font_weight == other.font_weight
-            && *font_italic == other.font_italic
-            && *line_height == other.line_height
-            && *text_ext == other.text_ext
-            && *grid == other.grid
-            && *hidden == other.hidden
-            && *paint == other.paint
-            && *border_radius == other.border_radius
-            && *border_width == other.border_width
-            && *border_style == other.border_style
-            && *border_sides == other.border_sides
-            && *container == other.container
+        macro_rules! cmp_ignoring_opacity {
+            (
+                $self_ref:ident, $other_ref:ident;
+                top { $([$top_var:ident => $top_field:ident : $top_ty:ty, ($($top_chg:tt)*), $top_sample:expr]),* $(,)? }
+                groups {
+                    $(
+                        group $group:ident : $group_ty:ty, $mode:ident($mode_arg:ident) {
+                            fields { $($gf:tt)* }
+                            nested { $($gn:tt)* }
+                        }
+                    )*
+                }
+            ) => {{
+                let LayoutStyle { $($top_field,)* $($group,)* } = $self_ref;
+                true
+                    $(&& (stringify!($top_field) == "opacity" || *$top_field == $other_ref.$top_field))*
+                    $(&& *$group == $other_ref.$group)*
+            }};
+        }
+        crate::with_layout_schema!(cmp_ignoring_opacity; self, other)
     }
 }
 
@@ -1669,11 +1449,8 @@ impl LayoutStyle {
     /// Map stored logical edges onto used `padding_*` / `margin_*` /
     /// `offset_*` for the box's current [`Self::writing_context`].
     ///
-    /// Only the edges a declaration decides are written (see
-    /// [`LogicalEdges::resolve_into`]), so hand-built physical edges survive.
-    /// A style that wants cascade order between a logical and a physical
-    /// declaration of one edge records the physical one with
-    /// [`LogicalEdges::set_phys`].
+    /// Only the edges a logical declaration lands on are written, so
+    /// hand-built physical edges survive.
     pub fn resolve_logical_box_edges(&mut self) {
         self.resolve_logical_box_edges_in(self.writing_context());
     }
@@ -1688,45 +1465,6 @@ impl LayoutStyle {
         le.padding.has_logical() || le.margin.has_logical() || le.inset.has_logical()
     }
 
-    /// Whether a logical edge group holds physical records and no logical
-    /// edge. CSS `top` or `padding-left` keeps such a record so that a
-    /// logical declaration can be ordered against it. With no logical edge in
-    /// the group, the record decides nothing: the physical field holds the
-    /// value.
-    pub fn has_inert_physical_edges(&self) -> bool {
-        if self.logical_edges.is_shared_default() {
-            return false;
-        }
-        let le = &*self.logical_edges;
-        le.padding.has_only_physical()
-            || le.margin.has_only_physical()
-            || le.inset.has_only_physical()
-    }
-
-    /// Drop the records [`Self::has_inert_physical_edges`] finds, so the
-    /// same box states one intent whether CSS or Rust wrote its edges.
-    pub fn drop_inert_physical_edges(&mut self) {
-        if self.logical_edges.is_shared_default() {
-            return;
-        }
-        let le = &*self.logical_edges;
-        if !le.padding.has_only_physical()
-            && !le.margin.has_only_physical()
-            && !le.inset.has_only_physical()
-        {
-            return;
-        }
-        let le_mut = &mut *self.logical_edges;
-        for group in [&mut le_mut.padding, &mut le_mut.margin, &mut le_mut.inset] {
-            if group.has_only_physical() {
-                *group = Default::default();
-            }
-        }
-        if *self.logical_edges == LogicalBoxEdges::default() {
-            self.logical_edges = crate::shared::Shared::empty();
-        }
-    }
-
     /// [`Self::resolve_logical_box_edges`] against an explicit context: the
     /// one the box inherits when it declares no `writing-mode` / `direction`
     /// of its own.
@@ -1735,19 +1473,8 @@ impl LayoutStyle {
             return;
         }
         let default_edges = LogicalEdges::default();
-        let (do_pad, do_mar, do_ins) = {
-            let le = &*self.logical_edges;
-            (
-                le.padding != default_edges,
-                le.margin != default_edges,
-                le.inset != default_edges,
-            )
-        };
-        if !do_pad && !do_mar && !do_ins {
-            return;
-        }
-        let le = &mut *self.logical_edges;
-        if do_pad {
+        let le = &*self.logical_edges;
+        if le.padding != default_edges {
             le.padding.resolve_into(
                 context,
                 &mut self.padding_top,
@@ -1756,7 +1483,7 @@ impl LayoutStyle {
                 &mut self.padding_left,
             );
         }
-        if do_mar {
+        if le.margin != default_edges {
             le.margin.resolve_into(
                 context,
                 &mut self.margin_top,
@@ -1765,9 +1492,51 @@ impl LayoutStyle {
                 &mut self.margin_left,
             );
         }
-        if do_ins {
+        if le.inset != default_edges {
             le.inset.resolve_into(
                 context,
+                &mut self.offset_top,
+                &mut self.offset_right,
+                &mut self.offset_bottom,
+                &mut self.offset_left,
+            );
+        }
+    }
+
+    fn resolve_logical_box_edges_change(
+        &mut self,
+        old_context: crate::WritingContext,
+        new_context: crate::WritingContext,
+    ) {
+        if self.logical_edges.is_shared_default() {
+            return;
+        }
+        let default_edges = LogicalEdges::default();
+        let le = &*self.logical_edges;
+        if le.padding != default_edges {
+            le.padding.resolve_context_change(
+                old_context,
+                new_context,
+                &mut self.padding_top,
+                &mut self.padding_right,
+                &mut self.padding_bottom,
+                &mut self.padding_left,
+            );
+        }
+        if le.margin != default_edges {
+            le.margin.resolve_context_change(
+                old_context,
+                new_context,
+                &mut self.margin_top,
+                &mut self.margin_right,
+                &mut self.margin_bottom,
+                &mut self.margin_left,
+            );
+        }
+        if le.inset != default_edges {
+            le.inset.resolve_context_change(
+                old_context,
+                new_context,
                 &mut self.offset_top,
                 &mut self.offset_right,
                 &mut self.offset_bottom,
@@ -1911,10 +1680,6 @@ impl LayoutStyle {
                 &edges.inline_end,
                 &edges.block_start,
                 &edges.block_end,
-                &edges.phys_top,
-                &edges.phys_right,
-                &edges.phys_bottom,
-                &edges.phys_left,
             ]
             .into_iter()
             .map(viewport)
@@ -2083,8 +1848,9 @@ impl LayoutStyle {
         if self.dir == Some(next) {
             return;
         }
+        let old = self.writing_context();
         self.dir = Some(next);
-        self.resolve_logical_box_edges();
+        self.resolve_logical_box_edges_change(old, self.writing_context());
     }
 
     /// Update CSS `writing-mode` and re-resolve logical edges onto physical
@@ -2093,8 +1859,9 @@ impl LayoutStyle {
         if self.writing_mode == Some(next) {
             return;
         }
+        let old = self.writing_context();
         self.writing_mode = Some(next);
-        self.resolve_logical_box_edges();
+        self.resolve_logical_box_edges_change(old, self.writing_context());
     }
 
     /// Update CSS `text-orientation` (`None` inherits) and re-resolve logical
@@ -2103,8 +1870,9 @@ impl LayoutStyle {
         if self.text_ext.text_orientation == next {
             return;
         }
+        let old = self.writing_context();
         self.text_ext.text_orientation = next;
-        self.resolve_logical_box_edges();
+        self.resolve_logical_box_edges_change(old, self.writing_context());
     }
 
     /// CSS `vertical-align` for inline-level boxes (default [`VerticalAlignSpec::Baseline`]).
@@ -2256,8 +2024,6 @@ impl LayoutStyle {
     /// Explicit columns from `grid-template-columns`, ignoring `repeat(auto-*)` and `flex` tracks.
     /// Implicit columns come from [`GridStyle::auto_columns`] / auto-placement.
     /// [`GridStyle::columns_repeat`] expands `repeat(auto-fit|auto-fill)` at layout.
-    /// If [`GridStyle::columns_unsupported`] is set, the author wrote
-    /// mixed/unexpandable syntax (not a successful `repeat(auto-fit|fill)`).
     pub fn active_grid_columns(&self) -> Option<&[GridTrack]> {
         if self.display.is_some_and(DisplaySpec::is_flex_container) {
             return None;
@@ -2310,18 +2076,6 @@ impl LayoutStyle {
         self.display.is_some_and(DisplaySpec::is_grid_container)
             && !self.grid.is_shared_default()
             && self.grid.rows_subgrid
-    }
-
-    /// 作者写了无法展开的模板（track-list token `subgrid`、嵌套 auto-fit / auto-fill、混写语法等）。
-    ///
-    /// 成功的整值 `subgrid` 写在 [`GridStyle::columns_subgrid`] / [`GridStyle::rows_subgrid`]，
-    /// 成功的 `repeat(auto-fit|auto-fill)` 写在 [`GridStyle::columns_repeat`] /
-    /// [`GridStyle::rows_repeat`]，**均不**置本旗标。
-    pub fn has_unsupported_grid_template(&self) -> bool {
-        if self.grid.is_shared_default() {
-            return false;
-        }
-        self.grid.columns_unsupported.is_some() || self.grid.rows_unsupported.is_some()
     }
 
     /// Paint-order stacking context (not compositing). Opacity groups are

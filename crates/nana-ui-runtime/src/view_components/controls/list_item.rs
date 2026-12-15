@@ -456,12 +456,6 @@ static LIST_ITEM_DEFAULT_STYLE: std::sync::LazyLock<NodeStyle> = std::sync::Lazy
     layout.text_overflow_ellipsis = true;
     NodeStyle {
         layout: Arc::new(layout),
-        background: None,
-        shape: Some(nana_ui_core::ShapeRole::ListItem),
-        control_height: Some(nana_ui_core::ControlHeight::Min(
-            nana_ui_core::ControlSize::Large,
-        )),
-        control_padding_x: Some(nana_ui_core::ControlPadding::ListItem),
         interaction: crate::InteractionStyle {
             selected: SemanticPaint {
                 background: Some(nana_ui_core::SemanticColorRole::Selected),
@@ -497,6 +491,11 @@ static LIST_ITEM_DEFAULT_STYLE: std::sync::LazyLock<NodeStyle> = std::sync::Lazy
         text_vertical_alignment: TextVerticalAlignment::Center,
         ..NodeStyle::default()
     }
+    .with_shape(Some(nana_ui_core::ShapeRole::ListItem))
+    .with_control_height(Some(nana_ui_core::ControlHeight::Min(
+        nana_ui_core::ControlSize::Large,
+    )))
+    .with_control_padding_x(Some(nana_ui_core::ControlPadding::ListItem))
 });
 
 impl ListItem {
@@ -658,8 +657,9 @@ impl ListItem {
     pub fn size(mut self, size: nana_ui_core::ControlSize) -> Self {
         self.size = size;
         // The step, not the pixels: the installed metrics decide the box.
-        self.style.control_height = Some(nana_ui_core::ControlHeight::Min(size));
-        self.style.control_padding_x = Some(size.into());
+        self.style
+            .set_control_height(Some(nana_ui_core::ControlHeight::Min(size)));
+        self.style.set_control_padding_x(Some(size.into()));
         let layout = Arc::make_mut(&mut self.style.layout);
         layout.font_size = Some(size.text_size());
         layout.theme.control_typography(size);
@@ -696,7 +696,7 @@ impl ListItem {
     pub(crate) fn first_line_band(&self) -> nana_ui_core::ThemeExpr {
         let size = self
             .style
-            .control_height
+            .control_height_step()
             .map_or(self.size, nana_ui_core::ControlHeight::size);
         nana_ui_core::ThemeToken::Control(size).into()
     }
@@ -906,9 +906,9 @@ impl ListItem {
             interaction.selected_pressed = interaction.selected;
         }
         let inset = style
-            .control_padding_x
+            .control_padding_x_step()
             .map(|padding| padding.resolve(metrics));
-        let padded_y = style.control_padding_y.is_some();
+        let padded_y = style.control_padding_y_step().is_some();
         let layout = Arc::make_mut(&mut style.layout);
         layout.justify_content = if self.visible_trailing().is_some() && !has_body {
             if self.slots.leading.is_some() {

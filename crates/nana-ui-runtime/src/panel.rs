@@ -710,7 +710,11 @@ mod tests {
         let flat = cx
             .create_component(doc, Panel::new("Tools").kind(nana_ui_core::CardKind::Flat))
             .unwrap();
-        let background = |id| cx.world().node_style(id).and_then(|style| style.background);
+        let background = |id| {
+            cx.world()
+                .node_style(id)
+                .and_then(|style| style.background_role())
+        };
         assert_eq!(
             background(surface.stable_id()),
             Some(nana_ui_core::SemanticColorRole::Surface)
@@ -738,7 +742,10 @@ mod tests {
             .unwrap()
             .expect("resize handle assembled");
         let panel_style = cx.world().node_style(panel.stable_id()).unwrap();
-        assert_eq!(panel_style.border, Some(SemanticColorRole::BorderSoft));
+        assert_eq!(
+            panel_style.border_role(),
+            Some(SemanticColorRole::BorderSoft)
+        );
         assert_eq!(
             panel_style.elevation_role(),
             Some(nana_ui_core::ElevationRole::Overlay)

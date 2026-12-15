@@ -344,21 +344,27 @@ impl GraphMinimap {
         let layout = Arc::make_mut(&mut style.layout);
         layout.overflow_x = OverflowSpec::Hidden;
         layout.overflow_y = OverflowSpec::Hidden;
-        if style.background.is_none() {
-            style.background = Some(SemanticColorRole::Subtle);
+        if layout.paint_colors.background.is_none() {
+            layout.paint_colors.background = Some(nana_ui_core::PaintColor::theme_role(
+                SemanticColorRole::Subtle,
+            ));
         }
-        if style.border.is_none() {
-            style.border = Some(SemanticColorRole::Border);
+        if layout.paint_colors.border.is_none() {
+            layout.paint_colors.border = Some(nana_ui_core::PaintColor::theme_role(
+                SemanticColorRole::Border,
+            ));
         }
         if layout.border_width.is_none() {
             layout.border_width = Some(nana_ui_core::HAIRLINE);
         }
         let unset_radius = layout.border_radius.is_none();
         if self.disabled {
-            style.foreground = Some(SemanticColorRole::Faint);
+            layout.paint_colors.color = Some(nana_ui_core::PaintColor::theme_role(
+                SemanticColorRole::Faint,
+            ));
         }
         if unset_radius {
-            style.radius = Some(nana_ui_core::RadiusTier::Sm);
+            style.set_radius(Some(nana_ui_core::RadiusTier::Sm));
         }
         style
     }
@@ -561,11 +567,11 @@ fn minimap_style() -> NodeStyle {
             border_width: Some(nana_ui_core::HAIRLINE),
             ..nana_ui_core::LayoutStyle::default()
         }),
-        radius: Some(nana_ui_core::RadiusTier::Sm),
-        background: Some(SemanticColorRole::Subtle),
-        border: Some(SemanticColorRole::Border),
         ..NodeStyle::default()
     }
+    .with_radius(Some(nana_ui_core::RadiusTier::Sm))
+    .with_background(Some(SemanticColorRole::Subtle))
+    .with_border_role(Some(SemanticColorRole::Border))
 }
 
 fn local_point(bounds: LayoutBox, x: f32, y: f32) -> GraphPoint {

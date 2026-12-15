@@ -965,7 +965,7 @@ fn split_spacer_style() -> NodeStyle {
 
 fn muted_text() -> NodeStyle {
     let mut style = NodeStyle::default();
-    style.foreground = Some(SemanticColorRole::Muted);
+    style.set_foreground(Some(SemanticColorRole::Muted));
     style
 }
 

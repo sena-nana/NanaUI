@@ -161,9 +161,9 @@ impl ComponentView for TableRow {
 /// A selected row or cell paints the theme's selection behind its content,
 /// over whatever background it set.
 fn selected_table_style(style: &NodeStyle, selected: bool) -> std::borrow::Cow<'_, NodeStyle> {
-    if selected && style.background != Some(nana_ui_core::SemanticColorRole::Selected) {
+    if selected && style.background_role() != Some(nana_ui_core::SemanticColorRole::Selected) {
         let mut style = style.clone();
-        style.background = Some(nana_ui_core::SemanticColorRole::Selected);
+        style.set_background(Some(nana_ui_core::SemanticColorRole::Selected));
         std::borrow::Cow::Owned(style)
     } else {
         std::borrow::Cow::Borrowed(style)
@@ -197,10 +197,10 @@ impl TableCell {
             resizable: false,
             extent_limits: (0.0, f32::INFINITY),
             style: NodeStyle {
-                control_padding_x: Some(nana_ui_core::ControlPadding::ListItem),
                 text_vertical_alignment: TextVerticalAlignment::Center,
                 ..NodeStyle::default()
-            },
+            }
+            .with_control_padding_x(Some(nana_ui_core::ControlPadding::ListItem)),
             resize: None,
         }
     }

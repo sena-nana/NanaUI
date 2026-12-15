@@ -396,9 +396,9 @@ fn tooltip_surface_style(max_width: f32) -> NodeStyle {
     layout.text_ext.overflow_wrap = Some(nana_ui_core::OverflowWrapSpec::Anywhere);
     NodeStyle {
         layout: Arc::new(layout),
-        background: Some(nana_ui_core::SemanticColorRole::Surface),
-        border: Some(nana_ui_core::SemanticColorRole::BorderSoft),
-        foreground: Some(nana_ui_core::SemanticColorRole::Text),
         ..NodeStyle::default()
     }
+    .with_background(Some(nana_ui_core::SemanticColorRole::Surface))
+    .with_border_role(Some(nana_ui_core::SemanticColorRole::BorderSoft))
+    .with_foreground(Some(nana_ui_core::SemanticColorRole::Text))
 }

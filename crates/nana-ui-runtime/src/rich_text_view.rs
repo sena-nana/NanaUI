@@ -105,7 +105,7 @@ impl RichTextView {
 
     /// Semantic foreground role of the text a span does not colour.
     pub fn color(mut self, role: nana_ui_core::SemanticColorRole) -> Self {
-        self.style.foreground = Some(role);
+        self.style.set_foreground(Some(role));
         self
     }
 

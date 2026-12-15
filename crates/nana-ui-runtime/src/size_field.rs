@@ -414,10 +414,10 @@ impl AppContext {
 
 fn field_style(size: ControlSize) -> NodeStyle {
     let mut style = NodeStyle::default();
-    style.background = Some(SemanticColorRole::Background);
-    style.border = Some(SemanticColorRole::Border);
-    style.shape = Some(nana_ui_core::ShapeRole::Field);
-    style.control_height = Some(nana_ui_core::ControlHeight::Min(size));
+    style.set_background(Some(SemanticColorRole::Background));
+    style.set_border(Some(SemanticColorRole::Border));
+    style.set_shape(Some(nana_ui_core::ShapeRole::Field));
+    style.set_control_height(Some(nana_ui_core::ControlHeight::Min(size)));
     let layout = Arc::make_mut(&mut style.layout);
     layout.width = Some(LengthSpec::Fill);
     layout.direction = Some(FlexDirection::Row);
@@ -433,10 +433,10 @@ fn number(field: &SizeField, axis: usize) -> NumberInput {
         .steppers(false);
     input.spec = field.spec;
     input.assign(field.value[axis]);
-    input.style.background = None;
-    input.style.border = None;
+    input.style.set_background(None);
+    input.style.set_border(None);
     input.style.clear_corners();
-    input.style.control_height = None;
+    input.style.set_control_height(None);
     input.style.interaction = crate::InteractionStyle {
         disabled: crate::SemanticPaint {
             foreground: Some(SemanticColorRole::Faint),
@@ -696,7 +696,10 @@ mod tests {
                 Some(name)
             );
             assert_eq!(
-                cx.world().node_style(field.stable_id()).unwrap().border,
+                cx.world()
+                    .node_style(field.stable_id())
+                    .unwrap()
+                    .border_role(),
                 Some(SemanticColorRole::BorderStrong)
             );
             assert_eq!(
@@ -786,7 +789,7 @@ mod tests {
             );
             for id in [snapshot.width.unwrap(), snapshot.height.unwrap()] {
                 let style = cx.world().node_style(id).unwrap();
-                assert_eq!((style.background, style.border), (None, None));
+                assert_eq!((style.background_role(), style.border_role()), (None, None));
                 assert!(
                     matches!(
                         cx.world().text_input_geometry(id),

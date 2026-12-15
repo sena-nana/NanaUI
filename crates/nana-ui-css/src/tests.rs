@@ -174,22 +174,28 @@ fn gradient_stops_preserve_explicit_first_last_and_reject_px_without_dividing_by
 
 #[test]
 fn background_position_handles_right_10px_and_center_20px() {
-    let a = layout_of("background-position: right 10px;");
+    let a = layout_of("background-image: url(a.png); background-position: right 10px;");
     assert_eq!(
-        a.paint.background_position_list,
-        vec![BackgroundPosition {
+        a.paint.background_layers.first().and_then(|l| match l {
+            BackgroundImage::Url { position, .. } => Some(*position),
+            _ => None,
+        }),
+        Some(BackgroundPosition {
             x: LengthSpec::Percent(100.0),
             y: LengthSpec::Px(10.0),
-        }]
+        })
     );
 
-    let b = layout_of("background-position: center 20px;");
+    let b = layout_of("background-image: url(b.png); background-position: center 20px;");
     assert_eq!(
-        b.paint.background_position_list,
-        vec![BackgroundPosition {
+        b.paint.background_layers.first().and_then(|l| match l {
+            BackgroundImage::Url { position, .. } => Some(*position),
+            _ => None,
+        }),
+        Some(BackgroundPosition {
             x: LengthSpec::Percent(50.0),
             y: LengthSpec::Px(20.0),
-        }]
+        })
     );
 }
 
@@ -283,7 +289,7 @@ fn pseudo_elements_map_to_typed_style_ops() {
     if has_scrollbar {
         StyleOp::Scrollbar(Some(merged_scrollbar)).apply(&mut layout);
     }
-    assert!(layout.text_ext.placeholder_color.is_some());
+    assert!(layout.paint_colors.placeholder_color.is_some());
     assert_eq!(layout.text_ext.placeholder_opacity, Some(0.65));
     assert!(layout.paint_colors.selection_background.is_some());
     assert!(layout.paint_colors.selection_color.is_some());
@@ -568,4 +574,19 @@ fn values_the_engine_cannot_represent_warn_and_leave_no_marker_in_the_style() {
         &default_ctx(),
     );
     assert!(supported.diags.is_empty(), "{:?}", supported.diags);
+}
+
+#[test]
+fn css_token_name_parser_resolves_var_and_custom_prop_prefixes() {
+    use crate::syntax::values::semantic_role_from_css_token;
+    use nana_ui_core::SemanticColorRole;
+    assert_eq!(
+        semantic_role_from_css_token("var(--nana-muted)"),
+        Some(SemanticColorRole::Muted)
+    );
+    assert_eq!(
+        semantic_role_from_css_token("--nana-modal-scrim"),
+        Some(SemanticColorRole::ModalScrim)
+    );
+    assert_eq!(semantic_role_from_css_token("#e74c3c"), None);
 }

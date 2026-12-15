@@ -281,9 +281,9 @@ impl ScrubField {
             });
         }
         if self.drag.is_some_and(|d| d.moved) {
-            style.background = Some(SemanticColorRole::Hover);
+            style.set_background(Some(SemanticColorRole::Hover));
         }
-        style.control_height = Some(nana_ui_core::ControlHeight::Min(self.size));
+        style.set_control_height(Some(nana_ui_core::ControlHeight::Min(self.size)));
         style
     }
 }
@@ -373,8 +373,8 @@ impl ComponentView for ScrubField {
 
 fn field_style(size: ControlSize) -> NodeStyle {
     let mut style = NodeStyle::default();
-    style.background = Some(SemanticColorRole::Subtle);
-    style.border = Some(SemanticColorRole::Border);
+    style.set_background(Some(SemanticColorRole::Subtle));
+    style.set_border(Some(SemanticColorRole::Border));
     {
         let layout = Arc::make_mut(&mut style.layout);
         layout.padding_left = Some(LengthSpec::Px(nana_ui_core::space::SM));
@@ -382,8 +382,8 @@ fn field_style(size: ControlSize) -> NodeStyle {
         layout.border_width = Some(nana_ui_core::HAIRLINE);
         layout.width = Some(LengthSpec::Fill);
     }
-    style.shape = Some(nana_ui_core::ShapeRole::Field);
-    style.control_height = Some(nana_ui_core::ControlHeight::Min(size));
+    style.set_shape(Some(nana_ui_core::ShapeRole::Field));
+    style.set_control_height(Some(nana_ui_core::ControlHeight::Min(size)));
     // the text fields' states (hover border, focused fill + neutral border, disabled)
     style.interaction = crate::InteractionStyle {
         hovered: crate::SemanticPaint {
@@ -581,17 +581,18 @@ impl AppContext {
             text.value = label.as_deref().unwrap_or("").to_owned();
             Arc::make_mut(&mut text.style.layout).display =
                 shown(label.is_some() && !snapshot.editing);
-            text.style.foreground = Some(if snapshot.disabled {
+            text.style.set_foreground(Some(if snapshot.disabled {
                 SemanticColorRole::Faint
             } else {
                 SemanticColorRole::Muted
-            });
+            }));
         })?;
         let shown_value = snapshot.display_value();
         self.update_component(Entity::<Text>::from_stable_id(parts.value), |text, _| {
             text.value = shown_value;
             Arc::make_mut(&mut text.style.layout).display = shown(!snapshot.editing);
-            text.style.foreground = snapshot.disabled.then_some(SemanticColorRole::Faint);
+            text.style
+                .set_foreground(snapshot.disabled.then_some(SemanticColorRole::Faint));
         })?;
         let spec = snapshot.spec;
         self.update_component(

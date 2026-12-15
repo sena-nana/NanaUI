@@ -545,15 +545,14 @@ mod tests {
                 saw_rotation = true;
             }
             if let ScenePrimitiveKind::Text {
-                letter_spacing,
-                family,
+                fallback: Some(fallback),
                 ..
             } = &primitive.kind
             {
-                if *letter_spacing != 0.0 {
+                if fallback.letter_spacing != 0.0 {
                     saw_tracking = true;
                 }
-                if family.as_deref() == Some("Noto Sans SC") {
+                if fallback.family.as_deref() == Some("Noto Sans SC") {
                     saw_named_font = true;
                 }
             }

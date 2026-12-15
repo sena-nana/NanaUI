@@ -507,15 +507,15 @@ impl SettingsRow {
 
     fn effective_style(&self, stacked: bool, main_slot: Option<StableNodeId>) -> NodeStyle {
         let mut style = self.style.clone();
-        style.foreground = Some(SemanticColorRole::Text);
-        style.background = None;
+        style.set_foreground(Some(SemanticColorRole::Text));
+        style.set_background(None);
         // A divider, not a box. This used to set the uniform `border_width`,
         // which strokes all four sides: stacked rows overlapped their edges
         // into something that passed for dividers, but a card holding one row
         // got a square frame inside its rounded corners.
         let divider = self.divided && !self.last_in_group;
         let rule_above = self.divided && self.rule_above && !self.first_in_group;
-        style.border = (divider || rule_above).then_some(SemanticColorRole::BorderSoft);
+        style.set_border((divider || rule_above).then_some(SemanticColorRole::BorderSoft));
         let layout = Arc::make_mut(&mut style.layout);
         // The containing block of the flash tint.
         if !layout.position.establishes_containing_block() {
@@ -811,7 +811,8 @@ impl SettingsRow {
                 assembled.label_line_slot.is_some(),
                 self.label_column.is_some(),
             );
-            text.style.color_overrides = self.label_colors.clone();
+            text.style
+                .set_theme_colors(self.label_colors.as_deref().cloned());
             text.project(label, world, mutations);
         }
         if let Some(control) = assembled.control_slot {
@@ -875,11 +876,11 @@ impl SettingsRow {
 /// inspector: muted and regular, so the values carry the row.
 pub(super) fn label_slot_style(hidden: bool, on_line: bool, column: bool) -> NodeStyle {
     let mut style = NodeStyle::default();
-    style.foreground = Some(if column {
+    style.set_foreground(Some(if column {
         SemanticColorRole::Muted
     } else {
         SemanticColorRole::Text
-    });
+    }));
     style.text_vertical_alignment = crate::TextVerticalAlignment::Center;
     let layout = Arc::make_mut(&mut style.layout);
     crate::theme_intent::font(layout, nana_ui_core::TypeRole::Body);
@@ -963,10 +964,10 @@ pub(super) fn notice_glyph(tone: nana_ui_core::ValidationIntent) -> crate::IconG
 /// small words on its own tint do not read in.
 pub(super) fn notice_text(value: &str, tone: nana_ui_core::ValidationIntent) -> Text {
     let mut style = hint_slot_style(false);
-    style.foreground = Some(match tone {
+    style.set_foreground(Some(match tone {
         nana_ui_core::ValidationIntent::Warning => SemanticColorRole::Text,
         nana_ui_core::ValidationIntent::Danger => notice_role(tone),
-    });
+    }));
     {
         let layout = Arc::make_mut(&mut style.layout);
         layout.width = None;
@@ -977,7 +978,7 @@ pub(super) fn notice_text(value: &str, tone: nana_ui_core::ValidationIntent) -> 
 
 pub(super) fn hint_slot_style(hidden: bool) -> NodeStyle {
     let mut style = NodeStyle::default();
-    style.foreground = Some(SemanticColorRole::Muted);
+    style.set_foreground(Some(SemanticColorRole::Muted));
     let layout = Arc::make_mut(&mut style.layout);
     crate::theme_intent::font(layout, nana_ui_core::TypeRole::Meta);
     crate::theme_intent::weight(layout, nana_ui_core::TextWeight::Regular);
@@ -1296,8 +1297,8 @@ pub(super) struct SettingsRowFlash;
 impl SettingsRowFlash {
     fn style(&self) -> NodeStyle {
         let mut style = NodeStyle::default();
-        style.background = Some(SemanticColorRole::Selected);
-        style.radius = Some(nana_ui_core::RadiusTier::Sm);
+        style.set_background(Some(SemanticColorRole::Selected));
+        style.set_radius(Some(nana_ui_core::RadiusTier::Sm));
         let layout = Arc::make_mut(&mut style.layout);
         layout.position = nana_ui_core::PositionSpec::Absolute;
         layout.pointer_events = Some(nana_ui_core::PointerEventsSpec::None);
@@ -1641,7 +1642,7 @@ pub(super) fn styled_text(
     weight: nana_ui_core::TextWeight,
 ) -> Text {
     let mut style = NodeStyle::default();
-    style.foreground = Some(color);
+    style.set_foreground(Some(color));
     let layout = Arc::make_mut(&mut style.layout);
     crate::theme_intent::font(layout, role);
     crate::theme_intent::weight(layout, weight);

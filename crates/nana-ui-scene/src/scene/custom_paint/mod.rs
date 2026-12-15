@@ -5,7 +5,7 @@
 //! path geometry — fills, strokes, shadows, and rounded rectangles cut by a
 //! path clip — goes through the same route: flatten, let `i_overlay` resolve
 //! the fill rule, stroke outline and clip intersection into clean polygons,
-//! then tessellate those with `lyon` and add an anti-aliasing fringe. Clipping
+//! then triangulate those with `i_triangle` and add an anti-aliasing fringe. Clipping
 //! before tessellation is what keeps clipped edges anti-aliased.
 //!
 //! Building that geometry is the expensive part, and it depends on nothing but
@@ -42,6 +42,7 @@ mod tests;
 
 use effects::*;
 use stroke::*;
+pub use stroke::{DashPattern, dash_phase_at, normalize_dash_pattern, walk_dashed_segment};
 use tessellate::*;
 pub(super) type Shapes = Vec<Vec<Contour>>;
 
@@ -876,30 +877,27 @@ pub(super) fn custom_text(
     ScenePrimitiveKind::Text {
         content: text.content.to_string().into(),
         color: Some(paint_color.unwrap_or(nana_ui_core::PaintColor::srgb(color))),
-        size: text.size,
-        weight: text.weight,
-        family: text
-            .family
-            .as_deref()
-            .or(node.style.font_family.as_deref())
-            .map(str::to_owned),
-        line_height: text.line_height.map(nana_ui_core::LineHeightSpec::Absolute),
-        letter_spacing: text.letter_spacing,
-        wrap: text.wrap,
-        ellipsis: true,
-        max_lines: if text.wrap { text.max_lines } else { Some(1) },
-        shaping: TextShaping::Auto,
-        horizontal_alignment: text.horizontal,
         vertical_alignment: text.vertical,
         spans: Vec::new(),
-        text_shadow: None,
-        underline: false,
-        line_through: false,
-        font_features: Vec::new(),
-        italic: text.italic,
-        wrap_break: nana_ui_core::TextWrapBreak::default(),
-        opentype: SceneTextOpenType::from_computed(&node.style),
         layout: None,
+        fallback: Some(Box::new(FallbackTextSpec {
+            size: text.size,
+            weight: text.weight,
+            family: text
+                .family
+                .as_deref()
+                .or(node.style.font_family.as_deref())
+                .map(str::to_owned),
+            line_height: text.line_height.map(nana_ui_core::LineHeightSpec::Absolute),
+            letter_spacing: text.letter_spacing,
+            wrap: text.wrap,
+            ellipsis: true,
+            max_lines: if text.wrap { text.max_lines } else { Some(1) },
+            horizontal_alignment: text.horizontal,
+            italic: text.italic,
+            wrap_break: nana_ui_core::TextWrapBreak::default(),
+            opentype: SceneTextOpenType::from_computed(&node.style),
+        })),
         rich: text.effects.clone(),
         presentation: None,
     }

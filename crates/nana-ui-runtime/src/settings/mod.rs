@@ -329,7 +329,7 @@ mod tests {
             (edges.top, edges.right, edges.bottom, edges.left),
             (0.0, 0.0, nana_ui_core::HAIRLINE, 0.0)
         );
-        assert_eq!(style.border, Some(SemanticColorRole::BorderSoft));
+        assert_eq!(style.border_role(), Some(SemanticColorRole::BorderSoft));
     }
 
     #[test]
@@ -371,7 +371,7 @@ mod tests {
             Some(LengthSpec::Px(ROW_MULTILINE_GROUP_PADDING_Y))
         );
         // Last in its group: the group edge ends it, so no divider.
-        assert_eq!(style.border, None);
+        assert_eq!(style.border_role(), None);
         assert!(!context.world().interaction(id).unwrap().pointer_events);
         let accessibility = context.world().accessibility(id).unwrap();
         assert_eq!(accessibility.label.as_deref(), Some("标题栏跟随侧边栏透明"));
@@ -572,7 +572,7 @@ mod tests {
             label_style.layout.font_weight,
             Some(nana_ui_core::type_scale::MEDIUM)
         );
-        assert_eq!(label_style.foreground, Some(SemanticColorRole::Text));
+        assert_eq!(label_style.foreground_role(), Some(SemanticColorRole::Text));
         assert_eq!(
             label_style.layout.white_space,
             nana_ui_core::WhiteSpaceSpec::Nowrap
@@ -589,7 +589,7 @@ mod tests {
             hint_style.layout.font_size,
             Some(nana_ui_core::type_scale::META)
         );
-        assert_eq!(hint_style.foreground, Some(SemanticColorRole::Muted));
+        assert_eq!(hint_style.foreground_role(), Some(SemanticColorRole::Muted));
         assert!(
             hint_style.layout.text_wraps() && !hint_style.layout.text_overflow_ellipsis,
             "a hint wraps under the label instead of being cut"
@@ -869,7 +869,10 @@ mod tests {
             theme_hint_style.layout.font_size,
             Some(nana_ui_core::type_scale::META)
         );
-        assert_eq!(theme_hint_style.foreground, Some(SemanticColorRole::Muted));
+        assert_eq!(
+            theme_hint_style.foreground_role(),
+            Some(SemanticColorRole::Muted)
+        );
         assert_eq!(
             visible_hint_text(&context, solid.workspace_row.unwrap()),
             None
@@ -1147,7 +1150,7 @@ mod tests {
                 .world()
                 .node_style(summary.stable_id())
                 .unwrap()
-                .foreground,
+                .foreground_role(),
             Some(SemanticColorRole::Text)
         );
         assert_eq!(
@@ -1309,9 +1312,12 @@ mod tests {
 
         // Band header expanded styling: Header fill, top radii only, bottom divider, ControlSize density.
         let header_style = context.world().node_style(header).unwrap();
-        assert_eq!(header_style.background, Some(SemanticColorRole::Header));
         assert_eq!(
-            header_style.corner_radii,
+            header_style.background_role(),
+            Some(SemanticColorRole::Header)
+        );
+        assert_eq!(
+            header_style.corner_radii_tiers(),
             Some([
                 Some(nana_ui_core::RadiusTier::Md),
                 Some(nana_ui_core::RadiusTier::Md),
@@ -1319,13 +1325,16 @@ mod tests {
                 None,
             ])
         );
-        assert_eq!(header_style.border, Some(SemanticColorRole::BorderSoft));
+        assert_eq!(
+            header_style.border_role(),
+            Some(SemanticColorRole::BorderSoft)
+        );
         assert_eq!(
             header_style.layout.border_sides.bottom_width,
             Some(nana_ui_core::HAIRLINE)
         );
         assert_eq!(
-            header_style.control_height,
+            header_style.control_height_step(),
             Some(nana_ui_core::ControlHeight::Min(ControlSize::Small))
         );
 
@@ -1354,7 +1363,11 @@ mod tests {
             .unwrap();
         context.layout_document(document(), viewport).unwrap();
         assert_eq!(
-            context.world().node_style(card.stable_id()).unwrap().border,
+            context
+                .world()
+                .node_style(card.stable_id())
+                .unwrap()
+                .border_role(),
             Some(SemanticColorRole::Accent)
         );
         assert_eq!(
@@ -1381,10 +1394,10 @@ mod tests {
         context.layout_document(document(), viewport).unwrap();
         let collapsed_header_style = context.world().node_style(header).unwrap();
         assert_eq!(
-            collapsed_header_style.corner_radii,
+            collapsed_header_style.corner_radii_tiers(),
             Some([Some(nana_ui_core::RadiusTier::Md); 4])
         );
-        assert_eq!(collapsed_header_style.border, None);
+        assert_eq!(collapsed_header_style.border_role(), None);
         assert_eq!(
             collapsed_header_style.layout.border_sides.bottom_width,
             None
@@ -1796,13 +1809,13 @@ mod tests {
             title_style.layout.font_weight,
             Some(SETTINGS_PAGE_TITLE_WEIGHT)
         );
-        assert_eq!(title_style.foreground, Some(SemanticColorRole::Text));
+        assert_eq!(title_style.foreground_role(), Some(SemanticColorRole::Text));
         assert_eq!(
             context
                 .world()
                 .node_style(page.stable_id())
                 .unwrap()
-                .background,
+                .background_role(),
             Some(SemanticColorRole::Background)
         );
     }
@@ -2160,10 +2173,10 @@ mod path_hint_tests {
 
         for id in [card.stable_id(), appearance.stable_id(), about.stable_id()] {
             let style = cx.world().node_style(id).unwrap();
-            assert_eq!(style.radius, Some(nana_ui_core::RadiusTier::Lg));
+            assert_eq!(style.radius_tier(), Some(nana_ui_core::RadiusTier::Lg));
             assert!(style.painter.is_some());
             assert_eq!(
-                style.surface_padding,
+                style.surface_padding_step(),
                 Some(nana_ui_core::SurfacePadding::Panel)
             );
         }

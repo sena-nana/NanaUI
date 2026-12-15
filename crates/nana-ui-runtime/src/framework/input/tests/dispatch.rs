@@ -6852,7 +6852,7 @@ fn a_click_on_a_half_clipped_row_does_not_scroll_it() {
             layout.min_height = Some(nana_ui_core::LengthSpec::Px(40.0));
             layout.max_height = Some(nana_ui_core::LengthSpec::Px(40.0));
         }
-        row.style.control_height = None;
+        row.style.set_control_height(None);
         let row = context.create_component(document, row).unwrap();
         context.append_child(scroll, row).unwrap();
         rows.push(row);

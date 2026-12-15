@@ -768,7 +768,7 @@ fn bar_style() -> NodeStyle {
         layout.padding_left = Some(LengthSpec::Px(pad));
         layout.padding_right = Some(LengthSpec::Px(pad));
     }
-    style.control_height = Some(nana_ui_core::ControlHeight::Exact(ControlSize::Small));
+    style.set_control_height(Some(nana_ui_core::ControlHeight::Exact(ControlSize::Small)));
     style
 }
 
@@ -787,14 +787,14 @@ fn title_style(
         layout.padding_left = Some(LengthSpec::Px(pad_x));
         layout.padding_right = Some(LengthSpec::Px(pad_x));
     }
-    style.radius = Some(nana_ui_core::RadiusTier::Sm);
-    style.background = if open {
+    style.set_radius(Some(nana_ui_core::RadiusTier::Sm));
+    style.set_background(if open {
         Some(menu.item_pressed_background)
     } else if hot {
         Some(menu.item_hover_background)
     } else {
         None
-    };
+    });
     style
 }
 
@@ -809,10 +809,10 @@ fn row_style(hot: bool, menu: &nana_ui_core::MenuRecipe) -> NodeStyle {
         layout.width = Some(LengthSpec::Fill);
         layout.flex_shrink = Some(0.0);
     }
-    style.radius = Some(nana_ui_core::RadiusTier::Sm);
-    style.control_height = Some(nana_ui_core::ControlHeight::Exact(size));
-    style.control_padding_x = Some(size.into());
-    style.background = hot.then_some(menu.item_hover_background);
+    style.set_radius(Some(nana_ui_core::RadiusTier::Sm));
+    style.set_control_height(Some(nana_ui_core::ControlHeight::Exact(size)));
+    style.set_control_padding_x(Some(size.into()));
+    style.set_background(hot.then_some(menu.item_hover_background));
     style
 }
 
@@ -824,7 +824,7 @@ fn separator_style(menu: &nana_ui_core::MenuRecipe) -> NodeStyle {
         layout.height = Some(LengthSpec::Px(SEPARATOR_HEIGHT));
         layout.flex_shrink = Some(0.0);
     }
-    style.background = Some(menu.separator_color);
+    style.set_background(Some(menu.separator_color));
     style
 }
 
@@ -880,7 +880,7 @@ fn text_style(
         layout.width = width;
         layout.flex_shrink = Some(0.0);
     }
-    style.foreground = Some(color);
+    style.set_foreground(Some(color));
     style
 }
 

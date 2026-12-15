@@ -382,17 +382,16 @@ fn list_metadata_uses_meta_regular_when_a_mounted_theme_changes() {
         assert_eq!(metadata.len(), 2);
         for primitive in metadata {
             let ScenePrimitiveKind::Text {
-                line_height,
-                size,
-                weight,
-                ..
+                fallback: Some(fb), ..
             } = &primitive.kind
             else {
                 panic!("metadata paints text");
             };
-            assert_eq!(*size, meta);
-            assert_eq!(*weight, Some(regular));
-            assert!((line_height.unwrap().resolve_px(*size) - primitive.bounds.height).abs() < 0.5);
+            assert_eq!(fb.size, meta);
+            assert_eq!(fb.weight, Some(regular));
+            assert!(
+                (fb.line_height.unwrap().resolve_px(fb.size) - primitive.bounds.height).abs() < 0.5
+            );
         }
         assert_eq!(cx.world().text(item.stable_id()), Some("Title"));
     }

@@ -159,20 +159,20 @@ impl ActionMenuItem {
 
     fn effective_style(&self, menu: &nana_ui_core::MenuRecipe) -> NodeStyle {
         let mut style = self.style.clone();
-        style.foreground = Some(if self.disabled {
+        style.set_foreground(Some(if self.disabled {
             menu.item_disabled_foreground
         } else if self.danger {
             menu.item_danger_foreground
         } else {
             menu.item_foreground
-        });
-        style.background = if self.active && self.danger {
+        }));
+        style.set_background(if self.active && self.danger {
             Some(menu.item_danger_hover_background)
         } else if self.active {
             Some(menu.item_hover_background)
         } else {
             None
-        };
+        });
         style.interaction.hovered.background = Some(if self.danger {
             menu.item_danger_hover_background
         } else {
@@ -183,7 +183,7 @@ impl ActionMenuItem {
         } else {
             menu.item_pressed_background
         });
-        style.interaction.selected.background = style.background;
+        style.interaction.selected.background = style.background_role();
         Arc::make_mut(&mut style.layout).theme.font_weight =
             Some(nana_ui_core::ThemeToken::Weight(menu.item_label_weight).into());
         style
@@ -1837,10 +1837,6 @@ fn item_style(size: ControlSize) -> NodeStyle {
             line_height: Some(LineHeightSpec::Absolute(size.line_height())),
             ..nana_ui_core::LayoutStyle::default()
         }),
-        shape: Some(nana_ui_core::ShapeRole::MenuRow),
-        control_height: Some(nana_ui_core::ControlHeight::Exact(size)),
-        control_padding_x: Some(size.into()),
-        foreground: Some(SemanticColorRole::Text),
         interaction: InteractionStyle {
             hovered: SemanticPaint {
                 background: Some(SemanticColorRole::Hover),
@@ -1864,6 +1860,10 @@ fn item_style(size: ControlSize) -> NodeStyle {
         text_vertical_alignment: TextVerticalAlignment::Center,
         ..NodeStyle::default()
     }
+    .with_shape(Some(nana_ui_core::ShapeRole::MenuRow))
+    .with_control_height(Some(nana_ui_core::ControlHeight::Exact(size)))
+    .with_control_padding_x(Some(size.into()))
+    .with_foreground(Some(SemanticColorRole::Text))
 }
 
 #[cfg(test)]
@@ -1897,7 +1897,7 @@ mod tests {
         ));
         assert_eq!(context.world().text(id), Some("Delete"));
         assert_eq!(
-            context.world().node_style(id).unwrap().foreground,
+            context.world().node_style(id).unwrap().foreground_role(),
             Some(SemanticColorRole::Danger)
         );
         let a11y = context.world().accessibility(id).unwrap();

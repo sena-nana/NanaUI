@@ -71,7 +71,7 @@ fn a_resize_handle_paints_across_the_edge_of_a_region_that_clips() {
             .unwrap();
         regions.push(region.id);
         let mut bar = node.source_style.clone();
-        bar.background = Some(SemanticColorRole::BorderStrong);
+        bar.set_background(Some(SemanticColorRole::BorderStrong));
         queue.set_style(handle, bar);
         let mut cut = region.source_style.clone();
         let layout = Arc::make_mut(&mut cut.layout);

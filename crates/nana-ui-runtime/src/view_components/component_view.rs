@@ -34,10 +34,10 @@ pub(super) fn control_layout() -> Arc<nana_ui_core::LayoutStyle> {
 /// Shared page-spacing target (24px by default) for heading icon tools.
 pub(crate) fn compact_icon_style(mut style: NodeStyle) -> NodeStyle {
     use nana_ui_core::LengthSpec::Px;
-    style.square = None;
-    style.control_height = None;
-    style.control_padding_x = None;
-    style.control_padding_y = None;
+    style.set_square(None);
+    style.set_control_height(None);
+    style.set_control_padding_x(None);
+    style.set_control_padding_y(None);
     let layout = Arc::make_mut(&mut style.layout);
     layout.width = Some(Px(24.0));
     layout.height = Some(Px(24.0));
@@ -61,9 +61,9 @@ pub(crate) fn compact_icon_style(mut style: NodeStyle) -> NodeStyle {
 /// content, with no block padding. The inline inset stays the caller's.
 pub(crate) fn tool_box(mut style: NodeStyle) -> NodeStyle {
     use nana_ui_core::LengthSpec::Px;
-    style.square = None;
-    style.control_height = None;
-    style.control_padding_y = None;
+    style.set_square(None);
+    style.set_control_height(None);
+    style.set_control_padding_y(None);
     let layout = Arc::make_mut(&mut style.layout);
     layout.height = Some(Px(24.0));
     layout.min_height = Some(Px(24.0));
@@ -110,9 +110,12 @@ pub(super) fn range_field_style() -> NodeStyle {
     crate::theme_intent::weight(&mut layout, nana_ui_core::TextWeight::Medium);
     NodeStyle {
         layout: Arc::new(layout),
-        background: Some(nana_ui_core::SemanticColorRole::Accent),
-        border: Some(nana_ui_core::SemanticColorRole::BorderStrong),
         interaction: crate::InteractionStyle {
+            base: SemanticPaint {
+                background: Some(nana_ui_core::SemanticColorRole::Accent),
+                border: Some(nana_ui_core::SemanticColorRole::BorderStrong),
+                ..SemanticPaint::default()
+            },
             hovered: SemanticPaint {
                 background: Some(nana_ui_core::SemanticColorRole::AccentStrong),
                 ..SemanticPaint::default()
@@ -148,14 +151,6 @@ pub(super) fn text_field_style(multiline: bool) -> NodeStyle {
     }
     NodeStyle {
         layout: Arc::new(layout),
-        background: Some(nana_ui_core::SemanticColorRole::Background),
-        border: Some(nana_ui_core::SemanticColorRole::Border),
-        shape: Some(nana_ui_core::ShapeRole::Field),
-        control_height: (!multiline).then_some(nana_ui_core::ControlHeight::Min(
-            nana_ui_core::ControlSize::Medium,
-        )),
-        control_padding_x: Some(nana_ui_core::ControlPadding::Field),
-        control_padding_y: multiline.then_some(nana_ui_core::ControlPadding::Field),
         interaction: crate::InteractionStyle {
             hovered: SemanticPaint {
                 border: Some(nana_ui_core::SemanticColorRole::BorderStrong),
@@ -178,6 +173,14 @@ pub(super) fn text_field_style(multiline: bool) -> NodeStyle {
         },
         ..NodeStyle::default()
     }
+    .with_background(Some(nana_ui_core::SemanticColorRole::Background))
+    .with_border_role(Some(nana_ui_core::SemanticColorRole::Border))
+    .with_shape(Some(nana_ui_core::ShapeRole::Field))
+    .with_control_height((!multiline).then_some(nana_ui_core::ControlHeight::Min(
+        nana_ui_core::ControlSize::Medium,
+    )))
+    .with_control_padding_x(Some(nana_ui_core::ControlPadding::Field))
+    .with_control_padding_y(multiline.then_some(nana_ui_core::ControlPadding::Field))
 }
 
 /// The footer is independent of the text row budget. Its action uses the
@@ -207,8 +210,8 @@ pub(super) fn apply_input_recipe(
     if style_override {
         return;
     }
-    style.background = Some(recipe.field.background);
-    style.foreground = Some(recipe.field.foreground);
+    style.set_background(Some(recipe.field.background));
+    style.set_foreground(Some(recipe.field.foreground));
     style.apply_field_states(&recipe.field, invalid);
     if multiline {
         let layout = Arc::make_mut(&mut style.layout);

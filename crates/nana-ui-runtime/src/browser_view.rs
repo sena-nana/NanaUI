@@ -45,9 +45,9 @@ impl ComponentView for BrowserView {
     }
     fn project(&self, id: StableNodeId, world: &UiWorld, mutations: &mut MutationQueue) {
         let mut style = self.style.clone();
-        style
-            .background
-            .get_or_insert(nana_ui_core::SemanticColorRole::Background);
+        if style.background_role().is_none() {
+            style.set_background(Some(nana_ui_core::SemanticColorRole::Background));
+        }
         project_common(
             id,
             world,

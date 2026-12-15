@@ -522,11 +522,6 @@ pub struct GridStyle {
     pub columns: Option<Vec<GridTrack>>,
     /// `grid-template-rows` 轻量轨道（堆叠区；Column 主轴）。
     pub rows: Option<Vec<GridTrack>>,
-    /// `grid-template-columns` 无法兑现的语法（嵌套 auto-fit / auto-fill 等）。
-    /// 成功的 `repeat(auto-fit|auto-fill)` **不**走这里，见 [`Self::columns_repeat`]。
-    pub columns_unsupported: Option<GridTrackListUnsupported>,
-    /// 同 [`Self::columns_unsupported`]，针对 `grid-template-rows`。
-    pub rows_unsupported: Option<GridTrackListUnsupported>,
     /// `grid-auto-columns`：隐式列轨（2D 自动放置超出模板时追加）。
     pub auto_columns: Option<Vec<GridTrack>>,
     /// `grid-auto-rows`：隐式行轨（2D 自动放置超出模板时追加）。

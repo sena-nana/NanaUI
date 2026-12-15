@@ -184,9 +184,9 @@ impl StatusBadge {
 
     fn effective_style(&self) -> NodeStyle {
         let mut style = self.style.clone();
-        style.foreground = Some(status_foreground(self.tone));
-        style.background = Some(status_background(self.tone));
-        style.border = None;
+        style.set_foreground(Some(status_foreground(self.tone)));
+        style.set_background(Some(status_background(self.tone)));
+        style.set_border(None);
         let layout = Arc::make_mut(&mut style.layout);
         // The dot and its gap are content parts (#205); the padding is the
         // pill's own inset on both sides.
@@ -434,10 +434,10 @@ impl ValidationMessage {
 
     fn effective_style(&self) -> NodeStyle {
         let mut style = self.style.clone();
-        style.foreground = Some(match self.intent {
+        style.set_foreground(Some(match self.intent {
             nana_ui_core::ValidationIntent::Warning => SemanticColorRole::Warning,
             nana_ui_core::ValidationIntent::Danger => SemanticColorRole::Danger,
-        });
+        }));
         let layout = Arc::make_mut(&mut style.layout);
         // The dot and its gap are content parts (#205); the message keeps
         // no left inset of its own.
@@ -677,8 +677,8 @@ impl EmptyState {
 
     fn effective_style(&self) -> NodeStyle {
         let mut style = self.style.clone();
-        style.background = None;
-        style.border = None;
+        style.set_background(None);
+        style.set_border(None);
         let layout = Arc::make_mut(&mut style.layout);
         layout.width = Some(LengthSpec::Percent(100.0));
         // A flex column: icon, title, message and action keep their own
@@ -1079,7 +1079,7 @@ impl LabeledValue {
 
     fn effective_style(&self) -> NodeStyle {
         let mut style = self.style.clone();
-        style.foreground = Some(SemanticColorRole::Text);
+        style.set_foreground(Some(SemanticColorRole::Text));
         let layout = Arc::make_mut(&mut style.layout);
         layout.width = Some(LengthSpec::Percent(100.0));
         layout.direction = Some(FlexDirection::Row);
@@ -1601,9 +1601,9 @@ impl Progress {
 
     fn effective_style(&self) -> NodeStyle {
         let mut style = self.style.clone();
-        style.foreground = Some(SemanticColorRole::Text);
-        style.background = Some(self.track.unwrap_or(SemanticColorRole::Subtle));
-        style.border = None;
+        style.set_foreground(Some(SemanticColorRole::Text));
+        style.set_background(Some(self.track.unwrap_or(SemanticColorRole::Subtle)));
+        style.set_border(None);
         let layout = Arc::make_mut(&mut style.layout);
         // A bar fills its row unless its style says how wide it is.
         layout.width.get_or_insert(LengthSpec::Fill);
@@ -2068,9 +2068,9 @@ impl Spinner {
     fn effective_style(&self) -> NodeStyle {
         let size = self.resolved_size();
         let mut style = self.style.clone();
-        style.foreground = Some(SemanticColorRole::Muted);
-        style.background = None;
-        style.border = None;
+        style.set_foreground(Some(SemanticColorRole::Muted));
+        style.set_background(None);
+        style.set_border(None);
         style.text_vertical_alignment = TextVerticalAlignment::Center;
         let layout = Arc::make_mut(&mut style.layout);
         layout.width = Some(LengthSpec::Shrink);
@@ -2359,7 +2359,7 @@ mod tests {
 
         assert_eq!(context.world().text(id), Some("Offline"));
         assert_eq!(
-            context.world().node_style(id).unwrap().foreground,
+            context.world().node_style(id).unwrap().foreground_role(),
             Some(SemanticColorRole::Danger)
         );
         assert_eq!(
@@ -2468,7 +2468,7 @@ mod tests {
         let id = message.stable_id();
 
         assert_eq!(
-            context.world().node_style(id).unwrap().foreground,
+            context.world().node_style(id).unwrap().foreground_role(),
             Some(SemanticColorRole::Warning)
         );
         let accessibility = context.world().accessibility(id).unwrap();
@@ -3630,7 +3630,7 @@ mod tests {
         assert!(accessibility.busy);
         assert_eq!(accessibility.label.as_deref(), Some("Loading"));
         assert_eq!(
-            context.world().node_style(id).unwrap().foreground,
+            context.world().node_style(id).unwrap().foreground_role(),
             Some(SemanticColorRole::Muted)
         );
         assert_eq!(
@@ -3736,7 +3736,7 @@ mod tests {
             .unwrap();
         let id = progress.stable_id();
         let style = context.world().node_style(id).unwrap();
-        assert_eq!(style.background, Some(SemanticColorRole::BorderSoft));
+        assert_eq!(style.background_role(), Some(SemanticColorRole::BorderSoft));
         // Measure, not the style, makes it as tall as the thickness (#384).
         assert_eq!(style.layout.height, None);
         let extent = |context: &AppContext, id| {
@@ -3779,7 +3779,7 @@ mod tests {
             .unwrap();
         let plain_id = plain.stable_id();
         let style = context.world().node_style(plain_id).unwrap();
-        assert_eq!(style.background, Some(SemanticColorRole::Subtle));
+        assert_eq!(style.background_role(), Some(SemanticColorRole::Subtle));
         assert_eq!(style.layout.height, None);
         assert_eq!(extent(&context, plain_id), 6.0);
         layout(&mut context, plain_id, 100.0, 6.0);

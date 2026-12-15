@@ -1352,7 +1352,7 @@ fn property_grid_places_controls_drags_its_column_folds_and_disables() {
     let label_color = |context: &AppContext, id| {
         context
             .read(Entity::<crate::Text>::from_stable_id(id), |t| {
-                t.style.foreground
+                t.style.foreground_role()
             })
             .unwrap()
     };
@@ -2293,17 +2293,17 @@ fn area_layout_chrome_paints_every_frame_and_header() {
     for part in parts {
         if let AreaPart::Area { frame, header, .. } = part {
             areas += 1;
-            assert_eq!(style(&context, frame).radius, Some(RadiusTier::Lg));
+            assert_eq!(style(&context, frame).radius_tier(), Some(RadiusTier::Lg));
             let header = style(&context, header);
-            assert_eq!(header.background, Some(SemanticColorRole::Surface));
-            assert_eq!(header.border, Some(SemanticColorRole::BorderSoft));
+            assert_eq!(header.background_role(), Some(SemanticColorRole::Surface));
+            assert_eq!(header.border_role(), Some(SemanticColorRole::BorderSoft));
             assert_eq!(
                 header.layout.border_sides.bottom_width,
                 Some(nana_ui_core::HAIRLINE)
             );
             assert_eq!(header.layout.border_width, Some(0.0));
             assert_eq!(header.layout.height, Some(LengthSpec::Px(28.0)));
-            assert_eq!(header.control_height, None);
+            assert_eq!(header.control_height_step(), None);
         }
     }
     assert_eq!(areas, 2);
@@ -3912,7 +3912,7 @@ fn loading_button_owns_size_semantics_animation_and_activation_gate() {
             .world()
             .node_style(button.stable_id())
             .unwrap()
-            .control_height,
+            .control_height_step(),
         Some(nana_ui_core::ControlHeight::Min(
             nana_ui_core::ControlSize::Large
         ))
@@ -4022,7 +4022,7 @@ fn text_input_owns_editability_privacy_size_and_busy_semantics() {
             .world()
             .node_style(input.stable_id())
             .unwrap()
-            .control_height,
+            .control_height_step(),
         Some(nana_ui_core::ControlHeight::Min(
             nana_ui_core::ControlSize::Large
         ))
@@ -4067,7 +4067,8 @@ fn text_input_placeholder_uses_layout_color_and_opacity() {
     let mut field = TextInput::new("").placeholder("Hint");
     {
         let layout = Arc::make_mut(&mut field.style.layout);
-        layout.text_ext.placeholder_color = Some([1.0, 0.0, 0.0, 1.0]);
+        layout.paint_colors.placeholder_color =
+            Some(nana_ui_core::PaintColor::srgb([1.0, 0.0, 0.0, 1.0]));
         layout.text_ext.placeholder_opacity = Some(0.5);
     }
     let input = context.create_component(document, field).unwrap();
@@ -4275,7 +4276,11 @@ fn text_area_projects_visual_state_and_deletes_a_whole_grapheme() {
         }) if placeholder.as_ref() == "Write notes"
     ));
     assert_eq!(
-        context.world().node_style(area.stable_id()).unwrap().border,
+        context
+            .world()
+            .node_style(area.stable_id())
+            .unwrap()
+            .border_role(),
         Some(nana_ui_core::SemanticColorRole::Danger)
     );
     assert_eq!(
@@ -6477,7 +6482,7 @@ fn focusing_a_descendant_below_the_viewport_scrolls_it_into_view() {
             layout.min_height = Some(LengthSpec::Px(40.0));
             layout.max_height = Some(LengthSpec::Px(40.0));
         }
-        row.style.control_height = None;
+        row.style.set_control_height(None);
         let row = context.create_component(document, row).unwrap();
         context.append_child(scroll, row).unwrap();
         rows.push(row);
@@ -6637,7 +6642,7 @@ fn hidden_overflow_publishes_the_viewport_offset_and_keeps_a_visible_row() {
             layout.min_height = Some(LengthSpec::Px(40.0));
             layout.max_height = Some(LengthSpec::Px(40.0));
         }
-        row.style.control_height = None;
+        row.style.set_control_height(None);
         let row = context.create_component(document, row).unwrap();
         context.append_child(scroll, row).unwrap();
         rows.push(row);
@@ -7511,17 +7516,17 @@ fn an_icon_button_opts_into_its_own_colors_without_touching_its_siblings() {
     let mut own = crate::IconButton::new(nana_ui_core::Icon::Add, "Own")
         .kind(nana_ui_core::ButtonKind::Primary)
         .colors_from_style();
-    own.style.background = None;
-    own.style.foreground = Some(Role::AccentText);
+    own.style.set_background(None);
+    own.style.set_foreground(Some(Role::AccentText));
     own.style.interaction.hovered.background = Some(Role::AccentStrong);
     let own = context.create_component(document, own).unwrap();
-    let style_of = |id| context.world().extract_nodes(&[id])[0].source_style.clone();
+    let style_of = |id| context.world().node_style(id).unwrap().clone();
     let plain = style_of(plain.stable_id());
-    assert_eq!(plain.background, Some(Role::Accent));
-    assert_eq!(plain.foreground, Some(Role::AccentText));
+    assert_eq!(plain.background_role(), Some(Role::Accent));
+    assert_eq!(plain.foreground_role(), Some(Role::AccentText));
     let own = style_of(own.stable_id());
-    assert_eq!(own.background, None);
-    assert_eq!(own.foreground, Some(Role::AccentText));
+    assert_eq!(own.background_role(), None);
+    assert_eq!(own.foreground_role(), Some(Role::AccentText));
     assert_eq!(own.interaction.hovered.background, Some(Role::AccentStrong));
 }
 
@@ -7539,8 +7544,8 @@ fn a_button_opts_into_its_own_colors_without_touching_its_siblings() {
     let mut own = crate::Button::new("Own")
         .kind(nana_ui_core::ButtonKind::Primary)
         .colors_from_style();
-    own.style.background = None;
-    own.style.foreground = Some(Role::AccentText);
+    own.style.set_background(None);
+    own.style.set_foreground(Some(Role::AccentText));
     own.style.interaction.hovered.background = None;
     own.style.interaction.pressed.background = None;
     let own = context.create_component(document, own).unwrap();
@@ -7550,17 +7555,17 @@ fn a_button_opts_into_its_own_colors_without_touching_its_siblings() {
         .recipes()
         .button()
         .variant(nana_ui_core::ButtonKind::Primary);
-    let style_of = |id| context.world().extract_nodes(&[id])[0].source_style.clone();
+    let style_of = |id| context.world().node_style(id).unwrap().clone();
     let plain = style_of(plain.stable_id());
-    assert_eq!(plain.background, primary_variant.background);
-    assert_eq!(plain.foreground, Some(primary_variant.foreground));
+    assert_eq!(plain.background_role(), primary_variant.background);
+    assert_eq!(plain.foreground_role(), Some(primary_variant.foreground));
     assert_eq!(
         plain.interaction.hovered.background,
         Some(primary_variant.hovered_background)
     );
     let own = style_of(own.stable_id());
-    assert_eq!(own.background, None);
-    assert_eq!(own.foreground, Some(Role::AccentText));
+    assert_eq!(own.background_role(), None);
+    assert_eq!(own.foreground_role(), Some(Role::AccentText));
     assert_eq!(own.interaction.hovered.background, None);
     assert_eq!(own.interaction.pressed.background, None);
 }
@@ -7575,7 +7580,7 @@ fn a_buttons_direct_style_color_mutations_are_not_overwritten_by_kind() {
     let mut ghost = crate::Button::new("").kind(nana_ui_core::ButtonKind::Ghost);
     ghost.style.interaction.hovered.background = None;
     ghost.style.interaction.pressed.background = None;
-    ghost.style.foreground = Some(Role::Warning);
+    ghost.style.set_foreground(Some(Role::Warning));
     let ghost = context.create_component(document, ghost).unwrap();
 
     // Case B: Primary partial override keeps untouched recipe foreground & background.
@@ -7590,12 +7595,12 @@ fn a_buttons_direct_style_color_mutations_are_not_overwritten_by_kind() {
     mix_btn.style.interaction.hovered.background_mix = Some(mix);
     let mix_btn = context.create_component(document, mix_btn).unwrap();
 
-    let style_of = |id| context.world().extract_nodes(&[id])[0].source_style.clone();
+    let style_of = |id| context.world().node_style(id).unwrap().clone();
 
     let ghost = style_of(ghost.stable_id());
     assert_eq!(ghost.interaction.hovered.background, None);
     assert_eq!(ghost.interaction.pressed.background, None);
-    assert_eq!(ghost.foreground, Some(Role::Warning));
+    assert_eq!(ghost.foreground_role(), Some(Role::Warning));
 
     let primary_variant = context
         .world()
@@ -7608,8 +7613,8 @@ fn a_buttons_direct_style_color_mutations_are_not_overwritten_by_kind() {
         primary.interaction.hovered.background,
         Some(Role::SelectedHover)
     );
-    assert_eq!(primary.background, primary_variant.background);
-    assert_eq!(primary.foreground, Some(primary_variant.foreground));
+    assert_eq!(primary.background_role(), primary_variant.background);
+    assert_eq!(primary.foreground_role(), Some(primary_variant.foreground));
 
     let mix_btn = style_of(mix_btn.stable_id());
     assert_eq!(mix_btn.interaction.hovered.background, None);
@@ -8615,10 +8620,10 @@ fn a_radius_the_caller_names_wins_over_the_shape_recipe() {
     let mut context = AppContext::new();
     let document = DocumentId::new(1).unwrap();
     let mut stepped = crate::Button::new("Stepped");
-    stepped.style.radius = Some(RadiusTier::Md);
+    stepped.style.set_radius(Some(RadiusTier::Md));
     let stepped = context.create_component(document, stepped).unwrap();
     let mut icon = crate::IconButton::new(nana_ui_core::Icon::Close, "Close");
-    icon.style.radius = Some(RadiusTier::Xs);
+    icon.style.set_radius(Some(RadiusTier::Xs));
     let icon = context.create_component(document, icon).unwrap();
     let pinned = context
         .create_component(
@@ -8630,13 +8635,13 @@ fn a_radius_the_caller_names_wins_over_the_shape_recipe() {
         .create_component(document, crate::view::tag_frame().radius(RadiusTier::Xs))
         .unwrap();
     let mut square = crate::Button::new("Square");
-    square.style.shape = None;
+    square.style.set_shape(None);
     let square = context.create_component(document, square).unwrap();
     // A caller's number written over the component's style drops the role.
     let mut over = crate::NodeStyle::default();
     over.layout_mut().border_radius = Some(5.0);
     let overlaid = crate::Button::new("Overlaid").style.overlaid(&over);
-    assert_eq!(overlaid.shape, None);
+    assert_eq!(overlaid.shape_role(), None);
     assert_eq!(overlaid.layout.border_radius, Some(5.0));
 
     let radius = |context: &AppContext, id: StableNodeId| {
@@ -8881,7 +8886,7 @@ fn a_corner_the_caller_names_or_clears_wins_over_the_control_shapes() {
     let mut context = AppContext::new();
     let document = DocumentId::new(1).unwrap();
     let mut stepped_input = crate::TextInput::new("x");
-    stepped_input.style.radius = Some(RadiusTier::Xs);
+    stepped_input.style.set_radius(Some(RadiusTier::Xs));
     let stepped_input = context.create_component(document, stepped_input).unwrap();
     let mut square_row = crate::ListItem::new("Row");
     square_row.style.clear_corners();
@@ -8893,10 +8898,10 @@ fn a_corner_the_caller_names_or_clears_wins_over_the_control_shapes() {
         )
         .unwrap();
     let mut stepped_select = crate::Select::new(Some("a"));
-    stepped_select.style.radius = Some(RadiusTier::Md);
+    stepped_select.style.set_radius(Some(RadiusTier::Md));
     let stepped_select = context.create_component(document, stepped_select).unwrap();
     let mut stepped_track = SegmentedControl::new();
-    stepped_track.style.radius = Some(RadiusTier::Md);
+    stepped_track.style.set_radius(Some(RadiusTier::Md));
     let track = context.create_component(document, stepped_track).unwrap();
     let pill = context
         .create_detached_component(document, SegmentedOption::new("Code"))
@@ -9061,7 +9066,7 @@ fn a_corner_the_caller_names_or_clears_wins_over_a_radio_row_shape() {
         )
     };
     let mut stepped = radio_option();
-    stepped.style.radius = Some(RadiusTier::Xs);
+    stepped.style.set_radius(Some(RadiusTier::Xs));
     let stepped = context
         .create_detached_component(document, stepped)
         .unwrap();
@@ -10569,7 +10574,7 @@ fn tooltip_default_follows_pointer_as_a_compact_card() {
         Some(TooltipConfig::RADIUS)
     );
     assert_eq!(
-        tooltip_style.border,
+        tooltip_style.border_role(),
         Some(nana_ui_core::SemanticColorRole::BorderSoft)
     );
     assert!(
@@ -11354,7 +11359,11 @@ fn component_size_kind_and_fallback_geometry_preserve_design_contracts() {
             .unwrap();
         let (background, border, border_width) = {
             let style = context.world().node_style(card.stable_id()).unwrap();
-            (style.background, style.border, style.layout.border_width)
+            (
+                style.background_role(),
+                style.border_role(),
+                style.layout.border_width,
+            )
         };
         context
             .layout_document(document, crate::LayoutViewport::new(240.0, 120.0))
@@ -11413,11 +11422,11 @@ fn component_size_kind_and_fallback_geometry_preserve_design_contracts() {
     let style = context.world().node_style(framed.stable_id()).unwrap();
     assert_eq!(
         (
-            style.background,
-            style.border,
+            style.background_role(),
+            style.border_role(),
             style.layout.border_width,
             style.layout.border_style,
-            style.radius,
+            style.radius_tier(),
         ),
         (
             Some(nana_ui_core::SemanticColorRole::Surface),
@@ -12844,7 +12853,7 @@ fn stack_presets_express_row_and_column_layout() {
         .border(nana_ui_core::SemanticColorRole::Border, 1.0)
         .node_style();
     assert_eq!(
-        bordered.border,
+        bordered.border_role(),
         Some(nana_ui_core::SemanticColorRole::Border)
     );
     assert_eq!(bordered.layout.border_width, Some(1.0));
@@ -12862,10 +12871,10 @@ fn card_kind_defaults_yield_to_explicit_style() {
         .cloned()
         .unwrap();
     assert_eq!(
-        style.background,
+        style.background_role(),
         Some(nana_ui_core::SemanticColorRole::Surface)
     );
-    assert_eq!(style.border, None);
+    assert_eq!(style.border_role(), None);
     assert_eq!(style.layout.border_width, Some(0.0));
 
     let custom = NodeStyle::default().border(nana_ui_core::SemanticColorRole::Border, 2.0);
@@ -12883,7 +12892,7 @@ fn card_kind_defaults_yield_to_explicit_style() {
         .cloned()
         .unwrap();
     assert_eq!(
-        style.border,
+        style.border_role(),
         Some(nana_ui_core::SemanticColorRole::Border),
         "用户显式设置的边框不得被 kind 默认值覆盖"
     );
@@ -15403,7 +15412,7 @@ fn a_ring_takes_no_layout_space_and_a_border_does() {
         .ring(Accent, 3.0)
         .ring(Accent, 0.0)
         .node_style();
-    assert_eq!(off.ring, None);
+    assert_eq!(off.ring_role(), None);
     assert!(!off.layout.paint.outline.is_active());
 }
 
@@ -15552,7 +15561,7 @@ fn equal_stacks_share_one_style_with_their_records() {
     assert_ne!(view_style(other), shared);
     assert_eq!(record_style(other), view_style(other));
     assert_eq!(
-        context.world().node_style(other).unwrap().background,
+        context.world().node_style(other).unwrap().background_role(),
         Some(nana_ui_core::SemanticColorRole::Background)
     );
 }

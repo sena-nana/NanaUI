@@ -489,11 +489,11 @@ impl RangeField {
         }
         if self.rail.is_some() || self.track_gradient.is_some() || self.flush_track {
             self.style
-                .control_padding_x
+                .control_padding_x_step()
                 .map_or(0.0, |p| p.resolve(nana_ui_core::UI_METRICS))
         } else {
             self.style
-                .control_padding_x
+                .control_padding_x_step()
                 .unwrap_or(nana_ui_core::ControlPadding::Field)
                 .resolve(nana_ui_core::UI_METRICS)
         }
@@ -804,7 +804,7 @@ impl RangeField {
         if effective_style.layout.height.is_none()
             && effective_style.layout.theme.height.is_none()
             && !matches!(
-                effective_style.control_height,
+                effective_style.control_height_step(),
                 Some(nana_ui_core::ControlHeight::Exact(_))
             )
         {
@@ -836,7 +836,7 @@ impl RangeField {
             };
             let padding = resolved.resolved_padding();
             let vertical_padding = effective_style
-                .control_padding_y
+                .control_padding_y_step()
                 .map_or(padding.top + padding.bottom, |padding| {
                     padding.resolve(theme.metrics()) * 2.0
                 });
@@ -844,7 +844,7 @@ impl RangeField {
             let minimum =
                 line.max(caption_line).max(thumb) + vertical_padding + border.top + border.bottom;
             let control_minimum = effective_style
-                .control_height
+                .control_height_step()
                 .map_or(self.size.height_in(theme.metrics()), |height| {
                     height.resolve(theme.metrics())
                 });
@@ -852,7 +852,7 @@ impl RangeField {
                 Some(nana_ui_core::LengthSpec::Px(minimum)) => minimum,
                 _ => 0.0,
             };
-            effective_style.control_height = None;
+            effective_style.set_control_height(None);
             let layout = Arc::make_mut(&mut effective_style.layout);
             layout.min_height = Some(nana_ui_core::LengthSpec::Px(
                 minimum.max(control_minimum).max(authored_minimum),
@@ -860,9 +860,9 @@ impl RangeField {
             layout.theme.min_height = None;
         }
         if rail.is_none() && track_gradient.is_none() && !self.flush_track {
-            effective_style
-                .control_padding_x
-                .get_or_insert(nana_ui_core::ControlPadding::Field);
+            if effective_style.control_padding_x_step().is_none() {
+                effective_style.set_control_padding_x(Some(nana_ui_core::ControlPadding::Field));
+            }
         }
         if has_parts {
             // The containing block of the reset button and the number field,
@@ -871,7 +871,7 @@ impl RangeField {
                 nana_ui_core::PositionSpec::Relative;
         }
         if self.invalid {
-            effective_style.border = Some(nana_ui_core::SemanticColorRole::Danger);
+            effective_style.set_border(Some(nana_ui_core::SemanticColorRole::Danger));
         }
         effective_style.interaction.disabled.foreground =
             Some(nana_ui_core::SemanticColorRole::Muted);
@@ -1916,9 +1916,9 @@ mod tests {
             )
             .unwrap();
         let custom_style = NodeStyle {
-            control_padding_x: Some(nana_ui_core::ControlPadding::Compact),
             ..NodeStyle::default()
-        };
+        }
+        .with_control_padding_x(Some(nana_ui_core::ControlPadding::Compact));
         let custom = cx
             .create_component(
                 document,
@@ -1933,21 +1933,21 @@ mod tests {
             cx.world()
                 .node_style(flush.stable_id())
                 .unwrap()
-                .control_padding_x,
+                .control_padding_x_step(),
             None
         );
         assert_eq!(
             cx.world()
                 .node_style(custom.stable_id())
                 .unwrap()
-                .control_padding_x,
+                .control_padding_x_step(),
             Some(nana_ui_core::ControlPadding::Compact)
         );
         assert_eq!(
             cx.world()
                 .node_style(default_field.stable_id())
                 .unwrap()
-                .control_padding_x,
+                .control_padding_x_step(),
             Some(nana_ui_core::ControlPadding::Field)
         );
     }

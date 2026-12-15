@@ -307,8 +307,8 @@ mod tests {
             .read(row, |row| (row.label_slot.unwrap(), row.hint_slot.unwrap()))
             .unwrap();
         let overrides =
-            |cx: &AppContext, id| cx.world().node_style(id).unwrap().color_overrides.clone();
-        assert_eq!(overrides(&cx, label), Some(Arc::clone(&purple)));
+            |cx: &AppContext, id| cx.world().node_style(id).unwrap().theme_colors().cloned();
+        assert_eq!(overrides(&cx, label), Some((*purple).clone()));
         assert_eq!(overrides(&cx, hint), None);
 
         colors.set(None);
@@ -1089,7 +1089,7 @@ mod tests {
             let (slot, glyph, text) = (slot.unwrap(), glyph.unwrap(), text.unwrap());
             assert!(height(&cx, id) > height(&cx, plain) + 8.0);
             assert_eq!(cx.world().text(text), Some("重启后生效"));
-            let tone = |cx: &AppContext| cx.world().node_style(text).unwrap().foreground;
+            let tone = |cx: &AppContext| cx.world().node_style(text).unwrap().foreground_role();
             assert_eq!(
                 tone(&cx),
                 Some(nana_ui_core::SemanticColorRole::Text),
@@ -1212,10 +1212,10 @@ mod tests {
             assert_eq!(children(&cx, row)[0], flash, "under everything else");
             let style = cx.world().node_style(flash).unwrap();
             assert_eq!(
-                style.background,
+                style.background_role(),
                 Some(nana_ui_core::SemanticColorRole::Selected)
             );
-            assert_eq!(cx.world().node_style(row).unwrap().background, None);
+            assert_eq!(cx.world().node_style(row).unwrap().background_role(), None);
             assert_eq!(opacity(&cx, flash, Duration::ZERO), None, "shown in full");
 
             lay_out(&mut cx, document, 480.0);
@@ -1256,7 +1256,7 @@ mod tests {
             assert!(!cx.world().contains(flash), "nothing is left of it");
             assert_eq!(flash_of(&cx, row), None);
             assert_eq!(children(&cx, row), before);
-            assert_eq!(cx.world().node_style(row).unwrap().background, None);
+            assert_eq!(cx.world().node_style(row).unwrap().background_role(), None);
             let id =
                 crate::component_animation_id(crate::component_animation_kinds::ATTENTION, flash)
                     .unwrap();

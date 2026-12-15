@@ -212,11 +212,11 @@ impl IntoView for SearchInput {
         let mut input_component = TextInput::new(query.get_untracked()).size(size);
         // Strip the inner TextInput chrome so only the outer Stack paints
         // the surface, corners, resting/hover border, and focus ring.
-        input_component.style.background = None;
-        input_component.style.border = None;
+        input_component.style.set_background(None);
+        input_component.style.set_border(None);
         input_component.style.clear_corners();
-        input_component.style.control_height = None;
-        input_component.style.control_padding_x = None;
+        input_component.style.set_control_height(None);
+        input_component.style.set_control_padding_x(None);
         input_component.style.interaction = crate::InteractionStyle {
             disabled: SemanticPaint {
                 foreground: Some(SemanticColorRole::Faint),
@@ -299,13 +299,15 @@ impl IntoView for SearchInput {
             .radius(radius)
             .surface(SemanticColorRole::Subtle)
             .border(SemanticColorRole::Border, nana_ui_core::HAIRLINE);
-        outer.style_mut().control_height = Some(ControlHeight::Min(size));
+        outer
+            .style_mut()
+            .set_control_height(Some(ControlHeight::Min(size)));
         if let Some(style) = shell_style {
             style(outer.style_mut());
         }
         let resting_border = outer
             .style_ref()
-            .border
+            .border_role()
             .unwrap_or(SemanticColorRole::Border);
         let resting_background_mix = outer.style_ref().interaction.base.background_mix;
 
@@ -332,7 +334,7 @@ impl IntoView for SearchInput {
                     (resting_border, resting_background_mix)
                 };
                 let style = stack.style_mut();
-                style.border = Some(border_role);
+                style.set_border(Some(border_role));
                 style.interaction.base.background_mix = bg_mix;
             })
             .children((leading, field, clear_button))
@@ -418,17 +420,17 @@ mod tests {
         let outside = outside_ref.get_untracked().expect("outside Button id");
 
         let outer_style = cx.world().node_style(outer).unwrap();
-        assert_eq!(outer_style.border, Some(SemanticColorRole::Border));
+        assert_eq!(outer_style.border_role(), Some(SemanticColorRole::Border));
         assert_eq!(
             outer_style.layout.border_width,
             Some(nana_ui_core::HAIRLINE)
         );
 
         let inner_style = cx.world().node_style(inner).unwrap();
-        assert_eq!(inner_style.background, None);
-        assert_eq!(inner_style.border, None);
-        assert_eq!(inner_style.shape, None);
-        assert_eq!(inner_style.radius, None);
+        assert_eq!(inner_style.background_role(), None);
+        assert_eq!(inner_style.border_role(), None);
+        assert_eq!(inner_style.shape_role(), None);
+        assert_eq!(inner_style.radius_tier(), None);
         assert_eq!(inner_style.layout.border_width, Some(0.0));
         assert_eq!(inner_style.interaction.hovered.border, None);
         assert_eq!(inner_style.interaction.focused.border, None);
@@ -438,7 +440,10 @@ mod tests {
         cx.flush_reactive().unwrap();
 
         let outer_focused = cx.world().node_style(outer).unwrap();
-        assert_eq!(outer_focused.border, Some(SemanticColorRole::BorderStrong));
+        assert_eq!(
+            outer_focused.border_role(),
+            Some(SemanticColorRole::BorderStrong)
+        );
         assert_eq!(
             outer_focused.interaction.base.background_mix,
             Some(
@@ -449,14 +454,14 @@ mod tests {
         );
 
         let inner_focused = cx.world().node_style(inner).unwrap();
-        assert_eq!(inner_focused.border, None);
-        assert_eq!(inner_focused.background, None);
+        assert_eq!(inner_focused.border_role(), None);
+        assert_eq!(inner_focused.background_role(), None);
 
         assert!(cx.focus_node(document, outside).unwrap());
         cx.flush_reactive().unwrap();
 
         let outer_blurred = cx.world().node_style(outer).unwrap();
-        assert_eq!(outer_blurred.border, Some(SemanticColorRole::Border));
+        assert_eq!(outer_blurred.border_role(), Some(SemanticColorRole::Border));
     }
 
     /// An application's own look (a capsule on the surface, inside a soft
@@ -473,8 +478,8 @@ mod tests {
                 search_input(query)
                     .radius(RadiusTier::Full)
                     .shell_style(|style| {
-                        style.background = Some(SemanticColorRole::Surface);
-                        style.border = Some(SemanticColorRole::BorderSoft);
+                        style.set_background(Some(SemanticColorRole::Surface));
+                        style.set_border(Some(SemanticColorRole::BorderSoft));
                     })
                     .input_key("settings-search-input")
                     .clear_key("settings-search-clear")
@@ -490,10 +495,10 @@ mod tests {
         let shell = view.roots()[0];
         let inner = input_ref.get_untracked().expect("inner TextInput id");
         let style = cx.world().node_style(shell).unwrap();
-        assert_eq!(style.radius, Some(RadiusTier::Full));
-        assert_eq!(style.background, Some(SemanticColorRole::Surface));
+        assert_eq!(style.radius_tier(), Some(RadiusTier::Full));
+        assert_eq!(style.background_role(), Some(SemanticColorRole::Surface));
         assert_eq!(
-            style.border,
+            style.border_role(),
             Some(SemanticColorRole::BorderSoft),
             "the style's border is the resting one"
         );
@@ -520,7 +525,7 @@ mod tests {
         assert!(cx.focus_node(document, inner).unwrap());
         cx.flush_reactive().unwrap();
         assert_eq!(
-            cx.world().node_style(shell).unwrap().border,
+            cx.world().node_style(shell).unwrap().border_role(),
             Some(SemanticColorRole::BorderStrong)
         );
         assert_eq!(

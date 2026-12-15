@@ -74,8 +74,8 @@ struct CapsuleTabList {
 impl CapsuleTabList {
     fn new(label: Arc<str>, orientation: CapsuleOrientation) -> Self {
         let mut style = NodeStyle::default();
-        style.background = Some(SemanticColorRole::Surface);
-        style.border = Some(SemanticColorRole::BorderSoft);
+        style.set_background(Some(SemanticColorRole::Surface));
+        style.set_border(Some(SemanticColorRole::BorderSoft));
         let layout = Arc::make_mut(&mut style.layout);
         layout.direction = Some(match orientation {
             CapsuleOrientation::Horizontal => FlexDirection::Row,
@@ -211,11 +211,11 @@ impl ComponentView for CapsuleTabButton {
         layout.min_height = Some(LengthSpec::Px(h));
         layout.min_width = Some(LengthSpec::Px(h));
         if self.selected {
-            effective.background = Some(SemanticColorRole::AccentSoft);
-            effective.foreground = Some(SemanticColorRole::Accent);
+            effective.set_background(Some(SemanticColorRole::AccentSoft));
+            effective.set_foreground(Some(SemanticColorRole::Accent));
         } else {
-            effective.background = None;
-            effective.foreground = Some(SemanticColorRole::Muted);
+            effective.set_background(None);
+            effective.set_foreground(Some(SemanticColorRole::Muted));
         }
         crate::view_components::project_common(
             id,

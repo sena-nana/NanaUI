@@ -506,7 +506,7 @@ impl ComponentView for AreaBar {
     fn project(&self, id: StableNodeId, world: &UiWorld, mutations: &mut MutationQueue) {
         let mut style = self.style.clone();
         if self.dragging && self.resizable {
-            style.background = Some(SemanticColorRole::Accent);
+            style.set_background(Some(SemanticColorRole::Accent));
         }
         project_common(
             id,
@@ -671,8 +671,8 @@ fn frame_style(sizing: SideSizing, shown: bool, chrome: AreaChrome) -> NodeStyle
         layout.overflow_x = OverflowSpec::Hidden;
         layout.overflow_y = OverflowSpec::Hidden;
     }
-    style.background = Some(SemanticColorRole::Surface);
-    style.radius = Some(chrome.frame_radius);
+    style.set_background(Some(SemanticColorRole::Surface));
+    style.set_radius(Some(chrome.frame_radius));
     side_style(style, sizing, shown)
 }
 
@@ -697,9 +697,9 @@ fn header_style(chrome: AreaChrome, horizontal_collapsed: bool) -> NodeStyle {
                 Some(nana_ui_core::ThemeToken::Border(nana_ui_core::BorderWidth::Hairline).into());
         }
     }
-    style.background = Some(chrome.header_background);
+    style.set_background(Some(chrome.header_background));
     if chrome.header_divider {
-        style.border = Some(SemanticColorRole::BorderSoft);
+        style.set_border(Some(SemanticColorRole::BorderSoft));
     }
     match chrome
         .header_height
@@ -711,9 +711,9 @@ fn header_style(chrome: AreaChrome, horizontal_collapsed: bool) -> NodeStyle {
             layout.min_height = Some(LengthSpec::Px(height));
         }
         None => {
-            style.control_height = Some(nana_ui_core::ControlHeight::Exact(
+            style.set_control_height(Some(nana_ui_core::ControlHeight::Exact(
                 nana_ui_core::ControlSize::Small,
-            ));
+            )));
         }
     }
     style
@@ -784,11 +784,11 @@ fn preview_style(rect: Option<LayoutBox>, join: bool) -> NodeStyle {
                 layout.border_width = Some(nana_ui_core::space::XXS);
                 layout.theme.border_width =
                     Some(crate::theme_intent::space(nana_ui_core::SpacingStep::Xxs));
-                style.background = Some(SemanticColorRole::AccentSoft);
-                style.border = Some(SemanticColorRole::Accent);
-                style.radius = Some(nana_ui_core::RadiusTier::Sm);
+                style.set_background(Some(SemanticColorRole::AccentSoft));
+                style.set_border(Some(SemanticColorRole::Accent));
+                style.set_radius(Some(nana_ui_core::RadiusTier::Sm));
             } else {
-                style.background = Some(SemanticColorRole::Accent);
+                style.set_background(Some(SemanticColorRole::Accent));
             }
         }
         None => layout.display = Some(DisplaySpec::None),

@@ -92,7 +92,7 @@ impl PathField {
     fn effective_style(&self) -> NodeStyle {
         let mut style = self.style.clone();
         if self.invalid {
-            style.border = Some(SemanticColorRole::Danger);
+            style.set_border(Some(SemanticColorRole::Danger));
         }
         {
             let layout = std::sync::Arc::make_mut(&mut style.layout);
@@ -105,7 +105,7 @@ impl PathField {
             }
             layout.width = Some(LengthSpec::Fill);
         }
-        style.control_height = Some(nana_ui_core::ControlHeight::Min(self.size));
+        style.set_control_height(Some(nana_ui_core::ControlHeight::Min(self.size)));
         style
     }
 }
@@ -263,8 +263,8 @@ fn field_style(size: ControlSize) -> NodeStyle {
         let layout = std::sync::Arc::make_mut(&mut style.layout);
         layout.width = Some(LengthSpec::Fill);
     }
-    style.control_height = Some(nana_ui_core::ControlHeight::Min(size));
-    style.shape = Some(nana_ui_core::ShapeRole::Field);
+    style.set_control_height(Some(nana_ui_core::ControlHeight::Min(size)));
+    style.set_shape(Some(nana_ui_core::ShapeRole::Field));
     style
 }
 

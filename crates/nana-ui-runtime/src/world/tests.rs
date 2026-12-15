@@ -7867,12 +7867,10 @@ fn paint_only_style_change_does_not_schedule_subtree_layout() {
                 }
                 .color([0.2, 0.4, 0.8, 1.0]),
             ),
-            foreground: Some(SemanticColorRole::Accent),
-            background: None,
-            border: None,
             interaction: Default::default(),
             ..NodeStyle::default()
-        },
+        }
+        .with_foreground(Some(SemanticColorRole::Accent)),
     );
     world.commit(paint).unwrap();
     let work = world.take_system_work();
@@ -7892,9 +7890,6 @@ fn paint_only_style_change_does_not_schedule_subtree_layout() {
                 width: Some(LengthSpec::Px(240.0)),
                 ..LayoutStyle::default()
             }),
-            foreground: None,
-            background: None,
-            border: None,
             interaction: Default::default(),
             ..NodeStyle::default()
         },
@@ -8948,9 +8943,6 @@ fn hit_test_respects_cumulative_transform_and_ancestor_clip() {
         node(1),
         NodeStyle {
             layout: Arc::new(outer_layout),
-            foreground: None,
-            background: None,
-            border: None,
             interaction: Default::default(),
             ..NodeStyle::default()
         },
@@ -9194,9 +9186,9 @@ fn palette_only_theme_switch_is_paint_work_and_never_layout_or_reshape() {
     queue.set_style(
         node(1),
         NodeStyle {
-            background: Some(SemanticColorRole::Accent),
             ..NodeStyle::default()
-        },
+        }
+        .with_background(Some(SemanticColorRole::Accent)),
     );
     queue.create(node(2), document(1), NodeKind::Text);
     queue.insert(node(1), node(2), None);
@@ -9281,11 +9273,11 @@ fn metrics_change_adds_layout_invalidation_to_the_same_theme_install() {
     queue.set_style(
         node(1),
         NodeStyle {
-            control_height: Some(nana_ui_core::ControlHeight::Min(
-                nana_ui_core::ControlSize::Medium,
-            )),
             ..NodeStyle::default()
-        },
+        }
+        .with_control_height(Some(nana_ui_core::ControlHeight::Min(
+            nana_ui_core::ControlSize::Medium,
+        ))),
     );
     world.commit(queue).unwrap();
     let work = world.take_system_work();
@@ -9330,11 +9322,11 @@ fn a_metrics_install_keeps_a_locale_scope_direction() {
     queue.set_style(
         node(1),
         NodeStyle {
-            control_height: Some(nana_ui_core::ControlHeight::Min(
-                nana_ui_core::ControlSize::Medium,
-            )),
             ..NodeStyle::default()
-        },
+        }
+        .with_control_height(Some(nana_ui_core::ControlHeight::Min(
+            nana_ui_core::ControlSize::Medium,
+        ))),
     );
     queue.set_locale(node(1), crate::Locale::parse("ar"));
     world.commit(queue).unwrap();
@@ -9387,9 +9379,9 @@ fn a_corner_shape_change_is_paint_only() {
     queue.set_style(
         node(1),
         NodeStyle {
-            radius: Some(nana_ui_core::RadiusTier::Md),
             ..NodeStyle::default()
-        },
+        }
+        .with_radius(Some(nana_ui_core::RadiusTier::Md)),
     );
     world.commit(queue).unwrap();
     let work = world.take_system_work();
@@ -9566,11 +9558,11 @@ fn resolving_layout_intent_reports_the_layout_it_had_to_copy() {
 
     let plain = NodeStyle::default();
     let with_intent = NodeStyle {
-        control_height: Some(nana_ui_core::ControlHeight::Min(
-            nana_ui_core::ControlSize::Large,
-        )),
         ..NodeStyle::default()
-    };
+    }
+    .with_control_height(Some(nana_ui_core::ControlHeight::Min(
+        nana_ui_core::ControlSize::Large,
+    )));
     let (plain_shared, plain_copies, plain_bytes) = inspect_layout_resolve(plain);
     let (intent_shared, intent_copies, intent_bytes) = inspect_layout_resolve(with_intent);
     assert!(
@@ -9641,9 +9633,9 @@ fn set_theme_marks_render_not_style_when_only_palette_roles_change() {
     queue.set_style(
         node(1),
         NodeStyle {
-            background: Some(SemanticColorRole::Accent),
             ..NodeStyle::default()
-        },
+        }
+        .with_background(Some(SemanticColorRole::Accent)),
     );
     world.commit(queue).unwrap();
     let work = world.take_system_work();
@@ -9691,9 +9683,9 @@ fn style_tokens_drive_surface_background_and_titlebar_extract_alphas() {
     queue.set_style(
         node(1),
         NodeStyle {
-            background: Some(SemanticColorRole::Surface),
             ..NodeStyle::default()
-        },
+        }
+        .with_background(Some(SemanticColorRole::Surface)),
     );
     queue.create(
         node(2),
@@ -9703,9 +9695,9 @@ fn style_tokens_drive_surface_background_and_titlebar_extract_alphas() {
     queue.set_style(
         node(2),
         NodeStyle {
-            background: Some(SemanticColorRole::Background),
             ..NodeStyle::default()
-        },
+        }
+        .with_background(Some(SemanticColorRole::Background)),
     );
     queue.create(
         node(3),
@@ -9715,9 +9707,9 @@ fn style_tokens_drive_surface_background_and_titlebar_extract_alphas() {
     queue.set_style(
         node(3),
         NodeStyle {
-            background: Some(SemanticColorRole::Titlebar),
             ..NodeStyle::default()
-        },
+        }
+        .with_background(Some(SemanticColorRole::Titlebar)),
     );
     world.commit(queue).unwrap();
     let work = world.take_system_work();
@@ -9814,9 +9806,9 @@ fn theme_change_refreshes_inherited_foreground_on_extract_only() {
     queue.set_style(
         node(1),
         NodeStyle {
-            foreground: Some(SemanticColorRole::Accent),
             ..NodeStyle::default()
-        },
+        }
+        .with_foreground(Some(SemanticColorRole::Accent)),
     );
     world.commit(queue).unwrap();
     let work = world.take_system_work();
@@ -9854,9 +9846,9 @@ fn motion_only_theme_change_skips_style_layout_text_and_render() {
     queue.set_style(
         node(1),
         NodeStyle {
-            background: Some(SemanticColorRole::Surface),
             ..NodeStyle::default()
-        },
+        }
+        .with_background(Some(SemanticColorRole::Surface)),
     );
     queue.create(node(2), document(1), NodeKind::Text);
     queue.set_text(
@@ -9909,9 +9901,9 @@ fn accent_only_theme_change_skips_non_accent_nodes() {
     queue.set_style(
         node(1),
         NodeStyle {
-            background: Some(SemanticColorRole::Surface),
             ..NodeStyle::default()
-        },
+        }
+        .with_background(Some(SemanticColorRole::Surface)),
     );
     queue.create(
         node(2),
@@ -9921,9 +9913,9 @@ fn accent_only_theme_change_skips_non_accent_nodes() {
     queue.set_style(
         node(2),
         NodeStyle {
-            background: Some(SemanticColorRole::Accent),
             ..NodeStyle::default()
-        },
+        }
+        .with_background(Some(SemanticColorRole::Accent)),
     );
     queue.insert(node(1), node(2), None);
     for id in [3, 4] {
@@ -9935,9 +9927,9 @@ fn accent_only_theme_change_skips_non_accent_nodes() {
         queue.set_style(
             node(id),
             NodeStyle {
-                background: Some(SemanticColorRole::Muted),
                 ..NodeStyle::default()
-            },
+            }
+            .with_background(Some(SemanticColorRole::Muted)),
         );
         queue.insert(node(1), node(id), None);
     }
@@ -10006,10 +9998,10 @@ fn typography_weight_vs_font_size_invalidations_are_separated() {
     queue.set_style(
         node(2),
         NodeStyle {
-            type_weight: Some(nana_ui_core::TextWeight::Bold),
-            type_role: Some(nana_ui_core::TypeRole::Body),
             ..NodeStyle::default()
-        },
+        }
+        .with_type_weight(Some(nana_ui_core::TextWeight::Bold))
+        .with_type_role(Some(nana_ui_core::TypeRole::Body)),
     );
     queue.create(node(3), document(1), NodeKind::Text);
     queue.set_text(
@@ -10021,10 +10013,10 @@ fn typography_weight_vs_font_size_invalidations_are_separated() {
     queue.set_style(
         node(3),
         NodeStyle {
-            type_role: Some(nana_ui_core::TypeRole::Heading),
-            type_weight: Some(nana_ui_core::TextWeight::Medium),
             ..NodeStyle::default()
-        },
+        }
+        .with_type_role(Some(nana_ui_core::TypeRole::Heading))
+        .with_type_weight(Some(nana_ui_core::TextWeight::Medium)),
     );
     queue.insert(node(1), node(2), None);
     queue.insert(node(1), node(3), None);
@@ -10186,9 +10178,9 @@ fn color_only_theme_switch_does_not_mark_style_hit_changed() {
     queue.set_style(
         node(1),
         NodeStyle {
-            background: Some(SemanticColorRole::Surface),
             ..NodeStyle::default()
-        },
+        }
+        .with_background(Some(SemanticColorRole::Surface)),
     );
     world.commit(queue).unwrap();
     let work = world.take_system_work();
@@ -10364,12 +10356,10 @@ fn style_text_layout_input_focus_ime_hit_test_and_extraction_form_one_pipeline()
                 z_index: Some(2),
                 ..LayoutStyle::default()
             }),
-            foreground: Some(SemanticColorRole::Accent),
-            background: None,
-            border: None,
             interaction: Default::default(),
             ..NodeStyle::default()
-        },
+        }
+        .with_foreground(Some(SemanticColorRole::Accent)),
     );
     queue.set_style(
         node(3),
@@ -10379,9 +10369,6 @@ fn style_text_layout_input_focus_ime_hit_test_and_extraction_form_one_pipeline()
                 font_size: Some(20.0),
                 ..LayoutStyle::default()
             }),
-            foreground: None,
-            background: None,
-            border: None,
             interaction: Default::default(),
             ..NodeStyle::default()
         },
@@ -12925,7 +12912,6 @@ fn an_installed_hover_duration_is_the_one_the_cross_fade_runs_for() {
     queue.set_style(
         node(2),
         NodeStyle {
-            background: Some(SemanticColorRole::Surface),
             interaction: crate::InteractionStyle {
                 hovered: crate::SemanticPaint {
                     background: Some(SemanticColorRole::Hover),
@@ -12935,7 +12921,8 @@ fn an_installed_hover_duration_is_the_one_the_cross_fade_runs_for() {
             }
             .into(),
             ..NodeStyle::default()
-        },
+        }
+        .with_background(Some(SemanticColorRole::Surface)),
     );
     world.commit(queue).unwrap();
     world.take_system_work();

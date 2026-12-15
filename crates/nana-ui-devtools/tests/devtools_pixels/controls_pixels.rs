@@ -64,12 +64,12 @@ fn search_input_paints_single_outer_border_focused_and_unfocused() {
                                 expected_border: SemanticColorRole| {
         let world = session.document().context().world();
         let outer_style = world.node_style(outer).unwrap();
-        assert_eq!(outer_style.border, Some(expected_border));
+        assert_eq!(outer_style.border_role(), Some(expected_border));
         assert_eq!(outer_style.layout.border_width, Some(HAIRLINE));
 
         let inner_style = world.node_style(inner).unwrap();
-        assert_eq!(inner_style.border, None);
-        assert_eq!(inner_style.background, None);
+        assert_eq!(inner_style.border_role(), None);
+        assert_eq!(inner_style.background_role(), None);
         assert_eq!(inner_style.layout.border_width, Some(0.0));
 
         let scene = session.document().scene();

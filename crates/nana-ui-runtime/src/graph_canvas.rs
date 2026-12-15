@@ -1644,11 +1644,15 @@ impl GraphCanvas {
         layout.overflow_x = OverflowSpec::Hidden;
         layout.overflow_y = OverflowSpec::Hidden;
         layout.position = PositionSpec::Relative;
-        if style.background.is_none() {
-            style.background = Some(SemanticColorRole::Background);
+        if layout.paint_colors.background.is_none() {
+            layout.paint_colors.background = Some(nana_ui_core::PaintColor::theme_role(
+                SemanticColorRole::Background,
+            ));
         }
         if self.disabled {
-            style.foreground = Some(SemanticColorRole::Faint);
+            layout.paint_colors.color = Some(nana_ui_core::PaintColor::theme_role(
+                SemanticColorRole::Faint,
+            ));
         }
         style
     }
@@ -2162,7 +2166,6 @@ fn canvas_style() -> NodeStyle {
             position: PositionSpec::Relative,
             ..nana_ui_core::LayoutStyle::default()
         }),
-        background: Some(SemanticColorRole::Background),
         interaction: InteractionStyle {
             focused: SemanticPaint::FOCUS_FIELD,
             disabled: SemanticPaint {
@@ -2175,6 +2178,7 @@ fn canvas_style() -> NodeStyle {
         .into(),
         ..NodeStyle::default()
     }
+    .with_background(Some(SemanticColorRole::Background))
 }
 
 fn content_rect_for(node: &nana_ui_core::GraphNode, viewport: GraphViewport) -> Option<LayoutBox> {

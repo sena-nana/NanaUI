@@ -100,10 +100,10 @@ impl BreadcrumbSegment {
 
     fn effective_style(&self) -> NodeStyle {
         let mut style = self.style.clone();
-        style.foreground = Some(match self.tone {
+        style.set_foreground(Some(match self.tone {
             BreadcrumbTone::Parent => SemanticColorRole::Muted,
             BreadcrumbTone::Current => SemanticColorRole::Text,
-        });
+        }));
         if self.tone == BreadcrumbTone::Current {
             let layout = Arc::make_mut(&mut style.layout);
             crate::theme_intent::weight(layout, nana_ui_core::TextWeight::Semibold);
@@ -285,7 +285,9 @@ impl AppContext {
         }
         while separators.len() < wanted_separators {
             let mut separator = Text::new(BREADCRUMB_SEPARATOR);
-            separator.style.foreground = Some(SemanticColorRole::Faint);
+            separator
+                .style
+                .set_foreground(Some(SemanticColorRole::Faint));
             let separator = self.create_detached_component(document, separator)?;
             separators.push(separator.stable_id());
         }

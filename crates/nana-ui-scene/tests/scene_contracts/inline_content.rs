@@ -488,7 +488,7 @@ fn paint_and_equal_atomic_metrics_do_not_reflow_the_inline_parent() {
         .node_style(child.stable_id())
         .unwrap()
         .clone();
-    style.foreground = Some(SemanticColorRole::Danger);
+    style.set_foreground(Some(SemanticColorRole::Danger));
     queue.set_style(child.stable_id(), style);
     doc.context_mut().commit_mutations(queue).unwrap();
     doc.flush(viewport, &mut shaper).unwrap();

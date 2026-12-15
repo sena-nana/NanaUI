@@ -459,14 +459,17 @@ fn a_corner_tighter_than_the_blur_does_not_fold_the_band() {
     // most, and coverage never rises going outwards along the diagonal.
     for y in -14..14 {
         for x in -14..14 {
-            let p = [x as f32 + 0.25, y as f32 + 0.25];
+            let p = [
+                x as f32 + std::f32::consts::FRAC_1_SQRT_2,
+                y as f32 + std::f32::consts::FRAC_1_PI,
+            ];
             assert!(coverage_at(mesh, p).1 <= 1, "overlap at {p:?}");
         }
     }
     let mut last = f32::INFINITY;
     for step in 0..30 {
         let t = 14.0 - step as f32;
-        let (coverage, _) = coverage_at(mesh, [t, t]);
+        let (coverage, _) = coverage_at(mesh, [t + 0.03, t]);
         assert!(coverage <= last + 1e-4, "coverage rose at {t}");
         last = coverage;
     }
@@ -777,7 +780,8 @@ fn a_clip_the_gpu_cannot_express_masks_text_in_a_layer() {
         unreachable!()
     };
     // The erase covers the corner of the area and leaves the centre.
-    assert_eq!(coverage_at(erase, [5.0, 5.0]).1, 1);
+    // Sample off the x == y diagonal where a corner-to-circle bridge edge lies.
+    assert_eq!(coverage_at(erase, [5.3, 4.7]).1, 1);
     assert_eq!(coverage_at(erase, [20.3, 20.7]).1, 0);
 }
 

@@ -463,7 +463,7 @@ pub(super) fn build_ops(ops: &[PaintOp], masked: bool, reuse: &mut MeshReuse) ->
                     continue;
                 }
                 // Thin solid undashed strokes route to GPU capsule segments
-                // without i_overlay / lyon polygon tessellation (#222).
+                // without i_overlay / i_triangle polygon triangulation (#222).
                 let scale = affine_scale(t).max(1e-3);
                 let screen_width = stroke.width * scale;
                 if !masked

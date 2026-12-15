@@ -15,8 +15,8 @@ pub mod transform;
 
 use nana_ui_core::{
     BackgroundImage, BackgroundImageFit, BackgroundPosition, BackgroundRepeat, BorderImageSpec,
-    DisplaySpec, FlexDirection, FontSizeContext, LayoutStyle, LengthSpec, LogicalBoxEdges,
-    ScrollbarSkin, StyleOp, TextStrokeSpec,
+    DirSpec, DisplaySpec, FlexDirection, FontSizeContext, LayoutStyle, LengthSpec, LogicalEdges,
+    ScrollbarSkin, StyleOp, TextStrokeSpec, WritingContext, WritingModeSpec,
 };
 
 use crate::cascade::CustomPropDecl;
@@ -112,10 +112,11 @@ pub(crate) struct DeclState {
     pub saw_align_items: bool,
     pub grid_has_columns: bool,
     pub grid_has_rows: bool,
-    pub logical_edges: LogicalBoxEdges,
-    pub dirty_padding_edges: bool,
-    pub dirty_margin_edges: bool,
-    pub dirty_inset_edges: bool,
+    pub writing_dir: Option<DirSpec>,
+    pub writing_mode: Option<WritingModeSpec>,
+    pub cascade_padding: LogicalEdges,
+    pub cascade_margin: LogicalEdges,
+    pub cascade_inset: LogicalEdges,
     pub bg_layers: Vec<BackgroundImage>,
     pub bg_size_list: Vec<BackgroundImageFit>,
     pub bg_size_lengths: Vec<(Option<LengthSpec>, Option<LengthSpec>)>,
@@ -132,6 +133,13 @@ pub(crate) struct DeclState {
 }
 
 impl DeclState {
+    pub(crate) fn writing_context(&self) -> WritingContext {
+        WritingContext::new(
+            self.writing_mode.unwrap_or_default(),
+            self.writing_dir.unwrap_or_default(),
+        )
+    }
+
     /// Report `value` of `prop` as valid CSS the engine does not support.
     pub(crate) fn unsupported(&mut self, span: Span, prop: &str, value: &str) {
         self.warnings.push(CssDiag::warning(

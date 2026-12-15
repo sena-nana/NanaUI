@@ -79,7 +79,7 @@ impl SplitPane {
 
     /// 语义背景色。装配重投影时保留，宿主借此承载工作区区域底色。
     pub fn surface(mut self, role: SemanticColorRole) -> Self {
-        self.style.background = Some(role);
+        self.style.set_background(Some(role));
         self
     }
 
@@ -223,7 +223,7 @@ impl SplitPane {
         }
         let color = self.handle_color();
         let mut style = NodeStyle::default();
-        style.background = indicator.is_none().then_some(color);
+        style.set_background(indicator.is_none().then_some(color));
         let layout = Arc::make_mut(&mut style.layout);
         layout.direction = Some(if horizontal {
             FlexDirection::Row
@@ -288,7 +288,7 @@ impl SplitPane {
             mutations.set_widget_visual_handle(id, None);
         }
         let mut style = NodeStyle::default();
-        style.background = Some(color);
+        style.set_background(Some(color));
         let layout = Arc::make_mut(&mut style.layout);
         layout.flex_grow = Some(0.0);
         layout.flex_shrink = Some(0.0);
@@ -1083,7 +1083,7 @@ mod tests {
         context.assemble_split_pane(split).unwrap();
 
         let style = context.world().node_style(split.stable_id()).unwrap();
-        assert_eq!(style.background, Some(SemanticColorRole::Background));
+        assert_eq!(style.background_role(), Some(SemanticColorRole::Background));
         assert_eq!(style.layout.direction, Some(FlexDirection::Row));
         assert_eq!(style.layout.width, Some(LengthSpec::Fill));
     }
@@ -1142,7 +1142,11 @@ mod tests {
         let split = mount(&mut context, &model, first, second, handle);
 
         assert_eq!(
-            context.world().node_style(handle).unwrap().background,
+            context
+                .world()
+                .node_style(handle)
+                .unwrap()
+                .background_role(),
             Some(SemanticColorRole::Border)
         );
         let handle_layout = &context.world().node_style(handle).unwrap().layout;
@@ -1163,7 +1167,11 @@ mod tests {
             })
             .unwrap();
         assert_eq!(
-            context.world().node_style(handle).unwrap().background,
+            context
+                .world()
+                .node_style(handle)
+                .unwrap()
+                .background_role(),
             Some(SemanticColorRole::BorderStrong)
         );
         assert_eq!(

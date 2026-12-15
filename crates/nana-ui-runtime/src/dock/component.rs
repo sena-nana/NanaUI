@@ -655,7 +655,7 @@ impl Dock {
 pub(super) fn dock_root_style(root: &DockNode, base: &NodeStyle, transparent: bool) -> NodeStyle {
     let mut style = fill_surface(base.clone());
     if transparent {
-        style.background = None;
+        style.set_background(None);
     }
     let layout = Arc::make_mut(&mut style.layout);
     match root {
@@ -686,8 +686,8 @@ fn dock_root_accessibility(root: &DockNode) -> AccessibilityState {
 }
 
 fn fill_surface(mut style: NodeStyle) -> NodeStyle {
-    style.background = Some(SemanticColorRole::Surface);
-    style.foreground = Some(SemanticColorRole::Text);
+    style.set_background(Some(SemanticColorRole::Surface));
+    style.set_foreground(Some(SemanticColorRole::Text));
     let layout = Arc::make_mut(&mut style.layout);
     layout.width = Some(layout.width.unwrap_or(LengthSpec::Fill));
     layout.height = Some(layout.height.unwrap_or(LengthSpec::Fill));
@@ -974,9 +974,9 @@ fn project_overlay(
 }
 
 fn apply_card_frame_style(style: &mut NodeStyle, split_axis: Option<DockAxis>) {
-    style.background = Some(SemanticColorRole::Raised);
-    style.border = Some(SemanticColorRole::BorderSoft);
-    style.radius = Some(RadiusTier::Lg);
+    style.set_background(Some(SemanticColorRole::Raised));
+    style.set_border(Some(SemanticColorRole::BorderSoft));
+    style.set_radius(Some(RadiusTier::Lg));
     style.set_elevation(Some(ElevationRole::Surface));
     let layout = Arc::make_mut(&mut style.layout);
     layout.border_width = Some(HAIRLINE);
@@ -1059,7 +1059,7 @@ fn item_frame_style(
         layout.flex_shrink = Some(1.0);
     }
     if transparent {
-        style.background = None;
+        style.set_background(None);
     } else if card {
         apply_card_frame_style(&mut style, split_axis);
     }
@@ -1099,9 +1099,9 @@ impl ComponentView for DockHeader {
 fn header_style(in_card: bool) -> NodeStyle {
     let mut style = NodeStyle::default();
     if !in_card {
-        style.background = Some(SemanticColorRole::Header);
+        style.set_background(Some(SemanticColorRole::Header));
     }
-    style.border = Some(SemanticColorRole::BorderSoft);
+    style.set_border(Some(SemanticColorRole::BorderSoft));
     let height = if in_card {
         DOCK_TITLE_BAR_HEIGHT + space::XS
     } else {
@@ -1170,9 +1170,9 @@ impl ComponentView for DockTitle {
 fn title_style(in_header: bool) -> NodeStyle {
     let mut style = NodeStyle::default();
     if !in_header {
-        style.background = Some(SemanticColorRole::Surface);
+        style.set_background(Some(SemanticColorRole::Surface));
     }
-    style.foreground = Some(SemanticColorRole::Muted);
+    style.set_foreground(Some(SemanticColorRole::Muted));
     style.text_vertical_alignment = TextVerticalAlignment::Center;
     let layout = Arc::make_mut(&mut style.layout);
     if in_header {
@@ -1292,7 +1292,7 @@ impl ComponentView for DockSplitFrame {
 fn split_frame_style(axis: DockAxis, grow: Option<f32>, transparent: bool) -> NodeStyle {
     let mut style = fill_surface(NodeStyle::default());
     if transparent {
-        style.background = None;
+        style.set_background(None);
     }
     let layout = Arc::make_mut(&mut style.layout);
     layout.direction = Some(split_direction(axis));
@@ -1406,8 +1406,8 @@ impl ComponentView for DockHandleMark {
 fn handle_mark_style(axis: DockAxis, pill: bool) -> NodeStyle {
     let mut style = NodeStyle::default();
     if pill {
-        style.background = Some(SemanticColorRole::BorderSoft);
-        style.radius = Some(RadiusTier::Full);
+        style.set_background(Some(SemanticColorRole::BorderSoft));
+        style.set_radius(Some(RadiusTier::Full));
         let layout = Arc::make_mut(&mut style.layout);
         layout.flex_grow = Some(0.0);
         layout.flex_shrink = Some(0.0);
@@ -1423,7 +1423,7 @@ fn handle_mark_style(axis: DockAxis, pill: bool) -> NodeStyle {
         }
         return style;
     }
-    style.background = Some(SemanticColorRole::BorderStrong);
+    style.set_background(Some(SemanticColorRole::BorderStrong));
     let layout = Arc::make_mut(&mut style.layout);
     layout.flex_grow = Some(0.0);
     layout.flex_shrink = Some(0.0);
@@ -1473,7 +1473,7 @@ impl ComponentView for DockDropOverlay {
 
 fn overlay_style(zone: DockDropZone, visible: bool) -> NodeStyle {
     let mut style = NodeStyle::default();
-    style.background = Some(SemanticColorRole::AccentSoft);
+    style.set_background(Some(SemanticColorRole::AccentSoft));
     let layout = Arc::make_mut(&mut style.layout);
     layout.position = PositionSpec::Absolute;
     layout.z_index = Some(1);
@@ -1552,9 +1552,9 @@ impl DockPanel {
 
     fn effective_style(&self) -> NodeStyle {
         let mut style = self.style.clone();
-        style.background = Some(SemanticColorRole::Surface);
-        style.foreground = Some(SemanticColorRole::Text);
-        style.border = Some(SemanticColorRole::BorderSoft);
+        style.set_background(Some(SemanticColorRole::Surface));
+        style.set_foreground(Some(SemanticColorRole::Text));
+        style.set_border(Some(SemanticColorRole::BorderSoft));
         let layout = Arc::make_mut(&mut style.layout);
         layout.width = Some(LengthSpec::Fill);
         layout.height = Some(layout.height.unwrap_or(LengthSpec::Shrink));

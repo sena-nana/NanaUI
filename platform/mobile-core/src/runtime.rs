@@ -373,7 +373,7 @@ impl MobileRuntime {
         self.document
             .context_mut()
             .update_component(self.root, move |root, _| {
-                root.style.background = background;
+                root.style.set_background(background);
             })?;
         self.needs_present = true;
         self.flush()?;
@@ -841,7 +841,8 @@ fn touch_theme(mode: ThemeAppearance) -> Result<Arc<CompiledTheme>, FrameworkErr
 
 fn root_host() -> List {
     let mut list = List::new();
-    list.style.background = Some(SemanticColorRole::Background);
+    list.style
+        .set_background(Some(SemanticColorRole::Background));
     let layout = Arc::make_mut(&mut list.style.layout);
     layout.direction = Some(FlexDirection::Column);
     layout.width = Some(LengthSpec::Fill);

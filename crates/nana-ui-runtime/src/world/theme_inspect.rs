@@ -388,14 +388,25 @@ impl UiWorld {
             })
             .collect();
 
-        let color_overrides: Vec<(SemanticColorRole, SemanticColor)> = record
-            .resolved
-            .0
-            .color_scope
-            .as_deref()
-            .or(record.style.color_overrides.as_deref())
-            .map(|overrides| overrides.iter().collect())
-            .unwrap_or_default();
+        let mut effective_colors = nana_ui_core::ColorOverrides::new();
+        for entry in &scope_chain {
+            if let Some(scope_entry) = self
+                .invalidation
+                .theme_state
+                .theme_scopes
+                .entry(entry.scope_id)
+                && let Some(colors) = &scope_entry.patch.colors
+            {
+                effective_colors = colors.over(&effective_colors);
+            }
+        }
+        if let Some(own_colors) = record.style.theme_colors()
+            && scope_chain.last().is_none_or(|e| e.owner != id)
+        {
+            effective_colors = own_colors.over(&effective_colors);
+        }
+        let color_overrides: Vec<(SemanticColorRole, SemanticColor)> =
+            effective_colors.iter().collect();
 
         let package_provenance = registry.and_then(|reg| {
             reg.provenance(&identity.id)
@@ -578,9 +589,9 @@ impl UiWorld {
                 overridden_categories: vec!["COLOR_OVERRIDES"],
             });
         }
-        if record.style.background.is_some()
-            || record.style.foreground.is_some()
-            || record.style.border.is_some()
+        if record.style.background_role().is_some()
+            || record.style.foreground_role().is_some()
+            || record.style.border_role().is_some()
             || !record.style.interaction.is_shared_default()
         {
             resolution_trace.push(ThemeTraceLayer {
@@ -754,10 +765,10 @@ mod tests {
             ThemePatch::default()
                 .with_color(SemanticColorRole::Danger, SemanticColor::rgb8(220, 60, 70)),
         ));
-        inner.style_mut().color_overrides = Some(Arc::new(
+        inner.style_mut().merge_theme_colors(
             ColorOverrides::new()
                 .with(SemanticColorRole::Accent, SemanticColor::rgb8(10, 200, 150)),
-        ));
+        );
         let inner = context.create_component(document, inner).unwrap();
 
         let button = context
@@ -796,9 +807,12 @@ mod tests {
             "{:?}",
             inspected.scope_chain[1].overrides
         );
-        assert_eq!(
-            inspected.color_overrides,
-            vec![(SemanticColorRole::Accent, SemanticColor::rgb8(10, 200, 150))]
+        assert!(
+            inspected
+                .color_overrides
+                .contains(&(SemanticColorRole::Accent, SemanticColor::rgb8(10, 200, 150))),
+            "{:?}",
+            inspected.color_overrides
         );
         let provenance = inspected.package_provenance.expect("package provenance");
         assert_eq!(

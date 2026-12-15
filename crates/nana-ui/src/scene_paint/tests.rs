@@ -6284,11 +6284,12 @@ fn square_button_layout() -> Arc<nana_ui_core::LayoutStyle> {
 }
 
 fn opaque_fill_style(background: SemanticColorRole) -> NodeStyle {
-    NodeStyle {
+    let mut style = NodeStyle {
         layout: square_button_layout(),
-        background: Some(background),
         ..NodeStyle::default()
-    }
+    };
+    style.set_background(Some(background));
+    style
 }
 
 fn register_host_texture(
@@ -9838,14 +9839,7 @@ fn border_image_nine_slice_has_no_seams_when_rotated() {
 }
 
 #[test]
-fn unsupported_border_image_does_not_paint_nine_slice() {
-    let (fixture_dir, png_path) = nine_slice_fixture_png();
-    super::set_background_image_url_base(fixture_dir);
-    let url = png_path
-        .file_name()
-        .and_then(|name| name.to_str())
-        .unwrap_or("nine-slice.png")
-        .to_string();
+fn empty_border_image_does_not_paint_nine_slice() {
     let layout = nana_ui_core::LayoutStyle {
         paint_colors: nana_ui_core::PaintColorSlots {
             background: Some(nana_ui_core::PaintColor::srgb([0.1, 0.1, 0.1, 1.0])),
@@ -9853,22 +9847,16 @@ fn unsupported_border_image_does_not_paint_nine_slice() {
         }
         .into(),
         paint: nana_ui_core::PaintStyle {
-            unsupported_border_image: true,
-            border_image: Some(nana_ui_core::BorderImageSpec {
-                source: nana_ui_core::BackgroundImage::url(url),
-                slice: [nana_ui_core::BorderImageSlice::Number(2.0); 4],
-                fill: true,
-            }),
+            border_image: None,
             ..Default::default()
         }
         .into(),
         ..Default::default()
     };
     let center = paint_layout_sample(layout, [40.0, 40.0], 20, 20);
-    super::image_url::reset_test_url_base();
     assert!(
         center[0] < 80 && center[1] < 80 && center[2] < 80,
-        "sticky unsupported must not 9-slice-fill white, got {center:?}"
+        "border_image: None must not 9-slice-fill white, got {center:?}"
     );
 }
 
@@ -15700,14 +15688,17 @@ fn rows_a_reflow_moves_by_a_fraction_paint_what_a_cold_scene_does() {
     let document = DocumentId::new(1).unwrap();
     let id = |raw: u64| StableNodeId::new(raw).unwrap();
     let ticker = id(3);
-    let ticker_style = |height: f32| NodeStyle {
-        layout: Arc::new(LayoutStyle {
-            width: Some(LengthSpec::Px(200.0)),
-            height: Some(LengthSpec::Px(height)),
-            ..LayoutStyle::default()
-        }),
-        background: Some(SemanticColorRole::Subtle),
-        ..NodeStyle::default()
+    let ticker_style = |height: f32| {
+        let mut style = NodeStyle {
+            layout: Arc::new(LayoutStyle {
+                width: Some(LengthSpec::Px(200.0)),
+                height: Some(LengthSpec::Px(height)),
+                ..LayoutStyle::default()
+            }),
+            ..NodeStyle::default()
+        };
+        style.set_background(Some(SemanticColorRole::Subtle));
+        style
     };
     for scale in [1.0f32, 1.1, 1.2, 1.75] {
         let mut runtime = nana_ui_scene::RuntimeDocument::new(document);
@@ -15759,27 +15750,22 @@ fn rows_a_reflow_moves_by_a_fraction_paint_what_a_cold_scene_does() {
             );
             queue_.set_style(
                 label,
-                NodeStyle {
-                    foreground: Some(SemanticColorRole::Text),
-                    ..NodeStyle::default()
-                },
+                NodeStyle::default().foreground(SemanticColorRole::Text),
             );
-            queue_.set_style(
-                chip,
-                NodeStyle {
-                    layout: Arc::new(LayoutStyle {
-                        width: Some(LengthSpec::Px(13.3)),
-                        height: Some(LengthSpec::Px(9.7)),
-                        margin_left: Some(LengthSpec::Px(2.6)),
-                        border_width: Some(1.0),
-                        border_radius: Some(3.0),
-                        ..LayoutStyle::default()
-                    }),
-                    background: Some(SemanticColorRole::Accent),
-                    border: Some(SemanticColorRole::Text),
-                    ..NodeStyle::default()
-                },
-            );
+            let mut chip_style = NodeStyle {
+                layout: Arc::new(LayoutStyle {
+                    width: Some(LengthSpec::Px(13.3)),
+                    height: Some(LengthSpec::Px(9.7)),
+                    margin_left: Some(LengthSpec::Px(2.6)),
+                    border_width: Some(1.0),
+                    border_radius: Some(3.0),
+                    ..LayoutStyle::default()
+                }),
+                ..NodeStyle::default()
+            };
+            chip_style.set_background(Some(SemanticColorRole::Accent));
+            chip_style.set_border(Some(SemanticColorRole::Text));
+            queue_.set_style(chip, chip_style);
             buttons.push(row_id);
         }
         runtime.context_mut().commit_mutations(queue_).unwrap();

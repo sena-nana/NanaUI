@@ -79,7 +79,7 @@ impl<C: StyledComponent> FieldWrite<C, bool> for Visible {
 /// when painted, so they follow a theme switch; a stylesheet's colours are
 /// fixed when it is compiled.
 macro_rules! style_roles {
-    ($($writer:ident: $field:ident: $ty:ty, $doc:literal;)*) => {$(
+    ($($writer:ident: $field:ident ($getter:ident, $setter:ident): $ty:ty, $doc:literal;)*) => {$(
         #[doc(hidden)]
         pub struct $writer;
 
@@ -87,11 +87,11 @@ macro_rules! style_roles {
             const FIELD: &'static str = concat!("style.", stringify!($field));
 
             fn write(target: &mut C, value: $ty) {
-                target.node_style_mut().$field = value;
+                target.node_style_mut().$setter(value);
             }
 
             fn differs(target: &C, value: &$ty) -> bool {
-                target.node_style().$field != *value
+                target.node_style().$getter() != *value
             }
         }
 
@@ -106,134 +106,79 @@ macro_rules! style_roles {
 }
 
 style_roles! {
-    Foreground: foreground: Option<SemanticColorRole>, "Text and glyph colour by theme role.";
-    Background: background: Option<SemanticColorRole>, "Fill by theme role.";
-    Border: border: Option<SemanticColorRole>, "Border colour by theme role; the width is the layout's.";
-    Radius: radius: Option<RadiusTier>, "Corner radius by theme step.";
+    Foreground: foreground (foreground_role, set_foreground): Option<SemanticColorRole>, "Text and glyph colour by theme role.";
+    Background: background (background_role, set_background): Option<SemanticColorRole>, "Fill by theme role.";
+    Border: border (border_role, set_border): Option<SemanticColorRole>, "Border colour by theme role; the width is the layout's.";
+    Radius: radius (radius_tier, set_radius): Option<RadiusTier>, "Corner radius by theme step.";
 }
 
-/// Theme elevation shadow role on [`nana_ui_core::PaintStyle::elevation`].
-pub struct Elevation;
+macro_rules! define_inline_field_writers {
+    (
+        direct { $($d_var:ident => $d_writer:ident : $d_field:ident : $d_ty:ty, $d_eq:ident;)* }
+        wrapped_some { $($w_var:ident => $w_writer:ident : $w_field:ident : $w_ty:ty, $w_eq:ident;)* }
+        shared_opt { $($s_var:ident => $s_writer:ident : $s_group:ident . $s_field:ident : $s_ty:ty;)* }
+    ) => {
+        $(
+            pub struct $d_writer;
 
-impl<C: StyledComponent> FieldWrite<C, Option<ElevationRole>> for Elevation {
-    const FIELD: &'static str = "style.layout.paint.elevation";
+            impl<C: StyledComponent> FieldWrite<C, $d_ty> for $d_writer {
+                const FIELD: &'static str = concat!("style.layout.", stringify!($d_field));
 
-    fn write(target: &mut C, value: Option<ElevationRole>) {
-        target.node_style_mut().set_elevation(value);
-    }
+                fn write(target: &mut C, value: $d_ty) {
+                    let style = target.node_style_mut();
+                    if style.layout.$d_field != value {
+                        Arc::make_mut(&mut style.layout).$d_field = value;
+                    }
+                }
 
-    fn differs(target: &C, value: &Option<ElevationRole>) -> bool {
-        target.node_style().elevation_role() != *value
-    }
+                fn differs(target: &C, value: &$d_ty) -> bool {
+                    target.node_style().layout.$d_field != *value
+                }
+            }
+        )*
+
+        $(
+            pub struct $w_writer;
+
+            impl<C: StyledComponent> FieldWrite<C, $w_ty> for $w_writer {
+                const FIELD: &'static str = concat!("style.layout.", stringify!($w_field));
+
+                fn write(target: &mut C, value: $w_ty) {
+                    let style = target.node_style_mut();
+                    if style.layout.$w_field != Some(value) {
+                        Arc::make_mut(&mut style.layout).$w_field = Some(value);
+                    }
+                }
+
+                fn differs(target: &C, value: &$w_ty) -> bool {
+                    target.node_style().layout.$w_field != Some(*value)
+                }
+            }
+        )*
+
+        $(
+            pub struct $s_writer;
+
+            impl<C: StyledComponent> FieldWrite<C, $s_ty> for $s_writer {
+                const FIELD: &'static str =
+                    concat!("style.layout.", stringify!($s_group), ".", stringify!($s_field));
+
+                fn write(target: &mut C, value: $s_ty) {
+                    let style = target.node_style_mut();
+                    if style.layout.$s_group.$s_field != value {
+                        Arc::make_mut(&mut style.layout).$s_group.$s_field = value;
+                    }
+                }
+
+                fn differs(target: &C, value: &$s_ty) -> bool {
+                    target.node_style().layout.$s_group.$s_field != *value
+                }
+            }
+        )*
+    };
 }
 
-/// Node opacity (`style.layout.opacity`).
-pub struct Opacity;
-
-impl<C: StyledComponent> FieldWrite<C, f32> for Opacity {
-    const FIELD: &'static str = "style.layout.opacity";
-
-    fn write(target: &mut C, value: f32) {
-        let style = target.node_style_mut();
-        if style.layout.opacity != Some(value) {
-            Arc::make_mut(&mut style.layout).opacity = Some(value);
-        }
-    }
-
-    fn differs(target: &C, value: &f32) -> bool {
-        target.node_style().layout.opacity != Some(*value)
-    }
-}
-
-/// Node paint transform (`style.layout.transforms.transform`).
-pub struct Transform;
-
-impl<C: StyledComponent> FieldWrite<C, Option<PaintTransform>> for Transform {
-    const FIELD: &'static str = "style.layout.transforms.transform";
-
-    fn write(target: &mut C, value: Option<PaintTransform>) {
-        let style = target.node_style_mut();
-        if style.layout.transforms.transform != value {
-            Arc::make_mut(&mut style.layout).transforms.transform = value;
-        }
-    }
-
-    fn differs(target: &C, value: &Option<PaintTransform>) -> bool {
-        target.node_style().layout.transforms.transform != *value
-    }
-}
-
-/// Direct paint fill color (`style.layout.paint_colors.background`).
-pub struct Fill;
-
-impl<C: StyledComponent> FieldWrite<C, Option<nana_ui_core::style_model::PaintColor>> for Fill {
-    const FIELD: &'static str = "style.layout.paint_colors.background";
-
-    fn write(target: &mut C, value: Option<nana_ui_core::style_model::PaintColor>) {
-        let style = target.node_style_mut();
-        if style.layout.paint_colors.background != value {
-            Arc::make_mut(&mut style.layout).paint_colors.background = value;
-        }
-    }
-
-    fn differs(target: &C, value: &Option<nana_ui_core::style_model::PaintColor>) -> bool {
-        target.node_style().layout.paint_colors.background != *value
-    }
-}
-
-/// Direct paint text/glyph ink color (`style.layout.paint_colors.color`).
-pub struct Ink;
-
-impl<C: StyledComponent> FieldWrite<C, Option<nana_ui_core::style_model::PaintColor>> for Ink {
-    const FIELD: &'static str = "style.layout.paint_colors.color";
-
-    fn write(target: &mut C, value: Option<nana_ui_core::style_model::PaintColor>) {
-        let style = target.node_style_mut();
-        if style.layout.paint_colors.color != value {
-            Arc::make_mut(&mut style.layout).paint_colors.color = value;
-        }
-    }
-
-    fn differs(target: &C, value: &Option<nana_ui_core::style_model::PaintColor>) -> bool {
-        target.node_style().layout.paint_colors.color != *value
-    }
-}
-
-/// Direct paint border color (`style.layout.paint_colors.border`).
-pub struct Edge;
-
-impl<C: StyledComponent> FieldWrite<C, Option<nana_ui_core::style_model::PaintColor>> for Edge {
-    const FIELD: &'static str = "style.layout.paint_colors.border";
-
-    fn write(target: &mut C, value: Option<nana_ui_core::style_model::PaintColor>) {
-        let style = target.node_style_mut();
-        if style.layout.paint_colors.border != value {
-            Arc::make_mut(&mut style.layout).paint_colors.border = value;
-        }
-    }
-
-    fn differs(target: &C, value: &Option<nana_ui_core::style_model::PaintColor>) -> bool {
-        target.node_style().layout.paint_colors.border != *value
-    }
-}
-
-/// Direct paint outline/ring color (`style.layout.paint_colors.outline`).
-pub struct Ring;
-
-impl<C: StyledComponent> FieldWrite<C, Option<nana_ui_core::style_model::PaintColor>> for Ring {
-    const FIELD: &'static str = "style.layout.paint_colors.outline";
-
-    fn write(target: &mut C, value: Option<nana_ui_core::style_model::PaintColor>) {
-        let style = target.node_style_mut();
-        if style.layout.paint_colors.outline != value {
-            Arc::make_mut(&mut style.layout).paint_colors.outline = value;
-        }
-    }
-
-    fn differs(target: &C, value: &Option<nana_ui_core::style_model::PaintColor>) -> bool {
-        target.node_style().layout.paint_colors.outline != *value
-    }
-}
+super::style::with_inline_layout_props!(define_inline_field_writers);
 
 macro_rules! rgba_color_writers {
     ($($writer:ident: $slot:ident, $field_name:literal;)*) => {$(
@@ -265,39 +210,6 @@ rgba_color_writers! {
     ForegroundRgba: color, "style.layout.paint_colors.color";
     BorderRgba: border, "style.layout.paint_colors.border";
     RingRgba: outline, "style.layout.paint_colors.outline";
-}
-
-macro_rules! layout_field_writers {
-    ($($writer:ident: $field:ident: $ty:ty;)*) => {$(
-        pub struct $writer;
-
-        impl<C: StyledComponent> FieldWrite<C, $ty> for $writer {
-            const FIELD: &'static str = concat!("style.layout.", stringify!($field));
-
-            fn write(target: &mut C, value: $ty) {
-                let style = target.node_style_mut();
-                if style.layout.$field != value {
-                    Arc::make_mut(&mut style.layout).$field = value;
-                }
-            }
-
-            fn differs(target: &C, value: &$ty) -> bool {
-                target.node_style().layout.$field != *value
-            }
-        }
-    )*};
-}
-
-layout_field_writers! {
-    LayoutDirection: direction: Option<FlexDirection>;
-    LayoutWidth: width: Option<LengthSpec>;
-    LayoutHeight: height: Option<LengthSpec>;
-    LayoutMinWidth: min_width: Option<LengthSpec>;
-    LayoutMaxWidth: max_width: Option<LengthSpec>;
-    LayoutMinHeight: min_height: Option<LengthSpec>;
-    LayoutMaxHeight: max_height: Option<LengthSpec>;
-    LayoutFlexGrow: flex_grow: Option<f32>;
-    LayoutFlexShrink: flex_shrink: Option<f32>;
 }
 
 /// Uniform box padding (`style.layout.padding`), clearing per-side overrides
@@ -613,21 +525,24 @@ pub fn localized_opt(
     }
 }
 
-/// [`NodeStyle::color_overrides`]: what [`El::theme_colors`] binds. An empty
-/// set clears it.
+/// Subtree `colors` inside [`NodeStyle::theme_patch`]: what [`El::theme_colors`]
+/// binds. An empty set clears them.
 #[doc(hidden)]
 pub struct ThemeColors;
 
 impl<C: StyledComponent> FieldWrite<C, nana_ui_core::ColorOverrides> for ThemeColors {
-    const FIELD: &'static str = "style.color_overrides";
+    const FIELD: &'static str = "style.theme_patch.colors";
 
     fn write(target: &mut C, overrides: nana_ui_core::ColorOverrides) {
-        target.node_style_mut().color_overrides =
-            (!overrides.is_empty()).then(|| Arc::new(overrides));
+        if overrides.is_empty() {
+            target.node_style_mut().set_theme_colors(None);
+        } else {
+            target.node_style_mut().merge_theme_colors(overrides);
+        }
     }
 
     fn differs(target: &C, overrides: &nana_ui_core::ColorOverrides) -> bool {
-        match target.node_style().color_overrides.as_deref() {
+        match target.node_style().theme_colors() {
             Some(current) => current != overrides,
             None => !overrides.is_empty(),
         }
@@ -2157,7 +2072,7 @@ impl FieldText for Option<SemanticColorRole> {
         if text.trim().is_empty() {
             return Ok(None);
         }
-        SemanticColorRole::from_css_token_name(text)
+        SemanticColorRole::from_token_name(text)
             .map(Some)
             .ok_or_else(|| format!("`{text}` is not a palette role"))
     }

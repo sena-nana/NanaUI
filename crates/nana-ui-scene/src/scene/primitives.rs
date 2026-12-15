@@ -1183,46 +1183,41 @@ impl UiScene {
                     .paint_colors
                     .color
                     .or(node.style.color.map(nana_ui_core::PaintColor::srgb)),
-                size: node.style.font_size,
-                weight: node.style.font_weight,
-                family: node.style.font_family.as_deref().map(str::to_owned),
-                line_height: node.style.line_height,
-                letter_spacing: node.style.letter_spacing,
-                wrap: style.text_wraps(),
-                ellipsis: style.uses_text_ellipsis(),
-                max_lines: style.resolved_line_clamp(),
-                shaping: if node.editable {
-                    TextShaping::Advanced
-                } else {
-                    TextShaping::Auto
-                },
-                horizontal_alignment: node.source_style.text_horizontal_alignment,
                 vertical_alignment: node.source_style.text_vertical_alignment,
                 spans: crate::scene::rich_fill_spans(
                     text.value.as_str(),
                     node.rich_text.as_ref(),
                     scene_text_spans(node, &text.value, WidgetTextSpans::NodeIfSameText),
                 ),
-                text_shadow: style.paint.primary_text_shadow(),
-                underline: style.text_ext.text_decoration.is_some_and(|d| d.underline),
-                line_through: style
-                    .text_ext
-                    .text_decoration
-                    .is_some_and(|d| d.line_through),
-                font_features: style.text_ext.font_features.clone().unwrap_or_default(),
-                italic: node.style.italic,
-                wrap_break: style.text_wrap_break(),
-                opentype: SceneTextOpenType {
-                    // What this node was *measured* with, carried by
-                    // the Runtime rather than re-derived here: a
-                    // renderer that lays the text out again has to
-                    // reach the same answer, and neither `white-space`
-                    // nor "is this a multiline editor" is visible from
-                    // the scene.
-                    preserve_lines: node.text_preserve_lines,
-                    ..SceneTextOpenType::from_computed(&node.style)
-                },
                 layout: node.text_layout.clone(),
+                fallback: (!node.text_layout.as_ref().is_some_and(|retained| {
+                    crate::scene::retained_text_layout_matches_box(retained, text_bounds)
+                }))
+                .then(|| {
+                    Box::new(FallbackTextSpec {
+                        size: node.style.font_size,
+                        weight: node.style.font_weight,
+                        family: node.style.font_family.as_deref().map(str::to_owned),
+                        line_height: node.style.line_height,
+                        letter_spacing: node.style.letter_spacing,
+                        wrap: style.text_wraps(),
+                        ellipsis: style.uses_text_ellipsis(),
+                        max_lines: style.resolved_line_clamp(),
+                        horizontal_alignment: node.source_style.text_horizontal_alignment,
+                        italic: node.style.italic,
+                        wrap_break: style.text_wrap_break(),
+                        opentype: SceneTextOpenType {
+                            // What this node was *measured* with, carried by
+                            // the Runtime rather than re-derived here: a
+                            // renderer that lays the text out again has to
+                            // reach the same answer, and neither `white-space`
+                            // nor "is this a multiline editor" is visible from
+                            // the scene.
+                            preserve_lines: node.text_preserve_lines,
+                            ..SceneTextOpenType::from_computed(&node.style)
+                        },
+                    })
+                }),
                 // Decorations, outline and shadows are drawn by the
                 // text painter from the paragraph's own lines and
                 // runs, not as strokes across the whole box.
@@ -1372,35 +1367,59 @@ impl UiScene {
             ));
             op_clips = clipped.into();
         }
-        let mut font_features = if unstyled_decor {
-            Vec::new()
-        } else {
-            node.source_style
-                .layout
-                .text_ext
-                .font_features
-                .clone()
-                .unwrap_or_default()
-        };
-        if text.tabular_nums && !font_features.iter().any(|feature| feature.tag == *b"tnum") {
-            font_features.push(nana_ui_core::FontFeatureSetting::new(*b"tnum", 1));
-        }
-        let mut opentype = if unstyled_decor {
-            SceneTextOpenType::default()
-        } else {
-            SceneTextOpenType {
-                preserve_lines: text.preserve_lines.unwrap_or(node.text_preserve_lines),
-                ..SceneTextOpenType::from_computed(&node.style)
-            }
-        };
-        if text.writing == WidgetTextWriting::Horizontal {
-            opentype.writing_mode = nana_ui_core::WritingModeSpec::HorizontalTb;
-        }
         let text_shadow = if unstyled_decor {
             None
         } else {
             node.source_style.layout.paint.primary_text_shadow()
         };
+        let needs_fallback = !retained.is_some_and(|layout| {
+            crate::scene::retained_text_layout_matches_box(layout, text_bounds)
+        });
+        let fallback = needs_fallback.then(|| {
+            let mut opentype = if unstyled_decor {
+                SceneTextOpenType::default()
+            } else {
+                SceneTextOpenType {
+                    preserve_lines: text.preserve_lines.unwrap_or(node.text_preserve_lines),
+                    ..SceneTextOpenType::from_computed(&node.style)
+                }
+            };
+            if text.writing == WidgetTextWriting::Horizontal {
+                opentype.writing_mode = nana_ui_core::WritingModeSpec::HorizontalTb;
+            }
+            Box::new(FallbackTextSpec {
+                size: text.font_size,
+                weight: text.font_weight,
+                family: text.font_family.as_deref().map(str::to_owned).or_else(|| {
+                    (!unstyled)
+                        .then(|| node.style.font_family.as_deref().map(str::to_owned))
+                        .flatten()
+                }),
+                line_height: text
+                    .line_height
+                    .unwrap_or_else(|| (!unstyled).then_some(node.style.line_height).flatten()),
+                letter_spacing: if unstyled {
+                    0.0
+                } else {
+                    node.style.letter_spacing
+                },
+                wrap: text.wrap,
+                ellipsis: text.ellipsis,
+                max_lines: text.max_lines.and_then(|n| u16::try_from(n).ok()),
+                horizontal_alignment: text.horizontal_alignment,
+                italic: if unstyled_decor {
+                    false
+                } else {
+                    text.italic.unwrap_or(node.style.italic)
+                },
+                wrap_break: if unstyled_decor {
+                    nana_ui_core::TextWrapBreak::Word
+                } else {
+                    node.source_style.layout.text_wrap_break()
+                },
+                opentype,
+            })
+        });
         self.insert_primitive(
             ScenePrimitive {
                 id: PrimitiveId { node: id, slot },
@@ -1415,68 +1434,10 @@ impl UiScene {
                 kind: ScenePrimitiveKind::Text {
                     content: text.content.clone(),
                     color: text_color,
-                    size: text.font_size,
-                    weight: text.font_weight,
-                    family: text.font_family.as_deref().map(str::to_owned).or_else(|| {
-                        (!unstyled)
-                            .then(|| node.style.font_family.as_deref().map(str::to_owned))
-                            .flatten()
-                    }),
-                    line_height: text
-                        .line_height
-                        .unwrap_or_else(|| (!unstyled).then_some(node.style.line_height).flatten()),
-                    letter_spacing: if unstyled {
-                        0.0
-                    } else {
-                        node.style.letter_spacing
-                    },
-                    wrap: text.wrap,
-                    ellipsis: text.ellipsis,
-                    max_lines: text.max_lines.and_then(|n| u16::try_from(n).ok()),
-                    shaping: if node.editable {
-                        TextShaping::Advanced
-                    } else {
-                        TextShaping::Auto
-                    },
-                    horizontal_alignment: text.horizontal_alignment,
                     vertical_alignment: text.vertical_alignment,
                     spans,
-                    text_shadow,
-                    underline: if unstyled_decor {
-                        false
-                    } else {
-                        text.underline.unwrap_or_else(|| {
-                            node.source_style
-                                .layout
-                                .text_ext
-                                .text_decoration
-                                .is_some_and(|d| d.underline)
-                        })
-                    },
-                    line_through: if unstyled_decor {
-                        false
-                    } else {
-                        text.line_through.unwrap_or_else(|| {
-                            node.source_style
-                                .layout
-                                .text_ext
-                                .text_decoration
-                                .is_some_and(|d| d.line_through)
-                        })
-                    },
-                    font_features,
-                    italic: if unstyled_decor {
-                        false
-                    } else {
-                        text.italic.unwrap_or(node.style.italic)
-                    },
-                    wrap_break: if unstyled_decor {
-                        nana_ui_core::TextWrapBreak::Word
-                    } else {
-                        node.source_style.layout.text_wrap_break()
-                    },
-                    opentype,
                     layout: retained.cloned(),
+                    fallback,
                     // A component's own text draws its node's
                     // first shadow and no other effect; text
                     // standing in for the node's content draws

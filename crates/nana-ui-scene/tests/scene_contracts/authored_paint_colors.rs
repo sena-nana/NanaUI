@@ -223,7 +223,7 @@ fn painted<C: ComponentView>(
         for role in ROLES {
             overrides.set(role, hue);
         }
-        style.color_overrides = Some(Arc::new(overrides));
+        style.set_theme_colors(Some(overrides));
     }
     let mut queue = MutationQueue::new();
     queue.set_style(id, style);

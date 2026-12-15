@@ -140,7 +140,7 @@ pub struct DisclosureHeaderButton {
 impl DisclosureHeaderButton {
     fn new(label: Arc<str>, open: bool, disabled: bool, size: ControlSize) -> Self {
         let mut style = NodeStyle::default();
-        style.foreground = Some(SemanticColorRole::Text);
+        style.set_foreground(Some(SemanticColorRole::Text));
         style.interaction.hovered.background = Some(SemanticColorRole::Hover);
         style.interaction.pressed.background = Some(SemanticColorRole::Active);
         style.interaction.disabled.foreground = Some(SemanticColorRole::Muted);
@@ -659,8 +659,8 @@ mod tests {
         let styled = cx.read(Entity::<Text>::from_stable_id(label), |text| {
             (
                 text.value.clone(),
-                text.style.type_role,
-                text.style.foreground,
+                text.style.type_role_step(),
+                text.style.foreground_role(),
                 text.style.layout.text_overflow_ellipsis,
             )
         });

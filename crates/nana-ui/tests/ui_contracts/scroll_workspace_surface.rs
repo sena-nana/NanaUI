@@ -98,10 +98,10 @@ fn borrowed_workspace_scrollport_preserves_region_surface_through_hover_and_drag
         .into_owned();
     let interaction = cx.world().interaction(scroll.stable_id()).unwrap();
     let bounds = cx.world().layout_box(scroll.stable_id()).unwrap();
-    assert_eq!(style.background, Some(SemanticColorRole::Background));
+    assert_eq!(style.background_role(), Some(SemanticColorRole::Background));
     // Workspace corners name the tier and let the installed theme pick the
     // number; the radius no longer lands in `layout.border_radius`.
-    assert_eq!(style.radius, Some(RadiusTier::Lg));
+    assert_eq!(style.radius_tier(), Some(RadiusTier::Lg));
     assert_eq!(
         accessibility.label.as_deref(),
         Some("renamed project content")

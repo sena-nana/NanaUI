@@ -463,7 +463,7 @@ fn a_passthrough_root_paints_no_background_and_reports_the_theme_one() {
         runtime
             .document()
             .context()
-            .read(root, |root| root.style.background)
+            .read(root, |root| root.style.background_role())
             .unwrap()
     };
     assert_eq!(
@@ -509,7 +509,7 @@ fn an_installed_theme_replaces_the_built_in_one() {
         runtime
             .document()
             .context()
-            .read(root, |root| root.style.background)
+            .read(root, |root| root.style.background_role())
             .unwrap()
     };
     // The page paints the role the theme names, in that theme's colour.

@@ -228,10 +228,15 @@ impl Workspace {
 
     fn effective_root_style(&self) -> NodeStyle {
         let mut style = self.style.clone();
-        style.background = Some(style.background.unwrap_or(SemanticColorRole::Surface));
-        style.foreground = Some(style.foreground.unwrap_or(SemanticColorRole::Text));
+        style.set_background(Some(
+            style
+                .background_role()
+                .unwrap_or(SemanticColorRole::Surface),
+        ));
+        style.set_foreground(Some(
+            style.foreground_role().unwrap_or(SemanticColorRole::Text),
+        ));
         let layout = Arc::make_mut(&mut style.layout);
-        layout.paint_colors.background = None;
         layout.direction = Some(FlexDirection::Column);
         layout.align_items = AlignSpec::Stretch;
         layout.width = Some(layout.width.unwrap_or(LengthSpec::Fill));
@@ -802,12 +807,12 @@ fn region_style(
         LengthSpec::Shrink
     };
     let mut style = NodeStyle::default();
-    style.foreground = Some(SemanticColorRole::Text);
-    style.background = Some(if state.role() == RegionRole::Primary {
+    style.set_foreground(Some(SemanticColorRole::Text));
+    style.set_background(Some(if state.role() == RegionRole::Primary {
         SemanticColorRole::Background
     } else {
         SemanticColorRole::Surface
-    });
+    }));
     {
         let layout = Arc::make_mut(&mut style.layout);
         layout.overflow_x = OverflowSpec::Hidden;
@@ -887,7 +892,7 @@ fn region_style(
         let rounded_start = !edges.start;
         let rounded_end = !edges.end;
         if workspace_corners && (rounded_start || rounded_end) {
-            style.radius = Some(nana_ui_core::RadiusTier::Lg);
+            style.set_radius(Some(nana_ui_core::RadiusTier::Lg));
         }
     }
     style
@@ -1513,7 +1518,7 @@ mod tests {
                 .world()
                 .node_style(entity.stable_id())
                 .unwrap()
-                .background,
+                .background_role(),
             Some(SemanticColorRole::Surface)
         );
         let root_layout = &context
@@ -2241,7 +2246,7 @@ mod tests {
             .node_style(resources_handle)
             .expect("resources handle style")
             .clone();
-        assert_eq!(idle_resources_style.background, None);
+        assert_eq!(idle_resources_style.background_role(), None);
         assert_eq!(
             idle_resources_style.layout.cursor,
             Some(CursorSpec::EwResize)
@@ -2252,14 +2257,14 @@ mod tests {
             .world()
             .node_style(inspector_handle)
             .expect("inspector handle style");
-        assert_eq!(inspector_style.background, None);
+        assert_eq!(inspector_style.background_role(), None);
         assert_eq!(inspector_style.layout.cursor, Some(CursorSpec::EwResize));
 
         let bottom_style = context
             .world()
             .node_style(bottom_handle)
             .expect("bottom handle style");
-        assert_eq!(bottom_style.background, None);
+        assert_eq!(bottom_style.background_role(), None);
         assert_eq!(bottom_style.layout.cursor, Some(CursorSpec::NsResize));
 
         let box_rect = context
@@ -2283,7 +2288,7 @@ mod tests {
             .node_style(resources_handle)
             .expect("active handle style")
             .clone();
-        assert_eq!(active_resources_style.background, None);
+        assert_eq!(active_resources_style.background_role(), None);
         assert_ne!(active_resources_style.painter, idle_resources_style.painter);
 
         assert!(
@@ -2296,7 +2301,7 @@ mod tests {
             .node_style(resources_handle)
             .expect("ended handle style")
             .clone();
-        assert_eq!(ended_resources_style.background, None);
+        assert_eq!(ended_resources_style.background_role(), None);
         assert_eq!(ended_resources_style.painter, idle_resources_style.painter);
     }
 }

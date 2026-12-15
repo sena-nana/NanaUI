@@ -128,19 +128,19 @@ impl Text {
     /// Type step, following the installed theme's type scale. See
     /// [`NodeStyle::type_role`].
     pub fn role(mut self, role: nana_ui_core::TypeRole) -> Self {
-        self.style.type_role = Some(role);
+        self.style.set_type_role(Some(role));
         self
     }
 
     /// Weight step, following the installed theme. See
     /// [`NodeStyle::type_weight`].
     pub fn weight(mut self, weight: nana_ui_core::TextWeight) -> Self {
-        self.style.type_weight = Some(weight);
+        self.style.set_type_weight(Some(weight));
         self
     }
 
     pub fn color(mut self, role: nana_ui_core::SemanticColorRole) -> Self {
-        self.style.foreground = Some(role);
+        self.style.set_foreground(Some(role));
         self
     }
 

@@ -429,21 +429,21 @@ impl ComponentView for SearchDropdown {
         }
         let recipe = world.node_theme(id).recipes().select();
         let mut style = self.style.clone();
-        style.foreground = Some(if self.inactive() {
+        style.set_foreground(Some(if self.inactive() {
             recipe.field.disabled_foreground
         } else if placeholder {
             recipe.field.placeholder
         } else {
             recipe.field.foreground
-        });
-        style.background = Some(if self.inactive() {
+        }));
+        style.set_background(Some(if self.inactive() {
             recipe.inactive_background
         } else {
             recipe.field.background
-        });
+        }));
         style.apply_field_states(&recipe.field, self.invalid);
         if !self.invalid && self.menu.opened {
-            style.border = Some(recipe.open_border);
+            style.set_border(Some(recipe.open_border));
         }
         project_common(
             id,

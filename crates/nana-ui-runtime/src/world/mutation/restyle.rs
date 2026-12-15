@@ -133,9 +133,8 @@ impl UiWorld {
         let inherited_text_changed = facts.inherited_text;
         // A colour scope reaches every descendant's colours, as an inherited
         // foreground does.
-        let inherited_paint_changed = previous.foreground != style.foreground
-            || previous.color_overrides != style.color_overrides
-            || facts.inherited_paint;
+        let inherited_paint_changed =
+            previous.theme_patch != style.theme_patch || facts.inherited_paint;
         let inherited_opacity_changed = facts.opacity;
         let paint_visibility_changed = facts.paint_visibility;
         let pointer_events_changed = facts.pointer_events;

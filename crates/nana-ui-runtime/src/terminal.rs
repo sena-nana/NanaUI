@@ -467,18 +467,18 @@ impl AppContext {
                         let selected = selection.is_some_and(|(a, b)| {
                             index <= b && index + usize::from(cell.width) > a
                         });
-                        style.foreground = Some(if cell.inverse {
+                        style.set_foreground(Some(if cell.inverse {
                             SemanticColorRole::Surface
                         } else if cell.dim {
                             SemanticColorRole::Muted
                         } else {
                             SemanticColorRole::Text
-                        });
+                        }));
                         if cell.inverse {
-                            style.background = Some(SemanticColorRole::Text);
+                            style.set_background(Some(SemanticColorRole::Text));
                         }
                         if selected {
-                            style.background = Some(SemanticColorRole::Selected);
+                            style.set_background(Some(SemanticColorRole::Selected));
                         }
                         let layout = Arc::make_mut(&mut style.layout);
                         layout.position = PositionSpec::Absolute;

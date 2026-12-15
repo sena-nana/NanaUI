@@ -1900,23 +1900,10 @@ pub struct PaintStyle {
     /// group does not count, hit testing keeps the unstreaked box, and a cut
     /// has no velocity, so it leaves no streak.
     pub motion_shutter: f32,
-    /// `url()` / `linear-gradient` + slice 9-slice. Other sources/repeat/width
-    /// stay fail-closed and sticky; source/slice longhands must not clear it.
-    pub unsupported_border_image: bool,
-    /// Painted 9-slice when [`Self::unsupported_border_image`] is false.
+    /// Painted 9-slice (`url()` / `linear-gradient` + slice).
     pub border_image: Option<BorderImageSpec>,
     /// All `background-image` layers in CSS order (index `0` is top-most).
     pub background_layers: Vec<BackgroundImage>,
-    /// Last parsed `background-size` list, zipped onto a later `background-image`.
-    /// Cleared by the `background` shorthand so leftover longhands do not leak.
-    pub background_size_list: Vec<BackgroundImageFit>,
-    /// Explicit width/height for [`BackgroundImageFit::Length`] entries, parallel
-    /// to [`Self::background_size_list`].
-    pub background_size_lengths: Vec<(Option<LengthSpec>, Option<LengthSpec>)>,
-    /// Last parsed `background-position` list.
-    pub background_position_list: Vec<BackgroundPosition>,
-    /// Last parsed `background-repeat` list.
-    pub background_repeat_list: Vec<BackgroundRepeat>,
     /// `<img src>` replaced content, painted above background layers.
     pub content_image: Option<BackgroundImage>,
     /// `object-fit` for [`Self::content_image`] (`None` = CSS `fill` / stretch).

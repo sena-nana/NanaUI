@@ -46,9 +46,9 @@ fn corner_box(size: (f32, f32), z_index: Option<i32>, background: SemanticColorR
             z_index,
             ..LayoutStyle::default()
         }),
-        background: Some(background),
         ..NodeStyle::default()
     }
+    .surface(background)
 }
 
 /// A page whose layer is placed by `position` with `z_index`, holding the

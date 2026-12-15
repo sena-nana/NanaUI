@@ -59,9 +59,9 @@ fn square(size: f32, edit: impl FnOnce(&mut LayoutStyle)) -> NodeStyle {
     edit(&mut layout);
     NodeStyle {
         layout: Arc::new(layout),
-        background: Some(SemanticColorRole::Surface),
         ..NodeStyle::default()
     }
+    .surface(SemanticColorRole::Surface)
 }
 
 fn level(z_index: i32) -> impl FnOnce(&mut LayoutStyle) {

@@ -24,11 +24,13 @@ fn covered_text_pixels(text: &str) -> Vec<u8> {
             });
             let mut label = Text::new(text);
             label.style.layout = layout.clone();
-            let cover = Stack::column(0.0).style(NodeStyle {
-                layout,
-                background: Some(SemanticColorRole::Accent),
-                ..Default::default()
-            });
+            let cover = Stack::column(0.0).style(
+                NodeStyle {
+                    layout,
+                    ..Default::default()
+                }
+                .with_background(Some(SemanticColorRole::Accent)),
+            );
             // A document root, so it paints: the text must be what is
             // hidden, not the whole tree.
             widget(
@@ -90,18 +92,20 @@ fn bottom_docked_textarea_completion_popup_flips_above_and_paints_over_siblings(
                 // Following sibling intentionally overlaps both below and above the
                 // composer area (y = 80..240) so any z-order regression paints over
                 // the flipped popup.
-                let overlay_sibling = Stack::column(0.0).style(NodeStyle {
-                    layout: Arc::new(LayoutStyle {
-                        position: PositionSpec::Absolute,
-                        offset_left: Some(LengthSpec::Px(0.0)),
-                        offset_top: Some(LengthSpec::Px(80.0)),
-                        width: Some(LengthSpec::Px(320.0)),
-                        height: Some(LengthSpec::Px(160.0)),
+                let overlay_sibling = Stack::column(0.0).style(
+                    NodeStyle {
+                        layout: Arc::new(LayoutStyle {
+                            position: PositionSpec::Absolute,
+                            offset_left: Some(LengthSpec::Px(0.0)),
+                            offset_top: Some(LengthSpec::Px(80.0)),
+                            width: Some(LengthSpec::Px(320.0)),
+                            height: Some(LengthSpec::Px(160.0)),
+                            ..Default::default()
+                        }),
                         ..Default::default()
-                    }),
-                    background: Some(SemanticColorRole::Accent),
-                    ..Default::default()
-                });
+                    }
+                    .with_background(Some(SemanticColorRole::Accent)),
+                );
 
                 widget(
                     Stack::column(0.0)

@@ -3218,10 +3218,8 @@ fn list_item_spec(label: &str, selected: bool, disabled: bool) -> ListItem {
 /// A section page: a vertical scroll filling the primary region, holding the
 /// page's header and its rows of cards.
 fn page_scroll() -> ScrollView {
-    let mut style = NodeStyle {
-        background: Some(SemanticColorRole::Background),
-        ..NodeStyle::default()
-    };
+    let mut style = NodeStyle::default();
+    style.set_background(Some(SemanticColorRole::Background));
     let layout = Arc::make_mut(&mut style.layout);
     layout.width = Some(LengthSpec::Fill);
     layout.height = Some(LengthSpec::Fill);

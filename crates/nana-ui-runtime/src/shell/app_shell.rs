@@ -55,9 +55,14 @@ impl AppShell {
 
     fn effective_style(&self) -> NodeStyle {
         let mut style = self.style.clone();
-        style.foreground = Some(SemanticColorRole::Text);
+        style.set_foreground(Some(SemanticColorRole::Text));
         let layout = Arc::make_mut(&mut style.layout);
-        layout.paint_colors.background = None;
+        if !matches!(
+            layout.paint_colors.background,
+            Some(nana_ui_core::PaintColor::ThemeRole { .. })
+        ) {
+            layout.paint_colors.background = None;
+        }
         layout.direction = Some(FlexDirection::Column);
         layout.align_items = AlignSpec::Stretch;
         layout.justify_content = JustifySpec::Start;
@@ -511,9 +516,12 @@ mod tests {
             )
             .unwrap();
         let style = context.world().node_style(bar.stable_id()).unwrap();
-        assert_eq!(style.background, Some(SemanticColorRole::Titlebar));
-        assert!(
-            style.layout.paint_colors.background.is_none(),
+        assert_eq!(style.background_role(), Some(SemanticColorRole::Titlebar));
+        assert_eq!(
+            style.layout.paint_colors.background,
+            Some(nana_ui_core::PaintColor::theme_role(
+                SemanticColorRole::Titlebar
+            )),
             "CSS fill must not cover Titlebar token alpha"
         );
     }
@@ -534,7 +542,7 @@ mod tests {
                 .world()
                 .node_style(shell.stable_id())
                 .unwrap()
-                .background,
+                .background_role(),
             None
         );
         assert_eq!(
@@ -542,7 +550,7 @@ mod tests {
                 .world()
                 .node_style(title.stable_id())
                 .unwrap()
-                .background,
+                .background_role(),
             Some(SemanticColorRole::Titlebar)
         );
     }
@@ -553,10 +561,12 @@ mod tests {
         let shell = context
             .create_component(
                 document(),
-                AppShell::new().style(NodeStyle {
-                    background: Some(SemanticColorRole::Background),
-                    ..NodeStyle::default()
-                }),
+                AppShell::new().style(
+                    NodeStyle {
+                        ..NodeStyle::default()
+                    }
+                    .with_background(Some(SemanticColorRole::Background)),
+                ),
             )
             .unwrap();
 
@@ -565,7 +575,7 @@ mod tests {
                 .world()
                 .node_style(shell.stable_id())
                 .unwrap()
-                .background,
+                .background_role(),
             Some(SemanticColorRole::Background)
         );
     }

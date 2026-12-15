@@ -846,7 +846,7 @@ pub(crate) fn project_menu_surface(
         layout.padding_right = Some(LengthSpec::Px(
             inset + if has_trailing { glyph + gap } else { 0.0 },
         ));
-        style.control_padding_x = None;
+        style.set_control_padding_x(None);
         style
     } else if compact_trigger && trigger_icon.is_some() && trigger_content.is_none() {
         crate::view_components::compact_icon_style(style)
@@ -864,13 +864,13 @@ pub(crate) fn project_menu_surface(
         Some(kind) => {
             let variant = node_theme.recipes().button().variant(kind);
             let mut style = style;
-            style.foreground = Some(variant.foreground);
-            style.background = if open {
+            style.set_foreground(Some(variant.foreground));
+            style.set_background(if open {
                 Some(variant.pressed_background)
             } else {
                 variant.background
-            };
-            style.border = variant.border;
+            });
+            style.set_border(variant.border);
             if variant.border.is_none() {
                 let layout = Arc::make_mut(&mut style.layout);
                 layout.border_width = Some(0.0);
@@ -1000,9 +1000,9 @@ fn triggered_menu_style(
                 overflow_y: OverflowSpec::Hidden,
                 ..nana_ui_core::LayoutStyle::default()
             }),
-            foreground: Some(menu.item_foreground),
             ..NodeStyle::default()
-        };
+        }
+        .with_foreground(Some(menu.item_foreground));
     }
     let item_gap = node_theme.spacing().resolve(menu.item_gap);
     let mut theme = nana_ui_core::ThemeLayout::default();
@@ -1020,10 +1020,10 @@ fn triggered_menu_style(
             padding_bottom: Some(LengthSpec::Px(padding)),
             ..nana_ui_core::LayoutStyle::default()
         }),
-        foreground: Some(menu.item_foreground),
-        radius: Some(menu.surface_radius),
         ..NodeStyle::default()
     }
+    .with_foreground(Some(menu.item_foreground))
+    .with_radius(Some(menu.surface_radius))
 }
 
 /// The trigger carries the same chrome contract as [`ButtonKind::Menu`]
@@ -1046,16 +1046,16 @@ pub(crate) fn trigger_button_style() -> NodeStyle {
             .into(),
             ..nana_ui_core::LayoutStyle::default()
         }),
-        background: Some(SemanticColorRole::Subtle),
-        border: Some(SemanticColorRole::BorderSoft),
-        foreground: Some(SemanticColorRole::Text),
-        shape: Some(nana_ui_core::ShapeRole::Button),
-        control_height: Some(nana_ui_core::ControlHeight::Exact(
-            nana_ui_core::ControlSize::Small,
-        )),
-        control_padding_x: Some(nana_ui_core::ControlPadding::Standard),
         ..NodeStyle::default()
-    };
+    }
+    .with_background(Some(SemanticColorRole::Subtle))
+    .with_border_role(Some(SemanticColorRole::BorderSoft))
+    .with_foreground(Some(SemanticColorRole::Text))
+    .with_shape(Some(nana_ui_core::ShapeRole::Button))
+    .with_control_height(Some(nana_ui_core::ControlHeight::Exact(
+        nana_ui_core::ControlSize::Small,
+    )))
+    .with_control_padding_x(Some(nana_ui_core::ControlPadding::Standard));
     style.interaction.hovered.background = Some(SemanticColorRole::Hover);
     style.interaction.pressed.background = Some(SemanticColorRole::Active);
     style
@@ -1076,8 +1076,8 @@ pub(crate) fn trigger_content_style() -> NodeStyle {
 /// the edge. It keeps the control corners, so the wash follows a well
 /// drawn with them.
 fn fitted_content_style(mut style: NodeStyle) -> NodeStyle {
-    style.control_height = None;
-    style.control_padding_x = None;
+    style.set_control_height(None);
+    style.set_control_padding_x(None);
     style
 }
 
@@ -1085,21 +1085,21 @@ fn fitted_content_style(mut style: NodeStyle) -> NodeStyle {
 /// the glyph centers geometrically instead of riding text metrics.
 pub(crate) fn trigger_icon_button_style() -> NodeStyle {
     let mut style = trigger_button_style();
-    style.square = Some(nana_ui_core::SquareSize::Control(
+    style.set_square(Some(nana_ui_core::SquareSize::Control(
         nana_ui_core::ControlSize::Small,
-    ));
+    )));
     style
 }
 
 /// Resting trigger without a fill or a border. Hover and press keep the wash
 /// already on `style`. While open, the same hover wash marks the anchor.
 fn bare_trigger_style(mut style: NodeStyle, open: bool) -> NodeStyle {
-    style.background = if open {
+    style.set_background(if open {
         Some(SemanticColorRole::Hover)
     } else {
         None
-    };
-    style.border = None;
+    });
+    style.set_border(None);
     let layout = Arc::make_mut(&mut style.layout);
     layout.border_width = Some(0.0);
     layout.theme.border_width = None;
@@ -1145,12 +1145,12 @@ pub(crate) fn menu_surface_style_in(
             z_index: Some(MENU_OVERLAY_Z_INDEX),
             ..nana_ui_core::LayoutStyle::default()
         }),
-        background: Some(menu.surface_background),
-        border: Some(menu.surface_border),
-        foreground: Some(menu.item_foreground),
-        radius: Some(menu.surface_radius),
         ..NodeStyle::default()
     }
+    .with_background(Some(menu.surface_background))
+    .with_border_role(Some(menu.surface_border))
+    .with_foreground(Some(menu.item_foreground))
+    .with_radius(Some(menu.surface_radius))
 }
 
 pub(crate) fn apply_menu_surface_recipe(
@@ -1158,10 +1158,10 @@ pub(crate) fn apply_menu_surface_recipe(
     theme: &nana_ui_core::CompiledTheme,
 ) {
     let menu = theme.recipes().menu();
-    style.background = Some(menu.surface_background);
-    style.border = Some(menu.surface_border);
-    style.foreground = Some(menu.item_foreground);
-    style.radius = Some(menu.surface_radius);
+    style.set_background(Some(menu.surface_background));
+    style.set_border(Some(menu.surface_border));
+    style.set_foreground(Some(menu.item_foreground));
+    style.set_radius(Some(menu.surface_radius));
     let pad = theme.spacing().resolve(menu.surface_padding);
     let layout = Arc::make_mut(&mut style.layout);
     layout.gap = Some(LengthSpec::Px(theme.spacing().resolve(menu.item_gap)));
@@ -2658,7 +2658,7 @@ mod tests {
         let closed = context.world().node_style(id).unwrap();
         assert!(!closed.layout.hidden);
         assert_eq!(
-            closed.control_height,
+            closed.control_height_step(),
             Some(nana_ui_core::ControlHeight::Exact(
                 nana_ui_core::ControlSize::Small
             ))
@@ -2671,8 +2671,8 @@ mod tests {
             Some(LengthSpec::Px(TRIGGER_HEIGHT))
         );
         // A closed trigger is a pressable button, not bare text.
-        assert_eq!(closed.background, Some(SemanticColorRole::Subtle));
-        assert_eq!(closed.border, Some(SemanticColorRole::BorderSoft));
+        assert_eq!(closed.background_role(), Some(SemanticColorRole::Subtle));
+        assert_eq!(closed.border_role(), Some(SemanticColorRole::BorderSoft));
         assert!(closed.interaction.hovered.background.is_some());
         assert!(closed.interaction.pressed.background.is_some());
         assert!(
@@ -2692,7 +2692,7 @@ mod tests {
                 .height,
             Some(LengthSpec::Px(TRIGGER_HEIGHT))
         );
-        assert_eq!(open.background, Some(SemanticColorRole::Subtle));
+        assert_eq!(open.background_role(), Some(SemanticColorRole::Subtle));
         assert_eq!(open.layout.position, PositionSpec::Static);
     }
 
@@ -2711,8 +2711,8 @@ mod tests {
             .unwrap();
         let id = popover.stable_id();
         let closed = context.world().node_style(id).unwrap();
-        assert_eq!(closed.background, None);
-        assert_eq!(closed.border, None);
+        assert_eq!(closed.background_role(), None);
+        assert_eq!(closed.border_role(), None);
         assert_eq!(closed.layout.border_width, Some(0.0));
         assert_eq!(
             closed.interaction.hovered.background,
@@ -2801,8 +2801,8 @@ mod tests {
             })
             .unwrap();
         let open = context.world().node_style(id).unwrap();
-        assert_eq!(open.background, Some(SemanticColorRole::Hover));
-        assert_eq!(open.border, None);
+        assert_eq!(open.background_role(), Some(SemanticColorRole::Hover));
+        assert_eq!(open.border_role(), None);
     }
 
     #[test]
@@ -3193,11 +3193,11 @@ mod tests {
             .unwrap();
         let style = context.world().node_style(button.stable_id()).unwrap();
         assert_eq!(
-            style.background,
+            style.background_role(),
             Some(nana_ui_core::SemanticColorRole::Subtle)
         );
         assert_eq!(
-            style.border,
+            style.border_role(),
             Some(nana_ui_core::SemanticColorRole::BorderSoft)
         );
         assert_eq!(
@@ -3389,12 +3389,23 @@ mod tests {
             // inset and the hover and press washes.
             assert_eq!(style.layout.border_width, recipe.layout.border_width);
             assert_eq!(
-                (style.background, style.border, style.radius),
-                (recipe.background, recipe.border, recipe.radius)
+                (
+                    style.background_role(),
+                    style.border_role(),
+                    style.radius_tier()
+                ),
+                (
+                    recipe.background_role(),
+                    recipe.border_role(),
+                    recipe.radius_tier()
+                )
             );
             assert_eq!(
-                (style.control_height, style.control_padding_x),
-                (recipe.control_height, recipe.control_padding_x)
+                (style.control_height_step(), style.control_padding_x_step()),
+                (
+                    recipe.control_height_step(),
+                    recipe.control_padding_x_step()
+                )
             );
             assert_eq!(style.interaction, recipe.interaction);
             // The surface keeps its own width and padding.
@@ -3433,22 +3444,25 @@ mod tests {
         }
         let style = trigger_button_style().overlaid(&over);
         // A step would resolve over the number; the recipe's give way.
-        assert_eq!(style.radius, None);
+        assert_eq!(style.radius_tier(), None);
         // So does the recipe's hairline expression.
         assert_eq!(style.layout.border_width, Some(2.0));
         assert_eq!(style.layout.theme.border_width, None);
         assert_eq!(style.layout.border_radius, Some(18.0));
-        assert_eq!(style.control_height, None);
+        assert_eq!(style.control_height_step(), None);
         assert_eq!(style.layout.height, Some(LengthSpec::Px(36.0)));
-        assert_eq!(style.control_padding_x, None);
+        assert_eq!(style.control_padding_x_step(), None);
         // Per-corner radii take the step's place too; a step of its own wins.
         let mut corners = NodeStyle::default();
         corners.layout_mut().paint.border_radii = Some([LengthSpec::Px(2.0); 4]);
-        assert_eq!(trigger_button_style().overlaid(&corners).radius, None);
-        let mut tier = NodeStyle::default();
-        tier.radius = Some(nana_ui_core::RadiusTier::Lg);
         assert_eq!(
-            trigger_button_style().overlaid(&tier).radius,
+            trigger_button_style().overlaid(&corners).radius_tier(),
+            None
+        );
+        let mut tier = NodeStyle::default();
+        tier.set_radius(Some(nana_ui_core::RadiusTier::Lg));
+        assert_eq!(
+            trigger_button_style().overlaid(&tier).radius_tier(),
             Some(nana_ui_core::RadiusTier::Lg)
         );
     }
@@ -3460,7 +3474,7 @@ mod tests {
             .create_component(document(), crate::Stack::row(0.0))
             .unwrap();
         let mut over = NodeStyle::default();
-        over.background = Some(SemanticColorRole::Selected);
+        over.set_background(Some(SemanticColorRole::Selected));
         let popover = context
             .create_component(
                 document(),
@@ -3473,9 +3487,9 @@ mod tests {
             .unwrap();
         context.append_child(popover, well).unwrap();
         let style = context.world().node_style(popover.stable_id()).unwrap();
-        assert_eq!(style.background, Some(SemanticColorRole::Selected));
-        assert_eq!(style.control_height, None, "still fitted");
-        assert_eq!(style.control_padding_x, None, "still fitted");
+        assert_eq!(style.background_role(), Some(SemanticColorRole::Selected));
+        assert_eq!(style.control_height_step(), None, "still fitted");
+        assert_eq!(style.control_padding_x_step(), None, "still fitted");
         assert_eq!(
             style.interaction.hovered.background,
             Some(SemanticColorRole::Hover)

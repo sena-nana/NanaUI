@@ -1259,7 +1259,8 @@ pub(super) fn position_table_cell(
     } else if style.transforms.transform.is_some() {
         style.transforms.transform = None;
     }
-    cell.style
-        .background
-        .get_or_insert(nana_ui_core::SemanticColorRole::Surface);
+    if cell.style.background_role().is_none() {
+        cell.style
+            .set_background(Some(nana_ui_core::SemanticColorRole::Surface));
+    }
 }

@@ -86,167 +86,52 @@ macro_rules! overlay {
     };
 }
 
-overlay! {
-    LayoutStyle {
-        layout_isolation, direction, dir, writing_mode, flex_reverse, order,
-        flex_wrap, equal_wrap, display, box_sizing, position, anchor, z_index,
-        isolation, gap, row_gap, column_gap, padding, padding_top,
-        padding_right, padding_bottom, padding_left, margin, margin_top,
-        margin_right, margin_bottom, margin_left, offset_top, offset_right,
-        offset_bottom, offset_left, width, height, min_width, max_width,
-        min_height, max_height, allow_shrink, align_items, align_self,
-        align_content, justify_content, justify_items, justify_self, flex_grow,
-        flex_shrink, flex_basis, adaptation, overflow_x, overflow_y,
-        text_overflow_ellipsis, pointer_events, hit_test, inert, cursor, user_select,
-        white_space, aspect_ratio, text_align,
-        font_size, font_weight, font_italic, line_height, hidden,
-        opacity, border_radius, border_width, border_style,
-    }
-    nested {
-        theme: shared ThemeLayout,
-        paint_colors: shared PaintColorSlots,
-        transforms: shared TransformStyle,
-        logical_edges: shared LogicalBoxEdges,
-        text_ext: shared TextStyleExt,
-        grid: shared GridStyle,
-        paint: shared PaintStyle,
-        border_sides: shared BorderSides,
-        container: shared ContainerStyle,
-    }
+macro_rules! overlay_sub {
+    (margin, LogicalEdges { $($f:ident),* $(,)? }) => {};
+    (inset, LogicalEdges { $($f:ident),* $(,)? }) => {};
+    ($sub:ident, $sub_ty:ident { $($f:ident),* $(,)? }) => {
+        overlay! {
+            $sub_ty { $($f,)* }
+            nested {}
+        }
+    };
 }
 
-overlay! {
-    TransformStyle {
-        transform, transform_3d, origin, css_perspective,
-        perspective_origin, preserve_3d, backface_visibility, transform_box,
-    }
-    nested {
-    }
+macro_rules! gen_overlay_impls {
+    (
+        top { $([$top_var:ident => $top_field:ident : $top_ty:ty, ($($top_chg:tt)*), $top_sample:expr]),* $(,)? }
+        groups {
+            $(
+                group $group:ident : $group_ty:ident, $mode:ident($mode_arg:ident) {
+                    fields { $([$g_var:ident => $g_field:ident : $g_ty:ty, ($($g_chg:tt)*), $g_sample:expr]),* $(,)? }
+                    nested {
+                        $(
+                            $sub:ident : $sub_kind:ident $sub_ty:ident, ($($sub_chg:tt)*) {
+                                $([$s_var:ident => $s_field:ident : $s_ty:ty, $s_sample:expr]),* $(,)?
+                            }
+                        )*
+                    }
+                }
+            )*
+        }
+    ) => {
+        overlay! {
+            LayoutStyle { $($top_field,)* }
+            nested { $($group: shared $group_ty,)* }
+        }
+        $(
+            overlay! {
+                $group_ty { $($g_field,)* }
+                nested { $($sub: $sub_kind $sub_ty,)* }
+            }
+            $(
+                overlay_sub!($sub, $sub_ty { $($s_field),* });
+            )*
+        )*
+    };
 }
 
-overlay! {
-    LogicalBoxEdges {
-    }
-    nested {
-        padding: plain LogicalEdges,
-        margin: plain LogicalEdges,
-        inset: plain LogicalEdges,
-    }
-}
-
-overlay! {
-    TextStyleExt {
-        font_family, letter_spacing, line_clamp, word_break, overflow_wrap,
-        text_decoration, text_emphasis_style, text_emphasis_position,
-        text_emphasis_color, font_features, font_variation_settings,
-        font_kerning, line_break, hyphens,
-        text_orientation, dominant_baseline, vertical_align,
-        placeholder_color,
-        placeholder_opacity,
-    }
-    nested {
-        text_typography: plain TextTypography,
-    }
-}
-
-overlay! {
-    GridStyle {
-        columns, rows, columns_unsupported, rows_unsupported, auto_columns,
-        auto_rows, auto_flow, columns_repeat, rows_repeat, columns_subgrid,
-        rows_subgrid, template_areas, column_line_names, row_line_names,
-    }
-    nested {
-        placement: shared GridPlacement,
-    }
-}
-
-overlay! {
-    BorderSides {
-        top_width, right_width, bottom_width, left_width, top_style,
-        right_style, bottom_style, left_style,
-    }
-    nested {
-    }
-}
-
-overlay! {
-    ContainerStyle {
-        container_type, container_name,
-    }
-    nested {
-    }
-}
-
-overlay! {
-    ThemeLayout {
-        gap, row_gap, column_gap, padding, padding_top, padding_right,
-        padding_bottom, padding_left, margin, margin_top, margin_right,
-        margin_bottom, margin_left, offset_top, offset_right, offset_bottom,
-        offset_left, width, height, min_width, max_width, min_height, max_height,
-        flex_basis, font_size, font_weight, line_height, letter_spacing,
-        border_width, border_top_width, border_right_width, border_bottom_width,
-        border_left_width, border_radius, scrollbar_room,
-    }
-    nested {
-    }
-}
-
-overlay! {
-    PaintColorSlots {
-        color, background, border, border_top, border_right, border_bottom,
-        border_left, outline, selection_background, selection_color,
-    }
-    nested {
-    }
-}
-
-overlay! {
-    LogicalEdges {
-        inline_start, inline_end, block_start, block_end, phys_top, phys_right,
-        phys_bottom, phys_left, generations, next_gen, derived,
-    }
-    nested {
-    }
-}
-
-overlay! {
-    TextTypography {
-        spacing_trim, autospace, justify, wrap_style, justify_lines,
-    }
-    nested {
-    }
-}
-
-overlay! {
-    GridPlacement {
-        column_start, column_end, row_start, row_end, area,
-    }
-    nested {
-    }
-}
-
-overlay! {
-    PaintStyle {
-        background_material, border_material, text_material, visibility,
-        border_radii, box_shadows, elevation, scrollbar, scroll_edge_fade,
-        text_shadows, text_stroke, paint_order_stroke_first, mix_blend,
-        wide_filter_blur, motion_shutter, unsupported_border_image, border_image, background_layers,
-        background_size_list, background_size_lengths, background_position_list,
-        background_repeat_list, content_image, object_fit,
-        object_position, mask, clip_path, filter, backdrop_filter,
-    }
-    nested {
-        outline: plain OutlineSpec,
-    }
-}
-
-overlay! {
-    OutlineSpec {
-        width, style,
-    }
-    nested {
-    }
-}
+crate::with_layout_schema!(gen_overlay_impls);
 
 impl LayoutStyle {
     /// How many fields [`Self::overlaid`] carries one by one. The Style

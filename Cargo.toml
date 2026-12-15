@@ -106,8 +106,8 @@ naga = { package = "nana-naga", version = "30.0.1-nana.1", path = "third_party/w
 # rwh_06 is always-on in 0.31; x11/wayland features are Linux-only optional backends.
 winit = { version = "0.31.0-beta.4", default-features = false, features = ["x11", "wayland", "wayland-dlopen"] }
 tiny-skia = "0.12"
-# Issue #217 custom paint: CPU path tessellation and polygon clipping.
-lyon_tessellation = "1.0.22"
+# Issue #217 custom paint: CPU path triangulation and polygon clipping.
+i_triangle = "0.53.0"
 i_overlay = "9.0.0"
 resvg = { version = "0.48.1", default-features = false, features = ["text"] }
 image = { version = "0.25.10", default-features = false, features = ["png"] }

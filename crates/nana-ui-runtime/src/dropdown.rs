@@ -356,21 +356,21 @@ impl Dropdown {
     fn effective_style(&self, recipe: &nana_ui_core::SelectRecipe) -> NodeStyle {
         let mut style = self.style.clone();
         let (_, placeholder) = self.display_label();
-        style.foreground = Some(if self.inactive() {
+        style.set_foreground(Some(if self.inactive() {
             recipe.field.disabled_foreground
         } else if placeholder {
             recipe.field.placeholder
         } else {
             recipe.field.foreground
-        });
-        style.background = Some(if self.inactive() {
+        }));
+        style.set_background(Some(if self.inactive() {
             recipe.inactive_background
         } else {
             recipe.field.background
-        });
+        }));
         style.apply_field_states(&recipe.field, self.invalid);
         if !self.invalid && self.menu.opened {
-            style.border = Some(recipe.open_border);
+            style.set_border(Some(recipe.open_border));
         }
         let has_explicit_height = style.layout.height.is_some();
         {
@@ -391,9 +391,9 @@ impl Dropdown {
             });
         }
         if has_explicit_height {
-            style.control_height = None;
-        } else if style.control_height.is_none() {
-            style.control_height = Some(nana_ui_core::ControlHeight::Exact(self.size));
+            style.set_control_height(None);
+        } else if style.control_height_step().is_none() {
+            style.set_control_height(Some(nana_ui_core::ControlHeight::Exact(self.size)));
         }
         if self.bare_trigger {
             style = bare_field_style(style, self.menu.opened, self.invalid, recipe);
@@ -408,12 +408,12 @@ fn bare_field_style(
     invalid: bool,
     recipe: &nana_ui_core::SelectRecipe,
 ) -> NodeStyle {
-    style.background = open.then_some(recipe.bare_open_background);
-    style.border = invalid.then_some(recipe.field.invalid_border);
+    style.set_background(open.then_some(recipe.bare_open_background));
+    style.set_border(invalid.then_some(recipe.field.invalid_border));
     style.interaction.hovered.background = Some(recipe.bare_hover_background);
-    style.interaction.hovered.border = style.border;
+    style.interaction.hovered.border = style.border_role();
     style.interaction.pressed.background = Some(recipe.bare_pressed_background);
-    style.interaction.focused.border = style.border;
+    style.interaction.focused.border = style.border_role();
     style.interaction.focused.background_mix = None;
     style.interaction.disabled.background = None;
     style.interaction.disabled.border = None;
@@ -658,8 +658,8 @@ mod tests {
             .bare_trigger(true);
         let recipe = &nana_ui_core::SelectRecipe::DEFAULT;
         let style = field.effective_style(recipe);
-        assert_eq!(style.background, None);
-        assert_eq!(style.border, None);
+        assert_eq!(style.background_role(), None);
+        assert_eq!(style.border_role(), None);
         assert_eq!(style.layout.border_width, Some(0.0));
         assert_eq!(
             style.interaction.hovered.background,
@@ -667,12 +667,12 @@ mod tests {
         );
         let open = field.clone().opened(true).effective_style(recipe);
         assert_eq!(
-            open.background,
+            open.background_role(),
             Some(nana_ui_core::SemanticColorRole::Hover)
         );
         let invalid = field.invalid(true).effective_style(recipe);
         assert_eq!(
-            invalid.border,
+            invalid.border_role(),
             Some(nana_ui_core::SemanticColorRole::Danger)
         );
         assert_ne!(invalid.layout.border_width, Some(0.0));

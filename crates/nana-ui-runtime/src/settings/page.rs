@@ -232,11 +232,11 @@ struct SettingsSidebarLeading {
 impl SettingsSidebarLeading {
     fn style(&self) -> NodeStyle {
         let mut style = NodeStyle::default();
-        style.foreground = Some(if self.selected {
+        style.set_foreground(Some(if self.selected {
             SemanticColorRole::Text
         } else {
             SemanticColorRole::Muted
-        });
+        }));
         let layout = Arc::make_mut(&mut style.layout);
         layout.width = Some(LengthSpec::Px(SETTINGS_SIDEBAR_ICON_SIZE));
         layout.height = Some(LengthSpec::Px(SETTINGS_SIDEBAR_ICON_SIZE));
@@ -373,8 +373,8 @@ impl ComponentView for SettingsPageBody {
 
 fn settings_page_style() -> NodeStyle {
     let mut style = NodeStyle::default();
-    style.background = Some(SemanticColorRole::Background);
-    style.foreground = Some(SemanticColorRole::Text);
+    style.set_background(Some(SemanticColorRole::Background));
+    style.set_foreground(Some(SemanticColorRole::Text));
     let layout = Arc::make_mut(&mut style.layout);
     layout.direction = Some(FlexDirection::Column);
     layout.align_items = AlignSpec::Stretch;

@@ -99,11 +99,11 @@ impl Avatar {
         let size = sanitize_size(self.size);
         let mut style = self.style.clone();
         if self.resource.is_empty() {
-            style.background = Some(SemanticColorRole::Subtle);
+            style.set_background(Some(SemanticColorRole::Subtle));
         } else {
-            style.background = None;
+            style.set_background(None);
         }
-        style.border = None;
+        style.set_border(None);
         let layout = Arc::make_mut(&mut style.layout);
         layout.width = Some(LengthSpec::Px(size));
         layout.height = Some(LengthSpec::Px(size));
@@ -263,7 +263,7 @@ mod tests {
             .unwrap();
         let style = context.world().node_style(avatar.stable_id()).unwrap();
         assert_eq!(style.layout.border_radius, Some(20.0));
-        assert_eq!(style.background, Some(SemanticColorRole::Subtle));
+        assert_eq!(style.background_role(), Some(SemanticColorRole::Subtle));
         assert!(context.world().custom_render(avatar.stable_id()).is_none());
         let box_ = context
             .world()
@@ -306,7 +306,7 @@ mod tests {
                 .world()
                 .node_style(avatar.stable_id())
                 .unwrap()
-                .background,
+                .background_role(),
             Some(SemanticColorRole::Subtle)
         );
     }

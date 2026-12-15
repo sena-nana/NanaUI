@@ -4,8 +4,8 @@ use std::collections::{HashMap, VecDeque};
 
 use super::*;
 use nana_ui_core::{
-    ChromeRadii, ColorOverrides, CompiledTheme, ScopeGeneration, StyleModelRef,
-    ThemeCategoryGenerations, ThemeDependencyMask, ThemePatch, ThemeScopeId, ThemeWorkCounters,
+    ChromeRadii, CompiledTheme, ScopeGeneration, StyleModelRef, ThemeCategoryGenerations,
+    ThemeDependencyMask, ThemePatch, ThemeScopeId, ThemeWorkCounters,
 };
 
 const MAX_SCOPE_CACHE: usize = 256;
@@ -384,15 +384,13 @@ impl UiWorld {
         self.node_theme(id).chrome_radii()
     }
 
-    /// Effective style model for `(document, scope)` overlaid with optional
-    /// `color_overrides`.
+    /// Effective style model for `(document, scope)`.
     pub(crate) fn style_model_for_scope(
         &self,
         document: DocumentId,
         scope: ThemeScopeId,
-        color_overrides: Option<&ColorOverrides>,
     ) -> StyleModelRef {
-        let base = if scope.is_root()
+        if scope.is_root()
             && !self
                 .invalidation
                 .theme_state
@@ -402,36 +400,16 @@ impl UiWorld {
             self.invalidation.style_model
         } else {
             self.theme_for_scope(document, scope).style_model()
-        };
-        match color_overrides {
-            Some(overrides) => base.with_color_overrides(overrides),
-            None => base,
         }
     }
 
-    /// Effective style model for `id` (scoped `ThemePatch` + inherited `color_overrides`).
+    /// Effective style model for `id` under its enclosing `ThemeScope`.
     pub fn node_style_model(&self, id: StableNodeId) -> StyleModelRef {
         let Some(record) = self.nodes.get(id) else {
             return self.invalidation.style_model;
         };
         let scope = self.nodes.node_scope(id);
-        self.style_model_for_scope(
-            record.document,
-            scope,
-            record.resolved.0.color_scope.as_deref(),
-        )
-    }
-
-    pub(crate) fn node_style_model_with(
-        &self,
-        id: StableNodeId,
-        color_overrides: Option<&ColorOverrides>,
-    ) -> StyleModelRef {
-        let Some(record) = self.nodes.get(id) else {
-            return self.scoped_style_model(color_overrides);
-        };
-        let scope = self.nodes.node_scope(id);
-        self.style_model_for_scope(record.document, scope, color_overrides)
+        self.style_model_for_scope(record.document, scope)
     }
 
     /// Structural nearest `ThemeScopeId` at or above `id`.

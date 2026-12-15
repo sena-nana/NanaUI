@@ -792,8 +792,11 @@ fn theme_inspect_reports_nested_theme_scopes_color_overrides_and_invalidation() 
         "{:?}",
         inspect.scope_chain
     );
-    assert_eq!(inspect.color_overrides.len(), 1);
-    assert_eq!(inspect.color_overrides[0].role, "Danger");
+    assert!(
+        inspect.color_overrides.iter().any(|o| o.role == "Danger"),
+        "{:?}",
+        inspect.color_overrides
+    );
     assert!(inspect.dependency_summary.total_tracked_nodes >= 2);
     assert!(
         inspect

@@ -87,6 +87,58 @@ impl QuadSurfacePaint {
     }
 }
 
+/// Re-layout text attributes carried only when `ScenePrimitiveKind::Text::layout`
+/// is missing or its wrapping budget does not match the primitive box.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FallbackTextSpec {
+    pub size: f32,
+    pub weight: Option<u16>,
+    pub family: Option<String>,
+    pub line_height: Option<LineHeightSpec>,
+    pub letter_spacing: f32,
+    pub wrap: bool,
+    pub ellipsis: bool,
+    pub max_lines: Option<u16>,
+    pub horizontal_alignment: TextHorizontalAlignment,
+    pub italic: bool,
+    pub wrap_break: nana_ui_core::TextWrapBreak,
+    pub opentype: SceneTextOpenType,
+}
+
+impl Default for FallbackTextSpec {
+    fn default() -> Self {
+        Self {
+            size: 14.0,
+            weight: None,
+            family: None,
+            line_height: None,
+            letter_spacing: 0.0,
+            wrap: false,
+            ellipsis: false,
+            max_lines: None,
+            horizontal_alignment: TextHorizontalAlignment::Start,
+            italic: false,
+            wrap_break: nana_ui_core::TextWrapBreak::default(),
+            opentype: SceneTextOpenType::default(),
+        }
+    }
+}
+
+/// Returns `true` when `retained` was laid out against the same line-wrapping
+/// budget as `bounds` and can therefore be drawn directly without fallback shaping.
+pub fn retained_text_layout_matches_box(
+    retained: &nana_ui_runtime::RetainedTextLayout,
+    bounds: SceneRect,
+) -> bool {
+    let layout = &retained.layout;
+    let (budget, line_box) = if layout.is_vertical() {
+        (layout.constraints.max_height_px, bounds.height.max(0.0))
+    } else {
+        (layout.constraints.max_width_px, bounds.width.max(0.0))
+    };
+    budget == Some(line_box)
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum ScenePrimitiveKind {
     Quad {
@@ -127,37 +179,19 @@ pub enum ScenePrimitiveKind {
     Text {
         content: nana_ui_runtime::TextValue,
         color: Option<nana_ui_core::PaintColor>,
-        size: f32,
-        weight: Option<u16>,
-        family: Option<String>,
-        line_height: Option<LineHeightSpec>,
-        letter_spacing: f32,
-        wrap: bool,
-        ellipsis: bool,
-        max_lines: Option<u16>,
-        shaping: TextShaping,
-        horizontal_alignment: TextHorizontalAlignment,
         vertical_alignment: TextVerticalAlignment,
         /// Theme-resolved committed-text spans. Empty means solid `color`.
         spans: Vec<SceneTextSpan>,
-        text_shadow: Option<nana_ui_core::TextShadowSpec>,
-        underline: bool,
-        line_through: bool,
-        font_features: Vec<nana_ui_core::FontFeatureSetting>,
-        italic: bool,
-        wrap_break: nana_ui_core::TextWrapBreak,
-        /// OpenType / wrap subset from computed style. Defaults are CSS initial.
-        opentype: SceneTextOpenType,
         /// The `nana-text` layout Runtime measured this text with, when the
         /// host resolved plain text through an engine (Issue #95). Present, it
-        /// is the placement authority for these glyphs; the fields above stay
-        /// for renderers that still lay text out themselves. Never a shaping
-        /// backend's buffer.
+        /// is the placement authority for these glyphs; `fallback` carries the
+        /// re-layout inputs only when missing or when its wrapping budget does
+        /// not match the paint box.
         layout: Option<nana_ui_runtime::RetainedTextLayout>,
+        /// Fallback shaping/wrapping inputs when `layout` cannot be used directly.
+        fallback: Option<Box<FallbackTextSpec>>,
         /// Decoration lines, outline and shadow layers, by byte range: all
-        /// the painter draws of them. `text_shadow`, `underline` and
-        /// `line_through` above state the node's CSS for other readers and
-        /// draw nothing.
+        /// the painter draws of them.
         rich: Option<Arc<SceneRichPaint>>,
         /// Per-glyph presentation: effects and a reveal the text shader
         /// samples on the motion clock. Not part of what the glyphs were
@@ -422,17 +456,10 @@ impl ScenePrimitiveKind {
                     || surface_has_extended_color(surface)
             }
             Self::Text {
-                color,
-                spans,
-                text_shadow,
-                rich,
-                ..
+                color, spans, rich, ..
             } => {
                 color.is_some_and(nana_ui_core::PaintColor::is_extended_srgb)
                     || spans.iter().any(|s| s.color.is_extended_srgb())
-                    || text_shadow
-                        .as_ref()
-                        .is_some_and(|s| s.color.is_extended_srgb())
                     || rich
                         .as_ref()
                         .is_some_and(|r| rich_paint_has_extended_color(r))

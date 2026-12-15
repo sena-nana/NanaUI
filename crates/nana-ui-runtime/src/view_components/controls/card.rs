@@ -52,10 +52,10 @@ impl Card {
             // 背景、边框按 kind 在 project 里填；圆角和 panel inset 在节点上
             // 命名档位，安装的主题决定数值。
             style: NodeStyle {
-                radius: Some(nana_ui_core::RadiusTier::Md),
-                surface_padding: Some(nana_ui_core::SurfacePadding::Panel),
                 ..NodeStyle::default()
-            },
+            }
+            .with_radius(Some(nana_ui_core::RadiusTier::Md))
+            .with_surface_padding(Some(nana_ui_core::SurfacePadding::Panel)),
         }
     }
 
@@ -94,7 +94,7 @@ impl Card {
 
     pub fn padding_xy(mut self, x: f32, y: f32) -> Self {
         replace_padding_xy(Arc::make_mut(&mut self.style.layout), x, y);
-        self.style.surface_padding = None;
+        self.style.set_surface_padding(None);
         self
     }
     pub fn height(mut self, height: f32) -> Self {
@@ -105,7 +105,7 @@ impl Card {
 
     /// Corner radius tier, over the medium one a card has by default.
     pub fn radius(mut self, radius: nana_ui_core::RadiusTier) -> Self {
-        self.style.radius = Some(radius);
+        self.style.set_radius(Some(radius));
         Arc::make_mut(&mut self.style.layout).border_radius = None;
         self
     }
@@ -115,7 +115,7 @@ impl Card {
     /// is the surface inside a thin border, which no kind draws alone
     /// (`Outlined` has the border and no fill).
     pub fn border(mut self, role: nana_ui_core::SemanticColorRole) -> Self {
-        self.style.border = Some(role);
+        self.style.set_border(Some(role));
         let layout = Arc::make_mut(&mut self.style.layout);
         layout.border_width = Some(nana_ui_core::HAIRLINE);
         layout.border_style = Some(nana_ui_core::BorderStyle::Solid);
@@ -153,17 +153,20 @@ impl Card {
                 nana_ui_core::HAIRLINE,
             ),
         };
-        if effective_style.background.is_none() {
-            effective_style.background = kind_background;
+        if effective_style.background_role().is_none() {
+            effective_style.set_background(kind_background);
         }
-        if effective_style.border.is_none() {
-            effective_style.border = kind_border;
+        if effective_style.border_role().is_none() {
+            effective_style.set_border(kind_border);
         }
-        if effective_style.radius.is_none() && effective_style.layout.border_radius.is_none() {
-            effective_style.radius = Some(nana_ui_core::RadiusTier::Md);
+        if effective_style.radius_tier().is_none() && effective_style.layout.border_radius.is_none()
+        {
+            effective_style.set_radius(Some(nana_ui_core::RadiusTier::Md));
         }
-        if effective_style.surface_padding.is_none() && effective_style.layout.padding.is_none() {
-            effective_style.surface_padding = Some(nana_ui_core::SurfacePadding::Panel);
+        if effective_style.surface_padding_step().is_none()
+            && effective_style.layout.padding.is_none()
+        {
+            effective_style.set_surface_padding(Some(nana_ui_core::SurfacePadding::Panel));
         }
         {
             let layout = Arc::make_mut(&mut effective_style.layout);
@@ -600,8 +603,8 @@ impl Divider {
         // Patch onto the caller's style rather than replacing it: `thickness()`
         // and `inset()` must not silently discard a style set before them.
         let mut style = self.style.clone();
-        if style.background.is_none() {
-            style.background = Some(nana_ui_core::SemanticColorRole::BorderSoft);
+        if style.background_role().is_none() {
+            style.set_background(Some(nana_ui_core::SemanticColorRole::BorderSoft));
         }
         let base = (*style.layout).clone();
         let layout = Arc::new(match self.orientation {

@@ -114,9 +114,13 @@ impl TextInput {
     /// into it, and a caller who hands over a complete box owns its height,
     /// inset and corners.
     pub fn layout(mut self, layout: Arc<nana_ui_core::LayoutStyle>) -> Self {
+        let paint_colors = self.style.layout.paint_colors.clone();
         self.style.layout = layout;
-        self.style.control_height = None;
-        self.style.control_padding_x = None;
+        if self.style.layout.paint_colors.is_shared_default() && !paint_colors.is_shared_default() {
+            Arc::make_mut(&mut self.style.layout).paint_colors = paint_colors;
+        }
+        self.style.set_control_height(None);
+        self.style.set_control_padding_x(None);
         self.style.clear_corners();
         self
     }
@@ -124,8 +128,9 @@ impl TextInput {
     pub fn size(mut self, size: nana_ui_core::ControlSize) -> Self {
         self.size = size;
         // The step, not the pixels: the installed metrics decide the height.
-        self.style.control_height = Some(nana_ui_core::ControlHeight::Min(size));
-        self.style.control_padding_x = Some(size.into());
+        self.style
+            .set_control_height(Some(nana_ui_core::ControlHeight::Min(size)));
+        self.style.set_control_padding_x(Some(size.into()));
         let layout = Arc::make_mut(&mut self.style.layout);
         layout.font_size = Some(size.text_size());
         layout.theme.control_typography(size);
@@ -429,8 +434,9 @@ impl NumberInput {
 
     pub fn size(mut self, size: nana_ui_core::ControlSize) -> Self {
         self.size = size;
-        self.style.control_height = Some(nana_ui_core::ControlHeight::Min(size));
-        self.style.control_padding_x = Some(size.into());
+        self.style
+            .set_control_height(Some(nana_ui_core::ControlHeight::Min(size)));
+        self.style.set_control_padding_x(Some(size.into()));
         let layout = Arc::make_mut(&mut self.style.layout);
         layout.font_size = Some(size.text_size());
         layout.theme.control_typography(size);
@@ -921,7 +927,7 @@ impl ComponentView for NumberInput {
             node_theme,
         );
         if self.scrubbing() {
-            effective_style.background = Some(nana_ui_core::SemanticColorRole::Hover);
+            effective_style.set_background(Some(nana_ui_core::SemanticColorRole::Hover));
         }
         project_text_field(
             id,
