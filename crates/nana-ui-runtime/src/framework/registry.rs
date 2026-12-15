@@ -56,7 +56,7 @@ impl AppContext {
                 .keys()
                 .any(|type_id| self.store.pointer_extensions.contains_key(type_id))
             || registrar
-                .behaviors
+                .view_types
                 .keys()
                 .any(|type_id| self.store.behaviors.contains_key(type_id))
         {
@@ -66,7 +66,9 @@ impl AppContext {
         self.lifecycle.actions.extend(registrar.actions);
         self.store.activations.extend(registrar.activations);
         self.store.pointer_extensions.extend(registrar.pointers);
-        self.store.behaviors.extend(registrar.behaviors);
+        for (_, view) in registrar.view_types {
+            self.register_view_type_erased(&view);
+        }
         for op in registrar.capability_ops {
             op(&mut self.capabilities);
         }

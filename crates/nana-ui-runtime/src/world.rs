@@ -896,7 +896,7 @@ impl UiWorld {
         }
     }
 
-    #[allow(dead_code)]
+    #[cfg_attr(not(any(feature = "diagram", feature = "rich-text")), allow(dead_code))]
     pub(crate) fn with_world_vec_cache<T: Send + 'static, R>(
         &self,
         f: impl FnOnce(&mut Vec<T>) -> R,
@@ -912,7 +912,7 @@ impl UiWorld {
         f(vec)
     }
 
-    #[allow(dead_code)]
+    #[cfg_attr(not(feature = "controls"), allow(dead_code))]
     pub(in crate::world) fn motion_attachment<T: 'static>(&self) -> Option<&T> {
         self.motion
             .attachments
@@ -920,7 +920,7 @@ impl UiWorld {
             .and_then(|att| att.as_any().downcast_ref::<T>())
     }
 
-    #[allow(dead_code)]
+    #[cfg_attr(not(feature = "controls"), allow(dead_code))]
     pub(in crate::world) fn motion_attachment_mut<
         T: subsystems::MotionAttachment + Default + 'static,
     >(

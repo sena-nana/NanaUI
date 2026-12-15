@@ -764,7 +764,7 @@ impl<Tag: Send + 'static> DespawnTable for PointerNodeTable<Tag> {
     }
 }
 
-#[allow(dead_code)]
+#[cfg_attr(not(feature = "charts"), allow(dead_code))]
 pub(crate) struct NodePairTable<Tag: Send + 'static>(
     pub(crate) HashMap<StableNodeId, StableNodeId, crate::BuildIdHasher>,
     std::marker::PhantomData<fn() -> Tag>,
@@ -1028,7 +1028,7 @@ pub struct ExtensionRegistrar {
     components: ComponentRegistry,
     activations: HashMap<TypeId, ActivationFn>,
     pointers: HashMap<TypeId, &'static dyn hooks::ErasedPointer>,
-    behaviors: HashMap<TypeId, hooks::ErasedBehavior>,
+    view_types: HashMap<TypeId, registry::ViewType>,
     capability_ops: Vec<Box<dyn FnOnce(&mut hooks::CapabilityRegistry) + Send>>,
 }
 
@@ -1098,24 +1098,20 @@ impl ExtensionRegistrar {
         Ok(())
     }
 
-    /// Registers `C`'s full [`ComponentView::BEHAVIOR`] and lazy capability installer
+    /// Registers `C`'s full [`ComponentView::BEHAVIOR`], reprojectors, and capability installer
     /// symmetrically with built-in components.
     pub fn register_behavior<C: ComponentView>(&mut self) -> Result<(), FrameworkError> {
         let type_id = TypeId::of::<C>();
-        if self.behaviors.contains_key(&type_id) {
+        if self.view_types.contains_key(&type_id) {
             return Err(FrameworkError::DuplicateComponentType(
                 std::any::type_name::<C>().to_owned(),
             ));
         }
-        self.behaviors
-            .insert(type_id, hooks::ErasedBehavior::of::<C>());
-        if let Some(install) = C::BEHAVIOR.capabilities {
-            self.capability_ops
-                .push(Box::new(move |caps| install(caps)));
-        }
         if let Some(activation) = C::BEHAVIOR.activation {
             self.register_activation(activation)?;
         }
+        self.view_types
+            .insert(type_id, registry::ViewType::of::<C>());
         Ok(())
     }
 

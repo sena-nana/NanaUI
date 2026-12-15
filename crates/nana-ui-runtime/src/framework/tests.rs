@@ -15816,3 +15816,160 @@ fn despawning_hover_card_and_popover_clears_hover_cards_without_sweep() {
             .is_none_or(|cards| cards.is_empty())
     );
 }
+
+#[test]
+fn extension_register_behavior_installs_reprojectors_and_open_capabilities() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+    struct ExtensionSlotMarker(u32);
+    #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+    struct CustomChannelHook(u32);
+
+    #[derive(Clone)]
+    struct CustomExtensionBanner {
+        reprojects: Arc<AtomicUsize>,
+    }
+
+    impl PartialEq for CustomExtensionBanner {
+        fn eq(&self, other: &Self) -> bool {
+            Arc::ptr_eq(&self.reprojects, &other.reprojects)
+        }
+    }
+
+    impl CustomExtensionBanner {
+        fn install_caps(caps: &mut crate::framework::CapabilityRegistry) {
+            caps.set(ExtensionSlotMarker(42));
+        }
+
+        const fn build_behavior() -> crate::framework::TypeBehavior<Self> {
+            let mut behavior = crate::framework::TypeBehavior::NONE;
+            behavior.capabilities = Some(Self::install_caps);
+            behavior
+        }
+    }
+
+    impl ComponentView for CustomExtensionBanner {
+        const TYPE_ID: Option<&'static str> = Some("test.custom_extension_banner");
+        const BEHAVIOR: crate::framework::TypeBehavior<Self> = Self::build_behavior();
+
+        fn node_kind(&self) -> NodeKind {
+            NodeKind::Element {
+                tag: "custom_banner".into(),
+            }
+        }
+
+        fn wants_recipe_reproject() -> bool {
+            true
+        }
+
+        fn recipe_dependency_mask() -> nana_ui_core::ThemeDependencyMask {
+            nana_ui_core::ThemeDependencyMask::RECIPE_SHAPE
+        }
+
+        fn project(&self, id: StableNodeId, world: &UiWorld, mutations: &mut MutationQueue) {
+            self.reprojects.fetch_add(1, Ordering::Relaxed);
+            let mut style = NodeStyle::default();
+            let layout = Arc::make_mut(&mut style.layout);
+            layout.width = Some(LengthSpec::Px(world.node_theme(id).spacing().page));
+            crate::view_components::project_common(
+                id,
+                world,
+                mutations,
+                &style,
+                crate::InteractionState::default(),
+                crate::AccessibilityState::default(),
+            );
+        }
+    }
+
+    impl crate::RegisterableComponent for CustomExtensionBanner {
+        const TYPE_ID: &'static str = "test.custom_extension_banner";
+        const TAGS: &'static [&'static str] = &["custom_banner"];
+    }
+
+    struct CustomExt;
+    impl UiExtension for CustomExt {
+        fn name(&self) -> &'static str {
+            "test.custom_extension_banner_ext"
+        }
+
+        fn install(&self, registrar: &mut ExtensionRegistrar) -> Result<(), FrameworkError> {
+            registrar.register_component::<CustomExtensionBanner>()?;
+            registrar.register_behavior::<CustomExtensionBanner>()?;
+            registrar.add_capability_handler(CustomChannelHook(77), |a, b| a.0 == b.0);
+            Ok(())
+        }
+    }
+
+    let mut duplicate = ExtensionRegistrar::default();
+    duplicate
+        .register_behavior::<CustomExtensionBanner>()
+        .unwrap();
+    assert!(matches!(
+        duplicate.register_behavior::<CustomExtensionBanner>(),
+        Err(FrameworkError::DuplicateComponentType(_))
+    ));
+
+    let mut context = AppContext::new();
+    context.install(&CustomExt).unwrap();
+    assert_eq!(
+        context.install(&CustomExt),
+        Err(FrameworkError::DuplicateExtension(
+            "test.custom_extension_banner_ext".into()
+        ))
+    );
+
+    // `register_behavior` must register reprojectors and open capability channels immediately,
+    // without `register_view_type_erased` short-circuiting on `behaviors`.
+    let tid = TypeId::of::<CustomExtensionBanner>();
+    assert!(context.store.behaviors.contains_key(&tid));
+    assert!(context.store.reprojectors.contains_key(&tid));
+    assert!(context.store.recipe_reproject_types.contains_key(&tid));
+    assert_eq!(
+        context.capabilities.get::<ExtensionSlotMarker>().copied(),
+        Some(ExtensionSlotMarker(42))
+    );
+    assert_eq!(
+        context.capabilities.handler_at::<CustomChannelHook>(0),
+        Some(CustomChannelHook(77))
+    );
+    assert_eq!(
+        context
+            .resolve_component_tag("custom_banner")
+            .map(ComponentTypeId::as_str),
+        Some("test.custom_extension_banner")
+    );
+
+    let reprojects = Arc::new(AtomicUsize::new(0));
+    let document = DocumentId::new(923).unwrap();
+    let entity = context
+        .create_component(
+            document,
+            CustomExtensionBanner {
+                reprojects: Arc::clone(&reprojects),
+            },
+        )
+        .unwrap();
+    assert_eq!(reprojects.load(Ordering::Relaxed), 1);
+    assert!(
+        context
+            .world()
+            .nodes()
+            .component_type(entity.stable_id())
+            .map(ComponentTypeId::as_str)
+            == Some("test.custom_extension_banner")
+            && context
+                .world()
+                .nodes()
+                .get(entity.stable_id())
+                .is_some_and(|record| record.component_type_slot != u16::MAX)
+    );
+
+    // Changing shape recipes exercises the pre-registered recipe reprojector for the extension type.
+    let rounder = nana_ui_core::ThemeDefinition::NANA_DARK.with_shape(
+        nana_ui_core::ShapeRecipe::uniform(nana_ui_core::RadiusTier::Lg),
+    );
+    assert!(context.set_theme_definition(&rounder).unwrap());
+    assert!(reprojects.load(Ordering::Relaxed) >= 2);
+}

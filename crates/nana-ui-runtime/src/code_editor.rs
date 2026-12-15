@@ -1351,3 +1351,85 @@ impl UiWorld {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{AppContext, DocumentId, MutationQueue, NodeKind};
+
+    #[test]
+    fn editor_extension_slot_attaches_updates_and_cleans_up_on_despawn() {
+        let mut context = AppContext::new();
+        let doc = DocumentId::new(924).unwrap();
+        let mut queue = MutationQueue::new();
+        let root = crate::StableNodeId::new(1).unwrap();
+        let standalone = crate::StableNodeId::new(2).unwrap();
+        let parent = crate::StableNodeId::new(3).unwrap();
+        let nested = crate::StableNodeId::new(4).unwrap();
+        queue.create(root, doc, NodeKind::Document);
+        queue.create(standalone, doc, NodeKind::Text);
+        queue.create(parent, doc, NodeKind::Element { tag: "div".into() });
+        queue.create(nested, doc, NodeKind::Text);
+        queue.insert(root, standalone, None);
+        queue.insert(root, parent, None);
+        queue.insert(parent, nested, None);
+
+        let fold = TextCodeFold::new(0, 10);
+        let inlay = TextInlay::new(0, "hint:");
+        let completion = TextCompletion::new("println!", "macro").detail("println!()");
+        let hover = TextHover::new(0, "example", "fn example()");
+
+        queue.set_text_input_fold_collapsed(standalone, Arc::from([fold]));
+        queue.set_text_input_inlays(standalone, Arc::from([inlay]));
+        queue.set_text_input_completions(standalone, Arc::from([completion]));
+        queue.set_text_input_hover(standalone, Some(hover.clone()));
+        queue.set_text_input_hover(nested, Some(hover));
+        context.commit_mutations(queue).unwrap();
+
+        {
+            let nodes = context.world().nodes();
+            let slot = nodes
+                .attachment::<EditorExtensionSlot<CodeEditorOverlayState>>(standalone)
+                .expect("standalone should hold EditorExtensionSlot");
+            assert!(slot.state.has_active_popup());
+            assert!(!slot.state.is_empty());
+            assert_eq!(slot.state.inlays.as_ref().map(|v| v.len()), Some(1));
+            assert!(nodes.text_completion_view(standalone).is_some());
+            assert!(nodes.text_hover_view(standalone).is_some());
+            assert_eq!(nodes.attachments_of::<EditorExtensionSlot>().count(), 2);
+        }
+
+        // Clearing overlays on `standalone` prunes/updates the attachment cleanly.
+        let mut clear = MutationQueue::new();
+        clear.set_text_input_inlays(standalone, Arc::from([]));
+        clear.set_text_input_completions(standalone, Arc::from([]));
+        clear.set_text_input_hover(standalone, None);
+        context.commit_mutations(clear).unwrap();
+
+        {
+            let nodes = context.world().nodes();
+            assert!(nodes.text_hover_view(standalone).is_none());
+            assert!(nodes.text_completion_view(standalone).is_none());
+        }
+
+        // Despawning the standalone node and the parent subtree cleans every attachment slot.
+        let mut despawn = MutationQueue::new();
+        despawn.despawn_subtree(standalone);
+        despawn.despawn_subtree(parent);
+        context.commit_mutations(despawn).unwrap();
+
+        let nodes = context.world().nodes();
+        assert!(
+            nodes
+                .attachment::<EditorExtensionSlot<CodeEditorOverlayState>>(standalone)
+                .is_none()
+        );
+        assert!(
+            nodes
+                .attachment::<EditorExtensionSlot<CodeEditorOverlayState>>(nested)
+                .is_none()
+        );
+        assert!(nodes.text_hover_view(nested).is_none());
+        assert_eq!(nodes.attachments_of::<EditorExtensionSlot>().count(), 0);
+    }
+}
