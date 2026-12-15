@@ -7,6 +7,30 @@
 //! variant and a matching [`set`] function whose module path mirrors the dotted
 //! field path (`theme.gap` -> `set::theme::gap`).
 
+/// Low 59 bits of the active-class mask carry `class_when` booleans; bits
+/// `59..64` carry the 5 pseudo-class flags below.
+pub const PSEUDO_BIT_SHIFT: u32 = 59;
+/// Maximum number of conditional `class_when` classes tracked in one element's
+/// `u64` active-class mask before overflowing into pseudo bits.
+pub const MAX_CONDITIONAL_CLASSES: usize = PSEUDO_BIT_SHIFT as usize;
+pub const PSEUDO_HOVER: u8 = 1 << 0;
+pub const PSEUDO_FOCUS: u8 = 1 << 1;
+pub const PSEUDO_FOCUS_VISIBLE: u8 = 1 << 2;
+pub const PSEUDO_ACTIVE: u8 = 1 << 3;
+pub const PSEUDO_SELECTED: u8 = 1 << 4;
+
+/// Compiled animation directive carried by stylesheet animation rules without
+/// relying on sentinel track names (`""` / `"none"`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AnimDirective<T> {
+    /// Update `play_state` on all previously active animation tracks.
+    PlayState(crate::AnimationPlayState),
+    /// Clear all previously active animation tracks (`animation-name: none`).
+    Clear,
+    /// Apply or replace a concrete keyframe track.
+    Track(T),
+}
+
 /// A compiled rule's field assignments.
 #[derive(Clone, Copy)]
 pub struct StylePatch {

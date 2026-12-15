@@ -33,8 +33,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak};
 
 use nana_ui_core::{
-    FontFaceRule, HotSheetAxis, HotSheetQuery, HotStyleRule, HotStyleSheet, LayoutStyle, MediaEnv,
-    MediaQueryList,
+    AnimDirective, FontFaceRule, HotSheetAxis, HotSheetQuery, HotStyleRule, HotStyleSheet,
+    LayoutStyle, MediaEnv, MediaQueryList,
 };
 
 use super::controls::StyledComponent;
@@ -48,21 +48,11 @@ use crate::{
 };
 
 pub use nana_ui_core::StylePatch;
-
 #[doc(hidden)]
-pub const PSEUDO_BIT_SHIFT: u32 = 59;
-#[doc(hidden)]
-pub const MAX_CONDITIONAL_CLASSES: usize = 59;
-#[doc(hidden)]
-pub const PSEUDO_HOVER: u8 = 1 << 0;
-#[doc(hidden)]
-pub const PSEUDO_FOCUS: u8 = 1 << 1;
-#[doc(hidden)]
-pub const PSEUDO_FOCUS_VISIBLE: u8 = 1 << 2;
-#[doc(hidden)]
-pub const PSEUDO_ACTIVE: u8 = 1 << 3;
-#[doc(hidden)]
-pub const PSEUDO_SELECTED: u8 = 1 << 4;
+pub use nana_ui_core::style_patch::{
+    MAX_CONDITIONAL_CLASSES, PSEUDO_ACTIVE, PSEUDO_BIT_SHIFT, PSEUDO_FOCUS, PSEUDO_FOCUS_VISIBLE,
+    PSEUDO_HOVER, PSEUDO_SELECTED,
+};
 
 /// Codegen helpers emitted by compiled stylesheet patches; not part of the
 /// supported public API.
@@ -76,20 +66,20 @@ pub mod __patch {
     pub use nana_ui_core::shared::Shared;
     pub use nana_ui_core::style_patch::set;
     pub use nana_ui_core::{
-        AlignSpec, AnchorSpec, AnimatableProperty, AnimationDirection, AnimationFillMode,
-        AnimationIteration, AnimationPlayState, BackdropFilter, BackfaceVisibility,
-        BackgroundImage, BackgroundImageFit, BackgroundPosition, BackgroundRepeat,
-        BorderImageSlice, BorderImageSpec, BorderImageTile, BorderSides, BorderStyle, BorderWidth,
-        BoxShadowSpec, BoxSizing, CalcBinOp, CalcExpr, CalcExprRef, ClipCircle, ClipEllipse,
-        ClipInset, ClipPath, ClipPoint, ClipShapeRadius, ColorFilter, ContainerStyle,
-        ContainerType, ControlHeight, ControlPadding, ControlSize, CornerShape, CssGradient,
-        CursorSpec, CustomCursorError, CustomCursorSpec, CustomCursorVariant, CustomCursorVector,
-        DirSpec, DisplaySpec, DominantBaselineSpec, Easing, EasingRole, ElevationRole,
-        FilterDropShadow, FilterValue, FlexDirection, FlexWrap, FontFaceRule, FontFaceSource,
-        FontFeatureSetting, FontKerningSpec, FontStyleSpec, FontVariationSetting, GradientStop,
-        GridAutoFlow, GridLine, GridPlacement, GridRepeatAuto, GridStyle, GridTemplateAreas,
-        GridTrack, GridTrackListUnsupported, HitTestBehavior, HyphensSpec, Icon, IconData,
-        IconGeometry, IconPathCommand, IconShape, ImageSampling, JustifySpec, LengthAtom,
+        AlignSpec, AnchorSpec, AnimDirective, AnimatableProperty, AnimationDirection,
+        AnimationFillMode, AnimationIteration, AnimationPlayState, BackdropFilter,
+        BackfaceVisibility, BackgroundImage, BackgroundImageFit, BackgroundPosition,
+        BackgroundRepeat, BorderImageSlice, BorderImageSpec, BorderImageTile, BorderSides,
+        BorderStyle, BorderWidth, BoxShadowSpec, BoxSizing, CalcBinOp, CalcExpr, CalcExprRef,
+        ClipCircle, ClipEllipse, ClipInset, ClipPath, ClipPoint, ClipShapeRadius, ColorFilter,
+        ContainerStyle, ContainerType, ControlHeight, ControlPadding, ControlSize, CornerShape,
+        CssGradient, CursorSpec, CustomCursorError, CustomCursorSpec, CustomCursorVariant,
+        CustomCursorVector, DirSpec, DisplaySpec, DominantBaselineSpec, Easing, EasingRole,
+        ElevationRole, FilterDropShadow, FilterValue, FlexDirection, FlexWrap, FontFaceRule,
+        FontFaceSource, FontFeatureSetting, FontKerningSpec, FontStyleSpec, FontVariationSetting,
+        GradientStop, GridAutoFlow, GridLine, GridPlacement, GridRepeatAuto, GridStyle,
+        GridTemplateAreas, GridTrack, GridTrackListUnsupported, HitTestBehavior, HyphensSpec, Icon,
+        IconData, IconGeometry, IconPathCommand, IconShape, ImageSampling, JustifySpec, LengthAtom,
         LengthSpec, LineBreakSpec, LineHeightSpec, LineRole, LinearGradient, LogicalBoxEdges,
         LogicalEdge, LogicalEdges, MaskImage, MaskKind, MaterialProgram, MaterialRef,
         MaterialTexture, MediaColorScheme, MediaComparison, MediaCondition, MediaContrast,
@@ -277,7 +267,7 @@ impl SheetQuery {
 /// `@container` query that guards it.
 type SiteRule = (u64, &'static StylePatch, Option<&'static SheetQuery>);
 type SiteTransition = (u64, &'static [Implicit]);
-type SiteAnimation = (u64, &'static [KeyframeAnimation]);
+type SiteAnimation = (u64, &'static [AnimDirective<KeyframeAnimation>]);
 
 /// Dev-only metadata connecting a compiled `Sheet` to its view's hot `<style>`
 /// patch table.
@@ -454,34 +444,85 @@ impl Composed {
     }
 }
 
+trait ContainerQuerySpec {
+    fn container_name(&self) -> Option<&str>;
+    fn axis(&self) -> ResponsiveAxis;
+    fn interval_bounds(&self) -> impl Iterator<Item = (f32, f32)> + '_;
+    fn holds_at_extent(&self, extent: f32) -> bool;
+}
+
+impl ContainerQuerySpec for SheetQuery {
+    fn container_name(&self) -> Option<&str> {
+        self.name
+    }
+
+    fn axis(&self) -> ResponsiveAxis {
+        self.axis
+    }
+
+    fn interval_bounds(&self) -> impl Iterator<Item = (f32, f32)> + '_ {
+        self.intervals.iter().copied()
+    }
+
+    fn holds_at_extent(&self, extent: f32) -> bool {
+        self.holds_at(extent)
+    }
+}
+
+impl ContainerQuerySpec for HotSheetQuery {
+    fn container_name(&self) -> Option<&str> {
+        self.name.as_deref()
+    }
+
+    fn axis(&self) -> ResponsiveAxis {
+        match self.axis {
+            HotSheetAxis::Inline => ResponsiveAxis::Inline,
+            HotSheetAxis::Block => ResponsiveAxis::Block,
+            HotSheetAxis::Width => ResponsiveAxis::Width,
+            HotSheetAxis::Height => ResponsiveAxis::Height,
+        }
+    }
+
+    fn interval_bounds(&self) -> impl Iterator<Item = (f32, f32)> + '_ {
+        self.intervals.iter().copied()
+    }
+
+    fn holds_at_extent(&self, extent: f32) -> bool {
+        self.holds_at(extent)
+    }
+}
+
 /// The container `queries` read and the finite bounds they use, ascending
 /// and unique: every bound is a breakpoint, so each query holds across a
 /// whole bucket or nowhere in it. `None` without a query; also `None`, and a
 /// diagnostic naming where the element's classes were given (`at`), when
 /// they ask more than one container or axis or use more than
 /// [`MAX_RESPONSIVE_BREAKPOINTS`] bounds.
-fn plan(
-    queries: &[&SheetQuery],
+fn plan_queries<Q: ContainerQuerySpec>(
+    queries: &[&Q],
     at: &'static Location<'static>,
-) -> Option<(Option<&'static str>, ResponsiveAxis, Vec<f32>)> {
-    let first = queries.first()?;
+) -> Option<(Option<String>, ResponsiveAxis, Vec<f32>)> {
+    let first = *queries.first()?;
     let mut breakpoints: Vec<f32> = queries
         .iter()
-        .flat_map(|query| query.intervals.iter())
-        .flat_map(|&(lo, hi)| [lo, hi])
+        .flat_map(|query| query.interval_bounds())
+        .flat_map(|(lo, hi)| [lo, hi])
         .filter(|bound| bound.is_finite())
         .collect();
     breakpoints.compact_sort_by(f32::total_cmp);
     breakpoints.dedup();
-    let why = if queries
-        .iter()
-        .any(|query| query.name != first.name || query.axis != first.axis)
-    {
+    let why = if queries.iter().any(|query| {
+        query.container_name() != first.container_name() || query.axis() != first.axis()
+    }) {
         "ask more than one container or axis"
     } else if breakpoints.len() > MAX_RESPONSIVE_BREAKPOINTS {
         "use more breakpoints than one responsive rule holds"
     } else {
-        return Some((first.name, first.axis, breakpoints));
+        return Some((
+            first.container_name().map(str::to_owned),
+            first.axis(),
+            breakpoints,
+        ));
     };
     nana_diagnostics::fault!(
         nana_diagnostics::framework::runtime::VIEW_CONTAINER_QUERY_UNSUPPORTED,
@@ -490,6 +531,51 @@ fn plan(
          them apply"
     );
     None
+}
+
+/// Shared `@container` bucket planner used across compiled, layered, and hot
+/// stylesheets.
+fn build_responsive_rule<R, Q>(
+    base: &Arc<LayoutStyle>,
+    authored: &Arc<LayoutStyle>,
+    inline: Option<&InlineLayer>,
+    applying: &[R],
+    query_of: impl Fn(&R) -> Option<&Q>,
+    apply_rule: impl Fn(&R, &mut LayoutStyle),
+    at: &'static Location<'static>,
+) -> Option<ResponsiveRule>
+where
+    Q: ContainerQuerySpec,
+{
+    let queries: Vec<&Q> = applying.iter().filter_map(&query_of).collect();
+    let (name, axis, breakpoints) = plan_queries(&queries, at)?;
+    let variants: Vec<Option<StyleVariant>> = (0..=breakpoints.len())
+        .map(|bucket| {
+            // The bucket's lower bound decides: no query changes inside a bucket.
+            let lower = bucket
+                .checked_sub(1)
+                .map_or(f32::NEG_INFINITY, |below| breakpoints[below]);
+            let mut styled = (**base).clone();
+            for rule in applying {
+                if query_of(rule).is_none_or(|q| q.holds_at_extent(lower)) {
+                    apply_rule(rule, &mut styled);
+                }
+            }
+            if let Some(inline) = inline {
+                inline.apply(&mut styled);
+            }
+            StyleVariant::between(authored, &styled)
+        })
+        .collect();
+    if variants.iter().all(Option::is_none) {
+        return None;
+    }
+    ResponsiveRule::from_buckets(
+        ResponsiveContainer::Nearest { name },
+        axis,
+        breakpoints,
+        variants,
+    )
 }
 
 impl StyleSite {
@@ -614,29 +700,39 @@ impl StyleSite {
         let mut out: Vec<KeyframeAnimation> = Vec::new();
         for &(needs, items) in self.animations {
             if needs & !active == 0 {
-                for &item in items {
-                    if item.name.is_empty() {
-                        for cur in &mut out {
-                            cur.play_state = item.play_state;
+                for item in items {
+                    match item {
+                        AnimDirective::PlayState(play_state) => {
+                            for cur in &mut out {
+                                cur.play_state = *play_state;
+                            }
                         }
-                        continue;
-                    }
-                    if item.name.eq_ignore_ascii_case("none") {
-                        out.clear();
-                        continue;
-                    }
-                    if let Some(existing) = out
-                        .iter_mut()
-                        .find(|cur| cur.name == item.name && cur.property == item.property)
-                    {
-                        *existing = item;
-                    } else {
-                        out.push(item);
+                        AnimDirective::Clear => out.clear(),
+                        AnimDirective::Track(track) => {
+                            if let Some(existing) = out.iter_mut().find(|cur| {
+                                cur.name == track.name && cur.property == track.property
+                            }) {
+                                *existing = *track;
+                            } else {
+                                out.push(*track);
+                            }
+                        }
                     }
                 }
             }
         }
         out
+    }
+
+    fn matching_compiled_rules(&self, active: u64, env: Option<&MediaEnv>) -> Vec<&SiteRule> {
+        self.rules
+            .iter()
+            .enumerate()
+            .filter(|(idx, (needs, _, _))| {
+                needs & !active == 0 && self.rule_media_matches(*idx, env)
+            })
+            .map(|(_, rule)| rule)
+            .collect()
     }
 
     /// Whether any rule of the site is guarded by an `@container` query.
@@ -810,45 +906,16 @@ impl StyleSite {
         env: Option<&MediaEnv>,
         at: &'static Location<'static>,
     ) -> Option<ResponsiveRule> {
-        let applying: Vec<&SiteRule> = self
-            .rules
-            .iter()
-            .enumerate()
-            .filter(|(idx, (needs, _, _))| {
-                needs & !active == 0 && self.rule_media_matches(*idx, env)
-            })
-            .map(|(_, rule)| rule)
-            .collect();
-        let queries: Vec<&SheetQuery> = applying.iter().filter_map(|rule| rule.2).collect();
-        let (name, axis, breakpoints) = plan(&queries, at)?;
+        let applying = self.matching_compiled_rules(active, env);
         let authored = self.compose_in(composed, base, active, env);
-        let variants: Vec<Option<StyleVariant>> = (0..=breakpoints.len())
-            .map(|bucket| {
-                // The bucket's lower bound decides: no query changes inside
-                // a bucket.
-                let lower = bucket
-                    .checked_sub(1)
-                    .map_or(f32::NEG_INFINITY, |below| breakpoints[below]);
-                let styled = apply(
-                    base,
-                    applying
-                        .iter()
-                        .filter(|(_, _, query)| query.is_none_or(|query| query.holds_at(lower)))
-                        .map(|(_, patch, _)| *patch),
-                );
-                StyleVariant::between(&authored, &styled)
-            })
-            .collect();
-        if variants.iter().all(Option::is_none) {
-            return None;
-        }
-        ResponsiveRule::from_buckets(
-            ResponsiveContainer::Nearest {
-                name: name.map(str::to_owned),
-            },
-            axis,
-            breakpoints,
-            variants,
+        build_responsive_rule(
+            base,
+            &authored,
+            None,
+            &applying,
+            |(_, _, query)| *query,
+            |(_, patch, _), layout| patch.apply(layout),
+            at,
         )
     }
 
@@ -991,44 +1058,16 @@ impl StyleSite {
         if !self.has_queries() {
             return None;
         }
-        let applying: Vec<&SiteRule> = self
-            .rules
-            .iter()
-            .enumerate()
-            .filter(|(idx, (needs, _, _))| {
-                needs & !active == 0 && self.rule_media_matches(*idx, env)
-            })
-            .map(|(_, rule)| rule)
-            .collect();
-        let queries: Vec<&SheetQuery> = applying.iter().filter_map(|rule| rule.2).collect();
-        let (name, axis, breakpoints) = plan(&queries, at)?;
+        let applying = self.matching_compiled_rules(active, env);
         let authored = self.compose_layered(base, active, Some(inline), env);
-        let variants: Vec<Option<StyleVariant>> = (0..=breakpoints.len())
-            .map(|bucket| {
-                let lower = bucket
-                    .checked_sub(1)
-                    .map_or(f32::NEG_INFINITY, |below| breakpoints[below]);
-                let mut styled = apply(
-                    base,
-                    applying
-                        .iter()
-                        .filter(|(_, _, query)| query.is_none_or(|query| query.holds_at(lower)))
-                        .map(|(_, patch, _)| *patch),
-                );
-                inline.apply(&mut styled);
-                StyleVariant::between(&authored, &styled)
-            })
-            .collect();
-        if variants.iter().all(Option::is_none) {
-            return None;
-        }
-        ResponsiveRule::from_buckets(
-            ResponsiveContainer::Nearest {
-                name: name.map(str::to_owned),
-            },
-            axis,
-            breakpoints,
-            variants,
+        build_responsive_rule(
+            base,
+            &authored,
+            Some(inline),
+            &applying,
+            |(_, _, query)| *query,
+            |(_, patch, _), layout| patch.apply(layout),
+            at,
         )
         .map(Arc::new)
     }
@@ -1045,8 +1084,11 @@ impl StyleSite {
             return self.compose_layered(base, active, inline, env);
         };
         let mut layout = (**base).clone();
-        for rule in &sheet.rules {
-            if rule.query.is_none() && Self::hot_rule_matches(meta, active, rule) {
+        for (idx, rule) in sheet.rules.iter().enumerate() {
+            if rule.query.is_none()
+                && Self::hot_rule_matches(meta, active, rule)
+                && self.rule_media_matches(idx, env)
+            {
                 rule.patch.apply(&mut layout);
             }
         }
@@ -1062,80 +1104,30 @@ impl StyleSite {
         active: u64,
         sheet: &HotStyleSheet,
         inline: Option<&InlineLayer>,
+        env: Option<&MediaEnv>,
         at: &'static Location<'static>,
     ) -> Option<Arc<ResponsiveRule>> {
-        let meta = self.hot?;
+        let Some(meta) = self.hot else {
+            return self.responsive_layered(base, active, inline, env, at);
+        };
         let applying: Vec<&HotStyleRule> = sheet
             .rules
             .iter()
-            .filter(|rule| Self::hot_rule_matches(meta, active, rule))
-            .collect();
-        let queries: Vec<&HotSheetQuery> = applying
-            .iter()
-            .filter_map(|rule| rule.query.as_ref())
-            .collect();
-        let first = queries.first()?;
-        let mut breakpoints: Vec<f32> = queries
-            .iter()
-            .flat_map(|q| q.intervals.iter())
-            .flat_map(|&(lo, hi)| [lo, hi])
-            .filter(|bound| bound.is_finite())
-            .collect();
-        breakpoints.compact_sort_by(f32::total_cmp);
-        breakpoints.dedup();
-        let why = if queries
-            .iter()
-            .any(|q| q.name != first.name || q.axis != first.axis)
-        {
-            Some("ask more than one container or axis")
-        } else if breakpoints.len() > MAX_RESPONSIVE_BREAKPOINTS {
-            Some("use more breakpoints than one responsive rule holds")
-        } else {
-            None
-        };
-        if let Some(why) = why {
-            nana_diagnostics::fault!(
-                nana_diagnostics::framework::runtime::VIEW_CONTAINER_QUERY_UNSUPPORTED,
-                breakpoints = breakpoints.len() as u64;
-                "the @container rules of the element whose classes are given at {at} {why}: none of \
-                 them apply"
-            );
-            return None;
-        }
-        let authored = self.compose_hot(base, active, sheet, inline, None);
-        let variants: Vec<Option<StyleVariant>> = (0..=breakpoints.len())
-            .map(|bucket| {
-                let lower = bucket
-                    .checked_sub(1)
-                    .map_or(f32::NEG_INFINITY, |below| breakpoints[below]);
-                let mut styled = (**base).clone();
-                for rule in &applying {
-                    if rule.query.as_ref().is_none_or(|q| q.holds_at(lower)) {
-                        rule.patch.apply(&mut styled);
-                    }
-                }
-                if let Some(inline) = inline {
-                    inline.apply(&mut styled);
-                }
-                StyleVariant::between(&authored, &styled)
+            .enumerate()
+            .filter(|(idx, rule)| {
+                Self::hot_rule_matches(meta, active, rule) && self.rule_media_matches(*idx, env)
             })
+            .map(|(_, rule)| rule)
             .collect();
-        if variants.iter().all(Option::is_none) {
-            return None;
-        }
-        let axis = match first.axis {
-            HotSheetAxis::Inline => ResponsiveAxis::Inline,
-            HotSheetAxis::Block => ResponsiveAxis::Block,
-            HotSheetAxis::Width => ResponsiveAxis::Width,
-            HotSheetAxis::Height => ResponsiveAxis::Height,
-        };
-        ResponsiveRule::from_buckets(
-            ResponsiveContainer::Nearest {
-                name: first.name.clone(),
-            },
-            axis,
-            breakpoints,
-            variants,
+        let authored = self.compose_hot(base, active, sheet, inline, env);
+        build_responsive_rule(
+            base,
+            &authored,
+            inline,
+            &applying,
+            |rule| rule.query.as_ref(),
+            |rule, layout| rule.patch.apply(layout),
+            at,
         )
         .map(Arc::new)
     }
@@ -1183,7 +1175,7 @@ pub struct SheetTransition {
 pub struct SheetAnimation {
     pub classes: &'static [u16],
     pub pseudo: u8,
-    pub animations: &'static [KeyframeAnimation],
+    pub animations: &'static [AnimDirective<KeyframeAnimation>],
 }
 
 impl Sheet {
@@ -1869,7 +1861,14 @@ fn apply_site<C: StyledComponent + ComponentView>(
         let env = media_signal.map(|sig| sig.get());
         let layout = if let Some(hot_sheet) = hot_styles.and_then(|sig| sig.get()) {
             if let Some(pending) = &pending {
-                let rule = site.responsive_hot(&base, active, &hot_sheet, inline.as_deref(), at);
+                let rule = site.responsive_hot(
+                    &base,
+                    active,
+                    &hot_sheet,
+                    inline.as_deref(),
+                    env.as_ref(),
+                    at,
+                );
                 *pending.lock().unwrap_or_else(PoisonError::into_inner) = Some(rule);
             }
             site.compose_hot(&base, active, &hot_sheet, inline.as_deref(), env.as_ref())
@@ -3464,5 +3463,128 @@ mod site_tests {
             ..FontFaceRule::default()
         };
         let _op = StyleOp::Hidden(true);
+    }
+
+    #[test]
+    fn anim_directives_control_tracks_without_sentinel_names() {
+        use nana_ui_core::{
+            AnimatableProperty, AnimationDirection, AnimationFillMode, AnimationIteration,
+            AnimationPlayState, Easing, MotionCurve,
+        };
+
+        static STOPS: [super::super::transition::CompiledKeyframe; 2] = [
+            super::super::transition::CompiledKeyframe {
+                offset: 0.0,
+                value: super::super::transition::CompiledMotionValue::Scalar(0.0),
+                easing: None,
+            },
+            super::super::transition::CompiledKeyframe {
+                offset: 1.0,
+                value: super::super::transition::CompiledMotionValue::Scalar(1.0),
+                easing: None,
+            },
+        ];
+        static ITEMS_PLAY: [AnimDirective<KeyframeAnimation>; 1] =
+            [AnimDirective::Track(KeyframeAnimation {
+                name: "fade",
+                property: AnimatableProperty::Opacity,
+                keyframes: &STOPS,
+                duration_ms: 200.0,
+                delay_ms: 0.0,
+                curve: MotionCurve::Easing(Easing::Linear),
+                iterations: AnimationIteration::ONCE,
+                direction: AnimationDirection::Normal,
+                fill_mode: AnimationFillMode::None,
+                play_state: AnimationPlayState::Running,
+            })];
+        static ITEMS_PAUSE: [AnimDirective<KeyframeAnimation>; 1] =
+            [AnimDirective::PlayState(AnimationPlayState::Paused)];
+        static ITEMS_CLEAR: [AnimDirective<KeyframeAnimation>; 1] = [AnimDirective::Clear];
+        static SITE: StyleSite = StyleSite::with_hot(
+            &[],
+            &[],
+            &[],
+            &[(0, &ITEMS_PLAY), (1, &ITEMS_PAUSE), (2, &ITEMS_CLEAR)],
+            0,
+            None,
+        );
+
+        let playing = SITE.animations_for(0);
+        assert_eq!(playing.len(), 1);
+        assert_eq!(playing[0].play_state, AnimationPlayState::Running);
+
+        let paused = SITE.animations_for(1);
+        assert_eq!(paused.len(), 1);
+        assert_eq!(paused[0].play_state, AnimationPlayState::Paused);
+
+        let cleared = SITE.animations_for(2);
+        assert!(cleared.is_empty());
+    }
+
+    #[test]
+    fn hot_responsive_planner_honors_media_masks() {
+        use super::super::hot::{__hot_register, apply_hot_styles};
+        use nana_ui_core::HotStylePatch;
+
+        static DARK_MQ: SheetMediaQuery = SheetMediaQuery::new(|| nana_ui_core::MediaQueryList {
+            queries: vec![nana_ui_core::MediaQuery::from_condition(
+                nana_ui_core::MediaCondition::feature(
+                    nana_ui_core::MediaFeature::PrefersColorScheme(
+                        nana_ui_core::MediaColorScheme::Dark,
+                    ),
+                ),
+            )],
+        });
+        static CONTAINER_Q: SheetQuery =
+            SheetQuery::new(None, ResponsiveAxis::Width, &[(f32::NEG_INFINITY, 300.0)]);
+        static EMPTY_PATCH: StylePatch = StylePatch::new(|_| {});
+        static RULES: [SheetRule; 1] = [SheetRule {
+            classes: &[0],
+            pseudo: 0,
+            patch: &EMPTY_PATCH,
+            query: Some(&CONTAINER_Q),
+        }];
+        static RULE_MEDIA: [(usize, &'static SheetMediaQuery); 1] = [(0, &DARK_MQ)];
+        static SHEET: Sheet = Sheet::with_hot(&RULES, &[], &[], "HotResponsiveMediaUnit", &["box"])
+            .with_media(&RULE_MEDIA);
+
+        __hot_register("HotResponsiveMediaUnit", 0x55aa);
+        let site = SHEET.resolve(&[0], &[]).0;
+
+        let hot_sheet = HotStyleSheet {
+            rules: vec![HotStyleRule {
+                classes: vec!["box".into()],
+                pseudo: 0,
+                patch: HotStylePatch::from_ops(vec![nana_ui_core::StyleOp::Height(Some(
+                    LengthSpec::Px(64.0),
+                ))]),
+                query: Some(HotSheetQuery {
+                    name: None,
+                    axis: HotSheetAxis::Width,
+                    intervals: vec![(f32::NEG_INFINITY, 300.0)],
+                }),
+            }],
+        };
+
+        let _ = apply_hot_styles("HotResponsiveMediaUnit", 0x55aa, hot_sheet.clone());
+        let base = Arc::new(LayoutStyle::default());
+        let light_env = MediaEnv {
+            color_scheme: nana_ui_core::MediaColorScheme::Light,
+            ..MediaEnv::default()
+        };
+        let dark_env = MediaEnv {
+            color_scheme: nana_ui_core::MediaColorScheme::Dark,
+            ..MediaEnv::default()
+        };
+        assert!(
+            site.responsive_hot(&base, 0, &hot_sheet, None, Some(&light_env), here())
+                .is_none(),
+            "@media dark rule should not produce a responsive bucket in light mode"
+        );
+        let rule = site
+            .responsive_hot(&base, 0, &hot_sheet, None, Some(&dark_env), here())
+            .expect("@media dark rule should produce a responsive bucket in dark mode");
+        assert_eq!(rule.bucket_for(200.0), 0);
+        assert!(rule.variant(0).is_some());
     }
 }

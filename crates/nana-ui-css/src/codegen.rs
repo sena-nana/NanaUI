@@ -16,28 +16,30 @@ use nana_ui_core::dynamic_layout::{
 };
 use nana_ui_core::shared::{Shared, SharedDefault};
 use nana_ui_core::{
-    AlignSpec, AnchorSpec, BackdropFilter, BackfaceVisibility, BackgroundImage, BackgroundImageFit,
-    BackgroundPosition, BackgroundRepeat, BorderImageSlice, BorderImageSpec, BorderStyle,
-    BorderWidth, BoxShadowSpec, BoxSizing, CalcBinOp, CalcExpr, CalcExprRef, ClipCircle,
-    ClipEllipse, ClipInset, ClipPath, ClipPoint, ClipShapeRadius, ColorFilter, ContainerType,
-    ControlPadding, ControlSize, CssGradient, CursorSpec, CustomCursorSpec, CustomCursorVariant,
-    CustomCursorVector, DirSpec, DisplaySpec, DominantBaselineSpec, ElevationRole,
-    FilterDropShadow, FlexDirection, FlexWrap, FontFaceRule, FontFaceSource, FontFeatureSetting,
-    FontKerningSpec, FontStyleSpec, FontVariationSetting, GradientStop, GridAutoFlow, GridLine,
-    GridRepeatAuto, GridTemplateAreas, GridTrack, GridTrackListUnsupported, HitTestBehavior,
-    HyphensSpec, IconPathCommand, IconShape, ImageSampling, JustifySpec, LengthSpec, LineBreakSpec,
-    LineHeightSpec, LineRole, LinearGradient, MaskImage, MaterialRef, MaterialTexture,
-    MediaColorScheme, MediaComparison, MediaCondition, MediaContrast, MediaFeature, MediaHover,
-    MediaOrientation, MediaPointer, MediaQuery, MediaQueryList, MediaReducedMotion, MediaType,
-    MixBlendMode, OutlineStyle, OverflowSpec, OverflowWrapSpec, PaintColor, PaintMat4,
-    PaintTransform, PointerEventsSpec, PopoverAlignment, PopoverPlacement, PositionSpec,
-    RadialGradient, RadiusTier, ScrollEdgeFade, ScrollbarSkin, SemanticColorMix, SemanticColorRole,
-    SpacingStep, StyleOp, SystemCursor, TextAlignSpec, TextAutospaceSpec, TextDecorationLine,
-    TextEmphasisColor, TextEmphasisPosition, TextEmphasisShape, TextEmphasisStyle, TextJustifySpec,
-    TextOrientationSpec, TextShadowSpec, TextSpacingTrimSpec, TextStrokeSpec, TextWeight,
-    TextWrapStyleSpec, ThemeColorPairRef, ThemeExpr, ThemeToken, TransformBox, TransformOrigin,
-    TypeRole, UserSelectSpec, VerticalAlignSpec, ViewportAxis, VisibilitySpec, WhiteSpaceSpec,
-    WindowResizeEdge, WordBreakSpec, WritingModeSpec,
+    AlignSpec, AnchorSpec, AnimatableProperty, AnimationDirection, AnimationFillMode,
+    AnimationIteration, AnimationPlayState, BackdropFilter, BackfaceVisibility, BackgroundImage,
+    BackgroundImageFit, BackgroundPosition, BackgroundRepeat, BorderImageSlice, BorderImageSpec,
+    BorderStyle, BorderWidth, BoxShadowSpec, BoxSizing, CalcBinOp, CalcExpr, CalcExprRef,
+    ClipCircle, ClipEllipse, ClipInset, ClipPath, ClipPoint, ClipShapeRadius, ColorFilter,
+    ContainerType, ControlPadding, ControlSize, CssGradient, CursorSpec, CustomCursorSpec,
+    CustomCursorVariant, CustomCursorVector, DecayParams, DirSpec, DisplaySpec,
+    DominantBaselineSpec, Easing, ElevationRole, FilterDropShadow, FlexDirection, FlexWrap,
+    FontFaceRule, FontFaceSource, FontFeatureSetting, FontKerningSpec, FontStyleSpec,
+    FontVariationSetting, GradientStop, GridAutoFlow, GridLine, GridRepeatAuto, GridTemplateAreas,
+    GridTrack, GridTrackListUnsupported, HitTestBehavior, HyphensSpec, IconPathCommand, IconShape,
+    ImageSampling, JustifySpec, LengthSpec, LineBreakSpec, LineHeightSpec, LineRole,
+    LinearGradient, MaskImage, MaterialRef, MaterialTexture, MediaColorScheme, MediaComparison,
+    MediaCondition, MediaContrast, MediaFeature, MediaHover, MediaOrientation, MediaPointer,
+    MediaQuery, MediaQueryList, MediaReducedMotion, MediaType, MixBlendMode, MotionCurve,
+    OutlineStyle, OverflowSpec, OverflowWrapSpec, PaintColor, PaintMat4, PaintTransform,
+    PointerEventsSpec, PopoverAlignment, PopoverPlacement, PositionSpec, RadialGradient,
+    RadiusTier, ScrollEdgeFade, ScrollbarSkin, SemanticColorMix, SemanticColorRole, SpacingStep,
+    SpringParams, StepJump, StyleOp, SystemCursor, TextAlignSpec, TextAutospaceSpec,
+    TextDecorationLine, TextEmphasisColor, TextEmphasisPosition, TextEmphasisShape,
+    TextEmphasisStyle, TextJustifySpec, TextOrientationSpec, TextShadowSpec, TextSpacingTrimSpec,
+    TextStrokeSpec, TextWeight, TextWrapStyleSpec, ThemeColorPairRef, ThemeExpr, ThemeToken,
+    TransformBox, TransformOrigin, TypeRole, UserSelectSpec, VerticalAlignSpec, ViewportAxis,
+    VisibilitySpec, WhiteSpaceSpec, WindowResizeEdge, WordBreakSpec, WritingModeSpec,
 };
 
 /// Emit a single [`StyleOp`] as a Rust statement invoking
@@ -114,6 +116,123 @@ pub fn emit_font_face_rule_rust(rule: &FontFaceRule, core_root: &str) -> String 
     let mut out = String::new();
     rule.emit_rust(core_root, &mut out);
     out
+}
+
+/// Emit a Rust expression for a [`PaintTransform`] referencing types under `patch_root`.
+pub fn emit_paint_transform_rust(transform: &PaintTransform, patch_root: &str) -> String {
+    let mut out = String::new();
+    transform.emit_rust(patch_root, &mut out);
+    out
+}
+
+/// Emit a Rust expression for a [`LengthSpec`] referencing types under `patch_root`.
+pub fn emit_length_spec_rust(spec: &LengthSpec, patch_root: &str) -> String {
+    let mut out = String::new();
+    spec.emit_rust(patch_root, &mut out);
+    out
+}
+
+/// Emit a Rust expression for an [`Easing`] referencing types under `root`.
+pub fn emit_easing_rust(easing: Easing, root: &str) -> String {
+    let mut out = String::new();
+    easing.emit_rust(root, &mut out);
+    out
+}
+
+/// Emit a Rust expression for an [`AnimatableProperty`] referencing types under `root`.
+pub fn emit_animatable_property_rust(property: AnimatableProperty, root: &str) -> String {
+    let mut out = String::new();
+    property.emit_rust(root, &mut out);
+    out
+}
+
+/// Emit a Rust expression for a [`MotionCurve`] referencing types under `root`.
+pub fn emit_motion_curve_rust(curve: MotionCurve, root: &str) -> String {
+    let mut out = String::new();
+    curve.emit_rust(root, &mut out);
+    out
+}
+
+/// Emit a Rust expression for an [`AnimationIteration`] referencing types under `root`.
+pub fn emit_animation_iteration_rust(iterations: AnimationIteration, root: &str) -> String {
+    let mut out = String::new();
+    iterations.emit_rust(root, &mut out);
+    out
+}
+
+/// Emit a Rust expression for an [`AnimationDirection`] referencing types under `root`.
+pub fn emit_animation_direction_rust(direction: AnimationDirection, root: &str) -> String {
+    let mut out = String::new();
+    direction.emit_rust(root, &mut out);
+    out
+}
+
+/// Emit a Rust expression for an [`AnimationFillMode`] referencing types under `root`.
+pub fn emit_animation_fill_mode_rust(fill_mode: AnimationFillMode, root: &str) -> String {
+    let mut out = String::new();
+    fill_mode.emit_rust(root, &mut out);
+    out
+}
+
+/// Emit a Rust expression for an [`AnimationPlayState`] referencing types under `root`.
+pub fn emit_animation_play_state_rust(play_state: AnimationPlayState, root: &str) -> String {
+    let mut out = String::new();
+    play_state.emit_rust(root, &mut out);
+    out
+}
+
+fn emit_scrollbar_opt<T: EmitRust>(
+    field: &str,
+    value: Option<T>,
+    patch_root: &str,
+    out: &mut String,
+) {
+    if let Some(v) = value {
+        out.push_str(" __nana_sb.");
+        out.push_str(field);
+        out.push_str(" = ::core::option::Option::Some(");
+        v.emit_rust(patch_root, out);
+        out.push_str(");");
+    }
+}
+
+/// Emit Rust statements merging non-`None` fields of `skin` onto
+/// `__nana_layout.paint.scrollbar` (for cascading `::-webkit-scrollbar*` rules).
+pub fn emit_scrollbar_merge_rust(skin: &ScrollbarSkin, patch_root: &str, out: &mut String) {
+    out.push_str("{ let mut __nana_sb = __nana_layout.paint.scrollbar.unwrap_or_default();");
+    emit_scrollbar_opt("thickness", skin.thickness, patch_root, out);
+    emit_scrollbar_opt("thumb_thickness", skin.thumb_thickness, patch_root, out);
+    emit_scrollbar_opt(
+        "thumb_active_thickness",
+        skin.thumb_active_thickness,
+        patch_root,
+        out,
+    );
+    emit_scrollbar_opt("track_color", skin.track_color, patch_root, out);
+    emit_scrollbar_opt("track_hot_color", skin.track_hot_color, patch_root, out);
+    emit_scrollbar_opt("thumb_color", skin.thumb_color, patch_root, out);
+    emit_scrollbar_opt("thumb_hot_color", skin.thumb_hot_color, patch_root, out);
+    emit_scrollbar_opt(
+        "track_border_color",
+        skin.track_border_color,
+        patch_root,
+        out,
+    );
+    emit_scrollbar_opt(
+        "thumb_border_color",
+        skin.thumb_border_color,
+        patch_root,
+        out,
+    );
+    if skin.over_media {
+        out.push_str(" __nana_sb.over_media = true;");
+    }
+    emit_scrollbar_opt("room", skin.room, patch_root, out);
+    out.push(' ');
+    out.push_str(patch_root);
+    out.push_str(
+        "::set::paint::scrollbar(__nana_layout, ::core::option::Option::Some(__nana_sb)); }",
+    );
 }
 
 fn emit_setter<T: EmitRust>(op: &StyleOp, value: &T, root: &str, out: &mut String) {
@@ -363,6 +482,14 @@ emit_unit_enum!(MediaContrast, "MediaContrast", { NoPreference, More, Less, Cust
 emit_unit_enum!(MediaHover, "MediaHover", { None, Hover });
 emit_unit_enum!(MediaPointer, "MediaPointer", { None, Coarse, Fine });
 emit_unit_enum!(FontStyleSpec, "FontStyleSpec", { Normal, Italic, Oblique });
+emit_unit_enum!(StepJump, "StepJump", { Start, End, None, Both });
+emit_unit_enum!(AnimationDirection, "AnimationDirection", {
+    Normal, Reverse, Alternate, AlternateReverse
+});
+emit_unit_enum!(AnimationFillMode, "AnimationFillMode", {
+    None, Forwards, Backwards, Both
+});
+emit_unit_enum!(AnimationPlayState, "AnimationPlayState", { Running, Paused });
 
 // ---- Compound types ----
 
@@ -1759,6 +1886,95 @@ impl EmitRust for FontFaceRule {
     }
 }
 
+impl EmitRust for Easing {
+    fn emit_rust(&self, root: &str, out: &mut String) {
+        match self {
+            Self::Linear => emit_path(root, "Easing::Linear", out),
+            Self::EaseOutCubic => emit_path(root, "Easing::EaseOutCubic", out),
+            Self::EaseInOutCubic => emit_path(root, "Easing::EaseInOutCubic", out),
+            Self::CubicBezier(pts) => {
+                emit_path(root, "Easing::CubicBezier(", out);
+                pts.emit_rust(root, out);
+                out.push(')');
+            }
+        }
+    }
+}
+
+impl EmitRust for AnimatableProperty {
+    fn emit_rust(&self, root: &str, out: &mut String) {
+        emit_path(root, "AnimatableProperty::", out);
+        out.push_str(self.variant_name());
+        if let Self::FontAxis(tag) = self {
+            out.push('(');
+            tag.emit_rust(root, out);
+            out.push(')');
+        }
+    }
+}
+
+impl EmitRust for SpringParams {
+    fn emit_rust(&self, root: &str, out: &mut String) {
+        emit_path(root, "SpringParams{stiffness: ", out);
+        self.stiffness.emit_rust(root, out);
+        out.push_str(",damping: ");
+        self.damping.emit_rust(root, out);
+        out.push_str(",mass: ");
+        self.mass.emit_rust(root, out);
+        out.push('}');
+    }
+}
+
+impl EmitRust for DecayParams {
+    fn emit_rust(&self, root: &str, out: &mut String) {
+        emit_path(root, "DecayParams{time_constant: ", out);
+        self.time_constant.emit_rust(root, out);
+        out.push('}');
+    }
+}
+
+impl EmitRust for MotionCurve {
+    fn emit_rust(&self, root: &str, out: &mut String) {
+        match self {
+            Self::Easing(easing) => {
+                emit_path(root, "MotionCurve::Easing(", out);
+                easing.emit_rust(root, out);
+                out.push(')');
+            }
+            Self::Steps { count, jump } => {
+                emit_path(root, "MotionCurve::Steps{count: ", out);
+                count.emit_rust(root, out);
+                out.push_str(",jump: ");
+                jump.emit_rust(root, out);
+                out.push('}');
+            }
+            Self::Spring(params) => {
+                emit_path(root, "MotionCurve::Spring(", out);
+                params.emit_rust(root, out);
+                out.push(')');
+            }
+            Self::Decay(params) => {
+                emit_path(root, "MotionCurve::Decay(", out);
+                params.emit_rust(root, out);
+                out.push(')');
+            }
+        }
+    }
+}
+
+impl EmitRust for AnimationIteration {
+    fn emit_rust(&self, root: &str, out: &mut String) {
+        match self {
+            Self::Count(n) => {
+                emit_path(root, "AnimationIteration::Count(", out);
+                n.emit_rust(root, out);
+                out.push(')');
+            }
+            Self::Infinite => emit_path(root, "AnimationIteration::Infinite", out),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1877,5 +2093,65 @@ mod tests {
         assert!(ff_code.starts_with("::nana_ui_core::FontFaceRule{"));
         assert!(!ff_code.contains(":::"));
         assert!(delimiters_balanced(&ff_code));
+    }
+
+    #[test]
+    fn emits_motion_and_scrollbar_merge_rust() {
+        let patch_root = "::nana_ui_runtime::view::__patch";
+        let easing = emit_easing_rust(Easing::CubicBezier([0.2, 0.0, 0.0, 1.0]), patch_root);
+        assert!(easing.starts_with(patch_root));
+        assert!(delimiters_balanced(&easing));
+
+        let prop =
+            emit_animatable_property_rust(AnimatableProperty::FontAxis(*b"wght"), patch_root);
+        assert!(prop.contains("AnimatableProperty::FontAxis"));
+        assert!(delimiters_balanced(&prop));
+
+        let curve = emit_motion_curve_rust(
+            MotionCurve::Steps {
+                count: 4,
+                jump: StepJump::End,
+            },
+            patch_root,
+        );
+        assert!(curve.contains("MotionCurve::Steps"));
+        assert!(delimiters_balanced(&curve));
+
+        let xform = emit_paint_transform_rust(
+            &PaintTransform {
+                a: 1.0,
+                b: 0.0,
+                c: 0.0,
+                d: 1.0,
+                e: 8.0,
+                f: -4.0,
+            },
+            patch_root,
+        );
+        assert!(xform.contains("PaintTransform{"));
+        assert!(delimiters_balanced(&xform));
+
+        let iter = emit_animation_iteration_rust(AnimationIteration::Count(3), patch_root);
+        let dir = emit_animation_direction_rust(AnimationDirection::Alternate, patch_root);
+        let fill = emit_animation_fill_mode_rust(AnimationFillMode::Both, patch_root);
+        let play = emit_animation_play_state_rust(AnimationPlayState::Paused, patch_root);
+        for s in [&iter, &dir, &fill, &play] {
+            assert!(delimiters_balanced(s));
+            assert!(!s.contains(":::"));
+        }
+
+        let mut sb = String::new();
+        let skin = ScrollbarSkin {
+            thickness: Some(8.0),
+            thumb_color: Some([1.0, 0.5, 0.25, 1.0]),
+            over_media: true,
+            ..ScrollbarSkin::default()
+        };
+        emit_scrollbar_merge_rust(&skin, patch_root, &mut sb);
+        assert!(sb.contains("__nana_sb.thickness"));
+        assert!(sb.contains("__nana_sb.thumb_color"));
+        assert!(sb.contains("__nana_sb.over_media = true;"));
+        assert!(sb.contains("::set::paint::scrollbar(__nana_layout"));
+        assert!(delimiters_balanced(&sb));
     }
 }

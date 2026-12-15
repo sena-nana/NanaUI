@@ -53,12 +53,13 @@ pub fn component(
     item: proc_macro::TokenStream,
 ) -> proc_macro::TokenStream {
     syn::parse::<syn::ItemFn>(item)
-        .and_then(|item| component::expand(args.into(), item, &store::runtime_path()))
+        .and_then(|item| {
+            nana_ui_view_codegen::expand_component(args.into(), item, &store::runtime_path())
+        })
         .unwrap_or_else(|error| error.to_compile_error())
         .into()
 }
 
-mod component;
 mod css_tokens;
 mod store;
 

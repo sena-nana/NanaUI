@@ -130,9 +130,9 @@ let bump = move || n.update(|v| *v += 1);
 fn known_views_take_arguments_by_prop_name_events_and_children() {
     let out = compile(&[
         (
-            "Card.vue",
+            "InfoCard.vue",
             r#"<script setup lang="rust">
-defineProps!(title: String, on_close: impl Fn() + Send + Clone + 'static, children: impl IntoView);
+defineProps!(title: String, on_close: impl Fn() + Send + Clone + 'static, #[prop(default = "default".to_owned())] subtitle: String, children: impl IntoView);
 </script>
 <template><Column><Text>{{ title }}</Text>{{ "x" }}</Column></template>"#,
         ),
@@ -142,13 +142,21 @@ defineProps!(title: String, on_close: impl Fn() + Send + Clone + 'static, childr
 let open = signal(true);
 </script>
 <template>
-  <Card @close="open.set(false)" title="设置"><Text>内容</Text></Card>
+  <InfoCard @close="open.set(false)" title="设置"><Text>内容</Text></InfoCard>
 </template>"#,
         ),
     ])
     .unwrap();
     let code = squash(&out.code);
-    assert!(code.contains(&squash("pub fn card(")), "{code}");
+    assert!(code.contains(&squash("pub fn info_card(")), "{code}");
+    assert!(
+        code.contains(&squash("pub use super :: __InfoCardProps as Props")),
+        "{code}"
+    );
+    assert!(
+        code.contains(&squash("info_card :: Props :: __new()")),
+        "{code}"
+    );
     assert!(code.contains(&squash("on_close:")), "{code}");
     assert!(code.contains(&squash("children:")), "{code}");
     assert!(
@@ -165,8 +173,8 @@ let open = signal(true);
 #[test]
 fn mistakes_are_reported_with_their_position() {
     let missing = compile(&[
-        ("Card.vue", "<script setup lang=\"rust\">defineProps!(title: String);</script><template><Text>x</Text></template>"),
-        ("Page.vue", "<template>\n  <Card />\n</template>"),
+        ("InfoCard.vue", "<script setup lang=\"rust\">defineProps!(title: String);</script><template><Text>x</Text></template>"),
+        ("Page.vue", "<template>\n  <InfoCard />\n</template>"),
     ])
     .err().expect("an error");
     assert_eq!((missing.file.as_str(), missing.line), ("Page.vue", 2));
@@ -229,7 +237,7 @@ let items: Signal<Vec<u32>> = signal(Vec::new());
 #[test]
 fn named_slots_fill_view_arguments() {
     let card = (
-        "Card.vue",
+        "InfoCard.vue",
         r#"<script setup lang="rust">
 defineProps!(header: impl IntoView, children: impl IntoView);
 </script>
@@ -239,7 +247,7 @@ defineProps!(header: impl IntoView, children: impl IntoView);
         card,
         (
             "Page.vue",
-            "<template><Card><template #header><Text>标题</Text></template><template #default><Text>内容</Text></template></Card></template>",
+            "<template><InfoCard><template #header><Text>标题</Text></template><template #default><Text>内容</Text></template></InfoCard></template>",
         ),
     ])
     .unwrap();
@@ -248,13 +256,16 @@ defineProps!(header: impl IntoView, children: impl IntoView);
         code.contains(&squash("column().children((header, children))")),
         "{code}"
     );
-    assert!(code.contains("card("), "{code}");
+    assert!(
+        code.contains(&squash("info_card::Props::__new()")),
+        "{code}"
+    );
 
     let unnamed = compile(&[
         card,
         (
             "Page.vue",
-            "<template>\n<Card><template><Text>x</Text></template></Card>\n</template>",
+            "<template>\n<InfoCard><template><Text>x</Text></template></InfoCard>\n</template>",
         ),
     ])
     .err()
@@ -914,7 +925,7 @@ fn a_tag_naming_a_built_in_never_reaches_a_view_of_that_name() {
 fn locale_scopes_an_element_and_is_refused_on_a_block() {
     let out = compile(&[
         (
-            "Panel.vue",
+            "LocalePane.vue",
             r#"<script setup lang="rust">
 defineProps!(locale: &'static str);
 </script>
@@ -931,7 +942,7 @@ let hebrew = Locale::parse("he");
   <Column locale="ar">
     <Row :locale="chosen" />
     <Text :locale="if rtl.get() { hebrew.clone() } else { None }">x</Text>
-    <Panel locale="zh-CN" />
+    <LocalePane locale="zh-CN" />
     <Button @activate="{ chosen.set(None); rtl.set(true) }">切换</Button>
   </Column>
 </template>"#,
@@ -944,7 +955,7 @@ let hebrew = Locale::parse("he");
     has(".locale(chosen)");
     has(".locale(locale)");
     has("[rtl.dep()]");
-    has(r#"panel(::core::convert::Into::into("zh-CN"))"#);
+    has(r#"locale_pane::Props::__new().locale(::core::convert::Into::into("zh-CN")).__build()"#);
 
     for (template, token) in [
         ("<Column locale=\"a r\" />", "language tag"),

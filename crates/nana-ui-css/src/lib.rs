@@ -27,8 +27,11 @@ pub use cascade::{
     parse_stylesheet_with_base,
 };
 pub use codegen::{
-    emit_color_filter_rust, emit_font_face_rule_rust, emit_media_query_list_rust,
-    emit_paint_color_rust, emit_style_op_rust, emit_style_ops_rust,
+    emit_animatable_property_rust, emit_animation_direction_rust, emit_animation_fill_mode_rust,
+    emit_animation_iteration_rust, emit_animation_play_state_rust, emit_color_filter_rust,
+    emit_easing_rust, emit_font_face_rule_rust, emit_length_spec_rust, emit_media_query_list_rust,
+    emit_motion_curve_rust, emit_paint_color_rust, emit_paint_transform_rust,
+    emit_scrollbar_merge_rust, emit_style_op_rust, emit_style_ops_rust,
 };
 pub use lower::{
     ContainerAxis, ContainerInterval, ContainerPlan, ContainerPlanUnsupported, ContainerQuery,

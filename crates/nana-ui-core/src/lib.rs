@@ -218,8 +218,9 @@ pub use style_model::{
 #[cfg(any(test, feature = "test-support"))]
 pub use style_patch::sample_style_ops;
 pub use style_patch::{
-    HotSheetAxis, HotSheetQuery, HotStylePatch, HotStyleRule, HotStyleSheet, STYLE_OP_COUNT,
-    StyleOp, StylePatch,
+    AnimDirective, HotSheetAxis, HotSheetQuery, HotStylePatch, HotStyleRule, HotStyleSheet,
+    MAX_CONDITIONAL_CLASSES, PSEUDO_ACTIVE, PSEUDO_BIT_SHIFT, PSEUDO_FOCUS, PSEUDO_FOCUS_VISIBLE,
+    PSEUDO_HOVER, PSEUDO_SELECTED, STYLE_OP_COUNT, StyleOp, StylePatch,
 };
 pub use tab_drag::{
     TabDragGroup, TabDragLease, TabDragRect, TabDragSurface, TabDropIndicator, TabStripPaint,

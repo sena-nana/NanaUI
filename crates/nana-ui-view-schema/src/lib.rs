@@ -7,10 +7,11 @@
 //! into the tags and attributes it accepts, so a misspelled attribute is a
 //! template error at its line, and a control added here gains both at once.
 //!
-//! [`for_each_control!`] calls back a macro with the table:
+//! [`for_each_control!`] calls back a macro with the table (`for_each_core_control!`
+//! and `for_each_extended_control!` expose the two subsets separately):
 //!
 //! ```text
-//! Tag => element_function(argument: kind, …) for RustType {
+//! Tag => element_function(argument: kind, …) [children, extended] for RustType {
 //!     field: FieldType = write,
 //!     …
 //! }
@@ -50,11 +51,28 @@
 //! `expr` (any Rust expression, such as an icon). A `text` argument is also
 //! the field of the same name.
 
-/// Call `$callback!` with the control table; see the crate docs.
+#[doc(hidden)]
 #[macro_export]
-macro_rules! for_each_control {
+macro_rules! __dispatch_core {
+    (only, $callback:path, $($core:tt)*) => {
+        $callback! { $($core)* }
+    };
+    (extended, $callback:path, $($core:tt)*) => {
+        $crate::for_each_extended_control! { @finish $callback, $($core)* }
+    };
+}
+
+/// Call `$callback!` with the core built-in control table (exported at `view::*`).
+#[macro_export]
+macro_rules! for_each_core_control {
     ($callback:path) => {
-        $callback! {
+        $crate::for_each_core_control! { @mode only, $callback }
+    };
+    (@append $callback:path,) => {
+        $crate::for_each_core_control! { @mode extended, $callback }
+    };
+    (@mode $mode:ident, $callback:path) => {
+        $crate::__dispatch_core! { $mode, $callback,
             Text => text(value: text) for Text {
                 content: InlineContent = inline,
                 value: String = set,
@@ -308,5 +326,190 @@ macro_rules! for_each_control {
             }
             on { on_activate: Activate };
         }
+    };
+}
+
+/// Call `$callback!` with the extended `StyledComponent` controls (exported
+/// under `view::fields::__el`).
+#[macro_export]
+macro_rules! for_each_extended_control {
+    ($callback:path) => {
+        $crate::for_each_extended_control! { @finish $callback, }
+    };
+    (@finish $callback:path, $($prefix:tt)*) => {
+        $callback! {
+            $($prefix)*
+            Card => card() [children, extended] for Card {
+                title: Option<Arc<str>> = set,
+                accessible_name: Option<Arc<str>> = set,
+                accessible_role: Option<AccessibilityRole> = set,
+                kind: CardKind = set,
+                loading: bool = set,
+            };
+            ScrollView => scroll_view() [children, extended] for ScrollView {
+                axes: ScrollAxes = set,
+                label: Option<Arc<str>> = set,
+                scrollbars: Option<ScrollbarVisibility> = set,
+                follow_end: bool = set,
+                wheel_cross_axis: bool = set,
+            }
+            with { on_scroll: ScrollChanged };
+            ValidationMessage => validation_message(message: text) [extended] for ValidationMessage {
+                message: Arc<str> = set,
+                intent: ValidationIntent = set,
+                compact: bool = set,
+            };
+            Skeleton => skeleton(width: expr, height: f32) [extended] for Skeleton {};
+            Tooltip => tooltip(label: text) [extended] for Tooltip {
+                label: Arc<str> = set,
+                config: TooltipConfig = set,
+            };
+            Panel => panel(label: text) [children, extended] for Panel {
+                label: Arc<str> = set,
+                kind: CardKind = set,
+                edge: PanelEdge = set,
+                resize_bounds: Option<(f32, f32)> = set,
+                close_on_escape: bool = set,
+                focus_on_open: bool = set,
+            }
+            with { on_resize: PanelResized };
+            List => list() [children, extended] for List {
+                label: Option<Arc<str>> = set,
+                multiselectable: bool = set,
+            }
+            with { on_select: ListSelectionRequested };
+            Toolbar => toolbar() [children, extended] for Toolbar {
+                label: Option<Arc<str>> = set,
+                chrome: bool = set,
+            };
+            ToolGroup => tool_group() [children, extended] for ToolGroup {
+                label: Option<Arc<str>> = set,
+                orientation: SelectionOrientation = set,
+                mode: ToolGroupMode = set,
+            };
+            InteractiveCard => interactive_card() [children, extended] for InteractiveCard {
+                selected: bool = set,
+                disabled: bool = set,
+            }
+            on { on_activate: Activate };
+            SettingsCard => settings_card(title: text) [children, extended] for SettingsCard {
+                title: Arc<str> = set,
+                hint_placement: Option<HintPlacement> = set,
+                raised: bool = set,
+            };
+            SettingsGroup => settings_group() [children, extended] for SettingsGroup {
+                hint_placement: Option<HintPlacement> = set,
+            };
+            FormField => form_field(label: text) [children, extended] for FormField {
+                label: Arc<str> = set,
+                hint: Option<Arc<str>> = set,
+                error: Option<Arc<str>> = set,
+                size: ControlSize = set,
+            };
+            Breadcrumb => breadcrumb() [extended] for Breadcrumb {
+                items: Vec<BreadcrumbItem> = set,
+            }
+            with { on_select: BreadcrumbEvent };
+            StatusBar => status_bar() [children, extended] for StatusBar {
+                label: Option<Arc<str>> = set,
+                chrome: bool = set,
+            };
+            GpuView => gpu_view(slot_id: u64) [extended] for GpuView {
+                mode: GpuViewMode = set,
+                generation: u64 = set,
+                version: u64 = set,
+                palette: GpuViewPalette = set,
+                seed: f32 = set,
+            };
+            Video => video() [extended] for Video {
+                resource: TextureSlotName = set,
+                opacity: f32 = set,
+                corner_radius: f32 = set,
+                fit: ContentFit = set,
+                pointer_events: bool = set,
+                autoplay: bool = set,
+                loop_: bool = set,
+                muted: bool = set,
+                media_time: Option<MediaTimeMapping> = set,
+            };
+            SidebarRow => sidebar_row(label: text) [extended] for SidebarRow {
+                label: Arc<str> = set,
+                depth: u16 = set,
+                size: ControlSize = set,
+                gap: f32 = set,
+                state: SidebarRowState = set,
+                tone: SidebarRowTone = set,
+                disclosure: Option<bool> = set,
+                tools_rest: RowToolsRest = set,
+                keep_tools: bool = set,
+                tools_presence: RowToolsPresence = set,
+            };
+            MediaTransportBar => media_transport_bar() [extended] for MediaTransportBar {
+                playing: bool = set,
+                live: bool = set,
+                fullscreen: bool = set,
+                muted: bool = set,
+                disabled: bool = set,
+                seekable: bool = set,
+                position: f64 = set,
+                duration: f64 = set,
+                markers: Arc<[RangeMarker]> = set,
+                volume: f64 = set,
+                density: MediaTransportDensity = set,
+                placement: MediaTransportPlacement = set,
+                show_play: Option<bool> = set,
+                show_settings: Option<bool> = set,
+                show_fullscreen: Option<bool> = set,
+                auto_hide: bool = set,
+                icons: MediaTransportIcons = set,
+                play_label: Option<Arc<str>> = set,
+                pause_label: Option<Arc<str>> = set,
+                volume_label: Option<Arc<str>> = set,
+                mute_label: Option<Arc<str>> = set,
+                unmute_label: Option<Arc<str>> = set,
+                settings_label: Option<Arc<str>> = set,
+                fullscreen_label: Option<Arc<str>> = set,
+                fullscreen_exit_label: Option<Arc<str>> = set,
+            }
+            with { on_action: MediaTransportEvent };
+            Dialog => dialog(title: text) [children, extended] for Dialog {
+                title: Arc<str> = set,
+                description: Option<Arc<str>> = set,
+                size: DialogSize = set,
+                danger: bool = set,
+                close_policy: DialogClosePolicy = set,
+                initial_focus: ModalInitialFocus = set,
+                surface_painter: Option<NodePainter> = set,
+            }
+            on { on_close: DialogCloseRequested }
+            with { on_toggle: DialogToggled };
+            Drawer => drawer(title: text) [children, extended] for Drawer {
+                title: Arc<str> = set,
+                description: Option<Arc<str>> = set,
+                side: DrawerSide = set,
+            };
+            LevelMeter => level_meter() [extended] for LevelMeter {
+                value: f32 = set,
+                tone: StatusTone = set,
+            };
+            AppTitleBar => app_title_bar(title: text) [extended] for AppTitleBar {
+                title: Arc<str> = set,
+                drag_enabled: bool = set,
+                center_width: f32 = set,
+                native_controls: bool = set,
+                show_window_controls: bool = set,
+                maximized: bool = set,
+            };
+            OverlayHost => overlay_host() [children, extended] for OverlayHost {}
+            with { on_overlay_change: OverlayChanged, on_overlay_closing: OverlayClosing };
+        }
+    };
+}
+
+/// Call `$callback!` with the complete control table (core + extended); see the crate docs.
+#[macro_export]
+macro_rules! for_each_control {
+    ($callback:path) => {
+        $crate::for_each_core_control! { @append $callback, }
     };
 }

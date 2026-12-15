@@ -12,11 +12,17 @@ pub use super::prop::{InteractiveIdle, NonEmpty, NonEmptyString, WhileIdle};
 use super::reactive::{Signal, on_mount, signal};
 use super::style::InlineOverride;
 use crate::{
-    ActionMenu, ActionMenuItem, ColorChanged, ColorField, ColorSubmitted, HoverCard,
-    IconButtonTooltip, InlineContent, ListItemRole, MenuItemMark, RangeTick, ScrubChanged,
-    ScrubDragging, ScrubField, ScrubInput, SegmentedControl, SizeField, SizeFieldChanged,
-    SizeFieldSubmitted, SizePreset, TabsEvent, TextSelection, ThumbnailState, TreeNode,
-    TreeSelection, TreeSelectionRequested, TreeView,
+    AccessibilityRole, ActionMenu, ActionMenuItem, BreadcrumbEvent, BreadcrumbItem, ColorChanged,
+    ColorField, ColorSubmitted, DialogCloseRequested, DialogToggled, GpuViewMode, GpuViewPalette,
+    HintPlacement, HoverCard, IconButtonTooltip, InlineContent, ListItemRole,
+    ListSelectionRequested, MediaTimeMapping, MediaTransportDensity, MediaTransportEvent,
+    MediaTransportIcons, MediaTransportPlacement, MenuItemMark, ModalInitialFocus, NodePainter,
+    OverlayChanged, OverlayClosing, PanelEdge, PanelResized, RangeMarker, RangeTick,
+    RowToolsPresence, RowToolsRest, ScrollAxes, ScrollChanged, ScrubChanged, ScrubDragging,
+    ScrubField, ScrubInput, SegmentedControl, SelectionOrientation, SidebarRowState,
+    SidebarRowTone, SizeField, SizeFieldChanged, SizeFieldSubmitted, SizePreset, TabsEvent,
+    TextSelection, ThumbnailState, ToolGroupMode, TreeNode, TreeSelection, TreeSelectionRequested,
+    TreeView,
 };
 use crate::{
     Activate, AppContext, Avatar, Button, Card, Checkbox, Chip, CurveChanged, CurveField,
@@ -34,8 +40,9 @@ use crate::{
     ValidationMessage, Video,
 };
 use nana_ui_core::{
-    ButtonKind, ElevationRole, FlexDirection, Icon, LengthSpec, PaintTransform, RadiusTier,
-    SemanticColorRole, StatusTone,
+    ButtonKind, CardKind, ContentFit, ControlSize, DialogClosePolicy, DialogSize, DrawerSide,
+    ElevationRole, FlexDirection, Icon, LengthSpec, PaintTransform, RadiusTier,
+    ScrollbarVisibility, SemanticColorRole, StatusTone, TooltipConfig, ValidationIntent,
 };
 
 /// Components whose [`NodeStyle`] the view layer may write (visibility).
@@ -294,6 +301,30 @@ impl<C: StyledComponent> FieldWrite<C, Option<LengthSpec>> for LayoutMargin {
     }
 }
 
+/// Uniform layout gap (`style.layout.gap`), clearing per-axis overrides so
+/// Layer 3 reactive gap overrides Layer 1 `row-gap` / `column-gap`.
+pub struct LayoutGap;
+
+impl<C: StyledComponent> FieldWrite<C, LengthSpec> for LayoutGap {
+    const FIELD: &'static str = "style.layout.gap";
+
+    fn write(target: &mut C, value: LengthSpec) {
+        let style = target.node_style_mut();
+        let needs_clear = style.layout.row_gap.is_some() || style.layout.column_gap.is_some();
+        if style.layout.gap != Some(value) || needs_clear {
+            let layout = Arc::make_mut(&mut style.layout);
+            layout.gap = Some(value);
+            layout.row_gap = None;
+            layout.column_gap = None;
+        }
+    }
+
+    fn differs(target: &C, value: &LengthSpec) -> bool {
+        let layout = &target.node_style().layout;
+        layout.gap != Some(*value) || layout.row_gap.is_some() || layout.column_gap.is_some()
+    }
+}
+
 impl<C: StyledComponent + crate::ComponentView, K> El<C, K> {
     #[track_caller]
     fn layout_prop<T: Clone + Send + 'static, W: FieldWrite<C, T> + 'static>(
@@ -481,6 +512,13 @@ impl<C: StyledComponent + crate::ComponentView, K> El<C, K> {
     pub fn direction(self, value: impl IntoProp<Option<FlexDirection>>) -> Self {
         self.layout_prop::<Option<FlexDirection>, LayoutDirection>(value, InlineOverride::Direction)
     }
+
+    /// Static or reactive uniform flex/grid gap (`style.layout.gap`) for any
+    /// styled element (named `layout_gap` to keep [`El<Stack, K>::gap`] distinct).
+    #[track_caller]
+    pub fn layout_gap(self, value: impl IntoProp<LengthSpec>) -> Self {
+        self.layout_prop::<LengthSpec, LayoutGap>(value, InlineOverride::Gap)
+    }
 }
 
 /// Reactive snapshot of the world's active localization catalog, formatter,
@@ -628,59 +666,12 @@ impl<C: StyledComponent + crate::ComponentView, K> El<C, K> {
     }
 }
 
-/// Components outside the control table whose style views may still write.
-macro_rules! styled {
-    ($($component:ident),*) => {$(
-        impl StyledComponent for $component {
-            fn node_style(&self) -> &NodeStyle {
-                &self.style
-            }
-
-            fn node_style_mut(&mut self) -> &mut NodeStyle {
-                &mut self.style
-            }
-        }
-    )*};
-}
-
-styled!(
-    Card,
-    ScrollView,
-    ValidationMessage,
-    Skeleton,
-    Tooltip,
-    Panel,
-    List,
-    Toolbar,
-    ToolGroup,
-    InteractiveCard,
-    SettingsCard,
-    SettingsGroup,
-    FormField,
-    Breadcrumb,
-    StatusBar,
-    GpuView,
-    Video,
-    SidebarRow,
-    MediaTransportBar,
-    Dialog,
-    Drawer,
-    LevelMeter,
-    AppTitleBar,
-    OverlayHost
-);
-
-/// An inline icon glyph (`<Icon icon={...}/>`).
-pub fn icon(icon: Icon) -> El<IconGlyph> {
-    widget(IconGlyph::new(icon))
-}
-
 /// Expands the control table of `nana-ui-view-schema`: per control, one
 /// [`FieldWrite`] and `El` setter per field, `model` and event methods, and
 /// [`StyledComponent`] for `.visible`.
 macro_rules! controls {
     ($(
-        $tag:ident => $function:ident ($($argument:ident: $kind:ident),*) for $component:ident {
+        $tag:ident => $function:ident ($($argument:ident: $kind:ident),*) $([$($flag:ident),*])? for $component:ident {
             $($field:ident: $ty:ty = $write:ident),* $(,)?
         }
         $(on { $($on:ident: $on_event:ident),* $(,)? })?
@@ -1229,6 +1220,131 @@ menu_fields! {
         |menu| menu.popover.overlay_mount;
 }
 
+/// An inline icon glyph (`<Icon icon={...}/>`).
+pub fn icon(icon: Icon) -> El<IconGlyph> {
+    widget(IconGlyph::new(icon))
+}
+
+#[track_caller]
+pub(crate) fn card() -> El<Card> {
+    widget(Card::new())
+}
+
+#[track_caller]
+pub(crate) fn scroll_view() -> El<ScrollView> {
+    widget(ScrollView::new(ScrollAxes::Vertical))
+}
+
+#[track_caller]
+pub(crate) fn validation_message(message: impl IntoProp<Arc<str>>) -> El<ValidationMessage> {
+    widget(ValidationMessage::new("", ValidationIntent::Danger)).message(message)
+}
+
+#[track_caller]
+pub(crate) fn skeleton(width: impl Into<LengthSpec>, height: f32) -> El<Skeleton> {
+    widget(Skeleton::new(width, height))
+}
+
+#[track_caller]
+pub(crate) fn tooltip(label: impl IntoProp<Arc<str>>) -> El<Tooltip> {
+    widget(Tooltip::new("")).label(label)
+}
+
+#[track_caller]
+pub(crate) fn panel(label: impl IntoProp<Arc<str>>) -> El<Panel> {
+    widget(Panel::new("")).label(label)
+}
+
+#[track_caller]
+pub(crate) fn list() -> El<List> {
+    widget(List::new())
+}
+
+#[track_caller]
+pub(crate) fn toolbar() -> El<Toolbar> {
+    widget(Toolbar::new())
+}
+
+#[track_caller]
+pub(crate) fn tool_group() -> El<ToolGroup> {
+    widget(ToolGroup::new())
+}
+
+#[track_caller]
+pub(crate) fn interactive_card() -> El<InteractiveCard> {
+    widget(InteractiveCard::new())
+}
+
+#[track_caller]
+pub(crate) fn settings_card(title: impl IntoProp<Arc<str>>) -> El<SettingsCard> {
+    widget(SettingsCard::new("")).title(title)
+}
+
+#[track_caller]
+pub(crate) fn settings_group() -> El<SettingsGroup> {
+    widget(SettingsGroup::new())
+}
+
+#[track_caller]
+pub(crate) fn form_field(label: impl IntoProp<Arc<str>>) -> El<FormField> {
+    widget(FormField::new("")).label(label)
+}
+
+#[track_caller]
+pub(crate) fn breadcrumb() -> El<Breadcrumb> {
+    widget(Breadcrumb::new())
+}
+
+#[track_caller]
+pub(crate) fn status_bar() -> El<StatusBar> {
+    widget(StatusBar::new())
+}
+
+#[track_caller]
+pub(crate) fn gpu_view(slot_id: u64) -> El<GpuView> {
+    widget(GpuView::new(slot_id))
+}
+
+#[track_caller]
+pub(crate) fn video() -> El<Video> {
+    widget(Video::new(""))
+}
+
+#[track_caller]
+pub(crate) fn sidebar_row(label: impl IntoProp<Arc<str>>) -> El<SidebarRow> {
+    widget(SidebarRow::new("")).label(label)
+}
+
+#[track_caller]
+pub(crate) fn media_transport_bar() -> El<MediaTransportBar> {
+    widget(MediaTransportBar::new())
+}
+
+#[track_caller]
+pub(crate) fn dialog(title: impl IntoProp<Arc<str>>) -> El<Dialog> {
+    widget(Dialog::new("")).title(title)
+}
+
+#[track_caller]
+pub(crate) fn drawer(title: impl IntoProp<Arc<str>>) -> El<Drawer> {
+    widget(Drawer::new("")).title(title)
+}
+
+#[track_caller]
+pub(crate) fn level_meter() -> El<LevelMeter> {
+    widget(LevelMeter::new(0.0))
+}
+
+#[track_caller]
+pub(crate) fn app_title_bar(title: impl IntoProp<Arc<str>>) -> El<AppTitleBar> {
+    widget(AppTitleBar::new("")).title(title)
+}
+
+#[track_caller]
+pub(crate) fn overlay_host() -> El<OverlayHost> {
+    widget(OverlayHost::new())
+}
+
 /// One command of an [`action_menu`]; `.on_activate(..)` runs it.
 #[track_caller]
 pub fn action_menu_item(label: impl IntoProp<Arc<str>>) -> El<ActionMenuItem> {
@@ -1264,13 +1380,130 @@ pub mod fields {
         SurfaceRgba, Transform, Visible, WhileIdle,
     };
 
+    /// Extended element constructors used by `view!` / `.vue` templates for the
+    /// controls re-exported outside the core `view` surface.
+    #[doc(hidden)]
+    pub mod __el {
+        pub use super::__el_public::*;
+    }
+
+    #[doc(hidden)]
+    pub mod __el_public {
+        use super::super::super::prop::IntoProp;
+        use super::super::El;
+        use crate::{
+            AppTitleBar, Breadcrumb, Card, Dialog, Drawer, FormField, GpuView, InteractiveCard,
+            LengthSpec, LevelMeter, List, MediaTransportBar, OverlayHost, Panel, ScrollView,
+            SettingsCard, SettingsGroup, SidebarRow, Skeleton, StatusBar, ToolGroup, Toolbar,
+            Tooltip, ValidationMessage, Video,
+        };
+        use std::sync::Arc;
+
+        #[track_caller]
+        pub fn card() -> El<Card> {
+            super::super::card()
+        }
+        #[track_caller]
+        pub fn scroll_view() -> El<ScrollView> {
+            super::super::scroll_view()
+        }
+        #[track_caller]
+        pub fn validation_message(message: impl IntoProp<Arc<str>>) -> El<ValidationMessage> {
+            super::super::validation_message(message)
+        }
+        #[track_caller]
+        pub fn skeleton(width: impl Into<LengthSpec>, height: f32) -> El<Skeleton> {
+            super::super::skeleton(width, height)
+        }
+        #[track_caller]
+        pub fn tooltip(label: impl IntoProp<Arc<str>>) -> El<Tooltip> {
+            super::super::tooltip(label)
+        }
+        #[track_caller]
+        pub fn panel(label: impl IntoProp<Arc<str>>) -> El<Panel> {
+            super::super::panel(label)
+        }
+        #[track_caller]
+        pub fn list() -> El<List> {
+            super::super::list()
+        }
+        #[track_caller]
+        pub fn toolbar() -> El<Toolbar> {
+            super::super::toolbar()
+        }
+        #[track_caller]
+        pub fn tool_group() -> El<ToolGroup> {
+            super::super::tool_group()
+        }
+        #[track_caller]
+        pub fn interactive_card() -> El<InteractiveCard> {
+            super::super::interactive_card()
+        }
+        #[track_caller]
+        pub fn settings_card(title: impl IntoProp<Arc<str>>) -> El<SettingsCard> {
+            super::super::settings_card(title)
+        }
+        #[track_caller]
+        pub fn settings_group() -> El<SettingsGroup> {
+            super::super::settings_group()
+        }
+        #[track_caller]
+        pub fn form_field(label: impl IntoProp<Arc<str>>) -> El<FormField> {
+            super::super::form_field(label)
+        }
+        #[track_caller]
+        pub fn breadcrumb() -> El<Breadcrumb> {
+            super::super::breadcrumb()
+        }
+        #[track_caller]
+        pub fn status_bar() -> El<StatusBar> {
+            super::super::status_bar()
+        }
+        #[track_caller]
+        pub fn gpu_view(slot_id: u64) -> El<GpuView> {
+            super::super::gpu_view(slot_id)
+        }
+        #[track_caller]
+        pub fn video() -> El<Video> {
+            super::super::video()
+        }
+        #[track_caller]
+        pub fn sidebar_row(label: impl IntoProp<Arc<str>>) -> El<SidebarRow> {
+            super::super::sidebar_row(label)
+        }
+        #[track_caller]
+        pub fn media_transport_bar() -> El<MediaTransportBar> {
+            super::super::media_transport_bar()
+        }
+        #[track_caller]
+        pub fn dialog(title: impl IntoProp<Arc<str>>) -> El<Dialog> {
+            super::super::dialog(title)
+        }
+        #[track_caller]
+        pub fn drawer(title: impl IntoProp<Arc<str>>) -> El<Drawer> {
+            super::super::drawer(title)
+        }
+        #[track_caller]
+        pub fn level_meter() -> El<LevelMeter> {
+            super::super::level_meter()
+        }
+        #[track_caller]
+        pub fn app_title_bar(title: impl IntoProp<Arc<str>>) -> El<AppTitleBar> {
+            super::super::app_title_bar(title)
+        }
+        #[track_caller]
+        pub fn overlay_host() -> El<OverlayHost> {
+            super::super::overlay_host()
+        }
+    }
+
     /// Responsive layout [`FieldWrite`](crate::view::FieldWrite)s for any
     /// [`StyledComponent`](super::StyledComponent).
     pub mod layout {
         pub use super::super::{
             LayoutDirection as direction, LayoutFlexGrow as flex_grow,
-            LayoutFlexShrink as flex_shrink, LayoutHeight as height, LayoutMargin as margin,
-            LayoutMaxHeight as max_height, LayoutMaxWidth as max_width,
+            LayoutFlexShrink as flex_shrink, LayoutGap as gap, LayoutHeight as height,
+            LayoutMargin as margin, LayoutMaxHeight as max_height, LayoutMaxWidth as max_width,
             LayoutMinHeight as min_height, LayoutMinWidth as min_width, LayoutPadding as padding,
             LayoutWidth as width,
         };
@@ -1301,20 +1534,6 @@ pub mod fields {
         pub struct unit;
         /// Disabled state.
         pub struct disabled;
-    }
-
-    /// [`crate::Toolbar`] fields.
-    #[allow(non_camel_case_types)]
-    pub mod toolbar {
-        /// Accessible label for a toolbar.
-        pub struct label;
-    }
-
-    /// [`crate::ScrollView`] fields.
-    #[allow(non_camel_case_types)]
-    pub mod scroll_view {
-        /// Accessible label for a scroll view.
-        pub struct label;
     }
 
     /// [`crate::HoverCard`] fields.
@@ -1649,44 +1868,6 @@ impl<K> El<SegmentedControl, K> {
     #[track_caller]
     pub fn label(self, value: impl IntoProp<Option<Arc<str>>>) -> Self {
         self.prop::<Option<Arc<str>>, fields::segmented_control::label>(value)
-    }
-}
-
-impl FieldWrite<Toolbar, Option<Arc<str>>> for fields::toolbar::label {
-    const FIELD: &'static str = "Toolbar.label";
-
-    fn write(target: &mut Toolbar, value: Option<Arc<str>>) {
-        target.label = value;
-    }
-
-    fn differs(target: &Toolbar, value: &Option<Arc<str>>) -> bool {
-        target.label != *value
-    }
-}
-
-impl<K> El<Toolbar, K> {
-    #[track_caller]
-    pub fn label(self, value: impl IntoProp<Option<Arc<str>>>) -> Self {
-        self.prop::<Option<Arc<str>>, fields::toolbar::label>(value)
-    }
-}
-
-impl FieldWrite<ScrollView, Option<Arc<str>>> for fields::scroll_view::label {
-    const FIELD: &'static str = "ScrollView.label";
-
-    fn write(target: &mut ScrollView, value: Option<Arc<str>>) {
-        target.label = value;
-    }
-
-    fn differs(target: &ScrollView, value: &Option<Arc<str>>) -> bool {
-        target.label != *value
-    }
-}
-
-impl<K> El<ScrollView, K> {
-    #[track_caller]
-    pub fn label(self, value: impl IntoProp<Option<Arc<str>>>) -> Self {
-        self.prop::<Option<Arc<str>>, fields::scroll_view::label>(value)
     }
 }
 
@@ -2118,12 +2299,106 @@ impl FieldText for Vec<Arc<str>> {
     }
 }
 
+impl FieldText for u16 {
+    fn parse(text: &str) -> Result<Self, String> {
+        text.trim()
+            .parse()
+            .map_err(|_| format!("`{text}` is not a non-negative integer"))
+    }
+}
+
 impl FieldText for u64 {
     fn parse(text: &str) -> Result<Self, String> {
         text.trim()
             .parse()
             .map_err(|_| format!("`{text}` is not a whole number"))
     }
+}
+
+impl FieldText for Option<bool> {
+    fn parse(text: &str) -> Result<Self, String> {
+        let trimmed = text.trim();
+        if trimmed.is_empty() {
+            return Ok(None);
+        }
+        bool::parse(trimmed).map(Some)
+    }
+}
+
+impl FieldText for Option<(f32, f32)> {
+    fn parse(text: &str) -> Result<Self, String> {
+        let trimmed = text.trim();
+        if trimmed.is_empty() {
+            return Ok(None);
+        }
+        let (low, high) = trimmed
+            .split_once(',')
+            .ok_or_else(|| format!("`{text}` is not two numbers separated by a comma"))?;
+        Ok(Some((f32::parse(low)?, f32::parse(high)?)))
+    }
+}
+
+macro_rules! extended_const_props {
+    ($($from:ty => $to:ty, |$value:ident| $convert:expr;)*) => {$(
+        impl IntoProp<$to> for $from {
+            fn bind_field<C: 'static, W: FieldWrite<C, $to> + 'static>(
+                self,
+                target: &mut C,
+                _: &mut super::node::NodeBindings<C>,
+                _: &'static std::panic::Location<'static>,
+            ) {
+                let $value = self;
+                W::write(target, $convert);
+            }
+
+            fn into_source(self) -> PropSource<$to> {
+                let $value = self;
+                PropSource::Const($convert)
+            }
+        }
+    )*};
+}
+
+extended_const_props! {
+    LengthSpec => LengthSpec, |v| v;
+    f32 => LengthSpec, |v| LengthSpec::Px(v);
+    f64 => LengthSpec, |v| LengthSpec::Px(v as f32);
+    i32 => LengthSpec, |v| LengthSpec::Px(v as f32);
+    CardKind => CardKind, |v| v;
+    Option<AccessibilityRole> => Option<AccessibilityRole>, |v| v;
+    AccessibilityRole => Option<AccessibilityRole>, |v| Some(v);
+    ScrollAxes => ScrollAxes, |v| v;
+    Option<ScrollbarVisibility> => Option<ScrollbarVisibility>, |v| v;
+    ScrollbarVisibility => Option<ScrollbarVisibility>, |v| Some(v);
+    TooltipConfig => TooltipConfig, |v| v;
+    PanelEdge => PanelEdge, |v| v;
+    Option<(f32, f32)> => Option<(f32, f32)>, |v| v;
+    (f32, f32) => Option<(f32, f32)>, |v| Some(v);
+    SelectionOrientation => SelectionOrientation, |v| v;
+    ToolGroupMode => ToolGroupMode, |v| v;
+    Vec<BreadcrumbItem> => Vec<BreadcrumbItem>, |v| v;
+    GpuViewMode => GpuViewMode, |v| v;
+    GpuViewPalette => GpuViewPalette, |v| v;
+    Option<MediaTimeMapping> => Option<MediaTimeMapping>, |v| v;
+    MediaTimeMapping => Option<MediaTimeMapping>, |v| Some(v);
+    u16 => u16, |v| v;
+    SidebarRowState => SidebarRowState, |v| v;
+    SidebarRowTone => SidebarRowTone, |v| v;
+    Option<bool> => Option<bool>, |v| v;
+    bool => Option<bool>, |v| Some(v);
+    RowToolsRest => RowToolsRest, |v| v;
+    RowToolsPresence => RowToolsPresence, |v| v;
+    Arc<[RangeMarker]> => Arc<[RangeMarker]>, |v| v;
+    Vec<RangeMarker> => Arc<[RangeMarker]>, |v| Arc::from(v);
+    MediaTransportDensity => MediaTransportDensity, |v| v;
+    MediaTransportPlacement => MediaTransportPlacement, |v| v;
+    MediaTransportIcons => MediaTransportIcons, |v| v;
+    DialogSize => DialogSize, |v| v;
+    DialogClosePolicy => DialogClosePolicy, |v| v;
+    ModalInitialFocus => ModalInitialFocus, |v| v;
+    Option<NodePainter> => Option<NodePainter>, |v| v;
+    NodePainter => Option<NodePainter>, |v| Some(v);
+    DrawerSide => DrawerSide, |v| v;
 }
 
 macro_rules! edited_in_code {
@@ -2149,7 +2424,36 @@ edited_in_code!(
     [f64; 2],
     Vec<SizePreset>,
     Vec<TreeNode<Arc<str>>>,
-    TreeSelection
+    TreeSelection,
+    CardKind,
+    Option<AccessibilityRole>,
+    ScrollAxes,
+    Option<ScrollbarVisibility>,
+    TooltipConfig,
+    PanelEdge,
+    SelectionOrientation,
+    ToolGroupMode,
+    Vec<BreadcrumbItem>,
+    GpuViewMode,
+    GpuViewPalette,
+    Option<MediaTimeMapping>,
+    SidebarRowState,
+    SidebarRowTone,
+    RowToolsRest,
+    RowToolsPresence,
+    Arc<[RangeMarker]>,
+    MediaTransportDensity,
+    MediaTransportPlacement,
+    MediaTransportIcons,
+    DialogSize,
+    DialogClosePolicy,
+    ModalInitialFocus,
+    Option<NodePainter>,
+    DrawerSide,
+    ValidationIntent,
+    Option<HintPlacement>,
+    ControlSize,
+    ContentFit
 );
 
 impl FieldText for Vec<SelectOption> {
@@ -2165,7 +2469,7 @@ pub(crate) fn inspect_control(
 ) -> Option<(&'static str, Vec<(&'static str, String)>)> {
     macro_rules! inspectors {
         ($(
-            $tag:ident => $function:ident ($($argument:ident: $kind:ident),*) for $component:ident {
+            $tag:ident => $function:ident ($($argument:ident: $kind:ident),*) $([$($flag:ident),*])? for $component:ident {
                 $($field:ident: $ty:ty = $write:ident),* $(,)?
             }
             $(on { $($on:ident: $on_event:ident),* $(,)? })?
@@ -2216,7 +2520,7 @@ pub(crate) fn edit_control(
 ) -> Option<Result<(), String>> {
     macro_rules! editors {
         ($(
-            $tag:ident => $function:ident ($($argument:ident: $kind:ident),*) for $component:ident {
+            $tag:ident => $function:ident ($($argument:ident: $kind:ident),*) $([$($flag:ident),*])? for $component:ident {
                 $($field:ident: $ty:ty = $write:ident),* $(,)?
             }
             $(on { $($on:ident: $on_event:ident),* $(,)? })?

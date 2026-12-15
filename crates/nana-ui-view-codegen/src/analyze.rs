@@ -10,8 +10,10 @@
 
 use std::collections::{HashMap, HashSet};
 
-use proc_macro2::{Delimiter, Ident, TokenStream, TokenTree};
+use proc_macro2::{Delimiter, Span, TokenStream, TokenTree};
 use quote::ToTokens;
+use syn::spanned::Spanned;
+use syn::visit::Visit;
 use syn::{Expr, Pat, PatType, Stmt, Type};
 
 /// Methods that read a signal (and track the read).
@@ -62,7 +64,7 @@ pub struct Tracked {
 }
 
 impl Tracked {
-    fn new(ident: &Ident, kind: Kind, decl: Option<usize>) -> Self {
+    fn new(ident: &syn::Ident, kind: Kind, decl: Option<usize>) -> Self {
         Self {
             name: ident.to_string(),
             kind,
@@ -582,6 +584,108 @@ impl Analysis {
             }
         }
     }
+}
+
+/// Statically check a parsed template tree (shared by `view!` and `.vue`)
+/// for cyclic `computed(...)` bindings inside inline blocks/expressions and
+/// self-writing `watch_effect` / unread written signals.
+pub fn check_template(
+    nodes: &[crate::Node],
+    warnings: &mut Vec<crate::Warning>,
+) -> syn::Result<()> {
+    struct BlockCollector {
+        blocks: Vec<Vec<Stmt>>,
+        exprs: Vec<Expr>,
+    }
+
+    impl<'ast> Visit<'ast> for BlockCollector {
+        fn visit_block(&mut self, block: &'ast syn::Block) {
+            if block
+                .stmts
+                .iter()
+                .any(|s| matches!(s, Stmt::Local(_)) || is_watch(s))
+            {
+                self.blocks.push(block.stmts.clone());
+            }
+            syn::visit::visit_block(self, block);
+        }
+    }
+
+    fn walk_nodes(nodes: &[crate::Node], collector: &mut BlockCollector) {
+        for node in nodes {
+            match node {
+                crate::Node::Element(el) => {
+                    for attr in &el.attrs {
+                        match &attr.value {
+                            crate::AttrValue::Expr(expr) => {
+                                collector.exprs.push(expr.clone());
+                                collector.visit_expr(expr);
+                            }
+                            crate::AttrValue::View(slot) => walk_nodes(slot, collector),
+                            crate::AttrValue::For(_, items) => {
+                                collector.exprs.push(items.clone());
+                                collector.visit_expr(items);
+                            }
+                            _ => {}
+                        }
+                    }
+                    walk_nodes(&el.children, collector);
+                }
+                crate::Node::Expr(expr) => {
+                    collector.exprs.push(expr.clone());
+                    collector.visit_expr(expr);
+                }
+                crate::Node::Mixed(parts, _) => {
+                    for part in parts {
+                        if let crate::TextPart::Expr(expr) = part {
+                            collector.exprs.push(expr.clone());
+                            collector.visit_expr(expr);
+                        }
+                    }
+                }
+                crate::Node::Text(_) | crate::Node::Verbatim(..) => {}
+            }
+        }
+    }
+
+    let mut collector = BlockCollector {
+        blocks: Vec::new(),
+        exprs: Vec::new(),
+    };
+    walk_nodes(nodes, &mut collector);
+
+    for stmts in &collector.blocks {
+        let mut analysis = Analysis::new(&[], stmts);
+        if analysis.tracked.is_empty() {
+            continue;
+        }
+        analysis.scan_script(stmts);
+        for expr in &collector.exprs {
+            analysis.count_binding(expr);
+        }
+        if let Some(cycle) = analysis.cycles() {
+            let span = analysis
+                .tracked
+                .iter()
+                .find(|t| cycle.first().is_some_and(|head| head == &t.name))
+                .and_then(|t| t.decl)
+                .and_then(|idx| stmts.get(idx))
+                .map_or_else(Span::call_site, Spanned::span);
+            return Err(syn::Error::new(
+                span,
+                format!("cyclic computed: {}", cycle.join(" -> ")),
+            ));
+        }
+        analysis.finish();
+        let fallback_span = stmts.first().map_or_else(Span::call_site, Spanned::span);
+        for message in analysis.warnings {
+            warnings.push(crate::Warning {
+                span: fallback_span,
+                message,
+            });
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]

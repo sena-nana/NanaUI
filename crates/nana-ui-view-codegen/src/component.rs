@@ -45,7 +45,7 @@ struct Property {
     generic: bool,
 }
 
-pub(crate) fn expand(
+pub fn expand(
     args: TokenStream,
     mut item: ItemFn,
     krate: &TokenStream,
@@ -341,6 +341,7 @@ pub(crate) fn expand(
 
         #hidden
         #vis mod #function {
+            #[allow(unused_imports)]
             #inner_vis use super::#props as Props;
         }
     });

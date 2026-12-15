@@ -30,9 +30,10 @@ use crate::{Attr, AttrName, AttrValue, Element, Node};
 use nana_ui_core::{
     AnimatableProperty, AnimationDirection, AnimationFillMode, AnimationIteration,
     AnimationPlayState, ColorFilter, Easing, FontFaceRule, HotSheetAxis, HotSheetQuery,
-    HotStylePatch, HotStyleRule, HotStyleSheet, LengthSpec, MediaCondition, MediaQuery,
-    MediaQueryList, MediaType, MotionCurve, MotionValueKind, PaintColor, PaintTransform,
-    ScrollbarSkin, StepJump, StyleOp, motion::is_font_variation_settings,
+    HotStylePatch, HotStyleRule, HotStyleSheet, LengthSpec, MAX_CONDITIONAL_CLASSES,
+    MediaCondition, MediaQuery, MediaQueryList, MediaType, MotionCurve, MotionValueKind,
+    PSEUDO_ACTIVE, PSEUDO_FOCUS, PSEUDO_FOCUS_VISIBLE, PSEUDO_HOVER, PSEUDO_SELECTED, PaintColor,
+    PaintTransform, ScrollbarSkin, StepJump, StyleOp, motion::is_font_variation_settings,
 };
 use nana_ui_css::{
     CascadeKey, Combinator, CompileContext, CompiledAnimation, CompiledTransition, ComplexSelector,
@@ -40,20 +41,16 @@ use nana_ui_css::{
     ContainerQueryUnsupported, CssDiag, CustomPropDecl, Declaration, DiagCode, DiagSeverity,
     KeyframesRule, LayerOrder, MAX_CONTAINER_BREAKPOINTS, ParsedSheet, PseudoClass, PseudoElement,
     Specificity, TypeSelector, VarScope, compile_declarations, compile_inline_css,
-    emit_color_filter_rust, emit_font_face_rule_rust, emit_media_query_list_rust,
-    emit_paint_color_rust, emit_style_op_rust, merge_scrollbar_skin, parse_stylesheet,
+    emit_animatable_property_rust, emit_animation_direction_rust, emit_animation_fill_mode_rust,
+    emit_animation_iteration_rust, emit_animation_play_state_rust, emit_color_filter_rust,
+    emit_easing_rust, emit_font_face_rule_rust, emit_length_spec_rust, emit_media_query_list_rust,
+    emit_motion_curve_rust, emit_paint_color_rust, emit_paint_transform_rust,
+    emit_scrollbar_merge_rust, emit_style_op_rust, merge_scrollbar_skin, parse_stylesheet,
     parse_timing_function, plan_container_queries,
 };
 use proc_macro2::{Span, TokenStream};
 use quote::{ToTokens, format_ident, quote};
 use syn::{Expr, Lit};
-
-const PSEUDO_HOVER: u8 = 1 << 0;
-const PSEUDO_FOCUS: u8 = 1 << 1;
-const PSEUDO_FOCUS_VISIBLE: u8 = 1 << 2;
-const PSEUDO_ACTIVE: u8 = 1 << 3;
-const PSEUDO_SELECTED: u8 = 1 << 4;
-const MAX_CONDITIONAL_CLASSES: usize = 59;
 
 /// Diagnostic severity tier exposed to macro and SFC frontends.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -238,32 +235,6 @@ impl CompiledAnimItem {
         match self {
             Self::Track(track) => &track.stops,
             Self::PlayState(_) | Self::Clear => &[],
-        }
-    }
-
-    /// The `KeyframeAnimation` the runtime reads this from. It has no entry
-    /// kind of its own: `StyleSite::animations_for` takes an empty `name` as
-    /// a play state for the animations so far and `"none"` as clearing them,
-    /// and reads nothing else of either. This is the only place that knows.
-    fn wire(&self) -> std::borrow::Cow<'_, CompiledAnimTrack> {
-        let marker = |name: &str, play_state| {
-            std::borrow::Cow::Owned(CompiledAnimTrack {
-                name: name.into(),
-                property: AnimatableProperty::Opacity,
-                stops: Vec::new(),
-                duration_ms: 0.0,
-                delay_ms: 0.0,
-                curve: MotionCurve::Easing(Easing::Linear),
-                iterations: AnimationIteration::ONCE,
-                direction: AnimationDirection::Normal,
-                fill_mode: AnimationFillMode::None,
-                play_state,
-            })
-        };
-        match self {
-            Self::Track(track) => std::borrow::Cow::Borrowed(track),
-            Self::PlayState(play_state) => marker("", *play_state),
-            Self::Clear => marker("none", AnimationPlayState::Running),
         }
     }
 }
@@ -1047,100 +1018,6 @@ fn intersect_media_queries(a: &MediaQuery, b: &MediaQuery) -> Option<MediaQuery>
 // StyleOp -> Patch Rust Statements (with ScrollbarSkin merging)
 // ============================================================================
 
-fn emit_f32_lit(v: f32) -> String {
-    if v.is_nan() {
-        "f32::NAN".into()
-    } else if v.is_infinite() {
-        if v.is_sign_positive() {
-            "f32::INFINITY".into()
-        } else {
-            "f32::NEG_INFINITY".into()
-        }
-    } else {
-        format!("{v:?}_f32")
-    }
-}
-
-fn emit_rgba_lit(c: [f32; 4]) -> String {
-    format!(
-        "[{}, {}, {}, {}]",
-        emit_f32_lit(c[0]),
-        emit_f32_lit(c[1]),
-        emit_f32_lit(c[2]),
-        emit_f32_lit(c[3]),
-    )
-}
-
-fn emit_scrollbar_merge_rust(skin: &ScrollbarSkin, patch_root: &str, out: &mut String) {
-    out.push_str("{ let mut __nana_sb = __nana_layout.paint.scrollbar.unwrap_or_default();");
-    if let Some(v) = skin.thickness {
-        out.push_str(&format!(
-            " __nana_sb.thickness = ::core::option::Option::Some({});",
-            emit_f32_lit(v)
-        ));
-    }
-    if let Some(v) = skin.thumb_thickness {
-        out.push_str(&format!(
-            " __nana_sb.thumb_thickness = ::core::option::Option::Some({});",
-            emit_f32_lit(v)
-        ));
-    }
-    if let Some(v) = skin.thumb_active_thickness {
-        out.push_str(&format!(
-            " __nana_sb.thumb_active_thickness = ::core::option::Option::Some({});",
-            emit_f32_lit(v)
-        ));
-    }
-    if let Some(c) = skin.track_color {
-        out.push_str(&format!(
-            " __nana_sb.track_color = ::core::option::Option::Some({});",
-            emit_rgba_lit(c)
-        ));
-    }
-    if let Some(c) = skin.track_hot_color {
-        out.push_str(&format!(
-            " __nana_sb.track_hot_color = ::core::option::Option::Some({});",
-            emit_rgba_lit(c)
-        ));
-    }
-    if let Some(c) = skin.thumb_color {
-        out.push_str(&format!(
-            " __nana_sb.thumb_color = ::core::option::Option::Some({});",
-            emit_rgba_lit(c)
-        ));
-    }
-    if let Some(c) = skin.thumb_hot_color {
-        out.push_str(&format!(
-            " __nana_sb.thumb_hot_color = ::core::option::Option::Some({});",
-            emit_rgba_lit(c)
-        ));
-    }
-    if let Some(c) = skin.track_border_color {
-        out.push_str(&format!(
-            " __nana_sb.track_border_color = ::core::option::Option::Some({});",
-            emit_rgba_lit(c)
-        ));
-    }
-    if let Some(c) = skin.thumb_border_color {
-        out.push_str(&format!(
-            " __nana_sb.thumb_border_color = ::core::option::Option::Some({});",
-            emit_rgba_lit(c)
-        ));
-    }
-    if skin.over_media {
-        out.push_str(" __nana_sb.over_media = true;");
-    }
-    if let Some(v) = skin.room {
-        out.push_str(&format!(
-            " __nana_sb.room = ::core::option::Option::Some({});",
-            emit_f32_lit(v)
-        ));
-    }
-    out.push_str(&format!(
-        " {patch_root}::set::paint::scrollbar(__nana_layout, ::core::option::Option::Some(__nana_sb)); }}"
-    ));
-}
-
 fn emit_patch_stmts(ops: &[StyleOp], patch_root: &str, merge_scrollbar: bool) -> String {
     let mut out = String::new();
     for op in ops {
@@ -1555,6 +1432,30 @@ pub(crate) fn parse_sheet(
 // Rust Token Codegen for Sheet, Queries, Media, Font-Faces, Motion
 // ============================================================================
 
+fn parse_emitted_with_root(code: String, root: &TokenStream) -> TokenStream {
+    fn rewrite(stream: TokenStream, root: &TokenStream) -> TokenStream {
+        let mut out = TokenStream::new();
+        for tt in stream {
+            match tt {
+                proc_macro2::TokenTree::Ident(id) if id == "__nana_root" => {
+                    out.extend(root.clone());
+                }
+                proc_macro2::TokenTree::Group(g) => {
+                    let mut ng = proc_macro2::Group::new(g.delimiter(), rewrite(g.stream(), root));
+                    ng.set_span(g.span());
+                    out.extend([proc_macro2::TokenTree::Group(ng)]);
+                }
+                other => out.extend([other]),
+            }
+        }
+        out
+    }
+    let parsed: TokenStream = code
+        .parse()
+        .expect("nana_ui_css codegen emitted valid Rust expr");
+    rewrite(parsed, root)
+}
+
 fn patch_tokens(stmts: &str, runtime: &TokenStream) -> TokenStream {
     let stmts: TokenStream = stmts
         .parse()
@@ -1569,25 +1470,49 @@ fn patch_tokens(stmts: &str, runtime: &TokenStream) -> TokenStream {
 }
 
 fn easing_tokens(easing: Easing, runtime: &TokenStream) -> TokenStream {
-    match easing {
-        Easing::Linear => quote!(#runtime::Easing::Linear),
-        Easing::EaseOutCubic => quote!(#runtime::Easing::EaseOutCubic),
-        Easing::EaseInOutCubic => quote!(#runtime::Easing::EaseInOutCubic),
-        Easing::CubicBezier([a, b, c, d]) => {
-            quote!(#runtime::Easing::CubicBezier([#a, #b, #c, #d]))
-        }
-    }
+    parse_emitted_with_root(emit_easing_rust(easing, "__nana_root"), runtime)
 }
 
-const BLOCKS: &[&str] = &["Suspense", "ErrorBoundary"];
-const STRUCTURAL_CONTAINERS: &[&str] = &[
-    "Block",
-    "Virtual",
-    "Transition",
-    "TransitionGroup",
-    "KeepAlive",
-    "Teleport",
-];
+pub(crate) fn parse_css_length_tokens(
+    css_len: &str,
+    krate: &TokenStream,
+    span: Span,
+    allow_auto: bool,
+) -> syn::Result<TokenStream> {
+    let decl = format!("width: {css_len};");
+    let compiled = compile_inline_css(&decl, &VarScope::new(), &CompileContext::default());
+    if let Some(err) = compiled
+        .diags
+        .iter()
+        .find(|d| d.severity == DiagSeverity::Error)
+    {
+        return Err(syn::Error::new(
+            span,
+            format!("invalid CSS length `{css_len}`: {}", err.message),
+        ));
+    }
+    let spec = compiled.ops.iter().find_map(|op| match op {
+        StyleOp::Width(Some(spec)) => Some(spec),
+        _ => None,
+    });
+    let Some(spec) = spec else {
+        return Err(syn::Error::new(
+            span,
+            format!("invalid CSS length `{css_len}`"),
+        ));
+    };
+    if !allow_auto && matches!(spec, LengthSpec::Auto) {
+        return Err(syn::Error::new(
+            span,
+            "`auto` is not allowed for this length attribute",
+        ));
+    }
+    let code = emit_length_spec_rust(spec, "__nana_root");
+    Ok(parse_emitted_with_root(
+        code,
+        &quote!(#krate::view::__patch),
+    ))
+}
 
 struct SheetItems {
     classes: Vec<String>,
@@ -1821,20 +1746,12 @@ fn query_tokens(query: &ContainerQuery, runtime: &TokenStream) -> TokenStream {
     quote!(#runtime::view::SheetQuery::new(#name, #axis, &[#(#intervals),*]))
 }
 
-/// `AnimatableProperty::<variant>` as the generated code names it.
-fn property_tokens(property: AnimatableProperty, runtime: &TokenStream) -> TokenStream {
-    let variant = format_ident!("{}", property.variant_name());
-    match property {
-        AnimatableProperty::FontAxis(tag) => {
-            quote!(#runtime::AnimatableProperty::#variant([#(#tag),*]))
-        }
-        _ => quote!(#runtime::AnimatableProperty::#variant),
-    }
-}
-
 fn animate_tokens(items: &[TransitionItem], runtime: &TokenStream) -> TokenStream {
     let items = items.iter().map(|item| {
-        let property = property_tokens(item.property, runtime);
+        let property = parse_emitted_with_root(
+            emit_animatable_property_rust(item.property, "__nana_root"),
+            runtime,
+        );
         let easing = easing_tokens(item.easing, runtime);
         let nanos = (f64::from(item.duration_ms.max(0.0)) * 1_000_000.0).round() as u64;
         let delay_nanos = (f64::from(item.delay_ms.max(0.0)) * 1_000_000.0).round() as u64;
@@ -1860,9 +1777,10 @@ fn keyframe_stop_tokens(stop: &CompiledKfStop, runtime: &TokenStream) -> TokenSt
     let value = match &stop.value {
         CompiledKfValue::Scalar(v) => quote!(#runtime::view::CompiledMotionValue::Scalar(#v)),
         CompiledKfValue::Color(pc) => {
-            let expr: TokenStream = emit_paint_color_rust(pc, "__nana_patch")
-                .parse()
-                .expect("compiled PaintColor tokens parse as Rust expr");
+            let expr = parse_emitted_with_root(
+                emit_paint_color_rust(pc, "__nana_root"),
+                &quote!(__nana_patch),
+            );
             quote! {
                 #runtime::view::CompiledMotionValue::Color(|| {
                     #[allow(unused_imports)]
@@ -1872,9 +1790,10 @@ fn keyframe_stop_tokens(stop: &CompiledKfStop, runtime: &TokenStream) -> TokenSt
             }
         }
         CompiledKfValue::Filter(filter) => {
-            let expr: TokenStream = emit_color_filter_rust(filter, "__nana_patch")
-                .parse()
-                .expect("compiled ColorFilter tokens parse as Rust expr");
+            let expr = parse_emitted_with_root(
+                emit_color_filter_rust(filter, "__nana_root"),
+                &quote!(__nana_patch),
+            );
             quote! {
                 #runtime::view::CompiledMotionValue::Filter(|| {
                     #[allow(unused_imports)]
@@ -1884,18 +1803,12 @@ fn keyframe_stop_tokens(stop: &CompiledKfStop, runtime: &TokenStream) -> TokenSt
             }
         }
         CompiledKfValue::Transform(t) => {
-            let (a, b, c, d, e, f) = (t.a, t.b, t.c, t.d, t.e, t.f);
+            let expr = parse_emitted_with_root(
+                emit_paint_transform_rust(t, "__nana_root"),
+                &quote!(#runtime::view::__patch),
+            );
             quote! {
-                #runtime::view::CompiledMotionValue::Transform(
-                    #runtime::view::__patch::PaintTransform {
-                        a: #a,
-                        b: #b,
-                        c: #c,
-                        d: #d,
-                        e: #e,
-                        f: #f,
-                    }
-                )
+                #runtime::view::CompiledMotionValue::Transform(#expr)
             }
         }
     };
@@ -1915,83 +1828,65 @@ fn keyframe_stop_tokens(stop: &CompiledKfStop, runtime: &TokenStream) -> TokenSt
     }
 }
 
-fn motion_curve_tokens(curve: MotionCurve, runtime: &TokenStream) -> TokenStream {
-    match curve {
-        MotionCurve::Easing(easing) => {
-            let easing = easing_tokens(easing, runtime);
-            quote!(#runtime::view::__patch::MotionCurve::Easing(#easing))
-        }
-        MotionCurve::Steps { count, jump } => {
-            let jump = match jump {
-                StepJump::Start => quote!(#runtime::view::__patch::StepJump::Start),
-                StepJump::End => quote!(#runtime::view::__patch::StepJump::End),
-                StepJump::None => quote!(#runtime::view::__patch::StepJump::None),
-                StepJump::Both => quote!(#runtime::view::__patch::StepJump::Both),
-            };
-            quote!(#runtime::view::__patch::MotionCurve::Steps { count: #count, jump: #jump })
-        }
-        // No stylesheet writes one; `animation_items_from_compiled` reports
-        // it if one arrives.
-        MotionCurve::Spring(_) | MotionCurve::Decay(_) => {
-            let easing = easing_tokens(Easing::EaseOutCubic, runtime);
-            quote!(#runtime::view::__patch::MotionCurve::Easing(#easing))
-        }
-    }
-}
-
 fn animation_item_tokens(
     anim: &CompiledAnimItem,
     stops: TokenStream,
     runtime: &TokenStream,
 ) -> TokenStream {
-    let anim = anim.wire();
-    let name = &anim.name;
-    let property = property_tokens(anim.property, runtime);
-    let duration_ms = anim.duration_ms;
-    let delay_ms = anim.delay_ms;
-    let curve = motion_curve_tokens(anim.curve, runtime);
-    let iterations = match anim.iterations {
-        AnimationIteration::Count(n) => {
-            quote!(#runtime::view::__patch::AnimationIteration::Count(#n))
+    let patch_root = quote!(#runtime::view::__patch);
+    match anim {
+        CompiledAnimItem::PlayState(play_state) => {
+            let play_state = parse_emitted_with_root(
+                emit_animation_play_state_rust(*play_state, "__nana_root"),
+                &patch_root,
+            );
+            quote!(#runtime::view::__patch::AnimDirective::PlayState(#play_state))
         }
-        AnimationIteration::Infinite => {
-            quote!(#runtime::view::__patch::AnimationIteration::Infinite)
-        }
-    };
-    let direction = match anim.direction {
-        AnimationDirection::Normal => quote!(#runtime::view::__patch::AnimationDirection::Normal),
-        AnimationDirection::Reverse => quote!(#runtime::view::__patch::AnimationDirection::Reverse),
-        AnimationDirection::Alternate => {
-            quote!(#runtime::view::__patch::AnimationDirection::Alternate)
-        }
-        AnimationDirection::AlternateReverse => {
-            quote!(#runtime::view::__patch::AnimationDirection::AlternateReverse)
-        }
-    };
-    let fill_mode = match anim.fill_mode {
-        AnimationFillMode::None => quote!(#runtime::view::__patch::AnimationFillMode::None),
-        AnimationFillMode::Forwards => quote!(#runtime::view::__patch::AnimationFillMode::Forwards),
-        AnimationFillMode::Backwards => {
-            quote!(#runtime::view::__patch::AnimationFillMode::Backwards)
-        }
-        AnimationFillMode::Both => quote!(#runtime::view::__patch::AnimationFillMode::Both),
-    };
-    let play_state = match anim.play_state {
-        AnimationPlayState::Running => quote!(#runtime::view::__patch::AnimationPlayState::Running),
-        AnimationPlayState::Paused => quote!(#runtime::view::__patch::AnimationPlayState::Paused),
-    };
-    quote! {
-        #runtime::view::KeyframeAnimation {
-            name: #name,
-            property: #property,
-            keyframes: #stops,
-            duration_ms: #duration_ms,
-            delay_ms: #delay_ms,
-            curve: #curve,
-            iterations: #iterations,
-            direction: #direction,
-            fill_mode: #fill_mode,
-            play_state: #play_state,
+        CompiledAnimItem::Clear => quote!(#runtime::view::__patch::AnimDirective::Clear),
+        CompiledAnimItem::Track(track) => {
+            let name = &track.name;
+            let property = parse_emitted_with_root(
+                emit_animatable_property_rust(track.property, "__nana_root"),
+                runtime,
+            );
+            let duration_ms = track.duration_ms;
+            let delay_ms = track.delay_ms;
+            let curve = parse_emitted_with_root(
+                emit_motion_curve_rust(track.curve, "__nana_root"),
+                &patch_root,
+            );
+            let iterations = parse_emitted_with_root(
+                emit_animation_iteration_rust(track.iterations, "__nana_root"),
+                &patch_root,
+            );
+            let direction = parse_emitted_with_root(
+                emit_animation_direction_rust(track.direction, "__nana_root"),
+                &patch_root,
+            );
+            let fill_mode = parse_emitted_with_root(
+                emit_animation_fill_mode_rust(track.fill_mode, "__nana_root"),
+                &patch_root,
+            );
+            let play_state = parse_emitted_with_root(
+                emit_animation_play_state_rust(track.play_state, "__nana_root"),
+                &patch_root,
+            );
+            quote! {
+                #runtime::view::__patch::AnimDirective::Track(
+                    #runtime::view::KeyframeAnimation {
+                        name: #name,
+                        property: #property,
+                        keyframes: #stops,
+                        duration_ms: #duration_ms,
+                        delay_ms: #delay_ms,
+                        curve: #curve,
+                        iterations: #iterations,
+                        direction: #direction,
+                        fill_mode: #fill_mode,
+                        play_state: #play_state,
+                    }
+                )
+            }
         }
     }
 }
@@ -2437,8 +2332,11 @@ impl<'a> TemplateWalk<'a> {
     fn element(&mut self, element: &mut Element) {
         let tag = element.tag();
         let at_element = element.name.span();
-        let is_real_builtin = crate::is_builtin(&tag) && !BLOCKS.contains(&tag.as_str());
-        let is_el = is_real_builtin && !STRUCTURAL_CONTAINERS.contains(&tag.as_str());
+        let builtin = crate::builtin_tag(&tag);
+        let is_real_builtin = builtin.is_some_and(|b| !matches!(b, crate::BuiltinKind::Boundary));
+        let is_el = builtin.is_some_and(|b| {
+            matches!(b, crate::BuiltinKind::Element | crate::BuiltinKind::Control)
+        });
         let is_span = element.module.is_empty() && element.name == "Span";
 
         let mut fixed: Vec<(String, Span)> = Vec::new();
@@ -3630,7 +3528,14 @@ mod tests {
             "{tokens}"
         );
         assert_eq!(
-            property_tokens(AnimatableProperty::FontAxis(*b"wght"), &quote!(x)).to_string(),
+            parse_emitted_with_root(
+                emit_animatable_property_rust(
+                    AnimatableProperty::FontAxis(*b"wght"),
+                    "__nana_root"
+                ),
+                &quote!(x)
+            )
+            .to_string(),
             quote!(x::AnimatableProperty::FontAxis([
                 119u8, 103u8, 104u8, 116u8
             ]))
@@ -3746,14 +3651,27 @@ mod tests {
             CompiledAnimItem::PlayState(AnimationPlayState::Paused)
         ));
 
-        let wire =
+        let emitted =
             |index: usize| animation_item_tokens(item(index), quote!(&[]), &quote!(x)).to_string();
-        assert!(wire(1).contains("name : \"none\""), "{}", wire(1));
-        assert!(wire(2).contains("name : \"\""), "{}", wire(2));
         assert!(
-            wire(2).contains("AnimationPlayState :: Paused"),
+            emitted(0).contains("AnimDirective :: Track"),
             "{}",
-            wire(2)
+            emitted(0)
+        );
+        assert!(
+            emitted(1).contains("AnimDirective :: Clear"),
+            "{}",
+            emitted(1)
+        );
+        assert!(
+            emitted(2).contains("AnimDirective :: PlayState"),
+            "{}",
+            emitted(2)
+        );
+        assert!(
+            emitted(2).contains("AnimationPlayState :: Paused"),
+            "{}",
+            emitted(2)
         );
     }
 }
