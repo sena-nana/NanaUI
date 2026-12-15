@@ -54,7 +54,6 @@ use std::sync::{Mutex, OnceLock};
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
-use crate::semantics::{ButtonKind, CardKind, ControlSize, StatusTone};
 use crate::theme::tokens::{AccentRamp, MEDIA_FOREGROUND, MODAL_SCRIM, OpacityTokens, StateLayer};
 use crate::theme::{ThemeAppearance, ThemeMetrics, UI_BASE_TEXT_SIZE, UI_METRICS};
 
@@ -1585,26 +1584,6 @@ impl StyleModelRef {
 impl Default for StyleModelRef {
     fn default() -> Self {
         Self::new(ThemeAppearance::default())
-    }
-}
-
-/// Control-facing semantic slice of the Style Model (L3 builders).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ControlSemantics {
-    pub size: ControlSize,
-    pub button_kind: Option<ButtonKind>,
-    pub card_kind: Option<CardKind>,
-    pub status: Option<StatusTone>,
-}
-
-impl Default for ControlSemantics {
-    fn default() -> Self {
-        Self {
-            size: ControlSize::Medium,
-            button_kind: None,
-            card_kind: None,
-            status: None,
-        }
     }
 }
 

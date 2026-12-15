@@ -90,11 +90,12 @@ fn unretained_paragraph_id(id: nana_text::TextLayoutId) -> u64 {
     retained_paragraph_id(id) & !PARAGRAPH_IS_RETAINED
 }
 /// The glyph rasterizer this platform draws with: DirectWrite on Windows,
-/// so text there matches every native app; swash elsewhere.
+/// so text there matches every native app; `nana-text`'s outline rasterizer
+/// elsewhere.
 #[cfg(windows)]
 type PlatformRasterizer = self::raster_dwrite::DWriteGlyphRasterizer;
 #[cfg(not(windows))]
-type PlatformRasterizer = self::raster::SwashGlyphRasterizer;
+type PlatformRasterizer = self::raster::OutlineRasterizer;
 use self::raster_cache::GlyphRasterCache;
 use self::upload::GlyphUploadQueue;
 

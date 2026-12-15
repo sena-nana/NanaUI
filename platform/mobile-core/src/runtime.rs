@@ -687,6 +687,12 @@ impl MobileRuntime {
     fn flush(&mut self) -> Result<bool, FrameworkError> {
         self.apply_appearance()?;
         let (width, height) = self.viewport.logical_size();
+        let context = self.document.context_mut();
+        context.set_media_viewport(width, height);
+        let pending_fonts = context.take_pending_font_faces();
+        if !pending_fonts.is_empty() {
+            let _ = nana_ui::ingest_font_face_rules(&pending_fonts);
+        }
         let update = self
             .document
             .flush(LayoutViewport::new(width, height), &mut self.shaper)?;

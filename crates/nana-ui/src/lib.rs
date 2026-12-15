@@ -195,7 +195,6 @@ pub mod settings;
 pub mod split_pane;
 pub mod theme;
 pub mod tooltip;
-pub mod widgets;
 pub mod window_chrome;
 pub mod workspace;
 
@@ -209,7 +208,7 @@ pub use accessibility_tree::AccessTreeProjector;
 pub use command::{ActionPickerSelection, ActionPickerState, action_picker_from_key_name};
 pub use component_support::{
     ComponentCapability, ComponentFamily, ComponentId, ComponentSupport, component_catalog,
-    component_ids, component_support, component_uses_runtime,
+    component_ids, component_support,
 };
 #[cfg(feature = "gpu")]
 pub use default_gpu_view::{DefaultGpuViewRenderer, default_scene_gpu_renderers};
@@ -295,6 +294,7 @@ pub use nana_text::{
     register_host_font_file, register_host_font_source, register_host_font_source_file,
     resolve_font_faces, set_sans_serif_family, shaped_face_families, unregister_host_font,
 };
+pub use nana_ui_core::{ButtonKind, CardKind};
 #[cfg(all(feature = "gpu", feature = "http-fetch"))]
 pub use nana_ui_platform::NativeFetchHost;
 /// Canonical input: what hosts deliver and programs observe in
@@ -413,7 +413,6 @@ pub use theme::{
 #[cfg(feature = "bundled-fonts")]
 pub use theme::{UI_FONT_REGULAR, ui_font_sources};
 pub use tooltip::{TooltipConfig, TooltipPlacement};
-pub use widgets::{ButtonKind, CardKind};
 pub use window_chrome::{
     TitleBarDragTracker, WindowChrome, WindowChromeAction, WindowChromeEvent, WindowChromeState,
     WindowControlMode, apply_title_bar_pointer, title_bar_hits_window_control,
@@ -427,11 +426,10 @@ pub use nana_ui_scene::DocumentAccessError;
 
 pub use nana_ui_core::{
     AppSettings, CustomCursorError, CustomCursorSpec, CustomCursorVariant, CustomCursorVector,
-    FileDialogError, FileDialogKind, FileDialogRequest, FileDialogResult, FileFilter,
-    KEY_APPEARANCE_PREFIX, KEY_DOCK_PREFIX, KEY_WINDOW_PREFIX, KvBackend, LocalStorageAdapter,
-    MemoryStore, RestorationKey, RestorationPath, RestorationScopeId, SharedStore, StoreError,
-    SystemCursor, ViewStateSchemaVersion, ViewStateStore, appearance_storage_key, dock_storage_key,
-    is_framework_storage_key, memory_store, shared_store, window_storage_key,
+    FileDialogError, FileDialogKind, FileDialogRequest, FileDialogResult, FileFilter, KvBackend,
+    LocalStorageAdapter, MemoryStore, RestorationKey, RestorationPath, RestorationScopeId,
+    SharedStore, StoreError, SystemCursor, ViewStateSchemaVersion, ViewStateStore, memory_store,
+    shared_store,
 };
 pub use nana_ui_platform::{
     ApplicationIdentity, ApplicationLocation, ApplicationPaths, FileStore, PathsError,

@@ -15659,3 +15659,166 @@ fn an_inert_subtree_leaves_the_tab_order_and_refuses_focus_and_actions() {
             .unwrap()
     );
 }
+
+#[test]
+fn despawning_pane_tree_and_parent_subtree_clears_pane_tree_slots() {
+    let mut context = AppContext::new();
+    let document = DocumentId::new(920).unwrap();
+
+    // Direct despawn of a PaneTree clears its pane_tree_slots entry.
+    let direct_tree = context
+        .create_component(
+            document,
+            crate::PaneTree::new(crate::PaneTreeNode::split(
+                "root-split",
+                nana_ui_core::SplitAxis::Horizontal,
+                0.5,
+                crate::PaneTreeNode::leaf("left"),
+                crate::PaneTreeNode::leaf("right"),
+            )),
+        )
+        .unwrap();
+    assert!(
+        context
+            .component_lifecycle
+            .pane_tree_slots
+            .contains_key(&direct_tree.stable_id())
+    );
+    context.remove_view(direct_tree).unwrap();
+    assert!(context.component_lifecycle.pane_tree_slots.is_empty());
+
+    // Despawning a parent subtree containing a PaneTree also clears it.
+    let parent = context
+        .create_component(document, Stack::column(0.0))
+        .unwrap();
+    let nested_tree = context
+        .create_component(
+            document,
+            crate::PaneTree::new(crate::PaneTreeNode::leaf("only")),
+        )
+        .unwrap();
+    context.append_child(parent, nested_tree).unwrap();
+    assert!(
+        context
+            .component_lifecycle
+            .pane_tree_slots
+            .contains_key(&nested_tree.stable_id())
+    );
+    context.despawn_node(parent.stable_id()).unwrap();
+    assert!(context.component_lifecycle.pane_tree_slots.is_empty());
+}
+
+#[test]
+fn despawning_overlay_host_and_parent_subtree_clears_activation_tokens() {
+    let mut context = AppContext::new();
+    let document = DocumentId::new(921).unwrap();
+
+    // Direct despawn of an OverlayHost clears its overlay_activation_tokens entry.
+    let direct_host = context
+        .create_component(document, crate::OverlayHost::new())
+        .unwrap();
+    let direct_dialog = context
+        .create_component(document, crate::Dialog::new("Direct"))
+        .unwrap();
+    context.append_child(direct_host, direct_dialog).unwrap();
+    assert!(
+        context
+            .activate_overlay(direct_host, direct_dialog)
+            .unwrap()
+    );
+    assert!(
+        context
+            .component_lifecycle
+            .overlay_activation_tokens
+            .contains_key(&direct_host.stable_id())
+    );
+    context.remove_view(direct_host).unwrap();
+    assert!(
+        context
+            .component_lifecycle
+            .overlay_activation_tokens
+            .is_empty()
+    );
+
+    // Subtree despawn of a parent containing an OverlayHost also clears it.
+    let parent = context
+        .create_component(document, Stack::column(0.0))
+        .unwrap();
+    let nested_host = context
+        .create_component(document, crate::OverlayHost::new())
+        .unwrap();
+    let nested_dialog = context
+        .create_component(document, crate::Dialog::new("Nested"))
+        .unwrap();
+    context.append_child(parent, nested_host).unwrap();
+    context.append_child(nested_host, nested_dialog).unwrap();
+    assert!(
+        context
+            .activate_overlay(nested_host, nested_dialog)
+            .unwrap()
+    );
+    assert!(
+        context
+            .component_lifecycle
+            .overlay_activation_tokens
+            .contains_key(&nested_host.stable_id())
+    );
+    let mut queue = MutationQueue::new();
+    queue.despawn_subtree(parent.stable_id());
+    context.commit_mutations(queue).unwrap();
+    assert!(
+        context
+            .component_lifecycle
+            .overlay_activation_tokens
+            .is_empty()
+    );
+}
+
+#[test]
+fn despawning_hover_card_and_popover_clears_hover_cards_without_sweep() {
+    let mut context = AppContext::new();
+    let document = DocumentId::new(922).unwrap();
+
+    // HoverCard inserts into hover_cards on creation (`hover_tracking`).
+    let card = context
+        .create_component(document, crate::HoverCard::new())
+        .unwrap();
+    assert!(
+        context
+            .component_lifecycle
+            .hover_cards
+            .contains_key(&card.stable_id())
+    );
+
+    // Hover-enabled Popover inside a parent subtree inserts into hover_cards on open.
+    let parent = context
+        .create_component(document, Stack::column(0.0))
+        .unwrap();
+    let popover = context
+        .create_component(
+            document,
+            crate::Popover::new().hover_open_delay(Some(Duration::from_millis(50))),
+        )
+        .unwrap();
+    context.append_child(parent, popover).unwrap();
+    assert!(context.open_hover_popover(popover.stable_id()).unwrap());
+    assert!(
+        context
+            .component_lifecycle
+            .hover_cards
+            .contains_key(&popover.stable_id())
+    );
+
+    context.remove_view(card).unwrap();
+    assert!(
+        !context
+            .component_lifecycle
+            .hover_cards
+            .contains_key(&card.stable_id())
+    );
+
+    let mut queue = MutationQueue::new();
+    queue.despawn_subtree(parent.stable_id());
+    context.commit_mutations(queue).unwrap();
+    assert!(context.component_lifecycle.hover_cards.is_empty());
+}

@@ -3724,7 +3724,7 @@ pub(super) fn place_positioned_child(
     if free_item_of(child, child_style, nodes).is_some() {
         return place_free_item(
             child,
-            child_style_arc,
+            child_style,
             content_origin,
             content,
             viewport,
@@ -3929,7 +3929,6 @@ pub(super) fn place_positioned_child(
     let tracks_containing_block = positioned_tracks_containing_block(child_style);
     Ok(Some(PlannedOverlay {
         child,
-        style: child_style_arc,
         fixed,
         block,
         in_container,
@@ -3964,7 +3963,7 @@ fn free_item_of(
 #[allow(clippy::too_many_arguments)]
 fn place_free_item(
     child: StableNodeId,
-    child_style_arc: Arc<LayoutStyle>,
+    child_style: &LayoutStyle,
     content_origin: Point,
     content: Size,
     viewport: LayoutViewport,
@@ -3975,7 +3974,6 @@ fn place_free_item(
     output: &mut PassOutput,
     scope: Option<&ScopeContext<'_>>,
 ) -> Result<Option<PlannedOverlay>, UiWorldError> {
-    let child_style = child_style_arc.as_ref();
     let Some(parent) = nodes.world.parent_id(child) else {
         return Ok(None);
     };
@@ -4039,7 +4037,6 @@ fn place_free_item(
     }
     Ok(Some(PlannedOverlay {
         child,
-        style: child_style_arc,
         fixed: false,
         block: Some(parent),
         in_container: true,

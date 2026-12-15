@@ -35,6 +35,7 @@ FAMILIES = {
     "calendar": missing_type("CalendarHeatmap"),
     "charts": missing_type("Chart", ("nana-ui-charts",)),
     "controls": missing_type("ReorderList"),
+    "diagram": missing_type("DiagramView", ("nana-ui-diagram",)),
     "diff-view": missing_type("DiffView"),
     # The host adapters (`nana_ui::dock`, `runtime_dock_window_update`) go with it.
     "dock": missing_type("DockWorkspace"),
@@ -55,7 +56,7 @@ FAMILIES = {
 }
 # Optional dependencies of features outside `components` that a bare
 # `nana-ui` must not link either.
-OTHER_OPTIONAL = ("two-face", "mermaid-svg", "icu_properties", "ureq", "swash", "yazi")
+OTHER_OPTIONAL = ("two-face", "icu_properties", "ureq")
 PACKAGES = (
     ("nana-ui-runtime", "declarations_match_installed_component_registry"),
     ("nana-ui", "component_support::"),

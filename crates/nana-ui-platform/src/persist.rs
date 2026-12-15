@@ -299,7 +299,7 @@ fn decode_map(bytes: &[u8]) -> Option<BTreeMap<String, String>> {
     for _ in 0..count {
         let key = utf8_len_prefixed(bytes, &mut i)?;
         let value = utf8_len_prefixed(bytes, &mut i)?;
-        let key = if version == 1 && !nana_ui_core::is_framework_storage_key(&key) {
+        let key = if version == 1 && !is_legacy_framework_key(&key) {
             format!("{}{key}", nana_ui_core::APP_STORAGE_PREFIX)
         } else {
             key
@@ -312,6 +312,12 @@ fn decode_map(bytes: &[u8]) -> Option<BTreeMap<String, String>> {
         return None;
     }
     Some(entries)
+}
+
+fn is_legacy_framework_key(key: &str) -> bool {
+    key.starts_with("nana.dock.")
+        || key.starts_with("nana.appearance.")
+        || key.starts_with("nana.window.")
 }
 
 fn u32_le(bytes: &[u8], i: &mut usize) -> Option<u32> {
@@ -695,10 +701,7 @@ mod tests {
         let backend = nana_ui_core::memory_store();
         let store = ViewStateStore::new(backend.clone(), nana_ui_core::RestorationPath::root());
         backend
-            .set(
-                &nana_ui_core::window_storage_key("main"),
-                "not-geometry".into(),
-            )
+            .set("nana.window.main", "not-geometry".into())
             .unwrap();
         let mut settings = crate::WindowDescriptor::new("nana");
         settings.persist_key = Some("main".into());

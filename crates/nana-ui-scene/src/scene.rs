@@ -418,25 +418,6 @@ impl UiScene {
         )
     }
 
-    /// What an answer derived from this scene's projections, transforms and
-    /// clip chains stays valid for.
-    ///
-    /// The pair is equal between two moments exactly if
-    /// [`SceneChanges::PROJECTION`] did not happen between them, as it was
-    /// before the reasons crossed the boundary. Its second half is now where
-    /// what is presented last moved what nodes inherit, and no longer moves
-    /// with a delta: the first half does, with every delta that writes.
-    #[deprecated(
-        note = "keep `change_stamp(SceneChanges::PROJECTION)` and compare it, or ask \
-                `change_mark().changes_since(..)` for `SceneChanges::PROJECTION`"
-    )]
-    pub const fn projection_revision(&self) -> (u64, u64) {
-        (
-            self.instance,
-            self.last_change_of(change::ChangeSet::PRESENTED_PROJECTION),
-        )
-    }
-
     /// How every rounded corner in this scene is shaped. Primitives carry
     /// only their radii; a painter reads the shape once per frame.
     pub const fn corner_shape(&self) -> nana_ui_core::CornerShape {

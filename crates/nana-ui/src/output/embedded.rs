@@ -481,8 +481,6 @@ pub enum EmbeddedBindError {
         expected: DeviceGeneration,
         found: DeviceGeneration,
     },
-    /// Retained for source compatibility; repeated bindings are now supported.
-    AlreadyBound,
     Gpu(GpuError),
 }
 impl fmt::Display for EmbeddedBindError {
@@ -495,9 +493,6 @@ impl fmt::Display for EmbeddedBindError {
                 formatter,
                 "embedded child belongs to device {expected}, parent uses {found}"
             ),
-            Self::AlreadyBound => {
-                formatter.write_str("embedded child lease is already bound to a parent submission")
-            }
             Self::Gpu(error) => error.fmt(formatter),
         }
     }

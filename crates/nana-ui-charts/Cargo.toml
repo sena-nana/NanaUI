@@ -17,4 +17,4 @@ path = "src/lib.rs"
 
 [dependencies]
 nana-ui-core.workspace = true
-bytemuck = { version = "1.24", features = ["derive"] }
+bytemuck.workspace = true

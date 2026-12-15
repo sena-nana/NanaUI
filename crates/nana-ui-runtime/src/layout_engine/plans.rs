@@ -4,7 +4,7 @@ use nana_ui_core::LayoutStyleChange;
 
 use super::*;
 
-#[allow(dead_code)]
+#[cfg_attr(not(feature = "benchmark"), allow(dead_code))]
 pub mod plan_stats {
     use std::cell::Cell;
 
@@ -58,10 +58,6 @@ pub mod plan_stats {
 #[derive(Clone)]
 pub(super) struct PlannedOverlay {
     pub(super) child: StableNodeId,
-    /// Retained style and used box for this participant. A later pass replaces
-    /// the record; the fields are the cached placement, not a second authority.
-    #[allow(dead_code)]
-    pub(super) style: Arc<nana_ui_core::LayoutStyle>,
     pub(super) fixed: bool,
     /// The absolute child's containing block (CSS 2.1 §10.1): its nearest
     /// positioned ancestor, whose padding box `base_origin` and `base` are,

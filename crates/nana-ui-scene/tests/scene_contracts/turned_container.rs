@@ -324,7 +324,6 @@ fn build() -> Page {
     let mut queue = MutationQueue::new();
     queue.insert(cells[2].1, select.stable_id(), None);
     runtime.context_mut().commit_mutations(queue).unwrap();
-    #[cfg(feature = "rich-text")]
     {
         let markdown = runtime
             .context_mut()

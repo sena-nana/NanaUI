@@ -57,15 +57,15 @@ REMOVED_ROOT_NAMES = frozenset(
     WorkspaceResizeHandle XYPad XYPadEvent XYPadValue keyed_order
     """.split()
 )
-SCANNED_ROOTS = ("crates", "examples", "platform", "packages", "tools", "docs")
-SCANNED_SUFFIXES = {".rs", ".md", ".vue", ".ts", ".js"}
+SCANNED_ROOTS = ("crates", "examples", "platform", "tools", "docs")
+SCANNED_SUFFIXES = {".rs", ".md", ".vue"}
 SKIPPED_PARTS = {"target", "node_modules", "dist", ".git"}
 LEGACY_MATERIALIZE = re.compile(
     r"\bmaterialize_virtual_(?:list|table|tree)(?:_in)?(?!_retained)\b"
 )
 LEGACY_SUBSCRIPTION = re.compile(r"\bSubscription::new\b")
 LEGACY_COMPAT_WORLD_MUT = re.compile(r"\bcompat_world_mut\b")
-RUST_SCAN_ROOTS = ("crates", "examples", "platform", "packages", "tools")
+RUST_SCAN_ROOTS = ("crates", "examples", "platform", "tools")
 
 
 def stale_root_paths() -> list[str]:

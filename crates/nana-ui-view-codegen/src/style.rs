@@ -3293,6 +3293,7 @@ pub fn compile_inline(declarations: &str, runtime: &TokenStream) -> CompiledInli
 /// variant emitted by `nana_ui_css::emit_style_op_rust` against
 /// `#runtime::view::__patch`, guaranteeing at compile time that all
 /// emitted setters and type paths resolve and match `StyleOp::apply`.
+#[cfg(any(test, feature = "test-support"))]
 #[doc(hidden)]
 pub fn emit_all_style_ops_verification_fn(runtime: &TokenStream) -> TokenStream {
     let samples = nana_ui_core::sample_style_ops();

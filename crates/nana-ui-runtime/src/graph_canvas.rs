@@ -2258,29 +2258,6 @@ fn drop_allocated_content(
     Ok(())
 }
 
-#[allow(dead_code)]
-pub(crate) fn graph_node_slot_name(name: &str, model: &GraphModel) -> Option<GraphNodeId> {
-    let trimmed = name.trim();
-    if trimmed.is_empty() {
-        return None;
-    }
-    let candidate = GraphNodeId::new(trimmed);
-    if model.node(&candidate).is_some() {
-        return Some(candidate);
-    }
-    for prefix in [
-        "node:", "node.", "node-", "content:", "content.", "content-",
-    ] {
-        if let Some(rest) = trimmed.strip_prefix(prefix) {
-            let candidate = GraphNodeId::new(rest);
-            if model.node(&candidate).is_some() {
-                return Some(candidate);
-            }
-        }
-    }
-    None
-}
-
 fn sanitize_canvas_id(id: GraphCanvasId) -> GraphCanvasId {
     if id.as_str().is_empty() {
         GraphCanvasId::new(DEFAULT_CANVAS_ID)

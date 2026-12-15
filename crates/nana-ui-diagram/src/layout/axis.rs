@@ -1,8 +1,8 @@
 //! Scales for the chart-like families: linear value axes with round ticks
-//! (the chart crate's ECharts-compatible steps) and band axes for
-//! categories.
+//! and band axes for categories.
 
-use nana_ui_charts::scale::{LinearTicks, format_number, nice_linear};
+pub use super::scale::LinearTicks;
+use super::scale::{format_number, nice_linear};
 
 /// A linear value scale mapped onto a pixel range.
 #[derive(Debug, Clone, PartialEq)]

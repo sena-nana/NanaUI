@@ -248,6 +248,7 @@ macro_rules! define_style_ops {
 
             /// Extract a [`StyleOp`] from `layout` for a dotted leaf path named
             /// by [`crate::LayoutStyle::overlay_leaf_paths`].
+            #[cfg(any(test, feature = "test-support"))]
             pub fn from_layout_path(layout: &crate::LayoutStyle, path: &str) -> Option<Self> {
                 match path {
                     $(
@@ -279,6 +280,7 @@ macro_rules! define_style_ops {
             ///
             /// Downstream codegen tests iterate this list to compile-check every
             /// [`StyleOp`] variant and referenced core type against `view::__patch`.
+            #[cfg(any(test, feature = "test-support"))]
             pub fn all_sample_variants() -> Vec<Self> {
                 sample_style_ops()
             }
@@ -286,6 +288,7 @@ macro_rules! define_style_ops {
 
         /// Returns one populated, non-default sample [`StyleOp`] for every leaf
         /// variant in [`StyleOp`] (`len() == STYLE_OP_COUNT`).
+        #[cfg(any(test, feature = "test-support"))]
         pub fn sample_style_ops() -> Vec<StyleOp> {
             vec![
                 $(
@@ -346,14 +349,17 @@ macro_rules! define_style_ops {
     };
 }
 
+#[cfg(any(test, feature = "test-support"))]
 fn sample_theme_expr() -> crate::ThemeExpr {
     crate::ThemeExpr::token(crate::ThemeToken::Space(crate::SpacingStep::Md))
 }
 
+#[cfg(any(test, feature = "test-support"))]
 fn sample_paint_color() -> crate::PaintColor {
     crate::PaintColor::theme_role(crate::SemanticColorRole::Accent)
 }
 
+#[cfg(any(test, feature = "test-support"))]
 fn sample_material_ref() -> crate::MaterialRef {
     crate::MaterialRef::new(crate::MaterialProgram::new(
         "fn material(input: MaterialInput) -> vec4<f32> { return input.color; }",

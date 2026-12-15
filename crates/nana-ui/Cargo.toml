@@ -11,7 +11,6 @@ homepage.workspace = true
 readme = "README.md"
 keywords = ["gui", "ui", "retained-mode", "wgpu", "nanaui"]
 categories = ["gui", "rendering"]
-[lints]
 
 [lib]
 name = "nana_ui"
@@ -43,7 +42,7 @@ full = [
 ]
 # Locale-aware CLDR number/date/plural formatting. PlainFormatter remains
 # available when a host opts out of default features.
-icu = ["nana-ui-runtime/icu", "nana-ui-scene/icu"]
+icu = ["nana-ui-runtime/icu"]
 # Regular-expression transforms in snippets (`${1/(.*)/${1:/upcase}/}`).
 # Without it snippets still expand and link their placeholders; a transform
 # leaves its value unchanged, and the engine (about 0.7 MiB) is not linked.
@@ -52,8 +51,8 @@ snippet-transforms = ["nana-ui-runtime/snippet-transforms"]
 # and a host icon wrapped with an SVG and no shapes. Icons are drawn from
 # their own geometry and do not need it. Without it an SVG image fails to
 # decode like any unreadable file, and `usvg`, `resvg` and `tiny-skia`
-# (about 0.8 MiB) are not linked. Only takes effect with `gpu`.
-svg = ["dep:nana-svg-raster", "dep:image", "nana-text/svg"]
+# (about 0.8 MiB) are not linked. Implies `gpu`.
+svg = ["gpu", "dep:nana-svg-raster", "dep:image", "nana-text/svg"]
 bundled-fonts = ["nana-ui-core/bundled-fonts"]
 # Compatibility flags must gate real code: every entry here either maps to a
 # `cfg(feature = …)` component module or pulls a runtime feature. No-op aliases
@@ -77,9 +76,9 @@ components = [
 ]
 # `AreaLayout` / `AreaLayoutModel`.
 area-layout = ["nana-ui-runtime/area-layout"]
-calendar = ["nana-ui-runtime/calendar", "nana-ui-scene/calendar"]
-charts = ["dep:nana-ui-charts", "nana-ui-runtime/charts", "nana-ui-scene/charts"]
-controls = ["nana-ui-runtime/controls", "nana-ui-scene/controls"]
+calendar = ["nana-ui-runtime/calendar"]
+charts = ["dep:nana-ui-charts", "nana-ui-runtime/charts"]
+controls = ["nana-ui-runtime/controls"]
 # `DiagramView` and the typed diagram models (`nana_ui::runtime::diagram`).
 diagram = ["nana-ui-runtime/diagram"]
 # `DiffView`.
@@ -103,9 +102,9 @@ view-macro = ["nana-ui-runtime/view-macro"]
 # AccessKit TreeUpdate projection for hosts that own their platform adapter
 # wiring (e.g. Android via `accesskit_android`). Desktop `hosted` implies it.
 accesskit-tree = ["dep:accesskit"]
-graph-canvas = ["nana-ui-runtime/graph-canvas", "nana-ui-scene/graph-canvas"]
-image-viewer = ["nana-ui-runtime/image-viewer", "nana-ui-scene/image-viewer"]
-rich-text = ["nana-ui-runtime/rich-text", "nana-ui-scene/rich-text"]
+graph-canvas = ["nana-ui-runtime/graph-canvas"]
+image-viewer = ["nana-ui-runtime/image-viewer"]
+rich-text = ["diagram", "nana-ui-runtime/rich-text"]
 # Full generated Tabler catalog as typed `Icon` constants. Off by default:
 # the built-in catalog covers shell chrome only, and products that need
 # product glyphs (user, keyboard, message, play …) should not have to
@@ -151,9 +150,9 @@ hosted = [
 
 [dependencies]
 naga = { workspace = true, optional = true }
-flate2 = { version = "1.1", optional = true }
+flate2 = { workspace = true, optional = true }
 accesskit = { workspace = true, optional = true }
-bytemuck = { version = "1.24", features = ["derive"], optional = true }
+bytemuck = { workspace = true, optional = true }
 base64 = { workspace = true, optional = true }
 # Rectangle packing for the native glyph atlas (#97). NanaUI owns the atlas
 # policy and lifetime; the shelf packer itself is not worth rewriting.
@@ -174,7 +173,7 @@ nana-text.workspace = true
 nana-ui-scene.workspace = true
 nana-ui-charts = { workspace = true, optional = true }
 nana-ui-input.workspace = true
-nana-ui-platform = { workspace = true, features = ["clipboard"] }
+nana-ui-platform.workspace = true
 nana-window = { workspace = true, optional = true }
 raw-window-handle = { workspace = true, optional = true }
 nana-app-icon = { workspace = true, optional = true, features = ["runtime"] }
@@ -202,13 +201,13 @@ nana-ui-platform = { workspace = true, features = ["fetch"] }
 pollster = { workspace = true }
 wgpu = { workspace = true, features = ["wgsl", "naga-ir"] }
 naga = { workspace = true, features = ["wgsl-in", "wgsl-out", "deserialize", "serialize"] }
-flate2 = "1.1"
+flate2.workspace = true
 log = { version = "0.4", features = ["std"] }
 
 # `window-output-probe` reads its native output on a D3D11 device;
 # `stack-sampler` and `input-latency-probe` are Windows measurement tools.
 [target.'cfg(target_os = "windows")'.dev-dependencies]
-windows = { version = "0.62", features = [
+windows = { workspace = true, features = [
     "Win32_Foundation",
     "Win32_Graphics_Gdi",
     "Win32_System_Diagnostics_Debug",
@@ -226,7 +225,6 @@ windows = { version = "0.62", features = [
     "Win32_System_LibraryLoader",
     "Win32_Graphics_Direct3D_Dxc",
     "Win32_Graphics_Direct3D12",
-    "Win32_UI_WindowsAndMessaging",
 ] }
 
 # AT-SPI over D-Bus. Not on OHOS, whose `target_os` is also `linux`.
@@ -237,7 +235,7 @@ accesskit_unix = { workspace = true, optional = true }
 accesskit_windows = { workspace = true, optional = true }
 # `gpu`: DirectWrite glyph rasterization and the system's ClearType settings
 # (`scene_paint/text/raster_dwrite.rs`). `hosted`: DirectComposition.
-windows = { version = "0.62", optional = true, features = ["Win32_Foundation", "Win32_Graphics_DirectComposition", "Win32_Graphics_Direct2D_Common", "Win32_Graphics_DirectWrite", "Win32_Graphics_Dxgi", "Win32_UI_WindowsAndMessaging"] }
+windows = { workspace = true, optional = true, features = ["Win32_Foundation", "Win32_Graphics_DirectComposition", "Win32_Graphics_Direct2D_Common", "Win32_Graphics_DirectWrite", "Win32_Graphics_Dxgi", "Win32_UI_WindowsAndMessaging"] }
 wgpu = { workspace = true, optional = true, features = ["dx12"] }
 
 [[example]]

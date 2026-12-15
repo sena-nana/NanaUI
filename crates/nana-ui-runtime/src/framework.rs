@@ -5089,6 +5089,11 @@ impl AppContext {
             }
             self.component_lifecycle.loading.remove(id);
             self.component_lifecycle.toast_timers.remove(id);
+            self.component_lifecycle.pane_tree_slots.remove(id);
+            self.component_lifecycle
+                .overlay_activation_tokens
+                .remove(id);
+            self.component_lifecycle.hover_cards.remove(id);
             self.store.views.remove(id);
         }
         #[cfg(feature = "charts")]
@@ -5219,6 +5224,22 @@ impl AppContext {
                 .iter()
                 .all(|(child, (parent, _))| !gone(child) && !gone(parent)),
             "a removed node still has, or is, a declared parent"
+        );
+        assert!(
+            !self.component_lifecycle.pane_tree_slots.keys().any(gone),
+            "a removed node still holds pane tree slots"
+        );
+        assert!(
+            !self
+                .component_lifecycle
+                .overlay_activation_tokens
+                .keys()
+                .any(gone),
+            "a removed node still holds an overlay activation token"
+        );
+        assert!(
+            !self.component_lifecycle.hover_cards.keys().any(gone),
+            "a removed node still holds hover card lifecycle state"
         );
     }
 

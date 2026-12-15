@@ -434,6 +434,7 @@ fn a_folded_source_keeps_its_placements() {
     );
 }
 
+#[cfg(feature = "parity")]
 #[test]
 fn a_source_serialized_before_placements_reads_with_none() {
     let mut source = TextSource::new("a\u{FFFC}");

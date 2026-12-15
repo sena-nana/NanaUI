@@ -4,7 +4,7 @@ use std::fmt;
 
 use bytemuck::{Pod, Zeroable};
 use glam::{Mat3, Mat4};
-use nana_ui::wgpu::{self, util::DeviceExt};
+use nana_gpu::wgpu::{self, util::DeviceExt};
 use nana_ui::{
     DeviceGeneration, GpuContext, GpuTexture, HostTexture, HostTextureAlphaMode,
     HostTextureRegistry, TextureSlot,

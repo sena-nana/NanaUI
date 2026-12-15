@@ -9,7 +9,7 @@
 //! go to DirectWrite through an in-memory loader, so a run is scaled from the
 //! very face it was shaped with. Anything DirectWrite is not asked to draw —
 //! color glyphs, bitmap-only faces, sideways glyphs of a vertical line — and
-//! anything it fails on goes to [`SwashGlyphRasterizer`], which also owns the
+//! anything it fails on goes to [`OutlineRasterizer`], which also owns the
 //! face table both backends share.
 
 use std::collections::{HashMap, HashSet};
@@ -44,15 +44,15 @@ use super::glyph::{
     GlyphFontId, GlyphRenderMode, GlyphSynthesis, GlyphVariationId, size_from_bits,
 };
 use super::raster::{
-    GlyphImage, GlyphImageFormat, GlyphRasterRequest, GlyphRasterizer, SwashGlyphRasterizer,
+    GlyphImage, GlyphImageFormat, GlyphRasterRequest, GlyphRasterizer, OutlineRasterizer,
     encode_subpixel,
 };
 
-/// DirectWrite for outline glyphs, swash for the rest.
+/// DirectWrite for outline glyphs, [`OutlineRasterizer`] for the rest.
 pub(super) struct DWriteGlyphRasterizer {
-    swash: SwashGlyphRasterizer,
+    outline: OutlineRasterizer,
     /// `None` when DirectWrite could not be set up at all; every glyph then
-    /// goes to swash.
+    /// goes to [`OutlineRasterizer`].
     dwrite: Option<DWrite>,
 }
 
@@ -156,7 +156,7 @@ impl Drop for DWrite {
 impl DWriteGlyphRasterizer {
     pub(super) fn new(engine: nana_text::SharedTextEngine) -> Self {
         Self {
-            swash: SwashGlyphRasterizer::new(engine),
+            outline: OutlineRasterizer::new(engine),
             dwrite: DWrite::new(),
         }
     }
@@ -165,19 +165,19 @@ impl DWriteGlyphRasterizer {
         &mut self,
         instance: &FontInstanceKey,
     ) -> (GlyphFontId, GlyphVariationId, GlyphSynthesis) {
-        self.swash.intern_instance(instance)
+        self.outline.intern_instance(instance)
     }
 
     #[cfg(test)]
     pub(super) fn variation_count(&self) -> usize {
-        self.swash.variation_count()
+        self.outline.variation_count()
     }
 
-    /// See [`SwashGlyphRasterizer::begin_frame`]. The DirectWrite faces
+    /// See [`OutlineRasterizer::begin_frame`]. The DirectWrite faces
     /// built for evicted variations or unregistered fonts go with them.
     pub(super) fn begin_frame(&mut self) -> Vec<GlyphVariationId> {
-        let evicted = self.swash.begin_frame();
-        let retired_fonts = self.swash.take_retired_faces();
+        let evicted = self.outline.begin_frame();
+        let retired_fonts = self.outline.take_retired_faces();
         if (!evicted.is_empty() || !retired_fonts.is_empty())
             && let Some(dwrite) = self.dwrite.as_mut()
         {
@@ -202,8 +202,8 @@ impl DWriteGlyphRasterizer {
 impl GlyphRasterizer for DWriteGlyphRasterizer {
     fn rasterize(&mut self, request: &GlyphRasterRequest) -> Option<GlyphImage> {
         let key = &request.key;
-        // What DirectWrite is not asked for: a turned glyph (swash applies
-        // the quarter turn to the outline) and a pixel font's whole-pixel
+        // What DirectWrite is not asked for: a turned glyph (`OutlineRasterizer`
+        // applies the quarter turn to the outline) and a pixel font's whole-pixel
         // strikes.
         let delegated = key.synthesis.contains(GlyphSynthesis::ROTATE_CW)
             || key.synthesis.contains(GlyphSynthesis::PIXEL_FONT)
@@ -215,11 +215,11 @@ impl GlyphRasterizer for DWriteGlyphRasterizer {
             || key.mode.is_derived();
         if !delegated
             && let Some(dwrite) = self.dwrite.as_mut()
-            && let Some(image) = dwrite.rasterize(&self.swash, request)
+            && let Some(image) = dwrite.rasterize(&self.outline, request)
         {
             return Some(image);
         }
-        self.swash.rasterize(&request.key)
+        self.outline.rasterize(&request.key)
     }
 }
 
@@ -245,11 +245,11 @@ impl DWrite {
 
     fn rasterize(
         &mut self,
-        swash: &SwashGlyphRasterizer,
+        outline: &OutlineRasterizer,
         request: &GlyphRasterRequest,
     ) -> Option<GlyphImage> {
         let key = &request.key;
-        let face = self.face(swash, key.font, key.variation, key.synthesis)?;
+        let face = self.face(outline, key.font, key.variation, key.synthesis)?;
         let glyph = u16::try_from(key.glyph).ok()?;
         let size = size_from_bits(key.size_bits);
         let subpixel = matches!(
@@ -353,7 +353,7 @@ impl DWrite {
     /// bypassing its rasterizer for the outlines themselves: an analysis in
     /// that mode has no alpha texture to ask for, and asking anyway gets an
     /// empty rectangle back that is indistinguishable from a blank glyph. Such
-    /// a size belongs to swash, which scales an outline however large it is.
+    /// a size belongs to [`OutlineRasterizer`], which scales an outline however large it is.
     unsafe fn rendering_mode(
         &self,
         face: &IDWriteFontFace,
@@ -385,7 +385,7 @@ impl DWrite {
 
     fn face(
         &mut self,
-        swash: &SwashGlyphRasterizer,
+        outline: &OutlineRasterizer,
         font: GlyphFontId,
         variation: GlyphVariationId,
         synthesis: GlyphSynthesis,
@@ -394,19 +394,19 @@ impl DWrite {
         if let Some(face) = self.faces.get(&key) {
             return face.clone();
         }
-        let face = self.create_face(swash, font, swash.coords(variation), synthesis);
+        let face = self.create_face(outline, font, outline.coords(variation), synthesis);
         self.faces.insert(key, face.clone());
         face
     }
 
     fn create_face(
         &mut self,
-        swash: &SwashGlyphRasterizer,
+        outline: &OutlineRasterizer,
         font: GlyphFontId,
         coords: &[AxisCoord],
         synthesis: GlyphSynthesis,
     ) -> Option<IDWriteFontFace> {
-        let (_id, data) = swash.face_data(font)?;
+        let (_id, data) = outline.face_data(font)?;
         let bytes = data.bytes();
         let file_key = (bytes.as_ptr() as usize, bytes.len());
         let Self {
@@ -458,7 +458,7 @@ impl DWrite {
                 &mut count,
             )
             .ok()?;
-            // A bitmap-only face has nothing to grid-fit; swash places its
+            // A bitmap-only face has nothing to grid-fit; `OutlineRasterizer` places its
             // strikes on whole pixels.
             if !supported.as_bool() || face_type == DWRITE_FONT_FACE_TYPE_BITMAP {
                 return None;
@@ -476,7 +476,7 @@ impl DWrite {
                     })
                     .collect();
                 // Without IDWriteFactory6 (before Windows 10 1803) a varied
-                // instance goes to swash rather than drawing the default one.
+                // instance falls back to `OutlineRasterizer` rather than drawing the default one.
                 self.factory
                     .cast::<IDWriteFactory6>()
                     .ok()?
@@ -487,7 +487,7 @@ impl DWrite {
                     .cast::<IDWriteFontFace>()
                     .ok()?
             };
-            // Color glyphs need their layers painted; swash does that.
+            // Color glyphs need their layers painted; `OutlineRasterizer` does that.
             if face
                 .cast::<IDWriteFontFace2>()
                 .is_ok_and(|face| face.IsColorFont().as_bool())
@@ -588,11 +588,11 @@ mod tests {
                 synthesis,
                 mode,
             };
-            let swash = &rasterizer.swash;
+            let outline = &rasterizer.outline;
             if rasterizer
                 .dwrite
                 .as_mut()?
-                .face(swash, font, variation, synthesis)
+                .face(outline, font, variation, synthesis)
                 .is_some()
             {
                 return Some((rasterizer, key));
@@ -602,12 +602,12 @@ mod tests {
     }
 
     fn draw(rasterizer: &mut DWriteGlyphRasterizer, key: GlyphRasterKey) -> GlyphImage {
-        let swash = &rasterizer.swash;
+        let outline = &rasterizer.outline;
         rasterizer
             .dwrite
             .as_mut()
             .expect("set up above")
-            .rasterize(swash, &GlyphRasterRequest { key })
+            .rasterize(outline, &GlyphRasterRequest { key })
             .expect("DirectWrite draws an outline face")
     }
 
@@ -686,7 +686,7 @@ mod tests {
         };
         // Above its outline threshold DirectWrite recommends bypassing the
         // rasterizer, and an analysis built that way has no alpha texture at
-        // all. The glyph has to reach swash rather than come back blank.
+        // all. The glyph has to reach `OutlineRasterizer` rather than come back blank.
         let image = rasterizer
             .rasterize(&GlyphRasterRequest {
                 key: GlyphRasterKey {

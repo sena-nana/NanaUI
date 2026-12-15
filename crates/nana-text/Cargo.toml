@@ -23,12 +23,12 @@ raster = ["dep:zeno", "dep:png"]
 # Optional OpenType `SVG ` table glyph rasterization via `nana-svg-raster`.
 svg = ["raster", "dep:nana-svg-raster"]
 # Migration parity corpus and structural diff against frozen goldens.
-parity = []
+parity = ["dep:serde", "dep:serde_json"]
 
 [dependencies]
 nana-ui-core.workspace = true
-serde = { workspace = true, features = ["derive", "rc"] }
-serde_json.workspace = true
+serde = { workspace = true, features = ["derive", "rc"], optional = true }
+serde_json = { workspace = true, optional = true }
 unicode-segmentation.workspace = true
 # Issue #90: mature implementations behind private modules. None of their types
 # may appear in the public API; `scripts/check-engine-boundary.py` pins each one
@@ -54,7 +54,12 @@ zeno = { workspace = true, optional = true }
 png = { workspace = true, optional = true }
 nana-svg-raster = { workspace = true, optional = true }
 
+[target.'cfg(target_env = "ohos")'.dependencies]
+serde_json.workspace = true
+
 [dev-dependencies]
 nana-ui-core = { workspace = true, features = ["bundled-fonts"] }
+serde = { workspace = true, features = ["derive", "rc"] }
+serde_json.workspace = true
 # Tests read outlines back to prove resolved axis coordinates reach the face.
 skrifa = "0.44"

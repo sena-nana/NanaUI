@@ -9,41 +9,12 @@ use std::sync::{Arc, Mutex};
 
 use serde::{Deserialize, Serialize};
 
-/// Legacy Dock layout key used as migration input.
-pub const KEY_DOCK_PREFIX: &str = "nana.dock.";
-/// Legacy Appearance key used as migration input.
-pub const KEY_APPEARANCE_PREFIX: &str = "nana.appearance.";
-/// Legacy Window geometry key used as migration input.
-pub const KEY_WINDOW_PREFIX: &str = "nana.window.";
-
 /// Reserved physical namespace for application `localStorage` entries.
 pub const APP_STORAGE_PREFIX: &str = "nana.app.";
 /// Reserved physical namespace for canonical framework view state.
 pub const VIEW_STATE_PREFIX: &str = "nana.view.v1.";
 /// Reserved physical namespace for application/user settings.
 pub const SETTINGS_PREFIX: &str = "nana.settings.v1.";
-
-/// Legacy key for a dock layout.
-pub fn dock_storage_key(key: &str) -> String {
-    format!("{KEY_DOCK_PREFIX}{key}")
-}
-
-/// Legacy key for appearance settings.
-pub fn appearance_storage_key(key: &str) -> String {
-    format!("{KEY_APPEARANCE_PREFIX}{key}")
-}
-
-/// Legacy key for window geometry.
-pub fn window_storage_key(key: &str) -> String {
-    format!("{KEY_WINDOW_PREFIX}{key}")
-}
-
-/// Recognizes legacy framework keys during migration.
-pub fn is_framework_storage_key(key: &str) -> bool {
-    key.starts_with(KEY_DOCK_PREFIX)
-        || key.starts_with(KEY_APPEARANCE_PREFIX)
-        || key.starts_with(KEY_WINDOW_PREFIX)
-}
 
 /// Stable scope component; serialized as an opaque string, never an Entity.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
@@ -321,7 +292,7 @@ impl AppSettings {
         key: &str,
         decode: impl Fn(&str) -> Option<T>,
     ) -> Result<Option<T>, StoreError> {
-        let legacy = appearance_storage_key(key);
+        let legacy = format!("nana.appearance.{key}");
         if let Some(raw) = self.get(key)? {
             self.backend.remove(&legacy)?;
             let result = decode(&raw);
@@ -447,10 +418,16 @@ impl KvBackend for ProgramStore {
     }
     fn clear(&self) -> Result<(), StoreError> {
         for key in self.0.keys()? {
-            let framework = is_framework_storage_key(&key)
-                || [APP_STORAGE_PREFIX, VIEW_STATE_PREFIX, SETTINGS_PREFIX]
-                    .iter()
-                    .any(|prefix| key.starts_with(prefix));
+            let framework = [
+                "nana.dock.",
+                "nana.appearance.",
+                "nana.window.",
+                APP_STORAGE_PREFIX,
+                VIEW_STATE_PREFIX,
+                SETTINGS_PREFIX,
+            ]
+            .iter()
+            .any(|prefix| key.starts_with(prefix));
             if !framework {
                 self.0.remove(&key)?;
             }
@@ -540,9 +517,7 @@ mod tests {
         store.remove("who").unwrap();
         assert_eq!(store.get("who").unwrap(), None);
         store.set("a", "1".into()).unwrap();
-        store
-            .set(&dock_storage_key("gallery"), "layout".into())
-            .unwrap();
+        store.set("nana.dock.gallery", "layout".into()).unwrap();
         store.clear().unwrap();
         assert!(store.keys().unwrap().is_empty());
     }
@@ -556,15 +531,6 @@ mod tests {
             store.get("session").unwrap().as_deref(),
             Some("{\"user\":\"nana\"}")
         );
-    }
-
-    #[test]
-    fn framework_storage_keys_are_prefixed() {
-        assert!(is_framework_storage_key(&dock_storage_key("gallery")));
-        assert!(is_framework_storage_key(&appearance_storage_key("gallery")));
-        assert!(is_framework_storage_key(&window_storage_key("main")));
-        assert!(!is_framework_storage_key("session"));
-        assert!(!is_framework_storage_key("nana"));
     }
 }
 

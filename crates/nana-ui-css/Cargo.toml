@@ -17,3 +17,6 @@ path = "src/lib.rs"
 
 [dependencies]
 nana-ui-core.workspace = true
+
+[dev-dependencies]
+nana-ui-core = { workspace = true, features = ["test-support"] }

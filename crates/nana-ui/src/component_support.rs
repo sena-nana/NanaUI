@@ -118,6 +118,9 @@ component_catalog! {
     SWITCH => { id: "switch", name: "Switch", family: Control, feature: None, compiled: true, capabilities: [Render, Pointer, Keyboard, Focus, Accessibility, Animation] },
     TEXTAREA => { id: "textarea", name: "Textarea", family: Control, feature: None, compiled: true, capabilities: [Render, Pointer, Keyboard, Focus, Ime, Accessibility] },
     HOSTED_TEXTAREA => { id: "hosted-textarea", name: "HostedTextarea", family: Control, feature: None, compiled: true, capabilities: [Render, Pointer, Keyboard, Focus, Ime, Accessibility] },
+    TERMINAL => { id: "terminal", name: "TerminalView", family: Data, feature: Some("terminal"), compiled: nana_ui_runtime::component_descriptors::TERMINAL.compiled, capabilities: [Render, Pointer, Keyboard, Focus, Ime, Accessibility] },
+    DIFF_VIEW => { id: "diff", name: "DiffView", family: Data, feature: Some("diff-view"), compiled: nana_ui_runtime::component_descriptors::DIFF.compiled, capabilities: [Render, Pointer, Accessibility] },
+    PAINT_SCRIPT => { id: "paint-script", name: "PaintScript", family: Primitive, feature: Some("paint-script"), compiled: cfg!(feature = "paint-script"), capabilities: [Render] },
     RANGE_FIELD => { id: "range-field", name: "RangeField", family: Control, feature: None, compiled: true, capabilities: [Render, Pointer, Keyboard, Focus, Accessibility] },
     SCRUB_FIELD => { id: "scrub-field", name: "ScrubField", family: Control, feature: None, compiled: true, capabilities: [Render, Pointer, Keyboard, Focus, Ime, Accessibility] },
     TIMELINE_EDITOR => { id: "timeline-editor", name: "TimelineEditor", family: Data, feature: Some("timeline"), compiled: cfg!(feature = "timeline"), capabilities: [Render, Pointer, Accessibility, Persistence] },
@@ -200,13 +203,6 @@ pub const fn component_catalog() -> &'static [ComponentSupport] {
 /// Look up support facts without selecting or changing a renderer.
 pub fn component_support(id: ComponentId) -> Option<&'static ComponentSupport> {
     COMPONENT_CATALOG.iter().find(|support| support.id == id)
-}
-
-/// Internal default-backend routing derived from the same declaration as the
-/// public catalog. Availability follows the active build features.
-#[doc(hidden)]
-pub fn component_uses_runtime(id: ComponentId) -> bool {
-    component_support(id).is_some_and(|support| support.compiled)
 }
 
 #[cfg(test)]
@@ -334,19 +330,21 @@ mod tests {
             component_ids::TIMELINE_EDITOR,
             component_ids::PROPERTY_GRID,
             component_ids::AREA_LAYOUT,
+            component_ids::DIFF_VIEW,
+            component_ids::PAINT_SCRIPT,
+            component_ids::TERMINAL,
         ] {
             let support = component_support(id).expect("qualified component is cataloged");
-
-            assert_eq!(component_uses_runtime(id), support.compiled);
+            assert_eq!(support.id, id);
         }
     }
 
     #[test]
     fn hosted_textarea_public_export_is_the_runtime_highlighter() {
-        let _hosted = component_support(component_ids::HOSTED_TEXTAREA)
+        let hosted = component_support(component_ids::HOSTED_TEXTAREA)
             .expect("hosted textarea is cataloged");
 
-        assert!(component_uses_runtime(component_ids::HOSTED_TEXTAREA));
+        assert!(hosted.compiled);
         let _: nana_ui_runtime::HostedTextarea =
             crate::runtime::HostedTextarea::new("fn main() {}", "rs");
         let _: nana_ui_runtime::KeyCaptureLayer = crate::runtime::KeyCaptureLayer::new();
@@ -511,5 +509,21 @@ mod tests {
         let timeline = component_support(component_ids::TIMELINE_EDITOR).unwrap();
         assert_eq!(timeline.required_feature, Some("timeline"));
         assert_eq!(timeline.compiled, cfg!(feature = "timeline"));
+
+        let diagram = component_support(component_ids::DIAGRAM_VIEW).unwrap();
+        assert_eq!(diagram.required_feature, Some("diagram"));
+        assert_eq!(diagram.compiled, cfg!(feature = "diagram"));
+
+        let diff_view = component_support(component_ids::DIFF_VIEW).unwrap();
+        assert_eq!(diff_view.required_feature, Some("diff-view"));
+        assert_eq!(diff_view.compiled, cfg!(feature = "diff-view"));
+
+        let paint_script = component_support(component_ids::PAINT_SCRIPT).unwrap();
+        assert_eq!(paint_script.required_feature, Some("paint-script"));
+        assert_eq!(paint_script.compiled, cfg!(feature = "paint-script"));
+
+        let terminal = component_support(component_ids::TERMINAL).unwrap();
+        assert_eq!(terminal.required_feature, Some("terminal"));
+        assert_eq!(terminal.compiled, cfg!(feature = "terminal"));
     }
 }

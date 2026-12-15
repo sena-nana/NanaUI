@@ -251,7 +251,7 @@ fn overrides_merge_with_the_inner_set_on_top() {
 
 /// `El::theme_colors` takes a plain set or a closure, the shapes a view
 /// binds it with.
-#[allow(dead_code)]
+#[test]
 fn theme_colors_binds_a_value_and_a_closure() {
     let set = ColorOverrides::new().with(SemanticColorRole::Accent, PURPLE);
     let _ = crate::view::widget(crate::Stack::column(0.0)).theme_colors(set);

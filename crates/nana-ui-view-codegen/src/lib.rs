@@ -6,10 +6,12 @@
 mod style;
 
 pub use nana_ui_core::{HotSheetAxis, HotSheetQuery, HotStylePatch, HotStyleRule, HotStyleSheet};
+#[cfg(any(test, feature = "test-support"))]
+pub use style::emit_all_style_ops_verification_fn;
 pub use style::{
     CompiledHotStyles, CompiledInlineStyle, CompiledStyles, CompiledStylesheet, StyleAt,
     StyleSeverity, StyleWarning, compile_inline, compile_styles, compile_styles_hot,
-    compile_stylesheet, emit_all_style_ops_verification_fn,
+    compile_stylesheet,
 };
 
 use proc_macro2::{Span, TokenStream};
@@ -36,6 +38,11 @@ pub struct Control {
 }
 
 impl Control {
+    /// Whether this control takes a `text` argument (supplied as an attribute or text child).
+    pub fn has_text_argument(&self) -> bool {
+        self.arguments.iter().any(|(_, kind)| *kind == "text")
+    }
+
     fn field(&self, name: &str) -> Option<&'static str> {
         self.fields
             .iter()
@@ -1540,9 +1547,7 @@ impl Gen<'_> {
                         }
                     });
                 }
-                if !children.is_empty()
-                    && !control.arguments.iter().any(|(_, kind)| *kind == "text")
-                {
+                if !children.is_empty() && !control.has_text_argument() {
                     return Err(syn::Error::new(span, format!("`<{tag}>` has no children")));
                 }
                 let mut expr = quote_spanned!(span=> #krate::view::#function(#(#args),*));

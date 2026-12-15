@@ -20,22 +20,14 @@ pub use window_shadow::{
     WindowShadow, WindowShadowBackend, WindowShadowFallback, WindowShadowOutcome,
     WindowShadowSource, WindowShadowStyle, WindowShadowWork, WindowVisualShape,
 };
-#[cfg(feature = "ws")]
-mod ws;
 
-#[cfg(all(feature = "clipboard", target_os = "android"))]
+#[cfg(target_os = "android")]
 pub use clipboard::AndroidClipboard;
-#[cfg(all(
-    feature = "clipboard",
-    not(any(target_os = "android", target_os = "ios", target_env = "ohos"))
-))]
-pub use clipboard::OsClipboard;
-#[cfg(feature = "clipboard")]
-pub use clipboard::default_shared_clipboard;
 pub use clipboard::{
     ClipboardHost, MemoryClipboard, SharedClipboardHost, UnsupportedClipboard,
-    read_shared_clipboard, read_shared_clipboard_transfer, shared_clipboard,
-    shared_clipboard_change_count, write_shared_clipboard, write_shared_clipboard_transfer,
+    default_shared_clipboard, read_shared_clipboard, read_shared_clipboard_transfer,
+    shared_clipboard, shared_clipboard_change_count, write_shared_clipboard,
+    write_shared_clipboard_transfer,
 };
 #[cfg(feature = "fetch")]
 pub use fetch::NativeFetchHost;
@@ -70,11 +62,6 @@ pub use window::{
     effective_minimum_size, fit_window_to_displays, prefers_native_opaque_surface,
     register_application_icon, resolve_window_icon, size_within_limits, valid_aspect_ratio,
     valid_content_zoom, window_resize_edge,
-};
-#[cfg(feature = "ws")]
-pub use ws::{
-    NativeWebSocketHost, SharedWebSocketHost, SocketPolicy, WebSocketHost, WsError, WsErrorKind,
-    WsEvent, WsMessage, WsOpenRequest, WsSink, shared_websocket_host,
 };
 
 /// Experimental Android host capability flags. They are intentionally absent

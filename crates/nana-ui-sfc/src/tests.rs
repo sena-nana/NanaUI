@@ -1149,3 +1149,66 @@ let flag = signal(true);
     assert_eq!(err.line, 6, "{err}");
     assert!(err.message.contains("totally_invalid"), "{err}");
 }
+
+#[test]
+fn all_schema_text_arg_controls_rewrite_text_children() {
+    let text_controls: Vec<_> = nana_ui_view_codegen::CONTROLS
+        .iter()
+        .filter(|control| control.has_text_argument())
+        .collect();
+    let tags: Vec<&str> = text_controls.iter().map(|c| c.tag).collect();
+    for expected in [
+        "Text",
+        "Button",
+        "Checkbox",
+        "Switch",
+        "ListItem",
+        "IconButton",
+        "Chip",
+        "StatusBadge",
+        "EmptyState",
+        "PathText",
+        "LabeledValue",
+        "ActionMenuItem",
+    ] {
+        assert!(
+            tags.contains(&expected),
+            "expected text-arg control `{expected}` in schema: {tags:?}"
+        );
+    }
+
+    for control in text_controls {
+        let mut attrs = String::new();
+        for &(arg, kind) in control.arguments {
+            match kind {
+                "text" => {}
+                "expr" => attrs.push_str(&format!(" :{arg}=\"Icon::Plus\"")),
+                _ => attrs.push_str(&format!(" :{arg}=\"1.0\"")),
+            }
+        }
+        let tag = control.tag;
+        let vue = format!(
+            "<script setup lang=\"rust\">\n\
+             let count = signal(0u32);\n\
+             </script>\n\
+             <template>\n\
+               <Column>\n\
+                 <{tag}{attrs}>item {{{{ count.get() + 1 }}}}</{tag}>\n\
+                 <Button @activate=\"count.update(|c| *c += 1)\">inc</Button>\n\
+               </Column>\n\
+             </template>"
+        );
+        let file = format!("Test{tag}View.vue");
+        let out =
+            compile(&[(&file, &vue)]).unwrap_or_else(|e| panic!("failed to compile <{tag}>: {e}"));
+        let code = squash(&out.code);
+        assert!(
+            code.contains("__checked"),
+            "<{tag}> text child must be rewritten via __checked: {code}"
+        );
+        assert!(
+            code.contains("count.dep()"),
+            "<{tag}> rewritten text child must track count.dep(): {code}"
+        );
+    }
+}

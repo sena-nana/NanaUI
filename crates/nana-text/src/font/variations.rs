@@ -24,6 +24,7 @@ use super::query::{FontQuery, FontStyle, canonical_bits};
 use crate::id::{FontGeneration, FontId};
 use nana_ui_core::sort::CompactSort as _;
 use nana_ui_core::{FontFeatureSetting, FontVariationSetting};
+#[cfg(any(test, feature = "parity"))]
 use serde::{Deserialize, Serialize};
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
@@ -38,7 +39,8 @@ pub const SLNT: [u8; 4] = *b"slnt";
 const OBLIQUE_SLNT: f32 = -14.0;
 
 /// One axis coordinate.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq)]
+#[cfg_attr(any(test, feature = "parity"), derive(Serialize, Deserialize))]
 pub struct AxisCoord {
     pub tag: [u8; 4],
     pub value: f32,
@@ -54,7 +56,8 @@ impl Hash for AxisCoord {
 }
 
 /// One variation axis as a face declares it, in user-space units.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq)]
+#[cfg_attr(any(test, feature = "parity"), derive(Serialize, Deserialize))]
 pub struct FontAxis {
     pub tag: [u8; 4],
     pub min: f32,
@@ -69,7 +72,8 @@ impl FontAxis {
 }
 
 /// A named instance (`fvar` instance record), e.g. "Bold" at `wght 700`.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(any(test, feature = "parity"), derive(Serialize, Deserialize))]
 pub struct NamedInstance {
     /// English subfamily name when the face has one.
     pub name: Option<String>,
@@ -78,7 +82,8 @@ pub struct NamedInstance {
 }
 
 /// Author-requested axis values, sorted by tag, one value per tag.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Default)]
+#[cfg_attr(any(test, feature = "parity"), derive(Serialize, Deserialize))]
 pub struct FontVariations(Vec<AxisCoord>);
 
 impl FontVariations {
@@ -119,7 +124,8 @@ impl FontVariations {
 }
 
 /// One OpenType feature setting.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[cfg_attr(any(test, feature = "parity"), derive(Serialize, Deserialize))]
 pub struct FeatureValue {
     pub tag: [u8; 4],
     pub value: u32,
@@ -127,7 +133,8 @@ pub struct FeatureValue {
 
 /// Author-requested features, sorted by tag, one value per tag. Tags are
 /// passed to shaping verbatim; the font system does not interpret them.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Default)]
+#[cfg_attr(any(test, feature = "parity"), derive(Serialize, Deserialize))]
 pub struct FontFeatures(Vec<FeatureValue>);
 
 impl FontFeatures {
@@ -155,7 +162,8 @@ impl FontFeatures {
 }
 
 /// Styling a renderer has to fake because the chosen face cannot provide it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[cfg_attr(any(test, feature = "parity"), derive(Serialize, Deserialize))]
 pub struct Synthesis {
     /// Asked for >= 600 and the face cannot reach 600.
     pub bold: bool,
@@ -170,7 +178,8 @@ pub struct Synthesis {
 /// clamped and default-valued axes are omitted, so `wdth 1000` on a face whose
 /// `wdth` stops at 200 keys the same as `wdth 200`. The [`FontId`] carries its
 /// slot generation, so a replaced face never aliases the old one's entries.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[cfg_attr(any(test, feature = "parity"), derive(Serialize, Deserialize))]
 pub struct FontInstanceKey {
     pub font: FontId,
     pub coords: Arc<[AxisCoord]>,
@@ -178,7 +187,8 @@ pub struct FontInstanceKey {
 }
 
 /// A face resolved to the coordinates it will be shaped and rasterized at.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(any(test, feature = "parity"), derive(Serialize, Deserialize))]
 pub struct FontInstance {
     pub key: FontInstanceKey,
     /// The font database generation this was resolved under.

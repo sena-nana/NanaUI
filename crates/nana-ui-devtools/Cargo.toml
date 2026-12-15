@@ -11,7 +11,6 @@ homepage.workspace = true
 readme = "README.md"
 keywords = ["gui", "devtools", "headless", "testing", "nanaui"]
 categories = ["development-tools", "gui"]
-[lints]
 
 [lib]
 name = "nana_ui_devtools"

@@ -178,12 +178,10 @@ pub use packaged::{
     is_packaged_url, packaged_logical_path, packaged_source_installed, packaged_url, read_packaged,
 };
 pub use persist::{
-    APP_STORAGE_PREFIX, AppSettings, FlushStats, KEY_APPEARANCE_PREFIX, KEY_DOCK_PREFIX,
-    KEY_WINDOW_PREFIX, KvBackend, LocalStorageAdapter, MemoryStore, ProgramStore, RestorationKey,
-    RestorationPath, RestorationScopeId, SETTINGS_PREFIX, SharedStore, StoreError,
-    VIEW_STATE_PREFIX, ViewStateEnvelope, ViewStateSchemaVersion, ViewStateStore,
-    appearance_storage_key, dock_storage_key, is_framework_storage_key, memory_store, shared_store,
-    window_storage_key,
+    APP_STORAGE_PREFIX, AppSettings, FlushStats, KvBackend, LocalStorageAdapter, MemoryStore,
+    ProgramStore, RestorationKey, RestorationPath, RestorationScopeId, SETTINGS_PREFIX,
+    SharedStore, StoreError, VIEW_STATE_PREFIX, ViewStateEnvelope, ViewStateSchemaVersion,
+    ViewStateStore, memory_store, shared_store,
 };
 pub use rich_text::{
     AttributedRanges, MAX_TEXT_SHADOWS, OBJECT_REPLACEMENT, RichEmphasisStyle, RichLabelStyle,
@@ -213,12 +211,14 @@ pub use settings::{
 };
 pub use split_pane::{SplitAxis, SplitPaneModel, SplitPaneMutation};
 pub use style_model::{
-    ColorOverrides, ControlSemantics, PaintColor, PaintColorSlots, SemanticColor, SemanticColorMix,
+    ColorOverrides, PaintColor, PaintColorSlots, SemanticColor, SemanticColorMix,
     SemanticColorRole, SemanticPalette, StyleModelRef, ThemeColorPairRef, intern_theme_color_pair,
 };
+#[cfg(any(test, feature = "test-support"))]
+pub use style_patch::sample_style_ops;
 pub use style_patch::{
     HotSheetAxis, HotSheetQuery, HotStylePatch, HotStyleRule, HotStyleSheet, STYLE_OP_COUNT,
-    StyleOp, StylePatch, sample_style_ops,
+    StyleOp, StylePatch,
 };
 pub use tab_drag::{
     TabDragGroup, TabDragLease, TabDragRect, TabDragSurface, TabDropIndicator, TabStripPaint,

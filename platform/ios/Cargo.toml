@@ -20,7 +20,6 @@ nana-ui-core.workspace = true
 nana-ui-platform.workspace = true
 nana-ui = { path = "../../crates/nana-ui", default-features = false, features = [
     "gpu",
-    "accesskit-tree",
     "wgpu-interop",
     "wgpu-backends",
 ] }

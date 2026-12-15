@@ -11,7 +11,7 @@
 //! Two entry points, one document builder:
 //!
 //! - default: watch, rebuild, restart, restore.
-//! - `--features headless` plus `--stdio` / `--screenshot` / `--a11y`: the same
+//! - `--stdio` / `--screenshot` / `--a11y`: the same
 //!   tree in a headless Agent session, so "did that change land?" is answered by
 //!   a PNG and an a11y dump instead of by opening a window and looking. See
 //!   `docs/reference/hot-reload.md`.
@@ -189,7 +189,6 @@ impl RuntimeProgram for DemoProgram {
 ///
 /// Returns `None` when the caller asked for nothing headless, so the windowed
 /// loop still runs on a bare invocation.
-#[cfg(feature = "headless")]
 fn run_headless() -> Option<ExitCode> {
     use nana_ui_devtools::agent::cli;
 
@@ -222,11 +221,6 @@ fn run_headless() -> Option<ExitCode> {
         build_document(&Session::default()),
         &args,
     ))
-}
-
-#[cfg(not(feature = "headless"))]
-fn run_headless() -> Option<ExitCode> {
-    None
 }
 
 fn main() -> ExitCode {

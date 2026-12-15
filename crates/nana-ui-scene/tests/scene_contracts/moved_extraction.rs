@@ -860,7 +860,6 @@ fn moved_controls_that_read_little_of_the_page_keep_what_they_built() {
         }),
     );
     runtime.context_mut().commit_mutations(queue).unwrap();
-    #[cfg(feature = "rich-text")]
     {
         let markdown = runtime
             .context_mut()

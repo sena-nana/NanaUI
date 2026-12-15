@@ -17,10 +17,12 @@ nana-ui-core.workspace = true
 nana-ui-platform.workspace = true
 nana-ui = { path = "../../crates/nana-ui", default-features = false, features = [
     "gpu",
-    "accesskit-tree",
     # The host owns its surface and device.
     "wgpu-interop",
     "wgpu-backends",
 ] }
 wgpu.workspace = true
 pollster.workspace = true
+
+[dev-dependencies]
+base64.workspace = true

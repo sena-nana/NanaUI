@@ -995,7 +995,7 @@ mod tests {
     #[test]
     fn custom_variation_axes_change_outlines_without_becoming_wght() {
         let _font_test = FONT_TESTS.lock().unwrap_or_else(|e| e.into_inner());
-        let bytes = include_bytes!("nana_text/fixtures/nana-wdth-bevl.ttf");
+        let bytes = include_bytes!("../../nana-text/fonts/nana-test-vf.ttf");
         assert!(
             register_host_font_bytes(bytes.to_vec()).unwrap() > 0,
             "variable-font fixture must load"
@@ -1079,7 +1079,7 @@ mod tests {
     #[test]
     fn font_axis_motion_reshapes_with_each_sampled_instance() {
         let _font_test = FONT_TESTS.lock().unwrap_or_else(|e| e.into_inner());
-        let bytes = include_bytes!("nana_text/fixtures/nana-wdth-bevl.ttf");
+        let bytes = include_bytes!("../../nana-text/fonts/nana-test-vf.ttf");
         assert!(register_host_font_bytes(bytes.to_vec()).unwrap() > 0);
         let mut world = nana_ui_runtime::UiWorld::new();
         let document = nana_ui_runtime::DocumentId::new(1).unwrap();
@@ -1157,7 +1157,7 @@ mod tests {
     #[test]
     fn an_animated_axis_the_face_lacks_is_reported() {
         let _font_test = FONT_TESTS.lock().unwrap_or_else(|e| e.into_inner());
-        let bytes = include_bytes!("nana_text/fixtures/nana-wdth-bevl.ttf");
+        let bytes = include_bytes!("../../nana-text/fonts/nana-test-vf.ttf");
         assert!(register_host_font_bytes(bytes.to_vec()).unwrap() > 0);
         let mut world = nana_ui_runtime::UiWorld::new();
         let document = nana_ui_runtime::DocumentId::new(1).unwrap();

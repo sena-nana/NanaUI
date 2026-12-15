@@ -285,8 +285,9 @@ impl UiScene {
         self.changes.record(reasons);
     }
 
-    /// The revision the reasons of `row` last happened at, for the
-    /// accessors kept from before the reasons crossed the boundary.
+    /// The revision the reasons of `row` last happened at, for test checks
+    /// that read a single row revision.
+    #[cfg(test)]
     pub(super) const fn last_change_of(&self, row: ChangeSet) -> u64 {
         self.changes.last_of(row)
     }

@@ -1671,30 +1671,6 @@ fn a_set_of_reasons_prints_the_rows_it_touches() {
     );
 }
 
-/// The two accessors kept from before the reasons crossed the boundary are
-/// another value exactly when their row happened.
-#[test]
-#[allow(deprecated)]
-fn the_accessors_kept_from_before_move_with_their_rows() {
-    let mut scene = page(3, node(3, Some(1), &[4]), painted(node(4, Some(3), &[])));
-    let before = (scene.presentation_epoch(), scene.projection_revision());
-    scene.set_surface_generation(scene.surface_generation() + 1);
-    assert_ne!(scene.presentation_epoch(), before.0);
-    assert_eq!(scene.projection_revision(), before.1);
-    let before = (scene.presentation_epoch(), scene.projection_revision());
-    scene.set_corner_shape(nana_ui_core::CornerShape::Superellipse(2.0));
-    assert_eq!(scene.presentation_epoch(), before.0);
-    assert_ne!(scene.projection_revision(), before.1);
-    // The second half of the pair is the row's other reason: it moves when
-    // what is presented moves what the nodes inherit, and the first half,
-    // which names what is drawn, stays.
-    let before = (scene.presentation_epoch(), scene.projection_revision());
-    scene.presentation_changed(C::PRESENTED_PROJECTION);
-    assert_ne!(scene.presentation_epoch(), before.0);
-    assert_eq!(scene.projection_revision().0, before.1.0);
-    assert!(scene.projection_revision().1 > before.1.1);
-}
-
 /// A page (1) of two boxes (2, 3): the second holds a box (4) that holds a
 /// painted leaf (5).
 fn nested(second: ExtractedNode, middle: ExtractedNode) -> UiScene {

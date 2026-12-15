@@ -20,6 +20,7 @@ pub fn view(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
 
 /// Internal compile-time verification macro that emits code invoking all
 /// `StyleOp` Rust setters from `nana-ui-css` against `nana_ui_runtime::view::__patch`.
+#[cfg(feature = "test-support")]
 #[doc(hidden)]
 #[proc_macro]
 pub fn __test_all_style_ops(input: proc_macro::TokenStream) -> proc_macro::TokenStream {

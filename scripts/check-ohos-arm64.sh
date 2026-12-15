@@ -91,8 +91,8 @@ run_crate nana-ui-runtime
 run_crate nana-ui-scene
 run_crate nana-gpu
 run_crate nana-frame-exchange
-run_crate nana-ui-platform --no-default-features --features clipboard
-run_crate nana-ui-platform --no-default-features --features clipboard --tests
+run_crate nana-ui-platform --no-default-features
+run_crate nana-ui-platform --no-default-features --tests
 run_crate nana-ui --lib
 run_crate nana-ui --lib --no-default-features --features components,bundled-fonts
 

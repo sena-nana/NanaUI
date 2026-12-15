@@ -113,7 +113,11 @@ writeable = { version = "0.6", optional = true }
 
 # Native thread stack bounds for stack-budget instrumentation (`stack`).
 [target.'cfg(unix)'.dependencies]
-libc = "0.2.190"
+libc.workspace = true
+
+[dev-dependencies]
+nana-ui-core = { workspace = true, features = ["test-support"] }
+nana-ui-view-macros = { workspace = true, features = ["test-support"] }
 
 [[bin]]
 name = "nana-runtime-benchmark"

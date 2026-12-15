@@ -14,9 +14,7 @@
 
 #[cfg(windows)]
 pub(super) use nana_text::raster::encode_subpixel;
-pub(super) use nana_text::raster::{
-    GlyphImage, GlyphImageFormat, OutlineRasterizer as SwashGlyphRasterizer, StrokeJoin,
-};
+pub(super) use nana_text::raster::{GlyphImage, GlyphImageFormat, OutlineRasterizer, StrokeJoin};
 #[cfg(test)]
 pub(super) use nana_text::raster::{VARIATION_CAP, blur_mask};
 
@@ -45,9 +43,9 @@ pub(super) trait GlyphRasterizer {
     fn rasterize(&mut self, request: &GlyphRasterRequest) -> Option<GlyphImage>;
 }
 
-impl GlyphRasterizer for SwashGlyphRasterizer {
+impl GlyphRasterizer for OutlineRasterizer {
     fn rasterize(&mut self, request: &GlyphRasterRequest) -> Option<GlyphImage> {
-        SwashGlyphRasterizer::rasterize(self, &request.key)
+        OutlineRasterizer::rasterize(self, &request.key)
     }
 }
 
@@ -74,7 +72,7 @@ mod tests {
 
     /// A rasterizer and the key of the first glyph of `text` as the process
     /// engine shapes it at 32px, or `None` when no face shapes it.
-    fn shaped_key(mode: GlyphRenderMode) -> Option<(SwashGlyphRasterizer, GlyphRasterKey)> {
+    fn shaped_key(mode: GlyphRenderMode) -> Option<(OutlineRasterizer, GlyphRasterKey)> {
         let engine = crate::text_engine::nana_text_engine();
         let layout = {
             let mut engine = crate::text_engine::lock_engine(&engine);
@@ -93,7 +91,7 @@ mod tests {
         };
         let run = layout.runs.first()?;
         let instance = run.instance.as_ref()?;
-        let mut rasterizer = SwashGlyphRasterizer::new(engine);
+        let mut rasterizer = OutlineRasterizer::new(engine);
         let (font, variation, synthesis) = rasterizer.intern_instance(instance);
         let key = GlyphRasterKey {
             font,
@@ -119,7 +117,7 @@ mod tests {
         family: &str,
         face: &str,
         ch: &str,
-    ) -> Option<(SwashGlyphRasterizer, GlyphRasterKey)> {
+    ) -> Option<(OutlineRasterizer, GlyphRasterKey)> {
         let engine = crate::text_engine::nana_text_engine();
         let layout = {
             let mut engine = crate::text_engine::lock_engine(&engine);
@@ -145,7 +143,7 @@ mod tests {
         if &*described.post_script_name != face {
             return None;
         }
-        let mut rasterizer = SwashGlyphRasterizer::new(engine);
+        let mut rasterizer = OutlineRasterizer::new(engine);
         let (font, variation, synthesis) = rasterizer.intern_instance(instance);
         let key = GlyphRasterKey {
             font,
@@ -316,7 +314,7 @@ mod tests {
 
     #[test]
     fn interning_the_same_face_twice_issues_one_id() {
-        let mut rasterizer = SwashGlyphRasterizer::new(crate::text_engine::nana_text_engine());
+        let mut rasterizer = OutlineRasterizer::new(crate::text_engine::nana_text_engine());
         let ids = faces(2);
         if ids.is_empty() {
             return;
@@ -338,7 +336,7 @@ mod tests {
 
     #[test]
     fn the_default_instance_and_a_varied_one_are_different_raster_keys() {
-        let mut rasterizer = SwashGlyphRasterizer::new(crate::text_engine::nana_text_engine());
+        let mut rasterizer = OutlineRasterizer::new(crate::text_engine::nana_text_engine());
         let ids = faces(1);
         if ids.is_empty() {
             return;
@@ -374,7 +372,7 @@ mod tests {
 
     #[test]
     fn synthesis_travels_from_the_font_layer_to_the_raster_key() {
-        let mut rasterizer = SwashGlyphRasterizer::new(crate::text_engine::nana_text_engine());
+        let mut rasterizer = OutlineRasterizer::new(crate::text_engine::nana_text_engine());
         let ids = faces(1);
         if ids.is_empty() {
             return;

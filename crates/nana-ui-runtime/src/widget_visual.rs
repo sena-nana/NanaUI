@@ -1508,7 +1508,15 @@ pub(crate) fn widget_text_region(
 }
 
 /// Tight bounding box enclosing all rectangles in `rects`, or an empty zero box.
-#[allow(dead_code)]
+#[cfg_attr(
+    not(any(
+        feature = "calendar",
+        feature = "controls",
+        feature = "graph-canvas",
+        feature = "rich-text",
+    )),
+    allow(dead_code)
+)]
 pub(crate) fn union_layout_rects(rects: &[LayoutBox]) -> LayoutBox {
     let mut iter = rects.iter().copied();
     let Some(first) = iter.next() else {

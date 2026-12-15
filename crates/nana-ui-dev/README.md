@@ -11,15 +11,14 @@ Builds without `debug_assertions` are rejected with `compile_error!`, so the rel
 ## Features
 
 - `templates`: pulls in `nana-ui-sfc` and provides `watch_templates`, `watch_template_events`, `TemplateText`, and `TemplateStyle`, for hot swapping static text and static `<style>` patches in `.vue`.
-- `headless`: pulls in `nana-ui-devtools` so the dev binary responds to `--stdio`, `--screenshot`, and `--a11y`, letting you verify a rebuild without opening a window.
 
 ## Example
 
-The complete dev entry point is in `examples/l3-dev-entry.rs`:
+The complete dev entry point is in `examples/l3-dev-entry.rs` (dev-dependencies include `nana-ui-devtools` so the example also accepts `--stdio`, `--screenshot`, and `--a11y` without opening a window):
 
 ```bash
 cargo run -p nana-ui-dev --example l3-dev-entry
-cargo run -p nana-ui-dev --example l3-dev-entry --features headless -- --a11y
+cargo run -p nana-ui-dev --example l3-dev-entry -- --a11y
 ```
 
 ## Tests

@@ -8518,7 +8518,6 @@ fn scroll_offset_delta_updates_attributes_without_rebuilding_descendant_geometry
 }
 
 #[test]
-#[cfg(feature = "graph-canvas")]
 fn graph_canvas_high_slots_stay_in_paint_order_across_incremental_updates() {
     let edge = vec![[8.0, 20.0], [48.0, 22.0]];
     let layout = LayoutBox {
@@ -8600,7 +8599,6 @@ fn graph_canvas_high_slots_stay_in_paint_order_across_incremental_updates() {
 }
 
 #[test]
-#[cfg(feature = "rich-text")]
 fn new_component_geometry_paints_owned_quads_and_skips_generic_text() {
     let mut markdown = node(2, None, &[]);
     markdown.layout = LayoutBox {
@@ -10520,7 +10518,6 @@ fn editor_completion_popup_paints_above_following_siblings() {
     );
 }
 
-#[cfg(feature = "rich-text")]
 #[path = "markdown_contract_tests.rs"]
 mod markdown_contract_tests;
 
@@ -10844,7 +10841,6 @@ fn component_text_carries_its_first_shadow_as_rich_paint() {
     )));
 }
 
-#[cfg(feature = "graph-canvas")]
 #[test]
 fn large_graph_primitive_families_do_not_overwrite_each_other() {
     let bounds = LayoutBox {

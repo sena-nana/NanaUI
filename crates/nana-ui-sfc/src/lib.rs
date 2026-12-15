@@ -710,10 +710,8 @@ impl Rewrite<'_> {
         }
         // A text-bearing element's one child is its value.
         if builtin
-            && matches!(
-                name.as_str(),
-                "Text" | "Button" | "Checkbox" | "Chip" | "ListItem" | "ActionMenuItem"
-            )
+            && nana_ui_view_codegen::control(&name)
+                .is_some_and(nana_ui_view_codegen::Control::has_text_argument)
             && let [child @ Node::Mixed(..)] = element.children.as_mut_slice()
         {
             if let Some(value) = self.text(child, &format!("<{name}> 文本")) {
@@ -844,35 +842,11 @@ impl Rewrite<'_> {
     }
 
     /// Match a known view's arguments by prop name: `@done` fills
-    /// `on_done`, `<template #header>` fills `header`, the other children
+    /// `on_done`, `#header` fills `header`, the other children
     /// fill `children`.
     fn component(&mut self, element: &mut Element, props: &[PatType]) -> Result<(), Error> {
         let name = tag(element);
         let mut values: HashMap<String, AttrValue> = HashMap::new();
-        let (slots, rest): (Vec<Node>, Vec<Node>) = std::mem::take(&mut element.children)
-            .into_iter()
-            .partition(|child| matches!(child, Node::Element(e) if e.name == "template"));
-        element.children = rest;
-        for slot in slots {
-            let Node::Element(mut template) = slot else {
-                unreachable!("partitioned on elements");
-            };
-            let Some(slot) = template.attrs.iter().find_map(|attr| match &attr.name {
-                AttrName::Directive(directive, _) => directive.strip_prefix("slot:"),
-                _ => None,
-            }) else {
-                return Err(parse::syn_error(
-                    self.file,
-                    syn::Error::new(template.name.span(), "`<template>` here needs `#slot-name`"),
-                ));
-            };
-            let slot = match slot.replace('-', "_") {
-                default if default == "default" => String::from("children"),
-                other => other,
-            };
-            self.nodes(&mut template.children)?;
-            values.insert(slot, AttrValue::View(template.children));
-        }
         let error = |message: String| {
             parse::syn_error(self.file, syn::Error::new(element.name.span(), message))
         };

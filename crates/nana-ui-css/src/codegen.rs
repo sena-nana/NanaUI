@@ -330,25 +330,11 @@ pub fn emit_color_filter_rust(filter: &ColorFilter, patch_root: &str) -> String 
     out
 }
 
-/// Emit a Rust expression for a [`PaintTransform`] referencing types under `patch_root`.
-pub fn emit_paint_transform_rust(transform: &PaintTransform, patch_root: &str) -> String {
-    let mut out = String::new();
-    transform.emit_rust(patch_root, &mut out);
-    out
-}
-
 /// Emit a Rust expression for a [`MediaQueryList`] referencing types under `core_root`
 /// (e.g. `"::nana_ui_core"`).
 pub fn emit_media_query_list_rust(list: &MediaQueryList, core_root: &str) -> String {
     let mut out = String::new();
     list.emit_rust(core_root, &mut out);
-    out
-}
-
-/// Emit a Rust expression for a single [`MediaQuery`] referencing types under `core_root`.
-pub fn emit_media_query_rust(query: &MediaQuery, core_root: &str) -> String {
-    let mut out = String::new();
-    query.emit_rust(core_root, &mut out);
     out
 }
 

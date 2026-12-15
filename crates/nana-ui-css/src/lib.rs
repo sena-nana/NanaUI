@@ -28,8 +28,7 @@ pub use cascade::{
 };
 pub use codegen::{
     emit_color_filter_rust, emit_font_face_rule_rust, emit_media_query_list_rust,
-    emit_media_query_rust, emit_paint_color_rust, emit_paint_transform_rust, emit_style_op_rust,
-    emit_style_ops_rust,
+    emit_paint_color_rust, emit_style_op_rust, emit_style_ops_rust,
 };
 pub use lower::{
     ContainerAxis, ContainerInterval, ContainerPlan, ContainerPlanUnsupported, ContainerQuery,

@@ -21,7 +21,6 @@ benchmark = []
 
 [dependencies]
 nana-ui-core.workspace = true
-nana-ui-charts.workspace = true
 unicode-segmentation.workspace = true
 unicode-linebreak = "0.1.5"
 

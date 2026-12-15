@@ -2,7 +2,7 @@
 //! formats and durations. Every instant is Unix milliseconds read as UTC,
 //! so a chart never depends on the machine's zone or clock.
 
-use nana_ui_charts::scale::{civil_from_unix_ms, unix_ms_from_civil};
+use crate::layout::scale::{civil_from_unix_ms, unix_ms_from_civil};
 use nana_ui_core::date::{CivilDate, WeekStart, days_in_month};
 
 pub(crate) const SECOND: i64 = 1_000;

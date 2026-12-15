@@ -17,9 +17,6 @@ use crate::painted_demand::SharedPaintedDemand;
 use nana_ui_core::DamageHistory;
 use nana_ui_runtime::TextureSlotName;
 
-#[doc(hidden)]
-pub use crate::scene_paint::host_texture::GpuTexturePipeline;
-
 static NEXT_HOST_TEXTURE_INSTANCE_ID: AtomicU64 = AtomicU64::new(1);
 
 /// A stable handle to a host-owned, filterable 2D [`GpuTexture`].

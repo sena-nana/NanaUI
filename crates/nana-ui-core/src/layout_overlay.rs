@@ -29,25 +29,8 @@ trait Overlay: Sized {
     /// Write over `self` each field `over` holds away from `default`.
     fn overlay(&mut self, default: &Self, over: &Self);
 
-    /// Collect dotted leaf paths where `self` differs from `default`, or where
-    /// applying the declarations onto `witness` changed a field to match `self`.
-    fn collect_written(
-        &self,
-        default: &Self,
-        over_witness: &Self,
-        witness: &Self,
-        prefix: &str,
-        out: &mut Vec<String>,
-    );
-
-    /// Collect dotted leaf paths whose values equal `default`.
-    fn unchanged_leaves(&self, default: &Self, prefix: &str, out: &mut Vec<String>);
-
     /// The dotted path of each leaf field, under `prefix`.
     fn leaf_paths(prefix: &str, out: &mut Vec<String>);
-
-    /// Copy the leaf named by dotted `path` from `from` into `self`.
-    fn apply_leaf(&mut self, from: &Self, path: &str) -> bool;
 }
 
 /// A nested struct held in place.
@@ -55,33 +38,6 @@ fn plain<T: Overlay + PartialEq>(base: &mut T, default: &T, over: &T) {
     if over != default {
         base.overlay(default, over);
     }
-}
-
-fn plain_collect_written<T: Overlay + PartialEq>(
-    applied: &T,
-    default: &T,
-    over_witness: &T,
-    witness: &T,
-    prefix: &str,
-    out: &mut Vec<String>,
-) {
-    if applied == default && over_witness == witness {
-        return;
-    }
-    applied.collect_written(default, over_witness, witness, prefix, out);
-}
-
-fn plain_unchanged_leaves<T: Overlay>(
-    applied: &T,
-    default: &T,
-    prefix: &str,
-    out: &mut Vec<String>,
-) {
-    applied.unchanged_leaves(default, prefix, out);
-}
-
-fn plain_apply_leaf<T: Overlay>(base: &mut T, from: &T, path: &str) -> bool {
-    base.apply_leaf(from, path)
 }
 
 /// A nested struct held as [`Shared`]: untouched, and so still shared,
@@ -96,41 +52,6 @@ fn shared<T: Overlay + SharedDefault + PartialEq>(
     }
     let base: &mut T = base;
     base.overlay(default, over);
-}
-
-fn shared_collect_written<T: Overlay + SharedDefault>(
-    applied: &Shared<T>,
-    default: &Shared<T>,
-    over_witness: &Shared<T>,
-    witness: &Shared<T>,
-    prefix: &str,
-    out: &mut Vec<String>,
-) {
-    if applied.ptr_eq(default) && over_witness.ptr_eq(witness) {
-        return;
-    }
-    (**applied).collect_written(&**default, &**over_witness, &**witness, prefix, out);
-}
-
-fn shared_unchanged_leaves<T: Overlay + SharedDefault>(
-    applied: &Shared<T>,
-    default: &Shared<T>,
-    prefix: &str,
-    out: &mut Vec<String>,
-) {
-    (**applied).unchanged_leaves(&**default, prefix, out);
-}
-
-fn shared_apply_leaf<T: Overlay + SharedDefault>(
-    base: &mut Shared<T>,
-    from: &Shared<T>,
-    path: &str,
-) -> bool {
-    if base.ptr_eq(from) {
-        return true;
-    }
-    let base: &mut T = base;
-    base.apply_leaf(&**from, path)
 }
 
 macro_rules! overlay {
@@ -152,38 +73,6 @@ macro_rules! overlay {
                 $( $kind(&mut self.$nested, &default.$nested, &over.$nested); )*
             }
 
-            fn collect_written(
-                &self,
-                default: &Self,
-                over_witness: &Self,
-                witness: &Self,
-                prefix: &str,
-                out: &mut Vec<String>,
-            ) {
-                $(
-                    if self.$leaf != default.$leaf
-                        || (over_witness.$leaf != witness.$leaf
-                            && over_witness.$leaf == self.$leaf)
-                    {
-                        out.push(format!("{prefix}{}", stringify!($leaf)));
-                    }
-                )*
-                $(
-                    overlay!(@collect $kind, &self.$nested, &default.$nested, &over_witness.$nested, &witness.$nested, &format!("{prefix}{}.", stringify!($nested)), out);
-                )*
-            }
-
-            fn unchanged_leaves(&self, default: &Self, prefix: &str, out: &mut Vec<String>) {
-                $(
-                    if self.$leaf == default.$leaf {
-                        out.push(format!("{prefix}{}", stringify!($leaf)));
-                    }
-                )*
-                $(
-                    overlay!(@unchanged $kind, &self.$nested, &default.$nested, &format!("{prefix}{}.", stringify!($nested)), out);
-                )*
-            }
-
             fn leaf_paths(prefix: &str, out: &mut Vec<String>) {
                 $( out.push(format!("{prefix}{}", stringify!($leaf))); )*
                 $(
@@ -193,44 +82,7 @@ macro_rules! overlay {
                     );
                 )*
             }
-
-            fn apply_leaf(&mut self, from: &Self, path: &str) -> bool {
-                match path {
-                    $(
-                        stringify!($leaf) => {
-                            self.$leaf = from.$leaf.clone();
-                            true
-                        }
-                    )*
-                    _ => {
-                        $(
-                            if let Some(rest) = path.strip_prefix(concat!(stringify!($nested), ".")) {
-                                return overlay!(@apply_leaf $kind, &mut self.$nested, &from.$nested, rest);
-                            }
-                        )*
-                        false
-                    }
-                }
-            }
         }
-    };
-    (@collect plain, $a:expr, $d:expr, $ow:expr, $w:expr, $p:expr, $out:expr) => {
-        plain_collect_written($a, $d, $ow, $w, $p, $out)
-    };
-    (@collect shared, $a:expr, $d:expr, $ow:expr, $w:expr, $p:expr, $out:expr) => {
-        shared_collect_written($a, $d, $ow, $w, $p, $out)
-    };
-    (@unchanged plain, $a:expr, $d:expr, $p:expr, $out:expr) => {
-        plain_unchanged_leaves($a, $d, $p, $out)
-    };
-    (@unchanged shared, $a:expr, $d:expr, $p:expr, $out:expr) => {
-        shared_unchanged_leaves($a, $d, $p, $out)
-    };
-    (@apply_leaf plain, $b:expr, $f:expr, $p:expr) => {
-        plain_apply_leaf($b, $f, $p)
-    };
-    (@apply_leaf shared, $b:expr, $f:expr, $p:expr) => {
-        shared_apply_leaf($b, $f, $p)
     };
 }
 
@@ -421,41 +273,6 @@ impl LayoutStyle {
         layout.overlay(&LayoutStyle::default(), over);
         layout
     }
-
-    /// Collect dotted leaf paths written by a declaration block: fields where
-    /// `self` moved from `default`, plus fields where applying onto `witness`
-    /// changed the value to match `self`.
-    pub fn collect_written_leaves(
-        &self,
-        default: &Self,
-        over_witness: &Self,
-        witness: &Self,
-    ) -> Vec<String> {
-        let mut written = Vec::new();
-        <LayoutStyle as Overlay>::collect_written(
-            self,
-            default,
-            over_witness,
-            witness,
-            "",
-            &mut written,
-        );
-        written
-    }
-
-    /// Collect dotted leaf paths where `self` still equals `default`.
-    pub fn unchanged_leaf_paths(&self, default: &Self) -> Vec<String> {
-        let mut unchanged = Vec::new();
-        <LayoutStyle as Overlay>::unchanged_leaves(self, default, "", &mut unchanged);
-        unchanged
-    }
-
-    /// Copy the leaf fields listed in `paths` from `from` into `self`.
-    pub fn apply_written_leaves(&mut self, from: &Self, paths: &[String]) {
-        for path in paths {
-            let _ = <LayoutStyle as Overlay>::apply_leaf(self, from, path);
-        }
-    }
 }
 
 #[cfg(test)]
@@ -498,40 +315,5 @@ mod tests {
         let through = base.overlaid(&LayoutStyle::default());
         assert_eq!(through, base);
         assert!(through.paint.ptr_eq(&base.paint));
-    }
-
-    #[test]
-    fn apply_written_leaves_copies_selected_leaves_and_resets_defaults() {
-        use crate::LengthSpec;
-        let mut target = LayoutStyle {
-            opacity: Some(0.5),
-            order: 7,
-            ..LayoutStyle::default()
-        };
-        target.paint.outline.width = 3.0;
-        let mut patch = LayoutStyle {
-            opacity: Some(1.0),
-            ..LayoutStyle::default()
-        };
-        patch.padding = Some(LengthSpec::Px(12.0));
-        patch.paint.outline.width = 0.0;
-
-        target.apply_written_leaves(
-            &patch,
-            &[
-                "opacity".into(),
-                "padding".into(),
-                "paint.outline.width".into(),
-            ],
-        );
-        assert_eq!(target.opacity, Some(1.0));
-        assert_eq!(target.padding, Some(LengthSpec::Px(12.0)));
-        assert_eq!(target.paint.outline.width, 0.0);
-        assert_eq!(target.order, 7, "unwritten fields stay intact");
-        assert!(!<LayoutStyle as Overlay>::apply_leaf(
-            &mut target,
-            &patch,
-            "no_such_field"
-        ));
     }
 }
