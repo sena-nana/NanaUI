@@ -547,9 +547,9 @@ fn dirty(context: &mut AppContext, shape: Shape, targets: &[usize], toggled: boo
         let style = match shape {
             Shape::Paint => NodeStyle {
                 layout: row_layout(),
-                background: toggled.then_some(SemanticColorRole::Hover),
                 ..NodeStyle::default()
-            },
+            }
+            .with_background(toggled.then_some(SemanticColorRole::Hover)),
             Shape::Layout | Shape::LayoutAuto | Shape::LayoutRtl | Shape::LayoutReverse => {
                 NodeStyle {
                     layout: Arc::new(LayoutStyle {
