@@ -860,31 +860,6 @@ impl AppContext {
         }
         slides
     }
-
-    /// The parts of stacks despawned in a commit: a stack with its toasts;
-    /// a toast with its slot; and a slot whose toast went alone, which goes
-    /// next time the stack fits.
-    pub(crate) fn forget_toast_stack_nodes(
-        &mut self,
-        removed: &std::collections::HashSet<StableNodeId>,
-    ) {
-        let stacks = self.toast_stacks_mut();
-        stacks.retain(|stack, _| !removed.contains(stack));
-        for state in stacks.values_mut() {
-            let mut orphans = Vec::new();
-            state.entries.retain(|entry| {
-                if removed.contains(&entry.slot) {
-                    return false;
-                }
-                if removed.contains(&entry.toast) {
-                    orphans.push(entry.slot);
-                    return false;
-                }
-                true
-            });
-            state.orphans.extend(orphans);
-        }
-    }
 }
 
 #[cfg(test)]

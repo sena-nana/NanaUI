@@ -38,10 +38,12 @@ pub struct ListSelectionRequested {
     pub step: Option<SelectionStep>,
 }
 
-pub(crate) static LIST_CAPABILITIES: crate::framework::ListCapabilities =
-    crate::framework::ListCapabilities {
-        selection_key: AppContext::list_selection_key,
-        pointer_press: AppContext::list_pointer_press,
+pub(crate) static LIST_COLLECTION_NAV: crate::framework::CollectionNavOps =
+    crate::framework::CollectionNavOps {
+        rank: 2,
+        fallback_on_plain_navigation: true,
+        navigate: None,
+        selection_key: Some(AppContext::list_selection_key),
     };
 
 pub(crate) const LIST_ITEM_POINTER: NodePointerHooks<ListItem> = NodePointerHooks {

@@ -41,7 +41,7 @@ pub(crate) struct UiBuilder<'a> {
     queue: MutationQueue,
     working: HashMap<StableNodeId, ParentAssembly, crate::BuildIdHasher>,
     pending_views: crate::NodeMap<Box<dyn Any + Send>>,
-    pending_stacks: Vec<(StableNodeId, u8)>,
+    pending_elided: Vec<(StableNodeId, crate::framework::ErasedInlineElision, u8)>,
     pending_ons: Vec<Box<dyn FnOnce(&mut AppContext) -> Result<(), FrameworkError>>>,
     /// How many `on` calls this build has already made for a given
     /// `(node, event type)`. The count is the handler's identity, so rebuilding
@@ -123,7 +123,7 @@ impl<'a> UiBuilder<'a> {
             queue: MutationQueue::new(),
             working: HashMap::default(),
             pending_views: crate::NodeMap::default(),
-            pending_stacks: Vec::new(),
+            pending_elided: Vec::new(),
             pending_ons: Vec::new(),
             on_slots: HashMap::new(),
             pending_forget: std::collections::HashSet::new(),
@@ -176,12 +176,12 @@ impl<'a> UiBuilder<'a> {
 
     fn install_component<C: ComponentView>(&mut self, id: StableNodeId, component: C) {
         let view_type = super::registry::ViewType::of::<C>();
-        if TypeId::of::<C>() == TypeId::of::<Stack>() {
-            // SAFETY: `TypeId` matched `Stack`.
-            let stack = unsafe { &*std::ptr::from_ref(&component).cast::<Stack>() };
+        if let Some(elision) = C::BEHAVIOR.inline_elision {
+            let flags = (elision.flags)(&component);
+            let erased = view_type.inline_elision.expect("inline elision metadata");
             self.context
                 .stamp_component_type_erased(id, &mut self.queue, &view_type);
-            self.pending_stacks.push((id, stack.elided_flags()));
+            self.pending_elided.push((id, erased, flags));
             self.pending_views.remove(&id);
         } else {
             self.install_view(id, &view_type, Box::new(component));
@@ -192,8 +192,13 @@ impl<'a> UiBuilder<'a> {
         if let Some(view) = self.pending_views.get(&id) {
             return Some(view.as_ref().type_id());
         }
-        if self.pending_stacks.iter().rev().any(|&(sid, _)| sid == id) {
-            return Some(TypeId::of::<Stack>());
+        if let Some(&(_, elision, _)) = self
+            .pending_elided
+            .iter()
+            .rev()
+            .find(|&&(sid, _, _)| sid == id)
+        {
+            return Some(elision.type_id);
         }
         self.context.view_type_id(id)
     }
@@ -577,7 +582,7 @@ impl<'a> UiBuilder<'a> {
         }
         let queue = self.queue;
         let pending_views = self.pending_views;
-        let pending_stacks = self.pending_stacks;
+        let pending_elided = self.pending_elided;
         let pending_ons = self.pending_ons;
         let pending_forget = self.pending_forget;
         let lifecycle = self.lifecycle;
@@ -596,9 +601,11 @@ impl<'a> UiBuilder<'a> {
             slots.shrink_positional_excess();
             self.context.store_assembled(parent, slots);
         }
-        for (id, flags) in pending_stacks {
+        for (id, elision, flags) in pending_elided {
             self.context.store.views.remove(&id);
-            self.context.world.set_elided_stack_flags(id, flags);
+            self.context
+                .world
+                .set_elided_view(id, Some((elision, flags)));
         }
         self.context.store.views.extend(pending_views);
         for id in lifecycle {

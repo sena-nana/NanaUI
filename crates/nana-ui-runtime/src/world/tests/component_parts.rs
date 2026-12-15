@@ -900,9 +900,7 @@ mod part_publication {
                 assert_matches_cold(&mut cx, &mut cold, document);
             }
             let generation = cx.world().layout_generation();
-            let mut visual = cx
-                .world()
-                .widget_visual_as::<crate::LabeledValueVisual>(value.stable_id())
+            let mut visual = crate::LabeledValueVisual::in_world(cx.world(), value.stable_id())
                 .unwrap()
                 .clone();
             visual.value_role = crate::SemanticColorRole::Danger;
@@ -972,8 +970,7 @@ mod part_publication {
                 .as_deref(),
             Some(path)
         );
-        let stored = &world
-            .widget_visual_as::<crate::LabeledValueVisual>(value.stable_id())
+        let stored = &crate::LabeledValueVisual::in_world(world, value.stable_id())
             .unwrap()
             .value;
         assert_eq!(stored.as_ref(), path);
@@ -2217,9 +2214,7 @@ mod part_publication {
                 .unwrap();
             let id = switch.stable_id();
             product_frame(&mut cx, document, viewport, &mut shaper);
-            let mut visual = cx
-                .world()
-                .widget_visual_as::<crate::SwitchVisual>(id)
+            let mut visual = crate::SwitchVisual::in_world(cx.world(), id)
                 .unwrap()
                 .clone();
             visual.thumb_progress = thumb_progress;
@@ -6813,8 +6808,7 @@ mod indicator_parts {
             let (cx, switch, after) = switch_row(labelled_switch(label, hint), None);
             let id = switch.stable_id();
             let world = cx.world();
-            let inputs = world
-                .widget_visual_as::<crate::SwitchVisual>(id)
+            let inputs = crate::SwitchVisual::in_world(world, id)
                 .unwrap()
                 .inputs(id, world);
             let measure = world.chrome_text_measure(id);

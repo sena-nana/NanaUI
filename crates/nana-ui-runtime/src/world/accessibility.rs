@@ -13,6 +13,7 @@ mod space;
 mod verify;
 mod virtual_nodes;
 
+pub(crate) use super::intersect_layout_boxes;
 use space::*;
 #[cfg(any(test, feature = "layout-verify"))]
 pub(crate) use verify::ShippedAccessibility;

@@ -106,11 +106,7 @@ impl Fixture {
     }
 
     fn trailing(&self) -> Option<StableNodeId> {
-        match self
-            .cx
-            .world()
-            .widget_visual_as::<crate::ListItemVisual>(self.row)
-        {
+        match crate::ListItemVisual::in_world(self.cx.world(), self.row) {
             Some(visual) => visual.trailing,
             None => panic!("row should draw as a list item"),
         }

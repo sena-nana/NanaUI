@@ -353,8 +353,8 @@ impl Default for SegmentedControl {
     }
 }
 
-pub(crate) fn install_segmented_capabilities(caps: &mut crate::framework::Capabilities) {
-    caps.segmented_navigate = Some(crate::AppContext::navigate_focused_segmented);
+pub(crate) fn install_segmented_capabilities(caps: &mut crate::framework::CapabilityRegistry) {
+    caps.add_roving_navigator(crate::AppContext::navigate_focused_segmented);
 }
 
 static SEGMENTED_OPTION_POINTER_OPS: crate::framework::PointerOps = crate::framework::PointerOps {
@@ -512,6 +512,46 @@ pub struct SelectionOptionVisual {
     pub indicator: bool,
 }
 
+/// A selection option's row (a radio row, a segmented item, a tab): the
+/// radio `ring` square and its gap, the `icon` square and its gap, then the
+/// label, which takes the rest so its own alignment has the whole lane.
+fn selection_option_parts(
+    ring: Option<(f32, f32)>,
+    icon: Option<(f32, f32)>,
+    text: crate::layout_engine::Size,
+) -> [Option<crate::layout_engine::parts::FlexPart>; 3] {
+    use crate::LayoutPartKind;
+    use crate::layout_engine::Size;
+    use crate::layout_engine::parts::FlexPart;
+    let glyph = |kind, (extent, gap): (f32, f32)| {
+        let mut part = FlexPart::new(kind, Size::new(extent, extent));
+        part.gap_after = gap;
+        part
+    };
+    let mut label = FlexPart::new(LayoutPartKind::TextContent, text);
+    label.grow = 1.0;
+    label.shrink = 1.0;
+    label.align = nana_ui_core::AlignSpec::Stretch;
+    [
+        ring.map(|ring| glyph(LayoutPartKind::Indicator, ring)),
+        icon.map(|icon| glyph(LayoutPartKind::LeadingContent, icon)),
+        Some(label),
+    ]
+}
+
+fn selection_option_row(
+    bounds: crate::LayoutBox,
+    inputs: [Option<crate::layout_engine::parts::FlexPart>; 3],
+    icon_line: Option<f32>,
+    reverse: bool,
+) -> crate::layout_engine::parts::ContentParts {
+    let mut parts = crate::layout_engine::parts::start_row_parts(bounds, inputs, reverse);
+    if let (Some(line), Some(icon)) = (icon_line, parts[1].as_mut()) {
+        icon.bounds.y = bounds.y + line * 0.5 - icon.bounds.height * 0.5;
+    }
+    parts
+}
+
 impl SelectionOptionVisual {
     fn parts(
         &self,
@@ -541,7 +581,7 @@ impl SelectionOptionVisual {
             };
             (extent, gap)
         });
-        crate::layout_engine::parts::selection_option_parts(
+        selection_option_parts(
             self.indicator
                 .then(|| (self.size.indicator_size(), self.size.indicator_gap())),
             icon,
@@ -616,7 +656,7 @@ impl crate::WidgetVisual for SelectionOptionVisual {
             world,
             crate::layout_engine::Size::new(text.width, text.height),
         );
-        Some(crate::layout_engine::parts::selection_option_row(
+        Some(selection_option_row(
             content,
             inputs,
             world.selection_option_icon_line(id),

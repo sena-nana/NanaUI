@@ -307,19 +307,21 @@ impl UiWorld {
     /// until the palette epoch moves.
     pub(crate) fn diagram_drawing(&self, scene: &Arc<DiagramScene>, scale: f32) -> DiagramDrawing {
         let epoch = self.palette_epoch;
-        let mut held = self.diagram_recordings.borrow_mut();
-        held.retain(|(e, _)| *e == epoch);
-        if let Some((_, drawing)) = held
-            .iter()
-            .find(|(_, d)| Arc::ptr_eq(&d.scene, scene) && d.scale == scale)
-        {
-            return drawing.clone();
+        if let Some(cached) = self.with_world_vec_cache::<(u64, DiagramDrawing), _>(|held| {
+            held.retain(|(e, _)| *e == epoch);
+            held.iter()
+                .find(|(_, d)| Arc::ptr_eq(&d.scene, scene) && d.scale == scale)
+                .map(|(_, drawing)| drawing.clone())
+        }) {
+            return cached;
         }
         let drawing = record(scene, self.theme(), scale);
-        if held.len() >= 64 {
-            held.remove(0);
-        }
-        held.push((epoch, drawing.clone()));
+        self.with_world_vec_cache::<(u64, DiagramDrawing), _>(|held| {
+            if held.len() >= 64 {
+                held.remove(0);
+            }
+            held.push((epoch, drawing.clone()));
+        });
         drawing
     }
 }

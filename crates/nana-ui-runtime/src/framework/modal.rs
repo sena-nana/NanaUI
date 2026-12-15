@@ -23,8 +23,8 @@ impl AppContext {
         // Opening and closing update the host and the surface: one that is
         // out being updated right now (the insert came from its own update)
         // is asked again once it is back.
-        if (!self.store.views.contains_key(&root) && !self.world.is_elided_stack(root))
-            || (!self.store.views.contains_key(&host) && !self.world.is_elided_stack(host))
+        if (!self.store.views.contains_key(&root) && !self.world.is_elided_view(root))
+            || (!self.store.views.contains_key(&host) && !self.world.is_elided_view(host))
         {
             if !self.lifecycle.pending_modal_syncs.contains(&root) {
                 self.lifecycle.pending_modal_syncs.push(root);
@@ -349,8 +349,8 @@ impl AppContext {
         }
         self.component_lifecycle.next_overlay_activation_token = activation_token;
         self.component_lifecycle
-            .overlay_activation_tokens
-            .insert(host.id, activation_token);
+            .table_mut::<super::NodeSideMap<super::OverlayActivationToken>>()
+            .insert(host.id, super::OverlayActivationToken(activation_token));
         let mut motion = MutationQueue::new();
         motion.set_surface_open(final_active, true, final_kind == RuntimeOverlayKind::Menu);
         self.commit_mutations(motion)?;

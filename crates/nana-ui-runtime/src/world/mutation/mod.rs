@@ -275,42 +275,17 @@ impl UiWorld {
             }
         }
         for &id in &parked {
-            #[cfg(feature = "charts")]
-            if let Some(spec) = self
-                .widget_visual_as::<crate::ChartVisual>(id)
-                .filter(|visual| visual.hover != crate::ChartHoverVisual::default())
-                .map(|visual| Arc::clone(&visual.spec))
+            if let Some(next) = self
+                .widget_visual_ref(id)
+                .and_then(|visual| visual.on_park())
             {
-                // A parked chart shows nothing hovered.
-                self.apply(
-                    &UiMutation::SetWidgetVisual {
-                        id,
-                        visual: Some(Box::new(crate::WidgetVisualHandle::new(
-                            crate::ChartVisual {
-                                spec,
-                                hover: crate::ChartHoverVisual::default(),
-                                selection: None,
-                            },
-                        ))),
-                    },
-                    &mut report,
-                );
-                report.mutations += 1;
-            }
-            let Some(mut visual) = self.widget_visual_as::<crate::IconVisual>(id).cloned() else {
-                continue;
-            };
-            if let Some(tooltip) = visual.tooltip.as_mut()
-                && tooltip.open
-            {
-                tooltip.open = false;
                 // This is a derived write to a validated, surviving node. Use
                 // normal mutation application (dirty/extract accounting) within
                 // the same generation, without a second observable commit.
                 self.apply(
                     &UiMutation::SetWidgetVisual {
                         id,
-                        visual: Some(Box::new(crate::WidgetVisualHandle::new(visual))),
+                        visual: Some(Box::new(next)),
                     },
                     &mut report,
                 );

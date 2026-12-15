@@ -789,8 +789,8 @@ impl AppContext {
     ) -> Option<nana_ui_core::ScrollbarAxis> {
         let shown = self
             .world
-            .widget_visual_as::<crate::ScrollbarVisual>(id)
-            .is_some_and(crate::ScrollbarVisual::is_shown);
+            .widget_visual_ref(id)
+            .is_some_and(|v| v.is(crate::VisualRole::SHOWN_SCROLLBAR));
         if !shown {
             return None;
         }
@@ -833,9 +833,11 @@ impl AppContext {
         x: f32,
         y: f32,
     ) -> Option<(StableNodeId, nana_ui_core::ScrollbarAxis)> {
+        let target = self.pointer_target(document, x, y);
         self.capabilities
-            .scrollbar
-            .and_then(|s| (s.near_hit)(self, x, y, self.pointer_target(document, x, y)))
+            .handlers::<&'static crate::framework::ChromeLaneOps>()
+            .iter()
+            .find_map(|s| (s.near_hit)(self, x, y, target))
     }
 
     /// [`Self::scrollbar_target_near`] with the point already hit-tested.
@@ -1056,7 +1058,9 @@ impl AppContext {
             return Ok(());
         }
         let until = self.component_lifecycle.now.saturating_add(delay);
-        self.component_lifecycle.scrollbar_holds.insert(id, until);
+        self.component_lifecycle
+            .table_mut::<super::NodeSideMap<super::ScrollbarHold>>()
+            .insert(id, super::ScrollbarHold(until));
         if !self.read(entity, |scroll| scroll.held)? {
             self.update_scroll_view_visual(entity, |scroll, _| scroll.held = true)?;
         }
@@ -1066,26 +1070,32 @@ impl AppContext {
     /// The earliest moment a scroll view's hold on its bars runs out.
     pub(super) fn scrollbar_hold_deadline(&self) -> Option<Duration> {
         self.component_lifecycle
-            .scrollbar_holds
+            .table::<super::NodeSideMap<super::ScrollbarHold>>()?
             .iter()
             .filter(|(id, _)| self.world.is_mounted(**id))
-            .map(|(_, until)| *until)
+            .map(|(_, until)| until.0)
             .min()
     }
 
     /// Let go of the holds that ran out by `now`, so those bars fade out
     /// unless something else still shows them. Returns the views released.
     pub(crate) fn release_scrollbar_holds(&mut self, now: Duration) -> Vec<StableNodeId> {
-        let due: Vec<_> = self
+        let Some(holds) = self
             .component_lifecycle
-            .scrollbar_holds
+            .table::<super::NodeSideMap<super::ScrollbarHold>>()
+        else {
+            return Vec::new();
+        };
+        let due: Vec<_> = holds
             .iter()
-            .filter(|(id, until)| **until <= now || !self.world.is_mounted(**id))
+            .filter(|(id, until)| until.0 <= now || !self.world.is_mounted(**id))
             .map(|(id, _)| *id)
             .collect();
         let mut released = Vec::with_capacity(due.len());
         for id in due {
-            self.component_lifecycle.scrollbar_holds.remove(&id);
+            self.component_lifecycle
+                .table_mut::<super::NodeSideMap<super::ScrollbarHold>>()
+                .remove(&id);
             if !self.world.is_mounted(id) || !self.is_scroll_view(id) {
                 continue;
             }

@@ -14,32 +14,39 @@ impl AppContext {
 
     /// Remember when `bar`'s aim runs out, or that it has none.
     pub(crate) fn note_menu_aim(&mut self, bar: StableNodeId, until: Option<Duration>) {
+        let aims = self
+            .component_lifecycle
+            .table_mut::<super::NodeSideMap<super::MenuAim>>();
         match until {
             Some(until) => {
-                self.component_lifecycle.menu_aims.insert(bar, until);
+                aims.insert(bar, super::MenuAim(until));
             }
             None => {
-                self.component_lifecycle.menu_aims.remove(&bar);
+                aims.remove(&bar);
             }
         }
     }
 
     pub(super) fn menu_aim_deadline(&self) -> Option<Duration> {
         self.component_lifecycle
-            .menu_aims
+            .table::<super::NodeSideMap<super::MenuAim>>()?
             .iter()
             .filter(|(bar, _)| self.world.is_mounted(**bar))
-            .map(|(_, until)| *until)
+            .map(|(_, until)| until.0)
             .min()
     }
 
     /// Settle the aims that ran out by `now`. Returns the bars that changed.
     pub(crate) fn settle_menu_aims(&mut self, now: Duration) -> Vec<StableNodeId> {
-        let due: Vec<_> = self
+        let Some(aims) = self
             .component_lifecycle
-            .menu_aims
+            .table::<super::NodeSideMap<super::MenuAim>>()
+        else {
+            return Vec::new();
+        };
+        let due: Vec<_> = aims
             .iter()
-            .filter(|(bar, until)| **until <= now || !self.world.is_mounted(**bar))
+            .filter(|(bar, until)| until.0 <= now || !self.world.is_mounted(**bar))
             .map(|(bar, _)| *bar)
             .collect();
         let mut settled = Vec::with_capacity(due.len());
@@ -48,7 +55,9 @@ impl AppContext {
                 .view_entity::<AppMenuBar>(id)
                 .filter(|_| self.world.is_mounted(id));
             let Some(bar) = bar else {
-                self.component_lifecycle.menu_aims.remove(&id);
+                self.component_lifecycle
+                    .table_mut::<super::NodeSideMap<super::MenuAim>>()
+                    .remove(&id);
                 continue;
             };
             let changed = self

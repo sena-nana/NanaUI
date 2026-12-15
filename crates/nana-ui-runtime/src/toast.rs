@@ -821,6 +821,151 @@ pub struct ToastVisual {
     pub icon: Option<Icon>,
 }
 
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) struct ToastInputs {
+    pub inset: (f32, f32, f32),
+    pub mark: Option<f32>,
+    pub gap: f32,
+    pub title: f32,
+    pub description: Option<(f32, f32)>,
+    pub dismiss: Option<f32>,
+    pub reverse: bool,
+}
+
+impl ToastInputs {
+    pub fn lead(&self) -> f32 {
+        self.mark
+            .map_or(0.0, |mark| mark.max(0.0) + self.gap.max(0.0))
+    }
+
+    fn copy_height(&self) -> f32 {
+        self.title + self.description.map_or(0.0, |(gap, line)| gap + line)
+    }
+
+    pub fn band(&self, bounds: LayoutBox) -> LayoutBox {
+        let (top, bottom, inline) = self.inset;
+        LayoutBox {
+            x: bounds.x + inline,
+            y: bounds.y + top,
+            width: (bounds.width - inline * 2.0).max(0.0),
+            height: (bounds.height - top - bottom).max(0.0),
+        }
+    }
+
+    pub fn chrome(&self, border: crate::layout_engine::Size) -> crate::layout_engine::Size {
+        let dismiss = self.dismiss.map_or(0.0, |dismiss| dismiss.max(0.0));
+        let block = self
+            .copy_height()
+            .max(self.mark.map_or(0.0, |mark| mark.max(0.0)))
+            .max(dismiss);
+        crate::layout_engine::Size::new(
+            (self.lead() + dismiss - border.width).max(0.0),
+            (block - border.height).max(0.0),
+        )
+    }
+
+    pub fn assembled_mark(
+        &self,
+        content: LayoutBox,
+        line: f32,
+    ) -> crate::layout_engine::parts::ContentParts {
+        use crate::layout_engine::parts::{NO_CONTENT_PARTS, content_parts};
+        use crate::{LayoutPart, LayoutPartKind};
+        let Some(mark) = self.mark.filter(|mark| *mark > 0.0) else {
+            return NO_CONTENT_PARTS;
+        };
+        content_parts([Some(LayoutPart::new(
+            LayoutPartKind::LeadingContent,
+            LayoutBox {
+                x: if self.reverse {
+                    content.x + content.width - mark
+                } else {
+                    content.x
+                },
+                y: content.y + (line - mark) / 2.0,
+                width: mark,
+                height: mark,
+            },
+        ))])
+    }
+}
+
+fn toast_inputs(
+    recipe: &nana_ui_core::ToastRecipe,
+    control: f32,
+    dismissible: bool,
+    described: bool,
+) -> ToastInputs {
+    let padding = recipe.padding;
+    let marked = !matches!(recipe.indicator, nana_ui_core::ToastIndicator::None);
+    ToastInputs {
+        inset: (padding.top, padding.bottom, padding.inline),
+        mark: marked.then(|| recipe.indicator.size()),
+        gap: recipe.gap,
+        title: recipe.title.size,
+        description: described.then_some((recipe.copy_gap, recipe.description.size)),
+        dismiss: dismissible.then_some(control),
+        reverse: false,
+    }
+}
+
+fn toast_parts(
+    bounds: LayoutBox,
+    inputs: ToastInputs,
+) -> crate::layout_engine::parts::ContentParts {
+    use crate::LayoutPartKind;
+    use crate::layout_engine::Size;
+    use crate::layout_engine::parts::{FlexPart, content_parts, flex_parts};
+    use nana_ui_core::{AlignSpec, JustifySpec};
+    let band = inputs.band(bounds);
+    let mark = inputs.mark.map(|mark| {
+        let mut part = FlexPart::new(LayoutPartKind::LeadingContent, Size::new(mark, mark));
+        part.gap_after = inputs.gap;
+        part
+    });
+    let mut copy = FlexPart::new(
+        LayoutPartKind::TextContent,
+        Size::new(0.0, inputs.copy_height()),
+    );
+    copy.grow = 1.0;
+    copy.shrink = 1.0;
+    copy.align = if inputs.description.is_some() {
+        AlignSpec::Start
+    } else {
+        AlignSpec::Center
+    };
+    let dismiss = inputs
+        .dismiss
+        .map(|dismiss| FlexPart::new(LayoutPartKind::TrailingContent, Size::new(dismiss, dismiss)));
+    let [mark, copy, dismiss] = flex_parts(
+        band,
+        FlexDirection::Row,
+        JustifySpec::Start,
+        inputs.reverse,
+        [mark, Some(copy), dismiss],
+    );
+    let mark = mark.filter(|mark| mark.bounds.width > 0.0);
+    let Some(copy) = copy else {
+        return content_parts([mark, dismiss]);
+    };
+    let Some((gap, line)) = inputs.description else {
+        return content_parts([mark, Some(copy), dismiss]);
+    };
+    let mut title = FlexPart::new(LayoutPartKind::TextContent, Size::new(0.0, inputs.title));
+    title.align = AlignSpec::Stretch;
+    title.gap_after = gap;
+    let mut description = FlexPart::new(LayoutPartKind::Detail, Size::new(0.0, line));
+    description.align = AlignSpec::Stretch;
+    let [title, description] = flex_parts(
+        copy.bounds,
+        FlexDirection::Column,
+        JustifySpec::Start,
+        false,
+        [Some(title), Some(description)],
+    );
+    content_parts([mark, title, description, dismiss])
+}
+
 impl ToastVisual {
     /// The lines a bare toast's title is cut to; the assembled notice
     /// reads the recipe's `title_max_lines`.
@@ -828,21 +973,17 @@ impl ToastVisual {
         (!self.assembled).then_some(2)
     }
 
-    fn inputs(
-        &self,
-        id: StableNodeId,
-        world: &UiWorld,
-    ) -> crate::layout_engine::parts::ToastInputs {
+    fn inputs(&self, id: StableNodeId, world: &UiWorld) -> ToastInputs {
         let node_theme = world.node_theme(id);
         let recipe = node_theme.recipes().toast();
         let bare = !self.assembled;
-        let inputs = crate::layout_engine::parts::toast_inputs(
+        let inputs = toast_inputs(
             recipe,
             recipe.control_size.height_in(node_theme.metrics()),
             bare && self.dismissible,
             bare && self.description.is_some(),
         );
-        crate::layout_engine::parts::ToastInputs {
+        ToastInputs {
             reverse: world.right_to_left(id),
             title: inputs.title
                 + if bare {
@@ -871,6 +1012,14 @@ impl crate::WidgetVisual for ToastVisual {
             .union(nana_ui_core::ThemeDependencyMask::EFFECT)
             .union(nana_ui_core::ThemeDependencyMask::RECIPE_TOAST)
             .union(nana_ui_core::ThemeDependencyMask::RECIPE_STATUS)
+    }
+
+    fn layout_theme_invalidation_mask(&self) -> nana_ui_core::ThemeDependencyMask {
+        nana_ui_core::ThemeDependencyMask::RECIPE_TOAST
+    }
+
+    fn clamped_title_lines(&self) -> Option<usize> {
+        Self::clamped_title_lines(self)
     }
 
     fn content_layout_changed(&self, prev: Option<&dyn std::any::Any>) -> bool {
@@ -923,7 +1072,7 @@ impl crate::WidgetVisual for ToastVisual {
                 line_box(world.node_theme(id).recipes().toast().title.size),
             )
         } else {
-            crate::layout_engine::parts::toast_parts(bounds, inputs)
+            toast_parts(bounds, inputs)
         })
     }
 
@@ -956,7 +1105,7 @@ impl crate::WidgetVisual for ToastVisual {
         }
         let inputs = self.inputs(id, world);
         crate::layout_engine::parts::part_bounds(
-            &crate::layout_engine::parts::toast_parts(layout, inputs),
+            &toast_parts(layout, inputs),
             crate::LayoutPartKind::TextContent,
         )
         .map(|part| part.width.max(0.0))

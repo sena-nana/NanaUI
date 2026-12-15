@@ -52,8 +52,12 @@ impl AppContext {
                 return Ok(false);
             };
             let alt_key = self.read(bar, |bar| bar.alt_key || bar.is_active())?;
-            return if alt_key && let Some(menu_bar) = self.capabilities.menu_bar {
-                (menu_bar.toggle_keyboard)(self, bar.stable_id())
+            return if alt_key
+                && let Some(ops) = self
+                    .capabilities
+                    .handler_at::<&'static super::hooks::PreBarrierKeyOps>(0)
+            {
+                (ops.toggle_keyboard)(self, bar.stable_id())
             } else {
                 Ok(false)
             };
@@ -64,8 +68,12 @@ impl AppContext {
         self.input.menu_alt = false;
         let plain = !modifiers.alt && !modifiers.control && !modifiers.meta && !modifiers.shift;
         if key == "F10" && plain {
-            return match (self.keyed_menu_bar(document), self.capabilities.menu_bar) {
-                (Some(bar), Some(menu_bar)) => (menu_bar.toggle_keyboard)(self, bar.stable_id()),
+            return match (
+                self.keyed_menu_bar(document),
+                self.capabilities
+                    .handler_at::<&'static super::hooks::PreBarrierKeyOps>(0),
+            ) {
+                (Some(bar), Some(ops)) => (ops.toggle_keyboard)(self, bar.stable_id()),
                 _ => Ok(false),
             };
         }

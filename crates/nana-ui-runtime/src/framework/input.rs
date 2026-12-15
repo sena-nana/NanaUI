@@ -17,6 +17,7 @@ pub use drag_session::{ActiveDragSession, DragSource};
 mod edit_actions;
 pub use edit_actions::TextEditAction;
 mod effects;
+pub(crate) use effects::{logical_rect, surrounding_window};
 mod gestures;
 pub(crate) use gestures::DRAG_SLOP;
 mod headless;
@@ -777,8 +778,9 @@ impl AppContext {
                     None
                 } else {
                     self.capabilities
-                        .scrollbar
-                        .and_then(|s| (s.near_hit)(self, pointer.x, pointer.y, target))
+                        .handlers::<&'static crate::framework::ChromeLaneOps>()
+                        .iter()
+                        .find_map(|s| (s.near_hit)(self, pointer.x, pointer.y, target))
                 };
                 lane.map_or(target, |(view, _)| Some(view))
             }

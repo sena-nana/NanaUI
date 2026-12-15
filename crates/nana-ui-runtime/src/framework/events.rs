@@ -675,13 +675,13 @@ impl AppContext {
                 let Some(observer_doc) = self.world.document_of(handler.observer) else {
                     continue;
                 };
-                let (mut observer, before_stack) = match self.store.views.remove(&handler.observer)
+                let (mut observer, before_elided) = match self.store.views.remove(&handler.observer)
                 {
                     Some(observer) => (observer, None),
-                    None => match self.world.elided_stack(handler.observer) {
-                        Some(stack) => {
-                            let before = stack.clone();
-                            (Box::new(stack) as Box<dyn Any + Send>, Some(before))
+                    None => match self.world.elided_view(handler.observer) {
+                        Some(elided) => {
+                            let before = self.world.elided_view(handler.observer);
+                            (elided, before)
                         }
                         None => continue,
                     },
@@ -697,12 +697,19 @@ impl AppContext {
                     self.component_lifecycle.now,
                     self.input.routing_modifiers,
                 );
-                if before_stack.as_ref().is_some_and(|before| {
-                    !asked && observer.downcast_ref::<crate::Stack>() == Some(before)
-                }) {
+                let observer_type = (*observer).type_id();
+                if !asked
+                    && let Some(elision) = self
+                        .store
+                        .behaviors
+                        .get(&observer_type)
+                        .and_then(|behavior| behavior.inline_elision)
+                    && before_elided
+                        .as_deref()
+                        .is_some_and(|before| (elision.eq)(observer.as_ref(), before))
+                {
                     continue;
                 }
-                let observer_type = (*observer).type_id();
                 match touched.iter_mut().find(|seen| seen.id == handler.observer) {
                     Some(seen) => seen.reassemble |= asked,
                     None => touched.push(super::TouchedObserver {

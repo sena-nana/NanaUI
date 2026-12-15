@@ -247,7 +247,7 @@ fn retained_virtual_list_tracks_descendant_focus_and_cleans_descendant_views() {
     assert!(!cx.world().contains(editor.id));
     assert!(!cx.store.views.contains_key(&editor.id));
     let remaining_row = items.entity(&50).unwrap();
-    assert!(cx.world().is_elided_stack(remaining_row.id));
+    assert!(cx.world().is_elided_view(remaining_row.id));
     assert!(!cx.store.views.contains_key(&remaining_row.id));
     assert_eq!(
         cx.store.views.len(),

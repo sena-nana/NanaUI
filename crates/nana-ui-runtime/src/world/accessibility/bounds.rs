@@ -110,15 +110,10 @@ impl UiWorld {
         id: StableNodeId,
         memo: &mut ProjectionMemo,
     ) -> Option<LayoutBox> {
-        let local = if self.invalidation.modal_frames != 0
-            && self
-                .widget_visual_as::<crate::ModalFrameVisual>(id)
-                .is_some()
-        {
-            match self.modal_frame_geometry(id) {
-                Some(crate::ModalFrameGeometry { surface, .. }) => surface,
-                None => self.component_layout_box(id)?,
-            }
+        let local = if self.has_visual_role(crate::VisualRole::MODAL_FRAME) {
+            self.widget_visual_ref(id)
+                .and_then(|visual| visual.surface_bounds_override(id, self))
+                .or_else(|| self.component_layout_box(id))?
         } else {
             self.component_layout_box(id)?
         };
@@ -131,32 +126,30 @@ impl UiWorld {
         // `id` or one above it, ends the chain, as in paint and hit testing.
         let mut below = id;
         for ancestor in self.clip_ancestors(id) {
-            if self
-                .widget_visual_ref(ancestor)
-                .is_some_and(|w| w.is(crate::VisualRole::CLIPS_DESCENDANTS))
-            {
-                bounds = intersect_layout_boxes(
-                    bounds,
-                    self.accessibility_viewport_bounds(
-                        ancestor,
-                        self.component_layout_box(ancestor)?,
-                        memo,
-                    )?,
-                )?;
-            }
-            if let Some(modal) = self.widget_visual_as::<crate::ModalFrameVisual>(ancestor)
-                && let Some(crate::ModalFrameGeometry { surface, body, .. }) =
-                    self.modal_frame_geometry(ancestor)
-            {
-                bounds = intersect_layout_boxes(
-                    bounds,
-                    self.accessibility_viewport_bounds(ancestor, surface, memo)?,
-                )?;
-                if modal.slots.body == Some(below) {
+            if let Some(visual) = self.widget_visual_ref(ancestor) {
+                if visual.is(crate::VisualRole::CLIPS_DESCENDANTS) {
                     bounds = intersect_layout_boxes(
                         bounds,
-                        self.accessibility_viewport_bounds(ancestor, body, memo)?,
+                        self.accessibility_viewport_bounds(
+                            ancestor,
+                            self.component_layout_box(ancestor)?,
+                            memo,
+                        )?,
                     )?;
+                }
+                if let Some((surface, body)) = visual.descendant_clip_rects(ancestor, self, below) {
+                    if let Some(surface) = surface {
+                        bounds = intersect_layout_boxes(
+                            bounds,
+                            self.accessibility_viewport_bounds(ancestor, surface, memo)?,
+                        )?;
+                    }
+                    if let Some(body) = body {
+                        bounds = intersect_layout_boxes(
+                            bounds,
+                            self.accessibility_viewport_bounds(ancestor, body, memo)?,
+                        )?;
+                    }
                 }
             }
             below = ancestor;
@@ -206,8 +199,9 @@ impl UiWorld {
             && self.invalidation.z_index_nodes == 0
             && self.tree.detached_mounted.is_empty()
             && !self.nodes.has_widget_visuals()
-            && self.invalidation.modal_frames == 0
-            && self.invalidation.menu_surfaces == 0
+            && !self.has_visual_role(
+                crate::VisualRole::MODAL_FRAME.union(crate::VisualRole::MENU_SURFACE),
+            )
             && self.overlays_a11y.triggered_overlays.is_empty()
             && self.overlays_a11y.select_menus.is_empty()
             && self.invalidation.geometry_frame.get().is_none();

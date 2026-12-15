@@ -292,6 +292,13 @@ impl NativeMarkdownVisual {
     }
 }
 
+#[cfg(test)]
+impl NativeMarkdownVisual {
+    pub(crate) fn in_world(world: &crate::UiWorld, id: crate::StableNodeId) -> Option<&Self> {
+        world.widget_visual_as::<Self>(id)
+    }
+}
+
 impl WidgetVisual for NativeMarkdownVisual {
     fn replaced_by(
         &self,
@@ -332,6 +339,45 @@ impl WidgetVisual for NativeMarkdownVisual {
         nana_ui_core::ThemeDependencyMask::COLOR_ANY
             .union(nana_ui_core::ThemeDependencyMask::METRICS)
             .union(nana_ui_core::ThemeDependencyMask::TYPOGRAPHY_ANY)
+    }
+
+    fn measure_replaced_content(
+        &self,
+        id: crate::StableNodeId,
+        world: &crate::UiWorld,
+        available_width: f32,
+    ) -> Option<[f32; 2]> {
+        let geometry = world.markdown_layout(
+            id,
+            &self.blocks,
+            crate::LayoutBox {
+                x: 0.0,
+                y: 0.0,
+                width: available_width,
+                height: 0.0,
+            },
+        );
+        Some([
+            markdown_content_width_with_strings(&self.blocks, &geometry, world.framework_strings()),
+            geometry.bounds.height,
+        ])
+    }
+
+    fn intrinsic_baselines(
+        &self,
+        id: crate::StableNodeId,
+        world: &crate::UiWorld,
+        content_width: f32,
+        writing: nana_ui_core::WritingContext,
+    ) -> Option<(f32, f32)> {
+        if writing.is_vertical() {
+            return None;
+        }
+        world.markdown_baselines(id, &self.blocks, content_width)
+    }
+
+    fn on_presenter_invalidated(&self, presenter_name: &str) -> bool {
+        self.code_presenter.as_ref() == presenter_name
     }
 
     fn paint(&self, ctx: &WidgetPaintCtx<'_>) -> WidgetPaintOutput {

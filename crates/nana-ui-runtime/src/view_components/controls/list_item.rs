@@ -211,6 +211,99 @@ impl ListItemVisual {
     }
 }
 
+#[cfg(test)]
+impl ListItemVisual {
+    pub(crate) fn in_world(world: &UiWorld, id: StableNodeId) -> Option<&Self> {
+        world.widget_visual_as::<Self>(id)
+    }
+}
+
+struct RowTextMetrics {
+    label_width: f32,
+    note: Option<crate::layout_engine::Size>,
+    detail: Option<crate::layout_engine::Size>,
+    note_gap: f32,
+    detail_gap: f32,
+    min_secondary_width: f32,
+}
+
+/// A row gives the label priority, reserves readable detail, then admits a
+/// note if it fits. The common Flex solve owns allocation and placement.
+fn list_text_parts(
+    bounds: crate::LayoutBox,
+    metrics: RowTextMetrics,
+    reverse: bool,
+) -> crate::layout_engine::parts::ContentParts {
+    use crate::LayoutPartKind;
+    use crate::layout_engine::Size;
+    use crate::layout_engine::parts::{
+        FlexPart, content_parts, flex_parts, priority_secondary_width,
+    };
+    use nana_ui_core::{AlignSpec, FlexDirection, JustifySpec};
+    let detail = metrics.detail.map(|size| {
+        Size::new(
+            priority_secondary_width(
+                bounds.width,
+                metrics.label_width,
+                size.width,
+                metrics.detail_gap,
+                metrics.min_secondary_width,
+            ),
+            size.height,
+        )
+    });
+    let detail_gap = detail.map_or(0.0, |size| {
+        metrics.detail_gap.min((bounds.width - size.width).max(0.0))
+    });
+    let label_room = (bounds.width - detail.map_or(0.0, |size| size.width) - detail_gap).max(0.0);
+    let note = metrics.note.filter(|size| {
+        label_room - metrics.label_width.min(label_room) - metrics.note_gap
+            >= size.width.min(metrics.min_secondary_width)
+    });
+    let mut label = FlexPart::new(
+        LayoutPartKind::TextContent,
+        Size::new(
+            if note.is_some() {
+                metrics.label_width.min(label_room)
+            } else {
+                0.0
+            },
+            bounds.height,
+        ),
+    );
+    label.align = AlignSpec::Stretch;
+    label.grow = if note.is_some() { 0.0 } else { 1.0 };
+    label.gap_after = if note.is_some() {
+        metrics.note_gap
+    } else {
+        detail_gap
+    };
+    let note = note.map(|size| {
+        let mut part = FlexPart::new(LayoutPartKind::Note, size);
+        part.shrink = 1.0;
+        part
+    });
+    let spacer = note.map(|_| {
+        let mut part = FlexPart::new(LayoutPartKind::ComponentContent, Size::default());
+        part.grow = 1.0;
+        part.gap_after = detail_gap;
+        part
+    });
+    let solved = flex_parts(
+        bounds,
+        FlexDirection::Row,
+        JustifySpec::Start,
+        reverse,
+        [
+            Some(label),
+            note,
+            spacer,
+            detail.map(|size| FlexPart::new(LayoutPartKind::Detail, size)),
+        ],
+    );
+    content_parts([solved[0], solved[1], solved[3]])
+}
+
 impl crate::WidgetVisual for ListItemVisual {
     fn as_any(&self) -> &dyn std::any::Any {
         self
@@ -222,6 +315,10 @@ impl crate::WidgetVisual for ListItemVisual {
 
     fn role(&self) -> crate::VisualRole {
         crate::VisualRole::TEXT_HOST
+    }
+
+    fn lone_trailing_slots(&self) -> Option<(StableNodeId, Option<StableNodeId>)> {
+        Self::lone_trailing_slots(self)
     }
 
     fn theme_dependency_mask(&self) -> nana_ui_core::ThemeDependencyMask {
@@ -337,9 +434,9 @@ impl crate::WidgetVisual for ListItemVisual {
                 )
             })
         };
-        Some(crate::layout_engine::parts::list_text_parts(
+        Some(list_text_parts(
             bounds,
-            crate::layout_engine::parts::RowTextMetrics {
+            RowTextMetrics {
                 label_width: measure.width(
                     world.text(id).unwrap_or_default(),
                     style.font_size,
@@ -1179,10 +1276,11 @@ impl ListItem {
             && !has_detail_part
         {
             if world.widget_visual_as::<ListItemVisual>(id) != Some(&ListItemVisual::default()) {
-                mutations.set_widget_visual_handle(
-                    id,
-                    Some(crate::store::EMPTY_LIST_ITEM_VISUAL.clone()),
-                );
+                static EMPTY_LIST_ITEM_VISUAL: std::sync::LazyLock<crate::WidgetVisualHandle> =
+                    std::sync::LazyLock::new(|| {
+                        crate::WidgetVisualHandle::new(ListItemVisual::default())
+                    });
+                mutations.set_widget_visual_handle(id, Some(EMPTY_LIST_ITEM_VISUAL.clone()));
             }
         } else {
             let visual = ListItemVisual {

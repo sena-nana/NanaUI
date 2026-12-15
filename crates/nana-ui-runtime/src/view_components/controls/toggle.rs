@@ -254,13 +254,20 @@ impl CheckboxVisual {
         text: crate::layout_engine::Size,
     ) -> [Option<crate::layout_engine::parts::FlexPart>; 3] {
         let node_theme = world.node_theme(id);
-        crate::layout_engine::parts::checkbox_parts(
+        checkbox_parts(
             self.size
                 .indicator_size_in(node_theme.typography(), node_theme.spacing()),
             self.size.indicator_gap_in(node_theme.spacing()),
             world.text(id).is_some_and(|label| !label.is_empty()),
             text,
         )
+    }
+}
+
+#[cfg(test)]
+impl CheckboxVisual {
+    pub(crate) fn in_world(world: &UiWorld, id: StableNodeId) -> Option<&Self> {
+        world.widget_visual_as::<Self>(id)
     }
 }
 
@@ -700,12 +707,142 @@ pub struct SwitchVisual {
     pub invalid: bool,
 }
 
+/// A checkbox's row: its `indicator` square, then its label, which takes
+/// the rest of the row so the label's own alignment has the room the old
+/// hand-placed label box gave it. The gap stands only before a label.
+fn checkbox_parts(
+    indicator: f32,
+    gap: f32,
+    labelled: bool,
+    text: crate::layout_engine::Size,
+) -> [Option<crate::layout_engine::parts::FlexPart>; 3] {
+    use crate::LayoutPartKind;
+    use crate::layout_engine::parts::FlexPart;
+    let mut mark = FlexPart::new(
+        LayoutPartKind::Indicator,
+        crate::layout_engine::Size::new(indicator, indicator),
+    );
+    mark.gap_after = if labelled { gap } else { 0.0 };
+    let mut label = FlexPart::new(LayoutPartKind::TextContent, text);
+    label.grow = 1.0;
+    label.shrink = 1.0;
+    label.align = nana_ui_core::AlignSpec::Stretch;
+    [Some(mark), Some(label), None]
+}
+
+/// A switch's content before placement: its track and, beside it, a column
+/// of its label over its hint. Intrinsic measure ([`Self::extent`]) and
+/// placement ([`switch_parts`]) both read this one declaration.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) struct SwitchInputs {
+    pub track: crate::layout_engine::Size,
+    /// Between the track and the text column, when there is one.
+    pub gap: f32,
+    /// The track ends the row (`SwitchControlPosition::End`).
+    pub end: bool,
+    /// The row runs right to left (`direction: rtl`), so its start, and the
+    /// track's "on" end, are on the right (#388).
+    pub reverse: bool,
+    /// The switch says something beside its track: a label or a hint.
+    pub labelled: bool,
+    /// The text column's natural width: the wider of the label's and the
+    /// hint's single lines.
+    pub text: f32,
+    pub label_line: f32,
+    /// The gap above the hint and the hint's line, when it has one.
+    pub hint: Option<(f32, f32)>,
+}
+
+impl SwitchInputs {
+    fn column_height(&self) -> f32 {
+        if !self.labelled {
+            return 0.0;
+        }
+        self.label_line + self.hint.map_or(0.0, |(gap, line)| gap + line)
+    }
+
+    /// What the switch holds beside its text: the track and its gap, and the
+    /// taller of the track and the text column.
+    pub fn extent(&self) -> crate::layout_engine::Size {
+        crate::layout_engine::Size::new(
+            self.track.width.max(0.0)
+                + if self.labelled {
+                    self.gap.max(0.0)
+                } else {
+                    0.0
+                },
+            self.track.height.max(0.0).max(self.column_height()),
+        )
+    }
+}
+
+/// A switch's track, label and hint in `bounds`. The row is the track and a
+/// text column that takes the rest; a track at the end is the same row
+/// reversed, so it keeps the end edge when the box is too narrow for both.
+/// A right-to-left switch mirrors the row. The column stacks the label line
+/// over the hint, or is all label.
+fn switch_parts(
+    bounds: crate::LayoutBox,
+    inputs: SwitchInputs,
+) -> crate::layout_engine::parts::ContentParts {
+    use crate::LayoutPartKind;
+    use crate::layout_engine::parts::{FlexPart, content_parts, flex_parts};
+    use nana_ui_core::{AlignSpec, FlexDirection, JustifySpec};
+    let mut track = FlexPart::new(
+        if inputs.end {
+            LayoutPartKind::TrailingContent
+        } else {
+            LayoutPartKind::LeadingContent
+        },
+        inputs.track,
+    );
+    track.gap_after = if inputs.labelled { inputs.gap } else { 0.0 };
+    let column = inputs.labelled.then(|| {
+        let mut part = FlexPart::new(
+            LayoutPartKind::Label,
+            crate::layout_engine::Size::new(0.0, inputs.column_height()),
+        );
+        part.grow = 1.0;
+        part.shrink = 1.0;
+        part.align = AlignSpec::Stretch;
+        part
+    });
+    let [track, column] = flex_parts(
+        bounds,
+        FlexDirection::Row,
+        JustifySpec::Start,
+        inputs.end != inputs.reverse,
+        [Some(track), column],
+    );
+    let Some(column) = column else {
+        return content_parts([track]);
+    };
+    let Some((gap, line)) = inputs.hint else {
+        return content_parts([track, Some(column)]);
+    };
+    let mut label = FlexPart::new(
+        LayoutPartKind::Label,
+        crate::layout_engine::Size::new(0.0, inputs.label_line),
+    );
+    label.align = AlignSpec::Stretch;
+    label.gap_after = gap;
+    let mut hint = FlexPart::new(
+        LayoutPartKind::Hint,
+        crate::layout_engine::Size::new(0.0, line),
+    );
+    hint.align = AlignSpec::Stretch;
+    let [label, hint] = flex_parts(
+        column.bounds,
+        FlexDirection::Column,
+        JustifySpec::Start,
+        false,
+        [Some(label), Some(hint)],
+    );
+    content_parts([track, label, hint])
+}
+
 impl SwitchVisual {
-    pub(crate) fn inputs(
-        &self,
-        id: StableNodeId,
-        world: &UiWorld,
-    ) -> crate::layout_engine::parts::SwitchInputs {
+    pub(crate) fn inputs(&self, id: StableNodeId, world: &UiWorld) -> SwitchInputs {
         let node_theme = world.node_theme(id);
         let track = node_theme.metrics().switch;
         let typography = node_theme.typography();
@@ -727,7 +864,7 @@ impl SwitchVisual {
                 Some(typography.regular),
             )
         });
-        crate::layout_engine::parts::SwitchInputs {
+        SwitchInputs {
             track: crate::layout_engine::Size::new(track.track_width, track.track_height),
             gap: track.label_gap,
             end: self.control_position == nana_ui_core::SwitchControlPosition::End,
@@ -742,6 +879,13 @@ impl SwitchVisual {
                 )
             }),
         }
+    }
+}
+
+#[cfg(test)]
+impl SwitchVisual {
+    pub(crate) fn in_world(world: &UiWorld, id: StableNodeId) -> Option<&Self> {
+        world.widget_visual_as::<Self>(id)
     }
 }
 
@@ -793,6 +937,22 @@ impl crate::WidgetVisual for SwitchVisual {
         true
     }
 
+    fn apply_animation_sample(
+        &self,
+        kind: u64,
+        sample: &crate::AnimationSample,
+    ) -> Option<crate::WidgetVisualHandle> {
+        if kind != crate::component_animation_kinds::SWITCH {
+            return None;
+        }
+        let mut next = self.clone();
+        next.thumb_progress = match sample.value {
+            crate::MotionValue::Scalar(value) => value.clamp(0.0, 1.0),
+            _ => sample.progress,
+        };
+        Some(crate::WidgetVisualHandle::new(next))
+    }
+
     fn is_document_select_target(&self) -> bool {
         true
     }
@@ -838,10 +998,7 @@ impl crate::WidgetVisual for SwitchVisual {
         _writing: nana_ui_core::WritingContext,
         _own_frame: bool,
     ) -> Option<crate::layout_engine::parts::ContentParts> {
-        Some(crate::layout_engine::parts::switch_parts(
-            content,
-            self.inputs(id, world),
-        ))
+        Some(switch_parts(content, self.inputs(id, world)))
     }
 
     fn paint(&self, ctx: &crate::WidgetPaintCtx<'_>) -> crate::WidgetPaintOutput {
@@ -1086,4 +1243,12 @@ impl crate::WidgetVisual for SwitchVisual {
         }
         out
     }
+}
+
+#[cfg(test)]
+pub(crate) fn switch_thumb_progress(world: &UiWorld, id: StableNodeId) -> f32 {
+    world
+        .widget_visual_as::<SwitchVisual>(id)
+        .unwrap()
+        .thumb_progress
 }

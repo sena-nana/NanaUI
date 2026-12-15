@@ -5,7 +5,6 @@ mod commands;
 mod component;
 mod model;
 
-pub(crate) use assemble::DOCK_CAPABILITIES;
 pub use commands::{DockCommand, DockCommandOutcome, DockItemLimits};
 pub use component::{Dock, DockEvent, DockPanel};
 pub use model::{

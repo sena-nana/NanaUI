@@ -674,17 +674,7 @@ impl<'a> ValidationPlan<'a> {
                         return Err(UiWorldError::InvalidHighlightRequest(*id));
                     }
                 }
-                UiMutation::SetTextInputFoldCollapsed { id, .. }
-                | UiMutation::SetTextInputInlays { id, .. }
-                | UiMutation::SetTextInputSnippet { id, .. }
-                | UiMutation::SetTextInputCompletions { id, .. }
-                | UiMutation::SetTextInputCompletionView { id, .. }
-                | UiMutation::SetTextInputCompletionDismissed { id }
-                | UiMutation::SetTextInputCompletionReopened { id }
-                | UiMutation::SetTextInputHover { id, .. }
-                | UiMutation::SetTextInputDiagnosticHover { id, .. }
-                | UiMutation::SetTextInputHoverScroll { id, .. }
-                | UiMutation::SetTextInputSignature { id, .. } => {
+                UiMutation::UpdateTextEditorOverlay { id, .. } => {
                     self.require_exists(*id)?;
                 }
             }
@@ -1249,7 +1239,7 @@ impl<'a> ValidationPlan<'a> {
                 || self.node(id)?.parent.is_some_and(|parent| {
                     self.source
                         .widget_visual_ref(parent)
-                        .is_some_and(|w| crate::MenuSurfaceVisual::closed_hides(w, id))
+                        .is_some_and(|w| w.closed_hides(id))
                 })
             {
                 return Ok(false);

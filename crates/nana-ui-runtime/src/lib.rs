@@ -21,6 +21,7 @@ mod calendar;
 #[cfg(feature = "charts")]
 mod charts;
 mod chip;
+pub(crate) mod code_editor;
 mod color_field;
 mod resize_handle;
 mod size_field;
@@ -243,6 +244,9 @@ pub use charts::{
     Chart, ChartEvent, ChartHoverVisual, ChartSpec, ChartTooltip, ChartTooltipVisual, ChartVisual,
 };
 pub use chip::{Chip, ChipDismissed};
+pub use code_editor::{
+    CodeEditorOverlayCmd, CodeEditorOverlayState, EditorExtensionSlot, TextEditorOverlay,
+};
 pub use color_field::{
     ColorChanged, ColorField, ColorInput, ColorPickRequested, ColorSubmitted, format_hex,
     hsv_to_rgb, hue_spectrum, parse_hex, rgb_to_hsv, sanitize_rgba,
@@ -617,7 +621,7 @@ pub mod scene_contract {
         decode_virtual_tree_toggle, forms_stacking_context, menu_row_index, menu_row_slots,
         virtual_listbox_id, virtual_menu_item_id, virtual_tree_item_id, virtual_tree_toggle_id,
     };
-    pub use crate::framework::{EditableHooks, TypeBehavior};
+    pub use crate::framework::{EditableHooks, InlineElisionOps, TypeBehavior};
     pub use crate::layout_engine::parts::{
         CONTENT_PART_SLOTS, ContentParts, LeadingParts, NO_CONTENT_PARTS,
     };

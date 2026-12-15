@@ -286,6 +286,70 @@ pub struct CardVisual {
     pub loading_phase: f32,
 }
 
+fn card_content_parts(
+    header: crate::LayoutBox,
+    has_title: bool,
+    loading: bool,
+    text: crate::layout_engine::Size,
+    reverse: bool,
+) -> crate::layout_engine::parts::ContentParts {
+    use crate::layout_engine::parts::{FlexPart, NO_CONTENT_PARTS, content_parts, flex_parts};
+    use crate::{LayoutBox, LayoutPart, LayoutPartKind};
+    use nana_ui_core::{AlignSpec, FlexDirection, JustifySpec};
+    if !has_title && !loading {
+        return NO_CONTENT_PARTS;
+    }
+    let glyph = CARD_TITLE_SIZE
+        .min(header.width)
+        .min(header.height)
+        .max(0.0);
+    let gap = if loading {
+        (CARD_LOADING_RESERVE - CARD_TITLE_SIZE)
+            .min((header.width - glyph).max(0.0))
+            .max(0.0)
+    } else {
+        0.0
+    };
+    let budget = (header.width - if loading { glyph + gap } else { 0.0 }).max(0.0);
+    let mut ink = FlexPart::new(
+        LayoutPartKind::TextContent,
+        crate::layout_engine::Size::new(text.width.min(budget), header.height),
+    );
+    ink.align = AlignSpec::Stretch;
+    ink.gap_after = gap;
+    let spinner = loading.then(|| {
+        FlexPart::new(
+            LayoutPartKind::Spinner,
+            crate::layout_engine::Size::new(glyph, glyph),
+        )
+    });
+    let mut spacer = FlexPart::new(
+        LayoutPartKind::ComponentContent,
+        crate::layout_engine::Size::default(),
+    );
+    spacer.grow = 1.0;
+    let solved = flex_parts(
+        header,
+        FlexDirection::Row,
+        JustifySpec::Start,
+        reverse,
+        [Some(ink), spinner, Some(spacer)],
+    );
+    let text = LayoutBox {
+        x: if reverse {
+            header.x + header.width - budget
+        } else {
+            header.x
+        },
+        width: budget,
+        ..header
+    };
+    content_parts([
+        has_title.then(|| LayoutPart::new(LayoutPartKind::Header, text)),
+        solved[1],
+    ])
+}
+
 impl crate::WidgetVisual for CardVisual {
     fn as_any(&self) -> &dyn std::any::Any {
         self
@@ -400,7 +464,7 @@ impl crate::WidgetVisual for CardVisual {
             width: content.width.min((bounds.x + bounds.width - x).max(0.0)),
             height: line_tall.min((bounds.y + bounds.height - y).max(0.0)),
         };
-        Some(crate::layout_engine::parts::card_content_parts(
+        Some(card_content_parts(
             header,
             self.title.is_some(),
             self.loading,

@@ -3931,9 +3931,7 @@ fn loading_button_owns_size_semantics_animation_and_activation_gate() {
     assert!(accessibility.busy);
     assert!(accessibility.invalid);
     assert!(matches!(
-        context
-            .world()
-            .widget_visual_as::<crate::ButtonVisual>(button.stable_id()),
+        crate::ButtonVisual::in_world(context.world(), button.stable_id()),
         Some(crate::ButtonVisual {
             kind: nana_ui_core::ButtonKind::Warning,
             size: nana_ui_core::ControlSize::Large,
@@ -3947,9 +3945,7 @@ fn loading_button_owns_size_semantics_animation_and_activation_gate() {
     assert_eq!(frame.component_updates, vec![button.stable_id()]);
     assert_eq!(frame.next_deadline, Some(Duration::from_millis(416)));
     assert!(matches!(
-        context
-            .world()
-            .widget_visual_as::<crate::ButtonVisual>(button.stable_id()),
+        crate::ButtonVisual::in_world(context.world(), button.stable_id()),
         Some(crate::ButtonVisual {
             loading_phase,
             ..
@@ -4133,9 +4129,7 @@ fn card_icon_button_and_list_item_keep_visual_and_semantic_content_distinct() {
     assert!(context.activate_list_item(item).unwrap());
     assert_eq!(context.world().text(icon.stable_id()), Some(""));
     assert_eq!(
-        context
-            .world()
-            .widget_visual_as::<crate::IconVisual>(icon.stable_id()),
+        crate::IconVisual::in_world(context.world(), icon.stable_id()),
         Some(&crate::IconVisual {
             icon: nana_ui_core::Icon::Add,
             size: nana_ui_core::ControlSize::Medium.icon_size(),
@@ -4438,9 +4432,7 @@ fn native_toggle_and_slider_state_share_events_visuals_and_accessibility() {
     assert_eq!(*toggles.lock().unwrap(), vec![true]);
     assert_eq!(*slider_values.lock().unwrap(), vec![100.0]);
     assert_eq!(
-        context
-            .world()
-            .widget_visual_as::<crate::CheckboxVisual>(checkbox.stable_id()),
+        crate::CheckboxVisual::in_world(context.world(), checkbox.stable_id()),
         Some(&crate::CheckboxVisual {
             checked: true,
             indeterminate: false,
@@ -4457,9 +4449,7 @@ fn native_toggle_and_slider_state_share_events_visuals_and_accessibility() {
         ))
     );
     assert_eq!(
-        context
-            .world()
-            .widget_visual_as::<crate::SwitchVisual>(switch.stable_id()),
+        crate::SwitchVisual::in_world(context.world(), switch.stable_id()),
         Some(&crate::SwitchVisual {
             thumb_progress: 1.0,
             label: Arc::from("Auto build"),
@@ -4473,9 +4463,7 @@ fn native_toggle_and_slider_state_share_events_visuals_and_accessibility() {
         })
     );
     assert_eq!(
-        context
-            .world()
-            .widget_visual_as::<crate::RangeVisual>(slider.stable_id()),
+        crate::RangeVisual::in_world(context.world(), slider.stable_id()),
         Some(&crate::RangeVisual {
             caution: None,
             label: Some(Arc::from("Volume")),
@@ -4553,9 +4541,7 @@ fn an_indeterminate_checkbox_reads_mixed_and_paints_as_engaged() {
         )
         .unwrap();
     assert_eq!(
-        context
-            .world()
-            .widget_visual_as::<crate::CheckboxVisual>(mixed.stable_id()),
+        crate::CheckboxVisual::in_world(context.world(), mixed.stable_id()),
         Some(&crate::CheckboxVisual {
             checked: false,
             indeterminate: true,
@@ -7644,9 +7630,7 @@ fn an_icon_buttons_icon_size_sets_the_glyph_not_the_box() {
         )
         .unwrap();
     let glyph = |id: crate::StableNodeId| {
-        context
-            .world()
-            .widget_visual_as::<crate::IconVisual>(id)
+        crate::IconVisual::in_world(context.world(), id)
             .unwrap_or_else(|| panic!("expected an icon visual on {id:?}"))
             .size
     };
@@ -10319,9 +10303,7 @@ fn parked_icon_button_closes_tooltip_projection_and_does_not_reopen_on_remount()
         .unwrap();
     assert!(context.read(button, |button| button.tooltip_open).unwrap());
     assert!(matches!(
-        context
-            .world()
-            .widget_visual_as::<crate::IconVisual>(button.stable_id()),
+        crate::IconVisual::in_world(context.world(), button.stable_id()),
         Some(crate::IconVisual {
             tooltip: Some(crate::TooltipVisual { open: true, .. }),
             ..
@@ -10333,9 +10315,7 @@ fn parked_icon_button_closes_tooltip_projection_and_does_not_reopen_on_remount()
     context.commit_mutations(park).unwrap();
     assert!(!context.read(button, |button| button.tooltip_open).unwrap());
     assert!(matches!(
-        context
-            .world()
-            .widget_visual_as::<crate::IconVisual>(button.stable_id()),
+        crate::IconVisual::in_world(context.world(), button.stable_id()),
         Some(crate::IconVisual {
             tooltip: Some(crate::TooltipVisual { open: false, .. }),
             ..
@@ -10380,9 +10360,7 @@ fn parked_icon_button_closes_tooltip_projection_and_does_not_reopen_on_remount()
         .unwrap();
     assert!(!context.read(button, |button| button.tooltip_open).unwrap());
     assert!(matches!(
-        context
-            .world()
-            .widget_visual_as::<crate::IconVisual>(button.stable_id()),
+        crate::IconVisual::in_world(context.world(), button.stable_id()),
         Some(crate::IconVisual {
             tooltip: Some(crate::TooltipVisual { open: false, .. }),
             ..
@@ -11320,9 +11298,7 @@ fn component_size_kind_and_fallback_geometry_preserve_design_contracts() {
         assert!(track.x + track.width <= value.bounds.x);
         assert!(value.bounds.x + value.bounds.width <= unit.bounds.x + 0.01);
         assert_eq!(
-            context
-                .world()
-                .widget_visual_as::<crate::RangeVisual>(range.stable_id()),
+            crate::RangeVisual::in_world(context.world(), range.stable_id()),
             Some(&crate::RangeVisual {
                 caution: None,
                 label: Some(Arc::from("Opacity")),
@@ -11552,9 +11528,7 @@ fn range_field_can_hide_the_value_readout_and_still_expose_the_numeric_value() {
         "track={track:?} bounds={bounds:?}"
     );
     assert_eq!(
-        context
-            .world()
-            .widget_visual_as::<crate::RangeVisual>(range.stable_id()),
+        crate::RangeVisual::in_world(context.world(), range.stable_id()),
         Some(&crate::RangeVisual {
             caution: None,
             label: Some(Arc::from("Seek")),
@@ -11640,9 +11614,7 @@ fn a_gradient_range_is_a_bare_strip_with_a_ring_thumb_and_keeps_its_slider_seman
         "a light ring with dark edges reads on any stop: {ring:?}"
     );
     assert!(matches!(
-        context
-            .world()
-            .widget_visual_as::<crate::RangeVisual>(range.stable_id()),
+        crate::RangeVisual::in_world(context.world(), range.stable_id()),
         Some(crate::RangeVisual {
             value,
             track_gradient: Some(stops),
@@ -11705,9 +11677,7 @@ fn a_rail_range_maps_its_whole_box_and_names_itself_only_for_assistive_technolog
     assert!(label.is_none());
     assert_eq!((track.x, track.width), (bounds.x, bounds.width));
     assert!(matches!(
-        context
-            .world()
-            .widget_visual_as::<crate::RangeVisual>(range.stable_id()),
+        crate::RangeVisual::in_world(context.world(), range.stable_id()),
         Some(crate::RangeVisual {
             label: None,
             rail: Some(2.0),
@@ -13668,7 +13638,7 @@ fn retained_child_reconciliation_preserves_extracted_tooltip_and_loading_lifecyc
     assert!(!context.world.is_mounted(old.id));
     assert!(context.read(icon, |icon| icon.tooltip_open).unwrap());
     assert!(matches!(
-        context.world.widget_visual_as::<crate::IconVisual>(icon.id),
+        crate::IconVisual::in_world(&context.world, icon.id),
         Some(crate::IconVisual {
             tooltip: Some(crate::TooltipVisual { open: true, .. }),
             ..
@@ -13694,7 +13664,7 @@ fn retained_child_reconciliation_preserves_extracted_tooltip_and_loading_lifecyc
     assert_eq!(report.generation, generation + 1);
     assert!(!context.read(icon, |icon| icon.tooltip_open).unwrap());
     assert!(matches!(
-        context.world.widget_visual_as::<crate::IconVisual>(icon.id),
+        crate::IconVisual::in_world(&context.world, icon.id),
         Some(crate::IconVisual {
             tooltip: Some(crate::TooltipVisual { open: false, .. }),
             ..
@@ -15690,11 +15660,16 @@ fn despawning_pane_tree_and_parent_subtree_clears_pane_tree_slots() {
     assert!(
         context
             .component_lifecycle
-            .pane_tree_slots
-            .contains_key(&direct_tree.stable_id())
+            .table::<NodeSideMap<PaneTreeSlots>>()
+            .is_some_and(|slots| slots.contains_key(&direct_tree.stable_id()))
     );
     context.remove_view(direct_tree).unwrap();
-    assert!(context.component_lifecycle.pane_tree_slots.is_empty());
+    assert!(
+        context
+            .component_lifecycle
+            .table::<NodeSideMap<PaneTreeSlots>>()
+            .is_none_or(|slots| slots.is_empty())
+    );
 
     // Despawning a parent subtree containing a PaneTree also clears it.
     let parent = context
@@ -15710,11 +15685,16 @@ fn despawning_pane_tree_and_parent_subtree_clears_pane_tree_slots() {
     assert!(
         context
             .component_lifecycle
-            .pane_tree_slots
-            .contains_key(&nested_tree.stable_id())
+            .table::<NodeSideMap<PaneTreeSlots>>()
+            .is_some_and(|slots| slots.contains_key(&nested_tree.stable_id()))
     );
     context.despawn_node(parent.stable_id()).unwrap();
-    assert!(context.component_lifecycle.pane_tree_slots.is_empty());
+    assert!(
+        context
+            .component_lifecycle
+            .table::<NodeSideMap<PaneTreeSlots>>()
+            .is_none_or(|slots| slots.is_empty())
+    );
 }
 
 #[test]
@@ -15738,15 +15718,15 @@ fn despawning_overlay_host_and_parent_subtree_clears_activation_tokens() {
     assert!(
         context
             .component_lifecycle
-            .overlay_activation_tokens
-            .contains_key(&direct_host.stable_id())
+            .table::<NodeSideMap<OverlayActivationToken>>()
+            .is_some_and(|tokens| tokens.contains_key(&direct_host.stable_id()))
     );
     context.remove_view(direct_host).unwrap();
     assert!(
         context
             .component_lifecycle
-            .overlay_activation_tokens
-            .is_empty()
+            .table::<NodeSideMap<OverlayActivationToken>>()
+            .is_none_or(|tokens| tokens.is_empty())
     );
 
     // Subtree despawn of a parent containing an OverlayHost also clears it.
@@ -15769,8 +15749,8 @@ fn despawning_overlay_host_and_parent_subtree_clears_activation_tokens() {
     assert!(
         context
             .component_lifecycle
-            .overlay_activation_tokens
-            .contains_key(&nested_host.stable_id())
+            .table::<NodeSideMap<OverlayActivationToken>>()
+            .is_some_and(|tokens| tokens.contains_key(&nested_host.stable_id()))
     );
     let mut queue = MutationQueue::new();
     queue.despawn_subtree(parent.stable_id());
@@ -15778,8 +15758,8 @@ fn despawning_overlay_host_and_parent_subtree_clears_activation_tokens() {
     assert!(
         context
             .component_lifecycle
-            .overlay_activation_tokens
-            .is_empty()
+            .table::<NodeSideMap<OverlayActivationToken>>()
+            .is_none_or(|tokens| tokens.is_empty())
     );
 }
 
@@ -15795,8 +15775,8 @@ fn despawning_hover_card_and_popover_clears_hover_cards_without_sweep() {
     assert!(
         context
             .component_lifecycle
-            .hover_cards
-            .contains_key(&card.stable_id())
+            .table::<NodeSideMap<HoverCardLifecycle>>()
+            .is_some_and(|cards| cards.contains_key(&card.stable_id()))
     );
 
     // Hover-enabled Popover inside a parent subtree inserts into hover_cards on open.
@@ -15814,20 +15794,25 @@ fn despawning_hover_card_and_popover_clears_hover_cards_without_sweep() {
     assert!(
         context
             .component_lifecycle
-            .hover_cards
-            .contains_key(&popover.stable_id())
+            .table::<NodeSideMap<HoverCardLifecycle>>()
+            .is_some_and(|cards| cards.contains_key(&popover.stable_id()))
     );
 
     context.remove_view(card).unwrap();
     assert!(
         !context
             .component_lifecycle
-            .hover_cards
-            .contains_key(&card.stable_id())
+            .table::<NodeSideMap<HoverCardLifecycle>>()
+            .is_some_and(|cards| cards.contains_key(&card.stable_id()))
     );
 
     let mut queue = MutationQueue::new();
     queue.despawn_subtree(parent.stable_id());
     context.commit_mutations(queue).unwrap();
-    assert!(context.component_lifecycle.hover_cards.is_empty());
+    assert!(
+        context
+            .component_lifecycle
+            .table::<NodeSideMap<HoverCardLifecycle>>()
+            .is_none_or(|cards| cards.is_empty())
+    );
 }

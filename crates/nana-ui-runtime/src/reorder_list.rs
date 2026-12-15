@@ -2196,12 +2196,6 @@ static REORDER_DRAG_OPS: crate::framework::ActiveDragOps = crate::framework::Act
     end: |cx, doc, _, ptr, x, y, _, cancel| cx.end_reorder_list_pointer(doc, ptr, x, y, cancel),
 };
 
-static REORDER_LIST_CAPABILITIES: crate::framework::ReorderListCapabilities =
-    crate::framework::ReorderListCapabilities {
-        cancel_drag: AppContext::cancel_reorder_list_drag,
-        focused_key: AppContext::focused_reorder_list_key,
-    };
-
 static REORDER_LIST_POINTER_OPS: crate::framework::PointerOps = crate::framework::PointerOps {
     press_within: Some(|cx, press, _list| {
         cx.begin_reorder_list_pointer(
@@ -2220,7 +2214,8 @@ impl ComponentView for ReorderList {
 
     const BEHAVIOR: crate::TypeBehavior<Self> = crate::TypeBehavior {
         capabilities: Some(|caps| {
-            caps.reorder_list = Some(&REORDER_LIST_CAPABILITIES);
+            caps.add_pre_barrier_escape(AppContext::cancel_reorder_list_drag);
+            caps.add_modifier_reorder_key(AppContext::focused_reorder_list_key);
         }),
         pointer_ops: Some(&REORDER_LIST_POINTER_OPS),
         ..crate::TypeBehavior::NONE

@@ -191,6 +191,16 @@ impl crate::WidgetVisual for DiagramViewVisual {
             .union(nana_ui_core::ThemeDependencyMask::TYPOGRAPHY_ANY)
     }
 
+    fn measure_replaced_content(
+        &self,
+        id: StableNodeId,
+        world: &UiWorld,
+        available_width: f32,
+    ) -> Option<[f32; 2]> {
+        let scene = world.diagram_view_scene(id, self)?;
+        Some(content_size(&scene, available_width))
+    }
+
     fn paint(&self, ctx: &crate::WidgetPaintCtx<'_>) -> crate::WidgetPaintOutput {
         let mut out = crate::WidgetPaintOutput::new();
         out.root_paint = crate::RootSurfacePaint::CssOnly;

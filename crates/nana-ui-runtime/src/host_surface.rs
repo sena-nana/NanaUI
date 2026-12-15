@@ -483,15 +483,60 @@ const HOST_SURFACE_POINTER: NodePointerHooks<HostSurface> = NodePointerHooks {
     wheel: surface_wheel,
 };
 
-static HOST_SURFACE_CAPABILITIES: crate::framework::HostSurfaceCapabilities =
-    crate::framework::HostSurfaceCapabilities {
-        focused_node: AppContext::focused_host_surface_node,
-        accepts_text_input: AppContext::host_surface_accepts_text_input,
-        bounds: AppContext::host_surface_focused_bounds,
-        pointer_move: AppContext::host_surface_pointer_move,
-        key: AppContext::host_surface_key,
-        text: AppContext::host_surface_text,
-        composition: AppContext::host_surface_composition,
+static HOST_SURFACE_OPS: crate::framework::CustomInputSurfaceOps =
+    crate::framework::CustomInputSurfaceOps {
+        rank: 0,
+        text_input_key: Some(|cx, document| {
+            if !cx.host_surface_accepts_text_input(document) {
+                return None;
+            }
+            let node = cx.focused_host_surface_node(document)?;
+            let bounds = cx.host_surface_focused_bounds(document).map(|bounds| {
+                cx.world()
+                    .project_input_bounds(node, bounds)
+                    .unwrap_or(bounds)
+            });
+            Some(crate::framework::CustomTextInputKey {
+                kind_tag: 0,
+                blinks_caret: false,
+                node: Some(node),
+                bounds,
+                revision: 0,
+            })
+        }),
+        text_input_context: Some(|cx, document| {
+            if !cx.host_surface_accepts_text_input(document) {
+                return None;
+            }
+            let node = cx.focused_host_surface_node(document)?;
+            let cursor_area = cx.host_surface_focused_bounds(document).map(|bounds| {
+                crate::framework::logical_rect(
+                    cx.world()
+                        .project_input_bounds(node, bounds)
+                        .unwrap_or(bounds),
+                )
+            });
+            Some(nana_ui_input::TextInputContext {
+                owner: node.get(),
+                purpose: nana_ui_input::TextInputPurpose::Normal,
+                cursor_area,
+                surrounding: None,
+            })
+        }),
+        pointer_move: Some(AppContext::host_surface_pointer_move),
+        pre_press_text: Some(AppContext::host_surface_text),
+        pre_press_canonical_key: Some(AppContext::host_surface_key),
+        press_keystroke: None,
+        edit_action: None,
+        composition: Some(|cx, document, composition| {
+            Ok(cx
+                .host_surface_composition(document, composition)?
+                .map(|handled| nana_ui_input::InputDisposition {
+                    handled,
+                    prevent_default: true,
+                    claimed: false,
+                }))
+        }),
     };
 
 impl AppContext {
@@ -679,7 +724,7 @@ impl ComponentView for HostSurface {
 
     const BEHAVIOR: crate::TypeBehavior<Self> = crate::TypeBehavior {
         capabilities: Some(|caps| {
-            caps.host_surface = Some(&HOST_SURFACE_CAPABILITIES);
+            caps.add_input_surface(&HOST_SURFACE_OPS);
         }),
         pointer: Some(&HOST_SURFACE_POINTER),
         ..crate::TypeBehavior::NONE

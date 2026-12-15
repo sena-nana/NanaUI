@@ -586,17 +586,26 @@ pub fn menu_shortcut_label(shortcut: &MenuShortcut) -> String {
     ShortcutNotation::HOST.label(shortcut)
 }
 
-static MENU_BAR_CAPABILITIES: crate::framework::MenuBarCapabilities =
-    crate::framework::MenuBarCapabilities {
-        toggle_keyboard: |cx, id| cx.toggle_menu_bar_keyboard(Entity::from_stable_id(id)),
-        route_key: AppContext::route_menu_bar_key,
-        cancel_alt: AppContext::cancel_menu_bar_alt,
+static MENU_BAR_KEY_OPS: crate::framework::PreBarrierKeyOps = crate::framework::PreBarrierKeyOps {
+    toggle_keyboard: |cx, id| cx.toggle_menu_bar_keyboard(Entity::from_stable_id(id)),
+    route_key: AppContext::route_menu_bar_key,
+};
+
+static MENU_BAR_OUTSIDE_PRESS: crate::framework::OutsidePressHook =
+    crate::framework::OutsidePressHook {
+        rank: 1,
+        consume_on_dismiss: false,
+        handle: |cx, _| {
+            cx.cancel_menu_bar_alt();
+            Ok(false)
+        },
     };
 
 impl ComponentView for AppMenuBar {
     const BEHAVIOR: crate::TypeBehavior<Self> = crate::TypeBehavior {
         capabilities: Some(|caps| {
-            caps.menu_bar = Some(&MENU_BAR_CAPABILITIES);
+            caps.add_pre_barrier_key(&MENU_BAR_KEY_OPS);
+            caps.add_outside_press(&MENU_BAR_OUTSIDE_PRESS);
             caps.add_frame_ticker(AppContext::settle_menu_aims);
         }),
         assembler: Some(AppContext::assemble_app_menu_bar),

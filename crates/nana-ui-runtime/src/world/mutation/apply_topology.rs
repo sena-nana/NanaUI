@@ -34,11 +34,10 @@ impl UiWorld {
                 let contains_changed = overflow_contained_axes(layout, current)
                     != overflow_contained_axes(layout, visual.as_deref());
                 let triggered_changed = current != visual.as_deref()
-                    && (current.is_some_and(|w| {
-                        crate::MenuSurfaceVisual::triggered_overlay_of(w).is_some()
-                    }) || visual.as_ref().is_some_and(|w| {
-                        crate::MenuSurfaceVisual::triggered_overlay_of(w).is_some()
-                    }));
+                    && (current.is_some_and(|w| w.triggered_menu_overlay(true).is_some())
+                        || visual
+                            .as_ref()
+                            .is_some_and(|w| w.triggered_menu_overlay(true).is_some()));
                 if was != now {
                     self.track_scroll_container(*id, now);
                 }
@@ -235,11 +234,7 @@ impl UiWorld {
                         .remove(id, snapshot.parent);
                     self.invalidation.paint_recordings.get_mut().remove(&id);
                     self.invalidation
-                        .modal_surface_recordings
-                        .get_mut()
-                        .remove(&id);
-                    self.invalidation
-                        .xy_pad_backdrop_recordings
+                        .widget_paint_recordings
                         .get_mut()
                         .remove(&id);
                     if !self.invalidation.painter_overrides.is_empty() {
@@ -321,8 +316,7 @@ impl UiWorld {
                     self.input.pointer_press.retain(|_, target| *target != id);
                     self.cancel_animations_for_removed(id);
                     self.remove_surface_presence(id);
-                    #[cfg(feature = "controls")]
-                    self.forget_reorder_preview(id);
+                    self.forget_motion_attachments(id);
                     self.motion.hover_transitions.remove(&id);
                     self.invalidation.intent_nodes.remove(&id);
                     self.forget_replaced(id);

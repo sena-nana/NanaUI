@@ -19,7 +19,7 @@ use std::{
     sync::Arc,
 };
 
-use crate::{ComponentView, FrameworkError, component_descriptors::BUILTIN_COMPONENT_IDS};
+use crate::{ComponentView, FrameworkError, component_descriptors::BUILTIN_COMPONENTS};
 
 /// Stable component identity (`nana.button`, `app.bilibili-user-card`).
 #[derive(Clone)]
@@ -123,15 +123,24 @@ pub struct ComponentRegistry {
 }
 
 impl ComponentRegistry {
+    /// Registry pre-populated with all compiled built-in component types,
+    /// using the exact same dynamic lookup tables as registered extensions.
+    pub(crate) fn with_builtins() -> Self {
+        let mut registry = Self::default();
+        for descriptor in BUILTIN_COMPONENTS
+            .iter()
+            .filter(|descriptor| descriptor.compiled)
+        {
+            let _ = registry.register_static_tags(descriptor.type_id, descriptor.tags);
+        }
+        registry
+    }
+
     /// Every registered component type (compiled built-ins plus extensions), in
     /// no particular order.
     #[cfg(test)]
     pub(crate) fn type_ids(&self) -> impl Iterator<Item = &ComponentTypeId> {
-        BUILTIN_COMPONENT_IDS
-            .iter()
-            .filter(|(desc, _)| desc.compiled)
-            .map(|(_, id)| id)
-            .chain(self.by_id.keys())
+        self.by_id.keys()
     }
 
     pub(crate) fn type_id_for(&self, rust_type: TypeId) -> Option<&ComponentTypeId> {
@@ -146,13 +155,7 @@ impl ComponentRegistry {
     /// probe several candidate spellings can normalize each candidate once and
     /// dedupe before looking up.
     pub fn resolve_normalized(&self, normalized_tag: &str) -> Option<&ComponentTypeId> {
-        if let Some(id) = self.by_tag.get(normalized_tag) {
-            return Some(id);
-        }
-        BUILTIN_COMPONENT_IDS
-            .iter()
-            .find(|(desc, _)| desc.compiled && desc.tags.contains(&normalized_tag))
-            .map(|(_, id)| id)
+        self.by_tag.get(normalized_tag)
     }
 
     pub(crate) fn register<C: RegisterableComponent>(&mut self) -> Result<(), FrameworkError> {
@@ -162,6 +165,19 @@ impl ComponentRegistry {
             rust_type: Some(TypeId::of::<C>()),
         };
         self.insert_with_tags(entry, normalized_tags(C::TAGS))
+    }
+
+    pub(crate) fn register_static_tags(
+        &mut self,
+        type_id: &'static str,
+        tags: &'static [&'static str],
+    ) -> Result<(), FrameworkError> {
+        let id = ComponentTypeId::from_static(type_id);
+        let entry = RegisteredComponentType {
+            id,
+            rust_type: None,
+        };
+        self.insert_with_tags(entry, normalized_tags(tags))
     }
 
     pub(crate) fn register_tags(
@@ -179,16 +195,10 @@ impl ComponentRegistry {
 
     fn contains_type_id(&self, id: &ComponentTypeId) -> bool {
         self.by_id.contains_key(id)
-            || BUILTIN_COMPONENT_IDS
-                .iter()
-                .any(|(desc, _)| desc.compiled && desc.type_id == id.as_str())
     }
 
     fn contains_tag(&self, tag: &str) -> bool {
         self.by_tag.contains_key(tag)
-            || BUILTIN_COMPONENT_IDS
-                .iter()
-                .any(|(desc, _)| desc.compiled && desc.tags.contains(&tag))
     }
 
     fn insert(&mut self, entry: RegisteredComponentType) -> Result<(), FrameworkError> {

@@ -243,15 +243,11 @@ pub(crate) fn bound_view<C: ComponentView>(
             .map(std::borrow::Cow::Borrowed)
             .ok_or(FrameworkError::ViewType(id));
     }
-    if TypeId::of::<C>() == TypeId::of::<crate::Stack>()
-        && let Some(stack) = cx.world.elided_stack(id)
-    {
-        // SAFETY: `TypeId` matched `Stack`.
-        let cloned = unsafe { &*std::ptr::from_ref(&stack).cast::<C>() }.clone();
-        return Ok(std::borrow::Cow::Owned(cloned));
-    }
-    if cx.world.is_elided_stack(id) {
-        return Err(FrameworkError::ViewType(id));
+    if let Some(elided) = cx.world.elided_view(id) {
+        return elided
+            .downcast::<C>()
+            .map(|boxed| std::borrow::Cow::Owned(*boxed))
+            .map_err(|_| FrameworkError::ViewType(id));
     }
     Err(FrameworkError::MissingView(id))
 }
@@ -1615,7 +1611,7 @@ impl AppContext {
     }
 
     pub(crate) fn view_is<C: 'static>(&self, node: StableNodeId) -> bool {
-        (TypeId::of::<C>() == TypeId::of::<crate::Stack>() && self.world.is_elided_stack(node))
+        self.world.elided_view_type_id(node) == Some(TypeId::of::<C>())
             || self
                 .store
                 .views
@@ -1654,8 +1650,8 @@ impl AppContext {
             .and_then(|view| crate::view::inspect_control(&**view))
             .or_else(|| {
                 self.world
-                    .elided_stack(node)
-                    .and_then(|stack| crate::view::inspect_control(&stack))
+                    .elided_view(node)
+                    .and_then(|view| crate::view::inspect_control(&*view))
             })
             .map_or((None, Vec::new()), |(tag, fields)| (Some(tag), fields));
         Some(crate::view::Inspection {

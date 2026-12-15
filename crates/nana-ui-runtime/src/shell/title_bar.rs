@@ -455,7 +455,9 @@ impl ComponentView for AppTitleBar {
 
     const BEHAVIOR: crate::TypeBehavior<Self> = crate::TypeBehavior {
         capabilities: Some(|caps| {
-            caps.set_title_bars_maximized = Some(AppContext::set_title_bars_maximized);
+            caps.set(crate::framework::WindowChromeSync(
+                AppContext::set_title_bars_maximized,
+            ));
         }),
         slot_assembler: Some(AppContext::assemble_app_title_bar),
         ..crate::TypeBehavior::NONE
@@ -1089,8 +1091,12 @@ impl AppContext {
     /// title bars of `document` show the matching control. A document
     /// without one has nothing to do.
     pub fn sync_title_bars_maximized(&mut self, document: DocumentId, maximized: bool) {
-        if let Some(set_maximized) = self.capabilities.set_title_bars_maximized {
-            set_maximized(self, document, maximized);
+        if let Some(sync) = self
+            .capabilities
+            .get::<crate::framework::WindowChromeSync>()
+            .copied()
+        {
+            (sync.0)(self, document, maximized);
         }
     }
 }

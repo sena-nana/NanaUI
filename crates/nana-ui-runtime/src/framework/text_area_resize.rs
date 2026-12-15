@@ -9,6 +9,8 @@ static TEXT_AREA_RESIZE_DRAG_OPS: crate::framework::ActiveDragOps =
         end: |cx, doc, _, ptr, _, _, _, cancel| cx.end_text_area_resize(doc, ptr, cancel),
     };
 
+pub(crate) struct TextAreaResizeTag;
+
 impl AppContext {
     pub(crate) fn text_area_cursor_at(
         &self,
@@ -55,7 +57,7 @@ impl AppContext {
         {
             restored_height = Some(drag.start_height);
             self.component_lifecycle
-                .text_area_resizes
+                .table_mut::<super::PointerNodeTable<TextAreaResizeTag>>()
                 .retain(|_, value| *value != target);
             let owns_capture = self.world.pointer_capture(document, drag.pointer) == Some(target);
             self.update_component(entity, |area, cx| {
@@ -136,7 +138,7 @@ impl AppContext {
             cx.mutations().capture_pointer(pointer, target);
         })?;
         self.component_lifecycle
-            .text_area_resizes
+            .table_mut::<super::PointerNodeTable<TextAreaResizeTag>>()
             .insert((document, pointer), target);
         self.begin_active_drag(document, pointer, target, &TEXT_AREA_RESIZE_DRAG_OPS);
         Ok(true)
@@ -151,8 +153,8 @@ impl AppContext {
     ) -> Result<bool, FrameworkError> {
         let Some(target) = self
             .component_lifecycle
-            .text_area_resizes
-            .get(&(document, pointer))
+            .table::<super::PointerNodeTable<TextAreaResizeTag>>()
+            .and_then(|table| table.get(&(document, pointer)))
             .copied()
         else {
             return Ok(false);
@@ -190,7 +192,7 @@ impl AppContext {
     ) -> Result<bool, FrameworkError> {
         let Some(target) = self
             .component_lifecycle
-            .text_area_resizes
+            .table_mut::<super::PointerNodeTable<TextAreaResizeTag>>()
             .remove(&(document, pointer))
         else {
             return Ok(false);

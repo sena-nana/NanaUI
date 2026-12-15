@@ -301,6 +301,51 @@ impl ComponentView for TextInput {
     }
 }
 
+impl UiWorld {
+    /// Returns a cloned copy of `id`'s [`crate::TextInputVisual`] when attached.
+    pub fn text_input_visual(&self, id: StableNodeId) -> Option<crate::TextInputVisual> {
+        self.widget_visual_as::<crate::TextInputVisual>(id).cloned()
+    }
+
+    /// Returns a typed reference to `id`'s [`crate::TextInputVisual`] without cloning.
+    pub(crate) fn text_input_visual_ref(
+        &self,
+        id: StableNodeId,
+    ) -> Option<&crate::TextInputVisual> {
+        self.widget_visual_as::<crate::TextInputVisual>(id)
+    }
+
+    /// Derives public [`crate::TextInputGeometry`] in page coordinates (including
+    /// cursor blinking state untouched for IME/hit callers; paint hides blink).
+    pub fn text_input_geometry(&self, id: StableNodeId) -> Option<crate::TextInputGeometry> {
+        self.query_visual_geometry::<crate::TextInputVisual, _>(
+            id,
+            true,
+            None,
+            true,
+            |visual, style| visual.geometry_for(self, id, style?),
+        )
+    }
+
+    pub(crate) fn local_text_overlay_panels(
+        &self,
+        id: StableNodeId,
+    ) -> Option<[Option<crate::LayoutBox>; 3]> {
+        let geometry = self.query_visual_geometry::<crate::TextInputVisual, _>(
+            id,
+            true,
+            Some(id),
+            false,
+            |visual, style| visual.geometry_for(self, id, style?),
+        )?;
+        Some([
+            geometry.completion_popup.map(|popup| popup.panel),
+            geometry.hover_popup.map(|popup| popup.panel),
+            geometry.signature_popup.map(|popup| popup.panel),
+        ])
+    }
+}
+
 /// Numeric spinner: a text field that also steps.
 ///
 /// `value` is the committed authority; `state` carries the in-progress draft
@@ -802,9 +847,11 @@ pub(crate) struct NumberScrub {
 const TEXT_INPUT_EMPTY_POINTER_OPS: crate::framework::PointerOps =
     crate::framework::PointerOps::EMPTY;
 
-pub(crate) fn install_number_input_capabilities(caps: &mut crate::framework::Capabilities) {
-    caps.number_step = Some(AppContext::step_focused_number_input);
-    caps.number_submit = Some(AppContext::submit_focused_number_input);
+pub(crate) fn install_number_input_capabilities(caps: &mut crate::framework::CapabilityRegistry) {
+    caps.set(crate::framework::NumericStepOps {
+        step: AppContext::step_focused_number_input,
+        submit: AppContext::submit_focused_number_input,
+    });
     caps.add_edit_canceller(AppContext::cancel_focused_number_input);
 }
 

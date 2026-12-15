@@ -673,10 +673,14 @@ impl AppContext {
     pub(super) fn close_open_popovers(
         &mut self,
         inside: Option<StableNodeId>,
-        allows: fn(&Popover) -> bool,
+        policy: super::hooks::OverlayDismissPolicy,
     ) -> Result<bool, FrameworkError> {
-        match self.capabilities.popover {
-            Some(p) => (p.close_within)(self, None, inside, allows),
+        match self
+            .capabilities
+            .get::<super::hooks::OverlayScopeDismissOps>()
+            .copied()
+        {
+            Some(scope) => (scope.0)(self, None, inside, policy),
             None => Ok(false),
         }
     }
@@ -685,8 +689,15 @@ impl AppContext {
         &mut self,
         root: Option<StableNodeId>,
         inside: Option<StableNodeId>,
-        allows: fn(&Popover) -> bool,
+        policy: super::hooks::OverlayDismissPolicy,
     ) -> Result<bool, FrameworkError> {
+        let allows: fn(&Popover) -> bool = match policy {
+            super::hooks::OverlayDismissPolicy::OnEscape => |popover| popover.close_on_escape,
+            super::hooks::OverlayDismissPolicy::OnOutsidePress => {
+                |popover| popover.close_on_outside
+            }
+            super::hooks::OverlayDismissPolicy::Any => |_| true,
+        };
         let ids = self.store.views.keys().copied().collect::<Vec<_>>();
         let mut dismissed = false;
         for id in ids {
@@ -720,19 +731,24 @@ impl AppContext {
         &mut self,
         inside: Option<StableNodeId>,
     ) -> Result<bool, FrameworkError> {
-        self.close_open_popovers(inside, |popover| popover.close_on_outside)
+        self.close_open_popovers(inside, super::hooks::OverlayDismissPolicy::OnOutsidePress)
     }
 
     /// Escape closes every open popover and hover card that allows it.
     pub fn dismiss_popovers_on_escape(&mut self) -> Result<bool, FrameworkError> {
-        let mut dismissed = self.close_open_popovers(None, |popover| popover.close_on_escape)?;
+        let mut dismissed =
+            self.close_open_popovers(None, super::hooks::OverlayDismissPolicy::OnEscape)?;
         let targets = self
             .component_lifecycle
-            .hover_cards
-            .iter()
-            .filter(|(_, lifecycle)| lifecycle.open)
-            .map(|(&target, _)| target)
-            .collect::<Vec<_>>();
+            .table::<super::NodeSideMap<super::HoverCardLifecycle>>()
+            .map(|hover_cards| {
+                hover_cards
+                    .iter()
+                    .filter(|(_, lifecycle)| lifecycle.open)
+                    .map(|(&target, _)| target)
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
         for target in targets {
             let allows_escape = self
                 .view_entity::<crate::HoverCard>(target)
@@ -741,8 +757,9 @@ impl AppContext {
             if allows_escape
                 && self
                     .capabilities
-                    .close_hover_card
-                    .is_some_and(|close| close(self, target).unwrap_or(false))
+                    .get::<super::hooks::HoverCardCloser>()
+                    .copied()
+                    .is_some_and(|closer| (closer.0)(self, target).unwrap_or(false))
             {
                 dismissed = true;
             }
@@ -759,7 +776,11 @@ impl AppContext {
             }
             popover.open
         })?;
-        if let Some(lifecycle) = self.component_lifecycle.hover_cards.get_mut(&entity.id) {
+        if let Some(lifecycle) = self
+            .component_lifecycle
+            .table_mut::<super::NodeSideMap<super::HoverCardLifecycle>>()
+            .get_mut(&entity.id)
+        {
             lifecycle.open = open;
             lifecycle.hover_opened = false;
             lifecycle.show_at = None;
@@ -785,7 +806,11 @@ impl AppContext {
                 cx.emit(PopoverClosed);
             })?;
         }
-        if let Some(lifecycle) = self.component_lifecycle.hover_cards.get_mut(&entity.id) {
+        if let Some(lifecycle) = self
+            .component_lifecycle
+            .table_mut::<super::NodeSideMap<super::HoverCardLifecycle>>()
+            .get_mut(&entity.id)
+        {
             lifecycle.open = false;
             lifecycle.hover_opened = false;
             lifecycle.show_at = None;
@@ -876,7 +901,7 @@ impl AppContext {
         })?;
         let lifecycle = self
             .component_lifecycle
-            .hover_cards
+            .table_mut::<super::NodeSideMap<super::HoverCardLifecycle>>()
             .entry(entity.id)
             .or_default();
         let suppression_cleared = lifecycle.hover_suppressed && !hover_suppressed;

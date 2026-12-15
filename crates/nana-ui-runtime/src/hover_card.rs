@@ -261,8 +261,10 @@ static HOVER_CARD_OVERLAY: crate::framework::OverlayBehavior = crate::framework:
 impl ComponentView for HoverCard {
     const BEHAVIOR: crate::TypeBehavior<Self> = crate::TypeBehavior {
         capabilities: Some(|caps| {
-            caps.close_hover_card = Some(AppContext::close_hover_card);
-            caps.popover = Some(&crate::popover::POPOVER_CAPABILITIES);
+            caps.set(crate::framework::HoverCardCloser(
+                AppContext::close_hover_card,
+            ));
+            crate::popover::install_popover_capabilities(caps);
             caps.add_frame_ticker(|cx, _| {
                 cx.sweep_hover_cards();
                 Vec::new()

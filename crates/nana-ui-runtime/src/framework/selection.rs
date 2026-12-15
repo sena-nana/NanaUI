@@ -1219,11 +1219,10 @@ impl AppContext {
             for id in subtree {
                 removed.insert(id);
                 self.store.views.remove(&id);
-                self.component_lifecycle.remove_tooltip(id);
                 self.component_lifecycle.loading.remove(&id);
-                self.component_lifecycle.toast_timers.remove(&id);
             }
         }
+        self.component_lifecycle.forget_nodes(&removed);
         self.remove_event_handlers_for(&removed);
         for (id, option) in created {
             self.install_view(id, option);

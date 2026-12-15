@@ -48,10 +48,12 @@ impl Table {
     }
 }
 
-static TABLE_CAPABILITIES: crate::framework::TableCapabilities =
-    crate::framework::TableCapabilities {
-        navigate: AppContext::navigate_focused_table,
-        selection_key: AppContext::table_selection_key,
+static TABLE_COLLECTION_NAV: crate::framework::CollectionNavOps =
+    crate::framework::CollectionNavOps {
+        rank: 1,
+        fallback_on_plain_navigation: false,
+        navigate: Some(AppContext::navigate_focused_table),
+        selection_key: Some(AppContext::table_selection_key),
     };
 
 static TABLE_CELL_POINTER_OPS: crate::framework::PointerOps = crate::framework::PointerOps {
@@ -64,7 +66,7 @@ impl ComponentView for Table {
 
     const BEHAVIOR: crate::TypeBehavior<Self> = crate::TypeBehavior {
         capabilities: Some(|caps| {
-            caps.data_table = Some(&TABLE_CAPABILITIES);
+            caps.add_collection_nav(&TABLE_COLLECTION_NAV);
             caps.add_edit_canceller(crate::AppContext::cancel_table_column_resize);
         }),
         ..crate::TypeBehavior::NONE

@@ -781,16 +781,13 @@ impl<'a> LayoutInputMap<'a> {
                 last: block,
             };
         }
-        #[cfg(feature = "rich-text")]
-        if let Some(visual) = self
-            .world
-            .widget_visual_as::<crate::NativeMarkdownVisual>(id)
-            && let Some(used) = used
-            && !writing.is_vertical()
+        if let Some(used) = used
+            && let Some(visual) = self.world.widget_visual_ref(id)
         {
             let width =
                 (used.width - padding.left - padding.right - border.left - border.right).max(0.0);
-            if let Some((first, last)) = self.world.markdown_baselines(id, &visual.blocks, width) {
+            if let Some((first, last)) = visual.intrinsic_baselines(id, self.world, width, writing)
+            {
                 return BaselineMetrics {
                     first: Some(chrome_block_start + first),
                     last: Some(chrome_block_start + last),
@@ -907,8 +904,8 @@ impl<'a> LayoutInputMap<'a> {
         // Whether a button's label is there to take a baseline from.
         let button_label = self
             .world
-            .widget_visual_as::<crate::ButtonVisual>(id)
-            .map(|button| !button.label.is_empty());
+            .widget_visual_ref(id)
+            .and_then(|visual| visual.text_baseline_from_label());
         if button_label == Some(false) {
             let block = used.map(|used| {
                 let (_, block) = writing.logical_size(used.width, used.height);

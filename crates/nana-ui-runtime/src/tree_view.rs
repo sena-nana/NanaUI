@@ -360,7 +360,10 @@ impl ComponentView for TreeView {
         activate_at: Some(crate::AppContext::activate_tree_at),
         assembler: Some(AppContext::assemble_tree_rename),
         capabilities: Some(|caps| {
-            caps.tree = Some(&TREE_CAPABILITIES);
+            caps.add_collection_nav(&TREE_COLLECTION_NAV);
+            caps.add_inline_edit_key(AppContext::end_focused_tree_rename);
+            caps.add_hierarchy_key(&TREE_HIERARCHY_KEYS);
+            caps.add_virtual_a11y(apply_tree_virtual_a11y_action);
         }),
         pointer: Some(&TREE_POINTER),
         ..crate::TypeBehavior::NONE
@@ -613,6 +616,171 @@ impl WidgetVisual for TreeViewVisual {
 
     fn role(&self) -> crate::VisualRole {
         crate::VisualRole::VIRTUAL_NODES
+    }
+
+    fn extend_virtual_accessibility_children(
+        &self,
+        id: StableNodeId,
+        children: &mut Vec<StableNodeId>,
+    ) {
+        children.extend(
+            (0..self.rows.len())
+                .map_while(|index| u16::try_from(index + 1).ok())
+                .filter_map(|slot| crate::virtual_tree_item_id(id, slot)),
+        );
+    }
+
+    fn project_virtual_accessibility(
+        &self,
+        world: &UiWorld,
+        tree: &mut crate::AccessibilityNode,
+        pages: &mut Vec<LayoutBox>,
+        to_viewport: &mut dyn FnMut(LayoutBox) -> Option<LayoutBox>,
+    ) -> Vec<crate::AccessibilityNode> {
+        let rows = &self.rows;
+        let active = &self.active;
+        let column_labels = &self.column_labels;
+        let geometry = world
+            .tree_view_layout(tree.id)
+            .map(|layout| layout.rows)
+            .unwrap_or_default();
+        let count = rows.len().max(1) as f32;
+        let whole = world.component_layout_box(tree.id).unwrap_or(tree.bounds);
+        let mut nodes = Vec::with_capacity(rows.len() * (1 + column_labels.len()));
+        for (index, row) in rows.iter().enumerate() {
+            let Ok(slot) = u16::try_from(index + 1) else {
+                break;
+            };
+            let Some(id) = crate::virtual_tree_item_id(tree.id, slot) else {
+                break;
+            };
+            let row_geometry = geometry.get(index);
+            let page = row_geometry
+                .map(|row| row.bounds)
+                .unwrap_or_else(|| LayoutBox {
+                    x: whole.x,
+                    y: whole.y + whole.height * index as f32 / count,
+                    width: whole.width,
+                    height: whole.height / count,
+                });
+            let toggles = column_labels
+                .iter()
+                .enumerate()
+                .filter_map(|(column, label)| {
+                    if nana_ui_core::tree::toggle_hidden(row.hidden_toggles, column) {
+                        return None;
+                    }
+                    let toggle = crate::virtual_tree_toggle_id(tree.id, slot, column)?;
+                    let icon = row_geometry
+                        .and_then(|row| row.toggles.get(column))
+                        .map(|(_, icon, _)| *icon)
+                        .unwrap_or_else(|| {
+                            let side = page.height.min(page.width);
+                            let from_end = (column_labels.len() - column) as f32;
+                            LayoutBox {
+                                x: page.x + page.width - side * from_end,
+                                y: page.y,
+                                width: side,
+                                height: side,
+                            }
+                        });
+                    Some((toggle, column, label, icon))
+                })
+                .collect::<Vec<_>>();
+            let bounds = to_viewport(page).unwrap_or(page);
+            pages.push(page);
+            nodes.push(crate::AccessibilityNode {
+                id,
+                parent: Some(tree.id),
+                children: toggles.iter().map(|(toggle, ..)| *toggle).collect(),
+                role: crate::AccessibilityRole::TreeItem,
+                label: Some(Arc::clone(&row.label)),
+                value: None,
+                description: None,
+                role_description: None,
+                disabled: row.disabled,
+                display_only: false,
+                inert: tree.inert,
+                checked: None,
+                mixed: false,
+                orientation: None,
+                selected: Some(row.selected),
+                level: Some(u32::from(row.depth) + 1),
+                expanded: row.branch.then_some(row.expanded),
+                active_descendant: None,
+                position_in_set: None,
+                set_size: None,
+                multiselectable: false,
+                has_popup: false,
+                multiline: false,
+                editable: false,
+                selection: None,
+                modal: false,
+                busy: false,
+                invalid: false,
+                live: None,
+                numeric_minimum: None,
+                numeric_maximum: None,
+                numeric_step: None,
+                numeric_value: None,
+                scroll_x: None,
+                scroll_y: None,
+                focused: tree.focused && active.as_ref() == Some(&row.id),
+                bounds,
+                transform: None,
+                scroll: [0.0, 0.0],
+                clip: tree.clip,
+                writing: tree.writing,
+            });
+            nodes.extend(toggles.into_iter().map(|(toggle, column, label, icon)| {
+                pages.push(icon);
+                let icon = to_viewport(icon).unwrap_or(icon);
+                crate::AccessibilityNode {
+                    id: toggle,
+                    parent: Some(id),
+                    children: Vec::new(),
+                    role: crate::AccessibilityRole::Checkbox,
+                    label: (!label.is_empty()).then(|| Arc::clone(label)),
+                    value: None,
+                    description: None,
+                    role_description: None,
+                    disabled: row.disabled,
+                    display_only: false,
+                    inert: tree.inert,
+                    checked: Some(row.toggles.get(column).copied().unwrap_or(false)),
+                    mixed: false,
+                    orientation: None,
+                    selected: None,
+                    level: None,
+                    expanded: None,
+                    active_descendant: None,
+                    position_in_set: None,
+                    set_size: None,
+                    multiselectable: false,
+                    has_popup: false,
+                    multiline: false,
+                    editable: false,
+                    selection: None,
+                    modal: false,
+                    busy: false,
+                    invalid: false,
+                    live: None,
+                    numeric_minimum: None,
+                    numeric_maximum: None,
+                    numeric_step: None,
+                    numeric_value: None,
+                    scroll_x: None,
+                    scroll_y: None,
+                    focused: false,
+                    bounds: icon,
+                    transform: None,
+                    scroll: [0.0, 0.0],
+                    clip: tree.clip,
+                    writing: tree.writing,
+                }
+            }));
+        }
+        nodes
     }
 
     fn paint(&self, ctx: &WidgetPaintCtx<'_>) -> WidgetPaintOutput {
@@ -1007,13 +1175,39 @@ pub(crate) fn tree_row_toggle_at(row: &TreeRowGeometry, x: f32) -> Option<usize>
 }
 
 /// The router reaches this picker's keyboard only once one exists.
-static TREE_CAPABILITIES: crate::framework::TreeCapabilities = crate::framework::TreeCapabilities {
-    focused_key: AppContext::focused_tree_key,
-    end_rename: AppContext::end_focused_tree_rename,
-    navigate: AppContext::navigate_focused_tree,
-    apply_item_action: AppContext::apply_tree_item_action,
-    apply_toggle_action: AppContext::apply_tree_toggle_action,
+static TREE_COLLECTION_NAV: crate::framework::CollectionNavOps =
+    crate::framework::CollectionNavOps {
+        rank: 0,
+        fallback_on_plain_navigation: false,
+        navigate: None,
+        selection_key: Some(AppContext::focused_tree_key),
+    };
+
+static TREE_HIERARCHY_KEYS: crate::framework::HierarchyKeyOps = crate::framework::HierarchyKeyOps {
+    f2_action: Some(AppContext::focused_tree_key),
+    navigate: Some(AppContext::navigate_focused_tree),
 };
+
+fn apply_tree_virtual_a11y_action(
+    cx: &mut AppContext,
+    document: DocumentId,
+    target: StableNodeId,
+    action: &crate::AccessibilityAction,
+) -> Result<bool, FrameworkError> {
+    if let Some((tree, slot)) = crate::decode_virtual_tree_item(target) {
+        if cx.world().document_of(tree) != Some(document) || cx.world().is_inert(tree) {
+            return Ok(false);
+        }
+        return cx.apply_tree_item_action(document, tree, slot, action);
+    }
+    if let Some((tree, slot, column)) = crate::decode_virtual_tree_toggle(target) {
+        if cx.world().document_of(tree) != Some(document) || cx.world().is_inert(tree) {
+            return Ok(false);
+        }
+        return cx.apply_tree_toggle_action(tree, slot, column, action);
+    }
+    Ok(false)
+}
 
 const TREE_POINTER: NodePointerHooks<TreeView> = NodePointerHooks {
     moved: tree_moved,
@@ -1350,6 +1544,26 @@ fn set_toggle(
     })
 }
 
+fn virtual_tree_row(world: &UiWorld, tree: StableNodeId, slot: u16) -> Option<TreeRowData> {
+    let index = usize::from(slot).checked_sub(1)?;
+    world
+        .widget_visual_as::<TreeViewVisual>(tree)
+        .and_then(|visual| visual.rows.get(index).cloned())
+}
+
+fn virtual_tree_toggle_row(
+    world: &UiWorld,
+    tree: StableNodeId,
+    slot: u16,
+    column: usize,
+) -> Option<TreeRowData> {
+    let index = usize::from(slot).checked_sub(1)?;
+    world
+        .widget_visual_as::<TreeViewVisual>(tree)
+        .filter(|visual| column < visual.columns.len())
+        .and_then(|visual| visual.rows.get(index).cloned())
+}
+
 impl AppContext {
     /// An assistive-technology action on the virtual node of visible row
     /// `slot` of `tree`. Click selects the row as a click on it does and
@@ -1367,7 +1581,7 @@ impl AppContext {
         let Some(entity) = self.view_entity::<TreeView>(tree) else {
             return Ok(false);
         };
-        let Some(row) = self.world().virtual_tree_row(tree, slot) else {
+        let Some(row) = virtual_tree_row(self.world(), tree, slot) else {
             return Ok(false);
         };
         if row.disabled {
@@ -1427,7 +1641,7 @@ impl AppContext {
         let Some(entity) = self.view_entity::<TreeView>(tree) else {
             return Ok(false);
         };
-        let Some(row) = self.world().virtual_tree_toggle_row(tree, slot, column) else {
+        let Some(row) = virtual_tree_toggle_row(self.world(), tree, slot, column) else {
             return Ok(false);
         };
         if row.disabled {

@@ -1191,7 +1191,7 @@ impl ActionMenuItemVisual {
             self.icon
                 .map(|_| self.size.text_size_in(node_theme.typography()))
         };
-        crate::layout_engine::parts::menu_content_parts(
+        menu_content_parts(
             inner,
             self.size.padding_x_in(node_theme.metrics()),
             node_theme.spacing().md,
@@ -1389,6 +1389,80 @@ impl crate::WidgetVisual for ActionMenuItemVisual {
     }
 }
 
+pub(crate) fn menu_content_parts(
+    bounds: LayoutBox,
+    padding: f32,
+    gap: f32,
+    icon_size: Option<f32>,
+    hint_width: Option<f32>,
+) -> crate::layout_engine::parts::ContentParts {
+    use crate::LayoutPartKind;
+    use crate::layout_engine::Size;
+    use crate::layout_engine::parts::{FlexPart, content_parts, flex_parts};
+    use nana_ui_core::{AlignSpec, FlexDirection, JustifySpec};
+    let bounds = crate::layout_result::inset(bounds, 0.0, padding, 0.0, padding);
+    let mut label = FlexPart::new(LayoutPartKind::TextContent, Size::default());
+    label.grow = 1.0;
+    label.align = AlignSpec::Stretch;
+    label.gap_after = if hint_width.is_some() { gap } else { 0.0 };
+    content_parts(flex_parts(
+        bounds,
+        FlexDirection::Row,
+        JustifySpec::Start,
+        false,
+        [
+            icon_size.map(|size| {
+                let mut part = FlexPart::new(LayoutPartKind::LeadingContent, Size::new(size, size));
+                part.gap_after = gap;
+                part
+            }),
+            Some(label),
+            hint_width.map(|width| {
+                let mut part = FlexPart::new(LayoutPartKind::Hint, Size::new(width, bounds.height));
+                part.align = AlignSpec::Stretch;
+                part
+            }),
+        ],
+    ))
+}
+
+/// Splits an option row's already-reserved text lane into label and hint
+/// boxes. The caller owns colors and text payloads; this helper owns fit and
+/// end-edge arithmetic for every menu surface.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn menu_option_text_boxes(
+    mut label: LayoutBox,
+    label_text: &str,
+    hint: Option<&str>,
+    label_size: f32,
+    hint_size: f32,
+    gap: f32,
+    minimum: f32,
+    measure: impl Fn(&str, f32) -> f32,
+) -> (LayoutBox, Option<LayoutBox>) {
+    let Some(hint) = hint.filter(|hint| !hint.is_empty()) else {
+        return (label, None);
+    };
+    let label_natural = measure(label_text, label_size);
+    let hint_natural = measure(hint, hint_size);
+    let room = label.width - label_natural.min(label.width) - gap;
+    if room < hint_natural.min(minimum) {
+        return (label, None);
+    }
+    let width = hint_natural.min(room);
+    let right = label.x + label.width;
+    label.width = (label.width - width - gap).max(0.0);
+    (
+        label,
+        Some(LayoutBox {
+            x: right - width,
+            y: label.y,
+            width,
+            height: label.height,
+        }),
+    )
+}
+
 #[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn action_menu_item_geometry_in(
@@ -1405,7 +1479,6 @@ pub(crate) fn action_menu_item_geometry_in(
     measure: crate::text_width::ChromeTextMeasure<'_>,
     theme: &nana_ui_core::CompiledTheme,
 ) -> ActionMenuItemGeometry {
-    use crate::layout_engine::parts::menu_content_parts;
     let parts = menu_content_parts(
         bounds,
         size.padding_x_in(metrics),
@@ -1643,7 +1716,7 @@ pub(crate) fn context_menu_geometry_in(
                 width: (label_right - label_x).max(0.0),
                 height: row.height,
             };
-            let (label_box, hint_box) = crate::layout_engine::parts::menu_option_text_boxes(
+            let (label_box, hint_box) = menu_option_text_boxes(
                 label_box,
                 &option.label,
                 option.hint.as_deref(),
@@ -1864,6 +1937,29 @@ fn item_style(size: ControlSize) -> NodeStyle {
     .with_control_height(Some(nana_ui_core::ControlHeight::Exact(size)))
     .with_control_padding_x(Some(size.into()))
     .with_foreground(Some(SemanticColorRole::Text))
+}
+
+impl UiWorld {
+    /// Page-space geometry of a [`ActionMenuItemVisual`] node, matching extraction.
+    pub fn action_menu_item_geometry(&self, id: StableNodeId) -> Option<ActionMenuItemGeometry> {
+        self.query_visual_geometry::<ActionMenuItemVisual, _>(
+            id,
+            true,
+            None,
+            false,
+            |visual, style| {
+                let style = style?;
+                let style_model = self.node_style_model(id);
+                let parts = self.component_content_parts(id);
+                Some(visual.geometry_from_parts(
+                    style,
+                    &style_model.palette,
+                    self.node_theme(id),
+                    &parts,
+                ))
+            },
+        )
+    }
 }
 
 #[cfg(test)]

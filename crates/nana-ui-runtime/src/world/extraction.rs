@@ -18,10 +18,7 @@ impl UiWorld {
     /// [`crate::popover::MENU_OVERLAY_Z_INDEX`] and a live reorder preview at
     /// its drag level.
     pub(in crate::world) fn own_z_index(&self, id: StableNodeId) -> i32 {
-        #[cfg(feature = "controls")]
-        let previews = !self.motion.reorder_previews.is_empty();
-        #[cfg(not(feature = "controls"))]
-        let previews = false;
+        let previews = self.motion.attachments.values().any(|att| !att.is_empty());
         if self.invalidation.z_index_nodes == 0 && !previews {
             return 0;
         }
@@ -485,12 +482,22 @@ impl UiWorld {
     ) -> Arc<crate::PaintRecording> {
         let size = [surface.width.max(0.0), surface.height.max(0.0)];
         let key = painter.surface_cache_key(size, self.palette_epoch, &sections);
+        struct ModalSurfacePaintTag;
         let base = self
             .nodes
             .get(id)
             .map(|node| Arc::clone(&node.resolved.0))
             .unwrap_or_default();
-        if let Some(held) = self.invalidation.modal_surface_recordings.borrow().get(&id)
+        if let Some(held) = self
+            .invalidation
+            .widget_paint_recordings
+            .borrow()
+            .get(&id)
+            .and_then(|list| {
+                list.iter()
+                    .find(|(ty, _)| *ty == std::any::TypeId::of::<ModalSurfacePaintTag>())
+                    .map(|(_, entry)| entry)
+            })
             && held.key == key
             && held.measured_text.as_ref().is_none_or(|(style, backend)| {
                 *backend == self.text.text_backend
@@ -519,22 +526,26 @@ impl UiWorld {
             sections,
             &text_host,
         ));
-        let mut recordings = self.invalidation.modal_surface_recordings.borrow_mut();
+        let mut all_recordings = self.invalidation.widget_paint_recordings.borrow_mut();
+        let entries = all_recordings.entry(id).or_default();
+        let tag = std::any::TypeId::of::<ModalSurfacePaintTag>();
         // The same ops keep the same `Arc`, so the scene reuses the card's
         // triangles by identity.
-        let recording = match recordings.get(&id) {
-            Some(held) if *held.recording == *recording => Arc::clone(&held.recording),
+        let recording = match entries.iter().find(|(ty, _)| *ty == tag) {
+            Some((_, held)) if *held.recording == *recording => Arc::clone(&held.recording),
             _ => recording,
         };
-        recordings.insert(
-            id,
-            super::PaintCacheEntry {
-                key,
-                recording: Arc::clone(&recording),
-                latest: Arc::new(std::sync::RwLock::new(Arc::clone(&recording))),
-                measured_text: measured.get().then_some((base, self.text.text_backend)),
-            },
-        );
+        let entry = super::PaintCacheEntry {
+            key,
+            recording: Arc::clone(&recording),
+            latest: Arc::new(std::sync::RwLock::new(Arc::clone(&recording))),
+            measured_text: measured.get().then_some((base, self.text.text_backend)),
+        };
+        if let Some((_, slot)) = entries.iter_mut().find(|(ty, _)| *ty == tag) {
+            *slot = entry;
+        } else {
+            entries.push((tag, entry));
+        }
         recording
     }
 
@@ -546,6 +557,7 @@ impl UiWorld {
         painter: &crate::NodePainter,
         plot_bounds: LayoutBox,
     ) -> Arc<crate::PaintRecording> {
+        struct XyPadBackdropPaintTag;
         let size = [plot_bounds.width.max(0.0), plot_bounds.height.max(0.0)];
         let state = self.paint_state(id);
         let key = painter.cache_key(size, self.palette_epoch, state);
@@ -554,11 +566,17 @@ impl UiWorld {
             .get(id)
             .map(|node| Arc::clone(&node.resolved.0))
             .unwrap_or_default();
+        let tag = std::any::TypeId::of::<XyPadBackdropPaintTag>();
         if let Some(held) = self
             .invalidation
-            .xy_pad_backdrop_recordings
+            .widget_paint_recordings
             .borrow()
             .get(&id)
+            .and_then(|list| {
+                list.iter()
+                    .find(|(ty, _)| *ty == tag)
+                    .map(|(_, entry)| entry)
+            })
             && held.key == key
             && held.measured_text.as_ref().is_none_or(|(style, backend)| {
                 *backend == self.text.text_backend
@@ -587,32 +605,35 @@ impl UiWorld {
             state,
             &text_host,
         ));
-        let mut recordings = self.invalidation.xy_pad_backdrop_recordings.borrow_mut();
-        let recording = match recordings.get(&id) {
-            Some(held) if *held.recording == *recording => Arc::clone(&held.recording),
+        let mut all_recordings = self.invalidation.widget_paint_recordings.borrow_mut();
+        let entries = all_recordings.entry(id).or_default();
+        let recording = match entries.iter().find(|(ty, _)| *ty == tag) {
+            Some((_, held)) if *held.recording == *recording => Arc::clone(&held.recording),
             _ => recording,
         };
-        recordings.insert(
-            id,
-            super::PaintCacheEntry {
-                key,
-                recording: Arc::clone(&recording),
-                latest: Arc::new(std::sync::RwLock::new(Arc::clone(&recording))),
-                measured_text: measured.get().then_some((base, self.text.text_backend)),
-            },
-        );
+        let entry = super::PaintCacheEntry {
+            key,
+            recording: Arc::clone(&recording),
+            latest: Arc::new(std::sync::RwLock::new(Arc::clone(&recording))),
+            measured_text: measured.get().then_some((base, self.text.text_backend)),
+        };
+        if let Some((_, slot)) = entries.iter_mut().find(|(ty, _)| *ty == tag) {
+            *slot = entry;
+        } else {
+            entries.push((tag, entry));
+        }
         recording
     }
 
     pub(crate) fn clear_xy_pad_backdrop_paint(&self, id: StableNodeId) {
         if !self
             .invalidation
-            .xy_pad_backdrop_recordings
+            .widget_paint_recordings
             .borrow()
             .is_empty()
         {
             self.invalidation
-                .xy_pad_backdrop_recordings
+                .widget_paint_recordings
                 .borrow_mut()
                 .remove(&id);
         }
@@ -1123,32 +1144,14 @@ impl UiWorld {
         let Some(overlay) = paint.floating_overlay.as_ref() else {
             return true;
         };
-        match overlay.kind {
-            crate::WidgetFloatingOverlayKind::TriggeredSurface => true,
-            crate::WidgetFloatingOverlayKind::AttachedPopup => {
-                let Some(surface) = paint.attached_popup_surface() else {
-                    return false;
-                };
-                self.local_select_menu_surface(id)
-                    .is_some_and(|current| same_box(current, surface))
-            }
-            crate::WidgetFloatingOverlayKind::EditorPopup => {
-                let Some(held_panels) = paint.editor_popup_panels() else {
-                    return false;
-                };
-                let Some(current_panels) = self.local_text_overlay_panels(id) else {
-                    return false;
-                };
-                held_panels
-                    .into_iter()
-                    .zip(current_panels)
-                    .all(|(a, b)| match (a, b) {
-                        (None, None) => true,
-                        (Some(a), Some(b)) => same_box(a, b),
-                        _ => false,
-                    })
-            }
+        if matches!(
+            overlay.kind,
+            crate::WidgetFloatingOverlayKind::TriggeredSurface
+        ) {
+            return true;
         }
+        self.widget_visual_ref(id)
+            .is_some_and(|visual| visual.keeps_floating_overlay(id, self, paint))
     }
 
     fn only_moved_since(&self, id: StableNodeId, epoch: u32) -> bool {
@@ -1422,7 +1425,7 @@ impl UiWorld {
 
 /// The same box to the bit: a menu's surface kept only when where it lands
 /// is exactly what a cold extraction gives.
-fn same_box(a: LayoutBox, b: LayoutBox) -> bool {
+pub(crate) fn same_box(a: LayoutBox, b: LayoutBox) -> bool {
     a.x.to_bits() == b.x.to_bits()
         && a.y.to_bits() == b.y.to_bits()
         && a.width.to_bits() == b.width.to_bits()

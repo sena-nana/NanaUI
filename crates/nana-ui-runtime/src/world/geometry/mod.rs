@@ -40,43 +40,6 @@ impl UiWorld {
         })
     }
 
-    /// Where `id`'s open menu surface stands in the field's own coordinates
-    /// now, as [`Self::local_widget_paint`] would place it: the one
-    /// part of an open field's record that depends on where the field
-    /// stands. `None` for anything but an open Select, Dropdown or
-    /// SearchDropdown.
-    pub(crate) fn local_select_menu_surface(&self, id: StableNodeId) -> Option<LayoutBox> {
-        let Some(crate::SelectVisual {
-            opened: true,
-            size,
-            options,
-            menu_room,
-            checkable,
-            fit_options,
-            ..
-        }) = self.widget_visual_as::<crate::SelectVisual>(id)
-        else {
-            return None;
-        };
-        let previous = self.invalidation.geometry_frame.replace(Some(id));
-        let bounds = self.component_layout_box(id);
-        let room = self.local_select_menu_room(id, true, *menu_room);
-        let fitted = self.select_fitted_options_width(id, *fit_options);
-        self.invalidation.geometry_frame.set(previous);
-        let node_theme = self.node_theme(id);
-        let style_model = self.node_style_model(id);
-        Some(crate::select::select_menu_surface(
-            bounds?,
-            *size,
-            options,
-            style_model,
-            node_theme,
-            room,
-            *checkable,
-            fitted,
-        ))
-    }
-
     /// The open Select, Dropdown and SearchDropdown menus of `document`
     /// whose room is no longer the one [`Self::select_menu_room`] gives
     /// now, each with its visual carrying the room it has now.
@@ -89,19 +52,16 @@ impl UiWorld {
     pub(crate) fn stale_select_menu_rooms(
         &self,
         document: DocumentId,
-    ) -> Vec<(StableNodeId, crate::SelectVisual)> {
+    ) -> Vec<(StableNodeId, crate::WidgetVisualHandle)> {
         let mut stale = self
             .nodes
             .open_select_menus()
             .filter(|id| self.document_of(*id) == Some(document) && self.is_mounted(*id))
             .filter_map(|id| {
-                let visual = self.widget_visual_as::<crate::SelectVisual>(id)?;
-                let room = self.select_menu_room(id);
-                (visual.menu_room != room).then(|| {
-                    let mut updated = visual.clone();
-                    updated.menu_room = room;
-                    (id, updated)
-                })
+                let visual = self.widget_visual_ref(id)?;
+                visual
+                    .stale_menu_room(id, self)
+                    .map(|updated| (id, updated))
             })
             .collect::<Vec<_>>();
         stale.compact_sort_by_key(|(id, _)| *id);
@@ -155,19 +115,17 @@ impl UiWorld {
                     shift,
                 );
             }
-            if self.invalidation.clip_visuals != 0 {
-                if self
-                    .widget_visual_ref(ancestor)
-                    .is_some_and(|w| w.is(crate::VisualRole::CLIPS_DESCENDANTS))
-                {
+            if self.invalidation.clip_visuals != 0
+                && let Some(visual) = self.widget_visual_ref(ancestor)
+            {
+                if visual.is(crate::VisualRole::CLIPS_DESCENDANTS) {
                     clip(layout, shift);
                 }
-                if let Some(modal) = self.widget_visual_as::<crate::ModalFrameVisual>(ancestor)
-                    && let Some(crate::ModalFrameGeometry { surface, body, .. }) =
-                        self.modal_frame_geometry(ancestor)
-                {
-                    clip(surface, shift);
-                    if modal.slots.body == Some(below) {
+                if let Some((surface, body)) = visual.descendant_clip_rects(ancestor, self, below) {
+                    if let Some(surface) = surface {
+                        clip(surface, shift);
+                    }
+                    if let Some(body) = body {
                         clip(body, shift);
                     }
                 }

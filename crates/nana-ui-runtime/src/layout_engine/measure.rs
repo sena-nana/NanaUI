@@ -2532,35 +2532,9 @@ fn finish_measure_container(
         children.width.max(text_width),
         children.height.max(text.height),
     );
-    #[cfg(feature = "rich-text")]
-    if let Some(visual) = nodes
-        .world
-        .widget_visual_as::<crate::NativeMarkdownVisual>(id)
-    {
-        let geometry = nodes.world.markdown_layout(
-            id,
-            &visual.blocks,
-            crate::LayoutBox {
-                x: 0.0,
-                y: 0.0,
-                width: content_available.width,
-                height: 0.0,
-            },
-        );
-        content = Size::new(
-            crate::rich_text::markdown_content_width_with_strings(
-                &visual.blocks,
-                &geometry,
-                nodes.world.framework_strings(),
-            ),
-            geometry.bounds.height,
-        );
-    }
-    #[cfg(feature = "diagram")]
-    if let Some(visual) = nodes.world.widget_visual_as::<crate::DiagramViewVisual>(id)
-        && let Some(scene) = nodes.world.diagram_view_scene(id, visual)
-    {
-        let [width, height] = crate::diagram_view::content_size(&scene, content_available.width);
+    if let Some([width, height]) = nodes.world.widget_visual_ref(id).and_then(|visual| {
+        visual.measure_replaced_content(id, nodes.world, content_available.width)
+    }) {
         content = Size::new(width, height);
     }
     if let Some(natural) = natural {

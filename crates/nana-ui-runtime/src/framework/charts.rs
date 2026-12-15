@@ -6,7 +6,7 @@ use crate::charts::{
     ChartDrag, ChartEvent, ChartHoverVisual, ChartSpec, ChartTooltip, ChromeLabelMeasure, ZoomGrab,
     ZoomMove,
 };
-use crate::{Chart, ChartVisual, NodePointer, NodePointerHooks, NodeWheel};
+use crate::{Chart, NodePointer, NodePointerHooks, NodeWheel};
 use nana_ui_charts::hit::{ChartHover, NO_HOVER, TooltipContent};
 use nana_ui_charts::{
     ChartLayout, DataZoomKind, EmphasisFocus, Series, SliderLayout, ZoomAxis, ZoomAxisLayout,
@@ -31,7 +31,7 @@ const HANDLE_REACH: f32 = nana_ui_core::space::MD;
 type ZoomTarget = (ZoomAxis, usize);
 
 fn shown(cx: &AppContext, id: StableNodeId) -> Option<(Arc<ChartSpec>, Arc<ChartLayout>)> {
-    let spec = Arc::clone(&cx.world.widget_visual_as::<ChartVisual>(id)?.spec);
+    let spec = cx.world.chart_spec(id)?;
     let layout = spec.shown().or_else(|| cx.world.chart_layout(id))?;
     Some((spec, layout))
 }
@@ -566,15 +566,21 @@ fn chart_wheel(cx: &mut AppContext, chart: Entity<Chart>, wheel: NodeWheel) -> H
     Ok(true)
 }
 
+struct ChartTooltipTag;
+
 impl AppContext {
     /// Keeps every open chart tooltip on its pointer after a layout pass.
     pub(super) fn position_chart_tooltips(
         &mut self,
         document: DocumentId,
     ) -> Result<(), FrameworkError> {
-        let targets: Vec<_> = self
+        let Some(chart_tooltips) = self
             .component_lifecycle
-            .chart_tooltips
+            .table::<super::NodePairTable<ChartTooltipTag>>()
+        else {
+            return Ok(());
+        };
+        let targets: Vec<_> = chart_tooltips
             .iter()
             .filter(|(target, _)| {
                 self.world
@@ -607,7 +613,12 @@ fn show_tooltip(
         .ok_or(FrameworkError::MissingView(target))?
         .document;
     let content = Arc::new(content);
-    let tooltip = match cx.component_lifecycle.chart_tooltips.get(&target).copied() {
+    let tooltip = match cx
+        .component_lifecycle
+        .table::<super::NodePairTable<ChartTooltipTag>>()
+        .and_then(|table| table.get(&target))
+        .copied()
+    {
         Some(id) => {
             let tooltip = Entity::<ChartTooltip>::from_stable_id(id);
             let same = cx.read(tooltip, |tooltip| *tooltip.content == *content)?;
@@ -621,7 +632,7 @@ fn show_tooltip(
                 cx.create_detached_component(document, ChartTooltip::new(Arc::clone(&content)))?;
             cx.attach_child(target, tooltip.stable_id())?;
             cx.component_lifecycle
-                .chart_tooltips
+                .table_mut::<super::NodePairTable<ChartTooltipTag>>()
                 .insert(target, tooltip.stable_id());
             tooltip
         }
@@ -695,7 +706,12 @@ fn place_tooltip(
 }
 
 fn hide_tooltip(cx: &mut AppContext, target: StableNodeId) -> Result<(), FrameworkError> {
-    let Some(id) = cx.component_lifecycle.chart_tooltips.get(&target).copied() else {
+    let Some(id) = cx
+        .component_lifecycle
+        .table::<super::NodePairTable<ChartTooltipTag>>()
+        .and_then(|table| table.get(&target))
+        .copied()
+    else {
         return Ok(());
     };
     let entity = Entity::<ChartTooltip>::from_stable_id(id);
@@ -799,8 +815,12 @@ mod tests {
             Some(nana_ui_charts::PointerGeometry::Line { .. })
         ));
         let id = chart.stable_id();
-        let tooltip =
-            Entity::<ChartTooltip>::from_stable_id(context.component_lifecycle.chart_tooltips[&id]);
+        let tooltip = Entity::<ChartTooltip>::from_stable_id(
+            context
+                .component_lifecycle
+                .table::<super::NodePairTable<ChartTooltipTag>>()
+                .unwrap()[&id],
+        );
         let content = context
             .read(tooltip, |tooltip| Arc::clone(&tooltip.content))
             .unwrap();
@@ -847,7 +867,12 @@ mod tests {
                 .unwrap()
         );
         context.remove_view(chart).unwrap();
-        assert!(context.component_lifecycle.chart_tooltips.is_empty());
+        assert!(
+            context
+                .component_lifecycle
+                .table::<super::NodePairTable<ChartTooltipTag>>()
+                .is_none_or(|table| table.is_empty())
+        );
         assert!(!context.world().contains(tooltip.stable_id()));
     }
 
@@ -1172,7 +1197,10 @@ mod tests {
             .unwrap();
         let hover = context.read(chart, |chart| chart.hover).unwrap();
         assert_eq!(hover.current, [0, MARK_LINE_INDEX]);
-        let tooltip_id = context.component_lifecycle.chart_tooltips[&chart.stable_id()];
+        let tooltip_id = context
+            .component_lifecycle
+            .table::<super::NodePairTable<ChartTooltipTag>>()
+            .unwrap()[&chart.stable_id()];
         let tooltip = Entity::<ChartTooltip>::from_stable_id(tooltip_id);
         let content = context.read(tooltip, |t| Arc::clone(&t.content)).unwrap();
         assert_eq!(&*content.title, "cpu");

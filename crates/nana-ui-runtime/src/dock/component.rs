@@ -5,7 +5,6 @@ use nana_ui_core::{
     LengthSpec, OverflowSpec, PositionSpec, RadiusTier, SemanticColorRole, ThemeToken, space,
 };
 
-use super::DOCK_CAPABILITIES;
 use super::model::{
     DEFAULT_FLOATING_HEIGHT, DEFAULT_FLOATING_WIDTH, DEFAULT_FLOATING_X, DEFAULT_FLOATING_Y,
     DOCK_DIVIDER_HIT_SIZE, DockAxis, DockDropZone, DockFloatingSurface, DockNode,
@@ -585,7 +584,7 @@ impl ComponentView for Dock {
 
     const BEHAVIOR: crate::TypeBehavior<Self> = crate::TypeBehavior {
         capabilities: Some(|caps| {
-            caps.dock = Some(&DOCK_CAPABILITIES);
+            caps.add_press_drag_source(&super::assemble::DOCK_DRAG_SOURCE_OPS);
             caps.add_resize_handles(&super::assemble::DOCK_HANDLES);
         }),
         slot_assembler: Some(crate::AppContext::assemble_dock_panels),

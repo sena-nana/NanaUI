@@ -1004,8 +1004,7 @@ pub trait WidgetVisual: Any + fmt::Debug + Send + Sync {
     /// paints none of it.
     fn paint(&self, ctx: &WidgetPaintCtx<'_>) -> WidgetPaintOutput;
 
-    /// What this visual is to the framework, as it stands now: the one
-    /// place a visual says it scrolls, frames a modal, clips, and so on.
+    /// What the visual is to the framework: [`WidgetVisual::role`].
     fn role(&self) -> VisualRole {
         VisualRole::NONE
     }
@@ -1027,6 +1026,244 @@ pub trait WidgetVisual: Any + fmt::Debug + Send + Sync {
 
     fn visual_parts_read_theme(&self) -> bool {
         false
+    }
+
+    /// Theme categories that invalidate this visual's internal layout/text parts
+    /// (e.g. `RECIPE_DIALOG` for modal frames/empty states, `RECIPE_TOAST` for toasts).
+    fn layout_theme_invalidation_mask(&self) -> nana_ui_core::ThemeDependencyMask {
+        nana_ui_core::ThemeDependencyMask::NONE
+    }
+
+    /// Intrinsic content size `[width, height]` for replaced widgets (e.g. Markdown, diagrams) during measure.
+    fn measure_replaced_content(
+        &self,
+        _id: StableNodeId,
+        _world: &UiWorld,
+        _available_width: f32,
+    ) -> Option<[f32; 2]> {
+        None
+    }
+
+    /// First and last baselines (from content-box block start) for replaced widgets.
+    fn intrinsic_baselines(
+        &self,
+        _id: StableNodeId,
+        _world: &UiWorld,
+        _content_width: f32,
+        _writing: nana_ui_core::WritingContext,
+    ) -> Option<(f32, f32)> {
+        None
+    }
+
+    /// For button-like visuals whose baseline depends on whether a label is present:
+    /// `Some(true)` = has label, `Some(false)` = empty label (synthesize bottom baseline).
+    fn text_baseline_from_label(&self) -> Option<bool> {
+        None
+    }
+
+    /// Applies a settled animation sample for `kind`, returning an updated visual when changed.
+    fn apply_animation_sample(
+        &self,
+        _kind: u64,
+        _sample: &crate::AnimationSample,
+    ) -> Option<WidgetVisualHandle> {
+        None
+    }
+
+    /// Appends virtual accessibility descendant IDs under `id`.
+    fn extend_virtual_accessibility_children(
+        &self,
+        _id: StableNodeId,
+        _children: &mut Vec<StableNodeId>,
+    ) {
+    }
+
+    /// Adjusts the node's own projected accessibility entry before virtual children.
+    fn adjust_accessibility_node(&self, _node: &mut crate::AccessibilityNode) {}
+
+    /// Projects virtual accessibility descendants under `node`.
+    fn project_virtual_accessibility(
+        &self,
+        _world: &UiWorld,
+        _node: &mut crate::AccessibilityNode,
+        _pages: &mut Vec<LayoutBox>,
+        _to_viewport: &mut dyn FnMut(LayoutBox) -> Option<LayoutBox>,
+    ) -> Vec<crate::AccessibilityNode> {
+        Vec::new()
+    }
+
+    /// Resolves a virtual menu/option slot to its current row index.
+    fn virtual_menu_row_index(&self, _slot: u16) -> Option<usize> {
+        None
+    }
+
+    /// Places overlay slots inside this container's layout box, returning `true` if handled.
+    fn place_overlay_slots(
+        &self,
+        _id: StableNodeId,
+        _origin: [f32; 2],
+        _size: [f32; 2],
+        _placer: &mut dyn OverlaySlotPlacer,
+    ) -> Result<bool, crate::UiWorldError> {
+        Ok(false)
+    }
+
+    /// Modal layout input for `LayoutInput::modal` when this visual is a modal frame.
+    fn modal_layout_input(
+        &self,
+        _id: StableNodeId,
+        _world: &UiWorld,
+    ) -> Option<crate::ModalLayoutInput> {
+        None
+    }
+
+    /// Dialog/drawer motion spec and whether a scrim is shown.
+    fn modal_motion(
+        &self,
+        _id: StableNodeId,
+        _world: &UiWorld,
+    ) -> Option<(nana_ui_core::DialogMotion, bool)> {
+        None
+    }
+
+    /// Surface bounds override used for accessibility and clipping (e.g. modal card).
+    fn surface_bounds_override(&self, _id: StableNodeId, _world: &UiWorld) -> Option<LayoutBox> {
+        None
+    }
+
+    /// Clip rects applied to `child` when traversing this ancestor: `(surface_clip, child_slot_clip)`.
+    fn descendant_clip_rects(
+        &self,
+        _id: StableNodeId,
+        _world: &UiWorld,
+        _child: StableNodeId,
+    ) -> Option<(Option<LayoutBox>, Option<LayoutBox>)> {
+        None
+    }
+
+    /// Returns `(busy, danger, is_confirm_action)` if `descendant` is a controlled action inside this visual.
+    fn descendant_action_effect(
+        &self,
+        _world: &UiWorld,
+        _descendant: StableNodeId,
+    ) -> Option<(bool, bool, bool)> {
+        None
+    }
+
+    /// Returns triggered overlay configuration when this visual currently opens a hanging surface.
+    /// When `require_trigger` is `true`, only returns if the visual also owns a trigger.
+    fn triggered_menu_overlay(
+        &self,
+        _require_trigger: bool,
+    ) -> Option<crate::TriggeredMenuOverlay> {
+        None
+    }
+
+    /// Returns `true` when this visual is an open action menu hosting item groups.
+    fn is_open_action_menu(&self) -> bool {
+        false
+    }
+
+    /// Returns `true` when this closed menu visual hides `child` from layout/paint/hit.
+    fn closed_hides(&self, _child: StableNodeId) -> bool {
+        false
+    }
+
+    /// Returns `true` when this triggered overlay has trigger chrome separate from its hanging surface.
+    fn has_triggered_overlay_chrome(&self) -> bool {
+        false
+    }
+
+    /// Returns `true` when a closing surface keeps `child` (or its trigger) interactive.
+    fn keeps_trigger_unblocked(&self, _child: Option<StableNodeId>) -> bool {
+        false
+    }
+
+    /// Connector box bridging a hover-tracked trigger and its open floating surface.
+    fn overlay_connector_box(
+        &self,
+        _id: StableNodeId,
+        _world: &UiWorld,
+        _child: Option<StableNodeId>,
+    ) -> Option<LayoutBox> {
+        None
+    }
+
+    /// Returns `(leading, content)` slots when this list row collapses lone trailing items.
+    fn lone_trailing_slots(&self) -> Option<(StableNodeId, Option<StableNodeId>)> {
+        None
+    }
+
+    /// Strips transient hover/tooltip/selection state when a node is parked.
+    fn on_park(&self) -> Option<WidgetVisualHandle> {
+        None
+    }
+
+    /// Clamped title line count for plain-text title clamping (e.g. toast).
+    fn clamped_title_lines(&self) -> Option<usize> {
+        None
+    }
+
+    /// Computes fitted option text width when `fit_options` is enabled.
+    fn fitted_options_width(
+        &self,
+        _id: StableNodeId,
+        _style: &ComputedStyle,
+        _constraints: crate::TextShapeConstraints,
+        _shape: &mut dyn FnMut(
+            &crate::TextContent,
+            &ComputedStyle,
+            crate::TextShapeConstraints,
+        ) -> crate::TextMetrics,
+    ) -> Option<f32> {
+        None
+    }
+
+    /// Shapes intrinsic multi-part text owned by this visual (`OWNS_INTRINSIC_TEXT`).
+    /// Returns a deferred commit closure applied once the shaping pass finishes.
+    fn shape_intrinsic_text(
+        &self,
+        _id: StableNodeId,
+        _world: &UiWorld,
+        _style: &ComputedStyle,
+        _layout_pass: bool,
+        _shaper: &mut dyn FnMut(
+            &crate::TextContent,
+            &ComputedStyle,
+            crate::TextShapeConstraints,
+        ) -> Result<crate::TextMetrics, crate::UiWorldError>,
+    ) -> Result<Option<Box<dyn FnOnce(&mut UiWorld, bool) -> bool>>, crate::UiWorldError> {
+        Ok(None)
+    }
+
+    /// Returns `true` if `presenter_name` invalidates cached code presentation on this node.
+    fn on_presenter_invalidated(&self, _presenter_name: &str) -> bool {
+        false
+    }
+
+    /// Fallback tooltip text derived from the visual itself (e.g. path summaries).
+    fn auto_tooltip(&self) -> Option<Arc<str>> {
+        None
+    }
+
+    /// Code folds offered by an editor visual, if any.
+    fn offered_code_folds(&self) -> Option<Arc<[crate::TextCodeFold]>> {
+        None
+    }
+
+    /// Checks whether a cached floating overlay in `paint` still matches current geometry.
+    fn keeps_floating_overlay(
+        &self,
+        _id: StableNodeId,
+        _world: &UiWorld,
+        _paint: &WidgetPaintOutput,
+    ) -> bool {
+        true
+    }
+
+    /// Checks whether a menu room changed after layout, returning an updated visual if stale.
+    fn stale_menu_room(&self, _id: StableNodeId, _world: &UiWorld) -> Option<WidgetVisualHandle> {
+        None
     }
 
     fn intrinsic_chrome_content(&self, _id: StableNodeId, _world: &UiWorld) -> WidgetVisualContent {
@@ -1147,7 +1384,7 @@ pub trait WidgetVisual: Any + fmt::Debug + Send + Sync {
 /// component the visual belongs to. A visual answers for its current state,
 /// so a role that holds only while a surface is open comes and goes with it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-pub struct VisualRole(u16);
+pub struct VisualRole(u32);
 
 impl VisualRole {
     pub const NONE: Self = Self(0);
@@ -1185,6 +1422,27 @@ impl VisualRole {
     /// that aligns to adjacent text aligns to where this node's text is
     /// placed, whether or not the node has text.
     pub const TEXT_HOST: Self = Self(1 << 12);
+    /// Compact inline icon whose size tracks parent text constraints.
+    pub const COMPACT_ICON: Self = Self(1 << 13);
+    /// Modal/overlay frame whose slots are placed by `WidgetVisual::place_overlay_slots`.
+    pub const HAS_OVERLAY_SLOTS: Self = Self(1 << 14);
+    /// Visual applies descendant action effects (e.g. busy/danger confirm buttons).
+    pub const DESCENDANT_ACTION_EFFECT: Self = Self(1 << 15);
+    /// Scrollbar chrome is currently shown.
+    pub const SHOWN_SCROLLBAR: Self = Self(1 << 16);
+    /// Hover-card overlay surface.
+    pub const HOVER_SURFACE: Self = Self(1 << 17);
+    /// Hover-tracked surface (hover card or popover with hover bridge).
+    pub const HOVER_TRACKED_SURFACE: Self = Self(1 << 18);
+    /// Overlay surface is currently open.
+    pub const OPEN_SURFACE: Self = Self(1 << 19);
+    /// Visual hosts lone trailing/leading slots laid out beside content.
+    pub const LONE_TRAILING_SLOTS: Self = Self(1 << 20);
+
+    #[inline]
+    pub(crate) const fn bits(self) -> u32 {
+        self.0
+    }
 
     #[inline]
     pub const fn union(self, other: Self) -> Self {
@@ -1275,6 +1533,27 @@ impl VisualReplace {
     }
 }
 
+/// Adapter passed to [`WidgetVisual::place_overlay_slots`] so overlay visuals
+/// measure and place their slots using the layout engine without leaking slot types.
+pub trait OverlaySlotPlacer {
+    fn world(&self) -> &UiWorld;
+    fn has_slot(&mut self, id: StableNodeId) -> Result<bool, crate::UiWorldError>;
+    fn omits_box(&mut self, id: StableNodeId) -> Result<bool, crate::UiWorldError>;
+    fn measure_slot(
+        &mut self,
+        id: StableNodeId,
+        available: [f32; 2],
+        direction: Option<nana_ui_core::FlexDirection>,
+    ) -> Result<[f32; 2], crate::UiWorldError>;
+    fn place_slot(
+        &mut self,
+        id: StableNodeId,
+        origin: [f32; 2],
+        size: [f32; 2],
+        containing: [f32; 2],
+    ) -> Result<(), crate::UiWorldError>;
+}
+
 /// [`WidgetVisual::retained_text`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RetainedText {
@@ -1293,11 +1572,6 @@ impl WidgetVisualHandle {
     /// Wraps a concrete [`WidgetVisual`] implementation.
     pub fn new<V: WidgetVisual>(visual: V) -> Self {
         Self(Arc::new(visual))
-    }
-
-    #[inline]
-    pub(crate) fn ptr_eq(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.0, &other.0)
     }
 
     /// Returns a dynamic reference to the inner visual.
@@ -1339,6 +1613,215 @@ impl WidgetVisualHandle {
 
     pub fn visual_parts_read_theme(&self) -> bool {
         self.0.visual_parts_read_theme()
+    }
+
+    pub fn layout_theme_invalidation_mask(&self) -> nana_ui_core::ThemeDependencyMask {
+        self.0.layout_theme_invalidation_mask()
+    }
+
+    pub(crate) fn measure_replaced_content(
+        &self,
+        id: StableNodeId,
+        world: &UiWorld,
+        available_width: f32,
+    ) -> Option<[f32; 2]> {
+        self.0.measure_replaced_content(id, world, available_width)
+    }
+
+    pub fn intrinsic_baselines(
+        &self,
+        id: StableNodeId,
+        world: &UiWorld,
+        content_width: f32,
+        writing: nana_ui_core::WritingContext,
+    ) -> Option<(f32, f32)> {
+        self.0
+            .intrinsic_baselines(id, world, content_width, writing)
+    }
+
+    pub fn text_baseline_from_label(&self) -> Option<bool> {
+        self.0.text_baseline_from_label()
+    }
+
+    pub fn apply_animation_sample(
+        &self,
+        kind: u64,
+        sample: &crate::AnimationSample,
+    ) -> Option<WidgetVisualHandle> {
+        self.0.apply_animation_sample(kind, sample)
+    }
+
+    pub fn extend_virtual_accessibility_children(
+        &self,
+        id: StableNodeId,
+        children: &mut Vec<StableNodeId>,
+    ) {
+        self.0.extend_virtual_accessibility_children(id, children);
+    }
+
+    pub fn adjust_accessibility_node(&self, node: &mut crate::AccessibilityNode) {
+        self.0.adjust_accessibility_node(node);
+    }
+
+    pub fn project_virtual_accessibility(
+        &self,
+        world: &UiWorld,
+        node: &mut crate::AccessibilityNode,
+        pages: &mut Vec<LayoutBox>,
+        to_viewport: &mut dyn FnMut(LayoutBox) -> Option<LayoutBox>,
+    ) -> Vec<crate::AccessibilityNode> {
+        self.0
+            .project_virtual_accessibility(world, node, pages, to_viewport)
+    }
+
+    pub fn virtual_menu_row_index(&self, slot: u16) -> Option<usize> {
+        self.0.virtual_menu_row_index(slot)
+    }
+
+    pub(crate) fn place_overlay_slots(
+        &self,
+        id: StableNodeId,
+        origin: [f32; 2],
+        size: [f32; 2],
+        placer: &mut dyn OverlaySlotPlacer,
+    ) -> Result<bool, crate::UiWorldError> {
+        self.0.place_overlay_slots(id, origin, size, placer)
+    }
+
+    pub fn modal_layout_input(
+        &self,
+        id: StableNodeId,
+        world: &UiWorld,
+    ) -> Option<crate::ModalLayoutInput> {
+        self.0.modal_layout_input(id, world)
+    }
+
+    pub fn modal_motion(
+        &self,
+        id: StableNodeId,
+        world: &UiWorld,
+    ) -> Option<(nana_ui_core::DialogMotion, bool)> {
+        self.0.modal_motion(id, world)
+    }
+
+    pub fn surface_bounds_override(&self, id: StableNodeId, world: &UiWorld) -> Option<LayoutBox> {
+        self.0.surface_bounds_override(id, world)
+    }
+
+    pub fn descendant_clip_rects(
+        &self,
+        id: StableNodeId,
+        world: &UiWorld,
+        child: StableNodeId,
+    ) -> Option<(Option<LayoutBox>, Option<LayoutBox>)> {
+        self.0.descendant_clip_rects(id, world, child)
+    }
+
+    pub fn descendant_action_effect(
+        &self,
+        world: &UiWorld,
+        descendant: StableNodeId,
+    ) -> Option<(bool, bool, bool)> {
+        self.0.descendant_action_effect(world, descendant)
+    }
+
+    pub fn triggered_menu_overlay(
+        &self,
+        require_trigger: bool,
+    ) -> Option<crate::TriggeredMenuOverlay> {
+        self.0.triggered_menu_overlay(require_trigger)
+    }
+
+    pub fn is_open_action_menu(&self) -> bool {
+        self.0.is_open_action_menu()
+    }
+
+    pub fn closed_hides(&self, child: StableNodeId) -> bool {
+        self.0.closed_hides(child)
+    }
+
+    pub fn has_triggered_overlay_chrome(&self) -> bool {
+        self.0.has_triggered_overlay_chrome()
+    }
+
+    pub fn keeps_trigger_unblocked(&self, child: Option<StableNodeId>) -> bool {
+        self.0.keeps_trigger_unblocked(child)
+    }
+
+    pub fn overlay_connector_box(
+        &self,
+        id: StableNodeId,
+        world: &UiWorld,
+        child: Option<StableNodeId>,
+    ) -> Option<LayoutBox> {
+        self.0.overlay_connector_box(id, world, child)
+    }
+
+    pub fn lone_trailing_slots(&self) -> Option<(StableNodeId, Option<StableNodeId>)> {
+        self.0.lone_trailing_slots()
+    }
+
+    pub fn on_park(&self) -> Option<WidgetVisualHandle> {
+        self.0.on_park()
+    }
+
+    pub fn clamped_title_lines(&self) -> Option<usize> {
+        self.0.clamped_title_lines()
+    }
+
+    pub fn fitted_options_width(
+        &self,
+        id: StableNodeId,
+        style: &ComputedStyle,
+        constraints: crate::TextShapeConstraints,
+        shape: &mut dyn FnMut(
+            &crate::TextContent,
+            &ComputedStyle,
+            crate::TextShapeConstraints,
+        ) -> crate::TextMetrics,
+    ) -> Option<f32> {
+        self.0.fitted_options_width(id, style, constraints, shape)
+    }
+
+    pub(crate) fn shape_intrinsic_text(
+        &self,
+        id: StableNodeId,
+        world: &UiWorld,
+        style: &ComputedStyle,
+        layout_pass: bool,
+        shaper: &mut dyn FnMut(
+            &crate::TextContent,
+            &ComputedStyle,
+            crate::TextShapeConstraints,
+        ) -> Result<crate::TextMetrics, crate::UiWorldError>,
+    ) -> Result<Option<Box<dyn FnOnce(&mut UiWorld, bool) -> bool>>, crate::UiWorldError> {
+        self.0
+            .shape_intrinsic_text(id, world, style, layout_pass, shaper)
+    }
+
+    pub fn on_presenter_invalidated(&self, presenter_name: &str) -> bool {
+        self.0.on_presenter_invalidated(presenter_name)
+    }
+
+    pub fn auto_tooltip(&self) -> Option<Arc<str>> {
+        self.0.auto_tooltip()
+    }
+
+    pub fn offered_code_folds(&self) -> Option<Arc<[crate::TextCodeFold]>> {
+        self.0.offered_code_folds()
+    }
+
+    pub fn keeps_floating_overlay(
+        &self,
+        id: StableNodeId,
+        world: &UiWorld,
+        paint: &WidgetPaintOutput,
+    ) -> bool {
+        self.0.keeps_floating_overlay(id, world, paint)
+    }
+
+    pub fn stale_menu_room(&self, id: StableNodeId, world: &UiWorld) -> Option<WidgetVisualHandle> {
+        self.0.stale_menu_room(id, world)
     }
 
     pub fn intrinsic_chrome_content(

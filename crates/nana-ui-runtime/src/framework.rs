@@ -13,7 +13,7 @@ pub use input::{
     ActiveDragSession, DragSource, HeadlessInput, InputBindError, InputCounters, InputProbe,
     InputRouteError, InputRouteOutcome, RoutedEvent, TextEditAction,
 };
-pub(crate) use input::{DRAG_SLOP, LINE_SCROLL_EXTENT};
+pub(crate) use input::{DRAG_SLOP, LINE_SCROLL_EXTENT, logical_rect, surrounding_window};
 mod hooks;
 mod keyboard;
 mod lifecycle;
@@ -22,15 +22,22 @@ mod menu_bar_keys;
 mod modal;
 mod registry;
 mod roving_focus;
+pub(crate) use hooks::ActiveDragOps;
+pub(crate) use hooks::ErasedInlineElision;
 #[allow(unused_imports)]
-pub(crate) use hooks::{
-    A11yBehavior, ActiveDragOps, Capabilities, ChoiceKeyHooks, CurveCapabilities, DockCapabilities,
-    FocusBehavior, HostSurfaceCapabilities, ListCapabilities, MenuBarCapabilities, ModalAction,
-    ModalOps, OverlayBehavior, PointerOps, PopoverCapabilities, Press, PressOutcome,
-    RangeSpanCapabilities, ReorderListCapabilities, ResizeHandleOps, RichEditorCapabilities,
-    ScrollbarCapabilities, TableCapabilities, TerminalCapabilities, TreeCapabilities,
+pub use hooks::{
+    A11yBehavior, AutoOverlayDriver, CapabilityRegistry, ChoiceKeyHooks, ChromeLaneOps,
+    CollectionNavOps, CustomInputSurfaceOps, CustomTextInputKey, EditCancellerFn,
+    EditCancellerHook, EditEnderFn, EditEnderHook, FocusBehavior, FrameTickFn, FrameTickHook,
+    HierarchyKeyOps, HoverCardCloser, HoverClearFn, HoverClearHook, HoverMoveFn, HoverMoveHook,
+    InlineEditKeyHook, KeyHook, ModalAction, ModalOps, ModifierReorderKeyHook, NumericStepOps,
+    OpenMenuKeyFn, OpenMenuKeyHook, OutsidePressHook, OverlayBehavior, OverlayDismissPolicy,
+    OverlayEscapeHook, OverlayScopeDismissOps, PointerOps, PostLayoutDocFn, PostLayoutDocHook,
+    PreBarrierEscapeHook, PreBarrierKeyOps, PreCapturePointerHook, Press, PressDragSourceOps,
+    PressListenerHook, PressOutcome, ResizeHandleOps, RovingNavHook, ValueControlA11yOps,
+    VirtualA11yActionHook, WindowChromeSync,
 };
-pub use hooks::{NodePointer, NodePointerHooks, NodeWheel, TypeBehavior};
+pub use hooks::{InlineElisionOps, NodePointer, NodePointerHooks, NodeWheel, TypeBehavior};
 pub(crate) use lifecycle::{TOOLTIP_ANCHOR_TAG, lifecycle_hooks};
 pub(crate) use text_edit::Editable;
 pub use text_edit::EditableHooks;
@@ -88,8 +95,8 @@ use crate::{
     ScrollMetrics, ScrollOffset, ScrollView, ScrollViewportChanged, SearchDropdown,
     SearchDropdownEvent, SecondaryPress, SegmentedControl, SegmentedOption,
     SegmentedSelectionRequested, Select, SettingsCollapsibleCard, SidebarFooterButton, SidebarRow,
-    SidebarSection, SizeChanged, StableNodeId, Stack, Switch, Table, TableCell, TableRow, Tabs,
-    TextArea, TextChanged, TextClamped, TextInput, TextInputState, TextPresenter, TextSelection,
+    SidebarSection, SizeChanged, StableNodeId, Switch, Table, TableCell, TableRow, Tabs, TextArea,
+    TextChanged, TextClamped, TextInput, TextInputState, TextPresenter, TextSelection,
     ToggleChanged, Tooltip, TreeView, UiWorld, UiWorldError, Workspace, XYPad, XYPadDragState,
     XYPadEvent,
     component_registry::{ComponentRegistry, ComponentTypeId, RegisterableComponent},
@@ -585,14 +592,14 @@ struct RegisteredAction {
 
 /// Which loading animation a node runs ([`TypeBehavior::loading`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum LoadingComponent {
+pub enum LoadingComponent {
     Button,
     Switch,
     Card,
 }
 
 #[derive(Debug, Clone, Copy)]
-struct TooltipLifecycle {
+pub(crate) struct TooltipLifecycle {
     /// The overlay host the tooltip hangs under: the target itself, or for
     /// a target with children of its own (a [`crate::ListItem`]'s slots) a
     /// zero-size anchor under it, since a host shows only its active child.
@@ -620,67 +627,342 @@ struct HoverCardLifecycle {
     hover_suppressed: bool,
 }
 
-impl ComponentLifecycle {
-    /// Records `target`'s tooltip, in place of any it had.
-    fn insert_tooltip(&mut self, target: StableNodeId, tooltip: TooltipLifecycle) {
+pub(crate) trait DespawnTable: Send {
+    fn forget_nodes(&mut self, removed: &HashSet<StableNodeId>);
+    #[cfg(test)]
+    fn any_present(&self, gone: &dyn Fn(&StableNodeId) -> bool) -> bool;
+    fn as_any(&self) -> &dyn Any;
+    fn as_any_mut(&mut self) -> &mut dyn Any;
+}
+
+pub(crate) struct NodeSideMap<V>(pub(crate) HashMap<StableNodeId, V, crate::BuildIdHasher>);
+
+impl<V> Default for NodeSideMap<V> {
+    fn default() -> Self {
+        Self(HashMap::default())
+    }
+}
+
+impl<V> std::ops::Deref for NodeSideMap<V> {
+    type Target = HashMap<StableNodeId, V, crate::BuildIdHasher>;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl<V> std::ops::DerefMut for NodeSideMap<V> {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}
+
+impl<V: Send + 'static> DespawnTable for NodeSideMap<V> {
+    fn forget_nodes(&mut self, removed: &HashSet<StableNodeId>) {
+        forget_nodes(&mut self.0, removed);
+    }
+
+    #[cfg(test)]
+    fn any_present(&self, gone: &dyn Fn(&StableNodeId) -> bool) -> bool {
+        self.0.keys().any(gone)
+    }
+
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+
+    fn as_any_mut(&mut self) -> &mut dyn Any {
+        self
+    }
+}
+
+pub(crate) struct NodeSideBTree<V>(pub(crate) std::collections::BTreeMap<StableNodeId, V>);
+
+impl<V> Default for NodeSideBTree<V> {
+    fn default() -> Self {
+        Self(std::collections::BTreeMap::new())
+    }
+}
+
+impl<V> std::ops::Deref for NodeSideBTree<V> {
+    type Target = std::collections::BTreeMap<StableNodeId, V>;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl<V> std::ops::DerefMut for NodeSideBTree<V> {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}
+
+impl<V: Send + 'static> DespawnTable for NodeSideBTree<V> {
+    fn forget_nodes(&mut self, removed: &HashSet<StableNodeId>) {
+        if self.0.len() <= removed.len() {
+            self.0.retain(|id, _| !removed.contains(id));
+        } else {
+            for id in removed {
+                self.0.remove(id);
+            }
+        }
+    }
+
+    #[cfg(test)]
+    fn any_present(&self, gone: &dyn Fn(&StableNodeId) -> bool) -> bool {
+        self.0.keys().any(gone)
+    }
+
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+
+    fn as_any_mut(&mut self) -> &mut dyn Any {
+        self
+    }
+}
+
+pub(crate) struct PointerNodeTable<Tag: Send + 'static>(
+    pub(crate) HashMap<(DocumentId, u64), StableNodeId, crate::BuildIdHasher>,
+    std::marker::PhantomData<fn() -> Tag>,
+);
+
+impl<Tag: Send + 'static> Default for PointerNodeTable<Tag> {
+    fn default() -> Self {
+        Self(HashMap::default(), std::marker::PhantomData)
+    }
+}
+
+impl<Tag: Send + 'static> std::ops::Deref for PointerNodeTable<Tag> {
+    type Target = HashMap<(DocumentId, u64), StableNodeId, crate::BuildIdHasher>;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl<Tag: Send + 'static> std::ops::DerefMut for PointerNodeTable<Tag> {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}
+
+impl<Tag: Send + 'static> DespawnTable for PointerNodeTable<Tag> {
+    fn forget_nodes(&mut self, removed: &HashSet<StableNodeId>) {
+        self.0.retain(|_, target| !removed.contains(target));
+    }
+
+    #[cfg(test)]
+    fn any_present(&self, gone: &dyn Fn(&StableNodeId) -> bool) -> bool {
+        self.0.values().any(gone)
+    }
+
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+
+    fn as_any_mut(&mut self) -> &mut dyn Any {
+        self
+    }
+}
+
+#[allow(dead_code)]
+pub(crate) struct NodePairTable<Tag: Send + 'static>(
+    pub(crate) HashMap<StableNodeId, StableNodeId, crate::BuildIdHasher>,
+    std::marker::PhantomData<fn() -> Tag>,
+);
+
+impl<Tag: Send + 'static> Default for NodePairTable<Tag> {
+    fn default() -> Self {
+        Self(HashMap::default(), std::marker::PhantomData)
+    }
+}
+
+impl<Tag: Send + 'static> std::ops::Deref for NodePairTable<Tag> {
+    type Target = HashMap<StableNodeId, StableNodeId, crate::BuildIdHasher>;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl<Tag: Send + 'static> std::ops::DerefMut for NodePairTable<Tag> {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}
+
+impl<Tag: Send + 'static> DespawnTable for NodePairTable<Tag> {
+    fn forget_nodes(&mut self, removed: &HashSet<StableNodeId>) {
+        self.0
+            .retain(|owner, target| !removed.contains(owner) && !removed.contains(target));
+    }
+
+    #[cfg(test)]
+    fn any_present(&self, gone: &dyn Fn(&StableNodeId) -> bool) -> bool {
+        self.0.iter().any(|(k, v)| gone(k) || gone(v))
+    }
+
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+
+    fn as_any_mut(&mut self) -> &mut dyn Any {
+        self
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct TooltipTable {
+    pub(crate) tooltips: HashMap<StableNodeId, TooltipLifecycle, crate::BuildIdHasher>,
+    pub(crate) parts: HashMap<StableNodeId, StableNodeId, crate::BuildIdHasher>,
+}
+
+impl TooltipTable {
+    pub(crate) fn insert_tooltip(&mut self, target: StableNodeId, tooltip: TooltipLifecycle) {
         self.remove_tooltip(target);
         if tooltip.host != target {
-            self.tooltip_parts.insert(tooltip.host, target);
+            self.parts.insert(tooltip.host, target);
         }
-        self.tooltip_parts.insert(tooltip.overlay, target);
+        self.parts.insert(tooltip.overlay, target);
         self.tooltips.insert(target, tooltip);
+    }
+
+    pub(crate) fn remove_tooltip(&mut self, target: StableNodeId) -> Option<TooltipLifecycle> {
+        let tooltip = self.tooltips.remove(&target)?;
+        self.parts.remove(&tooltip.host);
+        self.parts.remove(&tooltip.overlay);
+        Some(tooltip)
+    }
+}
+
+impl DespawnTable for TooltipTable {
+    fn forget_nodes(&mut self, removed: &HashSet<StableNodeId>) {
+        for &id in removed {
+            self.remove_tooltip(id);
+            if let Some(target) = self.parts.get(&id).copied() {
+                self.remove_tooltip(target);
+            }
+        }
+    }
+
+    #[cfg(test)]
+    fn any_present(&self, gone: &dyn Fn(&StableNodeId) -> bool) -> bool {
+        self.tooltips
+            .iter()
+            .any(|(target, tooltip)| gone(target) || gone(&tooltip.overlay) || gone(&tooltip.host))
+            || self.parts.keys().any(gone)
+    }
+
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+
+    fn as_any_mut(&mut self) -> &mut dyn Any {
+        self
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct ToastStackTable(
+    pub(crate) HashMap<StableNodeId, crate::toast_stack::StackState, crate::BuildIdHasher>,
+);
+
+impl DespawnTable for ToastStackTable {
+    fn forget_nodes(&mut self, removed: &HashSet<StableNodeId>) {
+        self.0.retain(|stack, _| !removed.contains(stack));
+        for state in self.0.values_mut() {
+            let mut orphans = Vec::new();
+            state.entries.retain(|entry| {
+                if removed.contains(&entry.slot) {
+                    return false;
+                }
+                if removed.contains(&entry.toast) {
+                    orphans.push(entry.slot);
+                    return false;
+                }
+                true
+            });
+            state.orphans.extend(orphans);
+        }
+    }
+
+    #[cfg(test)]
+    fn any_present(&self, gone: &dyn Fn(&StableNodeId) -> bool) -> bool {
+        self.0.iter().any(|(stack, state)| {
+            gone(stack)
+                || state
+                    .entries
+                    .iter()
+                    .any(|entry| gone(&entry.slot) || gone(&entry.toast))
+        })
+    }
+
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+
+    fn as_any_mut(&mut self) -> &mut dyn Any {
+        self
+    }
+}
+
+pub(crate) struct OverlayActivationToken(pub(crate) u64);
+pub(crate) struct PaneTreeSlots(pub(crate) HashMap<Arc<str>, StableNodeId>);
+pub(crate) struct ScrollbarHold(pub(crate) Duration);
+pub(crate) struct MenuAim(pub(crate) Duration);
+pub(crate) struct MediaBoundBar(pub(crate) Option<f64>);
+pub(crate) struct RichTextPressTag;
+
+impl ComponentLifecycle {
+    pub(crate) fn table<T: DespawnTable + 'static>(&self) -> Option<&T> {
+        self.side_tables
+            .get(&TypeId::of::<T>())
+            .and_then(|table| table.as_any().downcast_ref::<T>())
+    }
+
+    pub(crate) fn table_mut<T: DespawnTable + Default + 'static>(&mut self) -> &mut T {
+        self.side_tables
+            .entry(TypeId::of::<T>())
+            .or_insert_with(|| Box::new(T::default()))
+            .as_any_mut()
+            .downcast_mut::<T>()
+            .expect("DespawnTable type mismatch")
+    }
+
+    pub(crate) fn forget_nodes(&mut self, removed: &HashSet<StableNodeId>) {
+        for table in self.side_tables.values_mut() {
+            table.forget_nodes(removed);
+        }
+    }
+
+    /// Records `target`'s tooltip, in place of any it had.
+    fn insert_tooltip(&mut self, target: StableNodeId, tooltip: TooltipLifecycle) {
+        self.table_mut::<TooltipTable>()
+            .insert_tooltip(target, tooltip);
     }
 
     /// Forgets `target`'s tooltip and what led back to it.
     fn remove_tooltip(&mut self, target: StableNodeId) -> Option<TooltipLifecycle> {
-        let tooltip = self.tooltips.remove(&target)?;
-        self.tooltip_parts.remove(&tooltip.host);
-        self.tooltip_parts.remove(&tooltip.overlay);
-        Some(tooltip)
+        self.table_mut::<TooltipTable>().remove_tooltip(target)
+    }
+
+    fn tooltips(&self) -> Option<&TooltipTable> {
+        self.table::<TooltipTable>()
+    }
+
+    fn tooltips_mut(&mut self) -> &mut TooltipTable {
+        self.table_mut::<TooltipTable>()
     }
 }
 
 #[derive(Default)]
 struct ComponentLifecycle {
     now: Duration,
-    text_area_resizes: HashMap<(DocumentId, u64), StableNodeId, crate::BuildIdHasher>,
-    #[cfg(feature = "rich-text")]
-    rich_text_presses: HashMap<(DocumentId, u64), StableNodeId, crate::BuildIdHasher>,
     pointer_positions: HashMap<(DocumentId, u64), (f32, f32), crate::BuildIdHasher>,
-    tooltips: HashMap<StableNodeId, TooltipLifecycle, crate::BuildIdHasher>,
-    /// The target each tooltip's overlay, and its anchor when it has one,
-    /// belongs to: when one of those nodes is removed on its own, the
-    /// tooltip is found from it rather than by walking every tooltip.
-    tooltip_parts: HashMap<StableNodeId, StableNodeId, crate::BuildIdHasher>,
-    #[cfg(feature = "charts")]
-    chart_tooltips: HashMap<StableNodeId, StableNodeId, crate::BuildIdHasher>,
-    hover_cards: HashMap<StableNodeId, HoverCardLifecycle, crate::BuildIdHasher>,
     loading: HashMap<StableNodeId, LoadingComponent, crate::BuildIdHasher>,
-    /// Toasts whose dismiss timer has started; a timer runs once per mount.
-    toast_timers: HashMap<StableNodeId, ToastTimer, crate::BuildIdHasher>,
-    /// Per `ToastStack` that was pushed to, the toasts it holds.
-    toast_stacks: HashMap<StableNodeId, crate::toast_stack::StackState, crate::BuildIdHasher>,
     overlay_pointer_sequences: HashSet<(DocumentId, u64), crate::BuildIdHasher>,
     overlay_outside_presses: HashMap<(DocumentId, u64), (StableNodeId, u64), crate::BuildIdHasher>,
-    overlay_activation_tokens: HashMap<StableNodeId, u64, crate::BuildIdHasher>,
     next_overlay_activation_token: u64,
     split_hover_probe_last: HashMap<DocumentId, Duration, crate::BuildIdHasher>,
-    /// Per `PaneTree`, the boxes it owns, addressed by its own split / pane id.
-    pane_tree_slots: HashMap<StableNodeId, HashMap<Arc<str>, StableNodeId>, crate::BuildIdHasher>,
-    /// Media transport bars whose idle hide the runtime drives.
-    auto_overlays: std::collections::BTreeMap<StableNodeId, auto_overlay::AutoOverlay>,
-    /// Media transport bars bound to a time-sampled resource node
-    /// ([`crate::MediaTransportBar::source`]), with the resource time each
-    /// last showed: a frame that moves it refreshes the bar.
-    pub(crate) media_bound_bars: std::collections::BTreeMap<StableNodeId, Option<f64>>,
-    /// When each scroll view's hold on its auto-hiding bars runs out.
-    scrollbar_holds: HashMap<StableNodeId, Duration, crate::BuildIdHasher>,
-    /// When each menu bar's submenu aim runs out.
-    menu_aims: HashMap<StableNodeId, Duration, crate::BuildIdHasher>,
     wheel_scrolls: HashMap<StableNodeId, smooth_scroll::WheelScroll, crate::BuildIdHasher>,
-    /// Open Select, Dropdown and SearchDropdown menus whose rows a line
-    /// wheel is gliding.
-    menu_wheel_glides: HashMap<StableNodeId, select_menu::MenuWheelGlide, crate::BuildIdHasher>,
     /// Where a wheel turn over a node goes on when nothing inside it takes
     /// it, in place of the node's parent ([`AppContext::set_wheel_target`]).
     wheel_targets: HashMap<StableNodeId, StableNodeId, crate::BuildIdHasher>,
@@ -694,6 +976,8 @@ struct ComponentLifecycle {
         (StableNodeId, nana_ui_core::ScrollbarAxis),
         crate::BuildIdHasher,
     >,
+    /// Typed per-node / per-pointer side tables cleaned automatically on despawn.
+    side_tables: hashbrown::HashMap<TypeId, Box<dyn DespawnTable>>,
 }
 
 impl ComponentLifecycle {
@@ -744,6 +1028,8 @@ pub struct ExtensionRegistrar {
     components: ComponentRegistry,
     activations: HashMap<TypeId, ActivationFn>,
     pointers: HashMap<TypeId, &'static dyn hooks::ErasedPointer>,
+    behaviors: HashMap<TypeId, hooks::ErasedBehavior>,
+    capability_ops: Vec<Box<dyn FnOnce(&mut hooks::CapabilityRegistry) + Send>>,
 }
 
 impl ExtensionRegistrar {
@@ -810,6 +1096,73 @@ impl ExtensionRegistrar {
         }
         self.pointers.insert(type_id, hooks);
         Ok(())
+    }
+
+    /// Registers `C`'s full [`ComponentView::BEHAVIOR`] and lazy capability installer
+    /// symmetrically with built-in components.
+    pub fn register_behavior<C: ComponentView>(&mut self) -> Result<(), FrameworkError> {
+        let type_id = TypeId::of::<C>();
+        if self.behaviors.contains_key(&type_id) {
+            return Err(FrameworkError::DuplicateComponentType(
+                std::any::type_name::<C>().to_owned(),
+            ));
+        }
+        self.behaviors
+            .insert(type_id, hooks::ErasedBehavior::of::<C>());
+        if let Some(install) = C::BEHAVIOR.capabilities {
+            self.capability_ops
+                .push(Box::new(move |caps| install(caps)));
+        }
+        if let Some(activation) = C::BEHAVIOR.activation {
+            self.register_activation(activation)?;
+        }
+        Ok(())
+    }
+
+    /// Registers a singleton capability slot on the [`AppContext`].
+    pub fn register_capability<T: Send + Sync + 'static>(&mut self, capability: T) {
+        self.capability_ops
+            .push(Box::new(move |caps| caps.set(capability)));
+    }
+
+    /// Registers an open handler on capability channel `T`.
+    pub fn add_capability_handler<T: Send + Sync + 'static>(
+        &mut self,
+        handler: T,
+        eq: fn(&T, &T) -> bool,
+    ) {
+        self.capability_ops
+            .push(Box::new(move |caps| caps.push_unique(handler, eq)));
+    }
+
+    /// Registers a rank/key-sorted open handler on capability channel `T`.
+    pub fn add_sorted_capability_handler<T: Send + Sync + 'static, K: Ord + 'static>(
+        &mut self,
+        handler: T,
+        eq: fn(&T, &T) -> bool,
+        key: fn(&T) -> K,
+    ) {
+        self.capability_ops.push(Box::new(move |caps| {
+            caps.push_unique_sorted(handler, eq, key)
+        }));
+    }
+
+    /// Registers resize-handle ops on the open resize-handle channel.
+    pub fn add_resize_handles(&mut self, ops: &'static hooks::ResizeHandleOps) {
+        self.capability_ops
+            .push(Box::new(move |caps| caps.add_resize_handles(ops)));
+    }
+
+    /// Registers a frame ticker callback.
+    pub fn add_frame_ticker(&mut self, hook: hooks::FrameTickFn) {
+        self.capability_ops
+            .push(Box::new(move |caps| caps.add_frame_ticker(hook)));
+    }
+
+    /// Registers a post-layout document callback.
+    pub fn add_post_layout_doc(&mut self, hook: hooks::PostLayoutDocFn) {
+        self.capability_ops
+            .push(Box::new(move |caps| caps.add_post_layout_doc(hook)));
     }
 
     pub fn register_tags(
@@ -1178,7 +1531,7 @@ impl Default for ComponentStore {
             child_structure_owners: HashMap::default(),
             pending_child_reprojects: Vec::new(),
             draining_child_reprojects: false,
-            components: ComponentRegistry::default(),
+            components: ComponentRegistry::with_builtins(),
             activations: HashMap::default(),
             pointer_extensions: HashMap::default(),
             emitters: HashMap::default(),
@@ -1284,7 +1637,7 @@ pub struct AppContext {
     lifecycle: LifecycleHub,
     component_lifecycle: ComponentLifecycle,
     /// Context-level capabilities registered lazily by the types created so far.
-    pub(crate) capabilities: hooks::Capabilities,
+    pub(crate) capabilities: hooks::CapabilityRegistry,
     text_edit: text_edit::TextEditSession,
     /// Undo journals, one per editor node.
     text_histories: text_history::TextHistories,
@@ -1603,7 +1956,7 @@ impl AppContext {
             layout: LayoutDriver::default(),
             lifecycle: LifecycleHub::default(),
             component_lifecycle: ComponentLifecycle::default(),
-            capabilities: hooks::Capabilities::default(),
+            capabilities: hooks::CapabilityRegistry::default(),
             text_edit: text_edit::TextEditSession::default(),
             text_histories: text_history::TextHistories::default(),
             input: input::InputState::default(),
@@ -2235,7 +2588,7 @@ impl AppContext {
     /// Resolve a retained node only when it currently owns the requested view type.
     pub fn view_entity<C: View>(&self, id: StableNodeId) -> Option<Entity<C>> {
         let matches = self.store.views.get(&id).is_some_and(|view| view.is::<C>())
-            || (TypeId::of::<C>() == TypeId::of::<Stack>() && self.world.is_elided_stack(id));
+            || self.world.elided_view_type_id(id) == Some(TypeId::of::<C>());
         matches.then(|| Entity::from_stable_id(id))
     }
 
@@ -2245,11 +2598,7 @@ impl AppContext {
             .views
             .get(&id)
             .map(|view| view.as_ref().type_id())
-            .or_else(|| {
-                self.world
-                    .is_elided_stack(id)
-                    .then_some(TypeId::of::<Stack>())
-            })
+            .or_else(|| self.world.elided_view_type_id(id))
     }
 
     pub(super) fn store_component_view(
@@ -2257,11 +2606,18 @@ impl AppContext {
         id: StableNodeId,
         component: Box<dyn Any + Send>,
     ) {
-        if let Some(stack) = component.downcast_ref::<Stack>() {
+        let type_id = (*component).type_id();
+        if let Some(elision) = self
+            .store
+            .behaviors
+            .get(&type_id)
+            .and_then(|b| b.inline_elision)
+        {
+            let flags = (elision.flags)(component.as_ref());
             self.store.views.remove(&id);
-            self.world.set_elided_stack_flags(id, stack.elided_flags());
+            self.world.set_elided_view(id, Some((elision, flags)));
         } else {
-            self.world.set_elided_stack_flags(id, 0);
+            self.world.set_elided_view(id, None);
             self.store.views.insert(id, component);
         }
     }
@@ -2740,7 +3096,7 @@ impl AppContext {
                 let Some(reproject) = self.store.child_reproject_views.get(&id).copied() else {
                     continue;
                 };
-                if !self.store.views.contains_key(&id) && !self.world.is_elided_stack(id) {
+                if !self.store.views.contains_key(&id) && !self.world.is_elided_view(id) {
                     deferred.push(id);
                     continue;
                 }
@@ -3001,24 +3357,19 @@ impl AppContext {
         let mut queue = MutationQueue::with_capacity(8);
         queue.create(id, document, component.node_kind());
         self.project_component(id, &component, &self.world, &mut queue);
-        if TypeId::of::<C>() == TypeId::of::<Stack>() {
-            // SAFETY: `TypeId` matched `Stack`.
-            let flags = unsafe { &*std::ptr::from_ref(&component).cast::<Stack>() }.elided_flags();
-            self.commit_created_elided_stack(
+        let view = registry::ViewType::of::<C>();
+        if let Some(elision) = C::BEHAVIOR.inline_elision {
+            let flags = (elision.flags)(&component);
+            self.commit_created_elided_view(
                 id,
                 queue,
-                &registry::ViewType::of::<C>(),
+                &view,
+                view.inline_elision.expect("inline elision metadata"),
                 flags,
                 false,
             )?;
         } else {
-            self.commit_created(
-                id,
-                queue,
-                &registry::ViewType::of::<C>(),
-                Box::new(component),
-                false,
-            )?;
+            self.commit_created(id, queue, &view, Box::new(component), false)?;
         }
         Ok(Entity::from_stable_id(id))
     }
@@ -3045,14 +3396,15 @@ impl AppContext {
         self.sync_component_lifecycle(id)
     }
 
-    /// [`Self::commit_created`] for an elided [`Stack`], skipping boxing and
-    /// `views` storage while recording its flags directly on the world node.
+    /// [`Self::commit_created`] for an inline-elided component view, skipping
+    /// boxing and `views` storage while recording its flags directly on the world node.
     #[inline(never)]
-    fn commit_created_elided_stack(
+    fn commit_created_elided_view(
         &mut self,
         id: StableNodeId,
         mut queue: MutationQueue,
         view: &registry::ViewType,
+        elision: ErasedInlineElision,
         flags: u8,
         park: bool,
     ) -> Result<(), FrameworkError> {
@@ -3061,7 +3413,7 @@ impl AppContext {
             queue.park_subtree(id);
         }
         self.world.commit(queue)?;
-        self.world.set_elided_stack_flags(id, flags);
+        self.world.set_elided_view(id, Some((elision, flags)));
         Ok(())
     }
 
@@ -3093,13 +3445,15 @@ impl AppContext {
         self.project_component(id, &component, &self.world, &mut queue);
         self.stamp_component_type::<C>(id, &mut queue);
         self.commit_mutations(queue)?;
-        if TypeId::of::<C>() == TypeId::of::<Stack>() {
-            // SAFETY: `TypeId` matched `Stack`.
-            let flags = unsafe { &*std::ptr::from_ref(&component).cast::<Stack>() }.elided_flags();
+        if let Some(elision) = C::BEHAVIOR.inline_elision {
+            let flags = (elision.flags)(&component);
+            let erased = registry::ViewType::of::<C>()
+                .inline_elision
+                .expect("inline elision metadata");
             self.store.views.remove(&id);
-            self.world.set_elided_stack_flags(id, flags);
+            self.world.set_elided_view(id, Some((erased, flags)));
         } else {
-            self.world.set_elided_stack_flags(id, 0);
+            self.world.set_elided_view(id, None);
             self.store.views.insert(id, Box::new(component));
         }
         self.sync_component_lifecycle(id)?;
@@ -3119,24 +3473,19 @@ impl AppContext {
         let mut queue = MutationQueue::with_capacity(8);
         queue.create(id, document, component.node_kind());
         self.project_component(id, &component, &self.world, &mut queue);
-        if TypeId::of::<C>() == TypeId::of::<Stack>() {
-            // SAFETY: `TypeId` matched `Stack`.
-            let flags = unsafe { &*std::ptr::from_ref(&component).cast::<Stack>() }.elided_flags();
-            self.commit_created_elided_stack(
+        let view = registry::ViewType::of::<C>();
+        if let Some(elision) = C::BEHAVIOR.inline_elision {
+            let flags = (elision.flags)(&component);
+            self.commit_created_elided_view(
                 id,
                 queue,
-                &registry::ViewType::of::<C>(),
+                &view,
+                view.inline_elision.expect("inline elision metadata"),
                 flags,
                 true,
             )?;
         } else {
-            self.commit_created(
-                id,
-                queue,
-                &registry::ViewType::of::<C>(),
-                Box::new(component),
-                true,
-            )?;
+            self.commit_created(id, queue, &view, Box::new(component), true)?;
         }
         Ok(Entity::from_stable_id(id))
     }
@@ -3375,8 +3724,8 @@ impl AppContext {
         while let Some(id) = current {
             if self
                 .world
-                .widget_visual_as::<crate::MenuSurfaceVisual>(id)
-                .is_some_and(|v| v.kind == crate::MenuSurfaceKind::HoverCard)
+                .widget_visual_ref(id)
+                .is_some_and(|v| v.is(crate::VisualRole::HOVER_SURFACE))
             {
                 return Some(id);
             }
@@ -3393,12 +3742,8 @@ impl AppContext {
         while let Some(id) = current {
             if self
                 .world
-                .widget_visual_as::<crate::MenuSurfaceVisual>(id)
-                .is_some_and(|v| {
-                    v.kind == crate::MenuSurfaceKind::HoverCard
-                        || (v.kind == crate::MenuSurfaceKind::Popover
-                            && v.overlay.is_some_and(|o| o.hover_bridge))
-                })
+                .widget_visual_ref(id)
+                .is_some_and(|v| v.is(crate::VisualRole::HOVER_TRACKED_SURFACE))
             {
                 return Some(id);
             }
@@ -3694,11 +4039,13 @@ impl AppContext {
     ) -> Result<Option<StableNodeId>, FrameworkError> {
         self.component_lifecycle.now = now;
         self.world.observe_host_time(now);
-        if target.is_none()
-            && let Some(scrollbar) = self.capabilities.scrollbar
-        {
-            // A pointer that left, or was cancelled, is on no lane.
-            (scrollbar.hot_sync)(self, document, pointer_id, None)?;
+        if target.is_none() {
+            let mut i = 0;
+            while let Some(lane) = self.capabilities.handler_at::<&'static ChromeLaneOps>(i) {
+                i += 1;
+                // A pointer that left, or was cancelled, is on no lane.
+                (lane.hot_sync)(self, document, pointer_id, None)?;
+            }
         }
         let previous = self.world.set_pointer_hover(document, pointer_id, target)?;
         if previous != target {
@@ -3716,7 +4063,11 @@ impl AppContext {
             let next_card = target.and_then(|id| self.enclosing_hover_surface(id));
             match (previous_card, next_card) {
                 (Some(card), Some(same)) if card == same => {
-                    if let Some(lifecycle) = self.component_lifecycle.hover_cards.get_mut(&card) {
+                    if let Some(lifecycle) = self
+                        .component_lifecycle
+                        .table_mut::<NodeSideMap<HoverCardLifecycle>>()
+                        .get_mut(&card)
+                    {
                         lifecycle.close_at = None;
                     }
                 }
@@ -3756,8 +4107,8 @@ impl AppContext {
         self.read(entity, |_| ())?;
         Ok(self
             .component_lifecycle
-            .tooltips
-            .get(&entity.id)
+            .tooltips()
+            .and_then(|table| table.tooltips.get(&entity.id))
             .map(|tooltip| Entity::from_stable_id(tooltip.overlay)))
     }
 
@@ -3895,27 +4246,15 @@ impl AppContext {
         document: DocumentId,
         request: AccessibilityActionRequest,
     ) -> Result<bool, FrameworkError> {
-        if let Some((tree, slot)) = crate::decode_virtual_tree_item(request.target) {
-            if self.world.document_of(tree) != Some(document) || self.world.is_inert(tree) {
-                return Ok(false);
+        let mut i = 0;
+        while let Some(handler) = self
+            .capabilities
+            .handler_at::<hooks::VirtualA11yActionHook>(i)
+        {
+            i += 1;
+            if (handler.0)(self, document, request.target, &request.action)? {
+                return Ok(true);
             }
-            return match self.capabilities.tree {
-                Some(tree_caps) => {
-                    (tree_caps.apply_item_action)(self, document, tree, slot, &request.action)
-                }
-                None => Ok(false),
-            };
-        }
-        if let Some((tree, slot, column)) = crate::decode_virtual_tree_toggle(request.target) {
-            if self.world.document_of(tree) != Some(document) || self.world.is_inert(tree) {
-                return Ok(false);
-            }
-            return match self.capabilities.tree {
-                Some(tree_caps) => {
-                    (tree_caps.apply_toggle_action)(self, tree, slot, column, &request.action)
-                }
-                None => Ok(false),
-            };
         }
         let owner = match &request.action {
             AccessibilityAction::ActivateMenuItem { menu, .. } => *menu,
@@ -4021,15 +4360,15 @@ impl AppContext {
                         return step(self, request.target, steps);
                     }
                 }
-                if let Some(curve) = self.capabilities.curve_field
-                    && let Some((entity, Some(index))) = (curve.target)(self, request.target)
+                let mut i = 0;
+                while let Some(ops) = self
+                    .capabilities
+                    .handler_at::<&'static hooks::ValueControlA11yOps>(i)
                 {
-                    return (curve.adjust_point)(self, entity, index, adjustment);
-                }
-                if let Some(span) = self.capabilities.range_span
-                    && let Some((entity, Some(thumb))) = (span.target)(self, request.target)
-                {
-                    return (span.adjust_thumb)(self, entity, thumb, adjustment);
+                    i += 1;
+                    if (ops.try_adjust)(self, request.target, adjustment)? {
+                        return Ok(true);
+                    }
                 }
                 Ok(false)
             }
@@ -4091,34 +4430,15 @@ impl AppContext {
                         .transpose()
                         .map(|changed| changed.unwrap_or(false));
                 }
-                if let Some(span) = self.capabilities.range_span
-                    && let Some((entity, Some(thumb))) = (span.target)(self, request.target)
+                let mut i = 0;
+                while let Some(ops) = self
+                    .capabilities
+                    .handler_at::<&'static hooks::ValueControlA11yOps>(i)
                 {
-                    return value
-                        .trim()
-                        .parse::<f64>()
-                        .ok()
-                        .filter(|value| value.is_finite())
-                        .map(|value| (span.set_thumb)(self, entity, thumb, value))
-                        .transpose()
-                        .map(|changed| changed.unwrap_or(false));
-                }
-                if let Some(curve) = self.capabilities.curve_field
-                    && let Some((entity, Some(index))) = (curve.target)(self, request.target)
-                {
-                    // A point reads as a percentage; "35%" and "0.35" both
-                    // set it to 0.35.
-                    let text = value.trim();
-                    let parsed = match text.strip_suffix('%') {
-                        Some(percent) => percent.trim().parse::<f64>().map(|value| value / 100.0),
-                        None => text.parse::<f64>(),
-                    };
-                    return parsed
-                        .ok()
-                        .filter(|value| value.is_finite())
-                        .map(|value| (curve.set_point)(self, entity, index, value))
-                        .transpose()
-                        .map(|changed| changed.unwrap_or(false));
+                    i += 1;
+                    if (ops.try_set_text)(self, request.target, &value)? {
+                        return Ok(true);
+                    }
                 }
                 Ok(false)
             }
@@ -4372,15 +4692,11 @@ impl AppContext {
                 .ok_or(FrameworkError::ViewType(entity.id))?;
             return Ok(read(view));
         }
-        if TypeId::of::<V>() == TypeId::of::<Stack>()
-            && let Some(stack) = self.world.elided_stack(entity.id)
-        {
-            // SAFETY: `TypeId` matched `Stack`.
-            let view = unsafe { &*std::ptr::from_ref(&stack).cast::<V>() };
+        if let Some(elided) = self.world.elided_view(entity.id) {
+            let view = elided
+                .downcast_ref::<V>()
+                .ok_or(FrameworkError::ViewType(entity.id))?;
             return Ok(read(view));
-        }
-        if self.world.is_elided_stack(entity.id) {
-            return Err(FrameworkError::ViewType(entity.id));
         }
         Err(FrameworkError::MissingView(entity.id))
     }
@@ -4405,8 +4721,9 @@ impl AppContext {
         let Some((size, chrome, fill)) = surface else {
             return;
         };
-        // SAFETY: `TypeId` matched `SegmentedOption`.
-        let option = unsafe { &mut *std::ptr::from_mut(staged).cast::<SegmentedOption>() };
+        let Some(option) = (&mut *staged as &mut dyn Any).downcast_mut::<SegmentedOption>() else {
+            return;
+        };
         option.synchronize_surface(size, chrome, fill);
         let control = parent.and_then(|view| view.downcast_ref::<SegmentedControl>());
         option.apply_wrap(control.is_some_and(SegmentedControl::wrap_value));
@@ -4516,37 +4833,28 @@ impl AppContext {
             return Err(FrameworkError::MissingView(entity.id));
         }
         let removed_box = self.store.views.remove(&entity.id);
-        let elided_stack = if removed_box.is_none() {
-            if !self.world.is_elided_stack(entity.id) {
+        let elided_box = if removed_box.is_none() {
+            let Some(elided) = self.world.elided_view(entity.id) else {
                 return Err(FrameworkError::MissingView(entity.id));
-            }
-            if TypeId::of::<C>() != TypeId::of::<Stack>() {
+            };
+            if !elided.is::<C>() {
                 return Err(FrameworkError::ViewType(entity.id));
             }
-            Some(
-                self.world
-                    .elided_stack(entity.id)
-                    .ok_or(FrameworkError::MissingView(entity.id))?,
-            )
+            Some(elided)
         } else {
             None
         };
-        let component: &C = match removed_box.as_ref() {
+        let component: &C = match removed_box.as_ref().or(elided_box.as_ref()) {
             Some(boxed) => match boxed.downcast_ref::<C>() {
                 Some(component) => component,
                 None => {
-                    self.store
-                        .views
-                        .insert(entity.id, removed_box.expect("some boxed"));
+                    if let Some(removed) = removed_box {
+                        self.store.views.insert(entity.id, removed);
+                    }
                     return Err(FrameworkError::ViewType(entity.id));
                 }
             },
-            None => {
-                // SAFETY: `TypeId` matched `Stack`.
-                unsafe {
-                    &*std::ptr::from_ref(elided_stack.as_ref().expect("some stack")).cast::<C>()
-                }
-            }
+            None => unreachable!("validated view must remain present"),
         };
         let document = self
             .world
@@ -4603,7 +4911,7 @@ impl AppContext {
                 return Ok(());
             }
         }
-        let previous = removed_box.unwrap_or_else(|| Box::new(elided_stack.expect("some stack")));
+        let previous = removed_box.unwrap_or_else(|| elided_box.expect("elided view"));
         self.finish_component_update(
             entity.id,
             TypeId::of::<C>(),
@@ -4823,17 +5131,15 @@ impl AppContext {
         }
         let mut boxed = match self.store.views.remove(&entity.id) {
             Some(boxed) => boxed,
-            None if self.world.is_elided_stack(entity.id) => {
-                if TypeId::of::<V>() != TypeId::of::<Stack>() {
-                    return Err(FrameworkError::ViewType(entity.id));
+            None => match self.world.elided_view(entity.id) {
+                Some(elided) => {
+                    if !elided.is::<V>() {
+                        return Err(FrameworkError::ViewType(entity.id));
+                    }
+                    elided
                 }
-                let stack = self
-                    .world
-                    .elided_stack(entity.id)
-                    .ok_or(FrameworkError::MissingView(entity.id))?;
-                Box::new(stack)
-            }
-            None => return Err(FrameworkError::MissingView(entity.id)),
+                None => return Err(FrameworkError::MissingView(entity.id)),
+            },
         };
         if !boxed.is::<V>() {
             self.store_component_view(entity.id, boxed);
@@ -4898,12 +5204,10 @@ impl AppContext {
         self.read(entity, |_| ())?;
         let boxed = match self.store.views.remove(&entity.id) {
             Some(boxed) => boxed,
-            None if TypeId::of::<V>() == TypeId::of::<Stack>() => Box::new(
-                self.world
-                    .elided_stack(entity.id)
-                    .expect("validated view must remain present"),
-            ),
-            None => unreachable!("validated view must remain present"),
+            None => self
+                .world
+                .elided_view(entity.id)
+                .expect("validated view must remain present"),
         };
         self.despawn_node(entity.id)?;
         boxed
@@ -5071,35 +5375,13 @@ impl AppContext {
     fn forget_subtree(&mut self, removed: &HashSet<StableNodeId>) {
         self.forget_drag_nodes(removed);
         self.remove_event_handlers_for(removed);
-        self.component_lifecycle
-            .text_area_resizes
-            .retain(|_, target| !removed.contains(target));
-        #[cfg(feature = "rich-text")]
-        self.component_lifecycle
-            .rich_text_presses
-            .retain(|_, target| !removed.contains(target));
+        self.component_lifecycle.forget_nodes(removed);
         for id in removed {
             self.component_lifecycle.wheel_scrolls.remove(id);
             self.stop_touch_fling(*id);
-            // The node's own tooltip, and the one it was the overlay or the
-            // anchor of.
-            self.component_lifecycle.remove_tooltip(*id);
-            if let Some(target) = self.component_lifecycle.tooltip_parts.get(id).copied() {
-                self.component_lifecycle.remove_tooltip(target);
-            }
             self.component_lifecycle.loading.remove(id);
-            self.component_lifecycle.toast_timers.remove(id);
-            self.component_lifecycle.pane_tree_slots.remove(id);
-            self.component_lifecycle
-                .overlay_activation_tokens
-                .remove(id);
-            self.component_lifecycle.hover_cards.remove(id);
             self.store.views.remove(id);
         }
-        #[cfg(feature = "charts")]
-        self.component_lifecycle
-            .chart_tooltips
-            .retain(|owner, tooltip| !removed.contains(owner) && !removed.contains(tooltip));
         self.store
             .pending_child_reprojects
             .retain(|id| !removed.contains(id));
@@ -5132,9 +5414,6 @@ impl AppContext {
         #[cfg(test)]
         self.assert_forgotten(removed);
         self.forget_reactive(removed);
-        if !self.component_lifecycle.toast_stacks.is_empty() {
-            self.forget_toast_stack_nodes(removed);
-        }
     }
 
     /// Drops the removed nodes from both directions of the keyed-child
@@ -5195,17 +5474,12 @@ impl AppContext {
             !self.store.child_reproject_views.keys().any(gone),
             "a removed node is still registered for reprojection"
         );
-        assert!(
-            !self
-                .component_lifecycle
-                .tooltips
-                .iter()
-                .any(|(target, tooltip)| gone(target)
-                    || gone(&tooltip.overlay)
-                    || gone(&tooltip.host))
-                && !self.component_lifecycle.tooltip_parts.keys().any(gone),
-            "a removed node still has, or is part of, a tooltip"
-        );
+        for table in self.component_lifecycle.side_tables.values() {
+            assert!(
+                !table.any_present(&gone),
+                "a removed node leaked in a lifecycle side table"
+            );
+        }
         assert!(
             !self.store.placed_assembled.iter().any(gone)
                 && !self.store.slot_keys.keys().any(gone)
@@ -5225,35 +5499,24 @@ impl AppContext {
                 .all(|(child, (parent, _))| !gone(child) && !gone(parent)),
             "a removed node still has, or is, a declared parent"
         );
-        assert!(
-            !self.component_lifecycle.pane_tree_slots.keys().any(gone),
-            "a removed node still holds pane tree slots"
-        );
-        assert!(
-            !self
-                .component_lifecycle
-                .overlay_activation_tokens
-                .keys()
-                .any(gone),
-            "a removed node still holds an overlay activation token"
-        );
-        assert!(
-            !self.component_lifecycle.hover_cards.keys().any(gone),
-            "a removed node still holds hover card lifecycle state"
-        );
     }
 
     /// What each `ToastStack` pushed to holds.
     pub(crate) fn toast_stacks(
         &self,
     ) -> &HashMap<StableNodeId, crate::toast_stack::StackState, crate::BuildIdHasher> {
-        &self.component_lifecycle.toast_stacks
+        static EMPTY_TOAST_STACKS: std::sync::LazyLock<
+            HashMap<StableNodeId, crate::toast_stack::StackState, crate::BuildIdHasher>,
+        > = std::sync::LazyLock::new(HashMap::default);
+        self.component_lifecycle
+            .table::<ToastStackTable>()
+            .map_or(&*EMPTY_TOAST_STACKS, |table| &table.0)
     }
 
     pub(crate) fn toast_stacks_mut(
         &mut self,
     ) -> &mut HashMap<StableNodeId, crate::toast_stack::StackState, crate::BuildIdHasher> {
-        &mut self.component_lifecycle.toast_stacks
+        &mut self.component_lifecycle.table_mut::<ToastStackTable>().0
     }
 }
 

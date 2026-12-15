@@ -4,39 +4,7 @@ use crate::world::text::*;
 use crate::world::*;
 
 impl UiWorld {
-    /// Derives public [`crate::TextInputGeometry`] in page coordinates (including
-    /// cursor blinking state untouched for IME/hit callers; paint hides blink).
-    pub fn text_input_geometry(&self, id: StableNodeId) -> Option<crate::TextInputGeometry> {
-        let visual = self.widget_visual_as::<crate::TextInputVisual>(id)?;
-        let style = self.painted_style(id)?;
-        let previous = self.invalidation.geometry_frame.replace(None);
-        if previous.is_some() {
-            self.invalidation.geometry_read_page.set(true);
-        }
-        let geometry = visual.geometry_for(self, id, &style);
-        self.invalidation.geometry_frame.set(previous);
-        geometry
-    }
-
-    pub(crate) fn local_text_overlay_panels(
-        &self,
-        id: StableNodeId,
-    ) -> Option<[Option<LayoutBox>; 3]> {
-        let visual = self.widget_visual_as::<crate::TextInputVisual>(id)?;
-        let style = self.painted_style(id)?;
-        let previous = self.invalidation.geometry_frame.replace(Some(id));
-        let geometry = visual.geometry_for(self, id, &style);
-        self.invalidation.geometry_frame.set(previous);
-        geometry.map(|geometry| {
-            [
-                geometry.completion_popup.map(|popup| popup.panel),
-                geometry.hover_popup.map(|popup| popup.panel),
-                geometry.signature_popup.map(|popup| popup.panel),
-            ]
-        })
-    }
-
-    fn text_overlay_viewport(&self, id: StableNodeId, fallback: LayoutBox) -> LayoutBox {
+    pub(crate) fn text_overlay_viewport(&self, id: StableNodeId, fallback: LayoutBox) -> LayoutBox {
         let document = self.node(id).map(|node| node.document);
         document
             .and_then(|document| self.invalidation.document_viewports.get(&document).copied())
@@ -1067,6 +1035,32 @@ impl crate::WidgetVisual for crate::TextInputVisual {
 
     fn role(&self) -> crate::VisualRole {
         crate::VisualRole::TEXT_INPUT
+    }
+
+    fn offered_code_folds(&self) -> Option<Arc<[crate::TextCodeFold]>> {
+        (!self.folds.is_empty()).then(|| Arc::clone(&self.folds))
+    }
+
+    fn keeps_floating_overlay(
+        &self,
+        id: StableNodeId,
+        world: &UiWorld,
+        paint: &crate::WidgetPaintOutput,
+    ) -> bool {
+        let Some(held_panels) = paint.editor_popup_panels() else {
+            return false;
+        };
+        let Some(current_panels) = world.local_text_overlay_panels(id) else {
+            return false;
+        };
+        held_panels
+            .into_iter()
+            .zip(current_panels)
+            .all(|(a, b)| match (a, b) {
+                (None, None) => true,
+                (Some(a), Some(b)) => crate::world::extraction::same_box(a, b),
+                _ => false,
+            })
     }
 
     fn paint(&self, ctx: &crate::WidgetPaintCtx<'_>) -> crate::WidgetPaintOutput {

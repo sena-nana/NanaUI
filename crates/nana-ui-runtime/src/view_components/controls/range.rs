@@ -967,12 +967,167 @@ pub struct RangeVisual {
     pub reset: bool,
 }
 
+/// A range's text before placement: its label, its bounds, the value's
+/// fixed slot and its unit, and the reset button's square, beside a track
+/// that takes the rest of the row. Intrinsic measure ([`Self::extent`]),
+/// placement ([`range_parts`]) and the track's lane ([`range_track_lane`])
+/// all read this one declaration (#384).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct RangeInputs {
+    /// The label's natural width, when it draws one.
+    pub label: Option<f32>,
+    /// The value's slot: the wider of the formatted minimum and maximum,
+    /// when the readout shows. A value between them always fits, so moving
+    /// it never lays anything out.
+    pub value: Option<f32>,
+    /// The unit's natural width beside the value.
+    pub unit: Option<f32>,
+    /// The minimum's and the maximum's natural widths, when the range writes
+    /// its bounds at the ends of its track.
+    pub bounds: Option<[f32; 2]>,
+    /// The reset button's square at the end of the row, when it has one.
+    pub trailing: Option<f32>,
+    /// Between the label and the track, and the track and the readout.
+    pub gap: f32,
+}
+
+impl RangeInputs {
+    fn readout(&self) -> f32 {
+        self.value.unwrap_or(0.0).max(0.0) + self.unit.unwrap_or(0.0).max(0.0)
+    }
+
+    /// What the range's text and its gaps take across the row.
+    pub fn extent(&self) -> f32 {
+        let gap = self.gap.max(0.0);
+        let beside = |width: f32| width.max(0.0) + gap;
+        self.label.map_or(0.0, beside)
+            + self
+                .bounds
+                .map_or(0.0, |[minimum, maximum]| beside(minimum) + beside(maximum))
+            + if self.readout() > 0.0 {
+                beside(self.readout())
+            } else {
+                0.0
+            }
+            + self.trailing.map_or(0.0, beside)
+    }
+}
+
+/// A range's label at the start of `content` (at most 28% of it: a long
+/// label is cut short rather than squeezing the track), then its minimum;
+/// its maximum, value slot, unit and reset square at the end, each the
+/// content box's height; the track's lane is what is left between them.
+fn range_parts(
+    content: crate::LayoutBox,
+    inputs: RangeInputs,
+) -> crate::layout_engine::parts::ContentParts {
+    use crate::LayoutPartKind;
+    use crate::layout_engine::Size;
+    use crate::layout_engine::parts::{FlexPart, content_parts, flex_parts};
+    use nana_ui_core::{AlignSpec, FlexDirection, JustifySpec};
+    let gap = inputs.gap.max(0.0);
+    let text = |kind, width: Option<f32>, gap_after: f32| {
+        width.map(|width| {
+            let mut part = FlexPart::new(kind, Size::new(width.max(0.0), content.height));
+            part.align = AlignSpec::Stretch;
+            part.shrink = 1.0;
+            part.gap_after = gap_after;
+            part
+        })
+    };
+    let label = inputs.label.map(|width| {
+        let mut part = FlexPart::new(
+            LayoutPartKind::Label,
+            Size::new(width.max(0.0).min(content.width * 0.28), content.height),
+        );
+        part.align = AlignSpec::Stretch;
+        part.gap_after = gap;
+        part
+    });
+    let [minimum, maximum] = inputs.bounds.map_or([None, None], |[minimum, maximum]| {
+        [Some(minimum), Some(maximum)]
+    });
+    let readout = inputs.readout() > 0.0;
+    let after_readout = if inputs.trailing.is_some() { gap } else { 0.0 };
+    let mut lane = FlexPart::new(LayoutPartKind::ComponentContent, Size::default());
+    lane.grow = 1.0;
+    lane.gap_after = if maximum.is_some() || readout || inputs.trailing.is_some() {
+        gap
+    } else {
+        0.0
+    };
+    let [label, minimum, _, maximum, value, unit, trailing] = flex_parts(
+        content,
+        FlexDirection::Row,
+        JustifySpec::Start,
+        false,
+        [
+            label,
+            text(LayoutPartKind::Minimum, minimum, gap),
+            Some(lane),
+            text(
+                LayoutPartKind::Maximum,
+                maximum,
+                if readout { gap } else { after_readout },
+            ),
+            text(
+                LayoutPartKind::Value,
+                inputs.value,
+                if inputs.unit.is_some() {
+                    0.0
+                } else {
+                    after_readout
+                },
+            ),
+            text(LayoutPartKind::Detail, inputs.unit, after_readout),
+            inputs.trailing.map(|square| {
+                let mut part = FlexPart::new(
+                    LayoutPartKind::TrailingContent,
+                    Size::new(square.max(0.0), square.max(0.0).min(content.height)),
+                );
+                part.align = AlignSpec::Center;
+                part
+            }),
+        ],
+    );
+    content_parts([label, minimum, maximum, value, unit, trailing])
+}
+
+/// The lane a range's track runs in: from past its label and minimum (and
+/// gap) to before its maximum, readout and reset square (and gap), read
+/// from its published `parts`.
+fn range_track_lane(
+    content: crate::LayoutBox,
+    parts: &crate::layout_engine::parts::ContentParts,
+    gap: f32,
+) -> crate::LayoutBox {
+    use crate::LayoutPartKind;
+    use crate::layout_engine::parts::part_bounds;
+    let gap = gap.max(0.0);
+    let start = [LayoutPartKind::Label, LayoutPartKind::Minimum]
+        .into_iter()
+        .filter_map(|kind| part_bounds(parts, kind))
+        .map(|part| part.x + part.width + gap)
+        .fold(content.x, f32::max);
+    let end = [
+        LayoutPartKind::Maximum,
+        LayoutPartKind::Value,
+        LayoutPartKind::Detail,
+        LayoutPartKind::TrailingContent,
+    ]
+    .into_iter()
+    .filter_map(|kind| part_bounds(parts, kind))
+    .map(|part| part.x - gap)
+    .fold(content.x + content.width, f32::min);
+    crate::LayoutBox {
+        x: start,
+        width: (end - start).max(0.0),
+        ..content
+    }
+}
+
 impl RangeVisual {
-    pub(crate) fn inputs(
-        &self,
-        id: StableNodeId,
-        world: &UiWorld,
-    ) -> Option<crate::layout_engine::parts::RangeInputs> {
+    pub(crate) fn inputs(&self, id: StableNodeId, world: &UiWorld) -> Option<RangeInputs> {
         if self.rail.is_some() {
             return None;
         }
@@ -991,7 +1146,7 @@ impl RangeVisual {
                     .fold(0.0, f32::max)
             });
         let caption = self.size.caption_size_in(typography);
-        Some(crate::layout_engine::parts::RangeInputs {
+        Some(RangeInputs {
             label: self
                 .label
                 .as_ref()
@@ -1113,11 +1268,7 @@ impl RangeVisual {
 
         let parts = world.component_content_parts(id);
         let part = |kind| crate::layout_engine::parts::part_bounds(&parts, kind);
-        let lane = crate::layout_engine::parts::range_track_lane(
-            content,
-            &parts,
-            world.range_gap_for(id, self.size),
-        );
+        let lane = range_track_lane(content, &parts, world.range_gap_for(id, self.size));
         let thumb = if self.track_gradient.is_some() {
             spacing.xxxl
         } else if self.value_thumb.is_some() {
@@ -1757,6 +1908,13 @@ impl RangeVisual {
     }
 }
 
+#[cfg(test)]
+impl RangeVisual {
+    pub(crate) fn in_world(world: &UiWorld, id: StableNodeId) -> Option<&Self> {
+        world.widget_visual_as::<Self>(id)
+    }
+}
+
 impl crate::WidgetVisual for RangeVisual {
     fn as_any(&self) -> &dyn std::any::Any {
         self
@@ -1847,7 +2005,7 @@ impl crate::WidgetVisual for RangeVisual {
         Some(
             self.inputs(id, world)
                 .map_or(crate::layout_engine::parts::NO_CONTENT_PARTS, |inputs| {
-                    crate::layout_engine::parts::range_parts(content, inputs)
+                    range_parts(content, inputs)
                 }),
         )
     }
@@ -1896,6 +2054,19 @@ fn contrast(a: [f32; 4], b: [f32; 4]) -> f32 {
     }
     let (a, b) = (luminance(a), luminance(b));
     (a.max(b) + 0.05) / (a.min(b) + 0.05)
+}
+
+impl UiWorld {
+    /// Page-space geometry of a [`RangeVisual`] node, matching extraction.
+    pub fn range_geometry(&self, id: StableNodeId) -> Option<RangeGeometry> {
+        self.query_visual_geometry::<RangeVisual, _>(id, true, None, false, |visual, style| {
+            let style = style?;
+            let content = self.component_content_box(id)?;
+            let style_model = self.node_style_model(id);
+            let secondary = self.secondary_text_color(id);
+            Some(visual.geometry_in(id, self, content, style, style_model, secondary))
+        })
+    }
 }
 
 #[cfg(test)]

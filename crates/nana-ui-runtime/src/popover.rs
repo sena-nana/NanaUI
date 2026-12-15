@@ -378,11 +378,11 @@ impl Default for Popover {
     }
 }
 
-pub(crate) static POPOVER_CAPABILITIES: crate::framework::PopoverCapabilities =
-    crate::framework::PopoverCapabilities {
-        dismiss_on_escape: AppContext::dismiss_popovers_on_escape,
-        close_within: AppContext::close_open_popovers_within,
-        dismiss_outside: AppContext::dismiss_popovers_outside,
+static POPOVER_OUTSIDE_PRESS: crate::framework::OutsidePressHook =
+    crate::framework::OutsidePressHook {
+        rank: 0,
+        consume_on_dismiss: true,
+        handle: AppContext::dismiss_popovers_outside,
     };
 
 static POPOVER_OVERLAY: crate::framework::OverlayBehavior = crate::framework::OverlayBehavior {
@@ -391,8 +391,10 @@ static POPOVER_OVERLAY: crate::framework::OverlayBehavior = crate::framework::Ov
     ..crate::framework::OverlayBehavior::EMPTY
 };
 
-fn install_popover_capabilities(caps: &mut crate::framework::Capabilities) {
-    caps.popover = Some(&POPOVER_CAPABILITIES);
+pub(crate) fn install_popover_capabilities(caps: &mut crate::framework::CapabilityRegistry) {
+    caps.add_outside_press(&POPOVER_OUTSIDE_PRESS);
+    caps.add_overlay_escape(AppContext::dismiss_popovers_on_escape);
+    caps.set_overlay_scope_dismiss(AppContext::close_open_popovers_within);
     caps.add_open_menu_navigator(|cx, doc, key, _| cx.navigate_open_action_menu(doc, key));
     caps.add_frame_ticker(|cx, _| {
         cx.sweep_hover_cards();
@@ -1275,34 +1277,6 @@ impl MenuSurfaceGeometry {
 }
 
 impl MenuSurfaceVisual {
-    /// The overlay `visual` hangs from its trigger: an open menu surface
-    /// that has one. `None` for every other visual.
-    pub(crate) fn triggered_overlay_of(
-        visual: &crate::WidgetVisualHandle,
-    ) -> Option<TriggeredMenuOverlay> {
-        let menu = visual.downcast_ref::<Self>()?;
-        menu.open
-            .then_some(menu.overlay)
-            .flatten()
-            .filter(|_| menu.has_trigger())
-    }
-
-    /// Whether `visual` is a closed menu surface hiding `child`, which is
-    /// not its trigger.
-    pub(crate) fn closed_hides(visual: &crate::WidgetVisualHandle, child: StableNodeId) -> bool {
-        visual.downcast_ref::<Self>().is_some_and(|menu| {
-            !menu.open && menu.overlay.and_then(|overlay| overlay.trigger_content) != Some(child)
-        })
-    }
-
-    /// Whether `visual` is an open action menu, whose plain columns group
-    /// its items.
-    pub(crate) fn is_open_action_menu(visual: &crate::WidgetVisualHandle) -> bool {
-        visual
-            .downcast_ref::<Self>()
-            .is_some_and(|menu| menu.open && menu.kind == MenuSurfaceKind::ActionMenu)
-    }
-
     pub(crate) fn has_trigger(&self) -> bool {
         self.trigger.is_some()
             || self.trigger_icon.is_some()
@@ -1431,6 +1405,182 @@ impl WidgetVisual for MenuSurfaceVisual {
                 VisualRole::VIRTUAL_NODES
                     .when(self.open && self.kind == MenuSurfaceKind::ContextMenu),
             )
+            .union(VisualRole::HOVER_SURFACE.when(self.kind == MenuSurfaceKind::HoverCard))
+            .union(VisualRole::HOVER_TRACKED_SURFACE.when(
+                self.kind == MenuSurfaceKind::HoverCard
+                    || (self.kind == MenuSurfaceKind::Popover
+                        && self.overlay.is_some_and(|o| o.hover_bridge)),
+            ))
+            .union(VisualRole::OPEN_SURFACE.when(self.open))
+    }
+
+    fn extend_virtual_accessibility_children(
+        &self,
+        id: StableNodeId,
+        children: &mut Vec<StableNodeId>,
+    ) {
+        if self.kind == MenuSurfaceKind::ContextMenu && self.open {
+            children.extend(
+                crate::menu_row_slots(&self.rows)
+                    .into_iter()
+                    .filter_map(|slot| crate::virtual_menu_item_id(id, slot)),
+            );
+        }
+    }
+
+    fn project_virtual_accessibility(
+        &self,
+        world: &UiWorld,
+        node: &mut crate::AccessibilityNode,
+        pages: &mut Vec<LayoutBox>,
+        to_viewport: &mut dyn FnMut(LayoutBox) -> Option<LayoutBox>,
+    ) -> Vec<crate::AccessibilityNode> {
+        if self.kind != MenuSurfaceKind::ContextMenu || !self.open {
+            return Vec::new();
+        }
+        let rows = &self.rows;
+        let highlighted = self.highlighted;
+        let options = world
+            .menu_surface_geometry(node.id)
+            .map_or_else(Vec::new, |geometry| geometry.options);
+        let count = rows.len().max(1) as f32;
+        let slots = crate::menu_row_slots(rows);
+        let surface = world.component_layout_box(node.id).unwrap_or(node.bounds);
+        rows.iter()
+            .enumerate()
+            .filter_map(|(index, row)| {
+                let id = crate::virtual_menu_item_id(node.id, slots[index])?;
+                let page = options
+                    .get(index)
+                    .map(|option| option.bounds)
+                    .unwrap_or_else(|| LayoutBox {
+                        x: surface.x,
+                        y: surface.y + surface.height * index as f32 / count,
+                        width: surface.width,
+                        height: surface.height / count,
+                    });
+                let bounds = to_viewport(page).unwrap_or(page);
+                pages.push(page);
+                Some(crate::AccessibilityNode {
+                    id,
+                    parent: Some(node.id),
+                    children: Vec::new(),
+                    role: row.mark.role(),
+                    label: Some(
+                        row.accessible_name
+                            .clone()
+                            .filter(|name| !name.is_empty())
+                            .unwrap_or_else(|| Arc::clone(&row.label)),
+                    ),
+                    value: None,
+                    description: row.hint.clone(),
+                    role_description: None,
+                    disabled: row.disabled,
+                    display_only: false,
+                    inert: node.inert,
+                    checked: row.mark.checked(),
+                    mixed: false,
+                    orientation: None,
+                    selected: row.mark.selected(),
+                    level: None,
+                    expanded: None,
+                    active_descendant: None,
+                    position_in_set: None,
+                    set_size: None,
+                    multiselectable: false,
+                    has_popup: false,
+                    multiline: false,
+                    editable: false,
+                    selection: None,
+                    modal: false,
+                    busy: false,
+                    invalid: false,
+                    live: None,
+                    numeric_minimum: None,
+                    numeric_maximum: None,
+                    numeric_step: None,
+                    numeric_value: None,
+                    scroll_x: None,
+                    scroll_y: None,
+                    focused: highlighted == Some(index),
+                    bounds,
+                    transform: None,
+                    scroll: [0.0, 0.0],
+                    clip: node.clip,
+                    writing: node.writing,
+                })
+            })
+            .collect()
+    }
+
+    fn virtual_menu_row_index(&self, slot: u16) -> Option<usize> {
+        crate::menu_row_index(&self.rows, slot)
+    }
+
+    fn triggered_menu_overlay(&self, require_trigger: bool) -> Option<TriggeredMenuOverlay> {
+        if !self.open {
+            return None;
+        }
+        if require_trigger && !self.has_trigger() {
+            return None;
+        }
+        self.overlay
+    }
+
+    fn is_open_action_menu(&self) -> bool {
+        self.open && self.kind == MenuSurfaceKind::ActionMenu
+    }
+
+    fn closed_hides(&self, child: StableNodeId) -> bool {
+        !self.open && self.overlay.and_then(|overlay| overlay.trigger_content) != Some(child)
+    }
+
+    fn has_triggered_overlay_chrome(&self) -> bool {
+        self.overlay.is_some() && self.has_trigger()
+    }
+
+    fn keeps_trigger_unblocked(&self, child: Option<StableNodeId>) -> bool {
+        self.has_trigger()
+            && (child.is_none() || self.overlay.and_then(|o| o.trigger_content) == child)
+    }
+
+    fn overlay_connector_box(
+        &self,
+        id: StableNodeId,
+        world: &UiWorld,
+        child: Option<StableNodeId>,
+    ) -> Option<LayoutBox> {
+        if !self.open || world.surface_closing(id) {
+            return None;
+        }
+        let overlay = self.overlay?;
+        if self.kind != MenuSurfaceKind::HoverCard && !overlay.hover_bridge {
+            return None;
+        }
+        match child {
+            None => {
+                if world
+                    .first_hittable_overlay_descendant(id, overlay.trigger_content)
+                    .is_some()
+                {
+                    return None;
+                }
+            }
+            Some(child_id) => {
+                if Some(child_id) == overlay.trigger_content {
+                    return None;
+                }
+                if world.first_hittable_overlay_descendant(id, overlay.trigger_content)
+                    != Some(child_id)
+                {
+                    return None;
+                }
+            }
+        }
+        let trigger = world.component_layout_box(id)?;
+        let trigger_bounds = world.project_input_bounds(id, trigger).unwrap_or(trigger);
+        let surface_bounds = overlay_surface_from_items(world, id, Some(&overlay));
+        crate::world::overlay_connector_box(trigger_bounds, surface_bounds)
     }
 
     fn overlay_mount(&self) -> Option<nana_ui_core::OverlayMount> {
@@ -2102,6 +2252,24 @@ pub fn resolve_corner_surface(
         y: along(vertical).y,
         width,
         height,
+    }
+}
+
+impl UiWorld {
+    /// Page-space geometry of a [`MenuSurfaceVisual`] node, matching extraction.
+    pub fn menu_surface_geometry(&self, id: StableNodeId) -> Option<MenuSurfaceGeometry> {
+        self.query_visual_geometry::<MenuSurfaceVisual, _>(
+            id,
+            true,
+            None,
+            false,
+            |visual, style| {
+                let style = style?;
+                let bounds = self.component_layout_box(id)?;
+                let style_model = self.node_style_model(id);
+                Some(visual.geometry_for(id, self, bounds, style, style_model, self.node_theme(id)))
+            },
+        )
     }
 }
 

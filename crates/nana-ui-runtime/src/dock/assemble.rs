@@ -1719,11 +1719,16 @@ static DOCK_ITEM_DRAG_OPS: crate::framework::ActiveDragOps = crate::framework::A
 };
 
 /// The router reaches dock handles and drags only once a dock exists.
-pub(crate) static DOCK_CAPABILITIES: crate::framework::DockCapabilities =
-    crate::framework::DockCapabilities {
-        tab_strip_near_hit: AppContext::dock_tab_strip_near_hit,
-        is_item_source: AppContext::is_dock_item_source,
-        begin_item: AppContext::begin_dock_item_drag,
+pub(crate) static DOCK_DRAG_SOURCE_OPS: crate::framework::PressDragSourceOps =
+    crate::framework::PressDragSourceOps {
+        near_source: |cx, doc, x, y, target, reachable| {
+            target.filter(|id| cx.is_dock_item_source(*id)).or_else(|| {
+                reachable
+                    .then(|| cx.dock_tab_strip_near_hit(doc, x, y, target))
+                    .flatten()
+            })
+        },
+        begin_drag: AppContext::begin_dock_item_drag,
     };
 
 pub(crate) static DOCK_HANDLES: crate::resize_handle::ResizeHandleOps =

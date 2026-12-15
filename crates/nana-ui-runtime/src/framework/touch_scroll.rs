@@ -662,9 +662,9 @@ impl AppContext {
                 .is_some_and(|p| p.is_value_range)
                 || self
                     .capabilities
-                    .range_span
-                    .and_then(|r| (r.target)(self, owner))
-                    .is_some();
+                    .handlers::<&'static crate::framework::ValueControlA11yOps>()
+                    .iter()
+                    .any(|ops| (ops.is_value_target)(self, owner));
             let text = self
                 .text_edit
                 .text_pointer_drag
@@ -673,8 +673,8 @@ impl AppContext {
             let text = text
                 || self
                     .component_lifecycle
-                    .rich_text_presses
-                    .get(&(document, pointer_id))
+                    .table::<super::PointerNodeTable<super::RichTextPressTag>>()
+                    .and_then(|table| table.get(&(document, pointer_id)))
                     == Some(&owner);
             if range && axis == Axis::Vertical {
                 self.cancel_touch_scroll_drags(document, pointer_id)?;

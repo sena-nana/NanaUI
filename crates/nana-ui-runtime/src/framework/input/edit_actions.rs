@@ -103,20 +103,26 @@ impl AppContext {
             return Ok(false);
         }
         self.focus_node(document, node)?;
-        if let Some(rich_editor) = self.capabilities.rich_editor
-            && let Some(handled) = (rich_editor.key)(
-                self,
-                document,
-                action.key(),
-                None,
-                InputModifiers {
-                    control: true,
-                    ..InputModifiers::default()
-                },
-                services,
-            )?
+        let mut i = 0;
+        while let Some(surface) = self
+            .capabilities
+            .handler_at::<&'static crate::framework::CustomInputSurfaceOps>(i)
         {
-            return Ok(handled);
+            i += 1;
+            if let Some(edit_action) = surface.edit_action
+                && let Some(handled) = edit_action(
+                    self,
+                    document,
+                    action.key(),
+                    InputModifiers {
+                        control: true,
+                        ..InputModifiers::default()
+                    },
+                    services,
+                )?
+            {
+                return Ok(handled);
+            }
         }
         match action {
             TextEditAction::Undo => self.undo_focused_text(document),

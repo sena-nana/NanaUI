@@ -230,6 +230,69 @@ pub struct FormFieldVisual {
     pub control: Option<StableNodeId>,
 }
 
+/// The label and support bands belong to the field's own visual surface.  They
+/// are retained parts rather than synthetic child nodes; the application-owned
+/// control remains an ordinary child placement in the same result.
+fn form_field_parts(
+    bounds: crate::LayoutBox,
+    size: ControlSize,
+    support: Option<&str>,
+    error: bool,
+    support_measure: Option<f32>,
+    reverse: bool,
+    theme: &nana_ui_core::CompiledTheme,
+) -> crate::layout_engine::parts::ContentParts {
+    use crate::layout_engine::Size;
+    use crate::layout_engine::parts::{FlexPart, content_parts, flex_parts};
+    use crate::{LayoutBox, LayoutPart, LayoutPartKind};
+    use nana_ui_core::{AlignSpec, FlexDirection, JustifySpec};
+    let label_height = form_field_label_line_in(size, theme).min(bounds.height);
+    let label = LayoutPart::new(
+        LayoutPartKind::Label,
+        LayoutBox {
+            x: bounds.x,
+            y: bounds.y,
+            width: bounds.width,
+            height: label_height,
+        },
+    );
+    if support.is_none() && !error {
+        return content_parts([Some(label)]);
+    }
+    let support_height = theme.typography().meta.min(bounds.height);
+    let support_y = (bounds.y + bounds.height - support_height).max(bounds.y);
+    let row = LayoutBox {
+        x: bounds.x,
+        y: support_y,
+        width: bounds.width,
+        height: support_height,
+    };
+    let indicator = error.then(|| {
+        let slot = theme.spacing().xl;
+        let mut part = FlexPart::new(
+            LayoutPartKind::LeadingContent,
+            Size::new(slot, support_height),
+        );
+        part.align = AlignSpec::Stretch;
+        part.gap_after = theme.spacing().xs;
+        part
+    });
+    let mut hint = FlexPart::new(
+        LayoutPartKind::Hint,
+        Size::new(support_measure.unwrap_or(0.0), support_height),
+    );
+    hint.align = AlignSpec::Stretch;
+    hint.shrink = 1.0;
+    let solved = flex_parts(
+        row,
+        FlexDirection::Row,
+        JustifySpec::Start,
+        reverse,
+        [indicator, Some(hint), None],
+    );
+    content_parts([Some(label), solved[1], solved[0]])
+}
+
 impl crate::WidgetVisual for FormFieldVisual {
     fn as_any(&self) -> &dyn std::any::Any {
         self
@@ -281,7 +344,7 @@ impl crate::WidgetVisual for FormFieldVisual {
         });
         let theme = world.node_theme(id);
         let reverse = world.right_to_left(id);
-        Some(crate::layout_engine::parts::form_field_parts(
+        Some(form_field_parts(
             bounds,
             self.size,
             support.map(|text| &**text),

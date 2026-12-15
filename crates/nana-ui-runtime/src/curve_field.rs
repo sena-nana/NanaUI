@@ -320,16 +320,30 @@ static CURVE_DRAG_OPS: crate::framework::ActiveDragOps = crate::framework::Activ
     end: |cx, doc, _, ptr, _, _, _, cancel| cx.end_curve_drag(doc, ptr, cancel),
 };
 
-static CURVE_CAPABILITIES: crate::framework::CurveCapabilities =
-    crate::framework::CurveCapabilities {
-        target: |cx, id| {
-            cx.curve_target(id)
-                .map(|(entity, point)| (entity.stable_id(), point))
+static CURVE_A11Y_OPS: crate::framework::ValueControlA11yOps =
+    crate::framework::ValueControlA11yOps {
+        is_value_target: |_, _| false,
+        try_adjust: |cx, target, adj| {
+            let Some((entity, Some(index))) = cx.curve_target(target) else {
+                return Ok(false);
+            };
+            cx.adjust_curve_point(entity, index, adj)
         },
-        adjust_point: |cx, id, index, adj| {
-            cx.adjust_curve_point(Entity::from_stable_id(id), index, adj)
+        try_set_text: |cx, target, value| {
+            let Some((entity, Some(index))) = cx.curve_target(target) else {
+                return Ok(false);
+            };
+            // A point reads as a percentage; "35%" and "0.35" both set it to 0.35.
+            let text = value.trim();
+            let parsed = match text.strip_suffix('%') {
+                Some(percent) => percent.trim().parse::<f64>().map(|v| v / 100.0),
+                None => text.parse::<f64>(),
+            };
+            let Some(val) = parsed.ok().filter(|v| v.is_finite()) else {
+                return Ok(false);
+            };
+            cx.set_curve_point(entity, index, val)
         },
-        set_point: |cx, id, index, val| cx.set_curve_point(Entity::from_stable_id(id), index, val),
     };
 
 /// A press on the field or on a point starts the drag.
@@ -358,7 +372,7 @@ static CURVE_POINTER_OPS: crate::framework::PointerOps = crate::framework::Point
 impl ComponentView for CurveField {
     const BEHAVIOR: crate::TypeBehavior<Self> = crate::TypeBehavior {
         capabilities: Some(|caps| {
-            caps.curve_field = Some(&CURVE_CAPABILITIES);
+            caps.add_value_control_a11y(&CURVE_A11Y_OPS);
         }),
         // Across a curve the side arrows walk its points; the others step
         // the focused one as on a vertical slider.

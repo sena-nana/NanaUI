@@ -920,9 +920,7 @@ fn a_button_that_gains_or_loses_a_glyph_is_measured_again() {
         icon_size,
         icon_gap,
         ..
-    }) = cx
-        .world()
-        .widget_visual_as::<ButtonVisual>(button.stable_id())
+    }) = ButtonVisual::in_world(cx.world(), button.stable_id())
     else {
         panic!("button visual");
     };
@@ -6819,8 +6817,7 @@ fn baseline_row_aligns_markdown_on_its_first_line() {
         let world = context.world();
         let slot_box = world.layout_box(slot.stable_id()).unwrap();
         let text_box = world.layout_box(markdown.stable_id()).unwrap();
-        let blocks = world
-            .widget_visual_as::<crate::NativeMarkdownVisual>(markdown.stable_id())
+        let blocks = crate::NativeMarkdownVisual::in_world(world, markdown.stable_id())
             .unwrap()
             .blocks
             .clone();

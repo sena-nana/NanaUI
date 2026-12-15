@@ -63,7 +63,7 @@ impl AppContext {
     fn focused_completion_session(
         &self,
         document: DocumentId,
-    ) -> Option<(StableNodeId, crate::store::TextCompletionViewState)> {
+    ) -> Option<(StableNodeId, crate::code_editor::TextCompletionViewState)> {
         let focused = self.focused_text_editor(document)?;
         if !focused.multiline || !focused.accepts_input {
             return None;

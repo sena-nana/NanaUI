@@ -123,16 +123,20 @@ pub(crate) const SEARCH_DROPDOWN_MENU_POINTER: NodePointerHooks<SearchDropdown> 
 impl AppContext {
     pub(super) fn menu_wheel_glide_deadline(&self) -> Option<Duration> {
         self.component_lifecycle
-            .menu_wheel_glides
+            .table::<super::NodeSideMap<MenuWheelGlide>>()?
             .values()
             .map(|glide| glide.next)
             .min()
     }
 
     pub(super) fn advance_menu_wheel_glides(&mut self, now: Duration, frame: &mut AnimationFrame) {
-        let due: Vec<_> = self
+        let Some(glides) = self
             .component_lifecycle
-            .menu_wheel_glides
+            .table::<super::NodeSideMap<MenuWheelGlide>>()
+        else {
+            return;
+        };
+        let due: Vec<_> = glides
             .iter()
             .filter(|(_, glide)| glide.next <= now)
             .map(|(id, glide)| (*id, glide.sample))
@@ -142,7 +146,9 @@ impl AppContext {
                 Ok(true) => frame.component_updates.push(id),
                 Ok(false) => {}
                 Err(_) => {
-                    self.component_lifecycle.menu_wheel_glides.remove(&id);
+                    self.component_lifecycle
+                        .table_mut::<super::NodeSideMap<MenuWheelGlide>>()
+                        .remove(&id);
                 }
             }
         }
@@ -150,14 +156,22 @@ impl AppContext {
 
     /// Reduced motion turned on: every glide lands where it was going.
     pub(super) fn finish_menu_wheel_glides(&mut self) {
-        let glides: Vec<_> = self
+        let Some(glides) = self
             .component_lifecycle
-            .menu_wheel_glides
+            .table::<super::NodeSideMap<MenuWheelGlide>>()
+        else {
+            return;
+        };
+        let glides: Vec<_> = glides
             .iter()
             .map(|(id, glide)| (*id, glide.sample))
             .collect();
         for (id, sample) in glides {
-            if let Some(glide) = self.component_lifecycle.menu_wheel_glides.get_mut(&id) {
+            if let Some(glide) = self
+                .component_lifecycle
+                .table_mut::<super::NodeSideMap<MenuWheelGlide>>()
+                .get_mut(&id)
+            {
                 glide.started = Duration::ZERO;
             }
             let _ = sample(self, id, GLIDE_DURATION);
@@ -185,7 +199,7 @@ impl AppContext {
         }
         let mut mutations = MutationQueue::new();
         for (id, visual) in stale {
-            mutations.set_widget_visual(id, Some(visual));
+            mutations.set_widget_visual_handle(id, Some(visual));
         }
         self.commit_mutations(mutations)?;
         Ok(())
@@ -360,7 +374,9 @@ fn menu_wheel<C: MenuField>(
     let id = field.stable_id();
     // A touchpad's px are already smooth, and reduced motion jumps.
     if !wheel.lines || cx.reduced_motion() {
-        cx.component_lifecycle.menu_wheel_glides.remove(&id);
+        cx.component_lifecycle
+            .table_mut::<super::NodeSideMap<MenuWheelGlide>>()
+            .remove(&id);
         let offset = (menu.scroll - wheel.delta_y).clamp(0.0, menu.max_scroll);
         update_scroll(cx, field, |scroll| scroll.offset = Some(offset))?;
         return Ok(true);
@@ -375,8 +391,8 @@ fn menu_wheel<C: MenuField>(
     let current = menu.scroll;
     let previous = cx
         .component_lifecycle
-        .menu_wheel_glides
-        .get(&id)
+        .table::<super::NodeSideMap<MenuWheelGlide>>()
+        .and_then(|glides| glides.get(&id))
         .map_or(current, |glide| glide.to);
     // Notches add up on where the rows are going; one against the glide
     // turns back from where they are.
@@ -391,17 +407,19 @@ fn menu_wheel<C: MenuField>(
     if to == previous {
         return Ok(true);
     }
-    cx.component_lifecycle.menu_wheel_glides.insert(
-        id,
-        MenuWheelGlide {
-            from: current,
-            to,
-            last: current,
-            started: now,
-            next: now.saturating_add(GLIDE_INTERVAL),
-            sample: sample_glide::<C>,
-        },
-    );
+    cx.component_lifecycle
+        .table_mut::<super::NodeSideMap<MenuWheelGlide>>()
+        .insert(
+            id,
+            MenuWheelGlide {
+                from: current,
+                to,
+                last: current,
+                started: now,
+                next: now.saturating_add(GLIDE_INTERVAL),
+                sample: sample_glide::<C>,
+            },
+        );
     // Rows nothing had scrolled sit around the highlight; the glide starts
     // from where they are drawn.
     update_scroll(cx, field, |scroll| scroll.offset = Some(current))?;
@@ -416,7 +434,12 @@ fn sample_glide<C: MenuField>(
     id: StableNodeId,
     now: Duration,
 ) -> HandledResult {
-    let Some(mut glide) = cx.component_lifecycle.menu_wheel_glides.get(&id).copied() else {
+    let Some(mut glide) = cx
+        .component_lifecycle
+        .table::<super::NodeSideMap<MenuWheelGlide>>()
+        .and_then(|glides| glides.get(&id))
+        .copied()
+    else {
         return Ok(false);
     };
     let field = Entity::<C>::from_stable_id(id);
@@ -430,11 +453,15 @@ fn sample_glide<C: MenuField>(
         None
     };
     let (Some(menu), Some(scroll)) = (menu, scroll) else {
-        cx.component_lifecycle.menu_wheel_glides.remove(&id);
+        cx.component_lifecycle
+            .table_mut::<super::NodeSideMap<MenuWheelGlide>>()
+            .remove(&id);
         return Ok(false);
     };
     if scroll.offset != Some(glide.last) || scroll.drag.is_some() {
-        cx.component_lifecycle.menu_wheel_glides.remove(&id);
+        cx.component_lifecycle
+            .table_mut::<super::NodeSideMap<MenuWheelGlide>>()
+            .remove(&id);
         return Ok(false);
     }
     // Rows that changed under the glide end it at what they can scroll now.
@@ -457,13 +484,17 @@ fn sample_glide<C: MenuField>(
         glide.from + (glide.to - glide.from) * progress
     };
     if finished {
-        cx.component_lifecycle.menu_wheel_glides.remove(&id);
+        cx.component_lifecycle
+            .table_mut::<super::NodeSideMap<MenuWheelGlide>>()
+            .remove(&id);
     } else {
         glide.last = offset;
         glide.next = now
             .saturating_add(GLIDE_INTERVAL)
             .min(glide.started.saturating_add(GLIDE_DURATION));
-        cx.component_lifecycle.menu_wheel_glides.insert(id, glide);
+        cx.component_lifecycle
+            .table_mut::<super::NodeSideMap<MenuWheelGlide>>()
+            .insert(id, glide);
     }
     update_scroll(cx, field, |scroll| scroll.offset = Some(offset))
 }

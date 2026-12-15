@@ -68,7 +68,8 @@ impl ComponentView for List {
 
     const BEHAVIOR: crate::TypeBehavior<Self> = crate::TypeBehavior {
         capabilities: Some(|caps| {
-            caps.list = Some(&crate::list_selection::LIST_CAPABILITIES);
+            caps.add_collection_nav(&crate::list_selection::LIST_COLLECTION_NAV);
+            caps.add_press_listener(crate::AppContext::list_pointer_press);
         }),
         ..crate::TypeBehavior::NONE
     };
@@ -670,6 +671,14 @@ impl Stack {
 
 impl ComponentView for Stack {
     const TYPE_ID: Option<&'static str> = Some(crate::component_descriptors::STACK.type_id);
+
+    const BEHAVIOR: crate::TypeBehavior<Self> = crate::TypeBehavior {
+        inline_elision: Some(crate::framework::InlineElisionOps {
+            flags: Self::elided_flags,
+            reconstruct: Self::from_elided,
+        }),
+        ..crate::TypeBehavior::NONE
+    };
 
     fn share_layouts(
         &mut self,

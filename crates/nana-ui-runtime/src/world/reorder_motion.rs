@@ -65,11 +65,32 @@ pub(crate) fn reorder_list_paints_same(
     }
 }
 
+#[derive(Default)]
+struct ReorderPreviewMap(HashMap<StableNodeId, StableNodeId, BuildIdHasher>);
+
+impl super::subsystems::MotionAttachment for ReorderPreviewMap {
+    fn forget_node(&mut self, id: StableNodeId) {
+        self.0.retain(|row, list| *row != id && *list != id);
+    }
+
+    fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
+}
+
 impl UiWorld {
     /// The `z-index` a carried row of a previewed drag stacks at.
     pub(super) fn reorder_preview_z_index(&self, id: StableNodeId) -> Option<i32> {
-        self.motion
-            .reorder_previews
+        self.motion_attachment::<ReorderPreviewMap>()?
+            .0
             .contains_key(&id)
             .then_some(REORDER_PREVIEW_Z_INDEX)
     }
@@ -211,20 +232,23 @@ impl UiWorld {
         is_carried: impl Fn(usize) -> bool,
     ) {
         let mut changed = Vec::new();
-        self.motion.reorder_previews.retain(|row, owner| {
-            let keep = *owner != list
-                || rows
-                    .iter()
-                    .position(|candidate| candidate == row)
-                    .is_some_and(&is_carried);
-            if !keep {
-                changed.push(*row);
-            }
-            keep
-        });
-        for (index, &row) in rows.iter().enumerate() {
-            if is_carried(index) && self.motion.reorder_previews.insert(row, list).is_none() {
-                changed.push(row);
+        {
+            let previews = self.motion_attachment_mut::<ReorderPreviewMap>();
+            previews.0.retain(|row, owner| {
+                let keep = *owner != list
+                    || rows
+                        .iter()
+                        .position(|candidate| candidate == row)
+                        .is_some_and(&is_carried);
+                if !keep {
+                    changed.push(*row);
+                }
+                keep
+            });
+            for (index, &row) in rows.iter().enumerate() {
+                if is_carried(index) && previews.0.insert(row, list).is_none() {
+                    changed.push(row);
+                }
             }
         }
         for row in changed {
@@ -258,16 +282,6 @@ impl UiWorld {
     fn cancel_component_track(&mut self, target: StableNodeId, kind: u64) {
         if let Some(id) = crate::component_animation_id(kind, target) {
             self.cancel_animation(id);
-        }
-    }
-
-    /// A removed node no longer stacks as a preview, and a removed list's
-    /// rows no longer do either.
-    pub(super) fn forget_reorder_preview(&mut self, id: StableNodeId) {
-        if !self.motion.reorder_previews.is_empty() {
-            self.motion
-                .reorder_previews
-                .retain(|row, list| *row != id && *list != id);
         }
     }
 }

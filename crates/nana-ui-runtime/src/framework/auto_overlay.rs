@@ -56,12 +56,18 @@ impl AppContext {
     /// moved since the bar last showed it; answers the bars refreshed. A bar
     /// that went away stops being followed.
     pub(crate) fn sync_media_bound_bars(&mut self) -> Vec<StableNodeId> {
-        if self.component_lifecycle.media_bound_bars.is_empty() {
+        let Some(bars) = self
+            .component_lifecycle
+            .table::<super::NodeSideBTree<super::MediaBoundBar>>()
+        else {
+            return Vec::new();
+        };
+        if bars.is_empty() {
             return Vec::new();
         }
         let mut moved = Vec::new();
         let mut gone = Vec::new();
-        for (&bar, &shown) in &self.component_lifecycle.media_bound_bars {
+        for (&bar, &super::MediaBoundBar(shown)) in bars.iter() {
             let Some(entity) = self.view_entity::<MediaTransportBar>(bar) else {
                 gone.push(bar);
                 continue;
@@ -78,8 +84,13 @@ impl AppContext {
                 moved.push(entity);
             }
         }
-        for bar in gone {
-            self.component_lifecycle.media_bound_bars.remove(&bar);
+        if !gone.is_empty() {
+            let bars = self
+                .component_lifecycle
+                .table_mut::<super::NodeSideBTree<super::MediaBoundBar>>();
+            for bar in gone {
+                bars.remove(&bar);
+            }
         }
         moved
             .into_iter()
@@ -95,10 +106,12 @@ impl AppContext {
         bar: Entity<MediaTransportBar>,
         shown: Option<Option<f64>>,
     ) {
-        let bars = &mut self.component_lifecycle.media_bound_bars;
+        let bars = self
+            .component_lifecycle
+            .table_mut::<super::NodeSideBTree<super::MediaBoundBar>>();
         match shown {
             Some(shown) => {
-                bars.insert(bar.stable_id(), shown);
+                bars.insert(bar.stable_id(), super::MediaBoundBar(shown));
             }
             None => {
                 bars.remove(&bar.stable_id());
@@ -115,7 +128,9 @@ impl AppContext {
         bar: Entity<MediaTransportBar>,
         snapshot: &MediaTransportBar,
     ) -> Result<(), FrameworkError> {
-        let overlays = &mut self.component_lifecycle.auto_overlays;
+        let overlays = self
+            .component_lifecycle
+            .table_mut::<super::NodeSideBTree<AutoOverlay>>();
         if !snapshot.auto_hide {
             overlays.remove(&bar.stable_id());
             return Ok(());
@@ -125,21 +140,27 @@ impl AppContext {
         if ran == Some(active) && !snapshot.menu_toggled {
             return Ok(());
         }
-        if let Some(drive) = self.capabilities.auto_overlay_drive {
-            drive(self, bar.stable_id(), None).map(drop)
+        if let Some(driver) = self
+            .capabilities
+            .get::<super::hooks::AutoOverlayDriver>()
+            .copied()
+        {
+            (driver.0)(self, bar.stable_id(), None).map(drop)
         } else {
             Ok(())
         }
     }
 
     pub(crate) fn has_auto_overlays(&self) -> bool {
-        !self.component_lifecycle.auto_overlays.is_empty()
+        self.component_lifecycle
+            .table::<super::NodeSideBTree<AutoOverlay>>()
+            .is_some_and(|overlays| !overlays.is_empty())
     }
 
     /// The earliest moment a driven bar's policy wants to run again.
     pub(super) fn auto_overlay_deadline(&self) -> Option<Duration> {
         self.component_lifecycle
-            .auto_overlays
+            .table::<super::NodeSideBTree<AutoOverlay>>()?
             .keys()
             .filter(|bar| self.world.is_mounted(**bar))
             .filter_map(|bar| {
@@ -154,9 +175,15 @@ impl AppContext {
     /// The driven bars mounted in `document` (any document when `None`).
     /// A bar that went away stops being driven.
     fn driven_bars(&mut self, document: Option<DocumentId>) -> Vec<Entity<MediaTransportBar>> {
+        let Some(overlays) = self
+            .component_lifecycle
+            .table::<super::NodeSideBTree<AutoOverlay>>()
+        else {
+            return Vec::new();
+        };
         let mut bars = Vec::new();
         let mut gone = Vec::new();
-        for &bar in self.component_lifecycle.auto_overlays.keys() {
+        for &bar in overlays.keys() {
             let Some(entity) = self.view_entity::<MediaTransportBar>(bar) else {
                 gone.push(bar);
                 continue;
@@ -167,8 +194,13 @@ impl AppContext {
                 bars.push(entity);
             }
         }
-        for bar in gone {
-            self.component_lifecycle.auto_overlays.remove(&bar);
+        if !gone.is_empty() {
+            let overlays = self
+                .component_lifecycle
+                .table_mut::<super::NodeSideBTree<AutoOverlay>>();
+            for bar in gone {
+                overlays.remove(&bar);
+            }
         }
         bars
     }
@@ -199,15 +231,19 @@ impl AppContext {
                 if reveal == Some(true)
                     && let Some(driven) = self
                         .component_lifecycle
-                        .auto_overlays
+                        .table_mut::<super::NodeSideBTree<AutoOverlay>>()
                         .get_mut(&bar.stable_id())
                 {
                     driven.activity = Some(now);
                 }
                 continue;
             }
-            if let Some(drive) = self.capabilities.auto_overlay_drive {
-                let _ = drive(self, bar.stable_id(), reveal);
+            if let Some(driver) = self
+                .capabilities
+                .get::<super::hooks::AutoOverlayDriver>()
+                .copied()
+            {
+                let _ = (driver.0)(self, bar.stable_id(), reveal);
             }
         }
     }
@@ -226,8 +262,9 @@ impl AppContext {
             if due
                 && self
                     .capabilities
-                    .auto_overlay_drive
-                    .is_some_and(|drive| drive(self, bar.stable_id(), None).unwrap_or(false))
+                    .get::<super::hooks::AutoOverlayDriver>()
+                    .copied()
+                    .is_some_and(|driver| (driver.0)(self, bar.stable_id(), None).unwrap_or(false))
             {
                 flipped.push(bar.stable_id());
             }
@@ -249,7 +286,7 @@ impl AppContext {
         })?;
         let noted = self
             .component_lifecycle
-            .auto_overlays
+            .table_mut::<super::NodeSideBTree<AutoOverlay>>()
             .get_mut(&bar.stable_id())
             .and_then(|driven| {
                 driven.active = Some(active);

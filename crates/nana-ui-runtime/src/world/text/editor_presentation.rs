@@ -173,10 +173,10 @@ impl TextDisplaySpan {
 /// 世界校验后的 inlay 集合：锚点必须是 `value` 的 char boundary 且不
 /// 越界、文本非空且不含 `'\n'`（行数换算按 `\n` 计数，换行会破坏行高
 /// 与行号）；按 `(offset, label)` 排序去重。非法条目钳除（照抄
-/// [`crate::UiMutation::SetTextInputFoldCollapsed`] 的规范化风格，不做
+/// [`crate::MutationQueue::set_text_input_fold_collapsed`] 的规范化风格，不做
 /// 整体拒绝）——inlay 是宿主随语义快照防抖重喂的视图装饰，钳除让
 /// 部分陈旧的喂入不至于拖垮整批。
-pub(in crate::world) fn normalize_text_inlays(
+pub(crate) fn normalize_text_inlays(
     value: &str,
     inlays: &[crate::TextInlay],
 ) -> Vec<crate::TextInlay> {
@@ -2133,7 +2133,7 @@ pub(in crate::world) fn anchored_overlay_panel(
 /// [`crate::components::TEXT_COMPLETION_VISIBLE_ROWS`] 行（带文档行的
 /// 候选占两行高）。
 pub(in crate::world) fn completion_popup_geometry(
-    state: &crate::store::TextCompletionViewState,
+    state: &crate::code_editor::TextCompletionViewState,
     metrics: &crate::components::TextCompletionPopupMetrics,
     anchor: OverlayAnchor,
     viewport: LayoutBox,
@@ -2277,7 +2277,7 @@ pub(in crate::world) fn completion_popup_geometry(
 /// 视口与上限的较小值；正文超出 [`crate::components::TEXT_HOVER_MAX_BODY_ROWS`] 行
 /// 时滚轮滚动（切片由框架命令写回的滚动位置决定）。
 pub(in crate::world) fn hover_popup_geometry(
-    state: &crate::store::TextHoverViewState,
+    state: &crate::code_editor::TextHoverViewState,
     anchor: OverlayAnchor,
     viewport: LayoutBox,
     font_size: f32,
@@ -2826,7 +2826,7 @@ impl UiWorld {
 impl UiWorld {
     /// Publishes the shaped title/message block and reports whether anything
     /// changed, so a pass that only re-confirms the current block stays idle.
-    pub(in crate::world) fn apply_empty_state_text_presentation(
+    pub(crate) fn apply_empty_state_text_presentation(
         &mut self,
         id: StableNodeId,
         presentation: EmptyStateTextPresentation,
@@ -3021,7 +3021,7 @@ impl UiWorld {
             if next != entry.collapsed {
                 self.nodes.set_text_fold_view(
                     id,
-                    Some(crate::store::TextFoldViewState {
+                    Some(crate::code_editor::TextFoldViewState {
                         offered: entry.offered,
                         collapsed: next,
                     }),
@@ -3048,9 +3048,8 @@ impl UiWorld {
     /// the node holds now.
     pub(crate) fn reconcile_text_folds_from_visual(&mut self, id: StableNodeId) {
         let offered = self
-            .widget_visual_as::<crate::TextInputVisual>(id)
-            .filter(|visual| !visual.folds.is_empty())
-            .map(|visual| Arc::clone(&visual.folds));
+            .widget_visual_ref(id)
+            .and_then(|visual| visual.offered_code_folds());
         self.reconcile_text_fold_offered(id, offered);
     }
 
@@ -3079,7 +3078,7 @@ impl UiWorld {
         };
         self.nodes.set_text_fold_view(
             id,
-            Some(crate::store::TextFoldViewState {
+            Some(crate::code_editor::TextFoldViewState {
                 offered,
                 collapsed: next,
             }),
@@ -3249,7 +3248,7 @@ impl UiWorld {
     pub(crate) fn text_hover_view(
         &self,
         id: StableNodeId,
-    ) -> Option<crate::store::TextHoverViewState> {
+    ) -> Option<crate::code_editor::TextHoverViewState> {
         self.nodes.text_hover_view(id).cloned()
     }
 }
@@ -3271,7 +3270,7 @@ impl UiWorld {
     pub(crate) fn text_completion_view(
         &self,
         id: StableNodeId,
-    ) -> Option<crate::store::TextCompletionViewState> {
+    ) -> Option<crate::code_editor::TextCompletionViewState> {
         self.nodes.text_completion_view(id).cloned()
     }
 }
@@ -3291,7 +3290,7 @@ impl UiWorld {
     pub(crate) fn text_fold_view_state(
         &self,
         id: StableNodeId,
-    ) -> Option<crate::store::TextFoldViewState> {
+    ) -> Option<crate::code_editor::TextFoldViewState> {
         self.nodes.text_fold_view(id).cloned()
     }
 }

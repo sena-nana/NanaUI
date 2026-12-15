@@ -1010,11 +1010,71 @@ impl Geometry {
     }
 }
 
-static RICH_EDITOR_CAPABILITIES: crate::framework::RichEditorCapabilities =
-    crate::framework::RichEditorCapabilities {
-        pointer: AppContext::rich_editor_pointer,
-        key: AppContext::rich_editor_key,
-        composition: AppContext::rich_editor_composition,
+static RICH_EDITOR_PRE_CAPTURE: crate::framework::PreCapturePointerHook =
+    crate::framework::PreCapturePointerHook {
+        rank: 1,
+        skip_activation_click: true,
+        handle: AppContext::rich_editor_pointer,
+    };
+
+static RICH_EDITOR_INPUT_SURFACE: crate::framework::CustomInputSurfaceOps =
+    crate::framework::CustomInputSurfaceOps {
+        rank: 2,
+        text_input_key: Some(|cx, document| {
+            cx.rich_editor_accepts_input(document)
+                .then(|| crate::framework::CustomTextInputKey {
+                    kind_tag: 2,
+                    blinks_caret: true,
+                    node: cx.world().focused(document),
+                    bounds: cx.rich_editor_caret_bounds(document),
+                    revision: cx.rich_editor_caret_revision(document),
+                })
+        }),
+        text_input_context: Some(|cx, document| {
+            if !cx.rich_editor_accepts_input(document) {
+                return None;
+            }
+            Some(nana_ui_input::TextInputContext {
+                owner: cx.world().focused(document).map_or(0, StableNodeId::get),
+                purpose: nana_ui_input::TextInputPurpose::Normal,
+                cursor_area: cx
+                    .rich_editor_caret_bounds(document)
+                    .map(crate::framework::logical_rect),
+                surrounding: cx.focused_rich_editor(document).and_then(|entity| {
+                    cx.read(entity, |view: &RichTextEditor| {
+                        let (anchor, focus) = view.selection();
+                        crate::framework::surrounding_window(view.value.text(), focus, anchor)
+                    })
+                    .ok()
+                    .flatten()
+                }),
+            })
+        }),
+        pointer_move: None,
+        pre_press_text: None,
+        pre_press_canonical_key: None,
+        press_keystroke: Some(|cx, document, key, text, modifiers, services| {
+            Ok(cx
+                .rich_editor_key(document, key, text, modifiers, services)?
+                .filter(|handled| *handled)
+                .map(|_| nana_ui_input::InputDisposition {
+                    handled: true,
+                    prevent_default: true,
+                    claimed: false,
+                }))
+        }),
+        edit_action: Some(|cx, document, key, modifiers, services| {
+            cx.rich_editor_key(document, key, None, modifiers, services)
+        }),
+        composition: Some(|cx, document, composition| {
+            Ok(cx
+                .rich_editor_composition(document, composition)?
+                .map(|handled| nana_ui_input::InputDisposition {
+                    handled,
+                    prevent_default: true,
+                    claimed: false,
+                }))
+        }),
     };
 
 static RICH_EDITOR_POINTER_OPS: crate::framework::PointerOps = crate::framework::PointerOps {
@@ -1033,7 +1093,8 @@ impl ComponentView for RichTextEditor {
 
     const BEHAVIOR: crate::TypeBehavior<Self> = crate::TypeBehavior {
         capabilities: Some(|caps| {
-            caps.rich_editor = Some(&RICH_EDITOR_CAPABILITIES);
+            caps.add_pre_capture_pointer(&RICH_EDITOR_PRE_CAPTURE);
+            caps.add_input_surface(&RICH_EDITOR_INPUT_SURFACE);
             caps.add_frame_ticker(|cx, now| cx.advance_rich_drag(now).into_iter().collect());
         }),
         pointer_ops: Some(&RICH_EDITOR_POINTER_OPS),

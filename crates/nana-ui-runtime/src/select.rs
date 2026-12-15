@@ -6,9 +6,9 @@ use crate::view_components::project_common;
 use crate::{
     AccessibilityRole, AccessibilityState, AppContext, ComponentElevation, ComponentImage,
     ComponentTextRegion, ComputedStyle, Entity, InteractionState, InteractionStyle, LayoutBox,
-    ListboxState, MutationQueue, NodeKind, NodeStyle, SelectMenuGeometry, SelectMenuScroll,
-    SelectOptionData, SemanticPaint, StableNodeId, TextContent, TextHorizontalAlignment,
-    TextVerticalAlignment, TextureSlotName, UiWorld,
+    ListboxState, MutationQueue, NodeKind, NodeStyle, SelectMenuGeometry, SelectMenuRoom,
+    SelectMenuScroll, SelectOptionData, SemanticPaint, StableNodeId, TextContent,
+    TextHorizontalAlignment, TextVerticalAlignment, TextureSlotName, UiWorld, WidgetPaintOutput,
 };
 
 /// Width of the drop-down arrow at the end of the field.
@@ -587,6 +587,87 @@ pub struct SelectGeometry {
     pub menu: Option<SelectMenuGeometry>,
 }
 
+#[allow(clippy::too_many_arguments)]
+fn select_trigger_parts_in(
+    bounds: LayoutBox,
+    size: ControlSize,
+    label: &str,
+    hint: Option<&str>,
+    image: bool,
+    placeholder: bool,
+    measure: impl Fn(&str, f32) -> f32,
+    natural_label: Option<f32>,
+    reverse: bool,
+    typography: nana_ui_core::TypographyTokens,
+) -> crate::layout_engine::parts::ContentParts {
+    use crate::LayoutPartKind;
+    use crate::layout_engine::Size;
+    use crate::layout_engine::parts::{FlexPart, content_parts, flex_parts};
+    use nana_ui_core::{AlignSpec, FlexDirection, JustifySpec};
+    let handle_width = typography.line.min(bounds.width);
+    let image_part = (image && !placeholder).then(|| {
+        let extent = image_size(size)
+            .min(bounds.height)
+            .min((bounds.width - handle_width).max(0.0));
+        let mut part = FlexPart::new(LayoutPartKind::LeadingContent, Size::new(extent, extent));
+        part.gap_after = IMAGE_GAP;
+        part
+    });
+    let image_lane = image_part.map_or(0.0, |part| part.preferred.width + part.gap_after);
+    let label_area = (bounds.width - handle_width - image_lane).max(0.0);
+    let label_natural =
+        natural_label.unwrap_or_else(|| measure(label, size.text_size_in(typography)));
+    let hint_size = size.caption_size_in(typography);
+    let hint_natural = hint
+        .filter(|hint| !placeholder && !hint.is_empty())
+        .map(|hint| measure(hint, hint_size));
+    let hint_fits = hint_natural.is_some_and(|hint| {
+        let room = (label_area - label_natural.min(label_area) - HINT_GAP).max(0.0);
+        room >= hint.min(nana_ui_core::space::XXXL)
+    });
+    let label_width = if hint_fits {
+        label_natural.min(label_area)
+    } else {
+        label_area
+    };
+    let mut label_part = FlexPart::new(
+        LayoutPartKind::TextContent,
+        Size::new(label_width, bounds.height),
+    );
+    label_part.align = AlignSpec::Stretch;
+    label_part.grow = if !hint_fits { 1.0 } else { 0.0 };
+    label_part.gap_after = if hint_fits { HINT_GAP } else { 0.0 };
+    let hint_part = hint_fits.then(|| {
+        let mut part = FlexPart::new(
+            LayoutPartKind::Hint,
+            Size::new(hint_natural.unwrap_or(0.0), bounds.height),
+        );
+        part.align = AlignSpec::Stretch;
+        part.shrink = 1.0;
+        part
+    });
+    let mut spacer = FlexPart::new(LayoutPartKind::ComponentContent, Size::default());
+    spacer.grow = if hint_fits { 1.0 } else { 0.0 };
+    let handle = FlexPart::new(
+        LayoutPartKind::TrailingContent,
+        Size::new(handle_width, bounds.height),
+    );
+    let solved = flex_parts(
+        bounds,
+        FlexDirection::Row,
+        JustifySpec::Start,
+        reverse,
+        [
+            image_part,
+            Some(label_part),
+            hint_part,
+            Some(spacer),
+            Some(handle),
+        ],
+    );
+    content_parts([solved[1], solved[2], solved[4], solved[0]])
+}
+
 impl SelectVisual {
     pub(crate) fn content_parts_for(
         &self,
@@ -607,7 +688,7 @@ impl SelectVisual {
                 })
                 .fold(0.0, f32::max)
         });
-        crate::layout_engine::parts::select_trigger_parts_in(
+        select_trigger_parts_in(
             content,
             self.size,
             &self.label,
@@ -756,6 +837,247 @@ impl crate::WidgetVisual for SelectVisual {
         crate::VisualRole::VIRTUAL_NODES
             .union(crate::VisualRole::MENU_ROOM)
             .when(self.opened)
+    }
+
+    fn adjust_accessibility_node(&self, node: &mut crate::AccessibilityNode) {
+        if node.role == crate::AccessibilityRole::ComboBox {
+            node.expanded = Some(self.opened);
+            node.selected = None;
+        }
+    }
+
+    fn project_virtual_accessibility(
+        &self,
+        world: &UiWorld,
+        field: &mut crate::AccessibilityNode,
+        pages: &mut Vec<LayoutBox>,
+        to_viewport: &mut dyn FnMut(LayoutBox) -> Option<LayoutBox>,
+    ) -> Vec<crate::AccessibilityNode> {
+        if field.role != crate::AccessibilityRole::ComboBox || !self.opened {
+            return Vec::new();
+        }
+        let (
+            Some(SelectGeometry {
+                menu: Some(menu), ..
+            }),
+            Some(listbox),
+        ) = (
+            world.select_geometry(field.id),
+            crate::virtual_listbox_id(field.id),
+        )
+        else {
+            return Vec::new();
+        };
+        let room = match world.select_menu_room(field.id) {
+            Some(room) => Some(LayoutBox {
+                x: room.left,
+                y: room.top,
+                width: room.right - room.left,
+                height: room.bottom - room.top,
+            }),
+            None if world.document_viewport_of(field.id).is_some() => return Vec::new(),
+            None => None,
+        };
+        let seen = |bounds: LayoutBox| match room {
+            Some(room) => crate::world::intersect_layout_boxes(bounds, room),
+            None => Some(bounds),
+        };
+        let Some((surface_page, surface)) =
+            seen(menu.surface).and_then(|local| Some((local, to_viewport(local)?)))
+        else {
+            return Vec::new();
+        };
+        let set_size = u32::try_from(self.options.len()).ok();
+        let slots = crate::menu_row_slots(&self.options);
+        let mut rows = Vec::with_capacity(self.options.len());
+        let mut row_pages = Vec::with_capacity(self.options.len());
+        for (index, (option, row)) in self.options.iter().zip(&menu.options).enumerate() {
+            let Some((page, bounds)) =
+                crate::world::intersect_layout_boxes(row.bounds, menu.viewport)
+                    .and_then(seen)
+                    .and_then(|local| Some((local, to_viewport(local)?)))
+            else {
+                continue;
+            };
+            let Some(id) = crate::virtual_menu_item_id(field.id, slots[index]) else {
+                continue;
+            };
+            if self.highlighted == Some(index) {
+                field.active_descendant = Some(id);
+            }
+            row_pages.push(page);
+            rows.push(crate::AccessibilityNode {
+                id,
+                parent: Some(listbox),
+                children: Vec::new(),
+                role: crate::AccessibilityRole::ListBoxOption,
+                label: Some(
+                    option
+                        .accessible_name
+                        .clone()
+                        .filter(|name| !name.is_empty())
+                        .unwrap_or_else(|| Arc::clone(&option.label)),
+                ),
+                value: None,
+                description: option.hint.clone().filter(|hint| !hint.is_empty()),
+                role_description: None,
+                disabled: option.disabled,
+                display_only: false,
+                inert: field.inert,
+                checked: None,
+                mixed: false,
+                orientation: None,
+                selected: Some(option.mark.checked().unwrap_or(false)),
+                level: None,
+                expanded: None,
+                active_descendant: None,
+                position_in_set: u32::try_from(index + 1).ok(),
+                set_size,
+                multiselectable: false,
+                has_popup: false,
+                multiline: false,
+                editable: false,
+                selection: None,
+                modal: false,
+                busy: false,
+                invalid: false,
+                live: None,
+                numeric_minimum: None,
+                numeric_maximum: None,
+                numeric_step: None,
+                numeric_value: None,
+                scroll_x: None,
+                scroll_y: None,
+                focused: false,
+                bounds,
+                transform: None,
+                scroll: [0.0, 0.0],
+                clip: field.clip,
+                writing: field.writing,
+            });
+        }
+        field.children.push(listbox);
+        pages.push(surface_page);
+        pages.extend(row_pages);
+        let mut nodes = Vec::with_capacity(rows.len() + 1);
+        nodes.push(crate::AccessibilityNode {
+            id: listbox,
+            parent: Some(field.id),
+            children: rows.iter().map(|row| row.id).collect(),
+            role: crate::AccessibilityRole::ListBox,
+            label: field.label.clone(),
+            value: None,
+            description: None,
+            role_description: None,
+            disabled: false,
+            display_only: false,
+            inert: field.inert,
+            checked: None,
+            mixed: false,
+            orientation: None,
+            selected: None,
+            level: None,
+            expanded: None,
+            active_descendant: None,
+            position_in_set: None,
+            set_size,
+            multiselectable: self.checkable,
+            has_popup: false,
+            multiline: false,
+            editable: false,
+            selection: None,
+            modal: false,
+            busy: false,
+            invalid: false,
+            live: None,
+            numeric_minimum: None,
+            numeric_maximum: None,
+            numeric_step: None,
+            numeric_value: None,
+            scroll_x: None,
+            scroll_y: None,
+            focused: false,
+            bounds: surface,
+            transform: None,
+            scroll: [0.0, 0.0],
+            clip: field.clip,
+            writing: field.writing,
+        });
+        nodes.extend(rows);
+        nodes
+    }
+
+    fn virtual_menu_row_index(&self, slot: u16) -> Option<usize> {
+        self.opened
+            .then(|| crate::menu_row_index(&self.options, slot))
+            .flatten()
+    }
+
+    fn fitted_options_width(
+        &self,
+        _id: StableNodeId,
+        style: &ComputedStyle,
+        constraints: crate::TextShapeConstraints,
+        shape: &mut dyn FnMut(
+            &crate::TextContent,
+            &ComputedStyle,
+            crate::TextShapeConstraints,
+        ) -> crate::TextMetrics,
+    ) -> Option<f32> {
+        if !self.fit_options {
+            return None;
+        }
+        let line = crate::TextShapeConstraints {
+            max_width: None,
+            wrap: false,
+            ellipsis: false,
+            max_lines: None,
+            ..constraints
+        };
+        self.options
+            .iter()
+            .map(|option| {
+                let label = crate::TextContent::new(Arc::clone(&option.label));
+                let width = shape(&label, style, line).width;
+                match option.hint.as_ref().filter(|hint| !hint.is_empty()) {
+                    Some(hint) => {
+                        let hint = crate::TextContent::new(Arc::clone(hint));
+                        width + HINT_GAP + shape(&hint, style, line).width
+                    }
+                    None => width,
+                }
+            })
+            .reduce(f32::max)
+    }
+
+    fn keeps_floating_overlay(
+        &self,
+        id: StableNodeId,
+        world: &UiWorld,
+        paint: &WidgetPaintOutput,
+    ) -> bool {
+        let Some(surface) = paint.attached_popup_surface() else {
+            return false;
+        };
+        world
+            .local_select_menu_surface(id)
+            .is_some_and(|current| crate::world::same_box(current, surface))
+    }
+
+    fn stale_menu_room(
+        &self,
+        id: StableNodeId,
+        world: &UiWorld,
+    ) -> Option<crate::WidgetVisualHandle> {
+        if !self.opened {
+            return None;
+        }
+        let room = world.select_menu_room(id);
+        (self.menu_room != room).then(|| {
+            let mut updated = self.clone();
+            updated.menu_room = room;
+            crate::WidgetVisualHandle::new(updated)
+        })
     }
 
     fn caps_control_text(&self) -> bool {
@@ -1430,7 +1752,7 @@ fn menu_option_hint(
 ) -> Option<ComponentTextRegion> {
     let hint = option.hint.as_ref().filter(|hint| !hint.is_empty())?;
     let hint_size = size.caption_size_in(typography);
-    let (new_label, hint_bounds) = crate::layout_engine::parts::menu_option_text_boxes(
+    let (new_label, hint_bounds) = crate::menus::menu_option_text_boxes(
         *label_box,
         &option.label,
         Some(hint),
@@ -1798,6 +2120,99 @@ static SELECT_KEY_HOOKS: crate::framework::ChoiceKeyHooks = crate::framework::Ch
     commit: crate::AppContext::commit_focused_select,
     commit_on_space: true,
 };
+
+impl UiWorld {
+    pub(crate) fn select_menu_paint_room(
+        &self,
+        id: StableNodeId,
+        opened: bool,
+        menu_room: Option<SelectMenuRoom>,
+    ) -> (Option<SelectMenuRoom>, Option<crate::LayoutViewport>) {
+        if self.geometry_frame_id() == Some(id) {
+            (self.local_select_menu_room(id, opened, menu_room), None)
+        } else {
+            (
+                menu_room,
+                opened.then(|| self.document_viewport_of(id)).flatten(),
+            )
+        }
+    }
+
+    pub(crate) fn select_fitted_options_width(
+        &self,
+        id: StableNodeId,
+        fit_options: bool,
+    ) -> Option<f32> {
+        fit_options
+            .then(|| {
+                self.text_natural_width(id)
+                    .or_else(|| self.text_metrics(id).map(|metrics| metrics.width))
+            })
+            .flatten()
+    }
+
+    /// Where `id`'s open menu surface stands in the field's own coordinates
+    /// now, as `local_widget_paint` would place it: the one part of an open
+    /// field's record that depends on where the field stands.
+    pub(crate) fn local_select_menu_surface(&self, id: StableNodeId) -> Option<LayoutBox> {
+        let Some(SelectVisual {
+            opened: true,
+            size,
+            options,
+            menu_room,
+            checkable,
+            fit_options,
+            ..
+        }) = self.widget_visual_as::<SelectVisual>(id)
+        else {
+            return None;
+        };
+        let (bounds, room, fitted) = self.with_geometry_frame(Some(id), false, || {
+            (
+                self.component_layout_box(id),
+                self.local_select_menu_room(id, true, *menu_room),
+                self.select_fitted_options_width(id, *fit_options),
+            )
+        });
+        let node_theme = self.node_theme(id);
+        let style_model = self.node_style_model(id);
+        Some(select_menu_surface(
+            bounds?,
+            *size,
+            options,
+            style_model,
+            node_theme,
+            room,
+            *checkable,
+            fitted,
+        ))
+    }
+
+    /// Page-space geometry of a [`SelectVisual`] node, matching extraction.
+    pub fn select_geometry(&self, id: StableNodeId) -> Option<SelectGeometry> {
+        self.query_visual_geometry::<SelectVisual, _>(id, true, None, false, |visual, style| {
+            let style = style?;
+            let bounds = self.component_layout_box(id)?;
+            let style_model = self.node_style_model(id);
+            let node_theme = self.node_theme(id);
+            let parts = self.component_content_parts(id);
+            let (menu_room, viewport) =
+                self.select_menu_paint_room(id, visual.opened, visual.menu_room);
+            let fitted = self.select_fitted_options_width(id, visual.fit_options);
+            Some(visual.geometry_from_parts(
+                bounds,
+                menu_room,
+                viewport,
+                style,
+                style_model,
+                node_theme,
+                &parts,
+                self.chrome_text_measure(id),
+                fitted,
+            ))
+        })
+    }
+}
 
 #[cfg(test)]
 mod tests {

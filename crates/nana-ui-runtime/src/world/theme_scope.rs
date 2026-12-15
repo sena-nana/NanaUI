@@ -1081,41 +1081,7 @@ impl UiWorld {
             work.record_layout_invalidation(dependents);
         }
         work.record_layout_invalidation(modal_frames.len() + part_readers.len());
-        for id in modal_frames {
-            self.nodes
-                .invalidate_text(id, crate::text_node::TextDirty::CONSTRAINT);
-            self.mark(id, DirtyMask::TEXT);
-            self.record_layout_invalidation(
-                id,
-                nana_ui_core::LayoutInvalidation::new(
-                    nana_ui_core::LayoutInvalidationSource::Resource,
-                    nana_ui_core::InvalidationReason::RESOURCE,
-                    nana_ui_core::InvalidationKind::MEASURE
-                        .union(nana_ui_core::InvalidationKind::PLACEMENT),
-                    nana_ui_core::LayoutStyleChange::ALL,
-                    nana_ui_core::LayoutDependencyFootprint::ALL,
-                ),
-            );
-        }
-        for id in part_readers {
-            if self.text(id).is_some_and(|text| !text.is_empty()) {
-                self.nodes
-                    .invalidate_text(id, crate::text_node::TextDirty::CONSTRAINT);
-                self.mark(id, DirtyMask::TEXT);
-            }
-            self.record_layout_invalidation(
-                id,
-                nana_ui_core::LayoutInvalidation::new(
-                    nana_ui_core::LayoutInvalidationSource::Resource,
-                    nana_ui_core::InvalidationReason::RESOURCE,
-                    nana_ui_core::InvalidationKind::MEASURE
-                        .union(nana_ui_core::InvalidationKind::PLACEMENT),
-                    nana_ui_core::LayoutStyleChange::INTRINSIC
-                        .union(nana_ui_core::LayoutStyleChange::FLOW),
-                    nana_ui_core::LayoutDependencyFootprint::intrinsic_container(),
-                ),
-            );
-        }
+        self.apply_theme_visual_layout_invalidations(modal_frames, part_readers);
         let seeds = (self.invalidation.layout_seeds_created - seeds_before) as usize;
         let counts = &mut self.invalidation.counters.pending_drain_counts;
         if any_intent_relevant {
@@ -1227,16 +1193,11 @@ impl UiWorld {
             {
                 self.mark_repaint(id);
             }
-            if (self
+            if self
                 .invalidation
-                .modal_surface_recordings
+                .widget_paint_recordings
                 .get_mut()
                 .contains_key(&id)
-                || self
-                    .invalidation
-                    .xy_pad_backdrop_recordings
-                    .get_mut()
-                    .contains_key(&id))
                 && changed.intersects(
                     ThemeDependencyMask::PALETTE
                         .union(ThemeDependencyMask::ACCENT)
@@ -1258,7 +1219,6 @@ impl UiWorld {
                 || old_theme.metrics() != new_theme.metrics();
             let dialog_changed =
                 changed.intersects(ThemeDependencyMask::RECIPE_DIALOG) || token_layout_changed;
-            let toast_changed = changed.intersects(ThemeDependencyMask::RECIPE_TOAST);
             let shape_changed = changed.intersects(ThemeDependencyMask::RECIPE_SHAPE);
             let menu_changed = changed.intersects(ThemeDependencyMask::RECIPE_MENU);
             let intent_relevant = metrics_changed
@@ -1267,27 +1227,15 @@ impl UiWorld {
                 || menu_changed
                 || changed.intersects(ThemeDependencyMask::TYPOGRAPHY_ANY);
 
-            if dialog_changed
-                && (self
-                    .widget_visual_as::<crate::ModalFrameVisual>(id)
-                    .is_some()
-                    || self
-                        .widget_visual_as::<crate::EmptyStateVisual>(id)
-                        .is_some())
-            {
-                modal_frames.push(id);
-            }
-            if token_layout_changed || toast_changed {
-                let widget_visual = self.nodes.widget_visual(id);
-                if (token_layout_changed
-                    && widget_visual.is_some_and(|w| w.visual_parts_read_theme()))
-                    || (toast_changed
-                        && widget_visual
-                            .is_some_and(|w| w.downcast_ref::<crate::ToastVisual>().is_some()))
-                {
-                    part_readers.push(id);
-                }
-            }
+            let part_mask = changed.difference(ThemeDependencyMask::RECIPE_DIALOG);
+            self.collect_visual_theme_layout_reader(
+                id,
+                dialog_changed,
+                token_layout_changed,
+                part_mask,
+                modal_frames,
+                part_readers,
+            );
             if intent_relevant {
                 *any_intent_relevant = true;
                 if self.invalidation.intent_nodes.contains(&id) {

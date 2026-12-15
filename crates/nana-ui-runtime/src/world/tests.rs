@@ -8729,7 +8729,10 @@ fn parking_or_removing_the_last_presence_node_returns_the_skip_path() {
     queue.set_widget_visual(node(5), Some(open_menu_overlay_visual()));
     world.commit(queue).unwrap();
     world.take_system_work();
-    assert_eq!(world.invalidation.confirm_modals, 1);
+    assert_eq!(
+        world.visual_role_count(crate::VisualRole::DESCENDANT_ACTION_EFFECT),
+        1
+    );
     assert_eq!(world.invalidation.clip_visuals, 2);
     assert_eq!(world.invalidation.z_index_nodes, 2);
     assert!(world.confirm_action_effect(node(3)).is_none());
@@ -8740,7 +8743,10 @@ fn parking_or_removing_the_last_presence_node_returns_the_skip_path() {
     park.park_subtree(node(4));
     park.park_subtree(node(5));
     world.commit(park).unwrap();
-    assert_eq!(world.invalidation.confirm_modals, 0);
+    assert_eq!(
+        world.visual_role_count(crate::VisualRole::DESCENDANT_ACTION_EFFECT),
+        0
+    );
     assert_eq!(world.invalidation.clip_visuals, 0);
     assert_eq!(world.invalidation.z_index_nodes, 0);
     assert!(world.confirm_action_effect(node(1)).is_none());
@@ -8754,7 +8760,10 @@ fn parking_or_removing_the_last_presence_node_returns_the_skip_path() {
     remount.insert(node(1), node(4), None);
     remount.insert(node(1), node(5), None);
     world.commit(remount).unwrap();
-    assert_eq!(world.invalidation.confirm_modals, 1);
+    assert_eq!(
+        world.visual_role_count(crate::VisualRole::DESCENDANT_ACTION_EFFECT),
+        1
+    );
     assert_eq!(world.invalidation.clip_visuals, 2);
     assert_eq!(world.invalidation.z_index_nodes, 2);
 
@@ -8764,7 +8773,10 @@ fn parking_or_removing_the_last_presence_node_returns_the_skip_path() {
     remove.detach(node(4));
     remove.detach(node(5));
     world.commit(remove).unwrap();
-    assert_eq!(world.invalidation.confirm_modals, 0);
+    assert_eq!(
+        world.visual_role_count(crate::VisualRole::DESCENDANT_ACTION_EFFECT),
+        0
+    );
     assert_eq!(world.invalidation.clip_visuals, 0);
     assert_eq!(world.invalidation.z_index_nodes, 0);
     assert!(world.confirm_action_effect(node(1)).is_none());

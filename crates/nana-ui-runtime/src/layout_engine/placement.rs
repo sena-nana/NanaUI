@@ -1323,7 +1323,7 @@ fn place_level(
             }
             // A leaf has no subtree to wait: placing it here descends no
             // further.
-            let leaf = head.facts.children.is_empty() && head.facts.modal.is_none();
+            let leaf = head.facts.children.is_empty() && !head.facts.has_overlay_slots;
             // A boundary an earlier pass deferred, reached again: placed
             // from this pass's inputs, and through the queue, which may defer
             // it again.
@@ -1430,7 +1430,7 @@ fn keeps_moved_subtree(
     let Some(scope) = scope else {
         return false;
     };
-    if facts.children.is_empty() || facts.modal.is_some() {
+    if facts.children.is_empty() || facts.has_overlay_slots {
         return false;
     }
     // Affected only to be placed again: reached by an edge from its parent
@@ -1764,7 +1764,10 @@ fn place_node_head<'a>(
         children: node.children,
         writing: node.writing,
         containing_writing: node.containing_writing,
-        modal: nodes.world.modal_layout_input(id).map(Box::new),
+        has_overlay_slots: nodes
+            .world
+            .widget_visual_ref(id)
+            .is_some_and(|w| w.is(crate::VisualRole::HAS_OVERLAY_SLOTS)),
     };
     let style_arc = facts.style.shared();
     // Explicit boundaries and native atomic entries need a saved placement for independent reflow.
@@ -1833,7 +1836,7 @@ struct NodeFacts<'a> {
     /// its ancestors when it declares none of its own, and its parent's.
     writing: nana_ui_core::WritingContext,
     containing_writing: nana_ui_core::WritingContext,
-    modal: Option<Box<crate::ModalLayoutInput>>,
+    has_overlay_slots: bool,
 }
 
 /// Everything a level does once its own box is written: lay out and place
@@ -1863,7 +1866,10 @@ fn place_node_body<'a>(
                 children: node.children,
                 writing: node.writing,
                 containing_writing: node.containing_writing,
-                modal: nodes.world.modal_layout_input(id).map(Box::new),
+                has_overlay_slots: nodes
+                    .world
+                    .widget_visual_ref(id)
+                    .is_some_and(|w| w.is(crate::VisualRole::HAS_OVERLAY_SLOTS)),
             }
         }
     };
@@ -1872,7 +1878,7 @@ fn place_node_body<'a>(
         children: child_ids,
         writing,
         containing_writing,
-        modal,
+        has_overlay_slots,
     } = facts;
     let style = style_arc.as_ref();
     let fonts = fonts_of(style, parent_font_px);
@@ -1902,15 +1908,14 @@ fn place_node_body<'a>(
         nodes.cleared_padding.insert(id);
     }
 
-    if let Some(modal) = modal.as_ref() {
+    if has_overlay_slots {
         let context = establish_context(id, style, child_ids, nodes);
         debug_assert_eq!(context.kind, crate::FormattingContextKind::Overlay);
         nodes.contexts.insert(id, context.kind);
-        place_modal_children(
+        place_overlay_slots(
             id,
             origin,
             size,
-            modal,
             viewport,
             child_font_px,
             nodes,
@@ -4613,9 +4618,8 @@ fn triggered_menu_overlay(
     id: StableNodeId,
 ) -> Option<crate::TriggeredMenuOverlay> {
     world
-        .widget_visual_as::<crate::MenuSurfaceVisual>(id)
-        .filter(|v| v.open)
-        .and_then(|v| v.overlay)
+        .widget_visual_ref(id)
+        .and_then(|v| v.triggered_menu_overlay(false))
 }
 
 #[allow(clippy::too_many_arguments)]

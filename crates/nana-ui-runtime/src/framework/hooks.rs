@@ -2,14 +2,16 @@
 //!
 //! A type registers its node-level behavior (`PointerOps`, `A11yBehavior`,
 //! `OverlayBehavior`, `FocusBehavior`, `post_layout`, `animation_sample`)
-//! and context-level [`Capabilities`] (`TypeBehavior::capabilities`) once
-//! when its first node is created, so feature-gated or unused controls link
-//! none of their code until instantiated.
+//! and context-level [`CapabilityRegistry`] hooks (`TypeBehavior::capabilities`) once
+//! when its first node is created (or via `ExtensionRegistrar`), so feature-gated or
+//! unused controls link none of their code until instantiated.
 
+use std::any::{Any, TypeId};
 use std::time::Duration;
 
 use nana_ui_input::{
-    CompositionInput, HostServices, InputModifiers, PointerInput, PointerPhase, PointerType,
+    CompositionInput, HostServices, InputDisposition, InputModifiers, PointerInput, PointerPhase,
+    PointerType, TextInputContext,
 };
 
 use super::*;
@@ -20,8 +22,8 @@ use nana_ui_core::sort::CompactSort as _;
 type Handled = Result<bool, FrameworkError>;
 /// [`TypeBehavior::key`]: the document, the node of this type on the focus
 /// chain, and the key's name.
-pub(crate) type KeyHook = fn(&mut AppContext, DocumentId, StableNodeId, &str) -> Handled;
-pub(crate) type NearHit =
+pub type KeyHook = fn(&mut AppContext, DocumentId, StableNodeId, &str) -> Handled;
+pub type NearHit =
     fn(&AppContext, DocumentId, f32, f32, Option<StableNodeId>) -> Option<StableNodeId>;
 
 /// Drag lifecycle callbacks registered on `InputState::active_drags` when a
@@ -182,6 +184,27 @@ impl<C: View> ErasedPointer for NodePointerHooks<C> {
     }
 }
 
+pub struct InlineElisionOps<C: View> {
+    pub flags: fn(&C) -> u8,
+    pub reconstruct: fn(std::sync::Arc<crate::NodeStyle>, u8) -> C,
+}
+
+impl<C: View> Clone for InlineElisionOps<C> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<C: View> Copy for InlineElisionOps<C> {}
+
+#[derive(Clone, Copy)]
+pub(crate) struct ErasedInlineElision {
+    pub(crate) type_id: TypeId,
+    pub(crate) flags: fn(&dyn Any) -> u8,
+    pub(crate) reconstruct: fn(std::sync::Arc<crate::NodeStyle>, u8) -> Box<dyn Any + Send>,
+    pub(crate) eq: fn(&dyn Any, &dyn Any) -> bool,
+}
+
 /// What a built-in type brings with its first node
 /// ([`ComponentView::BEHAVIOR`]), so a program links only that of the types
 /// it creates.
@@ -211,39 +234,41 @@ pub struct TypeBehavior<C: View> {
     /// terminal's rows, a workspace's transition.
     pub lifecycle: Option<EntityFn<C, ()>>,
     /// Context-level lazy capabilities registered once when the first node of this type is created.
-    pub(crate) capabilities: Option<fn(&mut Capabilities)>,
+    pub capabilities: Option<fn(&mut CapabilityRegistry)>,
     /// Text editing, for an editor or a composite with a search field.
     pub editable: Option<&'static super::text_edit::EditableHooks>,
     /// Hover, drags and wheel over the whole node.
     pub pointer: Option<&'static NodePointerHooks<C>>,
     /// Node-level pointer/scroll dispatch table.
-    pub(crate) pointer_ops: Option<&'static PointerOps>,
+    pub pointer_ops: Option<&'static PointerOps>,
     /// Node-level accessibility action dispatch table.
-    pub(crate) a11y: Option<&'static A11yBehavior>,
+    pub a11y: Option<&'static A11yBehavior>,
     /// Node-level modal/menu/tooltip/hover-card overlay behavior.
-    pub(crate) overlay: Option<&'static OverlayBehavior>,
+    pub overlay: Option<&'static OverlayBehavior>,
     /// Node-level focus settlement/loss behavior.
-    pub(crate) focus: Option<&'static FocusBehavior>,
+    pub focus: Option<&'static FocusBehavior>,
     /// Post-layout adjustment hook for instances of this type.
-    pub(crate) post_layout: Option<fn(&mut AppContext, StableNodeId) -> Handled>,
+    pub post_layout: Option<fn(&mut AppContext, StableNodeId) -> Handled>,
     /// Animation sample / expiry hook for instances of this type.
-    pub(crate) animation_sample:
+    pub animation_sample:
         Option<fn(&mut AppContext, StableNodeId, &crate::AnimationSample, Duration) -> bool>,
     /// A key that is not text and not a shortcut, while focus is on the node
     /// or inside it. The focused node's type is asked first, then each
     /// ancestor's, so a control inside a viewer keeps its own arrows.
-    pub(crate) key: Option<KeyHook>,
+    pub key: Option<KeyHook>,
     /// The tooltip the node shows on hover and focus, read from its view.
-    pub(crate) tooltip: Option<fn(&C) -> Option<crate::IconButtonTooltip>>,
+    pub tooltip: Option<fn(&C) -> Option<crate::IconButtonTooltip>>,
     /// The loading animation the node runs while its view says so.
-    pub(crate) loading: Option<fn(&C) -> Option<super::LoadingComponent>>,
+    pub loading: Option<fn(&C) -> Option<super::LoadingComponent>>,
     /// Drops what a parked view must not keep: a drag in progress, a hover,
     /// a selection. Answers whether the view changed and must be projected
     /// again.
-    pub(crate) park: Option<fn(&mut C) -> bool>,
+    pub park: Option<fn(&mut C) -> bool>,
     /// Extra projection over framework-owned assembled slots stored on `AppContext`.
     #[doc(hidden)]
     pub slot_projector: Option<fn(&AppContext, StableNodeId, &C, &UiWorld, &mut MutationQueue)>,
+    /// Inline compact storage for layout-wrapper views elided out of `AppContext::views`.
+    pub inline_elision: Option<InlineElisionOps<C>>,
 }
 
 impl<C: View> TypeBehavior<C> {
@@ -268,6 +293,7 @@ impl<C: View> TypeBehavior<C> {
         loading: None,
         park: None,
         slot_projector: None,
+        inline_elision: None,
     };
 }
 
@@ -292,6 +318,7 @@ pub(crate) struct ErasedBehavior {
     pub(crate) tooltip: Option<fn(&AppContext, StableNodeId) -> Option<crate::IconButtonTooltip>>,
     pub(crate) loading: Option<fn(&AppContext, StableNodeId) -> Option<super::LoadingComponent>>,
     pub(crate) park: Option<fn(&mut AppContext, StableNodeId) -> bool>,
+    pub(crate) inline_elision: Option<ErasedInlineElision>,
 }
 
 impl ErasedBehavior {
@@ -354,6 +381,24 @@ impl ErasedBehavior {
                         .and_then(|view| view.downcast_mut::<C>())
                         .is_some_and(C::BEHAVIOR.park.unwrap())
                 }) as _
+            }),
+            inline_elision: behavior.inline_elision.map(|_| ErasedInlineElision {
+                type_id: TypeId::of::<C>(),
+                flags: |view: &dyn Any| {
+                    let flags = C::BEHAVIOR
+                        .inline_elision
+                        .expect("inline elision flags")
+                        .flags;
+                    view.downcast_ref::<C>().map_or(0, flags)
+                },
+                reconstruct: |style, flags| {
+                    let reconstruct = C::BEHAVIOR
+                        .inline_elision
+                        .expect("inline elision reconstruct")
+                        .reconstruct;
+                    Box::new(reconstruct(style, flags))
+                },
+                eq: |a, b| a.downcast_ref::<C>() == b.downcast_ref::<C>(),
             }),
         }
     }
@@ -625,22 +670,22 @@ impl AppContext {
 
 /// One pointer press, as the press hooks see it.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct Press {
-    pub(crate) document: DocumentId,
+pub struct Press {
+    pub document: DocumentId,
     /// The node that was hit.
-    pub(crate) target: StableNodeId,
-    pub(crate) pointer_id: u64,
+    pub target: StableNodeId,
+    pub pointer_id: u64,
     #[cfg_attr(not(feature = "graph-canvas"), allow(dead_code))]
-    pub(crate) button: i16,
-    pub(crate) x: f32,
-    pub(crate) y: f32,
+    pub button: i16,
+    pub x: f32,
+    pub y: f32,
     /// The click that only brought the window forward.
-    pub(crate) activation_click: bool,
+    pub activation_click: bool,
 }
 
 /// What [`PointerOps::press_early`] did with a press.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum PressOutcome {
+pub enum PressOutcome {
     /// Not this node's press: it goes on as if there were no hook.
     Pass,
     /// The node owns the pointer from here; nothing else hears the press
@@ -652,47 +697,43 @@ pub(crate) enum PressOutcome {
 
 /// Per-node pointer, scroll, drag-end and focus-entry dispatch behavior.
 #[derive(Clone, Copy, Default)]
-pub(crate) struct PointerOps {
+pub struct PointerOps {
     /// Asked of the hit node before the press becomes the document's
     /// pressed node, for any button. What it returns says how the press
     /// goes on ([`PressOutcome`]).
-    pub(crate) press_early:
-        Option<fn(&mut AppContext, &Press) -> Result<PressOutcome, FrameworkError>>,
+    pub press_early: Option<fn(&mut AppContext, &Press) -> Result<PressOutcome, FrameworkError>>,
     /// Asked of the hit node's ancestors, nearest first, when the hit node
     /// did not claim a primary press: a container that drags its rows by
     /// whatever was pressed inside them. `true` claims the press.
-    pub(crate) press_within: Option<fn(&mut AppContext, &Press, StableNodeId) -> Handled>,
+    pub press_within: Option<fn(&mut AppContext, &Press, StableNodeId) -> Handled>,
     /// A primary press that has become the document's pressed node: start
     /// the drag the control owns. A hook that wants the release to do
     /// nothing more releases the pointer itself.
-    pub(crate) press: Option<fn(&mut AppContext, &Press) -> Result<(), FrameworkError>>,
+    pub press: Option<fn(&mut AppContext, &Press) -> Result<(), FrameworkError>>,
     /// The node's pointer hooks hear a primary press before it moves the
     /// focus or the caret, and taking it leaves both alone: a press that
     /// may yet become a drag (a numeric field's scrub) decides on release.
-    pub(crate) presses_before_focus: bool,
-    pub(crate) corner_press: Option<fn(&mut AppContext, u64, StableNodeId, f32, f32) -> Handled>,
-    pub(crate) prepare_context_menu:
+    pub presses_before_focus: bool,
+    pub corner_press: Option<fn(&mut AppContext, u64, StableNodeId, f32, f32) -> Handled>,
+    pub prepare_context_menu:
         Option<fn(&mut AppContext, StableNodeId, f32, f32) -> Result<(), FrameworkError>>,
-    pub(crate) select_on_focus_entry:
+    pub select_on_focus_entry:
         Option<fn(&mut AppContext, DocumentId, StableNodeId, Option<(f32, f32)>) -> Handled>,
-    pub(crate) column_edge_at: Option<fn(&AppContext, StableNodeId, f32, f32) -> bool>,
-    pub(crate) cursor_at:
+    pub column_edge_at: Option<fn(&AppContext, StableNodeId, f32, f32) -> bool>,
+    pub cursor_at:
         Option<fn(&AppContext, StableNodeId, f32, f32) -> Option<nana_ui_input::CursorIcon>>,
-    pub(crate) wheel_pre_overlay:
-        Option<fn(&mut AppContext, StableNodeId, f32, f32, f32) -> Handled>,
-    pub(crate) wheel_post_overlay:
+    pub wheel_pre_overlay: Option<fn(&mut AppContext, StableNodeId, f32, f32, f32) -> Handled>,
+    pub wheel_post_overlay:
         Option<fn(&mut AppContext, DocumentId, StableNodeId, f32, f32, f32, bool) -> Handled>,
-    pub(crate) is_value_range: bool,
-    pub(crate) end_value_drag: Option<fn(&mut AppContext, StableNodeId, u64, bool) -> Handled>,
-    pub(crate) is_segmented_option: bool,
-    pub(crate) segmented_option_tab_stop: Option<fn(&AppContext, StableNodeId) -> bool>,
-    pub(crate) focus_segmented_option:
-        Option<fn(&mut AppContext, DocumentId, StableNodeId) -> Handled>,
-    pub(crate) apply_scroll: Option<fn(&mut AppContext, StableNodeId, ScrollOffset) -> Handled>,
-    pub(crate) note_scroll:
+    pub is_value_range: bool,
+    pub end_value_drag: Option<fn(&mut AppContext, StableNodeId, u64, bool) -> Handled>,
+    pub is_segmented_option: bool,
+    pub segmented_option_tab_stop: Option<fn(&AppContext, StableNodeId) -> bool>,
+    pub focus_segmented_option: Option<fn(&mut AppContext, DocumentId, StableNodeId) -> Handled>,
+    pub apply_scroll: Option<fn(&mut AppContext, StableNodeId, ScrollOffset) -> Handled>,
+    pub note_scroll:
         Option<fn(&mut AppContext, StableNodeId, ScrollOffset) -> Result<(), FrameworkError>>,
-    pub(crate) hold_scrollbars:
-        Option<fn(&mut AppContext, StableNodeId) -> Result<(), FrameworkError>>,
+    pub hold_scrollbars: Option<fn(&mut AppContext, StableNodeId) -> Result<(), FrameworkError>>,
     pub(crate) minimap_navigate: Option<
         fn(
             &mut AppContext,
@@ -702,11 +743,11 @@ pub(crate) struct PointerOps {
             ScrollOffset,
         ) -> Handled,
     >,
-    pub(crate) close_text_atom: Option<fn(&mut AppContext, DocumentId, &str) -> Handled>,
+    pub close_text_atom: Option<fn(&mut AppContext, DocumentId, &str) -> Handled>,
 }
 
 impl PointerOps {
-    pub(crate) const EMPTY: Self = Self {
+    pub const EMPTY: Self = Self {
         press_early: None,
         press_within: None,
         press: None,
@@ -733,22 +774,20 @@ impl PointerOps {
 
 /// Per-node accessibility action dispatch behavior.
 #[derive(Clone, Copy, Default)]
-pub(crate) struct A11yBehavior {
-    pub(crate) activate_context_menu_index:
-        Option<fn(&mut AppContext, StableNodeId, usize) -> Handled>,
-    pub(crate) focus_context_menu_index:
-        Option<fn(&mut AppContext, StableNodeId, usize) -> Handled>,
-    pub(crate) activate_select_option:
+pub struct A11yBehavior {
+    pub activate_context_menu_index: Option<fn(&mut AppContext, StableNodeId, usize) -> Handled>,
+    pub focus_context_menu_index: Option<fn(&mut AppContext, StableNodeId, usize) -> Handled>,
+    pub activate_select_option:
         Option<fn(&mut AppContext, StableNodeId, u16) -> Result<Option<bool>, FrameworkError>>,
-    pub(crate) adjust_range: Option<fn(&mut AppContext, StableNodeId, RangeAdjustment) -> Handled>,
-    pub(crate) step: Option<fn(&mut AppContext, StableNodeId, i32) -> Handled>,
-    pub(crate) set_expanded: Option<fn(&mut AppContext, StableNodeId, bool) -> Handled>,
-    pub(crate) set_text: Option<fn(&mut AppContext, StableNodeId, &str) -> Handled>,
-    pub(crate) set_range_value: Option<fn(&mut AppContext, StableNodeId, f64) -> Handled>,
+    pub adjust_range: Option<fn(&mut AppContext, StableNodeId, RangeAdjustment) -> Handled>,
+    pub step: Option<fn(&mut AppContext, StableNodeId, i32) -> Handled>,
+    pub set_expanded: Option<fn(&mut AppContext, StableNodeId, bool) -> Handled>,
+    pub set_text: Option<fn(&mut AppContext, StableNodeId, &str) -> Handled>,
+    pub set_range_value: Option<fn(&mut AppContext, StableNodeId, f64) -> Handled>,
 }
 
 impl A11yBehavior {
-    pub(crate) const EMPTY: Self = Self {
+    pub const EMPTY: Self = Self {
         activate_context_menu_index: None,
         focus_context_menu_index: None,
         activate_select_option: None,
@@ -762,52 +801,49 @@ impl A11yBehavior {
 
 /// Per-node overlay/modal/menu/tooltip behavior.
 #[derive(Clone, Copy, Default)]
-pub(crate) struct OverlayBehavior {
-    pub(crate) note_modal_open:
+pub struct OverlayBehavior {
+    pub note_modal_open:
         Option<fn(&mut AppContext, StableNodeId, bool) -> Result<(), FrameworkError>>,
-    pub(crate) sync_modal_open:
-        Option<fn(&mut AppContext, StableNodeId) -> Result<(), FrameworkError>>,
-    pub(crate) announce_close_request: Option<
+    pub sync_modal_open: Option<fn(&mut AppContext, StableNodeId) -> Result<(), FrameworkError>>,
+    pub announce_close_request: Option<
         fn(
             &mut AppContext,
             StableNodeId,
             nana_ui_core::DialogCloseTrigger,
         ) -> Result<(), FrameworkError>,
     >,
-    pub(crate) announce_confirm_intent: Option<
+    pub announce_confirm_intent: Option<
         fn(&mut AppContext, StableNodeId, crate::ConfirmIntent) -> Result<(), FrameworkError>,
     >,
-    pub(crate) note_anchored_menu_dismissed:
+    pub note_anchored_menu_dismissed:
         Option<fn(&mut AppContext, StableNodeId) -> Result<(), FrameworkError>>,
-    pub(crate) dismiss_context_menu: Option<fn(&mut AppContext, StableNodeId) -> Handled>,
-    pub(crate) note_tooltip:
-        Option<fn(&mut AppContext, StableNodeId, bool) -> Result<(), FrameworkError>>,
-    pub(crate) open_hover_card: Option<fn(&mut AppContext, StableNodeId) -> Handled>,
-    pub(crate) close_hover_card: Option<fn(&mut AppContext, StableNodeId) -> Handled>,
+    pub dismiss_context_menu: Option<fn(&mut AppContext, StableNodeId) -> Handled>,
+    pub note_tooltip: Option<fn(&mut AppContext, StableNodeId, bool) -> Result<(), FrameworkError>>,
+    pub open_hover_card: Option<fn(&mut AppContext, StableNodeId) -> Handled>,
+    pub close_hover_card: Option<fn(&mut AppContext, StableNodeId) -> Handled>,
     /// The node is a modal surface: what may close it, and its actions.
-    pub(crate) modal: Option<&'static ModalOps>,
+    pub modal: Option<&'static ModalOps>,
 }
 
 /// What a modal surface tells the overlay stack about itself.
-pub(crate) struct ModalOps {
+pub struct ModalOps {
     /// Whether `trigger` may close the surface now.
-    pub(crate) allows_close:
-        fn(&AppContext, StableNodeId, nana_ui_core::DialogCloseTrigger) -> bool,
+    pub allows_close: fn(&AppContext, StableNodeId, nana_ui_core::DialogCloseTrigger) -> bool,
     /// The surface's part in activating the node `within` it. `None` for a
     /// surface with no action slots: the search goes on to its ancestors.
-    pub(crate) actions: Option<fn(&AppContext, StableNodeId, StableNodeId) -> Option<ModalAction>>,
+    pub actions: Option<fn(&AppContext, StableNodeId, StableNodeId) -> Option<ModalAction>>,
     /// Where focus lands on opening, and the action slots in order.
-    pub(crate) initial_focus: Option<
+    pub initial_focus: Option<
         fn(&AppContext, StableNodeId) -> Option<(crate::ModalInitialFocus, Vec<StableNodeId>)>,
     >,
     /// The children the surface must have, in order, once assembled.
-    pub(crate) expected_slots:
+    pub expected_slots:
         Option<fn(&AppContext, StableNodeId) -> Result<Vec<StableNodeId>, FrameworkError>>,
 }
 
 impl ModalOps {
     /// A surface with slots ([`crate::ModalSurface`]).
-    pub(crate) const fn surface<T: crate::ModalSurface>() -> Self {
+    pub const fn surface<T: crate::ModalSurface>() -> Self {
         Self {
             allows_close: AppContext::modal_allows_close::<T>,
             actions: Some(AppContext::modal_action::<T>),
@@ -817,7 +853,7 @@ impl ModalOps {
     }
 
     /// A modal with no slots, closed by whatever `allows_close` says.
-    pub(crate) const fn bare(
+    pub const fn bare(
         allows_close: fn(&AppContext, StableNodeId, nana_ui_core::DialogCloseTrigger) -> bool,
     ) -> Self {
         Self {
@@ -831,17 +867,17 @@ impl ModalOps {
 
 /// A node inside a modal surface, as the surface sees it.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct ModalAction {
-    pub(crate) root: StableNodeId,
+pub struct ModalAction {
+    pub root: StableNodeId,
     /// The surface's close button, when the node is in it.
-    pub(crate) close_action: Option<StableNodeId>,
+    pub close_action: Option<StableNodeId>,
     /// The surface is busy and the node is one of its actions.
-    pub(crate) busy: bool,
-    pub(crate) intent: Option<crate::ConfirmIntent>,
+    pub busy: bool,
+    pub intent: Option<crate::ConfirmIntent>,
 }
 
 impl OverlayBehavior {
-    pub(crate) const EMPTY: Self = Self {
+    pub const EMPTY: Self = Self {
         note_modal_open: None,
         sync_modal_open: None,
         announce_close_request: None,
@@ -857,115 +893,57 @@ impl OverlayBehavior {
 
 /// Per-node focus change/settle behavior.
 #[derive(Clone, Copy, Default)]
-pub(crate) struct FocusBehavior {
-    pub(crate) on_blur_settle: Option<fn(&mut AppContext, DocumentId) -> Handled>,
-    pub(crate) on_focus_lost: Option<fn(&mut AppContext, StableNodeId) -> Handled>,
-}
-
-#[derive(Clone, Copy)]
-pub(crate) struct DockCapabilities {
-    pub(crate) tab_strip_near_hit: NearHit,
-    pub(crate) is_item_source: fn(&AppContext, StableNodeId) -> bool,
-    pub(crate) begin_item: fn(&mut AppContext, DocumentId, u64, StableNodeId, f32, f32) -> Handled,
+pub struct FocusBehavior {
+    pub on_blur_settle: Option<fn(&mut AppContext, DocumentId) -> Handled>,
+    pub on_focus_lost: Option<fn(&mut AppContext, StableNodeId) -> Handled>,
 }
 
 /// One kind of resize handle: the bar between two panes of a split, of a
 /// dock, or beside a workspace region. The router knows handles only through
 /// this table, so a press near one, the cursor over it and the arrow keys on
 /// it are routed the same way for every kind.
-pub(crate) struct ResizeHandleOps {
+pub struct ResizeHandleOps {
     /// Which kind answers first where two are within reach of one point;
     /// lower first. The cursor and the press ask in the same order.
-    pub(crate) rank: u8,
+    pub rank: u8,
     /// The component type these handles resize: a handle's nearest ancestor
     /// of this type is the container its slop may reach into.
-    pub(crate) owner_type: &'static str,
+    pub owner_type: &'static str,
     /// The handle at a point or within slop of it; the last argument is what
     /// was hit there.
-    pub(crate) near_hit: NearHit,
-    pub(crate) is_handle: fn(&AppContext, StableNodeId) -> bool,
+    pub near_hit: NearHit,
+    pub is_handle: fn(&AppContext, StableNodeId) -> bool,
     /// Start dragging the handle with this pointer.
-    pub(crate) begin:
-        fn(&mut AppContext, DocumentId, u64, StableNodeId, f32, f32, Duration) -> Handled,
+    pub begin: fn(&mut AppContext, DocumentId, u64, StableNodeId, f32, f32, Duration) -> Handled,
     /// Move the focused handle one keyboard step; the sign is the direction.
-    pub(crate) adjust_focused: Option<fn(&mut AppContext, DocumentId, f32) -> Handled>,
+    pub adjust_focused: Option<fn(&mut AppContext, DocumentId, f32) -> Handled>,
 }
 
+/// Generic pointer-active overlay chrome lane (e.g. scrollbars).
 #[derive(Clone, Copy)]
-pub(crate) struct ScrollbarCapabilities {
-    pub(crate) near_hit: fn(
+pub struct ChromeLaneOps {
+    pub near_hit: fn(
         &AppContext,
         f32,
         f32,
         Option<StableNodeId>,
     ) -> Option<(StableNodeId, nana_ui_core::ScrollbarAxis)>,
-    pub(crate) hot_sync: fn(
+    pub hot_sync: fn(
         &mut AppContext,
         DocumentId,
         u64,
         Option<(StableNodeId, nana_ui_core::ScrollbarAxis)>,
     ) -> Result<(), FrameworkError>,
-    pub(crate) begin_drag:
+    pub begin_drag:
         fn(&mut AppContext, u64, StableNodeId, nana_ui_core::ScrollbarAxis, f32, f32) -> Handled,
 }
 
+/// Pre-capture pointer intercept for direct surface editors/terminals.
 #[derive(Clone, Copy)]
-pub(crate) struct ReorderListCapabilities {
-    pub(crate) cancel_drag: fn(&mut AppContext, DocumentId) -> Handled,
-    pub(crate) focused_key: fn(&mut AppContext, DocumentId, &str) -> Handled,
-}
-
-#[derive(Clone, Copy)]
-pub(crate) struct RangeSpanCapabilities {
-    pub(crate) target:
-        fn(&AppContext, StableNodeId) -> Option<(StableNodeId, Option<RangeSpanThumb>)>,
-    pub(crate) adjust_thumb:
-        fn(&mut AppContext, StableNodeId, RangeSpanThumb, RangeAdjustment) -> Handled,
-    pub(crate) set_thumb: fn(&mut AppContext, StableNodeId, RangeSpanThumb, f64) -> Handled,
-}
-
-#[derive(Clone, Copy)]
-pub(crate) struct CurveCapabilities {
-    pub(crate) target: fn(&AppContext, StableNodeId) -> Option<(StableNodeId, Option<usize>)>,
-    pub(crate) adjust_point: fn(&mut AppContext, StableNodeId, usize, RangeAdjustment) -> Handled,
-    pub(crate) set_point: fn(&mut AppContext, StableNodeId, usize, f64) -> Handled,
-}
-
-#[derive(Clone, Copy)]
-pub(crate) struct HostSurfaceCapabilities {
-    pub(crate) focused_node: fn(&AppContext, DocumentId) -> Option<StableNodeId>,
-    pub(crate) accepts_text_input: fn(&AppContext, DocumentId) -> bool,
-    pub(crate) bounds: fn(&AppContext, DocumentId) -> Option<LayoutBox>,
-    pub(crate) pointer_move:
-        fn(&mut AppContext, DocumentId, StableNodeId, u64, f32, f32, InputModifiers) -> Handled,
-    pub(crate) key: fn(
-        &mut AppContext,
-        DocumentId,
-        &nana_ui_input::KeyInput,
-    ) -> Result<Option<nana_ui_input::InputDisposition>, FrameworkError>,
-    pub(crate) text: fn(&mut AppContext, DocumentId, &str) -> Handled,
-    pub(crate) composition:
-        fn(&mut AppContext, DocumentId, &CompositionInput) -> Result<Option<bool>, FrameworkError>,
-}
-
-#[derive(Clone, Copy)]
-pub(crate) struct TerminalCapabilities {
-    pub(crate) pointer:
-        fn(&mut AppContext, DocumentId, Option<StableNodeId>, u64, u8, f32, f32) -> Handled,
-    pub(crate) focused_node: fn(&AppContext, DocumentId) -> Option<StableNodeId>,
-    pub(crate) accepts_input: fn(&AppContext, DocumentId) -> bool,
-    pub(crate) caret_bounds: fn(&AppContext, DocumentId) -> Option<LayoutBox>,
-    pub(crate) selected_text: fn(&AppContext, DocumentId) -> Option<String>,
-    pub(crate) paste: fn(&mut AppContext, DocumentId, &str) -> Handled,
-    pub(crate) key:
-        fn(&mut AppContext, DocumentId, &str, Option<&str>, bool, bool, bool) -> Handled,
-    pub(crate) set_preedit: fn(&mut AppContext, DocumentId, &str) -> Handled,
-    pub(crate) input_bytes: fn(&mut AppContext, DocumentId, Vec<u8>) -> Handled,
-}
-
-#[derive(Clone, Copy)]
-pub(crate) struct RichEditorCapabilities {
-    pub(crate) pointer: fn(
+pub struct PreCapturePointerHook {
+    pub rank: u8,
+    pub skip_activation_click: bool,
+    pub handle: fn(
         &mut AppContext,
         DocumentId,
         Option<StableNodeId>,
@@ -976,168 +954,406 @@ pub(crate) struct RichEditorCapabilities {
         bool,
         Duration,
     ) -> Handled,
-    pub(crate) key: fn(
-        &mut AppContext,
-        DocumentId,
-        &str,
-        Option<&str>,
-        InputModifiers,
-        &mut dyn HostServices,
-    ) -> Result<Option<bool>, FrameworkError>,
-    pub(crate) composition:
-        fn(&mut AppContext, DocumentId, &CompositionInput) -> Result<Option<bool>, FrameworkError>,
 }
 
+/// Outside-press dismissal hook run at pointer down.
 #[derive(Clone, Copy)]
-pub(crate) struct MenuBarCapabilities {
-    pub(crate) toggle_keyboard: fn(&mut AppContext, StableNodeId) -> Handled,
-    pub(crate) route_key:
-        fn(&mut AppContext, DocumentId, &str, bool, bool, InputModifiers) -> Handled,
-    pub(crate) cancel_alt: fn(&mut AppContext),
+pub struct OutsidePressHook {
+    pub rank: u8,
+    pub consume_on_dismiss: bool,
+    pub handle: fn(&mut AppContext, Option<StableNodeId>) -> Handled,
 }
 
+/// Drag-source hit probe for container-managed draggable items (e.g. dock tabs).
 #[derive(Clone, Copy)]
-pub(crate) struct PopoverCapabilities {
-    pub(crate) dismiss_on_escape: fn(&mut AppContext) -> Handled,
-    pub(crate) close_within: fn(
+pub struct PressDragSourceOps {
+    pub near_source:
+        fn(&AppContext, DocumentId, f32, f32, Option<StableNodeId>, bool) -> Option<StableNodeId>,
+    pub begin_drag: fn(&mut AppContext, DocumentId, u64, StableNodeId, f32, f32) -> Handled,
+}
+
+/// Secondary press reaction hook (e.g. list selection updates on press).
+#[derive(Clone, Copy)]
+pub struct PressListenerHook(pub fn(&mut AppContext, StableNodeId, InputModifiers) -> Handled);
+
+/// Cheap key summarizing a [`CustomInputSurfaceOps`]'s text-input/IME state.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CustomTextInputKey {
+    pub kind_tag: u8,
+    pub blinks_caret: bool,
+    pub node: Option<StableNodeId>,
+    pub bounds: Option<LayoutBox>,
+    pub revision: u64,
+}
+
+/// Open custom text/IME/key input surface contract (used by host surfaces,
+/// terminals, rich editors, or external editor crates).
+#[derive(Clone, Copy)]
+pub struct CustomInputSurfaceOps {
+    pub rank: u8,
+    pub text_input_key: Option<fn(&AppContext, DocumentId) -> Option<CustomTextInputKey>>,
+    pub text_input_context: Option<fn(&AppContext, DocumentId) -> Option<TextInputContext>>,
+    pub pointer_move: Option<
+        fn(&mut AppContext, DocumentId, StableNodeId, u64, f32, f32, InputModifiers) -> Handled,
+    >,
+    pub pre_press_text: Option<fn(&mut AppContext, DocumentId, &str) -> Handled>,
+    pub pre_press_canonical_key: Option<
+        fn(
+            &mut AppContext,
+            DocumentId,
+            &nana_ui_input::KeyInput,
+        ) -> Result<Option<InputDisposition>, FrameworkError>,
+    >,
+    pub press_keystroke: Option<
+        fn(
+            &mut AppContext,
+            DocumentId,
+            &str,
+            Option<&str>,
+            InputModifiers,
+            &mut dyn HostServices,
+        ) -> Result<Option<InputDisposition>, FrameworkError>,
+    >,
+    pub edit_action: Option<
+        fn(
+            &mut AppContext,
+            DocumentId,
+            &str,
+            InputModifiers,
+            &mut dyn HostServices,
+        ) -> Result<Option<bool>, FrameworkError>,
+    >,
+    pub composition: Option<
+        fn(
+            &mut AppContext,
+            DocumentId,
+            &CompositionInput,
+        ) -> Result<Option<InputDisposition>, FrameworkError>,
+    >,
+}
+
+/// Key intercept before blocking overlays / sequential focus (e.g. menu bar shortcuts).
+#[derive(Clone, Copy)]
+pub struct PreBarrierKeyOps {
+    pub toggle_keyboard: fn(&mut AppContext, StableNodeId) -> Handled,
+    pub route_key: fn(&mut AppContext, DocumentId, &str, bool, bool, InputModifiers) -> Handled,
+}
+
+/// Pre-barrier Escape cancel hook (e.g. active reorder drag cancel).
+#[derive(Clone, Copy)]
+pub struct PreBarrierEscapeHook(pub fn(&mut AppContext, DocumentId) -> Handled);
+
+/// Fallback Escape dismiss hook when no runtime modal overlay consumed Escape.
+#[derive(Clone, Copy)]
+pub struct OverlayEscapeHook(pub fn(&mut AppContext) -> Handled);
+
+/// Dismissal filter for non-modal floating overlay surfaces.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OverlayDismissPolicy {
+    OnEscape,
+    OnOutsidePress,
+    Any,
+}
+
+/// Scope-bounded floating overlay dismiss hook.
+#[derive(Clone, Copy)]
+pub struct OverlayScopeDismissOps(
+    pub  fn(
         &mut AppContext,
         Option<StableNodeId>,
         Option<StableNodeId>,
-        fn(&Popover) -> bool,
+        OverlayDismissPolicy,
     ) -> Handled,
-    pub(crate) dismiss_outside: fn(&mut AppContext, Option<StableNodeId>) -> Handled,
+);
+
+/// Active inline edit commit/cancel hook on Enter/Escape.
+#[derive(Clone, Copy)]
+pub struct InlineEditKeyHook(pub fn(&mut AppContext, DocumentId, bool) -> Handled);
+
+/// Collection keyboard navigation & multi-selection handler (`rank`: lower runs first).
+#[derive(Clone, Copy)]
+pub struct CollectionNavOps {
+    pub rank: u8,
+    pub fallback_on_plain_navigation: bool,
+    pub navigate: Option<fn(&mut AppContext, DocumentId, crate::TableNavigation, usize) -> Handled>,
+    pub selection_key:
+        Option<fn(&mut AppContext, DocumentId, &str, nana_ui_core::SelectionModifiers) -> Handled>,
 }
+
+/// Alt+Arrow modifier reorder hook.
+#[derive(Clone, Copy)]
+pub struct ModifierReorderKeyHook(pub fn(&mut AppContext, DocumentId, &str) -> Handled);
+
+/// Hierarchy/tree navigation & F2 focused action hook.
+#[derive(Clone, Copy)]
+pub struct HierarchyKeyOps {
+    pub f2_action:
+        Option<fn(&mut AppContext, DocumentId, &str, nana_ui_core::SelectionModifiers) -> Handled>,
+    pub navigate: Option<fn(&mut AppContext, DocumentId, crate::TreeNavigation) -> Handled>,
+}
+
+/// Roving-group directional navigation hook (e.g. segmented controls / tabs).
+#[derive(Clone, Copy)]
+pub struct RovingNavHook(pub fn(&mut AppContext, DocumentId, RovingFocusIntent) -> Handled);
+
+/// Open key/choice adjustment hook for dropdown/select-like controls.
+#[derive(Clone, Copy)]
+pub struct ChoiceKeyHooks {
+    pub adjust: fn(&mut AppContext, DocumentId, i32) -> Handled,
+    pub commit: fn(&mut AppContext, DocumentId) -> Handled,
+    pub commit_on_space: bool,
+}
+
+/// Virtual accessibility child action dispatcher.
+#[derive(Clone, Copy)]
+pub struct VirtualA11yActionHook(
+    pub fn(&mut AppContext, DocumentId, StableNodeId, &crate::AccessibilityAction) -> Handled,
+);
+
+/// Value/range/curve accessibility action dispatcher.
+#[derive(Clone, Copy)]
+pub struct ValueControlA11yOps {
+    pub is_value_target: fn(&AppContext, StableNodeId) -> bool,
+    pub try_adjust: fn(&mut AppContext, StableNodeId, RangeAdjustment) -> Handled,
+    pub try_set_text: fn(&mut AppContext, StableNodeId, &str) -> Handled,
+}
+
+/// Auto-overlay driver singleton capability.
+#[derive(Clone, Copy)]
+pub struct AutoOverlayDriver(pub fn(&mut AppContext, StableNodeId, Option<bool>) -> Handled);
+
+/// Hover-card closer singleton capability.
+#[derive(Clone, Copy)]
+pub struct HoverCardCloser(pub fn(&mut AppContext, StableNodeId) -> Handled);
+
+/// Window maximize/restore title-bar sync listener.
+#[derive(Clone, Copy)]
+pub struct WindowChromeSync(pub fn(&mut AppContext, DocumentId, bool));
+
+/// Numeric input arrow-step & Enter-submit singleton capability.
+#[derive(Clone, Copy)]
+pub struct NumericStepOps {
+    pub step: fn(&mut AppContext, DocumentId, i32) -> Handled,
+    pub submit: fn(&mut AppContext, DocumentId) -> Handled,
+}
+
+pub type HoverMoveFn =
+    fn(&mut AppContext, DocumentId, Option<StableNodeId>, f32, f32, Duration) -> Handled;
+pub type HoverClearFn = fn(&mut AppContext, DocumentId) -> Handled;
+pub type PostLayoutDocFn = fn(&mut AppContext, DocumentId) -> Result<(), FrameworkError>;
+pub type FrameTickFn = fn(&mut AppContext, Duration) -> Vec<StableNodeId>;
+pub type OpenMenuKeyFn = fn(&mut AppContext, DocumentId, &str, bool) -> Handled;
+pub type EditCancellerFn = fn(&mut AppContext, DocumentId) -> Handled;
+pub type EditEnderFn = fn(&mut AppContext, DocumentId) -> Handled;
 
 #[derive(Clone, Copy)]
-pub(crate) struct TreeCapabilities {
-    pub(crate) focused_key:
-        fn(&mut AppContext, DocumentId, &str, nana_ui_core::SelectionModifiers) -> Handled,
-    pub(crate) end_rename: fn(&mut AppContext, DocumentId, bool) -> Handled,
-    pub(crate) navigate: fn(&mut AppContext, DocumentId, crate::TreeNavigation) -> Handled,
-    pub(crate) apply_item_action:
-        fn(&mut AppContext, DocumentId, StableNodeId, u16, &crate::AccessibilityAction) -> Handled,
-    pub(crate) apply_toggle_action:
-        fn(&mut AppContext, StableNodeId, u16, usize, &crate::AccessibilityAction) -> Handled,
-}
-
+pub struct HoverMoveHook(pub HoverMoveFn);
 #[derive(Clone, Copy)]
-pub(crate) struct TableCapabilities {
-    pub(crate) navigate: fn(&mut AppContext, DocumentId, crate::TableNavigation, usize) -> Handled,
-    pub(crate) selection_key:
-        fn(&mut AppContext, DocumentId, &str, nana_ui_core::SelectionModifiers) -> Handled,
-}
-
+pub struct HoverClearHook(pub HoverClearFn);
 #[derive(Clone, Copy)]
-pub(crate) struct ListCapabilities {
-    pub(crate) selection_key:
-        fn(&mut AppContext, DocumentId, &str, nana_ui_core::SelectionModifiers) -> Handled,
-    pub(crate) pointer_press:
-        fn(&mut AppContext, StableNodeId, nana_ui_input::InputModifiers) -> Handled,
-}
-
+pub struct PostLayoutDocHook(pub PostLayoutDocFn);
 #[derive(Clone, Copy)]
-pub(crate) struct ChoiceKeyHooks {
-    pub(crate) adjust: fn(&mut AppContext, DocumentId, i32) -> Handled,
-    pub(crate) commit: fn(&mut AppContext, DocumentId) -> Handled,
-    pub(crate) commit_on_space: bool,
-}
+pub struct FrameTickHook(pub FrameTickFn);
+#[derive(Clone, Copy)]
+pub struct OpenMenuKeyHook(pub OpenMenuKeyFn);
+#[derive(Clone, Copy)]
+pub struct EditCancellerHook(pub EditCancellerFn);
+#[derive(Clone, Copy)]
+pub struct EditEnderHook(pub EditEnderFn);
 
+/// Open `TypeId`-indexed capability registry replacing the closed `Capabilities` struct.
 #[derive(Default)]
-pub(crate) struct Capabilities {
-    pub(crate) dock: Option<&'static DockCapabilities>,
-    /// Every kind of resize handle a mounted component brought, by rank.
-    pub(crate) resize_handles: Vec<&'static ResizeHandleOps>,
-    pub(crate) scrollbar: Option<&'static ScrollbarCapabilities>,
-    pub(crate) reorder_list: Option<&'static ReorderListCapabilities>,
-    pub(crate) range_span: Option<&'static RangeSpanCapabilities>,
-    pub(crate) curve_field: Option<&'static CurveCapabilities>,
-    pub(crate) host_surface: Option<&'static HostSurfaceCapabilities>,
-    pub(crate) terminal: Option<&'static TerminalCapabilities>,
-    pub(crate) rich_editor: Option<&'static RichEditorCapabilities>,
-    pub(crate) menu_bar: Option<&'static MenuBarCapabilities>,
-    pub(crate) popover: Option<&'static PopoverCapabilities>,
-    pub(crate) tree: Option<&'static TreeCapabilities>,
-    pub(crate) data_table: Option<&'static TableCapabilities>,
-    pub(crate) list: Option<&'static ListCapabilities>,
-    pub(crate) auto_overlay_drive:
-        Option<fn(&mut AppContext, StableNodeId, Option<bool>) -> Handled>,
-    pub(crate) close_hover_card: Option<fn(&mut AppContext, StableNodeId) -> Handled>,
-    pub(crate) set_title_bars_maximized: Option<fn(&mut AppContext, DocumentId, bool)>,
-    pub(crate) hover_moves:
-        Vec<fn(&mut AppContext, DocumentId, Option<StableNodeId>, f32, f32, Duration) -> Handled>,
-    pub(crate) hover_clears: Vec<fn(&mut AppContext, DocumentId) -> Handled>,
-    pub(crate) post_layout_docs: Vec<fn(&mut AppContext, DocumentId) -> Result<(), FrameworkError>>,
-    pub(crate) frame_tickers: Vec<fn(&mut AppContext, Duration) -> Vec<StableNodeId>>,
-    pub(crate) open_menu_navigators: Vec<fn(&mut AppContext, DocumentId, &str, bool) -> Handled>,
-    pub(crate) choice_hooks: Vec<&'static ChoiceKeyHooks>,
-    pub(crate) segmented_navigate:
-        Option<fn(&mut AppContext, DocumentId, RovingFocusIntent) -> Handled>,
-    pub(crate) edit_cancellers: Vec<fn(&mut AppContext, DocumentId) -> Handled>,
-    pub(crate) edit_enders: Vec<fn(&mut AppContext, DocumentId) -> Handled>,
-    pub(crate) number_step: Option<fn(&mut AppContext, DocumentId, i32) -> Handled>,
-    pub(crate) number_submit: Option<fn(&mut AppContext, DocumentId) -> Handled>,
+pub struct CapabilityRegistry {
+    singletons: hashbrown::HashMap<TypeId, Box<dyn Any + Send + Sync>>,
+    channels: hashbrown::HashMap<TypeId, Box<dyn Any + Send + Sync>>,
 }
 
-impl Capabilities {
+impl CapabilityRegistry {
+    /// Registers or replaces a typed singleton capability slot.
+    pub fn set<T: Send + Sync + 'static>(&mut self, capability: T) {
+        self.singletons
+            .insert(TypeId::of::<T>(), Box::new(capability));
+    }
+
+    /// Reads a registered singleton capability slot.
     #[inline]
-    pub(crate) fn push_unique<T: Copy>(list: &mut Vec<T>, item: T, eq: fn(T, T) -> bool) {
-        if !list.iter().any(|&existing| eq(existing, item)) {
+    pub fn get<T: 'static>(&self) -> Option<&T> {
+        self.singletons
+            .get(&TypeId::of::<T>())
+            .and_then(|boxed| boxed.downcast_ref::<T>())
+    }
+
+    /// Appends `item` to the open multi-handler channel `T` if not already present.
+    pub fn push_unique<T: Send + Sync + 'static>(&mut self, item: T, eq: fn(&T, &T) -> bool) {
+        let entry = self
+            .channels
+            .entry(TypeId::of::<T>())
+            .or_insert_with(|| Box::new(Vec::<T>::new()));
+        let list = entry
+            .downcast_mut::<Vec<T>>()
+            .expect("CapabilityRegistry channel type mismatch");
+        if !list.iter().any(|existing| eq(existing, &item)) {
             list.push(item);
         }
     }
 
-    pub(crate) fn add_resize_handles(&mut self, ops: &'static ResizeHandleOps) {
-        Self::push_unique(&mut self.resize_handles, ops, |a, b| std::ptr::eq(a, b));
-        self.resize_handles.compact_sort_by_key(|ops| ops.rank);
-    }
-
-    pub(crate) fn add_hover_move(
+    /// Appends `item` to channel `T` if absent and keeps the channel sorted by `key`.
+    pub fn push_unique_sorted<T: Send + Sync + 'static, K: Ord>(
         &mut self,
-        f: fn(&mut AppContext, DocumentId, Option<StableNodeId>, f32, f32, Duration) -> Handled,
+        item: T,
+        eq: fn(&T, &T) -> bool,
+        key: fn(&T) -> K,
     ) {
-        Self::push_unique(&mut self.hover_moves, f, |a, b| a as usize == b as usize);
+        self.push_unique(item, eq);
+        if let Some(list) = self
+            .channels
+            .get_mut(&TypeId::of::<T>())
+            .and_then(|entry| entry.downcast_mut::<Vec<T>>())
+        {
+            list.compact_sort_by_key(key);
+        }
     }
 
-    pub(crate) fn add_hover_clear(&mut self, f: fn(&mut AppContext, DocumentId) -> Handled) {
-        Self::push_unique(&mut self.hover_clears, f, |a, b| a as usize == b as usize);
+    /// Reads all handlers registered on channel `T`.
+    #[inline]
+    pub fn handlers<T: 'static>(&self) -> &[T] {
+        self.channels
+            .get(&TypeId::of::<T>())
+            .and_then(|entry| entry.downcast_ref::<Vec<T>>())
+            .map_or(&[], Vec::as_slice)
     }
 
-    pub(crate) fn add_post_layout_doc(
+    /// Reads the `Copy` handler at `index` on channel `T`, allowing re-entrant `&mut AppContext` calls.
+    #[inline]
+    pub fn handler_at<T: Copy + 'static>(&self, index: usize) -> Option<T> {
+        self.handlers::<T>().get(index).copied()
+    }
+
+    pub fn add_resize_handles(&mut self, ops: &'static ResizeHandleOps) {
+        self.push_unique_sorted(ops, |a, b| std::ptr::eq(*a, *b), |ops| ops.rank);
+    }
+
+    pub fn add_hover_move(&mut self, f: HoverMoveFn) {
+        self.push_unique(HoverMoveHook(f), |a, b| a.0 as usize == b.0 as usize);
+    }
+
+    pub fn add_hover_clear(&mut self, f: HoverClearFn) {
+        self.push_unique(HoverClearHook(f), |a, b| a.0 as usize == b.0 as usize);
+    }
+
+    pub fn add_post_layout_doc(&mut self, f: PostLayoutDocFn) {
+        self.push_unique(PostLayoutDocHook(f), |a, b| a.0 as usize == b.0 as usize);
+    }
+
+    pub fn add_frame_ticker(&mut self, f: FrameTickFn) {
+        self.push_unique(FrameTickHook(f), |a, b| a.0 as usize == b.0 as usize);
+    }
+
+    pub fn add_open_menu_navigator(&mut self, f: OpenMenuKeyFn) {
+        self.push_unique(OpenMenuKeyHook(f), |a, b| a.0 as usize == b.0 as usize);
+    }
+
+    pub fn add_choice_hook(&mut self, hook: &'static ChoiceKeyHooks) {
+        self.push_unique(hook, |a, b| std::ptr::eq(*a, *b));
+    }
+
+    pub fn add_edit_canceller(&mut self, f: EditCancellerFn) {
+        self.push_unique(EditCancellerHook(f), |a, b| a.0 as usize == b.0 as usize);
+    }
+
+    pub fn add_edit_ender(&mut self, f: EditEnderFn) {
+        self.push_unique(EditEnderHook(f), |a, b| a.0 as usize == b.0 as usize);
+    }
+
+    pub fn add_roving_navigator(
         &mut self,
-        f: fn(&mut AppContext, DocumentId) -> Result<(), FrameworkError>,
+        f: fn(&mut AppContext, DocumentId, RovingFocusIntent) -> Handled,
     ) {
-        Self::push_unique(&mut self.post_layout_docs, f, |a, b| {
-            a as usize == b as usize
+        self.push_unique(RovingNavHook(f), |a, b| a.0 as usize == b.0 as usize);
+    }
+
+    pub fn add_chrome_lane(&mut self, ops: &'static ChromeLaneOps) {
+        self.push_unique(ops, |a, b| std::ptr::eq(*a, *b));
+    }
+
+    pub fn add_pre_capture_pointer(&mut self, hook: &'static PreCapturePointerHook) {
+        self.push_unique_sorted(hook, |a, b| std::ptr::eq(*a, *b), |h| h.rank);
+    }
+
+    pub fn add_outside_press(&mut self, hook: &'static OutsidePressHook) {
+        self.push_unique_sorted(hook, |a, b| std::ptr::eq(*a, *b), |h| h.rank);
+    }
+
+    pub fn add_press_drag_source(&mut self, ops: &'static PressDragSourceOps) {
+        self.push_unique(ops, |a, b| std::ptr::eq(*a, *b));
+    }
+
+    pub fn add_press_listener(
+        &mut self,
+        hook: fn(&mut AppContext, StableNodeId, InputModifiers) -> Handled,
+    ) {
+        self.push_unique(PressListenerHook(hook), |a, b| a.0 as usize == b.0 as usize);
+    }
+
+    pub fn add_input_surface(&mut self, ops: &'static CustomInputSurfaceOps) {
+        self.push_unique_sorted(ops, |a, b| std::ptr::eq(*a, *b), |ops| ops.rank);
+    }
+
+    pub fn add_pre_barrier_key(&mut self, ops: &'static PreBarrierKeyOps) {
+        self.push_unique(ops, |a, b| std::ptr::eq(*a, *b));
+    }
+
+    pub fn add_pre_barrier_escape(&mut self, f: fn(&mut AppContext, DocumentId) -> Handled) {
+        self.push_unique(PreBarrierEscapeHook(f), |a, b| a.0 as usize == b.0 as usize);
+    }
+
+    pub fn add_overlay_escape(&mut self, f: fn(&mut AppContext) -> Handled) {
+        self.push_unique(OverlayEscapeHook(f), |a, b| a.0 as usize == b.0 as usize);
+    }
+
+    pub fn set_overlay_scope_dismiss(
+        &mut self,
+        f: fn(
+            &mut AppContext,
+            Option<StableNodeId>,
+            Option<StableNodeId>,
+            OverlayDismissPolicy,
+        ) -> Handled,
+    ) {
+        self.set(OverlayScopeDismissOps(f));
+    }
+
+    pub fn add_inline_edit_key(&mut self, f: fn(&mut AppContext, DocumentId, bool) -> Handled) {
+        self.push_unique(InlineEditKeyHook(f), |a, b| a.0 as usize == b.0 as usize);
+    }
+
+    pub fn add_collection_nav(&mut self, ops: &'static CollectionNavOps) {
+        self.push_unique_sorted(ops, |a, b| std::ptr::eq(*a, *b), |ops| ops.rank);
+    }
+
+    pub fn add_modifier_reorder_key(
+        &mut self,
+        f: fn(&mut AppContext, DocumentId, &str) -> Handled,
+    ) {
+        self.push_unique(ModifierReorderKeyHook(f), |a, b| {
+            a.0 as usize == b.0 as usize
         });
     }
 
-    pub(crate) fn add_frame_ticker(
-        &mut self,
-        f: fn(&mut AppContext, Duration) -> Vec<StableNodeId>,
-    ) {
-        Self::push_unique(&mut self.frame_tickers, f, |a, b| a as usize == b as usize);
+    pub fn add_hierarchy_key(&mut self, ops: &'static HierarchyKeyOps) {
+        self.push_unique(ops, |a, b| std::ptr::eq(*a, *b));
     }
 
-    pub(crate) fn add_open_menu_navigator(
+    pub fn add_virtual_a11y(
         &mut self,
-        f: fn(&mut AppContext, DocumentId, &str, bool) -> Handled,
+        f: fn(&mut AppContext, DocumentId, StableNodeId, &crate::AccessibilityAction) -> Handled,
     ) {
-        Self::push_unique(&mut self.open_menu_navigators, f, |a, b| {
-            a as usize == b as usize
+        self.push_unique(VirtualA11yActionHook(f), |a, b| {
+            a.0 as usize == b.0 as usize
         });
     }
 
-    pub(crate) fn add_choice_hook(&mut self, hook: &'static ChoiceKeyHooks) {
-        Self::push_unique(&mut self.choice_hooks, hook, |a, b| std::ptr::eq(a, b));
-    }
-
-    pub(crate) fn add_edit_canceller(&mut self, f: fn(&mut AppContext, DocumentId) -> Handled) {
-        Self::push_unique(&mut self.edit_cancellers, f, |a, b| {
-            a as usize == b as usize
-        });
-    }
-
-    pub(crate) fn add_edit_ender(&mut self, f: fn(&mut AppContext, DocumentId) -> Handled) {
-        Self::push_unique(&mut self.edit_enders, f, |a, b| a as usize == b as usize);
+    pub fn add_value_control_a11y(&mut self, ops: &'static ValueControlA11yOps) {
+        self.push_unique(ops, |a, b| std::ptr::eq(*a, *b));
     }
 }

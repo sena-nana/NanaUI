@@ -900,8 +900,8 @@ impl AppContext {
         // A full-value tooltip is framework chrome, not an application action slot.
         let tooltip = self
             .component_lifecycle
-            .tooltips
-            .get(&parent)
+            .tooltips()
+            .and_then(|table| table.tooltips.get(&parent))
             .map(|tip| tip.overlay);
         let mut children = parent_node
             .children
@@ -986,8 +986,9 @@ impl AppContext {
 
         let mut owned = self
             .component_lifecycle
-            .pane_tree_slots
+            .table_mut::<super::NodeSideMap<super::PaneTreeSlots>>()
             .remove(&id)
+            .map(|slots| slots.0)
             .unwrap_or_default();
         let mut slots: HashMap<Arc<str>, StableNodeId> = HashMap::new();
         let mut mutations = MutationQueue::new();
@@ -1040,7 +1041,9 @@ impl AppContext {
             mutations.despawn_subtree(slot);
         }
         if mutations.is_empty() {
-            self.component_lifecycle.pane_tree_slots.insert(id, slots);
+            self.component_lifecycle
+                .table_mut::<super::NodeSideMap<super::PaneTreeSlots>>()
+                .insert(id, super::PaneTreeSlots(slots));
             return Ok(());
         }
         self.world.commit(mutations)?;
@@ -1062,7 +1065,9 @@ impl AppContext {
                 },
             )?;
         }
-        self.component_lifecycle.pane_tree_slots.insert(id, slots);
+        self.component_lifecycle
+            .table_mut::<super::NodeSideMap<super::PaneTreeSlots>>()
+            .insert(id, super::PaneTreeSlots(slots));
         Ok(())
     }
 
@@ -1077,12 +1082,17 @@ impl AppContext {
         if self
             .world
             .widget_visual_ref(id)
-            .is_some_and(|visual| crate::MenuSurfaceVisual::triggered_overlay_of(visual).is_some())
+            .is_some_and(|visual| visual.triggered_menu_overlay(true).is_some())
         {
             self.put_away_trigger_tooltips()?;
         }
         let tooltip = self.tooltip_configuration(id);
-        match (tooltip, self.component_lifecycle.tooltips.get(&id).copied()) {
+        let existing_tooltip = self
+            .component_lifecycle
+            .tooltips()
+            .and_then(|table| table.tooltips.get(&id))
+            .copied();
+        match (tooltip, existing_tooltip) {
             (Some(configured), None) => {
                 let document = self
                     .world
@@ -1169,7 +1179,12 @@ impl AppContext {
             .is_some_and(|toast| toast.timeout.is_some());
         if has_timeout {
             self.start_toast_timer(id)?;
-        } else if self.component_lifecycle.toast_timers.remove(&id).is_some() {
+        } else if self
+            .component_lifecycle
+            .table_mut::<super::NodeSideMap<super::ToastTimer>>()
+            .remove(&id)
+            .is_some()
+        {
             self.stop_toast_timer(id)?;
         }
 
@@ -1237,21 +1252,36 @@ impl AppContext {
     pub(super) fn suspend_component_lifecycle(&mut self, id: StableNodeId) -> bool {
         let mut changed = false;
         // A parked toast restarts its full timeout when it is shown again.
-        if self.component_lifecycle.toast_timers.remove(&id).is_some() {
+        if self
+            .component_lifecycle
+            .table_mut::<super::NodeSideMap<super::ToastTimer>>()
+            .remove(&id)
+            .is_some()
+        {
             let _ = self.stop_toast_timer(id);
         }
-        #[cfg(feature = "rich-text")]
-        self.component_lifecycle
-            .rich_text_presses
-            .retain(|_, target| *target != id);
-        self.component_lifecycle
-            .text_area_resizes
-            .retain(|_, target| *target != id);
+        let mut single = HashSet::with_capacity(1);
+        single.insert(id);
+        if let Some(table) = self.component_lifecycle.side_tables.get_mut(&TypeId::of::<
+            super::PointerNodeTable<super::RichTextPressTag>,
+        >()) {
+            table.forget_nodes(&single);
+        }
+        if let Some(table) = self.component_lifecycle.side_tables.get_mut(&TypeId::of::<
+            super::PointerNodeTable<super::text_area_resize::TextAreaResizeTag>,
+        >()) {
+            table.forget_nodes(&single);
+        }
         // What the view itself holds of an interaction is its type's to drop.
         if let Some(park) = self.behavior(id).and_then(|behavior| behavior.park) {
             changed |= park(self, id);
         }
-        if let Some(tooltip) = self.component_lifecycle.tooltips.get_mut(&id) {
+        if let Some(tooltip) = self
+            .component_lifecycle
+            .tooltips_mut()
+            .tooltips
+            .get_mut(&id)
+        {
             tooltip.show_at = None;
             tooltip.open = false;
             tooltip.pinned = false;
@@ -1270,7 +1300,12 @@ impl AppContext {
         let Some(timeout) = timeout else {
             return Ok(());
         };
-        if !self.world.is_mounted(id) || self.component_lifecycle.toast_timers.contains_key(&id) {
+        if !self.world.is_mounted(id)
+            || self
+                .component_lifecycle
+                .table::<super::NodeSideMap<super::ToastTimer>>()
+                .is_some_and(|timers| timers.contains_key(&id))
+        {
             return Ok(());
         }
         self.arm_toast_timer(id, timeout)
@@ -1307,7 +1342,7 @@ impl AppContext {
             mutations.start_animation(spec);
             self.world.commit(mutations)?;
             self.component_lifecycle
-                .toast_timers
+                .table_mut::<super::NodeSideMap<super::ToastTimer>>()
                 .insert(id, super::ToastTimer::Arming { remaining });
         }
         Ok(())
@@ -1320,25 +1355,32 @@ impl AppContext {
         id: StableNodeId,
         now: Duration,
     ) -> Result<bool, FrameworkError> {
-        match self.component_lifecycle.toast_timers.get(&id).copied() {
+        let state = self
+            .component_lifecycle
+            .table::<super::NodeSideMap<super::ToastTimer>>()
+            .and_then(|timers| timers.get(&id))
+            .copied();
+        match state {
             Some(super::ToastTimer::Arming { remaining }) => {
                 if let Some(spec) = crate::toast_timeout_animation(id, now, remaining) {
                     let mut mutations = MutationQueue::new();
                     mutations.start_animation(spec);
                     self.world.commit(mutations)?;
-                    self.component_lifecycle.toast_timers.insert(
-                        id,
-                        super::ToastTimer::Counting {
-                            started: now,
-                            remaining,
-                        },
-                    );
+                    self.component_lifecycle
+                        .table_mut::<super::NodeSideMap<super::ToastTimer>>()
+                        .insert(
+                            id,
+                            super::ToastTimer::Counting {
+                                started: now,
+                                remaining,
+                            },
+                        );
                 }
                 Ok(false)
             }
             Some(super::ToastTimer::Counting { .. }) => {
                 self.component_lifecycle
-                    .toast_timers
+                    .table_mut::<super::NodeSideMap<super::ToastTimer>>()
                     .insert(id, super::ToastTimer::Expired);
                 Ok(true)
             }
@@ -1349,7 +1391,12 @@ impl AppContext {
     /// Hold a toast's dismiss timer, keeping the time it has left. Nothing to
     /// hold for a toast without a running timer.
     pub(crate) fn pause_toast_timer(&mut self, id: StableNodeId) -> Result<(), FrameworkError> {
-        let remaining = match self.component_lifecycle.toast_timers.get(&id).copied() {
+        let state = self
+            .component_lifecycle
+            .table::<super::NodeSideMap<super::ToastTimer>>()
+            .and_then(|timers| timers.get(&id))
+            .copied();
+        let remaining = match state {
             Some(super::ToastTimer::Arming { remaining }) => remaining,
             Some(super::ToastTimer::Counting { started, remaining }) => {
                 remaining.saturating_sub(self.component_lifecycle.now.saturating_sub(started))
@@ -1360,7 +1407,7 @@ impl AppContext {
         };
         self.stop_toast_timer(id)?;
         self.component_lifecycle
-            .toast_timers
+            .table_mut::<super::NodeSideMap<super::ToastTimer>>()
             .insert(id, super::ToastTimer::Paused { remaining });
         Ok(())
     }
@@ -1368,8 +1415,11 @@ impl AppContext {
     /// Let a held dismiss timer count on with the time it had left, from the
     /// next frame. Nothing for one that is not held, or a toast off screen.
     pub(crate) fn resume_toast_timer(&mut self, id: StableNodeId) -> Result<(), FrameworkError> {
-        let Some(super::ToastTimer::Paused { remaining }) =
-            self.component_lifecycle.toast_timers.get(&id).copied()
+        let Some(super::ToastTimer::Paused { remaining }) = self
+            .component_lifecycle
+            .table::<super::NodeSideMap<super::ToastTimer>>()
+            .and_then(|timers| timers.get(&id))
+            .copied()
         else {
             return Ok(());
         };
@@ -1515,18 +1565,11 @@ impl AppContext {
         if let Some(tooltip) = self.behavior(id).and_then(|behavior| behavior.tooltip) {
             return tooltip(self, id);
         }
-        let value = if let Some(path) = self.world.widget_visual_as::<crate::PathTextVisual>(id) {
-            Arc::clone(&path.value)
-        } else {
-            let lv = self
-                .world
-                .widget_visual_as::<crate::LabeledValueVisual>(id)?;
-            if !lv.value_is_path {
-                return None;
-            }
-            Arc::clone(&lv.value)
-        };
-        (!value.is_empty()).then_some(crate::IconButtonTooltip {
+        let value = self
+            .world
+            .widget_visual_ref(id)
+            .and_then(crate::WidgetVisualHandle::auto_tooltip)?;
+        Some(crate::IconButtonTooltip {
             label: value,
             config: TooltipConfig {
                 delay_ms: 350,
@@ -1561,8 +1604,8 @@ impl AppContext {
         }
         let host = self
             .component_lifecycle
-            .tooltips
-            .get(&target)
+            .tooltips()
+            .and_then(|table| table.tooltips.get(&target))
             .map_or(target, |lifecycle| lifecycle.host);
         let mut mutations = MutationQueue::new();
         mutations.set_overlay_host(
@@ -1587,7 +1630,12 @@ impl AppContext {
         if self.triggers_open_surface(target) {
             return Ok(());
         }
-        let Some(lifecycle) = self.component_lifecycle.tooltips.get_mut(&target) else {
+        let Some(lifecycle) = self
+            .component_lifecycle
+            .tooltips_mut()
+            .tooltips
+            .get_mut(&target)
+        else {
             return Ok(());
         };
         lifecycle.show_at = now.checked_add(Duration::from_millis(configured.config.delay_ms));
@@ -1598,7 +1646,12 @@ impl AppContext {
     }
 
     pub(super) fn leave_tooltip(&mut self, target: StableNodeId) -> Result<(), FrameworkError> {
-        let Some(lifecycle) = self.component_lifecycle.tooltips.get_mut(&target) else {
+        let Some(lifecycle) = self
+            .component_lifecycle
+            .tooltips_mut()
+            .tooltips
+            .get_mut(&target)
+        else {
             return Ok(());
         };
         lifecycle.show_at = None;
@@ -1612,10 +1665,13 @@ impl AppContext {
 
     /// The hovered nodes whose tooltip shows or waits out its delay.
     pub(super) fn hovered_tooltips(&self) -> Vec<StableNodeId> {
+        let Some(table) = self.component_lifecycle.tooltips() else {
+            return Vec::new();
+        };
         self.world
             .hovered_nodes()
             .filter(|target| {
-                self.component_lifecycle
+                table
                     .tooltips
                     .get(target)
                     .is_some_and(|tooltip| tooltip.open || tooltip.show_at.is_some())
@@ -1652,7 +1708,7 @@ impl AppContext {
             if let Some(overlay) = self
                 .world
                 .widget_visual_ref(id)
-                .and_then(crate::MenuSurfaceVisual::triggered_overlay_of)
+                .and_then(|visual| visual.triggered_menu_overlay(true))
                 && !self.world.surface_closed(id)
                 && (inside.is_none() || inside == overlay.trigger_content)
             {
@@ -1667,8 +1723,10 @@ impl AppContext {
     /// Put away the tooltips of a trigger whose surface just opened: one that
     /// shows, and one still waiting out its delay. A pinned one stays.
     fn put_away_trigger_tooltips(&mut self) -> Result<(), FrameworkError> {
-        let targets = self
-            .component_lifecycle
+        let Some(table) = self.component_lifecycle.tooltips() else {
+            return Ok(());
+        };
+        let targets = table
             .tooltips
             .iter()
             .filter(|(_, tooltip)| (tooltip.open || tooltip.show_at.is_some()) && !tooltip.pinned)
@@ -1685,8 +1743,8 @@ impl AppContext {
     /// Whether `target`'s tooltip is pinned open ([`Self::pin_tooltip`]).
     pub(crate) fn tooltip_pinned(&self, target: StableNodeId) -> bool {
         self.component_lifecycle
-            .tooltips
-            .get(&target)
+            .tooltips()
+            .and_then(|table| table.tooltips.get(&target))
             .is_some_and(|lifecycle| lifecycle.pinned)
     }
 
@@ -1703,7 +1761,12 @@ impl AppContext {
         target: StableNodeId,
         pinned: bool,
     ) -> Result<bool, FrameworkError> {
-        let Some(lifecycle) = self.component_lifecycle.tooltips.get_mut(&target) else {
+        let Some(lifecycle) = self
+            .component_lifecycle
+            .tooltips_mut()
+            .tooltips
+            .get_mut(&target)
+        else {
             return Ok(false);
         };
         if lifecycle.pinned == pinned {
@@ -1719,7 +1782,12 @@ impl AppContext {
                 self.open_tooltip(target)?;
             }
         } else if open {
-            if let Some(lifecycle) = self.component_lifecycle.tooltips.get_mut(&target) {
+            if let Some(lifecycle) = self
+                .component_lifecycle
+                .tooltips_mut()
+                .tooltips
+                .get_mut(&target)
+            {
                 lifecycle.open = false;
             }
             self.set_tooltip_visible(target, None)?;
@@ -1735,8 +1803,10 @@ impl AppContext {
         &mut self,
         landed: Option<StableNodeId>,
     ) -> Result<(), FrameworkError> {
-        let targets = self
-            .component_lifecycle
+        let Some(table) = self.component_lifecycle.tooltips() else {
+            return Ok(());
+        };
+        let targets = table
             .tooltips
             .iter()
             .filter(|&(&target, tooltip)| {
@@ -1760,8 +1830,10 @@ impl AppContext {
         &mut self,
         scroller: StableNodeId,
     ) -> Result<(), FrameworkError> {
-        let targets = self
-            .component_lifecycle
+        let Some(table) = self.component_lifecycle.tooltips() else {
+            return Ok(());
+        };
+        let targets = table
             .tooltips
             .iter()
             .filter(|&(&target, tooltip)| {
@@ -1776,10 +1848,20 @@ impl AppContext {
     }
 
     pub(super) fn open_tooltip(&mut self, target: StableNodeId) -> Result<bool, FrameworkError> {
-        let Some(lifecycle) = self.component_lifecycle.tooltips.get(&target).copied() else {
+        let Some(lifecycle) = self
+            .component_lifecycle
+            .tooltips()
+            .and_then(|table| table.tooltips.get(&target))
+            .copied()
+        else {
             return Ok(false);
         };
-        if let Some(lifecycle) = self.component_lifecycle.tooltips.get_mut(&target) {
+        if let Some(lifecycle) = self
+            .component_lifecycle
+            .tooltips_mut()
+            .tooltips
+            .get_mut(&target)
+        {
             lifecycle.show_at = None;
         }
         if lifecycle.open || !self.world.is_overlay_reachable(target) {
@@ -1791,7 +1873,12 @@ impl AppContext {
             return Ok(false);
         }
         self.position_tooltip(target, lifecycle.overlay)?;
-        if let Some(lifecycle) = self.component_lifecycle.tooltips.get_mut(&target) {
+        if let Some(lifecycle) = self
+            .component_lifecycle
+            .tooltips_mut()
+            .tooltips
+            .get_mut(&target)
+        {
             lifecycle.open = true;
         }
         self.set_tooltip_visible(target, Some(lifecycle.overlay))?;
@@ -1808,8 +1895,8 @@ impl AppContext {
             return false;
         };
         self.component_lifecycle
-            .hover_cards
-            .get(&root)
+            .table::<super::NodeSideMap<super::HoverCardLifecycle>>()
+            .and_then(|cards| cards.get(&root))
             .is_some_and(|state| state.preserve_editor_focus)
             // Editor identity still holds while IME owns the edit commands.
             // Do not use focused_text_editor, which intentionally excludes IME.
@@ -1834,7 +1921,11 @@ impl AppContext {
             .document_of(id)
             .and_then(|doc| self.world.focused(doc))
             .filter(|focus| !self.overlay_descendant(id, *focus));
-        let lifecycle = self.component_lifecycle.hover_cards.entry(id).or_default();
+        let lifecycle = self
+            .component_lifecycle
+            .table_mut::<super::NodeSideMap<super::HoverCardLifecycle>>()
+            .entry(id)
+            .or_default();
         if open && !lifecycle.open && preserve {
             lifecycle.restore_focus = focused;
         }
@@ -1863,7 +1954,10 @@ impl AppContext {
         {
             return;
         }
-        if let Some(state) = self.component_lifecycle.hover_cards.get_mut(&root)
+        if let Some(state) = self
+            .component_lifecycle
+            .table_mut::<super::NodeSideMap<super::HoverCardLifecycle>>()
+            .get_mut(&root)
             && state.open
             && state.preserve_editor_focus
         {
@@ -1882,7 +1976,10 @@ impl AppContext {
             .iter()
             .filter_map(|(&document, &focused)| {
                 let root = self.enclosing_hover_card(focused)?;
-                let state = self.component_lifecycle.hover_cards.get(&root)?;
+                let state = self
+                    .component_lifecycle
+                    .table::<super::NodeSideMap<super::HoverCardLifecycle>>()?
+                    .get(&root)?;
                 if !state.open || !state.preserve_editor_focus {
                     return None;
                 }
@@ -1907,8 +2004,8 @@ impl AppContext {
         focused: StableNodeId,
     ) -> bool {
         self.world
-            .widget_visual_as::<crate::MenuSurfaceVisual>(root)
-            .is_some_and(|v| v.open)
+            .widget_visual_ref(root)
+            .is_some_and(|v| v.is(crate::VisualRole::OPEN_SURFACE))
             && self.world.is_overlay_reachable(focused)
             && self
                 .world
@@ -1952,11 +2049,17 @@ impl AppContext {
         };
         let others = self
             .component_lifecycle
-            .hover_cards
-            .iter()
-            .filter(|(id, lifecycle)| lifecycle.open && lifecycle.hover_opened && **id != target)
-            .map(|(id, _)| *id)
-            .collect::<Vec<_>>();
+            .table::<super::NodeSideMap<super::HoverCardLifecycle>>()
+            .map(|cards| {
+                cards
+                    .iter()
+                    .filter(|(id, lifecycle)| {
+                        lifecycle.open && lifecycle.hover_opened && **id != target
+                    })
+                    .map(|(id, _)| *id)
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
         for id in others {
             if let Some(close) = self
                 .behavior(id)
@@ -1968,7 +2071,7 @@ impl AppContext {
         }
         let lifecycle = self
             .component_lifecycle
-            .hover_cards
+            .table_mut::<super::NodeSideMap<super::HoverCardLifecycle>>()
             .entry(target)
             .or_default();
         lifecycle.close_at = None;
@@ -2016,7 +2119,11 @@ impl AppContext {
         } else {
             return Ok(());
         };
-        let Some(lifecycle) = self.component_lifecycle.hover_cards.get_mut(&target) else {
+        let Some(lifecycle) = self
+            .component_lifecycle
+            .table_mut::<super::NodeSideMap<super::HoverCardLifecycle>>()
+            .get_mut(&target)
+        else {
             return Ok(());
         };
         lifecycle.show_at = None;
@@ -2030,8 +2137,8 @@ impl AppContext {
     pub(crate) fn open_hover_card(&mut self, target: StableNodeId) -> Result<bool, FrameworkError> {
         if self
             .component_lifecycle
-            .hover_cards
-            .get(&target)
+            .table::<super::NodeSideMap<super::HoverCardLifecycle>>()
+            .and_then(|cards| cards.get(&target))
             .is_none_or(|lifecycle| lifecycle.open)
         {
             return Ok(false);
@@ -2042,7 +2149,11 @@ impl AppContext {
                 card.open = true;
             },
         )?;
-        if let Some(lifecycle) = self.component_lifecycle.hover_cards.get_mut(&target) {
+        if let Some(lifecycle) = self
+            .component_lifecycle
+            .table_mut::<super::NodeSideMap<super::HoverCardLifecycle>>()
+            .get_mut(&target)
+        {
             lifecycle.open = true;
             lifecycle.hover_opened = true;
             lifecycle.show_at = None;
@@ -2056,8 +2167,8 @@ impl AppContext {
     ) -> Result<bool, FrameworkError> {
         if !self
             .component_lifecycle
-            .hover_cards
-            .get(&target)
+            .table::<super::NodeSideMap<super::HoverCardLifecycle>>()
+            .and_then(|cards| cards.get(&target))
             .is_some_and(|lifecycle| lifecycle.open)
         {
             return Ok(false);
@@ -2068,7 +2179,11 @@ impl AppContext {
                 card.open = false;
             },
         )?;
-        if let Some(lifecycle) = self.component_lifecycle.hover_cards.get_mut(&target) {
+        if let Some(lifecycle) = self
+            .component_lifecycle
+            .table_mut::<super::NodeSideMap<super::HoverCardLifecycle>>()
+            .get_mut(&target)
+        {
             lifecycle.open = false;
             lifecycle.hover_opened = false;
             lifecycle.show_at = None;
@@ -2092,7 +2207,11 @@ impl AppContext {
             return Ok(false);
         };
         if !enabled || suppressed || open {
-            if let Some(lifecycle) = self.component_lifecycle.hover_cards.get_mut(&target) {
+            if let Some(lifecycle) = self
+                .component_lifecycle
+                .table_mut::<super::NodeSideMap<super::HoverCardLifecycle>>()
+                .get_mut(&target)
+            {
                 lifecycle.show_at = None;
             }
             return Ok(false);
@@ -2103,7 +2222,7 @@ impl AppContext {
         })?;
         let lifecycle = self
             .component_lifecycle
-            .hover_cards
+            .table_mut::<super::NodeSideMap<super::HoverCardLifecycle>>()
             .entry(target)
             .or_default();
         lifecycle.open = true;
@@ -2119,18 +2238,26 @@ impl AppContext {
     ) -> Result<bool, FrameworkError> {
         if !self
             .component_lifecycle
-            .hover_cards
-            .get(&target)
+            .table::<super::NodeSideMap<super::HoverCardLifecycle>>()
+            .and_then(|cards| cards.get(&target))
             .is_some_and(|lifecycle| lifecycle.open && lifecycle.hover_opened)
         {
-            if let Some(lifecycle) = self.component_lifecycle.hover_cards.get_mut(&target) {
+            if let Some(lifecycle) = self
+                .component_lifecycle
+                .table_mut::<super::NodeSideMap<super::HoverCardLifecycle>>()
+                .get_mut(&target)
+            {
                 lifecycle.close_at = None;
             }
             return Ok(false);
         }
         let entity = Entity::<crate::Popover>::from_stable_id(target);
         if !self.read(entity, |popover| popover.open).unwrap_or(false) {
-            if let Some(lifecycle) = self.component_lifecycle.hover_cards.get_mut(&target) {
+            if let Some(lifecycle) = self
+                .component_lifecycle
+                .table_mut::<super::NodeSideMap<super::HoverCardLifecycle>>()
+                .get_mut(&target)
+            {
                 lifecycle.open = false;
                 lifecycle.hover_opened = false;
                 lifecycle.close_at = None;
@@ -2142,7 +2269,11 @@ impl AppContext {
             cx.emit(crate::PopoverToggled { open: false });
             cx.emit(crate::PopoverClosed);
         })?;
-        if let Some(lifecycle) = self.component_lifecycle.hover_cards.get_mut(&target) {
+        if let Some(lifecycle) = self
+            .component_lifecycle
+            .table_mut::<super::NodeSideMap<super::HoverCardLifecycle>>()
+            .get_mut(&target)
+        {
             lifecycle.open = false;
             lifecycle.hover_opened = false;
             lifecycle.show_at = None;
@@ -2153,9 +2284,25 @@ impl AppContext {
 
     /// Drop lifecycle entries whose component is gone.
     pub(crate) fn sweep_hover_cards(&mut self) {
-        self.component_lifecycle.hover_cards.retain(|target, _| {
-            self.store.views.contains_key(target) || self.world.is_elided_stack(*target)
-        });
+        let Some(mut cards) = self
+            .component_lifecycle
+            .side_tables
+            .remove(&TypeId::of::<super::NodeSideMap<super::HoverCardLifecycle>>())
+        else {
+            return;
+        };
+        if let Some(map) = cards
+            .as_any_mut()
+            .downcast_mut::<super::NodeSideMap<super::HoverCardLifecycle>>()
+        {
+            map.retain(|target, _| {
+                self.store.views.contains_key(target) || self.world.is_elided_view(*target)
+            });
+        }
+        self.component_lifecycle.side_tables.insert(
+            TypeId::of::<super::NodeSideMap<super::HoverCardLifecycle>>(),
+            cards,
+        );
     }
 
     pub(super) fn position_open_tooltips(
@@ -2164,17 +2311,22 @@ impl AppContext {
     ) -> Result<(), FrameworkError> {
         let targets = self
             .component_lifecycle
-            .tooltips
-            .iter()
-            .filter_map(|(&target, tooltip)| {
-                (tooltip.open
-                    && self
-                        .world
-                        .node(target)
-                        .is_some_and(|node| node.document == document))
-                .then_some((target, tooltip.overlay))
+            .tooltips()
+            .map(|table| {
+                table
+                    .tooltips
+                    .iter()
+                    .filter_map(|(&target, tooltip)| {
+                        (tooltip.open
+                            && self
+                                .world
+                                .node(target)
+                                .is_some_and(|node| node.document == document))
+                        .then_some((target, tooltip.overlay))
+                    })
+                    .collect::<Vec<_>>()
             })
-            .collect::<Vec<_>>();
+            .unwrap_or_default();
         for (target, overlay) in targets {
             self.position_tooltip(target, overlay)?;
         }
@@ -2197,7 +2349,12 @@ impl AppContext {
         &mut self,
         target: StableNodeId,
     ) -> Result<(), FrameworkError> {
-        let Some(lifecycle) = self.component_lifecycle.tooltips.get(&target).copied() else {
+        let Some(lifecycle) = self
+            .component_lifecycle
+            .tooltips()
+            .and_then(|table| table.tooltips.get(&target))
+            .copied()
+        else {
             return Ok(());
         };
         if !lifecycle.open {

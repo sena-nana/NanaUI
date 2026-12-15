@@ -454,6 +454,13 @@ impl ScrollbarVisual {
     }
 }
 
+#[cfg(test)]
+impl ScrollbarVisual {
+    pub(crate) fn in_world(world: &UiWorld, id: StableNodeId) -> Option<&Self> {
+        world.widget_visual_as::<Self>(id)
+    }
+}
+
 impl crate::WidgetVisual for ScrollbarVisual {
     fn replaced_by(
         &self,
@@ -499,6 +506,26 @@ impl crate::WidgetVisual for ScrollbarVisual {
     fn role(&self) -> crate::VisualRole {
         crate::VisualRole::SCROLL_CONTAINER
             .union(crate::VisualRole::SCROLLBAR_CHROME.when(self.has_scrollbar_chrome()))
+            .union(crate::VisualRole::SHOWN_SCROLLBAR.when(self.is_shown()))
+    }
+
+    fn apply_animation_sample(
+        &self,
+        kind: u64,
+        sample: &crate::AnimationSample,
+    ) -> Option<crate::WidgetVisualHandle> {
+        let value = match sample.value {
+            crate::MotionValue::Scalar(value) => value.clamp(0.0, 1.0),
+            _ => sample.progress,
+        };
+        let mut next = *self;
+        match kind {
+            crate::component_animation_kinds::SCROLLBAR_FADE => next.presence = value,
+            crate::component_animation_kinds::SCROLLBAR_EXPAND_X => next.expand[0] = value,
+            crate::component_animation_kinds::SCROLLBAR_EXPAND_Y => next.expand[1] = value,
+            _ => return None,
+        }
+        Some(crate::WidgetVisualHandle::new(next))
     }
 
     fn paint(&self, ctx: &crate::WidgetPaintCtx<'_>) -> crate::WidgetPaintOutput {
@@ -596,12 +623,11 @@ impl ScrollView {
     }
 }
 
-static SCROLLBAR_CAPABILITIES: crate::framework::ScrollbarCapabilities =
-    crate::framework::ScrollbarCapabilities {
-        near_hit: AppContext::scrollbar_target_near_hit,
-        hot_sync: AppContext::sync_scrollbar_hot,
-        begin_drag: AppContext::begin_scrollbar_drag,
-    };
+static SCROLLBAR_LANE_OPS: crate::framework::ChromeLaneOps = crate::framework::ChromeLaneOps {
+    near_hit: AppContext::scrollbar_target_near_hit,
+    hot_sync: AppContext::sync_scrollbar_hot,
+    begin_drag: AppContext::begin_scrollbar_drag,
+};
 
 static SCROLL_VIEW_POINTER_OPS: crate::framework::PointerOps = crate::framework::PointerOps {
     apply_scroll: Some(AppContext::apply_scroll_view_to),
@@ -614,7 +640,7 @@ impl ComponentView for ScrollView {
 
     const BEHAVIOR: crate::TypeBehavior<Self> = crate::TypeBehavior {
         capabilities: Some(|caps| {
-            caps.scrollbar = Some(&SCROLLBAR_CAPABILITIES);
+            caps.add_chrome_lane(&SCROLLBAR_LANE_OPS);
             caps.add_frame_ticker(AppContext::release_scrollbar_holds);
         }),
         lifecycle: Some(crate::framework::lifecycle_hooks::scroll_view),
@@ -656,5 +682,18 @@ impl ComponentView for ScrollView {
     fn project(&self, id: StableNodeId, world: &UiWorld, mutations: &mut MutationQueue) {
         self.project_scrollbar_visual(id, world, mutations);
         self.project_scrollport(id, world, mutations);
+    }
+}
+
+impl UiWorld {
+    /// Active horizontal and vertical scrollbar bars derived for `id` in page coordinates.
+    pub fn scrollbar_bars(&self, id: StableNodeId) -> Option<crate::ScrollbarBars> {
+        self.query_visual_geometry::<ScrollbarVisual, _>(id, true, None, false, |visual, _| {
+            let bounds = self.component_layout_box(id)?;
+            let resolved = self.resolved_layout_of(id);
+            let style_model = self.node_style_model(id);
+            let node_theme = self.node_theme(id);
+            visual.bars_in(id, self, bounds, resolved, style_model, node_theme)
+        })
     }
 }

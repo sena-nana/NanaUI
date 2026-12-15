@@ -11,8 +11,7 @@ use crate::component_registry::ComponentTypeId;
 use crate::components::{
     AccessibilityState, CustomRenderNode, EmptyStateTextPresentation, EventListeners, ImeView,
     InteractionState, LayoutBox, ModalTextPresentation, MountState, NodeStyle, OverlayHostState,
-    ScrollMetrics, ScrollOffset, TextCodeFold, TextContent, TextInputPresentation, TextInputView,
-    TextMetrics, TextSnippetSession,
+    ScrollMetrics, ScrollOffset, TextContent, TextInputPresentation, TextInputView, TextMetrics,
 };
 use crate::presentation::{HighlightRequest, TextPresentation};
 use crate::schedule::DirtyMask;
@@ -28,8 +27,6 @@ static INTERNED_KIND_DIV: LazyLock<Arc<NodeKind>> =
     LazyLock::new(|| Arc::new(NodeKind::Element { tag: "div".into() }));
 static INTERNED_DEFAULT_STYLE: LazyLock<Arc<ComputedStyle>> =
     LazyLock::new(|| Arc::new(ComputedStyle::default()));
-pub(crate) static EMPTY_LIST_ITEM_VISUAL: LazyLock<crate::WidgetVisualHandle> =
-    LazyLock::new(|| crate::WidgetVisualHandle::new(crate::ListItemVisual::default()));
 
 /// How many element tags a store shares kinds for ([`NodeStore::intern_kind`]).
 const KINDS: usize = 256;
@@ -153,14 +150,11 @@ impl NodePresenceBits {
     pub(crate) const WIDGET_VISUAL: Self = Self(1 << 1);
     pub(crate) const CUSTOM_RENDER: Self = Self(1 << 2);
     pub(crate) const EVENT_LISTENERS: Self = Self(1 << 3);
-    pub(crate) const COMPONENT_TYPE: Self = Self(1 << 4);
+    pub(crate) const ATTACHMENTS: Self = Self(1 << 4);
     pub(crate) const OVERLAY_HOST: Self = Self(1 << 5);
     pub(crate) const OVERLAY_MOUNT: Self = Self(1 << 6);
     pub(crate) const SCROLL: Self = Self(1 << 7);
     pub(crate) const EDITOR: Self = Self(1 << 8);
-    pub(crate) const EMPTY_STATE_TEXT: Self = Self(1 << 9);
-    pub(crate) const MODAL_TEXT: Self = Self(1 << 10);
-    pub(crate) const TEXT_DROP_INDICATOR: Self = Self(1 << 11);
     pub(crate) const EXPLICIT_RECT: Self = Self(1 << 12);
     pub(crate) const TEXT_NATURAL_WIDTH: Self = Self(1 << 13);
     pub(crate) const BLOCK_STRUT: Self = Self(1 << 14);
@@ -175,7 +169,6 @@ impl NodePresenceBits {
     pub(crate) const TEXT_CONTENT: Self = Self(1 << 23);
     pub(crate) const TEXT_METRICS: Self = Self(1 << 24);
     pub(crate) const ACCESSIBILITY: Self = Self(1 << 25);
-    pub(crate) const RENDER_ROOM_EPOCH: Self = Self(1 << 26);
     pub(crate) const TEXT_NODE: Self = Self(1 << 27);
     pub(crate) const THEME_DEP: Self = Self(1 << 28);
     pub(crate) const NODE_SCOPE: Self = Self(1 << 29);
@@ -245,22 +238,19 @@ pub(crate) struct NodeRecord {
     pub inherited_orientation: nana_ui_core::TextOrientationSpec,
     /// Whether [`NodeStore::text_content`] holds non-empty text for this node.
     pub has_text: bool,
-    /// 1-based index into `BUILTIN_COMPONENT_IDS`, or `0` for none/extension.
-    pub builtin_component: u8,
+    /// 1-based interned slot into `NodeStore::component_types`, or `0` for none.
+    pub component_type_slot: u16,
     /// 1-based index into `NodeStore::empty_text_backends` for empty non-`Text` nodes.
     pub empty_text_backend: u8,
     /// `0` = unset, `1` = `PaddingSpec::default()`, `2..=254` = distinct table slot, `255` = sparse map.
     pub layout_padding_slot: u8,
     /// Inline accessibility preset:
-    /// `0` = default, `1` = plain `Text`, `2` = decorative `Text`, `3` = sparse map,
-    /// `4` = plain `Button` (label = node text),
-    /// `5` = plain unselected `ListItem` (label = node text),
-    /// `6` = plain selected `ListItem` (label = node text).
+    /// `0` = default, `1` = plain `Text`, `2` = decorative `Text`, `3` = sparse map.
     pub a11y_preset: u8,
-    /// Non-zero when a `Stack` component view was elided from `AppContext::views`.
-    pub elided_stack_flags: u8,
-    /// Inline widget visual preset (`0` = none/map, `1` = shared default [`ListItemVisual`]).
-    pub visual_preset: u8,
+    /// 1-based interned slot into `NodeStore::elided_view_types`, or `0` when stored in `AppContext::views`.
+    pub elided_view_slot: u8,
+    /// Compact view flags when `elided_view_slot != 0`.
+    pub elided_view_flags: u8,
     pub layout_far_start: LayoutFarStart,
     /// Inline formatting-context change counter (`255` spills to `layout_context_generations`).
     pub layout_context_gen: u8,
@@ -589,44 +579,6 @@ pub(crate) fn shared_accessibility(state: &AccessibilityState) -> Arc<Accessibil
     }
 }
 
-fn preset_control_accessibility(preset: u8, label: Arc<str>) -> AccessibilityState {
-    match preset {
-        4 => AccessibilityState {
-            role: crate::AccessibilityRole::Button,
-            label: Some(label),
-            ..AccessibilityState::default()
-        },
-        5 => AccessibilityState {
-            role: crate::AccessibilityRole::ListItem,
-            label: Some(label),
-            selected: Some(false),
-            ..AccessibilityState::default()
-        },
-        6 => AccessibilityState {
-            role: crate::AccessibilityRole::ListItem,
-            label: Some(label),
-            selected: Some(true),
-            ..AccessibilityState::default()
-        },
-        _ => AccessibilityState::default(),
-    }
-}
-
-fn matching_control_preset(state: &AccessibilityState, node_text: &str) -> Option<u8> {
-    let label = state.label.as_ref()?;
-    if label.as_ref() != node_text {
-        return None;
-    }
-    let preset = match (state.role, state.selected) {
-        (crate::AccessibilityRole::Button, None) => 4,
-        (crate::AccessibilityRole::ListItem, Some(false)) => 5,
-        (crate::AccessibilityRole::ListItem, Some(true)) => 6,
-        _ => return None,
-    };
-    let candidate = preset_control_accessibility(preset, Arc::clone(label));
-    (*state == candidate).then_some(preset)
-}
-
 impl NodeRecord {
     #[cfg(test)]
     pub fn new(document: DocumentId, kind: &NodeKind, interaction: InteractionState) -> Self {
@@ -665,12 +617,12 @@ impl NodeRecord {
             inherited_writing: nana_ui_core::WritingContext::default(),
             inherited_orientation: nana_ui_core::TextOrientationSpec::Mixed,
             has_text: false,
-            builtin_component: 0,
+            component_type_slot: 0,
             empty_text_backend: 0,
             layout_padding_slot: 0,
             a11y_preset: 0,
-            elided_stack_flags: 0,
-            visual_preset: 0,
+            elided_view_slot: 0,
+            elided_view_flags: 0,
             layout_far_start: LayoutFarStart::Unset,
             layout_context_gen: 0,
             auto_view_slot: u16::MAX,
@@ -723,12 +675,6 @@ pub(crate) struct EditorState {
     pub highlight: Option<HighlightRequest>,
     pub text_presentation: Option<TextPresentation>,
     pub text_input_presentation: Option<TextInputPresentation>,
-    pub fold_view: Option<TextFoldViewState>,
-    pub inlays: Option<Arc<[crate::TextInlay]>>,
-    pub snippet: Option<TextSnippetSession>,
-    pub completion: Option<TextCompletionViewState>,
-    pub hover: Option<TextHoverViewState>,
-    pub signature: Option<crate::TextSignatureHelp>,
     pub viewport_pin: Option<ScrollOffset>,
 }
 
@@ -739,12 +685,6 @@ impl EditorState {
             && self.highlight.is_none()
             && self.text_presentation.is_none()
             && self.text_input_presentation.is_none()
-            && self.fold_view.is_none()
-            && self.inlays.is_none()
-            && self.snippet.is_none()
-            && self.completion.is_none()
-            && self.hover.is_none()
-            && self.signature.is_none()
             && self.viewport_pin.is_none()
     }
 }
@@ -753,48 +693,12 @@ impl EditorState {
 /// store (and the world that holds it by value) does not grow by a map each.
 #[derive(Default)]
 struct ColdRects {
-    /// 拖拽移动选中文本的落点指示线（仅拖拽态编辑器持有条目；文本空间
-    /// 矩形）。框架侧拖拽状态机写入，提取层翻译为节点空间图元。
-    text_drop_indicators: crate::NodeMap<LayoutBox>,
     /// Explicit rects of free items (`display: free` children).
     explicit_rects: crate::NodeMap<crate::ExplicitRect>,
 }
 
-/// 代码折叠视图状态（仅喂过折叠区间的编辑器节点持有条目）。
-#[derive(Clone, Debug, Default)]
-pub(crate) struct TextFoldViewState {
-    /// 宿主上一次喂入的折叠区间（用于重喂时的漂移匹配）。
-    pub offered: Arc<[TextCodeFold]>,
-    /// 当前折叠态的区间（`offered` 的子集，按 `start` 排序）。
-    pub collapsed: Vec<TextCodeFold>,
-}
-
-/// 补全弹层会话状态（仅候选会话活跃的编辑器节点持有条目）。
-///
-/// 候选列表由宿主喂入（过滤是宿主的职责），组件只维护键盘选中与滚动：
-/// 喂入相同列表不重置选中态（包括 Esc 关闭态）；喂入不同列表时视为新
-/// 会话（选中归零、重新打开）；喂入空列表整个条目移除（零分配待机）。
-#[derive(Clone, Debug)]
-pub(crate) struct TextCompletionViewState {
-    pub items: Arc<[crate::TextCompletion]>,
-    pub selected: usize,
-    /// 第一条可见候选的绝对下标。
-    pub scroll: usize,
-    /// Esc 关闭标记：会话数据保留（宿主重喂相同列表不复活弹层），
-    /// 换新列表或宿主撤空重喂后清除。
-    pub dismissed: bool,
-}
-
-/// hover 文档浮窗状态（仅宿主喂入 hover 的编辑器节点持有条目）。
-#[derive(Clone, Debug)]
-pub(crate) struct TextHoverViewState {
-    pub doc: crate::TextHover,
-    /// 正文滚过的逻辑行数。
-    pub scroll: usize,
-    /// 由诊断 span 指针命中写入。离开 span 时框架撤掉；宿主喂入的
-    /// 符号 hover 把此位置为 false。
-    pub diagnostic: bool,
-}
+struct TextDropIndicator(LayoutBox);
+struct RenderRoomEpoch(u32);
 
 /// One text editor, stored once: the session is the only copy of its
 /// committed text, its selections and its IME composition (Issue #182).
@@ -1259,13 +1163,6 @@ impl NodeTable {
             .filter_map(|(index, _)| StableNodeId::new(index as u64))
             .chain(self.overflow.keys().copied())
     }
-
-    fn entries(&self) -> impl Iterator<Item = (StableNodeId, &NodeRecord)> + '_ {
-        self.paged
-            .iter()
-            .filter_map(|(index, record)| StableNodeId::new(index as u64).map(|id| (id, record)))
-            .chain(self.overflow.iter().map(|(&id, record)| (id, record)))
-    }
 }
 
 #[derive(Default)]
@@ -1279,8 +1176,10 @@ pub(crate) struct NodeStore {
     /// The style every new node starts with, one for all of them.
     default_style: Arc<NodeStyle>,
     widget_visuals: crate::NodeMap<crate::WidgetVisualHandle>,
-    /// Number of live nodes using an inline widget-visual preset (`visual_preset != 0`).
-    preset_visual_count: usize,
+    elided_view_types: Vec<crate::framework::ErasedInlineElision>,
+    elided_view_slots: hashbrown::HashMap<std::any::TypeId, u8>,
+    /// Generic typed sparse per-node attachments cleaned automatically on node removal.
+    attachments: crate::NodeMap<Vec<(std::any::TypeId, Box<dyn std::any::Any + Send + Sync>)>>,
     /// Nodes whose space ([`NodeRecord::space`]) pins accessibility
     /// ([`crate::node_space::NodeSpace::pins_accessibility`]): their
     /// accessible bounds, or those of the boxes under them, may not keep
@@ -1294,16 +1193,15 @@ pub(crate) struct NodeStore {
     page_bound: crate::NodeSet,
     custom_render: crate::NodeMap<CustomRenderNode>,
     event_listeners: crate::NodeMap<EventListeners>,
-    component_types: crate::NodeMap<ComponentTypeId>,
+    component_types: Vec<ComponentTypeId>,
+    component_type_slots: hashbrown::HashMap<ComponentTypeId, u16>,
     overlay_hosts: crate::NodeMap<OverlayHostState>,
     overlay_mounts: crate::NodeMap<nana_ui_core::OverlayMount>,
     scroll: crate::NodeMap<ScrollNodeState>,
     non_zero_scroll_offsets: usize,
     editor_states: crate::NodeMap<Box<EditorState>>,
     editor_count: usize,
-    empty_state_text: crate::NodeMap<EmptyStateTextPresentation>,
-    modal_text: crate::NodeMap<ModalTextPresentation>,
-    /// Text drop indicators and free items' explicit rects.
+    /// Free items' explicit rects.
     cold_rects: Box<ColdRects>,
     text_natural_widths: crate::NodeMap<f32>,
     block_struts: crate::NodeMap<crate::FontStrut>,
@@ -1333,8 +1231,6 @@ pub(crate) struct NodeStore {
     accessibilities: crate::NodeMap<Arc<AccessibilityState>>,
     /// Number of live nodes using inline decorative-text preset (`a11y_preset == 2`).
     decorative_a11y_count: usize,
-    /// Epoch a move above an open select field asked if its room stayed valid; absent means `u32::MAX`.
-    render_room_epochs: crate::NodeMap<u32>,
     /// Revisions, resolution stamp and retained layout handle of every node's
     /// text (Issue #95), one entry per node.
     text_nodes: DenseNodeMap<crate::text_node::TextNodeState>,
@@ -1491,13 +1387,6 @@ impl NodeStore {
         self.nodes.records()
     }
 
-    /// 持有 hover 浮窗状态的节点（稀疏表直接迭代，命中测试路由用）。
-    pub fn text_hover_ids(&self) -> impl Iterator<Item = StableNodeId> + '_ {
-        self.editor_states
-            .iter()
-            .filter_map(|(id, state)| state.hover.as_ref().map(|_| *id))
-    }
-
     pub fn insert(&mut self, id: StableNodeId, record: NodeRecord) {
         self.nodes.insert(id, record);
         self.note_node_space(id);
@@ -1612,9 +1501,6 @@ impl NodeStore {
         if record.a11y_preset == 2 {
             self.decorative_a11y_count -= 1;
         }
-        if record.visual_preset != 0 {
-            self.preset_visual_count -= 1;
-        }
         if bits.contains(NodePresenceBits::GEOMETRY) {
             if let Some(geom) = self.geometry.remove(&id)
                 && geom.published.is_some()
@@ -1624,6 +1510,10 @@ impl NodeStore {
             bits.clear(NodePresenceBits::GEOMETRY);
         }
         if !bits.is_empty() {
+            if bits.contains(NodePresenceBits::ATTACHMENTS) {
+                self.attachments.remove(&id);
+                bits.clear(NodePresenceBits::ATTACHMENTS);
+            }
             if bits.contains(NodePresenceBits::WIDGET_VISUAL) {
                 self.widget_visuals.remove(&id);
                 bits.clear(NodePresenceBits::WIDGET_VISUAL);
@@ -1643,10 +1533,6 @@ impl NodeStore {
             if bits.contains(NodePresenceBits::EVENT_LISTENERS) {
                 self.event_listeners.remove(&id);
                 bits.clear(NodePresenceBits::EVENT_LISTENERS);
-            }
-            if bits.contains(NodePresenceBits::COMPONENT_TYPE) {
-                self.component_types.remove(&id);
-                bits.clear(NodePresenceBits::COMPONENT_TYPE);
             }
             if bits.contains(NodePresenceBits::OVERLAY_HOST) {
                 self.overlay_hosts.remove(&id);
@@ -1671,18 +1557,6 @@ impl NodeStore {
                     self.editor_count -= 1;
                 }
                 bits.clear(NodePresenceBits::EDITOR);
-            }
-            if bits.contains(NodePresenceBits::EMPTY_STATE_TEXT) {
-                self.empty_state_text.remove(&id);
-                bits.clear(NodePresenceBits::EMPTY_STATE_TEXT);
-            }
-            if bits.contains(NodePresenceBits::MODAL_TEXT) {
-                self.modal_text.remove(&id);
-                bits.clear(NodePresenceBits::MODAL_TEXT);
-            }
-            if bits.contains(NodePresenceBits::TEXT_DROP_INDICATOR) {
-                self.cold_rects.text_drop_indicators.remove(&id);
-                bits.clear(NodePresenceBits::TEXT_DROP_INDICATOR);
             }
             if bits.contains(NodePresenceBits::TEXT_NATURAL_WIDTH) {
                 self.text_natural_widths.remove(&id);
@@ -1740,10 +1614,6 @@ impl NodeStore {
             if bits.contains(NodePresenceBits::ACCESSIBILITY) {
                 self.accessibilities.remove(&id);
                 bits.clear(NodePresenceBits::ACCESSIBILITY);
-            }
-            if bits.contains(NodePresenceBits::RENDER_ROOM_EPOCH) {
-                self.render_room_epochs.remove(&id);
-                bits.clear(NodePresenceBits::RENDER_ROOM_EPOCH);
             }
             if bits.contains(NodePresenceBits::THEME_DEP) {
                 self.theme_deps.remove(&id);
@@ -1841,7 +1711,67 @@ impl NodeStore {
     }
 
     pub(crate) fn has_widget_visuals(&self) -> bool {
-        self.preset_visual_count > 0 || !self.widget_visuals.is_empty()
+        !self.widget_visuals.is_empty()
+    }
+
+    pub(crate) fn attachment<T: 'static>(&self, id: StableNodeId) -> Option<&T> {
+        let list = self.attachments.get(&id)?;
+        let type_id = std::any::TypeId::of::<T>();
+        list.iter()
+            .find(|(ty, _)| *ty == type_id)
+            .and_then(|(_, val)| val.downcast_ref::<T>())
+    }
+
+    pub(crate) fn attachment_mut<T: 'static>(&mut self, id: StableNodeId) -> Option<&mut T> {
+        let list = self.attachments.get_mut(&id)?;
+        let type_id = std::any::TypeId::of::<T>();
+        list.iter_mut()
+            .find(|(ty, _)| *ty == type_id)
+            .and_then(|(_, val)| val.downcast_mut::<T>())
+    }
+
+    pub(crate) fn attachments_of<T: 'static>(
+        &self,
+    ) -> impl Iterator<Item = (StableNodeId, &T)> + '_ {
+        let type_id = std::any::TypeId::of::<T>();
+        self.attachments.iter().filter_map(move |(&id, list)| {
+            list.iter()
+                .find(|(ty, _)| *ty == type_id)
+                .and_then(|(_, val)| val.downcast_ref::<T>())
+                .map(|val| (id, val))
+        })
+    }
+
+    pub(crate) fn set_attachment<T: Send + Sync + 'static>(
+        &mut self,
+        id: StableNodeId,
+        value: Option<T>,
+    ) {
+        let type_id = std::any::TypeId::of::<T>();
+        match value {
+            Some(value) => {
+                let list = self.attachments.entry(id).or_default();
+                if let Some((_, slot)) = list.iter_mut().find(|(ty, _)| *ty == type_id) {
+                    *slot = Box::new(value);
+                } else {
+                    list.push((type_id, Box::new(value)));
+                }
+                if let Some(record) = self.nodes.get_mut(id) {
+                    record.attachments.set(NodePresenceBits::ATTACHMENTS, true);
+                }
+            }
+            None => {
+                if let Some(list) = self.attachments.get_mut(&id) {
+                    list.retain(|(ty, _)| *ty != type_id);
+                    if list.is_empty() {
+                        self.attachments.remove(&id);
+                        if let Some(record) = self.nodes.get_mut(id) {
+                            record.attachments.clear(NodePresenceBits::ATTACHMENTS);
+                        }
+                    }
+                }
+            }
+        }
     }
 
     pub(crate) fn text_content(&self, id: StableNodeId) -> &TextContent {
@@ -1852,27 +1782,6 @@ impl NodeStore {
     }
 
     pub(crate) fn set_text_content(&mut self, id: StableNodeId, text: TextContent) {
-        let materialize = if let Some(record) = self.nodes.get(id)
-            && record.a11y_preset >= 4
-        {
-            let current = self.text_content(id);
-            (current.value.as_str() != text.value.as_str())
-                .then(|| (record.a11y_preset, current.value.to_shared_str()))
-        } else {
-            None
-        };
-        if let Some((preset, old_label)) = materialize {
-            self.accessibilities.insert(
-                id,
-                Arc::new(preset_control_accessibility(preset, old_label)),
-            );
-            if let Some(record) = self.nodes.get_mut(id) {
-                record.a11y_preset = 3;
-                record
-                    .attachments
-                    .set(NodePresenceBits::ACCESSIBILITY, true);
-            }
-        }
         let non_empty = !text.value.is_empty();
         let present = non_empty || text.value.stamp().is_some();
         if let Some(record) = self.nodes.get_mut(id) {
@@ -2100,16 +2009,48 @@ impl NodeStore {
     }
 
     #[inline]
-    pub(crate) fn elided_stack_flags(&self, id: StableNodeId) -> u8 {
+    pub(crate) fn is_elided_view(&self, id: StableNodeId) -> bool {
         self.nodes
             .get(id)
-            .map_or(0, |record| record.elided_stack_flags)
+            .is_some_and(|record| record.elided_view_slot != 0)
     }
 
-    #[inline]
-    pub(crate) fn set_elided_stack_flags(&mut self, id: StableNodeId, flags: u8) {
+    pub(crate) fn elided_view_info(
+        &self,
+        id: StableNodeId,
+    ) -> Option<(crate::framework::ErasedInlineElision, u8)> {
+        let record = self.nodes.get(id)?;
+        let slot = record.elided_view_slot.checked_sub(1)?;
+        let elision = self.elided_view_types.get(usize::from(slot)).copied()?;
+        Some((elision, record.elided_view_flags))
+    }
+
+    pub(crate) fn set_elided_view(
+        &mut self,
+        id: StableNodeId,
+        value: Option<(crate::framework::ErasedInlineElision, u8)>,
+    ) {
+        let slot = match value {
+            Some((elision, flags)) => {
+                let slot = if let Some(&slot) = self.elided_view_slots.get(&elision.type_id) {
+                    slot
+                } else {
+                    assert!(
+                        self.elided_view_types.len() < u8::MAX as usize,
+                        "elided view type table exhausted u8 slots"
+                    );
+                    let slot = (self.elided_view_types.len() + 1) as u8;
+                    self.elided_view_types.push(elision);
+                    self.elided_view_slots.insert(elision.type_id, slot);
+                    slot
+                };
+                (slot, flags)
+            }
+            None => (0, 0),
+        };
         if let Some(record) = self.nodes.get_mut(id) {
-            record.elided_stack_flags = flags;
+            record.elided_view_slot = slot.0;
+            record.elided_view_flags = slot.1;
         }
     }
 
@@ -2139,10 +2080,6 @@ impl NodeStore {
                 0 => Cow::Borrowed(DEFAULT_ACCESSIBILITY.as_ref()),
                 1 => Cow::Borrowed(TEXT_ACCESSIBILITY.as_ref()),
                 2 => Cow::Borrowed(DECORATIVE_TEXT_ACCESSIBILITY.as_ref()),
-                preset @ 4..=6 => Cow::Owned(preset_control_accessibility(
-                    preset,
-                    self.text_content(id).value.to_shared_str(),
-                )),
                 _ => Cow::Borrowed(
                     self.accessibilities
                         .get(&id)
@@ -2170,10 +2107,6 @@ impl NodeStore {
             0 => *expected == **DEFAULT_ACCESSIBILITY,
             1 => *expected == **TEXT_ACCESSIBILITY,
             2 => *expected == **DECORATIVE_TEXT_ACCESSIBILITY,
-            preset @ 4..=6 => {
-                matching_control_preset(expected, self.text_content(id).value.as_str())
-                    == Some(preset)
-            }
             _ => {
                 *expected
                     == **self
@@ -2188,7 +2121,6 @@ impl NodeStore {
         let record = self.nodes.get(id)?;
         match record.a11y_preset {
             0..=2 => None,
-            4..=6 => Some(self.text_content(id).value.to_shared_str()),
             _ => self
                 .accessibilities
                 .get(&id)
@@ -2203,11 +2135,6 @@ impl NodeStore {
             1
         } else if *state == **DECORATIVE_TEXT_ACCESSIBILITY {
             2
-        } else if self.nodes.get(id).is_some_and(|record| record.has_text)
-            && let Some(control_preset) =
-                matching_control_preset(state, self.text_content(id).value.as_str())
-        {
-            control_preset
         } else {
             3
         };
@@ -2230,41 +2157,15 @@ impl NodeStore {
     }
 
     pub(crate) fn render_room_epoch(&self, id: StableNodeId) -> u32 {
-        if self.render_room_epochs.is_empty() {
-            return u32::MAX;
-        }
-        self.render_room_epochs
-            .get(&id)
-            .copied()
-            .unwrap_or(u32::MAX)
+        self.attachment::<RenderRoomEpoch>(id)
+            .map_or(u32::MAX, |epoch| epoch.0)
     }
 
     pub(crate) fn set_render_room_epoch(&mut self, id: StableNodeId, epoch: u32) {
-        if epoch == u32::MAX {
-            self.render_room_epochs.remove(&id);
-            if let Some(record) = self.nodes.get_mut(id) {
-                record
-                    .attachments
-                    .clear(NodePresenceBits::RENDER_ROOM_EPOCH);
-            }
-        } else {
-            self.render_room_epochs.insert(id, epoch);
-            if let Some(record) = self.nodes.get_mut(id) {
-                record
-                    .attachments
-                    .set(NodePresenceBits::RENDER_ROOM_EPOCH, true);
-            }
-        }
+        self.set_attachment(id, (epoch != u32::MAX).then_some(RenderRoomEpoch(epoch)));
     }
 
     pub fn widget_visual(&self, id: StableNodeId) -> Option<&crate::WidgetVisualHandle> {
-        if self
-            .nodes
-            .get(id)
-            .is_some_and(|record| record.visual_preset == 1)
-        {
-            return Some(&EMPTY_LIST_ITEM_VISUAL);
-        }
         self.widget_visuals.get(&id)
     }
 
@@ -2275,36 +2176,19 @@ impl NodeStore {
     ) {
         let text_key_changed = self.widget_visual(id).and_then(|v| v.text_visual_key())
             != value.as_ref().and_then(|v| v.text_visual_key());
-        let is_empty_list_item_preset = value
-            .as_ref()
-            .is_some_and(|handle| handle.ptr_eq(&EMPTY_LIST_ITEM_VISUAL));
         let Some(record) = self.nodes.get_mut(id) else {
             return;
         };
-        let prev_preset = record.visual_preset;
-        if is_empty_list_item_preset {
-            record.visual_preset = 1;
-            if prev_preset == 0 {
-                self.preset_visual_count += 1;
+        match value {
+            Some(value) => {
+                self.widget_visuals.insert(id, value);
+                record
+                    .attachments
+                    .set(NodePresenceBits::WIDGET_VISUAL, true);
             }
-            self.widget_visuals.remove(&id);
-            record.attachments.clear(NodePresenceBits::WIDGET_VISUAL);
-        } else {
-            if prev_preset != 0 {
-                record.visual_preset = 0;
-                self.preset_visual_count -= 1;
-            }
-            match value {
-                Some(value) => {
-                    self.widget_visuals.insert(id, value);
-                    record
-                        .attachments
-                        .set(NodePresenceBits::WIDGET_VISUAL, true);
-                }
-                None => {
-                    self.widget_visuals.remove(&id);
-                    record.attachments.clear(NodePresenceBits::WIDGET_VISUAL);
-                }
+            None => {
+                self.widget_visuals.remove(&id);
+                record.attachments.clear(NodePresenceBits::WIDGET_VISUAL);
             }
         }
         if text_key_changed {
@@ -2327,40 +2211,29 @@ impl NodeStore {
         NodePresenceBits::EVENT_LISTENERS
     );
     pub fn component_type(&self, id: StableNodeId) -> Option<&ComponentTypeId> {
-        let record = self.nodes.get(id)?;
-        if record.builtin_component != 0 {
-            return crate::component_descriptors::builtin_component_type(record.builtin_component);
+        let slot = self.nodes.get(id)?.component_type_slot;
+        slot.checked_sub(1)
+            .and_then(|index| self.component_types.get(usize::from(index)))
+    }
+
+    fn intern_component_type(&mut self, value: ComponentTypeId) -> u16 {
+        if let Some(&slot) = self.component_type_slots.get(&value) {
+            return slot;
         }
-        self.component_types.get(&id)
+        assert!(
+            self.component_types.len() < u16::MAX as usize,
+            "component type table exhausted u16 slots"
+        );
+        let slot = (self.component_types.len() + 1) as u16;
+        self.component_types.push(value.clone());
+        self.component_type_slots.insert(value, slot);
+        slot
     }
 
     pub fn set_component_type(&mut self, id: StableNodeId, value: Option<ComponentTypeId>) {
-        match value {
-            Some(value) => {
-                if let Some(index) =
-                    crate::component_descriptors::builtin_component_index(value.as_str())
-                    && let Some(record) = self.nodes.get_mut(id)
-                {
-                    record.builtin_component = index;
-                    record.attachments.clear(NodePresenceBits::COMPONENT_TYPE);
-                    self.component_types.remove(&id);
-                    return;
-                }
-                if let Some(record) = self.nodes.get_mut(id) {
-                    record.builtin_component = 0;
-                    record
-                        .attachments
-                        .set(NodePresenceBits::COMPONENT_TYPE, true);
-                }
-                self.component_types.insert(id, value);
-            }
-            None => {
-                if let Some(record) = self.nodes.get_mut(id) {
-                    record.builtin_component = 0;
-                    record.attachments.clear(NodePresenceBits::COMPONENT_TYPE);
-                }
-                self.component_types.remove(&id);
-            }
+        let slot = value.map_or(0, |value| self.intern_component_type(value));
+        if let Some(record) = self.nodes.get_mut(id) {
+            record.component_type_slot = slot;
         }
     }
     sparse!(
@@ -2501,123 +2374,25 @@ impl NodeStore {
             }
         }
     }
-    sparse!(
-        empty_state_text,
-        EmptyStateTextPresentation,
-        empty_state_text,
-        set_empty_state_text,
-        NodePresenceBits::EMPTY_STATE_TEXT
-    );
-    sparse!(
-        modal_text,
-        ModalTextPresentation,
-        modal_text,
-        set_modal_text,
-        NodePresenceBits::MODAL_TEXT
-    );
-    pub fn text_fold_view(&self, id: StableNodeId) -> Option<&TextFoldViewState> {
-        self.editor_states.get(&id)?.fold_view.as_ref()
+    pub(crate) fn empty_state_text(&self, id: StableNodeId) -> Option<&EmptyStateTextPresentation> {
+        self.attachment::<EmptyStateTextPresentation>(id)
     }
-    pub fn set_text_fold_view(&mut self, id: StableNodeId, value: Option<TextFoldViewState>) {
-        match value {
-            Some(value) => self.ensure_editor_state(id).fold_view = Some(value),
-            None => {
-                if let Some(state) = self.editor_states.get_mut(&id) {
-                    state.fold_view = None;
-                    self.prune_editor_state_if_empty(id);
-                }
-            }
-        }
-    }
-    pub fn text_inlays(&self, id: StableNodeId) -> Option<&Arc<[crate::TextInlay]>> {
-        self.editor_states.get(&id)?.inlays.as_ref()
-    }
-    pub fn set_text_inlays(&mut self, id: StableNodeId, value: Option<Arc<[crate::TextInlay]>>) {
-        match value {
-            Some(value) => self.ensure_editor_state(id).inlays = Some(value),
-            None => {
-                if let Some(state) = self.editor_states.get_mut(&id) {
-                    state.inlays = None;
-                    self.prune_editor_state_if_empty(id);
-                }
-            }
-        }
-    }
-    pub fn text_snippet_session(&self, id: StableNodeId) -> Option<&TextSnippetSession> {
-        self.editor_states.get(&id)?.snippet.as_ref()
-    }
-    pub fn set_text_snippet_session(
+    pub(crate) fn set_empty_state_text(
         &mut self,
         id: StableNodeId,
-        value: Option<TextSnippetSession>,
+        value: Option<EmptyStateTextPresentation>,
     ) {
-        match value {
-            Some(value) => self.ensure_editor_state(id).snippet = Some(value),
-            None => {
-                if let Some(state) = self.editor_states.get_mut(&id) {
-                    state.snippet = None;
-                    self.prune_editor_state_if_empty(id);
-                }
-            }
-        }
+        self.set_attachment(id, value);
     }
-    pub fn text_completion_view(&self, id: StableNodeId) -> Option<&TextCompletionViewState> {
-        self.editor_states.get(&id)?.completion.as_ref()
+    pub(crate) fn modal_text(&self, id: StableNodeId) -> Option<&ModalTextPresentation> {
+        self.attachment::<ModalTextPresentation>(id)
     }
-    pub fn set_text_completion_view(
+    pub(crate) fn set_modal_text(
         &mut self,
         id: StableNodeId,
-        value: Option<TextCompletionViewState>,
+        value: Option<ModalTextPresentation>,
     ) {
-        match value {
-            Some(value) => self.ensure_editor_state(id).completion = Some(value),
-            None => {
-                if let Some(state) = self.editor_states.get_mut(&id) {
-                    state.completion = None;
-                    self.prune_editor_state_if_empty(id);
-                }
-            }
-        }
-    }
-    pub fn text_hover_view(&self, id: StableNodeId) -> Option<&TextHoverViewState> {
-        self.editor_states.get(&id)?.hover.as_ref()
-    }
-    pub fn set_text_hover_view(&mut self, id: StableNodeId, value: Option<TextHoverViewState>) {
-        match value {
-            Some(value) => self.ensure_editor_state(id).hover = Some(value),
-            None => {
-                if let Some(state) = self.editor_states.get_mut(&id) {
-                    state.hover = None;
-                    self.prune_editor_state_if_empty(id);
-                }
-            }
-        }
-    }
-    pub fn text_signature(&self, id: StableNodeId) -> Option<&crate::TextSignatureHelp> {
-        self.editor_states.get(&id)?.signature.as_ref()
-    }
-    pub(crate) fn text_overlay_nodes(&self) -> impl Iterator<Item = StableNodeId> + '_ {
-        self.editor_states.iter().filter_map(|(&id, state)| {
-            (state.completion.as_ref().is_some_and(|c| !c.dismissed)
-                || state.hover.is_some()
-                || state.signature.is_some())
-            .then_some(id)
-        })
-    }
-    pub fn set_text_signature(
-        &mut self,
-        id: StableNodeId,
-        value: Option<crate::TextSignatureHelp>,
-    ) {
-        match value {
-            Some(value) => self.ensure_editor_state(id).signature = Some(value),
-            None => {
-                if let Some(state) = self.editor_states.get_mut(&id) {
-                    state.signature = None;
-                    self.prune_editor_state_if_empty(id);
-                }
-            }
-        }
+        self.set_attachment(id, value);
     }
     pub fn text_viewport_pin(&self, id: StableNodeId) -> Option<&ScrollOffset> {
         self.editor_states.get(&id)?.viewport_pin.as_ref()
@@ -2633,13 +2408,12 @@ impl NodeStore {
             }
         }
     }
-    sparse!(
-        cold_rects.text_drop_indicators,
-        LayoutBox,
-        text_drop_indicator,
-        set_text_drop_indicator,
-        NodePresenceBits::TEXT_DROP_INDICATOR
-    );
+    pub(crate) fn text_drop_indicator(&self, id: StableNodeId) -> Option<&LayoutBox> {
+        self.attachment::<TextDropIndicator>(id).map(|v| &v.0)
+    }
+    pub(crate) fn set_text_drop_indicator(&mut self, id: StableNodeId, value: Option<LayoutBox>) {
+        self.set_attachment(id, value.map(TextDropIndicator));
+    }
     sparse!(
         text_natural_widths,
         f32,
@@ -3058,42 +2832,7 @@ impl NodeStore {
             .iter()
             .filter(|(_, visual)| visual.measures_text())
             .map(|(id, _)| *id);
-        let preset_measuring = (self.preset_visual_count > 0)
-            .then(|| {
-                self.nodes
-                    .entries()
-                    .filter(|(_, record)| record.visual_preset == 1)
-                    .map(|(id, _)| id)
-            })
-            .into_iter()
-            .flatten();
-        resolved.chain(widget_measuring).chain(preset_measuring)
-    }
-
-    pub(crate) fn text_completion_view_mut(
-        &mut self,
-        id: StableNodeId,
-    ) -> Option<&mut TextCompletionViewState> {
-        self.editor_states
-            .get_mut(&id)
-            .and_then(|state| state.completion.as_mut())
-    }
-
-    pub(crate) fn text_hover_view_mut(
-        &mut self,
-        id: StableNodeId,
-    ) -> Option<&mut TextHoverViewState> {
-        self.editor_states
-            .get_mut(&id)
-            .and_then(|state| state.hover.as_mut())
-    }
-
-    pub(crate) fn diagnostic_hover_ids(&self) -> Vec<StableNodeId> {
-        self.editor_states
-            .iter()
-            .filter(|(_, state)| state.hover.as_ref().is_some_and(|h| h.diagnostic))
-            .map(|(id, _)| *id)
-            .collect()
+        resolved.chain(widget_measuring)
     }
 }
 

@@ -610,6 +610,83 @@ impl ButtonVisual {
     }
 }
 
+#[cfg(test)]
+impl ButtonVisual {
+    pub(crate) fn in_world(world: &UiWorld, id: StableNodeId) -> Option<&Self> {
+        world.widget_visual_as::<Self>(id)
+    }
+}
+
+fn button_parts(
+    visual: &ButtonVisual,
+    text: crate::layout_engine::Size,
+) -> [Option<crate::layout_engine::parts::FlexPart>; 3] {
+    use crate::LayoutPartKind;
+    use crate::layout_engine::parts::FlexPart;
+    let leading = visual.loading || visual.icon.is_some();
+    let trailing = visual.trailing_icon.is_some();
+    let glyph = crate::layout_engine::Size::new(visual.icon_size, visual.icon_size);
+    let mut label_part = FlexPart::new(LayoutPartKind::TextContent, text);
+    label_part.shrink = 1.0;
+    label_part.align = nana_ui_core::AlignSpec::Stretch;
+    label_part.gap_after = if trailing && !visual.label.is_empty() {
+        visual.icon_gap
+    } else {
+        0.0
+    };
+    [
+        leading.then(|| {
+            let mut part = FlexPart::new(
+                if visual.loading {
+                    LayoutPartKind::Spinner
+                } else {
+                    LayoutPartKind::LeadingContent
+                },
+                glyph,
+            );
+            part.gap_after = if !visual.label.is_empty() || trailing {
+                visual.icon_gap
+            } else {
+                0.0
+            };
+            part
+        }),
+        Some(label_part),
+        trailing.then(|| FlexPart::new(LayoutPartKind::TrailingContent, glyph)),
+    ]
+}
+
+fn button_text_budget(visual: &ButtonVisual, available: crate::layout_engine::Size) -> f32 {
+    crate::layout_engine::parts::text_budget(
+        button_parts(visual, crate::layout_engine::Size::default()),
+        available,
+    )
+}
+
+fn button_content_parts(
+    visual: &ButtonVisual,
+    bounds: crate::LayoutBox,
+    text: crate::layout_engine::Size,
+) -> crate::layout_engine::parts::ContentParts {
+    let mut inputs = button_parts(visual, text);
+    crate::layout_engine::parts::fit_glyphs(
+        &mut inputs,
+        crate::layout_engine::Size::new(bounds.width, bounds.height),
+    );
+    let justify = match visual.content_align {
+        crate::TextHorizontalAlignment::Start => nana_ui_core::JustifySpec::Start,
+        crate::TextHorizontalAlignment::Center => nana_ui_core::JustifySpec::Center,
+        crate::TextHorizontalAlignment::End => nana_ui_core::JustifySpec::End,
+    };
+    crate::layout_engine::parts::content_parts(crate::layout_engine::parts::flex_parts(
+        bounds,
+        nana_ui_core::FlexDirection::Row,
+        justify,
+        false,
+        inputs,
+    ))
+}
+
 impl crate::WidgetVisual for ButtonVisual {
     fn as_any(&self) -> &dyn std::any::Any {
         self
@@ -637,6 +714,10 @@ impl crate::WidgetVisual for ButtonVisual {
 
     fn tracks_text_content_part_budget(&self) -> bool {
         true
+    }
+
+    fn text_baseline_from_label(&self) -> Option<bool> {
+        Some(!self.label.is_empty())
     }
 
     fn caps_control_text(&self) -> bool {
@@ -686,8 +767,7 @@ impl crate::WidgetVisual for ButtonVisual {
         _id: StableNodeId,
         _world: &UiWorld,
     ) -> crate::WidgetVisualContent {
-        let parts =
-            crate::layout_engine::parts::button_parts(self, crate::layout_engine::Size::default());
+        let parts = button_parts(self, crate::layout_engine::Size::default());
         let chrome = crate::layout_engine::parts::chrome_extent(&parts);
         crate::WidgetVisualContent {
             width: chrome.width,
@@ -704,7 +784,7 @@ impl crate::WidgetVisual for ButtonVisual {
         available_width: f32,
         available_height: f32,
     ) -> Option<f32> {
-        Some(crate::layout_engine::parts::button_text_budget(
+        Some(button_text_budget(
             self,
             crate::layout_engine::Size::new(available_width, available_height),
         ))
@@ -720,7 +800,7 @@ impl crate::WidgetVisual for ButtonVisual {
         _own_frame: bool,
     ) -> Option<crate::layout_engine::parts::ContentParts> {
         let text = world.text_metrics(id).unwrap_or_default();
-        Some(crate::layout_engine::parts::button_content_parts(
+        Some(button_content_parts(
             self,
             content,
             crate::layout_engine::Size::new(text.width, text.height),
@@ -830,6 +910,13 @@ pub struct IconVisual {
     pub tooltip: Option<crate::TooltipVisual>,
 }
 
+#[cfg(test)]
+impl IconVisual {
+    pub(crate) fn in_world(world: &UiWorld, id: StableNodeId) -> Option<&Self> {
+        world.widget_visual_as::<Self>(id)
+    }
+}
+
 impl crate::WidgetVisual for IconVisual {
     fn as_any(&self) -> &dyn std::any::Any {
         self
@@ -849,7 +936,16 @@ impl crate::WidgetVisual for IconVisual {
     }
 
     fn role(&self) -> crate::VisualRole {
-        crate::VisualRole::REPLACES_FLOW_CONTENT
+        crate::VisualRole::REPLACES_FLOW_CONTENT.union(crate::VisualRole::COMPACT_ICON)
+    }
+
+    fn on_park(&self) -> Option<crate::WidgetVisualHandle> {
+        let tooltip = self.tooltip.as_ref().filter(|t| t.open)?;
+        let mut next = self.clone();
+        let mut closed = tooltip.clone();
+        closed.open = false;
+        next.tooltip = Some(closed);
+        Some(crate::WidgetVisualHandle::new(next))
     }
 
     fn paint(&self, ctx: &crate::WidgetPaintCtx<'_>) -> crate::WidgetPaintOutput {

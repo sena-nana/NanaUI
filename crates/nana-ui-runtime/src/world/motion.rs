@@ -347,14 +347,7 @@ impl UiWorld {
     /// The motion a modal frame comes and goes with: a dialog's from its
     /// theme recipe, a drawer's the fade overlays have always had.
     fn modal_motion(&self, id: StableNodeId) -> Option<(nana_ui_core::DialogMotion, bool)> {
-        match self.widget_visual_as::<crate::ModalFrameVisual>(id) {
-            Some(crate::ModalFrameVisual {
-                kind: crate::ModalSurfaceKind::Drawer(_),
-                ..
-            }) => Some((nana_ui_core::DialogMotion::DEFAULT, false)),
-            Some(_) => Some((self.node_theme(id).recipes().dialog().motion, true)),
-            None => None,
-        }
+        self.widget_visual_ref(id)?.modal_motion(id, self)
     }
 
     /// `duration`, or none while motion is reduced.
@@ -604,12 +597,8 @@ impl UiWorld {
             }
             if self.surface_closing(node) {
                 let trigger_kept = self
-                    .widget_visual_as::<crate::MenuSurfaceVisual>(node)
-                    .filter(|visual| visual.has_trigger())
-                    .is_some_and(|visual| {
-                        prev.is_none()
-                            || visual.overlay.and_then(|overlay| overlay.trigger_content) == prev
-                    });
+                    .widget_visual_ref(node)
+                    .is_some_and(|visual| visual.keeps_trigger_unblocked(prev));
                 if !trigger_kept {
                     return true;
                 }
@@ -1338,8 +1327,8 @@ mod tests {
         assert_eq!(alpha(&cx, menu.stable_id()), opening);
         assert!(
             cx.world()
-                .widget_visual_as::<crate::MenuSurfaceVisual>(menu.stable_id())
-                .is_some_and(|v| v.open)
+                .widget_visual_ref(menu.stable_id())
+                .is_some_and(|v| v.is(crate::VisualRole::OPEN_SURFACE))
         );
         tick(&mut cx, 120);
         let closing = alpha(&cx, menu.stable_id());
@@ -1350,8 +1339,8 @@ mod tests {
         tick(&mut cx, 260);
         assert!(
             cx.world()
-                .widget_visual_as::<crate::MenuSurfaceVisual>(menu.stable_id())
-                .is_some_and(|v| v.open)
+                .widget_visual_ref(menu.stable_id())
+                .is_some_and(|v| v.is(crate::VisualRole::OPEN_SURFACE))
         );
         tick(&mut cx, 300);
         assert_eq!(alpha(&cx, menu.stable_id()), 1.0);
@@ -1359,11 +1348,7 @@ mod tests {
         cx.update_component(menu, |menu, _| menu.popover.open = false)
             .unwrap();
         tick(&mut cx, 480);
-        assert_eq!(
-            cx.world()
-                .widget_visual_as::<crate::MenuSurfaceVisual>(menu.stable_id()),
-            None
-        );
+        assert!(cx.world().widget_visual_ref(menu.stable_id()).is_none());
         assert_eq!(cx.next_animation_deadline(), None);
     }
 
@@ -1468,10 +1453,7 @@ mod tests {
     }
 
     fn thumb(cx: &AppContext, switch: Entity<Switch>) -> f32 {
-        cx.world()
-            .widget_visual_as::<crate::SwitchVisual>(switch.stable_id())
-            .unwrap()
-            .thumb_progress
+        crate::view_components::switch_thumb_progress(cx.world(), switch.stable_id())
     }
 
     #[test]

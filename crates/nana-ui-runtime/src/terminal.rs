@@ -323,17 +323,122 @@ impl TerminalView {
     }
 }
 
-static TERMINAL_CAPABILITIES: crate::framework::TerminalCapabilities =
-    crate::framework::TerminalCapabilities {
-        pointer: AppContext::terminal_pointer,
-        focused_node: AppContext::focused_terminal_node,
-        accepts_input: AppContext::terminal_accepts_input,
-        caret_bounds: AppContext::terminal_caret_bounds,
-        selected_text: AppContext::terminal_selected_text,
-        paste: AppContext::paste_terminal,
-        key: AppContext::terminal_key,
-        set_preedit: AppContext::set_terminal_preedit,
-        input_bytes: AppContext::terminal_input,
+static TERMINAL_PRE_CAPTURE: crate::framework::PreCapturePointerHook =
+    crate::framework::PreCapturePointerHook {
+        rank: 0,
+        skip_activation_click: false,
+        handle: |cx, doc, target, ptr, phase, x, y, _, _| {
+            cx.terminal_pointer(doc, target, ptr, phase, x, y)
+        },
+    };
+
+static TERMINAL_INPUT_SURFACE: crate::framework::CustomInputSurfaceOps =
+    crate::framework::CustomInputSurfaceOps {
+        rank: 1,
+        text_input_key: Some(|cx, document| {
+            if !cx.terminal_accepts_input(document) {
+                return None;
+            }
+            let terminal = cx.focused_terminal_node(document);
+            let caret = terminal.and_then(|node| {
+                let caret = cx.terminal_caret_bounds(document)?;
+                Some(
+                    cx.world()
+                        .project_input_bounds(node, caret)
+                        .unwrap_or(caret),
+                )
+            });
+            Some(crate::framework::CustomTextInputKey {
+                kind_tag: 1,
+                blinks_caret: false,
+                node: cx.world().focused(document),
+                bounds: caret,
+                revision: 0,
+            })
+        }),
+        text_input_context: Some(|cx, document| {
+            if !cx.terminal_accepts_input(document) {
+                return None;
+            }
+            let terminal = cx.focused_terminal_node(document);
+            let cursor_area = terminal.and_then(|node| {
+                let caret = cx.terminal_caret_bounds(document)?;
+                Some(crate::framework::logical_rect(
+                    cx.world()
+                        .project_input_bounds(node, caret)
+                        .unwrap_or(caret),
+                ))
+            });
+            Some(nana_ui_input::TextInputContext {
+                owner: cx.world().focused(document).map_or(0, StableNodeId::get),
+                purpose: nana_ui_input::TextInputPurpose::Terminal,
+                cursor_area,
+                surrounding: None,
+            })
+        }),
+        pointer_move: None,
+        pre_press_text: None,
+        pre_press_canonical_key: None,
+        press_keystroke: Some(|cx, document, key, text, modifiers, services| {
+            if cx.focused_terminal_node(document).is_none() {
+                return Ok(None);
+            }
+            let clipboard_chord = modifiers.control && modifiers.shift || modifiers.meta;
+            let handled = if clipboard_chord && key.eq_ignore_ascii_case("c") {
+                let copied = cx
+                    .terminal_selected_text(document)
+                    .filter(|t| !t.is_empty());
+                copied.is_some_and(|text| services.write_clipboard(&text).is_ok())
+            } else if clipboard_chord && key.eq_ignore_ascii_case("v") {
+                match services.read_clipboard() {
+                    Ok(Some(text)) if !text.is_empty() => cx.paste_terminal(document, &text)?,
+                    _ => false,
+                }
+            } else {
+                cx.terminal_key(
+                    document,
+                    key,
+                    text,
+                    modifiers.control,
+                    modifiers.alt,
+                    modifiers.shift,
+                )?
+            };
+            Ok(Some(nana_ui_input::InputDisposition {
+                handled,
+                prevent_default: true,
+                claimed: false,
+            }))
+        }),
+        edit_action: None,
+        composition: Some(|cx, document, composition| {
+            if cx.focused_terminal_node(document).is_none() {
+                return Ok(None);
+            }
+            match composition {
+                nana_ui_input::CompositionInput::Start => {
+                    cx.set_terminal_preedit(document, "")?;
+                }
+                nana_ui_input::CompositionInput::Update { text, .. } => {
+                    cx.set_terminal_preedit(document, text)?;
+                }
+                nana_ui_input::CompositionInput::Commit(text) => {
+                    cx.set_terminal_preedit(document, "")?;
+                    cx.terminal_input(document, text.as_bytes().to_vec())?;
+                }
+                nana_ui_input::CompositionInput::Disabled
+                | nana_ui_input::CompositionInput::End => {
+                    cx.set_terminal_preedit(document, "")?;
+                }
+                nana_ui_input::CompositionInput::Enabled
+                | nana_ui_input::CompositionInput::DeleteSurrounding { .. } => {}
+            }
+            Ok(Some(nana_ui_input::InputDisposition {
+                handled: true,
+                prevent_default: true,
+                claimed: false,
+            }))
+        }),
     };
 
 impl ComponentView for TerminalView {
@@ -341,7 +446,8 @@ impl ComponentView for TerminalView {
 
     const BEHAVIOR: crate::TypeBehavior<Self> = crate::TypeBehavior {
         capabilities: Some(|caps| {
-            caps.terminal = Some(&TERMINAL_CAPABILITIES);
+            caps.add_pre_capture_pointer(&TERMINAL_PRE_CAPTURE);
+            caps.add_input_surface(&TERMINAL_INPUT_SURFACE);
         }),
         lifecycle: Some(crate::framework::lifecycle_hooks::terminal),
         post_layout: Some(|cx, id| {

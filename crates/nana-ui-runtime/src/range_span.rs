@@ -553,14 +553,23 @@ static RANGE_SPAN_DRAG_OPS: crate::framework::ActiveDragOps = crate::framework::
     end: |cx, doc, _, ptr, _, _, _, cancel| cx.end_range_span_drag(doc, ptr, cancel),
 };
 
-static RANGE_SPAN_CAPABILITIES: crate::framework::RangeSpanCapabilities =
-    crate::framework::RangeSpanCapabilities {
-        target: |cx, id| cx.range_span_target(id).map(|(e, t)| (e.stable_id(), t)),
-        adjust_thumb: |cx, id, thumb, adj| {
-            cx.adjust_range_span(Entity::from_stable_id(id), thumb, adj)
+static RANGE_SPAN_A11Y_OPS: crate::framework::ValueControlA11yOps =
+    crate::framework::ValueControlA11yOps {
+        is_value_target: |cx, id| cx.range_span_target(id).is_some(),
+        try_adjust: |cx, target, adj| {
+            let Some((entity, Some(thumb))) = cx.range_span_target(target) else {
+                return Ok(false);
+            };
+            cx.adjust_range_span(entity, thumb, adj)
         },
-        set_thumb: |cx, id, thumb, val| {
-            cx.set_range_span_thumb(Entity::from_stable_id(id), thumb, val)
+        try_set_text: |cx, target, value| {
+            let Some((entity, Some(thumb))) = cx.range_span_target(target) else {
+                return Ok(false);
+            };
+            let Some(parsed) = value.trim().parse::<f64>().ok().filter(|v| v.is_finite()) else {
+                return Ok(false);
+            };
+            cx.set_range_span_thumb(entity, thumb, parsed)
         },
     };
 
@@ -594,9 +603,9 @@ static RANGE_SPAN_POINTER_OPS: crate::framework::PointerOps = crate::framework::
 impl ComponentView for RangeSpanField {
     const BEHAVIOR: crate::TypeBehavior<Self> = crate::TypeBehavior {
         capabilities: Some(|caps| {
-            caps.range_span = Some(&RANGE_SPAN_CAPABILITIES);
+            caps.add_value_control_a11y(&RANGE_SPAN_A11Y_OPS);
             caps.add_edit_ender(AppContext::end_focused_range_span_edit);
-            crate::view_components::install_number_input_capabilities(caps);
+            super::view_components::install_number_input_capabilities(caps);
         }),
         key: Some(
             |cx, document, _, key| match crate::RangeAdjustment::from_key(key) {

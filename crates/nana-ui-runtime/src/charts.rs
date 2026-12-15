@@ -24,6 +24,7 @@ use crate::{
     InteractionState, LayoutBox, LineCap, MutationQueue, NodeKind, NodeStyle, StableNodeId,
     TextHorizontalAlignment, TextVerticalAlignment, UiWorld, WidgetBatchColors, WidgetPaintCtx,
     WidgetPaintOp, WidgetPaintOutput, WidgetQuadBatch, WidgetStroke, WidgetText, WidgetVisual,
+    WidgetVisualHandle,
 };
 
 /// One option and view, laid out once per box size and theme.
@@ -517,6 +518,17 @@ impl WidgetVisual for ChartVisual {
         true
     }
 
+    fn on_park(&self) -> Option<WidgetVisualHandle> {
+        if self.hover == ChartHoverVisual::default() {
+            return None;
+        }
+        Some(WidgetVisualHandle::new(Self {
+            spec: Arc::clone(&self.spec),
+            hover: ChartHoverVisual::default(),
+            selection: None,
+        }))
+    }
+
     fn paint(&self, ctx: &WidgetPaintCtx<'_>) -> WidgetPaintOutput {
         let mut output = WidgetPaintOutput {
             root_paint: crate::RootSurfacePaint::CssOnly,
@@ -813,6 +825,26 @@ impl WidgetVisual for ChartTooltipVisual {
             );
         }
         output
+    }
+}
+
+impl UiWorld {
+    pub(crate) fn chart_spec(&self, id: StableNodeId) -> Option<Arc<ChartSpec>> {
+        self.widget_visual_as::<ChartVisual>(id)
+            .map(|visual| Arc::clone(&visual.spec))
+    }
+
+    /// Computes a chart's current layout under its node box and theme without running extraction.
+    pub fn chart_layout(&self, id: StableNodeId) -> Option<Arc<nana_ui_charts::ChartLayout>> {
+        let visual = self.widget_visual_as::<ChartVisual>(id)?;
+        let bounds = self.component_layout_box(id)?;
+        Some(visual.spec.layout_for(
+            [bounds.width, bounds.height],
+            self.node_theme(id),
+            self.node_style_model(id),
+            self.chrome_text_measure(id),
+            self.animation_now(),
+        ))
     }
 }
 

@@ -660,22 +660,19 @@ impl UiWorld {
     /// A modal frame's presentation pivot: its card's centre. Only a modal
     /// frame is asked for its geometry here, and only while it moves.
     fn modal_pivot(&self, id: StableNodeId, bounds: LayoutBox) -> Option<[f32; 2]> {
-        crate::WidgetVisual::presentation_pivot(
-            self.widget_visual_as::<crate::ModalFrameVisual>(id)?,
-            id,
-            self,
-            bounds,
-        )
+        self.widget_visual_ref(id)
+            .filter(|visual| visual.is(crate::VisualRole::MODAL_FRAME))?
+            .presentation_pivot(id, self, bounds)
     }
 
     fn is_triggered_menu(&self, id: StableNodeId) -> bool {
         self.widget_visual_ref(id)
-            .is_some_and(|visual| crate::MenuSurfaceVisual::triggered_overlay_of(visual).is_some())
+            .is_some_and(|visual| visual.triggered_menu_overlay(true).is_some())
     }
 
     fn has_triggered_menu_chrome(&self, id: StableNodeId) -> bool {
-        self.widget_visual_as::<crate::MenuSurfaceVisual>(id)
-            .is_some_and(|visual| visual.overlay.is_some() && visual.has_trigger())
+        self.widget_visual_ref(id)
+            .is_some_and(|visual| visual.has_triggered_overlay_chrome())
     }
 
     /// Where the viewport-fixed branch rooted at `fixed` starts: the identity,
@@ -689,7 +686,7 @@ impl UiWorld {
             .and_then(|menu| {
                 let overlay = self
                     .widget_visual_ref(menu)
-                    .and_then(crate::MenuSurfaceVisual::triggered_overlay_of)?;
+                    .and_then(|v| v.triggered_menu_overlay(true))?;
                 (overlay.trigger_content != Some(fixed)).then_some(menu)
             })
             .and_then(|menu| self.hanging_surface_transform(menu))

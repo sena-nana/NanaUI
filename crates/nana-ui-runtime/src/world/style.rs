@@ -1451,7 +1451,6 @@ impl UiWorld {
         );
         let dialog_changed = changed.intersects(nana_ui_core::ThemeDependencyMask::RECIPE_DIALOG)
             || token_layout_changed;
-        let toast_changed = changed.intersects(nana_ui_core::ThemeDependencyMask::RECIPE_TOAST);
         let shape_changed = changed.intersects(nana_ui_core::ThemeDependencyMask::RECIPE_SHAPE);
         let menu_changed = changed.intersects(nana_ui_core::ThemeDependencyMask::RECIPE_MENU);
         self.invalidation.style_model = next.style_model();
@@ -1478,24 +1477,14 @@ impl UiWorld {
                 .union(nana_ui_core::ThemeDependencyMask::METRICS)
                 .union(nana_ui_core::ThemeDependencyMask::RECIPE_SHAPE),
         ) {
-            let modal_painted = self
+            let widget_painted = self
                 .invalidation
-                .modal_surface_recordings
+                .widget_paint_recordings
                 .get_mut()
                 .keys()
                 .copied()
                 .collect::<Vec<_>>();
-            for id in modal_painted {
-                self.mark_repaint(id);
-            }
-            let xy_pad_painted = self
-                .invalidation
-                .xy_pad_backdrop_recordings
-                .get_mut()
-                .keys()
-                .copied()
-                .collect::<Vec<_>>();
-            for id in xy_pad_painted {
+            for id in widget_painted {
                 self.mark_repaint(id);
             }
         }
@@ -1519,46 +1508,15 @@ impl UiWorld {
         let mut work = ThemeWorkCounters::default();
         let mut modal_frames = Vec::new();
         let mut part_readers = Vec::new();
-        for &id in &ids {
-            let dep = self.nodes.theme_dependency(id);
-            if dep.intersects(changed) {
-                let hit = dep.intersection(changed);
-                work.theme_revision_candidates += 1;
-                if hit.intersects(nana_ui_core::ThemeDependencyMask::RECIPE_ANY) {
-                    work.component_recipe_nodes_invalidated += 1;
-                }
-                self.invalidation
-                    .theme_state
-                    .pending_theme_eval
-                    .entry(id)
-                    .and_modify(|prev| *prev = prev.union(hit))
-                    .or_insert(hit);
-                self.mark(id, DirtyMask::STYLE);
-            } else {
-                work.theme_dependency_skipped += 1;
-            }
-            if dialog_changed
-                && (self
-                    .widget_visual_as::<crate::ModalFrameVisual>(id)
-                    .is_some()
-                    || self
-                        .widget_visual_as::<crate::EmptyStateVisual>(id)
-                        .is_some())
-            {
-                modal_frames.push(id);
-            }
-            if token_layout_changed || toast_changed {
-                let widget_visual = self.nodes.widget_visual(id);
-                if (token_layout_changed
-                    && widget_visual.is_some_and(|w| w.visual_parts_read_theme()))
-                    || (toast_changed
-                        && widget_visual
-                            .is_some_and(|w| w.downcast_ref::<crate::ToastVisual>().is_some()))
-                {
-                    part_readers.push(id);
-                }
-            }
-        }
+        self.collect_theme_visual_layout_invalidations(
+            &ids,
+            changed,
+            dialog_changed,
+            token_layout_changed,
+            &mut work,
+            &mut modal_frames,
+            &mut part_readers,
+        );
         if !ids.is_empty() {
             work.record_allocation(1, ids.len().saturating_mul(size_of::<StableNodeId>()));
         }
@@ -1602,6 +1560,98 @@ impl UiWorld {
         }
         work.record_layout_invalidation(modal_frames.len() + part_readers.len());
         self.record_theme_work(work);
+        self.apply_theme_visual_layout_invalidations(modal_frames, part_readers);
+        let seeds = (self.invalidation.layout_seeds_created - seeds_before) as usize;
+        let identity = self.invalidation.theme.identity();
+        self.record_theme_invalidation(
+            crate::world::theme_inspect::ThemeInvalidationTrigger::RootTheme {
+                theme_id: identity.id,
+                generation: identity.generation,
+            },
+            changed,
+            &work,
+            seeds,
+            false,
+        );
+        let counts = &mut self.invalidation.counters.pending_drain_counts;
+        if intent_relevant {
+            counts.theme_to_layout_seeds += seeds;
+            counts.theme_metric_dependents_invalidated += dependents;
+        } else {
+            counts.theme_palette_layout_invalidations += seeds;
+        }
+    }
+
+    pub(in crate::world) fn collect_visual_theme_layout_reader(
+        &self,
+        id: StableNodeId,
+        dialog_changed: bool,
+        token_layout_changed: bool,
+        part_mask: nana_ui_core::ThemeDependencyMask,
+        modal_frames: &mut Vec<StableNodeId>,
+        part_readers: &mut Vec<StableNodeId>,
+    ) {
+        let Some(widget_visual) = self.nodes.widget_visual(id) else {
+            return;
+        };
+        let visual_mask = widget_visual.layout_theme_invalidation_mask();
+        if dialog_changed
+            && visual_mask.intersects(nana_ui_core::ThemeDependencyMask::RECIPE_DIALOG)
+        {
+            modal_frames.push(id);
+        }
+        if (token_layout_changed && widget_visual.visual_parts_read_theme())
+            || visual_mask.intersects(part_mask)
+        {
+            part_readers.push(id);
+        }
+    }
+
+    fn collect_theme_visual_layout_invalidations(
+        &mut self,
+        ids: &[StableNodeId],
+        changed: nana_ui_core::ThemeDependencyMask,
+        dialog_changed: bool,
+        token_layout_changed: bool,
+        work: &mut ThemeWorkCounters,
+        modal_frames: &mut Vec<StableNodeId>,
+        part_readers: &mut Vec<StableNodeId>,
+    ) {
+        let part_mask = changed.difference(nana_ui_core::ThemeDependencyMask::RECIPE_DIALOG);
+        for &id in ids {
+            let dep = self.nodes.theme_dependency(id);
+            if dep.intersects(changed) {
+                let hit = dep.intersection(changed);
+                work.theme_revision_candidates += 1;
+                if hit.intersects(nana_ui_core::ThemeDependencyMask::RECIPE_ANY) {
+                    work.component_recipe_nodes_invalidated += 1;
+                }
+                self.invalidation
+                    .theme_state
+                    .pending_theme_eval
+                    .entry(id)
+                    .and_modify(|prev| *prev = prev.union(hit))
+                    .or_insert(hit);
+                self.mark(id, DirtyMask::STYLE);
+            } else {
+                work.theme_dependency_skipped += 1;
+            }
+            self.collect_visual_theme_layout_reader(
+                id,
+                dialog_changed,
+                token_layout_changed,
+                part_mask,
+                modal_frames,
+                part_readers,
+            );
+        }
+    }
+
+    pub(in crate::world) fn apply_theme_visual_layout_invalidations(
+        &mut self,
+        modal_frames: Vec<StableNodeId>,
+        part_readers: Vec<StableNodeId>,
+    ) {
         for id in modal_frames {
             self.nodes
                 .invalidate_text(id, crate::text_node::TextDirty::CONSTRAINT);
@@ -1636,25 +1686,6 @@ impl UiWorld {
                     nana_ui_core::LayoutDependencyFootprint::intrinsic_container(),
                 ),
             );
-        }
-        let seeds = (self.invalidation.layout_seeds_created - seeds_before) as usize;
-        let identity = self.invalidation.theme.identity();
-        self.record_theme_invalidation(
-            crate::world::theme_inspect::ThemeInvalidationTrigger::RootTheme {
-                theme_id: identity.id,
-                generation: identity.generation,
-            },
-            changed,
-            &work,
-            seeds,
-            false,
-        );
-        let counts = &mut self.invalidation.counters.pending_drain_counts;
-        if intent_relevant {
-            counts.theme_to_layout_seeds += seeds;
-            counts.theme_metric_dependents_invalidated += dependents;
-        } else {
-            counts.theme_palette_layout_invalidations += seeds;
         }
     }
 

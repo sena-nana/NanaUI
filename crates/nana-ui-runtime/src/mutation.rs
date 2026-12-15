@@ -2,8 +2,7 @@ use crate::{
     AccessibilityLive, AccessibilityState, AnimationId, AnimationPlayback, AnimationSpec,
     ComponentTypeId, CustomRenderNode, DocumentId, HighlightRequest, ImeComposition,
     InteractionState, LayoutBox, NodeKind, NodeStyle, OverlayHostState, ScrollMetrics,
-    ScrollOffset, StableNodeId, TextCodeFold, TextCompletion, TextContent, TextHover, TextInlay,
-    TextInputState, TextSelection, TextSignatureHelp, components::TextSnippetSession,
+    ScrollOffset, StableNodeId, TextContent, TextInputState, TextSelection,
 };
 use nana_ui_core::ThemeAppearance;
 use std::{sync::Arc, time::Duration};
@@ -339,67 +338,10 @@ pub enum UiMutation {
         id: StableNodeId,
         request: Option<Box<HighlightRequest>>,
     },
-    /// Replace the collapsed code-fold set of one editor (view state; the
-    /// committed value is untouched).
-    SetTextInputFoldCollapsed {
+    /// Apply a code-editor IDE/LSP overlay command via [`crate::code_editor::TextEditorOverlay`].
+    UpdateTextEditorOverlay {
         id: StableNodeId,
-        folds: Arc<[TextCodeFold]>,
-    },
-    /// 宿主喂入或撤掉（空表）行内提示（inlay）。世界校验后按
-    /// `(offset, label)` 排序去重存储；纯视图装饰，committed value 不受
-    /// 影响。
-    SetTextInputInlays {
-        id: StableNodeId,
-        inlays: Arc<[TextInlay]>,
-    },
-    /// Start, advance-side-effect-free replace, or end (`None`) the snippet
-    /// session of one editor.
-    SetTextInputSnippet {
-        id: StableNodeId,
-        session: Option<Box<TextSnippetSession>>,
-    },
-    /// 宿主喂入补全候选（过滤是宿主的职责）。空列表关闭弹层；相同列表
-    /// 不重置键盘选中态。
-    SetTextInputCompletions {
-        id: StableNodeId,
-        items: Arc<[TextCompletion]>,
-    },
-    /// 写回补全弹层的键盘选中与滚动位置（仅会话活跃时有意义）。
-    SetTextInputCompletionView {
-        id: StableNodeId,
-        selected: usize,
-        scroll: usize,
-    },
-    /// Esc 关闭补全弹层：会话数据保留，宿主重喂相同列表不复活弹层。
-    SetTextInputCompletionDismissed {
-        id: StableNodeId,
-    },
-    /// 重开补全弹层：清除关闭标记并归零选中（宿主显式重触发，如
-    /// Esc 后再次 Ctrl+Space）。
-    SetTextInputCompletionReopened {
-        id: StableNodeId,
-    },
-    /// 宿主喂入或撤掉（`None`）hover 文档浮窗。
-    SetTextInputHover {
-        id: StableNodeId,
-        hover: Option<Box<TextHover>>,
-    },
-    /// 诊断 span 指针命中写入的 hover。`None` 只撤诊断占用的浮窗，不碰
-    /// 宿主符号 hover。
-    SetTextInputDiagnosticHover {
-        id: StableNodeId,
-        hover: Option<Box<TextHover>>,
-    },
-    /// 滚动 hover 浮窗正文（逻辑行数）。
-    SetTextInputHoverScroll {
-        id: StableNodeId,
-        scroll: usize,
-    },
-    /// 宿主喂入或撤掉（`None`）签名帮助浮窗。纯展示，活动参数索引由
-    /// 宿主按内核 `signature_at` 写入。
-    SetTextInputSignature {
-        id: StableNodeId,
-        help: Option<Box<TextSignatureHelp>>,
+        cmd: Box<crate::code_editor::CodeEditorOverlayCmd>,
     },
 }
 
@@ -521,17 +463,7 @@ impl BatchCapabilities {
             UiMutation::SetIme { .. }
             | UiMutation::SetTextSelection { .. }
             | UiMutation::SetHighlightRequest { .. }
-            | UiMutation::SetTextInputFoldCollapsed { .. }
-            | UiMutation::SetTextInputInlays { .. }
-            | UiMutation::SetTextInputSnippet { .. }
-            | UiMutation::SetTextInputCompletions { .. }
-            | UiMutation::SetTextInputCompletionView { .. }
-            | UiMutation::SetTextInputCompletionDismissed { .. }
-            | UiMutation::SetTextInputCompletionReopened { .. }
-            | UiMutation::SetTextInputHover { .. }
-            | UiMutation::SetTextInputDiagnosticHover { .. }
-            | UiMutation::SetTextInputHoverScroll { .. }
-            | UiMutation::SetTextInputSignature { .. } => Self::EDITOR,
+            | UiMutation::UpdateTextEditorOverlay { .. } => Self::EDITOR,
         }
     }
 }
@@ -558,7 +490,7 @@ impl MutationQueue {
     }
 
     #[inline]
-    fn record(&mut self, caps: BatchCapabilities, mutation: UiMutation) {
+    pub(crate) fn record(&mut self, caps: BatchCapabilities, mutation: UiMutation) {
         self.capabilities = self.capabilities.union(caps);
         self.mutations.push(mutation);
     }
@@ -1375,110 +1307,6 @@ impl MutationQueue {
             UiMutation::SetHighlightRequest {
                 id,
                 request: request.map(Box::new),
-            },
-        );
-    }
-
-    pub fn set_text_input_fold_collapsed(&mut self, id: StableNodeId, folds: Arc<[TextCodeFold]>) {
-        self.record(
-            BatchCapabilities::EDITOR,
-            UiMutation::SetTextInputFoldCollapsed { id, folds },
-        );
-    }
-
-    /// 喂入或撤掉（空表）行内提示（见 [`TextInlay`]）。
-    pub fn set_text_input_inlays(&mut self, id: StableNodeId, inlays: Arc<[TextInlay]>) {
-        self.record(
-            BatchCapabilities::EDITOR,
-            UiMutation::SetTextInputInlays { id, inlays },
-        );
-    }
-
-    pub fn set_text_input_snippet(
-        &mut self,
-        id: StableNodeId,
-        session: Option<TextSnippetSession>,
-    ) {
-        self.record(
-            BatchCapabilities::EDITOR,
-            UiMutation::SetTextInputSnippet {
-                id,
-                session: session.map(Box::new),
-            },
-        );
-    }
-
-    pub fn set_text_input_completions(&mut self, id: StableNodeId, items: Arc<[TextCompletion]>) {
-        self.record(
-            BatchCapabilities::EDITOR,
-            UiMutation::SetTextInputCompletions { id, items },
-        );
-    }
-
-    pub fn set_text_input_completion_view(
-        &mut self,
-        id: StableNodeId,
-        selected: usize,
-        scroll: usize,
-    ) {
-        self.record(
-            BatchCapabilities::EDITOR,
-            UiMutation::SetTextInputCompletionView {
-                id,
-                selected,
-                scroll,
-            },
-        );
-    }
-
-    pub fn set_text_input_completion_dismissed(&mut self, id: StableNodeId) {
-        self.record(
-            BatchCapabilities::EDITOR,
-            UiMutation::SetTextInputCompletionDismissed { id },
-        );
-    }
-
-    pub fn set_text_input_completion_reopened(&mut self, id: StableNodeId) {
-        self.record(
-            BatchCapabilities::EDITOR,
-            UiMutation::SetTextInputCompletionReopened { id },
-        );
-    }
-
-    pub fn set_text_input_hover(&mut self, id: StableNodeId, hover: Option<TextHover>) {
-        self.record(
-            BatchCapabilities::EDITOR,
-            UiMutation::SetTextInputHover {
-                id,
-                hover: hover.map(Box::new),
-            },
-        );
-    }
-
-    pub fn set_text_input_diagnostic_hover(&mut self, id: StableNodeId, hover: Option<TextHover>) {
-        self.record(
-            BatchCapabilities::EDITOR,
-            UiMutation::SetTextInputDiagnosticHover {
-                id,
-                hover: hover.map(Box::new),
-            },
-        );
-    }
-
-    pub fn set_text_input_hover_scroll(&mut self, id: StableNodeId, scroll: usize) {
-        self.record(
-            BatchCapabilities::EDITOR,
-            UiMutation::SetTextInputHoverScroll { id, scroll },
-        );
-    }
-
-    /// 喂入或撤掉（`None`）签名帮助浮窗。
-    pub fn set_text_input_signature(&mut self, id: StableNodeId, help: Option<TextSignatureHelp>) {
-        self.record(
-            BatchCapabilities::EDITOR,
-            UiMutation::SetTextInputSignature {
-                id,
-                help: help.map(Box::new),
             },
         );
     }
