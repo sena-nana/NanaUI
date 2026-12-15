@@ -47,26 +47,20 @@ pub fn discard_native_ime_preedit<W: raw_window_handle::HasWindowHandle + ?Sized
     }
     #[cfg(target_os = "windows")]
     {
-        use raw_window_handle::RawWindowHandle;
-        use windows_sys::Win32::Foundation::HWND;
-        use windows_sys::Win32::UI::Input::Ime::{
+        use windows::Win32::UI::Input::Ime::{
             CPS_CANCEL, ImmGetContext, ImmNotifyIME, ImmReleaseContext, NI_COMPOSITIONSTR,
         };
 
-        let Ok(handle) = window.window_handle() else {
+        let Some(hwnd) = crate::win32::hwnd(window) else {
             return;
         };
-        let RawWindowHandle::Win32(handle) = handle.as_raw() else {
-            return;
-        };
-        let hwnd = handle.hwnd.get() as HWND;
         // SAFETY: the live window's HWND on its own thread. No context means
         // no IME is associated, and nothing is composing.
         unsafe {
             let context = ImmGetContext(hwnd);
-            if !context.is_null() {
-                ImmNotifyIME(context, NI_COMPOSITIONSTR, CPS_CANCEL, 0);
-                ImmReleaseContext(hwnd, context);
+            if !context.is_invalid() {
+                let _ = ImmNotifyIME(context, NI_COMPOSITIONSTR, CPS_CANCEL, 0);
+                let _ = ImmReleaseContext(hwnd, context);
             }
         }
     }

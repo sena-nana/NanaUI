@@ -88,15 +88,15 @@ mod imp {
     use std::cell::RefCell;
 
     use raw_window_handle::HasWindowHandle;
-    use windows_sys::Win32::Foundation::{HWND, POINT, RECT};
-    use windows_sys::Win32::Graphics::Gdi::{
+    use windows::Win32::Foundation::{HWND, POINT, RECT};
+    use windows::Win32::Graphics::Gdi::{
         GetMonitorInfoW, HMONITOR, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint,
         MonitorFromWindow,
     };
-    use windows_sys::Win32::UI::Shell::{
+    use windows::Win32::UI::Shell::{
         ABE_BOTTOM, ABE_LEFT, ABE_RIGHT, ABE_TOP, ABM_GETAUTOHIDEBAREX, APPBARDATA, SHAppBarMessage,
     };
-    use windows_sys::Win32::UI::WindowsAndMessaging::{
+    use windows::Win32::UI::WindowsAndMessaging::{
         GetWindowPlacement, IsIconic, IsZoomed, MINMAXINFO, SW_RESTORE, SWP_FRAMECHANGED,
         SWP_NOACTIVATE, SWP_NOZORDER, SetWindowPlacement, SetWindowPos, ShowWindow,
         WINDOWPLACEMENT,
@@ -114,7 +114,7 @@ mod imp {
     }
 
     pub(crate) fn active(hwnd: HWND) -> bool {
-        let key = hwnd as isize;
+        let key = hwnd.0 as isize;
         ACTIVE_HWNDS.with(|list| {
             let list = list.borrow();
             !list.is_empty() && list.contains(&key)
@@ -122,7 +122,7 @@ mod imp {
     }
 
     pub(crate) fn forget_hwnd(hwnd: HWND) {
-        let key = hwnd as isize;
+        let key = hwnd.0 as isize;
         ACTIVE_HWNDS.with(|list| list.borrow_mut().retain(|&id| id != key));
     }
 
@@ -140,14 +140,14 @@ mod imp {
         let mut placement: WINDOWPLACEMENT = unsafe { std::mem::zeroed() };
         placement.length = std::mem::size_of::<WINDOWPLACEMENT>() as u32;
         // SAFETY: placement is a correctly sized out parameter.
-        if unsafe { GetWindowPlacement(hwnd, &mut placement) } == 0 {
+        if unsafe { GetWindowPlacement(hwnd, &mut placement) }.is_err() {
             return false;
         }
         let Ok(hooks) = Win32WindowHooks::install_or_get(hwnd) else {
             return false;
         };
         hooks.work_area_placement.set(Some(placement));
-        let key = hwnd as isize;
+        let key = hwnd.0 as isize;
         ACTIVE_HWNDS.with(|list| {
             let mut list = list.borrow_mut();
             if !list.contains(&key) {
@@ -157,8 +157,8 @@ mod imp {
         // A maximized window keeps its maximized frame through SetWindowPos.
         // SAFETY: plain state queries and a show command on the live window.
         unsafe {
-            if IsZoomed(hwnd) != 0 || IsIconic(hwnd) != 0 {
-                ShowWindow(hwnd, SW_RESTORE);
+            if IsZoomed(hwnd).as_bool() || IsIconic(hwnd).as_bool() {
+                let _ = ShowWindow(hwnd, SW_RESTORE);
             }
         }
         crate::chrome::reapply_window_shape(hwnd);
@@ -182,7 +182,9 @@ mod imp {
         forget_hwnd(hwnd);
         crate::chrome::reapply_window_shape(hwnd);
         // SAFETY: placement came from GetWindowPlacement on this window.
-        unsafe { SetWindowPlacement(hwnd, &placement) };
+        unsafe {
+            let _ = SetWindowPlacement(hwnd, &placement);
+        }
         true
     }
 
@@ -200,7 +202,7 @@ mod imp {
         let mut info: MONITORINFO = unsafe { std::mem::zeroed() };
         info.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
         // SAFETY: info is a correctly sized out parameter.
-        if unsafe { GetMonitorInfoW(monitor, &mut info) } == 0 {
+        if !unsafe { GetMonitorInfoW(monitor, &mut info) }.as_bool() {
             return None;
         }
         let tuple = |rect: RECT| (rect.left, rect.top, rect.right, rect.bottom);
@@ -251,13 +253,14 @@ mod imp {
         unsafe {
             SetWindowPos(
                 hwnd,
-                std::ptr::null_mut(),
+                None,
                 left,
                 top,
                 right - left,
                 bottom - top,
                 SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
-            ) != 0
+            )
+            .is_ok()
         }
     }
 
@@ -304,9 +307,9 @@ mod tests {
     #[test]
     fn active_hwnd_tracking_updates_and_clears_without_window_properties() {
         use std::ptr::NonNull;
-        use windows_sys::Win32::Foundation::HWND;
+        use windows::Win32::Foundation::HWND;
 
-        let fake = NonNull::<core::ffi::c_void>::dangling().as_ptr() as HWND;
+        let fake = HWND(NonNull::<core::ffi::c_void>::dangling().as_ptr());
         super::imp::forget_hwnd(fake);
         assert!(!super::hwnd_active(fake));
         super::imp::forget_hwnd(fake);

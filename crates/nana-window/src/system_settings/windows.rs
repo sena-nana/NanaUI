@@ -9,13 +9,15 @@
 
 use std::sync::OnceLock;
 
-use windows_sys::Win32::UI::WindowsAndMessaging::SystemParametersInfoW;
+use windows::Win32::UI::WindowsAndMessaging::{
+    SYSTEM_PARAMETERS_INFO_ACTION, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SystemParametersInfoW,
+};
 
 use super::SystemSetting;
 
 /// "Show animations in Windows" switched off.
 pub(super) fn reduced_motion() -> Option<bool> {
-    use windows_sys::Win32::UI::WindowsAndMessaging::SPI_GETCLIENTAREAANIMATION;
+    use windows::Win32::UI::WindowsAndMessaging::SPI_GETCLIENTAREAANIMATION;
 
     let mut animations = 0i32;
     // SAFETY: SPI_GETCLIENTAREAANIMATION writes one BOOL to pvParam.
@@ -23,16 +25,17 @@ pub(super) fn reduced_motion() -> Option<bool> {
         SystemParametersInfoW(
             SPI_GETCLIENTAREAANIMATION,
             0,
-            (&raw mut animations).cast(),
-            0,
+            Some((&raw mut animations).cast()),
+            SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
         )
     };
-    (ok != 0).then_some(animations == 0)
+    ok.is_ok().then_some(animations == 0)
 }
 
 /// `HCF_HIGHCONTRASTON` of `SPI_GETHIGHCONTRAST`.
 pub(super) fn high_contrast() -> Option<bool> {
-    const SPI_GETHIGHCONTRAST: u32 = 0x0042;
+    const SPI_GETHIGHCONTRAST: SYSTEM_PARAMETERS_INFO_ACTION =
+        SYSTEM_PARAMETERS_INFO_ACTION(0x0042);
     const HCF_HIGHCONTRASTON: u32 = 0x0000_0001;
 
     #[repr(C)]
@@ -51,9 +54,14 @@ pub(super) fn high_contrast() -> Option<bool> {
     // pointer it fills in belongs to USER32, not to the caller: freeing
     // it corrupts the process heap on the next settings change.
     let ok = unsafe {
-        SystemParametersInfoW(SPI_GETHIGHCONTRAST, info.cb_size, (&raw mut info).cast(), 0)
+        SystemParametersInfoW(
+            SPI_GETHIGHCONTRAST,
+            info.cb_size,
+            Some((&raw mut info).cast()),
+            SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
+        )
     };
-    (ok != 0).then_some(info.flags & HCF_HIGHCONTRASTON != 0)
+    ok.is_ok().then_some(info.flags & HCF_HIGHCONTRASTON != 0)
 }
 
 /// "Lines to scroll each time" and "characters to scroll horizontally"
@@ -61,7 +69,7 @@ pub(super) fn high_contrast() -> Option<bool> {
 /// "One screen at a time" (`WHEEL_PAGESCROLL`) has no line count; a notch
 /// then scrolls the system default of three lines.
 pub(super) fn wheel_scroll_lines() -> Option<[f32; 2]> {
-    use windows_sys::Win32::UI::WindowsAndMessaging::{
+    use windows::Win32::UI::WindowsAndMessaging::{
         SPI_GETWHEELSCROLLCHARS, SPI_GETWHEELSCROLLLINES,
     };
 
@@ -70,13 +78,20 @@ pub(super) fn wheel_scroll_lines() -> Option<[f32; 2]> {
     let read = |action| {
         let mut lines = 0u32;
         // SAFETY: both actions write one UINT to pvParam.
-        let ok = unsafe { SystemParametersInfoW(action, 0, (&raw mut lines).cast(), 0) };
+        let ok = unsafe {
+            SystemParametersInfoW(
+                action,
+                0,
+                Some((&raw mut lines).cast()),
+                SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
+            )
+        };
         let lines = if lines == WHEEL_PAGESCROLL {
             DEFAULT_LINES
         } else {
             lines
         };
-        (ok != 0).then_some(lines as f32)
+        ok.is_ok().then_some(lines as f32)
     };
     Some([
         read(SPI_GETWHEELSCROLLCHARS)?,

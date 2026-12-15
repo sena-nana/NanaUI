@@ -46,7 +46,15 @@ pub(super) use self::pipeline::text_shader;
 mod raster;
 mod raster_cache;
 #[cfg(windows)]
-mod raster_dwrite;
+mod raster_dwrite {
+    pub(super) fn system_contrast() -> Option<super::gamma::TextContrast> {
+        nana_text::raster::system_text_contrast().map(|contrast| super::gamma::TextContrast {
+            gamma: contrast.gamma,
+            grayscale_contrast: contrast.grayscale_contrast,
+            cleartype_contrast: contrast.cleartype_contrast,
+        })
+    }
+}
 mod upload;
 
 use nana_text::{TextEngine as _, TextLayout};
@@ -92,10 +100,7 @@ fn unretained_paragraph_id(id: nana_text::TextLayoutId) -> u64 {
 /// The glyph rasterizer this platform draws with: DirectWrite on Windows,
 /// so text there matches every native app; `nana-text`'s outline rasterizer
 /// elsewhere.
-#[cfg(windows)]
-type PlatformRasterizer = self::raster_dwrite::DWriteGlyphRasterizer;
-#[cfg(not(windows))]
-type PlatformRasterizer = self::raster::OutlineRasterizer;
+type PlatformRasterizer = nana_text::raster::PlatformRasterizer;
 use self::raster_cache::GlyphRasterCache;
 use self::upload::GlyphUploadQueue;
 
@@ -447,26 +452,7 @@ impl TextPipelineTarget {
 ///
 /// [`SubpixelOrder::system`] reports it on Windows. A host that paints onto
 /// a surface of its own passes it in [`ScenePaintOptions`](crate::scene_paint::ScenePaintOptions).
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum SubpixelOrder {
-    Rgb,
-    Bgr,
-}
-
-impl SubpixelOrder {
-    /// The order the system draws its own text with, when it draws it with
-    /// subpixel coverage: ClearType's panel order on Windows while the user
-    /// has it on, `None` everywhere else. Read once per process.
-    pub fn system() -> Option<Self> {
-        #[cfg(windows)]
-        {
-            static ORDER: std::sync::OnceLock<Option<SubpixelOrder>> = std::sync::OnceLock::new();
-            *ORDER.get_or_init(raster_dwrite::system_subpixel_order)
-        }
-        #[cfg(not(windows))]
-        None
-    }
-}
+pub use nana_text::raster::SubpixelOrder;
 
 /// The part of a [`TextPipeline`] a working format changes: its programs
 /// and the materials compiled for them. Everything else is format-free.
@@ -660,7 +646,9 @@ impl TextPipeline {
             TextGpu::try_new_with_policy(device, format, atlas.layout(), policy, precompiled)?;
         Ok(Self {
             engine: crate::text_engine::nana_text_engine(),
-            rasterizer: PlatformRasterizer::new(crate::text_engine::nana_text_engine()),
+            rasterizer: nana_text::raster::default_rasterizer(
+                crate::text_engine::nana_text_engine(),
+            ),
             raster,
             atlas,
             uploads: GlyphUploadQueue::default(),

@@ -32,12 +32,12 @@ pub fn keyboard_modifiers() -> Option<KeyboardModifiers> {
 
 #[cfg(target_os = "windows")]
 fn windows_modifiers() -> KeyboardModifiers {
-    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-        GetAsyncKeyState, VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT,
+    use windows::Win32::UI::Input::KeyboardAndMouse::{
+        GetAsyncKeyState, VIRTUAL_KEY, VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT,
     };
 
     // The high bit is set while the key is down.
-    let down = |key: u16| unsafe { GetAsyncKeyState(i32::from(key)) } < 0;
+    let down = |key: VIRTUAL_KEY| unsafe { GetAsyncKeyState(i32::from(key.0)) } < 0;
     KeyboardModifiers {
         alt: down(VK_MENU),
         control: down(VK_CONTROL),

@@ -24,7 +24,7 @@ pub enum HostedSurfaceMode {
 enum HostedSurfaceTarget {
     Window,
     #[cfg(target_os = "windows")]
-    WindowsComposition(crate::WindowsComposition),
+    WindowsComposition(nana_window::composition::WindowsComposition),
 }
 
 impl HostedSurfaceTarget {
@@ -35,9 +35,11 @@ impl HostedSurfaceTarget {
         match mode {
             HostedSurfaceMode::Window => Ok(Self::Window),
             #[cfg(target_os = "windows")]
-            HostedSurfaceMode::WindowsComposition => crate::WindowsComposition::new(_window)
-                .map(Self::WindowsComposition)
-                .map_err(|e| HostedGpuError::SurfaceCreation(e.to_string())),
+            HostedSurfaceMode::WindowsComposition => {
+                nana_window::composition::WindowsComposition::new(_window)
+                    .map(Self::WindowsComposition)
+                    .map_err(|e| HostedGpuError::SurfaceCreation(e.to_string()))
+            }
         }
     }
 
@@ -197,7 +199,7 @@ pub struct HostedGpuSurface {
 
 impl HostedGpuSurface {
     #[cfg(target_os = "windows")]
-    pub fn windows_composition(&self) -> Option<&crate::WindowsComposition> {
+    pub fn windows_composition(&self) -> Option<&nana_window::composition::WindowsComposition> {
         match &self.target {
             HostedSurfaceTarget::WindowsComposition(composition) => Some(composition),
             HostedSurfaceTarget::Window => None,
@@ -814,7 +816,7 @@ impl HostedGpuContext {
     }
 
     #[cfg(target_os = "windows")]
-    pub fn windows_composition(&self) -> Option<&crate::WindowsComposition> {
+    pub fn windows_composition(&self) -> Option<&nana_window::composition::WindowsComposition> {
         self.primary.windows_composition()
     }
 

@@ -19,7 +19,7 @@ path = "src/lib.rs"
 default = []
 # Glyph rasterization on the CPU (`raster`): what the renderer scales its
 # atlas glyphs with, and what a host that composites text itself uses.
-raster = ["dep:zeno", "dep:png"]
+raster = ["dep:zeno", "dep:png", "dep:windows"]
 # Optional OpenType `SVG ` table glyph rasterization via `nana-svg-raster`.
 svg = ["raster", "dep:nana-svg-raster"]
 # Migration parity corpus and structural diff against frozen goldens.
@@ -53,6 +53,13 @@ unicode-linebreak = "0.1.5"
 zeno = { workspace = true, optional = true }
 png = { workspace = true, optional = true }
 nana-svg-raster = { workspace = true, optional = true }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+windows = { workspace = true, optional = true, features = [
+    "Win32_Foundation",
+    "Win32_Graphics_DirectWrite",
+    "Win32_UI_WindowsAndMessaging",
+] }
 
 [target.'cfg(target_env = "ohos")'.dependencies]
 serde_json.workspace = true

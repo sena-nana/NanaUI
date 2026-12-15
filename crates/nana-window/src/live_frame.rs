@@ -75,16 +75,16 @@ impl LiveFrameResize {
 impl LiveFrameResize {
     pub fn begin<W: HasWindowHandle + ?Sized>(window: &W, edge: FrameResizeEdge) -> Option<Self> {
         let hwnd = crate::chrome::win32_movable_hwnd(window)?;
-        let mut rect = windows_sys::Win32::Foundation::RECT::default();
-        let mut mouse = windows_sys::Win32::Foundation::POINT::default();
+        let mut rect = windows::Win32::Foundation::RECT::default();
+        let mut mouse = windows::Win32::Foundation::POINT::default();
         unsafe {
-            if windows_sys::Win32::UI::WindowsAndMessaging::GetWindowRect(hwnd, &mut rect) == 0 {
+            if windows::Win32::UI::WindowsAndMessaging::GetWindowRect(hwnd, &mut rect).is_err() {
                 return None;
             }
-            if windows_sys::Win32::UI::WindowsAndMessaging::GetCursorPos(&mut mouse) == 0 {
+            if windows::Win32::UI::WindowsAndMessaging::GetCursorPos(&mut mouse).is_err() {
                 return None;
             }
-            windows_sys::Win32::UI::Input::KeyboardAndMouse::SetCapture(hwnd);
+            windows::Win32::UI::Input::KeyboardAndMouse::SetCapture(hwnd);
         }
         let min = crate::chrome::win32_min_track_size(hwnd);
         let aspect =
@@ -106,8 +106,8 @@ impl LiveFrameResize {
         let Some(hwnd) = crate::chrome::win32_movable_hwnd(window) else {
             return false;
         };
-        let mut mouse = windows_sys::Win32::Foundation::POINT::default();
-        if unsafe { windows_sys::Win32::UI::WindowsAndMessaging::GetCursorPos(&mut mouse) } == 0 {
+        let mut mouse = windows::Win32::Foundation::POINT::default();
+        if unsafe { windows::Win32::UI::WindowsAndMessaging::GetCursorPos(&mut mouse) }.is_err() {
             return false;
         }
         let mut next = live_frame_after_delta(
@@ -127,9 +127,9 @@ impl LiveFrameResize {
             next[2] as i32,
             next[3] as i32,
         ];
-        let mut current = windows_sys::Win32::Foundation::RECT::default();
-        if unsafe { windows_sys::Win32::UI::WindowsAndMessaging::GetWindowRect(hwnd, &mut current) }
-            != 0
+        let mut current = windows::Win32::Foundation::RECT::default();
+        if unsafe { windows::Win32::UI::WindowsAndMessaging::GetWindowRect(hwnd, &mut current) }
+            .is_ok()
             && [
                 current.left,
                 current.top,
@@ -140,15 +140,15 @@ impl LiveFrameResize {
             return false;
         }
         unsafe {
-            windows_sys::Win32::UI::WindowsAndMessaging::SetWindowPos(
+            let _ = windows::Win32::UI::WindowsAndMessaging::SetWindowPos(
                 hwnd,
-                std::ptr::null_mut(),
+                None,
                 target[0],
                 target[1],
                 target[2],
                 target[3],
-                windows_sys::Win32::UI::WindowsAndMessaging::SWP_NOZORDER
-                    | windows_sys::Win32::UI::WindowsAndMessaging::SWP_NOACTIVATE,
+                windows::Win32::UI::WindowsAndMessaging::SWP_NOZORDER
+                    | windows::Win32::UI::WindowsAndMessaging::SWP_NOACTIVATE,
             );
         }
         true
@@ -156,7 +156,7 @@ impl LiveFrameResize {
 
     pub fn end<W: HasWindowHandle + ?Sized>(self, _window: &W) {
         unsafe {
-            windows_sys::Win32::UI::Input::KeyboardAndMouse::ReleaseCapture();
+            let _ = windows::Win32::UI::Input::KeyboardAndMouse::ReleaseCapture();
         }
     }
 }
@@ -343,11 +343,11 @@ fn clamp_live_move_y(x: f64, y: f64, width: f64, work_areas: &[[f64; 4]]) -> f64
 
 #[cfg(target_os = "windows")]
 fn monitor_work_areas() -> Vec<[f64; 4]> {
-    use windows_sys::Win32::Foundation::{LPARAM, RECT};
-    use windows_sys::Win32::Graphics::Gdi::{
+    use windows::Win32::Foundation::{LPARAM, RECT};
+    use windows::Win32::Graphics::Gdi::{
         EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITORINFO,
     };
-    use windows_sys::core::BOOL;
+    use windows::core::BOOL;
 
     unsafe extern "system" fn collect_monitor(
         monitor: HMONITOR,
@@ -357,11 +357,11 @@ fn monitor_work_areas() -> Vec<[f64; 4]> {
     ) -> BOOL {
         let mut info = MONITORINFO {
             cbSize: std::mem::size_of::<MONITORINFO>() as u32,
-            ..unsafe { std::mem::zeroed() }
+            ..Default::default()
         };
-        if unsafe { GetMonitorInfoW(monitor, &mut info) } != 0 {
+        if unsafe { GetMonitorInfoW(monitor, &mut info) }.as_bool() {
             // SAFETY: `data` points to `Vec<[f64; 4]>` owned by `monitor_work_areas` for the call duration.
-            let out = unsafe { &mut *(data as *mut Vec<[f64; 4]>) };
+            let out = unsafe { &mut *(data.0 as *mut Vec<[f64; 4]>) };
             let r = info.rcWork;
             out.push([
                 f64::from(r.left),
@@ -370,17 +370,17 @@ fn monitor_work_areas() -> Vec<[f64; 4]> {
                 f64::from(r.bottom),
             ]);
         }
-        1
+        BOOL(1)
     }
 
     let mut areas = Vec::new();
     // SAFETY: `EnumDisplayMonitors` invokes `collect_monitor` synchronously before returning.
     unsafe {
-        EnumDisplayMonitors(
-            std::ptr::null_mut(),
-            std::ptr::null(),
+        let _ = EnumDisplayMonitors(
+            None,
+            None,
             Some(collect_monitor),
-            std::ptr::from_mut(&mut areas) as LPARAM,
+            LPARAM(std::ptr::from_mut(&mut areas) as isize),
         );
     }
     areas
@@ -389,16 +389,16 @@ fn monitor_work_areas() -> Vec<[f64; 4]> {
 #[cfg(target_os = "windows")]
 impl LiveFrameMove {
     fn window_rect_and_cursor(
-        hwnd: windows_sys::Win32::Foundation::HWND,
+        hwnd: windows::Win32::Foundation::HWND,
     ) -> Option<(
-        windows_sys::Win32::Foundation::RECT,
-        windows_sys::Win32::Foundation::POINT,
+        windows::Win32::Foundation::RECT,
+        windows::Win32::Foundation::POINT,
     )> {
-        let mut rect = windows_sys::Win32::Foundation::RECT::default();
-        let mut mouse = windows_sys::Win32::Foundation::POINT::default();
+        let mut rect = windows::Win32::Foundation::RECT::default();
+        let mut mouse = windows::Win32::Foundation::POINT::default();
         unsafe {
-            if windows_sys::Win32::UI::WindowsAndMessaging::GetWindowRect(hwnd, &mut rect) == 0
-                || windows_sys::Win32::UI::WindowsAndMessaging::GetCursorPos(&mut mouse) == 0
+            if windows::Win32::UI::WindowsAndMessaging::GetWindowRect(hwnd, &mut rect).is_err()
+                || windows::Win32::UI::WindowsAndMessaging::GetCursorPos(&mut mouse).is_err()
             {
                 return None;
             }
@@ -459,17 +459,18 @@ impl LiveFrameMove {
         // Cursor and window rect are both screen pixels, so the cursor delta
         // is the origin delta. Query live width on each update because
         // `WM_DPICHANGED` across mixed-DPI displays resizes the window mid-drag.
-        let mut mouse = windows_sys::Win32::Foundation::POINT::default();
-        if unsafe { windows_sys::Win32::UI::WindowsAndMessaging::GetCursorPos(&mut mouse) } == 0 {
+        let mut mouse = windows::Win32::Foundation::POINT::default();
+        if unsafe { windows::Win32::UI::WindowsAndMessaging::GetCursorPos(&mut mouse) }.is_err() {
             return false;
         }
         let live_width = crate::chrome::win32_movable_hwnd(window)
             .and_then(|hwnd| {
-                let mut rect = windows_sys::Win32::Foundation::RECT::default();
+                let mut rect = windows::Win32::Foundation::RECT::default();
                 let ok = unsafe {
-                    windows_sys::Win32::UI::WindowsAndMessaging::GetWindowRect(hwnd, &mut rect)
+                    windows::Win32::UI::WindowsAndMessaging::GetWindowRect(hwnd, &mut rect)
                 };
-                (ok != 0).then(|| f64::from(rect.right - rect.left).max(1.0))
+                ok.is_ok()
+                    .then(|| f64::from(rect.right - rect.left).max(1.0))
             })
             .unwrap_or(self.width);
         let next_x = self.origin_x + (f64::from(mouse.x) - self.mouse_x);
@@ -488,16 +489,16 @@ impl LiveFrameMove {
             return false;
         };
         unsafe {
-            windows_sys::Win32::UI::WindowsAndMessaging::SetWindowPos(
+            let _ = windows::Win32::UI::WindowsAndMessaging::SetWindowPos(
                 hwnd,
-                std::ptr::null_mut(),
+                None,
                 x as i32,
                 y as i32,
                 0,
                 0,
-                windows_sys::Win32::UI::WindowsAndMessaging::SWP_NOSIZE
-                    | windows_sys::Win32::UI::WindowsAndMessaging::SWP_NOZORDER
-                    | windows_sys::Win32::UI::WindowsAndMessaging::SWP_NOACTIVATE,
+                windows::Win32::UI::WindowsAndMessaging::SWP_NOSIZE
+                    | windows::Win32::UI::WindowsAndMessaging::SWP_NOZORDER
+                    | windows::Win32::UI::WindowsAndMessaging::SWP_NOACTIVATE,
             );
         }
         true

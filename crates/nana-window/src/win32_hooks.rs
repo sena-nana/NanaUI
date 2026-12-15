@@ -10,18 +10,17 @@
 //! messages to typed feature slots.
 
 use std::cell::{Cell, RefCell};
-use std::ptr;
 use std::rc::{Rc, Weak};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
-use windows_sys::Win32::Graphics::Gdi::{InvalidateRect, ScreenToClient};
-use windows_sys::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
-use windows_sys::Win32::UI::WindowsAndMessaging::{
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
+use windows::Win32::Graphics::Gdi::{InvalidateRect, ScreenToClient};
+use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
+use windows::Win32::UI::WindowsAndMessaging::{
     GWL_EXSTYLE, GWL_STYLE, GetClientRect, GetWindowLongPtrW, HTCLIENT, HTTRANSPARENT,
-    HWND_TOPMOST, KillTimer, MINMAXINFO, PostMessageW, SPI_SETWORKAREA, STYLESTRUCT, SW_HIDE,
-    SWP_NOZORDER, SetCursor, SetTimer, ShowWindow, WINDOWPLACEMENT, WINDOWPOS, WM_CLOSE,
+    HWND_TOPMOST, KillTimer, MA_NOACTIVATE, MINMAXINFO, PostMessageW, SPI_SETWORKAREA, STYLESTRUCT,
+    SW_HIDE, SWP_NOZORDER, SetCursor, SetTimer, ShowWindow, WINDOWPLACEMENT, WINDOWPOS, WM_CLOSE,
     WM_COMMAND, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_ENTERSIZEMOVE, WM_EXITSIZEMOVE,
     WM_GETMINMAXINFO, WM_MOUSEACTIVATE, WM_MOVE, WM_NCDESTROY, WM_NCHITTEST, WM_POINTERDOWN,
     WM_POINTERLEAVE, WM_POINTERUP, WM_POINTERUPDATE, WM_SETCURSOR, WM_SETTINGCHANGE, WM_SIZE,
@@ -153,14 +152,15 @@ impl Win32WindowHooks {
         }
         let hooks = Rc::new(Self::new(hwnd));
         let raw = Rc::into_raw(Rc::clone(&hooks));
-        if unsafe {
+        if !unsafe {
             SetWindowSubclass(
                 hwnd,
                 Some(window_hooks_proc),
                 NANA_WINDOW_SUBCLASS_ID,
                 raw as usize,
             )
-        } == 0
+        }
+        .as_bool()
         {
             // SAFETY: ownership was not transferred because install failed.
             unsafe { drop(Rc::from_raw(raw)) };
@@ -168,7 +168,8 @@ impl Win32WindowHooks {
         }
         if !HOOKS_PROP.set(hwnd, raw as usize) {
             unsafe {
-                RemoveWindowSubclass(hwnd, Some(window_hooks_proc), NANA_WINDOW_SUBCLASS_ID);
+                let _ =
+                    RemoveWindowSubclass(hwnd, Some(window_hooks_proc), NANA_WINDOW_SUBCLASS_ID);
                 drop(Rc::from_raw(raw));
             }
             return Err("SetPropW failed for Win32WindowHooks".into());
@@ -179,7 +180,9 @@ impl Win32WindowHooks {
 
     pub(crate) fn clear_size_move(&self) {
         if !self.destroyed.get() {
-            unsafe { KillTimer(self.hwnd, SIZE_MOVE_WAKE_TIMER) };
+            unsafe {
+                let _ = KillTimer(Some(self.hwnd), SIZE_MOVE_WAKE_TIMER);
+            }
         }
         *self.size_move.borrow_mut() = None;
     }
@@ -254,11 +257,15 @@ unsafe extern "system" fn window_hooks_proc(
         HOOKS_PROP.remove(hwnd);
         hooks.destroyed.set(true);
         // SAFETY: detach before forwarding, matching the documented Win32 order.
-        unsafe { RemoveWindowSubclass(hwnd, Some(window_hooks_proc), id) };
+        unsafe {
+            let _ = RemoveWindowSubclass(hwnd, Some(window_hooks_proc), id);
+        }
         crate::display_topology::unregister_win32_observer();
 
         if hooks.size_move.borrow().is_some() {
-            unsafe { KillTimer(hwnd, SIZE_MOVE_WAKE_TIMER) };
+            unsafe {
+                let _ = KillTimer(Some(hwnd), SIZE_MOVE_WAKE_TIMER);
+            }
         }
         *hooks.size_move.borrow_mut() = None;
         *hooks.pen.borrow_mut() = None;
@@ -270,7 +277,9 @@ unsafe extern "system" fn window_hooks_proc(
         *hooks.custom_cursor.borrow_mut() = None;
 
         for shadow in hooks.prune_and_collect_shadows() {
-            unsafe { ShowWindow(shadow.companion_hwnd(), SW_HIDE) };
+            unsafe {
+                let _ = ShowWindow(shadow.companion_hwnd(), SW_HIDE);
+            }
         }
         hooks.shadow_companions.borrow_mut().clear();
         hooks.underlay_children.borrow_mut().clear();
@@ -278,12 +287,14 @@ unsafe extern "system" fn window_hooks_proc(
 
         let result = unsafe { DefSubclassProc(hwnd, message, wparam, lparam) };
         if let Some(taskbar) = hooks.taskbar.take()
-            && !taskbar.owner.is_null()
+            && !taskbar.owner.is_invalid()
         {
             // Closed once this window is gone: destroying an owner reaches
             // the windows it owns, this one included while it is still being
             // destroyed. `DefWindowProcW` destroys it on `WM_CLOSE`.
-            unsafe { PostMessageW(taskbar.owner, WM_CLOSE, 0, 0) };
+            unsafe {
+                let _ = PostMessageW(Some(taskbar.owner), WM_CLOSE, WPARAM(0), LPARAM(0));
+            }
         }
         // Drop the subclass's own reference now that it is removed.
         unsafe { drop(Rc::from_raw(ptr)) };
@@ -299,21 +310,21 @@ unsafe extern "system" fn window_hooks_proc(
     if let Some(underlay) = &underlay_self {
         match message {
             WM_NCHITTEST => {
-                return windows_sys::Win32::UI::WindowsAndMessaging::HTTRANSPARENT as LRESULT;
+                return LRESULT(HTTRANSPARENT as isize);
             }
             WM_MOUSEACTIVATE => {
-                return windows_sys::Win32::UI::WindowsAndMessaging::MA_NOACTIVATE as LRESULT;
+                return LRESULT(MA_NOACTIVATE as isize);
             }
-            WM_WINDOWPOSCHANGING if lparam != 0 => {
-                let pos = unsafe { &mut *(lparam as *mut WINDOWPOS) };
-                if pos.flags & SWP_NOZORDER == 0 {
+            WM_WINDOWPOSCHANGING if lparam.0 != 0 => {
+                let pos = unsafe { &mut *(lparam.0 as *mut WINDOWPOS) };
+                if pos.flags.0 & SWP_NOZORDER.0 == 0 {
                     pos.hwndInsertAfter = underlay.parent_hwnd();
                 }
             }
-            WM_STYLECHANGING if wparam as i32 == GWL_EXSTYLE && lparam != 0 => {
-                let style = unsafe { &mut *(lparam as *mut STYLESTRUCT) };
-                style.styleNew =
-                    (style.styleNew | WS_EX_NOACTIVATE) & !(WS_EX_APPWINDOW | WS_EX_TOOLWINDOW);
+            WM_STYLECHANGING if wparam.0 as i32 == GWL_EXSTYLE.0 && lparam.0 != 0 => {
+                let style = unsafe { &mut *(lparam.0 as *mut STYLESTRUCT) };
+                style.styleNew = (style.styleNew | WS_EX_NOACTIVATE.0)
+                    & !(WS_EX_APPWINDOW.0 | WS_EX_TOOLWINDOW.0);
             }
             _ => {}
         }
@@ -327,7 +338,7 @@ unsafe extern "system" fn window_hooks_proc(
             .and_then(Weak::upgrade)
             .is_some()
     {
-        return HTTRANSPARENT as LRESULT;
+        return LRESULT(HTTRANSPARENT as isize);
     }
 
     if message == WM_NCHITTEST {
@@ -339,23 +350,25 @@ unsafe extern "system" fn window_hooks_proc(
         }
     }
 
-    if message == WM_SETCURSOR && (lparam as u32 & 0xffff) == HTCLIENT {
+    if message == WM_SETCURSOR && (lparam.0 as u32 & 0xffff) == HTCLIENT {
         let custom = hooks.custom_cursor.borrow().clone();
         if let Some(custom) = custom {
-            unsafe { SetCursor(custom.raw()) };
-            return 1;
+            unsafe {
+                SetCursor(Some(custom.raw()));
+            }
+            return LRESULT(1);
         }
     }
 
     if hooks.menu_enabled.get()
         && message == WM_COMMAND
-        && lparam == 0
-        && (wparam >> 16) & 0xffff == 0
+        && lparam.0 == 0
+        && (wparam.0 >> 16) & 0xffff == 0
     {
-        let cmd_id = (wparam & 0xffff) as u32;
+        let cmd_id = (wparam.0 & 0xffff) as u32;
         if cmd_id != 0 {
             crate::menu::push_activation(cmd_id);
-            return 0;
+            return LRESULT(0);
         }
     }
 
@@ -391,7 +404,7 @@ unsafe extern "system" fn window_hooks_proc(
 
     // Post-forward hooks.
     if message == WM_SETTINGCHANGE && hooks.observe_settings.get() {
-        crate::system_settings::observe_setting_change(wparam);
+        crate::system_settings::observe_setting_change(wparam.0);
     }
 
     let size_move = hooks.size_move.borrow().clone();
@@ -417,56 +430,63 @@ unsafe extern "system" fn window_hooks_proc(
             if let Some(wake) = &sm.wake {
                 unsafe {
                     if active {
-                        SetTimer(hwnd, SIZE_MOVE_WAKE_TIMER, SIZE_MOVE_WAKE_INTERVAL_MS, None);
+                        SetTimer(
+                            Some(hwnd),
+                            SIZE_MOVE_WAKE_TIMER,
+                            SIZE_MOVE_WAKE_INTERVAL_MS,
+                            None,
+                        );
                     } else {
-                        KillTimer(hwnd, SIZE_MOVE_WAKE_TIMER);
+                        let _ = KillTimer(Some(hwnd), SIZE_MOVE_WAKE_TIMER);
                     }
                 }
                 wake();
             }
             if !active && was_resized {
-                unsafe { InvalidateRect(hwnd, ptr::null(), 0) };
+                unsafe {
+                    let _ = InvalidateRect(Some(hwnd), None, false);
+                }
             }
-        } else if message == WM_TIMER && wparam == SIZE_MOVE_WAKE_TIMER {
+        } else if message == WM_TIMER && wparam.0 == SIZE_MOVE_WAKE_TIMER {
             if sm.active.load(Ordering::Acquire)
                 && let Some(wake) = &sm.wake
             {
                 wake();
             }
-            return 0;
+            return LRESULT(0);
         } else if message == WM_SIZING
             && crate::size_move::constrain_sizing(hwnd, sm, wparam, lparam)
         {
-            return 1;
+            return LRESULT(1);
         }
     }
 
-    if message == WM_STYLECHANGING && lparam != 0 {
-        if wparam == GWL_STYLE as usize {
+    if message == WM_STYLECHANGING && lparam.0 != 0 {
+        if wparam.0 == GWL_STYLE.0 as usize {
             let mask = hooks.style_mask.get();
             if mask != 0 {
-                let style = unsafe { &mut *(lparam as *mut STYLESTRUCT) };
+                let style = unsafe { &mut *(lparam.0 as *mut STYLESTRUCT) };
                 style.styleNew = crate::chrome::guarded_style(style.styleNew as isize, mask) as u32;
             }
-        } else if wparam == GWL_EXSTYLE as usize
+        } else if wparam.0 == GWL_EXSTYLE.0 as usize
             && (hooks.owned_style_guard.get() || hooks.taskbar.get().is_some())
         {
-            let style = unsafe { &mut *(lparam as *mut STYLESTRUCT) };
-            style.styleNew &= !WS_EX_APPWINDOW;
+            let style = unsafe { &mut *(lparam.0 as *mut STYLESTRUCT) };
+            style.styleNew &= !WS_EX_APPWINDOW.0;
         }
     }
 
     if message == WM_GETMINMAXINFO && hooks.style_mask.get() != 0 {
-        unsafe { crate::work_area::fill_maximized(hwnd, lparam as *mut MINMAXINFO) };
+        unsafe { crate::work_area::fill_maximized(hwnd, lparam.0 as *mut MINMAXINFO) };
     }
 
     if message == WM_WINDOWPOSCHANGING
-        && lparam != 0
+        && lparam.0 != 0
         && hooks.auxiliary_wants_topmost()
-        && unsafe { GetWindowLongPtrW(hwnd, GWL_EXSTYLE) } as u32 & WS_EX_TOPMOST == 0
+        && unsafe { GetWindowLongPtrW(hwnd, GWL_EXSTYLE) } as u32 & WS_EX_TOPMOST.0 == 0
     {
-        let pos = unsafe { &mut *(lparam as *mut WINDOWPOS) };
-        if pos.flags & SWP_NOZORDER == 0 {
+        let pos = unsafe { &mut *(lparam.0 as *mut WINDOWPOS) };
+        if pos.flags.0 & SWP_NOZORDER.0 == 0 {
             pos.hwndInsertAfter = HWND_TOPMOST;
         }
     }
@@ -493,7 +513,7 @@ unsafe extern "system" fn window_hooks_proc(
 
     if matches!(message, WM_DISPLAYCHANGE | WM_DPICHANGED)
         || (message == WM_SETTINGCHANGE
-            && matches!(wparam as u32, SPI_SETWORKAREA | SPI_SETLOGICALDPIOVERRIDE))
+            && matches!(wparam.0 as u32, x if x == SPI_SETWORKAREA.0 || x == SPI_SETLOGICALDPIOVERRIDE))
     {
         crate::display_topology::mark_changed();
         if hooks.work_area_placement.get().is_some() {
@@ -513,20 +533,17 @@ fn win32_nchittest(
         nana_diagnostics::metric!(
             nana_diagnostics::framework::window::INTERACTION_HIT_TEST_PASSTHROUGH
         );
-        return Some(HTTRANSPARENT as LRESULT);
+        return Some(LRESULT(HTTRANSPARENT as isize));
     }
     let snapshot = state.snapshot()?;
-    let sx = (lparam as u32 & 0xffff) as i16 as i32;
-    let sy = ((lparam as u32 >> 16) & 0xffff) as i16 as i32;
+    let sx = (lparam.0 as u32 & 0xffff) as i16 as i32;
+    let sy = ((lparam.0 as u32 >> 16) & 0xffff) as i16 as i32;
     let mut pt = POINT { x: sx, y: sy };
-    let mut client_rect = RECT {
-        left: 0,
-        top: 0,
-        right: 0,
-        bottom: 0,
-    };
+    let mut client_rect = RECT::default();
     unsafe {
-        if ScreenToClient(hwnd, &mut pt) == 0 || GetClientRect(hwnd, &mut client_rect) == 0 {
+        if !ScreenToClient(hwnd, &mut pt).as_bool()
+            || GetClientRect(hwnd, &mut client_rect).is_err()
+        {
             return None;
         }
     }
@@ -539,7 +556,7 @@ fn win32_nchittest(
     }
     if state.pointer_captured() {
         nana_diagnostics::metric!(nana_diagnostics::framework::window::INTERACTION_HIT_TEST_CLIENT);
-        return Some(HTCLIENT as LRESULT);
+        return Some(LRESULT(HTCLIENT as isize));
     }
     let scale = state.scale_factor();
     let lx = pt.x as f32 / scale;
@@ -550,7 +567,7 @@ fn win32_nchittest(
             nana_diagnostics::metric!(
                 nana_diagnostics::framework::window::INTERACTION_HIT_TEST_CLIENT
             );
-            Some(HTCLIENT as LRESULT)
+            Some(LRESULT(HTCLIENT as isize))
         }
         nana_ui_platform::NativeHitTestClass::Drag => {
             nana_diagnostics::metric!(
@@ -559,7 +576,7 @@ fn win32_nchittest(
             // Keep Drag on `HTCLIENT` so the host preserves `host_managed_drag`
             // (`LiveFrameMove`), fullscreen guards, `AppTitleBar`'s 4px drag
             // threshold / double-click maximize, and queued native drag fallback.
-            Some(HTCLIENT as LRESULT)
+            Some(LRESULT(HTCLIENT as isize))
         }
         nana_ui_platform::NativeHitTestClass::Resize(_edge) => {
             nana_diagnostics::metric!(
@@ -568,7 +585,7 @@ fn win32_nchittest(
             // Keep Resize on `HTCLIENT`: `StripFrameStyles` transparent windows
             // strip `WS_THICKFRAME` (so `DefWindowProcW` ignores `WM_NCLBUTTONDOWN(HT*)`),
             // and client-chrome windows use non-blocking `LiveFrameResize`.
-            Some(HTCLIENT as LRESULT)
+            Some(LRESULT(HTCLIENT as isize))
         }
         nana_ui_platform::NativeHitTestClass::PassThrough => {
             nana_diagnostics::metric!(
@@ -579,9 +596,9 @@ fn win32_nchittest(
             // the host must see the pointer over a hole to hand the window back
             // to the desktop (`WS_EX_TRANSPARENT`), so the hole stays client.
             if state.mode() == nana_ui_platform::MousePassthroughMode::Forward {
-                Some(HTCLIENT as LRESULT)
+                Some(LRESULT(HTCLIENT as isize))
             } else {
-                Some(HTTRANSPARENT as LRESULT)
+                Some(LRESULT(HTTRANSPARENT as isize))
             }
         }
     }
@@ -589,12 +606,12 @@ fn win32_nchittest(
 
 #[cfg(test)]
 mod tests {
-    use std::ptr;
-
-    use windows_sys::Win32::UI::WindowsAndMessaging::{
-        CreateWindowExW, DestroyWindow, SPI_SETWORKAREA, SendMessageW, WM_DISPLAYCHANGE,
-        WM_SETTINGCHANGE, WS_OVERLAPPEDWINDOW,
+    use windows::Win32::Foundation::{LPARAM, WPARAM};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        CreateWindowExW, DestroyWindow, SPI_SETWORKAREA, SendMessageW, WINDOW_EX_STYLE,
+        WM_DISPLAYCHANGE, WM_SETTINGCHANGE, WS_OVERLAPPEDWINDOW,
     };
+    use windows::core::PCWSTR;
 
     use super::Win32WindowHooks;
     use crate::display_topology::take_display_topology_change;
@@ -605,38 +622,61 @@ mod tests {
         // SAFETY: STATIC is a system window class; all pointers are valid for this call.
         let hwnd = unsafe {
             CreateWindowExW(
-                0,
-                crate::win32::wide("STATIC").as_ptr(),
-                ptr::null(),
+                WINDOW_EX_STYLE(0),
+                PCWSTR(crate::win32::wide("STATIC").as_ptr()),
+                None,
                 WS_OVERLAPPEDWINDOW,
                 0,
                 0,
                 64,
                 64,
-                ptr::null_mut(),
-                ptr::null_mut(),
-                ptr::null_mut(),
-                ptr::null(),
+                None,
+                None,
+                None,
+                None,
             )
-        };
-        assert!(!hwnd.is_null());
+        }
+        .expect("fixture window");
         let hooks = Win32WindowHooks::install_or_get(hwnd).expect("hook the fixture window");
         let _ = take_display_topology_change();
 
         // SAFETY: none of these carry a pointer payload; the window is ours.
-        unsafe { SendMessageW(hwnd, WM_DISPLAYCHANGE, 32, (1080 << 16) | 1920) };
+        unsafe {
+            SendMessageW(
+                hwnd,
+                WM_DISPLAYCHANGE,
+                Some(WPARAM(32)),
+                Some(LPARAM((1080 << 16) | 1920)),
+            );
+        }
         assert!(take_display_topology_change(), "WM_DISPLAYCHANGE");
 
-        unsafe { SendMessageW(hwnd, WM_SETTINGCHANGE, SPI_SETWORKAREA as usize, 0) };
+        unsafe {
+            SendMessageW(
+                hwnd,
+                WM_SETTINGCHANGE,
+                Some(WPARAM(SPI_SETWORKAREA.0 as usize)),
+                Some(LPARAM(0)),
+            );
+        }
         assert!(take_display_topology_change(), "SPI_SETWORKAREA");
 
         // Other setting changes leave the topology alone.
-        unsafe { SendMessageW(hwnd, WM_SETTINGCHANGE, 0x0057, 0) };
+        unsafe {
+            SendMessageW(
+                hwnd,
+                WM_SETTINGCHANGE,
+                Some(WPARAM(0x0057)),
+                Some(LPARAM(0)),
+            );
+        }
         assert!(!take_display_topology_change(), "unrelated setting");
 
         drop(hooks);
         // SAFETY: the fixture's own window, on its creating thread.
-        unsafe { DestroyWindow(hwnd) };
+        unsafe {
+            let _ = DestroyWindow(hwnd);
+        }
     }
 
     #[test]
@@ -646,8 +686,8 @@ mod tests {
             WindowResizeEdge,
         };
         use std::sync::Arc;
-        use windows_sys::Win32::Graphics::Gdi::ClientToScreen;
-        use windows_sys::Win32::UI::WindowsAndMessaging::{
+        use windows::Win32::Graphics::Gdi::ClientToScreen;
+        use windows::Win32::UI::WindowsAndMessaging::{
             GWL_STYLE, GetWindowLongPtrW, HTCLIENT, HTTRANSPARENT, SWP_FRAMECHANGED,
             SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SetWindowLongPtrW, SetWindowPos,
             WM_NCHITTEST, WS_CAPTION, WS_SYSMENU, WS_THICKFRAME,
@@ -656,30 +696,30 @@ mod tests {
         let _serial = crate::test_serial_lock();
         let hwnd = unsafe {
             CreateWindowExW(
-                0,
-                crate::win32::wide("STATIC").as_ptr(),
-                ptr::null(),
+                WINDOW_EX_STYLE(0),
+                PCWSTR(crate::win32::wide("STATIC").as_ptr()),
+                None,
                 WS_OVERLAPPEDWINDOW,
                 0,
                 0,
                 200,
                 120,
-                ptr::null_mut(),
-                ptr::null_mut(),
-                ptr::null_mut(),
-                ptr::null(),
+                None,
+                None,
+                None,
+                None,
             )
-        };
-        assert!(!hwnd.is_null());
+        }
+        .expect("fixture window");
         let hooks = Win32WindowHooks::install_or_get(hwnd).expect("hook the fixture window");
-        let frameless_mask = (WS_CAPTION | WS_THICKFRAME | WS_SYSMENU) as isize;
+        let frameless_mask = (WS_CAPTION.0 | WS_THICKFRAME.0 | WS_SYSMENU.0) as isize;
         hooks.style_mask.set(frameless_mask);
         unsafe {
             let current = GetWindowLongPtrW(hwnd, GWL_STYLE);
             SetWindowLongPtrW(hwnd, GWL_STYLE, current & !frameless_mask);
-            SetWindowPos(
+            let _ = SetWindowPos(
                 hwnd,
-                ptr::null_mut(),
+                None,
                 0,
                 0,
                 0,
@@ -724,9 +764,9 @@ mod tests {
         let send_hit = |cx: i32, cy: i32| -> isize {
             let mut pt = super::POINT { x: cx, y: cy };
             unsafe {
-                assert_ne!(ClientToScreen(hwnd, &mut pt), 0);
+                assert!(ClientToScreen(hwnd, &mut pt).as_bool());
                 let lparam = (((pt.y as u32) & 0xffff) << 16 | ((pt.x as u32) & 0xffff)) as isize;
-                SendMessageW(hwnd, WM_NCHITTEST, 0, lparam)
+                SendMessageW(hwnd, WM_NCHITTEST, Some(WPARAM(0)), Some(LPARAM(lparam))).0
             }
         };
 
@@ -747,6 +787,8 @@ mod tests {
 
         *hooks.interaction.borrow_mut() = None;
         drop(hooks);
-        unsafe { DestroyWindow(hwnd) };
+        unsafe {
+            let _ = DestroyWindow(hwnd);
+        }
     }
 }

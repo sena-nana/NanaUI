@@ -13,6 +13,8 @@
 //! rather than a new pipeline.
 
 #[cfg(windows)]
+pub(super) use nana_text::raster::DWriteGlyphRasterizer;
+#[cfg(windows)]
 pub(super) use nana_text::raster::encode_subpixel;
 pub(super) use nana_text::raster::{GlyphImage, GlyphImageFormat, OutlineRasterizer, StrokeJoin};
 #[cfg(test)]
@@ -46,6 +48,13 @@ pub(super) trait GlyphRasterizer {
 impl GlyphRasterizer for OutlineRasterizer {
     fn rasterize(&mut self, request: &GlyphRasterRequest) -> Option<GlyphImage> {
         OutlineRasterizer::rasterize(self, &request.key)
+    }
+}
+
+#[cfg(windows)]
+impl GlyphRasterizer for DWriteGlyphRasterizer {
+    fn rasterize(&mut self, request: &GlyphRasterRequest) -> Option<GlyphImage> {
+        DWriteGlyphRasterizer::rasterize(self, &request.key)
     }
 }
 

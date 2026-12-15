@@ -17,7 +17,6 @@ use std::ffi::c_void;
 use std::mem::ManuallyDrop;
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use nana_text::font::{AxisCoord, FontBlob, FontInstanceKey};
 use windows::Win32::Foundation::{E_NOINTERFACE, E_POINTER, S_OK};
 use windows::Win32::Graphics::DirectWrite::{
     DWRITE_FACTORY_TYPE_SHARED, DWRITE_FONT_AXIS_TAG, DWRITE_FONT_AXIS_VALUE,
@@ -38,18 +37,16 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::{BOOL, GUID, HRESULT, IUnknown, IUnknown_Vtbl, Interface};
 
-use super::SubpixelOrder;
-use super::gamma::TextContrast;
-use super::glyph::{
-    GlyphFontId, GlyphRenderMode, GlyphSynthesis, GlyphVariationId, size_from_bits,
-};
-use super::raster::{
-    GlyphImage, GlyphImageFormat, GlyphRasterRequest, GlyphRasterizer, OutlineRasterizer,
-    encode_subpixel,
+use crate::font::{AxisCoord, FontBlob, FontInstanceKey};
+
+use super::{
+    GlyphFontId, GlyphImage, GlyphImageFormat, GlyphRasterKey, GlyphRasterizer, GlyphRenderMode,
+    GlyphSynthesis, GlyphVariationId, OutlineRasterizer, SubpixelOrder, SystemTextContrast,
+    encode_subpixel, size_from_bits,
 };
 
 /// DirectWrite for outline glyphs, [`OutlineRasterizer`] for the rest.
-pub(super) struct DWriteGlyphRasterizer {
+pub struct DWriteGlyphRasterizer {
     outline: OutlineRasterizer,
     /// `None` when DirectWrite could not be set up at all; every glyph then
     /// goes to [`OutlineRasterizer`].
@@ -154,28 +151,27 @@ impl Drop for DWrite {
 }
 
 impl DWriteGlyphRasterizer {
-    pub(super) fn new(engine: nana_text::SharedTextEngine) -> Self {
+    pub fn new(engine: crate::SharedTextEngine) -> Self {
         Self {
             outline: OutlineRasterizer::new(engine),
             dwrite: DWrite::new(),
         }
     }
 
-    pub(super) fn intern_instance(
+    pub fn intern_instance(
         &mut self,
         instance: &FontInstanceKey,
     ) -> (GlyphFontId, GlyphVariationId, GlyphSynthesis) {
         self.outline.intern_instance(instance)
     }
 
-    #[cfg(test)]
-    pub(super) fn variation_count(&self) -> usize {
+    pub fn variation_count(&self) -> usize {
         self.outline.variation_count()
     }
 
     /// See [`OutlineRasterizer::begin_frame`]. The DirectWrite faces
     /// built for evicted variations or unregistered fonts go with them.
-    pub(super) fn begin_frame(&mut self) -> Vec<GlyphVariationId> {
+    pub fn begin_frame(&mut self) -> Vec<GlyphVariationId> {
         let evicted = self.outline.begin_frame();
         let retired_fonts = self.outline.take_retired_faces();
         if (!evicted.is_empty() || !retired_fonts.is_empty())
@@ -197,11 +193,10 @@ impl DWriteGlyphRasterizer {
         }
         evicted
     }
-}
 
-impl GlyphRasterizer for DWriteGlyphRasterizer {
-    fn rasterize(&mut self, request: &GlyphRasterRequest) -> Option<GlyphImage> {
-        let key = &request.key;
+    /// Rasterize one glyph via DirectWrite when eligible, or fall back to
+    /// [`OutlineRasterizer`].
+    pub fn rasterize(&mut self, key: &GlyphRasterKey) -> Option<GlyphImage> {
         // What DirectWrite is not asked for: a turned glyph (`OutlineRasterizer`
         // applies the quarter turn to the outline) and a pixel font's whole-pixel
         // strikes.
@@ -215,11 +210,24 @@ impl GlyphRasterizer for DWriteGlyphRasterizer {
             || key.mode.is_derived();
         if !delegated
             && let Some(dwrite) = self.dwrite.as_mut()
-            && let Some(image) = dwrite.rasterize(&self.outline, request)
+            && let Some(image) = dwrite.rasterize(&self.outline, key)
         {
             return Some(image);
         }
-        self.outline.rasterize(&request.key)
+        self.outline.rasterize(key)
+    }
+}
+
+impl GlyphRasterizer for DWriteGlyphRasterizer {
+    fn intern_instance(
+        &mut self,
+        instance: &FontInstanceKey,
+    ) -> (GlyphFontId, GlyphVariationId, GlyphSynthesis) {
+        DWriteGlyphRasterizer::intern_instance(self, instance)
+    }
+
+    fn rasterize(&mut self, key: &GlyphRasterKey) -> Option<GlyphImage> {
+        DWriteGlyphRasterizer::rasterize(self, key)
     }
 }
 
@@ -246,9 +254,8 @@ impl DWrite {
     fn rasterize(
         &mut self,
         outline: &OutlineRasterizer,
-        request: &GlyphRasterRequest,
+        key: &GlyphRasterKey,
     ) -> Option<GlyphImage> {
-        let key = &request.key;
         let face = self.face(outline, key.font, key.variation, key.synthesis)?;
         let glyph = u16::try_from(key.glyph).ok()?;
         let size = size_from_bits(key.size_bits);
@@ -501,17 +508,15 @@ impl DWrite {
 
 /// The system's text rendering parameters: DirectWrite's gamma and its two
 /// enhanced contrasts, as the ClearType Text Tuner last left them.
-pub(super) fn system_contrast() -> Option<TextContrast> {
+pub(super) fn system_contrast() -> Option<SystemTextContrast> {
     // SAFETY: plain COM calls.
     unsafe {
         let factory: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED).ok()?;
         let params = factory.CreateRenderingParams().ok()?;
         let grayscale = params
             .cast::<IDWriteRenderingParams1>()
-            .map_or(TextContrast::DEFAULT.grayscale_contrast, |params| {
-                params.GetGrayscaleEnhancedContrast()
-            });
-        Some(TextContrast {
+            .map_or(1.0, |params| params.GetGrayscaleEnhancedContrast());
+        Some(SystemTextContrast {
             gamma: params.GetGamma(),
             grayscale_contrast: grayscale,
             cleartype_contrast: params.GetEnhancedContrast(),
@@ -554,9 +559,18 @@ pub(super) fn system_subpixel_order() -> Option<SubpixelOrder> {
 
 #[cfg(test)]
 mod tests {
-    use super::super::glyph::{GlyphRasterKey, SubpixelBin, size_bits};
+    use std::sync::{Arc, Mutex};
+
+    use super::super::{GlyphRasterKey, SubpixelBin, size_bits};
     use super::*;
-    use nana_text::font::Synthesis;
+    use crate::font::{FontSystem, Synthesis};
+    use crate::{NativeTextEngine, SharedTextEngine, lock_text_engine};
+
+    fn test_engine() -> SharedTextEngine {
+        Arc::new(Mutex::new(NativeTextEngine::new(
+            FontSystem::with_system_fonts(),
+        )))
+    }
 
     /// A key for glyph `glyph` of the first face that DirectWrite accepts,
     /// with the rasterizer that interned it.
@@ -564,9 +578,9 @@ mod tests {
         glyph: u32,
         mode: GlyphRenderMode,
     ) -> Option<(DWriteGlyphRasterizer, GlyphRasterKey)> {
-        let engine = crate::text_engine::nana_text_engine();
+        let engine = test_engine();
         let faces = {
-            let engine = crate::text_engine::lock_engine(&engine);
+            let engine = lock_text_engine(&engine);
             engine.fonts().faces()
         };
         let mut rasterizer = DWriteGlyphRasterizer::new(engine);
@@ -607,7 +621,7 @@ mod tests {
             .dwrite
             .as_mut()
             .expect("set up above")
-            .rasterize(outline, &GlyphRasterRequest { key })
+            .rasterize(outline, &key)
             .expect("DirectWrite draws an outline face")
     }
 
@@ -688,11 +702,9 @@ mod tests {
         // rasterizer, and an analysis built that way has no alpha texture at
         // all. The glyph has to reach `OutlineRasterizer` rather than come back blank.
         let image = rasterizer
-            .rasterize(&GlyphRasterRequest {
-                key: GlyphRasterKey {
-                    size_bits: size_bits(400.0),
-                    ..key
-                },
+            .rasterize(&GlyphRasterKey {
+                size_bits: size_bits(400.0),
+                ..key
             })
             .expect("a glyph this large still rasterizes");
         assert!(

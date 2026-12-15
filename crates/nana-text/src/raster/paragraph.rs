@@ -5,7 +5,7 @@ use crate::TextLayout;
 use crate::layout::GlyphSource;
 
 use super::{
-    GlyphImage, GlyphRasterKey, GlyphRenderMode, GlyphSynthesis, OutlineRasterizer, SubpixelBin,
+    GlyphImage, GlyphRasterKey, GlyphRasterizer, GlyphRenderMode, GlyphSynthesis, SubpixelBin,
     size_bits,
 };
 
@@ -26,10 +26,11 @@ pub struct RasterizedGlyph {
 /// out with, or its faces are not the ones the runs name.
 ///
 /// Each glyph is rasterized afresh: a caller that redraws often keeps its
-/// own cache over [`OutlineRasterizer::rasterize`] instead.
+/// own cache over [`OutlineRasterizer::rasterize`](super::OutlineRasterizer::rasterize)
+/// instead.
 #[must_use]
-pub fn rasterize_layout(
-    rasterizer: &mut OutlineRasterizer,
+pub fn rasterize_layout<R: GlyphRasterizer + ?Sized>(
+    rasterizer: &mut R,
     layout: &TextLayout,
     scale: f32,
     origin: [f32; 2],

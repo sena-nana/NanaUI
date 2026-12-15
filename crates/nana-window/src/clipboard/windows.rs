@@ -1,23 +1,22 @@
-use std::ffi::c_void;
 use std::path::PathBuf;
-use std::ptr::null_mut;
 use std::sync::Arc;
 
 use nana_ui_platform::{
     DataFormat, DataTransfer, HostServiceError, TransferCachePolicy, TransferError, TransferImage,
     TransferOrigin, TransferProvider, format_uri_list, path_to_file_uri,
 };
-use windows_sys::Win32::Foundation::{GlobalFree, HANDLE, HGLOBAL};
-use windows_sys::Win32::System::DataExchange::{
+use windows::Win32::Foundation::{GlobalFree, HANDLE, HGLOBAL};
+use windows::Win32::System::DataExchange::{
     CloseClipboard, EmptyClipboard, EnumClipboardFormats, GetClipboardData,
     GetClipboardFormatNameW, GetClipboardSequenceNumber, IsClipboardFormatAvailable, OpenClipboard,
     RegisterClipboardFormatW, SetClipboardData,
 };
-use windows_sys::Win32::System::Memory::{
+use windows::Win32::System::Memory::{
     GMEM_MOVEABLE, GMEM_ZEROINIT, GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock,
 };
-use windows_sys::Win32::System::Ole::{CF_DIB, CF_HDROP, CF_UNICODETEXT};
-use windows_sys::Win32::UI::Shell::DragQueryFileW;
+use windows::Win32::System::Ole::{CF_DIB, CF_HDROP, CF_UNICODETEXT};
+use windows::Win32::UI::Shell::{DragQueryFileW, HDROP};
+use windows::core::PCWSTR;
 
 use super::{
     ClipboardSupport, custom_mime_to_win32_format_name, decode_cf_html, decode_png,
@@ -50,7 +49,7 @@ struct ClipboardGuard;
 impl ClipboardGuard {
     fn open() -> Result<Self, HostServiceError> {
         // SAFETY: Passing NULL opens the clipboard associated with the current task.
-        if unsafe { OpenClipboard(null_mut()) } == 0 {
+        if unsafe { OpenClipboard(None) }.is_err() {
             return Err(HostServiceError::Busy);
         }
         Ok(Self)
@@ -61,7 +60,7 @@ impl Drop for ClipboardGuard {
     fn drop(&mut self) {
         // SAFETY: Only constructed after a matching OpenClipboard succeeded.
         unsafe {
-            CloseClipboard();
+            let _ = CloseClipboard();
         }
     }
 }
@@ -69,7 +68,7 @@ impl Drop for ClipboardGuard {
 fn register_format(name: &str) -> Result<u32, HostServiceError> {
     let wide = encode_utf16_nul(name);
     // SAFETY: `wide` is NUL-terminated UTF-16.
-    let id = unsafe { RegisterClipboardFormatW(wide.as_ptr()) };
+    let id = unsafe { RegisterClipboardFormatW(PCWSTR(wide.as_ptr())) };
     if id == 0 {
         Err(HostServiceError::Failed)
     } else {
@@ -80,21 +79,18 @@ fn register_format(name: &str) -> Result<u32, HostServiceError> {
 fn format_name(format_id: u32) -> Option<String> {
     let mut buf = [0u16; 256];
     // SAFETY: `buf` is valid for 256 UTF-16 code units.
-    let len = unsafe { GetClipboardFormatNameW(format_id, buf.as_mut_ptr(), buf.len() as i32) };
+    let len = unsafe { GetClipboardFormatNameW(format_id, &mut buf) };
     if len <= 0 {
         return None;
     }
     Some(String::from_utf16_lossy(&buf[..len as usize]))
 }
 
-unsafe fn read_hglobal_bytes(
-    handle: *mut c_void,
-    max_bytes: usize,
-) -> Result<Vec<u8>, TransferError> {
-    if handle.is_null() {
+unsafe fn read_hglobal_bytes(handle: HANDLE, max_bytes: usize) -> Result<Vec<u8>, TransferError> {
+    if handle.is_invalid() {
         return Err(TransferError::FormatNotAvailable);
     }
-    let hglobal = handle as HGLOBAL;
+    let hglobal = HGLOBAL(handle.0);
     let size = unsafe { GlobalSize(hglobal) };
     if size == 0 {
         return Ok(Vec::new());
@@ -108,21 +104,20 @@ unsafe fn read_hglobal_bytes(
     }
     let bytes = unsafe { std::slice::from_raw_parts(ptr as *const u8, size) }.to_vec();
     unsafe {
-        GlobalUnlock(hglobal);
+        let _ = GlobalUnlock(hglobal);
     }
     Ok(bytes)
 }
 
 unsafe fn write_hglobal_bytes(format_id: u32, bytes: &[u8]) -> Result<(), HostServiceError> {
     let alloc_size = bytes.len().max(1);
-    let hglobal = unsafe { GlobalAlloc(GMEM_MOVEABLE | GMEM_ZEROINIT, alloc_size) };
-    if hglobal.is_null() {
+    let Ok(hglobal) = (unsafe { GlobalAlloc(GMEM_MOVEABLE | GMEM_ZEROINIT, alloc_size) }) else {
         return Err(HostServiceError::Failed);
-    }
+    };
     let ptr = unsafe { GlobalLock(hglobal) };
     if ptr.is_null() {
         unsafe {
-            GlobalFree(hglobal);
+            let _ = GlobalFree(Some(hglobal));
         }
         return Err(HostServiceError::Failed);
     }
@@ -132,13 +127,13 @@ unsafe fn write_hglobal_bytes(format_id: u32, bytes: &[u8]) -> Result<(), HostSe
         }
     }
     unsafe {
-        GlobalUnlock(hglobal);
+        let _ = GlobalUnlock(hglobal);
     }
     // SAFETY: After SetClipboardData succeeds, the system owns `hglobal`.
-    let res = unsafe { SetClipboardData(format_id, hglobal as HANDLE) };
-    if res.is_null() {
+    let res = unsafe { SetClipboardData(format_id, Some(HANDLE(hglobal.0))) };
+    if res.is_err() {
         unsafe {
-            GlobalFree(hglobal);
+            let _ = GlobalFree(Some(hglobal));
         }
         return Err(HostServiceError::Failed);
     }
@@ -171,8 +166,10 @@ impl TransferProvider for WinClipboardLazyReader {
         }
         let _guard = ClipboardGuard::open()
             .map_err(|_| TransferError::ProviderFailed("clipboard busy".into()))?;
-        let handle = unsafe { GetClipboardData(self.format_id) };
-        if handle.is_null() {
+        let Ok(handle) = (unsafe { GetClipboardData(self.format_id) }) else {
+            return Err(TransferError::FormatNotAvailable);
+        };
+        if handle.is_invalid() {
             return Err(TransferError::FormatNotAvailable);
         }
         match self.kind {
@@ -199,17 +196,16 @@ impl TransferProvider for WinClipboardLazyReader {
                 Ok(html.into_bytes())
             }
             WinReadKind::Hdrop => {
-                let hdrop = handle as _;
-                let count = unsafe { DragQueryFileW(hdrop, u32::MAX, null_mut(), 0) };
+                let hdrop = HDROP(handle.0);
+                let count = unsafe { DragQueryFileW(hdrop, u32::MAX, None) };
                 let mut uris = Vec::with_capacity(count as usize);
                 for index in 0..count {
-                    let len = unsafe { DragQueryFileW(hdrop, index, null_mut(), 0) };
+                    let len = unsafe { DragQueryFileW(hdrop, index, None) };
                     if len == 0 {
                         continue;
                     }
                     let mut buf = vec![0u16; len as usize + 1];
-                    let written =
-                        unsafe { DragQueryFileW(hdrop, index, buf.as_mut_ptr(), buf.len() as u32) };
+                    let written = unsafe { DragQueryFileW(hdrop, index, Some(&mut buf)) };
                     if written > 0 {
                         let path = String::from_utf16_lossy(&buf[..written as usize]);
                         uris.push(path_to_file_uri(&PathBuf::from(path)));
@@ -258,7 +254,7 @@ pub(super) fn read_transfer() -> Result<Option<DataTransfer>, HostServiceError> 
         if fmt_id == 0 {
             break;
         }
-        if fmt_id == CF_UNICODETEXT as u32 {
+        if fmt_id == u32::from(CF_UNICODETEXT.0) {
             attach_lazy(
                 &mut transfer,
                 DataFormat::TextPlain,
@@ -267,7 +263,7 @@ pub(super) fn read_transfer() -> Result<Option<DataTransfer>, HostServiceError> 
                 WinReadKind::UnicodeText,
                 max_bytes,
             );
-        } else if fmt_id == CF_HDROP as u32 && !has_uri_list {
+        } else if fmt_id == u32::from(CF_HDROP.0) && !has_uri_list {
             has_uri_list = true;
             attach_lazy(
                 &mut transfer,
@@ -357,7 +353,7 @@ pub(super) fn read_transfer() -> Result<Option<DataTransfer>, HostServiceError> 
     // availability check covers all three.
     if png_format_id.is_none()
         && !has_direct_rgba8
-        && unsafe { IsClipboardFormatAvailable(CF_DIB as u32) } != 0
+        && unsafe { IsClipboardFormatAvailable(u32::from(CF_DIB.0)) }.is_ok()
     {
         for (format, kind) in [
             (DataFormat::ImagePng, WinReadKind::DibToPng),
@@ -367,7 +363,7 @@ pub(super) fn read_transfer() -> Result<Option<DataTransfer>, HostServiceError> 
                 &mut transfer,
                 format,
                 expected_seq,
-                CF_DIB as u32,
+                u32::from(CF_DIB.0),
                 kind,
                 max_bytes,
             );
@@ -553,7 +549,7 @@ pub(super) fn write_transfer(transfer: &DataTransfer) -> Result<(), HostServiceE
                 for unit in utf16 {
                     raw.extend_from_slice(&unit.to_le_bytes());
                 }
-                staged.push((CF_UNICODETEXT as u32, raw));
+                staged.push((u32::from(CF_UNICODETEXT.0), raw));
             }
             DataFormat::TextHtml => {
                 let html = std::str::from_utf8(&bytes).map_err(|_| HostServiceError::Failed)?;
@@ -606,7 +602,7 @@ pub(super) fn write_transfer(transfer: &DataTransfer) -> Result<(), HostServiceE
             let png = encode_png(&image).map_err(|_| HostServiceError::Failed)?;
             staged.push((register_format("PNG")?, png));
         }
-        staged.push((CF_DIB as u32, encode_dib(&image)));
+        staged.push((u32::from(CF_DIB.0), encode_dib(&image)));
     }
 
     if staged.is_empty() {
@@ -614,7 +610,7 @@ pub(super) fn write_transfer(transfer: &DataTransfer) -> Result<(), HostServiceE
     }
 
     let _guard = ClipboardGuard::open()?;
-    if unsafe { EmptyClipboard() } == 0 {
+    if unsafe { EmptyClipboard() }.is_err() {
         return Err(HostServiceError::Failed);
     }
     for (format_id, bytes) in &staged {

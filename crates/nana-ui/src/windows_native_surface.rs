@@ -1,4 +1,4 @@
-//! DirectComposition swapchain bound to a [`crate::WindowsNativeVisual`].
+//! DirectComposition swapchain bound to a [`WindowsNativeVisual`].
 //!
 //! Enables a background GPU producer running on the host's shared
 //! [`nana_gpu::GpuContext`] to present directly into a visual beneath NanaUI's
@@ -12,7 +12,8 @@ use std::time::{Duration, Instant};
 
 use nana_gpu::{__framework, DeviceGeneration, GpuContext, GpuTextureFormat};
 
-use crate::{SurfacePresentMode, WindowsNativeVisual};
+use crate::SurfacePresentMode;
+use nana_window::composition::WindowsNativeVisual;
 
 const RECONFIGURE_WAIT_BUDGET: Duration = Duration::from_millis(50);
 

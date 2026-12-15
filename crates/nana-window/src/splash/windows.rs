@@ -15,32 +15,31 @@ use std::ffi::c_void;
 use std::rc::{Rc, Weak};
 
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-use windows::Win32::Foundation::HWND;
+use windows::Win32::Foundation::{HINSTANCE, HWND, POINT, RECT};
 use windows::Win32::Graphics::Direct3D11::ID3D11Device;
 use windows::Win32::Graphics::DirectComposition::{
     DCOMPOSITION_BITMAP_INTERPOLATION_MODE_LINEAR,
     DCOMPOSITION_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR, DCOMPOSITION_BORDER_MODE_HARD,
-    DCompositionCreateDevice, IDCompositionAnimation, IDCompositionDevice,
-    IDCompositionEffectGroup, IDCompositionRotateTransform, IDCompositionScaleTransform,
-    IDCompositionSurface, IDCompositionTarget, IDCompositionTransform, IDCompositionVisual,
+    IDCompositionAnimation, IDCompositionDevice, IDCompositionEffectGroup,
+    IDCompositionRotateTransform, IDCompositionScaleTransform, IDCompositionSurface,
+    IDCompositionTarget, IDCompositionTransform, IDCompositionVisual,
 };
+use windows::Win32::Graphics::Dwm::DwmFlush;
 use windows::Win32::Graphics::Dxgi::IDXGIDevice;
-use windows::core::Interface;
-use windows_sys::Win32::Foundation::{POINT as SysPoint, RECT};
-use windows_sys::Win32::Graphics::Dwm::DwmFlush;
-use windows_sys::Win32::Graphics::Gdi::{
+use windows::Win32::Graphics::Gdi::{
     ClientToScreen, GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow,
 };
-use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows_sys::Win32::UI::HiDpi::GetDpiForWindow;
-use windows_sys::Win32::UI::WindowsAndMessaging::{
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::UI::HiDpi::GetDpiForWindow;
+use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DestroyWindow, GetClientRect, IsIconic, SW_HIDE, SW_SHOWNOACTIVATE,
     SWP_NOACTIVATE, SWP_NOSENDCHANGING, SWP_NOZORDER, SetWindowPos, ShowWindow, WS_EX_NOACTIVATE,
     WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_POPUP,
 };
+use windows::core::{Interface, PCWSTR};
 
 use super::{LogoInfo, SplashAnimation, SplashFailure, SplashWork, fit_logo};
-use crate::dcomp::{d3d_device, upload};
+use crate::dcomp::{create_target_root, d3d_device, detach_target, upload};
 use crate::material::FallbackColor;
 use crate::win32_hooks::{SplashHookTarget, Win32WindowHooks};
 
@@ -95,20 +94,15 @@ impl Tree {
     /// Places the background and logo for the window's current client size
     /// and DPI, then publishes it.
     fn layout(&self) -> windows::core::Result<()> {
-        let mut rect = RECT {
-            left: 0,
-            top: 0,
-            right: 0,
-            bottom: 0,
-        };
+        let mut rect = RECT::default();
         // SAFETY: `hwnd` is the live window this tree targets.
-        unsafe { GetClientRect(self.hwnd.0, &mut rect) };
+        let _ = unsafe { GetClientRect(self.hwnd, &mut rect) };
         let client = (
             f64::from((rect.right - rect.left).max(0)),
             f64::from((rect.bottom - rect.top).max(0)),
         );
         // SAFETY: as above.
-        let dpi = unsafe { GetDpiForWindow(self.hwnd.0) };
+        let dpi = unsafe { GetDpiForWindow(self.hwnd) };
         let scale = if dpi == 0 { 1.0 } else { f64::from(dpi) / 96.0 };
         let logo_box = (self.logo_box.0 * scale, self.logo_box.1 * scale);
         let (x, y, width, height) = fit_logo(client, logo_box, self.image);
@@ -177,27 +171,37 @@ impl Splash {
         let hwnd = create_overlay_window(owner, request.logo_size)?;
         let (tree, animated) = build_tree(hwnd, Some(owner), &d3d, request, &pixels, work)
             .map_err(|error| {
-                unsafe { DestroyWindow(hwnd.0) };
+                unsafe {
+                    let _ = DestroyWindow(hwnd);
+                }
                 native(error)
             })?;
         let tree = Rc::new(tree);
         if let Err(error) = tree.layout() {
             drop(tree);
-            unsafe { DestroyWindow(hwnd.0) };
+            unsafe {
+                let _ = DestroyWindow(hwnd);
+            }
             return Err(native(error));
         }
-        let splash_hooks = Win32WindowHooks::install_or_get(hwnd.0).map_err(|error| {
-            unsafe { DestroyWindow(hwnd.0) };
+        let splash_hooks = Win32WindowHooks::install_or_get(hwnd).map_err(|error| {
+            unsafe {
+                let _ = DestroyWindow(hwnd);
+            }
             SplashFailure::Native(error)
         })?;
-        let owner_hooks = Win32WindowHooks::install_or_get(owner.0).map_err(|error| {
-            unsafe { DestroyWindow(hwnd.0) };
+        let owner_hooks = Win32WindowHooks::install_or_get(owner).map_err(|error| {
+            unsafe {
+                let _ = DestroyWindow(hwnd);
+            }
             SplashFailure::Native(error)
         })?;
         let weak = Rc::downgrade(&tree) as Weak<dyn SplashHookTarget>;
         *splash_hooks.splash_self.borrow_mut() = Some(weak.clone());
         *owner_hooks.splash_owner.borrow_mut() = Some(weak);
-        unsafe { ShowWindow(hwnd.0, SW_SHOWNOACTIVATE) };
+        unsafe {
+            let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+        }
         work.commits += tree.commits.replace(0);
         Ok((
             Self {
@@ -245,15 +249,16 @@ impl Splash {
         }
         if handoff {
             // SAFETY: blocks until the next composition pass; no arguments.
-            unsafe { DwmFlush() };
+            let _ = unsafe { DwmFlush() };
         }
-        let cleared = unsafe { self.tree.target.SetRoot(None::<&IDCompositionVisual>) }
-            .and_then(|()| unsafe { self.tree.device.Commit() });
+        let cleared = detach_target(&self.tree.target, &self.tree.device);
         if cleared.is_ok() {
             work.commits += self.tree.commits.get() + 1;
         }
         if owner.is_some() {
-            unsafe { DestroyWindow(hwnd.0) };
+            unsafe {
+                let _ = DestroyWindow(hwnd);
+            }
         }
     }
 }
@@ -266,13 +271,11 @@ fn build_tree(
     pixels: &[u8],
     work: &mut SplashWork,
 ) -> windows::core::Result<(Tree, bool)> {
+    let dxgi: IDXGIDevice = d3d.cast()?;
+    let (device, target, root) = create_target_root(Some(&dxgi), hwnd)?;
     // SAFETY: COM calls on objects created here, on the window's thread.
     unsafe {
-        let dxgi: IDXGIDevice = d3d.cast()?;
-        let device: IDCompositionDevice = DCompositionCreateDevice(&dxgi)?;
         let context = d3d.GetImmediateContext()?;
-        let target = device.CreateTargetForHwnd(hwnd, true)?;
-        let root = device.CreateVisual()?;
         let mut surfaces = Vec::new();
 
         let background = match request.background {
@@ -396,37 +399,39 @@ fn sync_overlay_geometry(tree: &Tree) {
     // A minimized owner has no client area to centre on (its origin is
     // parked near -32000); the splash goes away with it and comes back on
     // restore.
-    if unsafe { IsIconic(owner.0) } != 0 {
-        unsafe { ShowWindow(tree.hwnd.0, SW_HIDE) };
+    if unsafe { IsIconic(owner).as_bool() } {
+        unsafe {
+            let _ = ShowWindow(tree.hwnd, SW_HIDE);
+        }
         return;
     }
     let (position, width, height) = splash_geometry(owner, tree.logo_box);
     // Position only: the splash keeps the z-order it was shown with rather
     // than floating above every other application.
     unsafe {
-        SetWindowPos(
-            tree.hwnd.0,
-            std::ptr::null_mut(),
+        let _ = SetWindowPos(
+            tree.hwnd,
+            None,
             position.x,
             position.y,
             width,
             height,
             SWP_NOACTIVATE | SWP_NOSENDCHANGING | SWP_NOZORDER,
         );
-        ShowWindow(tree.hwnd.0, SW_SHOWNOACTIVATE);
+        let _ = ShowWindow(tree.hwnd, SW_SHOWNOACTIVATE);
     }
 }
 
-fn owner_client_geometry(owner: HWND) -> (SysPoint, i32, i32) {
+fn owner_client_geometry(owner: HWND) -> (POINT, i32, i32) {
     let mut rect = RECT {
         left: 0,
         top: 0,
         right: 1,
         bottom: 1,
     };
-    unsafe { GetClientRect(owner.0, &mut rect) };
-    let mut position = SysPoint { x: 0, y: 0 };
-    unsafe { ClientToScreen(owner.0, &mut position) };
+    let _ = unsafe { GetClientRect(owner, &mut rect) };
+    let mut position = POINT { x: 0, y: 0 };
+    let _ = unsafe { ClientToScreen(owner, &mut position) };
     (
         position,
         (rect.right - rect.left).max(1),
@@ -434,39 +439,27 @@ fn owner_client_geometry(owner: HWND) -> (SysPoint, i32, i32) {
     )
 }
 
-fn splash_geometry(owner: HWND, logical_size: (f64, f64)) -> (SysPoint, i32, i32) {
+fn splash_geometry(owner: HWND, logical_size: (f64, f64)) -> (POINT, i32, i32) {
     let (owner_position, owner_width, owner_height) = owner_client_geometry(owner);
-    let dpi = unsafe { GetDpiForWindow(owner.0) }.max(1);
+    let dpi = unsafe { GetDpiForWindow(owner) }.max(1);
     let scale = f64::from(dpi) / 96.0;
     let (width, height) = splash_physical_size(logical_size, scale);
     let center_x = owner_position.x + owner_width / 2;
     let center_y = owner_position.y + owner_height / 2;
     let mut x = center_x - width / 2;
     let mut y = center_y - height / 2;
-    let monitor = unsafe { MonitorFromWindow(owner.0, MONITOR_DEFAULTTONEAREST) };
-    if !monitor.is_null() {
+    let monitor = unsafe { MonitorFromWindow(owner, MONITOR_DEFAULTTONEAREST) };
+    if !monitor.is_invalid() {
         let mut info = MONITORINFO {
             cbSize: std::mem::size_of::<MONITORINFO>() as u32,
-            rcMonitor: RECT {
-                left: 0,
-                top: 0,
-                right: 0,
-                bottom: 0,
-            },
-            rcWork: RECT {
-                left: 0,
-                top: 0,
-                right: 0,
-                bottom: 0,
-            },
-            dwFlags: 0,
+            ..Default::default()
         };
-        if unsafe { GetMonitorInfoW(monitor, &mut info) } != 0 {
+        if unsafe { GetMonitorInfoW(monitor, &mut info) }.as_bool() {
             x = x.clamp(info.rcWork.left, info.rcWork.right.saturating_sub(width));
             y = y.clamp(info.rcWork.top, info.rcWork.bottom.saturating_sub(height));
         }
     }
-    (SysPoint { x, y }, width, height)
+    (POINT { x, y }, width, height)
 }
 
 fn splash_physical_size(logical_size: (f64, f64), scale: f64) -> (i32, i32) {
@@ -479,31 +472,26 @@ fn splash_physical_size(logical_size: (f64, f64), scale: f64) -> (i32, i32) {
 fn create_overlay_window(owner: HWND, logical_size: (f64, f64)) -> Result<HWND, SplashFailure> {
     let (position, width, height) = splash_geometry(owner, logical_size);
     let class: [u16; 7] = [83, 84, 65, 84, 73, 67, 0];
-    let module = unsafe { GetModuleHandleW(std::ptr::null()) };
-    if module.is_null() {
-        return Err(SplashFailure::Native("GetModuleHandleW failed".into()));
-    }
-    let hwnd = unsafe {
+    let module: HINSTANCE = unsafe { GetModuleHandleW(None) }
+        .map_err(|error| SplashFailure::Native(format!("GetModuleHandleW failed: {error}")))?
+        .into();
+    unsafe {
         CreateWindowExW(
             WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_NOREDIRECTIONBITMAP,
-            class.as_ptr(),
-            std::ptr::null(),
+            PCWSTR(class.as_ptr()),
+            None,
             WS_POPUP,
             position.x,
             position.y,
             width,
             height,
-            std::ptr::null_mut(),
-            std::ptr::null_mut(),
-            module,
-            std::ptr::null_mut(),
+            None,
+            None,
+            Some(module),
+            None,
         )
-    };
-    if hwnd.is_null() {
-        Err(SplashFailure::Native("CreateWindowExW failed".into()))
-    } else {
-        Ok(HWND(hwnd))
     }
+    .map_err(|error| SplashFailure::Native(format!("CreateWindowExW failed: {error}")))
 }
 
 #[cfg(test)]

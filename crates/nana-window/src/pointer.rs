@@ -95,26 +95,21 @@ fn windows_pointer<W: HasWindowHandle + ?Sized>(
     scale_factor: f64,
     logical_size: (f32, f32),
 ) -> Option<(f32, f32)> {
-    use raw_window_handle::RawWindowHandle;
-    use windows_sys::Win32::Foundation::{HWND, POINT, RECT};
-    use windows_sys::Win32::Graphics::Gdi::ScreenToClient;
-    use windows_sys::Win32::UI::WindowsAndMessaging::{GetClientRect, GetCursorPos};
+    use windows::Win32::Foundation::{POINT, RECT};
+    use windows::Win32::Graphics::Gdi::ScreenToClient;
+    use windows::Win32::UI::WindowsAndMessaging::{GetClientRect, GetCursorPos};
 
-    let handle = window.window_handle().ok()?;
-    let RawWindowHandle::Win32(handle) = handle.as_raw() else {
-        return None;
-    };
-    let hwnd = handle.hwnd.get() as HWND;
+    let hwnd = crate::win32::hwnd(window)?;
     let mut mouse = POINT::default();
     let mut client = RECT::default();
     unsafe {
-        if GetCursorPos(&mut mouse) == 0 {
+        if GetCursorPos(&mut mouse).is_err() {
             return None;
         }
-        if ScreenToClient(hwnd, &mut mouse) == 0 {
+        if !ScreenToClient(hwnd, &mut mouse).as_bool() {
             return None;
         }
-        if GetClientRect(hwnd, &mut client) == 0 {
+        if GetClientRect(hwnd, &mut client).is_err() {
             return None;
         }
     }
