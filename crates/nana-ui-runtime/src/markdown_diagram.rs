@@ -122,7 +122,7 @@ impl TextMeasure for Adapter<'_, '_> {
 
     fn advances(&self, text: &str, font: FontSpec) -> Vec<f32> {
         if let Some(measure) = self.0.advances {
-            let advances = measure(text, font.size, font.weight, font.italic);
+            let advances = measure(text, font.size, font.weight, font.italic, None);
             use unicode_segmentation::UnicodeSegmentation as _;
             if advances.len() == text.graphemes(true).count() {
                 return advances;

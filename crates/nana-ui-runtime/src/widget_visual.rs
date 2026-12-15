@@ -877,6 +877,8 @@ pub struct WidgetText {
     pub color: Option<PaintColor>,
     pub font_size: f32,
     pub font_weight: Option<u16>,
+    /// `None` inherits the node's font family (unless `inherit == WidgetTextInherit::None`).
+    pub font_family: Option<Arc<str>>,
     pub horizontal_alignment: TextHorizontalAlignment,
     pub vertical_alignment: TextVerticalAlignment,
     pub ellipsis: bool,
@@ -902,6 +904,7 @@ impl Default for WidgetText {
             color: None,
             font_size: nana_ui_core::TypographyTokens::DEFAULT.section,
             font_weight: None,
+            font_family: None,
             horizontal_alignment: TextHorizontalAlignment::default(),
             vertical_alignment: TextVerticalAlignment::default(),
             ellipsis: false,

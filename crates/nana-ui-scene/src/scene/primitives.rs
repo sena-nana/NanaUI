@@ -1417,9 +1417,11 @@ impl UiScene {
                     color: text_color,
                     size: text.font_size,
                     weight: text.font_weight,
-                    family: (!unstyled)
-                        .then(|| node.style.font_family.as_deref().map(str::to_owned))
-                        .flatten(),
+                    family: text.font_family.as_deref().map(str::to_owned).or_else(|| {
+                        (!unstyled)
+                            .then(|| node.style.font_family.as_deref().map(str::to_owned))
+                            .flatten()
+                    }),
                     line_height: text
                         .line_height
                         .unwrap_or_else(|| (!unstyled).then_some(node.style.line_height).flatten()),

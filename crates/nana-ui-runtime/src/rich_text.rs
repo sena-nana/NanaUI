@@ -47,6 +47,13 @@ mod span_color;
 pub const GRAPHEME_ADVANCE: f32 = nana_ui_core::space::MD;
 pub const LINE_HEIGHT: f32 = nana_ui_core::TypographyTokens::DEFAULT.line;
 pub const BLOCK_GAP: f32 = 9.0;
+pub const INLINE_CODE_FONT_FAMILY: &str = "monospace";
+pub const INLINE_CODE_PADDING_X: f32 = 5.0;
+pub const INLINE_CODE_MARGIN_X: f32 = 1.5;
+
+pub(crate) fn inline_code_font_size(base_size: f32) -> f32 {
+    (((base_size * 0.885) * 2.0).round() * 0.5).max(10.5)
+}
 /// Inset of a fenced code block's text from its panel edge.
 pub const CODE_PANEL_PADDING_X: f32 = nana_ui_core::space::LG;
 pub const CODE_PANEL_PADDING_Y: f32 = nana_ui_core::space::MD;
@@ -336,7 +343,7 @@ impl WidgetVisual for NativeMarkdownVisual {
             &ctx.style_model.palette,
             ctx.style_model.metrics,
         )
-        .to_widget_paint(ctx.style)
+        .to_widget_paint_with_theme(ctx.style, Some(&ctx.style_model))
     }
 }
 
@@ -344,6 +351,14 @@ impl NativeMarkdownLayout {
     /// Lowers this resolved layout into node-local widget paint operations.
     #[must_use]
     pub fn to_widget_paint(&self, style: &ComputedStyle) -> WidgetPaintOutput {
+        self.to_widget_paint_with_theme(style, None)
+    }
+
+    fn to_widget_paint_with_theme(
+        &self,
+        style: &ComputedStyle,
+        style_model: Option<&nana_ui_core::StyleModelRef>,
+    ) -> WidgetPaintOutput {
         let mut out = WidgetPaintOutput::new();
         out.root_paint = crate::RootSurfacePaint::CssOnly;
 
@@ -440,22 +455,61 @@ impl NativeMarkdownLayout {
                 } => {
                     let run_paint = run_color.map_or(text_paint, nana_ui_core::PaintColor::from);
                     let color = run_color.unwrap_or(color);
-                    if *code {
-                        let mut tint = color;
-                        tint[3] *= 0.10;
+                    let (text_bounds, vertical_alignment, line_height, font_family) = if *code {
+                        let is_dark = style_model.map_or_else(
+                            || 0.2126 * color[0] + 0.7152 * color[1] + 0.0722 * color[2] >= 0.5,
+                            |model| {
+                                let bg = model.color(SemanticColorRole::Background).as_rgba_array();
+                                0.2126 * bg[0] + 0.7152 * bg[1] + 0.0722 * bg[2] < 0.5
+                            },
+                        );
+                        let mut fill = color;
+                        fill[3] *= if is_dark { 0.085 } else { 0.055 };
+                        let mut border = color;
+                        border[3] *= if is_dark { 0.16 } else { 0.13 };
+                        let radius = style_model
+                            .map_or(4.0, |model| {
+                                nana_ui_core::RadiusTier::Xs.resolve(model.metrics)
+                            })
+                            .clamp(3.0, 5.0);
+                        let inset_y = if bounds.height >= 20.0 { 1.0 } else { 0.5 };
+                        let pill_rect = LayoutBox {
+                            x: bounds.x - INLINE_CODE_PADDING_X,
+                            y: bounds.y + inset_y,
+                            width: bounds.width + INLINE_CODE_PADDING_X * 2.0,
+                            height: (bounds.height - inset_y * 2.0).max(*size + 2.0),
+                        };
                         out.push(
                             1024u64.saturating_add(base_slot),
                             WidgetPaintOp::Quad(WidgetQuad {
-                                rect: *bounds,
-                                fill: Some(tint.into()),
-                                corner_radius: [2.0; 4],
+                                rect: pill_rect,
+                                fill: Some(fill.into()),
+                                border: Some((border.into(), 1.0)),
+                                corner_radius: [radius; 4],
                                 ..WidgetQuad::default()
                             }),
                         );
-                    }
+                        (
+                            LayoutBox {
+                                x: bounds.x,
+                                y: pill_rect.y,
+                                width: bounds.width,
+                                height: pill_rect.height,
+                            },
+                            TextVerticalAlignment::Center,
+                            Some(None),
+                            Some(Arc::from(INLINE_CODE_FONT_FAMILY)),
+                        )
+                    } else {
+                        (*bounds, TextVerticalAlignment::Top, None, None)
+                    };
                     let width = 1.0_f32.max(bounds.height * 0.06);
                     if *underline {
-                        let y = bounds.y + bounds.height - width;
+                        let y = if *code {
+                            text_bounds.y + text_bounds.height - 2.0
+                        } else {
+                            bounds.y + bounds.height - width
+                        };
                         out.push(
                             1026u64.saturating_add(base_slot),
                             WidgetPaintOp::Stroke(WidgetStroke {
@@ -469,7 +523,11 @@ impl NativeMarkdownLayout {
                         );
                     }
                     if *line_through {
-                        let y = bounds.y + bounds.height * 0.5;
+                        let y = if *code {
+                            text_bounds.y + text_bounds.height * 0.5
+                        } else {
+                            bounds.y + bounds.height * 0.5
+                        };
                         out.push(
                             1027u64.saturating_add(base_slot),
                             WidgetPaintOp::Stroke(WidgetStroke {
@@ -485,13 +543,14 @@ impl NativeMarkdownLayout {
                     out.push(
                         slot,
                         WidgetPaintOp::Text(WidgetText {
-                            bounds: *bounds,
+                            bounds: text_bounds,
                             content: text.clone().into(),
                             color: Some(run_paint),
                             font_size: *size,
                             font_weight: Some(*weight),
+                            font_family,
                             horizontal_alignment: TextHorizontalAlignment::Start,
-                            vertical_alignment: TextVerticalAlignment::Top,
+                            vertical_alignment,
                             ellipsis: false,
                             wrap: false,
                             max_lines: None,
@@ -500,7 +559,7 @@ impl NativeMarkdownLayout {
                             line_through: Some(*line_through),
                             spans: crate::WidgetTextSpans::None,
                             preserve_lines: None,
-                            line_height: None,
+                            line_height,
                             tabular_nums: false,
                             ..Default::default()
                         }),
@@ -789,11 +848,14 @@ impl UiWorld {
         layout_markdown_with_options(
             blocks,
             bounds,
-            Some(&|text, size, weight, italic| {
+            Some(&|text, size, weight, italic, family| {
                 let mut measured = style.clone();
                 measured.font_size = size;
                 measured.font_weight = Some(weight);
                 measured.italic = italic;
+                if let Some(family) = family {
+                    measured.font_family = Some(Arc::from(family));
+                }
                 // A markdown run is one unwrapped horizontal line.
                 measured.writing_mode = nana_ui_core::WritingModeSpec::HorizontalTb;
                 crate::text_engine_shaper::grapheme_advances(engine, text, &measured)
@@ -2773,13 +2835,14 @@ impl DocumentRun {
 /// per line of a span rather than one per grapheme: kerning, ligatures and
 /// joining scripts only come out right when the run is shaped together, which
 /// is how the painter draws it.
-pub(crate) type MarkdownMeasure<'a> = dyn Fn(&str, f32, u16, bool) -> Vec<f32> + 'a;
+pub(crate) type MarkdownMeasure<'a> = dyn Fn(&str, f32, u16, bool, Option<&str>) -> Vec<f32> + 'a;
 
 struct LayoutCursor<'a> {
     measure: Option<&'a MarkdownMeasure<'a>>,
     font_size: Option<f32>,
     font_weight: u16,
     font_italic: bool,
+    font_family: Option<&'static str>,
     origin_x: f32,
     max_width: f32,
     line_height: f32,
@@ -2797,6 +2860,7 @@ impl<'a> LayoutCursor<'a> {
             font_size: None,
             font_weight: nana_ui_core::TypographyTokens::DEFAULT.regular,
             font_italic: false,
+            font_family: None,
             origin_x,
             max_width,
             line_height,
@@ -2818,20 +2882,29 @@ impl<'a> LayoutCursor<'a> {
         self
     }
 
+    fn measure_segment(&self, graphemes: &[&str]) -> Option<Vec<f32>> {
+        let (Some(measure), Some(size)) = (self.measure, self.font_size) else {
+            return None;
+        };
+        let advances = measure(
+            &graphemes.concat(),
+            size,
+            self.font_weight,
+            self.font_italic,
+            self.font_family,
+        );
+        (advances.len() == graphemes.len()).then_some(advances)
+    }
+
+    fn grapheme_advance(&self, grapheme: &str) -> f32 {
+        self.font_size.map_or(GRAPHEME_ADVANCE, |size| {
+            crate::markdown_drawing::text_advance(grapheme, size)
+        })
+    }
+
     /// Place a run of graphemes that contains no newline, measured together.
     fn place_segment(&mut self, graphemes: &[&str]) -> Vec<LayoutBox> {
-        let advances = match (self.measure, self.font_size) {
-            (Some(measure), Some(size)) => {
-                let advances = measure(
-                    &graphemes.concat(),
-                    size,
-                    self.font_weight,
-                    self.font_italic,
-                );
-                (advances.len() == graphemes.len()).then_some(advances)
-            }
-            _ => None,
-        };
+        let advances = self.measure_segment(graphemes);
         graphemes
             .iter()
             .enumerate()
@@ -3099,7 +3172,27 @@ pub(crate) fn markdown_content_width_with_strings(
             geometry
                 .graphemes
                 .iter()
-                .map(|grapheme| grapheme.bounds.x + grapheme.bounds.width - geometry.bounds.x)
+                .map(|grapheme| {
+                    let is_inline_code = match block {
+                        MarkdownBlock::Text { spans, .. } => {
+                            spans.get(grapheme.span_index).is_some_and(|span| span.code)
+                        }
+                        MarkdownBlock::Table(table) => table
+                            .header
+                            .iter()
+                            .chain(table.rows.iter().flatten())
+                            .flatten()
+                            .nth(grapheme.span_index)
+                            .is_some_and(|span| span.code),
+                        _ => false,
+                    };
+                    let right_pad = if is_inline_code {
+                        INLINE_CODE_PADDING_X
+                    } else {
+                        0.0
+                    };
+                    grapheme.bounds.x + grapheme.bounds.width + right_pad - geometry.bounds.x
+                })
                 .fold(title_width, f32::max)
         })
         .fold(0.0, f32::max)
@@ -3399,6 +3492,8 @@ fn push_spans(
 ) {
     let mut first = true;
     let base_weight = cursor.font_weight;
+    let base_size = cursor.font_size;
+    let base_family = cursor.font_family;
     for (span_index, span) in spans.iter().enumerate() {
         cursor.font_weight = if span.strong { 700 } else { base_weight };
         cursor.font_italic = span.emphasis;
@@ -3485,7 +3580,16 @@ fn push_spans(
             .as_deref()
             .or(span.link.as_deref())
             .map(Arc::<str>::from);
-        let bounds = cursor.place_text(&graphemes);
+        let bounds = if span.code {
+            cursor.font_size = base_size.map(inline_code_font_size);
+            cursor.font_family = Some(INLINE_CODE_FONT_FAMILY);
+            let placed = place_inline_code_graphemes(cursor, &graphemes);
+            cursor.font_size = base_size;
+            cursor.font_family = base_family;
+            placed
+        } else {
+            cursor.place_text(&graphemes)
+        };
         for (grapheme, bounds) in graphemes.into_iter().zip(bounds) {
             let separator = if first { first_separator } else { "" };
             first = false;
@@ -3500,6 +3604,81 @@ fn push_spans(
             );
         }
     }
+}
+
+fn place_inline_code_graphemes(
+    cursor: &mut LayoutCursor<'_>,
+    graphemes: &[&str],
+) -> Vec<LayoutBox> {
+    if graphemes.is_empty() {
+        return Vec::new();
+    }
+    let measure_body = |cursor: &LayoutCursor<'_>, body: &[&str]| -> Vec<f32> {
+        cursor.measure_segment(body).unwrap_or_else(|| {
+            body.iter()
+                .map(|grapheme| cursor.grapheme_advance(grapheme))
+                .collect()
+        })
+    };
+    let single_line_advances = if graphemes.iter().any(|grapheme| is_newline(grapheme)) {
+        None
+    } else {
+        let advances = measure_body(cursor, graphemes);
+        let pill_width = INLINE_CODE_PADDING_X * 2.0 + advances.iter().sum::<f32>();
+        if cursor.max_width.is_finite()
+            && cursor.x > cursor.line_start_x
+            && cursor.x + INLINE_CODE_MARGIN_X + pill_width > cursor.max_width
+            && pill_width <= cursor.max_width
+        {
+            cursor.x = cursor.line_start_x;
+            cursor.y += cursor.line_height;
+        }
+        Some(advances)
+    };
+
+    if cursor.x > cursor.line_start_x {
+        cursor.x += INLINE_CODE_MARGIN_X;
+    }
+    cursor.x += INLINE_CODE_PADDING_X;
+    let mut bounds = Vec::with_capacity(graphemes.len());
+    let mut cached_single = single_line_advances;
+    for segment in graphemes.split_inclusive(|grapheme| is_newline(grapheme)) {
+        let (body, newline) = match segment.split_last() {
+            Some((last, body)) if is_newline(last) => (body, Some(*last)),
+            _ => (segment, None),
+        };
+        let advances = cached_single
+            .take()
+            .unwrap_or_else(|| measure_body(cursor, body));
+        for advance in advances {
+            if cursor.max_width.is_finite()
+                && cursor.x > cursor.line_start_x + INLINE_CODE_PADDING_X
+                && cursor.x + advance + INLINE_CODE_PADDING_X > cursor.max_width
+            {
+                cursor.x = cursor.line_start_x + INLINE_CODE_PADDING_X;
+                cursor.y += cursor.line_height;
+            }
+            bounds.push(LayoutBox {
+                x: cursor.origin_x + cursor.x,
+                y: cursor.y,
+                width: advance,
+                height: cursor.line_height,
+            });
+            cursor.x += advance;
+        }
+        if newline.is_some() {
+            bounds.push(LayoutBox {
+                x: cursor.origin_x + cursor.x,
+                y: cursor.y,
+                width: 0.0,
+                height: cursor.line_height,
+            });
+            cursor.x = cursor.line_start_x + INLINE_CODE_PADDING_X;
+            cursor.y += cursor.line_height;
+        }
+    }
+    cursor.x += INLINE_CODE_PADDING_X + INLINE_CODE_MARGIN_X;
+    bounds
 }
 
 fn push_source(
@@ -3720,8 +3899,9 @@ mod tests {
     #[test]
     fn markdown_line_breaks_are_invariant_under_viewport_translation() {
         let markdown = NativeMarkdown::parse("NATIVE_PARITY_FORK_A_20260903");
-        let measure =
-            |value: &str, _: f32, _: u16, _: bool| vec![7.2; value.graphemes(true).count()];
+        let measure = |value: &str, _: f32, _: u16, _: bool, _: Option<&str>| {
+            vec![7.2; value.graphemes(true).count()]
+        };
         let natural =
             layout_markdown_measured(markdown.blocks(), bounds(1000.0, 100.0), Some(&measure), 1);
         let width = markdown_content_width(markdown.blocks(), &natural);

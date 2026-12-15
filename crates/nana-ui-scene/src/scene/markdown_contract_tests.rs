@@ -271,6 +271,57 @@ fn markdown_inline_decorations_share_scene_strokes_and_clear_on_update() {
     );
 }
 
+#[test]
+fn inline_code_emits_bordered_chip_and_monospace_text() {
+    let document = DocumentId::new(14).unwrap();
+    let mut runtime = crate::RuntimeDocument::new(document);
+    let markdown = runtime
+        .context_mut()
+        .create_component(document, NativeMarkdown::from_source("Call `foo()` now"))
+        .unwrap();
+    flush(&mut runtime);
+    let id = markdown.stable_id();
+    let primitives: Vec<_> = runtime
+        .scene()
+        .primitives()
+        .filter(|p| p.node == id)
+        .collect();
+    let chip_quad = primitives
+        .iter()
+        .find(|p| matches!(p.kind, ScenePrimitiveKind::Quad { .. }))
+        .expect("inline code chip quad");
+    let ScenePrimitiveKind::Quad {
+        background,
+        border_color,
+        border_width,
+        corner_radius,
+        ..
+    } = &chip_quad.kind
+    else {
+        unreachable!();
+    };
+    assert!(background.is_some());
+    assert!(border_color.is_some());
+    assert_eq!(*border_width, 1.0);
+    assert!(corner_radius.iter().all(|r| *r >= 3.0));
+
+    let code_text = primitives
+        .iter()
+        .find(|p| {
+            matches!(
+                &p.kind,
+                ScenePrimitiveKind::Text { content, .. } if content.as_ref() == "foo()"
+            )
+        })
+        .expect("inline code text primitive");
+    let ScenePrimitiveKind::Text { family, .. } = &code_text.kind else {
+        unreachable!();
+    };
+    assert_eq!(family.as_deref(), Some("monospace"));
+    assert!(chip_quad.bounds.x < code_text.bounds.x);
+    assert!(chip_quad.bounds.width > code_text.bounds.width);
+}
+
 struct SelectableRichTextLineShaper;
 
 impl nana_ui_runtime::TextShaper for SelectableRichTextLineShaper {

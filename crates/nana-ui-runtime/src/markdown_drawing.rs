@@ -508,11 +508,18 @@ pub(crate) fn document_with_geometry(
                     (g.bounds.width / drawing.width.max(1.0)).min(1.0),
                 )
             } else {
+                let is_inline_code =
+                    span.is_some_and(|s| s.code) && !matches!(block, MarkdownBlock::Code { .. });
+                let run_size = if is_inline_code {
+                    crate::rich_text::inline_code_font_size(size)
+                } else {
+                    size
+                };
                 output.text(
                     first.bounds.x,
                     first.bounds.y,
                     text,
-                    size,
+                    run_size,
                     if span.is_some_and(|s| s.strong) {
                         700
                     } else {
@@ -533,10 +540,12 @@ pub(crate) fn document_with_geometry(
                     *italic = span.is_some_and(|s| s.emphasis);
                     *line_through = span.is_some_and(|s| s.strikethrough);
                     *underline = span.is_some_and(|s| s.link.is_some());
-                    // Inline code washes its own run; a fence's lines sit on
+                    // Inline code paints its own chip; a fence's lines sit on
                     // the block panel instead.
-                    *code = span.is_some_and(|s| s.code)
-                        && !matches!(block, MarkdownBlock::Code { .. });
+                    *code = is_inline_code;
+                    if is_inline_code {
+                        bounds.height = first.bounds.height;
+                    }
                     bounds.width = g.graphemes[start..end]
                         .iter()
                         .map(|item| item.bounds.x + item.bounds.width)
@@ -681,6 +690,95 @@ mod tests {
         ] {
             assert!(drawing.commands.iter().any(|command| matches!(command, MarkdownDrawingCommand::Text { text, italic, line_through, code, underline, weight, .. } if text.as_ref() == needle && [*italic, *line_through, *code, *underline, *weight == 700][flag])));
         }
+    }
+
+    #[test]
+    fn inline_code_scales_pads_separates_and_wraps_atomically() {
+        let markdown = NativeMarkdown::from_source("前后`code`尾巴");
+        let drawing = markdown.drawing(LayoutBox {
+            x: 0.0,
+            y: 0.0,
+            width: 600.0,
+            height: 100.0,
+        });
+        let text_runs: Vec<_> = drawing
+            .commands
+            .iter()
+            .filter_map(|command| match command {
+                MarkdownDrawingCommand::Text {
+                    bounds,
+                    text,
+                    size,
+                    code,
+                    ..
+                } => Some((*bounds, text.to_string(), *size, *code)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(text_runs.len(), 3);
+        let (before, _, before_size, before_code) = &text_runs[0];
+        let (code_bounds, code_text, code_size, is_code) = &text_runs[1];
+        let (after, _, _, after_code) = &text_runs[2];
+        assert!(!before_code && *is_code && !after_code);
+        assert_eq!(code_text, "code");
+        assert_eq!(
+            *code_size,
+            crate::rich_text::inline_code_font_size(*before_size)
+        );
+        let left_gap = code_bounds.x - (before.x + before.width);
+        let right_gap = after.x - (code_bounds.x + code_bounds.width);
+        let min_gap =
+            crate::rich_text::INLINE_CODE_PADDING_X + crate::rich_text::INLINE_CODE_MARGIN_X;
+        assert!(
+            left_gap >= min_gap - 0.01,
+            "left gap {left_gap} < {min_gap}"
+        );
+        assert!(
+            right_gap >= min_gap - 0.01,
+            "right gap {right_gap} < {min_gap}"
+        );
+
+        let end_code = NativeMarkdown::from_source("abc `code`");
+        let end_bounds = LayoutBox {
+            x: 0.0,
+            y: 0.0,
+            width: 600.0,
+            height: 100.0,
+        };
+        let end_geometry = crate::rich_text::layout_markdown(end_code.blocks(), end_bounds);
+        let last_grapheme = end_geometry.blocks[0].graphemes.last().unwrap().bounds;
+        let measured_width =
+            crate::rich_text::markdown_content_width(end_code.blocks(), &end_geometry);
+        assert!(
+            measured_width
+                >= last_grapheme.x + last_grapheme.width + crate::rich_text::INLINE_CODE_PADDING_X
+                    - 0.01
+        );
+
+        let wrapped = NativeMarkdown::from_source("aaaaaaa `short`");
+        let wrapped_drawing = wrapped.drawing(LayoutBox {
+            x: 0.0,
+            y: 0.0,
+            width: 85.0,
+            height: 100.0,
+        });
+        let wrapped_runs: Vec<_> = wrapped_drawing
+            .commands
+            .iter()
+            .filter_map(|command| match command {
+                MarkdownDrawingCommand::Text {
+                    bounds, text, code, ..
+                } if *code => Some((*bounds, text.to_string())),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(wrapped_runs.len(), 1);
+        assert_eq!(wrapped_runs[0].1, "short");
+        assert!(wrapped_runs[0].0.y > 0.0, "short chip wraps atomically");
+        assert!(
+            wrapped_runs[0].0.x + wrapped_runs[0].0.width + crate::rich_text::INLINE_CODE_PADDING_X
+                <= 85.01
+        );
     }
 
     #[test]
@@ -834,7 +932,7 @@ mod tests {
             width: 400.0,
             height: 100.0,
         };
-        let measure = |value: &str, _: f32, _: u16, _: bool| {
+        let measure = |value: &str, _: f32, _: u16, _: bool, _: Option<&str>| {
             use unicode_segmentation::UnicodeSegmentation as _;
             value
                 .graphemes(true)
