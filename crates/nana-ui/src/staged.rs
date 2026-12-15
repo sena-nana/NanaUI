@@ -775,7 +775,7 @@ mod tests {
             crate::ResolvedWindowPresentation::closed(),
             crate::CompositionWork::default(),
             Arc::new(|_| {}),
-            std::sync::mpsc::sync_channel(1).0,
+            crate::scene_host::TaskPool::disconnected(),
             None,
             crate::startup::StartupHandle::detached(),
         )

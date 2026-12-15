@@ -7,7 +7,7 @@
 use nana_ui_core::sort::CompactSort as _;
 use std::fmt;
 use std::sync::Arc;
-use std::sync::mpsc::{SyncSender, TrySendError};
+use std::sync::mpsc::TrySendError;
 use std::time::Instant;
 
 use nana_ui_core::{CompiledTheme, SharedStore, builtin_theme_arc, memory_store};
@@ -45,7 +45,7 @@ pub struct RuntimeProgramContext<Message: Send + 'static> {
     presentation_work: crate::PresentationWork,
     shadow_work: nana_ui_platform::WindowShadowWork,
     dispatch: Arc<dyn Fn(Message) + Send + Sync>,
-    tasks: SyncSender<Task<Message>>,
+    tasks: crate::scene_host::TaskPool<Message>,
     system_appearance: Option<SystemAppearance>,
     reduced_motion: bool,
     high_contrast: bool,
@@ -104,7 +104,7 @@ impl<Message: Send + 'static> RuntimeProgramContext<Message> {
         presentation: crate::ResolvedWindowPresentation,
         composition_work: crate::CompositionWork,
         dispatch: Arc<dyn Fn(Message) + Send + Sync>,
-        tasks: SyncSender<Task<Message>>,
+        tasks: crate::scene_host::TaskPool<Message>,
         system_appearance: Option<SystemAppearance>,
         startup: crate::StartupHandle,
     ) -> Self {

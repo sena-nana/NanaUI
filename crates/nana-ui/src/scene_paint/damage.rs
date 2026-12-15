@@ -83,7 +83,7 @@ pub(super) fn world_to_physical_damage(
 pub(super) fn propagate_backdrop_damage(
     initial: PhysicalRect,
     traits: &BatchTraits,
-    backdrop_target: &BackdropPipelineTarget,
+    backdrop_target: Option<&BackdropPipelineTarget>,
     dest_physical: [u32; 2],
 ) -> Option<PhysicalRect> {
     let mut total = intersect_physical(initial, full_rect(dest_physical));
@@ -94,6 +94,7 @@ pub(super) fn propagate_backdrop_damage(
     if backdrop_indices.is_empty() {
         return Some(total);
     }
+    let backdrop_target = backdrop_target?;
     loop {
         let mut grew = false;
         for &bidx in backdrop_indices {
@@ -129,7 +130,7 @@ pub(super) fn propagate_backdrop_damage(
 pub(super) fn resolve_active_damage(
     rect: PhysicalRect,
     traits: &BatchTraits,
-    backdrop_target: &BackdropPipelineTarget,
+    backdrop_target: Option<&BackdropPipelineTarget>,
     dest_physical: [u32; 2],
     viewport_clear: bool,
 ) -> Option<PhysicalRect> {
@@ -181,7 +182,7 @@ pub(super) fn delta_since(
     viewport: ScenePaintViewport,
     dest_physical: [u32; 2],
     batch: BatchView<'_>,
-    backdrop_target: &BackdropPipelineTarget,
+    backdrop_target: Option<&BackdropPipelineTarget>,
     host_textures: Option<&HostTextureRegistry>,
 ) -> Option<PhysicalRect> {
     if !batch.traits.supports_partial_damage(viewport.clear) {

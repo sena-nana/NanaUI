@@ -3,6 +3,7 @@ use std::sync::{Arc, Weak};
 
 use bytemuck::{Pod, Zeroable};
 use nana_gpu::{__framework, LogicalBinding, LogicalBindingType, ResourceTable, ShaderStage};
+use nana_ui_core::sort::CompactSort as _;
 use nana_ui_scene::StrokeCap;
 
 use super::{
@@ -953,7 +954,7 @@ impl PathBuffers {
         if self.rewrite {
             keys.clear();
             keys.extend(self.slots.keys().copied());
-            keys.sort_unstable_by_key(|key| self.slots[key].first_vertex);
+            keys.compact_sort_by_key(|key| self.slots[key].first_vertex);
             self.rewrite = false;
         }
         if keys.is_empty() {

@@ -162,7 +162,7 @@ impl UiWorld {
                 })
             })
             .collect::<Vec<_>>();
-        requests.sort_unstable_by_key(|request| request.node);
+        requests.compact_sort_by_key(|request| request.node);
         requests
     }
 

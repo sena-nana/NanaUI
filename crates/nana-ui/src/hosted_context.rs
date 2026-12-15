@@ -1519,12 +1519,15 @@ async fn request_shared_device(
     adapter: &wgpu::Adapter,
     required_features: wgpu::Features,
 ) -> Result<(wgpu::Device, wgpu::Queue), wgpu::RequestDeviceError> {
+    let mut required_limits = wgpu::Limits::default();
+    required_limits.max_non_sampler_bindings =
+        65_536_u32.min(adapter.limits().max_non_sampler_bindings);
     adapter
         .request_device(&wgpu::DeviceDescriptor {
             label: Some("NanaUI hosted shared device"),
             required_features: shared_device_features(adapter.features(), required_features)
                 | nana_gpu::__framework::precompiled_stage_features(adapter),
-            required_limits: wgpu::Limits::default(),
+            required_limits,
             memory_hints: wgpu::MemoryHints::MemoryUsage,
             trace: wgpu::Trace::Off,
             experimental_features: wgpu::ExperimentalFeatures::disabled(),

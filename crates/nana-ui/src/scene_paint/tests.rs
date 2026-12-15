@@ -16065,7 +16065,8 @@ fn backdrop_scratch_and_dest_groups_right_size_and_reclaim_when_idle() {
         .default_target()
         .unwrap()
         .backdrop
-        .scratch_size()
+        .as_ref()
+        .and_then(|backdrop| backdrop.scratch_size())
         .expect("backdrop scratch allocated");
     assert!(
         scratch[0] <= 128 && scratch[1] <= 128,
@@ -16096,7 +16097,12 @@ fn backdrop_scratch_and_dest_groups_right_size_and_reclaim_when_idle() {
         paint_once(&mut painter, &plain);
     }
     assert_eq!(
-        painter.default_target().unwrap().backdrop.scratch_size(),
+        painter
+            .default_target()
+            .unwrap()
+            .backdrop
+            .as_ref()
+            .and_then(|backdrop| backdrop.scratch_size()),
         None,
         "idle backdrop scratch textures must drop to None after 120 frames"
     );

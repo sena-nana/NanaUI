@@ -1,26 +1,76 @@
 //! Program task workers behind `RuntimeProgramContext::run_task`.
 //!
-//! A fixed pool of threads drains one bounded queue. Each task runs under
-//! `catch_unwind`: a task that panics loses only its own message, and its
-//! worker goes back to the queue. Without that, every panic retired a worker
-//! for good; once the last one was gone the queue's receiver dropped and every
-//! later `run_task` failed with `HostStopped`.
+//! A fixed pool of threads drains one bounded queue, spawned lazily on the
+//! first submitted task so apps that never run async host tasks carry zero
+//! idle worker threads. Each task runs under `catch_unwind`: a task that
+//! panics loses only its own message, and its worker goes back to the queue.
+//! Without that, every panic retired a worker for good; once the last one was
+//! gone the queue's receiver dropped and every later `run_task` failed with
+//! `HostStopped`.
 
 use std::any::Any;
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::sync::mpsc::{Sender, SyncSender, sync_channel};
-use std::sync::{Arc, Mutex};
+use std::sync::mpsc::{Sender, SyncSender, TrySendError, sync_channel};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use nana_ui_runtime::Task;
 
 use super::schedule;
 use super::{TASK_QUEUE_CAPACITY, TASK_WORKERS};
 
+pub(crate) struct TaskPool<Message: Send + 'static>(Arc<TaskPoolInner<Message>>);
+
+struct TaskPoolInner<Message: Send + 'static> {
+    workers: usize,
+    deliver: Arc<dyn Fn(Message) -> bool + Send + Sync>,
+    sender: OnceLock<SyncSender<Task<Message>>>,
+}
+
+impl<Message: Send + 'static> Clone for TaskPool<Message> {
+    fn clone(&self) -> Self {
+        Self(Arc::clone(&self.0))
+    }
+}
+
+impl<Message: Send + 'static> TaskPool<Message> {
+    fn new(workers: usize, deliver: impl Fn(Message) -> bool + Send + Sync + 'static) -> Self {
+        Self(Arc::new(TaskPoolInner {
+            workers,
+            deliver: Arc::new(deliver),
+            sender: OnceLock::new(),
+        }))
+    }
+
+    pub(crate) fn try_send(&self, task: Task<Message>) -> Result<(), TrySendError<Task<Message>>> {
+        let sender = self
+            .0
+            .sender
+            .get_or_init(|| spawn_task_pool(self.0.workers, Arc::clone(&self.0.deliver)));
+        sender.try_send(task)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn disconnected() -> Self {
+        let sender = OnceLock::new();
+        let _ = sender.set(sync_channel(1).0);
+        Self(Arc::new(TaskPoolInner {
+            workers: 0,
+            deliver: Arc::new(|_| false),
+            sender,
+        }))
+    }
+
+    #[cfg(test)]
+    fn is_spawned(&self) -> bool {
+        self.0.sender.get().is_some()
+    }
+}
+
 pub(super) fn spawn_task_workers<Message: Send + 'static>(
     message_tx: Sender<Message>,
     wake: Arc<schedule::HostWorkWake>,
-) -> SyncSender<Task<Message>> {
-    spawn_task_pool(TASK_WORKERS, move |message| {
+) -> TaskPool<Message> {
+    TaskPool::new(TASK_WORKERS, move |message| {
         if message_tx.send(message).is_err() {
             return false;
         }
@@ -33,8 +83,8 @@ pub(super) fn spawn_task_workers<Message: Send + 'static>(
 /// `message_tx` until the host next drains it.
 pub(crate) fn spawn_detached_task_workers<Message: Send + 'static>(
     message_tx: Sender<Message>,
-) -> SyncSender<Task<Message>> {
-    spawn_task_pool(TASK_WORKERS, move |message| {
+) -> TaskPool<Message> {
+    TaskPool::new(TASK_WORKERS, move |message| {
         message_tx.send(message).is_ok()
     })
 }
@@ -45,13 +95,13 @@ pub(crate) fn spawn_detached_task_workers<Message: Send + 'static>(
 /// `host.task_panicked` and is never delivered.
 fn spawn_task_pool<Message: Send + 'static>(
     workers: usize,
-    deliver: impl Fn(Message) -> bool + Clone + Send + 'static,
+    deliver: Arc<dyn Fn(Message) -> bool + Send + Sync>,
 ) -> SyncSender<Task<Message>> {
     let (sender, receiver) = sync_channel::<Task<Message>>(TASK_QUEUE_CAPACITY);
     let receiver = Arc::new(Mutex::new(receiver));
     for _ in 0..workers {
         let receiver = Arc::clone(&receiver);
-        let deliver = deliver.clone();
+        let deliver = Arc::clone(&deliver);
         std::thread::spawn(move || {
             loop {
                 let task = {
@@ -97,22 +147,37 @@ fn panic_reason(payload: &(dyn Any + Send)) -> &str {
 
 #[cfg(test)]
 mod tests {
-    use super::spawn_task_pool;
+    use super::TaskPool;
     use nana_ui_runtime::Task;
     use std::sync::mpsc;
     use std::time::Duration;
 
     #[test]
+    fn lazy_pool_does_not_spawn_until_first_task() {
+        let (results, received) = mpsc::channel();
+        let tasks = TaskPool::new(2, move |value: u32| results.send(value).is_ok());
+        assert!(!tasks.is_spawned());
+        tasks.try_send(Task::ready(42)).expect("queue accepts task");
+        assert!(tasks.is_spawned());
+        assert_eq!(
+            received
+                .recv_timeout(Duration::from_secs(10))
+                .expect("worker delivers task"),
+            42
+        );
+    }
+
+    #[test]
     fn panicking_tasks_do_not_retire_workers() {
         let (results, received) = mpsc::channel();
-        let tasks = spawn_task_pool(2, move |value: u32| results.send(value).is_ok());
+        let tasks = TaskPool::new(2, move |value: u32| results.send(value).is_ok());
         for _ in 0..3 {
             tasks
-                .send(Task::new(async { panic!("task failed on purpose") }))
+                .try_send(Task::new(async { panic!("task failed on purpose") }))
                 .expect("queue accepts the panicking task");
         }
-        tasks.send(Task::ready(7)).expect("queue stays open");
-        tasks.send(Task::ready(8)).expect("queue stays open");
+        tasks.try_send(Task::ready(7)).expect("queue stays open");
+        tasks.try_send(Task::ready(8)).expect("queue stays open");
 
         let mut delivered = [
             received

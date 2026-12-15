@@ -473,7 +473,7 @@ pub struct InputEndpoint {
 impl InputEndpoint {
     pub fn new(max_events: usize, max_payload_bytes: usize) -> Self {
         Self {
-            queue: VecDeque::with_capacity(max_events),
+            queue: VecDeque::with_capacity(max_events.min(32)),
             max_events,
             max_payload_bytes,
             payload_bytes: 0,
@@ -519,6 +519,9 @@ impl InputEndpoint {
     pub fn pop(&mut self) -> Option<CanonicalInputEvent> {
         let event = self.queue.pop_front()?;
         self.payload_bytes -= event.payload.allocation_bytes();
+        if self.queue.is_empty() && self.queue.capacity() > 128 {
+            self.queue.shrink_to(32);
+        }
         Some(event)
     }
 }

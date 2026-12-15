@@ -5,6 +5,7 @@
 //! applies the solved frame, and decides when focus has really left a popup.
 
 use super::*;
+use nana_ui_core::sort::CompactSort as _;
 use nana_ui_platform::{
     PopupAnchor, PopupAnchorRect, PopupDismissReason, PopupLightDismiss, PopupPlacement,
 };
@@ -79,7 +80,7 @@ impl LightDismissTimers {
             .filter(|(_, deadline)| now >= **deadline)
             .map(|(id, _)| *id)
             .collect();
-        due.sort();
+        due.sort_unstable();
         for id in &due {
             self.0.remove(id);
         }
@@ -417,7 +418,7 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
                 .map(|(id, _)| *id)
                 .filter(|popup| self.in_popup_group(*popup, window))
                 .collect();
-        popups.sort_by(|a, b| b.cmp(a));
+        popups.compact_sort_by(|a, b| b.cmp(a));
         popups
     }
 

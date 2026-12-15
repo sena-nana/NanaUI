@@ -1,6 +1,7 @@
 //! Paragraph color span resolution, effect layering, decorations, and solid quads.
 
 use nana_text::TextLayout;
+use nana_ui_core::sort::CompactSort as _;
 use nana_ui_runtime::TextVerticalAlignment;
 use nana_ui_scene::{SceneGlyphPresentation, SceneRichPaint, SceneTextEffects, SceneTextSpan};
 use std::hash::{Hash, Hasher};
@@ -117,7 +118,7 @@ impl SpanColors {
         let mut ordered: Vec<&SceneTextSpan> = spans.iter().collect();
         // Overlap is resolved by start order below, so the order has to be the
         // one the rule assumes rather than the one the scene happened to write.
-        ordered.sort_by_key(|span| (span.start, span.end));
+        ordered.compact_sort_by_key(|span| (span.start, span.end));
         let mut kept: Vec<(Range<usize>, ResolvedSpanColor)> = Vec::new();
         for span in ordered {
             // A span the scene built against different bytes would recolor

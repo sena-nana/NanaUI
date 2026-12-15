@@ -222,6 +222,27 @@ fn continues(
 /// frame the target still holds was painted, when that is small enough to
 /// be worth repainting alone. `None` when the whole target has to be
 /// written. `batch` is the batch this frame paints, if there is one to ask.
+fn ensure_backdrop<'a>(
+    backdrop: &mut Option<BackdropPipeline>,
+    target: &'a mut Option<BackdropPipelineTarget>,
+    gpu: &nana_gpu::GpuContext,
+    device: &wgpu::Device,
+    format: wgpu::TextureFormat,
+) -> Result<&'a mut BackdropPipelineTarget, ScenePaintError> {
+    let pipeline = match backdrop.as_ref() {
+        Some(pipeline) => pipeline,
+        None => {
+            #[cfg(target_vendor = "apple")]
+            let _msl_scope = super::msl_precompiled::ArchiveScope::new();
+            #[cfg(not(target_vendor = "apple"))]
+            let _naga_scope = super::naga_ir::ArchiveScope::new();
+            let built = BackdropPipeline::try_new(device, format, gpu.policy())?;
+            backdrop.insert(built)
+        }
+    };
+    Ok(target.get_or_insert_with(|| pipeline.new_target(device)))
+}
+
 fn target_request(
     core: &PainterCore,
     target_res: &TargetResources,
@@ -249,7 +270,7 @@ fn target_request(
         frame.viewport,
         frame.dest_physical,
         batch?,
-        &target_res.backdrop,
+        target_res.backdrop.as_ref(),
         host_textures,
     )?;
     damage::fits_partial_damage_area(delta, frame.dest_physical).then_some(delta)
@@ -329,9 +350,16 @@ pub(super) fn try_blit_cached_dest(
     {
         dest.trim_idle_groups(dest_pipelines, &core.device, 0, 0, false, Some(gpu_work));
     }
-    if !BackdropPipeline::needs_backdrop(&target_res.backdrop) {
-        core.backdrop
-            .finish_frame(&mut target_res.backdrop, &core.device, Some(gpu_work));
+    if !target_res
+        .backdrop
+        .as_ref()
+        .is_some_and(BackdropPipeline::needs_backdrop)
+    {
+        if let (Some(pipeline), Some(target)) =
+            (core.backdrop.as_ref(), target_res.backdrop.as_mut())
+        {
+            pipeline.finish_frame(target, &core.device, Some(gpu_work));
+        }
     }
     dest.set_presentation_parameters(&core.queue, frame.presentation_parameters, Some(gpu_work));
     let encode_started = Instant::now();
@@ -428,7 +456,9 @@ pub(super) fn prepare_or_reuse_batch(
     target_res.meshes.begin_frame();
     icon::IconPipeline::begin_frame(&mut target_res.icons, dest_physical);
     core.text.begin_frame(&mut target_res.text, dest_physical);
-    BackdropPipeline::begin_frame(&mut target_res.backdrop);
+    if let Some(target) = target_res.backdrop.as_mut() {
+        BackdropPipeline::begin_frame(target);
+    }
     #[cfg(feature = "charts")]
     target_res.charts.begin_frame();
     target_res.quads.set_corner_exponent(corner_exponent);
@@ -756,8 +786,15 @@ pub(super) fn prepare_or_reuse_batch(
                         let world_bounds = transformed_aabb_projective(bounds, affine, persp);
                         let phys = physical_bounds(world_bounds, scale, scissor);
                         let radii = corner_radius.map(|r| r * scale);
-                        let bidx = BackdropPipeline::push(
+                        let backdrop_target = ensure_backdrop(
+                            &mut core.backdrop,
                             &mut target_res.backdrop,
+                            &core.gpu,
+                            &core.device,
+                            core.format,
+                        )?;
+                        let bidx = BackdropPipeline::push(
+                            backdrop_target,
                             target_res.quads.last_surface_paint_index(),
                             [
                                 phys.x as f32,
@@ -886,8 +923,15 @@ pub(super) fn prepare_or_reuse_batch(
                                 transformed_aabb_projective(item_bounds, affine, persp);
                             let phys = physical_bounds(world_bounds, scale, scissor);
                             let radii = corner_radius.map(|r| r * scale);
-                            let bidx = BackdropPipeline::push(
+                            let backdrop_target = ensure_backdrop(
+                                &mut core.backdrop,
                                 &mut target_res.backdrop,
+                                &core.gpu,
+                                &core.device,
+                                core.format,
+                            )?;
+                            let bidx = BackdropPipeline::push(
+                                backdrop_target,
                                 target_res.quads.last_surface_paint_index(),
                                 [
                                     phys.x as f32,
@@ -1505,14 +1549,16 @@ pub(super) fn prepare_or_reuse_batch(
         encoder,
         Some(gpu_work),
     );
-    BackdropPipeline::upload(
-        &mut target_res.backdrop,
-        &core.device,
-        &core.queue,
-        dest_physical,
-        corner_exponent,
-        Some(gpu_work),
-    );
+    if let Some(target) = target_res.backdrop.as_mut() {
+        BackdropPipeline::upload(
+            target,
+            &core.device,
+            &core.queue,
+            dest_physical,
+            corner_exponent,
+            Some(gpu_work),
+        );
+    }
     let upload_duration = upload_started.elapsed();
     group_extents_into(
         &scratch.commands,
@@ -1644,7 +1690,7 @@ fn retained_base(
             frame.viewport,
             frame.dest_physical,
             batch,
-            &target_res.backdrop,
+            target_res.backdrop.as_ref(),
             host_textures,
         )
     })
@@ -1784,7 +1830,7 @@ impl TargetDelta {
     fn new(
         frame: &FrameParams,
         traits: &BatchTraits,
-        backdrop: &BackdropPipelineTarget,
+        backdrop: Option<&BackdropPipelineTarget>,
         requested: PhysicalRect,
     ) -> Self {
         Self {
@@ -1954,7 +2000,10 @@ pub(super) fn plan_frame_execution(
     let target_extent = target.texture().size();
     let routing = choose_routing(RoutingFacts {
         keeps_prefix: base.prefix().is_some(),
-        reads_painted_pixels: BackdropPipeline::needs_backdrop(&target_res.backdrop)
+        reads_painted_pixels: target_res
+            .backdrop
+            .as_ref()
+            .is_some_and(BackdropPipeline::needs_backdrop)
             || traits.has_backdrop
             || traits.has_reading_blend,
         identity_blit: frame.options.alpha == AlphaEncoding::Linear
@@ -1985,8 +2034,8 @@ pub(super) fn plan_frame_execution(
         gpu_work,
     )?;
 
-    let target_delta =
-        requested.map(|requested| TargetDelta::new(frame, traits, &target_res.backdrop, requested));
+    let target_delta = requested
+        .map(|requested| TargetDelta::new(frame, traits, target_res.backdrop.as_ref(), requested));
     let (dest_damage, blit_damage) = match routing {
         SurfaceRouting::Direct => (target_delta.and_then(TargetDelta::confined), None),
         SurfaceRouting::Retained => retained_damage(frame, base, target_delta),
@@ -2095,8 +2144,8 @@ pub(super) fn encode_frame(
         host_texture_target: &target_res.host_textures,
         dest_pipelines,
         clear_rect_target: &target_res.clear_rect,
-        backdrop: &core.backdrop,
-        backdrop_target: &mut target_res.backdrop,
+        backdrop: core.backdrop.as_ref(),
+        backdrop_target: target_res.backdrop.as_mut(),
         gpu: &core.gpu,
         format: __framework::format_from_wgpu(core.format),
         presentation: core.presentation,
@@ -2205,8 +2254,9 @@ pub(super) fn commit_frame_cache(
     encode_duration: Duration,
     gpu_work: &GpuWorkSink,
 ) -> Option<SurfaceCursor> {
-    core.backdrop
-        .finish_frame(&mut target_res.backdrop, &core.device, Some(gpu_work));
+    if let (Some(pipeline), Some(target)) = (core.backdrop.as_ref(), target_res.backdrop.as_mut()) {
+        pipeline.finish_frame(target, &core.device, Some(gpu_work));
+    }
     if !prepared.reused {
         core.url_cache.trim();
         core.quads

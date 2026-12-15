@@ -290,7 +290,7 @@ impl ThemeScopeRegistry {
     /// Documents that own at least one registered `ThemeScope`.
     pub(crate) fn documents(&self) -> Vec<DocumentId> {
         let mut docs: Vec<DocumentId> = self.scopes.values().map(|entry| entry.document).collect();
-        docs.sort_by_key(|doc| doc.get());
+        docs.compact_sort_by_key(|doc| doc.get());
         docs.dedup();
         docs
     }

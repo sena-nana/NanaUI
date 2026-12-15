@@ -20,6 +20,7 @@ use nana_package::{
     ExpectedPack, KeyProvider, ManifestError, NoKeys, PackError, PackReader, ReadStats,
     SignatureState, TrustPolicy,
 };
+use nana_ui_core::sort::CompactSort as _;
 use nana_ui_core::{PackagedReadError, PackagedResourceSource};
 use nana_ui_platform::{ApplicationIdentity, ApplicationPaths, RuntimeLayout};
 
@@ -353,7 +354,7 @@ fn installed_path(
         (&layout.runtime_tools, paths.runtime_tools()),
     ];
     // macOS nests the manifest inside Resources: the longest prefix wins.
-    locations.sort_by_key(|(prefix, _)| std::cmp::Reverse(prefix.len()));
+    locations.compact_sort_by_key(|(prefix, _)| std::cmp::Reverse(prefix.len()));
     for (prefix, resolved) in locations {
         if let Some(rest) = relative.strip_prefix(prefix.as_str())
             && let Some(rest) = rest.strip_prefix('/')

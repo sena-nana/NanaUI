@@ -5,6 +5,8 @@
 //! inside the current dest (or opacity-group) pass; groups do not open a pass
 //! per HostTexture slot.
 
+#[cfg(any(test, not(target_vendor = "apple"), target_os = "windows"))]
+mod archive;
 mod backdrop;
 mod batch_traits;
 mod buffer_upload;
@@ -687,7 +689,8 @@ struct PainterCore {
     /// use is fetched, decoded, uploaded and retained once per painter.
     /// Shared by every target; target-local bindings follow `image_revision`.
     url_cache: UrlTextureCache,
-    backdrop: BackdropPipeline,
+    /// Built on the first active `backdrop-filter` this painter draws.
+    backdrop: Option<BackdropPipeline>,
     /// Built on the first chart this painter draws.
     #[cfg(feature = "charts")]
     charts: Option<chart::ChartPipeline>,
@@ -724,7 +727,7 @@ impl PainterCore {
             meshes: self.meshes.new_target(&self.device),
             icons: self.icons.new_target(&self.device),
             text: self.text.new_target(&self.device),
-            backdrop: self.backdrop.new_target(&self.device),
+            backdrop: None,
             #[cfg(feature = "charts")]
             charts: chart::ChartPipelineTarget::default(),
             host_textures: host_texture::GpuTextureTarget::default(),
@@ -845,7 +848,7 @@ struct TargetResources {
     meshes: mesh::MeshPipelineTarget,
     icons: icon::IconPipelineTarget,
     text: text::TextPipelineTarget,
-    backdrop: backdrop::BackdropPipelineTarget,
+    backdrop: Option<backdrop::BackdropPipelineTarget>,
     #[cfg(feature = "charts")]
     charts: chart::ChartPipelineTarget,
     host_textures: host_texture::GpuTextureTarget,
@@ -954,7 +957,7 @@ struct PipelineSet {
     icons: wgpu::RenderPipeline,
     text: TextProgram,
     host_textures: GpuTexturePipeline,
-    backdrop: BackdropPipeline,
+    backdrop: Option<BackdropPipeline>,
     #[cfg(feature = "charts")]
     charts: Option<chart::ChartPipeline>,
 }
@@ -1100,8 +1103,12 @@ impl SceneWgpuPainter {
         // and at most 1 shared decompression across all worker threads when cold.
         #[cfg(target_vendor = "apple")]
         let _msl_scope = msl_precompiled::ArchiveScope::new();
+        #[cfg(target_os = "windows")]
+        let _dxil_scope = precompiled::ArchiveScope::new();
+        #[cfg(not(target_vendor = "apple"))]
+        let _naga_scope = naga_ir::ArchiveScope::new();
         let precompiled = precompiled::runs_on(gpu, device);
-        let (quads, meshes, icons, text, host_textures, backdrop, dest_pipelines) =
+        let (quads, meshes, icons, text, host_textures, dest_pipelines) =
             std::thread::scope(|scope| {
                 let meshes = beside!(scope, "nana-paint-mesh", {
                     MeshPipeline::try_new_with_policy(device, format, Some(policy), precompiled)
@@ -1134,9 +1141,6 @@ impl SceneWgpuPainter {
                 let host_textures = beside!(scope, "nana-paint-host-texture", {
                     GpuTexturePipeline::try_new(device, queue, format, policy, gpu)
                 });
-                let backdrop = beside!(scope, "nana-paint-backdrop", {
-                    BackdropPipeline::try_new(device, format, policy)
-                });
                 let quads =
                     QuadPipeline::try_new_with_policy(device, format, Some(policy), precompiled);
                 (
@@ -1145,7 +1149,6 @@ impl SceneWgpuPainter {
                     icons.join(),
                     text.join(),
                     host_textures.join(),
-                    backdrop.join(),
                     dest.join(),
                 )
             });
@@ -1154,7 +1157,6 @@ impl SceneWgpuPainter {
         let icons = icons?;
         let text = text?;
         let host_textures = host_textures?;
-        let backdrop = backdrop?;
         let dest_pipelines = dest_pipelines?;
         let motion = MotionGpuResources::new_with_policy(
             device,
@@ -1183,7 +1185,7 @@ impl SceneWgpuPainter {
                     cache.rebind_device(gpu.generation());
                     cache
                 },
-                backdrop,
+                backdrop: None,
                 #[cfg(feature = "charts")]
                 charts: None,
                 dest_pipelines: Some(dest_pipelines),
@@ -1336,8 +1338,12 @@ impl SceneWgpuPainter {
         let atlas_layout = self.core.text.atlas_layout();
         #[cfg(target_vendor = "apple")]
         let _msl_scope = msl_precompiled::ArchiveScope::new();
+        #[cfg(target_os = "windows")]
+        let _dxil_scope = precompiled::ArchiveScope::new();
+        #[cfg(not(target_vendor = "apple"))]
+        let _naga_scope = naga_ir::ArchiveScope::new();
         let precompiled = precompiled::runs_on(gpu, device);
-        let (quads, meshes, icons, text, host_textures, backdrop) = std::thread::scope(|scope| {
+        let (quads, meshes, icons, text, host_textures) = std::thread::scope(|scope| {
             let meshes = beside!(scope, "nana-paint-mesh", {
                 MeshPipeline::try_new_with_policy(device, format, Some(policy), precompiled)
             });
@@ -1346,9 +1352,6 @@ impl SceneWgpuPainter {
             });
             let host_textures = beside!(scope, "nana-paint-host-texture", {
                 GpuTexturePipeline::try_new(device, queue, format, policy, gpu)
-            });
-            let backdrop = beside!(scope, "nana-paint-backdrop", {
-                BackdropPipeline::try_new(device, format, policy)
             });
             let quads =
                 QuadPipeline::try_new_with_policy(device, format, Some(policy), precompiled);
@@ -1362,7 +1365,6 @@ impl SceneWgpuPainter {
                 icons,
                 text.join(),
                 host_textures.join(),
-                backdrop.join(),
             )
         });
         Ok(PipelineSet {
@@ -1371,7 +1373,7 @@ impl SceneWgpuPainter {
             icons: icons?,
             text: text?,
             host_textures: host_textures?,
-            backdrop: backdrop?,
+            backdrop: None,
             #[cfg(feature = "charts")]
             charts: None,
         })
@@ -2637,8 +2639,8 @@ struct EncodeOrdered<'a> {
     host_texture_target: &'a host_texture::GpuTextureTarget,
     dest_pipelines: &'a dest::DestPipelines,
     clear_rect_target: &'a dest::ClearRectTarget,
-    backdrop: &'a BackdropPipeline,
-    backdrop_target: &'a mut backdrop::BackdropPipelineTarget,
+    backdrop: Option<&'a BackdropPipeline>,
+    backdrop_target: Option<&'a mut backdrop::BackdropPipelineTarget>,
     gpu: &'a GpuContext,
     format: GpuTextureFormat,
     presentation: ScenePresentationProfile,
@@ -2970,9 +2972,11 @@ fn encode_ordered(
                     index: backdrop_index,
                 } = &commands[index]
                 {
-                    let Some(request) =
-                        BackdropPipeline::request(pipelines.backdrop_target, *backdrop_index)
-                            .copied()
+                    let Some(request) = pipelines
+                        .backdrop
+                        .and(pipelines.backdrop_target.as_deref())
+                        .and_then(|target| BackdropPipeline::request(target, *backdrop_index))
+                        .copied()
                     else {
                         index += 1;
                         continue;
@@ -2999,21 +3003,25 @@ fn encode_ordered(
                         dest_passes,
                         partial_damage,
                     );
-                    pipelines.backdrop.encode(
-                        pipelines.backdrop_target,
-                        __framework::device(pipelines.gpu),
-                        encoder,
-                        backdrop_dest.color_view(),
-                        backdrop_dest.color_epoch(),
-                        dest_physical,
-                        backdrop_dest.color_view(),
-                        &request,
-                        pipelines.quad_target.paint_buffer(),
-                        pipelines.quad_target.paint_buffer_generation(),
-                        Some(pipelines.gpu_work),
-                        &mut dest_passes.backdrop,
-                        partial_damage.filter(|_| stack.is_empty()),
-                    );
+                    if let (Some(backdrop), Some(backdrop_target)) =
+                        (pipelines.backdrop, pipelines.backdrop_target.as_deref_mut())
+                    {
+                        backdrop.encode(
+                            backdrop_target,
+                            __framework::device(pipelines.gpu),
+                            encoder,
+                            backdrop_dest.color_view(),
+                            backdrop_dest.color_epoch(),
+                            dest_physical,
+                            backdrop_dest.color_view(),
+                            &request,
+                            pipelines.quad_target.paint_buffer(),
+                            pipelines.quad_target.paint_buffer_generation(),
+                            Some(pipelines.gpu_work),
+                            &mut dest_passes.backdrop,
+                            partial_damage.filter(|_| stack.is_empty()),
+                        );
+                    }
                     index += 1;
                     continue;
                 }

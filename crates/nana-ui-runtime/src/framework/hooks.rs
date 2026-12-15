@@ -15,6 +15,7 @@ use nana_ui_input::{
 use super::*;
 #[allow(unused_imports)]
 use crate::*;
+use nana_ui_core::sort::CompactSort as _;
 
 type Handled = Result<bool, FrameworkError>;
 /// [`TypeBehavior::key`]: the document, the node of this type on the focus
@@ -1087,7 +1088,7 @@ impl Capabilities {
 
     pub(crate) fn add_resize_handles(&mut self, ops: &'static ResizeHandleOps) {
         Self::push_unique(&mut self.resize_handles, ops, |a, b| std::ptr::eq(a, b));
-        self.resize_handles.sort_by_key(|ops| ops.rank);
+        self.resize_handles.compact_sort_by_key(|ops| ops.rank);
     }
 
     pub(crate) fn add_hover_move(

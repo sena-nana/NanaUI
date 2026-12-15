@@ -20,7 +20,7 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::mpsc::{Receiver, SyncSender, channel};
+use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant};
 
 use nana_ui_core::{CompiledTheme, FileDialogError, FileDialogResult, SharedStore, memory_store};
@@ -30,7 +30,7 @@ use nana_ui_platform::{
     WindowId, WindowRole,
 };
 use nana_ui_runtime::{
-    AccessibilityActionRequest, FrameworkError, HeadlessInput, LayoutViewport, Task, WorkCounters,
+    AccessibilityActionRequest, FrameworkError, HeadlessInput, LayoutViewport, WorkCounters,
 };
 use nana_ui_scene::{DocumentAccessError, RuntimeDocument};
 
@@ -160,7 +160,7 @@ pub struct HeadlessRuntime<P: RuntimeProgram> {
     dispatch: Arc<dyn Fn(P::Message) + Send + Sync>,
     messages: Receiver<P::Message>,
     pending_messages: VecDeque<P::Message>,
-    tasks: SyncSender<Task<P::Message>>,
+    tasks: crate::scene_host::TaskPool<P::Message>,
     startup: StartupHandle,
     store: SharedStore,
     clock: RuntimeAnimationClock,
@@ -1463,7 +1463,7 @@ fn context<M: Send + 'static>(
     window: &HeadlessWindow,
     gpu: &GpuContext,
     dispatch: &Arc<dyn Fn(M) + Send + Sync>,
-    tasks: &SyncSender<Task<M>>,
+    tasks: &crate::scene_host::TaskPool<M>,
     startup: &StartupHandle,
     store: &SharedStore,
     service: &WindowService,

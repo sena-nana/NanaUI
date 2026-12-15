@@ -36,7 +36,38 @@ pub(super) struct Stage {
     /// The pipeline constants it was specialized with, as the family's
     /// pipeline passes them.
     pub(super) constants: &'static [(&'static str, f64)],
-    pub(super) dxil: &'static [u8],
+    pub(super) offset: u32,
+    pub(super) len: u32,
+}
+
+#[cfg(any(test, target_os = "windows"))]
+static COMPRESSED_DXIL: &[u8] = include_bytes!("stages.dxil.zz");
+
+#[cfg(any(test, target_os = "windows"))]
+static ARCHIVE: super::archive::ZlibArchive =
+    super::archive::ZlibArchive::new(COMPRESSED_DXIL, generated::UNCOMPRESSED_LEN, "DXIL");
+
+#[cfg(any(test, target_os = "windows"))]
+pub(crate) struct ArchiveScope;
+
+#[cfg(any(test, target_os = "windows"))]
+impl ArchiveScope {
+    pub(crate) fn new() -> Self {
+        ARCHIVE.enter_scope();
+        Self
+    }
+}
+
+#[cfg(any(test, target_os = "windows"))]
+impl Drop for ArchiveScope {
+    fn drop(&mut self) {
+        ARCHIVE.exit_scope();
+    }
+}
+
+#[cfg(test)]
+pub(super) fn archive_resident_bytes() -> usize {
+    ARCHIVE.resident_bytes()
 }
 
 #[cfg(any(test, target_os = "windows"))]
@@ -51,11 +82,11 @@ pub(super) struct Family {
 
 #[cfg(any(test, target_os = "windows"))]
 impl Family {
-    /// Whether the stages were compiled from `wgsl` laid out as `layout`.
-    pub(super) fn fresh(&self, wgsl: &str, layout: u64) -> bool {
+    /// Whether the stages were compiled from `source_hash` laid out as `layout`.
+    pub(super) fn fresh(&self, source_hash: u64, layout: u64) -> bool {
         !self.stages.is_empty()
-            && self.stages.iter().all(|stage| !stage.dxil.is_empty())
-            && self.wgsl == fnv1a(wgsl.as_bytes())
+            && self.stages.iter().all(|stage| stage.len > 0)
+            && self.wgsl == source_hash
             && self.layout == layout
     }
 
@@ -95,7 +126,7 @@ pub(crate) const fn fnv1a(bytes: &[u8]) -> u64 {
 }
 
 /// [`fnv1a`] over `files` joined with `'\n'`, matching [`super::wgsl::joined`].
-#[cfg(any(test, not(any(feature = "runtime-wgsl", target_os = "windows"))))]
+#[cfg(any(test, not(feature = "runtime-wgsl")))]
 pub(crate) const fn fnv1a_joined(files: &[&str]) -> u64 {
     let mut hash = 0xcbf2_9ce4_8422_2325_u64;
     let mut index = 0;
@@ -110,7 +141,7 @@ pub(crate) const fn fnv1a_joined(files: &[&str]) -> u64 {
 }
 
 /// [`fnv1a`] over `parts` concatenated without separators.
-#[cfg(any(test, not(any(feature = "runtime-wgsl", target_os = "windows"))))]
+#[cfg(any(test, not(feature = "runtime-wgsl")))]
 pub(crate) const fn fnv1a_concat(parts: &[&str]) -> u64 {
     let mut hash = 0xcbf2_9ce4_8422_2325_u64;
     let mut index = 0;
@@ -161,10 +192,19 @@ pub(super) fn pipeline<const N: usize>(
     for (slot, (entry, constants)) in found.iter_mut().zip(stages) {
         *slot = Some(family.stage(entry, constants)?);
     }
+    let lease = ARCHIVE.lease().ok()?;
+    let raw = lease.as_slice();
+    let mut slices = [(&[][..]); N];
+    for (slot, stage) in slices.iter_mut().zip(found) {
+        let stage = stage.expect("every stage was found");
+        let start = stage.offset as usize;
+        let end = start.checked_add(stage.len as usize)?;
+        *slot = raw.get(start..end)?;
+    }
     let oom = device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
     let internal = device.push_error_scope(wgpu::ErrorFilter::Internal);
     let validation = device.push_error_scope(wgpu::ErrorFilter::Validation);
-    let module = |stage: &Stage| {
+    let module = |stage: &Stage, dxil: &[u8]| {
         // SAFETY: the DXIL is the framework's own, compiled from the program
         // `Family::fresh` matched, built into the binary and never replaced.
         unsafe {
@@ -175,13 +215,19 @@ pub(super) fn pipeline<const N: usize>(
                     workgroup_size: (0, 0, 0),
                     metal_sized_bindings: std::borrow::Cow::Borrowed(&[]),
                 }]),
-                dxil: Some(std::borrow::Cow::Borrowed(stage.dxil)),
+                dxil: Some(std::borrow::Cow::Borrowed(dxil)),
                 ..Default::default()
             })
         }
     };
-    let modules = found.map(|stage| module(stage.expect("every stage was found")));
+    let mut index = 0;
+    let modules = found.map(|stage| {
+        let dxil = slices[index];
+        index += 1;
+        module(stage.expect("every stage was found"), dxil)
+    });
     let pipeline = build(modules.each_ref());
+    drop(lease);
     #[cfg(test)]
     tests::LOADED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let refused = [

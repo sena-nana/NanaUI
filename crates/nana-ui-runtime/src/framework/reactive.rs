@@ -694,7 +694,7 @@ impl AppContext {
                 _ => None,
             }));
             if structural.len() > 1 {
-                structural.sort_by_key(|&(depth, _, _)| depth);
+                structural.compact_sort_by_key(|&(depth, _, _)| depth);
             }
             for &(_, effect, work) in &structural {
                 if rx::confirm(effect) {

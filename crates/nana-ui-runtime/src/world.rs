@@ -1737,7 +1737,7 @@ impl UiWorld {
                 ancestor = self.parent_id(parent);
             }
         }
-        unique.sort();
+        unique.sort_unstable();
         unique.dedup();
         let boxless = self.boxless_nodes(&unique);
         let mut requested = ids.to_vec();

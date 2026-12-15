@@ -9,27 +9,89 @@
 mod codec;
 mod generated;
 
-fn decompress(bytes: &[u8]) -> Option<Vec<u8>> {
-    let mut decoder = flate2::read::ZlibDecoder::new(bytes);
-    let mut raw = Vec::new();
-    std::io::Read::read_to_end(&mut decoder, &mut raw).ok()?;
-    Some(raw)
+static ARCHIVE_CORE: super::archive::ZlibArchive = super::archive::ZlibArchive::new(
+    include_bytes!("stages.naga.zz"),
+    generated::CORE_UNCOMPRESSED_LEN,
+    "naga IR",
+);
+
+#[cfg(any(test, feature = "charts"))]
+static ARCHIVE_CHARTS: super::archive::ZlibArchive = super::archive::ZlibArchive::new(
+    include_bytes!("stages_charts.naga.zz"),
+    generated::CHARTS_UNCOMPRESSED_LEN,
+    "naga IR charts",
+);
+
+#[cfg(feature = "hosted")]
+static ARCHIVE_HOSTED: super::archive::ZlibArchive = super::archive::ZlibArchive::new(
+    include_bytes!("stages_hosted.naga.zz"),
+    generated::HOSTED_UNCOMPRESSED_LEN,
+    "naga IR hosted",
+);
+
+#[cfg_attr(target_vendor = "apple", allow(dead_code))]
+pub(crate) struct ArchiveScope;
+
+#[cfg_attr(target_vendor = "apple", allow(dead_code))]
+impl ArchiveScope {
+    pub(crate) fn new() -> Self {
+        ARCHIVE_CORE.enter_scope();
+        #[cfg(any(test, feature = "charts"))]
+        ARCHIVE_CHARTS.enter_scope();
+        #[cfg(feature = "hosted")]
+        ARCHIVE_HOSTED.enter_scope();
+        Self
+    }
+}
+
+impl Drop for ArchiveScope {
+    fn drop(&mut self) {
+        #[cfg(feature = "hosted")]
+        ARCHIVE_HOSTED.exit_scope();
+        #[cfg(any(test, feature = "charts"))]
+        ARCHIVE_CHARTS.exit_scope();
+        ARCHIVE_CORE.exit_scope();
+    }
+}
+
+fn archive_for(id: u8) -> Option<&'static super::archive::ZlibArchive> {
+    match id {
+        0 => Some(&ARCHIVE_CORE),
+        #[cfg(any(test, feature = "charts"))]
+        1 => Some(&ARCHIVE_CHARTS),
+        #[cfg(feature = "hosted")]
+        2 => Some(&ARCHIVE_HOSTED),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+fn read_stage_bytes(entry: &generated::NagaStage) -> Option<Vec<u8>> {
+    let archive = archive_for(entry.archive)?;
+    let lease = archive.lease().ok()?;
+    let start = entry.offset as usize;
+    let end = start.checked_add(entry.len as usize)?;
+    lease.as_slice().get(start..end).map(|s| s.to_vec())
 }
 
 #[cfg_attr(target_vendor = "apple", allow(dead_code))]
 pub(super) fn has_stage(source_hash: u64, entry: &str) -> bool {
     generated::STAGES
         .iter()
-        .any(|&(hash, name, _)| hash == source_hash && name == entry)
+        .any(|s| s.source_hash == source_hash && s.entry == entry)
 }
 
 #[cfg_attr(target_vendor = "apple", allow(dead_code))]
 pub(super) fn stage(source_hash: u64, entry: &str) -> Option<wgpu::naga::Module> {
-    let (_, _, bytes) = generated::STAGES
+    let stage = generated::STAGES
         .iter()
-        .find(|&&(hash, name, _)| hash == source_hash && name == entry)?;
-    let raw = decompress(bytes)?;
-    codec::deserialize(&raw).ok()
+        .find(|s| s.source_hash == source_hash && s.entry == entry)?;
+    let archive = archive_for(stage.archive)?;
+    let lease = archive.lease().ok()?;
+    let start = stage.offset as usize;
+    let end = start.checked_add(stage.len as usize)?;
+    let slice = lease.as_slice().get(start..end)?;
+    codec::deserialize(slice).ok()
 }
 
 #[cfg(test)]
@@ -493,9 +555,9 @@ pub(in crate::scene_paint) mod tests {
                     .unwrap_or_else(|| panic!("cut `{}` entry `{}`", program.slug, point.name));
                 let expected_bytes =
                     codec::serialize(&expected).expect("serialize expected naga IR");
-                let (_, _, bytes) = generated::STAGES
+                let entry_meta = generated::STAGES
                     .iter()
-                    .find(|&&(entry_hash, name, _)| entry_hash == hash && name == point.name)
+                    .find(|s| s.source_hash == hash && s.entry == point.name)
                     .unwrap_or_else(|| {
                         panic!(
                             "missing precompiled naga IR for `{}` (hash {hash:#018x}) entry `{}`; \
@@ -503,9 +565,9 @@ pub(in crate::scene_paint) mod tests {
                             program.slug, point.name
                         )
                     });
-                let raw = decompress(bytes).unwrap_or_else(|| {
+                let raw = read_stage_bytes(entry_meta).unwrap_or_else(|| {
                     panic!(
-                        "failed to decompress naga IR for `{}`::{}",
+                        "failed to read naga IR for `{}`::{}",
                         program.slug, point.name
                     )
                 });
@@ -545,15 +607,23 @@ pub(in crate::scene_paint) mod tests {
     fn corrupt_or_missing_precompiled_naga_stage_returns_none_without_panicking() {
         assert!(!has_stage(0xdead_beef_cafe_babe, "missing_entry"));
         assert!(stage(0xdead_beef_cafe_babe, "missing_entry").is_none());
-        assert!(decompress(&[]).is_none());
-        assert!(decompress(b"not-zlib").is_none());
         assert!(codec::deserialize::<wgpu::naga::Module>(b"").is_err());
         assert!(codec::deserialize::<wgpu::naga::Module>(b"BAD1\x00").is_err());
         assert!(codec::deserialize::<wgpu::naga::Module>(b"NAGA1").is_err());
+        {
+            let _scope = ArchiveScope::new();
+            let lease = ARCHIVE_CORE.lease().expect("decompress core naga archive");
+            assert_eq!(lease.as_slice().len(), generated::CORE_UNCOMPRESSED_LEN);
+            assert_eq!(
+                ARCHIVE_CORE.resident_bytes(),
+                generated::CORE_UNCOMPRESSED_LEN
+            );
+        }
+        assert_eq!(ARCHIVE_CORE.resident_bytes(), 0);
     }
 
     #[test]
-    #[ignore = "regenerates checked-in .naga IR assets after WGSL shader edits"]
+    #[ignore = "regenerates checked-in .naga.zz IR assets after WGSL shader edits"]
     fn regenerate_precompiled_naga_ir() {
         // A runtime check, not `const { assert!(..) }`: the ignored test
         // still compiles under `--features gpu`, which CI tests.
@@ -563,37 +633,77 @@ pub(in crate::scene_paint) mod tests {
             );
         }
         let out_dir = dir();
-        let mut expected_files = BTreeSet::new();
-        let mut generated = String::from(
-            "// Generated by `cargo test -j 8 -p nana-ui --lib --features full -- --ignored regenerate_precompiled_naga_ir --test-threads=1`.\n\n\
-             pub(super) static STAGES: &[(u64, &str, &[u8])] = &[\n",
-        );
+        let mut buffers: [Vec<u8>; 3] = [Vec::new(), Vec::new(), Vec::new()];
+        let mut rows: Vec<(Option<&'static str>, u64, String, u8, u32, u32)> = Vec::new();
 
         for program in builtin_programs() {
             let hash = super::super::precompiled::fnv1a(program.source.as_bytes());
             let module = compile_and_validate(program.slug, &program.source);
+            let archive_id: u8 = match program.cfg_gate {
+                Some(g) if g.contains("charts") => 1,
+                Some(g) if g.contains("hosted") => 2,
+                _ => 0,
+            };
             for point in &module.entry_points {
                 let cut_module =
                     super::super::wgsl::cut(&module, &point.name).expect("entry point exists");
                 let raw = codec::serialize(&cut_module).expect("serialize naga IR");
-                let bytes = compress(&raw);
-                let file_name = format!("{}__{}.naga", program.slug, point.name);
-                std::fs::write(out_dir.join(&file_name), &bytes).expect("write .naga file");
-                expected_files.insert(file_name.clone());
-                if let Some(gate) = program.cfg_gate {
-                    generated.push_str(&format!("    #[cfg({gate})]\n"));
-                }
-                // rustfmt's multi-line tuple layout: every row is wider than
-                // its tuple width, so `cargo fmt --check` keeps this output.
-                generated.push_str(&format!(
-                    "    (\n        \
-                         {hash:#018x},\n        \
-                         {:?},\n        \
-                         include_bytes!({file_name:?}),\n    \
-                     ),\n",
-                    point.name
+                let offset =
+                    u32::try_from(buffers[archive_id as usize].len()).expect("naga archive offset");
+                let len = u32::try_from(raw.len()).expect("naga stage len");
+                buffers[archive_id as usize].extend_from_slice(&raw);
+                rows.push((
+                    program.cfg_gate,
+                    hash,
+                    point.name.clone(),
+                    archive_id,
+                    offset,
+                    len,
                 ));
             }
+        }
+
+        for (archive_id, file_name) in [
+            (0usize, "stages.naga.zz"),
+            (1usize, "stages_charts.naga.zz"),
+            (2usize, "stages_hosted.naga.zz"),
+        ] {
+            let compressed = compress(&buffers[archive_id]);
+            std::fs::write(out_dir.join(file_name), &compressed).expect("write .naga.zz archive");
+        }
+
+        let mut generated = format!(
+            "// Generated by `cargo test -j 8 -p nana-ui --lib --features full -- --ignored regenerate_precompiled_naga_ir --test-threads=1`.\n\n\
+             pub(super) struct NagaStage {{\n    \
+                 pub source_hash: u64,\n    \
+                 pub entry: &'static str,\n    \
+                 pub archive: u8,\n    \
+                 pub offset: u32,\n    \
+                 pub len: u32,\n\
+             }}\n\n\
+             pub(super) const CORE_UNCOMPRESSED_LEN: usize = {};\n\
+             #[cfg(any(test, feature = \"charts\"))]\n\
+             pub(super) const CHARTS_UNCOMPRESSED_LEN: usize = {};\n\
+             #[cfg(feature = \"hosted\")]\n\
+             pub(super) const HOSTED_UNCOMPRESSED_LEN: usize = {};\n\n\
+             pub(super) static STAGES: &[NagaStage] = &[\n",
+            buffers[0].len(),
+            buffers[1].len(),
+            buffers[2].len(),
+        );
+        for (gate, hash, entry, archive_id, offset, len) in rows {
+            if let Some(gate) = gate {
+                generated.push_str(&format!("    #[cfg({gate})]\n"));
+            }
+            generated.push_str(&format!(
+                "    NagaStage {{\n        \
+                     source_hash: {hash:#018x},\n        \
+                     entry: {entry:?},\n        \
+                     archive: {archive_id},\n        \
+                     offset: {offset},\n        \
+                     len: {len},\n    \
+                 }},\n",
+            ));
         }
         generated.push_str("];\n");
         std::fs::write(out_dir.join("generated.rs"), generated).expect("write generated.rs");
@@ -602,7 +712,7 @@ pub(in crate::scene_paint) mod tests {
             let entry = entry.expect("dir entry");
             let name = entry.file_name();
             let name = name.to_string_lossy();
-            if name.ends_with(".naga") && !expected_files.contains(name.as_ref()) {
+            if name.ends_with(".naga") {
                 std::fs::remove_file(entry.path()).expect("remove stale .naga file");
             }
         }

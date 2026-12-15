@@ -137,24 +137,24 @@ pub(super) const TRIANGLE_SOLID: &str = stripped!(include_str!("shader/triangle_
 pub(super) const VERTEX: &str = stripped!(include_str!("shader/vertex.wgsl"));
 
 /// `files` in a row with a line break between each.
-#[cfg(any(test, feature = "runtime-wgsl", target_os = "windows"))]
+#[cfg(any(test, feature = "runtime-wgsl"))]
 pub(super) fn joined(files: &[&str]) -> String {
     files.join("\n")
 }
 
-#[cfg(not(any(test, feature = "runtime-wgsl", target_os = "windows")))]
+#[cfg(not(any(test, feature = "runtime-wgsl")))]
 pub(crate) use super::precompiled::{fnv1a, fnv1a_concat, fnv1a_joined};
 
-/// Built-in WGSL program: retains source when tests, `runtime-wgsl`, or
-/// Windows DXIL validation need it; hashes the source at compile time
-/// otherwise so raw built-in WGSL strings do not enter the binary.
-#[cfg(any(test, feature = "runtime-wgsl", target_os = "windows"))]
+/// Built-in WGSL program: retains source when tests or `runtime-wgsl` need it;
+/// hashes the source at compile time otherwise so raw built-in WGSL strings do
+/// not enter the binary.
+#[cfg(any(test, feature = "runtime-wgsl"))]
 macro_rules! program {
     ($label:expr, $source:expr) => {
         $crate::scene_paint::wgsl::Program::new($label, $source)
     };
 }
-#[cfg(not(any(test, feature = "runtime-wgsl", target_os = "windows")))]
+#[cfg(not(any(test, feature = "runtime-wgsl")))]
 macro_rules! program {
     ($label:expr, $source:expr) => {{
         #[allow(long_running_const_eval)]
@@ -164,13 +164,13 @@ macro_rules! program {
 }
 
 /// Built-in WGSL program assembled by joining `files` with `'\n'`.
-#[cfg(any(test, feature = "runtime-wgsl", target_os = "windows"))]
+#[cfg(any(test, feature = "runtime-wgsl"))]
 macro_rules! program_joined {
     ($label:expr, [$($file:expr),+ $(,)?]) => {
         $crate::scene_paint::wgsl::Program::joined($label, &[$($file),+])
     };
 }
-#[cfg(not(any(test, feature = "runtime-wgsl", target_os = "windows")))]
+#[cfg(not(any(test, feature = "runtime-wgsl")))]
 macro_rules! program_joined {
     ($label:expr, [$($file:expr),+ $(,)?]) => {{
         #[allow(long_running_const_eval)]
@@ -180,13 +180,13 @@ macro_rules! program_joined {
 }
 
 /// Built-in WGSL program assembled by concatenating `parts` directly.
-#[cfg(any(test, feature = "runtime-wgsl", target_os = "windows"))]
+#[cfg(any(test, feature = "runtime-wgsl"))]
 macro_rules! program_concat {
     ($label:expr, [$($part:expr),+ $(,)?]) => {
         $crate::scene_paint::wgsl::Program::new($label, [$($part),+].concat())
     };
 }
-#[cfg(not(any(test, feature = "runtime-wgsl", target_os = "windows")))]
+#[cfg(not(any(test, feature = "runtime-wgsl")))]
 macro_rules! program_concat {
     ($label:expr, [$($part:expr),+ $(,)?]) => {{
         #[allow(long_running_const_eval)]
@@ -225,7 +225,7 @@ pub(crate) struct Program {
     label: &'static str,
     /// An application's or skin's WGSL is in it: every runtime check stays.
     material: bool,
-    #[cfg(any(test, feature = "runtime-wgsl", target_os = "windows"))]
+    #[cfg(any(test, feature = "runtime-wgsl"))]
     source: std::borrow::Cow<'static, str>,
     source_hash: u64,
     #[cfg(any(test, feature = "runtime-wgsl"))]
@@ -268,7 +268,7 @@ impl Stage {
 }
 
 impl Program {
-    #[cfg(any(test, feature = "runtime-wgsl", target_os = "windows"))]
+    #[cfg(any(test, feature = "runtime-wgsl"))]
     pub(crate) fn new(
         label: &'static str,
         source: impl Into<std::borrow::Cow<'static, str>>,
@@ -291,14 +291,16 @@ impl Program {
         }
     }
 
-    #[cfg(not(any(test, feature = "runtime-wgsl", target_os = "windows")))]
+    #[cfg(not(any(test, feature = "runtime-wgsl")))]
     pub(crate) fn from_hash(label: &'static str, source_hash: u64) -> Self {
         Self {
             label,
             material: false,
             source_hash,
-            #[cfg(any(test, feature = "runtime-wgsl", not(target_vendor = "apple")))]
+            #[cfg(not(target_vendor = "apple"))]
             stages: std::cell::RefCell::new(Vec::new()),
+            #[cfg(target_os = "windows")]
+            precompiled: std::cell::Cell::new(None),
         }
     }
 
@@ -327,7 +329,7 @@ impl Program {
         runs: bool,
         layout: impl FnOnce() -> u64,
     ) -> Self {
-        if runs && family.fresh(&self.source, layout()) {
+        if runs && family.fresh(self.source_hash, layout()) {
             self.precompiled.set(Some(family));
         }
         self
@@ -741,7 +743,7 @@ impl Program {
     }
 
     /// The program [`joined`] from `files`.
-    #[cfg(any(test, feature = "runtime-wgsl", target_os = "windows"))]
+    #[cfg(any(test, feature = "runtime-wgsl"))]
     pub(crate) fn joined(label: &'static str, files: &[&str]) -> Self {
         Self::new(label, joined(files))
     }

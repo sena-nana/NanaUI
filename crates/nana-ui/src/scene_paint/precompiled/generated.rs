@@ -2,6 +2,8 @@
 // --ignored regenerate_precompiled_dxil`; do not edit.
 use super::{Family, Stage};
 
+pub(super) const UNCOMPRESSED_LEN: usize = 490372;
+
 /// The wgpu, and the DXC, the stages were compiled with: the checks read them.
 #[allow(dead_code)]
 pub(super) const WGPU: &str = "30.0.1-nana.1";
@@ -15,12 +17,14 @@ pub(in crate::scene_paint) const QUAD: Family = Family {
         Stage {
             entry: "solid_fs_main",
             constants: &[],
-            dxil: include_bytes!("quad.solid_fs_main.dxil"),
+            offset: 0,
+            len: 46784,
         },
         Stage {
             entry: "solid_vs_main",
             constants: &[],
-            dxil: include_bytes!("quad.solid_vs_main.dxil"),
+            offset: 46784,
+            len: 32036,
         },
     ],
 };
@@ -32,27 +36,32 @@ pub(in crate::scene_paint) const MESH: Family = Family {
         Stage {
             entry: "path_fs_main",
             constants: &[],
-            dxil: include_bytes!("mesh.path_fs_main.dxil"),
+            offset: 78820,
+            len: 28304,
         },
         Stage {
             entry: "path_keep_fs_main",
             constants: &[],
-            dxil: include_bytes!("mesh.path_keep_fs_main.dxil"),
+            offset: 107124,
+            len: 23364,
         },
         Stage {
             entry: "path_vs_main",
             constants: &[],
-            dxil: include_bytes!("mesh.path_vs_main.dxil"),
+            offset: 130488,
+            len: 25568,
         },
         Stage {
             entry: "solid_fs_main",
             constants: &[],
-            dxil: include_bytes!("mesh.solid_fs_main.dxil"),
+            offset: 156056,
+            len: 20708,
         },
         Stage {
             entry: "solid_vs_main",
             constants: &[],
-            dxil: include_bytes!("mesh.solid_vs_main.dxil"),
+            offset: 176764,
+            len: 25952,
         },
     ],
 };
@@ -64,12 +73,14 @@ pub(in crate::scene_paint) const TEXT: Family = Family {
         Stage {
             entry: "fs_main",
             constants: &[],
-            dxil: include_bytes!("text.fs_main.dxil"),
+            offset: 202716,
+            len: 24744,
         },
         Stage {
             entry: "vs_main",
             constants: &[],
-            dxil: include_bytes!("text.vs_main.dxil"),
+            offset: 227460,
+            len: 32080,
         },
     ],
 };
@@ -81,12 +92,14 @@ pub(in crate::scene_paint) const TEXT_DUAL_SOURCE: Family = Family {
         Stage {
             entry: "fs_main",
             constants: &[],
-            dxil: include_bytes!("text_dual_source.fs_main.dxil"),
+            offset: 259540,
+            len: 24980,
         },
         Stage {
             entry: "vs_main",
             constants: &[],
-            dxil: include_bytes!("text.vs_main.dxil"),
+            offset: 227460,
+            len: 32080,
         },
     ],
 };
@@ -98,12 +111,14 @@ pub(in crate::scene_paint) const GROUP: Family = Family {
         Stage {
             entry: "fs_main",
             constants: &[],
-            dxil: include_bytes!("group.fs_main.dxil"),
+            offset: 284520,
+            len: 44772,
         },
         Stage {
             entry: "vs_main",
             constants: &[],
-            dxil: include_bytes!("group.vs_main.dxil"),
+            offset: 329292,
+            len: 3936,
         },
     ],
 };
@@ -115,12 +130,14 @@ pub(in crate::scene_paint) const GROUP_BLEND: Family = Family {
         Stage {
             entry: "fs_blend",
             constants: &[],
-            dxil: include_bytes!("group_blend.fs_blend.dxil"),
+            offset: 333228,
+            len: 49204,
         },
         Stage {
             entry: "vs_main",
             constants: &[],
-            dxil: include_bytes!("group.vs_main.dxil"),
+            offset: 329292,
+            len: 3936,
         },
     ],
 };
@@ -132,12 +149,14 @@ pub(in crate::scene_paint) const ICON: Family = Family {
         Stage {
             entry: "fs_main",
             constants: &[],
-            dxil: include_bytes!("icon.fs_main.dxil"),
+            offset: 382432,
+            len: 19404,
         },
         Stage {
             entry: "vs_main",
             constants: &[],
-            dxil: include_bytes!("icon.vs_main.dxil"),
+            offset: 401836,
+            len: 25028,
         },
     ],
 };
@@ -149,27 +168,32 @@ pub(in crate::scene_paint) const HOST_TEXTURE: Family = Family {
         Stage {
             entry: "fragment_main",
             constants: &[],
-            dxil: include_bytes!("host_texture.fragment_main.dxil"),
+            offset: 426864,
+            len: 31248,
         },
         Stage {
             entry: "fragment_simple_blend",
             constants: &[],
-            dxil: include_bytes!("host_texture.fragment_simple_blend.dxil"),
+            offset: 458112,
+            len: 5444,
         },
         Stage {
             entry: "fragment_simple_replace",
             constants: &[],
-            dxil: include_bytes!("host_texture.fragment_simple_replace.dxil"),
+            offset: 463556,
+            len: 5520,
         },
         Stage {
             entry: "vertex_main",
             constants: &[],
-            dxil: include_bytes!("host_texture.vertex_main.dxil"),
+            offset: 469076,
+            len: 16132,
         },
         Stage {
             entry: "vertex_main_simple",
             constants: &[],
-            dxil: include_bytes!("host_texture.vertex_main_simple.dxil"),
+            offset: 485208,
+            len: 5164,
         },
     ],
 };

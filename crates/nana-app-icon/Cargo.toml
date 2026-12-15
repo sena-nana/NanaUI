@@ -24,6 +24,6 @@ path = "src/lib.rs"
 
 [dependencies]
 nana-ui-platform = { workspace = true, optional = true, default-features = false }
-image = { workspace = true }
+png.workspace = true
 flate2 = "1.1"
 embed-resource = { version = "3.0", optional = true }

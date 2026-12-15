@@ -6,6 +6,7 @@ use crate::{
     retarget_track,
 };
 use nana_ui_core::motion::MotionTargetId;
+use nana_ui_core::sort::CompactSort as _;
 use std::collections::HashSet;
 
 impl UiWorld {
@@ -167,7 +168,7 @@ impl UiWorld {
             .filter(|animation| animation.spec.target == node)
             .map(|animation| animation.spec.clone())
             .collect::<Vec<_>>();
-        tracks.sort_unstable_by_key(|spec| spec.id);
+        tracks.compact_sort_by_key(|spec| spec.id);
         tracks
     }
 

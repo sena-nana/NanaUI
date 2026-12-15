@@ -2306,8 +2306,8 @@ version = "0.1.0-alpha.1"
 dependencies = [
  "embed-resource",
  "flate2",
- "image",
  "nana-ui-platform",
+ "png",
 ]
 
 [[package]]
@@ -2527,6 +2527,7 @@ dependencies = [
  "nana-ui-scene",
  "nana-wgpu",
  "nana-window",
+ "png",
  "pollster",
  "raw-window-handle",
  "serde",

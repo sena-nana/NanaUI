@@ -22,7 +22,7 @@ mod runner;
 mod schedule;
 mod startup;
 mod tasks;
-pub(crate) use tasks::spawn_detached_task_workers;
+pub(crate) use tasks::{TaskPool, spawn_detached_task_workers};
 mod web_surface;
 mod window_factory;
 mod windows;
@@ -40,7 +40,7 @@ use tasks::spawn_task_workers;
 use window_factory::*;
 
 use std::collections::{HashMap, HashSet};
-use std::sync::mpsc::{self, Receiver, Sender, SyncSender};
+use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -55,9 +55,7 @@ use nana_ui_platform::{
     clear_registered_application_icon, persist_live_window_geometry, register_application_icon,
     restore_window_geometry, window_resize_edge,
 };
-use nana_ui_runtime::{
-    AccessibilityUpdate, Entity, FrameworkError, LayoutViewport, StableNodeId, Task,
-};
+use nana_ui_runtime::{AccessibilityUpdate, Entity, FrameworkError, LayoutViewport, StableNodeId};
 #[cfg(target_os = "macos")]
 use nana_window::set_application_icon_png;
 use nana_window::{
@@ -236,7 +234,7 @@ struct WindowManager<Program: RuntimeProgram> {
     messages: Receiver<Program::Message>,
     file_dialogs: dialogs::FileDialogs,
     color_samplers: color_sampler::ColorSamplers,
-    tasks: SyncSender<Task<Program::Message>>,
+    tasks: TaskPool<Program::Message>,
     animation_clock: RuntimeAnimationClock,
     frame_schedules: HashMap<WindowId, crate::runtime_host::FrameSchedule>,
     window_outputs: HashMap<WindowId, crate::output::window_output::WindowOutputState>,

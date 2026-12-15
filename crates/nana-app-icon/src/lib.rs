@@ -23,10 +23,11 @@ pub use embed::{embed_windows, embed_windows_from};
 
 #[cfg(feature = "runtime")]
 mod runtime_api {
-    use image::imageops::FilterType;
     use nana_ui_platform::{WindowIcon, resolve_window_icon};
 
-    use crate::mark::{RUNTIME_SIZE, runtime_mark};
+    use crate::mark::{
+        RUNTIME_SIZE, blit_rgba_into, decode_png_rgba, resize_lanczos3_rgba, runtime_mark,
+    };
 
     /// macOS Dock 按系统格子展示图标：全幅品牌图默认收进格子（内容占画布
     /// 828/1024，居中于透明底）。已声明 `exact_pixels` 的素材原样返回。
@@ -39,38 +40,33 @@ mod runtime_api {
         let scale = content as f64 / side as f64;
         let scaled_w = ((icon.width as f64 * scale).round() as u32).max(1);
         let scaled_h = ((icon.height as f64 * scale).round() as u32).max(1);
-        let source = image::RgbaImage::from_raw(icon.width, icon.height, icon.rgba.clone())
-            .expect("window icon pixel count is validated");
-        let resized = image::imageops::resize(&source, scaled_w, scaled_h, FilterType::Lanczos3);
-        let mut canvas = image::RgbaImage::new(side, side);
-        image::imageops::overlay(
+        let resized = resize_lanczos3_rgba(&icon.rgba, icon.width, icon.height, scaled_w, scaled_h);
+        let mut canvas = vec![0u8; (side * side * 4) as usize];
+        blit_rgba_into(
             &mut canvas,
+            side,
+            side,
             &resized,
-            ((side - scaled_w) / 2) as i64,
-            ((side - scaled_h) / 2) as i64,
+            scaled_w,
+            scaled_h,
+            (side - scaled_w) / 2,
+            (side - scaled_h) / 2,
         );
-        let mut padded = WindowIcon::from_rgba(canvas.into_raw(), side, side)
-            .expect("padded canvas is a valid icon");
+        let mut padded =
+            WindowIcon::from_rgba(canvas, side, side).expect("padded canvas is a valid icon");
         padded.set_exact_pixels(true);
         padded
     }
 
     pub fn window_icon_from_png(bytes: &[u8]) -> Result<WindowIcon, String> {
-        let image = image::load_from_memory(bytes)
-            .map_err(|error| error.to_string())?
-            .to_rgba8();
-        let (width, height) = (image.width(), image.height());
-        WindowIcon::from_rgba(image.into_raw(), width, height).map_err(|error| error.to_string())
+        let (width, height, rgba) = decode_png_rgba(bytes)?;
+        WindowIcon::from_rgba(rgba, width, height).map_err(|error| error.to_string())
     }
 
     pub fn default_window_icon() -> WindowIcon {
-        static ICON: std::sync::OnceLock<WindowIcon> = std::sync::OnceLock::new();
-        ICON.get_or_init(|| {
-            WindowIcon::from_rgba(runtime_mark(), RUNTIME_SIZE, RUNTIME_SIZE)
-                .expect("default mark is valid RGBA")
-                .exact_pixels(true)
-        })
-        .clone()
+        WindowIcon::from_rgba(runtime_mark(), RUNTIME_SIZE, RUNTIME_SIZE)
+            .expect("default mark is valid RGBA")
+            .exact_pixels(true)
     }
 
     pub fn resolved_application_icon(per_window: Option<&WindowIcon>) -> WindowIcon {

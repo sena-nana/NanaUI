@@ -446,7 +446,7 @@ pub(super) fn program_context<Message: Send + 'static>(
     graphics: &crate::HostedGpuShared,
     id: WindowId,
     geometry: WindowGeometry,
-    tasks: SyncSender<Task<Message>>,
+    tasks: TaskPool<Message>,
     presentation: ResolvedWindowPresentation,
     composition_work: CompositionWork,
     appearance: Option<nana_ui_platform::SystemAppearance>,
