@@ -438,6 +438,12 @@ impl crate::ComponentView for AnchoredActionMenu {
         true
     }
 
+    /// Items attach and detach under the open menu (`each`/`when` or slot
+    /// updates), so the scroll container slot reprojects when they change.
+    fn wants_child_reproject() -> bool {
+        true
+    }
+
     fn recipe_dependency_mask() -> nana_ui_core::ThemeDependencyMask {
         nana_ui_core::ThemeDependencyMask::RECIPE_MENU
     }

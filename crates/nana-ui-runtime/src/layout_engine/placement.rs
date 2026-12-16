@@ -841,6 +841,7 @@ fn replay_child_list_edit(
         cross_independent: plan.cross_independent && !reads_cross,
         main_dependent: plan.main_dependent,
         overlay: plan.overlay.clone(),
+        scrollbar_reserve_budget: plan.scrollbar_reserve_budget,
     }))
 }
 
@@ -2015,26 +2016,15 @@ fn place_node_body<'a>(
         }
     }
 
-    let ChildrenLayout {
-        descend,
-        positioned,
-        plan_entries,
-        gap,
-        plan_sequential,
-        cross_independent,
-        main_dependent,
-        direction,
-        main_reversed,
-        cross_reversed,
-        recorded_grid,
-        #[cfg(feature = "benchmark")]
-        mut child_phase,
-    } = lay_out_children(
+    let reserve_budget = nodes.world.vertical_scrollbar_reserve(id, style);
+    let effective_reserve = (reserve_budget - padding.right).max(0.0);
+    let mut layout_content = content;
+    let mut children = lay_out_children(
         id,
         style_arc.arc(),
         child_ids,
         content_origin,
-        content,
+        layout_content,
         writing,
         fonts,
         child_font_px,
@@ -2046,6 +2036,46 @@ fn place_node_body<'a>(
         output,
         scope,
     )?;
+    if effective_reserve > 0.0 && children.content_bottom > size.height {
+        let reserved_width = (content.width - effective_reserve).max(0.0);
+        if (reserved_width - layout_content.width).abs() > 0.01 {
+            nodes.scratch.give_descend(children.descend);
+            layout_content.width = reserved_width;
+            children = lay_out_children(
+                id,
+                style_arc.arc(),
+                child_ids,
+                content_origin,
+                layout_content,
+                writing,
+                fonts,
+                child_font_px,
+                viewport,
+                false,
+                inherited,
+                nodes,
+                intrinsic,
+                output,
+                scope,
+            )?;
+        }
+    }
+    let ChildrenLayout {
+        descend,
+        positioned,
+        plan_entries,
+        gap,
+        content_bottom: _,
+        plan_sequential,
+        cross_independent,
+        main_dependent,
+        direction,
+        main_reversed,
+        cross_reversed,
+        recorded_grid,
+        #[cfg(feature = "benchmark")]
+        mut child_phase,
+    } = children;
     place_descendants(
         descend,
         viewport,
@@ -2077,19 +2107,20 @@ fn place_node_body<'a>(
                 viewport,
                 style: style_arc.to_arc(),
                 children: Arc::clone(child_ids),
-                content,
+                content: layout_content,
                 child_font_px,
-                child_available: content,
+                child_available: layout_content,
                 main_direction: direction,
                 writing,
                 main_reversed,
                 cross_reversed,
                 entries,
-                placed_main: main_extent(content, direction),
+                placed_main: main_extent(layout_content, direction),
                 grid: recorded_grid,
                 cross_independent,
                 main_dependent,
                 overlay: Vec::new(),
+                scrollbar_reserve_budget: (reserve_budget > 0.0).then_some(reserve_budget),
             },
         );
     }
@@ -2121,7 +2152,7 @@ fn place_node_body<'a>(
         if let Some(entry) = place_positioned_child(
             child,
             content_origin,
-            content,
+            layout_content,
             viewport,
             child_font_px,
             writing,
@@ -2307,6 +2338,11 @@ fn place_edited_child_list(
     let Some(plan) = scope.retained.container_plans.get(&id) else {
         return Ok(None);
     };
+    if plan.scrollbar_reserve_budget.is_some()
+        || nodes.world.vertical_scrollbar_reserve(id, style_arc) > 0.0
+    {
+        return Ok(None);
+    }
     if !(plan.sequential
         && !Arc::ptr_eq(&plan.children, child_ids)
         && plan.can_reuse_flow(
@@ -2411,7 +2447,16 @@ fn place_from_plan(
     let far_edge_moved = plan.sequential
         && plan.main_reversed
         && main_extent(content, plan.main_direction).to_bits() != plan.placed_main.to_bits();
+    let reserve_budget = nodes.world.vertical_scrollbar_reserve(id, style_arc);
+    let current_reserve_budget = (reserve_budget > 0.0).then_some(reserve_budget);
     let check = check_plan_children(plan, viewport, nodes, intrinsic, scope)?;
+    if (plan.scrollbar_reserve_budget.is_some() || current_reserve_budget.is_some())
+        && (!matches!(check, PlanCheck::Unchanged)
+            || plan.size != size
+            || plan.scrollbar_reserve_budget != current_reserve_budget)
+    {
+        return Ok(None);
+    }
     let check = match check {
         PlanCheck::Unchanged if far_edge_moved => PlanCheck::ChangedFrom(plan.child_count()),
         check => check,
@@ -2539,6 +2584,7 @@ struct ChildrenLayout {
     positioned: Vec<StableNodeId>,
     plan_entries: Option<Vec<PlannedChild>>,
     gap: f32,
+    content_bottom: f32,
     plan_sequential: bool,
     cross_independent: bool,
     main_dependent: bool,
@@ -2730,6 +2776,7 @@ fn lay_out_children(
     }
 
     let mut recorded_grid = None;
+    let mut content_bottom = 0.0_f32;
     if grid_2d {
         let mut grid = layout_grid_2d(
             style,
@@ -2766,6 +2813,20 @@ fn lay_out_children(
             plan_entries.as_mut(),
             &mut descend,
         )?;
+        content_bottom = plan_entries.as_deref().map_or_else(
+            || {
+                descend
+                    .iter()
+                    .map(|child| child.origin.y + child.size.height)
+                    .fold(0.0_f32, f32::max)
+            },
+            |entries| {
+                entries
+                    .iter()
+                    .map(|entry| entry.origin.y + entry.size.height)
+                    .fold(0.0_f32, f32::max)
+            },
+        );
     } else {
         let arranged = arrange_flow(
             id,
@@ -2793,6 +2854,10 @@ fn lay_out_children(
         let line_count = arranged.lines.len();
         let mut items = arranged.children;
         let lines = arranged.lines;
+        for item in &items {
+            content_bottom =
+                content_bottom.max(content_origin.y + item.offset.y + item.size.height);
+        }
         for item in items.drain(..) {
             let child = item.child;
             let child_style = item.style.as_ref();
@@ -2878,6 +2943,7 @@ fn lay_out_children(
         positioned,
         plan_entries,
         gap,
+        content_bottom,
         plan_sequential,
         cross_independent,
         main_dependent,

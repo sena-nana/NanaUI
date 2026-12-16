@@ -101,7 +101,8 @@ impl AppContext {
                 slot.last_body_children.clone(),
             ),
             None => {
-                let mut scroll = crate::ScrollView::new(crate::ScrollAxes::Vertical);
+                let mut scroll =
+                    crate::ScrollView::new(crate::ScrollAxes::Vertical).clear_scrollbar_lane();
                 scroll.scrollbars = Some(nana_ui_core::ScrollbarVisibility::Always);
                 let mut layout = nana_ui_core::LayoutStyle {
                     direction: Some(nana_ui_core::FlexDirection::Column),

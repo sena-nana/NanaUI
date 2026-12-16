@@ -4425,6 +4425,35 @@ impl UiWorld {
         bars
     }
 
+    /// Cross-axis width a vertical scroll container clears inside its
+    /// content box when its content overflows vertically (`0.0` unless the
+    /// node opted into [`ScrollView::clear_scrollbar_lane`] and has a visible
+    /// vertical scrollbar without an outer [`ScrollbarSkin::room`] gutter).
+    pub(crate) fn vertical_scrollbar_reserve(
+        &self,
+        id: StableNodeId,
+        style: &nana_ui_core::LayoutStyle,
+    ) -> f32 {
+        if !style.overflow_y.scrolls() || style.paint.scrollbar.and_then(|s| s.room).is_some() {
+            return 0.0;
+        }
+        let Some(visual) = self.widget_visual_as::<crate::ScrollbarVisual>(id) else {
+            return 0.0;
+        };
+        if !visual.clear_scrollbar_lane
+            || matches!(visual.visibility, nana_ui_core::ScrollbarVisibility::Hidden)
+        {
+            return 0.0;
+        }
+        let base = self.node_style_model(id).metrics.scrollbar;
+        let chrome = style
+            .paint
+            .scrollbar
+            .map(|skin| skin.metrics(base))
+            .unwrap_or(base);
+        chrome.reserved_gutter()
+    }
+
     /// Projects `id`'s open widget visual in page coordinates, matching extraction.
     pub fn widget_paint(&self, id: StableNodeId) -> Option<Arc<crate::WidgetPaintOutput>> {
         let visual = self.nodes.widget_visual(id)?;

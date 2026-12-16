@@ -432,6 +432,10 @@ pub(super) struct ContainerPlan {
     pub(super) main_dependent: bool,
     /// Positioned participants of this container. Empty on a flow-only plan.
     pub(super) overlay: Vec<PlannedOverlay>,
+    /// Theme scrollbar clearance budget when [`ScrollView::clear_scrollbar_lane`]
+    /// is active (`None` otherwise), so edits or theme/size changes re-check
+    /// vertical overflow cleanly.
+    pub(super) scrollbar_reserve_budget: Option<f32>,
 }
 
 impl ContainerPlan {

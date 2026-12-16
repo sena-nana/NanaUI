@@ -6,7 +6,8 @@ use std::sync::{Arc, Mutex};
 
 use super::*;
 use crate::view::{
-    Signal, action_menu, action_menu_item, each, entity_ref, signal, widget, with_refs,
+    Signal, action_menu, action_menu_item, each, entity_ref, signal, text, watch_effect, widget,
+    with_refs,
 };
 use crate::{ActionMenu, ActionMenuItem, Activate, Entity, LayoutViewport, Stack};
 
@@ -1156,4 +1157,361 @@ fn anchored_action_menu_caps_flips_scrolls_navigates_and_dismisses() {
     cx.activate_overlay(host, menu).unwrap();
     cx.layout_document(doc, viewport).unwrap();
     assert_eq!(cx.world().scroll_offset(port).unwrap().y, 0.0);
+}
+
+#[test]
+fn anchored_action_menu_wants_child_reproject_and_resets_scroll_on_dynamic_switch() {
+    #[derive(Clone, PartialEq)]
+    struct Row {
+        id: u32,
+        label: String,
+        switch: bool,
+    }
+
+    let mut cx = AppContext::new();
+    let doc = DocumentId::new(1).unwrap();
+    let viewport = LayoutViewport::new(480.0, 260.0);
+    let host = cx.create_component(doc, crate::OverlayHost::new()).unwrap();
+    let menu_ref = std::cell::Cell::new(None);
+
+    let _ = cx
+        .mount_view(host.stable_id(), || {
+            let sig = signal(
+                (0..30)
+                    .map(|i| Row {
+                        id: i,
+                        label: if i == 10 {
+                            "Switch ›".into()
+                        } else {
+                            format!("Item {i}")
+                        },
+                        switch: i == 10,
+                    })
+                    .collect::<Vec<_>>(),
+            );
+            let menu = entity_ref::<crate::AnchoredActionMenu>();
+            menu_ref.set(Some(menu));
+            let view = widget(crate::AnchoredActionMenu::new(80.0, 40.0))
+                .entity_ref(menu)
+                .children(each(
+                    sig,
+                    |r: &Row| r.id,
+                    move |r: Row| {
+                        let switch = r.switch;
+                        widget(ActionMenuItem::new(r.label.clone()).keep_open(switch)).on(
+                            move |_: &Activate| {
+                                if switch {
+                                    // Keep key 0 in common so reset proves pending_keep_open
+                                    // survived and AnchoredActionMenu::wants_child_reproject fired.
+                                    let mut next = vec![Row {
+                                        id: 0,
+                                        label: "‹ Back".into(),
+                                        switch: false,
+                                    }];
+                                    next.extend((100..130).map(|j| Row {
+                                        id: j,
+                                        label: format!("Sub {j}"),
+                                        switch: false,
+                                    }));
+                                    sig.set(next);
+                                }
+                            },
+                        )
+                    },
+                ));
+            with_refs(view, menu)
+        })
+        .unwrap();
+
+    let menu = menu_ref
+        .get()
+        .and_then(|r| r.get())
+        .expect("anchored menu mounted");
+    cx.activate_overlay(host, menu).unwrap();
+    cx.layout_document(doc, viewport).unwrap();
+
+    let port = cx
+        .menu_scroll_port(menu.stable_id())
+        .expect("anchored menu scroll_port");
+    let port_entity = Entity::<crate::ScrollView>::from_stable_id(port);
+    cx.scroll_to(port_entity, crate::ScrollOffset { x: 0.0, y: 120.0 })
+        .unwrap();
+    cx.layout_document(doc, viewport).unwrap();
+    assert!((cx.world().scroll_offset(port).unwrap().y - 120.0).abs() < 1.0);
+
+    let switch_id = cx
+        .world()
+        .node(port)
+        .unwrap()
+        .children
+        .iter()
+        .copied()
+        .find(|&id| {
+            cx.world()
+                .widget_visual_as::<crate::ActionMenuItemVisual>(id)
+                .is_some_and(|v| v.label.as_ref() == "Switch ›")
+        })
+        .expect("switch item inside scroll_port");
+    assert!(cx.activate_node(switch_id).unwrap());
+    cx.flush_reactive().unwrap();
+    cx.layout_document(doc, viewport).unwrap();
+
+    assert!(cx.read(menu, |m| m.open).unwrap());
+    assert_eq!(
+        cx.world().scroll_offset(port).unwrap().y,
+        0.0,
+        "AnchoredActionMenu must reproject on child list update and reset scroll to 0"
+    );
+    assert_eq!(cx.world().node(port).unwrap().children.len(), 31);
+}
+
+#[test]
+fn keep_open_pending_reset_clears_after_noop_flush_and_survives_multi_round_effect() {
+    #[derive(Clone, PartialEq)]
+    struct Row {
+        id: u32,
+        label: String,
+        kind: u8, // 0 = keep_open no-op, 1 = keep_open triggers round-2 watch_effect, 2 = plain
+    }
+
+    let mut cx = AppContext::new();
+    let doc = DocumentId::new(1).unwrap();
+    let viewport = LayoutViewport::new(640.0, 480.0);
+    let root = cx.create_component(doc, Stack::column(0.0)).unwrap();
+    let rows_sig = std::cell::Cell::new(None);
+    let menu_ref = std::cell::Cell::new(None);
+
+    let _ = cx
+        .mount_view(root.stable_id(), || {
+            let initial: Vec<Row> = (0..26)
+                .map(|i| Row {
+                    id: i,
+                    label: match i {
+                        2 => "No-op KeepOpen".into(),
+                        3 => "MultiRound Submenu".into(),
+                        _ => format!("Row {i}"),
+                    },
+                    kind: match i {
+                        2 => 0,
+                        3 => 1,
+                        _ => 2,
+                    },
+                })
+                .collect();
+            let sig = signal(initial);
+            let round1_trigger = signal(0u32);
+            rows_sig.set(Some(sig));
+            watch_effect(move || {
+                if round1_trigger.get() > 0 {
+                    // Preserve key 0 so replaced_all is false: only pending_keep_open resets scroll.
+                    let mut next = vec![Row {
+                        id: 0,
+                        label: "Row 0".into(),
+                        kind: 2,
+                    }];
+                    next.extend((200..228).map(|j| Row {
+                        id: j,
+                        label: format!("Round2 {j}"),
+                        kind: 2,
+                    }));
+                    sig.set(next);
+                }
+            });
+            let menu = entity_ref::<ActionMenu>();
+            menu_ref.set(Some(menu));
+            let badge = text(move || format!("rev {}", round1_trigger.get()));
+            let menu_view = action_menu("菜单").entity_ref(menu).children(each(
+                sig,
+                |r: &Row| r.id,
+                move |r: Row| {
+                    let kind = r.kind;
+                    widget(ActionMenuItem::new(r.label.clone()).keep_open(kind != 2)).on(
+                        move |_: &Activate| {
+                            if kind == 1 {
+                                round1_trigger.set(1);
+                            }
+                        },
+                    )
+                },
+            ));
+            with_refs((badge, menu_view), menu)
+        })
+        .unwrap();
+
+    let sig = rows_sig.get().unwrap();
+    let menu = menu_ref.get().and_then(|r| r.get()).unwrap();
+    cx.toggle_action_menu(menu).unwrap();
+    cx.layout_document(doc, viewport).unwrap();
+    let port = cx.menu_scroll_port(menu.stable_id()).unwrap();
+    let port_entity = Entity::<crate::ScrollView>::from_stable_id(port);
+    cx.scroll_to(port_entity, crate::ScrollOffset { x: 0.0, y: 110.0 })
+        .unwrap();
+    cx.layout_document(doc, viewport).unwrap();
+
+    // 1. Activate keep_open no-op (produces no reactive work at all), then flush_reactive().
+    let items = cx.action_menu_items(menu);
+    assert!(cx.activate_node(items[2]).unwrap());
+    cx.flush_reactive().unwrap();
+    // Subsequent partial list edit (removing 1 tail row) must NOT see stale pending_keep_open.
+    sig.update(|rows| {
+        rows.pop();
+    });
+    cx.flush_reactive().unwrap();
+    cx.layout_document(doc, viewport).unwrap();
+    assert!(
+        cx.world().scroll_offset(port).unwrap().y > 70.0,
+        "no-op keep_open must clear pending reset before later partial list edit"
+    );
+
+    // 2. Activate keep_open triggering round-1 patch_bound_nodes + round-2 watch_effect.
+    let items = cx.action_menu_items(menu);
+    assert!(cx.activate_node(items[3]).unwrap());
+    cx.flush_reactive().unwrap();
+    cx.layout_document(doc, viewport).unwrap();
+    assert_eq!(
+        cx.world().scroll_offset(port).unwrap().y,
+        0.0,
+        "multi-round watch_effect submenu switch must still reset scroll to top"
+    );
+}
+
+#[test]
+fn scrollable_menus_reserve_scrollbar_lane_without_narrowing_short_menus() {
+    let viewport = LayoutViewport::new(480.0, 240.0);
+    let build = |count: u32| {
+        let mut cx = AppContext::new();
+        let doc = DocumentId::new(1).unwrap();
+        let host = cx.create_component(doc, crate::OverlayHost::new()).unwrap();
+        let list = std::cell::Cell::new(None);
+        let menu_ref = std::cell::Cell::new(None);
+        let items_vec: Vec<u32> = (0..count).collect();
+        let _ = cx
+            .mount_view(host.stable_id(), || {
+                let sig = signal(items_vec);
+                list.set(Some(sig));
+                let menu = entity_ref::<crate::AnchoredActionMenu>();
+                menu_ref.set(Some(menu));
+                let view = widget(crate::AnchoredActionMenu::new(80.0, 20.0))
+                    .entity_ref(menu)
+                    .children(each(
+                        sig,
+                        |i: &u32| *i,
+                        move |i: u32| {
+                            widget(
+                                ActionMenuItem::new(format!("Item {i}"))
+                                    .hint(format!("ParamAngle{i}")),
+                            )
+                        },
+                    ));
+                with_refs(view, menu)
+            })
+            .unwrap();
+        let menu = menu_ref.get().and_then(|r| r.get()).unwrap();
+        cx.activate_overlay(host, menu).unwrap();
+        cx.layout_document(doc, viewport).unwrap();
+        (cx, doc, menu, list.get().unwrap())
+    };
+
+    // Overflowing AnchoredActionMenu narrows rows by reserved_gutter and clears bar.lane + hint.
+    let (mut cx, doc, menu, list) = build(30);
+    let port = cx.menu_scroll_port(menu.stable_id()).unwrap();
+    let port_box = cx.world().layout_box(port).unwrap();
+    let first_id = cx.world().node(port).unwrap().children[0];
+    let first_box = cx.world().layout_box(first_id).unwrap();
+    let bars = cx
+        .world()
+        .scrollbar_bars(port)
+        .expect("overflowing menu has scrollbar");
+    let vertical_bar = bars.vertical.expect("vertical scrollbar present");
+    let expected_reserve = cx.world().theme_metrics().scrollbar.reserved_gutter();
+    assert!(
+        (port_box.width - first_box.width - expected_reserve).abs() < 0.01,
+        "overflowing rows should shrink by reserved_gutter {expected_reserve}: port={port_box:?} row={first_box:?}"
+    );
+    assert!(
+        first_box.x + first_box.width <= vertical_bar.lane.x + 0.01,
+        "row {first_box:?} must stay left of vertical bar lane {:?}",
+        vertical_bar.lane
+    );
+    let geom = cx
+        .world()
+        .action_menu_item_geometry(first_id)
+        .expect("ActionMenuItem geometry");
+    let hint = geom.hint.expect("hint text");
+    assert!(
+        hint.bounds.x + hint.bounds.width < vertical_bar.lane.x,
+        "hint {:?} must clear bar.lane {:?}",
+        hint.bounds,
+        vertical_bar.lane
+    );
+
+    // Triggered overflowing ActionMenu clears bar.lane too.
+    let mut f = Fixture::new(30);
+    f.cx.toggle_action_menu(f.menu).unwrap();
+    f.cx.layout_document(f.doc, LayoutViewport::new(480.0, 240.0))
+        .unwrap();
+    let trig_port = f.cx.menu_scroll_port(f.menu.stable_id()).unwrap();
+    let trig_port_box = f.cx.world().layout_box(trig_port).unwrap();
+    let first_item = f.items()[0];
+    let trig_item_box = f.cx.world().layout_box(first_item).unwrap();
+    let trig_bar =
+        f.cx.world()
+            .scrollbar_bars(trig_port)
+            .unwrap()
+            .vertical
+            .unwrap();
+    assert!(
+        trig_item_box.x + trig_item_box.width <= trig_bar.lane.x + 0.01
+            && (trig_port_box.width - trig_item_box.width - expected_reserve).abs() < 0.01
+    );
+
+    // Shrinking back to 3 items restores full width without narrowing, matching cold layout.
+    list.set(vec![0, 1, 2]);
+    cx.flush_reactive().unwrap();
+    cx.layout_document(doc, viewport).unwrap();
+    let shrunk_port_box = cx.world().layout_box(port).unwrap();
+    let shrunk_first_box = cx
+        .world()
+        .layout_box(cx.world().node(port).unwrap().children[0])
+        .unwrap();
+    assert!(cx.world().scrollbar_bars(port).is_none());
+    assert!(
+        (shrunk_port_box.width - shrunk_first_box.width).abs() < 0.01,
+        "non-overflowing menu rows must keep full port width: port={shrunk_port_box:?} row={shrunk_first_box:?}"
+    );
+
+    let (cold_cx, _cold_doc, cold_menu, _) = build(3);
+    let cold_port = cold_cx.menu_scroll_port(cold_menu.stable_id()).unwrap();
+    let cold_first_box = cold_cx
+        .world()
+        .layout_box(cold_cx.world().node(cold_port).unwrap().children[0])
+        .unwrap();
+    assert_eq!(shrunk_first_box.width, cold_first_box.width);
+}
+
+#[test]
+fn unstyled_rounded_scroll_port_omits_root_quad_while_styled_scroll_view_keeps_it() {
+    let mut f = Fixture::new(2);
+    f.cx.toggle_action_menu(f.menu).unwrap();
+    f.cx.layout_document(f.doc, LayoutViewport::new(480.0, 240.0))
+        .unwrap();
+    let port = f.cx.menu_scroll_port(f.menu.stable_id()).unwrap();
+    let extracted = f.cx.world().extract_nodes(&[port]);
+    let port_paint = extracted[0]
+        .widget_paint
+        .as_deref()
+        .expect("scroll port widget_paint");
+    assert_eq!(port_paint.root_paint, crate::RootSurfacePaint::None);
+
+    let mut styled = crate::ScrollView::new(crate::ScrollAxes::Vertical);
+    styled.style.background = Some(nana_ui_core::SemanticColorRole::Surface);
+    let styled_node = f.cx.create_component(f.doc, styled).unwrap();
+    f.cx.layout_document(f.doc, LayoutViewport::new(480.0, 240.0))
+        .unwrap();
+    let styled_extracted = f.cx.world().extract_nodes(&[styled_node.stable_id()]);
+    let styled_paint = styled_extracted[0]
+        .widget_paint
+        .as_deref()
+        .expect("styled scroll view widget_paint");
+    assert_eq!(styled_paint.root_paint, crate::RootSurfacePaint::Style);
 }
