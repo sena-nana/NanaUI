@@ -1,14 +1,12 @@
 use nana_ui_core::sort::CompactSort as _;
 use std::{
     collections::BTreeSet,
-    ops::{Deref, DerefMut},
     sync::{Arc, LazyLock},
 };
 
 use nana_ui_core::{
-    ControlSize, DominantBaselineSpec, FontFeatureSetting, FontKerningSpec, FontVariationSetting,
-    HyphensSpec, Icon, LayoutStyle, LineBreakSpec, LineHeightSpec, PopoverAlignment,
-    PopoverPlacement, SemanticColorRole, UI_BASE_TEXT_SIZE, WordBreakSpec,
+    ControlSize, Icon, LayoutStyle, LineHeightSpec, PopoverAlignment, PopoverPlacement,
+    SemanticColorRole,
 };
 
 /// The **default theme's** status-tone mapping.
@@ -22,6 +20,14 @@ pub(crate) fn status_tone_role(tone: nana_ui_core::StatusTone) -> SemanticColorR
     nana_ui_core::StatusRecipe::DEFAULT.role(tone)
 }
 
+#[cfg(feature = "rich-text")]
+pub(crate) fn authored_paint(
+    paint: Option<nana_ui_core::PaintColor>,
+) -> Option<nana_ui_core::PaintColor> {
+    paint.filter(|paint| !paint.is_theme_dynamic())
+}
+
+use crate::StableNodeId;
 pub use crate::code_editor::{
     LineLabel, TEXT_BRACKET_UNMATCHED_DEPTH, TEXT_COMPLETION_MAX_CONTENT_WIDTH,
     TEXT_COMPLETION_PANEL_PAD, TEXT_COMPLETION_VISIBLE_ROWS, TEXT_HOVER_MAX_BODY_ROWS,
@@ -36,7 +42,17 @@ pub use crate::code_editor::{
     TextWhitespaceKind, TextWhitespaceMark,
 };
 pub(crate) use crate::code_editor::{TEXT_MINIMAP_BAR_PITCH, TEXT_MINIMAP_STRIP_WIDTH};
-use crate::{NodeKind, StableNodeId};
+pub use nana_ui_scene_ir::{
+    ComponentElevation, ComponentTextRegion, ComputedStyle, DropHoverOverlay, ExtractedCompositor,
+    ExtractedLayout, ExtractedMove, ExtractedNode, ExtractedStyle, ExtractedTextSpan, FontStrut,
+    InheritedStyle, InheritedStyleExt, LayoutBox, RichEditorMarks, ScrollMetrics, ScrollOffset,
+    TextContent, TextHorizontalAlignment, TextMetrics, TextShapeConstraints, TextShaping,
+    TextValue, TextVerticalAlignment, VisualParent, forms_stacking_context,
+};
+pub use nana_ui_scene_ir::{
+    CustomPassNode, HostTextureNode, InlineGpuNode, InlineGpuPayload, SceneGpuNode, SceneReuseInfo,
+    SceneReuseOverlay,
+};
 
 /// Which side of a byte offset a caret belongs to — see [`TextSelection`].
 ///
@@ -382,38 +398,24 @@ pub struct TriggeredMenuOverlay {
     pub bare_surface: bool,
 }
 
-/// An authored paint value a slot may carry to the scene. A theme reference
-/// is not one: style resolution replaces those with the colour of the
-/// node's scope, and one that reached a slot unresolved would be painted in
-/// the default theme, so the slot falls back to the resolved colour.
-pub(crate) fn authored_paint(
-    paint: Option<nana_ui_core::PaintColor>,
-) -> Option<nana_ui_core::PaintColor> {
-    paint.filter(|paint| !paint.is_theme_dynamic())
+impl From<&NodeStyle> for ExtractedStyle {
+    fn from(style: &NodeStyle) -> Self {
+        Self {
+            layout: Arc::clone(&style.layout),
+            text_horizontal_alignment: style.text_horizontal_alignment,
+            text_vertical_alignment: style.text_vertical_alignment,
+            escapes_parent_clip: style
+                .painter
+                .as_ref()
+                .is_some_and(|painter| painter.painter().escapes_parent_clip()),
+        }
+    }
 }
 
-/// `resolved` as a paint value: `authored` while `resolved` is still its
-/// sRGB projection, else `resolved` itself.
-fn in_authored_space(
-    resolved: Option<[f32; 4]>,
-    authored: Option<nana_ui_core::PaintColor>,
-) -> Option<nana_ui_core::PaintColor> {
-    let resolved = resolved?;
-    Some(
-        authored_paint(authored)
-            .filter(|paint| paint.to_srgb() == resolved)
-            .unwrap_or_else(|| resolved.into()),
-    )
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct ComponentTextRegion {
-    pub bounds: LayoutBox,
-    pub content: TextValue,
-    /// `None` is the node's text colour.
-    pub color: Option<nana_ui_core::PaintColor>,
-    pub font_size: f32,
-    pub font_weight: Option<u16>,
+impl From<NodeStyle> for ExtractedStyle {
+    fn from(style: NodeStyle) -> Self {
+        Self::from(&style)
+    }
 }
 
 /// A range's caution zone (`RangeField::caution_from`): the stretch of the
@@ -621,57 +623,6 @@ impl ScrollbarTargets {
                 grown(ScrollbarAxis::Horizontal),
                 grown(ScrollbarAxis::Vertical),
             ],
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct ComponentElevation {
-    pub color: nana_ui_core::PaintColor,
-    pub offset_x: f32,
-    pub offset_y: f32,
-    pub blur_radius: f32,
-    pub spread_radius: f32,
-    /// CSS `box-shadow: inset`. Outset drop shadows keep this `false`.
-    pub inset: bool,
-}
-
-impl ComponentElevation {
-    /// One elevation step of a theme, as the scene consumes it.
-    pub fn from_shadow(shadow: nana_ui_core::ShadowToken) -> Self {
-        Self {
-            color: nana_ui_core::PaintColor::srgb(shadow.color.as_rgba_array()),
-            offset_x: shadow.offset_x,
-            offset_y: shadow.offset_y,
-            blur_radius: shadow.blur_radius,
-            spread_radius: shadow.spread_radius,
-            inset: shadow.inset,
-        }
-    }
-
-    /// The **default theme's** lifted-surface shadow for `theme_mode`.
-    ///
-    /// Lilia `--shadow-surface`: `0 10px 30px -24px` (dark) / `0 10px 26px
-    /// -24px` (light). The two used to be a `match theme_mode` written here,
-    /// which made this function the authority on how high a menu floats. It is
-    /// now [`ElevationRole::Surface`](nana_ui_core::ElevationRole) on the
-    /// theme; callers holding a world should ask it via
-    /// `world.theme().shadow(..)` so an installed theme can move the ramp.
-    pub fn surface_shadow(theme_mode: nana_ui_core::ThemeAppearance) -> Self {
-        Self::from_shadow(
-            nana_ui_core::EffectTokens::for_appearance(theme_mode)
-                .shadow(nana_ui_core::ElevationRole::Surface),
-        )
-    }
-
-    pub fn from_box_shadow(shadow: nana_ui_core::BoxShadowSpec) -> Self {
-        Self {
-            color: shadow.color,
-            offset_x: shadow.offset_x,
-            offset_y: shadow.offset_y,
-            blur_radius: shadow.blur_radius,
-            spread_radius: shadow.spread_radius,
-            inset: shadow.inset,
         }
     }
 }
@@ -961,22 +912,6 @@ pub struct ComponentImage {
     /// The registry slot; empty paints only the placeholder.
     pub resource: crate::TextureSlotName,
     pub placeholder: [f32; 4],
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum TextHorizontalAlignment {
-    #[default]
-    Start,
-    Center,
-    End,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum TextVerticalAlignment {
-    #[default]
-    Top,
-    Center,
-    Bottom,
 }
 
 impl InteractionStyle {
@@ -2152,114 +2087,6 @@ impl NodeStyle {
     }
 }
 
-/// Cold inherited text/selection/scope attributes stored behind [`nana_ui_core::shared::Shared`]
-/// so nodes leaving them default pay zero inline bytes and zero heap allocations.
-#[derive(Debug, Clone, PartialEq, Default)]
-pub struct InheritedStyleExt {
-    /// Author `::selection` background after inheritance. `None` uses theme accent.
-    pub selection_background: Option<[f32; 4]>,
-    /// Author `::selection` foreground after inheritance. `None` keeps text color.
-    pub selection_color: Option<[f32; 4]>,
-    pub font_features: Vec<FontFeatureSetting>,
-    pub font_variations: Vec<FontVariationSetting>,
-    /// CSS `text-spacing-trim`, `text-autospace`, `text-justify`,
-    /// `text-wrap-style` and whether `text-align` is `justify`, after
-    /// inherit; unset ones stay `None` (Issue #211). Read through
-    /// [`InheritedStyle::used_text_typography`].
-    pub text_typography: nana_ui_core::TextTypography,
-    /// CSS `text-emphasis-style`, `-position` and `-color` after inherit.
-    pub text_emphasis: nana_ui_core::TextEmphasis,
-    /// The language text under this node is shaped in: the node's own
-    /// (`lang`), else its parent's, else the application's default, else the
-    /// text engine's fallback. `None` when none of them names one.
-    pub language: Option<nana_text::font::LanguageTag>,
-    /// Effective [`nana_ui_core::ThemeScopeId`] inherited by this node and its
-    /// descendants (`ThemeScopeId::ROOT` when no ancestor has a `theme_patch`).
-    pub theme_scope: nana_ui_core::ThemeScopeId,
-}
-
-nana_ui_core::shared::shared_default!(InheritedStyleExt);
-
-/// Inherited portion of a node's resolved computed style, shared via `Arc`
-/// across subtrees (including through painted containers whose own background,
-/// border, or ring differs from their children).
-#[derive(Debug, Clone, PartialEq)]
-pub struct InheritedStyle {
-    pub foreground: SemanticColorRole,
-    pub color: Option<[f32; 4]>,
-    pub opacity: f32,
-    /// CSS `visibility` after inheritance (`visible` / `hidden`).
-    pub visibility: nana_ui_core::VisibilitySpec,
-    /// Self and every ancestor generate a layout box (`hidden` /
-    /// `display: none` or an inactive overlay/menu branch anywhere up the chain
-    /// makes this `false`). Unlike CSS
-    /// `visibility`, a descendant cannot override it back to `true`.
-    pub box_visible: bool,
-    pub visible: bool,
-    /// CSS `pointer-events` after inheritance (`auto` / `none`). `none` on
-    /// every [`Self::inert`] node, whatever it specifies.
-    pub pointer_events: nana_ui_core::PointerEventsSpec,
-    /// This node or an ancestor is [`nana_ui_core::LayoutStyle::inert`]: it
-    /// paints and animates but takes no pointer, focus or accessibility
-    /// action. A descendant cannot turn it back off.
-    pub inert: bool,
-    /// CSS `cursor` after inheritance: the value declared by this node or its
-    /// nearest ancestor that declares one, `None` when none does (the initial
-    /// `default`, which editable controls replace with their own cursor).
-    /// Shared so the custom-cursor payload stays out of this struct; keyword
-    /// cursors come from [`shared_cursor`]'s interned set and never allocate.
-    pub cursor: Option<Arc<nana_ui_core::CursorSpec>>,
-    /// CSS `user-select` after inheritance (initial `auto`).
-    pub user_select: nana_ui_core::UserSelectSpec,
-    /// The size text is set at: [`Self::font_size_base`] times
-    /// [`Self::text_scale`].
-    pub font_size: f32,
-    pub font_weight: Option<u16>,
-    pub italic: bool,
-    pub font_family: Option<Arc<str>>,
-    /// The line height text is set at. An absolute one is
-    /// [`Self::line_height_base`]'s times [`Self::text_scale`]; a relative
-    /// one follows [`Self::font_size`].
-    pub line_height: Option<LineHeightSpec>,
-    pub letter_spacing: f32,
-    pub font_kerning: FontKerningSpec,
-    pub word_break: WordBreakSpec,
-    pub line_break: LineBreakSpec,
-    pub hyphens: HyphensSpec,
-    /// CSS `direction` after inherit (initial LTR).
-    pub direction: nana_ui_core::DirSpec,
-    /// CSS `writing-mode` after inherit (initial `horizontal-tb`).
-    pub writing_mode: nana_ui_core::WritingModeSpec,
-    /// CSS `text-orientation` after inherit (initial `mixed`).
-    pub text_orientation: nana_ui_core::TextOrientationSpec,
-    /// CSS `dominant-baseline` after inherit (initial `auto`).
-    pub dominant_baseline: DominantBaselineSpec,
-    /// The typography scale text under this node is set at: the node's own
-    /// ([`crate::MutationQueue::set_text_scale`]), else its parent's, else
-    /// its window's, else the application's. 1 unless one of them sets one.
-    pub text_scale: f32,
-    /// The font size before [`Self::text_scale`]: the node's own, else its
-    /// parent's. Children inherit this one, so a scope scales its text once.
-    pub font_size_base: f32,
-    /// The line height before [`Self::text_scale`]; children inherit it.
-    pub line_height_base: Option<LineHeightSpec>,
-    pub ext: nana_ui_core::shared::Shared<InheritedStyleExt>,
-}
-
-impl InheritedStyle {
-    /// The cursor this node shows: the inherited declaration, else `default`.
-    pub fn used_cursor(&self) -> &nana_ui_core::CursorSpec {
-        static DEFAULT: nana_ui_core::CursorSpec = nana_ui_core::CursorSpec::Default;
-        self.cursor.as_deref().unwrap_or(&DEFAULT)
-    }
-
-    /// Whether this node or an ancestor declares a `cursor` (distinguishes an
-    /// explicit `default` from the initial value used by editable controls).
-    pub fn cursor_specified(&self) -> bool {
-        self.cursor.is_some()
-    }
-}
-
 /// `spec` behind an `Arc`: keyword cursors share one interned `Arc` each, a
 /// custom cursor gets its own.
 pub(crate) fn shared_cursor(spec: &nana_ui_core::CursorSpec) -> Arc<nana_ui_core::CursorSpec> {
@@ -2296,282 +2123,6 @@ pub(crate) fn shared_cursor(spec: &nana_ui_core::CursorSpec) -> Arc<nana_ui_core
     }
 }
 
-static INTERNED_DEFAULT_INHERITED: LazyLock<Arc<InheritedStyle>> =
-    LazyLock::new(|| Arc::new(InheritedStyle::default()));
-
-pub(crate) fn interned_default_inherited_style() -> Arc<InheritedStyle> {
-    Arc::clone(&INTERNED_DEFAULT_INHERITED)
-}
-
-impl Default for InheritedStyle {
-    fn default() -> Self {
-        Self {
-            foreground: SemanticColorRole::Text,
-            color: None,
-            opacity: 1.0,
-            visibility: nana_ui_core::VisibilitySpec::Visible,
-            box_visible: true,
-            visible: true,
-            pointer_events: nana_ui_core::PointerEventsSpec::Auto,
-            inert: false,
-            cursor: None,
-            user_select: nana_ui_core::UserSelectSpec::Auto,
-            font_size: UI_BASE_TEXT_SIZE,
-            font_weight: None,
-            italic: false,
-            font_family: None,
-            line_height: None,
-            letter_spacing: 0.0,
-            font_kerning: FontKerningSpec::Auto,
-            word_break: WordBreakSpec::Normal,
-            line_break: LineBreakSpec::Auto,
-            hyphens: HyphensSpec::Manual,
-            direction: nana_ui_core::DirSpec::Ltr,
-            writing_mode: nana_ui_core::WritingModeSpec::HorizontalTb,
-            text_orientation: nana_ui_core::TextOrientationSpec::Mixed,
-            dominant_baseline: DominantBaselineSpec::Auto,
-            text_scale: 1.0,
-            font_size_base: UI_BASE_TEXT_SIZE,
-            line_height_base: None,
-            ext: Default::default(),
-        }
-    }
-}
-
-impl Deref for InheritedStyle {
-    type Target = InheritedStyleExt;
-
-    fn deref(&self) -> &Self::Target {
-        &self.ext
-    }
-}
-
-impl DerefMut for InheritedStyle {
-    fn deref_mut(&mut self) -> &mut Self::Target {
-        &mut self.ext
-    }
-}
-
-impl InheritedStyle {
-    /// The writing mode and direction this node lays out in, after
-    /// inheritance. See [`nana_ui_core::WritingContext`].
-    pub fn writing_context(&self) -> nana_ui_core::WritingContext {
-        nana_ui_core::WritingContext::used(self.writing_mode, self.direction, self.text_orientation)
-    }
-
-    /// The typography text under this node is laid out with: Chinese and
-    /// Japanese close their punctuation up at fixed amounts unless
-    /// `text-spacing-trim` says otherwise; every other language, and every
-    /// other property, starts off.
-    pub fn used_text_typography(&self) -> nana_ui_core::UsedTextTypography {
-        let cjk =
-            self.ext.language.as_ref().is_some_and(|language| {
-                language.matches_prefix("zh") || language.matches_prefix("ja")
-            });
-        self.ext.text_typography.used(cjk)
-    }
-}
-
-#[derive(Debug, Clone)]
-pub struct ComputedStyle {
-    pub inherited: Arc<InheritedStyle>,
-    pub paint_colors: nana_ui_core::shared::Shared<nana_ui_core::PaintColorSlots>,
-    pub background: Option<[f32; 4]>,
-    pub border_color: Option<[f32; 4]>,
-    /// [`NodeStyle::ring`] resolved against the installed palette.
-    pub ring_color: Option<[f32; 4]>,
-}
-
-impl ComputedStyle {
-    /// Construct a `ComputedStyle` from the default by mutating fields in a closure.
-    pub fn with(configure: impl FnOnce(&mut Self)) -> Self {
-        let mut style = Self::default();
-        configure(&mut style);
-        style
-    }
-
-    /// The writing mode and direction this node lays out in, after
-    /// inheritance. See [`nana_ui_core::WritingContext`].
-    pub fn writing_context(&self) -> nana_ui_core::WritingContext {
-        self.inherited.writing_context()
-    }
-
-    /// The typography text under this node is laid out with: Chinese and
-    /// Japanese close their punctuation up at fixed amounts unless
-    /// `text-spacing-trim` says otherwise; every other language, and every
-    /// other property, starts off.
-    pub fn used_text_typography(&self) -> nana_ui_core::UsedTextTypography {
-        self.inherited.used_text_typography()
-    }
-
-    /// The background a slot paints: what the author wrote, in the space
-    /// they wrote it, else the resolved [`Self::background`].
-    ///
-    /// `background` and `paint_colors.background` are two records of one
-    /// slot. These accessors are where a painter reads them as one value:
-    /// a slot carries a [`nana_ui_core::PaintColor`] and nothing downstream
-    /// compares the two again.
-    pub fn background_paint(&self) -> Option<nana_ui_core::PaintColor> {
-        authored_paint(self.paint_colors.background).or(self.background.map(Into::into))
-    }
-
-    /// The text colour a slot paints: what the author wrote (or the node
-    /// inherited), in the space it was written, else the resolved
-    /// [`Self::color`]. `None` leaves the colour to the component's recipe.
-    pub fn text_paint(&self) -> Option<nana_ui_core::PaintColor> {
-        authored_paint(self.paint_colors.color).or(self.color.map(Into::into))
-    }
-
-    /// The selection fill a slot paints: what the author wrote (or the node
-    /// inherited), in the space it was written, else the resolved
-    /// [`Self::selection_background`].
-    pub fn selection_background_paint(&self) -> Option<nana_ui_core::PaintColor> {
-        authored_paint(self.paint_colors.selection_background)
-            .or(self.selection_background.map(Into::into))
-    }
-
-    /// The border colour a slot paints: what the author wrote, in the space
-    /// they wrote it, else the resolved [`Self::border_color`].
-    pub fn border_paint(&self) -> Option<nana_ui_core::PaintColor> {
-        authored_paint(self.paint_colors.border).or(self.border_color.map(Into::into))
-    }
-
-    /// The resolved [`Self::color`] in the space the author wrote it. A
-    /// state laid over the resolved colour (a busy action's muting, a
-    /// transition's sample) is not what the author wrote, and is painted as
-    /// resolved.
-    pub fn color_in_authored_space(&self) -> Option<nana_ui_core::PaintColor> {
-        in_authored_space(self.color, self.paint_colors.color)
-    }
-
-    /// The resolved [`Self::background`] in the space the author wrote it;
-    /// see [`Self::color_in_authored_space`].
-    pub fn background_in_authored_space(&self) -> Option<nana_ui_core::PaintColor> {
-        in_authored_space(self.background, self.paint_colors.background)
-    }
-
-    /// The resolved [`Self::border_color`] in the space the author wrote
-    /// it; see [`Self::color_in_authored_space`].
-    pub fn border_color_in_authored_space(&self) -> Option<nana_ui_core::PaintColor> {
-        in_authored_space(self.border_color, self.paint_colors.border)
-    }
-
-    pub(crate) fn has_local_paint(&self) -> bool {
-        self.background.is_some()
-            || self.border_color.is_some()
-            || self.ring_color.is_some()
-            || (!self.paint_colors.is_shared_default() && {
-                let slots = &self.paint_colors;
-                slots.background.is_some()
-                    || slots.border.is_some()
-                    || slots.border_top.is_some()
-                    || slots.border_right.is_some()
-                    || slots.border_bottom.is_some()
-                    || slots.border_left.is_some()
-                    || slots.outline.is_some()
-            })
-    }
-
-    pub(crate) fn without_local_paint(&self) -> Self {
-        let paint_colors = if self.paint_colors.is_shared_default() {
-            Default::default()
-        } else {
-            let src = &*self.paint_colors;
-            nana_ui_core::PaintColorSlots {
-                color: src.color,
-                selection_background: src.selection_background,
-                selection_color: src.selection_color,
-                ..Default::default()
-            }
-            .into()
-        };
-        Self {
-            inherited: Arc::clone(&self.inherited),
-            paint_colors,
-            background: None,
-            border_color: None,
-            ring_color: None,
-        }
-    }
-}
-
-impl Default for ComputedStyle {
-    fn default() -> Self {
-        Self {
-            inherited: interned_default_inherited_style(),
-            paint_colors: Default::default(),
-            background: None,
-            border_color: None,
-            ring_color: None,
-        }
-    }
-}
-
-impl PartialEq for ComputedStyle {
-    fn eq(&self, other: &Self) -> bool {
-        self.background == other.background
-            && self.border_color == other.border_color
-            && self.ring_color == other.ring_color
-            && self.paint_colors == other.paint_colors
-            && (Arc::ptr_eq(&self.inherited, &other.inherited)
-                || *self.inherited == *other.inherited)
-    }
-}
-
-impl Deref for ComputedStyle {
-    type Target = InheritedStyle;
-
-    fn deref(&self) -> &Self::Target {
-        &self.inherited
-    }
-}
-
-impl DerefMut for ComputedStyle {
-    fn deref_mut(&mut self) -> &mut Self::Target {
-        Arc::make_mut(&mut self.inherited)
-    }
-}
-
-/// Text a node shows or a shaper measures.
-///
-/// The value is a [`TextValue`]: cloning it is a reference count, and one
-/// taken from an editor's session carries the stamp that names its bytes, so
-/// a host that retained geometry for it recognises it without comparing
-/// (Issue #182).
-#[derive(Debug, Clone, PartialEq, Default)]
-pub struct TextContent {
-    pub value: TextValue,
-}
-
-/// Shared, cheaply cloned text; see [`nana_text::SharedText`].
-pub type TextValue = nana_text::SharedText;
-
-impl TextContent {
-    pub fn new(value: impl Into<TextValue>) -> Self {
-        Self {
-            value: value.into(),
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
-pub struct TextMetrics {
-    pub width: f32,
-    pub height: f32,
-    /// First-line ascent in CSS px (line box top to alphabetic baseline).
-    /// `None` = layout falls back to [`nana_ui_core::TEXT_APPROX_ASCENT_EM`].
-    pub ascent: Option<f32>,
-}
-
-/// The ascent and descent of a style's own face, in CSS px at the style's font
-/// size: what the strut of an ordinary block's line boxes starts from (CSS 2.1
-/// §10.8.1). See [`TextShaper::strut_metrics`].
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
-pub struct FontStrut {
-    pub ascent: f32,
-    pub descent: f32,
-}
-
 /// Shaped intrinsic text owned by an EmptyState rather than application child
 /// nodes. Runtime layout and every renderer consume the same measured runs.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
@@ -2585,25 +2136,6 @@ pub(crate) struct ModalTextPresentation {
     pub title: TextMetrics,
     pub description: Option<TextMetrics>,
     pub body: Option<TextMetrics>,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
-pub struct TextShapeConstraints {
-    pub max_width: Option<f32>,
-    pub max_height: Option<f32>,
-    pub wrap: bool,
-    pub ellipsis: bool,
-    pub max_lines: Option<u16>,
-    pub shaping: TextShaping,
-    pub preserve_lines: bool,
-    pub wrap_break: nana_ui_core::TextWrapBreak,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum TextShaping {
-    #[default]
-    Auto,
-    Advanced,
 }
 
 /// A pointer hit resolved onto a caret: the UTF-8 boundary, plus which side of
@@ -3128,184 +2660,12 @@ pub struct ModalLayoutInput {
     pub body_text: Option<TextMetrics>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
-pub struct LayoutBox {
-    pub x: f32,
-    pub y: f32,
-    pub width: f32,
-    pub height: f32,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
-pub struct ScrollOffset {
-    pub x: f32,
-    pub y: f32,
-}
-
-/// Derived scrollport and content extents in logical pixels. Absence means
-/// the layout backend has not measured this scroll container yet.
-///
-/// A [`ScrollOffset`] is physical: the content is drawn translated by
-/// `-offset`, and `0` shows the scrollport's own box. An axis whose start edge
-/// is the right or the bottom (`direction: rtl`, `vertical-rl`'s block axis,
-/// `*-reverse` flex) overflows toward the left or the top, so its offsets run
-/// negative, from `origin_x` / `origin_y` up to `0` — CSSOM's negative
-/// `scrollLeft` / `scrollTop`. Every other axis has an origin of `0`.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct ScrollMetrics {
-    pub viewport_width: f32,
-    pub viewport_height: f32,
-    pub content_width: f32,
-    pub content_height: f32,
-    /// Smallest reachable offset on each axis; never positive.
-    pub origin_x: f32,
-    pub origin_y: f32,
-}
-
 /// Exclusive overlay state attached to an overlay host. `active` must be a
 /// direct child of the host; `restore_focus` remains in the same document.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct OverlayHostState {
     pub active: Option<StableNodeId>,
     pub restore_focus: Option<StableNodeId>,
-}
-
-impl ScrollMetrics {
-    /// The scrolling area (CSSOM View) of a scrollport `viewport` whose
-    /// descendant boxes span `content` (`[left, top, right, bottom]`, in the
-    /// same space; an empty span has `left > right`). Each axis is the
-    /// scrollport stretched to the content overflowing past its end edge and
-    /// nothing past its start edge — the left / top, or the right / bottom
-    /// where `far_start` says the axis starts there. Content on the start
-    /// side is unreachable, as in CSS.
-    pub fn scrolling_area(viewport: LayoutBox, content: [f32; 4], far_start: [bool; 2]) -> Self {
-        let axis = |start: f32, length: f32, low: f32, high: f32, far: bool| {
-            if far {
-                let extent = length.max(start + length - low);
-                (extent, length - extent)
-            } else {
-                (length.max(high - start).max(0.0), 0.0)
-            }
-        };
-        let (content_width, origin_x) = axis(
-            viewport.x,
-            viewport.width,
-            content[0],
-            content[2],
-            far_start[0],
-        );
-        let (content_height, origin_y) = axis(
-            viewport.y,
-            viewport.height,
-            content[1],
-            content[3],
-            far_start[1],
-        );
-        Self {
-            viewport_width: viewport.width,
-            viewport_height: viewport.height,
-            content_width,
-            content_height,
-            origin_x,
-            origin_y,
-        }
-    }
-
-    /// The scroll origin: the offset showing each axis's start edge after
-    /// the content overflowing past it. `0` unless the axis starts at the
-    /// right / bottom.
-    pub fn min_offset(self) -> ScrollOffset {
-        ScrollOffset {
-            x: self.origin_x,
-            y: self.origin_y,
-        }
-    }
-
-    pub fn max_offset(self) -> ScrollOffset {
-        ScrollOffset {
-            x: self.origin_x + (self.content_width - self.viewport_width).max(0.0),
-            y: self.origin_y + (self.content_height - self.viewport_height).max(0.0),
-        }
-    }
-
-    pub fn clamp(self, offset: ScrollOffset) -> ScrollOffset {
-        let (min, max) = (self.min_offset(), self.max_offset());
-        ScrollOffset {
-            x: offset.x.clamp(min.x, max.x),
-            y: offset.y.clamp(min.y, max.y),
-        }
-    }
-}
-
-impl LayoutBox {
-    /// An empty box at `(x, y)`: a point to anchor to.
-    pub(crate) fn point(x: f32, y: f32) -> Self {
-        Self {
-            x,
-            y,
-            ..Self::default()
-        }
-    }
-
-    /// The x of the right edge.
-    pub fn right(self) -> f32 {
-        self.x + self.width
-    }
-
-    /// The y of the bottom edge.
-    pub fn bottom(self) -> f32 {
-        self.y + self.height
-    }
-
-    /// The smallest box that covers both.
-    #[must_use]
-    pub fn union(self, other: Self) -> Self {
-        let x = self.x.min(other.x);
-        let y = self.y.min(other.y);
-        Self {
-            x,
-            y,
-            width: self.right().max(other.right()) - x,
-            height: self.bottom().max(other.bottom()) - y,
-        }
-    }
-
-    /// The overlap of both, `None` where they do not share an area.
-    pub fn intersection(self, other: Self) -> Option<Self> {
-        let x = self.x.max(other.x);
-        let y = self.y.max(other.y);
-        let width = self.right().min(other.right()) - x;
-        let height = self.bottom().min(other.bottom()) - y;
-        (width > 0.0 && height > 0.0).then_some(Self {
-            x,
-            y,
-            width,
-            height,
-        })
-    }
-
-    /// Every edge moved `amount` inward (outward when negative); a side
-    /// that would cross its opposite collapses to zero at the box's middle.
-    #[must_use]
-    pub fn inset(self, amount: f32) -> Self {
-        let width = (self.width - 2.0 * amount).max(0.0);
-        let height = (self.height - 2.0 * amount).max(0.0);
-        Self {
-            x: self.x + (self.width - width) * 0.5,
-            y: self.y + (self.height - height) * 0.5,
-            width,
-            height,
-        }
-    }
-
-    pub fn contains(self, x: f32, y: f32) -> bool {
-        self.width > 0.0
-            && self.height > 0.0
-            && x >= self.x
-            && y >= self.y
-            && x < self.x + self.width
-            && y < self.y + self.height
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -4541,147 +3901,6 @@ impl TextInputState {
 /// can reach its own painter without Runtime learning a shading model.
 /// [`Self::dedicated_pass`] asks the painter to open a pass for this node
 /// instead of joining the current one.
-#[derive(Debug, Clone, PartialEq)]
-pub struct CustomRenderNode {
-    pub renderer: Arc<str>,
-    pub resource: Arc<str>,
-    pub revision: u64,
-    pub fit: nana_ui_core::ContentFit,
-    pub params: Option<Arc<[f32]>>,
-    pub dedicated_pass: bool,
-    /// 在纹理下方绘制 alpha 棋盘底（host texture 渲染器契约）。
-    pub checkerboard: bool,
-    /// 纹理缩放系数，1.0 为适配原始大小（host texture 渲染器契约）。
-    pub zoom: f32,
-    /// 采样方式（host texture 渲染器契约）：默认单层双线性，宿主按
-    /// `painted_extent` 准备尺寸；[`nana_ui_core::ImageSampling::Mipmap`]
-    /// 对宿主提供的 mip 链做三线性采样。
-    pub sampling: nana_ui_core::ImageSampling,
-    /// Type-erased payload for inline custom GPU renderers (for example charts),
-    /// keeping `nana-ui-scene` decoupled from component model crates.
-    pub payload: Option<crate::CustomGpuPayload>,
-    /// Animation deadline for an inline GPU payload's active transition or hover.
-    pub transition_until: Option<std::time::Duration>,
-    /// Node-local ink bounds extending beyond `LayoutBox` when specified.
-    pub ink_bounds: Option<nana_ui_core::LogicalRect>,
-    /// The texture already holds what the node's subtree would draw (a
-    /// vector rasterized whole), so nothing below the node paints.
-    pub covers_subtree: bool,
-}
-
-impl CustomRenderNode {
-    pub fn new(
-        renderer: impl Into<Arc<str>>,
-        resource: impl Into<Arc<str>>,
-        revision: u64,
-    ) -> Self {
-        Self {
-            renderer: renderer.into(),
-            resource: resource.into(),
-            revision,
-            fit: nana_ui_core::ContentFit::Fill,
-            params: None,
-            dedicated_pass: false,
-            checkerboard: false,
-            zoom: 1.0,
-            sampling: nana_ui_core::ImageSampling::Resample,
-            payload: None,
-            transition_until: None,
-            ink_bounds: None,
-            covers_subtree: false,
-        }
-    }
-
-    /// Whether `renderer` draws this node. Renderer names are an open
-    /// namespace (an extension registers its own); this is the one place a
-    /// name is compared.
-    pub fn renders(&self, renderer: &str) -> bool {
-        self.renderer.as_ref() == renderer
-    }
-
-    /// Whether the node samples a host texture ([`crate::HOST_TEXTURE_RENDERER`]).
-    pub fn is_host_texture(&self) -> bool {
-        self.renders(crate::HOST_TEXTURE_RENDERER)
-    }
-
-    /// Declare that the texture holds the whole subtree
-    /// ([`Self::covers_subtree`]).
-    pub const fn with_covers_subtree(mut self, covers_subtree: bool) -> Self {
-        self.covers_subtree = covers_subtree;
-        self
-    }
-
-    pub const fn with_fit(mut self, fit: nana_ui_core::ContentFit) -> Self {
-        self.fit = fit;
-        self
-    }
-
-    /// 选择采样方式，见 [`nana_ui_core::ImageSampling`]。
-    pub const fn with_sampling(mut self, sampling: nana_ui_core::ImageSampling) -> Self {
-        self.sampling = sampling;
-        self
-    }
-
-    /// 在纹理下方绘制 alpha 棋盘底。
-    pub const fn with_checkerboard(mut self, checkerboard: bool) -> Self {
-        self.checkerboard = checkerboard;
-        self
-    }
-
-    /// 设置纹理缩放系数（非有限值忽略，保持原值语义为 1.0 由调用方保证）。
-    pub const fn with_zoom(mut self, zoom: f32) -> Self {
-        self.zoom = zoom;
-        self
-    }
-
-    /// Attaches renderer-defined presentation values. Non-finite entries become
-    /// zero so a painter never uploads NaN into a uniform.
-    pub fn with_params(mut self, params: impl IntoIterator<Item = f32>) -> Self {
-        self.params = Some(
-            params
-                .into_iter()
-                .map(|value| if value.is_finite() { value } else { 0.0 })
-                .collect(),
-        );
-        self
-    }
-
-    /// Requests a dedicated render pass for this node.
-    pub const fn with_dedicated_pass(mut self, dedicated_pass: bool) -> Self {
-        self.dedicated_pass = dedicated_pass;
-        self
-    }
-
-    /// Attaches an opaque component payload for inline GPU rendering.
-    pub fn with_payload(mut self, payload: crate::CustomGpuPayload) -> Self {
-        self.payload = Some(payload);
-        self
-    }
-
-    /// Records the animation deadline when an inline GPU payload is in motion.
-    pub const fn with_transition_until(
-        mut self,
-        transition_until: Option<std::time::Duration>,
-    ) -> Self {
-        self.transition_until = transition_until;
-        self
-    }
-
-    /// Sets node-local ink bounds for culling and dirty-region accounting.
-    pub const fn with_ink_bounds(mut self, ink_bounds: Option<nana_ui_core::LogicalRect>) -> Self {
-        self.ink_bounds = ink_bounds;
-        self
-    }
-
-    /// Renderer-defined parameter at `index`, or `None` when absent.
-    pub fn param(&self, index: usize) -> Option<f32> {
-        self.params
-            .as_ref()
-            .and_then(|params| params.get(index))
-            .copied()
-    }
-}
-
 /// One document-level text selection. Not a second TextInput.
 #[derive(Debug, Clone, PartialEq)]
 pub struct DocumentTextSelection {
@@ -4703,356 +3922,6 @@ impl DocumentTextSelection {
             (self.end, self.start)
         }
     }
-}
-
-/// What a [`crate::RichTextEditor`] draws over its text, in byte offsets of
-/// the text the node shows (the document with any IME preedit spliced in).
-/// The scene turns them into rectangles from the very layout the text is
-/// drawn from, so the caret never lags a frame behind the glyphs.
-#[derive(Debug, Clone, PartialEq, Default)]
-pub struct RichEditorMarks {
-    /// Selected bytes; empty for a caret alone.
-    pub selection: std::ops::Range<usize>,
-    /// The caret's byte, when one is drawn (focused and editable).
-    pub caret: Option<usize>,
-    /// Draw editor-only objects (marker chips).
-    pub show_editor_objects: bool,
-}
-
-/// Where a node or floating overlay surface mounts visually in the scene tree.
-///
-/// Logical ownership, events, focus, and theme tokens always remain with the
-/// declared [`ExtractedNode::parent`]; only visual inheritance and paint/hit
-/// stacking follow the resolved visual parent.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
-pub enum VisualParent {
-    /// Document root overlay scope (`OverlayMount::NearestModal` outside any modal).
-    #[default]
-    Root,
-    /// Top-layer overlay scope (`OverlayMount::TopLayer`), escaping and stacking above all modals.
-    TopLayer,
-    /// Scoped to an enclosing `ModalFrame` (`OverlayMount::NearestModal` inside a modal):
-    /// inherits the modal's visual groups/opacity, skips everything inside the modal body,
-    /// and stacks above the modal's body/footer while staying below higher or later modals.
-    Modal(StableNodeId),
-    /// Normal visual child of `Node(id)` (`OverlayMount::Inline` or ordinary tree hierarchy).
-    Node(StableNodeId),
-    /// Child of `id`'s floating overlay surface (`VisualNode::Overlay(id)`).
-    Overlay(StableNodeId),
-}
-
-/// Compact per-node layout facts exported at the extract boundary instead
-/// of retaining/cloning a full `Arc<LayoutResult>` per extracted node.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct ExtractedLayout {
-    pub generation: u64,
-    pub clip_parent: Option<StableNodeId>,
-    pub scroll_metrics: Option<crate::ScrollMetrics>,
-    pub atomic_inline: bool,
-    pub sticky_boxes: crate::StickyBoxes,
-}
-
-/// Whether a box with `layout` and its own `z_index` (as
-/// [`ExtractedNode::z_index`] carries it) is a paint stacking context: what
-/// it holds sorts inside it, and it sorts as one among the boxes of the
-/// context around it. Scene paint order and Runtime hit order both ask this,
-/// so the pointer goes where the paint is.
-///
-/// `isolation` and any style `z-index` open one
-/// ([`nana_ui_core::LayoutStyle::creates_paint_stacking_context`]), and so
-/// does a `z-index` the Runtime gives (an open menu's content, a reorder
-/// preview).
-pub fn forms_stacking_context(layout: &nana_ui_core::LayoutStyle, z_index: i32) -> bool {
-    layout.creates_paint_stacking_context() || z_index != 0
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct ExtractedNode {
-    /// Canonical geometry facts exported at extraction time in the node's own
-    /// coordinates (border box at the origin), so a node that only moved keeps
-    /// them and scrolling keeps the logical layout generation intact.
-    pub extracted_layout: Option<ExtractedLayout>,
-    pub id: StableNodeId,
-    /// Shared with `UiWorld` so idle extract is an Arc bump, not a `NodeKind` clone.
-    pub kind: Arc<NodeKind>,
-    pub parent: Option<StableNodeId>,
-    /// Visual parent for `VisualNode::Node(self.id)` when it differs from
-    /// [`Self::parent`] (e.g., an item inside a triggered menu or a standalone
-    /// floating overlay with `OverlayMount`). `None` derives from `parent`.
-    pub visual_parent: Option<VisualParent>,
-    /// Visual parent for `VisualNode::Overlay(self.id)` (triggered overlay
-    /// surfaces and open `Select` menus). `None` mounts at `Root`.
-    pub overlay_visual_parent: Option<VisualParent>,
-    /// Shared with retained hierarchy. Idle extract does not clone the child list.
-    pub children: Arc<Vec<StableNodeId>>,
-    /// Where the box stood on the page when this record was extracted. A
-    /// renderer that keeps the record of a node only moved since
-    /// ([`ExtractedMove`]) places it from [`Self::local_layout`] instead:
-    /// everything else the record holds is measured from the box's own
-    /// origin, or (a visual that reads the page) extracted again.
-    pub layout: LayoutBox,
-    /// The box measured from the origin of [`Self::layout_frame`], as
-    /// [`crate::UiWorld::local_layout_box`] keeps it: what stays put when a
-    /// box above this one moves. The frame's page origin plus this, summed
-    /// down from the top one axis at a time, is [`Self::layout`] of a fresh
-    /// extraction to the bit.
-    pub local_layout: LayoutBox,
-    /// What [`Self::local_layout`] is measured from.
-    pub layout_frame: crate::LayoutFrame,
-    pub scroll_offset: ScrollOffset,
-    /// The node's style, its layout the resolved one.
-    ///
-    /// A renderer that keeps its records
-    /// ([`crate::UiWorld::extract_nodes_reusing`]) may read here, of the
-    /// fields only layout resolves, exactly these: `position`,
-    /// `overflow_x` / `overflow_y`, whether `display` is `Inline`, the
-    /// physical padding (`padding` and its four sides), and of a sticky box
-    /// its insets (`offset_*`), its margins (`margin` and its four sides)
-    /// and its `logical_edges`. A write of any other such field (sizes and
-    /// their limits, gaps, alignment, flow, grid, writing, `anchor`, the
-    /// insets and margins of a box that is not sticky) does not hand the
-    /// node back unless its box changes size, so a kept record holds that
-    /// field as it was before the write. Reading one of them off a record
-    /// is a stale read until `record_style_read_differs` (`world.rs`) and
-    /// the check beside it (`record_style_read`, `world/extraction.rs`)
-    /// name it. The cursor and `inert` are not handed back either.
-    pub source_style: NodeStyle,
-    /// Shared with `UiWorld` resolved style. Copy-on-write when a dirty node mutates.
-    pub style: Arc<ComputedStyle>,
-    pub text: Option<TextContent>,
-    pub text_metrics: Option<TextMetrics>,
-    /// The `nana-text` layout `text_metrics` were read from, when a plain text
-    /// node resolved through an engine (Issue #95). `None` for text measured by
-    /// the host shaper, which a renderer still lays out itself.
-    pub text_layout: Option<crate::RetainedTextLayout>,
-    /// Whether an authored newline in [`Self::text`] is a line break rather
-    /// than a space, as the constraints this node was measured with say.
-    ///
-    /// Carried rather than re-derived: a renderer that lays this text out
-    /// again has to reach the same answer, and `white-space` plus "is this a
-    /// multiline editor" is not something the scene can see.
-    pub text_preserve_lines: bool,
-    /// The node's own `z-index` (0 for `auto`): its level in the stacking
-    /// context it sits in, never an ancestor's. See [`forms_stacking_context`].
-    pub z_index: i32,
-    pub focused: bool,
-    /// Whether the node is a text editor: its text is shaped as one and
-    /// drawn from the editor presentation, not as plain text.
-    pub editable: bool,
-    pub text_spans: Vec<ExtractedTextSpan>,
-    /// The application's rich text for this node (`SetRichText`), when its
-    /// text is still that value's. The scene reads its paint tier; the
-    /// shaping tier is already in [`Self::text_layout`].
-    pub rich_text: Option<nana_ui_core::RichText>,
-    /// What a rich text editor draws over its own text: the selection, the
-    /// caret, and whether its editor-only objects show.
-    pub rich_editor: Option<RichEditorMarks>,
-    /// The node's per-glyph presentation (effects table and reveal).
-    pub glyph_presentation: Option<nana_ui_core::GlyphPresentation>,
-    /// Radius steps resolved against the installed theme, for the framework
-    /// chrome the Scene paints around this node's visual.
-    ///
-    /// A value the theme decided, carried to the renderer so the renderer
-    /// does not go looking for it (`UI_METRICS`).
-    pub chrome_radii: nana_ui_core::ChromeRadii,
-    pub custom_render: Option<CustomRenderNode>,
-    /// File-drop hover overlay resolved from the theme. Scene paints this as a
-    /// fill + border on the target box; it is not the node's own background.
-    pub drop_hover: Option<DropHoverOverlay>,
-    /// Document-level text selection highlights in paragraph-local coordinates.
-    pub document_text_selection: Vec<LayoutBox>,
-    /// Fill for [`Self::document_text_selection`]: author `::selection` background,
-    /// else theme `accent_soft`.
-    pub document_text_selection_color: [f32; 4],
-    /// Compositor-class overlay bindings and optional advanced layer request.
-    /// Logical style stays on [`Self::source_style`]; presentation is not baked in.
-    pub compositor: ExtractedCompositor,
-    /// What the node's [`crate::Painter`] recorded, resolved against the
-    /// installed theme (Issue #217). `None` for every node without a painter,
-    /// which keeps the built-in paint path.
-    pub custom_paint: Option<Arc<crate::PaintRecording>>,
-    /// Node-local paint output projected from [`crate::WidgetVisual`] (open widget visual path).
-    pub widget_paint: Option<Arc<crate::WidgetPaintOutput>>,
-}
-
-impl ExtractedNode {
-    /// Compare every field except [`Self::children`] without cloning `self`.
-    pub fn eq_ignoring_children(&self, other: &Self) -> bool {
-        let Self {
-            extracted_layout,
-            id,
-            kind,
-            parent,
-            visual_parent,
-            overlay_visual_parent,
-            children: _,
-            layout,
-            local_layout,
-            layout_frame,
-            scroll_offset,
-            source_style,
-            style,
-            text,
-            text_metrics,
-            text_layout,
-            text_preserve_lines,
-            z_index,
-            focused,
-            editable,
-            text_spans,
-            rich_text,
-            rich_editor,
-            glyph_presentation,
-            chrome_radii,
-            custom_render,
-            drop_hover,
-            document_text_selection,
-            document_text_selection_color,
-            compositor,
-            custom_paint,
-            widget_paint,
-        } = self;
-        *extracted_layout == other.extracted_layout
-            && *id == other.id
-            && *kind == other.kind
-            && *parent == other.parent
-            && *visual_parent == other.visual_parent
-            && *overlay_visual_parent == other.overlay_visual_parent
-            && *layout == other.layout
-            && *local_layout == other.local_layout
-            && *layout_frame == other.layout_frame
-            && *scroll_offset == other.scroll_offset
-            && *source_style == other.source_style
-            && *style == other.style
-            && *text == other.text
-            && *text_metrics == other.text_metrics
-            && *text_layout == other.text_layout
-            && *text_preserve_lines == other.text_preserve_lines
-            && *z_index == other.z_index
-            && *focused == other.focused
-            && *editable == other.editable
-            && *text_spans == other.text_spans
-            && *rich_text == other.rich_text
-            && *rich_editor == other.rich_editor
-            && *glyph_presentation == other.glyph_presentation
-            && *chrome_radii == other.chrome_radii
-            && *custom_render == other.custom_render
-            && *drop_hover == other.drop_hover
-            && *document_text_selection == other.document_text_selection
-            && *document_text_selection_color == other.document_text_selection_color
-            && *compositor == other.compositor
-            && *custom_paint == other.custom_paint
-            && *widget_paint == other.widget_paint
-    }
-
-    /// Compare every field except [`Self::layout`], [`Self::local_layout`],
-    /// [`Self::layout_frame`], and [`Self::extracted_layout`] without cloning `self`.
-    pub fn eq_ignoring_placement(&self, other: &Self) -> bool {
-        let Self {
-            extracted_layout: _,
-            id,
-            kind,
-            parent,
-            visual_parent,
-            overlay_visual_parent,
-            children,
-            layout: _,
-            local_layout: _,
-            layout_frame: _,
-            scroll_offset,
-            source_style,
-            style,
-            text,
-            text_metrics,
-            text_layout,
-            text_preserve_lines,
-            z_index,
-            focused,
-            editable,
-            text_spans,
-            rich_text,
-            rich_editor,
-            glyph_presentation,
-            chrome_radii,
-            custom_render,
-            drop_hover,
-            document_text_selection,
-            document_text_selection_color,
-            compositor,
-            custom_paint,
-            widget_paint,
-        } = self;
-        *id == other.id
-            && *kind == other.kind
-            && *parent == other.parent
-            && *visual_parent == other.visual_parent
-            && *overlay_visual_parent == other.overlay_visual_parent
-            && *children == other.children
-            && *scroll_offset == other.scroll_offset
-            && *source_style == other.source_style
-            && *style == other.style
-            && *text == other.text
-            && *text_metrics == other.text_metrics
-            && *text_layout == other.text_layout
-            && *text_preserve_lines == other.text_preserve_lines
-            && *z_index == other.z_index
-            && *focused == other.focused
-            && *editable == other.editable
-            && *text_spans == other.text_spans
-            && *rich_text == other.rich_text
-            && *rich_editor == other.rich_editor
-            && *glyph_presentation == other.glyph_presentation
-            && *chrome_radii == other.chrome_radii
-            && *custom_render == other.custom_render
-            && *drop_hover == other.drop_hover
-            && *document_text_selection == other.document_text_selection
-            && *document_text_selection_color == other.document_text_selection_color
-            && *compositor == other.compositor
-            && *custom_paint == other.custom_paint
-            && *widget_paint == other.widget_paint
-    }
-}
-
-/// A node layout only moved since the renderer's last extraction: its
-/// record is the one the renderer holds, but for where it is measured from
-/// (see [`crate::UiWorld::extract_nodes_reusing`]). Only the root of a moved
-/// subtree comes as one; what it holds moves with it and is not listed.
-#[derive(Debug, Clone, PartialEq)]
-pub struct ExtractedMove {
-    pub id: StableNodeId,
-    /// Where the box now stands on the page. The renderer's record keeps
-    /// the [`ExtractedNode::layout`] it was extracted with: its rectangles
-    /// are in that space.
-    pub layout: LayoutBox,
-    pub local_layout: LayoutBox,
-    pub layout_frame: crate::LayoutFrame,
-    pub extracted_layout: Option<ExtractedLayout>,
-}
-
-/// Scene layer promotion hint produced at extract. Empty for layout/paint tracks.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub struct ExtractedCompositor {
-    /// Winning compositor-class overlay tracks at extract time.
-    pub bindings: Vec<nana_ui_core::motion::MotionTrackId>,
-    /// Advanced API: request a layer even without an overlay.
-    pub request_layer: bool,
-}
-
-/// Theme-resolved drop-target hover overlay.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct DropHoverOverlay {
-    pub fill: [f32; 4],
-    pub border: [f32; 4],
-}
-
-/// Theme-resolved committed-text span ready for Scene paint.
-#[derive(Debug, Clone, PartialEq)]
-pub struct ExtractedTextSpan {
-    pub start: usize,
-    pub end: usize,
-    /// The run's colour, in the space it was written in: a syntax or
-    /// bracket colour is sRGB, CSS `::selection` may be wider.
-    pub color: nana_ui_core::PaintColor,
 }
 
 #[cfg(test)]

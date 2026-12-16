@@ -131,7 +131,7 @@ def main() -> int:
         ROOT / "crates/nana-ui-runtime/src/framework/hooks.rs"
     ).read_text(encoding="utf-8")
     runtime_document = (
-        ROOT / "crates/nana-ui-scene/src/runtime_document.rs"
+        ROOT / "crates/nana-ui/src/runtime_document.rs"
     ).read_text(encoding="utf-8")
     application = (ROOT / "crates/nana-ui/src/application.rs").read_text(encoding="utf-8")
     wgpu_interop = (ROOT / "crates/nana-gpu/src/wgpu_interop.rs").read_text(

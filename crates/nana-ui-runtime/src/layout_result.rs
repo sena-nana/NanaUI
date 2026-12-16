@@ -122,24 +122,7 @@ pub struct LayoutChildPlacement {
     pub index: usize,
 }
 
-/// What a node's local layout box is measured from (see
-/// [`crate::UiWorld::local_layout_box`]). Its document box is that origin
-/// plus the local box, summed down from the root one axis at a time, so a
-/// subtree that moves keeps every local box under it.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
-pub enum LayoutFrame {
-    /// The parent's border-box origin: every box in flow, and an absolute
-    /// box whose containing block is its parent.
-    #[default]
-    Parent,
-    /// The border-box origin of an ancestor: an absolute box's containing
-    /// block when it is not the parent.
-    Block(StableNodeId),
-    /// The document origin: a root, a `fixed` box, an absolute box under the
-    /// initial containing block, and a triggered menu's items, which hang
-    /// off the viewport.
-    Page,
-}
+pub use nana_ui_scene_ir::{LayoutFrame, place_box};
 
 /// Origin of a layout result.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
@@ -386,16 +369,6 @@ impl LayoutResult {
             delta = delta.union(Delta::TOPOLOGY);
         }
         delta
-    }
-}
-
-/// `local`, a box of a node's own geometry measured from its border-box
-/// origin, where that origin stands on the page.
-pub(crate) fn place_box(origin: [f32; 2], local: LayoutBox) -> LayoutBox {
-    LayoutBox {
-        x: origin[0] + local.x,
-        y: origin[1] + local.y,
-        ..local
     }
 }
 

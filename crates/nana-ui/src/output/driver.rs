@@ -2,9 +2,10 @@
 //! Application state and the retained document remain owned by the caller.
 
 use super::trace::{OutputWorkObservation, PresentationWork};
+use crate::{RuntimeDocument, RuntimeFrameUpdate};
 use nana_gpu::{FrameContext, GpuContext, GpuRenderTarget};
 use nana_ui_runtime::{FrameworkError, LayoutViewport, MediaPacing, MediaSampleRequest};
-use nana_ui_scene::{RuntimeDocument, RuntimeFrameUpdate, UiScene};
+use nana_ui_scene::UiScene;
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};

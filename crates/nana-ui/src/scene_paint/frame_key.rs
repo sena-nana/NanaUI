@@ -323,7 +323,7 @@ mod tests {
         };
         use std::time::Duration;
         let id = nana_ui_runtime::DocumentId::new(1).unwrap();
-        let mut document = nana_ui_scene::RuntimeDocument::new(id);
+        let mut document = crate::RuntimeDocument::new(id);
         let node = document
             .context_mut()
             .create_component(id, nana_ui_runtime::Stack::column(0.0))

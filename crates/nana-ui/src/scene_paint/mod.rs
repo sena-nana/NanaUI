@@ -23,6 +23,7 @@ mod icon;
 pub(crate) mod icon_raster;
 mod image_resample;
 pub(crate) mod image_url;
+mod inline_gpu;
 mod material;
 mod mesh;
 pub(crate) mod motion;

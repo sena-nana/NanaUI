@@ -3,8 +3,8 @@ use std::fmt;
 use std::sync::Arc;
 
 use nana_gpu::{FrameContext, GpuContext, GpuSubmission, GpuTextureFormat};
-use nana_ui_runtime::CustomRenderNode;
 use nana_ui_scene::{PrimitiveId, SceneHostTexture, ScenePrimitiveKind, UiScene};
+use nana_ui_scene_ir::CustomPassNode;
 
 use crate::ScenePresentationProfile;
 use crate::gpu_work::GpuWorkSink;
@@ -13,7 +13,7 @@ use crate::{LogicalRect, PhysicalRect};
 #[derive(Debug, Clone)]
 pub struct SceneGpuNode {
     pub id: PrimitiveId,
-    pub custom: CustomRenderNode,
+    pub custom: CustomPassNode,
     pub opacity: f32,
 }
 
@@ -258,7 +258,7 @@ pub trait SceneGpuRenderer: fmt::Debug + Send + Sync + 'static {
     /// Opt into reusing prepared UI commands. Change this version whenever
     /// `prepare` must run again. The default is dynamic; rendering still runs
     /// on every requested frame even when preparation is reused.
-    fn preparation_version(&self, _node: &CustomRenderNode) -> Option<u64> {
+    fn preparation_version(&self, _node: &CustomPassNode) -> Option<u64> {
         None
     }
 
@@ -266,7 +266,7 @@ pub trait SceneGpuRenderer: fmt::Debug + Send + Sync + 'static {
     /// prepared command reuse. Animated renderers return `None` even when
     /// `preparation_version` is stable. The default preserves the legacy
     /// preparation-version contract for existing retained renderers.
-    fn content_version(&self, node: &CustomRenderNode) -> Option<u64> {
+    fn content_version(&self, node: &CustomPassNode) -> Option<u64> {
         self.preparation_version(node)
     }
 
@@ -342,7 +342,7 @@ pub enum SceneResourceUse<'a> {
     /// A host texture samples the slot.
     HostTexture(&'a SceneHostTexture),
     /// A registered renderer draws the node naming the resource.
-    Custom(&'a CustomRenderNode),
+    Custom(&'a CustomPassNode),
 }
 
 impl<'a> SceneResourceUse<'a> {
@@ -381,7 +381,7 @@ impl<'a> SceneResourceUse<'a> {
 /// [`SceneResourceUse`] kept past the scene, for the submission callback.
 enum ProducedFor {
     HostTexture(SceneHostTexture),
-    Custom(CustomRenderNode),
+    Custom(CustomPassNode),
 }
 
 /// Advanced graph-scheduled offscreen on the HostTexture path.
@@ -493,14 +493,12 @@ impl SceneResourceProducerRegistry {
                     zoom.to_bits().hash(&mut revision);
                 }
                 SceneResourceUse::Custom(node) => {
-                    node.renderer.hash(&mut revision);
+                    node.renderer_id.hash(&mut revision);
                     node.revision.hash(&mut revision);
                     node.resource.hash(&mut revision);
                     node.fit.hash(&mut revision);
                     node.dedicated_pass.hash(&mut revision);
-                    node.checkerboard.hash(&mut revision);
-                    node.zoom.to_bits().hash(&mut revision);
-                    node.sampling.hash(&mut revision);
+                    node.covers_subtree.hash(&mut revision);
                     node.params.is_some().hash(&mut revision);
                     if let Some(params) = &node.params {
                         params.len().hash(&mut revision);
@@ -578,8 +576,8 @@ impl SceneGpuRendererRegistry {
             let ScenePrimitiveKind::Custom { node, .. } = &primitive.kind else {
                 continue;
             };
-            if let Some(renderer) = self.renderers.get(node.renderer.as_ref()) {
-                node.renderer.hash(&mut revision);
+            if let Some(renderer) = self.renderers.get(node.renderer_id.as_ref()) {
+                node.renderer_id.hash(&mut revision);
                 node.revision.hash(&mut revision);
                 (Arc::as_ptr(renderer) as *const () as usize).hash(&mut revision);
                 renderer.content_version(node)?.hash(&mut revision);
@@ -650,7 +648,7 @@ mod tests {
             }
         }
         let id = nana_ui_runtime::DocumentId::new(1).unwrap();
-        let mut document = nana_ui_scene::RuntimeDocument::new(id);
+        let mut document = crate::RuntimeDocument::new(id);
         let mut view = nana_ui_runtime::GpuTextureView::new("source");
         let layout = Arc::make_mut(&mut view.style.layout);
         layout.width = Some(nana_ui_core::LengthSpec::Px(64.0));
@@ -672,10 +670,12 @@ mod tests {
         registry.insert("source", Arc::new(StableProducer));
         let first = registry.retained_revision(&scene);
         assert!(first.0 && first.1.is_some());
-        let custom = nodes[0].custom_render.as_mut().unwrap();
-        let version = custom.revision;
-        custom.zoom = 2.0;
-        assert_eq!(custom.revision, version);
+        let Some(nana_ui_scene_ir::SceneGpuNode::HostTexture(host)) =
+            nodes[0].custom_render.as_mut()
+        else {
+            panic!("expected HostTexture node");
+        };
+        host.zoom = 2.0;
         scene.apply_delta(nodes, []);
         assert_ne!(registry.retained_revision(&scene), first);
     }
@@ -703,14 +703,14 @@ mod tests {
         #[derive(Debug)]
         struct Versioned(Arc<AtomicU64>);
         impl SceneGpuRenderer for Versioned {
-            fn preparation_version(&self, _: &CustomRenderNode) -> Option<u64> {
+            fn preparation_version(&self, _: &CustomPassNode) -> Option<u64> {
                 Some(self.0.load(Ordering::Relaxed))
             }
             fn prepare(&self, _: &SceneGpuNode, _: SceneGpuPrepareContext<'_>) {}
             fn render(&self, _: &SceneGpuNode, _: SceneGpuRenderContext<'_>) {}
         }
         let id = nana_ui_runtime::DocumentId::new(1).unwrap();
-        let mut document = nana_ui_scene::RuntimeDocument::new(id);
+        let mut document = crate::RuntimeDocument::new(id);
         let mut view = nana_ui_runtime::GpuView::new(7);
         let layout = Arc::make_mut(&mut view.style.layout);
         layout.width = Some(nana_ui_core::LengthSpec::Px(64.0));
@@ -735,10 +735,10 @@ mod tests {
         #[derive(Debug)]
         struct Animated;
         impl SceneGpuRenderer for Animated {
-            fn preparation_version(&self, _: &CustomRenderNode) -> Option<u64> {
+            fn preparation_version(&self, _: &CustomPassNode) -> Option<u64> {
                 Some(1)
             }
-            fn content_version(&self, _: &CustomRenderNode) -> Option<u64> {
+            fn content_version(&self, _: &CustomPassNode) -> Option<u64> {
                 None
             }
             fn prepare(&self, _: &SceneGpuNode, _: SceneGpuPrepareContext<'_>) {}

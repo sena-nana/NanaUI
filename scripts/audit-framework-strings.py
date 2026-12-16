@@ -23,6 +23,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 SOURCE_ROOTS = (
     "crates/nana-ui-core/src",
+    "crates/nana-ui-scene-ir/src",
     "crates/nana-ui-runtime/src",
     "crates/nana-ui-scene/src",
     "crates/nana-ui/src",

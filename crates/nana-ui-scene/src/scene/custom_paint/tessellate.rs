@@ -42,7 +42,7 @@ pub(super) fn path_is_drawable(path: &PaintPath, t: Affine) -> bool {
 
 /// How far from the node's origin a path may reach, under its transform,
 /// and still be drawn: a million pixels is far past any screen.
-pub(super) const MAX_COORDINATE: f32 = nana_ui_runtime::MAX_PATH_COORDINATE;
+pub(super) const MAX_COORDINATE: f32 = nana_ui_scene_ir::MAX_PATH_COORDINATE;
 
 /// The longest stroke width, blur or spread drawn as asked.
 pub(super) const MAX_LENGTH: f32 = 1.0e4;
@@ -50,7 +50,7 @@ pub(super) const MAX_LENGTH: f32 = 1.0e4;
 /// Sub-paths as polylines under `t`, each with whether it was closed.
 /// `tolerance` is in the space `t` maps to.
 pub(super) fn flatten(path: &PaintPath, t: Affine, tolerance: f32) -> Vec<(Contour, bool)> {
-    nana_ui_runtime::flatten_path(path, t, tolerance)
+    nana_ui_scene_ir::flatten_path(path, t, tolerance)
         .into_iter()
         .map(|(pts, close)| {
             let mut contour: Contour = Vec::with_capacity(pts.len());

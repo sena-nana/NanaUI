@@ -5,10 +5,11 @@ use super::{
     OutputConsumerId, OutputConsumerKind, OutputOwnership, OutputTextAa, PresentationDriver,
     PresentationError, PresentationId, PresenterCapabilities, RenderTargetRequirements,
 };
+use crate::RuntimeDocument;
 use crate::{ScenePresentationProfile, test_gpu};
 use nana_gpu::{GpuTexture, GpuTextureDescriptor, GpuTextureFormat, GpuTextureUsages};
 use nana_ui_runtime::{DocumentId, Text};
-use nana_ui_scene::{RuntimeDocument, UiScene};
+use nana_ui_scene::UiScene;
 use std::time::{Duration, Instant};
 
 const EXTENT: [u32; 2] = [64, 48];

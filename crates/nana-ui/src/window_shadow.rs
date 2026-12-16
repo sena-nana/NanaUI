@@ -317,7 +317,7 @@ mod tests {
         use nana_ui_core::LengthSpec;
         use nana_ui_runtime::{DocumentId, LayoutViewport, MeasureTextShaper, Stack};
         let document_id = DocumentId::new(1).unwrap();
-        let mut document = nana_ui_scene::RuntimeDocument::new(document_id);
+        let mut document = crate::RuntimeDocument::new(document_id);
         use nana_ui_runtime::view::widget;
         document
             .context_mut()

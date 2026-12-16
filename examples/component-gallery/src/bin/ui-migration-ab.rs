@@ -6,6 +6,7 @@
 
 use std::sync::{Arc, Mutex};
 
+use nana_ui::RuntimeDocument;
 use nana_ui::runtime::GraphCanvasEvent;
 use nana_ui::runtime::view::{El, IntoView, entity_ref, widget};
 use nana_ui::runtime::{
@@ -24,7 +25,6 @@ use nana_ui::{
 use nana_ui_core::{SplitPaneModel, WorkspaceModel};
 use nana_ui_platform::host::WindowCommand;
 use nana_ui_platform::{InputPayload, WindowId};
-use nana_ui_scene::RuntimeDocument;
 
 const SLOT_INSET: f32 = 8.0;
 

@@ -217,10 +217,8 @@ fn describe_primitive(primitive: &nana_ui_scene::ScenePrimitive) -> String {
         ScenePrimitiveKind::HostTexture { .. } | ScenePrimitiveKind::Custom { .. } => {
             format!("custom {head}")
         }
-        ScenePrimitiveKind::Chart { payload, .. } => {
-            if let Some(payload) =
-                payload.downcast_ref::<nana_ui::runtime::chart::ChartGpuPayload>()
-            {
+        ScenePrimitiveKind::InlineGpu { node } => {
+            if let Some(payload) = node.downcast_ref::<nana_ui::runtime::chart::ChartGpuPayload>() {
                 let marks = &payload.marks;
                 format!(
                     "chart {head} draws={} points={} shapes={} styles=[{}]",

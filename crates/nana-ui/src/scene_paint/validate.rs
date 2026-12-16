@@ -146,7 +146,7 @@ pub(super) fn validate_scene(
             ScenePrimitiveKind::HostTexture { texture, .. } => texture,
             ScenePrimitiveKind::Custom { node: custom, .. } => {
                 let renderer = gpu_renderers
-                    .and_then(|renderers| renderers.get(custom.renderer.as_ref()))
+                    .and_then(|renderers| renderers.get(custom.renderer_id.as_ref()))
                     .ok_or(ScenePaintError::UnsupportedCustomRenderer(primitive.id))?;
                 match renderer.preparation_version(custom) {
                     Some(version) => resolved
@@ -185,10 +185,11 @@ pub(super) fn validate_scene(
 #[cfg(test)]
 mod tests {
     use nana_ui_runtime::{
-        AppContext, Button as RuntimeButton, CustomRenderNode, DocumentId, GPU_VIEW_RENDERER,
-        GpuTextureView, GpuView, LayoutBox, MutationQueue,
+        AppContext, Button as RuntimeButton, DocumentId, GpuTextureView, GpuView, LayoutBox,
+        MutationQueue,
     };
     use nana_ui_scene::{RenderOperation, UiScene};
+    use nana_ui_scene_ir::{GPU_VIEW_RENDERER, SceneGpuNode as IrSceneGpuNode};
 
     use super::*;
     use crate::scene_gpu::{
@@ -279,7 +280,7 @@ mod tests {
                     matches!(
                         &primitive.kind,
                         ScenePrimitiveKind::Custom { node: custom, .. }
-                            if custom.renderer.as_ref() == GPU_VIEW_RENDERER
+                            if custom.renderer_id.as_ref() == GPU_VIEW_RENDERER
                     )
                 })
         )));
@@ -316,7 +317,7 @@ mod tests {
         let mut custom = MutationQueue::new();
         custom.set_custom_render(
             button.stable_id(),
-            Some(CustomRenderNode::new("nana.host-texture", "preview", 1)),
+            Some(IrSceneGpuNode::host_texture("preview")),
         );
         context.commit_mutations(custom).unwrap();
         let work = context.take_system_work();
@@ -353,7 +354,7 @@ mod tests {
         );
         mutations.set_custom_render(
             button.stable_id(),
-            Some(CustomRenderNode::new("live2d.direct", "model", 7)),
+            Some(IrSceneGpuNode::custom_pass("live2d.direct", "model", 7)),
         );
         context.commit_mutations(mutations).unwrap();
         let work = context.take_system_work();

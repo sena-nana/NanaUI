@@ -1095,9 +1095,10 @@ fn redraw_requests_ignore_unknown_ids_and_cover_every_known_window() {
 /// with it.
 #[test]
 fn what_a_window_lists_from_a_scene_follows_what_the_scene_draws() {
+    use crate::RuntimeDocument;
     use nana_ui_core::{BackgroundImage, LengthSpec};
     use nana_ui_runtime::{DocumentId, GpuTextureView, LayoutViewport, Stack, TextureSlotName};
-    use nana_ui_scene::{RuntimeDocument, SceneChangeStamp, SceneChanges};
+    use nana_ui_scene::{SceneChangeStamp, SceneChanges};
     let id = DocumentId::new(1).unwrap();
     let mut document = RuntimeDocument::new(id);
     let sized = |layout: &mut nana_ui_core::LayoutStyle| {

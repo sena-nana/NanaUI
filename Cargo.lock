@@ -2444,6 +2444,7 @@ dependencies = [
  "nana-ui-platform",
  "nana-ui-runtime",
  "nana-ui-scene",
+ "nana-ui-scene-ir",
  "nana-wgpu",
  "nana-window",
  "png",
@@ -2569,6 +2570,7 @@ dependencies = [
  "nana-ui-core",
  "nana-ui-diagram",
  "nana-ui-input",
+ "nana-ui-scene-ir",
  "nana-ui-view-macros",
  "nana-ui-view-schema",
  "pulldown-cmark",
@@ -2594,11 +2596,17 @@ dependencies = [
  "nana-diagnostics",
  "nana-text",
  "nana-ui-core",
- "nana-ui-input",
- "nana-ui-runtime",
- "serde",
- "serde_json",
+ "nana-ui-scene-ir",
  "unicode-segmentation",
+]
+
+[[package]]
+name = "nana-ui-scene-ir"
+version = "0.1.0-alpha.1"
+dependencies = [
+ "i_overlay",
+ "nana-text",
+ "nana-ui-core",
 ]
 
 [[package]]

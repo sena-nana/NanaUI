@@ -3190,7 +3190,7 @@ mod scaling_matrix {
     #[test]
     fn issue259_replaced_content_costs_the_same_at_any_size() {
         use crate::world::tests::replaced_media::{image_layout, url};
-        use crate::{CustomRenderNode, HOST_TEXTURE_RENDERER, ReplacedMetadata};
+        use crate::{HostTextureNode, ReplacedMetadata, SceneGpuNode};
         let image = |name: &str, side: Option<f32>| styled(image_layout(name, side, side));
         let mut costs: Vec<Vec<Cost>> = Vec::new();
         let sizes: &[u64] = if cfg!(debug_assertions) {
@@ -3220,10 +3220,8 @@ mod scaling_matrix {
                     ..LayoutStyle::default()
                 }),
             );
-            tree.queue.set_custom_render(
-                video,
-                Some(CustomRenderNode::new(HOST_TEXTURE_RENDERER, "video:1", 0)),
-            );
+            tree.queue
+                .set_custom_render(video, Some(SceneGpuNode::host_texture("video:1")));
             tree.element(media, node(base + 2), "img", image("hero", None));
             for index in 0..20u64 {
                 let side = (index % 2 == 0).then_some(40.0);
@@ -3236,10 +3234,8 @@ mod scaling_matrix {
                 let mut queue = MutationQueue::new();
                 queue.set_custom_render(
                     video,
-                    Some(CustomRenderNode::new(
-                        HOST_TEXTURE_RENDERER,
-                        "video:1",
-                        frame,
+                    Some(SceneGpuNode::HostTexture(
+                        HostTextureNode::new("video:1").with_zoom(1.0 + frame as f32 * 0.001),
                     )),
                 );
                 page.context.commit_mutations(queue).unwrap();
@@ -6743,9 +6739,11 @@ mod kept_records {
                 }
             }
             let dirty: Vec<_> = dirty.into_iter().collect();
-            let (extracted, moved) = context
-                .world()
-                .extract_nodes_reusing(&dirty, |id| self.held.get(&id));
+            let (extracted, moved) = context.world().extract_nodes_reusing(&dirty, |id| {
+                self.held
+                    .get(&id)
+                    .map(crate::SceneReuseInfo::from_extracted)
+            });
             self.extracted = extracted.iter().map(|record| record.id).collect();
             self.moved = moved.iter().map(|moved| moved.id).collect();
             for record in extracted {

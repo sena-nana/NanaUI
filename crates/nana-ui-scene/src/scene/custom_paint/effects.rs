@@ -557,7 +557,7 @@ pub(super) fn build_ops(ops: &[PaintOp], masked: bool, reuse: &mut MeshReuse) ->
                     .as_ref()
                     .and_then(|paint| paint_authoring_color(paint, alpha));
                 let border_color_space = border_paint.map(|(color, _)| match color {
-                    nana_ui_runtime::PaintColor::Authoring(color) => {
+                    nana_ui_scene_ir::PaintColor::Authoring(color) => {
                         scale_paint_alpha(color, alpha)
                     }
                     _ => unreachable!(),
@@ -634,7 +634,7 @@ pub(super) fn build_ops(ops: &[PaintOp], masked: bool, reuse: &mut MeshReuse) ->
                         border_paint.map_or(
                             ResolvedPaint::Solid(*color),
                             |(color, _)| match color {
-                                nana_ui_runtime::PaintColor::Authoring(color) => {
+                                nana_ui_scene_ir::PaintColor::Authoring(color) => {
                                     ResolvedPaint::Authoring(color)
                                 }
                                 _ => unreachable!("border_paint only stores authoring colors"),
@@ -795,7 +795,7 @@ pub(super) fn build_ops(ops: &[PaintOp], masked: bool, reuse: &mut MeshReuse) ->
                         )
                     });
 
-                let resolve_solid_stroke = |stroke: &nana_ui_runtime::ResolvedPaintTextStroke| {
+                let resolve_solid_stroke = |stroke: &nana_ui_scene_ir::ResolvedPaintTextStroke| {
                     let color = match &stroke.paint {
                         ResolvedPaint::Solid(rgba) => {
                             Some(nana_ui_core::PaintColor::srgb(fade(*rgba, alpha)))
@@ -820,7 +820,7 @@ pub(super) fn build_ops(ops: &[PaintOp], masked: bool, reuse: &mut MeshReuse) ->
                         .collect();
                     Arc::<[nana_ui_core::RichTextShadow]>::from(list)
                 };
-                let resolve_deco = |deco: &nana_ui_runtime::ResolvedPaintTextDecoration| {
+                let resolve_deco = |deco: &nana_ui_scene_ir::ResolvedPaintTextDecoration| {
                     (
                         deco.line,
                         deco.color.map(|c| scale_paint_alpha(c, alpha)),

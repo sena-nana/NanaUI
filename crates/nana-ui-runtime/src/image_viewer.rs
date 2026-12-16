@@ -8,11 +8,10 @@ use nana_ui_core::{
 use crate::overlay_surfaces::modal_root_style;
 use crate::view_components::{Activate, IconButton, Stack, Text, project_common};
 use crate::{
-    AccessibilityRole, AccessibilityState, AppContext, ComponentTextRegion, ComponentView,
-    CustomRenderNode, Entity, FrameworkError, HOST_TEXTURE_RENDERER, InteractionState, LayoutBox,
-    MutationQueue, NodeKind, NodeStyle, StableNodeId, TextContent, TextHorizontalAlignment,
-    UiWorld, WidgetPaintCtx, WidgetPaintOp, WidgetPaintOutput, WidgetQuad, WidgetTaggedOp,
-    WidgetVisual,
+    AccessibilityRole, AccessibilityState, AppContext, ComponentTextRegion, ComponentView, Entity,
+    FrameworkError, HostTextureNode, InteractionState, LayoutBox, MutationQueue, NodeKind,
+    NodeStyle, SceneGpuNode, StableNodeId, TextContent, TextHorizontalAlignment, UiWorld,
+    WidgetPaintCtx, WidgetPaintOp, WidgetPaintOutput, WidgetQuad, WidgetTaggedOp, WidgetVisual,
 };
 
 /// Zoom scale step and clamp for the viewer surface.
@@ -296,7 +295,7 @@ pub enum ImageViewerContent {
     None,
     Child(StableNodeId),
     HostTexture(crate::TextureSlotName),
-    CustomRender(CustomRenderNode),
+    CustomRender(SceneGpuNode),
 }
 
 impl ImageViewerContent {
@@ -308,7 +307,7 @@ impl ImageViewerContent {
         Self::HostTexture(slot.into())
     }
 
-    pub fn custom_render(node: CustomRenderNode) -> Self {
+    pub fn custom_render(node: SceneGpuNode) -> Self {
         Self::CustomRender(node)
     }
 
@@ -319,18 +318,22 @@ impl ImageViewerContent {
         }
     }
 
-    /// HostTexture slots use [`HOST_TEXTURE_RENDERER`]. Empty identities are omitted.
-    pub fn as_custom_render(&self) -> Option<CustomRenderNode> {
+    /// HostTexture slots project as [`SceneGpuNode::HostTexture`]. Empty identities are omitted.
+    pub fn as_custom_render(&self) -> Option<SceneGpuNode> {
         match self {
-            Self::HostTexture(slot) if !slot.is_empty() => Some(CustomRenderNode::new(
-                HOST_TEXTURE_RENDERER,
-                slot.to_resource(),
-                0,
+            Self::HostTexture(slot) if !slot.is_empty() => Some(SceneGpuNode::HostTexture(
+                HostTextureNode::new(slot.to_resource()),
             )),
-            Self::CustomRender(node)
-                if !node.renderer.trim().is_empty() && !node.resource.trim().is_empty() =>
+            Self::CustomRender(SceneGpuNode::HostTexture(host)) if !host.slot.trim().is_empty() => {
+                Some(SceneGpuNode::HostTexture(host.clone()))
+            }
+            Self::CustomRender(SceneGpuNode::CustomPass(pass))
+                if !pass.renderer_id.trim().is_empty() && !pass.resource.trim().is_empty() =>
             {
-                Some(node.clone())
+                Some(SceneGpuNode::CustomPass(pass.clone()))
+            }
+            Self::CustomRender(SceneGpuNode::InlineGpu(inline)) => {
+                Some(SceneGpuNode::InlineGpu(inline.clone()))
             }
             _ => None,
         }
@@ -343,8 +346,8 @@ impl From<StableNodeId> for ImageViewerContent {
     }
 }
 
-impl From<CustomRenderNode> for ImageViewerContent {
-    fn from(node: CustomRenderNode) -> Self {
+impl From<SceneGpuNode> for ImageViewerContent {
+    fn from(node: SceneGpuNode) -> Self {
         Self::CustomRender(node)
     }
 }
@@ -1510,8 +1513,8 @@ mod tests {
             .custom_render(viewer.stable_id())
             .cloned()
             .unwrap();
-        assert_eq!(custom.renderer.as_ref(), HOST_TEXTURE_RENDERER);
-        assert_eq!(custom.resource.as_ref(), "preview-slot");
+        let host = custom.as_host_texture().expect("host texture node");
+        assert_eq!(host.slot.as_ref(), "preview-slot");
         let accessibility = context.world().accessibility(viewer.stable_id()).unwrap();
         assert_eq!(accessibility.role, AccessibilityRole::Dialog);
         assert!(accessibility.modal);

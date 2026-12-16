@@ -4,9 +4,9 @@
 //! And an image's `object-fit` and a host texture's fit are one contract:
 //! the painter's `url()` path sizes a picture as the host-texture path does.
 use super::*;
+use crate::RuntimeDocument;
 use nana_ui_core::{DisplaySpec, FlexDirection, GridTrack, LayoutStyle};
-use nana_ui_runtime::{HOST_TEXTURE_RENDERER, LayoutViewport, ParticipationKind};
-use nana_ui_scene::RuntimeDocument;
+use nana_ui_runtime::{LayoutViewport, ParticipationKind};
 
 const TARGET: RenderTargetId = RenderTargetId(202);
 const SIDE: u32 = 120;
@@ -78,7 +78,7 @@ fn a_host_texture_moved_across_contexts_keeps_its_binding() {
     mutations.set_style(texture, styled(cell()));
     mutations.set_custom_render(
         texture,
-        Some(CustomRenderNode::new(HOST_TEXTURE_RENDERER, "live", 1)),
+        Some(nana_ui_scene_ir::SceneGpuNode::host_texture("live")),
     );
     let mut document = RuntimeDocument::new(id);
     document.context_mut().commit_mutations(mutations).unwrap();
@@ -152,7 +152,10 @@ fn a_host_texture_moved_across_contexts_keeps_its_binding() {
         );
         let now = world.custom_render(texture).unwrap();
         assert_eq!(now, &descriptor);
-        assert!(Arc::ptr_eq(&now.resource, &descriptor.resource));
+        assert!(Arc::ptr_eq(
+            &now.as_host_texture().unwrap().slot,
+            &descriptor.as_host_texture().unwrap().slot
+        ));
         assert!(is_green_slot(pixel(&pixels, SIDE, at.0, at.1)), "{part:?}");
         assert!(
             !is_green_slot(pixel(&pixels, SIDE, empty.0, empty.1)),

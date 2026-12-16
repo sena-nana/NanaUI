@@ -12,179 +12,16 @@ use nana_ui_core::LengthSpec;
 use crate::LayoutBox;
 use crate::view_components::project_common;
 use crate::{
-    AccessibilityRole, AccessibilityState, ComponentView, CustomRenderNode, InteractionState,
-    MutationQueue, NodeKind, NodeStyle, StableNodeId, UiWorld,
+    AccessibilityRole, AccessibilityState, ComponentView, CustomPassNode, HostTextureNode,
+    InteractionState, MutationQueue, NodeKind, NodeStyle, SceneGpuNode, StableNodeId, UiWorld,
 };
 
-/// Scene HostTexture registry renderer (`resource` is the host slot string).
-///
-/// Shared by [`GpuTextureView`], [`crate::Video`], [`crate::Thumbnail`], and
-/// [`crate::ImageViewer`] HostTexture content. Not a second painter.
-pub const HOST_TEXTURE_RENDERER: &str = "nana.host-texture";
-/// Scene renderer key for [`GpuView`].
-///
-/// [`GpuView::project`] attaches [`GpuView::custom_render`]. Hosts that
-/// return `None` from scene GPU renderers install a `"gpu-view"` painter;
-/// an explicit empty registry still leaves the node unpaintable.
-pub const GPU_VIEW_RENDERER: &str = "gpu-view";
-/// Alias of [`HOST_TEXTURE_RENDERER`]. Not a distinct Scene painter; the
-/// string is `"nana.host-texture"`, never `"gpu-texture-view"`.
-pub const GPU_TEXTURE_VIEW_RENDERER: &str = HOST_TEXTURE_RENDERER;
+pub use nana_ui_scene_ir::{
+    GPU_VIEW_RENDERER, GpuViewMode, GpuViewPalette, TextureSlotName, gpu_view_params,
+    pack_gpu_revision, unpack_gpu_revision,
+};
 
-/// Name of a host texture registry slot: what a [`GpuTextureView`],
-/// [`crate::Thumbnail`], [`crate::Avatar`], [`crate::Video`] or
-/// [`crate::ImageViewer`] samples, and what the host registers a texture
-/// under. An empty name samples nothing.
-///
-/// Which texture a slot holds, and when it changed, is the registry's alone:
-/// views carry no revision of their own, so re-registering a slot (new pixels,
-/// a replaced view, a rebuilt device) reaches every view of it without the
-/// host touching them.
-#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
-pub struct TextureSlotName(Arc<str>);
-
-impl TextureSlotName {
-    pub fn new(name: impl Into<Arc<str>>) -> Self {
-        Self(name.into())
-    }
-
-    pub fn as_str(&self) -> &str {
-        &self.0
-    }
-
-    /// Whether this names no slot (empty or whitespace only).
-    pub fn is_empty(&self) -> bool {
-        self.0.trim().is_empty()
-    }
-
-    /// The Scene `resource` string of a host-texture node.
-    pub fn to_resource(&self) -> Arc<str> {
-        Arc::clone(&self.0)
-    }
-}
-
-impl std::fmt::Debug for TextureSlotName {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        std::fmt::Debug::fmt(&*self.0, f)
-    }
-}
-
-impl std::fmt::Display for TextureSlotName {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.0)
-    }
-}
-
-impl AsRef<str> for TextureSlotName {
-    fn as_ref(&self) -> &str {
-        &self.0
-    }
-}
-
-impl std::borrow::Borrow<str> for TextureSlotName {
-    fn borrow(&self) -> &str {
-        &self.0
-    }
-}
-
-impl From<&str> for TextureSlotName {
-    fn from(name: &str) -> Self {
-        Self(name.into())
-    }
-}
-
-impl From<String> for TextureSlotName {
-    fn from(name: String) -> Self {
-        Self(name.into())
-    }
-}
-
-impl From<&String> for TextureSlotName {
-    fn from(name: &String) -> Self {
-        Self(name.as_str().into())
-    }
-}
-
-impl From<Arc<str>> for TextureSlotName {
-    fn from(name: Arc<str>) -> Self {
-        Self(name)
-    }
-}
-
-impl From<&TextureSlotName> for TextureSlotName {
-    fn from(name: &TextureSlotName) -> Self {
-        name.clone()
-    }
-}
-
-impl PartialEq<str> for TextureSlotName {
-    fn eq(&self, other: &str) -> bool {
-        &*self.0 == other
-    }
-}
-
-impl PartialEq<&str> for TextureSlotName {
-    fn eq(&self, other: &&str) -> bool {
-        &*self.0 == *other
-    }
-}
-
-/// Packs identity and content counters for [`CustomRenderNode::revision`].
-///
-/// `generation` occupies the high 32 bits and changes when the host replaces
-/// the view. `version` occupies the low 32 bits and changes on content
-/// invalidation. The halves are independent.
-pub const fn pack_gpu_revision(generation: u64, version: u64) -> u64 {
-    ((generation & 0xFFFF_FFFF) << 32) | (version & 0xFFFF_FFFF)
-}
-
-/// Splits a packed [`CustomRenderNode::revision`] into `(generation, version)`.
-pub const fn unpack_gpu_revision(revision: u64) -> (u64, u64) {
-    (revision >> 32, revision & 0xFFFF_FFFF)
-}
-
-/// Selects how a [`GpuView`] should contribute commands to the current frame.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
-pub enum GpuViewMode {
-    /// Reuse the host painter's current render pass.
-    #[default]
-    Inline,
-    /// Open a dedicated pass on the same encoder and target.
-    Standalone,
-}
-
-/// Retained palette for the host painter. RGB channels use the framework's
-/// authoring sRGB space; the host painter decodes them once when the embedded
-/// GPU node joins the linear-scRGB working target. Alpha remains straight.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct GpuViewPalette {
-    pub background: [f32; 4],
-    pub accent: [f32; 4],
-}
-
-impl Default for GpuViewPalette {
-    fn default() -> Self {
-        Self {
-            background: [0.0, 0.0, 0.0, 1.0],
-            accent: [1.0, 1.0, 1.0, 1.0],
-        }
-    }
-}
-
-/// Layout of [`CustomRenderNode::params`] for [`GPU_VIEW_RENDERER`].
-///
-/// Runtime writes these slots and never reads them back; the `"gpu-view"`
-/// painter is the only consumer. Any other renderer defines its own layout.
-pub mod gpu_view_params {
-    /// `background` RGBA occupies `0..4`.
-    pub const BACKGROUND: usize = 0;
-    /// `accent` RGBA occupies `4..8`.
-    pub const ACCENT: usize = 4;
-    /// Host-painter seed.
-    pub const SEED: usize = 8;
-    /// Total slot count written by [`super::GpuView::custom_render`].
-    pub const LEN: usize = 9;
-}
+const HOST_TEXTURE_TAG: &str = "nana.host-texture";
 
 /// In-pass GPU content identified by a stable host `slot_id`.
 ///
@@ -262,20 +99,22 @@ impl GpuView {
     /// `resource` is the decimal [`Self::slot_id`]. [`Self::palette`] and
     /// [`Self::seed`] travel in `params` under [`gpu_view_params`], and
     /// [`GpuViewMode::Standalone`] becomes `dedicated_pass`.
-    pub fn custom_render(&self) -> CustomRenderNode {
-        CustomRenderNode::new(
-            GPU_VIEW_RENDERER,
-            resource_key(self.slot_id),
-            self.revision(),
+    pub fn custom_render(&self) -> SceneGpuNode {
+        SceneGpuNode::CustomPass(
+            CustomPassNode::new(
+                GPU_VIEW_RENDERER,
+                resource_key(self.slot_id),
+                self.revision(),
+            )
+            .with_params(
+                self.palette
+                    .background
+                    .into_iter()
+                    .chain(self.palette.accent)
+                    .chain([self.seed]),
+            )
+            .with_dedicated_pass(self.mode == GpuViewMode::Standalone),
         )
-        .with_params(
-            self.palette
-                .background
-                .into_iter()
-                .chain(self.palette.accent)
-                .chain([self.seed]),
-        )
-        .with_dedicated_pass(self.mode == GpuViewMode::Standalone)
     }
 
     fn effective_style(&self) -> NodeStyle {
@@ -496,17 +335,17 @@ impl GpuTextureView {
     /// Host-texture Scene node. Empty identities are omitted so the world
     /// does not reject a blank `resource`. Its revision is always 0: the
     /// painter resolves the slot in the registry every frame.
-    pub fn custom_render(&self) -> Option<CustomRenderNode> {
+    pub fn custom_render(&self) -> Option<SceneGpuNode> {
         if self.resource.is_empty() {
             return None;
         }
-        Some(
-            CustomRenderNode::new(GPU_TEXTURE_VIEW_RENDERER, self.resource.to_resource(), 0)
+        Some(SceneGpuNode::HostTexture(
+            HostTextureNode::new(self.resource.to_resource())
                 .with_fit(self.fit)
                 .with_checkerboard(self.checkerboard)
                 .with_zoom(self.zoom)
                 .with_sampling(self.sampling),
-        )
+        ))
     }
 
     fn effective_style(&self) -> NodeStyle {
@@ -569,7 +408,7 @@ impl ComponentView for GpuTextureView {
 
     fn node_kind(&self) -> NodeKind {
         NodeKind::Element {
-            tag: GPU_TEXTURE_VIEW_RENDERER.into(),
+            tag: HOST_TEXTURE_TAG.into(),
         }
     }
 
@@ -765,29 +604,23 @@ mod tests {
             .with_corner_radius(8.0);
 
         let node = texture.custom_render().expect("non-empty host slot");
-        assert_eq!(node.renderer.as_ref(), "nana.host-texture");
-        assert_eq!(node.renderer.as_ref(), GPU_TEXTURE_VIEW_RENDERER);
-        assert_eq!(node.renderer.as_ref(), crate::HOST_TEXTURE_RENDERER);
-        assert_ne!(node.renderer.as_ref(), "gpu-texture-view");
-        assert_eq!(node.resource.as_ref(), "preview-slot");
-        assert_eq!(
-            node.revision, 0,
-            "the registry, not the view, versions a slot"
-        );
-        assert_eq!(node.fit, nana_ui_core::ContentFit::Fill);
+        let host = node.as_host_texture().expect("host texture node");
+        assert_eq!(host.slot.as_ref(), "preview-slot");
+        assert_eq!(host.fit, nana_ui_core::ContentFit::Fill);
         assert_eq!(
             GpuTextureView::new("preview-slot")
                 .contain()
                 .custom_render()
+                .unwrap()
+                .as_host_texture()
                 .unwrap()
                 .fit,
             nana_ui_core::ContentFit::Contain
         );
 
         let decimal = GpuTextureView::new("42").custom_render().unwrap();
-        assert_eq!(decimal.renderer.as_ref(), "nana.host-texture");
-        assert_eq!(decimal.resource.as_ref(), "42");
-        assert_eq!(decimal.revision, 0);
+        let decimal_host = decimal.as_host_texture().expect("host texture node");
+        assert_eq!(decimal_host.slot.as_ref(), "42");
 
         assert!(GpuTextureView::new("").custom_render().is_none());
         assert!(GpuTextureView::new("   ").custom_render().is_none());
@@ -824,11 +657,12 @@ mod tests {
         view.replace_view(5);
         view.invalidate_content();
         let node = view.custom_render();
-        assert_eq!(node.renderer.as_ref(), GPU_VIEW_RENDERER);
-        assert_eq!(node.renderer.as_ref(), "gpu-view");
-        assert_eq!(node.resource.as_ref(), "9");
-        assert_eq!(node.revision, pack_gpu_revision(5, 1));
-        assert_eq!(unpack_gpu_revision(node.revision), (5, 1));
+        let pass = node.as_custom_pass().expect("custom pass node");
+        assert_eq!(pass.renderer_id.as_ref(), GPU_VIEW_RENDERER);
+        assert_eq!(pass.renderer_id.as_ref(), "gpu-view");
+        assert_eq!(pass.resource.as_ref(), "9");
+        assert_eq!(pass.revision, pack_gpu_revision(5, 1));
+        assert_eq!(unpack_gpu_revision(pass.revision), (5, 1));
     }
 
     #[test]
@@ -840,7 +674,8 @@ mod tests {
             })
             .seed(0.34);
         let node = view.custom_render();
-        let params = node.params.as_ref().expect("gpu-view encodes params");
+        let pass = node.as_custom_pass().expect("custom pass node");
+        let params = pass.params.as_ref().expect("gpu-view encodes params");
         assert_eq!(params.len(), gpu_view_params::LEN);
         assert_eq!(
             &params[gpu_view_params::BACKGROUND..gpu_view_params::BACKGROUND + 4],
@@ -850,30 +685,44 @@ mod tests {
             &params[gpu_view_params::ACCENT..gpu_view_params::ACCENT + 4],
             &[0.9, 0.8, 0.7, 0.6]
         );
-        assert_eq!(node.param(gpu_view_params::SEED), Some(0.34));
+        assert_eq!(pass.param(gpu_view_params::SEED), Some(0.34));
 
         // A directly assigned non-finite seed must not reach a uniform.
         let mut unsanitized = GpuView::new(3);
         unsanitized.seed = f32::NAN;
         assert_eq!(
-            unsanitized.custom_render().param(gpu_view_params::SEED),
+            unsanitized
+                .custom_render()
+                .as_custom_pass()
+                .unwrap()
+                .param(gpu_view_params::SEED),
             Some(0.0)
         );
     }
 
     #[test]
     fn standalone_mode_requests_a_dedicated_pass() {
-        assert!(!GpuView::new(1).custom_render().dedicated_pass);
+        assert!(
+            !GpuView::new(1)
+                .custom_render()
+                .as_custom_pass()
+                .unwrap()
+                .dedicated_pass
+        );
         assert!(
             !GpuView::new(1)
                 .mode(GpuViewMode::Inline)
                 .custom_render()
+                .as_custom_pass()
+                .unwrap()
                 .dedicated_pass
         );
         assert!(
             GpuView::new(1)
                 .mode(GpuViewMode::Standalone)
                 .custom_render()
+                .as_custom_pass()
+                .unwrap()
                 .dedicated_pass
         );
 
@@ -882,6 +731,8 @@ mod tests {
             world
                 .custom_render(id)
                 .expect("projected node")
+                .as_custom_pass()
+                .unwrap()
                 .dedicated_pass
         );
     }
@@ -921,8 +772,9 @@ mod tests {
 
         let (world, id) = mount(view.clone());
         assert_eq!(world.custom_render(id), Some(&view.custom_render()));
-        assert_eq!(view.custom_render().revision, pack_gpu_revision(2, 1));
-        assert_eq!(view.custom_render().renderer.as_ref(), GPU_VIEW_RENDERER);
+        let pass = view.custom_render().as_custom_pass().unwrap().clone();
+        assert_eq!(pass.revision, pack_gpu_revision(2, 1));
+        assert_eq!(pass.renderer_id.as_ref(), GPU_VIEW_RENDERER);
     }
 
     #[test]
@@ -932,9 +784,10 @@ mod tests {
         let node = world
             .custom_render(id)
             .expect("GpuView project attaches custom_render");
-        assert_eq!(node.renderer.as_ref(), "gpu-view");
-        assert_eq!(node.resource.as_ref(), "1");
-        assert_eq!(node.revision, pack_gpu_revision(0, 0));
+        let pass = node.as_custom_pass().expect("custom pass");
+        assert_eq!(pass.renderer_id.as_ref(), "gpu-view");
+        assert_eq!(pass.resource.as_ref(), "1");
+        assert_eq!(pass.revision, pack_gpu_revision(0, 0));
         assert_eq!(*node, view.custom_render());
     }
 
@@ -946,12 +799,13 @@ mod tests {
         let (world, id) = mount(texture.clone());
         assert!(matches!(
             world.node(id).unwrap().kind,
-            NodeKind::Element { tag } if tag == GPU_TEXTURE_VIEW_RENDERER
+            NodeKind::Element { tag } if tag == HOST_TEXTURE_TAG
         ));
         assert_eq!(world.custom_render(id), texture.custom_render().as_ref());
-        assert_eq!(
-            world.custom_render(id).map(|node| node.renderer.as_ref()),
-            Some("nana.host-texture")
+        assert!(
+            world
+                .custom_render(id)
+                .is_some_and(SceneGpuNode::is_host_texture)
         );
         let style = world.node_style(id).unwrap();
         assert_eq!(style.layout.width, Some(LengthSpec::Fill));
@@ -973,14 +827,14 @@ mod tests {
             NodeKind::Element { tag } if tag == GPU_VIEW_RENDERER
         ));
         assert_eq!(world.custom_render(id), Some(&view.custom_render()));
+        let pass = world
+            .custom_render(id)
+            .and_then(SceneGpuNode::as_custom_pass);
         assert_eq!(
-            world.custom_render(id).map(|node| node.renderer.as_ref()),
+            pass.map(|p| p.renderer_id.as_ref()),
             Some(GPU_VIEW_RENDERER)
         );
-        assert_eq!(
-            world.custom_render(id).map(|node| node.resource.as_ref()),
-            Some("8")
-        );
+        assert_eq!(pass.map(|p| p.resource.as_ref()), Some("8"));
         assert_eq!(
             world.node_style(id).unwrap().layout.width,
             Some(LengthSpec::Fill)

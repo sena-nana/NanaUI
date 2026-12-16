@@ -3,7 +3,7 @@ use crate::{ScenePaintViewport, SceneWgpuPainter, test_gpu};
 use nana_gpu::{__framework, GpuTextureDescriptor, GpuTextureFormat, GpuTextureUsages};
 use nana_ui_core::{LayoutStyle, OverflowSpec, PaintTransform};
 use nana_ui_runtime::scene_contract::ExtractedNode;
-use nana_ui_runtime::{ComputedStyle, CustomRenderNode, LayoutBox, NodeKind, NodeStyle};
+use nana_ui_runtime::{ComputedStyle, LayoutBox, NodeKind, NodeStyle};
 use nana_ui_scene::UiScene;
 use std::time::{Duration, Instant};
 
@@ -41,7 +41,7 @@ fn node(id: u64, bounds: [f32; 4], background: Option<[f32; 4]>) -> ExtractedNod
         local_layout: Default::default(),
         layout_frame: nana_ui_runtime::LayoutFrame::Page,
         scroll_offset: Default::default(),
-        source_style: NodeStyle::default(),
+        source_style: NodeStyle::default().into(),
         style: Arc::new(ComputedStyle {
             background,
             ..Default::default()
@@ -137,7 +137,7 @@ fn parent_scene(offset: f32, opacity: f32) -> UiScene {
     let parent = parent_anchor(offset, opacity);
     let mut embedded = node(2, [0.0, 0.0, 64.0, 64.0], None);
     embedded.parent = Some(parent.id);
-    embedded.custom_render = Some(CustomRenderNode::new("nana.host-texture", "child", 1));
+    embedded.custom_render = Some(nana_ui_scene_ir::SceneGpuNode::host_texture("child"));
     let overlay = node(3, [24.0, 24.0, 12.0, 12.0], Some([0.0, 0.0, 1.0, 1.0]));
     let mut scene = UiScene::new();
     scene.apply_delta([parent, embedded, overlay], []);

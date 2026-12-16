@@ -11,8 +11,9 @@ use std::sync::{Arc, Mutex};
 
 use bytemuck::{Pod, Zeroable};
 use nana_gpu::{__framework, DeviceGeneration, GpuTextureFormat, PipelineKey};
-use nana_ui_runtime::{CustomRenderNode, GPU_VIEW_RENDERER, GpuViewPalette, gpu_view_params};
+use nana_ui_runtime::{GpuViewPalette, gpu_view_params};
 use nana_ui_scene::PrimitiveId;
+use nana_ui_scene_ir::{CustomPassNode, GPU_VIEW_RENDERER};
 
 use crate::gpu_raw::GpuRaw;
 use crate::gpu_view::GPU_VIEW_SHADER;
@@ -93,7 +94,7 @@ impl DefaultGpuViewRenderer {
 
     /// Per-node palette, falling back to the constructor palette when the node
     /// carries no `params`.
-    fn node_palette(&self, custom: &CustomRenderNode) -> GpuViewPalette {
+    fn node_palette(&self, custom: &CustomPassNode) -> GpuViewPalette {
         let Some(params) = custom.params.as_ref() else {
             return self.palette;
         };
@@ -108,7 +109,7 @@ impl DefaultGpuViewRenderer {
 
     /// Per-node seed. Falls back to the revision so a host that omits `params`
     /// still animates on content invalidation.
-    fn node_seed(&self, custom: &CustomRenderNode) -> f32 {
+    fn node_seed(&self, custom: &CustomPassNode) -> f32 {
         custom
             .param(gpu_view_params::SEED)
             .unwrap_or(custom.revision as f32 * 0.17)
@@ -141,7 +142,7 @@ impl SceneGpuRenderer for DefaultGpuViewRenderer {
     ///
     /// Without this the painter treats the whole frame as uncacheable and
     /// rebuilds every quad, glyph and icon of the entire tree each frame.
-    fn preparation_version(&self, node: &CustomRenderNode) -> Option<u64> {
+    fn preparation_version(&self, node: &CustomPassNode) -> Option<u64> {
         let mut hasher = DefaultHasher::new();
         node.revision.hash(&mut hasher);
         match node.params.as_deref() {
@@ -603,7 +604,7 @@ mod tests {
                 node: nana_ui_runtime::StableNodeId::new(1).unwrap(),
                 slot: 0,
             },
-            custom: CustomRenderNode::new(GPU_VIEW_RENDERER, "1", 1),
+            custom: CustomPassNode::new(GPU_VIEW_RENDERER, "1", 1),
             opacity: 1.0,
         };
         renderer.prepare(

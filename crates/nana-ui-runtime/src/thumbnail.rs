@@ -21,9 +21,9 @@ use nana_ui_input::InputModifiers;
 use crate::gpu_slots::TextureSlotName;
 use crate::view_components::project_common;
 use crate::{
-    AccessibilityRole, AccessibilityState, AppContext, ComponentView, CustomRenderNode, Entity,
-    FrameworkError, HOST_TEXTURE_RENDERER, InteractionState, MutationQueue, NodeKind, NodePointer,
-    NodePointerHooks, NodeStyle, SpinnerVisual, StableNodeId, Stack, TextContent, UiWorld,
+    AccessibilityRole, AccessibilityState, AppContext, ComponentView, Entity, FrameworkError,
+    HostTextureNode, InteractionState, MutationQueue, NodeKind, NodePointer, NodePointerHooks,
+    NodeStyle, SceneGpuNode, SpinnerVisual, StableNodeId, Stack, TextContent, UiWorld,
 };
 
 /// Width ÷ height when the host does not declare an aspect.
@@ -267,15 +267,15 @@ impl Thumbnail {
     }
 
     /// Host-texture Scene node. Only Ready with a non-empty slot attaches one.
-    pub fn custom_render(&self) -> Option<CustomRenderNode> {
+    pub fn custom_render(&self) -> Option<SceneGpuNode> {
         if self.state != ThumbnailState::Ready || self.resource.is_empty() {
             return None;
         }
-        Some(
-            CustomRenderNode::new(HOST_TEXTURE_RENDERER, self.resource.to_resource(), 0)
+        Some(SceneGpuNode::HostTexture(
+            HostTextureNode::new(self.resource.to_resource())
                 .with_fit(self.fit)
                 .with_sampling(self.sampling),
-        )
+        ))
     }
 
     fn effective_style(&self, _world: &UiWorld) -> NodeStyle {
@@ -530,9 +530,9 @@ mod tests {
         let node = Thumbnail::new("stage.thumb")
             .custom_render()
             .expect("ready slot");
-        assert_eq!(node.renderer.as_ref(), HOST_TEXTURE_RENDERER);
-        assert_eq!(node.resource.as_ref(), "stage.thumb");
-        assert_eq!(node.fit, ContentFit::Contain);
+        let host = node.as_host_texture().expect("host texture node");
+        assert_eq!(host.slot.as_ref(), "stage.thumb");
+        assert_eq!(host.fit, ContentFit::Contain);
         assert!(Thumbnail::new("").custom_render().is_none());
         assert!(
             Thumbnail::new("stage.thumb")
@@ -542,7 +542,9 @@ mod tests {
         );
         let (world, id) = mount(Thumbnail::new("stage.thumb"));
         assert_eq!(
-            world.custom_render(id).map(|node| node.fit),
+            world
+                .custom_render(id)
+                .and_then(|node| node.as_host_texture().map(|h| h.fit)),
             Some(ContentFit::Contain)
         );
         let (world, id) = mount(Thumbnail::loading());
@@ -746,7 +748,7 @@ mod tests {
                     context
                         .world()
                         .custom_render(thumbnail.stable_id())
-                        .map(|node| node.fit),
+                        .and_then(|node| node.as_host_texture().map(|h| h.fit)),
                     (state == ThumbnailState::Ready).then_some(ContentFit::Cover)
                 );
             }
@@ -818,7 +820,12 @@ mod tests {
     #[test]
     fn host_texture_node_carries_no_revision() {
         let control = Thumbnail::new("cover:a");
-        assert_eq!(control.custom_render().expect("ready slot").revision, 0);
+        assert!(
+            control
+                .custom_render()
+                .expect("ready slot")
+                .is_host_texture()
+        );
     }
 
     #[test]

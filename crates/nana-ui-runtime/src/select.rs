@@ -8,7 +8,7 @@ use crate::{
     ComponentTextRegion, ComputedStyle, Entity, InteractionState, InteractionStyle, LayoutBox,
     ListboxState, MutationQueue, NodeKind, NodeStyle, SelectMenuGeometry, SelectMenuRoom,
     SelectMenuScroll, SelectOptionData, SemanticPaint, StableNodeId, TextContent,
-    TextHorizontalAlignment, TextVerticalAlignment, TextureSlotName, UiWorld, WidgetPaintOutput,
+    TextHorizontalAlignment, TextVerticalAlignment, TextureSlotName, UiWorld,
 };
 
 /// Width of the drop-down arrow at the end of the field.
@@ -1054,9 +1054,9 @@ impl crate::WidgetVisual for SelectVisual {
         &self,
         id: StableNodeId,
         world: &UiWorld,
-        paint: &WidgetPaintOutput,
+        overlay: Option<crate::SceneReuseOverlay>,
     ) -> bool {
-        let Some(surface) = paint.attached_popup_surface() else {
+        let Some(crate::SceneReuseOverlay::AttachedPopupSurface(Some(surface))) = overlay else {
             return false;
         };
         world

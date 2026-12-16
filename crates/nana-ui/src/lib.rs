@@ -78,8 +78,10 @@ pub use windows_native_surface::{
 #[cfg(feature = "hosted")]
 mod application;
 mod application_builder;
+mod document_access;
 #[cfg(feature = "packaged-resources")]
 mod packaged_resources;
+mod runtime_document;
 #[cfg(feature = "hosted")]
 pub use application::{ApplicationState, ApplicationWindow, RuntimeApplication};
 pub use application_builder::{ApplicationSession, NanaApplication, NanaApplicationBuilder};
@@ -202,6 +204,14 @@ pub mod workspace;
 mod test_gpu;
 
 pub mod runtime;
+pub use runtime_document::{RuntimeDocument, RuntimeFrameUpdate};
+
+/// Retained render scene types and [`RuntimeDocument`] host driver.
+pub mod scene {
+    pub use crate::document_access::DocumentAccessError;
+    pub use crate::runtime_document::{RuntimeDocument, RuntimeFrameUpdate};
+    pub use nana_ui_scene::*;
+}
 
 #[cfg(feature = "accesskit-tree")]
 pub use accessibility_tree::AccessTreeProjector;
@@ -422,7 +432,7 @@ pub use window_chrome::{
 pub use window_registry::WindowRegistry;
 pub use workspace::{WorkspaceAction, WorkspaceController};
 
-pub use nana_ui_scene::DocumentAccessError;
+pub use document_access::DocumentAccessError;
 
 pub use nana_ui_core::{
     AppSettings, CustomCursorError, CustomCursorSpec, CustomCursorVariant, CustomCursorVector,

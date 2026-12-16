@@ -3,6 +3,7 @@
 //! fades, and the bars stay whole.
 use super::tests::{readback_rgba, test_copy_target, test_device};
 use super::*;
+use crate::RuntimeDocument;
 use nana_ui_core::{
     LengthSpec, OverlayMount, PopoverAlignment, PopoverPlacement, ScrollbarVisibility,
 };
@@ -11,7 +12,6 @@ use nana_ui_runtime::{
     ComputedStyle, DocumentId, Entity, LayoutViewport, Popover, ScrollAxes, ScrollOffset,
     ScrollView, StableNodeId, Stack, TextContent, TextMetrics, TextShapeConstraints, TextShaper,
 };
-use nana_ui_scene::RuntimeDocument;
 
 const SIZE: [u32; 2] = [320, 240];
 

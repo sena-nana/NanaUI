@@ -87,12 +87,10 @@ pub use inline_content::{
 pub use inline_flow::InlineFlow;
 mod layout_result;
 mod list_selection;
-mod sticky;
-/// Benchmark-only coarse phase clocks for `--profile-layout`. How much work
-/// layout did, plan reuse included, is on [`WorkCounters`].
 #[cfg(feature = "benchmark")]
 pub use layout_engine::plan_stats;
-pub use sticky::{StickyAncestor, StickyBoxes, StickyDependencies, sticky_translation};
+pub use nana_ui_scene_ir;
+pub use nana_ui_scene_ir::{StickyAncestor, StickyBoxes, StickyDependencies, sticky_translation};
 mod browser_view;
 pub mod fold;
 mod menus;
@@ -261,22 +259,24 @@ pub use components::{
     AccessibilityAction, AccessibilityActionRequest, AccessibilityDelta, AccessibilityLive,
     AccessibilityNode, AccessibilityPlacements, AccessibilityRole, AccessibilityScrollAxis,
     AccessibilityScrollDirection, AccessibilityScrollUnit, AccessibilityState, AccessibilityUpdate,
-    ComputedStyle, CustomRenderNode, DocumentTextSelection, EventListeners, EventRoute, FontStrut,
-    ImeComposition, ImeView, InheritedStyle, InheritedStyleExt, InteractionState, InteractionStyle,
+    ComputedStyle, CustomPassNode, DocumentTextSelection, EventListeners, EventRoute,
+    ExtractedStyle, FontStrut, HostTextureNode, ImeComposition, ImeView, InheritedStyle,
+    InheritedStyleExt, InlineGpuNode, InlineGpuPayload, InteractionState, InteractionStyle,
     LayoutBox, LayoutInput, LineLabel, ListboxState, MeasureTextShaper, MenuItemMark,
-    ModalLayoutInput, MountState, NodeStyle, RangeCaution, RangeValueThumb, ScrollMetrics,
-    ScrollOffset, SelectMenuDrag, SelectMenuGeometry, SelectMenuRoom, SelectMenuScroll,
-    SelectOptionData, SelectOptionGeometry, SemanticPaint, TextAffinity, TextAtomChip,
-    TextAtomClosed, TextAtomSpan, TextCodeFold, TextColorSwatchSpan, TextCompletion,
-    TextCompletionAccepted, TextCompletionEdit, TextCompletionPopup, TextCompletionRow,
-    TextCompletionSnapshot, TextContent, TextDiagnosticSeverity, TextDiagnosticSpan,
-    TextEditorRenderOptions, TextFoldGeometry, TextFoldGutter, TextGitGutterGeometry, TextGitMark,
-    TextGitMarkKind, TextHit, TextHorizontalAlignment, TextHover, TextHoverPopup, TextInlay,
-    TextInputCharacterCounter, TextInputGeometry, TextInputScroll, TextInputState, TextInputSuffix,
-    TextInputView, TextInputVisual, TextMatchMarker, TextMatchSpan, TextMetrics,
-    TextMinimapGeometry, TextSelection, TextShapeConstraints, TextShaper, TextShaping,
-    TextSignatureHelp, TextSignaturePopup, TextSnippet, TextStickyLineGeometry, TextValue,
-    TextVerticalAlignment, TextWhitespaceKind, TooltipVisual,
+    ModalLayoutInput, MountState, NodeStyle, RangeCaution, RangeValueThumb, SceneGpuNode,
+    SceneReuseInfo, SceneReuseOverlay, ScrollMetrics, ScrollOffset, SelectMenuDrag,
+    SelectMenuGeometry, SelectMenuRoom, SelectMenuScroll, SelectOptionData, SelectOptionGeometry,
+    SemanticPaint, TextAffinity, TextAtomChip, TextAtomClosed, TextAtomSpan, TextCodeFold,
+    TextColorSwatchSpan, TextCompletion, TextCompletionAccepted, TextCompletionEdit,
+    TextCompletionPopup, TextCompletionRow, TextCompletionSnapshot, TextContent,
+    TextDiagnosticSeverity, TextDiagnosticSpan, TextEditorRenderOptions, TextFoldGeometry,
+    TextFoldGutter, TextGitGutterGeometry, TextGitMark, TextGitMarkKind, TextHit,
+    TextHorizontalAlignment, TextHover, TextHoverPopup, TextInlay, TextInputCharacterCounter,
+    TextInputGeometry, TextInputScroll, TextInputState, TextInputSuffix, TextInputView,
+    TextInputVisual, TextMatchMarker, TextMatchSpan, TextMetrics, TextMinimapGeometry,
+    TextSelection, TextShapeConstraints, TextShaper, TextShaping, TextSignatureHelp,
+    TextSignaturePopup, TextSnippet, TextStickyLineGeometry, TextValue, TextVerticalAlignment,
+    TextWhitespaceKind, TooltipVisual,
 };
 pub use curve_field::{
     CurveChanged, CurveDragState, CurveDragging, CurveField, CurveInput, CurvePoint,
@@ -291,7 +291,8 @@ pub use custom_paint::{
     PaintTextMetrics, PaintTextShadow, PaintTextStroke, Painter, PathBooleanOp, PathVerb,
     PatternRepeat, Radius, ResolvedGradient, ResolvedPaint, ResolvedPaintTextDecoration,
     ResolvedPaintTextEffects, ResolvedPaintTextStroke, ResolvedPattern, StrokeStyle, TextureRegion,
-    affine_multiply, flatten_cubic, flatten_path, flatten_quad,
+    affine_multiply, flatten_cubic, flatten_path, flatten_quad, record_modal_surface_paint,
+    record_paint,
 };
 pub use data_table::{
     TABLE_RESIZE_HANDLE, TableColumnResized, TableSelectionRequested, selection_modifiers,
@@ -344,9 +345,8 @@ pub use framework::{
     VirtualTableItems, VirtualTreeItems,
 };
 pub use gpu_slots::{
-    GPU_TEXTURE_VIEW_RENDERER, GPU_VIEW_RENDERER, GpuTextureView, GpuView, GpuViewMode,
-    GpuViewPalette, HOST_TEXTURE_RENDERER, TextureSlotName, gpu_view_params, pack_gpu_revision,
-    unpack_gpu_revision,
+    GPU_VIEW_RENDERER, GpuTextureView, GpuView, GpuViewMode, GpuViewPalette, TextureSlotName,
+    gpu_view_params, pack_gpu_revision, unpack_gpu_revision,
 };
 #[cfg(feature = "graph-canvas")]
 pub use graph_canvas::{
@@ -615,11 +615,12 @@ pub mod scene_contract {
     pub use crate::components::{
         ComponentElevation, ComponentImage, ComponentTextRegion, ComponentTriggerSurface,
         ContrastRing, DropHoverOverlay, ExtractedCompositor, ExtractedLayout, ExtractedMove,
-        ExtractedNode, ExtractedTextSpan, MenuItemMark, MenuSurfaceKind, NumberSteppers,
-        OverlayHostState, PointerCaptureChange, RichEditorMarks, ScrollbarBar, ScrollbarBars,
-        TriggeredMenuOverlay, VisualParent, decode_virtual_menu_item, decode_virtual_tree_item,
-        decode_virtual_tree_toggle, forms_stacking_context, menu_row_index, menu_row_slots,
-        virtual_listbox_id, virtual_menu_item_id, virtual_tree_item_id, virtual_tree_toggle_id,
+        ExtractedNode, ExtractedStyle, ExtractedTextSpan, MenuItemMark, MenuSurfaceKind,
+        NumberSteppers, OverlayHostState, PointerCaptureChange, RichEditorMarks, SceneReuseInfo,
+        SceneReuseOverlay, ScrollbarBar, ScrollbarBars, TriggeredMenuOverlay, VisualParent,
+        decode_virtual_menu_item, decode_virtual_tree_item, decode_virtual_tree_toggle,
+        forms_stacking_context, menu_row_index, menu_row_slots, virtual_listbox_id,
+        virtual_menu_item_id, virtual_tree_item_id, virtual_tree_toggle_id,
     };
     pub use crate::framework::{EditableHooks, InlineElisionOps, TypeBehavior};
     pub use crate::layout_engine::parts::{
@@ -627,23 +628,22 @@ pub mod scene_contract {
     };
     pub use crate::rich_text_editor::caret_box as rich_editor_caret_box;
     pub use crate::widget_visual::{
-        CHART_RENDERER, CONTEXT_MENU_HINTS, CONTEXT_MENU_IMAGE_BACKDROPS, CONTEXT_MENU_IMAGES,
-        CustomGpuPayload, DOCUMENT_TEXT_SELECTION_NS, EDITOR_COMPLETION_PANEL_SLOT,
-        EDITOR_HOVER_PANEL_SLOT, EDITOR_SIGNATURE_PANEL_SLOT, MODAL_SCRIM_SLOT, NODE_TEXT_SLOT,
-        NodeTextAdopt, NodeTextBounds, NodeTextClip, RetainedText, RootSurfacePaint,
-        SCROLLBAR_CHROME_SLOT_BASE, SELECT_MENU_BACKGROUNDS, SELECT_MENU_HINTS,
-        SELECT_MENU_IMAGE_BACKDROPS, SELECT_MENU_IMAGES, SELECT_MENU_LABELS, SELECT_MENU_MARKS,
-        SELECT_MENU_SCROLLBAR, SELECT_MENU_SURFACE_SLOT, SLOT_NAMESPACE_LAYERS, TEXT_ATOM_ICONS_NS,
-        TEXT_ATOM_LABELS_NS, TEXT_DIAGNOSTIC_LABELS_NS, TEXT_DIAGNOSTIC_MARKERS_NS,
-        TEXT_EDITOR_CARET_NS, TEXT_INLINE_OBJECTS_NS, TEXT_LINE_LABELS_NS,
-        TRIGGERED_OVERLAY_SURFACE_SLOT, VisualReplace, VisualRole, WIDGET_VECTOR_LAYER_BASE,
-        WidgetBatchColors, WidgetFloatingOverlay, WidgetFloatingOverlayKind, WidgetGlyph,
-        WidgetIcon, WidgetImage, WidgetModalFrame, WidgetNodeText, WidgetPaintCtx, WidgetPaintOp,
-        WidgetPaintOutput, WidgetQuad, WidgetQuadBatch, WidgetRootSurface, WidgetStroke,
-        WidgetTaggedOp, WidgetText, WidgetTextInherit, WidgetTextSpans, WidgetTextStyleOverride,
-        WidgetTextWriting, WidgetVisual, WidgetVisualContent, WidgetVisualHandle,
-        is_floating_overlay_slot, is_select_menu_slot, scrollbar_chrome_slot, slot_paint_layer,
-        widget_collection_slot,
+        CONTEXT_MENU_HINTS, CONTEXT_MENU_IMAGE_BACKDROPS, CONTEXT_MENU_IMAGES,
+        DOCUMENT_TEXT_SELECTION_NS, EDITOR_COMPLETION_PANEL_SLOT, EDITOR_HOVER_PANEL_SLOT,
+        EDITOR_SIGNATURE_PANEL_SLOT, MODAL_SCRIM_SLOT, NODE_TEXT_SLOT, NodeTextAdopt,
+        NodeTextBounds, NodeTextClip, RetainedText, RootSurfacePaint, SCROLLBAR_CHROME_SLOT_BASE,
+        SELECT_MENU_BACKGROUNDS, SELECT_MENU_HINTS, SELECT_MENU_IMAGE_BACKDROPS,
+        SELECT_MENU_IMAGES, SELECT_MENU_LABELS, SELECT_MENU_MARKS, SELECT_MENU_SCROLLBAR,
+        SELECT_MENU_SURFACE_SLOT, SLOT_NAMESPACE_LAYERS, TEXT_ATOM_ICONS_NS, TEXT_ATOM_LABELS_NS,
+        TEXT_DIAGNOSTIC_LABELS_NS, TEXT_DIAGNOSTIC_MARKERS_NS, TEXT_EDITOR_CARET_NS,
+        TEXT_INLINE_OBJECTS_NS, TEXT_LINE_LABELS_NS, TRIGGERED_OVERLAY_SURFACE_SLOT, VisualReplace,
+        VisualRole, WIDGET_VECTOR_LAYER_BASE, WidgetBatchColors, WidgetFloatingOverlay,
+        WidgetFloatingOverlayKind, WidgetGlyph, WidgetIcon, WidgetImage, WidgetModalFrame,
+        WidgetNodeText, WidgetPaintCtx, WidgetPaintOp, WidgetPaintOutput, WidgetQuad,
+        WidgetQuadBatch, WidgetRootSurface, WidgetStroke, WidgetTaggedOp, WidgetText,
+        WidgetTextInherit, WidgetTextSpans, WidgetTextStyleOverride, WidgetTextWriting,
+        WidgetVisual, WidgetVisualContent, WidgetVisualHandle, is_floating_overlay_slot,
+        is_select_menu_slot, scrollbar_chrome_slot, slot_paint_layer, widget_collection_slot,
     };
     pub use crate::world::inline_content::text_layout_origin;
 }

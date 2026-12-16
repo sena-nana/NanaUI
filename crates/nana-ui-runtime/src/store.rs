@@ -9,9 +9,9 @@ use std::sync::{Arc, LazyLock};
 use crate::ComputedStyle;
 use crate::component_registry::ComponentTypeId;
 use crate::components::{
-    AccessibilityState, CustomRenderNode, EmptyStateTextPresentation, EventListeners, ImeView,
-    InteractionState, LayoutBox, ModalTextPresentation, MountState, NodeStyle, OverlayHostState,
-    ScrollMetrics, ScrollOffset, TextContent, TextInputPresentation, TextInputView, TextMetrics,
+    AccessibilityState, EmptyStateTextPresentation, EventListeners, ImeView, InteractionState,
+    LayoutBox, ModalTextPresentation, MountState, NodeStyle, OverlayHostState, ScrollMetrics,
+    ScrollOffset, TextContent, TextInputPresentation, TextInputView, TextMetrics,
 };
 use crate::presentation::{HighlightRequest, TextPresentation};
 use crate::schedule::DirtyMask;
@@ -1191,7 +1191,7 @@ pub(crate) struct NodeStore {
     /// or a visual whose geometry reads the page. The few a move above them
     /// looks at again for extraction.
     page_bound: crate::NodeSet,
-    custom_render: crate::NodeMap<CustomRenderNode>,
+    custom_render: crate::NodeMap<crate::SceneGpuNode>,
     event_listeners: crate::NodeMap<EventListeners>,
     component_types: Vec<ComponentTypeId>,
     component_type_slots: hashbrown::HashMap<ComponentTypeId, u16>,
@@ -2198,7 +2198,7 @@ impl NodeStore {
     }
     sparse!(
         custom_render,
-        CustomRenderNode,
+        crate::SceneGpuNode,
         custom_render,
         set_custom_render,
         NodePresenceBits::CUSTOM_RENDER

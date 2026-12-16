@@ -11,7 +11,7 @@ mod sticky;
 mod visibility;
 pub use composition::FramePlan;
 use visibility::VisibilityIndex;
-mod custom_paint;
+pub(crate) mod custom_paint;
 pub use custom_paint::{
     DashPattern, PathMesh, PathVertex, dash_phase_at, normalize_dash_pattern, walk_dashed_segment,
 };
@@ -22,20 +22,15 @@ mod primitives;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
-#[cfg(test)]
-use nana_ui_core::DrawerSide;
 use nana_ui_core::{
     BackgroundImage, BorderImageSpec, ClipPath, ColorFilter, DirSpec, FontFeatureSetting,
     FontKerningSpec, FontVariationSetting, HyphensSpec, Icon, LineBreakSpec, LineHeightSpec,
     MixBlendMode, WordBreakSpec, WritingModeSpec, icon_y_on_text_glyph_center,
 };
-use nana_ui_runtime::scene_contract::{
-    ComponentElevation, ExtractedMove, ExtractedNode, RootSurfacePaint, VisualRole,
-    WidgetTextInherit, WidgetTextSpans, WidgetTextWriting,
-};
-use nana_ui_runtime::{
-    CustomRenderNode, LayoutBox, NodeKind, NodeMap, NodeSet, StableNodeId, TextHorizontalAlignment,
-    TextVerticalAlignment,
+use nana_ui_scene_ir::{
+    ComponentElevation, ExtractedMove, ExtractedNode, LayoutBox, LayoutFrame, NodeKind, NodeMap,
+    NodeSet, RootSurfacePaint, StableNodeId, TextHorizontalAlignment, TextVerticalAlignment,
+    VisualRole, WidgetTextInherit, WidgetTextSpans, WidgetTextWriting,
 };
 
 use crate::{FramePlanError, RenderOperation};
@@ -48,11 +43,13 @@ mod component_text;
 mod damage;
 mod delta;
 mod derived;
-#[cfg(test)]
-mod derived_counts;
+#[cfg(any(test, feature = "test-counters"))]
+pub(crate) mod derived_counts;
 mod geometry;
 mod groups;
 mod kinds;
+mod meta;
+use meta::*;
 mod paint_order;
 mod presentation;
 mod retained;
@@ -60,7 +57,7 @@ mod slots;
 mod text_effects;
 mod text_primitives;
 mod traits;
-use traits::{Classified, KeptNode, SceneTraits};
+use traits::SceneTraits;
 mod visual_quads;
 
 use ancestors::*;
@@ -107,13 +104,16 @@ struct RetainedPrimitive {
     /// How many of [`ScenePrimitive::clips`] the node inherited; the rest
     /// are its own, in its own coordinates.
     inherited_clips: usize,
+    /// Reprojection recipe so retained primitives update in-place without
+    /// retaining [`ExtractedNode`].
+    reproject: PrimitiveReproject,
 }
 
 #[derive(Debug)]
 pub struct UiScene {
     derived: std::sync::Mutex<Option<Arc<SceneDerived>>>,
     changes: changes::ChangeLog,
-    sticky_nodes: nana_ui_runtime::StickyDependencies,
+    sticky_nodes: nana_ui_scene_ir::StickyDependencies,
     /// Nodes that hang from a clip parent other than their parent (#201): a
     /// scroll above them that they escape must not move their culling bounds.
     /// The index of the kept records classified as escaping, which is what
@@ -148,6 +148,8 @@ pub struct UiScene {
     node_order: NodeMap<usize>,
     primitives: BTreeMap<PrimitiveId, RetainedPrimitive>,
     ordered: BTreeSet<SceneOrderKey>,
+    suppressed_primitives: NodeMap<SuppressedNode>,
+    suppressed_build_target: Option<StableNodeId>,
     /// Bumped once per node rebuild and stamped onto every primitive that
     /// rebuild writes. See `rebuild_node_primitives`.
     build: u64,
@@ -227,7 +229,7 @@ impl Default for UiScene {
         Self {
             derived: std::sync::Mutex::new(None),
             changes: changes::ChangeLog::default(),
-            sticky_nodes: nana_ui_runtime::StickyDependencies::default(),
+            sticky_nodes: nana_ui_scene_ir::StickyDependencies::default(),
             escaped_nodes: NodeSet::default(),
             placement_live: false,
             origin_bound: NodeSet::default(),
@@ -239,6 +241,8 @@ impl Default for UiScene {
             node_order: NodeMap::default(),
             primitives: BTreeMap::new(),
             ordered: BTreeSet::new(),
+            suppressed_primitives: NodeMap::default(),
+            suppressed_build_target: None,
             build: next_primitive_revision(),
             compositor_projection_dirty: false,
             compositor: CompositorRegistry::default(),
@@ -277,6 +281,8 @@ impl Clone for UiScene {
             node_order: self.node_order.clone(),
             primitives: self.primitives.clone(),
             ordered: self.ordered.clone(),
+            suppressed_primitives: self.suppressed_primitives.clone(),
+            suppressed_build_target: self.suppressed_build_target,
             build: self.build,
             compositor_projection_dirty: self.compositor_projection_dirty,
             compositor: self.compositor.clone(),
@@ -505,12 +511,15 @@ impl UiScene {
             })
     }
 
-    /// The record the scene holds for `id`: the one its last delta gave it.
-    /// A record a layout move kept ([`ExtractedMove`]), and every record
-    /// under it, keeps the [`ExtractedNode::layout`] it was extracted with;
-    /// [`Self::node_layout_bounds`] is where its box stands now.
-    pub fn extracted_node(&self, id: StableNodeId) -> Option<&ExtractedNode> {
-        self.nodes.get(&id).map(|kept| &***kept)
+    /// Lightweight reuse hint for `id` so the extraction pass can reuse
+    /// intact floating overlay surfaces without retaining [`ExtractedNode`].
+    pub fn node_reuse_info(
+        &self,
+        id: StableNodeId,
+    ) -> Option<nana_ui_scene_ir::SceneReuseInfo<'_>> {
+        self.nodes
+            .get(&id)
+            .map(|meta| nana_ui_scene_ir::SceneReuseInfo::from_overlay(meta.reuse_overlay()))
     }
 
     /// Where `id`'s box stands on the page now, before any scroll or
@@ -526,6 +535,31 @@ impl UiScene {
 
     pub fn primitive(&self, id: PrimitiveId) -> Option<&ScenePrimitive> {
         self.primitives.get(&id).map(|held| &held.primitive)
+    }
+
+    #[cfg(feature = "test-counters")]
+    #[doc(hidden)]
+    pub fn __exact_primitive_rect(&self, id: PrimitiveId) -> Option<SceneRect> {
+        visibility::exact_primitive_rect(self, id)
+    }
+
+    #[cfg(feature = "test-counters")]
+    #[doc(hidden)]
+    pub fn __audit_retained_projection(&self) {
+        #[cfg(debug_assertions)]
+        self.audit_retained_projection();
+    }
+
+    #[cfg(feature = "test-counters")]
+    #[doc(hidden)]
+    pub fn __widget_vector_block_count(&self, id: StableNodeId) -> Option<usize> {
+        self.widget_vector_paint.get(&id).map(|b| b.len())
+    }
+
+    #[cfg(feature = "test-counters")]
+    #[doc(hidden)]
+    pub fn __widget_vector_paint_empty(&self) -> bool {
+        self.widget_vector_paint.is_empty()
     }
 
     /// The primitive, the rebuild that last wrote it ([`SceneDraw::revision`]),
@@ -571,19 +605,10 @@ impl UiScene {
             .primitives
             .values()
             .any(|held| held.primitive.kind.has_extended_color())
-            || self.nodes.values().any(|node| {
-                let paint = &node.source_style.layout.paint;
-                node.style.paint_colors.has_extended_srgb()
-                    || paint
-                        .filter
-                        .as_ref()
-                        .is_some_and(kinds::color_filter_has_extended_color)
-                    || paint
-                        .backdrop_filter
-                        .as_ref()
-                        .is_some_and(|bf| bf.saturate > 1.0 + 1.0e-3)
-                    || paint.box_shadows.iter().any(|s| s.color.is_extended_srgb())
-            })
+            || self
+                .nodes
+                .values()
+                .any(|node| node.flags.contains(NodeMetaFlags::HAS_EXTENDED_COLOR_STYLE))
             || self.compositor.presents_extended_filter();
         self.set_derived_extended_color(extended);
         extended
@@ -598,7 +623,7 @@ impl UiScene {
 /// used to be most of a megabyte of memmove per frame.
 #[derive(Debug, Clone, Default)]
 pub(super) struct SceneNodes {
-    retained: NodeMap<Arc<KeptNode>>,
+    retained: NodeMap<Arc<SceneNodeMeta>>,
     /// Presentation isolation is scene metadata, never a logical style write.
     /// Keeping it beside the retained nodes lets ordering, projection and paint
     /// agree on the same boundaries, including before a layer is promoted.
@@ -610,7 +635,7 @@ pub(super) struct SceneNodes {
 }
 
 impl std::ops::Deref for SceneNodes {
-    type Target = NodeMap<Arc<KeptNode>>;
+    type Target = NodeMap<Arc<SceneNodeMeta>>;
 
     fn deref(&self) -> &Self::Target {
         &self.retained
@@ -629,7 +654,7 @@ impl FromIterator<(StableNodeId, Arc<ExtractedNode>)> for SceneNodes {
         Self {
             retained: iter
                 .into_iter()
-                .map(|(id, node)| (id, Arc::new(KeptNode::new(Arc::unwrap_or_clone(node)))))
+                .map(|(id, node)| (id, Arc::new(SceneNodeMeta::from_extracted(&node))))
                 .collect(),
             ..Self::default()
         }

@@ -577,7 +577,7 @@ fn geometry_is_laid_out_under_the_local_transform() {
 #[test]
 fn a_gradient_mesh_remembers_where_its_vertices_came_from() {
     let gradient = Arc::new(ResolvedGradient {
-        shape: nana_ui_runtime::GradientShape::Linear {
+        shape: nana_ui_scene_ir::GradientShape::Linear {
             start: [0.0, 0.0],
             end: [10.0, 0.0],
         },
@@ -585,7 +585,7 @@ fn a_gradient_mesh_remembers_where_its_vertices_came_from() {
         linear_stops: None,
         extend: Default::default(),
         transform: AFFINE_IDENTITY,
-        color_space: nana_ui_runtime::GradientColorSpace::PremulSrgb,
+        color_space: nana_ui_scene_ir::GradientColorSpace::PremulSrgb,
     });
     let built = build_ops(&[
         PaintOp::SetTransform([1.0, 0.0, 0.0, 1.0, 30.0, 40.0]),
@@ -713,7 +713,7 @@ fn opacity_scales_each_op_it_governs() {
 #[test]
 fn a_gradient_on_glyphs_tints_them_in_a_layer() {
     let gradient = Arc::new(ResolvedGradient {
-        shape: nana_ui_runtime::GradientShape::Linear {
+        shape: nana_ui_scene_ir::GradientShape::Linear {
             start: [0.0, 0.0],
             end: [40.0, 0.0],
         },
@@ -721,7 +721,7 @@ fn a_gradient_on_glyphs_tints_them_in_a_layer() {
         linear_stops: None,
         extend: Default::default(),
         transform: AFFINE_IDENTITY,
-        color_space: nana_ui_runtime::GradientColorSpace::PremulSrgb,
+        color_space: nana_ui_scene_ir::GradientColorSpace::PremulSrgb,
     });
     let built = build_ops(&[text_op(ResolvedPaint::Gradient(gradient))]);
     assert_eq!(kinds(&built), ["begin", "text", "end-tint"]);
@@ -1642,15 +1642,15 @@ fn styled_custom_paint_text_emits_rich_effects_and_plain_keeps_zero_overhead() {
         rect,
         content: Arc::from("styled"),
         paint: ResolvedPaint::Gradient(Arc::new(ResolvedGradient {
-            shape: nana_ui_runtime::GradientShape::Linear {
+            shape: nana_ui_scene_ir::GradientShape::Linear {
                 start: [0.0, 0.0],
                 end: [100.0, 0.0],
             },
             stops: vec![(0.0, [1.0, 0.0, 0.0, 1.0]), (1.0, [0.0, 0.0, 1.0, 1.0])],
             linear_stops: None,
-            extend: nana_ui_runtime::GradientExtend::Pad,
+            extend: nana_ui_scene_ir::GradientExtend::Pad,
             transform: AFFINE_IDENTITY,
-            color_space: nana_ui_runtime::GradientColorSpace::PremulSrgb,
+            color_space: nana_ui_scene_ir::GradientColorSpace::PremulSrgb,
         })),
         size: 16.0,
         weight: None,
@@ -1662,8 +1662,8 @@ fn styled_custom_paint_text_emits_rich_effects_and_plain_keeps_zero_overhead() {
         max_lines: None,
         horizontal: Default::default(),
         vertical: Default::default(),
-        effects: Some(Arc::new(nana_ui_runtime::ResolvedPaintTextEffects {
-            decoration: Some(nana_ui_runtime::ResolvedPaintTextDecoration {
+        effects: Some(Arc::new(nana_ui_scene_ir::ResolvedPaintTextEffects {
+            decoration: Some(nana_ui_scene_ir::ResolvedPaintTextDecoration {
                 line: nana_ui_core::TextDecorationLine {
                     underline: true,
                     line_through: false,
@@ -1673,7 +1673,7 @@ fn styled_custom_paint_text_emits_rich_effects_and_plain_keeps_zero_overhead() {
                 color: Some(nana_ui_core::PaintColor::srgb([0.0, 1.0, 0.0, 1.0])),
                 thickness: Some(2.0),
             }),
-            stroke: Some(nana_ui_runtime::ResolvedPaintTextStroke {
+            stroke: Some(nana_ui_scene_ir::ResolvedPaintTextStroke {
                 width: 2.0,
                 paint: ResolvedPaint::Solid([0.0, 0.0, 0.0, 1.0]),
                 join: nana_ui_core::TextStrokeJoin::Round,
@@ -1815,7 +1815,7 @@ fn masks_emit_layer_begin_and_analytic_shadows_and_thin_strokes_avoid_extrusion(
     )));
 
     // #220: Pattern fills & TextureRegionBatch lower cleanly.
-    let pattern = Arc::new(nana_ui_runtime::ResolvedPattern {
+    let pattern = Arc::new(nana_ui_scene_ir::ResolvedPattern {
         source: Arc::from("atlas.png"),
         src_rect: Some(LayoutBox {
             x: 0.0,
@@ -1823,7 +1823,7 @@ fn masks_emit_layer_begin_and_analytic_shadows_and_thin_strokes_avoid_extrusion(
             width: 8.0,
             height: 8.0,
         }),
-        repeat: nana_ui_runtime::PatternRepeat::Repeat,
+        repeat: nana_ui_scene_ir::PatternRepeat::Repeat,
         transform: AFFINE_IDENTITY,
         sampling: nana_ui_core::ImageSampling::Nearest,
     });

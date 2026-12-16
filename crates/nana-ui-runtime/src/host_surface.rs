@@ -20,10 +20,10 @@ use nana_ui_input::{
 use crate::view::{El, FieldWrite, IntoProp, StyledComponent, widget};
 use crate::view_components::project_common;
 use crate::{
-    AccessibilityRole, AccessibilityState, AppContext, ComponentView, CustomRenderNode, DocumentId,
-    Entity, FrameworkError, GPU_TEXTURE_VIEW_RENDERER, GpuTextureView, InteractionState, LayoutBox,
-    MutationQueue, NodeKind, NodePointer, NodePointerHooks, NodeStyle, NodeWheel, StableNodeId,
-    TextureSlotName, UiWorld, ViewContext,
+    AccessibilityRole, AccessibilityState, AppContext, ComponentView, DocumentId, Entity,
+    FrameworkError, GpuTextureView, InteractionState, LayoutBox, MutationQueue, NodeKind,
+    NodePointer, NodePointerHooks, NodeStyle, NodeWheel, StableNodeId, TextureSlotName, UiWorld,
+    ViewContext,
 };
 
 /// Pointer button carried by [`HostSurfaceEvent`], matching DOM
@@ -325,7 +325,7 @@ impl HostSurface {
         self.texture.texture_uv_at(local_bounds, size, local)
     }
 
-    pub fn custom_render(&self) -> Option<CustomRenderNode> {
+    pub fn custom_render(&self) -> Option<crate::SceneGpuNode> {
         self.texture.custom_render()
     }
 
@@ -739,7 +739,7 @@ impl ComponentView for HostSurface {
 
     fn node_kind(&self) -> NodeKind {
         NodeKind::Element {
-            tag: GPU_TEXTURE_VIEW_RENDERER.into(),
+            tag: "nana.host-texture".into(),
         }
     }
 

@@ -935,38 +935,7 @@ fn selection_unit(text: &str, byte: usize, count: u8) -> Range<usize> {
     byte..byte
 }
 
-/// The line of `layout` a caret at `byte` sits on.
-fn line_of(layout: &TextLayout, byte: usize) -> Option<usize> {
-    let lines = &layout.lines;
-    if lines.is_empty() {
-        return None;
-    }
-    let mut found = 0;
-    for (index, line) in lines.iter().enumerate() {
-        if line.source.start <= byte {
-            found = index;
-        }
-        if byte < line.source.end {
-            break;
-        }
-    }
-    Some(found)
-}
-
-/// Where a caret at `byte` draws, as `(x, top, height)` in layout space.
-/// The scene draws the editor's caret with this, from the retained layout.
-pub fn caret_box(layout: &TextLayout, byte: usize) -> Option<(f32, f32, f32)> {
-    let line = line_of(layout, byte)?;
-    let caret = nana_text::CaretPosition::new(byte, nana_text::Affinity::Downstream, line as u32);
-    let geometry = layout.caret_geometry(caret).or_else(|| {
-        layout.caret_geometry(nana_text::CaretPosition::new(
-            byte,
-            nana_text::Affinity::Upstream,
-            line as u32,
-        ))
-    })?;
-    Some((geometry.x_px, geometry.top_y_px, geometry.height_px))
-}
+pub use nana_ui_scene_ir::{rich_editor_caret_box as caret_box, text_layout_line_of as line_of};
 
 /// The node's laid-out text, read for navigation and hit testing.
 struct Geometry {

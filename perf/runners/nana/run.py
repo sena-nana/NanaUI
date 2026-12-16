@@ -40,13 +40,13 @@ FRAMEWORK_BIN = {
     "key": "framework",
 }
 SCENE_BIN = {
-    "package": "nana-ui-scene",
+    "package": "nana-ui",
     "binary": "nana-scene-benchmark",
     "features": "benchmark",
     "key": "scene",
 }
 COMPOSITOR_BIN = {
-    "package": "nana-ui-scene",
+    "package": "nana-ui",
     "binary": "nana-scene-benchmark",
     "features": "benchmark",
     "key": "scene_compositor",

@@ -429,9 +429,14 @@ impl<'a> ValidationPlan<'a> {
                 }
                 UiMutation::SetCustomRender { id, content } => {
                     self.require_exists(*id)?;
-                    if content.as_ref().is_some_and(|content| {
-                        content.renderer.trim().is_empty() || content.resource.trim().is_empty()
-                    }) {
+                    let invalid = match content.as_deref() {
+                        Some(crate::SceneGpuNode::HostTexture(host)) => host.slot.trim().is_empty(),
+                        Some(crate::SceneGpuNode::CustomPass(pass)) => {
+                            pass.renderer_id.trim().is_empty() || pass.resource.trim().is_empty()
+                        }
+                        Some(crate::SceneGpuNode::InlineGpu(_)) | None => false,
+                    };
+                    if invalid {
                         return Err(UiWorldError::InvalidCustomRender(*id));
                     }
                 }

@@ -13,7 +13,7 @@ pub(super) struct HostedBrowser {
 }
 
 fn request_node_state(
-    document: &nana_ui_scene::RuntimeDocument,
+    document: &crate::RuntimeDocument,
     request: &NativeBrowserRequest,
 ) -> Option<bool> {
     let context = document.context();
@@ -377,7 +377,7 @@ mod tests {
     fn native_ownership_tracks_the_real_retained_node_and_document() {
         use nana_ui_runtime::{BrowserView, DocumentId, Stack};
         let id = DocumentId::new(1).unwrap();
-        let mut document = nana_ui_scene::RuntimeDocument::new(id);
+        let mut document = crate::RuntimeDocument::new(id);
         let root = document
             .context_mut()
             .create_component(id, Stack::fill_column(0.0))
@@ -462,7 +462,7 @@ mod tests {
             BrowserView, DocumentId, LengthSpec, MeasureTextShaper, SemanticColorRole, Stack,
         };
         let id = DocumentId::new(1).unwrap();
-        let mut document = nana_ui_scene::RuntimeDocument::new(id);
+        let mut document = crate::RuntimeDocument::new(id);
         use nana_ui_runtime::view::{entity_ref, widget, with_refs};
         let (_, (browser, overlay)) = document
             .context_mut()

@@ -13,8 +13,8 @@ use nana_ui_core::ContentFit;
 use crate::gpu_slots::{fill_layout, finite_opacity, finite_radius, project_media_time};
 use crate::view_components::project_common;
 use crate::{
-    AccessibilityRole, AccessibilityState, ComponentView, CustomRenderNode, InteractionState,
-    MutationQueue, NodeKind, NodeStyle, StableNodeId, UiWorld,
+    AccessibilityRole, AccessibilityState, ComponentView, HostTextureNode, InteractionState,
+    MutationQueue, NodeKind, NodeStyle, SceneGpuNode, StableNodeId, UiWorld,
 };
 
 /// Displays a host-fed video surface inside a layout region.
@@ -73,14 +73,13 @@ impl Video {
     /// Host-texture Scene node. Empty identities are omitted so the world
     /// does not reject a blank `resource`. The painter resolves the slot in
     /// the host texture registry every frame, so the node carries revision 0.
-    pub fn custom_render(&self) -> Option<CustomRenderNode> {
+    pub fn custom_render(&self) -> Option<SceneGpuNode> {
         if self.resource.is_empty() {
             return None;
         }
-        Some(
-            CustomRenderNode::new(crate::HOST_TEXTURE_RENDERER, self.resource.to_resource(), 0)
-                .with_fit(self.fit),
-        )
+        Some(SceneGpuNode::HostTexture(
+            HostTextureNode::new(self.resource.to_resource()).with_fit(self.fit),
+        ))
     }
 
     fn effective_style(&self) -> NodeStyle {
@@ -144,10 +143,9 @@ mod tests {
         let mut video = Video::new("video:7");
         video.fit = ContentFit::Contain;
         let custom = video.custom_render().expect("slot present");
-        assert_eq!(custom.renderer.as_ref(), crate::HOST_TEXTURE_RENDERER);
-        assert_eq!(custom.resource.as_ref(), "video:7");
-        assert_eq!(custom.revision, 0);
-        assert_eq!(custom.fit, ContentFit::Contain);
+        let host = custom.as_host_texture().expect("host texture");
+        assert_eq!(host.slot.as_ref(), "video:7");
+        assert_eq!(host.fit, ContentFit::Contain);
     }
 
     #[test]
@@ -174,7 +172,9 @@ mod tests {
         video.style.layout = Arc::new(layout);
         let (world, id) = mount(video);
         assert_eq!(
-            world.custom_render(id).map(|node| node.resource.as_ref()),
+            world
+                .custom_render(id)
+                .and_then(|node| node.as_host_texture().map(|h| h.slot.as_ref())),
             Some("video:7")
         );
         assert!(

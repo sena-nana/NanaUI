@@ -163,12 +163,10 @@ pub(super) struct PainterCore {
     pub(super) url_cache: UrlTextureCache,
     /// Built on the first active `backdrop-filter` this painter draws.
     pub(super) backdrop: Option<BackdropPipeline>,
-    /// Built on the first chart this painter draws.
-    #[cfg(feature = "charts")]
-    pub(super) charts: Option<chart::ChartPipeline>,
     /// Built with the other pipeline families, for the dest of this
     /// painter's own profile.
     pub(super) dest_pipelines: Option<dest::DestPipelines>,
+    pub(super) inline_gpu: inline_gpu::InlineGpuRegistry,
     pub(super) last_gpu_work: Option<GpuWorkObservation>,
     pub(super) last_gpu_timings: Option<GpuStageTimings>,
     pub(super) last_dest_pass_counts: Option<DestPassCounts>,
@@ -200,8 +198,7 @@ impl PainterCore {
             icons: self.icons.new_target(&self.device),
             text: self.text.new_target(&self.device),
             backdrop: None,
-            #[cfg(feature = "charts")]
-            charts: chart::ChartPipelineTarget::default(),
+            inline_gpu: inline_gpu::InlineGpuTargetState::default(),
             host_textures: host_texture::GpuTextureTarget::default(),
             clear_rect: dest::ClearRectTarget::default(),
             dest: None,
@@ -321,8 +318,7 @@ pub(super) struct TargetResources {
     pub(super) icons: icon::IconPipelineTarget,
     pub(super) text: text::TextPipelineTarget,
     pub(super) backdrop: Option<backdrop::BackdropPipelineTarget>,
-    #[cfg(feature = "charts")]
-    pub(super) charts: chart::ChartPipelineTarget,
+    pub(super) inline_gpu: inline_gpu::InlineGpuTargetState,
     pub(super) host_textures: host_texture::GpuTextureTarget,
     pub(super) clear_rect: dest::ClearRectTarget,
     pub(super) dest: Option<DestTarget>,
@@ -430,8 +426,7 @@ pub(super) struct PipelineSet {
     pub(super) text: TextProgram,
     pub(super) host_textures: GpuTexturePipeline,
     pub(super) backdrop: Option<BackdropPipeline>,
-    #[cfg(feature = "charts")]
-    pub(super) charts: Option<chart::ChartPipeline>,
+    pub(super) inline_gpu: inline_gpu::InlineGpuRegistry,
 }
 
 pub(super) struct PreparedBatch {
@@ -483,9 +478,9 @@ pub(super) enum DrawCommand {
         range: PathRange,
         scissor: PhysicalRect,
     },
-    /// Draw `draw` of the chart in batch slot `slot`.
-    #[cfg(feature = "charts")]
-    Chart {
+    /// Draw `draw` of an inline GPU payload slot in the current pass.
+    InlineGpu {
+        type_id: std::any::TypeId,
         slot: u32,
         draw: u32,
         scissor: PhysicalRect,
@@ -658,9 +653,8 @@ impl SceneWgpuPainter {
                     cache
                 },
                 backdrop: None,
-                #[cfg(feature = "charts")]
-                charts: None,
                 dest_pipelines: Some(dest_pipelines),
+                inline_gpu: inline_gpu::InlineGpuRegistry::default_built(),
                 last_gpu_work: None,
                 last_gpu_timings: None,
                 last_dest_pass_counts: None,
@@ -846,8 +840,7 @@ impl SceneWgpuPainter {
             text: text?,
             host_textures: host_textures?,
             backdrop: None,
-            #[cfg(feature = "charts")]
-            charts: None,
+            inline_gpu: inline_gpu::InlineGpuRegistry::default_built(),
         })
     }
 
@@ -859,8 +852,7 @@ impl SceneWgpuPainter {
         self.core.text.swap_program(&mut set.text);
         std::mem::swap(&mut self.core.host_textures, &mut set.host_textures);
         std::mem::swap(&mut self.core.backdrop, &mut set.backdrop);
-        #[cfg(feature = "charts")]
-        std::mem::swap(&mut self.core.charts, &mut set.charts);
+        std::mem::swap(&mut self.core.inline_gpu, &mut set.inline_gpu);
     }
 
     /// Keep only the pipeline sets some of `presentations` paints with.

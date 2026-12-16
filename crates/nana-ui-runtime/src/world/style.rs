@@ -1788,10 +1788,11 @@ impl UiWorld {
         if let Some(visual) = self.nodes.widget_visual(id) {
             mask = mask.union(visual.theme_dependency_mask());
         }
+        #[cfg(feature = "charts")]
         if self
             .nodes
             .custom_render(id)
-            .is_some_and(|c| c.renders(crate::CHART_RENDERER))
+            .is_some_and(|c| c.is_inline_payload::<nana_ui_charts::ChartGpuPayload>())
         {
             mask = mask.union(
                 ThemeDependencyMask::CHART
@@ -1831,6 +1832,7 @@ impl UiWorld {
         if self.node_painter(id).is_some() {
             return true;
         }
+        #[cfg(feature = "charts")]
         if theme_change.intersects(
             nana_ui_core::ThemeDependencyMask::CHART
                 .union(nana_ui_core::ThemeDependencyMask::PALETTE)
@@ -1839,7 +1841,7 @@ impl UiWorld {
         ) && self
             .nodes
             .custom_render(id)
-            .is_some_and(|c| c.renders(crate::CHART_RENDERER))
+            .is_some_and(|c| c.is_inline_payload::<nana_ui_charts::ChartGpuPayload>())
         {
             return true;
         }

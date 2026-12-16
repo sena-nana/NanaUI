@@ -274,8 +274,8 @@ mod context_transitions {
 
     use crate::world::reflow_oracle::{bundled_face_shaper, product_frame, styled};
     use crate::{
-        AppContext, Button, CustomRenderNode, DocumentId, FormattingContextKind, LayoutViewport,
-        MutationQueue, ParticipationKind, Stack, TextInput,
+        AppContext, Button, DocumentId, FormattingContextKind, LayoutViewport, MutationQueue,
+        ParticipationKind, SceneGpuNode, Stack, TextInput,
     };
     use nana_ui_core::{
         DisplaySpec, FlexDirection, GridTrack, LayoutStyle, LengthSpec, PositionSpec,
@@ -335,7 +335,7 @@ mod context_transitions {
                     .unwrap()
                     .stable_id();
                 let descriptor =
-                    CustomRenderNode::new("fixture-renderer", format!("resource-{n}"), 7);
+                    SceneGpuNode::custom_pass("fixture-renderer", format!("resource-{n}"), 7);
                 resources.push((node, descriptor.clone()));
                 queue.set_custom_render(node, Some(descriptor));
                 node
@@ -399,7 +399,10 @@ mod context_transitions {
             for (id, resource) in &resources {
                 let retained = cx.world().custom_render(*id).unwrap();
                 assert_eq!(retained, resource);
-                assert!(Arc::ptr_eq(&retained.resource, &resource.resource));
+                assert!(Arc::ptr_eq(
+                    &retained.as_custom_pass().unwrap().resource,
+                    &resource.as_custom_pass().unwrap().resource
+                ));
             }
         }
         for (position, part) in [
@@ -424,8 +427,13 @@ mod context_transitions {
             assert_eq!(cx.world().focused(document), Some(editor.stable_id()));
             for (id, resource) in &resources {
                 assert!(Arc::ptr_eq(
-                    &cx.world().custom_render(*id).unwrap().resource,
-                    &resource.resource
+                    &cx.world()
+                        .custom_render(*id)
+                        .unwrap()
+                        .as_custom_pass()
+                        .unwrap()
+                        .resource,
+                    &resource.as_custom_pass().unwrap().resource
                 ));
             }
         }
@@ -3561,10 +3569,9 @@ mod intrinsic_sizing {
 
     use crate::world::{DocumentId, StableNodeId, UiWorld};
     use crate::{
-        AppContext, CustomRenderNode, GPU_VIEW_RENDERER, GpuTextureView, GpuView,
-        HOST_TEXTURE_RENDERER, InlineContent, InlineFlow, LayoutContentKind, LayoutViewport,
-        MutationQueue, NanaTextEngineShaper, ParticipationKind as Part, ReplacedMetadata,
-        ReplacedResource, Video,
+        AppContext, GPU_VIEW_RENDERER, GpuTextureView, GpuView, InlineContent, InlineFlow,
+        LayoutContentKind, LayoutViewport, MutationQueue, NanaTextEngineShaper,
+        ParticipationKind as Part, ReplacedMetadata, ReplacedResource, SceneGpuNode, Video,
     };
 
     fn viewport() -> LayoutViewport {
@@ -3742,7 +3749,7 @@ mod intrinsic_sizing {
         let render_anchor = |b: &mut Builder, id| {
             b.queue.set_custom_render(
                 id,
-                Some(CustomRenderNode::new("fixture-renderer", "anchor", 0)),
+                Some(SceneGpuNode::custom_pass("fixture-renderer", "anchor", 0)),
             );
         };
         // A flex row aligning by baseline.
@@ -3838,8 +3845,8 @@ mod intrinsic_sizing {
             };
             match self {
                 Self::Image => url("pic"),
-                Self::Video => render(HOST_TEXTURE_RENDERER, "video:1"),
-                Self::HostTexture => render(HOST_TEXTURE_RENDERER, "slot:7"),
+                Self::Video => render("nana.host-texture", "video:1"),
+                Self::HostTexture => render("nana.host-texture", "slot:7"),
                 Self::Canvas => render(GPU_VIEW_RENDERER, "3"),
                 Self::Anchor => render("fixture.anchor", "anchor"),
             }
@@ -3866,7 +3873,7 @@ mod intrinsic_sizing {
                     let id = b.element(parent, layout);
                     b.queue.set_custom_render(
                         id,
-                        Some(CustomRenderNode::new("fixture.anchor", "anchor", 0)),
+                        Some(SceneGpuNode::custom_pass("fixture.anchor", "anchor", 0)),
                     );
                     Some(id)
                 }

@@ -60,7 +60,7 @@ pub(super) fn clip_dests_into(
         | ScenePrimitiveKind::Stroke { .. }
         | ScenePrimitiveKind::Spinner { .. }
         | ScenePrimitiveKind::Path { .. }
-        | ScenePrimitiveKind::Chart { .. } => mesh_extra_fragment_clips(clips, origin),
+        | ScenePrimitiveKind::InlineGpu { .. } => mesh_extra_fragment_clips(clips, origin),
         _ => extra_fragment_clips(clips, origin),
     };
 }
@@ -93,17 +93,15 @@ pub(super) fn clip_dests_cutting(
         return;
     }
     let all_batched = drawn.iter().all(|command| {
-        let batched = matches!(
+        matches!(
             command,
             DrawCommand::Quads { .. }
                 | DrawCommand::Mesh { .. }
                 | DrawCommand::Path { .. }
                 | DrawCommand::Text { .. }
                 | DrawCommand::Icon { .. }
-        );
-        #[cfg(feature = "charts")]
-        let batched = batched || matches!(command, DrawCommand::Chart { .. });
-        batched
+                | DrawCommand::InlineGpu { .. }
+        )
     });
     let Some(area) = painted.iter().copied().reduce(union_physical) else {
         return;

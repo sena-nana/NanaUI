@@ -34,8 +34,8 @@ use crate::world::reflow_oracle::{
 };
 use crate::world::{DocumentId, StableNodeId, UiWorld};
 use crate::{
-    AppContext, CustomRenderNode, HOST_TEXTURE_RENDERER, LayoutBox, LayoutViewport, MutationQueue,
-    NanaTextEngineShaper, ReplacedMetadata, ReplacedResource,
+    AppContext, HostTextureNode, LayoutBox, LayoutViewport, MutationQueue, NanaTextEngineShaper,
+    ReplacedMetadata, ReplacedResource, SceneGpuNode,
 };
 
 const SHARED: u64 = 100;
@@ -50,14 +50,14 @@ pub(in crate::world::tests) fn url(name: &str) -> ReplacedResource {
 
 fn video_resource() -> ReplacedResource {
     ReplacedResource::Render {
-        renderer: Arc::from(HOST_TEXTURE_RENDERER),
+        renderer: Arc::from("nana.host-texture"),
         resource: Arc::from("video:1"),
     }
 }
 
 fn texture_resource() -> ReplacedResource {
     ReplacedResource::Render {
-        renderer: Arc::from(HOST_TEXTURE_RENDERER),
+        renderer: Arc::from("nana.host-texture"),
         resource: Arc::from("slot:7"),
     }
 }
@@ -132,14 +132,10 @@ impl Media {
                 shared_auto.push(b.element(shared, image_layout("shared", None, None)));
             }
         }
-        b.queue.set_custom_render(
-            video,
-            Some(CustomRenderNode::new(HOST_TEXTURE_RENDERER, "video:1", 0)),
-        );
-        b.queue.set_custom_render(
-            texture,
-            Some(CustomRenderNode::new(HOST_TEXTURE_RENDERER, "slot:7", 0)),
-        );
+        b.queue
+            .set_custom_render(video, Some(SceneGpuNode::host_texture("video:1")));
+        b.queue
+            .set_custom_render(texture, Some(SceneGpuNode::host_texture("slot:7")));
         for (resource, metadata) in reported {
             b.queue
                 .set_replaced_metadata(resource.clone(), Some(*metadata));
@@ -222,18 +218,14 @@ fn issue263_video_frames_lay_nothing_out() {
         media.commit(|queue| {
             queue.set_custom_render(
                 video,
-                Some(CustomRenderNode::new(
-                    HOST_TEXTURE_RENDERER,
-                    "video:1",
-                    frame,
+                Some(SceneGpuNode::HostTexture(
+                    HostTextureNode::new("video:1").with_zoom(1.0 + frame as f32 * 0.001),
                 )),
             );
             queue.set_custom_render(
                 texture,
-                Some(CustomRenderNode::new(
-                    HOST_TEXTURE_RENDERER,
-                    "slot:7",
-                    frame,
+                Some(SceneGpuNode::HostTexture(
+                    HostTextureNode::new("slot:7").with_zoom(1.0 + frame as f32 * 0.001),
                 )),
             );
         });
@@ -352,11 +344,11 @@ fn issue263_fit_and_sampling_lay_nothing_out() {
         queue.set_style(banner, styled(layout));
         queue.set_custom_render(
             video,
-            Some(
-                CustomRenderNode::new(HOST_TEXTURE_RENDERER, "video:1", 0)
+            Some(SceneGpuNode::HostTexture(
+                HostTextureNode::new("video:1")
                     .with_fit(ContentFit::Contain)
                     .with_sampling(ImageSampling::Mipmap),
-            ),
+            )),
         );
     });
     let counters = media.frame();

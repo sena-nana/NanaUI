@@ -4,9 +4,9 @@
 //! presenting and commits them to the document it painted, as the built-in
 //! host does after every present.
 use super::*;
+use crate::RuntimeDocument;
 use nana_ui_core::{BackgroundImage, FlexDirection, LayoutStyle};
 use nana_ui_runtime::{LayoutViewport, ReplacedMetadata, ReplacedResource};
-use nana_ui_scene::RuntimeDocument;
 
 const TARGET: RenderTargetId = RenderTargetId(263);
 const SIDE: u32 = 120;

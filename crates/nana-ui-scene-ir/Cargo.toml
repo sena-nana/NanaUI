@@ -1,0 +1,21 @@
+[package]
+name = "nana-ui-scene-ir"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Backend-neutral retained scene IR shared by NanaUI Runtime and Scene"
+license.workspace = true
+
+repository.workspace = true
+homepage.workspace = true
+keywords = ["gui", "scene", "ir", "nanaui"]
+categories = ["gui"]
+
+[lib]
+name = "nana_ui_scene_ir"
+path = "src/lib.rs"
+
+[dependencies]
+i_overlay.workspace = true
+nana-text = { workspace = true, default-features = false }
+nana-ui-core = { workspace = true, default-features = false }

@@ -3,11 +3,11 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use crate::RuntimeDocument;
 use nana_ui_core::{GlyphEffect, LayoutStyle, LengthSpec, RichSpanStyle, RichText};
 use nana_ui_runtime::{
     DocumentId, LayoutViewport, MutationQueue, NodeKind, NodeStyle, RichTextView, StableNodeId,
 };
-use nana_ui_scene::RuntimeDocument;
 
 use super::tests::{readback_rgba, test_copy_target, test_device};
 use super::*;

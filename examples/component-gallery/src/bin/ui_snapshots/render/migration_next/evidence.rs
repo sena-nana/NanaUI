@@ -740,7 +740,8 @@ pub(super) fn write_evidence(
         let slot = world.custom_render(runtime.target);
         match fixture.state {
             "ready" => slot.is_some_and(|node| {
-                node.renderer.as_ref() == HOST_TEXTURE_RENDERER && node.fit == ContentFit::Cover
+                node.as_host_texture()
+                    .is_some_and(|host| host.fit == ContentFit::Cover)
             }),
             _ => slot.is_none(),
         }

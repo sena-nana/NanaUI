@@ -488,7 +488,7 @@ pub struct SceneTextOpenType {
     /// The language the Runtime shaped this text in (BCP 47). A renderer that
     /// lays the text out again shapes in the same one, or its `locl` forms
     /// and fallback faces would differ from what was measured.
-    pub language: Option<nana_ui_runtime::LanguageTag>,
+    pub language: Option<nana_ui_scene_ir::LanguageTag>,
     /// The CJK line decision the Runtime laid this text out with (#211):
     /// punctuation trim, autospace, justification and pretty wrapping. A
     /// renderer laying the text out again hands the engine the same.
@@ -496,7 +496,7 @@ pub struct SceneTextOpenType {
 }
 
 impl SceneTextOpenType {
-    pub fn from_computed(style: &nana_ui_runtime::ComputedStyle) -> Self {
+    pub fn from_computed(style: &nana_ui_scene_ir::ComputedStyle) -> Self {
         Self {
             features: style.font_features.clone(),
             variations: style.font_variations.clone(),

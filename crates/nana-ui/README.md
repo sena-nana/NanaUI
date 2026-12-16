@@ -4,9 +4,9 @@ English · [简体中文](README.zh-CN.md)
 
 NanaUI's facade crate and the single crate applications depend on directly.
 
-It provides application entry points (`NanaApplication`, `RuntimeApplication`, `RuntimeProgram`), the desktop host built on `winit` and `nana-window`, and `SceneWgpuPainter` for painting a `UiScene` into host WGPU frames. Controls, declarative views, and `AppContext` are re-exported through `nana_ui::runtime`, and `nana-gpu` contract types such as `GpuContext` and `FrameContext` are exposed here as well. Host textures and `CustomRenderNode` let GPU content enter the UI tree as ordinary nodes.
+It provides application entry points (`NanaApplication`, `RuntimeApplication`, `RuntimeProgram`), the desktop host built on `winit` and `nana-window`, `RuntimeDocument` driving `AppContext` into `UiScene`, and `SceneWgpuPainter` for painting a `UiScene` into host WGPU frames. Controls, declarative views, and `AppContext` are re-exported through `nana_ui::runtime`, and `nana-gpu` contract types such as `GpuContext` and `FrameContext` are exposed here as well. Typed `SceneGpuNode` variants (`HostTexture`, `CustomPass`, `InlineGpu`) let GPU content enter the UI tree as ordinary nodes.
 
-The retained tree, components, and layout live in [`nana-ui-runtime`](../nana-ui-runtime), and scene extraction lives in [`nana-ui-scene`](../nana-ui-scene); this crate wires them to native windows and the GPU.
+The retained tree, components, and layout live in [`nana-ui-runtime`](../nana-ui-runtime), retained scenes live in [`nana-ui-scene`](../nana-ui-scene), and both share [`nana-ui-scene-ir`](../nana-ui-scene-ir); this crate wires them to native windows and the GPU.
 
 ## Example
 

@@ -1,8 +1,8 @@
 use crate::{
     AccessibilityLive, AccessibilityState, AnimationId, AnimationPlayback, AnimationSpec,
-    ComponentTypeId, CustomRenderNode, DocumentId, HighlightRequest, ImeComposition,
-    InteractionState, LayoutBox, NodeKind, NodeStyle, OverlayHostState, ScrollMetrics,
-    ScrollOffset, StableNodeId, TextContent, TextInputState, TextSelection,
+    ComponentTypeId, DocumentId, HighlightRequest, ImeComposition, InteractionState, LayoutBox,
+    NodeKind, NodeStyle, OverlayHostState, ScrollMetrics, ScrollOffset, StableNodeId, TextContent,
+    TextInputState, TextSelection,
 };
 use nana_ui_core::ThemeAppearance;
 use std::{sync::Arc, time::Duration};
@@ -186,7 +186,7 @@ pub enum UiMutation {
     },
     SetCustomRender {
         id: StableNodeId,
-        content: Option<Box<CustomRenderNode>>,
+        content: Option<Box<crate::SceneGpuNode>>,
     },
     /// Map the document's presentation time onto the time a host-texture
     /// node samples its resource at (Issue #303); `None` removes it. Changing
@@ -884,7 +884,7 @@ impl MutationQueue {
         );
     }
 
-    pub fn set_custom_render(&mut self, id: StableNodeId, content: Option<CustomRenderNode>) {
+    pub fn set_custom_render(&mut self, id: StableNodeId, content: Option<crate::SceneGpuNode>) {
         self.record(
             BatchCapabilities::VISUAL_OR_INTERACTION,
             UiMutation::SetCustomRender {

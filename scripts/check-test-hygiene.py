@@ -39,8 +39,8 @@ ALLOWED_TEST_BINS = {
     ("component-gallery", "ui-benchmark"),
     ("component-gallery", "ui-snapshots"),
     ("nana-ui", "nana-gpu-scene-benchmark"),
-    ("nana-ui-scene", "nana-dirty-frame-benchmark"),
-    ("nana-ui-scene", "nana-text-edit-benchmark"),
+    ("nana-ui", "nana-dirty-frame-benchmark"),
+    ("nana-ui", "nana-text-edit-benchmark"),
     ("native-rhi-probe", "native-rhi-probe"),
 }
 

@@ -331,7 +331,7 @@ impl UiScene {
             return Arc::clone(existing);
         }
         let derived = Arc::make_mut(guard.get_or_insert_with(|| Arc::new(SceneDerived::default())));
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-counters"))]
         super::derived_counts::projection_built();
         derived.projection = Some(Arc::clone(&built));
         built
@@ -343,7 +343,7 @@ impl UiScene {
         let n = ordered_ids.len();
         let mut node_index = NodeMap::default();
         node_index.reserve(n);
-        let mut nodes_by_idx: Vec<&KeptNode> = Vec::with_capacity(n);
+        let mut nodes_by_idx: Vec<&SceneNodeMeta> = Vec::with_capacity(n);
         for (idx, &id) in ordered_ids.iter().enumerate() {
             node_index.insert(id, idx);
             nodes_by_idx.push(self.nodes[&id].as_ref());
@@ -410,7 +410,7 @@ impl UiScene {
 
     fn compute_placed_origins(
         &self,
-        nodes_by_idx: &[&KeptNode],
+        nodes_by_idx: &[&SceneNodeMeta],
         node_index: &NodeMap<usize>,
     ) -> Vec<[f32; 2]> {
         let n = nodes_by_idx.len();
@@ -439,9 +439,9 @@ impl UiScene {
                     break [0.0, 0.0];
                 }
                 let frame = match node.layout_frame {
-                    nana_ui_runtime::LayoutFrame::Parent => node.parent,
-                    nana_ui_runtime::LayoutFrame::Block(block) => Some(block),
-                    nana_ui_runtime::LayoutFrame::Page => None,
+                    nana_ui_scene_ir::LayoutFrame::Parent => node.parent,
+                    nana_ui_scene_ir::LayoutFrame::Block(block) => Some(block),
+                    nana_ui_scene_ir::LayoutFrame::Page => None,
                 };
                 match frame.and_then(|id| node_index.get(&id).copied()) {
                     None => {
@@ -488,7 +488,7 @@ impl UiScene {
 
     fn compute_draw_states(
         &self,
-        nodes_by_idx: &[&KeptNode],
+        nodes_by_idx: &[&SceneNodeMeta],
         node_index: &NodeMap<usize>,
         placed_origins: &[[f32; 2]],
         empty_clips: &Arc<[ClipRegion]>,
@@ -665,7 +665,7 @@ impl UiScene {
     #[allow(clippy::type_complexity)]
     fn compute_visual_tables(
         &self,
-        nodes_by_idx: &[&KeptNode],
+        nodes_by_idx: &[&SceneNodeMeta],
         node_index: &NodeMap<usize>,
         placed_origins: &[[f32; 2]],
         draw_parent_states: &[AncestorState],
@@ -740,13 +740,17 @@ impl UiScene {
                     self.gpu_motion_id_for(node.id, 0)
                 };
                 if transform_id != 0 {
-                    let layout = &node.source_style.layout;
                     let ctx_3d = draw_parent_states[idx].3;
-                    if (ctx_3d.blocks_3d && layout.transforms.transform_3d.is_some())
+                    let has_3d = node
+                        .transforms()
+                        .is_some_and(|t| t.transforms.transform_3d.is_some());
+                    let backface_hidden = node.transforms().is_some_and(|t| {
+                        t.transforms.backface_visibility == nana_ui_core::BackfaceVisibility::Hidden
+                    });
+                    if (ctx_3d.blocks_3d && has_3d)
                         || ctx_3d.parent_perspective.is_some()
                         || ctx_3d.backface_hidden
-                        || layout.transforms.backface_visibility
-                            == nana_ui_core::BackfaceVisibility::Hidden
+                        || backface_hidden
                     {
                         transform_id = 0;
                     }
@@ -938,7 +942,7 @@ impl UiScene {
                         group.filter = filter;
                     }
                     group.filter = group.filter.with_blur_cap(ColorFilter::blur_cap(
-                        candidate.source_style.layout.paint.wide_filter_blur,
+                        candidate.flags.contains(NodeMetaFlags::WIDE_FILTER_BLUR),
                     ));
                     if let Some(streak) = self.compositor.motion_streak(id).filter(|_| presents) {
                         group.motion_streak = streak;
@@ -950,7 +954,7 @@ impl UiScene {
         }
     }
 
-    fn own_gpu_opacity_pair(&self, vn: VisualNode, node: &KeptNode) -> (u32, Option<f32>) {
+    fn own_gpu_opacity_pair(&self, vn: VisualNode, node: &SceneNodeMeta) -> (u32, Option<f32>) {
         let triggered = SceneTraits::has(node, SceneTraits::SPLITS_CHILDREN);
         let id = match vn {
             VisualNode::Node(id) if !triggered => self.gpu_motion_id_for(id, 1),

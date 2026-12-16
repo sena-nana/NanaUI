@@ -10522,7 +10522,10 @@ fn custom_render_extension_requires_nonempty_backend_neutral_keys() {
     world.take_system_work();
 
     let mut queue = MutationQueue::new();
-    queue.set_custom_render(node(1), Some(CustomRenderNode::new("", "program", 0)));
+    queue.set_custom_render(
+        node(1),
+        Some(crate::SceneGpuNode::custom_pass("", "program", 0)),
+    );
     assert_eq!(
         world.commit(queue),
         Err(UiWorldError::InvalidCustomRender(node(1)))
@@ -12222,7 +12225,7 @@ fn an_editor_moved_keeps_its_record_until_a_popup_lands_elsewhere() {
             world.commit(queue).unwrap();
             let work = world.take_system_work();
             let (extracted, moved) = world.extract_nodes_reusing(&work.render_extraction, |node| {
-                (node == id).then_some(held)
+                (node == id).then(|| crate::SceneReuseInfo::from_extracted(held))
             });
             (
                 extracted.into_iter().find(|record| record.id == id),

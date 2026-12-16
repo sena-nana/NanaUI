@@ -1,7 +1,7 @@
 use super::*;
 use crate::NanaTextShaper;
+use crate::RuntimeDocument;
 use nana_ui_runtime::{AccessibilityLive, LayoutViewport};
-use nana_ui_scene::RuntimeDocument;
 
 const MAIN: WindowId = WindowId::PRIMARY;
 const TOOL: WindowId = WindowId(41);

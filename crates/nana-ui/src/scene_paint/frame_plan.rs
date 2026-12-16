@@ -459,8 +459,7 @@ pub(super) fn prepare_or_reuse_batch(
     if let Some(target) = target_res.backdrop.as_mut() {
         BackdropPipeline::begin_frame(target);
     }
-    #[cfg(feature = "charts")]
-    target_res.charts.begin_frame();
+    core.inline_gpu.begin_frame(&mut target_res.inline_gpu);
     target_res.quads.set_corner_exponent(corner_exponent);
     target_res.meshes.set_corner_exponent(corner_exponent);
     target_res.text.set_corner_exponent(corner_exponent);
@@ -1330,79 +1329,48 @@ pub(super) fn prepare_or_reuse_batch(
                     .note(&texture.slot, prepared.painted);
                 scratch.commands.push(DrawCommand::HostTexture(prepared));
             }
-            #[cfg(feature = "charts")]
-            ScenePrimitiveKind::Chart { payload, .. } => {
-                if let Some(payload) = payload.downcast_ref::<nana_ui_charts::ChartGpuPayload>() {
-                    let chart_origin = [
-                        primitive.origin[0] + payload.origin[0],
-                        primitive.origin[1] + payload.origin[1],
-                    ];
-                    let pipeline = match core.charts.as_mut() {
-                        Some(pipeline) => pipeline,
-                        None => {
-                            let built = super::chart::ChartPipeline::try_new(
-                                &core.device,
-                                core.format,
-                                core.quads.motion_layout(),
-                                Some(core.gpu.policy()),
-                            )?;
-                            core.charts.insert(built)
-                        }
-                    };
-                    let chart_affine = mesh_affine(affine, persp);
-                    if let Some(slot) = target_res.charts.push(
-                        pipeline,
-                        &core.device,
-                        &core.queue,
-                        primitive.id,
-                        super::chart::ChartPlacement {
-                            marks: &payload.marks,
-                            origin: chart_origin,
-                            hover: &payload.hover,
-                            affine: chart_affine,
-                            opacity,
-                            clip: frag_clip,
-                            viewport_scale: scale,
-                        },
+            ScenePrimitiveKind::InlineGpu { node } => {
+                let type_id = node.payload_type_id();
+                let chart_affine = mesh_affine(affine, persp);
+                if let Some(prepared) = core.inline_gpu.prepare(
+                    type_id,
+                    &mut target_res.inline_gpu,
+                    super::inline_gpu::InlineGpuPrepareArgs {
+                        device: &core.device,
+                        queue: &core.queue,
+                        format: core.format,
+                        motion_layout: core.quads.motion_layout(),
+                        gpu_policy: Some(core.gpu.policy()),
+                        id: primitive.id,
+                        payload: &*node.payload,
+                        bounds,
+                        origin: primitive.origin,
+                        affine: chart_affine,
+                        opacity,
+                        frag_clip,
                         corner_exponent,
                         dest_physical,
-                        Some(gpu_work),
-                    ) {
-                        let drawn = payload.marks.extent.map_or(bounds, |[x0, y0, x1, y1]| {
-                            LogicalRect::from_xywh(
-                                chart_origin[0] + x0,
-                                chart_origin[1] + y0,
-                                x1 - x0,
-                                y1 - y0,
-                            )
-                        });
-                        let painted = painted_bounds(
-                            drawn,
-                            payload.hover.growth + 2.0,
-                            chart_affine,
-                            [0.0, 0.0],
-                            scale,
+                        scale,
+                        scissor,
+                        gpu_work,
+                    },
+                )? {
+                    for draw in 0..prepared.draws {
+                        scratch
+                            .batching
+                            .open(scratch.commands.len(), prepared.painted);
+                        scratch.commands.push(DrawCommand::InlineGpu {
+                            type_id,
+                            slot: prepared.slot,
+                            draw,
                             scissor,
-                        );
-                        for draw in 0..target_res.charts.draw_count(slot) {
-                            scratch.batching.open(scratch.commands.len(), painted);
-                            scratch.commands.push(DrawCommand::Chart {
-                                slot,
-                                draw,
-                                scissor,
-                            });
-                        }
+                        });
                     }
                 }
             }
-            // No chart pipeline in this build to draw the marks with.
-            #[cfg(not(feature = "charts"))]
-            ScenePrimitiveKind::Chart { .. } => {
-                return Err(ScenePaintError::UnsupportedCustomRenderer(primitive.id));
-            }
             ScenePrimitiveKind::Custom { node: custom, .. } => {
                 let Some(renderer) =
-                    gpu_renderers.and_then(|registry| registry.get(custom.renderer.as_ref()))
+                    gpu_renderers.and_then(|registry| registry.get(custom.renderer_id.as_ref()))
                 else {
                     continue;
                 };
@@ -1480,8 +1448,7 @@ pub(super) fn prepare_or_reuse_batch(
     // run rows this stages are written only by that upload, and a frame
     // leaving in between would lose them.
     core.text.flush_runs(&mut target_res.text);
-    #[cfg(feature = "charts")]
-    target_res.charts.finish_frame();
+    core.inline_gpu.finish_frame(&mut target_res.inline_gpu);
     target_res.painted_demand.commit(host_textures);
     core.url_cache.commit_demand(target_res.painted_demand.id());
     target_res.natural_sizes.end_pass();
@@ -2103,10 +2070,8 @@ pub(super) fn encode_frame(
         quad_target: &target_res.quads,
         meshes: &core.meshes,
         mesh_target: &target_res.meshes,
-        #[cfg(feature = "charts")]
-        charts: core.charts.as_ref(),
-        #[cfg(feature = "charts")]
-        chart_target: &target_res.charts,
+        inline_gpu: &core.inline_gpu,
+        inline_gpu_target: &target_res.inline_gpu,
         icons: &core.icons,
         icon_target: &target_res.icons,
         text: &core.text,

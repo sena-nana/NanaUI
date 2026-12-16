@@ -23,6 +23,11 @@ default = []
 # Apple, Vulkan/GLES on Linux). Only takes effect with `gpu`. By default `gpu`
 # enables only the platform's primary backend (Metal on Apple, DX12 on Windows,
 # Vulkan on Unix).
+benchmark = [
+    "nana-ui-core/bundled-font-regular",
+    "nana-ui-runtime/benchmark",
+]
+layout-verify = ["nana-ui-runtime/layout-verify"]
 wgpu-backends = ["wgpu?/dx12", "wgpu?/gles", "wgpu?/metal", "wgpu?/vulkan"]
 http-fetch = ["nana-ui-platform/fetch"]
 qr-code = ["nana-ui-runtime/qr-code"]
@@ -171,6 +176,7 @@ nana-ui-runtime.workspace = true
 # Issue #96: IME surrounding-text rules come from the editable text path.
 nana-text.workspace = true
 nana-ui-scene.workspace = true
+nana-ui-scene-ir.workspace = true
 nana-ui-charts = { workspace = true, optional = true }
 nana-ui-input.workspace = true
 nana-ui-platform.workspace = true
@@ -196,6 +202,8 @@ wgpu = { workspace = true, optional = true, features = ["naga-ir"] }
 wgpu = { workspace = true, optional = true, features = ["vulkan"] }
 
 [dev-dependencies]
+nana-ui-core = { workspace = true, features = ["bundled-font-regular"] }
+nana-ui-scene = { workspace = true, features = ["test-counters"] }
 image.workspace = true
 nana-ui-platform = { workspace = true, features = ["fetch"] }
 pollster = { workspace = true }
@@ -387,3 +395,35 @@ required-features = ["hosted", "bundled-fonts", "wgpu-interop"]
 [[example]]
 name = "viewport-3d-demo"
 required-features = ["hosted", "bundled-fonts", "wgpu-interop", "runtime-wgsl", "view-macro"]
+
+[[bin]]
+name = "nana-dirty-frame-benchmark"
+path = "src/bin/nana-dirty-frame-benchmark.rs"
+required-features = ["benchmark"]
+
+[[bin]]
+name = "nana-card-update-benchmark"
+path = "src/bin/nana-card-update-benchmark.rs"
+required-features = ["benchmark", "controls"]
+test = false
+
+[[bin]]
+name = "nana-text-edit-benchmark"
+path = "src/bin/nana-text-edit-benchmark.rs"
+required-features = ["benchmark"]
+
+[[bin]]
+name = "nana-scene-benchmark"
+path = "src/bin/nana-scene-benchmark.rs"
+required-features = ["benchmark"]
+test = false
+
+[[test]]
+name = "scene_contracts"
+path = "tests/scene_contracts/main.rs"
+required-features = ["components"]
+
+[[test]]
+name = "scene_perf"
+path = "tests/scene_perf/main.rs"
+required-features = ["components"]

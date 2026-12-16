@@ -831,7 +831,7 @@ enum FrameTick {
 
 fn animation_due(
     clock: RuntimeAnimationClock,
-    document: &nana_ui_scene::RuntimeDocument,
+    document: &crate::RuntimeDocument,
     now: Instant,
 ) -> bool {
     clock
@@ -1567,12 +1567,12 @@ mod tests {
 
     #[test]
     fn compositor_clock_sync_during_wake_still_drains_pending_animation_events() {
+        use crate::RuntimeDocument;
         use nana_ui_runtime::{
             AnimatableProperty, AnimationEventKind, AnimationFillMode, AnimationId,
             AnimationPlayback, AnimationSpec, DocumentId, Easing, MotionInterrupt, MotionTo,
             MotionValue, MutationQueue, Stack,
         };
-        use nana_ui_scene::RuntimeDocument;
 
         let epoch = Instant::now();
         let clock = crate::RuntimeAnimationClock::new(epoch);
@@ -1656,13 +1656,13 @@ mod tests {
 
     #[test]
     fn dual_window_compositor_wakes_only_active_window_and_recovers_single_surface() {
+        use crate::RuntimeDocument;
         use nana_ui_platform::WindowId;
         use nana_ui_runtime::{
             AnimatableProperty, AnimationFillMode, AnimationId, AnimationPlayback, AnimationSpec,
             DocumentId, Easing, LayoutViewport, MeasureTextShaper, MotionTo, MotionValue,
             MutationQueue, Stack,
         };
-        use nana_ui_scene::RuntimeDocument;
 
         let epoch = Instant::now();
         let clock = crate::RuntimeAnimationClock::new(epoch);

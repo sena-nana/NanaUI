@@ -200,12 +200,15 @@ impl UiWorld {
                 .get(&id)
                 .or(source_style.painter.as_ref())
         };
+        let escapes_parent_clip =
+            painter.is_some_and(|painter| painter.painter().escapes_parent_clip());
         let custom_paint = painter.map(|painter| self.custom_paint(id, painter, layout));
-        let mut source_style = NodeStyle::clone(&source_style);
-        // The node's design intent is already resolved into `resolved_layout`,
-        // on write. Resolving it here instead meant an `Arc::make_mut` copy of
-        // a 4.8 KB `LayoutStyle` per control per frame.
-        source_style.layout = self.motion_layout(id, &resolved_layout);
+        let mut source_style = ExtractedStyle {
+            layout: self.motion_layout(id, &resolved_layout),
+            text_horizontal_alignment: source_style.text_horizontal_alignment,
+            text_vertical_alignment: source_style.text_vertical_alignment,
+            escapes_parent_clip,
+        };
         let overlay_bg = self.presentation_color_overlay(id, crate::AnimatableProperty::Background);
         let overlay_fg = self.presentation_color_overlay(id, crate::AnimatableProperty::Color);
         if source_style.layout.has_dynamic_paint_colors()
@@ -948,33 +951,17 @@ impl UiWorld {
     }
 
     /// [`Self::extract_nodes`] for a renderer that keeps what it extracted.
-    ///
-    /// `previous` answers the record the renderer holds for a node: the one
-    /// the last call gave it. A node that layout only moved since the last
-    /// call -- its local box changed, its result did not, and no other
-    /// render mark -- comes back as a move, where it is now measured from,
-    /// and the renderer keeps the rest of its record: what it holds is in
-    /// its own coordinates. What the node holds moved with it and is not
-    /// marked at all: only the root of a moved subtree comes back. Anything else, or a
-    /// node `previous` does not know, is extracted in full. The record is
-    /// not read: it is cold, and reading it costs what extracting it does.
     pub fn extract_nodes_reusing<'a>(
         &self,
         ids: &[StableNodeId],
-        previous: impl Fn(StableNodeId) -> Option<&'a ExtractedNode>,
+        previous: impl Fn(StableNodeId) -> Option<crate::SceneReuseInfo<'a>>,
     ) -> (Vec<ExtractedNode>, Vec<ExtractedMove>) {
         let epoch = self.invalidation.render_epoch.get();
-        // A subtree mounted deep in the page sums its depth once.
         let _origins = self.remember_page_origins();
         let mut memo = AncestorMemo::default();
         let mut extracted = Vec::with_capacity(ids.len());
         let mut moved = Vec::new();
         for &id in ids {
-            // A component's geometry (a button's label region, a field's
-            // caret, a Markdown document) is in its own coordinates and moves
-            // with it. Only one that reads the page (an open menu surface's
-            // items) is extracted again rather than kept, and an open select
-            // whose menu no longer lands where its record has it.
             if self.only_moved_since(id, epoch)
                 && let Some(held) = previous(id)
                 && (!self.nodes.has_widget_visuals()
@@ -982,22 +969,20 @@ impl UiWorld {
                         .nodes
                         .widget_visual(id)
                         .is_some_and(|w| w.is(crate::VisualRole::READS_PAGE)))
-                && self.keeps_select_menu(id, held)
+                && self.keeps_select_menu(id, held.overlay)
             {
-                moved.extend(self.extract_move_memo(id, held, &mut memo));
+                moved.extend(self.extract_move_memo(id, held.audit_record, &mut memo));
             } else if self.only_room_asked_since(id, epoch)
                 && let Some(held) = previous(id)
-                && self.keeps_select_menu(id, held)
+                && self.keeps_select_menu(id, held.overlay)
             {
-                // Moved with a box above it, and its menu is where it was in
-                // its own coordinates: the record it holds is what a cold
-                // extraction gives.
+                // Kept unchanged.
             } else {
                 extracted.extend(self.extract_node_memo(id, &mut memo));
             }
         }
         #[cfg(any(test, feature = "layout-verify"))]
-        self.check_records_kept_under_moves(ids, &previous);
+        self.check_records_kept_under_moves(ids, &|id| previous(id).and_then(|i| i.audit_record));
         #[cfg(any(test, feature = "layout-verify"))]
         self.check_records_kept_unmarked(
             &extracted
@@ -1005,9 +990,8 @@ impl UiWorld {
                 .map(|record| record.id)
                 .chain(moved.iter().map(|moved| moved.id))
                 .collect(),
-            &previous,
+            &|id| previous(id).and_then(|i| i.audit_record),
         );
-        // Marks from here on say why the next call's nodes are dirty.
         let next_epoch = epoch.wrapping_add(1);
         self.invalidation
             .render_epoch
@@ -1137,21 +1121,16 @@ impl UiWorld {
     /// ([`crate::WidgetPaintOutput::attached_popup_surface`],
     /// [`crate::WidgetPaintOutput::editor_popup_panels`]): which slot a
     /// component paints a surface in is the component's.
-    fn keeps_select_menu(&self, id: StableNodeId, held: &ExtractedNode) -> bool {
-        let Some(paint) = held.widget_paint.as_deref() else {
+    fn keeps_select_menu(
+        &self,
+        id: StableNodeId,
+        overlay: Option<crate::SceneReuseOverlay>,
+    ) -> bool {
+        let Some(overlay) = overlay else {
             return true;
         };
-        let Some(overlay) = paint.floating_overlay.as_ref() else {
-            return true;
-        };
-        if matches!(
-            overlay.kind,
-            crate::WidgetFloatingOverlayKind::TriggeredSurface
-        ) {
-            return true;
-        }
         self.widget_visual_ref(id)
-            .is_some_and(|visual| visual.keeps_floating_overlay(id, self, paint))
+            .is_some_and(|visual| visual.keeps_floating_overlay(id, self, Some(overlay)))
     }
 
     fn only_moved_since(&self, id: StableNodeId, epoch: u32) -> bool {
@@ -1166,7 +1145,7 @@ impl UiWorld {
         &self,
         id: StableNodeId,
         #[cfg_attr(not(any(test, feature = "layout-verify")), allow(unused_variables))]
-        held: &ExtractedNode,
+        audit_record: Option<&ExtractedNode>,
         memo: &mut AncestorMemo,
     ) -> Option<ExtractedMove> {
         if !self.presence_live_memo(id, memo) {
@@ -1181,7 +1160,7 @@ impl UiWorld {
             extracted_layout: self.extracted_layout(id),
         };
         #[cfg(any(test, feature = "layout-verify"))]
-        {
+        if let Some(held) = audit_record {
             let mut reused = held.clone();
             reused.local_layout = moved.local_layout;
             reused.layout_frame = moved.layout_frame;
@@ -1189,10 +1168,6 @@ impl UiWorld {
             let mut full = self
                 .extract_node_memo(id, &mut AncestorMemo::default())
                 .expect("a live node extracts");
-            // The kept record keeps the page box it was extracted with, which
-            // differs from a fresh one's by where the box moved, at the same
-            // size. Everything else -- its component geometry among it -- is
-            // in its own coordinates, and the same.
             full.layout.x = held.layout.x;
             full.layout.y = held.layout.y;
             let differs = extracted_fields_differ(&reused, &full);
@@ -1291,7 +1266,7 @@ fn record_style_read(layout: &LayoutStyle) -> RecordStyleRead {
 }
 
 #[cfg(any(test, feature = "layout-verify"))]
-fn same_source_style(a: &crate::NodeStyle, b: &crate::NodeStyle) -> bool {
+fn same_source_style(a: &crate::ExtractedStyle, b: &crate::ExtractedStyle) -> bool {
     if a == b {
         return true;
     }
@@ -1303,10 +1278,9 @@ fn same_source_style(a: &crate::NodeStyle, b: &crate::NodeStyle) -> bool {
             .changed_fields(&b.layout)
             .difference(LayoutStyleChange::GEOMETRY)
             .is_empty()
-        && crate::NodeStyle {
-            layout: Arc::clone(&b.layout),
-            ..a.clone()
-        } == *b
+        && a.text_horizontal_alignment == b.text_horizontal_alignment
+        && a.text_vertical_alignment == b.text_vertical_alignment
+        && a.escapes_parent_clip == b.escapes_parent_clip
 }
 
 /// The fields of two records that are not equal, by name. Layout boxes

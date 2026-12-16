@@ -32,7 +32,8 @@ fn quad(layout: LayoutStyle) -> ExtractedNode {
         source_style: NodeStyle {
             layout: Arc::new(layout),
             ..Default::default()
-        },
+        }
+        .into(),
         text: None,
         text_metrics: None,
         text_layout: None,

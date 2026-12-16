@@ -8,7 +8,7 @@ probed size (`sub x9, sp, #N` on aarch64; `mov eax, N` before
 every call to it costs, whether or not it recurses; see
 `docs/reference/resource-budgets.md`.
 
-    cargo test --release -p nana-ui-scene --test deep_tree_stack --no-run
+    cargo test --release -p nana-ui --features components --test scene_contracts deep_tree_stack --no-run
     python3 scripts/audit-stack-frames.py target/release/deps/deep_tree_stack-<hash> \
         --budget 16384 --crates nana_
 

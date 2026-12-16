@@ -1001,10 +1001,8 @@ mod tests {
             width: 64.0,
             height: 64.0,
         };
-        extracted[0].source_style = NodeStyle {
-            layout: std::sync::Arc::new(LayoutStyle::default().background([1.0, 0.0, 0.0, 1.0])),
-            ..extracted[0].source_style.clone()
-        };
+        extracted[0].source_style.layout =
+            std::sync::Arc::new(LayoutStyle::default().background([1.0, 0.0, 0.0, 1.0]));
         extracted[0].style = std::sync::Arc::new(ComputedStyle {
             background: Some([1.0, 0.0, 0.0, 1.0]),
             ..ComputedStyle::default()
@@ -1930,23 +1928,20 @@ mod tests {
             width: 32.0,
             height: 64.0,
         };
-        extracted[0].source_style = NodeStyle {
-            layout: std::sync::Arc::new(
-                LayoutStyle {
-                    transforms: nana_ui_core::TransformStyle {
-                        origin: Some(nana_ui_core::TransformOrigin {
-                            x: nana_ui_core::LengthSpec::Percent(100.0),
-                            y: nana_ui_core::LengthSpec::Percent(50.0),
-                        }),
-                        ..Default::default()
-                    }
-                    .into(),
-                    ..LayoutStyle::default()
+        extracted[0].source_style.layout = std::sync::Arc::new(
+            LayoutStyle {
+                transforms: nana_ui_core::TransformStyle {
+                    origin: Some(nana_ui_core::TransformOrigin {
+                        x: nana_ui_core::LengthSpec::Percent(100.0),
+                        y: nana_ui_core::LengthSpec::Percent(50.0),
+                    }),
+                    ..Default::default()
                 }
-                .background([1.0, 0.0, 0.0, 1.0]),
-            ),
-            ..extracted[0].source_style.clone()
-        };
+                .into(),
+                ..LayoutStyle::default()
+            }
+            .background([1.0, 0.0, 0.0, 1.0]),
+        );
         extracted[0].style = std::sync::Arc::new(ComputedStyle {
             background: Some([1.0, 0.0, 0.0, 1.0]),
             ..ComputedStyle::default()

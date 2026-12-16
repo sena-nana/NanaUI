@@ -45,6 +45,7 @@ BACKEND_NEUTRAL_PACKAGES = {
     "nana-ui-diagram",
     "nana-ui-runtime",
     "nana-ui-scene",
+    "nana-ui-scene-ir",
 }
 # Issue #89. `nana-text` owns the text IR, and its *sources* must not name the
 # engine it replaced even in a type position.
@@ -162,7 +163,13 @@ GPU_BACKEND_PACKAGES = {
 
 # The CSS engine runs in the view compilers; the product path below them
 # carries Style Model data, never CSS parsing.
-CSS_FREE_PACKAGES = {"nana-ui-core", "nana-ui-runtime", "nana-ui-scene", "nana-ui"}
+CSS_FREE_PACKAGES = {
+    "nana-ui-core",
+    "nana-ui-runtime",
+    "nana-ui-scene",
+    "nana-ui-scene-ir",
+    "nana-ui",
+}
 CSS_ENGINE_PACKAGES = {"nana-ui-css"}
 
 

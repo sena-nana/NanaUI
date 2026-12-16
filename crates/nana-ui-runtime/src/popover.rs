@@ -33,9 +33,7 @@ pub(crate) const TREE_DEPTH_STEP: f32 = nana_ui_core::space::XL;
 /// The `z-index` an open Popover, ActionMenu or HoverCard stacks at: its
 /// content is viewport-fixed at this level in the root stacking context, and
 /// its surface paints and takes the pointer there too, above the page.
-pub const MENU_OVERLAY_Z_INDEX: i32 = 1_000;
-/// Paint z-index base for floating overlays mounted at [`nana_ui_core::OverlayMount::TopLayer`].
-pub const TOP_LAYER_Z_INDEX: i32 = 100_000;
+pub use nana_ui_scene_ir::{MENU_OVERLAY_Z_INDEX, TOP_LAYER_Z_INDEX};
 /// The trigger is a real button, so it matches the compact control height
 /// rather than hugging its glyphs.
 #[cfg(test)]

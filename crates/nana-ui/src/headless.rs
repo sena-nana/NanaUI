@@ -23,6 +23,7 @@ use std::sync::Arc;
 use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant};
 
+use crate::{DocumentAccessError, RuntimeDocument};
 use nana_ui_core::{CompiledTheme, FileDialogError, FileDialogResult, SharedStore, memory_store};
 use nana_ui_platform::host::WindowCommand;
 use nana_ui_platform::{
@@ -32,7 +33,6 @@ use nana_ui_platform::{
 use nana_ui_runtime::{
     AccessibilityActionRequest, FrameworkError, HeadlessInput, LayoutViewport, WorkCounters,
 };
-use nana_ui_scene::{DocumentAccessError, RuntimeDocument};
 
 use crate::runtime_host::HostDocumentAccess;
 use crate::window_service::{Control, Request, WindowService};

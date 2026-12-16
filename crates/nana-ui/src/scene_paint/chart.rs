@@ -6,19 +6,138 @@
 //! from the motion clock in the shaders, so a frame in which only time moves
 //! writes nothing here.
 
+use std::any::{Any, TypeId};
 use std::collections::{HashMap, HashSet};
 
 use bytemuck::{Pod, Zeroable};
 use nana_gpu::{__framework, LogicalBinding, LogicalBindingType, ResourceTable, ShaderStage};
-use nana_ui_charts::{ChartGpuHover, ChartMarks, GpuStyle, MarkPass, draw_flags};
+use nana_ui_charts::{ChartGpuHover, ChartGpuPayload, ChartMarks, GpuStyle, MarkPass, draw_flags};
 use nana_ui_core::Easing;
 use nana_ui_scene::PrimitiveId;
 
-use super::clip::FragmentClip;
+use super::batching::painted_bounds;
+use super::clip::{FragmentClip, LogicalRect};
 use super::color::{orthographic_scaled, pack_linear};
+use super::inline_gpu::{InlineGpuHandler, InlineGpuPrepareArgs, InlineGpuPrepared};
 use super::mesh::GpuClip;
 use super::util::{BufferKind, IdleDecay, Realloc, ShadowUniform};
-use crate::{PhysicalRect, gpu_work::ManagedBuffer};
+use super::validate::ScenePaintError;
+use crate::{PhysicalRect, gpu_work::GpuWorkSink, gpu_work::ManagedBuffer};
+
+#[derive(Default)]
+pub(super) struct ChartInlineGpuHandler {
+    pipeline: Option<ChartPipeline>,
+}
+
+impl InlineGpuHandler for ChartInlineGpuHandler {
+    fn payload_type_id(&self) -> TypeId {
+        TypeId::of::<ChartGpuPayload>()
+    }
+
+    fn new_target_state(&self) -> Box<dyn Any + Send + Sync> {
+        Box::<ChartPipelineTarget>::default()
+    }
+
+    fn begin_frame(&self, state: &mut dyn Any) {
+        if let Some(target) = state.downcast_mut::<ChartPipelineTarget>() {
+            target.begin_frame();
+        }
+    }
+
+    fn prepare(
+        &mut self,
+        args: InlineGpuPrepareArgs<'_>,
+        state: &mut dyn Any,
+    ) -> Result<Option<InlineGpuPrepared>, ScenePaintError> {
+        let Some(payload) = args.payload.as_any().downcast_ref::<ChartGpuPayload>() else {
+            return Ok(None);
+        };
+        let target = state
+            .downcast_mut::<ChartPipelineTarget>()
+            .expect("ChartPipelineTarget state");
+        let chart_origin = [
+            args.origin[0] + payload.origin[0],
+            args.origin[1] + payload.origin[1],
+        ];
+        let pipeline = match self.pipeline.as_mut() {
+            Some(pipeline) => pipeline,
+            None => {
+                let built = ChartPipeline::try_new(
+                    args.device,
+                    args.format,
+                    args.motion_layout,
+                    args.gpu_policy,
+                )?;
+                self.pipeline.insert(built)
+            }
+        };
+        let Some(slot) = target.push(
+            pipeline,
+            args.device,
+            args.queue,
+            args.id,
+            ChartPlacement {
+                marks: &payload.marks,
+                origin: chart_origin,
+                hover: &payload.hover,
+                affine: args.affine,
+                opacity: args.opacity,
+                clip: args.frag_clip,
+                viewport_scale: args.scale,
+            },
+            args.corner_exponent,
+            args.dest_physical,
+            Some(args.gpu_work),
+        ) else {
+            return Ok(None);
+        };
+        let draws = target.draw_count(slot);
+        let drawn = payload
+            .marks
+            .extent
+            .map_or(args.bounds, |[x0, y0, x1, y1]| {
+                LogicalRect::from_xywh(chart_origin[0] + x0, chart_origin[1] + y0, x1 - x0, y1 - y0)
+            });
+        let painted = painted_bounds(
+            drawn,
+            payload.hover.growth + 2.0,
+            args.affine,
+            [0.0, 0.0],
+            args.scale,
+            args.scissor,
+        );
+        Ok(Some(InlineGpuPrepared {
+            draws,
+            slot,
+            painted,
+        }))
+    }
+
+    fn finish_frame(&self, state: &mut dyn Any) {
+        if let Some(target) = state.downcast_mut::<ChartPipelineTarget>() {
+            target.finish_frame();
+        }
+    }
+
+    fn draw(
+        &self,
+        state: &dyn Any,
+        pass: &mut wgpu::RenderPass<'_>,
+        slot: u32,
+        draw: u32,
+        scissor: PhysicalRect,
+        motion: &wgpu::BindGroup,
+        work: Option<&GpuWorkSink>,
+    ) {
+        let Some(pipeline) = self.pipeline.as_ref() else {
+            return;
+        };
+        let Some(target) = state.downcast_ref::<ChartPipelineTarget>() else {
+            return;
+        };
+        target.draw(pipeline, pass, slot, draw, scissor, motion, work);
+    }
+}
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]

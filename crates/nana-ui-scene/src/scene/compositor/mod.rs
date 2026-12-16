@@ -13,10 +13,9 @@ use nana_ui_core::motion::{
     MotionTrack, MotionTrackId, MotionValue, MotionWorkCounters, PresentationStore, evaluate_track,
 };
 use nana_ui_core::{ColorFilter, PaintTransform};
-use nana_ui_runtime::scene_contract::ExtractedNode;
-use nana_ui_runtime::{NodeMap, NodeSet, StableNodeId};
+use nana_ui_scene_ir::{NodeMap, NodeSet, StableNodeId};
 
-use super::{AffineTransform, KeptNode, UiScene, local_opacity, node_scene_transform};
+use super::{AffineTransform, SceneNodeMeta, UiScene, local_opacity, node_scene_transform};
 use sample::{
     LayerSnapshot, layer_snapshot, presentation_pivot, sample_changes_after, track_changes_after,
 };

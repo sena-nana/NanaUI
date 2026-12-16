@@ -43,6 +43,7 @@ EMBEDDABLE = {
     "nana-ui-diagram",
     "nana-ui-runtime",
     "nana-ui-scene",
+    "nana-ui-scene-ir",
     "nana-text",
     "nana-ui-platform",
 }

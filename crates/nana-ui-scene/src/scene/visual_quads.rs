@@ -120,7 +120,7 @@ pub(super) fn visual_quad(
     }
 }
 
-/// `ring_color` is the node's resolved [`nana_ui_runtime::NodeStyle::ring`]:
+/// `ring_color` is the node's resolved [`nana_ui_scene_ir::ComputedStyle::ring_color`]:
 /// an outline with no colour of its own takes it before the current colour.
 pub(super) fn quad_surface_from_style(
     style: &nana_ui_core::LayoutStyle,

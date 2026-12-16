@@ -14,13 +14,13 @@ use nana_ui_core::{
     SemanticColorRole,
 };
 
-use crate::gpu_slots::{HOST_TEXTURE_RENDERER, TextureSlotName};
+use crate::gpu_slots::TextureSlotName;
 use crate::popover::{MENU_OVERLAY_Z_INDEX, trigger_button_style};
 use crate::view_components::project_common;
 use crate::{
-    AccessibilityRole, AccessibilityState, AppContext, ComponentView, CustomRenderNode,
+    AccessibilityRole, AccessibilityState, AppContext, ComponentView, HostTextureNode,
     InteractionState, MenuSurfaceKind, MenuSurfaceVisual, MutationQueue, NodeKind, NodeStyle,
-    StableNodeId, TriggeredMenuOverlay, UiWorld,
+    SceneGpuNode, StableNodeId, TriggeredMenuOverlay, UiWorld,
 };
 
 pub(crate) const HOVER_CARD_WIDTH: f32 = crate::popover::POPOVER_WIDTH;
@@ -168,19 +168,14 @@ impl HoverCard {
 
     /// Image trigger resource without the placeholder check, mirroring
     /// [`crate::Avatar::custom_render`].
-    fn custom_render(&self) -> Option<CustomRenderNode> {
+    fn custom_render(&self) -> Option<SceneGpuNode> {
         let resource = self.trigger_image.as_ref()?;
         if resource.is_empty() {
             return None;
         }
-        Some(
-            CustomRenderNode::new(
-                HOST_TEXTURE_RENDERER,
-                Arc::from(resource.as_str().trim()),
-                0,
-            )
-            .with_fit(ContentFit::Cover),
-        )
+        Some(SceneGpuNode::HostTexture(
+            HostTextureNode::new(Arc::from(resource.as_str().trim())).with_fit(ContentFit::Cover),
+        ))
     }
 
     fn effective_style(&self) -> NodeStyle {
@@ -1143,7 +1138,7 @@ mod tests {
             .unwrap();
         let id = card.stable_id();
         let custom = context.world().custom_render(id).unwrap();
-        assert_eq!(custom.renderer.as_ref(), HOST_TEXTURE_RENDERER);
+        assert!(custom.is_host_texture());
         assert!(context.world().text(id).is_none_or(|text| text.is_empty()));
         let style = context.world().node_style(id).unwrap();
         assert!(
@@ -1217,6 +1212,6 @@ mod tests {
     #[test]
     fn trigger_texture_node_carries_no_revision() {
         let card = HoverCard::new().trigger_image("user.avatar", "账户");
-        assert_eq!(card.custom_render().expect("ready slot").revision, 0);
+        assert!(card.custom_render().expect("ready slot").is_host_texture());
     }
 }

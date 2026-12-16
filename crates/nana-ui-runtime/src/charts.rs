@@ -20,8 +20,8 @@ use nana_ui_core::{CompiledTheme, SemanticColorRole, SemanticPalette};
 
 use crate::view_components::project_common;
 use crate::{
-    AccessibilityRole, AccessibilityState, ComponentView, CustomGpuPayload, CustomRenderNode,
-    InteractionState, LayoutBox, LineCap, MutationQueue, NodeKind, NodeStyle, StableNodeId,
+    AccessibilityRole, AccessibilityState, ComponentView, InlineGpuNode, InteractionState,
+    LayoutBox, LineCap, MutationQueue, NodeKind, NodeStyle, SceneGpuNode, StableNodeId,
     TextHorizontalAlignment, TextVerticalAlignment, UiWorld, WidgetBatchColors, WidgetPaintCtx,
     WidgetPaintOp, WidgetPaintOutput, WidgetQuadBatch, WidgetStroke, WidgetText, WidgetVisual,
     WidgetVisualHandle,
@@ -564,26 +564,12 @@ impl WidgetVisual for ChartVisual {
             );
         }
         if !layout.marks.is_empty() {
-            let mut node = CustomRenderNode::new(crate::CHART_RENDERER, "", 0);
-            node.payload = Some(CustomGpuPayload::new(nana_ui_charts::ChartGpuPayload {
-                origin,
-                marks: layout.marks.clone(),
-                hover: nana_ui_charts::ChartGpuHover {
-                    current: self.hover.current,
-                    previous: self.hover.previous,
-                    focus: self.hover.focus,
-                    since: self.hover.since,
-                    duration: nana_ui_charts::hit::HOVER_DURATION,
-                    growth: nana_ui_charts::hit::EMPHASIS_GROWTH,
-                },
-            }));
             let until = layout
                 .marks
                 .transition
                 .map_or(Duration::ZERO, |motion| motion.end())
                 .max(self.hover.live_until());
-            node.transition_until = (until > Duration::ZERO).then_some(until);
-            node.ink_bounds = layout.marks.extent.map(|[x0, y0, x1, y1]| {
+            let ink_bounds = layout.marks.extent.map(|[x0, y0, x1, y1]| {
                 let reach = nana_ui_charts::hit::EMPHASIS_GROWTH + 2.0;
                 nana_ui_core::LogicalRect {
                     x: origin[0] + x0 - reach,
@@ -592,6 +578,22 @@ impl WidgetVisual for ChartVisual {
                     height: (y1 - y0) + reach * 2.0,
                 }
             });
+            let node = SceneGpuNode::InlineGpu(
+                InlineGpuNode::new(nana_ui_charts::ChartGpuPayload {
+                    origin,
+                    marks: layout.marks.clone(),
+                    hover: nana_ui_charts::ChartGpuHover {
+                        current: self.hover.current,
+                        previous: self.hover.previous,
+                        focus: self.hover.focus,
+                        since: self.hover.since,
+                        duration: nana_ui_charts::hit::HOVER_DURATION,
+                        growth: nana_ui_charts::hit::EMPHASIS_GROWTH,
+                    },
+                })
+                .with_transition_until((until > Duration::ZERO).then_some(until))
+                .with_ink_bounds(ink_bounds),
+            );
             output.push(
                 11,
                 WidgetPaintOp::CustomGpu {
@@ -889,16 +891,13 @@ mod tests {
             .collect();
         assert_eq!(custom.len(), 1);
         assert_eq!(custom[0].0, 11);
-        assert_eq!(custom[0].1.renderer.as_ref(), crate::CHART_RENDERER);
-        let payload = custom[0]
-            .1
-            .payload
-            .as_ref()
-            .and_then(|p| p.downcast_ref::<ChartGpuPayload>())
+        let inline = custom[0].1.as_inline_gpu().expect("inline chart GPU node");
+        let payload = inline
+            .downcast_ref::<ChartGpuPayload>()
             .expect("chart GPU payload");
         assert_eq!(payload.origin, [0.0, 0.0]);
         assert!(!payload.marks.is_empty());
-        assert!(custom[0].1.transition_until.is_some());
+        assert!(inline.transition_until.is_some());
 
         let text_slots: Vec<_> = paint
             .ops

@@ -299,10 +299,8 @@ fn primitive_bounds(scene: &UiScene, id: PrimitiveId) -> Option<Bounds> {
             bounds.bottom += 4.0;
             return Some(bounds);
         }
-        ScenePrimitiveKind::Chart { ink_bounds, .. }
-        | ScenePrimitiveKind::Custom {
-            node: CustomRenderNode { ink_bounds, .. },
-            ..
+        ScenePrimitiveKind::InlineGpu {
+            node: nana_ui_scene_ir::InlineGpuNode { ink_bounds, .. },
         } => {
             if let Some(ink) = ink_bounds {
                 bounds = Bounds {
@@ -313,7 +311,7 @@ fn primitive_bounds(scene: &UiScene, id: PrimitiveId) -> Option<Bounds> {
                 };
             }
         }
-        ScenePrimitiveKind::HostTexture { .. } => {}
+        ScenePrimitiveKind::Custom { .. } | ScenePrimitiveKind::HostTexture { .. } => {}
         ScenePrimitiveKind::Icon { .. }
         | ScenePrimitiveKind::QuadColorBatch { .. }
         | ScenePrimitiveKind::IconBatch { .. }
@@ -401,8 +399,8 @@ fn intersect_bounds(a: Bounds, b: Bounds) -> Bounds {
 fn text_primitive_bounds(
     primitive_bounds: SceneRect,
     content: &str,
-    vertical_alignment: nana_ui_runtime::TextVerticalAlignment,
-    layout: Option<&nana_ui_runtime::RetainedTextLayout>,
+    vertical_alignment: nana_ui_scene_ir::TextVerticalAlignment,
+    layout: Option<&nana_ui_scene_ir::RetainedTextLayout>,
     fallback: Option<&FallbackTextSpec>,
     rich: Option<&SceneRichPaint>,
     presentation: Option<&SceneGlyphPresentation>,
@@ -439,8 +437,8 @@ fn text_primitive_bounds(
         |fb| nana_ui_core::WritingContext::new(fb.opentype.writing_mode, fb.opentype.direction),
     );
     let aligned = if !writing.is_vertical() {
-        nana_ui_runtime::scene_contract::text_layout_origin(
-            nana_ui_runtime::LayoutBox {
+        nana_ui_scene_ir::text_layout_origin(
+            nana_ui_scene_ir::LayoutBox {
                 x: primitive_bounds.x,
                 y: primitive_bounds.y,
                 width: primitive_bounds.width,
@@ -732,11 +730,13 @@ fn local_self_clip_bounds(scene: &UiScene, held: &RetainedPrimitive) -> Option<B
     }
     let node = scene.nodes.get(&primitive.node)?;
     let layout = UiScene::record_box(node);
-    let (x, y, width, height) = node.source_style.layout.overflow_clip_box(
+    let (x, y, width, height) = nana_ui_core::box_layout::overflow_clip_rect(
         layout.x,
         layout.y,
         layout.width,
         layout.height,
+        node.overflow.0.clips(),
+        node.overflow.1.clips(),
     )?;
     let bounds = SceneRect {
         x,
@@ -873,7 +873,7 @@ fn bounds_match_at_scale(
 
 impl VisibilityIndex {
     pub(super) fn new(scene: &UiScene, plan: Arc<FramePlan>) -> Self {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-counters"))]
         super::derived_counts::culling_write(|writes| writes.built += 1);
         let leaf = plan.operations.len().max(1).next_power_of_two();
         let mut index = Self {
@@ -944,7 +944,7 @@ impl VisibilityIndex {
     /// frame plan and this index with it. That is worth skipping: those two
     /// maps cost an ancestor walk and a `Vec` per operation.
     pub(super) fn refresh_bounds(&mut self, scene: &UiScene) {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-counters"))]
         super::derived_counts::culling_write(|writes| writes.refresh_bounds += 1);
         // Every internal bound below is re-derived from the leaves, so nothing
         // is left owing a scroll offset.
@@ -1117,7 +1117,7 @@ impl VisibilityIndex {
     }
 
     pub(super) fn translate_subtree(&mut self, root: StableNodeId, offset: [f64; 2]) {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-counters"))]
         super::derived_counts::culling_write(|writes| writes.translate_subtree += 1);
         if let Some(ranges) = self.descendants.get(&root).cloned() {
             #[cfg(debug_assertions)]
@@ -1141,7 +1141,7 @@ impl VisibilityIndex {
     /// skipping them right: layout resolves them against the viewport, so an
     /// ancestor's transform never reached them in the first place.
     pub(super) fn refresh_subtree(&mut self, scene: &UiScene, root: StableNodeId) {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-counters"))]
         super::derived_counts::culling_write(|writes| writes.refresh_subtree += 1);
         let Some(ranges) = self.descendants.get(&root).cloned() else {
             return;
@@ -1202,7 +1202,7 @@ impl VisibilityIndex {
     /// run against one per primitive is the difference between O(n) and
     /// O(n log n) on the frame where everything changed.
     pub(super) fn update(&mut self, scene: &UiScene, changed: &[StableNodeId]) {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-counters"))]
         if !changed.is_empty() {
             super::derived_counts::culling_write(|writes| writes.update += 1);
         }
@@ -1626,7 +1626,7 @@ mod tests {
             },
             &mut counters,
         );
-        let retained = nana_ui_runtime::RetainedTextLayout {
+        let retained = nana_ui_scene_ir::RetainedTextLayout {
             id: layout.id,
             layout,
         };
@@ -1640,7 +1640,7 @@ mod tests {
         let base_bounds = super::text_primitive_bounds(
             box_rect,
             "AB",
-            nana_ui_runtime::TextVerticalAlignment::Top,
+            nana_ui_scene_ir::TextVerticalAlignment::Top,
             Some(&retained),
             None,
             None,
@@ -1683,7 +1683,7 @@ mod tests {
         let unpulsed = super::text_primitive_bounds(
             box_rect,
             "AB",
-            nana_ui_runtime::TextVerticalAlignment::Top,
+            nana_ui_scene_ir::TextVerticalAlignment::Top,
             Some(&retained),
             None,
             rich.as_deref(),
@@ -1693,7 +1693,7 @@ mod tests {
         let pulsed = super::text_primitive_bounds(
             box_rect,
             "AB",
-            nana_ui_runtime::TextVerticalAlignment::Top,
+            nana_ui_scene_ir::TextVerticalAlignment::Top,
             Some(&retained),
             None,
             rich.as_deref(),
@@ -1737,7 +1737,7 @@ mod tests {
         Arc::make_mut(&mut layout)
             .emphasis_marks
             .push(vec![mark_run]);
-        let retained = nana_ui_runtime::RetainedTextLayout {
+        let retained = nana_ui_scene_ir::RetainedTextLayout {
             id: layout.id,
             layout,
         };
@@ -1751,7 +1751,7 @@ mod tests {
         let base = super::text_primitive_bounds(
             box_rect,
             "AB",
-            nana_ui_runtime::TextVerticalAlignment::Top,
+            nana_ui_scene_ir::TextVerticalAlignment::Top,
             Some(&retained),
             None,
             None,
@@ -1773,7 +1773,7 @@ mod tests {
         let neg_pulsed = super::text_primitive_bounds(
             box_rect,
             "AB",
-            nana_ui_runtime::TextVerticalAlignment::Top,
+            nana_ui_scene_ir::TextVerticalAlignment::Top,
             Some(&retained),
             None,
             None,
@@ -1800,7 +1800,7 @@ mod tests {
         let zero_pop = super::text_primitive_bounds(
             box_rect,
             "AB",
-            nana_ui_runtime::TextVerticalAlignment::Top,
+            nana_ui_scene_ir::TextVerticalAlignment::Top,
             Some(&retained),
             None,
             None,
@@ -1825,7 +1825,7 @@ mod tests {
         let live_pop = super::text_primitive_bounds(
             box_rect,
             "AB",
-            nana_ui_runtime::TextVerticalAlignment::Top,
+            nana_ui_scene_ir::TextVerticalAlignment::Top,
             Some(&retained),
             None,
             None,

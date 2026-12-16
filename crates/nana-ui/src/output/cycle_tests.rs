@@ -1,11 +1,12 @@
 use super::*;
+use crate::RuntimeDocument;
 use crate::{
     HostTextureAlphaMode, HostTextureRegistry, NanaTextShaper, ScenePaintViewport, test_gpu,
 };
 use nana_gpu::GpuTextureFormat;
 use nana_ui_core::LengthSpec;
 use nana_ui_runtime::{DocumentId, GpuTextureView, LayoutViewport, Stack};
-use nana_ui_scene::{RuntimeDocument, UiScene};
+use nana_ui_scene::UiScene;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 

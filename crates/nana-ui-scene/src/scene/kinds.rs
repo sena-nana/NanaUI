@@ -127,7 +127,7 @@ impl Default for FallbackTextSpec {
 /// Returns `true` when `retained` was laid out against the same line-wrapping
 /// budget as `bounds` and can therefore be drawn directly without fallback shaping.
 pub fn retained_text_layout_matches_box(
-    retained: &nana_ui_runtime::RetainedTextLayout,
+    retained: &nana_ui_scene_ir::RetainedTextLayout,
     bounds: SceneRect,
 ) -> bool {
     let layout = &retained.layout;
@@ -177,7 +177,7 @@ pub enum ScenePrimitiveKind {
         corner_radius: [f32; 4],
     },
     Text {
-        content: nana_ui_runtime::TextValue,
+        content: nana_ui_scene_ir::TextValue,
         color: Option<nana_ui_core::PaintColor>,
         vertical_alignment: TextVerticalAlignment,
         /// Theme-resolved committed-text spans. Empty means solid `color`.
@@ -187,7 +187,7 @@ pub enum ScenePrimitiveKind {
         /// is the placement authority for these glyphs; `fallback` carries the
         /// re-layout inputs only when missing or when its wrapping budget does
         /// not match the paint box.
-        layout: Option<nana_ui_runtime::RetainedTextLayout>,
+        layout: Option<nana_ui_scene_ir::RetainedTextLayout>,
         /// Fallback shaping/wrapping inputs when `layout` cannot be used directly.
         fallback: Option<Box<FallbackTextSpec>>,
         /// Decoration lines, outline and shadow layers, by byte range: all
@@ -236,18 +236,14 @@ pub enum ScenePrimitiveKind {
         /// corner order. The content is drawn in this shape.
         corner_radius: [f32; 4],
     },
-    /// A chart's marks, drawn by the painter's chart pipeline.
-    Chart {
-        /// The marks. Type-erased so the scene stays clear of the chart
-        /// model; the painter reads it as `nana_ui_charts::ChartGpuPayload`.
-        payload: nana_ui_runtime::scene_contract::CustomGpuPayload,
-        /// Node-local ink of the marks when it reaches past the box.
-        ink_bounds: Option<nana_ui_core::LogicalRect>,
+    /// Typed inline GPU content rendered in the painter's current pass (`TypeId` dispatch).
+    InlineGpu {
+        node: nana_ui_scene_ir::InlineGpuNode,
     },
     /// A node drawn by a renderer the host registered under
-    /// [`CustomRenderNode::renderer`].
+    /// [`CustomPassNode::renderer_id`].
     Custom {
-        node: CustomRenderNode,
+        node: nana_ui_scene_ir::CustomPassNode,
         /// The node's `mask-image`. No painter applies it to an extension's
         /// output; a renderer that cannot honour one reads it to refuse.
         mask: Option<nana_ui_core::MaskImage>,
@@ -323,7 +319,7 @@ pub struct NodeMask {
 /// What a [`ScenePrimitiveKind::HostTexture`] samples, and how.
 ///
 /// The slot names the texture in the host's registry
-/// ([`nana_ui_runtime::TextureSlotName`]); nothing here is a GPU
+/// ([`nana_ui_scene_ir::TextureSlotName`]); nothing here is a GPU
 /// object. A `SceneResourceProducer` registered for the slot is handed this.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SceneHostTexture {
@@ -354,40 +350,28 @@ impl SceneHostTexture {
 }
 
 impl ScenePrimitiveKind {
-    /// The primitive a node's [`CustomRenderNode`] draws as.
-    ///
-    /// Runtime names what draws a node by renderer; this is where the two
-    /// built-in names become their own kinds, so nothing downstream compares
-    /// a name. A chart node without marks has nothing built in to draw and
-    /// stays [`Self::Custom`].
-    pub fn from_custom_render(
-        node: CustomRenderNode,
+    /// The primitive a node's [`SceneGpuNode`] draws as.
+    pub fn from_gpu_node(
+        node: nana_ui_scene_ir::SceneGpuNode,
         mask: Option<nana_ui_core::MaskImage>,
         corner_radius: [f32; 4],
     ) -> Self {
-        if node.is_host_texture() {
-            return Self::HostTexture {
+        match node {
+            nana_ui_scene_ir::SceneGpuNode::HostTexture(tex) => Self::HostTexture {
                 texture: SceneHostTexture {
-                    slot: node.resource,
-                    revision: node.revision,
-                    fit: node.fit,
-                    sampling: node.sampling,
-                    checkerboard: node.checkerboard,
-                    zoom: node.zoom,
+                    slot: tex.slot,
+                    revision: 0,
+                    fit: tex.fit,
+                    sampling: tex.sampling,
+                    checkerboard: tex.checkerboard,
+                    zoom: tex.zoom,
                 },
                 mask,
                 corner_radius,
-            };
+            },
+            nana_ui_scene_ir::SceneGpuNode::CustomPass(node) => Self::Custom { node, mask },
+            nana_ui_scene_ir::SceneGpuNode::InlineGpu(node) => Self::InlineGpu { node },
         }
-        if node.renders(nana_ui_runtime::scene_contract::CHART_RENDERER)
-            && let Some(payload) = node.payload
-        {
-            return Self::Chart {
-                payload,
-                ink_bounds: node.ink_bounds,
-            };
-        }
-        Self::Custom { node, mask }
     }
 
     /// If this primitive is a pure opaque solid-fill `Quad` with no border,
@@ -425,7 +409,7 @@ impl ScenePrimitiveKind {
             | Self::Spinner { .. }
             | Self::Stroke { .. } => true,
             Self::HostTexture { .. } => true,
-            Self::Chart { .. } | Self::Custom { .. } => false,
+            Self::InlineGpu { .. } | Self::Custom { .. } => false,
             Self::Path { node_mask, .. } => node_mask.is_none(),
             Self::LayerBegin { .. } | Self::LayerEnd { .. } => false,
         }
@@ -480,7 +464,7 @@ impl ScenePrimitiveKind {
             // A stroke is painted from its colour's sRGB projection.
             Self::Stroke { .. }
             | Self::HostTexture { .. }
-            | Self::Chart { .. }
+            | Self::InlineGpu { .. }
             | Self::Custom { .. }
             | Self::LayerBegin { .. } => false,
         }

@@ -1,6 +1,6 @@
 use super::*;
+use crate::RuntimeDocument;
 use nana_ui_runtime::{KeyCaptureLayer, KeymapLayer, LayoutViewport, Stack};
-use nana_ui_scene::RuntimeDocument;
 
 #[test]
 fn key_layer_badges_keep_text_above_their_backplates_on_gpu() {

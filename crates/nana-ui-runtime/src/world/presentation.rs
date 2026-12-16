@@ -188,8 +188,10 @@ impl UiWorld {
     /// visible document; `None` for a detached, parked, hidden or slotless
     /// node.
     fn media_sampled_slot(&self, id: StableNodeId) -> Option<Arc<str>> {
-        let custom = self.custom_render(id)?;
-        if !custom.is_host_texture() || !self.is_mounted(id) {
+        let Some(crate::SceneGpuNode::HostTexture(host)) = self.custom_render(id) else {
+            return None;
+        };
+        if !self.is_mounted(id) {
             return None;
         }
         let mut root = id;
@@ -199,7 +201,7 @@ impl UiWorld {
         if !self.is_document_node(root) || !self.is_overlay_reachable(id) {
             return None;
         }
-        Some(Arc::clone(&custom.resource))
+        Some(Arc::clone(&host.slot))
     }
 
     /// Bring the document to host time `now`.

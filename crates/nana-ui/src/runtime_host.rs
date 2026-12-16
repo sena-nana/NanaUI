@@ -10,6 +10,7 @@ use std::sync::Arc;
 use std::sync::mpsc::TrySendError;
 use std::time::Instant;
 
+use crate::{DocumentAccessError, RuntimeDocument};
 use nana_ui_core::{CompiledTheme, SharedStore, builtin_theme_arc, memory_store};
 use nana_ui_platform::host::WindowCommand;
 use nana_ui_platform::{
@@ -19,7 +20,6 @@ use nana_ui_runtime::{
     AccessibilityActionRequest, AccessibilityUpdate, AnimationFrame, FrameworkError, InputProbe,
     StableNodeId, Task,
 };
-use nana_ui_scene::{DocumentAccessError, RuntimeDocument};
 
 use crate::{
     GpuContext, HostTextureRegistry, MaterialOutcome, SceneGpuRendererRegistry, ThemeAppearance,

@@ -3,6 +3,7 @@
 //! The Nana Scene host (`run_runtime`) is the only paint path. Keys:
 //! Left/Right or 1-9 select a component, T toggles theme.
 
+use nana_ui::RuntimeDocument;
 use nana_ui::runtime::view::{El, IntoView, entity_ref, widget};
 use nana_ui::runtime::{
     AppShell, AppTitleBar, CalendarHeatmap as RuntimeCalendarHeatmap,
@@ -20,7 +21,6 @@ use nana_ui::{
 use nana_ui_core::{SplitPaneModel, WorkspaceModel};
 use nana_ui_platform::host::WindowCommand;
 use nana_ui_platform::{InputPayload, WindowId};
-use nana_ui_scene::RuntimeDocument;
 
 const SLOT_INSET: f32 = 8.0;
 

@@ -24,13 +24,13 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use nana_ui::{
-    RuntimeProgram, RuntimeProgramContext, RuntimeProgramUpdate, ThemeAppearance, WindowDescriptor,
+    DocumentAccessError, RuntimeDocument, RuntimeProgram, RuntimeProgramContext,
+    RuntimeProgramUpdate, ThemeAppearance, WindowDescriptor,
 };
 use nana_ui_dev::{DevConfig, DevHandoff, DevSignal, DevWatcher, RebuildCommand};
 use nana_ui_platform::WindowId;
 use nana_ui_runtime::view::widget;
 use nana_ui_runtime::{Button, DocumentId, Stack, Text};
-use nana_ui_scene::{DocumentAccessError, RuntimeDocument};
 
 /// Where the geometry handoff lives between the two processes.
 const HANDOFF: &str = "target/nana-dev-handoff";

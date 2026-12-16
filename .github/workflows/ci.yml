@@ -248,9 +248,9 @@ jobs:
         run: cargo test -p nana-ui-runtime --lib --locked
       # The product frame (`RuntimeDocument::flush`) under the per-pass guard:
       # every retained layout pass is checked against a full layout.
-      - name: Run Scene tests under the layout guard
+      - name: Run Scene and RuntimeDocument tests under the layout guard
         if: runner.os == 'Linux'
-        run: cargo test -p nana-ui-scene --lib --features nana-ui-runtime/layout-verify --locked
+        run: cargo test -p nana-ui --lib --features layout-verify runtime_document --locked
       # The headless Agent surface is gated behind non-default features, so the
       # default-feature run above compiles all of it out. Linux has lavapipe, so
       # the offscreen pixel tests genuinely execute there; elsewhere they skip
@@ -323,7 +323,7 @@ jobs:
           # `required-features` hides the dirty-frame benchmark from every
           # workspace-wide check, so without this line it can rot or be deleted
           # with CI still green. It is the Issue #33 / #89 migration baseline.
-          cargo check -p nana-ui-scene --all-targets --features benchmark --locked
+          cargo check -p nana-ui --all-targets --features benchmark --locked
           # Issue #227: the diagnostics hot-path benchmark, same reason.
           cargo check -p nana-diagnostics --all-targets --features benchmark --locked
       - name: Check macOS precompiled MSL syntax
@@ -340,8 +340,8 @@ jobs:
           cargo test -p nana-ui --test ui_gpu --features hosted,components,wgpu-interop --locked precompiled_without_runtime_wgsl -- --test-threads=1
       - name: Check and test nana-ui-scene without default features
         run: |
-          cargo clippy -p nana-ui-scene --all-targets --no-default-features --locked --no-deps -- -D warnings
-          cargo test -p nana-ui-scene --lib --no-default-features --locked
+          cargo clippy -p nana-ui-scene-ir -p nana-ui-scene --all-targets --no-default-features --locked --no-deps -- -D warnings
+          cargo test -p nana-ui-scene-ir -p nana-ui-scene --lib --no-default-features --locked
       - name: Check macOS WebView reference
         if: runner.os == 'macOS'
         working-directory: tools/css-parity-webview
@@ -484,7 +484,7 @@ jobs:
             world::tests::incremental_work \
             world::tests::localization \
             world::tests::replaced_media
-          cargo test --locked -p nana-ui-scene --test scene_contracts -- \
+          cargo test --locked -p nana-ui --features components --test scene_contracts -- \
             inline_content retained_text_node sticky_scroll
           # Dynamic Layout's contract and solver (Issues #208, #209, #210).
           cargo test -p nana-ui-core --lib --locked dynamic_layout
@@ -493,7 +493,7 @@ jobs:
           cargo test -p nana-text --locked --test text_contracts line_decision_gate
           # Issue #89 keeps the Issue #33 head-layout sweep as the text
           # migration baseline; this asserts the 2k/4k/8k cells are still in it.
-          cargo test -p nana-ui-scene --features benchmark --locked \
+          cargo test -p nana-ui --features benchmark --locked \
             --bin nana-dirty-frame-benchmark \
             the_migration_grid_still_spans_two_four_and_eight_thousand_nodes
           # Layout Foundation: Rust/template/CSS authoring agrees on structured layout output.

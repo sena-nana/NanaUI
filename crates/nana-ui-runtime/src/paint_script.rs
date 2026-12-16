@@ -1948,7 +1948,7 @@ mod tests {
 
     fn record(script: &str, size: [f32; 2], state: PaintState) -> crate::PaintRecording {
         let script = PaintScript::from_json_str(script).expect("a valid script");
-        crate::PaintRecording::record(
+        crate::record_paint(
             &script,
             nana_ui_core::builtin_theme_arc(nana_ui_core::ThemeAppearance::Dark).as_ref(),
             size,

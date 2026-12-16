@@ -1163,7 +1163,7 @@ pub(super) fn recover_window_surfaces<T, E>(
         &mut T,
         &mut Option<Instant>,
         &mut u64,
-        &mut nana_ui_scene::RuntimeDocument,
+        &mut crate::RuntimeDocument,
     )],
     now: Instant,
     mut rebind: impl FnMut(WindowId, &mut T) -> Result<(), E>,

@@ -14,12 +14,12 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use crate::{DocumentAccessError, RuntimeDocument};
 use nana_ui_core::{CompiledTheme, SemanticColor, builtin_theme_arc};
 use nana_ui_platform::{InputClaim, WindowEvent, WindowId};
 use nana_ui_runtime::{
     AccessibilityActionRequest, AccessibilityUpdate, AnimationFrame, FrameworkError, InputProbe,
 };
-use nana_ui_scene::{DocumentAccessError, RuntimeDocument};
 
 use crate::{
     FrameDemand, HostFailure, HostTextureRegistry, MaterialEffect, RoutedInput, RuntimeProgram,

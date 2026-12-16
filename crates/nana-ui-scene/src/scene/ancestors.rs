@@ -23,26 +23,30 @@ thread_local! {
 }
 
 pub(super) fn child_parent_perspective(
-    style: &nana_ui_core::LayoutStyle,
+    node: &SceneNodeMeta,
     layout: LayoutBox,
-    scroll: nana_ui_runtime::ScrollOffset,
+    scroll: nana_ui_scene_ir::ScrollOffset,
     blocks_3d: bool,
 ) -> Option<nana_ui_core::ParentPerspective> {
-    if blocks_3d || style.transforms.preserve_3d {
+    if blocks_3d {
         return None;
     }
-    let distance = style.transforms.css_perspective?;
+    let tm = node.transforms()?;
+    if tm.transforms.preserve_3d {
+        return None;
+    }
+    let distance = tm.transforms.css_perspective?;
     if !distance.is_finite() || distance <= 1e-5 {
         return None;
     }
-    let [ox, oy] = style.resolved_perspective_origin(layout.width, layout.height);
+    let [ox, oy] = tm.resolved_perspective_origin(layout.width, layout.height);
     Some(nana_ui_core::ParentPerspective {
         distance,
         origin: [layout.x + ox + scroll.x, layout.y + oy + scroll.y],
     })
 }
 
-pub(super) fn node_scene_transform(
+pub(super) fn node_scene_transform_style(
     style: &nana_ui_core::LayoutStyle,
     layout: LayoutBox,
     block_3d: bool,
@@ -63,6 +67,29 @@ pub(super) fn node_scene_transform(
         .unwrap_or_default()
 }
 
+pub(super) fn node_scene_transform(
+    node: &SceneNodeMeta,
+    layout: LayoutBox,
+    block_3d: bool,
+    parent_perspective: Option<nana_ui_core::ParentPerspective>,
+) -> AffineTransform {
+    let Some(tm) = node.transforms() else {
+        return AffineTransform::IDENTITY;
+    };
+    if block_3d && tm.transforms.transform_3d.is_some() {
+        return AffineTransform::IDENTITY;
+    }
+    tm.world_scene_transform_with_perspective(
+        layout.x,
+        layout.y,
+        layout.width,
+        layout.height,
+        parent_perspective,
+    )
+    .map(|(matrix, persp)| AffineTransform(matrix, persp))
+    .unwrap_or_default()
+}
+
 impl UiScene {
     /// A layer, or what is waiting out the hold before one, presents a
     /// transform for `id` (a track's, or the style's as the last
@@ -80,7 +107,7 @@ impl UiScene {
     pub(super) fn presents_a_transform_over_a_fixed_box(
         &self,
         id: StableNodeId,
-        surface: &KeptNode,
+        surface: &SceneNodeMeta,
     ) -> bool {
         self.compositor.transform(id).is_some()
             && surface.children.iter().any(|child| {
@@ -92,7 +119,7 @@ impl UiScene {
             })
     }
 
-    pub(super) fn ancestor_state_mut(&mut self, node: &KeptNode) -> AncestorState {
+    pub(super) fn ancestor_state_mut(&mut self, node: &SceneNodeMeta) -> AncestorState {
         if self.rebuild_scratch.active {
             let traits = SceneTraits::among(node, SceneTraits::LEAVES_PARENT);
             let fixed = traits.contains(SceneTraits::FIXED);
@@ -127,7 +154,7 @@ impl UiScene {
         self.compute_ancestor_state(node, false, fixed).0
     }
 
-    pub(super) fn draw_ancestor_state(&self, node: &KeptNode) -> AncestorState {
+    pub(super) fn draw_ancestor_state(&self, node: &SceneNodeMeta) -> AncestorState {
         self.derived_projection()
             .draw_parent_state(node.id)
             .cloned()
@@ -146,7 +173,7 @@ impl UiScene {
     /// handle drops its parent's overflow clip. Neither is cacheable by parent.
     pub(super) fn compute_ancestor_state(
         &self,
-        node: &KeptNode,
+        node: &SceneNodeMeta,
         visual: bool,
         fixed: bool,
     ) -> (AncestorState, bool) {
@@ -164,7 +191,7 @@ impl UiScene {
 
     pub(super) fn compute_ancestor_state_with_origins(
         &self,
-        node: &KeptNode,
+        node: &SceneNodeMeta,
         visual: bool,
         fixed: bool,
         node_index: &NodeMap<usize>,
@@ -213,9 +240,9 @@ impl UiScene {
     /// gets — in flow, hanging from it, neither fixed nor a resize handle.
     fn fold_ancestor_chain(
         &self,
-        ancestors: Vec<&KeptNode>,
+        ancestors: Vec<&SceneNodeMeta>,
         hung: &[StableNodeId],
-        node: Option<&KeptNode>,
+        node: Option<&SceneNodeMeta>,
         fixed: bool,
         visual: bool,
     ) -> (AncestorState, bool) {
@@ -225,9 +252,9 @@ impl UiScene {
     #[allow(clippy::too_many_arguments)]
     pub(super) fn fold_ancestor_chain_with_origins(
         &self,
-        ancestors: Vec<&KeptNode>,
+        ancestors: Vec<&SceneNodeMeta>,
         hung: &[StableNodeId],
-        node: Option<&KeptNode>,
+        node: Option<&SceneNodeMeta>,
         fixed: bool,
         visual: bool,
         node_index: &NodeMap<usize>,
@@ -245,9 +272,9 @@ impl UiScene {
 
     fn fold_ancestor_chain_inner(
         &self,
-        mut ancestors: Vec<&KeptNode>,
+        mut ancestors: Vec<&SceneNodeMeta>,
         hung: &[StableNodeId],
-        node: Option<&KeptNode>,
+        node: Option<&SceneNodeMeta>,
         fixed: bool,
         visual: bool,
         precomputed: Option<(&NodeMap<usize>, &[[f32; 2]])>,
@@ -371,8 +398,8 @@ impl UiScene {
     pub(super) fn fold_ancestor_at(
         &self,
         fold: &mut AncestorFold,
-        ancestor: &KeptNode,
-        node: Option<&KeptNode>,
+        ancestor: &SceneNodeMeta,
+        node: Option<&SceneNodeMeta>,
         visual: bool,
         geometry: bool,
         reaches: bool,
@@ -409,27 +436,28 @@ impl UiScene {
         // What it hands down is on the page, and so are its clips.
         let handed = fold.transform.then(local);
         fold.transform = handed;
-        let ancestor_style = ancestor.source_style.layout.as_ref();
-        if ancestor_style.fails_closed_3d_context() {
-            fold.ctx_3d.blocks_3d = true;
-        }
-        if ancestor_style.transforms.backface_visibility == nana_ui_core::BackfaceVisibility::Hidden
-            && nana_ui_core::is_projective_backface(
-                handed.0,
-                handed.1,
-                layout.x + layout.width * 0.5,
-                layout.y + layout.height * 0.5,
-            )
-        {
-            fold.ctx_3d.backface_hidden = true;
+        if let Some(tm) = ancestor.transforms() {
+            if tm.fails_closed_3d_context() {
+                fold.ctx_3d.blocks_3d = true;
+            }
+            if tm.transforms.backface_visibility == nana_ui_core::BackfaceVisibility::Hidden
+                && nana_ui_core::is_projective_backface(
+                    handed.0,
+                    handed.1,
+                    layout.x + layout.width * 0.5,
+                    layout.y + layout.height * 0.5,
+                )
+            {
+                fold.ctx_3d.backface_hidden = true;
+            }
         }
         let scroll = if reaches {
             ancestor.scroll_offset
         } else {
-            nana_ui_runtime::ScrollOffset::default()
+            nana_ui_scene_ir::ScrollOffset::default()
         };
         fold.ctx_3d.parent_perspective =
-            child_parent_perspective(ancestor_style, layout, scroll, fold.ctx_3d.blocks_3d);
+            child_parent_perspective(ancestor, layout, scroll, fold.ctx_3d.blocks_3d);
         if !reaches {
             return false;
         }
@@ -448,8 +476,8 @@ impl UiScene {
         let clips = &mut fold.clips;
         if clip_motion_id == 0
             && sampled_clip.is_none()
-            && let Some(region) = overflow_clip_region(
-                ancestor.source_style.layout.as_ref(),
+            && let Some(region) = overflow_clip_region_meta(
+                ancestor,
                 SceneRect {
                     x: layout.x,
                     y: layout.y,
@@ -465,11 +493,7 @@ impl UiScene {
         {
             clips.push(region);
         }
-        if ancestor
-            .widget_paint
-            .as_deref()
-            .is_some_and(|w| w.role.contains(VisualRole::CLIPS_DESCENDANTS))
-        {
+        if ancestor.flags.contains(NodeMetaFlags::CLIPS_DESCENDANTS) {
             clips.push(ClipRegion::axis_aligned(
                 SceneRect {
                     x: layout.x,
@@ -482,18 +506,15 @@ impl UiScene {
         }
         // A modal frame cuts each child differently, to the boxes its record
         // gives.
-        if let Some(modal) = ancestor
-            .widget_paint
-            .as_deref()
-            .and_then(|w| w.modal_frame.as_ref())
-        {
+        if let Some(modal) = ancestor.widget_meta().and_then(|w| w.modal_frame.as_ref()) {
             node_dependent = true;
             let surface = offset_rect(scene_rect(modal.surface), geometry_origin);
-            let focus_inset = if node.is_some_and(|node| node.focused) {
-                3.0
-            } else {
-                0.0
-            };
+            let focus_inset =
+                if node.is_some_and(|node| node.flags.contains(NodeMetaFlags::FOCUSED)) {
+                    3.0
+                } else {
+                    0.0
+                };
             clips.push(ClipRegion::axis_aligned(
                 SceneRect {
                     x: surface.x - focus_inset,
@@ -520,11 +541,7 @@ impl UiScene {
             width: layout.width,
             height: layout.height,
         };
-        if let Some(region) = clip_path_region(
-            ancestor.source_style.layout.as_ref(),
-            ancestor_bounds,
-            transform,
-        ) {
+        if let Some(region) = clip_path_region_meta(ancestor, ancestor_bounds, transform) {
             clips.push(region);
         }
         if visual
@@ -685,7 +702,7 @@ impl UiScene {
 
     pub(super) fn handed_down_non_following(
         &self,
-        node: &ExtractedNode,
+        node: &SceneNodeMeta,
         visual: bool,
         precomputed: Option<(&NodeMap<usize>, &[[f32; 2]])>,
     ) -> Option<AncestorState> {
@@ -708,7 +725,7 @@ impl UiScene {
     pub(super) fn fold_node_for_child(
         &self,
         parent_state: AncestorState,
-        node: &KeptNode,
+        node: &SceneNodeMeta,
         visual: bool,
         is_fixed: bool,
         placed_origin: [f32; 2],
@@ -783,10 +800,11 @@ impl UiScene {
     /// Whether a rasterized SVG or an icon glyph above `node` already paints
     /// it. While the rebuild pass runs, the walks behind both answers are
     /// remembered per ancestor.
-    pub(super) fn inside_ancestor_glyph_mut(&mut self, node: &ExtractedNode) -> bool {
+    pub(super) fn inside_ancestor_glyph_mut(&mut self, node: &SceneNodeMeta) -> bool {
         let Some(parent) = node.parent else {
             return false;
         };
+        let out_of_flow = SceneTraits::has(node, SceneTraits::OUT_OF_FLOW);
         if self.rebuild_scratch.active {
             let scratch = &mut self.rebuild_scratch;
             return ancestor_answer(
@@ -795,7 +813,7 @@ impl UiScene {
                 &mut scratch.walk,
                 parent,
                 rasterized_svg_decides,
-            ) || (!node.source_style.layout.is_out_of_flow()
+            ) || (!out_of_flow
                 && ancestor_answer(
                     &self.nodes,
                     &mut scratch.in_icon_visual,
@@ -820,27 +838,15 @@ impl UiScene {
     }
 }
 
-fn is_descendant_of_rasterized_svg(nodes: &SceneNodes, node: &ExtractedNode) -> bool {
+fn is_descendant_of_rasterized_svg(nodes: &SceneNodes, node: &SceneNodeMeta) -> bool {
     node.parent.is_some_and(|parent| {
         ancestor_nodes(nodes, parent)
             .any(|(_, ancestor)| rasterized_svg_decides(ancestor).is_some())
     })
 }
 
-/// Whether `node` is part of a glyph an ancestor already paints.
-///
-/// An icon bound to `IconGlyph` keeps the vector markup it came from — `path`,
-/// `circle` — as children. The atlas glyph draws all of it, so those children
-/// must not paint their own boxes on top of it.
-///
-/// They are *in flow* inside the icon, and that is the part worth naming. A
-/// surface an icon only hosts is not: an `IconButton` parents its tooltip to
-/// itself, fixed-positioned at `z_index` 1000, and a walk that stopped at the
-/// first `Icon` ancestor swallowed it — which is why no icon-button tooltip has
-/// ever reached the scene. The walk therefore ends at the first out-of-flow
-/// box, and the icon's own children keep being skipped.
-fn is_descendant_of_icon_visual(nodes: &SceneNodes, node: &ExtractedNode) -> bool {
-    if node.source_style.layout.is_out_of_flow() {
+fn is_descendant_of_icon_visual(nodes: &SceneNodes, node: &SceneNodeMeta) -> bool {
+    if SceneTraits::has(node, SceneTraits::OUT_OF_FLOW) {
         return false;
     }
     let Some(parent) = node.parent else {
@@ -851,15 +857,11 @@ fn is_descendant_of_icon_visual(nodes: &SceneNodes, node: &ExtractedNode) -> boo
         .unwrap_or(false)
 }
 
-/// Whether a rasterized SVG at or above `ancestor` paints over its subtree;
-/// see [`is_descendant_of_rasterized_svg`].
-pub(super) fn rasterized_svg_decides(ancestor: &KeptNode) -> Option<bool> {
+pub(super) fn rasterized_svg_decides(ancestor: &SceneNodeMeta) -> Option<bool> {
     SceneTraits::has(ancestor, SceneTraits::PAINTS_OVER_ALL).then_some(true)
 }
 
-/// Whether the walk for [`is_descendant_of_icon_visual`] ends at `ancestor`,
-/// and with which answer.
-pub(super) fn icon_visual_decides(ancestor: &KeptNode) -> Option<bool> {
+pub(super) fn icon_visual_decides(ancestor: &SceneNodeMeta) -> Option<bool> {
     if SceneTraits::has(ancestor, SceneTraits::PAINTS_OVER_FLOW) {
         Some(true)
     } else if SceneTraits::has(ancestor, SceneTraits::OUT_OF_FLOW) {
@@ -908,7 +910,7 @@ pub(super) fn ancestor_answer(
     memo: &mut NodeMap<bool>,
     passed: &mut Vec<StableNodeId>,
     start: StableNodeId,
-    decides: fn(&KeptNode) -> Option<bool>,
+    decides: fn(&SceneNodeMeta) -> Option<bool>,
 ) -> bool {
     passed.clear();
     let mut cursor = Some(start);
@@ -967,7 +969,15 @@ pub(super) fn ancestor_ids(
 /// The node `node` takes clips and scroll from, as its layout result
 /// publishes it (#201): its parent, or the clip parent an escaping absolute
 /// box hangs from. A node without a result hangs from its parent.
-pub(super) fn clip_link(node: &ExtractedNode) -> Option<StableNodeId> {
+pub(super) fn clip_link(node: &SceneNodeMeta) -> Option<StableNodeId> {
+    match node.extracted_layout {
+        Some(layout) => layout.clip_parent,
+        None if node.position == nana_ui_core::PositionSpec::Fixed => None,
+        None => node.parent,
+    }
+}
+
+pub(super) fn clip_link_extracted(node: &ExtractedNode) -> Option<StableNodeId> {
     match node.extracted_layout {
         Some(layout) => layout.clip_parent,
         None if node.source_style.layout.position == nana_ui_core::PositionSpec::Fixed => None,
@@ -977,7 +987,7 @@ pub(super) fn clip_link(node: &ExtractedNode) -> Option<StableNodeId> {
 
 /// The ancestors whose clips and scroll reach `node`, nearest first, by its
 /// clip chain's links.
-pub(super) fn clip_chain_parents(nodes: &SceneNodes, node: &ExtractedNode) -> Vec<StableNodeId> {
+pub(super) fn clip_chain_parents(nodes: &SceneNodes, node: &SceneNodeMeta) -> Vec<StableNodeId> {
     let mut parents = Vec::new();
     let mut cursor = clip_link(node);
     while let Some(id) = cursor
@@ -992,7 +1002,7 @@ pub(super) fn clip_chain_parents(nodes: &SceneNodes, node: &ExtractedNode) -> Ve
 pub(super) fn ancestor_nodes(
     nodes: &SceneNodes,
     node: StableNodeId,
-) -> impl Iterator<Item = (StableNodeId, &KeptNode)> {
+) -> impl Iterator<Item = (StableNodeId, &SceneNodeMeta)> {
     let mut current = Some(node);
     let mut depth = 0usize;
     std::iter::from_fn(move || {
@@ -1014,17 +1024,17 @@ pub(super) fn ancestor_nodes(
 pub(super) type AncestorStateKey = (
     StableNodeId,
     bool,
-    Option<nana_ui_runtime::scene_contract::VisualParent>,
+    Option<nana_ui_scene_ir::VisualParent>,
     Option<StableNodeId>,
     bool,
 );
 
 pub(super) trait IntoLayoutOrigin {
-    fn into_layout(self, base: &ExtractedNode) -> LayoutBox;
+    fn into_layout(self, base: &SceneNodeMeta) -> LayoutBox;
 }
 
 impl IntoLayoutOrigin for [f32; 2] {
-    fn into_layout(self, base: &ExtractedNode) -> LayoutBox {
+    fn into_layout(self, base: &SceneNodeMeta) -> LayoutBox {
         LayoutBox {
             x: self[0],
             y: self[1],
@@ -1093,12 +1103,69 @@ pub(super) fn overflow_clip_region(
     ))
 }
 
+pub(super) fn overflow_clip_region_meta(
+    node: &SceneNodeMeta,
+    bounds: SceneRect,
+    transform: AffineTransform,
+) -> Option<ClipRegion> {
+    let (x, y, width, height) = nana_ui_core::box_layout::overflow_clip_rect(
+        bounds.x,
+        bounds.y,
+        bounds.width,
+        bounds.height,
+        node.overflow.0.clips(),
+        node.overflow.1.clips(),
+    )?;
+    let corner_radius = if node.overflow.0.clips() && node.overflow.1.clips() {
+        node.clip_meta()
+            .map_or([0.0; 4], |c| {
+                c.resolved_border_radii(bounds.width, bounds.height)
+            })
+            .into_iter()
+            .fold(f32::INFINITY, f32::min)
+            .min(bounds.width.min(bounds.height) * 0.5)
+    } else {
+        0.0
+    };
+    Some(ClipRegion::rounded(
+        SceneRect {
+            x,
+            y,
+            width,
+            height,
+        },
+        transform,
+        if corner_radius.is_finite() {
+            corner_radius.max(0.0)
+        } else {
+            0.0
+        },
+    ))
+}
+
 pub(super) fn clip_path_region(
     style: &nana_ui_core::LayoutStyle,
     bounds: SceneRect,
     transform: AffineTransform,
 ) -> Option<ClipRegion> {
     let clip_path = style.paint.clip_path.as_ref()?;
+    clip_path_region_of(clip_path, bounds, transform)
+}
+
+pub(super) fn clip_path_region_meta(
+    node: &SceneNodeMeta,
+    bounds: SceneRect,
+    transform: AffineTransform,
+) -> Option<ClipRegion> {
+    let clip_path = node.clip_meta()?.clip_path.as_ref()?;
+    clip_path_region_of(clip_path, bounds, transform)
+}
+
+fn clip_path_region_of(
+    clip_path: &ClipPath,
+    bounds: SceneRect,
+    transform: AffineTransform,
+) -> Option<ClipRegion> {
     match clip_path {
         ClipPath::Inset(inset) => {
             let [top, right, bottom, left] = inset.resolve_offsets(bounds.width, bounds.height);

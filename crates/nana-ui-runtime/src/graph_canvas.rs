@@ -31,13 +31,13 @@ use crate::custom_paint::{PaintOp, PaintPath, PaintRecording, ResolvedPaint};
 use crate::view_components::project_common;
 use crate::{
     AccessibilityRole, AccessibilityState, AppContext, ComponentTextRegion, ComponentView,
-    CustomRenderNode, HOST_TEXTURE_RENDERER, InteractionState, InteractionStyle, LayoutBox,
-    LineCap, MutationQueue, NodeKind, NodeStyle, SemanticPaint, StableNodeId,
+    CustomPassNode, HostTextureNode, InteractionState, InteractionStyle, LayoutBox, LineCap,
+    MutationQueue, NodeKind, NodeStyle, SceneGpuNode, SemanticPaint, StableNodeId,
     TextHorizontalAlignment, UiWorld, WidgetBatchColors, WidgetPaintCtx, WidgetPaintOp,
     WidgetPaintOutput, WidgetQuad, WidgetQuadBatch, WidgetStroke, WidgetVisual,
 };
 
-pub const GRAPH_CANVAS_RENDERER: &str = "graph-canvas";
+pub use nana_ui_scene_ir::GRAPH_CANVAS_RENDERER;
 
 const DEFAULT_GRID_SPACING: f32 = nana_ui_core::space::PAGE;
 const KEYBOARD_PAN_STEP: f32 = nana_ui_core::UI_METRICS.control_height;
@@ -973,11 +973,8 @@ impl UiWorld {
 pub enum GraphNodeContent {
     /// Existing child Region. Layout is the node body below the title bar.
     Region(StableNodeId),
-    /// HostTexture registry slot. Assemble allocates a child that samples
-    /// [`HOST_TEXTURE_RENDERER`].
     HostTexture(crate::TextureSlotName),
-    /// Already-built custom node, still projected onto a child (never the canvas).
-    CustomRender(CustomRenderNode),
+    CustomRender(SceneGpuNode),
 }
 
 impl GraphNodeContent {
@@ -989,7 +986,7 @@ impl GraphNodeContent {
         Self::HostTexture(slot.into())
     }
 
-    pub fn custom_render(node: CustomRenderNode) -> Self {
+    pub fn custom_render(node: SceneGpuNode) -> Self {
         Self::CustomRender(node)
     }
 
@@ -1000,18 +997,21 @@ impl GraphNodeContent {
         }
     }
 
-    /// HostTexture slots use [`HOST_TEXTURE_RENDERER`]. Empty identities are omitted.
-    pub fn as_custom_render(&self) -> Option<CustomRenderNode> {
+    pub fn as_custom_render(&self) -> Option<SceneGpuNode> {
         match self {
-            Self::HostTexture(slot) if !slot.is_empty() => Some(CustomRenderNode::new(
-                HOST_TEXTURE_RENDERER,
-                slot.to_resource(),
-                0,
+            Self::HostTexture(slot) if !slot.is_empty() => Some(SceneGpuNode::HostTexture(
+                HostTextureNode::new(slot.to_resource()),
             )),
-            Self::CustomRender(node)
-                if !node.renderer.trim().is_empty() && !node.resource.trim().is_empty() =>
+            Self::CustomRender(SceneGpuNode::HostTexture(host)) if !host.slot.trim().is_empty() => {
+                Some(SceneGpuNode::HostTexture(host.clone()))
+            }
+            Self::CustomRender(SceneGpuNode::CustomPass(pass))
+                if !pass.renderer_id.trim().is_empty() && !pass.resource.trim().is_empty() =>
             {
-                Some(node.clone())
+                Some(SceneGpuNode::CustomPass(pass.clone()))
+            }
+            Self::CustomRender(SceneGpuNode::InlineGpu(inline)) => {
+                Some(SceneGpuNode::InlineGpu(inline.clone()))
             }
             _ => None,
         }
@@ -1024,8 +1024,8 @@ impl From<StableNodeId> for GraphNodeContent {
     }
 }
 
-impl From<CustomRenderNode> for GraphNodeContent {
-    fn from(node: CustomRenderNode) -> Self {
+impl From<SceneGpuNode> for GraphNodeContent {
+    fn from(node: SceneGpuNode) -> Self {
         Self::CustomRender(node)
     }
 }
@@ -1591,12 +1591,12 @@ impl GraphCanvas {
     /// [`ComponentView::project`] does **not** attach this node. Hosts that
     /// register `"graph-canvas"` may call this and `set_custom_render` themselves.
     /// The default Scene painter rejects the unregistered key.
-    pub fn custom_render(&self) -> CustomRenderNode {
-        CustomRenderNode::new(
+    pub fn custom_render(&self) -> SceneGpuNode {
+        SceneGpuNode::CustomPass(CustomPassNode::new(
             GRAPH_CANVAS_RENDERER,
             self.canvas_id.as_str(),
             self.revision,
-        )
+        ))
     }
 
     fn project_node_contents(
@@ -2744,8 +2744,9 @@ mod tests {
         // "graph-canvas" and attaches GraphCanvas::custom_render().
         assert!(context.world().custom_render(canvas.stable_id()).is_none());
         let render = context.read(canvas, GraphCanvas::custom_render).unwrap();
-        assert_eq!(render.renderer.as_ref(), GRAPH_CANVAS_RENDERER);
-        assert_eq!(render.resource.as_ref(), "workspace/main");
+        let pass = render.as_custom_pass().expect("custom pass node");
+        assert_eq!(pass.renderer_id.as_ref(), GRAPH_CANVAS_RENDERER);
+        assert_eq!(pass.resource.as_ref(), "workspace/main");
         let descriptors = context
             .read(canvas, |canvas| {
                 canvas.target_descriptors(GraphSize::new(400.0, 300.0))
@@ -2970,9 +2971,8 @@ mod tests {
             .clone();
         assert_eq!(children.len(), 1);
         let custom = context.world().custom_render(children[0]).unwrap();
-        assert_eq!(custom.renderer.as_ref(), HOST_TEXTURE_RENDERER);
-        assert_eq!(custom.renderer.as_ref(), "nana.host-texture");
-        assert_eq!(custom.resource.as_ref(), "formula.source");
+        let host = custom.as_host_texture().expect("host texture node");
+        assert_eq!(host.slot.as_ref(), "formula.source");
         assert!(context.world().custom_render(canvas.stable_id()).is_none());
         assert!(matches!(
             context.world().widget_visual_as::<GraphCanvasVisual>(canvas.stable_id()),

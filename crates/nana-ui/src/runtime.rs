@@ -11,16 +11,14 @@
 
 /// Scene host: retained document, render scene, opaque GPU slot keys.
 pub mod host {
+    pub use crate::runtime_document::{RuntimeDocument, RuntimeFrameUpdate};
+    pub use nana_ui_scene::{SceneChangeMark, SceneChangeStamp, SceneChanges, SceneDelta, UiScene};
     #[cfg(feature = "graph-canvas")]
-    pub use nana_ui_runtime::GRAPH_CANVAS_RENDERER;
-    pub use nana_ui_runtime::scene_contract::{ExtractedNode, ExtractedTextSpan};
-    pub use nana_ui_runtime::{
-        CustomRenderNode, GPU_TEXTURE_VIEW_RENDERER, GPU_VIEW_RENDERER, HOST_TEXTURE_RENDERER,
-        pack_gpu_revision, unpack_gpu_revision,
-    };
-    pub use nana_ui_scene::{
-        RuntimeDocument, RuntimeFrameUpdate, SceneChangeMark, SceneChangeStamp, SceneChanges,
-        SceneDelta, UiScene,
+    pub use nana_ui_scene_ir::GRAPH_CANVAS_RENDERER;
+    pub use nana_ui_scene_ir::{
+        CustomPassNode, ExtractedNode, ExtractedTextSpan, GPU_VIEW_RENDERER, HostTextureNode,
+        InlineGpuNode, InlineGpuPayload, NATIVE_CONTENT_RENDERER, SceneGpuNode, pack_gpu_revision,
+        unpack_gpu_revision,
     };
 }
 
@@ -56,16 +54,15 @@ pub mod perf {
 /// product code should import from [`crate::runtime`] directly.
 #[doc(hidden)]
 pub mod internal {
-    pub use nana_ui_runtime::scene_contract::*;
+    pub use crate::runtime_document::{RuntimeDocument, RuntimeFrameUpdate};
     pub use nana_ui_runtime::*;
-    pub use nana_ui_scene::{
-        RuntimeDocument, RuntimeFrameUpdate, SceneChangeMark, SceneChangeStamp, SceneChanges,
-        SceneDelta, UiScene,
-    };
+    pub use nana_ui_scene::{SceneChangeMark, SceneChangeStamp, SceneChanges, SceneDelta, UiScene};
+    pub use nana_ui_scene_ir::*;
 }
 
+pub use crate::runtime_document::{RuntimeDocument, RuntimeFrameUpdate};
 pub use nana_ui_runtime::*;
-pub use nana_ui_scene::{
-    RuntimeDocument, RuntimeFrameUpdate, SceneChangeMark, SceneChangeStamp, SceneChanges,
-    SceneDelta, UiScene,
+pub use nana_ui_scene::{SceneChangeMark, SceneChangeStamp, SceneChanges, SceneDelta, UiScene};
+pub use nana_ui_scene_ir::{
+    CustomPassNode, HostTextureNode, InlineGpuNode, InlineGpuPayload, SceneGpuNode,
 };

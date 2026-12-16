@@ -502,10 +502,19 @@ impl UiWorld {
             },
             UiMutation::SetCustomRender { id, content } => {
                 let previous = self.nodes.custom_render(*id);
-                let same_resource = match (previous, content.as_ref()) {
-                    (Some(previous), Some(next)) => {
-                        previous.renderer == next.renderer && previous.resource == next.resource
-                    }
+                let same_resource = match (previous, content.as_deref()) {
+                    (
+                        Some(crate::SceneGpuNode::HostTexture(a)),
+                        Some(crate::SceneGpuNode::HostTexture(b)),
+                    ) => a.slot == b.slot,
+                    (
+                        Some(crate::SceneGpuNode::CustomPass(a)),
+                        Some(crate::SceneGpuNode::CustomPass(b)),
+                    ) => a.renderer_id == b.renderer_id && a.resource == b.resource,
+                    (
+                        Some(crate::SceneGpuNode::InlineGpu(_)),
+                        Some(crate::SceneGpuNode::InlineGpu(_)),
+                    ) => true,
                     _ => false,
                 };
                 let seeds_before = self.invalidation.layout_seeds_created;

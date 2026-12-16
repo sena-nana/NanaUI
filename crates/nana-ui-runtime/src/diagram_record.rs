@@ -58,7 +58,7 @@ pub(crate) fn record(
         scale,
     };
     let size = [scene.size[0] * scale, scene.size[1] * scale];
-    let recording = PaintRecording::record(&painter, theme, size, PaintState::default());
+    let recording = crate::record_paint(&painter, theme, size, PaintState::default());
     DiagramDrawing {
         scene: Arc::clone(scene),
         recording: Arc::new(recording),

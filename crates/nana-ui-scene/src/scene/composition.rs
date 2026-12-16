@@ -10,7 +10,7 @@ pub struct FramePlan {
     pub preparations: Arc<[PrimitiveId]>,
     pub custom_nodes: Arc<[PrimitiveId]>,
     pub image_urls: Arc<[Arc<str>]>,
-    pub host_texture_slots: Arc<[nana_ui_runtime::TextureSlotName]>,
+    pub host_texture_slots: Arc<[nana_ui_scene_ir::TextureSlotName]>,
 }
 
 impl FramePlan {
@@ -19,8 +19,8 @@ impl FramePlan {
         &self.image_urls
     }
 
-    /// Deduplicated, sorted `nana.host-texture` slot names referenced by custom nodes.
-    pub fn host_texture_slots(&self) -> &[nana_ui_runtime::TextureSlotName] {
+    /// Deduplicated, sorted host-texture slot names referenced by custom nodes.
+    pub fn host_texture_slots(&self) -> &[nana_ui_scene_ir::TextureSlotName] {
         &self.host_texture_slots
     }
 
@@ -151,7 +151,7 @@ fn external_claim(kind: &ScenePrimitiveKind) -> Option<ExternalClaim<'_>> {
             revision: texture.revision,
         }),
         ScenePrimitiveKind::Custom { node, .. } => Some(ExternalClaim {
-            renderer: Some(node.renderer.as_ref()),
+            renderer: Some(node.renderer_id.as_ref()),
             resource: node.resource.as_ref(),
             revision: node.revision,
         }),
@@ -161,9 +161,9 @@ fn external_claim(kind: &ScenePrimitiveKind) -> Option<ExternalClaim<'_>> {
 
 pub(super) fn collect_plan_resources<'a>(
     primitives: impl Iterator<Item = &'a ScenePrimitive>,
-) -> (Arc<[Arc<str>]>, Arc<[nana_ui_runtime::TextureSlotName]>) {
+) -> (Arc<[Arc<str>]>, Arc<[nana_ui_scene_ir::TextureSlotName]>) {
     let mut urls: BTreeSet<Arc<str>> = BTreeSet::new();
-    let mut slots: BTreeSet<nana_ui_runtime::TextureSlotName> = BTreeSet::new();
+    let mut slots: BTreeSet<nana_ui_scene_ir::TextureSlotName> = BTreeSet::new();
     for primitive in primitives {
         match &primitive.kind {
             ScenePrimitiveKind::Quad { surface, .. }
@@ -174,7 +174,7 @@ pub(super) fn collect_plan_resources<'a>(
                 if let Some(nana_ui_core::MaskImage::Url(url)) = mask {
                     urls.insert(Arc::from(url.as_str()));
                 }
-                slots.insert(nana_ui_runtime::TextureSlotName::new(Arc::clone(
+                slots.insert(nana_ui_scene_ir::TextureSlotName::new(Arc::clone(
                     &texture.slot,
                 )));
             }

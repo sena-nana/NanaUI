@@ -1045,9 +1045,9 @@ impl crate::WidgetVisual for crate::TextInputVisual {
         &self,
         id: StableNodeId,
         world: &UiWorld,
-        paint: &crate::WidgetPaintOutput,
+        overlay: Option<crate::SceneReuseOverlay>,
     ) -> bool {
-        let Some(held_panels) = paint.editor_popup_panels() else {
+        let Some(crate::SceneReuseOverlay::EditorPopupPanels(Some(held_panels))) = overlay else {
             return false;
         };
         let Some(current_panels) = world.local_text_overlay_panels(id) else {

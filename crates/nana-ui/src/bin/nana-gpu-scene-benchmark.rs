@@ -1377,7 +1377,7 @@ fn primitive_kind_name(kind: &ScenePrimitiveKind, _slot: &str) -> &'static str {
         ScenePrimitiveKind::Stroke { .. } => "stroke",
         ScenePrimitiveKind::Path { .. } => "path",
         ScenePrimitiveKind::LayerBegin { .. } | ScenePrimitiveKind::LayerEnd { .. } => "layer",
-        ScenePrimitiveKind::Chart { .. } => "chart",
+        ScenePrimitiveKind::InlineGpu { .. } => "inline-gpu",
         ScenePrimitiveKind::HostTexture { .. } => "host-texture",
         ScenePrimitiveKind::Custom { .. } => "custom",
     }

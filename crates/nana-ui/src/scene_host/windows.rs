@@ -2614,7 +2614,7 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
     pub(super) fn sync_native_window_controls(
         &mut self,
         id: WindowId,
-        update: &nana_ui_scene::RuntimeFrameUpdate,
+        update: &crate::RuntimeFrameUpdate,
     ) {
         if !cfg!(target_os = "macos") {
             return;

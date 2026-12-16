@@ -4,9 +4,9 @@
 
 NanaUI 的门面 crate，也是应用直接依赖的那一个。
 
-它提供应用入口（`NanaApplication`、`RuntimeApplication`、`RuntimeProgram`）、基于 winit 和 `nana-window` 的桌面宿主，以及把 `UiScene` 画进宿主 WGPU 帧的 `SceneWgpuPainter`。控件、视图和 `AppContext` 经 `nana_ui::runtime` 重新导出，`nana-gpu` 的 `GpuContext`、`FrameContext` 等合同类型也从这里拿。宿主纹理和 `CustomRenderNode` 让 GPU 画面作为普通节点进入界面树。
+它提供应用入口（`NanaApplication`、`RuntimeApplication`、`RuntimeProgram`）、基于 winit 和 `nana-window` 的桌面宿主、驱动 `AppContext` 更新 `UiScene` 的 `RuntimeDocument`，以及把 `UiScene` 画进宿主 WGPU 帧的 `SceneWgpuPainter`。控件、视图和 `AppContext` 经 `nana_ui::runtime` 重新导出，`nana-gpu` 的 `GpuContext`、`FrameContext` 等合同类型也从这里拿。类型化的 `SceneGpuNode`（`HostTexture`、`CustomPass`、`InlineGpu`）让 GPU 画面作为普通节点进入界面树。
 
-保留树、组件和布局在 [`nana-ui-runtime`](../nana-ui-runtime)，场景在 [`nana-ui-scene`](../nana-ui-scene)，本 crate 只负责把它们接到窗口和 GPU 上。
+保留树、组件和布局在 [`nana-ui-runtime`](../nana-ui-runtime)，场景在 [`nana-ui-scene`](../nana-ui-scene)，两者共享 [`nana-ui-scene-ir`](../nana-ui-scene-ir)，本 crate 负责把它们接到窗口和 GPU 上。
 
 ## 示例
 

@@ -4,17 +4,16 @@ use std::sync::Arc;
 use crate::SceneGpuPrepareContext;
 
 use nana_ui_core::{ButtonKind, LengthSpec, OverflowSpec, PaintTransform, SemanticColorRole};
-use nana_ui_runtime::scene_contract::ExtractedNode;
 use nana_ui_runtime::{
-    AppContext, Avatar, Button as RuntimeButton, ComputedStyle, CustomRenderNode, DocumentId,
-    GpuTextureView, HoverCard, LayoutBox, MutationQueue, NodeKind, NodeStyle, StableNodeId,
-    TextContent,
+    AppContext, Avatar, Button as RuntimeButton, ComputedStyle, DocumentId, GpuTextureView,
+    HoverCard, LayoutBox, MutationQueue, NodeKind, NodeStyle, StableNodeId, TextContent,
 };
 #[cfg(feature = "graph-canvas")]
 use nana_ui_scene::StrokePattern;
 use nana_ui_scene::{
     AffineTransform, ClipRegion, ScenePrimitiveKind, SceneRect, StrokeCap, UiScene,
 };
+use nana_ui_scene_ir::{CustomPassNode, ExtractedNode, SceneGpuNode as IrSceneGpuNode};
 
 use super::*;
 use crate::HostTextureRegistry;
@@ -188,7 +187,7 @@ fn validate_scene_rejects_unregistered_host_texture() {
     );
     layout.set_custom_render(
         button.stable_id(),
-        Some(CustomRenderNode::new("nana.host-texture", "preview", 1)),
+        Some(IrSceneGpuNode::host_texture("preview")),
     );
     context.commit_mutations(layout).unwrap();
     let work = context.take_system_work();
@@ -2104,7 +2103,7 @@ fn axis_aligned_clips_do_not_dest_wrap() {
         )]
     };
     let custom = ScenePrimitiveKind::Custom {
-        node: CustomRenderNode::new("test.fill", "slot", 1),
+        node: CustomPassNode::new("test.fill", "slot", 1),
         mask: None,
     };
     let quad = ScenePrimitiveKind::Quad {
@@ -2713,7 +2712,7 @@ fn geometry_and_text_share_single_sampled_dest_pass() {
         matches!(
             primitive.kind,
             ScenePrimitiveKind::HostTexture { .. }
-                | ScenePrimitiveKind::Chart { .. }
+                | ScenePrimitiveKind::InlineGpu { .. }
                 | ScenePrimitiveKind::Custom { .. }
         )
     });
@@ -5916,7 +5915,8 @@ fn overflow_parent(
                 ..nana_ui_core::LayoutStyle::default()
             }),
             ..NodeStyle::default()
-        },
+        }
+        .into(),
         style: Arc::new(ComputedStyle::default()),
         text: None,
         text_metrics: None,
@@ -5978,7 +5978,8 @@ fn translucent_parent(
                 ..nana_ui_core::LayoutStyle::default()
             }),
             ..NodeStyle::default()
-        },
+        }
+        .into(),
         style: Arc::new(ComputedStyle::default()),
         text: None,
         text_metrics: None,
@@ -6028,7 +6029,7 @@ fn overflowing_text_child(
         local_layout: Default::default(),
         layout_frame: nana_ui_runtime::LayoutFrame::Page,
         scroll_offset: nana_ui_runtime::ScrollOffset::default(),
-        source_style: NodeStyle::default(),
+        source_style: NodeStyle::default().into(),
         style: Arc::new(ComputedStyle::with(|s| {
             s.color = Some(color);
             s.font_size = 64.0;
@@ -6065,7 +6066,7 @@ fn custom_render_child(
     renderer: &str,
 ) -> ExtractedNode {
     let mut node = host_texture_child(value, parent, x, y, width, height, "slot");
-    node.custom_render = Some(CustomRenderNode::new(renderer, "slot", 1));
+    node.custom_render = Some(IrSceneGpuNode::custom_pass(renderer, "slot", 1));
     node
 }
 
@@ -6097,7 +6098,7 @@ fn host_texture_child(
         local_layout: Default::default(),
         layout_frame: nana_ui_runtime::LayoutFrame::Page,
         scroll_offset: nana_ui_runtime::ScrollOffset::default(),
-        source_style: NodeStyle::default(),
+        source_style: NodeStyle::default().into(),
         style: Arc::new(ComputedStyle::default()),
         text: None,
         text_metrics: None,
@@ -6108,7 +6109,7 @@ fn host_texture_child(
         editable: false,
         text_spans: Vec::new(),
         widget_paint: None,
-        custom_render: Some(CustomRenderNode::new("nana.host-texture", resource, 1)),
+        custom_render: Some(IrSceneGpuNode::host_texture(resource)),
         drop_hover: None,
         document_text_selection: Vec::new(),
         document_text_selection_color: [0.0; 4],
@@ -6171,7 +6172,8 @@ fn extracted_div(
         source_style: NodeStyle {
             layout: Arc::new(layout),
             ..NodeStyle::default()
-        },
+        }
+        .into(),
         style: Arc::new(ComputedStyle {
             background,
             ..ComputedStyle::default()
@@ -7887,7 +7889,7 @@ fn paint_masked_host_texture(mask: nana_ui_core::MaskImage) -> Vec<u8> {
         },
         None,
     );
-    node.custom_render = Some(CustomRenderNode::new("nana.host-texture", "layer", 1));
+    node.custom_render = Some(IrSceneGpuNode::host_texture("layer"));
     let mut scene = UiScene::new();
     scene.apply_delta([node], []);
     let primitive = scene
@@ -8057,7 +8059,7 @@ fn check_host_texture_url_mask(remote: bool) {
         },
         None,
     );
-    node.custom_render = Some(CustomRenderNode::new("nana.host-texture", "layer", 1));
+    node.custom_render = Some(IrSceneGpuNode::host_texture("layer"));
     let mut scene = UiScene::new();
     scene.apply_delta([node], []);
     let view = solid_texture_view(&device, &queue, format, 64, 64, wgpu::Color::RED);
@@ -10418,7 +10420,7 @@ fn custom_preparation_reuse_requires_explicit_version_and_tracks_changes() {
         prepared: AtomicUsize,
     }
     impl SceneGpuRenderer for Renderer {
-        fn preparation_version(&self, _: &CustomRenderNode) -> Option<u64> {
+        fn preparation_version(&self, _: &CustomPassNode) -> Option<u64> {
             self.versioned
                 .load(Ordering::Relaxed)
                 .then(|| self.version.load(Ordering::Relaxed))
@@ -10433,7 +10435,7 @@ fn custom_preparation_reuse_requires_explicit_version_and_tracks_changes() {
     let mut painter = SceneWgpuPainter::for_test(format);
     let mut node = host_texture_child(1, 99, 0.0, 0.0, 64.0, 64.0, "resource");
     node.parent = None;
-    node.custom_render.as_mut().unwrap().renderer = Arc::from("versioned");
+    node.custom_render = Some(IrSceneGpuNode::custom_pass("versioned", "resource", 1));
     let mut scene = UiScene::new();
     scene.apply_delta([node], []);
     let renderer = Arc::new(Renderer::default());
@@ -11552,8 +11554,8 @@ fn native_content_opening_preserves_outside_pixels_and_later_overlays_on_gpu() {
     let format = wgpu::TextureFormat::Rgba8Unorm;
     let mut painter = SceneWgpuPainter::for_test(format);
     let mut native = colored_quad_node(2, 16.0, 16.0, 32.0, 32.0, [0.0; 4]);
-    native.custom_render = Some(CustomRenderNode::new(
-        nana_ui_runtime::NATIVE_CONTENT_RENDERER,
+    native.custom_render = Some(IrSceneGpuNode::custom_pass(
+        nana_ui_scene_ir::NATIVE_CONTENT_RENDERER,
         "browser",
         1,
     ));
@@ -11579,7 +11581,7 @@ fn native_content_opening_preserves_outside_pixels_and_later_overlays_on_gpu() {
     assert_eq!(regions.len(), 1);
     let mut renderers = SceneGpuRendererRegistry::new();
     renderers.insert(
-        nana_ui_runtime::NATIVE_CONTENT_RENDERER,
+        nana_ui_scene_ir::NATIVE_CONTENT_RENDERER,
         Arc::new(crate::native_content::NativeContentRenderer::default()),
     );
     let viewport = ScenePaintViewport {
@@ -11592,8 +11594,13 @@ fn native_content_opening_preserves_outside_pixels_and_later_overlays_on_gpu() {
         clear: true,
     };
     for attached in [false, true, false] {
-        native.custom_render.as_mut().unwrap().params =
-            Some(Arc::from([if attached { 1.0 } else { 0.0 }]));
+        native
+            .custom_render
+            .as_mut()
+            .unwrap()
+            .as_custom_pass_mut()
+            .unwrap()
+            .params = Some(Arc::from([if attached { 1.0 } else { 0.0 }]));
         scene.apply_delta([native.clone()], []);
         let (texture, view) = test_copy_target(&device, format, 64, 64);
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
@@ -15701,7 +15708,7 @@ fn rows_a_reflow_moves_by_a_fraction_paint_what_a_cold_scene_does() {
         style
     };
     for scale in [1.0f32, 1.1, 1.2, 1.75] {
-        let mut runtime = nana_ui_scene::RuntimeDocument::new(document);
+        let mut runtime = crate::RuntimeDocument::new(document);
         let mut queue_ = MutationQueue::new();
         queue_.create(id(1), document, NodeKind::Document);
         queue_.create(id(2), document, NodeKind::Element { tag: "div".into() });
@@ -17648,7 +17655,7 @@ fn gpu_motion_text_icon_path_and_host_texture_evaluate_on_gpu() {
         width: 14.0,
         height: 14.0,
     };
-    extracted[3].custom_render = Some(CustomRenderNode::new("nana.host-texture", "motion-slot", 1));
+    extracted[3].custom_render = Some(IrSceneGpuNode::host_texture("motion-slot"));
 
     let tex = device.create_texture(&wgpu::TextureDescriptor {
         label: Some("motion-host-tex"),
@@ -18311,7 +18318,7 @@ fn analytic_solid_shadow_and_thin_gpu_stroke_render_accurately() {
 
 #[test]
 fn top_level_porter_duff_clearing_and_cutout_preserve_outer_backdrop() {
-    use nana_ui_runtime::{BlendMode, PaintContext, PaintRecording, Painter};
+    use nana_ui_runtime::{BlendMode, PaintContext, Painter};
 
     struct CutoutNode;
     impl Painter for CutoutNode {
@@ -18342,14 +18349,14 @@ fn top_level_porter_duff_clearing_and_cutout_preserve_outer_backdrop() {
 
     let theme = nana_ui_core::CompiledTheme::default();
     let mut cutout_node = colored_quad_node(2, 8.0, 8.0, 40.0, 40.0, [0.0; 4]);
-    cutout_node.custom_paint = Some(Arc::new(PaintRecording::record(
+    cutout_node.custom_paint = Some(Arc::new(nana_ui_runtime::record_paint(
         &CutoutNode,
         &theme,
         [40.0, 40.0],
         Default::default(),
     )));
     let mut copy_node = colored_quad_node(3, 56.0, 8.0, 16.0, 16.0, [0.0; 4]);
-    copy_node.custom_paint = Some(Arc::new(PaintRecording::record(
+    copy_node.custom_paint = Some(Arc::new(nana_ui_runtime::record_paint(
         &EmptyCopyNode,
         &theme,
         [16.0, 16.0],
@@ -18388,9 +18395,7 @@ fn top_level_porter_duff_clearing_and_cutout_preserve_outer_backdrop() {
 #[test]
 #[ignore = "bounded timing probe (#222); run serialized with --ignored --nocapture --test-threads=1"]
 fn measure_1000_node_analytic_shadow_and_thin_stroke_vs_quads() {
-    use nana_ui_runtime::{
-        BoxPaint, PaintContext, PaintPath, PaintRecording, PaintShadow, StrokeStyle,
-    };
+    use nana_ui_runtime::{BoxPaint, PaintContext, PaintPath, PaintShadow, StrokeStyle};
     use std::time::{Duration, Instant};
 
     struct ShadowStrokePainter {
@@ -18441,7 +18446,7 @@ fn measure_1000_node_analytic_shadow_and_thin_stroke_vs_quads() {
         .move_to(2.0, 8.0)
         .cubic_to(8.0, 2.0, 16.0, 14.0, 22.0, 8.0);
     let theme = nana_ui_core::CompiledTheme::default();
-    let rec = Arc::new(PaintRecording::record(
+    let rec = Arc::new(nana_ui_runtime::record_paint(
         &ShadowStrokePainter { rrect, curve },
         &theme,
         [24.0, 16.0],
@@ -20883,20 +20888,12 @@ fn held_target_is_written_whole_after_unknown_slot_slot_resize_or_fetch_host_cha
     let host_node = |id, x, y, size, slot: &'static str| {
         let mut node = colored_quad_node(id, x, y, size, size, [0.0; 4]);
         node.local_layout = node.layout;
-        node.custom_render = Some(nana_ui_runtime::CustomRenderNode::new(
-            "nana.host-texture",
-            slot,
-            1,
-        ));
+        node.custom_render = Some(IrSceneGpuNode::host_texture(slot));
         node
     };
 
     let mut custom = colored_quad_node(1, 0.0, 0.0, 32.0, 32.0, [0.0; 4]);
-    custom.custom_render = Some(nana_ui_runtime::CustomRenderNode::new(
-        "nana.host-texture",
-        "pip",
-        1,
-    ));
+    custom.custom_render = Some(IrSceneGpuNode::host_texture("pip"));
     // A second, small view of "pip", retargeted to other slots below.
     let mut scene = UiScene::new();
     scene.apply_delta([custom, host_node(2, 40.0, 40.0, 8.0, "pip")], []);

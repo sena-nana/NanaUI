@@ -6,13 +6,13 @@ use crate::scene;
 impl UiScene {
     pub(in crate::scene) fn resolved_local_transform_at(
         &self,
-        node: &KeptNode,
+        node: &SceneNodeMeta,
         placed_origin: [f32; 2],
         block_3d: bool,
         parent_perspective: Option<nana_ui_core::ParentPerspective>,
         precomputed: Option<(&NodeMap<usize>, &[[f32; 2]])>,
     ) -> AffineTransform {
-        let placed = nana_ui_runtime::LayoutBox {
+        let placed = nana_ui_scene_ir::LayoutBox {
             x: placed_origin[0],
             y: placed_origin[1],
             ..node.layout
@@ -22,18 +22,17 @@ impl UiScene {
 
     pub(in crate::scene) fn resolved_page_transform_at(
         &self,
-        node: &KeptNode,
-        placed: nana_ui_runtime::LayoutBox,
+        node: &SceneNodeMeta,
+        placed: nana_ui_scene_ir::LayoutBox,
         block_3d: bool,
         parent_perspective: Option<nana_ui_core::ParentPerspective>,
         precomputed: Option<(&NodeMap<usize>, &[[f32; 2]])>,
     ) -> AffineTransform {
-        // A closed 3D context refuses this node's transform, and a layer does
-        // not reopen it. `layer_snapshot` cannot see the rule — it is handed
-        // one node, and the answer is about the ancestors above it — so the
-        // refusal is made here too, or promoting a layer (an opacity fade is
-        // enough) hands back the projection the ancestor walk denied.
-        if block_3d && node.source_style.layout.transforms.transform_3d.is_some() {
+        if block_3d
+            && node
+                .transforms()
+                .is_some_and(|t| t.transforms.transform_3d.is_some())
+        {
             return self.with_sticky_translation_at(
                 node,
                 placed,
@@ -41,20 +40,11 @@ impl UiScene {
                 precomputed,
             );
         }
-        // A triggered menu's presentation moves its hanging surface, not its
-        // trigger: see `hanging_transform`.
         let transform = self
             .compositor
             .transform(node.id)
             .filter(|_| !scene::SceneTraits::has(node, scene::SceneTraits::SPLITS_CHILDREN))
-            .unwrap_or_else(|| {
-                node_scene_transform(
-                    node.source_style.layout.as_ref(),
-                    placed,
-                    block_3d,
-                    parent_perspective,
-                )
-            });
+            .unwrap_or_else(|| node_scene_transform(node, placed, block_3d, parent_perspective));
         self.with_sticky_translation_at(node, placed, transform, precomputed)
     }
 
@@ -73,7 +63,7 @@ impl UiScene {
                 let [x, y] = idx_map
                     .get(&menu)
                     .map_or([node.layout.x, node.layout.y], |&i| origins[i]);
-                nana_ui_runtime::LayoutBox {
+                nana_ui_scene_ir::LayoutBox {
                     x,
                     y,
                     ..node.layout
@@ -82,22 +72,19 @@ impl UiScene {
             _ if !self.placement_live => node.layout,
             _ => {
                 let [x, y] = scene::placement::placed_origin_uncached(&self.nodes, node);
-                nana_ui_runtime::LayoutBox {
+                nana_ui_scene_ir::LayoutBox {
                     x,
                     y,
                     ..node.layout
                 }
             }
         };
-        // An opacity-only layer holds the logical transform, which the
-        // viewport-fixed overlay never inherited.
-        (presented != node_scene_transform(node.source_style.layout.as_ref(), placed, false, None))
-            .then_some(presented)
+        (presented != node_scene_transform(node, placed, false, None)).then_some(presented)
     }
 
     pub(in crate::scene) fn hanging_branch_transform_with(
         &self,
-        fixed: &ExtractedNode,
+        fixed: &SceneNodeMeta,
         precomputed: Option<(&NodeMap<usize>, &[[f32; 2]])>,
     ) -> AffineTransform {
         fixed
@@ -108,7 +95,7 @@ impl UiScene {
             .unwrap_or(AffineTransform::IDENTITY)
     }
 
-    pub(in crate::scene) fn resolved_local_opacity(&self, node: &KeptNode) -> f32 {
+    pub(in crate::scene) fn resolved_local_opacity(&self, node: &SceneNodeMeta) -> f32 {
         if scene::SceneTraits::has(node, scene::SceneTraits::SPLITS_CHILDREN) {
             return local_opacity(node);
         }
@@ -271,8 +258,8 @@ pub(super) struct LayerSnapshot {
 
 /// `placed` is where `node`'s box stands now ([`UiScene::placed_layout`]).
 pub(super) fn layer_snapshot(
-    node: &ExtractedNode,
-    placed: nana_ui_runtime::LayoutBox,
+    node: &SceneNodeMeta,
+    placed: nana_ui_scene_ir::LayoutBox,
     store: &PresentationStore,
     now: Duration,
     frame_interval: Duration,
@@ -343,7 +330,10 @@ pub(super) fn layer_snapshot(
             }
         }
     }
-    for track_id in &node.compositor.bindings {
+    for track_id in node
+        .compositor_meta()
+        .map_or(&[][..], |c| c.bindings.as_slice())
+    {
         // Extracted nodes may outlive a completed presence track: stopping
         // compositor motion does not require a style/layout extraction.
         // A stale binding must not keep its layer eligible forever.
@@ -374,7 +364,7 @@ pub(super) fn layer_snapshot(
         bindings.push(binding);
     }
     let eligible = !bindings.is_empty()
-        || node.compositor.request_layer
+        || node.compositor_meta().is_some_and(|c| c.request_layer)
         || presentation_transform.is_some()
         || presentation_opacity.is_some()
         || presentation_filter.is_some()
@@ -386,13 +376,12 @@ pub(super) fn layer_snapshot(
     };
     let transform = match presentation_transform {
         Some(value) => affine_from_paint(node, placed, value),
-        None => node_scene_transform(node.source_style.layout.as_ref(), placed, false, None),
+        None => node_scene_transform(node, placed, false, None),
     };
     let opacity = presentation_opacity.unwrap_or_else(|| local_opacity(node));
     let motion_streak = presentation_transform.and_then(|value| {
-        let shutter = node.source_style.layout.paint.motion_shutter;
-        // Closed, or not a number: no shutter.
-        if shutter.is_nan() || shutter <= 0.0 {
+        let shutter = node.motion_shutter();
+        if shutter <= 0.0 {
             return None;
         }
         let exposure = frame_interval.as_secs_f32() * shutter.min(1.0);
@@ -426,8 +415,8 @@ pub(super) fn layer_snapshot(
 /// `exposure` earlier. A cut has no velocity and draws no streak. At most
 /// [`nana_ui_core::MAX_MOTION_STREAK`] long.
 pub(super) fn shutter_streak(
-    node: &ExtractedNode,
-    placed: nana_ui_runtime::LayoutBox,
+    node: &SceneNodeMeta,
+    placed: nana_ui_scene_ir::LayoutBox,
     value: PaintTransform,
     velocity: PaintTransform,
     exposure: f32,
@@ -465,25 +454,25 @@ pub(super) fn map_point(transform: AffineTransform, [x, y]: [f32; 2]) -> [f32; 2
 
 /// `transform` about `node`'s pivot, on the page, its box at `placed`.
 pub(super) fn affine_from_paint(
-    node: &ExtractedNode,
-    placed: nana_ui_runtime::LayoutBox,
+    node: &SceneNodeMeta,
+    placed: nana_ui_scene_ir::LayoutBox,
     transform: PaintTransform,
 ) -> AffineTransform {
-    let style = node.source_style.layout.as_ref();
-    if style.transforms.transform_3d.is_some() {
-        return node_scene_transform(style, placed, false, None);
+    if node
+        .transforms()
+        .is_some_and(|t| t.transforms.transform_3d.is_some())
+    {
+        return node_scene_transform(node, placed, false, None);
     }
     let [ox, oy] = presentation_pivot(node)
-        .unwrap_or_else(|| style.resolved_transform_origin(placed.width, placed.height));
+        .unwrap_or_else(|| node.resolved_transform_origin(placed.width, placed.height));
     AffineTransform::from_matrix(transform.around_origin(placed.x, placed.y, ox, oy))
 }
 
 /// Where a presentation transform of `node` pivots, when its geometry says
 /// so rather than its `transform-origin`: a modal frame turns about its card.
-pub(super) fn presentation_pivot(node: &ExtractedNode) -> Option<[f32; 2]> {
-    node.widget_paint
-        .as_deref()
-        .and_then(|w| w.presentation_pivot)
+pub(super) fn presentation_pivot(node: &SceneNodeMeta) -> Option<[f32; 2]> {
+    node.widget_meta().and_then(|w| w.presentation_pivot)
 }
 
 /// Whether `track` samples differently at some clock after `now`: not

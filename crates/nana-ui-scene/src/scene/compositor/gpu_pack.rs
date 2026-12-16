@@ -94,17 +94,13 @@ impl UiScene {
         let origin = tables
             .placed_origin(node)
             .unwrap_or([extracted.layout.x, extracted.layout.y]);
-        let layout = nana_ui_runtime::LayoutBox {
+        let layout = nana_ui_scene_ir::LayoutBox {
             x: origin[0],
             y: origin[1],
             ..extracted.layout
         };
-        let [ox, oy] = presentation_pivot(extracted).unwrap_or_else(|| {
-            extracted
-                .source_style
-                .layout
-                .resolved_transform_origin(layout.width, layout.height)
-        });
+        let [ox, oy] = presentation_pivot(extracted)
+            .unwrap_or_else(|| extracted.resolved_transform_origin(layout.width, layout.height));
         (parent, [layout.x + ox, layout.y + oy])
     }
 
@@ -197,16 +193,13 @@ impl UiScene {
                         let origin = tables
                             .placed_origin(node)
                             .unwrap_or([extracted.layout.x, extracted.layout.y]);
-                        let layout = nana_ui_runtime::LayoutBox {
+                        let layout = nana_ui_scene_ir::LayoutBox {
                             x: origin[0],
                             y: origin[1],
                             ..extracted.layout
                         };
                         let [ox, oy] = presentation_pivot(extracted).unwrap_or_else(|| {
-                            extracted
-                                .source_style
-                                .layout
-                                .resolved_transform_origin(layout.width, layout.height)
+                            extracted.resolved_transform_origin(layout.width, layout.height)
                         });
                         (parent, [layout.x + ox, layout.y + oy])
                     } else {
@@ -262,7 +255,7 @@ impl UiScene {
         ColorFilter::blur_cap(
             self.nodes
                 .get(&node)
-                .is_some_and(|n| n.source_style.layout.paint.wide_filter_blur),
+                .is_some_and(|n| n.flags.contains(scene::NodeMetaFlags::WIDE_FILTER_BLUR)),
         )
     }
 

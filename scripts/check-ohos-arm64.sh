@@ -87,6 +87,7 @@ run_crate nana-text --tests
 run_crate nana-ui-css
 run_crate nana-ui-charts
 run_crate nana-ui-diagram
+run_crate nana-ui-scene-ir
 run_crate nana-ui-runtime
 run_crate nana-ui-scene
 run_crate nana-gpu

@@ -102,7 +102,7 @@ impl UiScene {
         let shown = |node: &StableNodeId| {
             self.nodes
                 .get(node)
-                .filter(|extracted| extracted.style.box_visible)
+                .filter(|meta| meta.flags.contains(scene::NodeMetaFlags::BOX_VISIBLE))
         };
         let motion_live_before = self.compositor.motion_live;
         self.compositor.motion_live = store.overlays().any(|overlay| {
@@ -112,17 +112,25 @@ impl UiScene {
                 && track_changes_after(&overlay.track, now)
         }) || descriptors.is_some_and(|descriptors| {
             candidates.iter().any(|node| {
-                shown(node).is_some_and(|extracted| {
-                    extracted.compositor.bindings.iter().any(|track| {
-                        store.get(*track).is_none()
-                            && descriptors.handle_for(*track).is_some_and(|handle| {
-                                descriptors.get(handle).is_some_and(|desc| {
-                                    desc.playback.play_state != AnimationPlayState::Paused
-                                        && descriptors.evaluate(handle, now).is_some_and(|sample| {
-                                            sample_changes_after(&sample, desc.curve, desc.playback)
-                                        })
+                shown(node).is_some_and(|meta| {
+                    meta.compositor_meta().is_some_and(|c| {
+                        c.bindings.iter().any(|track| {
+                            store.get(*track).is_none()
+                                && descriptors.handle_for(*track).is_some_and(|handle| {
+                                    descriptors.get(handle).is_some_and(|desc| {
+                                        desc.playback.play_state != AnimationPlayState::Paused
+                                            && descriptors.evaluate(handle, now).is_some_and(
+                                                |sample| {
+                                                    sample_changes_after(
+                                                        &sample,
+                                                        desc.curve,
+                                                        desc.playback,
+                                                    )
+                                                },
+                                            )
+                                    })
                                 })
-                            })
+                        })
                     })
                 })
             })
@@ -181,8 +189,10 @@ impl UiScene {
             );
             if snapshot.has_opacity
                 && (scene::has_extracted_child(&self.nodes, extracted)
-                    || extracted.custom_paint.is_some()
-                    || extracted.widget_paint.is_some()
+                    || extracted.has_custom_paint()
+                    || extracted
+                        .flags
+                        .contains(scene::NodeMetaFlags::HAS_WIDGET_PAINT)
                     || self.node_primitive_count(node) > 1)
             {
                 opacity_groups.insert(node);
@@ -341,7 +351,7 @@ impl UiScene {
             .copied()
             .collect();
         let mut carried = self.take_derived().unwrap_or_default();
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-counters"))]
         let entered = scene::derived_counts::Entered::of(
             scene::derived_counts::Pass::Presentation,
             &carried,
@@ -363,7 +373,7 @@ impl UiScene {
             self.rebuild_scratch.begin();
             let mut changes = scene::DeltaChanges::default();
             for id in rebuild {
-                self.rebuild_node_primitives(id, &mut changes);
+                self.reproject_node_primitives(id, &mut changes);
             }
             self.rebuild_scratch.end();
             self.sort_primitives();
@@ -433,7 +443,7 @@ impl UiScene {
         }
         self.compositor.last_store_revision = Some(store.compositor_revision());
         self.compositor_projection_dirty = false;
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-counters"))]
         entered.left(self);
         #[cfg(debug_assertions)]
         self.audit_retained_projection();
@@ -466,8 +476,8 @@ impl UiScene {
         self.compositor.requested.remove(&id);
     }
 
-    pub(in crate::scene) fn retain_compositor_requests(&mut self, node: &ExtractedNode) {
-        if node.compositor.request_layer {
+    pub(in crate::scene) fn retain_compositor_requests(&mut self, node: &SceneNodeMeta) {
+        if node.compositor_meta().is_some_and(|c| c.request_layer) {
             self.compositor.requested.insert(node.id);
         } else {
             self.compositor.requested.remove(&node.id);

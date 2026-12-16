@@ -1,9 +1,9 @@
 //! Actual GPU coverage of the presenter adapter around the shared kernel.
 use super::*;
+use crate::RuntimeDocument;
 use crate::{HostTextureAlphaMode, NanaTextShaper, test_gpu};
 use nana_ui_core::LengthSpec;
 use nana_ui_runtime::{DocumentId, GpuTextureView, LayoutViewport, Stack};
-use nana_ui_scene::RuntimeDocument;
 use std::collections::HashMap;
 
 fn geometry() -> WindowGeometry {

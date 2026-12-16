@@ -7,10 +7,8 @@ pub(super) struct EncodeOrdered<'a> {
     pub(super) quad_target: &'a quad::QuadPipelineTarget,
     pub(super) meshes: &'a MeshPipeline,
     pub(super) mesh_target: &'a mesh::MeshPipelineTarget,
-    #[cfg(feature = "charts")]
-    pub(super) charts: Option<&'a chart::ChartPipeline>,
-    #[cfg(feature = "charts")]
-    pub(super) chart_target: &'a chart::ChartPipelineTarget,
+    pub(super) inline_gpu: &'a inline_gpu::InlineGpuRegistry,
+    pub(super) inline_gpu_target: &'a inline_gpu::InlineGpuTargetState,
     pub(super) icons: &'a IconPipeline,
     pub(super) icon_target: &'a icon::IconPipelineTarget,
     pub(super) text: &'a TextPipeline,
@@ -76,11 +74,8 @@ pub(super) fn group_extents_into(
             | DrawCommand::Mesh { .. }
             | DrawCommand::Path { .. }
             | DrawCommand::Text { .. }
-            | DrawCommand::Icon { .. } => batched
-                .next()
-                .map_or(GroupExtent::All, |rect| GroupExtent::Rect(*rect)),
-            #[cfg(feature = "charts")]
-            DrawCommand::Chart { .. } => batched
+            | DrawCommand::Icon { .. }
+            | DrawCommand::InlineGpu { .. } => batched
                 .next()
                 .map_or(GroupExtent::All, |rect| GroupExtent::Rect(*rect)),
             // A mask only takes away from the layer it is applied to.
@@ -531,19 +526,17 @@ pub(super) fn encode_ordered(
                                 );
                             }
                         }
-                        #[cfg(feature = "charts")]
-                        DrawCommand::Chart {
+                        DrawCommand::InlineGpu {
+                            type_id,
                             slot,
                             draw,
                             scissor,
                         } => {
                             let clipped = clip_scissor(*scissor);
-                            if clipped.width > 0
-                                && clipped.height > 0
-                                && let Some(pipeline) = pipelines.charts
-                            {
-                                pipelines.chart_target.draw(
-                                    pipeline,
+                            if clipped.width > 0 && clipped.height > 0 {
+                                pipelines.inline_gpu.draw(
+                                    *type_id,
+                                    pipelines.inline_gpu_target,
                                     &mut pass,
                                     *slot,
                                     *draw,
