@@ -621,6 +621,18 @@ impl PaintPath {
         self.fill_rule
     }
 
+    pub fn start_point(&self) -> Option<[f32; 2]> {
+        self.start
+    }
+
+    pub fn current_point(&self) -> Option<[f32; 2]> {
+        self.current
+    }
+
+    pub fn shape_hint(&self) -> Option<(LayoutBox, [f32; 4])> {
+        self.shape_hint
+    }
+
     pub fn is_empty(&self) -> bool {
         self.verbs.is_empty()
     }

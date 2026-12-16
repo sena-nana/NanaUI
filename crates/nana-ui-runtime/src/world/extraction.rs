@@ -1046,7 +1046,10 @@ impl UiWorld {
                 };
                 cold.layout.x = held.layout.x;
                 cold.layout.y = held.layout.y;
-                let differs = extracted_fields_differ(held, &cold);
+                let mut differs = extracted_fields_differ(held, &cold);
+                // A row kept under a move while it presents keeps the compositor
+                // bindings it was extracted with (`KEPT_RECORD_UNCHECKED`).
+                differs.retain(|field| *field != "compositor");
                 assert!(
                     differs.is_empty(),
                     "{id:?}: kept under {root:?}, which moved, its record differs from a \

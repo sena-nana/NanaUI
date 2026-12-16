@@ -37,6 +37,7 @@ use crate::{FramePlanError, RenderOperation};
 
 mod ancestors;
 mod audit;
+mod bin_hash;
 mod change;
 mod changes;
 mod component_text;

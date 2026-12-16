@@ -11,12 +11,10 @@
 //! there and nowhere else in those passes.
 //!
 //! The bits are a function of the record alone, and are kept with it: the
-//! scene holds each record as a [`KeptNode`], the record and its bits in one
-//! allocation, so whoever holds the record holds its classification and
-//! asking is one read. A `KeptNode` is made by classifying
-//! ([`KeptNode::new`]) and its record is written only through
-//! [`KeptNode::edit`], which classifies again: there is no way to leave the
-//! bits behind the record. A delta wraps the record it was handed before it
+//! scene holds each retained node's classification in [`SceneNodeMeta`], so
+//! asking is one read. Whenever a node is inserted or updated, its
+//! [`SceneNodeMeta`] is rebuilt with [`SceneTraits::classify`], keeping the bits
+//! in sync with the record. A delta wraps the record it was handed before it
 //! compares it with the one it holds, so both sides answer the same way.
 //!
 //! Like the runtime's `NodeSpace`, only what a node's own record decides is
@@ -90,8 +88,8 @@ impl SceneTraits {
         Self(Self::FIXED.0 | Self::ESCAPES_CLIP.0 | Self::DROPS_PARENT_CLIP.0);
 
     /// What `node`'s own record makes it: the one definition of every bit.
-    /// A record the scene holds has this kept with it ([`KeptNode`]); this
-    /// is for asking of one it does not hold yet.
+    /// A node the scene holds has this kept in [`SceneNodeMeta`]; this is for
+    /// asking of one it does not hold yet.
     pub(super) fn of(node: &ExtractedNode) -> Self {
         let mut bits = 0;
         if let Some(paint) = node.widget_paint.as_deref() {

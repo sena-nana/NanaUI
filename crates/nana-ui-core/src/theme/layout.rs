@@ -192,6 +192,12 @@ macro_rules! theme_layout_properties {
                 }
             }
 
+            /// Every slot in definition order (including `None`), plus `scrollbar_room`.
+            pub fn visit_slots(&self, mut visit: impl FnMut(Option<&ThemeExpr>)) {
+                $(visit(self.$field.as_ref());)+
+                visit(self.scrollbar_room.as_ref());
+            }
+
             /// Every expression the block holds, the scrollbar room last.
             fn expressions(&self) -> impl Iterator<Item = &ThemeExpr> {
                 [$(self.$field.as_ref(),)+ self.scrollbar_room.as_ref()]

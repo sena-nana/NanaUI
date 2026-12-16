@@ -8663,6 +8663,71 @@ fn a_widget_slot_paints_the_colour_its_painter_gave_it() {
     }
 }
 
+#[test]
+fn inline_gpu_delta_detects_payload_bounds_and_transition_changes() {
+    #[derive(Debug, PartialEq)]
+    struct TestInlinePayload(u32);
+
+    let mut scene = UiScene::new();
+    let mut item = node(1, None, &[]);
+    item.layout = LayoutBox {
+        x: 0.0,
+        y: 0.0,
+        width: 40.0,
+        height: 40.0,
+    };
+    item.custom_render = Some(SceneGpuNode::InlineGpu(InlineGpuNode::new(
+        TestInlinePayload(1),
+    )));
+
+    scene.apply_delta([item.clone()], []);
+    let read_inline = |scene: &UiScene| {
+        scene
+            .primitives()
+            .find_map(|p| {
+                if p.id.node == id(1)
+                    && let ScenePrimitiveKind::InlineGpu { node } = &p.kind
+                {
+                    Some(node.clone())
+                } else {
+                    None
+                }
+            })
+            .expect("inline gpu primitive")
+    };
+    assert_eq!(
+        read_inline(&scene).downcast_ref::<TestInlinePayload>(),
+        Some(&TestInlinePayload(1))
+    );
+
+    // Payload update must invalidate non_placement_hash and replace the retained node.
+    item.custom_render = Some(SceneGpuNode::InlineGpu(InlineGpuNode::new(
+        TestInlinePayload(2),
+    )));
+    scene.apply_delta([item.clone()], []);
+    assert_eq!(
+        read_inline(&scene).downcast_ref::<TestInlinePayload>(),
+        Some(&TestInlinePayload(2))
+    );
+
+    // `ink_bounds` and `transition_until` updates must also trigger delta materialization.
+    let updated_bounds = Some(nana_ui_core::LogicalRect::new(2.0, 4.0, 24.0, 16.0));
+    let updated_transition = Some(std::time::Duration::from_millis(75));
+    item.custom_render = Some(SceneGpuNode::InlineGpu(
+        InlineGpuNode::new(TestInlinePayload(2))
+            .with_ink_bounds(updated_bounds)
+            .with_transition_until(updated_transition),
+    ));
+    scene.apply_delta([item], []);
+    let retained = read_inline(&scene);
+    assert_eq!(
+        retained.downcast_ref::<TestInlinePayload>(),
+        Some(&TestInlinePayload(2))
+    );
+    assert_eq!(retained.ink_bounds, updated_bounds);
+    assert_eq!(retained.transition_until, updated_transition);
+}
+
 #[cfg(debug_assertions)]
 mod change;
 mod classification;
