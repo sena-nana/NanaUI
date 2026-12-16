@@ -288,7 +288,7 @@ pub(super) fn write_evidence(
             let fills = world
                 .extract_nodes(&[*id])
                 .first()
-                .is_some_and(|node| node.style.background_role().is_some());
+                .is_some_and(|node| node.style.background_paint().is_some());
             let surface_is_quad = option_surface
                 .map(|primitive| matches!(primitive.kind, ScenePrimitiveKind::Quad { .. }));
             if surface_is_quad == Some(false) || (fills && surface_is_quad.is_none()) {

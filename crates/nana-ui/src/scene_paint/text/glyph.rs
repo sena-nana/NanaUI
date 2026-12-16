@@ -13,8 +13,6 @@
 
 use std::ops::Range;
 
-#[cfg(windows)]
-pub(super) use nana_text::raster::size_from_bits;
 pub(super) use nana_text::raster::{
     GlyphFontId, GlyphId, GlyphRasterKey, GlyphRenderMode, GlyphSynthesis, GlyphVariationId,
     SubpixelBin, size_bits,

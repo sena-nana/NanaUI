@@ -14,8 +14,6 @@
 
 #[cfg(windows)]
 pub(super) use nana_text::raster::DWriteGlyphRasterizer;
-#[cfg(windows)]
-pub(super) use nana_text::raster::encode_subpixel;
 pub(super) use nana_text::raster::{GlyphImage, GlyphImageFormat, OutlineRasterizer, StrokeJoin};
 #[cfg(test)]
 pub(super) use nana_text::raster::{VARIATION_CAP, blur_mask};

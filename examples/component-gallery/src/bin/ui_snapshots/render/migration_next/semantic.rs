@@ -126,8 +126,8 @@ fn describe_primitive(primitive: &nana_ui_scene::ScenePrimitive) -> String {
                 |rich| {
                     format!(
                         "underline={} line_through={} shadow={}",
-                        rich.base.underline.is_some(),
-                        rich.base.line_through.is_some(),
+                        rich.base.decoration.underline,
+                        rich.base.decoration.line_through,
                         !rich.base.shadows.is_empty(),
                     )
                 },

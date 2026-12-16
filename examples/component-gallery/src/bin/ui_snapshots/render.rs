@@ -576,18 +576,22 @@ fn migration_runtime_document(
                 widget(RuntimeList::new().style(root_style))
                     .key("root")
                     .children((
-                        widget(RuntimeText::new("Migration fixture").style(NodeStyle {
-                            foreground: Some(SemanticColorRole::Text),
-                            layout: Arc::new(LayoutStyle {
-                                font_size: Some(20.0),
-                                font_weight: Some(400),
-                                width: Some(LengthSpec::Fill),
-                                height: Some(LengthSpec::Px(28.0)),
-                                ..LayoutStyle::default()
-                            }),
-                            text_vertical_alignment: TextVerticalAlignment::Center,
-                            ..NodeStyle::default()
-                        }))
+                        widget(
+                            RuntimeText::new("Migration fixture").style(
+                                NodeStyle {
+                                    layout: Arc::new(LayoutStyle {
+                                        font_size: Some(20.0),
+                                        font_weight: Some(400),
+                                        width: Some(LengthSpec::Fill),
+                                        height: Some(LengthSpec::Px(28.0)),
+                                        ..LayoutStyle::default()
+                                    }),
+                                    text_vertical_alignment: TextVerticalAlignment::Center,
+                                    ..NodeStyle::default()
+                                }
+                                .foreground(SemanticColorRole::Text),
+                            ),
+                        )
                         .key("title")
                         .entity_ref(title),
                         widget(RuntimeTextInput::new("release/issue-7").label("Branch"))
@@ -716,17 +720,6 @@ fn runtime_scene_document(
             let mut cell_views = Vec::new();
             for (column, value) in values.into_iter().enumerate() {
                 let style = NodeStyle {
-                    foreground: Some(if row_index == 0 {
-                        SemanticColorRole::Muted
-                    } else {
-                        SemanticColorRole::Text
-                    }),
-                    background: Some(if row_index == 0 {
-                        SemanticColorRole::Subtle
-                    } else {
-                        SemanticColorRole::Surface
-                    }),
-                    border: Some(SemanticColorRole::Border),
                     layout: Arc::new(LayoutStyle {
                         padding_left: Some(LengthSpec::Px(10.0)),
                         padding_right: Some(LengthSpec::Px(10.0)),
@@ -736,7 +729,18 @@ fn runtime_scene_document(
                     }),
                     text_vertical_alignment: TextVerticalAlignment::Center,
                     ..NodeStyle::default()
-                };
+                }
+                .foreground(if row_index == 0 {
+                    SemanticColorRole::Muted
+                } else {
+                    SemanticColorRole::Text
+                })
+                .with_background(Some(if row_index == 0 {
+                    SemanticColorRole::Subtle
+                } else {
+                    SemanticColorRole::Surface
+                }))
+                .with_border_role(Some(SemanticColorRole::Border));
                 let cell = entity_ref::<RuntimeTableCell>();
                 cells.push(cell);
                 cell_views.push(
@@ -756,15 +760,19 @@ fn runtime_scene_document(
             );
         }
         let view = (
-            widget(RuntimeText::new("Build queue").style(NodeStyle {
-                foreground: Some(SemanticColorRole::Text),
-                layout: Arc::new(LayoutStyle {
-                    font_size: Some(20.0),
-                    font_weight: Some(600),
-                    ..LayoutStyle::default()
-                }),
-                ..NodeStyle::default()
-            }))
+            widget(
+                RuntimeText::new("Build queue").style(
+                    NodeStyle {
+                        layout: Arc::new(LayoutStyle {
+                            font_size: Some(20.0),
+                            font_weight: Some(600),
+                            ..LayoutStyle::default()
+                        }),
+                        ..NodeStyle::default()
+                    }
+                    .foreground(SemanticColorRole::Text),
+                ),
+            )
             .key("title")
             .entity_ref(title),
             widget(RuntimeTextInput::new("release/issue-7").label("Branch"))
@@ -793,16 +801,18 @@ fn runtime_scene_document(
             widget(
                 RuntimeScrollView::new(ScrollAxes::Vertical)
                     .label("Activity")
-                    .style(NodeStyle {
-                        background: Some(SemanticColorRole::Surface),
-                        border: Some(SemanticColorRole::Border),
-                        layout: Arc::new(LayoutStyle {
-                            border_width: Some(1.0),
-                            border_radius: Some(6.0),
-                            ..LayoutStyle::default()
-                        }),
-                        ..NodeStyle::default()
-                    }),
+                    .style(
+                        NodeStyle {
+                            layout: Arc::new(LayoutStyle {
+                                border_width: Some(1.0),
+                                border_radius: Some(6.0),
+                                ..LayoutStyle::default()
+                            }),
+                            ..NodeStyle::default()
+                        }
+                        .with_background(Some(SemanticColorRole::Surface))
+                        .with_border_role(Some(SemanticColorRole::Border)),
+                    ),
             )
             .key("activity")
             .entity_ref(activity)
@@ -1368,10 +1378,7 @@ fn labeled_text(
     size: f32,
     weight: u16,
 ) -> RuntimeText {
-    let mut style = NodeStyle {
-        foreground: Some(color),
-        ..NodeStyle::default()
-    };
+    let mut style = NodeStyle::default().foreground(color);
     let layout = Arc::make_mut(&mut style.layout);
     layout.font_size = Some(size);
     layout.font_weight = Some(weight);

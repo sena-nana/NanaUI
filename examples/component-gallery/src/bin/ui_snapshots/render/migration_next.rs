@@ -667,11 +667,6 @@ fn runtime_fixture(
     let target = match fixture.component {
         Component::Text => {
             let mut style = NodeStyle {
-                foreground: Some(if fixture.state == "muted" {
-                    SemanticColorRole::Muted
-                } else {
-                    SemanticColorRole::Text
-                }),
                 text_horizontal_alignment: if fixture.state == "centered" {
                     TextHorizontalAlignment::Center
                 } else {
@@ -679,7 +674,12 @@ fn runtime_fixture(
                 },
                 text_vertical_alignment: TextVerticalAlignment::Center,
                 ..NodeStyle::default()
-            };
+            }
+            .foreground(if fixture.state == "muted" {
+                SemanticColorRole::Muted
+            } else {
+                SemanticColorRole::Text
+            });
             let layout = Arc::make_mut(&mut style.layout);
             layout.width = Some(if matches!(fixture.state, "wrap" | "ellipsis") {
                 LengthSpec::Px(180.0)
@@ -1828,10 +1828,7 @@ fn runtime_fixture(
         Component::Dock => mount_runtime_dock(&mut document)?,
         Component::DockPanel => {
             let hint = RuntimeText::new("Selection").style({
-                let mut style = NodeStyle {
-                    foreground: Some(SemanticColorRole::Muted),
-                    ..NodeStyle::default()
-                };
+                let mut style = NodeStyle::default().foreground(SemanticColorRole::Muted);
                 Arc::make_mut(&mut style.layout).font_size = Some(10.0);
                 style
             });
@@ -2214,10 +2211,7 @@ fn area_layout_style() -> NodeStyle {
 }
 
 fn area_pane_style() -> NodeStyle {
-    let mut style = NodeStyle {
-        foreground: Some(SemanticColorRole::Text),
-        ..NodeStyle::default()
-    };
+    let mut style = NodeStyle::default().foreground(SemanticColorRole::Text);
     let layout = Arc::make_mut(&mut style.layout);
     layout.padding_left = Some(LengthSpec::Px(nana_ui_core::space::SM));
     layout.padding_top = Some(LengthSpec::Px(nana_ui_core::space::XS));
@@ -2225,10 +2219,7 @@ fn area_pane_style() -> NodeStyle {
 }
 
 fn area_floating_header_style() -> NodeStyle {
-    let mut style = NodeStyle {
-        foreground: Some(SemanticColorRole::Text),
-        ..NodeStyle::default()
-    };
+    let mut style = NodeStyle::default().foreground(SemanticColorRole::Text);
     Arc::make_mut(&mut style.layout).font_weight = Some(600);
     style
 }
@@ -2249,12 +2240,10 @@ fn area_floating_pane_style() -> NodeStyle {
 }
 
 fn area_raised_card_style() -> NodeStyle {
-    let mut style = NodeStyle {
-        background: Some(SemanticColorRole::Raised),
-        foreground: Some(SemanticColorRole::Text),
-        radius: Some(nana_ui_core::RadiusTier::Md),
-        ..NodeStyle::default()
-    };
+    let mut style = NodeStyle::default()
+        .with_background(Some(SemanticColorRole::Raised))
+        .foreground(SemanticColorRole::Text)
+        .with_radius(Some(nana_ui_core::RadiusTier::Md));
     let layout = Arc::make_mut(&mut style.layout);
     layout.width = Some(LengthSpec::Fill);
     layout.padding_left = Some(LengthSpec::Px(nana_ui_core::space::SM));

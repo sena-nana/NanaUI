@@ -119,7 +119,7 @@ icons-tabler = ["dep:nana-icons-tabler"]
 # manifest, and answer `NANA_PACKAGE_VALIDATE` self-checks. Opt-in: embedded
 # hosts that do their own packaging never link `nana-package`.
 packaged-resources = ["dep:nana-package"]
-gpu = ["dep:flate2", "dep:bytemuck", "dep:nana-frame-exchange", "dep:nana-gpu", "dep:base64", "dep:etagere", "dep:png", "dep:pollster", "nana-text/raster", "dep:wgpu", "dep:windows"]
+gpu = ["dep:flate2", "dep:bytemuck", "dep:nana-frame-exchange", "dep:nana-gpu", "dep:base64", "dep:etagere", "dep:png", "dep:pollster", "nana-text/raster", "dep:wgpu"]
 # Runtime WGSL shader parsing for custom user `MaterialProgram` hooks and probes.
 # Built-in shaders ship as precompiled, entry-point-cut MSL on Apple (`stages.msl.zz`)
 # and compacted `naga::Module` IR elsewhere; keeping this off omits WGSL front-end/back-end
@@ -150,7 +150,6 @@ hosted = [
     "dep:nana-window",
     "dep:raw-window-handle",
     "dep:winit",
-    "dep:windows",
 ]
 
 [dependencies]
@@ -241,9 +240,6 @@ accesskit_unix = { workspace = true, optional = true }
 
 [target.'cfg(target_os = "windows")'.dependencies]
 accesskit_windows = { workspace = true, optional = true }
-# `gpu`: DirectWrite glyph rasterization and the system's ClearType settings
-# (`scene_paint/text/raster_dwrite.rs`). `hosted`: DirectComposition.
-windows = { workspace = true, optional = true, features = ["Win32_Foundation", "Win32_Graphics_DirectComposition", "Win32_Graphics_Direct2D_Common", "Win32_Graphics_DirectWrite", "Win32_Graphics_Dxgi", "Win32_UI_WindowsAndMessaging"] }
 wgpu = { workspace = true, optional = true, features = ["dx12"] }
 
 [[example]]
