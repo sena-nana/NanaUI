@@ -3,7 +3,214 @@
 use super::*;
 use crate::{NodeStyle, Stack, Text};
 
+#[derive(Clone)]
+pub(crate) struct MenuScrollSlot {
+    pub scroll_port: StableNodeId,
+    pub was_open: bool,
+    pub last_body_children: Vec<StableNodeId>,
+}
+
+fn popover_has_trigger(popover: &crate::Popover) -> bool {
+    !popover.trigger.is_empty()
+        || popover.trigger_icon.is_some()
+        || popover.trigger_trailing_icon.is_some()
+        || popover.trigger_content.is_some()
+}
+
+fn hover_card_has_trigger(card: &crate::HoverCard) -> bool {
+    !card.trigger.is_empty() || card.trigger_icon.is_some() || card.trigger_image.is_some()
+}
+
 impl AppContext {
+    pub(crate) fn assemble_triggered_menu_scroll<C: Send + 'static>(
+        &mut self,
+        entity: Entity<C>,
+    ) -> Result<bool, FrameworkError> {
+        let menu_id = entity.id;
+        let (open, has_trigger, trigger_content) =
+            if let Some(menu) = self.view_entity::<crate::ActionMenu>(menu_id) {
+                self.read(menu, |m| {
+                    (
+                        m.popover.open,
+                        popover_has_trigger(&m.popover),
+                        m.popover.trigger_content,
+                    )
+                })?
+            } else if let Some(popover) = self.view_entity::<crate::Popover>(menu_id) {
+                self.read(popover, |p| {
+                    (p.open, popover_has_trigger(p), p.trigger_content)
+                })?
+            } else if let Some(card) = self.view_entity::<crate::HoverCard>(menu_id) {
+                self.read(card, |h| (h.open, hover_card_has_trigger(h), None))?
+            } else {
+                return Ok(false);
+            };
+        self.assemble_menu_scroll_container(menu_id, open, has_trigger, trigger_content)
+    }
+
+    pub(crate) fn assemble_menu_scroll_container(
+        &mut self,
+        menu_id: StableNodeId,
+        open: bool,
+        has_trigger: bool,
+        leading_slot: Option<StableNodeId>,
+    ) -> Result<bool, FrameworkError> {
+        let Some(document) = self.world.node(menu_id).map(|node| node.document) else {
+            return Ok(false);
+        };
+        let existing = self.assembled_slot::<MenuScrollSlot>(menu_id).cloned();
+        let existing_port = existing.as_ref().and_then(|slot| {
+            (self.world.contains(slot.scroll_port)
+                && self
+                    .view_entity::<crate::ScrollView>(slot.scroll_port)
+                    .is_some())
+            .then_some(slot)
+        });
+        let menu_children = self
+            .world
+            .node(menu_id)
+            .map(|node| node.children.to_vec())
+            .unwrap_or_default();
+        if existing_port.is_none() {
+            let live_leading = leading_slot.filter(|&id| self.world.contains(id));
+            let has_body_children = menu_children
+                .iter()
+                .any(|&child| Some(child) != live_leading);
+            if !(open && has_trigger && has_body_children) {
+                if open && has_trigger {
+                    self.watch_child_structure(menu_id, None);
+                }
+                return Ok(false);
+            }
+        }
+        let (scroll_port, existed, prev_open, prev_children) = match existing_port {
+            Some(slot) => (
+                slot.scroll_port,
+                true,
+                slot.was_open,
+                slot.last_body_children.clone(),
+            ),
+            None => {
+                let mut scroll = crate::ScrollView::new(crate::ScrollAxes::Vertical);
+                scroll.scrollbars = Some(nana_ui_core::ScrollbarVisibility::Always);
+                scroll.style = NodeStyle {
+                    layout: Arc::new(nana_ui_core::LayoutStyle {
+                        direction: Some(nana_ui_core::FlexDirection::Column),
+                        ..nana_ui_core::LayoutStyle::default()
+                    }),
+                    ..NodeStyle::default()
+                };
+                let created = self.create_component(document, scroll)?;
+                (created.id, false, open, Vec::new())
+            }
+        };
+
+        let live_leading = leading_slot.filter(|&id| {
+            id != scroll_port
+                && self.world.contains(id)
+                && (menu_children.contains(&id)
+                    || self
+                        .world
+                        .node(scroll_port)
+                        .is_some_and(|node| node.children.contains(&id)))
+        });
+        let port_children = self
+            .world
+            .node(scroll_port)
+            .map(|node| node.children.to_vec())
+            .unwrap_or_default();
+        let has_stray = menu_children
+            .iter()
+            .any(|&child| child != scroll_port && Some(child) != live_leading);
+        let leading_in_port = live_leading.is_some_and(|lead| port_children.contains(&lead));
+        let next_port_children = if has_stray || leading_in_port {
+            let mut next = Vec::with_capacity(port_children.len() + menu_children.len());
+            for &child in &port_children {
+                if child != scroll_port && Some(child) != live_leading {
+                    next.push(child);
+                }
+            }
+            for &child in &menu_children {
+                if child != scroll_port && Some(child) != live_leading {
+                    next.push(child);
+                }
+            }
+            next
+        } else {
+            port_children.clone()
+        };
+
+        let mut changed = !existed;
+        if next_port_children != port_children {
+            self.reconcile_children(scroll_port, &next_port_children)?;
+            changed = true;
+        }
+
+        let mut desired_menu_children = Vec::with_capacity(2);
+        if let Some(lead) = live_leading {
+            desired_menu_children.push(lead);
+        }
+        desired_menu_children.push(scroll_port);
+        if desired_menu_children != menu_children {
+            self.reconcile_children(menu_id, &desired_menu_children)?;
+            changed = true;
+        }
+
+        self.retarget_fragments(menu_id, scroll_port);
+        self.watch_child_structure(menu_id, Some(scroll_port));
+
+        let keep_open_pending = self.lifecycle.pending_keep_open_menu_scroll_reset == Some(menu_id);
+        let children_changed = !prev_children.is_empty() && next_port_children != prev_children;
+        let replaced_all = !prev_children.is_empty()
+            && !next_port_children.is_empty()
+            && prev_children
+                .iter()
+                .all(|old| !next_port_children.contains(old));
+        let should_reset_scroll = !open
+            || open != prev_open
+            || (open && children_changed && (keep_open_pending || replaced_all));
+        if should_reset_scroll {
+            if keep_open_pending {
+                self.lifecycle.pending_keep_open_menu_scroll_reset = None;
+            }
+            self.reset_menu_scroll_port(scroll_port)?;
+        }
+
+        self.set_assembled_slot(
+            menu_id,
+            MenuScrollSlot {
+                scroll_port,
+                was_open: open,
+                last_body_children: next_port_children,
+            },
+        );
+        Ok(changed)
+    }
+
+    pub(crate) fn menu_scroll_port(&self, menu_id: StableNodeId) -> Option<StableNodeId> {
+        self.assembled_slot::<MenuScrollSlot>(menu_id)
+            .map(|slot| slot.scroll_port)
+            .filter(|&id| self.world.contains(id))
+    }
+
+    pub(crate) fn reset_menu_scroll_port(
+        &mut self,
+        scroll_port: StableNodeId,
+    ) -> Result<(), FrameworkError> {
+        self.component_lifecycle.wheel_scrolls.remove(&scroll_port);
+        self.stop_touch_fling(scroll_port);
+        if self
+            .world
+            .scroll_offset(scroll_port)
+            .is_some_and(|offset| offset != crate::ScrollOffset::default())
+        {
+            self.scroll_to(
+                Entity::<crate::ScrollView>::from_stable_id(scroll_port),
+                crate::ScrollOffset::default(),
+            )?;
+        }
+        Ok(())
+    }
     /// Atomically attach and order a ListItem's typed slots. Every named slot
     /// must be unique and live in the row's document; arbitrary body children
     /// added via `.children(..)` stay in order between the leading and trailing

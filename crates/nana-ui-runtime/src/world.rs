@@ -5248,9 +5248,14 @@ impl UiWorld {
     /// Reporting false is always safe: it only costs the caller its fast path.
     pub(crate) fn children_layout_style_is_local(&self, parent: StableNodeId) -> bool {
         (self.overlays_a11y.overlay_host_nodes.is_empty() || self.overlay_host(parent).is_none())
-            && !self
-                .widget_visual_ref(parent)
-                .is_some_and(|w| w.is(crate::VisualRole::MENU_SURFACE))
+            && (self.invalidation.menu_surfaces == 0
+                || (!self
+                    .widget_visual_ref(parent)
+                    .is_some_and(|w| w.is(crate::VisualRole::MENU_SURFACE))
+                    && !self.record(parent).hierarchy.parent.is_some_and(|grand| {
+                        self.widget_visual_ref(grand)
+                            .is_some_and(|w| w.is(crate::VisualRole::MENU_SURFACE))
+                    })))
     }
 
     /// Whether `id` lays out with no box of its own: its style omits one, or
@@ -5284,15 +5289,18 @@ impl UiWorld {
         }
         if let Some(overlay) = self.parent_triggered_overlay(id) {
             apply_triggered_overlay(Arc::make_mut(&mut style), overlay);
-            if self.groups_action_menu_items(id, &style) {
-                // A keyed list or a conditional block of commands: its items
-                // are spaced as the menu spaces its own.
-                let menu_theme = self.node_theme(id);
-                let item_gap = menu_theme
-                    .spacing()
-                    .resolve(menu_theme.recipes().menu().item_gap);
-                Arc::make_mut(&mut style).gap = Some(LengthSpec::Px(item_gap));
-            }
+            self.apply_menu_scroll_radius(id, overlay, &mut style);
+        }
+        self.apply_menu_scroll_gap(id, &mut style);
+        if self.groups_action_menu_items(id, &style) {
+            // A keyed list or a conditional block of commands (directly under
+            // the menu or moved into its internal scroll container): its items
+            // are spaced as the menu spaces its own.
+            let menu_theme = self.node_theme(id);
+            let item_gap = menu_theme
+                .spacing()
+                .resolve(menu_theme.recipes().menu().item_gap);
+            Arc::make_mut(&mut style).gap = Some(LengthSpec::Px(item_gap));
         }
         style
     }
@@ -5317,20 +5325,83 @@ impl UiWorld {
         no_box(leading) && content.is_none_or(no_box)
     }
 
-    /// Whether `id`, a child of an open action menu, is a plain column that
-    /// holds menu items (the container of an `each` or `when`) rather than
-    /// an item of its own.
+    /// Whether `id`, a child of an open action menu (or its internal scroll
+    /// container), is a plain column that holds menu items rather than an item
+    /// of its own.
     fn groups_action_menu_items(
         &self,
         id: StableNodeId,
         style: &nana_ui_core::LayoutStyle,
     ) -> bool {
-        self.widget_visual_ref(id).is_none()
-            && matches!(style.direction, Some(nana_ui_core::FlexDirection::Column))
-            && self.record(id).hierarchy.parent.is_some_and(|parent| {
-                self.widget_visual_ref(parent)
+        if self.widget_visual_ref(id).is_some()
+            || !matches!(style.direction, Some(nana_ui_core::FlexDirection::Column))
+        {
+            return false;
+        }
+        let Some(parent) = self.record(id).hierarchy.parent else {
+            return false;
+        };
+        if self
+            .widget_visual_ref(parent)
+            .is_some_and(crate::MenuSurfaceVisual::is_open_action_menu)
+        {
+            return true;
+        }
+        self.record(parent).resolved_layout.overflow_y.scrolls()
+            && self.parent_triggered_overlay(parent).is_some()
+            && self.record(parent).hierarchy.parent.is_some_and(|menu| {
+                self.widget_visual_ref(menu)
                     .is_some_and(crate::MenuSurfaceVisual::is_open_action_menu)
             })
+    }
+
+    fn apply_menu_scroll_radius(
+        &self,
+        id: StableNodeId,
+        overlay: crate::TriggeredMenuOverlay,
+        layout: &mut Arc<nana_ui_core::LayoutStyle>,
+    ) {
+        if !layout.overflow_y.scrolls() || layout.border_radius.is_some() {
+            return;
+        }
+        let menu_theme = self.node_theme(id);
+        let surface_radius = menu_theme
+            .recipes()
+            .menu()
+            .surface_radius
+            .resolve(self.theme_metrics());
+        Arc::make_mut(layout).border_radius = Some((surface_radius - overlay.padding).max(0.0));
+    }
+
+    fn apply_menu_scroll_gap(&self, id: StableNodeId, layout: &mut Arc<nana_ui_core::LayoutStyle>) {
+        if self.invalidation.menu_surfaces == 0
+            || !layout.overflow_y.scrolls()
+            || layout.gap.is_some()
+            || matches!(layout.direction, Some(nana_ui_core::FlexDirection::Row))
+        {
+            return;
+        }
+        let Some(parent) = self.record(id).hierarchy.parent else {
+            return;
+        };
+        if !self.nodes.contains(parent) {
+            return;
+        }
+        let Some(menu_visual) = self.widget_visual_as::<crate::MenuSurfaceVisual>(parent) else {
+            return;
+        };
+        if !menu_visual.open {
+            return;
+        }
+        let menu_theme = self.node_theme(id);
+        let gap = if menu_visual.kind == crate::MenuSurfaceKind::ActionMenu {
+            menu_theme
+                .spacing()
+                .resolve(menu_theme.recipes().menu().item_gap)
+        } else {
+            menu_theme.spacing().xxs
+        };
+        Arc::make_mut(layout).gap = Some(LengthSpec::Px(gap));
     }
 
     /// The content of an open triggered menu (Popover, ActionMenu,
@@ -5342,6 +5413,7 @@ impl UiWorld {
         id: StableNodeId,
         layout: &mut Arc<nana_ui_core::LayoutStyle>,
     ) {
+        self.apply_menu_scroll_gap(id, layout);
         // Open triggered menus count among the z-index nodes; with none of
         // those there is no overlay content to find.
         if self.invalidation.z_index_nodes == 0 {
@@ -5349,6 +5421,7 @@ impl UiWorld {
         }
         if let Some(overlay) = self.parent_triggered_overlay(id) {
             apply_triggered_overlay(Arc::make_mut(layout), overlay);
+            self.apply_menu_scroll_radius(id, overlay, layout);
         }
     }
 
@@ -6615,15 +6688,31 @@ impl UiWorld {
         if self.invalidation.menu_surfaces == 0 {
             return true;
         }
-        let Some(parent) = self.record(id).hierarchy.parent else {
+        let mut child = id;
+        for hop in 0..3 {
+            let Some(parent) = self.record(child).hierarchy.parent else {
+                return true;
+            };
+            if !self.nodes.contains(parent) {
+                return true;
+            }
+            if let Some(visual) = self.widget_visual_ref(parent) {
+                if crate::MenuSurfaceVisual::closed_hides(visual, child) {
+                    return false;
+                }
+                if self.record(parent).resolved_layout.overflow_y.scrolls() {
+                    child = parent;
+                    continue;
+                }
+                return true;
+            }
+            if hop == 0 {
+                child = parent;
+                continue;
+            }
             return true;
-        };
-        if !self.nodes.contains(parent) {
-            return true;
-        };
-        !self
-            .widget_visual_ref(parent)
-            .is_some_and(|w| crate::MenuSurfaceVisual::closed_hides(w, id))
+        }
+        true
     }
 
     /// Whether a live retained root currently belongs to this document.

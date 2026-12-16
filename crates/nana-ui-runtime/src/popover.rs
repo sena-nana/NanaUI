@@ -405,6 +405,8 @@ impl crate::ComponentView for Popover {
 
     const BEHAVIOR: crate::TypeBehavior<Self> = crate::TypeBehavior {
         capabilities: Some(install_popover_capabilities),
+        assembler: Some(crate::AppContext::assemble_triggered_menu_scroll::<Self>),
+        slot_assembler: Some(crate::AppContext::assemble_triggered_menu_scroll::<Self>),
         activation: Some(crate::AppContext::activate_popover),
         activate_at: Some(crate::AppContext::activate_popover_at),
         lifecycle: Some(crate::AppContext::settle_popover),
@@ -639,6 +641,8 @@ impl crate::ComponentView for ActionMenu {
 
     const BEHAVIOR: crate::TypeBehavior<Self> = crate::TypeBehavior {
         capabilities: Some(install_popover_capabilities),
+        assembler: Some(crate::AppContext::assemble_triggered_menu_scroll::<Self>),
+        slot_assembler: Some(crate::AppContext::assemble_triggered_menu_scroll::<Self>),
         activation: Some(crate::AppContext::toggle_action_menu),
         activate_at: Some(crate::AppContext::activate_action_menu_at),
         lifecycle: Some(crate::AppContext::settle_action_menu),
@@ -3105,8 +3109,9 @@ mod tests {
             open_item.y >= open_trigger.y + open_trigger.height + ACTION_MENU_GAP - 1.0,
             "panel hangs below the trigger: trigger={open_trigger:?} item={open_item:?}"
         );
-        let item_style = context.world().layout_style(item.stable_id()).unwrap();
-        assert_eq!(item_style.position, PositionSpec::Fixed);
+        let scroll_port = context.menu_scroll_port(menu.stable_id()).unwrap();
+        let scroll_style = context.world().layout_style(scroll_port).unwrap();
+        assert_eq!(scroll_style.position, PositionSpec::Fixed);
     }
 
     /// `Top` placement anchors the panel above the trigger: the trigger stays

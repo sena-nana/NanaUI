@@ -84,7 +84,7 @@ impl AppContext {
             if self.wheel_scroll_node(id, delta, now)? {
                 return Ok(Some(id));
             }
-            if Some(id) == root {
+            if Some(id) == root || self.world.hangs_from_viewport(id, None) {
                 break;
             }
             current = next;

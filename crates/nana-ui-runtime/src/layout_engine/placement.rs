@@ -4636,6 +4636,145 @@ fn place_triggered_menu_items(
 ) -> Result<(), UiWorldError> {
     let inner_width = (overlay.width - overlay.padding * 2.0).max(0.0);
     let available = Size::new(inner_width, viewport.height);
+    let raw_inset = if overlay.viewport_inset.is_finite() {
+        overlay.viewport_inset.max(0.0)
+    } else {
+        0.0
+    };
+    let inset = raw_inset.min((viewport.width.min(viewport.height) * 0.5).max(0.0));
+    let viewport_box = LayoutBox {
+        x: inset,
+        y: inset,
+        width: (viewport.width - 2.0 * inset).max(0.0),
+        height: (viewport.height - 2.0 * inset).max(0.0),
+    };
+    // The items are viewport-fixed, so they hang off where the trigger shows:
+    // its box through the scroll offsets and transforms above it, not the
+    // unscrolled layout box. Not through its own transform: the trigger's
+    // open animation would otherwise leave the surface where its first
+    // frame put it.
+    let trigger = nodes
+        .world
+        .project_placement_bounds(id, trigger)
+        .unwrap_or(trigger);
+
+    if items.len() == 1
+        && nodes
+            .style_ref(items[0])
+            .is_some_and(|style| style.overflow_y.scrolls())
+    {
+        let scroll_port = items[0];
+        let has_box_child = nodes.world.node(scroll_port).is_some_and(|node| {
+            node.children.iter().any(|&child| {
+                nodes
+                    .style_ref(child)
+                    .is_some_and(|style| !style.omits_box())
+            })
+        });
+        let intrinsic_size = intrinsic_size_scoped(
+            scroll_port,
+            available,
+            None,
+            viewport,
+            parent_font_px,
+            nodes,
+            intrinsic,
+            scope,
+        )?;
+        let (child_origin, child_size) = if intrinsic_size.height <= 0.0 && !has_box_child {
+            (
+                Point {
+                    x: trigger.x,
+                    y: trigger.y,
+                },
+                Size::new(0.0, 0.0),
+            )
+        } else {
+            let natural_surface_height = overlay.padding * 2.0 + intrinsic_size.height;
+            let mut surface = crate::popover::resolve_anchored_surface(
+                trigger,
+                overlay.width,
+                natural_surface_height,
+                viewport_box,
+                overlay.placement,
+                overlay.alignment,
+                overlay.gap,
+                crate::popover::AnchorOverflow::Cap,
+            );
+            let capped_inner_width = (surface.width - overlay.padding * 2.0).max(0.0);
+            if (capped_inner_width - inner_width).abs() > 0.5 && capped_inner_width > 0.0 {
+                let remeasured = intrinsic_size_scoped(
+                    scroll_port,
+                    Size::new(capped_inner_width, viewport.height),
+                    None,
+                    viewport,
+                    parent_font_px,
+                    nodes,
+                    intrinsic,
+                    scope,
+                )?;
+                if remeasured.height > 0.0 {
+                    surface = crate::popover::resolve_anchored_surface(
+                        trigger,
+                        overlay.width,
+                        overlay.padding * 2.0 + remeasured.height,
+                        viewport_box,
+                        overlay.placement,
+                        overlay.alignment,
+                        overlay.gap,
+                        crate::popover::AnchorOverflow::Cap,
+                    );
+                }
+            }
+            (
+                Point {
+                    x: surface.x + overlay.padding,
+                    y: surface.y + overlay.padding,
+                },
+                Size::new(
+                    (surface.width - overlay.padding * 2.0).max(0.0),
+                    (surface.height - overlay.padding * 2.0).max(0.0),
+                ),
+            )
+        };
+        let Some(child_style) = nodes.style_ref(scroll_port) else {
+            return Ok(());
+        };
+        let child_style = child_style.as_ref();
+        let child_fonts = fonts_of(child_style, parent_font_px);
+        let has_box = !child_style.omits_box();
+        if pass_frame(scroll_port, nodes, scope) != crate::LayoutFrame::Page
+            || !subtree_unchanged(
+                scroll_port,
+                child_origin,
+                child_size,
+                child_size,
+                child_style,
+                child_fonts,
+                nodes.world.containing_writing(scroll_port),
+                scope,
+            )
+        {
+            place_node_scoped(
+                scroll_port,
+                child_origin,
+                child_size,
+                child_size,
+                viewport,
+                parent_font_px,
+                None,
+                nodes,
+                intrinsic,
+                output,
+                scope,
+            )?;
+        }
+        if has_box {
+            nodes.frames.insert(scroll_port, crate::LayoutFrame::Page);
+        }
+        return Ok(());
+    }
+
     let mut item_sizes = Vec::with_capacity(items.len());
     let mut content_height = 0.0;
     // Gaps fall between items that take room: an empty group of items (a
@@ -4663,28 +4802,7 @@ fn place_triggered_menu_items(
         item_sizes.push(size);
     }
     let surface_height = overlay.padding * 2.0 + content_height;
-    let raw_inset = if overlay.viewport_inset.is_finite() {
-        overlay.viewport_inset.max(0.0)
-    } else {
-        0.0
-    };
-    let inset = raw_inset.min((viewport.width.min(viewport.height) * 0.5).max(0.0));
-    let viewport_box = LayoutBox {
-        x: inset,
-        y: inset,
-        width: (viewport.width - 2.0 * inset).max(0.0),
-        height: (viewport.height - 2.0 * inset).max(0.0),
-    };
-    // The items are viewport-fixed, so they hang off where the trigger shows:
-    // its box through the scroll offsets and transforms above it, not the
-    // unscrolled layout box. Not through its own transform: the trigger's
-    // open animation would otherwise leave the surface where its first
-    // frame put it.
-    let trigger = nodes
-        .world
-        .project_placement_bounds(id, trigger)
-        .unwrap_or(trigger);
-    let (origin_x, origin_y) = crate::popover::resolve_popover_origin(
+    let surface = crate::popover::resolve_anchored_surface(
         trigger,
         overlay.width,
         surface_height,
@@ -4692,9 +4810,10 @@ fn place_triggered_menu_items(
         overlay.placement,
         overlay.alignment,
         overlay.gap,
+        crate::popover::AnchorOverflow::Cap,
     );
-    let mut cursor_y = origin_y + overlay.padding;
-    let item_x = origin_x + overlay.padding;
+    let mut cursor_y = surface.y + overlay.padding;
+    let item_x = surface.x + overlay.padding;
     for (child, child_size) in items.iter().copied().zip(item_sizes) {
         let Some(child_style) = nodes.style_ref(child) else {
             continue;

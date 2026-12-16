@@ -1533,6 +1533,7 @@ impl AppContext {
             outcome = outcome.and(self.run_component_assembler(node, type_id));
             outcome = outcome.and(self.run_slot_assembler(node, type_id));
         }
+        self.lifecycle.pending_keep_open_menu_scroll_reset = None;
         outcome.map(|()| (patched, commits))
     }
 
