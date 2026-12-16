@@ -30,7 +30,7 @@ use crate::{
     NumberChanged, NumberInput, NumberSubmitted, Progress, RangeChanged, RangeField, RangeInput,
     RangeSpanChanged, RangeSpanEntered, RangeSpanField, RangeSpanInput, RangeSpanOrientation,
     RangeSpanThumb, ScrollView, Select, SelectChanged, SelectOption, SelectToggled, Spinner,
-    StableNodeId, Stack, StatusBadge, Switch, Text, TextArea, TextChanged, TextInput,
+    StableNodeId, Stack, StatusBadge, StatusDot, Switch, Text, TextArea, TextChanged, TextInput,
     TextSubmitted, TextureSlotName, Thumbnail, ThumbnailPick, ToggleChanged,
 };
 use crate::{
@@ -1115,6 +1115,12 @@ pub fn status_badge(label: impl IntoProp<Arc<str>>) -> El<StatusBadge> {
     widget(StatusBadge::new("", StatusTone::Neutral)).label(label)
 }
 
+/// Standalone semantic status dot; bind `.tone(..)` and optional `.size(..)` / `.label(..)`.
+#[track_caller]
+pub fn status_dot() -> El<StatusDot> {
+    widget(StatusDot::new(StatusTone::Neutral))
+}
+
 /// A title with an optional message, icon and [`El::action`].
 #[track_caller]
 pub fn empty_state(title: impl IntoProp<Arc<str>>) -> El<EmptyState> {
@@ -1223,6 +1229,12 @@ menu_fields! {
 /// An inline icon glyph (`<Icon icon={...}/>`).
 pub fn icon(icon: Icon) -> El<IconGlyph> {
     widget(IconGlyph::new(icon))
+}
+
+/// Anchored popover control (`Popover::new()`).
+#[track_caller]
+pub fn popover() -> El<crate::Popover> {
+    widget(crate::Popover::new())
 }
 
 #[track_caller]
@@ -1546,8 +1558,36 @@ pub mod fields {
     /// [`crate::Popover`] fields.
     #[allow(non_camel_case_types)]
     pub mod popover {
+        /// Trigger text label (also accessible name when icon/content is used).
+        pub struct trigger_label;
+        /// Spoken accessible name when trigger text is empty.
+        pub struct accessible_name;
+        /// Whether the popover surface is open.
+        pub struct open;
+        /// Preferred side relative to the trigger.
+        pub struct placement;
+        /// Cross-axis alignment along the preferred side.
+        pub struct alignment;
+        /// Visual mounting scope of the hanging surface.
+        pub struct overlay_mount;
+        /// Optional hover-intent dwell delay before opening on hover.
+        pub struct hover_open_delay;
+        /// Grace delay after pointer leaves trigger + surface before closing.
+        pub struct hover_close_delay;
         /// Whether hover-intent opening is temporarily suppressed.
         pub struct hover_suppressed;
+        /// Maximum pointer speed (px/s) permitted to arm hover-intent opening.
+        pub struct hover_flick_velocity;
+        /// Omit outer popup card chrome.
+        pub struct bare_surface;
+        /// Omit resting trigger chrome.
+        pub struct bare_trigger;
+        /// Toggle on trigger activation.
+        pub struct toggle_on_activate;
+        /// Semantic foreground role written onto the trigger style.
+        pub struct foreground;
+        /// Semantic background role written onto the trigger style.
+        pub struct background;
     }
 
     /// [`crate::ActionMenu`] fields (not a template tag: its items are its
@@ -1902,10 +1942,143 @@ impl FieldWrite<crate::Popover, bool> for fields::popover::hover_suppressed {
     }
 }
 
+macro_rules! popover_fields {
+    ($(
+        $field:ident : $ty:ty, $doc:literal,
+        |$target:ident, $value:ident| $write:expr,
+        |$read_target:ident| $read:expr;
+    )*) => {
+        $(
+            impl FieldWrite<crate::Popover, $ty> for fields::popover::$field {
+                const FIELD: &'static str = concat!("Popover.", stringify!($field));
+
+                fn write($target: &mut crate::Popover, $value: $ty) {
+                    $write
+                }
+
+                fn differs($read_target: &crate::Popover, value: &$ty) -> bool {
+                    $read != *value
+                }
+            }
+        )*
+
+        impl<K> El<crate::Popover, K> {
+            $(
+                #[doc = $doc]
+                #[track_caller]
+                pub fn $field(self, value: impl IntoProp<$ty>) -> Self {
+                    self.prop::<$ty, fields::popover::$field>(value)
+                }
+            )*
+        }
+    };
+}
+
+popover_fields! {
+    trigger_label: Arc<str>,
+        "Trigger label (and accessible name).",
+        |target, value| target.trigger = value,
+        |p| p.trigger;
+    accessible_name: Arc<str>,
+        "Spoken accessible name when trigger text is omitted.",
+        |target, value| target.accessible_name = value,
+        |p| p.accessible_name;
+    open: bool,
+        "Whether the popover surface is open.",
+        |target, value| target.open = value,
+        |p| p.open;
+    placement: nana_ui_core::PopoverPlacement,
+        "Preferred side relative to the trigger.",
+        |target, value| target.placement = value,
+        |p| p.placement;
+    alignment: nana_ui_core::PopoverAlignment,
+        "Cross-axis alignment along the preferred side.",
+        |target, value| target.alignment = value,
+        |p| p.alignment;
+    overlay_mount: nana_ui_core::OverlayMount,
+        "Visual mounting scope for the hanging surface.",
+        |target, value| target.overlay_mount = value,
+        |p| p.overlay_mount;
+    hover_open_delay: Option<std::time::Duration>,
+        "Optional hover-intent dwell delay before opening on pointer hover.",
+        |target, value| target.hover_open_delay = value,
+        |p| p.hover_open_delay;
+    hover_close_delay: std::time::Duration,
+        "Grace delay before closing a hover-opened popover after pointer exit.",
+        |target, value| target.hover_close_delay = value,
+        |p| p.hover_close_delay;
+    hover_flick_velocity: Option<f32>,
+        "Maximum pointer speed (px/s) permitted to arm hover-intent opening.",
+        |target, value| target.hover_flick_velocity = value,
+        |p| p.hover_flick_velocity;
+    bare_surface: bool,
+        "Omit the outer popup card fill, border, and shadow.",
+        |target, value| target.bare_surface = value,
+        |p| p.bare_surface;
+    bare_trigger: bool,
+        "Omit resting trigger chrome fill and border.",
+        |target, value| target.bare_trigger = value,
+        |p| p.bare_trigger;
+    toggle_on_activate: bool,
+        "Whether trigger activation toggles `open` (default `true`).",
+        |target, value| target.toggle_on_activate = value,
+        |p| p.toggle_on_activate;
+}
+
+impl FieldWrite<crate::Popover, Option<SemanticColorRole>> for fields::popover::foreground {
+    const FIELD: &'static str = "Popover.foreground";
+
+    fn write(target: &mut crate::Popover, value: Option<SemanticColorRole>) {
+        target
+            .trigger_style
+            .get_or_insert_with(NodeStyle::default)
+            .set_foreground(value);
+    }
+
+    fn differs(target: &crate::Popover, value: &Option<SemanticColorRole>) -> bool {
+        target
+            .trigger_style
+            .as_ref()
+            .and_then(NodeStyle::foreground_role)
+            != *value
+    }
+}
+
+impl FieldWrite<crate::Popover, Option<SemanticColorRole>> for fields::popover::background {
+    const FIELD: &'static str = "Popover.background";
+
+    fn write(target: &mut crate::Popover, value: Option<SemanticColorRole>) {
+        target
+            .trigger_style
+            .get_or_insert_with(NodeStyle::default)
+            .set_background(value);
+    }
+
+    fn differs(target: &crate::Popover, value: &Option<SemanticColorRole>) -> bool {
+        target
+            .trigger_style
+            .as_ref()
+            .and_then(NodeStyle::background_role)
+            != *value
+    }
+}
+
 impl<K> El<crate::Popover, K> {
     #[track_caller]
     pub fn hover_suppressed(self, value: impl IntoProp<bool>) -> Self {
         self.prop::<bool, fields::popover::hover_suppressed>(value)
+    }
+
+    /// Semantic foreground role applied to the popover trigger.
+    #[track_caller]
+    pub fn foreground(self, value: impl IntoProp<Option<SemanticColorRole>>) -> Self {
+        self.prop::<Option<SemanticColorRole>, fields::popover::foreground>(value)
+    }
+
+    /// Semantic background role applied to the popover trigger.
+    #[track_caller]
+    pub fn background(self, value: impl IntoProp<Option<SemanticColorRole>>) -> Self {
+        self.prop::<Option<SemanticColorRole>, fields::popover::background>(value)
     }
 }
 

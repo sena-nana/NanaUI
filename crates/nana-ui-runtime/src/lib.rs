@@ -48,6 +48,7 @@ pub use nana_text::font::LanguageTag;
 pub use paint_script::PaintScript;
 mod data_table;
 mod date_picker;
+mod deadline_coalescer;
 #[cfg(feature = "diff-view")]
 mod diff_view;
 #[cfg(feature = "dock")]
@@ -298,6 +299,7 @@ pub use data_table::{
     TABLE_RESIZE_HANDLE, TableColumnResized, TableSelectionRequested, selection_modifiers,
 };
 pub use date_picker::{DateChanged, DateCursorMoved, DatePicker, DatePickerSlots};
+pub use deadline_coalescer::{DeadlineCoalescer, PeriodicTimer, coalesce_deadline, min_deadline};
 #[cfg(feature = "diff-view")]
 pub use diff_view::{
     DiffEvent, DiffHunk, DiffLayout, DiffLine, DiffLineKind, DiffReviewActions, DiffView,
@@ -327,7 +329,8 @@ pub use dynamic_form::{
 pub use feedback::{
     EmptyState, EmptyStateGeometry, EmptyStateVisual, LabeledValue, LabeledValueVisual, Progress,
     ProgressCancelled, ProgressMode, ProgressVisual, Spinner, SpinnerVisual, StatusBadge,
-    StatusBadgeVisual, ValidationMessage, ValidationMessageVisual, ValueEmphasis,
+    StatusBadgeVisual, StatusDot, StatusDotVisual, ValidationMessage, ValidationMessageVisual,
+    ValueEmphasis,
 };
 pub use file_tab::{FileTab, FileTabEvent};
 pub use find_replace::{FindReplaceBar, FindReplaceEvent, TextSearchBar};

@@ -47,7 +47,9 @@ WindowShadow 与 UiScene 的 `DropShadow` 是两条 authority：前者由 Window
 
 按指针显现 chrome 的应用用 `WindowCommand::SetNativeWindowControlsVisible { id, visible, duration }` 让原生窗口按钮随 chrome 淡入淡出：macOS 以 `duration` 渐变红黄绿透明度。隐藏在渐变结束后移出绘制与命中。中途收到显示则从当前值接管。宿主记住隐藏状态。全屏切换等改写原生样式后重新隐藏。Windows / Linux 的按钮是 `AppTitleBar` 控件。命令为空操作。由应用随标题栏一起显隐。淡出只改透明度。占位布局保持不动。`show_window_controls(false)` 才会隐藏占位并让出左侧空间。
 
-自绘 chrome 可拖窗口客户区最外 8px 缩放（四边与四角）。系统 caption、最大化、全屏、`resizable: false` 交给平台边框或禁用。不叠第二套命中。非矩形无边框窗口若在文档里用 `HitTestBehavior::Resize(WindowResizeEdge)` 自行沿实际轮廓布置缩放热区，可设 `WindowDescriptor::auto_resize_border(false)`（默认 `true`）关闭外圈自动矩形缩放条，保持透明裁切区 `PassThrough`。
+自绘 chrome 可拖窗口客户区最外 8px 缩放（四边与四角）。系统 caption、最大化、全屏、`resizable: false` 交给平台边框或禁用。不叠第二套命中。非矩形无边框窗口若在文档里用 `HitTestBehavior::Resize(WindowResizeEdge)` 自行沿实际轮廓布置缩放热区，可设 `WindowDescriptor::auto_resize_border(false)`（默认 `true`）关闭外圈自动矩形缩放条，保持透明裁切区 `PassThrough`；若悬浮轮廓只是相对客户区四边统一或非对称内缩，也可保留 `auto_resize_border(true)` 并设置 `WindowDescriptor::resize_contour_insets([top, right, bottom, left])`（以及对应 `WindowInteractionRegionConfig::resize_contour_insets`）将自动缩放条贴合到内缩后的可见轮廓。
+
+平台层同时维护当前进程的前景与键盘焦点状态：`WindowFocusTracker`、`WindowService::{focused_window, is_window_focused, has_focused_window}`、`WindowHandle::is_focused`、`RuntimeProgramContext::{focused_window, is_window_focused}` 与 `nana_ui::is_application_foreground()` 反映应用与窗口焦点；跨平台低级后台物理按键监听由 `NativeBackgroundInputMonitor` / `BackgroundInputMonitor` 与 `HeldInputTracker` 提供（macOS / Windows 无障碍权限探测见 `BackgroundInputMonitorSupport`）。
 
 没有自绘标题栏的窗口设 `WindowDescriptor::system_caption(true)`。避免 Windows 无框窗口失去关闭按钮。
 

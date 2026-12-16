@@ -11,7 +11,9 @@ pub use browser::{
 };
 mod aspect;
 mod auxiliary;
+pub mod background_input;
 pub use auxiliary::{AuxiliaryWindow, AuxiliaryWindowError};
+pub use background_input::{NativeBackgroundInputMonitor, is_application_foreground};
 mod color_sampler;
 #[cfg(target_os = "linux")]
 mod color_sampler_linux;

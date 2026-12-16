@@ -111,6 +111,7 @@ impl From<PointerFixture> for Gesture {
             twist: fixture.twist,
             is_primary: fixture.is_primary,
             activation_click: fixture.activation_click,
+            click_count: u8::from(fixture.phase == PointerPhase::Down),
             modifiers: fixture.modifiers,
         }))
     }

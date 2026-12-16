@@ -411,6 +411,7 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
                 self.sync_window_visibility(event_loop, id);
             }
             WinitWindowEvent::Focused(focused) => {
+                self.windows.set_window_focused(id, *focused);
                 // Activation raised the window; its underlay goes back under it.
                 if *focused {
                     self.sync_underlays_of(id);

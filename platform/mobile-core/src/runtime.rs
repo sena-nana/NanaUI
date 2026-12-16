@@ -521,6 +521,7 @@ impl MobileRuntime {
                 twist: 0,
                 is_primary,
                 activation_click: false,
+                click_count: u8::from(phase == PointerPhase::Down),
                 modifiers: InputModifiers::default(),
             }),
             at,

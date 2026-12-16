@@ -16,7 +16,7 @@
 use super::{El, EntityRef, IntoView};
 use crate::{
     ActionMenu, ConfirmDialog, Dialog, Drawer, FormField, MediaTransportBar, ModalInitialFocus,
-    ModalSurface, Popover,
+    ModalSurface, Popover, SearchDropdown,
 };
 
 macro_rules! modal_focus {
@@ -222,5 +222,13 @@ impl<K> El<ActionMenu, K> {
             menu.popover.trigger_content = Some(id);
             menu
         })
+    }
+}
+
+impl<K> El<SearchDropdown, K> {
+    /// Custom trigger view rendered inside the search dropdown trigger instead of
+    /// the default label/arrow chrome.
+    pub fn trigger(self, view: impl IntoView) -> Self {
+        self.child_slot(view, SearchDropdown::trigger_content)
     }
 }

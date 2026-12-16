@@ -1059,6 +1059,7 @@ impl AppContext {
             let _ = self.finish_surface_exit(target);
         }
         self.finish_leaves(&frame.events);
+        self.dispatch_animation_events(&frame.events);
         let tooltip_targets = self
             .component_lifecycle
             .tooltips()
@@ -1185,6 +1186,27 @@ impl AppContext {
         }
         frame.next_deadline = self.next_animation_deadline();
         frame
+    }
+
+    fn dispatch_animation_events(&mut self, events: &[crate::AnimationEvent]) {
+        if events.is_empty() || self.lifecycle.event_handlers.is_empty() {
+            return;
+        }
+        let type_id = TypeId::of::<crate::AnimationEvent>();
+        for event in events {
+            let id = event.target;
+            if !self.lifecycle.event_handlers.contains_key(&(id, type_id)) {
+                continue;
+            }
+            let Some(emit) = self
+                .view_type_id(id)
+                .and_then(|view_type| self.store.emitters.get(&view_type))
+                .copied()
+            else {
+                continue;
+            };
+            let _ = emit_erased(self, emit, id, *event);
+        }
     }
 }
 

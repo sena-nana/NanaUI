@@ -37,7 +37,7 @@ use std::marker::PhantomData;
 use std::panic::Location;
 use std::rc::Rc;
 
-use hashbrown::HashMap;
+use hashbrown::{HashMap, HashSet};
 
 use super::node::IntoView;
 use super::prop::{FieldWrite, IntoProp, PropSource, Writable};
@@ -557,6 +557,37 @@ pub trait StorePath: Copy + Send + 'static {
     fn update(&self, f: impl FnOnce(&mut Self::Value)) {
         write(self, Location::caller(), true, true, f);
     }
+
+    /// Replace the value only when `value` differs from what is stored.
+    /// Returns whether a write occurred; leaves a removed list item alone.
+    #[track_caller]
+    fn set_if_changed(&self, value: Self::Value) -> bool
+    where
+        Self::Value: PartialEq,
+    {
+        let at = Location::caller();
+        let differs = read(self, at, None, |current| *current != value).unwrap_or(false);
+        if differs {
+            write(self, at, true, true, |slot| *slot = value);
+        }
+        differs
+    }
+}
+
+/// Write `next` through `path` unless the store already holds an equal value.
+/// Returns whether a write occurred; leaves a removed list item alone.
+#[track_caller]
+pub fn set_if_changed<P>(path: P, next: P::Value) -> bool
+where
+    P: StorePath,
+    P::Value: PartialEq,
+{
+    let at = Location::caller();
+    let differs = read(&path, at, None, |current| *current != next).unwrap_or(false);
+    if differs {
+        write(&path, at, true, true, |slot| *slot = next);
+    }
+    differs
 }
 
 fn cell<T: 'static>(store: StoreKey, at: &'static Location<'static>) -> Rc<dyn Any> {
@@ -1102,6 +1133,63 @@ pub fn __variant_is<P: StorePath>(parent: P, variant: u32, test: fn(&P::Value) -
     read(&tag, Location::caller(), Some(false), test).unwrap_or(false)
 }
 
+/// Used by `#[derive(Store)]` so enum `reconcile` can detect variant changes
+/// untracked before writing.
+#[doc(hidden)]
+#[track_caller]
+pub fn __enum_same_variant<P: StorePath>(path: P, next: &P::Value) -> Option<bool> {
+    read(&path, Location::caller(), None, |current| {
+        std::mem::discriminant(current) == std::mem::discriminant(next)
+    })
+}
+
+/// Autoref dispatch probe used by `#[derive(Store)]` for concrete field
+/// types so structs/enums with non-`PartialEq` concrete fields still compile
+/// while all `PartialEq` fields compare untracked before writing.
+#[doc(hidden)]
+pub struct __ReconcileProbe<T>(pub PhantomData<fn() -> T>);
+
+/// Autoref comparison trait paired with [`__ReconcileProbe`].
+#[doc(hidden)]
+pub trait __ReconcileCompare<T> {
+    fn __nana_eq(&self, a: &T, b: &T) -> Option<bool>;
+}
+
+impl<T: PartialEq> __ReconcileCompare<T> for &__ReconcileProbe<T> {
+    fn __nana_eq(&self, a: &T, b: &T) -> Option<bool> {
+        Some(*a == *b)
+    }
+}
+
+impl<T> __ReconcileCompare<T> for __ReconcileProbe<T> {
+    fn __nana_eq(&self, _a: &T, _b: &T) -> Option<bool> {
+        None
+    }
+}
+
+/// Reconciles `path` with `next` using `compare` (`Some(true)` = equal/no-op,
+/// `Some(false)` or `None` = write).
+#[doc(hidden)]
+#[track_caller]
+pub fn __reconcile_with<P>(
+    path: P,
+    next: P::Value,
+    compare: fn(&P::Value, &P::Value) -> Option<bool>,
+) -> bool
+where
+    P: StorePath,
+{
+    let at = Location::caller();
+    match read(&path, at, None, |current| compare(current, &next)) {
+        Some(Some(true)) => false,
+        Some(Some(false)) | Some(None) => {
+            write(&path, at, true, true, |slot| *slot = next);
+            true
+        }
+        None => false,
+    }
+}
+
 /// The item of the list at `P` whose key is the one this handle was made
 /// with, wherever it moves. See [`KeyedList::at`].
 pub struct Item<P: StorePath, K: 'static, T: 'static> {
@@ -1345,6 +1433,136 @@ pub trait StoreList<T: 'static>: StorePath<Value = Vec<T>> {
 }
 
 impl<T: 'static, P: StorePath<Value = Vec<T>>> StoreList<T> for P {}
+
+/// Summary of what [`reconcile_keyed`] changed in a keyed list.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ListChanges {
+    /// Items whose key left the list.
+    pub removed: usize,
+    /// Items with a key the list did not hold.
+    pub inserted: usize,
+    /// Kept items updated in place through `write`.
+    pub updated: usize,
+    /// Kept items stood in a different order.
+    pub reordered: bool,
+    /// The list was written whole (it was empty, or keys repeated).
+    pub replaced: bool,
+}
+
+impl ListChanges {
+    /// Whether any structural or item write occurred.
+    pub fn any(&self) -> bool {
+        self.removed > 0 || self.inserted > 0 || self.updated > 0 || self.reordered || self.replaced
+    }
+}
+
+/// Reconciles the keyed list at `list` with `next` item by item:
+///
+/// - items whose key left are removed with one `retain`;
+/// - items whose key is new are appended with `push`;
+/// - items are sorted into `next`'s order only when keys stand in another order;
+/// - kept items first run `carry(stored, &mut next_item)` so store-owned live
+///   fields are preserved; if the item still differs from what is stored,
+///   `write(handle, &stored, next_item)` updates it in place.
+///
+/// When the stored list is empty or either side has duplicate keys, the whole
+/// list is written at once (still running `carry` from the first stored match
+/// of each key, and writing nothing if equal).
+#[track_caller]
+pub fn reconcile_keyed<P, T, K>(
+    list: P,
+    key_of: fn(&T) -> K,
+    mut next: Vec<T>,
+    mut carry: impl FnMut(&T, &mut T),
+    mut write: impl FnMut(Item<P, K, T>, &T, T),
+) -> ListChanges
+where
+    P: StorePath<Value = Vec<T>>,
+    T: Clone + PartialEq + 'static,
+    K: Hash + Eq + Clone + 'static,
+{
+    let at = Location::caller();
+    let mut changes = ListChanges::default();
+    let Some(current) = read(&list, at, None, |items| {
+        items.iter().map(key_of).collect::<Vec<K>>()
+    }) else {
+        return changes;
+    };
+    let next_keys: Vec<K> = next.iter().map(key_of).collect();
+    let position: HashMap<K, usize> = next_keys
+        .iter()
+        .enumerate()
+        .map(|(index, key)| (key.clone(), index))
+        .collect();
+    let held: HashSet<K> = current.iter().cloned().collect();
+    let repeated = position.len() != next_keys.len() || held.len() != current.len();
+    if current.is_empty() || repeated {
+        if current.is_empty() && next.is_empty() {
+            return changes;
+        }
+        let same = !current.is_empty()
+            && read(&list, at, None, |items| {
+                for item in &mut next {
+                    let key = key_of(item);
+                    if let Some(stored) = items.iter().find(|stored| key_of(stored) == key) {
+                        carry(stored, item);
+                    }
+                }
+                *items == next
+            })
+            .unwrap_or(false);
+        if same {
+            return changes;
+        }
+        changes.replaced = true;
+        changes.inserted = next.len();
+        list.set(next);
+        return changes;
+    }
+
+    changes.removed = current
+        .iter()
+        .filter(|key| !position.contains_key(*key))
+        .count();
+    if changes.removed > 0 {
+        list.retain(|item| position.contains_key(&key_of(item)));
+    }
+
+    let keyed = list.keyed(key_of);
+    let mut added = Vec::new();
+    for mut item in next.drain(..) {
+        let key = key_of(&item);
+        if !held.contains(&key) {
+            added.push(item);
+            continue;
+        }
+        let handle = keyed.at(&key);
+        let same = read(&handle, at, None, |stored| {
+            carry(stored, &mut item);
+            *stored == item
+        });
+        if same == Some(false)
+            && let Some(stored) = read(&handle, at, None, T::clone)
+        {
+            write(handle, &stored, item);
+            changes.updated += 1;
+        }
+    }
+    changes.inserted = added.len();
+    for item in added {
+        list.push(item);
+    }
+
+    let order: Vec<K> = read(&list, at, None, |items| {
+        items.iter().map(key_of).collect::<Vec<K>>()
+    })
+    .unwrap_or_default();
+    if order != next_keys {
+        changes.reordered = true;
+        list.sort_by_key(|item| position.get(&key_of(item)).copied().unwrap_or(usize::MAX));
+    }
+    changes
+}
 
 macro_rules! readable_paths {
     ($([$($generics:tt)*] $path:ty => $value:ty;)*) => {$(

@@ -308,6 +308,12 @@ pub use nana_ui_platform::NativeFetchHost;
 /// Canonical input: what hosts deliver and programs observe in
 /// [`RoutedInput`], routed through the context each source is bound to.
 pub use nana_ui_platform::{
+    BackgroundInputCode, BackgroundInputEvent, BackgroundInputEventSink, BackgroundInputMonitor,
+    BackgroundInputMonitorSupport, BackgroundMouseButton, BackgroundWheelDirection,
+    BoundedBackgroundWorker, HeldInputTracker, SingleflightGate, TtlBackgroundCache,
+    UnsupportedBackgroundInputMonitor, WindowFocusTracker, shared_background_worker,
+};
+pub use nana_ui_platform::{
     CanonicalInputEvent, CommittedText, CompositionInput, CursorIcon, DEFAULT_MAX_TRANSFER_BYTES,
     DataFormat, DataFormatError, DataTransfer, DragCancelReason, DragSessionId, DropAccepts,
     DropEffect, DropEffects, DropKind, FileDragInput, FileDragKind, FocusDirection,
@@ -368,6 +374,8 @@ pub use nana_window::{
     TraySupport, install_tray, install_tray_with_outcome, installed_tray, login_item_state,
     remove_tray, set_login_item, set_tray_attention, tray_support,
 };
+#[cfg(feature = "hosted")]
+pub use nana_window::{NativeBackgroundInputMonitor, is_application_foreground};
 #[cfg(feature = "hosted")]
 pub use nana_window::{RevealError, reveal_in_file_manager};
 pub use overlay::{ExclusiveOverlay, OverlayMount};

@@ -2,6 +2,7 @@
 //! reset, accessible keyboard resize, and optional compositor-transform drag
 //! preview ([`FloatingPane`], [`FloatingResizeHandles`]).
 
+use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
@@ -502,6 +503,288 @@ pub fn clamp_rect_with_envelope(
         height,
     );
     (clamped_rect, clamped_env)
+}
+
+/// Resizes `rect` to `target_width` while keeping the horizontal edge nearer to
+/// `bounds` anchored (expanding inward toward the center), then clamps the
+/// envelope into `bounds`.
+pub fn resize_anchored_to_nearest_edge(
+    rect: FloatingPaneRect,
+    target_width: f32,
+    bounds: LayoutBox,
+    min_size: (f32, f32),
+    max_size: Option<(f32, f32)>,
+    insets: EnvelopeInsets,
+) -> FloatingPaneRect {
+    let min_w = min_size.0.max(f32::default());
+    let max_w = max_size.map_or(bounds.width, |(w, _)| w.max(min_w));
+    let next_width = target_width.clamp(min_w, max_w.max(min_w));
+    let rect_center = rect.x + rect.width * 0.5;
+    let bounds_center = bounds.x + bounds.width * 0.5;
+    let next_x = if rect_center <= bounds_center {
+        rect.x
+    } else {
+        rect.x + rect.width - next_width
+    };
+    clamp_rect_with_envelope(
+        FloatingPaneRect::new(next_x, rect.y, next_width, rect.height),
+        bounds,
+        min_size,
+        max_size,
+        insets,
+    )
+    .0
+}
+
+/// Generic z-order, pin, eviction, and minimized-order stack for a set of
+/// floating panes identified by `K`.
+///
+/// Product policy (such as tear-off whitelists or default caps) remains in the
+/// caller; [`FloatingPaneStack`] tracks deterministic bottom-to-top `z_order`,
+/// oldest-unpinned eviction when `max_open` is configured, and `minimized_order`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FloatingPaneStack<K: Ord + Clone> {
+    z_order: Vec<K>,
+    minimized_order: Vec<K>,
+    pinned: BTreeSet<K>,
+    max_open: Option<usize>,
+}
+
+impl<K: Ord + Clone> Default for FloatingPaneStack<K> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl<K: Ord + Clone> FloatingPaneStack<K> {
+    /// Creates an unbounded floating-pane stack.
+    pub fn new() -> Self {
+        Self {
+            z_order: Vec::new(),
+            minimized_order: Vec::new(),
+            pinned: BTreeSet::new(),
+            max_open: None,
+        }
+    }
+
+    /// Creates a stack that evicts oldest unpinned panes once open count
+    /// exceeds `max_open`.
+    pub fn with_max_open(max_open: Option<usize>) -> Self {
+        Self {
+            max_open,
+            ..Self::new()
+        }
+    }
+
+    /// Configured open-pane cap, if any.
+    pub fn max_open(&self) -> Option<usize> {
+        self.max_open
+    }
+
+    /// Updates `max_open` and returns any panes evicted (oldest unpinned first).
+    pub fn set_max_open(&mut self, max_open: Option<usize>) -> Vec<K> {
+        self.max_open = max_open;
+        self.enforce_limit_preserving(None)
+    }
+
+    /// Opens `key` (or brings it to front if already open), removes it from
+    /// `minimized_order`, and evicts oldest unpinned siblings beyond `max_open`.
+    /// Returns evicted keys in eviction order.
+    pub fn open(&mut self, key: K) -> Vec<K> {
+        self.minimized_order.retain(|existing| existing != &key);
+        self.z_order.retain(|existing| existing != &key);
+        self.z_order.push(key.clone());
+        self.enforce_limit_preserving(Some(&key))
+    }
+
+    /// Closes `key` from both open and minimized lists. Returns `true` if present.
+    pub fn close(&mut self, key: &K) -> bool {
+        let before_z = self.z_order.len();
+        let before_min = self.minimized_order.len();
+        self.z_order.retain(|existing| existing != key);
+        self.minimized_order.retain(|existing| existing != key);
+        self.z_order.len() != before_z || self.minimized_order.len() != before_min
+    }
+
+    /// Moves an already-open `key` to the front (top of `z_order`).
+    pub fn bring_to_front(&mut self, key: &K) -> bool {
+        let Some(pos) = self.z_order.iter().position(|existing| existing == key) else {
+            return false;
+        };
+        if pos + 1 != self.z_order.len() {
+            let item = self.z_order.remove(pos);
+            self.z_order.push(item);
+        }
+        true
+    }
+
+    /// Moves `key` out of `z_order` into `minimized_order`. Returns `true` if
+    /// `key` was not already in `minimized_order`.
+    pub fn minimize(&mut self, key: K) -> bool {
+        self.z_order.retain(|existing| existing != &key);
+        if self.minimized_order.contains(&key) {
+            return false;
+        }
+        self.minimized_order.push(key);
+        true
+    }
+
+    /// Restores a minimized `key` back into `z_order`, returning `Some(evicted)`
+    /// or `None` if `key` was not minimized.
+    pub fn restore_minimized(&mut self, key: &K) -> Option<Vec<K>> {
+        if !self.minimized_order.contains(key) {
+            return None;
+        }
+        Some(self.open(key.clone()))
+    }
+
+    /// Marks `key` pinned or unpinned (pinned panes are skipped by automatic eviction).
+    pub fn set_pinned(&mut self, key: K, pinned: bool) {
+        if pinned {
+            self.pinned.insert(key);
+        } else {
+            self.pinned.remove(&key);
+        }
+    }
+
+    /// Toggles pin state for `key` and returns the new pin state.
+    pub fn toggle_pin(&mut self, key: K) -> bool {
+        if self.pinned.contains(&key) {
+            self.pinned.remove(&key);
+            false
+        } else {
+            self.pinned.insert(key);
+            true
+        }
+    }
+
+    /// Whether `key` is pinned.
+    pub fn is_pinned(&self, key: &K) -> bool {
+        self.pinned.contains(key)
+    }
+
+    /// Whether `key` is currently open in `z_order`.
+    pub fn is_open(&self, key: &K) -> bool {
+        self.z_order.contains(key)
+    }
+
+    /// Whether `key` is currently minimized.
+    pub fn is_minimized(&self, key: &K) -> bool {
+        self.minimized_order.contains(key)
+    }
+
+    /// Front-most (top) open pane.
+    pub fn topmost(&self) -> Option<&K> {
+        self.z_order.last()
+    }
+
+    /// Front-most open pane that is not pinned.
+    pub fn topmost_unpinned(&self) -> Option<&K> {
+        self.z_order
+            .iter()
+            .rev()
+            .find(|key| !self.pinned.contains(*key))
+    }
+
+    /// Open panes ordered bottom-to-top.
+    pub fn z_order(&self) -> &[K] {
+        &self.z_order
+    }
+
+    /// Minimized panes in minimize order.
+    pub fn minimized_order(&self) -> &[K] {
+        &self.minimized_order
+    }
+
+    /// Computes a concrete `z_index` for `key` if open: `base + index * stride`.
+    pub fn z_index_for(&self, key: &K, base: i32, stride: i32) -> Option<i32> {
+        self.z_order
+            .iter()
+            .position(|existing| existing == key)
+            .map(|idx| base.saturating_add((idx as i32).saturating_mul(stride)))
+    }
+
+    fn enforce_limit_preserving(&mut self, keep: Option<&K>) -> Vec<K> {
+        let mut evicted = Vec::new();
+        let Some(limit) = self.max_open else {
+            return evicted;
+        };
+        while self.z_order.len() > limit {
+            let victim = self
+                .z_order
+                .iter()
+                .position(|k| keep != Some(k) && !self.pinned.contains(k));
+            let Some(idx) = victim else {
+                break;
+            };
+            evicted.push(self.z_order.remove(idx));
+        }
+        evicted
+    }
+}
+
+/// Generic remembered geometry state for one floating pane (dragged position,
+/// resized size, and saved pre-edit width when temporarily widened for inline
+/// editing).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct FloatingPaneGeometryMemory {
+    pub rect: Option<FloatingPaneRect>,
+    pub remembered_size: Option<(f32, f32)>,
+    pub user_positioned: bool,
+    pub pre_edit_width: Option<f32>,
+}
+
+impl FloatingPaneGeometryMemory {
+    /// Records an interactive drag result (marks `user_positioned = true`).
+    pub fn record_drag(&mut self, rect: FloatingPaneRect) {
+        self.rect = Some(rect);
+        self.remembered_size = Some((rect.width, rect.height));
+        self.user_positioned = true;
+    }
+
+    /// Records an interactive resize result without changing `user_positioned`.
+    pub fn record_resize(&mut self, rect: FloatingPaneRect) {
+        self.rect = Some(rect);
+        self.remembered_size = Some((rect.width, rect.height));
+    }
+
+    /// Temporarily widens `current` to at least `edit_width`, saving its
+    /// pre-edit width on first entry so [`Self::exit_edit_width`] can restore it.
+    pub fn enter_edit_width(
+        &mut self,
+        current: FloatingPaneRect,
+        edit_width: f32,
+        bounds: LayoutBox,
+        min_size: (f32, f32),
+        max_size: Option<(f32, f32)>,
+        insets: EnvelopeInsets,
+    ) -> FloatingPaneRect {
+        if self.pre_edit_width.is_none() {
+            self.pre_edit_width = Some(current.width);
+        }
+        let target = current.width.max(edit_width);
+        let next =
+            resize_anchored_to_nearest_edge(current, target, bounds, min_size, max_size, insets);
+        self.rect = Some(next);
+        next
+    }
+
+    /// Restores the saved pre-edit width if active, keeping the nearest edge anchored.
+    pub fn exit_edit_width(
+        &mut self,
+        current: FloatingPaneRect,
+        bounds: LayoutBox,
+        min_size: (f32, f32),
+        max_size: Option<(f32, f32)>,
+        insets: EnvelopeInsets,
+    ) -> Option<FloatingPaneRect> {
+        let prev_width = self.pre_edit_width.take()?;
+        let next = resize_anchored_to_nearest_edge(
+            current, prev_width, bounds, min_size, max_size, insets,
+        );
+        self.rect = Some(next);
+        Some(next)
+    }
 }
 
 fn push_snap_guide(guides: &mut Vec<SnapGuide>, guide: SnapGuide) {
@@ -3917,5 +4200,60 @@ mod tests {
         assert!(pane.follow.get_untracked());
         settle(&mut cx, document);
         assert_eq!(pane.rect.get_untracked().height, 230.0);
+    }
+
+    #[test]
+    fn floating_pane_stack_manages_z_order_pins_eviction_and_minimize() {
+        let mut stack = FloatingPaneStack::with_max_open(Some(2));
+        assert!(stack.open("a").is_empty());
+        assert!(stack.open("b").is_empty());
+        assert_eq!(stack.z_order(), &["a", "b"]);
+        assert_eq!(stack.z_index_for(&"a", 100, 10), Some(100));
+        assert_eq!(stack.z_index_for(&"b", 100, 10), Some(110));
+
+        // Pin `"a"`, bring `"a"` or open `"c"` -> `"b"` is evicted instead of `"a"`.
+        stack.set_pinned("a", true);
+        let evicted = stack.open("c");
+        assert_eq!(evicted, vec!["b"]);
+        assert_eq!(stack.z_order(), &["a", "c"]);
+        assert_eq!(stack.topmost(), Some(&"c"));
+        assert_eq!(stack.topmost_unpinned(), Some(&"c"));
+
+        // Minimize `"c"` and restore it.
+        assert!(stack.minimize("c"));
+        assert_eq!(stack.minimized_order(), &["c"]);
+        assert!(!stack.is_open(&"c"));
+        assert!(stack.is_minimized(&"c"));
+        assert_eq!(stack.topmost_unpinned(), None);
+
+        assert_eq!(stack.restore_minimized(&"c"), Some(vec![]));
+        assert_eq!(stack.z_order(), &["a", "c"]);
+        assert!(!stack.is_minimized(&"c"));
+    }
+
+    #[test]
+    fn geometry_memory_expands_and_restores_anchored_edit_width() {
+        let bounds = LayoutBox {
+            x: 0.0,
+            y: 0.0,
+            width: 1000.0,
+            height: 700.0,
+        };
+        let insets = EnvelopeInsets::default();
+        let initial = FloatingPaneRect::new(660.0, 80.0, 300.0, 420.0);
+        let mut mem = FloatingPaneGeometryMemory::default();
+        mem.record_drag(initial);
+        assert!(mem.user_positioned);
+
+        // Right-side pane anchors its right edge (`960.0`) when widening to `440.0`.
+        let widened = mem.enter_edit_width(initial, 440.0, bounds, (240.0, 160.0), None, insets);
+        assert_eq!(widened.width, 440.0);
+        assert_eq!(widened.x + widened.width, 960.0);
+
+        let restored = mem
+            .exit_edit_width(widened, bounds, (240.0, 160.0), None, insets)
+            .unwrap();
+        assert_eq!(restored.width, 300.0);
+        assert_eq!(restored.x, 660.0);
     }
 }

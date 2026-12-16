@@ -501,6 +501,7 @@ impl ComponentView for Dropdown {
             checkable: matches!(self.selection, DropdownSelection::Multiple(_)),
             fit_options: self.fit_options,
             overlay_mount: self.overlay_mount,
+            trigger_content: None,
         };
         if world.widget_visual_as::<SelectVisual>(id) != Some(&visual) {
             mutations.set_widget_visual(id, Some(visual));

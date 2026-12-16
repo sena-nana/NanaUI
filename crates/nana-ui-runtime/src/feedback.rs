@@ -643,6 +643,143 @@ impl WidgetVisual for StatusBadgeVisual {
     }
 }
 
+/// Standalone semantic status indicator dot without a text pill.
+///
+/// Defaults to [`SpacingStep::Sm`](nana_ui_core::SpacingStep::Sm) diameter and
+/// uses the theme's status tone foreground role with [`RadiusTier::Full`](nana_ui_core::RadiusTier::Full).
+#[derive(Debug, Clone, PartialEq)]
+pub struct StatusDot {
+    pub tone: nana_ui_core::StatusTone,
+    pub size: Option<f32>,
+    pub label: Option<Arc<str>>,
+    pub style: NodeStyle,
+}
+
+impl StatusDot {
+    pub fn new(tone: nana_ui_core::StatusTone) -> Self {
+        Self {
+            tone,
+            size: None,
+            label: None,
+            style: NodeStyle::default(),
+        }
+    }
+
+    pub fn tone(mut self, tone: nana_ui_core::StatusTone) -> Self {
+        self.tone = tone;
+        self
+    }
+
+    pub fn size(mut self, diameter: Option<f32>) -> Self {
+        self.size = diameter;
+        self
+    }
+
+    pub fn label(mut self, label: Option<Arc<str>>) -> Self {
+        self.label = label;
+        self
+    }
+
+    pub fn style(mut self, style: NodeStyle) -> Self {
+        self.style = style;
+        self
+    }
+
+    fn effective_style(&self) -> NodeStyle {
+        let mut style = self.style.clone();
+        style.set_background(Some(status_foreground(self.tone)));
+        style.set_border(None);
+        let layout = Arc::make_mut(&mut style.layout);
+        if let Some(diameter) = self.size {
+            let clamped = diameter.max(f32::default());
+            layout.width = Some(LengthSpec::Px(clamped));
+            layout.height = Some(LengthSpec::Px(clamped));
+            layout.theme.width = None;
+            layout.theme.height = None;
+        } else {
+            layout.width = Some(LengthSpec::Px(nana_ui_core::space::SM));
+            layout.height = Some(LengthSpec::Px(nana_ui_core::space::SM));
+            let step = crate::theme_intent::space(nana_ui_core::SpacingStep::Sm);
+            layout.theme.width = Some(step.clone());
+            layout.theme.height = Some(step);
+        }
+        layout.flex_shrink = Some(f32::default());
+        layout.border_width = Some(f32::default());
+        layout.border_radius = Some(nana_ui_core::FULL_RADIUS);
+        layout.theme.border_radius =
+            Some(nana_ui_core::ThemeToken::Radius(nana_ui_core::RadiusTier::Full).into());
+        style
+    }
+}
+
+impl ComponentView for StatusDot {
+    const TYPE_ID: Option<&'static str> = Some(crate::component_descriptors::STATUS_DOT.type_id);
+
+    fn share_layouts(
+        &mut self,
+        share: &mut dyn FnMut(&mut std::sync::Arc<nana_ui_core::LayoutStyle>),
+    ) {
+        share(&mut self.style.layout);
+    }
+
+    fn node_kind(&self) -> NodeKind {
+        NodeKind::Element {
+            tag: "status-dot".into(),
+        }
+    }
+
+    fn project(&self, id: StableNodeId, world: &UiWorld, mutations: &mut MutationQueue) {
+        project_widget_visual(
+            id,
+            world,
+            mutations,
+            "",
+            self.effective_style(),
+            StatusDotVisual {
+                tone: self.tone,
+                size: self.size,
+            },
+            false,
+            AccessibilityState {
+                role: AccessibilityRole::Text,
+                label: self.label.clone(),
+                ..AccessibilityState::default()
+            },
+        );
+    }
+}
+
+/// Visual state for [`StatusDot`] nodes.
+#[derive(Debug, Clone, PartialEq)]
+pub struct StatusDotVisual {
+    pub tone: nana_ui_core::StatusTone,
+    pub size: Option<f32>,
+}
+
+impl WidgetVisual for StatusDotVisual {
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+
+    fn dyn_eq(&self, other: &dyn Any) -> bool {
+        other.downcast_ref::<Self>().is_some_and(|rhs| self == rhs)
+    }
+
+    fn theme_dependency_mask(&self) -> nana_ui_core::ThemeDependencyMask {
+        nana_ui_core::ThemeDependencyMask::PALETTE
+            .union(nana_ui_core::ThemeDependencyMask::RECIPE_STATUS)
+            .union(nana_ui_core::ThemeDependencyMask::METRICS)
+    }
+
+    fn visual_parts_read_theme(&self) -> bool {
+        true
+    }
+
+    fn paint(&self, _ctx: &WidgetPaintCtx<'_>) -> WidgetPaintOutput {
+        WidgetPaintOutput::new()
+    }
+}
+
 /// Inline validation feedback whose semantic intent is available to every backend.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ValidationMessage {
@@ -2840,6 +2977,49 @@ mod tests {
             (label.font_size - expected).abs() < 0.01,
             "{} != {expected}",
             label.font_size
+        );
+    }
+
+    #[test]
+    fn status_dot_projects_tone_circular_radius_and_optional_size() {
+        let mut context = AppContext::new();
+        let dot = context
+            .create_component(
+                document(),
+                StatusDot::new(nana_ui_core::StatusTone::Success).label(Some("在线".into())),
+            )
+            .unwrap();
+        let id = dot.stable_id();
+
+        let style = context.world().node_style(id).unwrap();
+        assert_eq!(style.background_role(), Some(SemanticColorRole::Success));
+        assert_eq!(
+            style.layout.width,
+            Some(LengthSpec::Px(nana_ui_core::space::SM))
+        );
+        assert_eq!(
+            style.layout.height,
+            Some(LengthSpec::Px(nana_ui_core::space::SM))
+        );
+        assert_eq!(style.layout.border_radius, Some(nana_ui_core::FULL_RADIUS));
+        assert_eq!(
+            context.world().accessibility(id).unwrap().label.as_deref(),
+            Some("在线")
+        );
+
+        let sized = context
+            .create_component(
+                document(),
+                StatusDot::new(nana_ui_core::StatusTone::Warning).size(Some(10.0)),
+            )
+            .unwrap()
+            .stable_id();
+        let sized_style = context.world().node_style(sized).unwrap();
+        assert_eq!(sized_style.layout.width, Some(LengthSpec::Px(10.0)));
+        assert_eq!(sized_style.layout.height, Some(LengthSpec::Px(10.0)));
+        assert_eq!(
+            sized_style.background_role(),
+            Some(SemanticColorRole::Warning)
         );
     }
 

@@ -519,11 +519,18 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
         } else {
             0.0
         };
+        let insets = host.settings.resize_contour_insets;
         let config = nana_ui_runtime::WindowInteractionRegionConfig {
             logical_size: (logical_size.0 / zoom, logical_size.1 / zoom),
             scale_factor,
             background,
             resize_border_thickness,
+            resize_contour_insets: [
+                insets[0] / zoom,
+                insets[1] / zoom,
+                insets[2] / zoom,
+                insets[3] / zoom,
+            ],
         };
         let rebuilt = self
             .program

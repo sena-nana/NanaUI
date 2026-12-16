@@ -26,13 +26,86 @@ pub enum CapsuleOrientation {
     Vertical,
 }
 
+/// Color value accepted by [`CapsuleItem`] for per-item selected pill styling.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum CapsuleColor {
+    Role(SemanticColorRole),
+    Paint(nana_ui_core::PaintColor),
+}
+
+impl CapsuleColor {
+    const fn into_paint_color(self) -> nana_ui_core::PaintColor {
+        match self {
+            Self::Role(role) => nana_ui_core::PaintColor::theme_role(role),
+            Self::Paint(paint) => paint,
+        }
+    }
+}
+
+impl From<SemanticColorRole> for CapsuleColor {
+    fn from(role: SemanticColorRole) -> Self {
+        Self::Role(role)
+    }
+}
+
+impl From<nana_ui_core::PaintColor> for CapsuleColor {
+    fn from(paint: nana_ui_core::PaintColor) -> Self {
+        Self::Paint(paint)
+    }
+}
+
+impl From<nana_ui_core::SemanticColor> for CapsuleColor {
+    fn from(color: nana_ui_core::SemanticColor) -> Self {
+        Self::Paint(nana_ui_core::PaintColor::srgb(color.as_rgba_array()))
+    }
+}
+
+impl From<[f32; 4]> for CapsuleColor {
+    fn from(rgba: [f32; 4]) -> Self {
+        Self::Paint(nana_ui_core::PaintColor::srgb(rgba))
+    }
+}
+
+const fn contrasting_capsule_foreground(background: SemanticColorRole) -> SemanticColorRole {
+    match background {
+        SemanticColorRole::AccentSoft
+        | SemanticColorRole::AccentSoftHover
+        | SemanticColorRole::AccentSoftPressed => SemanticColorRole::Accent,
+        SemanticColorRole::WarningSoft
+        | SemanticColorRole::WarningSoftHover
+        | SemanticColorRole::WarningSoftPressed => SemanticColorRole::Warning,
+        SemanticColorRole::DangerSoftHover | SemanticColorRole::DangerSoftPressed => {
+            SemanticColorRole::Danger
+        }
+        SemanticColorRole::Highlight
+        | SemanticColorRole::HighlightHover
+        | SemanticColorRole::HighlightPressed => SemanticColorRole::HighlightText,
+        SemanticColorRole::FocusSurface => SemanticColorRole::FocusText,
+        SemanticColorRole::Background
+        | SemanticColorRole::Surface
+        | SemanticColorRole::Subtle
+        | SemanticColorRole::Raised
+        | SemanticColorRole::Header
+        | SemanticColorRole::Hover
+        | SemanticColorRole::Active
+        | SemanticColorRole::Selected
+        | SemanticColorRole::SelectedHover
+        | SemanticColorRole::SelectedPressed => SemanticColorRole::Text,
+        _ => SemanticColorRole::AccentText,
+    }
+}
+
 /// One item in a [`CapsuleBar`] / [`ExpandingTabBar`].
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct CapsuleItem<K> {
     pub key: K,
     pub icon: Icon,
     pub label: Arc<str>,
     pub disabled: bool,
+    pub accent_color: Option<SemanticColorRole>,
+    pub selected_background: Option<nana_ui_core::PaintColor>,
+    pub selected_foreground: Option<nana_ui_core::PaintColor>,
+    pub tooltip: Option<Arc<str>>,
 }
 
 impl<K> CapsuleItem<K> {
@@ -42,11 +115,47 @@ impl<K> CapsuleItem<K> {
             icon,
             label: label.into(),
             disabled: false,
+            accent_color: None,
+            selected_background: None,
+            selected_foreground: None,
+            tooltip: None,
         }
     }
 
     pub fn disabled(mut self, disabled: bool) -> Self {
         self.disabled = disabled;
+        self
+    }
+
+    /// Optional per-item accent role applied as the selected pill background
+    /// along with a contrasting foreground role.
+    pub fn accent_color(mut self, accent: SemanticColorRole) -> Self {
+        self.accent_color = Some(accent);
+        self.selected_background = Some(nana_ui_core::PaintColor::theme_role(accent));
+        self
+    }
+
+    /// Explicit selected pill background (accepts [`SemanticColorRole`],
+    /// [`nana_ui_core::SemanticColor`], [`nana_ui_core::PaintColor`], or `[f32; 4]`).
+    pub fn selected_background(mut self, background: impl Into<CapsuleColor>) -> Self {
+        let color = background.into();
+        if let CapsuleColor::Role(role) = color {
+            self.accent_color = Some(role);
+        }
+        self.selected_background = Some(color.into_paint_color());
+        self
+    }
+
+    /// Explicit selected pill foreground overriding the automatic contrasting role.
+    pub fn selected_foreground(mut self, foreground: impl Into<CapsuleColor>) -> Self {
+        self.selected_foreground = Some(foreground.into().into_paint_color());
+        self
+    }
+
+    /// Optional hover/focus tooltip text for this capsule item.
+    pub fn tooltip(mut self, tooltip: impl Into<Arc<str>>) -> Self {
+        let tip = tooltip.into();
+        self.tooltip = (!tip.is_empty()).then_some(tip);
         self
     }
 }
@@ -68,11 +177,12 @@ pub fn next_capsule_selection<K: PartialEq + Clone>(
 struct CapsuleTabList {
     label: Arc<str>,
     orientation: CapsuleOrientation,
+    shrink_ellipsize: bool,
     style: NodeStyle,
 }
 
 impl CapsuleTabList {
-    fn new(label: Arc<str>, orientation: CapsuleOrientation) -> Self {
+    fn new(label: Arc<str>, orientation: CapsuleOrientation, shrink_ellipsize: bool) -> Self {
         let mut style = NodeStyle::default();
         style.set_background(Some(SemanticColorRole::Surface));
         style.set_border(Some(SemanticColorRole::BorderSoft));
@@ -82,6 +192,11 @@ impl CapsuleTabList {
             CapsuleOrientation::Vertical => FlexDirection::Column,
         });
         layout.align_items = AlignSpec::Center;
+        if shrink_ellipsize {
+            layout.min_width = Some(LengthSpec::Px(f32::default()));
+            layout.flex_shrink = Some(f32::from(1u8));
+            layout.overflow_x = nana_ui_core::OverflowSpec::Hidden;
+        }
         layout.theme.gap = Some(crate::theme_intent::space(SpacingStep::Xxs));
         layout.theme.padding_left = Some(crate::theme_intent::space(SpacingStep::Xxs));
         layout.theme.padding_right = Some(crate::theme_intent::space(SpacingStep::Xxs));
@@ -95,6 +210,7 @@ impl CapsuleTabList {
         Self {
             label,
             orientation,
+            shrink_ellipsize,
             style,
         }
     }
@@ -146,11 +262,27 @@ struct CapsuleTabButton {
     selected: bool,
     disabled: bool,
     size: ControlSize,
+    accent_color: Option<SemanticColorRole>,
+    selected_background: Option<nana_ui_core::PaintColor>,
+    selected_foreground: Option<nana_ui_core::PaintColor>,
+    tooltip: Option<Arc<str>>,
+    shrink_ellipsize: bool,
     style: NodeStyle,
 }
 
 impl CapsuleTabButton {
-    fn new(label: Arc<str>, selected: bool, disabled: bool, size: ControlSize) -> Self {
+    #[expect(clippy::too_many_arguments)]
+    fn new(
+        label: Arc<str>,
+        selected: bool,
+        disabled: bool,
+        size: ControlSize,
+        accent_color: Option<SemanticColorRole>,
+        selected_background: Option<nana_ui_core::PaintColor>,
+        selected_foreground: Option<nana_ui_core::PaintColor>,
+        tooltip: Option<Arc<str>>,
+        shrink_ellipsize: bool,
+    ) -> Self {
         let mut style = NodeStyle::default();
         style.interaction.hovered.background = Some(SemanticColorRole::Hover);
         style.interaction.pressed.background = Some(SemanticColorRole::Active);
@@ -159,6 +291,11 @@ impl CapsuleTabButton {
         layout.direction = Some(FlexDirection::Row);
         layout.align_items = AlignSpec::Center;
         layout.justify_content = JustifySpec::Center;
+        if shrink_ellipsize {
+            layout.min_width = Some(LengthSpec::Px(f32::default()));
+            layout.flex_shrink = Some(f32::from(1u8));
+            layout.overflow_x = nana_ui_core::OverflowSpec::Hidden;
+        }
         layout.theme.gap = Some(crate::theme_intent::space(SpacingStep::Xs));
         layout.theme.padding_left = Some(crate::theme_intent::space(SpacingStep::Sm));
         layout.theme.padding_right = Some(crate::theme_intent::space(SpacingStep::Sm));
@@ -169,6 +306,11 @@ impl CapsuleTabButton {
             selected,
             disabled,
             size,
+            accent_color,
+            selected_background,
+            selected_foreground,
+            tooltip,
+            shrink_ellipsize,
             style,
         }
     }
@@ -178,6 +320,16 @@ impl ComponentView for CapsuleTabButton {
     const TYPE_ID: Option<&'static str> = None;
 
     const BEHAVIOR: crate::TypeBehavior<Self> = crate::TypeBehavior {
+        tooltip: Some(|button| {
+            (!button.disabled)
+                .then(|| button.tooltip.clone())
+                .flatten()
+                .filter(|tip| !tip.is_empty())
+                .map(|label| crate::IconButtonTooltip {
+                    label,
+                    config: nana_ui_core::TooltipConfig::default(),
+                })
+        }),
         activation: Some(|cx, entity| {
             let disabled = cx.read(entity, |b| b.disabled)?;
             if disabled {
@@ -205,14 +357,43 @@ impl ComponentView for CapsuleTabButton {
     }
 
     fn project(&self, id: StableNodeId, world: &UiWorld, mutations: &mut MutationQueue) {
+        if self.tooltip.is_some() && world.overlay_host(id).is_none() {
+            mutations.set_overlay_host(id, crate::OverlayHostState::default());
+        }
         let mut effective = self.style.clone();
         let h = self.size.height_in(world.node_theme(id).metrics());
         let layout = Arc::make_mut(&mut effective.layout);
         layout.min_height = Some(LengthSpec::Px(h));
-        layout.min_width = Some(LengthSpec::Px(h));
+        if !self.shrink_ellipsize {
+            layout.min_width = Some(LengthSpec::Px(h));
+        }
         if self.selected {
-            effective.set_background(Some(SemanticColorRole::AccentSoft));
-            effective.set_foreground(Some(SemanticColorRole::Accent));
+            let bg = self
+                .selected_background
+                .or_else(|| self.accent_color.map(nana_ui_core::PaintColor::theme_role))
+                .unwrap_or_else(|| {
+                    nana_ui_core::PaintColor::theme_role(SemanticColorRole::AccentSoft)
+                });
+            let fg_role = self.accent_color.map_or_else(
+                || {
+                    if self.selected_background.is_some() {
+                        SemanticColorRole::AccentText
+                    } else {
+                        SemanticColorRole::Accent
+                    }
+                },
+                contrasting_capsule_foreground,
+            );
+            let fg = self
+                .selected_foreground
+                .unwrap_or_else(|| nana_ui_core::PaintColor::theme_role(fg_role));
+            let paint = &mut Arc::make_mut(&mut effective.layout).paint_colors;
+            paint.background = Some(bg);
+            paint.color = Some(fg);
+            if self.selected_background.is_some() || self.accent_color.is_some() {
+                effective.interaction.hovered.background = None;
+                effective.interaction.pressed.background = None;
+            }
         } else {
             effective.set_background(None);
             effective.set_foreground(Some(SemanticColorRole::Muted));
@@ -256,6 +437,7 @@ pub struct CapsuleBar<K: 'static> {
     orientation: CapsuleOrientation,
     toggleable: bool,
     expand_active_label: bool,
+    shrink_ellipsize: bool,
     size: ControlSize,
     label: Arc<str>,
     on_select: Option<Arc<Mutex<Box<dyn FnMut(Option<K>) + Send + 'static>>>>,
@@ -275,6 +457,7 @@ pub fn capsule_bar<K: Clone + PartialEq + Send + 'static>(
         orientation: CapsuleOrientation::Horizontal,
         toggleable: false,
         expand_active_label: true,
+        shrink_ellipsize: false,
         size: ControlSize::Small,
         label: Arc::from("Mode"),
         on_select: None,
@@ -308,6 +491,13 @@ impl<K: 'static> CapsuleBar<K> {
         self
     }
 
+    /// Allow labels inside the capsule bar to shrink and ellipsize when
+    /// constrained horizontally instead of forcing minimum content width.
+    pub fn shrink_ellipsize(mut self, shrink: bool) -> Self {
+        self.shrink_ellipsize = shrink;
+        self
+    }
+
     pub fn size(mut self, size: ControlSize) -> Self {
         self.size = size;
         self
@@ -330,6 +520,7 @@ impl<K: Clone + PartialEq + Send + 'static> IntoView for CapsuleBar<K> {
         let active = Arc::new(Mutex::new(self.active));
         let toggleable = self.toggleable;
         let expand_active_label = self.expand_active_label;
+        let shrink_ellipsize = self.shrink_ellipsize;
         let on_select = self.on_select;
         let size = self.size;
         let initial_active = super::untrack(|| active.lock().unwrap().get());
@@ -370,8 +561,14 @@ impl<K: Clone + PartialEq + Send + 'static> IntoView for CapsuleBar<K> {
                             .role(TypeRole::Meta)
                             .weight(TextWeight::Medium)
                             .decorative();
-                        Arc::make_mut(&mut text_view.style.layout).white_space =
-                            nana_ui_core::WhiteSpaceSpec::Nowrap;
+                        let text_layout = Arc::make_mut(&mut text_view.style.layout);
+                        text_layout.white_space = nana_ui_core::WhiteSpaceSpec::Nowrap;
+                        if shrink_ellipsize {
+                            text_layout.text_overflow_ellipsis = true;
+                            text_layout.min_width = Some(LengthSpec::Px(f32::default()));
+                            text_layout.flex_shrink = Some(f32::from(1u8));
+                            text_layout.overflow_x = nana_ui_core::OverflowSpec::Hidden;
+                        }
                         widget(text_view)
                     },
                 );
@@ -381,6 +578,11 @@ impl<K: Clone + PartialEq + Send + 'static> IntoView for CapsuleBar<K> {
                     initial_selected,
                     item.disabled,
                     size,
+                    item.accent_color,
+                    item.selected_background,
+                    item.selected_foreground,
+                    item.tooltip,
+                    shrink_ellipsize,
                 ))
                 .prop::<bool, CapsuleSelected>(move || {
                     active_sel.lock().unwrap().get().as_ref() == Some(&key_sel)
@@ -400,10 +602,14 @@ impl<K: Clone + PartialEq + Send + 'static> IntoView for CapsuleBar<K> {
             })
             .collect();
 
-        widget(CapsuleTabList::new(self.label, self.orientation))
-            .roving_focus(roving)
-            .children(tabs)
-            .build(vb);
+        widget(CapsuleTabList::new(
+            self.label,
+            self.orientation,
+            shrink_ellipsize,
+        ))
+        .roving_focus(roving)
+        .children(tabs)
+        .build(vb);
     }
 }
 
@@ -749,5 +955,70 @@ mod tests {
 
         drawer_open.set(true);
         cx.flush_reactive().unwrap();
+    }
+
+    #[test]
+    fn capsule_bar_applies_per_item_accent_tooltip_and_shrink_ellipsize() {
+        let document = DocumentId::new(1).unwrap();
+        let mut cx = AppContext::new();
+        let active = signal(Some("live"));
+        let custom_bg = nana_ui_core::SemanticColor::rgb8(32, 96, 180);
+        let view = cx
+            .mount_view_root(document, move || {
+                capsule_bar(
+                    [
+                        CapsuleItem::new("live", Icon::Search, "Live Stage Very Long Name")
+                            .accent_color(SemanticColorRole::Danger)
+                            .tooltip("Broadcast Stage"),
+                        CapsuleItem::new("edit", Icon::Add, "Edit")
+                            .selected_background(custom_bg)
+                            .selected_foreground(SemanticColorRole::AccentText),
+                    ],
+                    active,
+                )
+                .shrink_ellipsize(true)
+                .into_any()
+            })
+            .unwrap();
+        cx.flush_reactive().unwrap();
+        let bar = view.roots()[0];
+        let tabs = cx.world().node(bar).unwrap().children.clone();
+        assert_eq!(
+            cx.world().node_style(tabs[0]).unwrap().background_role(),
+            Some(SemanticColorRole::Danger)
+        );
+        assert_eq!(
+            cx.world().node_style(tabs[0]).unwrap().foreground_role(),
+            Some(SemanticColorRole::AccentText)
+        );
+        assert!(cx.world().overlay_host(tabs[0]).is_some());
+        let text_node = cx.world().node(tabs[0]).unwrap().children[1];
+        assert!(
+            cx.world()
+                .node_style(text_node)
+                .unwrap()
+                .layout
+                .text_overflow_ellipsis
+        );
+
+        active.set(Some("edit"));
+        cx.flush_reactive().unwrap();
+        assert_eq!(
+            cx.world().node_style(tabs[0]).unwrap().background_role(),
+            None
+        );
+        assert_eq!(
+            cx.world()
+                .node_style(tabs[1])
+                .unwrap()
+                .layout
+                .paint_colors
+                .background,
+            Some(nana_ui_core::PaintColor::srgb(custom_bg.as_rgba_array()))
+        );
+        assert_eq!(
+            cx.world().node_style(tabs[1]).unwrap().foreground_role(),
+            Some(SemanticColorRole::AccentText)
+        );
     }
 }

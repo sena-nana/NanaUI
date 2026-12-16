@@ -1105,7 +1105,7 @@ mod tests {
                 "backdrop composite",
                 Program::joined(
                     "backdrop composite",
-                    &[COLOR, QUAD_PAINT_DATA, BACKDROP_COMPOSITE],
+                    &[COLOR, QUAD_PAINT_DATA, MOTION, BACKDROP_COMPOSITE],
                 ),
             ),
         ]

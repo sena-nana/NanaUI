@@ -1234,6 +1234,7 @@ impl<P: RuntimeProgram> HeadlessRuntime<P> {
                                 scale_factor: geometry.scale_factor,
                                 background: nana_ui_runtime::InputRegionBackground::OpaqueClient,
                                 resize_border_thickness: 0.0,
+                                resize_contour_insets: [0.0; 4],
                             };
                             document.context().update_input_region(
                                 &mut builder,

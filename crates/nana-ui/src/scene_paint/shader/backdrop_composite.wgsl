@@ -35,6 +35,8 @@ struct CompositeUniforms {
     blur_scale: f32,
     // The surface's paint opacity: the blurred backdrop is part of its paint.
     opacity: f32,
+    clip_motion_id: u32,
+    clip_scale: f32,
 }
 
 @group(0) @binding(2)
@@ -95,12 +97,24 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
     // Local px per device pixel, for the rounded edge's ramp.
     let local_dx = dpdx(input.local);
     let local_dy = dpdy(input.local);
-    let clip_cover = fragment_clip_coverage(
+    var clip_rect = composite.clip_rect;
+    var clip_radii = vec4<f32>(composite.clip_corner_radius);
+    if (composite.clip_motion_id != 0u) {
+        let clip_eval = motion_sample_clip(composite.clip_motion_id);
+        if (clip_eval.applies != 0u) {
+            clip_rect = vec4<f32>(
+                composite.clip_rect.xy + clip_eval.rect.xy * composite.clip_scale,
+                max(clip_eval.rect.zw * composite.clip_scale, vec2<f32>(0.0)),
+            );
+            clip_radii = clip_eval.radii * composite.clip_scale;
+        }
+    }
+    let clip_cover = fragment_clip_coverage_radii(
         input.world,
-        composite.clip_rect,
+        clip_rect,
         composite.clip_inv_abcd,
         composite.clip_inv_ef,
-        composite.clip_corner_radius,
+        clip_radii,
         composite.clip_polygon_count,
         composite.clip_poly0,
         composite.clip_poly1,

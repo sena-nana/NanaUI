@@ -118,6 +118,10 @@ pub struct Popover {
     /// Temporarily suppress hover-intent opening (for example during an active
     /// drag or fast pointer flick) without disabling click activation.
     pub hover_suppressed: bool,
+    /// Maximum pointer speed (in logical px/s) permitted to arm hover-intent
+    /// opening. Faster flicks across the trigger defer opening until the
+    /// pointer settles below this threshold (`None` disables velocity gating).
+    pub hover_flick_velocity: Option<f32>,
     /// Whether activating the trigger toggles `open` (default `true`). When
     /// `false`, activating emits [`crate::Activate`] on the trigger and closes any
     /// currently open hover-intent surface instead of toggling it open on click.
@@ -160,6 +164,7 @@ impl Popover {
                 crate::hover_card::DEFAULT_CLOSE_DELAY_MS,
             ),
             hover_suppressed: false,
+            hover_flick_velocity: None,
             toggle_on_activate: true,
             bare_surface: false,
             viewport_inset: 0.0,
@@ -341,6 +346,14 @@ impl Popover {
     /// Suppress hover-intent opening while keeping click-to-toggle available.
     pub fn hover_suppressed(mut self, suppressed: bool) -> Self {
         self.hover_suppressed = suppressed;
+        self
+    }
+
+    /// Suppress hover-intent opening while pointer speed exceeds
+    /// `max_px_per_sec` logical pixels/second.
+    pub fn hover_flick_velocity(mut self, max_px_per_sec: Option<f32>) -> Self {
+        self.hover_flick_velocity =
+            max_px_per_sec.filter(|v| v.is_finite() && *v >= f32::default());
         self
     }
 
@@ -4277,5 +4290,58 @@ mod tests {
         assert!(label_b.bounds.x >= trig_b.x);
         assert!(label_b.bounds.x + label_b.bounds.width < trail_b.x);
         assert!(trail_b.x + trail_b.width <= trig_b.x + trig_b.width + 0.5);
+    }
+
+    #[test]
+    fn hover_popover_flick_velocity_suppresses_fast_flick_and_opens_after_settling() {
+        let mut cx = AppContext::new();
+        let popover = cx
+            .create_component(
+                document(),
+                Popover::new()
+                    .trigger("Info")
+                    .hover_open_delay(Some(std::time::Duration::from_millis(100)))
+                    .hover_flick_velocity(Some(500.0)),
+            )
+            .unwrap();
+        let id = popover.stable_id();
+
+        // Fast move: (0, 0) at 0ms -> (200, 0) at 50ms = 4000 px/s (> 500 px/s).
+        cx.set_pointer_hover_at(document(), 1, None, std::time::Duration::ZERO)
+            .unwrap();
+        cx.set_pointer_location(document(), 1, Some((0.0, 0.0)));
+        cx.set_pointer_hover_at(document(), 1, None, std::time::Duration::from_millis(50))
+            .unwrap();
+        cx.set_pointer_location(document(), 1, Some((200.0, 0.0)));
+        cx.set_pointer_hover_at(
+            document(),
+            1,
+            Some(id),
+            std::time::Duration::from_millis(50),
+        )
+        .unwrap();
+
+        cx.advance_animations(std::time::Duration::from_millis(200));
+        assert!(!cx.read(popover, |p| p.open).unwrap());
+
+        // Slow settle on trigger: (200, 0) -> (202, 0) over 200ms = 10 px/s (<= 500 px/s).
+        cx.set_pointer_hover_at(
+            document(),
+            1,
+            Some(id),
+            std::time::Duration::from_millis(250),
+        )
+        .unwrap();
+        cx.set_pointer_location(document(), 1, Some((202.0, 0.0)));
+        cx.set_pointer_hover_at(
+            document(),
+            1,
+            Some(id),
+            std::time::Duration::from_millis(250),
+        )
+        .unwrap();
+
+        cx.advance_animations(std::time::Duration::from_millis(360));
+        assert!(cx.read(popover, |p| p.open).unwrap());
     }
 }

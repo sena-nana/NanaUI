@@ -1,11 +1,21 @@
 //! Platform input / IME / clipboard abstraction plus Android MVP flags.
 
 pub mod android_assets;
+mod background_input;
+mod background_worker;
+pub use background_input::{
+    BackgroundInputCode, BackgroundInputEvent, BackgroundInputEventSink, BackgroundInputMonitor,
+    BackgroundInputMonitorSupport, BackgroundMouseButton, BackgroundWheelDirection,
+    HeldInputTracker, UnsupportedBackgroundInputMonitor, WindowFocusTracker,
+};
+pub use background_worker::{
+    BoundedBackgroundWorker, SingleflightGate, TtlBackgroundCache, shared_background_worker,
+};
 mod clipboard;
 mod fetch;
 mod locale;
 mod notification;
-pub mod path;
+pub use nana_path as path;
 mod paths;
 mod persist;
 mod persistence_worker;

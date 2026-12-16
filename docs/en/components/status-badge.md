@@ -24,7 +24,7 @@ status_badge("Saved").tone(StatusTone::Success).compact(false)
 
 :::
 
-The `StatusTone` variants are `Neutral`, `Info`, `Success`, `Warning`, `Danger`. When `tone` is not written, the function uses `StatusTone::Neutral` internally. `compact` defaults to true when the component is constructed; the example above turns it off, so padding and font size take the non-compact tier.
+The `StatusTone` variants are `Neutral`, `Info`, `Success`, `Warning`, `Danger`. When `tone` is not written, the function uses `StatusTone::Neutral` internally. `compact` defaults to true when the component is constructed; the example above turns it off, so padding and font size take the non-compact tier. When you only need a standalone status indicator dot without text or a pill background, use `StatusDot` (`view::status_dot().tone(...)` / `<StatusDot tone={...}/>`).
 
 ## Tone
 

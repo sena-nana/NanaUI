@@ -268,6 +268,11 @@ macro_rules! for_each_core_control {
                 tone: StatusTone = set,
                 compact: bool = set,
             };
+            StatusDot => status_dot() for StatusDot {
+                tone: StatusTone = set,
+                size: Option<f32> = set,
+                label: Option<Arc<str>> = set,
+            };
             EmptyState => empty_state(title: text) for EmptyState {
                 title: Arc<str> = set,
                 message: Option<Arc<str>> = set,

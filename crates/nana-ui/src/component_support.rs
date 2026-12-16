@@ -138,6 +138,7 @@ component_catalog! {
     SKELETON => { id: "skeleton", name: "Skeleton", family: Feedback, feature: None, compiled: true, capabilities: [Render, Animation] },
     LEVEL_METER => { id: "level-meter", name: "LevelMeter", family: Feedback, feature: None, compiled: true, capabilities: [Render, Accessibility] },
     STATUS_BADGE => { id: "status-badge", name: "StatusBadge", family: Feedback, feature: None, compiled: true, capabilities: [Render, Accessibility] },
+    STATUS_DOT => { id: "status-dot", name: "StatusDot", family: Feedback, feature: None, compiled: true, capabilities: [Render, Accessibility] },
     VALIDATION_MESSAGE => { id: "validation-message", name: "ValidationMessage", family: Feedback, feature: None, compiled: true, capabilities: [Render, Accessibility] },
     TOAST => { id: "toast", name: "Toast", family: Feedback, feature: None, compiled: true, capabilities: [Render, Pointer, Keyboard, Focus, Accessibility, Overlay] },
     TOAST_STACK => { id: "toast-stack", name: "ToastStack", family: Feedback, feature: None, compiled: true, capabilities: [Render, Pointer, Accessibility, Animation, Overlay] },
@@ -405,6 +406,8 @@ mod tests {
 
         let _: nana_ui_runtime::StatusBadge =
             crate::runtime::StatusBadge::new("Ready", nana_ui_runtime::StatusTone::Neutral);
+        let _: nana_ui_runtime::StatusDot =
+            crate::runtime::StatusDot::new(nana_ui_runtime::StatusTone::Neutral);
         let _: nana_ui_runtime::ValidationMessage = crate::runtime::ValidationMessage::new(
             "Required",
             nana_ui_runtime::ValidationIntent::Danger,

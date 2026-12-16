@@ -123,6 +123,8 @@ Use `Popover` whenever the panel fits inside the window.
 | `.hover_open_delay` | `Option<Duration>` | Optional hover-intent dwell (`None` by default, click-only); when `Some(delay)`, hovering for `delay` opens the surface with `HoverCard`-style gap bridging while preserving click-toggle, Escape, and outside-click dismissal |
 | `.hover_close_delay` | `Duration` | Grace period after the pointer leaves both trigger and surface before a hover-opened popover closes |
 | `.hover_suppressed` | `bool` | Temporarily suppresses hover-intent opening (e.g. during drags or fast pointer sweeps) without disabling click activation; bindable in views via `.hover_suppressed(..)` |
+| `.hover_flick_velocity` | `Option<f32>` | Optional pointer speed threshold (`px/s`) above which hover-intent opening is suppressed so fast pointer flicks do not accidentally open the surface |
+| `bare_surface` / `bare_trigger` / `toggle_on_activate` | `bool` | Remove resting panel surface chrome, remove resting trigger chrome, or control click-toggle behavior; also exposed on `view::popover()` and `fields::popover::*` |
 
 ## Events
 
@@ -141,6 +143,8 @@ The events are `PopoverToggled` and `PopoverClosed`.
 | --- | --- |
 | `.children` | The items inside the panel |
 | `.trigger(view)` | Corresponds to `Popover::trigger_content`. The trigger's own child node; it shows even while the panel is closed and does not count as a panel item. Put display only inside it; do not place pressable controls there |
+
+You can also construct and bind popovers directly in declarative views via `nana_ui::runtime::view::popover()` and `fields::popover::*`.
 
 ## See also
 

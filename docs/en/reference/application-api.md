@@ -7,7 +7,7 @@ This page is for looking up entry points. If you are writing your first applicat
 | Consumer | crate / package | Entry points |
 | --- | --- | --- |
 | New desktop UI | `nana-ui` (feature `hosted`) | `nana_ui::runtime`, `ApplicationState`, `RuntimeApplication`, `NanaApplication::builder` / `run_runtime` |
-| Window settings / input types | Usually re-exported through `nana-ui`; use `nana-ui-platform` directly when needed (the input contract itself lives in `nana-ui-input`) | `WindowDescriptor`, `WindowHandle`, `CanonicalInputEvent`, `InputPayload`, `InputEndpoint`, `HostServices` |
+| Window settings / input / paths | Standalone geometry/paths live in `nana-path`; window/platform primitives in `nana-ui-platform` (re-exported via `nana_ui::path` / `nana_ui::platform`); input contract in `nana-ui-input` | `nana_path`, `WindowDescriptor`, `WindowHandle`, `CanonicalInputEvent`, `InputPayload`, `InputEndpoint`, `HostServices`, `BoundedBackgroundWorker`, `SingleflightGate`, `TtlBackgroundCache`, `DeadlineCoalescer` |
 
 Do not depend on `nana-ui-devtools` or `nana-css-parity` directly to draw product UI. The former is headless debugging. The latter is CSS parity testing.
 
@@ -27,7 +27,7 @@ Host lowering → InputSequencer stamps (source / device / generation / sequence
         → RoutedEvent → host → RuntimeProgram::input_event(RoutedInput)
 ```
 
-- **Payloads**: `Pointer`, `PointerEnter` / `PointerLeave`, `Wheel`, `Key` (the physical key is the W3C
+- **Payloads**: `Pointer` (carrying host multi-click `click_count: u8`, with `PointerState::pointer_event_at` for explicit timestamps), `PointerEnter` / `PointerLeave`, `Wheel`, `Key` (the physical key is the W3C
   `code`, such as `KeyA`; the logical key is the name after layout resolution), `Text(CommittedText)`, `Composition`,
   `Focus`, and device and source connect/disconnect. A key press and the text it types are two events. The text carries the key's
   sequence: when a control handles the key (shortcut, focus traversal, form submit, terminal already sent bytes), the

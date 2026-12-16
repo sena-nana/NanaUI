@@ -90,6 +90,9 @@ pub struct PointerInput {
     pub twist: u16,
     pub is_primary: bool,
     pub activation_click: bool,
+    /// Multi-click streak count for pointer presses (`1` single, `2` double,
+    /// `3` triple, etc.; `0` for non-click moves/cancellations).
+    pub click_count: u8,
     pub modifiers: InputModifiers,
 }
 
@@ -170,10 +173,23 @@ impl NavigationInput {
 }
 
 /// Hardware position, e.g. `KeyQ`; independent of the active keyboard layout.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct PhysicalKey(pub Cow<'static, str>);
+
+impl PhysicalKey {
+    /// Creates a [`PhysicalKey`] from a static W3C key code string.
+    pub const fn new(code: &'static str) -> Self {
+        Self(Cow::Borrowed(code))
+    }
+
+    /// Key code string slice.
+    pub fn as_str(&self) -> &str {
+        self.0.as_ref()
+    }
+}
+
 /// Layout-resolved key, e.g. `q` or `Enter`. This is never committed text.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct LogicalKey(pub Cow<'static, str>);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -212,6 +228,7 @@ impl PointerInput {
             twist: 0,
             is_primary: true,
             activation_click: false,
+            click_count: u8::from(pressed),
             modifiers: InputModifiers::default(),
         }
     }

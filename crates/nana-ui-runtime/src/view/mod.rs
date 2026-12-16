@@ -27,6 +27,7 @@ mod component;
 mod composites;
 mod controls;
 pub mod disclosure;
+pub mod drag_overlay;
 mod each_virtual;
 mod error;
 pub mod floating_pane;
@@ -35,6 +36,7 @@ mod hot;
 mod inline;
 pub mod inline_edit;
 mod labelled;
+pub mod miller_pane;
 pub use inline::{Inline, InlineContentTarget, InlinePieces, inline, inline_pieces};
 mod marks;
 mod node;
@@ -65,8 +67,8 @@ pub use theme::theme_signal;
 pub use crate::VirtualAlignment;
 pub use crate::host_surface::host_surface;
 pub use capsule_bar::{
-    CapsuleBar, CapsuleItem, CapsuleOrientation, ExpandingTabBar, WorkbenchSlots, capsule_bar,
-    expanding_tab_bar, next_capsule_selection, workbench_slots,
+    CapsuleBar, CapsuleColor, CapsuleItem, CapsuleOrientation, ExpandingTabBar, WorkbenchSlots,
+    capsule_bar, expanding_tab_bar, next_capsule_selection, workbench_slots,
 };
 #[doc(hidden)]
 pub use controls::__arg;
@@ -74,25 +76,27 @@ pub use controls::{
     Px, StyledComponent, action_menu, action_menu_item, avatar, button, checkbox, chip,
     color_field, column, curve, divider, empty_state, fields, icon, icon_button, labeled_value,
     list_item, locale_resolver, localized, localized_arc, localized_opt, localized_string,
-    number_input, progress, range_span, row, scrub_field, select, size_field, slider, spinner,
-    status_badge, switch, t, tabs, text, text_area, text_input, texture, theme_scope, thumbnail,
-    tree_view,
+    number_input, popover, progress, range_span, row, scrub_field, select, size_field, slider,
+    spinner, status_badge, status_dot, switch, t, tabs, text, text_area, text_input, texture,
+    theme_scope, thumbnail, tree_view,
 };
 pub(crate) use controls::{edit_control, inspect_control};
 pub use disclosure::{
     Collapse, DisclosureHeaderButton, DisclosureToggle, InlineExpansion, collapse,
     disclosure_toggle, inline_expansion,
 };
+pub use drag_overlay::{DragOverlayView, drag_overlay, drag_overlay_view};
 pub use each_virtual::{
     EachVirtual, VirtualItem, VirtualListRef, VirtualSelectionRequest, each_virtual,
     virtual_list_ref,
 };
 pub use error::{ErrorBoundary, error_boundary, report_error};
 pub use floating_pane::{
-    DEFAULT_SNAP_GAP, DEFAULT_SNAP_THRESHOLD, EnvelopeInsets, FloatingPane, FloatingPaneRect,
-    FloatingResizeHandles, ResizeCorner, ResizeEdges, ResizeHandleInsets, SnapAxis, SnapGuide,
-    SnapGuidesOverlay, SnapKind, SnapResult, clamp_rect_with_envelope, floating_pane,
-    floating_resize_handles, snap_dragged_rect, snap_guides_overlay, snap_resized_rect,
+    DEFAULT_SNAP_GAP, DEFAULT_SNAP_THRESHOLD, EnvelopeInsets, FloatingPane,
+    FloatingPaneGeometryMemory, FloatingPaneRect, FloatingPaneStack, FloatingResizeHandles,
+    ResizeCorner, ResizeEdges, ResizeHandleInsets, SnapAxis, SnapGuide, SnapGuidesOverlay,
+    SnapKind, SnapResult, clamp_rect_with_envelope, floating_pane, floating_resize_handles,
+    resize_anchored_to_nearest_edge, snap_dragged_rect, snap_guides_overlay, snap_resized_rect,
 };
 pub use hold_pad::{HoldPad, PressChange, hold_pad};
 #[doc(hidden)]
@@ -113,6 +117,7 @@ pub use marks::{
     kbd_glyph, keycap_face, keycap_label, line_hang, scroll_foot_fade, settings_group, tag,
     tag_frame, tone_role,
 };
+pub use miller_pane::{BreakpointHysteresis, MillerPane, miller_pane};
 pub use nana_ui_core::MediaEnv;
 #[doc(hidden)]
 pub use node::ViewSource;
@@ -151,9 +156,13 @@ pub use search_input::{SearchInput, search_input};
 pub use selection::{segmented, segmented_option};
 pub use settings::settings_row;
 #[doc(hidden)]
-pub use store::{__variant_is, Paths, StoreKey};
 pub use store::{
-    Item, KeyedList, Store, StoreList, StorePath, Subfield, Variant, store, store_with_history,
+    __ReconcileCompare, __ReconcileProbe, __enum_same_variant, __reconcile_with, __variant_is,
+    Paths, StoreKey,
+};
+pub use store::{
+    Item, KeyedList, ListChanges, Store, StoreList, StorePath, Subfield, Variant, reconcile_keyed,
+    set_if_changed, store, store_with_history,
 };
 pub use structural::{Dynamic, Each, EachExt, EachIn, When, WhenExt, dynamic, each, when};
 #[doc(hidden)]

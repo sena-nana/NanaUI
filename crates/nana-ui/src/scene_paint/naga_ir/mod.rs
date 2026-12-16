@@ -189,6 +189,7 @@ pub(in crate::scene_paint) mod tests {
                 source: super::super::wgsl::joined(&[
                     super::super::wgsl::COLOR,
                     super::super::wgsl::QUAD_PAINT_DATA,
+                    super::super::wgsl::MOTION,
                     super::super::wgsl::BACKDROP_COMPOSITE,
                 ]),
                 cfg_gate: None,

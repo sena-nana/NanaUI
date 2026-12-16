@@ -2032,6 +2032,7 @@ impl AppContext {
                 (
                     popover.hover_open_delay,
                     popover.hover_suppressed,
+                    popover.hover_flick_velocity,
                     popover.open,
                 )
             },
@@ -2039,10 +2040,15 @@ impl AppContext {
             let Some(delay) = info.0 else {
                 return Ok(());
             };
+            let flick_suppressed = info.2.is_some_and(|max_v| {
+                self.world
+                    .document_of(target)
+                    .is_some_and(|doc| self.max_pointer_speed_in_document(doc) > max_v)
+            });
             (
                 delay.as_millis().min(u128::from(u64::MAX)) as u64,
-                info.1,
-                info.2,
+                info.1 || flick_suppressed,
+                info.3,
             )
         } else {
             return Ok(());
@@ -2190,6 +2196,68 @@ impl AppContext {
             lifecycle.close_at = None;
         }
         Ok(true)
+    }
+
+    pub(crate) fn refresh_hover_card_flick_gate(
+        &mut self,
+        target: StableNodeId,
+        now: Duration,
+    ) -> Result<(), FrameworkError> {
+        let Ok((delay, suppressed, flick_max, open)) = self.read(
+            Entity::<crate::Popover>::from_stable_id(target),
+            |popover| {
+                (
+                    popover.hover_open_delay,
+                    popover.hover_suppressed,
+                    popover.hover_flick_velocity,
+                    popover.open,
+                )
+            },
+        ) else {
+            return Ok(());
+        };
+        let Some(delay) = delay else {
+            return Ok(());
+        };
+        if open || suppressed {
+            return Ok(());
+        }
+        let Some(max_v) = flick_max else {
+            return Ok(());
+        };
+        let fast = self
+            .world
+            .document_of(target)
+            .is_some_and(|doc| self.max_pointer_speed_in_document(doc) > max_v);
+        let delay_ms = delay.as_millis().min(u128::from(u64::MAX)) as u64;
+        if fast {
+            if let Some(lifecycle) = self
+                .component_lifecycle
+                .table_mut::<super::NodeSideMap<super::HoverCardLifecycle>>()
+                .get_mut(&target)
+            {
+                lifecycle.show_at = None;
+            }
+        } else {
+            let needs_arm = self
+                .component_lifecycle
+                .table::<super::NodeSideMap<super::HoverCardLifecycle>>()
+                .and_then(|cards| cards.get(&target))
+                .is_none_or(|l| l.show_at.is_none());
+            if needs_arm {
+                if delay_ms == 0 {
+                    let _ = self.open_hover_popover(target)?;
+                } else {
+                    let lifecycle = self
+                        .component_lifecycle
+                        .table_mut::<super::NodeSideMap<super::HoverCardLifecycle>>()
+                        .entry(target)
+                        .or_default();
+                    lifecycle.show_at = Some(now + Duration::from_millis(delay_ms));
+                }
+            }
+        }
+        Ok(())
     }
 
     pub(crate) fn open_hover_popover(

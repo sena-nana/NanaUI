@@ -2,7 +2,7 @@
 
 use std::hash::{Hash, Hasher};
 
-use super::super::{checkbox, row, text};
+use super::super::{checkbox, column, row, text};
 use super::*;
 use crate::view::reactive::{ReactiveStats, reactive_stats};
 use crate::{AppContext, Checkbox, DocumentId, Entity, StableNodeId, Stack, Text};
@@ -259,4 +259,516 @@ fn a_handle_for_a_colliding_key_not_in_the_list_reaches_no_other_row() {
     assert_eq!(tasks.at(&Clash(7)).id(), waiting.id());
     assert_eq!(tasks.at(&Clash(1)).title().get_untracked(), "任务 1");
     assert_eq!(tasks.at(&Clash(2)).title().get_untracked(), "任务 2");
+}
+
+#[derive(Clone, Debug, PartialEq, nana_ui_view_macros::Store)]
+struct ReconcileRow {
+    id: u64,
+    label: String,
+    live: u32,
+}
+
+#[derive(Clone, nana_ui_view_macros::Store)]
+#[allow(dead_code)]
+struct PartialEqStructWithOpaque {
+    title: String,
+    count: u32,
+    on_press: std::sync::Arc<dyn Fn() + Send + Sync>,
+}
+
+#[derive(Clone, nana_ui_view_macros::Store)]
+#[allow(dead_code)]
+enum PhaseWithOpaque {
+    Idle,
+    Active { label: String, progress: u8 },
+    Tuple(u32, String),
+    Opaque(std::sync::Arc<dyn Fn() + Send + Sync>),
+}
+
+#[test]
+fn derive_store_reconcile_writes_only_changed_fields_and_supports_non_eq_fields() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let mut cx = AppContext::new();
+    let document = DocumentId::new(1).unwrap();
+    let parent = cx
+        .create_component(document, Stack::column(0.0))
+        .unwrap()
+        .stable_id();
+    let title_reads = Arc::new(AtomicUsize::new(0));
+    let count_reads = Arc::new(AtomicUsize::new(0));
+    let active_reads = Arc::new(AtomicUsize::new(0));
+    let label_reads = Arc::new(AtomicUsize::new(0));
+
+    let s_cell = std::cell::Cell::new(None);
+    let partial_cell = std::cell::Cell::new(None);
+    let phase_cell = std::cell::Cell::new(None);
+
+    cx.mount_view(parent, || {
+        let s = store(ReconcileRow {
+            id: 1,
+            label: "初始".into(),
+            live: 10,
+        });
+        let partial = store(PartialEqStructWithOpaque {
+            title: "标题".into(),
+            count: 1,
+            on_press: Arc::new(|| {}),
+        });
+        let phase = store(PhaseWithOpaque::Active {
+            label: "第一步".into(),
+            progress: 20,
+        });
+        s_cell.set(Some(s));
+        partial_cell.set(Some(partial));
+        phase_cell.set(Some(phase));
+        let tr = Arc::clone(&title_reads);
+        let cr = Arc::clone(&count_reads);
+        let ar = Arc::clone(&active_reads);
+        let lr = Arc::clone(&label_reads);
+        column().children((
+            text(move || {
+                tr.fetch_add(1, Ordering::Relaxed);
+                partial.title().get()
+            }),
+            text(move || {
+                cr.fetch_add(1, Ordering::Relaxed);
+                partial.count().get().to_string()
+            }),
+            text(move || {
+                ar.fetch_add(1, Ordering::Relaxed);
+                phase.is_active().to_string()
+            }),
+            text(move || {
+                lr.fetch_add(1, Ordering::Relaxed);
+                phase
+                    .active_label()
+                    .try_with(Clone::clone)
+                    .unwrap_or_default()
+            }),
+        ))
+    })
+    .unwrap();
+    let s = s_cell.get().unwrap();
+    let partial = partial_cell.get().unwrap();
+    let phase = phase_cell.get().unwrap();
+    cx.flush_reactive().unwrap();
+
+    assert_eq!(title_reads.load(Ordering::Relaxed), 1);
+    assert_eq!(count_reads.load(Ordering::Relaxed), 1);
+    assert_eq!(active_reads.load(Ordering::Relaxed), 1);
+    assert_eq!(label_reads.load(Ordering::Relaxed), 1);
+
+    assert!(!s.reconcile(ReconcileRow {
+        id: 1,
+        label: "初始".into(),
+        live: 10,
+    }));
+    assert!(s.reconcile(ReconcileRow {
+        id: 1,
+        label: "改了".into(),
+        live: 10,
+    }));
+    assert_eq!(s.label().get_untracked(), "改了");
+
+    // Non-PartialEq field prevents full `.reconcile`, yet per-field `reconcile_*` works.
+    assert!(!partial.reconcile_title("标题".into()));
+    assert!(partial.reconcile_count(2));
+    cx.flush_reactive().unwrap();
+    assert_eq!(title_reads.load(Ordering::Relaxed), 1);
+    assert_eq!(count_reads.load(Ordering::Relaxed), 2);
+
+    // Enum per-variant field reconcile does not trigger `is_active()` tag readers.
+    assert!(!phase.reconcile_active_label("第一步".into()));
+    assert!(phase.reconcile_active_progress(80));
+    cx.flush_reactive().unwrap();
+    assert_eq!(active_reads.load(Ordering::Relaxed), 1);
+    assert_eq!(label_reads.load(Ordering::Relaxed), 1);
+
+    assert!(phase.reconcile_active_label("第二步".into()));
+    cx.flush_reactive().unwrap();
+    assert_eq!(active_reads.load(Ordering::Relaxed), 1);
+    assert_eq!(label_reads.load(Ordering::Relaxed), 2);
+
+    // Variant change replaces enum and notifies `is_active`.
+    phase.set(PhaseWithOpaque::Tuple(1, "tup".into()));
+    assert!(phase.reconcile_tuple_0(99));
+    assert!(!phase.reconcile_tuple_0(99));
+    phase.set(PhaseWithOpaque::Opaque(Arc::new(|| {})));
+    phase.set(PhaseWithOpaque::Idle);
+    cx.flush_reactive().unwrap();
+    assert_eq!(active_reads.load(Ordering::Relaxed), 2);
+}
+
+#[derive(Clone, Debug, PartialEq, nana_ui_view_macros::Store)]
+enum PureEqPhase {
+    Idle,
+    Running { step: String, pct: u8 },
+    Done(u32, bool),
+}
+
+#[test]
+fn enum_reconcile_and_reconcile_keyed_preserve_live_fields() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let mut cx = AppContext::new();
+    let document = DocumentId::new(1).unwrap();
+    let parent = cx
+        .create_component(document, Stack::column(0.0))
+        .unwrap()
+        .stable_id();
+    let step_reads = Arc::new(AtomicUsize::new(0));
+    let running_tag_reads = Arc::new(AtomicUsize::new(0));
+    let row_reads = Arc::new(AtomicUsize::new(0));
+
+    let phase_cell = std::cell::Cell::new(None);
+    let list_cell = std::cell::Cell::new(None);
+
+    cx.mount_view(parent, || {
+        let phase = store(PureEqPhase::Running {
+            step: "初始化".into(),
+            pct: 10,
+        });
+        let list = store(vec![
+            ReconcileRow {
+                id: 1,
+                label: "一".into(),
+                live: 42,
+            },
+            ReconcileRow {
+                id: 2,
+                label: "二".into(),
+                live: 99,
+            },
+        ]);
+        phase_cell.set(Some(phase));
+        list_cell.set(Some(list));
+        let keyed = list.keyed(|item| item.id);
+        let sr = Arc::clone(&step_reads);
+        let tr = Arc::clone(&running_tag_reads);
+        let rr = Arc::clone(&row_reads);
+        column().children((
+            text(move || {
+                tr.fetch_add(1, Ordering::Relaxed);
+                phase.is_running().to_string()
+            }),
+            text(move || {
+                sr.fetch_add(1, Ordering::Relaxed);
+                phase
+                    .running_step()
+                    .try_with(Clone::clone)
+                    .unwrap_or_default()
+            }),
+            text(move || {
+                rr.fetch_add(1, Ordering::Relaxed);
+                keyed
+                    .at(&1)
+                    .label()
+                    .try_with(Clone::clone)
+                    .unwrap_or_default()
+            }),
+        ))
+    })
+    .unwrap();
+    let phase = phase_cell.get().unwrap();
+    let list = list_cell.get().unwrap();
+    let keyed = list.keyed(|item| item.id);
+    cx.flush_reactive().unwrap();
+
+    // Same enum value: zero writes.
+    assert!(!phase.reconcile(PureEqPhase::Running {
+        step: "初始化".into(),
+        pct: 10,
+    }));
+    // Same variant, only `pct` changes: neither `is_running` nor `step` fires.
+    assert!(phase.reconcile(PureEqPhase::Running {
+        step: "初始化".into(),
+        pct: 50,
+    }));
+    cx.flush_reactive().unwrap();
+    assert_eq!(running_tag_reads.load(Ordering::Relaxed), 1);
+    assert_eq!(step_reads.load(Ordering::Relaxed), 1);
+
+    // Different variant: replaces value and notifies `is_running`.
+    assert!(phase.reconcile(PureEqPhase::Done(3, true)));
+    cx.flush_reactive().unwrap();
+    assert_eq!(running_tag_reads.load(Ordering::Relaxed), 2);
+    assert!(!phase.reconcile(PureEqPhase::Done(3, true)));
+    assert!(phase.reconcile(PureEqPhase::Done(4, true)));
+    assert_eq!(phase.done_0().get_untracked(), 4);
+    assert!(phase.reconcile(PureEqPhase::Idle));
+    assert!(!phase.reconcile(PureEqPhase::Idle));
+
+    // `reconcile_keyed` carries live fields and skips untouched rows.
+    let changes = reconcile_keyed(
+        list,
+        |r| r.id,
+        vec![
+            ReconcileRow {
+                id: 2,
+                label: "二改".into(),
+                live: 0,
+            },
+            ReconcileRow {
+                id: 1,
+                label: "一".into(),
+                live: 0,
+            },
+        ],
+        |stored, next| next.live = stored.live,
+        |handle, _stored, next| {
+            handle.reconcile(next);
+        },
+    );
+    assert_eq!(changes.updated, 1);
+    assert!(changes.reordered);
+    assert_eq!(changes.inserted, 0);
+    assert_eq!(changes.removed, 0);
+    cx.flush_reactive().unwrap();
+    assert_eq!(row_reads.load(Ordering::Relaxed), 1);
+    assert_eq!(keyed.at(&1).live().get_untracked(), 42);
+    assert_eq!(keyed.at(&2).live().get_untracked(), 99);
+    assert_eq!(keyed.at(&2).label().get_untracked(), "二改");
+}
+
+#[derive(Clone, Debug, PartialEq, nana_ui_view_macros::Store)]
+struct GenericStorePair<T, U> {
+    eq_field: T,
+    other: U,
+}
+
+#[test]
+fn store_set_if_changed_reconcile_keyed_edges_and_generic_partial_eq() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    #[derive(Clone)]
+    struct OpaqueNoEq(u32);
+
+    let mut cx = AppContext::new();
+    let document = DocumentId::new(1).unwrap();
+    let parent = cx
+        .create_component(document, Stack::column(0.0))
+        .unwrap()
+        .stable_id();
+    let label_reads = Arc::new(AtomicUsize::new(0));
+    let generic_reads = Arc::new(AtomicUsize::new(0));
+    let item_reads = Arc::new(AtomicUsize::new(0));
+
+    let row_cell = std::cell::Cell::new(None);
+    let generic_partial_cell = std::cell::Cell::new(None);
+    let generic_full_cell = std::cell::Cell::new(None);
+    let list_cell = std::cell::Cell::new(None);
+
+    cx.mount_view(parent, || {
+        let row = store(ReconcileRow {
+            id: 1,
+            label: "初始".into(),
+            live: 5,
+        });
+        let generic_partial = store(GenericStorePair {
+            eq_field: String::from("a"),
+            other: OpaqueNoEq(1),
+        });
+        let generic_full = store(GenericStorePair {
+            eq_field: String::from("x"),
+            other: 7u32,
+        });
+        let list = store(Vec::<ReconcileRow>::new());
+
+        row_cell.set(Some(row));
+        generic_partial_cell.set(Some(generic_partial));
+        generic_full_cell.set(Some(generic_full));
+        list_cell.set(Some(list));
+
+        let lr = Arc::clone(&label_reads);
+        let gr = Arc::clone(&generic_reads);
+        let ir = Arc::clone(&item_reads);
+        let keyed = list.keyed(|r| r.id);
+        column().children((
+            text(move || {
+                lr.fetch_add(1, Ordering::Relaxed);
+                row.label().get()
+            }),
+            text(move || {
+                gr.fetch_add(1, Ordering::Relaxed);
+                generic_partial.eq_field().get()
+            }),
+            text(move || {
+                ir.fetch_add(1, Ordering::Relaxed);
+                keyed
+                    .at(&10)
+                    .label()
+                    .try_with(Clone::clone)
+                    .unwrap_or_default()
+            }),
+        ))
+    })
+    .unwrap();
+    let row = row_cell.get().unwrap();
+    let generic_partial = generic_partial_cell.get().unwrap();
+    let generic_full = generic_full_cell.get().unwrap();
+    let list = list_cell.get().unwrap();
+    cx.flush_reactive().unwrap();
+
+    // `StorePath::set_if_changed` and free `view::set_if_changed`:
+    assert!(!row.label().set_if_changed("初始".into()));
+    assert!(!crate::view::set_if_changed(row.label(), "初始".into()));
+    cx.flush_reactive().unwrap();
+    assert_eq!(label_reads.load(Ordering::Relaxed), 1);
+
+    assert!(row.label().set_if_changed("第一次".into()));
+    cx.flush_reactive().unwrap();
+    assert_eq!(label_reads.load(Ordering::Relaxed), 2);
+
+    assert!(crate::view::set_if_changed(row.label(), "第二次".into()));
+    cx.flush_reactive().unwrap();
+    assert_eq!(label_reads.load(Ordering::Relaxed), 3);
+
+    // Generic `#[derive(Store)]`: per-field reconcile compiles even when `U` is non-PartialEq.
+    assert_eq!(generic_partial.other().with(|o| o.0), 1);
+    assert!(!generic_partial.reconcile_eq_field("a".into()));
+    assert!(generic_partial.reconcile_eq_field("b".into()));
+    cx.flush_reactive().unwrap();
+    assert_eq!(generic_reads.load(Ordering::Relaxed), 2);
+    // And full `.reconcile` works when both type params implement `PartialEq`.
+    assert!(!generic_full.reconcile(GenericStorePair {
+        eq_field: "x".into(),
+        other: 7,
+    }));
+    assert!(generic_full.reconcile(GenericStorePair {
+        eq_field: "y".into(),
+        other: 7,
+    }));
+    assert_eq!(generic_full.eq_field().get_untracked(), "y");
+
+    // `reconcile_keyed`: empty -> empty is a no-op (`!any()`).
+    let noop = reconcile_keyed(list, |r| r.id, vec![], |_, _| {}, |_, _, _| {});
+    assert_eq!(noop, ListChanges::default());
+    assert!(!noop.any());
+
+    // `reconcile_keyed`: empty -> non-empty uses `replaced` path.
+    let initial = reconcile_keyed(
+        list,
+        |r| r.id,
+        vec![
+            ReconcileRow {
+                id: 10,
+                label: "十".into(),
+                live: 1,
+            },
+            ReconcileRow {
+                id: 20,
+                label: "二十".into(),
+                live: 2,
+            },
+        ],
+        |_, _| {},
+        |_, _, _| {},
+    );
+    assert!(initial.replaced);
+    assert_eq!(initial.inserted, 2);
+    assert!(initial.any());
+
+    // `reconcile_keyed`: identical list produces zero changes (`!any()`).
+    let steady = reconcile_keyed(
+        list,
+        |r| r.id,
+        vec![
+            ReconcileRow {
+                id: 10,
+                label: "十".into(),
+                live: 99,
+            },
+            ReconcileRow {
+                id: 20,
+                label: "二十".into(),
+                live: 99,
+            },
+        ],
+        |stored, next| next.live = stored.live,
+        |h, _, next| {
+            h.reconcile(next);
+        },
+    );
+    assert!(!steady.any());
+
+    // `reconcile_keyed`: remove key 20 + insert key 30.
+    let mod_changes = reconcile_keyed(
+        list,
+        |r| r.id,
+        vec![
+            ReconcileRow {
+                id: 10,
+                label: "十".into(),
+                live: 0,
+            },
+            ReconcileRow {
+                id: 30,
+                label: "三十".into(),
+                live: 3,
+            },
+        ],
+        |stored, next| next.live = stored.live,
+        |h, _, next| {
+            h.reconcile(next);
+        },
+    );
+    assert_eq!(mod_changes.removed, 1);
+    assert_eq!(mod_changes.inserted, 1);
+    assert_eq!(mod_changes.updated, 0);
+    assert!(!mod_changes.reordered);
+    assert!(!mod_changes.replaced);
+    assert!(mod_changes.any());
+
+    // Writing to a removed keyed item returns `false`.
+    let removed_handle = list.keyed(|r| r.id).at(&20);
+    assert!(!removed_handle.label().set_if_changed("不会写".into()));
+
+    // `reconcile_keyed`: duplicate keys trigger `replaced` path, carrying stored live fields.
+    let dup_changes = reconcile_keyed(
+        list,
+        |r| r.id,
+        vec![
+            ReconcileRow {
+                id: 10,
+                label: "十".into(),
+                live: 0,
+            },
+            ReconcileRow {
+                id: 10,
+                label: "重复十".into(),
+                live: 0,
+            },
+        ],
+        |stored, next| next.live = stored.live,
+        |_, _, _| {},
+    );
+    assert!(dup_changes.replaced);
+    assert_eq!(dup_changes.inserted, 2);
+    assert!(dup_changes.any());
+    assert_eq!(list.with(|v| v[0].live), 1);
+
+    // Repeating identical duplicate-key snapshot is a no-op (`!any()`).
+    let dup_noop = reconcile_keyed(
+        list,
+        |r| r.id,
+        vec![
+            ReconcileRow {
+                id: 10,
+                label: "十".into(),
+                live: 0,
+            },
+            ReconcileRow {
+                id: 10,
+                label: "重复十".into(),
+                live: 0,
+            },
+        ],
+        |stored, next| next.live = stored.live,
+        |_, _, _| {},
+    );
+    assert!(!dup_noop.any());
 }

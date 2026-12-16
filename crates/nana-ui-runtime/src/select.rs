@@ -493,6 +493,7 @@ impl crate::ComponentView for Select {
             checkable: false,
             fit_options: self.fit_options,
             overlay_mount: self.overlay_mount,
+            trigger_content: None,
         };
         if world.widget_visual_as::<SelectVisual>(id) != Some(&visual) {
             mutations.set_widget_visual(id, Some(visual));
@@ -572,6 +573,8 @@ pub struct SelectVisual {
     /// Visual mounting scope of the open dropdown menu (`NearestModal`,
     /// `TopLayer`, or `Inline`). The closed field remains in-flow.
     pub overlay_mount: nana_ui_core::OverlayMount,
+    /// Optional custom trigger node replacing the default text/arrow field.
+    pub trigger_content: Option<StableNodeId>,
 }
 
 /// Resolved geometry for a select / dropdown trigger and its open menu.
@@ -1186,59 +1189,61 @@ impl crate::WidgetVisual for SelectVisual {
         let mut out = crate::WidgetPaintOutput {
             ..crate::WidgetPaintOutput::new()
         };
-        if let Some(image) = geometry.image.as_ref() {
-            // Slots 2..=7 are the label, the arrow and the hint; 8 is
-            // the open menu's surface.
-            crate::widget_visual::push_component_image(&mut out, 9, 10, image, |op| op);
-        }
-        out.push(
-            2,
-            crate::WidgetPaintOp::Text(crate::WidgetText {
-                bounds: geometry.label.bounds,
-                content: geometry.label.content,
-                color: geometry.label.color,
-                font_size: geometry.label.font_size,
-                font_weight: geometry.label.font_weight,
-                horizontal_alignment: TextHorizontalAlignment::Start,
-                vertical_alignment: TextVerticalAlignment::Center,
-                ellipsis: true,
-                ..Default::default()
-            }),
-        );
-        if let Some(hint) = geometry.hint {
-            // Slots 3..=6 are the handle's strokes.
+        if self.trigger_content.is_none() {
+            if let Some(image) = geometry.image.as_ref() {
+                // Slots 2..=7 are the label, the arrow and the hint; 8 is
+                // the open menu's surface.
+                crate::widget_visual::push_component_image(&mut out, 9, 10, image, |op| op);
+            }
             out.push(
-                7,
+                2,
                 crate::WidgetPaintOp::Text(crate::WidgetText {
-                    bounds: hint.bounds,
-                    content: hint.content,
-                    color: hint.color,
-                    font_size: hint.font_size,
-                    font_weight: hint.font_weight,
+                    bounds: geometry.label.bounds,
+                    content: geometry.label.content,
+                    color: geometry.label.color,
+                    font_size: geometry.label.font_size,
+                    font_weight: geometry.label.font_weight,
                     horizontal_alignment: TextHorizontalAlignment::Start,
                     vertical_alignment: TextVerticalAlignment::Center,
                     ellipsis: true,
                     ..Default::default()
                 }),
             );
-        }
-        let center_x = geometry.handle.x + geometry.handle.width / 2.0;
-        let center_y = geometry.handle.y + geometry.handle.height / 2.0;
-        let hairline = ctx.theme.border().hairline;
-        for (index, width) in [8.0_f32, 6.0, 4.0, 2.0].into_iter().enumerate() {
-            out.push(
-                3 + index as u64,
-                crate::WidgetPaintOp::Quad(crate::WidgetQuad {
-                    rect: LayoutBox {
-                        x: center_x - width / 2.0,
-                        y: center_y - 1.5 + index as f32,
-                        width,
-                        height: hairline,
-                    },
-                    fill: Some(geometry.handle_color.into()),
-                    ..Default::default()
-                }),
-            );
+            if let Some(hint) = geometry.hint {
+                // Slots 3..=6 are the handle's strokes.
+                out.push(
+                    7,
+                    crate::WidgetPaintOp::Text(crate::WidgetText {
+                        bounds: hint.bounds,
+                        content: hint.content,
+                        color: hint.color,
+                        font_size: hint.font_size,
+                        font_weight: hint.font_weight,
+                        horizontal_alignment: TextHorizontalAlignment::Start,
+                        vertical_alignment: TextVerticalAlignment::Center,
+                        ellipsis: true,
+                        ..Default::default()
+                    }),
+                );
+            }
+            let center_x = geometry.handle.x + geometry.handle.width / 2.0;
+            let center_y = geometry.handle.y + geometry.handle.height / 2.0;
+            let hairline = ctx.theme.border().hairline;
+            for (index, width) in [8.0_f32, 6.0, 4.0, 2.0].into_iter().enumerate() {
+                out.push(
+                    3 + index as u64,
+                    crate::WidgetPaintOp::Quad(crate::WidgetQuad {
+                        rect: LayoutBox {
+                            x: center_x - width / 2.0,
+                            y: center_y - 1.5 + index as f32,
+                            width,
+                            height: hairline,
+                        },
+                        fill: Some(geometry.handle_color.into()),
+                        ..Default::default()
+                    }),
+                );
+            }
         }
         if let Some(menu) = geometry.menu {
             let menu_recipe = ctx.theme.recipes().menu();
@@ -1247,7 +1252,7 @@ impl crate::WidgetVisual for SelectVisual {
             out.floating_overlay = Some(crate::WidgetFloatingOverlay {
                 kind: crate::WidgetFloatingOverlayKind::AttachedPopup,
                 overlay_mount: self.overlay_mount,
-                trigger_content: None,
+                trigger_content: self.trigger_content,
             });
             out.push_tagged(
                 crate::WidgetTaggedOp::new(

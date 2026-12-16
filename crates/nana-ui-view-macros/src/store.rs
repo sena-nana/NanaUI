@@ -39,9 +39,14 @@ pub(crate) fn expand(input: &DeriveInput, krate: &TokenStream) -> syn::Result<To
     let path = quote!(#krate::view::StorePath);
     let (_, ty_generics, _) = input.generics.split_for_impl();
     let value = quote!(#name #ty_generics);
+    let type_params: Vec<&Ident> = input
+        .generics
+        .type_params()
+        .map(|param| &param.ident)
+        .collect();
     let accessors = match &input.data {
-        Data::Struct(data) => struct_accessors(name, &value, &data.fields, krate)?,
-        Data::Enum(data) => enum_accessors(name, &value, data, krate)?,
+        Data::Struct(data) => struct_accessors(name, &value, &data.fields, &type_params, krate)?,
+        Data::Enum(data) => enum_accessors(name, &value, data, &type_params, krate)?,
         Data::Union(_) => {
             return Err(syn::Error::new_spanned(
                 name,
@@ -109,6 +114,7 @@ fn struct_accessors(
     name: &Ident,
     value: &TokenStream,
     fields: &Fields,
+    type_params: &[&Ident],
     krate: &TokenStream,
 ) -> syn::Result<Vec<Accessor>> {
     let Fields::Named(fields) = fields else {
@@ -118,31 +124,113 @@ fn struct_accessors(
         ));
     };
     let subfield = quote!(#krate::view::Subfield);
-    Ok(fields
-        .named
-        .iter()
-        .enumerate()
-        .map(|(segment, field)| {
-            let ident = field.ident.as_ref().expect("named fields have names");
-            let ty = &field.ty;
-            let segment = segment as u32;
-            let doc = format!("The `{ident}` field of the `{name}` at this path.");
-            Accessor {
-                declaration: quote! {
-                    #[doc = #doc]
-                    fn #ident(self) -> #subfield<Self, #ty>;
-                },
-                definition: quote! {
-                    fn #ident(self) -> #subfield<Self, #ty> {
-                        let get: for<'__v> fn(&'__v #value) -> &'__v #ty = |value| &value.#ident;
-                        let get_mut: for<'__v> fn(&'__v mut #value) -> &'__v mut #ty =
-                            |value| &mut value.#ident;
-                        #subfield::__new(self, #segment, get, get_mut)
-                    }
-                },
+    let set_if_changed = quote!(#krate::view::set_if_changed);
+    let reconcile_with = quote!(#krate::view::__reconcile_with);
+    let reconcile_probe = quote!(#krate::view::__ReconcileProbe);
+    let reconcile_compare = quote!(#krate::view::__ReconcileCompare);
+    let mut accessors = Vec::new();
+    let mut field_pats = Vec::new();
+    let mut generic_field_tys = Vec::new();
+    let mut field_reconcile_stmts = Vec::new();
+    for (segment, field) in fields.named.iter().enumerate() {
+        let ident = field.ident.as_ref().expect("named fields have names");
+        let ty = &field.ty;
+        let is_generic = type_mentions_any_param(ty, type_params);
+        let segment = segment as u32;
+        let doc = format!("The `{ident}` field of the `{name}` at this path.");
+        accessors.push(Accessor {
+            declaration: quote! {
+                #[doc = #doc]
+                fn #ident(self) -> #subfield<Self, #ty>;
+            },
+            definition: quote! {
+                fn #ident(self) -> #subfield<Self, #ty> {
+                    let get: for<'__v> fn(&'__v #value) -> &'__v #ty = |value| &value.#ident;
+                    let get_mut: for<'__v> fn(&'__v mut #value) -> &'__v mut #ty =
+                        |value| &mut value.#ident;
+                    #subfield::__new(self, #segment, get, get_mut)
+                }
+            },
+        });
+        let reconcile_method =
+            accessor_ident(&format!("reconcile_{}", ident.unraw()), ident.span());
+        let reconcile_doc = format!(
+            "Reconciles the `{ident}` field of the `{name}` at this path if `next` differs."
+        );
+        let per_field_where = if is_generic {
+            quote!(where #ty: ::core::cmp::PartialEq)
+        } else {
+            quote!()
+        };
+        let per_field_body = if is_generic {
+            quote!(#set_if_changed(self.#ident(), next))
+        } else {
+            quote! {
+                use #reconcile_compare as _;
+                #reconcile_with(self.#ident(), next, |__a, __b| {
+                    (&&#reconcile_probe::<#ty>(::core::marker::PhantomData)).__nana_eq(__a, __b)
+                })
             }
-        })
-        .collect())
+        };
+        accessors.push(Accessor {
+            declaration: quote! {
+                #[doc = #reconcile_doc]
+                #[track_caller]
+                fn #reconcile_method(self, next: #ty) -> bool
+                #per_field_where;
+            },
+            definition: quote! {
+                #[track_caller]
+                fn #reconcile_method(self, next: #ty) -> bool
+                #per_field_where
+                {
+                    #per_field_body
+                }
+            },
+        });
+        let binding = format_ident!("__nana_f_{segment}");
+        field_pats.push(quote!(#ident: #binding));
+        if is_generic {
+            generic_field_tys.push(ty);
+            field_reconcile_stmts
+                .push(quote!(__nana_changed |= #set_if_changed(self.#ident(), #binding);));
+        } else {
+            field_reconcile_stmts.push(quote! {
+                __nana_changed |= #reconcile_with(self.#ident(), #binding, |__a, __b| {
+                    (&&#reconcile_probe::<#ty>(::core::marker::PhantomData)).__nana_eq(__a, __b)
+                });
+            });
+        }
+    }
+    let reconcile_where = if generic_field_tys.is_empty() {
+        quote!()
+    } else {
+        quote!(where #(#generic_field_tys: ::core::cmp::PartialEq),*)
+    };
+    let reconcile_doc = format!(
+        "Reconciles `{name}` field-by-field, writing only the fields whose values changed."
+    );
+    accessors.push(Accessor {
+        declaration: quote! {
+            #[doc = #reconcile_doc]
+            #[track_caller]
+            fn reconcile(self, next: #value) -> bool
+            #reconcile_where;
+        },
+        definition: quote! {
+            #[track_caller]
+            fn reconcile(self, next: #value) -> bool
+            #reconcile_where
+            {
+                use #reconcile_compare as _;
+                let #name { #(#field_pats),* } = next;
+                let mut __nana_changed = false;
+                #(#field_reconcile_stmts)*
+                __nana_changed
+            }
+        },
+    });
+    Ok(accessors)
 }
 
 /// Per variant, `is_<variant>()`, tracked so that it runs again only when
@@ -153,12 +241,20 @@ fn enum_accessors(
     name: &Ident,
     value: &TokenStream,
     data: &DataEnum,
+    type_params: &[&Ident],
     krate: &TokenStream,
 ) -> syn::Result<Vec<Accessor>> {
     let variant_path = quote!(#krate::view::Variant);
     let variant_is = quote!(#krate::view::__variant_is);
+    let set_if_changed = quote!(#krate::view::set_if_changed);
+    let same_variant = quote!(#krate::view::__enum_same_variant);
+    let reconcile_with = quote!(#krate::view::__reconcile_with);
+    let reconcile_probe = quote!(#krate::view::__ReconcileProbe);
+    let reconcile_compare = quote!(#krate::view::__ReconcileCompare);
     let mut accessors = Vec::new();
     let mut segment = 0u32;
+    let mut generic_enum_field_tys = Vec::new();
+    let mut variant_arms = Vec::new();
     for (index, variant) in data.variants.iter().enumerate() {
         let ident = &variant.ident;
         let snake = snake_case(&ident.to_string());
@@ -188,23 +284,32 @@ fn enum_accessors(
             },
         });
         let fields: Vec<_> = variant.fields.iter().collect();
+        let mut arm_bindings = Vec::new();
+        let mut arm_named_pats = Vec::new();
+        let mut arm_stmts = Vec::new();
         for (position, field) in fields.iter().enumerate() {
             let ty = &field.ty;
-            let (method, binding, pattern) = match &field.ident {
-                Some(field_ident) => (
-                    accessor_ident(
-                        &format!("{snake}_{}", field_ident.unraw()),
-                        field_ident.span(),
-                    ),
-                    field_ident.clone(),
-                    quote!(#name::#ident { #field_ident, .. }),
-                ),
+            let is_generic = type_mentions_any_param(ty, type_params);
+            if is_generic {
+                generic_enum_field_tys.push(ty);
+            }
+            let (method, reconcile_name, binding, pattern) = match &field.ident {
+                Some(field_ident) => {
+                    let method_str = format!("{snake}_{}", field_ident.unraw());
+                    (
+                        accessor_ident(&method_str, field_ident.span()),
+                        format!("reconcile_{method_str}"),
+                        field_ident.clone(),
+                        quote!(#name::#ident { #field_ident, .. }),
+                    )
+                }
                 None => {
-                    let method = if fields.len() == 1 {
-                        accessor_ident(&snake, ident.span())
+                    let method_str = if fields.len() == 1 {
+                        snake.clone()
                     } else {
-                        accessor_ident(&format!("{snake}_{position}"), ident.span())
+                        format!("{snake}_{position}")
                     };
+                    let method = accessor_ident(&method_str, ident.span());
                     let binding = format_ident!("field");
                     let blanks = (0..fields.len()).map(|other| {
                         if other == position {
@@ -214,7 +319,7 @@ fn enum_accessors(
                         }
                     });
                     let pattern = quote!(#name::#ident(#(#blanks),*));
-                    (method, binding, pattern)
+                    (method, format!("reconcile_{method_str}"), binding, pattern)
                 }
             };
             let field_name = match &field.ident {
@@ -251,9 +356,142 @@ fn enum_accessors(
                     }
                 },
             });
+            let reconcile_method = accessor_ident(&reconcile_name, ident.span());
+            let reconcile_doc = format!(
+                "Reconciles {field_name} of `{name}::{ident}` if currently active and changed."
+            );
+            let per_field_where = if is_generic {
+                quote!(where #ty: ::core::cmp::PartialEq)
+            } else {
+                quote!()
+            };
+            let per_field_body = if is_generic {
+                quote!(#set_if_changed(self.#method(), next))
+            } else {
+                quote! {
+                    use #reconcile_compare as _;
+                    #reconcile_with(self.#method(), next, |__a, __b| {
+                        (&&#reconcile_probe::<#ty>(::core::marker::PhantomData)).__nana_eq(__a, __b)
+                    })
+                }
+            };
+            accessors.push(Accessor {
+                declaration: quote! {
+                    #[doc = #reconcile_doc]
+                    #[track_caller]
+                    fn #reconcile_method(self, next: #ty) -> bool
+                    #per_field_where;
+                },
+                definition: quote! {
+                    #[track_caller]
+                    fn #reconcile_method(self, next: #ty) -> bool
+                    #per_field_where
+                    {
+                        #per_field_body
+                    }
+                },
+            });
+            let arm_binding = format_ident!("__nana_v_{position}");
+            if let Some(field_ident) = &field.ident {
+                arm_named_pats.push(quote!(#field_ident: #arm_binding));
+            }
+            if is_generic {
+                arm_stmts
+                    .push(quote!(__nana_changed |= #set_if_changed(self.#method(), #arm_binding);));
+            } else {
+                arm_stmts.push(quote! {
+                    __nana_changed |= #reconcile_with(self.#method(), #arm_binding, |__a, __b| {
+                        (&&#reconcile_probe::<#ty>(::core::marker::PhantomData)).__nana_eq(__a, __b)
+                    });
+                });
+            }
+            arm_bindings.push(arm_binding);
+        }
+        let arm = match &variant.fields {
+            Fields::Unit => quote!(#name::#ident => false,),
+            Fields::Named(_) => quote! {
+                #name::#ident { #(#arm_named_pats),* } => {
+                    let mut __nana_changed = false;
+                    #(#arm_stmts)*
+                    __nana_changed
+                }
+            },
+            Fields::Unnamed(_) => quote! {
+                #name::#ident(#(#arm_bindings),*) => {
+                    let mut __nana_changed = false;
+                    #(#arm_stmts)*
+                    __nana_changed
+                }
+            },
+        };
+        variant_arms.push(arm);
+    }
+    let enum_where = if generic_enum_field_tys.is_empty() {
+        quote!()
+    } else {
+        quote!(where #(#generic_enum_field_tys: ::core::cmp::PartialEq),*)
+    };
+    let reconcile_doc = format!(
+        "Reconciles `{name}`: replaces the store when the variant changes, or diffs variant fields in place when the variant matches."
+    );
+    accessors.push(Accessor {
+        declaration: quote! {
+            #[doc = #reconcile_doc]
+            #[track_caller]
+            fn reconcile(self, next: #value) -> bool
+            #enum_where;
+        },
+        definition: quote! {
+            #[track_caller]
+            fn reconcile(self, next: #value) -> bool
+            #enum_where
+            {
+                use #reconcile_compare as _;
+                let ::core::option::Option::Some(__nana_same_variant) =
+                    #same_variant(self, &next)
+                else {
+                    return false;
+                };
+                if !__nana_same_variant {
+                    self.set(next);
+                    return true;
+                }
+                match next {
+                    #(#variant_arms)*
+                }
+            }
+        },
+    });
+    Ok(accessors)
+}
+
+fn type_mentions_any_param(ty: &syn::Type, params: &[&Ident]) -> bool {
+    if params.is_empty() {
+        return false;
+    }
+    use syn::visit::Visit;
+    struct Finder<'a> {
+        params: &'a [&'a Ident],
+        found: bool,
+    }
+    impl<'ast> Visit<'ast> for Finder<'_> {
+        fn visit_path(&mut self, path: &'ast syn::Path) {
+            if path.leading_colon.is_none()
+                && let Some(seg) = path.segments.first()
+                && self.params.contains(&&seg.ident)
+            {
+                self.found = true;
+                return;
+            }
+            syn::visit::visit_path(self, path);
         }
     }
-    Ok(accessors)
+    let mut finder = Finder {
+        params,
+        found: false,
+    };
+    finder.visit_type(ty);
+    finder.found
 }
 
 /// `LoadingMore` → `loading_more`.

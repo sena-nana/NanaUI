@@ -2,7 +2,7 @@
 use nana_ui_platform::host::WindowCommand;
 use nana_ui_platform::{
     DisplayInfo, FullscreenRequest, InputRegionOutcome, InputRegionSnapshot, MousePassthroughMode,
-    WindowId, WindowInteractionCapabilities, WindowResizeEdge,
+    WindowFocusTracker, WindowId, WindowInteractionCapabilities, WindowResizeEdge,
 };
 use std::{
     future::Future,
@@ -268,6 +268,7 @@ pub struct WindowService {
     wake: Arc<dyn Fn() + Send + Sync>,
     host_thread: ThreadId,
     identities: Arc<Mutex<(u64, std::collections::HashMap<WindowId, u64>)>>,
+    focus: Arc<Mutex<WindowFocusTracker<WindowId>>>,
 }
 impl WindowService {
     pub(crate) fn channel(wake: Arc<dyn Fn() + Send + Sync>) -> (Self, mpsc::Receiver<Request>) {
@@ -278,6 +279,7 @@ impl WindowService {
                 wake,
                 host_thread: std::thread::current().id(),
                 identities: Arc::new(Mutex::new((0, std::collections::HashMap::new()))),
+                focus: Arc::new(Mutex::new(WindowFocusTracker::new())),
             },
             receiver,
         )
@@ -340,6 +342,22 @@ impl WindowService {
     }
     pub(crate) fn unregister(&self, id: WindowId) {
         self.identities.lock().unwrap().1.remove(&id);
+        self.focus.lock().unwrap().remove_window(&id);
+    }
+    pub(crate) fn set_window_focused(&self, id: WindowId, focused: bool) {
+        self.focus.lock().unwrap().set_window_focused(id, focused);
+    }
+    /// Currently focused / key window hosted by this service, if any.
+    pub fn focused_window(&self) -> Option<WindowId> {
+        self.focus.lock().unwrap().focused_window().copied()
+    }
+    /// Whether `id` is currently the focused / key window.
+    pub fn is_window_focused(&self, id: WindowId) -> bool {
+        self.focus.lock().unwrap().is_window_focused(&id)
+    }
+    /// Whether any window hosted by this service currently has focus.
+    pub fn has_focused_window(&self) -> bool {
+        self.focus.lock().unwrap().is_application_foreground()
     }
     pub(crate) fn is_current(&self, id: WindowId, generation: u64) -> bool {
         self.identities.lock().unwrap().1.get(&id) == Some(&generation)
@@ -467,6 +485,10 @@ impl WindowHandle {
     }
     pub fn id(&self) -> WindowId {
         self.id
+    }
+    /// Whether this window is currently the host's focused / key window.
+    pub fn is_focused(&self) -> bool {
+        self.service.is_window_focused(self.id)
     }
     fn control(&self, control: Control) -> WindowRequest<()> {
         let (request, reply) = WindowRequest::pair(self.service.host_thread);

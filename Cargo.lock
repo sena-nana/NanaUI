@@ -2388,6 +2388,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "nana-path"
+version = "0.1.0-alpha.1"
+
+[[package]]
 name = "nana-svg-raster"
 version = "0.1.0-alpha.1"
 dependencies = [
@@ -2537,6 +2541,7 @@ version = "0.1.0-alpha.1"
 dependencies = [
  "jni 0.21.1",
  "nana-diagnostics",
+ "nana-path",
  "nana-ui-core",
  "nana-ui-input",
  "ndk-context",

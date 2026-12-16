@@ -19,6 +19,7 @@ members = [
     "crates/nana-text",
     "tools/css-parity",
     "crates/nana-ui-platform",
+    "crates/nana-path",
     "crates/nana-ui-input",
     "crates/nana-ui-devtools",
     "crates/nana-frame-exchange",
@@ -70,6 +71,7 @@ nana-ui-viewport3d = { version = "0.1.0-alpha.1", path = "crates/nana-ui-viewpor
 nana-svg-raster = { version = "0.1.0-alpha.1", path = "crates/nana-svg-raster" }
 nana-text = { version = "0.1.0-alpha.1", path = "crates/nana-text" }
 nana-ui-platform = { version = "0.1.0-alpha.1", path = "crates/nana-ui-platform", default-features = false }
+nana-path = { version = "0.1.0-alpha.1", path = "crates/nana-path" }
 nana-ui-input = { version = "0.1.0-alpha.1", path = "crates/nana-ui-input" }
 nana-ui-devtools = { version = "0.1.0-alpha.1", path = "crates/nana-ui-devtools" }
 nana-frame-exchange = { version = "0.1.0-alpha.1", path = "crates/nana-frame-exchange" }

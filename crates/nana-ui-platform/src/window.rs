@@ -837,6 +837,11 @@ pub struct WindowDescriptor {
     /// `HitTestBehavior::Resize` handles on their own silhouette so transparent
     /// cutouts remain pass-through.
     pub auto_resize_border: bool,
+    /// Optional insets (`[top, right, bottom, left]` in logical px) from the
+    /// outer viewport to the window's visible contour when `auto_resize_border`
+    /// is enabled. Keeps resize strips aligned with an inset floating silhouette
+    /// while leaving any outer transparent margin pass-through (`[0.0; 4]` by default).
+    pub resize_contour_insets: [f32; 4],
     /// Move this window through NanaUI's pointer-driven frame move instead of
     /// entering the platform's nested native move loop. This keeps the host
     /// event loop running while the window follows the pointer, at the cost
@@ -953,6 +958,7 @@ impl WindowDescriptor {
             parent: None,
             system_caption: false,
             auto_resize_border: true,
+            resize_contour_insets: [0.0; 4],
             host_managed_drag: false,
             icon: None,
             surface: WindowSurfacePreference::Auto,
@@ -1038,6 +1044,14 @@ impl WindowDescriptor {
     /// frameless resizable windows (default `true`).
     pub const fn auto_resize_border(mut self, enabled: bool) -> Self {
         self.auto_resize_border = enabled;
+        self
+    }
+
+    /// Sets `[top, right, bottom, left]` insets (in logical px) from the
+    /// viewport edges to the visible window contour used by automatic resize
+    /// strips (`[0.0; 4]` by default).
+    pub const fn resize_contour_insets(mut self, insets: [f32; 4]) -> Self {
+        self.resize_contour_insets = insets;
         self
     }
 

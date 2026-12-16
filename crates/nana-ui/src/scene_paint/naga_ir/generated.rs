@@ -8,7 +8,7 @@ pub(super) struct NagaStage {
     pub len: u32,
 }
 
-pub(super) const CORE_UNCOMPRESSED_LEN: usize = 773515;
+pub(super) const CORE_UNCOMPRESSED_LEN: usize = 799546;
 #[cfg(any(test, feature = "charts"))]
 pub(super) const CHARTS_UNCOMPRESSED_LEN: usize = 162319;
 #[cfg(feature = "hosted")]
@@ -63,6 +63,54 @@ pub(super) static STAGES: &[NagaStage] = &[
         archive: 0,
         offset: 239211,
         len: 41876,
+    },
+    #[cfg(any(test, feature = "charts"))]
+    NagaStage {
+        source_hash: 0x70a284d2a0de5e1f,
+        entry: "chart_line_vs",
+        archive: 1,
+        offset: 0,
+        len: 9925,
+    },
+    #[cfg(any(test, feature = "charts"))]
+    NagaStage {
+        source_hash: 0x70a284d2a0de5e1f,
+        entry: "chart_line_fs",
+        archive: 1,
+        offset: 9925,
+        len: 43441,
+    },
+    #[cfg(any(test, feature = "charts"))]
+    NagaStage {
+        source_hash: 0x70a284d2a0de5e1f,
+        entry: "chart_area_vs",
+        archive: 1,
+        offset: 53366,
+        len: 8978,
+    },
+    #[cfg(any(test, feature = "charts"))]
+    NagaStage {
+        source_hash: 0x70a284d2a0de5e1f,
+        entry: "chart_area_fs",
+        archive: 1,
+        offset: 62344,
+        len: 42071,
+    },
+    #[cfg(any(test, feature = "charts"))]
+    NagaStage {
+        source_hash: 0x70a284d2a0de5e1f,
+        entry: "chart_shape_vs",
+        archive: 1,
+        offset: 104415,
+        len: 10986,
+    },
+    #[cfg(any(test, feature = "charts"))]
+    NagaStage {
+        source_hash: 0x70a284d2a0de5e1f,
+        entry: "chart_shape_fs",
+        archive: 1,
+        offset: 115401,
+        len: 46918,
     },
     NagaStage {
         source_hash: 0xa9163e9114a0ec55,
@@ -163,185 +211,137 @@ pub(super) static STAGES: &[NagaStage] = &[
         len: 2049,
     },
     NagaStage {
-        source_hash: 0x5c6d079f0d99d9dc,
+        source_hash: 0x312eed931ed39d2c,
         entry: "vs_main",
         archive: 0,
         offset: 441260,
-        len: 3208,
+        len: 3849,
     },
     NagaStage {
-        source_hash: 0x5c6d079f0d99d9dc,
+        source_hash: 0x312eed931ed39d2c,
         entry: "fs_main",
         archive: 0,
-        offset: 444468,
-        len: 16108,
+        offset: 445109,
+        len: 41498,
     },
     NagaStage {
         source_hash: 0x35c8366ffbdaa9aa,
         entry: "vs_main",
         archive: 0,
-        offset: 460576,
+        offset: 486607,
         len: 29322,
     },
     NagaStage {
         source_hash: 0x35c8366ffbdaa9aa,
         entry: "fs_main",
         archive: 0,
-        offset: 489898,
+        offset: 515929,
         len: 35381,
     },
     NagaStage {
         source_hash: 0x4e3d7a69dbb6794b,
         entry: "vs_main",
         archive: 0,
-        offset: 525279,
+        offset: 551310,
         len: 43552,
     },
     NagaStage {
         source_hash: 0x4e3d7a69dbb6794b,
         entry: "fs_main",
         archive: 0,
-        offset: 568831,
+        offset: 594862,
         len: 39522,
     },
     NagaStage {
         source_hash: 0x923e78b41490168e,
         entry: "vs_main",
         archive: 0,
-        offset: 608353,
+        offset: 634384,
         len: 43552,
     },
     NagaStage {
         source_hash: 0x923e78b41490168e,
         entry: "fs_main",
         archive: 0,
-        offset: 651905,
+        offset: 677936,
         len: 39668,
     },
     NagaStage {
         source_hash: 0xcc86d171d69820e8,
         entry: "vertex_main",
         archive: 0,
-        offset: 691573,
+        offset: 717604,
         len: 1374,
     },
     NagaStage {
         source_hash: 0xcc86d171d69820e8,
         entry: "fragment_main",
         archive: 0,
-        offset: 692947,
+        offset: 718978,
         len: 1271,
     },
     NagaStage {
         source_hash: 0x1cc15547c93599aa,
         entry: "vertex_main",
         archive: 0,
-        offset: 694218,
+        offset: 720249,
         len: 31007,
     },
     NagaStage {
         source_hash: 0x1cc15547c93599aa,
         entry: "vertex_main_simple",
         archive: 0,
-        offset: 725225,
+        offset: 751256,
         len: 2777,
     },
     NagaStage {
         source_hash: 0x1cc15547c93599aa,
         entry: "fragment_simple_blend",
         archive: 0,
-        offset: 728002,
+        offset: 754033,
         len: 1980,
     },
     NagaStage {
         source_hash: 0x1cc15547c93599aa,
         entry: "fragment_simple_replace",
         archive: 0,
-        offset: 729982,
+        offset: 756013,
         len: 2202,
     },
     NagaStage {
         source_hash: 0x1cc15547c93599aa,
         entry: "fragment_main",
         archive: 0,
-        offset: 732184,
+        offset: 758215,
         len: 39741,
     },
     NagaStage {
         source_hash: 0x001d03cdd71f4726,
         entry: "vs",
         archive: 0,
-        offset: 771925,
+        offset: 797956,
         len: 317,
     },
     NagaStage {
         source_hash: 0x001d03cdd71f4726,
         entry: "fs_passthrough",
         archive: 0,
-        offset: 772242,
+        offset: 798273,
         len: 219,
     },
     NagaStage {
         source_hash: 0x001d03cdd71f4726,
         entry: "fs_decode",
         archive: 0,
-        offset: 772461,
+        offset: 798492,
         len: 525,
     },
     NagaStage {
         source_hash: 0x001d03cdd71f4726,
         entry: "fs_encode",
         archive: 0,
-        offset: 772986,
+        offset: 799017,
         len: 529,
-    },
-    #[cfg(any(test, feature = "charts"))]
-    NagaStage {
-        source_hash: 0x70a284d2a0de5e1f,
-        entry: "chart_line_vs",
-        archive: 1,
-        offset: 0,
-        len: 9925,
-    },
-    #[cfg(any(test, feature = "charts"))]
-    NagaStage {
-        source_hash: 0x70a284d2a0de5e1f,
-        entry: "chart_line_fs",
-        archive: 1,
-        offset: 9925,
-        len: 43441,
-    },
-    #[cfg(any(test, feature = "charts"))]
-    NagaStage {
-        source_hash: 0x70a284d2a0de5e1f,
-        entry: "chart_area_vs",
-        archive: 1,
-        offset: 53366,
-        len: 8978,
-    },
-    #[cfg(any(test, feature = "charts"))]
-    NagaStage {
-        source_hash: 0x70a284d2a0de5e1f,
-        entry: "chart_area_fs",
-        archive: 1,
-        offset: 62344,
-        len: 42071,
-    },
-    #[cfg(any(test, feature = "charts"))]
-    NagaStage {
-        source_hash: 0x70a284d2a0de5e1f,
-        entry: "chart_shape_vs",
-        archive: 1,
-        offset: 104415,
-        len: 10986,
-    },
-    #[cfg(any(test, feature = "charts"))]
-    NagaStage {
-        source_hash: 0x70a284d2a0de5e1f,
-        entry: "chart_shape_fs",
-        archive: 1,
-        offset: 115401,
-        len: 46918,
     },
     #[cfg(feature = "hosted")]
     NagaStage {

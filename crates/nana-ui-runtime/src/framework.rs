@@ -957,6 +957,8 @@ impl ComponentLifecycle {
 struct ComponentLifecycle {
     now: Duration,
     pointer_positions: HashMap<(DocumentId, u64), (f32, f32), crate::BuildIdHasher>,
+    pointer_velocities:
+        HashMap<(DocumentId, u64), ((f32, f32), Duration, f32), crate::BuildIdHasher>,
     loading: HashMap<StableNodeId, LoadingComponent, crate::BuildIdHasher>,
     overlay_pointer_sequences: HashSet<(DocumentId, u64), crate::BuildIdHasher>,
     overlay_outside_presses: HashMap<(DocumentId, u64), (StableNodeId, u64), crate::BuildIdHasher>,
@@ -3997,9 +3999,36 @@ impl AppContext {
             self.component_lifecycle
                 .pointer_positions
                 .insert(key, position);
+            let now = self.component_lifecycle.now;
+            let speed = self
+                .component_lifecycle
+                .pointer_velocities
+                .get(&key)
+                .and_then(|&(prev_pos, prev_at, _)| {
+                    let dt = now.saturating_sub(prev_at).as_secs_f32();
+                    if dt > f32::default() {
+                        Some((position.0 - prev_pos.0).hypot(position.1 - prev_pos.1) / dt)
+                    } else {
+                        None
+                    }
+                })
+                .unwrap_or_default();
+            self.component_lifecycle
+                .pointer_velocities
+                .insert(key, (position, now, speed));
         } else {
             self.component_lifecycle.pointer_positions.remove(&key);
+            self.component_lifecycle.pointer_velocities.remove(&key);
         }
+    }
+
+    pub(crate) fn max_pointer_speed_in_document(&self, document: DocumentId) -> f32 {
+        self.component_lifecycle
+            .pointer_velocities
+            .iter()
+            .filter(|&(&(doc, _), _)| doc == document)
+            .map(|(_, &(_, _, speed))| speed)
+            .fold(f32::default(), f32::max)
     }
 
     /// The document animation clock: the time the last frame (or input
@@ -4080,6 +4109,9 @@ impl AppContext {
             self.sync_pointer_hover_listeners(previous, target)?;
         } else if let Some(target) = target {
             self.reposition_follow_cursor_tooltip(target)?;
+            if let Some(card) = self.enclosing_hover_surface(target) {
+                self.refresh_hover_card_flick_gate(card, now)?;
+            }
         }
         self.sync_pointer_hooks(document, pointer_id, previous, target)?;
         if previous != target {

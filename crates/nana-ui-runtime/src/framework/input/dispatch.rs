@@ -184,6 +184,8 @@ impl AppContext {
         if touch && *phase == PointerPhase::Down {
             self.note_touch_target(document, *pointer_id, target);
         }
+        self.component_lifecycle.now = now;
+        self.world.observe_host_time(now);
         self.set_pointer_location(document, *pointer_id, Some((*x, *y)));
         self.set_pointer_hover_at(document, *pointer_id, target, now)?;
         if *phase == PointerPhase::Down {

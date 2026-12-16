@@ -262,7 +262,7 @@ impl WinitInputAdapter {
                 let buttons = self.pointer.set_button_pressed(button_code, pressed);
                 (
                     device_id,
-                    InputPayload::Pointer(self.pointer.pointer_event(
+                    InputPayload::Pointer(self.pointer.pointer_event_at(
                         map_button_source(button, *primary, *device_id),
                         if pressed {
                             PointerPhase::Down
@@ -275,6 +275,7 @@ impl WinitInputAdapter {
                         modifiers,
                         screen_origin,
                         None,
+                        now,
                     )),
                     None,
                 )

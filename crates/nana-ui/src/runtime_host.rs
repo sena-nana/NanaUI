@@ -228,6 +228,20 @@ impl<Message: Send + 'static> RuntimeProgramContext<Message> {
         self.window_id
     }
 
+    /// Currently focused / key window of the host application, if any.
+    pub fn focused_window(&self) -> Option<WindowId> {
+        self.window
+            .as_ref()
+            .and_then(|handle| handle.service().focused_window())
+    }
+
+    /// Whether this window is currently the focused / key window.
+    pub fn is_window_focused(&self) -> bool {
+        self.window
+            .as_ref()
+            .is_some_and(crate::WindowHandle::is_focused)
+    }
+
     /// [`WindowDescriptor::tag`](crate::WindowDescriptor::tag) of this window,
     /// available from `initialize_window` / `ApplicationState::build` on.
     /// `None` once the window has closed.

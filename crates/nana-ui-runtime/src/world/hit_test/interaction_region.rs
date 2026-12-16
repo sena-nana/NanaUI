@@ -53,6 +53,10 @@ pub struct WindowInteractionRegionConfig {
     pub scale_factor: f32,
     pub background: InputRegionBackground,
     pub resize_border_thickness: f32,
+    /// Optional `[top, right, bottom, left]` insets (in content logical px) from
+    /// the outer viewport to the visible window contour used by automatic
+    /// resize border strips.
+    pub resize_contour_insets: [f32; 4],
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -64,6 +68,7 @@ struct RegionCacheKey {
     scale_milli: u32,
     background: u8,
     resize_thickness_bits: u32,
+    resize_contour_insets_bits: [u32; 4],
 }
 
 impl RegionCacheKey {
@@ -89,6 +94,7 @@ impl RegionCacheKey {
             scale_milli,
             background: config.background.tag(),
             resize_thickness_bits: config.resize_border_thickness.to_bits(),
+            resize_contour_insets_bits: config.resize_contour_insets.map(f32::to_bits),
         }
     }
 }
@@ -359,8 +365,19 @@ fn build_snapshot(
         )
     }));
     if config.resize_border_thickness.is_finite() && config.resize_border_thickness > 0.0 {
-        append_resize_border_strips(viewport, config.resize_border_thickness, &mut pipeline);
-        source_rect_count += 8;
+        let sanitize = |v: f32| {
+            if v.is_finite() && v > 0.0 { v } else { 0.0 }
+        };
+        let contour = RegionBox {
+            x0: (viewport.x0 + sanitize(config.resize_contour_insets[3])).min(viewport.x1),
+            y0: (viewport.y0 + sanitize(config.resize_contour_insets[0])).min(viewport.y1),
+            x1: (viewport.x1 - sanitize(config.resize_contour_insets[1])).max(viewport.x0),
+            y1: (viewport.y1 - sanitize(config.resize_contour_insets[2])).max(viewport.y0),
+        };
+        if contour.x1 > contour.x0 && contour.y1 > contour.y0 {
+            append_resize_border_strips(contour, config.resize_border_thickness, &mut pipeline);
+            source_rect_count += 8;
+        }
     }
     pipeline.extend(below_resize);
     if config.background == InputRegionBackground::OpaqueClient {
@@ -639,40 +656,42 @@ fn append_resize_border_strips(
     if t_x <= MIN_REGION_EXTENT || t_y <= MIN_REGION_EXTENT {
         return;
     }
+    let x0 = viewport.x0;
+    let y0 = viewport.y0;
     let w = viewport.x1;
     let h = viewport.y1;
     let strips = [
         (
             RegionBox {
-                x0: 0.0,
-                y0: 0.0,
-                x1: t_x,
-                y1: t_y,
+                x0,
+                y0,
+                x1: (x0 + t_x).min(w),
+                y1: (y0 + t_y).min(h),
             },
             WindowResizeEdge::NorthWest,
         ),
         (
             RegionBox {
-                x0: w - t_x,
-                y0: 0.0,
+                x0: (w - t_x).max(x0),
+                y0,
                 x1: w,
-                y1: t_y,
+                y1: (y0 + t_y).min(h),
             },
             WindowResizeEdge::NorthEast,
         ),
         (
             RegionBox {
-                x0: 0.0,
-                y0: h - t_y,
-                x1: t_x,
+                x0,
+                y0: (h - t_y).max(y0),
+                x1: (x0 + t_x).min(w),
                 y1: h,
             },
             WindowResizeEdge::SouthWest,
         ),
         (
             RegionBox {
-                x0: w - t_x,
-                y0: h - t_y,
+                x0: (w - t_x).max(x0),
+                y0: (h - t_y).max(y0),
                 x1: w,
                 y1: h,
             },
@@ -680,37 +699,37 @@ fn append_resize_border_strips(
         ),
         (
             RegionBox {
-                x0: t_x,
-                y0: 0.0,
-                x1: w - t_x,
-                y1: t_y,
+                x0: (x0 + t_x).min(w),
+                y0,
+                x1: (w - t_x).max(x0),
+                y1: (y0 + t_y).min(h),
             },
             WindowResizeEdge::North,
         ),
         (
             RegionBox {
-                x0: t_x,
-                y0: h - t_y,
-                x1: w - t_x,
+                x0: (x0 + t_x).min(w),
+                y0: (h - t_y).max(y0),
+                x1: (w - t_x).max(x0),
                 y1: h,
             },
             WindowResizeEdge::South,
         ),
         (
             RegionBox {
-                x0: 0.0,
-                y0: t_y,
-                x1: t_x,
-                y1: h - t_y,
+                x0,
+                y0: (y0 + t_y).min(h),
+                x1: (x0 + t_x).min(w),
+                y1: (h - t_y).max(y0),
             },
             WindowResizeEdge::West,
         ),
         (
             RegionBox {
-                x0: w - t_x,
-                y0: t_y,
+                x0: (w - t_x).max(x0),
+                y0: (y0 + t_y).min(h),
                 x1: w,
-                y1: h - t_y,
+                y1: (h - t_y).max(y0),
             },
             WindowResizeEdge::East,
         ),
@@ -986,6 +1005,7 @@ mod tests {
             scale_factor: 1.0,
             background: InputRegionBackground::TransparentForward,
             resize_border_thickness: resize_thickness,
+            resize_contour_insets: [0.0; 4],
         }
     }
 
@@ -1578,6 +1598,7 @@ mod tests {
             scale_factor: 1.0,
             background: InputRegionBackground::OpaqueClient,
             resize_border_thickness: 8.0,
+            resize_contour_insets: [0.0; 4],
         };
         let snap = builder.update(&world, d, cfg).expect("initial snapshot");
 
@@ -1683,6 +1704,7 @@ mod tests {
             scale_factor: 1.0,
             background: InputRegionBackground::OpaqueClient,
             resize_border_thickness: 8.0,
+            resize_contour_insets: [0.0; 4],
         };
 
         // Case A: settled identity compositor transform overlay (like FormShell Chrome after reveal).
@@ -1783,6 +1805,7 @@ mod tests {
                     scale_factor: 1.0,
                     background: InputRegionBackground::TransparentForward,
                     resize_border_thickness: 0.0,
+                    resize_contour_insets: [0.0; 4],
                 },
             )
             .expect("snapshot with auto_resize_border disabled");
@@ -1834,6 +1857,7 @@ mod tests {
             scale_factor: 1.0,
             background: InputRegionBackground::TransparentForward,
             resize_border_thickness: 0.0,
+            resize_contour_insets: [0.0; 4],
         };
         let mut builder = WindowInteractionRegionBuilder::default();
         assert!(builder.update(&world, d, cfg).is_some());
@@ -1873,5 +1897,61 @@ mod tests {
             builder.update(&world, d, cfg).is_none(),
             "settled forwards transform overlay should hit cache on idle frames"
         );
+    }
+
+    #[test]
+    fn resize_contour_insets_hug_visible_inset_contour_and_leave_margin_passthrough() {
+        let mut world = UiWorld::new();
+        let d = doc();
+        let (root, card) = (nid(1), nid(2));
+
+        let mut q = MutationQueue::new();
+        add_box(
+            &mut q,
+            d,
+            root,
+            None,
+            rect_box(0.0, 0.0, 400.0, 300.0),
+            false,
+            NodeStyle::default(),
+        );
+        add_box(
+            &mut q,
+            d,
+            card,
+            Some(root),
+            rect_box(20.0, 16.0, 360.0, 268.0),
+            true,
+            NodeStyle::default(),
+        );
+        world.commit(q).unwrap();
+        sync_world(&mut world, d);
+
+        let mut builder = WindowInteractionRegionBuilder::default();
+        let cfg = WindowInteractionRegionConfig {
+            logical_size: (400.0, 300.0),
+            scale_factor: 1.0,
+            background: InputRegionBackground::TransparentForward,
+            resize_border_thickness: 8.0,
+            resize_contour_insets: [16.0, 20.0, 16.0, 20.0],
+        };
+        let snap = builder.update(&world, d, cfg).expect("contour snapshot");
+        // Outer transparent margin stays pass-through.
+        assert_eq!(snap.classify(4.0, 4.0), NativeHitTestClass::PassThrough);
+        // Inner contour edges at (20, 16) .. (380, 284) carry resize strips.
+        assert_eq!(
+            snap.classify(22.0, 18.0),
+            NativeHitTestClass::Resize(WindowResizeEdge::NorthWest)
+        );
+        assert_eq!(
+            snap.classify(200.0, 18.0),
+            NativeHitTestClass::Resize(WindowResizeEdge::North)
+        );
+        assert_eq!(
+            snap.classify(378.0, 282.0),
+            NativeHitTestClass::Resize(WindowResizeEdge::SouthEast)
+        );
+        // Card interior remains Client.
+        assert_eq!(snap.classify(200.0, 150.0), NativeHitTestClass::Client);
     }
 }

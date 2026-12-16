@@ -21,6 +21,7 @@ name = "nana_ui_platform"
 path = "src/lib.rs"
 
 [dependencies]
+nana-path.workspace = true
 nana-ui-core.workspace = true
 nana-ui-input.workspace = true
 nana-diagnostics.workspace = true

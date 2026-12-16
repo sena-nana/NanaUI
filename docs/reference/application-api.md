@@ -7,7 +7,7 @@
 | 消费方 | crate / 包 | 入口 |
 | --- | --- | --- |
 | 新的桌面界面 | `nana-ui`（feature `hosted`） | `nana_ui::runtime`、`ApplicationState`、`RuntimeApplication`、`NanaApplication::builder` / `run_runtime` |
-| 窗口设置 / 输入类型 | 通常经 `nana-ui` 再导出；需要时直接 `nana-ui-platform`（输入合同本身在 `nana-ui-input`） | `WindowDescriptor`、`WindowHandle`、`CanonicalInputEvent`、`InputPayload`、`InputEndpoint`、`HostServices` |
+| 窗口设置 / 输入 / 路径类型 | 独立几何与路径原语在 `nana-path`；窗口/平台原语在 `nana-ui-platform`（经 `nana_ui::path` / `nana_ui::platform` 再导出）；输入合同在 `nana-ui-input` | `nana_path`、`WindowDescriptor`、`WindowHandle`、`CanonicalInputEvent`、`InputPayload`、`InputEndpoint`、`HostServices`、`BoundedBackgroundWorker`、`SingleflightGate`、`TtlBackgroundCache`、`DeadlineCoalescer` |
 
 不要直接依赖 `nana-ui-devtools`、`nana-css-parity` 来画产品界面。前者是无头调试。后者是 CSS 对照测试。
 
@@ -27,7 +27,7 @@
         → RoutedEvent → 宿主 → RuntimeProgram::input_event(RoutedInput)
 ```
 
-- **负载**：`Pointer`、`PointerEnter` / `PointerLeave`、`Wheel`、`Key`（物理键为 W3C
+- **负载**：`Pointer`（含宿主多击计数 `click_count: u8`，可通过 `PointerState::pointer_event_at` 等统一时间源更新）、`PointerEnter` / `PointerLeave`、`Wheel`、`Key`（物理键为 W3C
   `code`。如 `KeyA`。逻辑键为布局解析后的名称）、`Text(CommittedText)`、`Composition`、
   `Focus` 以及设备与 source 的连接/断开。一次按键和它输入的文本是两个事件。文本带着按键的
   sequence：按键被控件处理（快捷键、焦点切换、提交表单、终端已发出字节）时。路由丢弃这段

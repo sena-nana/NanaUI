@@ -59,6 +59,7 @@ descriptors! {
     PROGRESS => { type_id: "nana.progress", tags: &["progress"] },
     SPINNER => { type_id: "nana.spinner", tags: &["spinner"] },
     STATUS_BADGE => { type_id: "nana.status-badge", tags: &["status-badge"] },
+    STATUS_DOT => { type_id: "nana.status-dot", tags: &["status-dot"] },
     VALIDATION_MESSAGE => { type_id: "nana.validation-message", tags: &["validation-message"] },
     EMPTY_STATE => { type_id: "nana.empty-state", tags: &["empty-state"] },
     PATH_TEXT => { type_id: "nana.path-text", tags: &["path-text"] },

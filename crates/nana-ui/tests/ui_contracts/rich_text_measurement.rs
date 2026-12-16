@@ -31,6 +31,7 @@ fn pointer(phase: PointerPhase, x: f32, y: f32) -> InputPayload {
         twist: 0,
         is_primary: true,
         activation_click: false,
+        click_count: u8::from(phase == PointerPhase::Down),
         modifiers: InputModifiers::default(),
     })
 }

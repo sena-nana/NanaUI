@@ -184,7 +184,8 @@ struct CompositeUniforms {
     blur_scale: f32,
     /// The surface's paint opacity, which its blurred backdrop takes too.
     opacity: f32,
-    _pad_blur: [f32; 2],
+    clip_motion_id: u32,
+    clip_scale: f32,
 }
 
 const COMPOSITE_UNIFORM_SIZE: usize = 240;
@@ -205,6 +206,7 @@ pub(super) struct BackdropRequest {
     /// its backdrop-filter image as well as to its background.
     pub opacity: f32,
     pub clip: FragmentClip,
+    pub scale: f32,
     pub padded_origin: [f32; 2],
     pub padded_size: [u32; 2],
     pub quad_logical_origin: [f32; 2],
@@ -409,6 +411,7 @@ impl BackdropPipeline {
             [
                 super::wgsl::COLOR,
                 super::wgsl::QUAD_PAINT_DATA,
+                super::wgsl::MOTION,
                 super::wgsl::BACKDROP_COMPOSITE,
             ]
         );
@@ -442,10 +445,11 @@ impl BackdropPipeline {
             wgpu::BlendState::REPLACE,
             "nana-ui.scene.backdrop.blur.pipeline",
         )?;
+        let motion_layout = super::motion::motion_bind_layout_for_policy(device, Some(policy));
         let composite_pipeline_layout =
             device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                 label: Some("nana-ui.scene.backdrop.composite.pipeline"),
-                bind_group_layouts: &[Some(&composite_bind_layout)],
+                bind_group_layouts: &[Some(&composite_bind_layout), Some(&motion_layout)],
                 immediate_size: 0,
             });
         let composite_pipeline = try_cached_fullscreen_pipeline(
@@ -825,6 +829,7 @@ impl BackdropPipeline {
             saturate: filter.saturate,
             opacity: opacity.clamp(0.0, 1.0),
             clip,
+            scale,
             padded_origin: [padded_x as f32, padded_y as f32],
             padded_size: [padded_w, padded_h],
             quad_logical_origin: [logical_bounds.x * scale, logical_bounds.y * scale],
@@ -915,7 +920,8 @@ impl BackdropPipeline {
                 corner_exponent,
                 blur_scale: 1.0 / downsample,
                 opacity: request.opacity,
-                _pad_blur: [0.0; 2],
+                clip_motion_id: request.clip.motion_id,
+                clip_scale: request.scale,
             };
             let uploaded = target.uploaded_slots.get_mut(slot as usize);
             match uploaded {
@@ -991,6 +997,7 @@ impl BackdropPipeline {
         request: &BackdropRequest,
         paint_buffer: &wgpu::Buffer,
         paint_buffer_generation: u64,
+        motion: &wgpu::BindGroup,
         gpu_work: Option<&crate::gpu_work::GpuWorkSink>,
         backdrop_passes: &mut u32,
         scissor: Option<PhysicalRect>,
@@ -1205,6 +1212,7 @@ impl BackdropPipeline {
         );
         pass.set_pipeline(&self.composite_pipeline);
         pass.set_bind_group(0, &*composite_bind, &[composite_offset]);
+        pass.set_bind_group(1, motion, &[]);
         pass.draw(0..6, 0..1);
         drop(pass);
 
@@ -1325,6 +1333,7 @@ mod tests {
             saturate: 1.0,
             opacity: 1.0,
             clip: FragmentClip::PASS,
+            scale: 1.0,
             padded_origin: [0.0, 0.0],
             padded_size: [16, 16],
             quad_logical_origin: [0.0, 0.0],
