@@ -38,6 +38,7 @@ mod scroll;
 mod select_menu;
 mod smooth_scroll;
 mod touch_scroll;
+pub(crate) use self::select_menu::CONTEXT_MENU_POINTER;
 pub(crate) use select_menu::{
     DROPDOWN_MENU_POINTER, SEARCH_DROPDOWN_MENU_POINTER, SELECT_MENU_POINTER,
 };
@@ -419,6 +420,7 @@ impl EditableText for ContextMenu {
         if !self.state.replace_selection(text) {
             return false;
         }
+        self.scroll = crate::SelectMenuScroll::default();
         self.apply_anchor();
         true
     }
@@ -441,6 +443,7 @@ impl EditableText for ContextMenu {
         {
             return false;
         }
+        self.scroll = crate::SelectMenuScroll::default();
         self.apply_anchor();
         true
     }

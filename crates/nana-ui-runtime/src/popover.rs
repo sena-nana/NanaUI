@@ -11,13 +11,14 @@ use crate::view_components::project_common;
 use crate::widget_visual::push_component_image;
 use crate::{
     AccessibilityRole, AccessibilityState, AppContext, CONTEXT_MENU_HINTS,
-    CONTEXT_MENU_IMAGE_BACKDROPS, CONTEXT_MENU_IMAGES, ComponentElevation, ComponentTextRegion,
-    ComponentTriggerSurface, ComputedStyle, InteractionState, LayoutBox, MenuSurfaceKind,
-    MutationQueue, NodeKind, NodeStyle, SelectOptionData, SelectOptionGeometry, StableNodeId,
-    TRIGGERED_OVERLAY_SURFACE_SLOT, TextHorizontalAlignment, TextVerticalAlignment,
-    TriggeredMenuOverlay, UiWorld, WidgetFloatingOverlay, WidgetFloatingOverlayKind, WidgetGlyph,
-    WidgetIcon, WidgetPaintCtx, WidgetPaintOp, WidgetPaintOutput, WidgetQuad, WidgetTaggedOp,
-    WidgetText, WidgetVisual, widget_collection_slot,
+    CONTEXT_MENU_IMAGE_BACKDROPS, CONTEXT_MENU_IMAGES, CONTEXT_MENU_SCROLLBAR, ComponentElevation,
+    ComponentTextRegion, ComponentTriggerSurface, ComputedStyle, InteractionState, LayoutBox,
+    MenuSurfaceKind, MutationQueue, NodeKind, NodeStyle, SelectMenuScroll, SelectOptionData,
+    SelectOptionGeometry, StableNodeId, TRIGGERED_OVERLAY_SURFACE_SLOT, TextHorizontalAlignment,
+    TextVerticalAlignment, TriggeredMenuOverlay, UiWorld, WidgetFloatingOverlay,
+    WidgetFloatingOverlayKind, WidgetGlyph, WidgetIcon, WidgetPaintCtx, WidgetPaintOp,
+    WidgetPaintOutput, WidgetQuad, WidgetTaggedOp, WidgetText, WidgetVisual,
+    widget_collection_slot,
 };
 
 pub(crate) const POPOVER_WIDTH: f32 = 240.0;
@@ -798,6 +799,7 @@ pub(crate) fn project_menu_surface(
             query: None,
             rows: Arc::from([]),
             highlighted: None,
+            scroll: SelectMenuScroll::default(),
         };
         if world.widget_visual_as::<MenuSurfaceVisual>(id) != Some(&visual) {
             mutations.set_widget_visual(id, Some(visual));
@@ -1202,6 +1204,7 @@ pub(crate) fn project_anchored_menu(
             query: None,
             rows: Arc::from([]),
             highlighted: None,
+            scroll: SelectMenuScroll::default(),
         };
         if world.widget_visual_as::<MenuSurfaceVisual>(id) != Some(&visual) {
             mutations.set_widget_visual(id, Some(visual));
@@ -1250,6 +1253,7 @@ pub struct MenuSurfaceVisual {
     pub query: Option<Arc<str>>,
     pub rows: Arc<[SelectOptionData]>,
     pub highlighted: Option<usize>,
+    pub scroll: SelectMenuScroll,
 }
 
 /// Projected geometry for a [`MenuSurfaceVisual`].
@@ -1263,9 +1267,13 @@ pub struct MenuSurfaceGeometry {
     pub trigger_image: Option<Arc<str>>,
     pub trigger_surface: Option<ComponentTriggerSurface>,
     pub surface: LayoutBox,
+    pub viewport: LayoutBox,
     pub search: Option<ComponentTextRegion>,
     pub search_field: Option<LayoutBox>,
     pub options: Vec<SelectOptionGeometry>,
+    pub scroll: f32,
+    pub max_scroll: f32,
+    pub scrollbar: Option<crate::ScrollbarBar>,
     pub elevation: ComponentElevation,
     pub background: [f32; 4],
     pub border: [f32; 4],
@@ -1332,8 +1340,8 @@ impl MenuSurfaceVisual {
                 self.query.as_ref(),
                 &self.rows,
                 self.highlighted,
-                &style_model.palette,
-                style_model.metrics,
+                self.scroll,
+                style_model,
                 &world.framework_strings().menu_search,
                 world.chrome_text_measure(id),
                 theme,
@@ -1727,13 +1735,13 @@ impl MenuSurfaceVisual {
                 }),
             );
         }
+        let surface_radius = theme
+            .recipes()
+            .menu()
+            .surface_radius
+            .resolve(style_model.metrics);
         let paint_outer_surface = !self.overlay.is_some_and(|overlay| overlay.bare_surface);
         if paint_outer_surface && geometry.surface.height > 1.0 && geometry.surface.width > 1.0 {
-            let surface_radius = theme
-                .recipes()
-                .menu()
-                .surface_radius
-                .resolve(style_model.metrics);
             let quad = WidgetQuad {
                 rect: geometry.surface,
                 fill: Some(geometry.background.into()),
@@ -1780,9 +1788,27 @@ impl MenuSurfaceVisual {
                 }),
             );
         }
+        let clip_rows = geometry.max_scroll > 0.0 && geometry.viewport.height > 0.0;
+        let menu_pad = theme
+            .spacing()
+            .resolve(theme.recipes().menu().surface_padding);
+        let clip_radius = (surface_radius - menu_pad).max(0.0);
+        let clip_op = |op: WidgetTaggedOp| {
+            if clip_rows {
+                op.with_rounded_extra_clip(geometry.viewport, clip_radius)
+            } else {
+                op
+            }
+        };
         for (index, option) in geometry.options.iter().enumerate() {
+            if clip_rows
+                && (option.bounds.y >= geometry.viewport.y + geometry.viewport.height
+                    || option.bounds.y + option.bounds.height <= geometry.viewport.y)
+            {
+                continue;
+            }
             if let Some(background) = option.background {
-                out.push(
+                out.push_tagged(clip_op(WidgetTaggedOp::new(
                     10u64.saturating_add(index as u64),
                     WidgetPaintOp::Quad(WidgetQuad {
                         rect: option.bounds,
@@ -1790,7 +1816,7 @@ impl MenuSurfaceVisual {
                         corner_radius: [chrome_radii.menu_row; 4],
                         ..WidgetQuad::default()
                     }),
-                );
+                )));
             }
             if let Some(ref image) = option.image {
                 push_component_image(
@@ -1798,11 +1824,11 @@ impl MenuSurfaceVisual {
                     widget_collection_slot(CONTEXT_MENU_IMAGE_BACKDROPS, index),
                     widget_collection_slot(CONTEXT_MENU_IMAGES, index),
                     image,
-                    |op| op,
+                    clip_op,
                 );
             }
             if let Some((icon, icon_bounds, color)) = option.icon {
-                out.push(
+                out.push_tagged(clip_op(WidgetTaggedOp::new(
                     80u64.saturating_add(index as u64),
                     WidgetPaintOp::Icon(WidgetIcon {
                         bounds: icon_bounds,
@@ -1810,9 +1836,9 @@ impl MenuSurfaceVisual {
                         color: Some(color.into()),
                         align_to_adjacent_text: false,
                     }),
-                );
+                )));
             }
-            out.push(
+            out.push_tagged(clip_op(WidgetTaggedOp::new(
                 40u64.saturating_add(index as u64),
                 WidgetPaintOp::Text(WidgetText {
                     bounds: option.label.bounds,
@@ -1829,9 +1855,9 @@ impl MenuSurfaceVisual {
                         .and_then(|c| c.rich_text().cloned()),
                     ..WidgetText::default()
                 }),
-            );
+            )));
             if let Some(ref hint) = option.hint {
-                out.push(
+                out.push_tagged(clip_op(WidgetTaggedOp::new(
                     widget_collection_slot(CONTEXT_MENU_HINTS, index),
                     WidgetPaintOp::Text(WidgetText {
                         bounds: hint.bounds,
@@ -1844,8 +1870,11 @@ impl MenuSurfaceVisual {
                         ellipsis: true,
                         ..WidgetText::default()
                     }),
-                );
+                )));
             }
+        }
+        if let Some(bar) = geometry.scrollbar.as_ref() {
+            crate::select::push_menu_scrollbar_ops(&mut out, CONTEXT_MENU_SCROLLBAR, bar, |op| op);
         }
         out
     }
@@ -1918,9 +1947,13 @@ pub(crate) fn menu_surface_geometry(
             border: style.border_color,
         }),
         surface,
+        viewport: LayoutBox::default(),
         search: None,
         search_field: None,
         options: Vec::new(),
+        scroll: 0.0,
+        max_scroll: 0.0,
+        scrollbar: None,
         elevation: ComponentElevation::from_shadow(theme.effects().shadow(menu.surface_elevation)),
         background: style_model.color(menu.surface_background).as_rgba_array(),
         border: style_model.color(menu.surface_border).as_rgba_array(),
@@ -2593,6 +2626,7 @@ mod tests {
                 query: None,
                 rows: Arc::from([]),
                 highlighted: None,
+                scroll: SelectMenuScroll::default(),
             }),
         );
         world.commit(queue).unwrap();
@@ -2767,6 +2801,7 @@ mod tests {
                 query: None,
                 rows: Arc::from([]),
                 highlighted: None,
+                scroll: SelectMenuScroll::default(),
             }),
         );
         world.commit(queue).unwrap();
@@ -2873,6 +2908,7 @@ mod tests {
                 query: None,
                 rows: Arc::from([]),
                 highlighted: None,
+                scroll: SelectMenuScroll::default(),
             }),
         );
         world.commit(queue).unwrap();
@@ -2952,6 +2988,7 @@ mod tests {
                     query: None,
                     rows: Arc::from([]),
                     highlighted: None,
+                    scroll: SelectMenuScroll::default(),
                 }),
             );
             world.commit(queue).unwrap();
@@ -3351,6 +3388,7 @@ mod tests {
                 query: None,
                 rows: Arc::from([]),
                 highlighted: None,
+                scroll: SelectMenuScroll::default(),
             }),
         );
         world.commit(queue).unwrap();

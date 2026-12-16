@@ -3869,7 +3869,23 @@ pub(super) fn place_positioned_child(
         // Anchor positioning: hung from its anchor, at the size it measured,
         // by the one resolver every anchored surface shares.
         Some(anchor) => {
-            let surface = anchored_surface(anchor, child_size, viewport);
+            let mut surface = anchored_surface(anchor, child_size, viewport);
+            if anchor.cap {
+                if auto_height && surface.width < child_size.width {
+                    child_size = intrinsic_size_out_of_flow(
+                        child,
+                        Size::new(surface.width, 0.0),
+                        viewport,
+                        child_font_px,
+                        nodes,
+                        intrinsic,
+                        scope,
+                    )?;
+                    surface = anchored_surface(anchor, child_size, viewport);
+                }
+                child_size.width = surface.width;
+                child_size.height = surface.height;
+            }
             Point {
                 x: surface.x - base_origin.x,
                 y: surface.y - base_origin.y,
@@ -4237,7 +4253,11 @@ fn anchored_surface(
         anchor.placement,
         anchor.alignment,
         anchor.gap,
-        crate::popover::AnchorOverflow::Shift,
+        if anchor.cap {
+            crate::popover::AnchorOverflow::Cap
+        } else {
+            crate::popover::AnchorOverflow::Shift
+        },
     )
 }
 

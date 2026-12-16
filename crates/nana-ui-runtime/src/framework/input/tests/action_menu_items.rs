@@ -746,3 +746,414 @@ fn overflowing_popover_drags_scrollbar_clips_hit_and_a11y_and_preserves_transfor
         Some(visible_row.stable_id())
     );
 }
+
+#[test]
+fn context_menu_wheel_scrollbar_drag_hover_and_keyboard_isolate_background() {
+    use nana_ui_core::LengthSpec;
+    use std::time::Duration;
+
+    let mut cx = AppContext::new();
+    let doc = DocumentId::new(1).unwrap();
+    let viewport = LayoutViewport::new(640.0, 360.0);
+
+    let mut page_props = crate::ScrollView::new(crate::ScrollAxes::Vertical);
+    page_props.style.layout_mut().width = Some(LengthSpec::Px(640.0));
+    page_props.style.layout_mut().height = Some(LengthSpec::Px(360.0));
+    let page = cx.create_component(doc, page_props).unwrap();
+    let tall = cx
+        .create_component(
+            doc,
+            Stack::column(0.0)
+                .width(LengthSpec::Px(600.0))
+                .height(LengthSpec::Px(1600.0)),
+        )
+        .unwrap();
+    cx.append_child(page, tall).unwrap();
+
+    let host = cx.create_component(doc, crate::OverlayHost::new()).unwrap();
+    let items = (0..60)
+        .map(|i| crate::ContextMenuItem::new(format!("cmd-{i}"), format!("Command {i}")))
+        .collect::<Vec<_>>();
+    let menu = cx
+        .create_component(doc, crate::ContextMenu::new(120.0, 240.0).items(items))
+        .unwrap();
+    cx.append_child(host, menu).unwrap();
+    cx.activate_overlay(host, menu).unwrap();
+    cx.layout_document(doc, viewport).unwrap();
+    let mut now_ms = 500u64;
+    cx.advance_animations(Duration::from_millis(now_ms));
+    cx.layout_document(doc, viewport).unwrap();
+    cx.rebuild_hit_test(doc);
+
+    let geom0 = cx
+        .world()
+        .menu_surface_geometry(menu.stable_id())
+        .expect("context menu geometry");
+    assert!(geom0.max_scroll > 0.0);
+    assert!(
+        geom0.surface.y + geom0.surface.height <= 240.0 + 0.01 && geom0.surface.y >= 0.0,
+        "should flip above anchor when more room above and cap inside viewport: {:?}",
+        geom0.surface
+    );
+    let bar = geom0.scrollbar.expect("overflowing context menu scrollbar");
+
+    let mut input = TestInput::default();
+    let first_row = geom0.options[0].bounds;
+    let pt_row = (
+        first_row.x + first_row.width * 0.4,
+        first_row.y + first_row.height * 0.5,
+    );
+    input
+        .dispatch_at(
+            &mut cx,
+            doc,
+            &pointer_gesture(PointerPhase::Move, pt_row.0, pt_row.1),
+            Duration::from_millis(now_ms),
+        )
+        .unwrap();
+    assert_eq!(cx.read(menu, |m| m.highlighted).unwrap(), Some(0));
+
+    // Wheel over menu smooth-scrolls and keeps background page at 0 even at bottom clamp.
+    for _ in 0..24 {
+        let out = input
+            .dispatch_at(
+                &mut cx,
+                doc,
+                &wheel_gesture(pt_row.0, pt_row.1, -4.0),
+                Duration::from_millis(now_ms),
+            )
+            .unwrap();
+        assert!(out.prevent_default);
+        now_ms += 250;
+        cx.advance_animations(Duration::from_millis(now_ms));
+    }
+    cx.layout_document(doc, viewport).unwrap();
+    cx.rebuild_hit_test(doc);
+    let geom_bottom = cx.world().menu_surface_geometry(menu.stable_id()).unwrap();
+    assert!(
+        (geom_bottom.scroll - geom_bottom.max_scroll).abs() < 0.5,
+        "wheel should clamp at max_scroll: {:?}",
+        geom_bottom
+    );
+    assert_eq!(cx.world().scroll_offset(page.stable_id()).unwrap().y, 0.0);
+
+    // Moving pointer onto a scrolled row highlights it; moving onto the scrollbar lane heats
+    // the bar without highlighting the row underneath; leaving the menu clears highlight.
+    let bar_bottom = geom_bottom.scrollbar.unwrap();
+    let scrolled_row_pt = (
+        bar_bottom.lane.x - 24.0,
+        bar_bottom.thumb.y + bar_bottom.thumb.height * 0.5,
+    );
+    now_ms += 20;
+    input
+        .dispatch_at(
+            &mut cx,
+            doc,
+            &pointer_gesture(PointerPhase::Move, scrolled_row_pt.0, scrolled_row_pt.1),
+            Duration::from_millis(now_ms),
+        )
+        .unwrap();
+    let hovered_bottom_row = cx
+        .read(menu, |m| m.highlighted)
+        .unwrap()
+        .expect("scrolled row highlighted");
+    assert!(
+        hovered_bottom_row > 40,
+        "expected scrolled row > 40, got {hovered_bottom_row}"
+    );
+
+    let lane_pt = (
+        bar_bottom.lane.x + bar_bottom.lane.width * 0.5,
+        bar_bottom.track.y + 8.0,
+    );
+    now_ms += 20;
+    input
+        .dispatch_at(
+            &mut cx,
+            doc,
+            &pointer_gesture(PointerPhase::Move, lane_pt.0, lane_pt.1),
+            Duration::from_millis(now_ms),
+        )
+        .unwrap();
+    assert!(cx.read(menu, |m| m.scroll.hot).unwrap());
+    assert_eq!(
+        cx.read(menu, |m| m.highlighted).unwrap(),
+        Some(hovered_bottom_row)
+    );
+
+    let thumb_pt = (
+        bar_bottom.lane.x + bar_bottom.lane.width * 0.5,
+        bar_bottom.thumb.y + bar_bottom.thumb.height * 0.5,
+    );
+    now_ms += 20;
+    input
+        .dispatch_at(
+            &mut cx,
+            doc,
+            &pointer_gesture(PointerPhase::Move, thumb_pt.0, thumb_pt.1),
+            Duration::from_millis(now_ms),
+        )
+        .unwrap();
+
+    // Dragging the scrollbar thumb upward scrolls without dismissing the menu.
+    now_ms += 20;
+    input
+        .dispatch_at(
+            &mut cx,
+            doc,
+            &pointer_gesture(PointerPhase::Down, thumb_pt.0, thumb_pt.1),
+            Duration::from_millis(now_ms),
+        )
+        .unwrap();
+    now_ms += 20;
+    input
+        .dispatch_at(
+            &mut cx,
+            doc,
+            &pointer_gesture(
+                PointerPhase::Move,
+                thumb_pt.0,
+                (thumb_pt.1 - 45.0).max(bar.track.y),
+            ),
+            Duration::from_millis(now_ms),
+        )
+        .unwrap();
+    now_ms += 20;
+    input
+        .dispatch_at(
+            &mut cx,
+            doc,
+            &pointer_gesture(
+                PointerPhase::Up,
+                thumb_pt.0,
+                (thumb_pt.1 - 45.0).max(bar.track.y),
+            ),
+            Duration::from_millis(now_ms),
+        )
+        .unwrap();
+    cx.layout_document(doc, viewport).unwrap();
+    assert!(cx.read(menu, |m| m.open).unwrap());
+    let geom_dragged = cx.world().menu_surface_geometry(menu.stable_id()).unwrap();
+    assert!(
+        geom_dragged.scroll < geom_bottom.scroll,
+        "dragging thumb up should reduce scroll: {} vs {}",
+        geom_dragged.scroll,
+        geom_bottom.scroll
+    );
+
+    // Keyboard End / Home / ArrowDown / ArrowUp scroll highlighted rows into view.
+    let send_key = |cx: &mut AppContext, input: &mut TestInput, now: &mut u64, key: &str| {
+        *now += 20;
+        input
+            .dispatch_at(
+                cx,
+                doc,
+                &key_fixture! {
+                    pressed: true,
+                    key: key.into(),
+                    code: key.into(),
+                    text: None,
+                    repeat: false,
+                    modifiers: InputModifiers::default(),
+                },
+                Duration::from_millis(*now),
+            )
+            .unwrap();
+        cx.layout_document(doc, viewport).unwrap();
+    };
+    send_key(&mut cx, &mut input, &mut now_ms, "End");
+    assert_eq!(cx.read(menu, |m| m.highlighted).unwrap(), Some(59));
+    let geom_end = cx.world().menu_surface_geometry(menu.stable_id()).unwrap();
+    assert!((geom_end.scroll - geom_end.max_scroll).abs() < 1.0);
+
+    send_key(&mut cx, &mut input, &mut now_ms, "Home");
+    assert_eq!(cx.read(menu, |m| m.highlighted).unwrap(), Some(0));
+    let geom_home = cx.world().menu_surface_geometry(menu.stable_id()).unwrap();
+    assert_eq!(geom_home.scroll, 0.0);
+
+    send_key(&mut cx, &mut input, &mut now_ms, "ArrowDown");
+    assert_eq!(cx.read(menu, |m| m.highlighted).unwrap(), Some(1));
+    send_key(&mut cx, &mut input, &mut now_ms, "ArrowUp");
+    assert_eq!(cx.read(menu, |m| m.highlighted).unwrap(), Some(0));
+    assert_eq!(cx.world().scroll_offset(page.stable_id()).unwrap().y, 0.0);
+}
+
+#[test]
+fn anchored_action_menu_caps_flips_scrolls_navigates_and_dismisses() {
+    use nana_ui_core::LengthSpec;
+    use std::sync::{Arc, Mutex};
+    use std::time::Duration;
+
+    let mut cx = AppContext::new();
+    let doc = DocumentId::new(1).unwrap();
+    let viewport = LayoutViewport::new(640.0, 360.0);
+
+    let mut page_props = crate::ScrollView::new(crate::ScrollAxes::Vertical);
+    page_props.style.layout_mut().width = Some(LengthSpec::Px(640.0));
+    page_props.style.layout_mut().height = Some(LengthSpec::Px(360.0));
+    let page = cx.create_component(doc, page_props).unwrap();
+    let tall = cx
+        .create_component(
+            doc,
+            Stack::column(0.0)
+                .width(LengthSpec::Px(600.0))
+                .height(LengthSpec::Px(1600.0)),
+        )
+        .unwrap();
+    cx.append_child(page, tall).unwrap();
+
+    let host = cx.create_component(doc, crate::OverlayHost::new()).unwrap();
+    let menu = cx
+        .create_component(doc, crate::AnchoredActionMenu::new(120.0, 260.0))
+        .unwrap();
+    let dismissed = Arc::new(Mutex::new(0usize));
+    let dismissed_seen = Arc::clone(&dismissed);
+    cx.on(menu, move |_m, _: &crate::AnchoredMenuDismissed, _cx| {
+        *dismissed_seen.lock().unwrap() += 1;
+    })
+    .unwrap();
+    let mut items = Vec::new();
+    for i in 0..40 {
+        let item = cx
+            .create_component(doc, ActionMenuItem::new(format!("Action {i}")))
+            .unwrap();
+        cx.append_child(menu, item).unwrap();
+        items.push(item);
+    }
+    cx.append_child(host, menu).unwrap();
+    cx.activate_overlay(host, menu).unwrap();
+    cx.layout_document(doc, viewport).unwrap();
+    let mut now_ms = 500u64;
+    cx.advance_animations(Duration::from_millis(now_ms));
+    cx.layout_document(doc, viewport).unwrap();
+    cx.rebuild_hit_test(doc);
+
+    let surface = cx.world().layout_box(menu.stable_id()).unwrap();
+    assert!(
+        surface.y + surface.height <= 260.0 + 0.01 && surface.y >= 0.0,
+        "AnchoredActionMenu should flip above 260 and cap inside viewport: {surface:?}"
+    );
+    let port = cx
+        .menu_scroll_port(menu.stable_id())
+        .expect("anchored menu scroll port");
+    let port_radius = cx
+        .world()
+        .layout_style(port)
+        .unwrap()
+        .border_radius
+        .unwrap_or(0.0);
+    assert!(
+        port_radius > 0.0,
+        "anchored menu scroll port should receive rounded surface clip: {port_radius}"
+    );
+    let metrics = cx.world().scroll_metrics(port).unwrap();
+    assert!(metrics.max_offset().y > 0.0);
+
+    // Hit-test an item inside scroll_port (not the menu root) and wheel-scroll.
+    let mut input = TestInput::default();
+    let first_bounds = cx
+        .world()
+        .presentation_input_bounds(items[0].stable_id())
+        .unwrap();
+    let pt_first = (
+        first_bounds.x + first_bounds.width * 0.4,
+        first_bounds.y + first_bounds.height * 0.5,
+    );
+    assert_eq!(
+        cx.pointer_target(doc, pt_first.0, pt_first.1),
+        Some(items[0].stable_id())
+    );
+    for _ in 0..24 {
+        let port_box = cx.world().layout_box(port).unwrap();
+        let target_pt = (port_box.x + port_box.width * 0.4, port_box.y + 12.0);
+        let out = input
+            .dispatch_at(
+                &mut cx,
+                doc,
+                &wheel_gesture(target_pt.0, target_pt.1, -4.0),
+                Duration::from_millis(now_ms),
+            )
+            .unwrap();
+        assert!(out.prevent_default);
+        now_ms += 250;
+        cx.advance_animations(Duration::from_millis(now_ms));
+    }
+    cx.layout_document(doc, viewport).unwrap();
+    let scrolled_y = cx.world().scroll_offset(port).unwrap().y;
+    assert!(
+        (scrolled_y - metrics.max_offset().y).abs() < 0.5,
+        "wheel should scroll anchored menu to max_offset: {scrolled_y} vs {}",
+        metrics.max_offset().y
+    );
+    assert_eq!(cx.world().scroll_offset(page.stable_id()).unwrap().y, 0.0);
+
+    // Keyboard Home / End / ArrowDown / ArrowUp scroll focused items into view.
+    let send_key = |cx: &mut AppContext, input: &mut TestInput, now: &mut u64, key: &str| {
+        *now += 20;
+        input
+            .dispatch_at(
+                cx,
+                doc,
+                &key_fixture! {
+                    pressed: true,
+                    key: key.into(),
+                    code: key.into(),
+                    text: None,
+                    repeat: false,
+                    modifiers: InputModifiers::default(),
+                },
+                Duration::from_millis(*now),
+            )
+            .unwrap();
+        cx.layout_document(doc, viewport).unwrap();
+    };
+    send_key(&mut cx, &mut input, &mut now_ms, "Home");
+    assert_eq!(cx.world().focused(doc), Some(items[0].stable_id()));
+    assert_eq!(cx.world().scroll_offset(port).unwrap().y, 0.0);
+    cx.rebuild_hit_test(doc);
+
+    send_key(&mut cx, &mut input, &mut now_ms, "End");
+    assert_eq!(cx.world().focused(doc), Some(items[39].stable_id()));
+    assert!(cx.world().scroll_offset(port).unwrap().y > 0.0);
+
+    send_key(&mut cx, &mut input, &mut now_ms, "Home");
+    assert_eq!(cx.world().focused(doc), Some(items[0].stable_id()));
+    assert_eq!(cx.world().scroll_offset(port).unwrap().y, 0.0);
+    cx.rebuild_hit_test(doc);
+
+    // Clicking an item closes the owning AnchoredActionMenu and emits AnchoredMenuDismissed.
+    let click_bounds = cx
+        .world()
+        .presentation_input_bounds(items[0].stable_id())
+        .unwrap();
+    let click_pt = (
+        click_bounds.x + click_bounds.width * 0.4,
+        click_bounds.y + click_bounds.height * 0.5,
+    );
+    now_ms += 20;
+    input
+        .dispatch_at(
+            &mut cx,
+            doc,
+            &pointer_gesture(PointerPhase::Down, click_pt.0, click_pt.1),
+            Duration::from_millis(now_ms),
+        )
+        .unwrap();
+    now_ms += 20;
+    input
+        .dispatch_at(
+            &mut cx,
+            doc,
+            &pointer_gesture(PointerPhase::Up, click_pt.0, click_pt.1),
+            Duration::from_millis(now_ms),
+        )
+        .unwrap();
+    assert!(!cx.read(menu, |m| m.open).unwrap());
+    assert_eq!(*dismissed.lock().unwrap(), 1);
+
+    // Reopening resets scroll back to 0.
+    cx.update_component(menu, |m, _| m.open = true).unwrap();
+    cx.activate_overlay(host, menu).unwrap();
+    cx.layout_document(doc, viewport).unwrap();
+    assert_eq!(cx.world().scroll_offset(port).unwrap().y, 0.0);
+}

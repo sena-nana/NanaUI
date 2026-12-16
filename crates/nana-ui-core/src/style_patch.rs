@@ -379,6 +379,7 @@ define_style_ops! {
             alignment: crate::PopoverAlignment::Start,
             gap: 4.0,
             room: None,
+            cap: false,
         })),
         ZIndex => z_index: Option<i32> = Some(10),
         Isolation => isolation: bool = true,

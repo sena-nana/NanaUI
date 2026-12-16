@@ -5289,7 +5289,7 @@ impl UiWorld {
         }
         if let Some(overlay) = self.parent_triggered_overlay(id) {
             apply_triggered_overlay(Arc::make_mut(&mut style), overlay);
-            self.apply_menu_scroll_radius(id, overlay, &mut style);
+            self.set_menu_scroll_radius(id, overlay.padding, &mut style);
         }
         self.apply_menu_scroll_gap(id, &mut style);
         if self.groups_action_menu_items(id, &style) {
@@ -5355,10 +5355,10 @@ impl UiWorld {
             })
     }
 
-    fn apply_menu_scroll_radius(
+    fn set_menu_scroll_radius(
         &self,
         id: StableNodeId,
-        overlay: crate::TriggeredMenuOverlay,
+        padding: f32,
         layout: &mut Arc<nana_ui_core::LayoutStyle>,
     ) {
         if !layout.overflow_y.scrolls() || layout.border_radius.is_some() {
@@ -5370,15 +5370,11 @@ impl UiWorld {
             .menu()
             .surface_radius
             .resolve(self.theme_metrics());
-        Arc::make_mut(layout).border_radius = Some((surface_radius - overlay.padding).max(0.0));
+        Arc::make_mut(layout).border_radius = Some((surface_radius - padding).max(0.0));
     }
 
     fn apply_menu_scroll_gap(&self, id: StableNodeId, layout: &mut Arc<nana_ui_core::LayoutStyle>) {
-        if self.invalidation.menu_surfaces == 0
-            || !layout.overflow_y.scrolls()
-            || layout.gap.is_some()
-            || matches!(layout.direction, Some(nana_ui_core::FlexDirection::Row))
-        {
+        if self.invalidation.menu_surfaces == 0 || !layout.overflow_y.scrolls() {
             return;
         }
         let Some(parent) = self.record(id).hierarchy.parent else {
@@ -5393,15 +5389,32 @@ impl UiWorld {
         if !menu_visual.open {
             return;
         }
-        let menu_theme = self.node_theme(id);
-        let gap = if menu_visual.kind == crate::MenuSurfaceKind::ActionMenu {
-            menu_theme
-                .spacing()
-                .resolve(menu_theme.recipes().menu().item_gap)
-        } else {
-            menu_theme.spacing().xxs
-        };
-        Arc::make_mut(layout).gap = Some(LengthSpec::Px(gap));
+        if layout.gap.is_none()
+            && !matches!(layout.direction, Some(nana_ui_core::FlexDirection::Row))
+        {
+            let menu_theme = self.node_theme(id);
+            let gap = if menu_visual.kind == crate::MenuSurfaceKind::ActionMenu {
+                menu_theme
+                    .spacing()
+                    .resolve(menu_theme.recipes().menu().item_gap)
+            } else {
+                menu_theme.spacing().xxs
+            };
+            Arc::make_mut(layout).gap = Some(LengthSpec::Px(gap));
+        }
+        if menu_visual.overlay.is_none() && layout.border_radius.is_none() {
+            let menu_theme = self.node_theme(parent);
+            let padding = self
+                .node_style(parent)
+                .and_then(|style| style.layout.padding.or(style.layout.padding_top))
+                .and_then(|spec| spec.resolve_with(None, None))
+                .unwrap_or_else(|| {
+                    menu_theme
+                        .spacing()
+                        .resolve(menu_theme.recipes().menu().surface_padding)
+                });
+            self.set_menu_scroll_radius(id, padding, layout);
+        }
     }
 
     /// The content of an open triggered menu (Popover, ActionMenu,
@@ -5421,7 +5434,7 @@ impl UiWorld {
         }
         if let Some(overlay) = self.parent_triggered_overlay(id) {
             apply_triggered_overlay(Arc::make_mut(layout), overlay);
-            self.apply_menu_scroll_radius(id, overlay, layout);
+            self.set_menu_scroll_radius(id, overlay.padding, layout);
         }
     }
 

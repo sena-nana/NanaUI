@@ -982,6 +982,7 @@ fn a_menu_surface_paints_the_radius_it_was_handed_not_the_constant() {
             query: None,
             rows: Arc::from([]),
             highlighted: None,
+            scroll: Default::default(),
         };
         let geometry = nana_ui_runtime::MenuSurfaceGeometry {
             trigger_image: None,
@@ -990,9 +991,13 @@ fn a_menu_surface_paints_the_radius_it_was_handed_not_the_constant() {
             trigger_icon: None,
             trigger_trailing_icon: None,
             surface,
+            viewport: surface,
             search: None,
             search_field: None,
             options: Vec::new(),
+            scroll: 0.0,
+            max_scroll: 0.0,
+            scrollbar: None,
             elevation: ComponentElevation {
                 color: nana_ui_core::PaintColor::Srgb {
                     rgba: [0.0, 0.0, 0.0, 0.55],
@@ -1070,6 +1075,7 @@ fn a_menu_trigger_paints_the_corners_its_style_resolved_to() {
             query: None,
             rows: Arc::from([]),
             highlighted: None,
+            scroll: Default::default(),
         };
         let geometry = nana_ui_runtime::MenuSurfaceGeometry {
             trigger_image: image,
@@ -1082,9 +1088,13 @@ fn a_menu_trigger_paints_the_corners_its_style_resolved_to() {
             trigger_icon: None,
             trigger_trailing_icon: None,
             surface: LayoutBox::default(),
+            viewport: LayoutBox::default(),
             search: None,
             search_field: None,
             options: Vec::new(),
+            scroll: 0.0,
+            max_scroll: 0.0,
+            scrollbar: None,
             elevation: ComponentElevation {
                 color: nana_ui_core::PaintColor::Srgb { rgba: [0.0; 4] },
                 offset_x: 0.0,
@@ -1176,6 +1186,7 @@ fn menu_surface_paints_row_icon_and_iconless_labels() {
             },
         ]),
         highlighted: None,
+        scroll: Default::default(),
     };
     let geometry = nana_ui_runtime::MenuSurfaceGeometry {
         trigger_image: None,
@@ -1184,6 +1195,12 @@ fn menu_surface_paints_row_icon_and_iconless_labels() {
         trigger_icon: None,
         trigger_trailing_icon: None,
         surface: LayoutBox {
+            x: 8.0,
+            y: 12.0,
+            width: 200.0,
+            height: 72.0,
+        },
+        viewport: LayoutBox {
             x: 8.0,
             y: 12.0,
             width: 200.0,
@@ -1258,6 +1275,9 @@ fn menu_surface_paints_row_icon_and_iconless_labels() {
                 icon: None,
             },
         ],
+        scroll: 0.0,
+        max_scroll: 0.0,
+        scrollbar: None,
         elevation: ComponentElevation {
             color: nana_ui_core::PaintColor::Srgb {
                 rgba: [0.0, 0.0, 0.0, 0.55],
@@ -7677,6 +7697,7 @@ fn an_icon_trigger_paints_a_centered_glyph_instead_of_label_text() {
         query: None,
         rows: Arc::from([]),
         highlighted: None,
+        scroll: Default::default(),
     };
     let geometry = nana_ui_runtime::MenuSurfaceGeometry {
         trigger_image: None,
@@ -7707,9 +7728,13 @@ fn an_icon_trigger_paints_a_centered_glyph_instead_of_label_text() {
             width: 0.0,
             height: 0.0,
         },
+        viewport: LayoutBox::default(),
         search: None,
         search_field: None,
         options: Vec::new(),
+        scroll: 0.0,
+        max_scroll: 0.0,
+        scrollbar: None,
         elevation: ComponentElevation {
             color: nana_ui_core::PaintColor::Srgb {
                 rgba: [0.0, 0.0, 0.0, 0.0],

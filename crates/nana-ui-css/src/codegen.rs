@@ -811,6 +811,8 @@ impl EmitRust for AnchorSpec {
         self.gap.emit_rust(root, out);
         out.push_str(",room: ");
         self.room.emit_rust(root, out);
+        out.push_str(",cap: ");
+        self.cap.emit_rust(root, out);
         out.push('}');
     }
 }

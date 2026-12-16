@@ -20,9 +20,12 @@ impl UiWorld {
         }
         let rows = &menu_visual.rows;
         let highlighted = menu_visual.highlighted;
-        let options = self
-            .menu_surface_geometry(menu.id)
-            .map_or_else(Vec::new, |geometry| geometry.options);
+        let geometry = self.menu_surface_geometry(menu.id);
+        let options = geometry.as_ref().map_or(&[][..], |g| g.options.as_slice());
+        let viewport = geometry
+            .as_ref()
+            .filter(|g| g.max_scroll > 0.0 && g.viewport.height > 0.0)
+            .map(|g| g.viewport);
         let count = rows.len().max(1) as f32;
         let slots = crate::menu_row_slots(rows);
         let surface = self.component_layout_box(menu.id).unwrap_or(menu.bounds);
@@ -39,6 +42,10 @@ impl UiWorld {
                         width: surface.width,
                         height: surface.height / count,
                     });
+                let page = match viewport {
+                    Some(viewport) => intersect_layout_boxes(page, viewport)?,
+                    None => page,
+                };
                 let bounds = self
                     .accessibility_viewport_bounds(menu.id, page, memo)
                     .unwrap_or(page);

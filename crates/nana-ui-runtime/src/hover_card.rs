@@ -335,6 +335,7 @@ impl ComponentView for HoverCard {
             query: None,
             rows: Arc::from([]),
             highlighted: None,
+            scroll: crate::SelectMenuScroll::default(),
         };
         if world.widget_visual_as::<MenuSurfaceVisual>(id) != Some(&visual) {
             mutations.set_widget_visual(id, Some(visual));

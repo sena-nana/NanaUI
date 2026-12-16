@@ -331,6 +331,9 @@ impl AppContext {
                 }
                 revealed = id;
             }
+            if self.world.hangs_from_viewport(id, None) {
+                break;
+            }
             current = parent;
         }
         Ok(())
@@ -561,6 +564,9 @@ impl AppContext {
                 );
             }
             if self.world.hangs_from_viewport(id, None) {
+                if self.menu_scroll_port(id).is_some() {
+                    return (Some(hit_id), menu_overflows(id));
+                }
                 break;
             }
             cur = self.world.parent_id(id);

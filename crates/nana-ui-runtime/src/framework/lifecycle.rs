@@ -45,14 +45,24 @@ impl AppContext {
             } else {
                 return Ok(false);
             };
-        self.assemble_menu_scroll_container(menu_id, open, has_trigger, trigger_content)
+        self.assemble_menu_scroll_container(menu_id, open, has_trigger, false, trigger_content)
+    }
+
+    pub(crate) fn assemble_anchored_menu_scroll(
+        &mut self,
+        entity: Entity<crate::AnchoredActionMenu>,
+    ) -> Result<bool, FrameworkError> {
+        let menu_id = entity.id;
+        let open = self.read(entity, |m| m.open)?;
+        self.assemble_menu_scroll_container(menu_id, open, true, true, None)
     }
 
     pub(crate) fn assemble_menu_scroll_container(
         &mut self,
         menu_id: StableNodeId,
         open: bool,
-        has_trigger: bool,
+        supports_scroll: bool,
+        fill_parent: bool,
         leading_slot: Option<StableNodeId>,
     ) -> Result<bool, FrameworkError> {
         let Some(document) = self.world.node(menu_id).map(|node| node.document) else {
@@ -76,8 +86,8 @@ impl AppContext {
             let has_body_children = menu_children
                 .iter()
                 .any(|&child| Some(child) != live_leading);
-            if !(open && has_trigger && has_body_children) {
-                if open && has_trigger {
+            if !(open && supports_scroll && has_body_children) {
+                if open && supports_scroll {
                     self.watch_child_structure(menu_id, None);
                 }
                 return Ok(false);
@@ -93,11 +103,20 @@ impl AppContext {
             None => {
                 let mut scroll = crate::ScrollView::new(crate::ScrollAxes::Vertical);
                 scroll.scrollbars = Some(nana_ui_core::ScrollbarVisibility::Always);
+                let mut layout = nana_ui_core::LayoutStyle {
+                    direction: Some(nana_ui_core::FlexDirection::Column),
+                    ..nana_ui_core::LayoutStyle::default()
+                };
+                if fill_parent {
+                    layout.width = Some(nana_ui_core::LengthSpec::Fill);
+                    layout.min_width = Some(nana_ui_core::LengthSpec::Px(0.0));
+                    layout.min_height = Some(nana_ui_core::LengthSpec::Px(0.0));
+                    layout.flex_grow = Some(1.0);
+                    layout.flex_shrink = Some(1.0);
+                    layout.allow_shrink = true;
+                }
                 scroll.style = NodeStyle {
-                    layout: Arc::new(nana_ui_core::LayoutStyle {
-                        direction: Some(nana_ui_core::FlexDirection::Column),
-                        ..nana_ui_core::LayoutStyle::default()
-                    }),
+                    layout: Arc::new(layout),
                     ..NodeStyle::default()
                 };
                 let created = self.create_component(document, scroll)?;

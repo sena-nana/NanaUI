@@ -978,6 +978,7 @@ impl AppContext {
         entity: Entity<ContextMenu>,
         index: usize,
     ) -> Result<bool, FrameworkError> {
+        let geometry = self.world.menu_surface_geometry(entity.id);
         self.update_component(entity, |menu, _cx| {
             if !menu.open
                 || menu
@@ -987,11 +988,25 @@ impl AppContext {
             {
                 return false;
             }
-            if menu.highlighted == Some(index) {
-                return false;
-            }
+            let mut changed = menu.highlighted != Some(index);
             menu.highlighted = Some(index);
-            true
+            if let Some(geometry) = geometry.as_ref()
+                && geometry.max_scroll > 0.0
+                && let Some(row) = geometry.options.get(index)
+            {
+                let next_scroll = crate::select::reveal_row_bounds_offset(
+                    row.bounds,
+                    geometry.viewport.y,
+                    geometry.viewport.y + geometry.viewport.height,
+                    geometry.scroll,
+                    geometry.max_scroll,
+                );
+                if menu.scroll.offset != Some(next_scroll) {
+                    menu.scroll.offset = Some(next_scroll);
+                    changed = true;
+                }
+            }
+            changed
         })
     }
 
@@ -1199,7 +1214,7 @@ impl AppContext {
             return Ok(false);
         };
         if let Some(next) = crate::wrap_step::wrap_step(items.len(), current, step, |_| true) {
-            self.focus_node(document, items[next])?;
+            self.focus_menu_stop(document, items[next])?;
         }
         Ok(true)
     }
@@ -1259,9 +1274,20 @@ impl AppContext {
             return Ok(false);
         };
         if let Some(next) = crate::wrap_step::wrap_step(stops.len(), current, step, |_| true) {
-            self.focus_node(document, stops[next])?;
+            self.focus_menu_stop(document, stops[next])?;
         }
         Ok(true)
+    }
+
+    fn focus_menu_stop(
+        &mut self,
+        document: DocumentId,
+        target: StableNodeId,
+    ) -> Result<(), FrameworkError> {
+        if !self.focus_node(document, target)? && self.world.focused(document) == Some(target) {
+            self.reveal_focused_target(target)?;
+        }
+        Ok(())
     }
 
     /// Before a commit that removes the focused node: where focus is in an
