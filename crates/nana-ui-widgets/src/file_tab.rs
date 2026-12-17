@@ -6,7 +6,7 @@
 //! the close button honors [`FileTab::close_disabled`]. Body clicks emit
 //! [`FileTabEvent::Activate`]; the close button emits [`FileTabEvent::Close`]
 //! (close stays a request — the host owns removal). Assemble with
-//! [`AppContext::assemble_file_tab`] after creating or mutating the tab: it
+//! [`FileTab::assemble`] after creating or mutating the tab: it
 //! idempotently builds the internal children and syncs them to the current
 //! fields.
 
@@ -239,7 +239,13 @@ impl FileTab {
         };
         let name_row = match snapshot.name_row.filter(|id| cx.world().contains(*id)) {
             Some(id) => Entity::<Stack>::from_stable_id(id),
-            None => cx.create_detached_component(document, Stack::row(4.0))?,
+            None => cx.create_detached_component(
+                document,
+                Stack::row(4.0)
+                    .grow(1.0)
+                    .shrink(1.0)
+                    .min_width(LengthSpec::Px(0.0)),
+            )?,
         };
         let name = match snapshot.name.filter(|id| cx.world().contains(*id)) {
             Some(id) => Entity::<Text>::from_stable_id(id),
@@ -272,6 +278,12 @@ impl FileTab {
         }
 
         cx.update_component(leading, |icon, _| icon.icon = snapshot.icon)?;
+        cx.update_component(name_row, |stack, _| {
+            *stack = Stack::row(4.0)
+                .grow(1.0)
+                .shrink(1.0)
+                .min_width(LengthSpec::Px(0.0));
+        })?;
         cx.update_component(name, |text, _| {
             if text.value != snapshot.label.as_ref() {
                 text.value = snapshot.label.to_string();
@@ -288,11 +300,14 @@ impl FileTab {
             layout.flex_shrink = Some(1.0);
         })?;
         cx.update_component(dot, |text, _| {
-            Arc::make_mut(&mut text.style.layout).hidden = !snapshot.dirty;
+            let layout = Arc::make_mut(&mut text.style.layout);
+            layout.hidden = !snapshot.dirty;
+            layout.flex_shrink = Some(0.0);
         })?;
         cx.update_component(close, |button, _| {
             button.disabled = snapshot.close_disabled;
             button.label = close_label;
+            Arc::make_mut(&mut button.style.layout).flex_shrink = Some(0.0);
         })?;
         cx.update_component(tab, |tab, _| {
             tab.leading = Some(leading.stable_id());
@@ -457,6 +472,50 @@ mod tests {
         assert!(
             events.lock().unwrap().is_empty(),
             "disabled close emits nothing"
+        );
+    }
+
+    #[test]
+    fn long_tab_name_shrinks_and_keeps_close_button_within_max_width() {
+        let mut context = AppContext::new();
+        let document = DocumentId::new(1).unwrap();
+        let tab = context
+            .create_component(
+                document,
+                FileTab::new("very_long_file_name_that_must_truncate_before_pushing_close_out.rs")
+                    .dirty(true),
+            )
+            .unwrap();
+        FileTab::assemble(&mut context, tab).unwrap();
+        context
+            .layout_document(document, nana_ui_runtime::LayoutViewport::new(800.0, 200.0))
+            .unwrap();
+
+        let snapshot = context.read(tab, Clone::clone).unwrap();
+        let tab_box = context
+            .world()
+            .layout_box(tab.stable_id())
+            .expect("tab layout box");
+        let name_row_box = context
+            .world()
+            .layout_box(snapshot.name_row.unwrap())
+            .expect("name_row layout box");
+        let close_box = context
+            .world()
+            .layout_box(snapshot.close.unwrap())
+            .expect("close layout box");
+
+        assert!(
+            tab_box.width <= FILE_TAB_MAX_WIDTH + 0.5,
+            "tab width should stay within FILE_TAB_MAX_WIDTH: {tab_box:?}"
+        );
+        assert!(
+            close_box.x + close_box.width <= tab_box.x + tab_box.width + 0.5,
+            "close button overflowed tab bounds: close={close_box:?} tab={tab_box:?}"
+        );
+        assert!(
+            name_row_box.x + name_row_box.width <= close_box.x + 0.5,
+            "name_row overlapped close button: name_row={name_row_box:?} close={close_box:?}"
         );
     }
 }
