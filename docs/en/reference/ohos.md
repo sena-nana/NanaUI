@@ -21,7 +21,6 @@ Branches already isolated under this rule:
 
 | Location | Behavior on OHOS |
 | --- | --- |
-| `nana-ui-platform`'s `arboard` dependency, `OsClipboard` | Not compiled |
 | `default_shared_clipboard()` | Returns `UnsupportedClipboard`; see Clipboard below |
 | `app_data_dir()` | Returns `None`; does not fall back to `~/.local/share` |
 | `PathPlatform::current()` | Returns `None`; `PathEnvironment::current()` reports `UnsupportedPlatform("ohos")` |

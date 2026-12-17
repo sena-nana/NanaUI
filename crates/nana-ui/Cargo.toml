@@ -172,6 +172,7 @@ hosted = [
     "gpu",
     "accesskit-tree",
     "dep:nana-ui-host-desktop",
+    "nana-ui-host-desktop/code-editor",
     "dep:nana-window",
 ]
 

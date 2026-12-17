@@ -34,7 +34,7 @@ title: 25 crate 覆盖矩阵
 
 | Crate | 一句话职责 | 归属主章 | 依赖方向 | 关键入口与源码锚点 | 只读核对命令 |
 | --- | --- | --- | --- | --- | --- |
-| **`nana-ui-platform`** | 平台中立合同：窗口描述符/事件/命令、输入再导出、`fetch`/WebSocket/剪贴板/路径 | [窗口与平台](/learn/window-platform) | 入：`core`、`input`、`diagnostics`、`ureq`、`url`、`arboard`；出：各宿主层 | `WindowDescriptor`（`window.rs:429`）、`WindowEvent`（`:114`）、`WindowCommand`（`:684`） | `cargo tree -p nana-ui-platform --depth 1` |
+| **`nana-ui-platform`** | 平台中立合同：窗口描述符/事件/命令、输入再导出、`fetch`/持久化/剪贴板/路径 | [窗口与平台](/learn/window-platform) | 入：`core`、`input`、`diagnostics`、`nana-path`、`ureq`、`url`；出：各宿主层 | `WindowDescriptor`（`window.rs:429`）、`WindowEvent`（`:114`）、`WindowCommand`（`:684`） | `cargo tree -p nana-ui-platform --depth 1` |
 | **`nana-window`** | 原生窗口执行：句柄、系统材质、无框 chrome、缩放、全屏、Underlay、无头 `WebSurface`、`WindowDescriptor::parent` | [窗口与平台](/learn/window-platform) | 入：`nana-ui-core`、`nana-ui-platform`、`window-vibrancy`、`url`；出：`nana-ui` | `apply_system_material`（`material.rs:176`）、`prepare_client_chrome`（`chrome.rs:32`） | `rg "pub fn apply_system_material" crates/nana-window/src/material.rs` |
 
 ## 4. 作者工具链 Crate（4 个）

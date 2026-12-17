@@ -594,4 +594,40 @@ mod tests {
             "TouchTextDragOps registered when rich-text is enabled"
         );
     }
+
+    #[cfg(feature = "hosted")]
+    #[test]
+    fn hosted_application_window_wires_code_editor_and_shell_capabilities() {
+        use nana_ui_runtime::__framework::cx_capabilities;
+        use nana_ui_runtime::__framework::hooks::{
+            CodeEditorOps, MenuBarOps, NoteRichEditorScrollHook, RichEditorOps,
+        };
+
+        let window = crate::ApplicationWindow::new();
+        let cx = window.document.context();
+        assert_eq!(
+            cx.resolve_component_tag("rich-text-editor")
+                .map(nana_ui_runtime::ComponentTypeId::as_str),
+            Some("nana.rich-text-editor")
+        );
+        assert_eq!(
+            cx.resolve_component_tag("find-replace-bar")
+                .map(nana_ui_runtime::ComponentTypeId::as_str),
+            Some("nana.find-replace-bar")
+        );
+        let caps = cx_capabilities(cx);
+        assert!(caps.get::<MenuBarOps>().is_some(), "MenuBarOps registered");
+        assert!(
+            caps.get::<CodeEditorOps>().is_some(),
+            "CodeEditorOps registered on hosted ApplicationWindow"
+        );
+        assert!(
+            caps.get::<RichEditorOps>().is_some(),
+            "RichEditorOps registered on hosted ApplicationWindow"
+        );
+        assert!(
+            caps.get::<NoteRichEditorScrollHook>().is_some(),
+            "NoteRichEditorScrollHook registered on hosted ApplicationWindow"
+        );
+    }
 }

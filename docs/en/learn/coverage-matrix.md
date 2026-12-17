@@ -34,7 +34,7 @@ This page is the **complete reference ledger** for the [Architecture learning](/
 
 | Crate | Role in one line | Primary chapter | Dependency direction | Key entry points and source anchors | Read-only verification command |
 | --- | --- | --- | --- | --- | --- |
-| **`nana-ui-platform`** | Platform-neutral contracts: window descriptors/events/commands, input re-export, `fetch`/WebSocket/clipboard/paths | [Windows and platforms](/learn/window-platform) | In: `core`, `input`, `diagnostics`, `ureq`, `url`, `arboard`; Out: each host layer | `WindowDescriptor` (`window.rs:429`), `WindowEvent` (`:114`), `WindowCommand` (`:684`) | `cargo tree -p nana-ui-platform --depth 1` |
+| **`nana-ui-platform`** | Platform-neutral contracts: window descriptors/events/commands, input re-export, `fetch`/persistence/clipboard/paths | [Windows and platforms](/learn/window-platform) | In: `core`, `input`, `diagnostics`, `nana-path`, `ureq`, `url`; Out: each host layer | `WindowDescriptor` (`window.rs:429`), `WindowEvent` (`:114`), `WindowCommand` (`:684`) | `cargo tree -p nana-ui-platform --depth 1` |
 | **`nana-window`** | Native window execution: handles, system materials, frameless chrome, scaling, fullscreen, Underlay, headless `WebSurface`, `WindowDescriptor::parent` | [Windows and platforms](/learn/window-platform) | In: `nana-ui-core`, `nana-ui-platform`, `window-vibrancy`, `url`; Out: `nana-ui` | `apply_system_material` (`material.rs:176`), `prepare_client_chrome` (`chrome.rs:32`) | `rg "pub fn apply_system_material" crates/nana-window/src/material.rs` |
 
 ## 4. Authoring toolchain crates (4)

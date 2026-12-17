@@ -45,9 +45,9 @@ run_crate nana-ui-core
 run_crate nana-ui-platform
 run_crate nana-ui --lib --no-default-features --features gpu,accesskit-tree,wgpu-interop,wgpu-backends
 # What an app on the mobile hosts builds its pages with: declarative views,
-# controls, icons and the bundled fonts.
+# reorder-list, icons and the bundled fonts.
 run_crate nana-ui --lib --no-default-features \
-  --features gpu,accesskit-tree,wgpu-interop,wgpu-backends,view-macro,controls,icons-tabler,bundled-fonts
+  --features gpu,accesskit-tree,wgpu-interop,wgpu-backends,view-macro,reorder-list,icons-tabler,bundled-fonts
 run_crate nana-mobile-host
 
 if [[ -d platform/ios ]]; then
