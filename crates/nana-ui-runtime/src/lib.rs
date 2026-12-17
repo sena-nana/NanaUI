@@ -370,13 +370,13 @@ pub mod scene_contract {
         TEXT_ATOM_LABELS_NS, TEXT_DIAGNOSTIC_LABELS_NS, TEXT_DIAGNOSTIC_MARKERS_NS,
         TEXT_EDITOR_CARET_NS, TEXT_INLINE_OBJECTS_NS, TEXT_LINE_LABELS_NS,
         TRIGGERED_OVERLAY_SURFACE_SLOT, VisualReplace, VisualRole, WIDGET_VECTOR_LAYER_BASE,
-        WidgetBatchColors, WidgetFloatingOverlay,
-        WidgetFloatingOverlayKind, WidgetGlyph, WidgetIcon, WidgetImage, WidgetModalFrame,
-        WidgetNodeText, WidgetPaintCtx, WidgetPaintOp, WidgetPaintOutput, WidgetQuad,
-        WidgetQuadBatch, WidgetRootSurface, WidgetStroke, WidgetTaggedOp, WidgetText,
-        WidgetTextInherit, WidgetTextSpans, WidgetTextStyleOverride, WidgetTextWriting,
-        WidgetVisual, WidgetVisualContent, WidgetVisualHandle, is_floating_overlay_slot,
-        is_select_menu_slot, scrollbar_chrome_slot, slot_paint_layer, widget_collection_slot,
+        WidgetBatchColors, WidgetFloatingOverlay, WidgetFloatingOverlayKind, WidgetGlyph,
+        WidgetIcon, WidgetImage, WidgetModalFrame, WidgetNodeText, WidgetPaintCtx, WidgetPaintOp,
+        WidgetPaintOutput, WidgetQuad, WidgetQuadBatch, WidgetRootSurface, WidgetStroke,
+        WidgetTaggedOp, WidgetText, WidgetTextInherit, WidgetTextSpans, WidgetTextStyleOverride,
+        WidgetTextWriting, WidgetVisual, WidgetVisualContent, WidgetVisualHandle,
+        is_floating_overlay_slot, is_select_menu_slot, scrollbar_chrome_slot, slot_paint_layer,
+        widget_collection_slot,
     };
     pub use crate::world::inline_content::text_layout_origin;
 }

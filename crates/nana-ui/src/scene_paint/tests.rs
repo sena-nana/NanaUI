@@ -10177,8 +10177,8 @@ fn quad_color_batch_uploads_only_changed_instances() {
 
 #[test]
 fn icon_batch_reuses_atlas_and_vertex_uploads() {
-    use crate::gpu_work::GpuWorkSink;
     use crate::Icons;
+    use crate::gpu_work::GpuWorkSink;
 
     let (device, queue) = test_device();
     let pipeline = super::icon::IconPipeline::new(&device, wgpu::TextureFormat::Rgba8Unorm);
@@ -10238,9 +10238,7 @@ fn an_icon_a_transform_scales_is_rasterized_at_the_size_it_is_seen() {
                         width: size,
                         height: size,
                     },
-                    glyph: nana_ui_runtime::scene_contract::WidgetGlyph::Icon(
-                        crate::Icons::Search,
-                    ),
+                    glyph: nana_ui_runtime::scene_contract::WidgetGlyph::Icon(crate::Icons::Search),
                     color: Some([1.0; 4].into()),
                     align_to_adjacent_text: true,
                 },
@@ -10304,9 +10302,7 @@ fn an_icon_squeezed_along_one_axis_keeps_its_ink_at_any_sub_pixel_phase() {
                         width: 32.0,
                         height: 32.0,
                     },
-                    glyph: nana_ui_runtime::scene_contract::WidgetGlyph::Icon(
-                        crate::Icons::Search,
-                    ),
+                    glyph: nana_ui_runtime::scene_contract::WidgetGlyph::Icon(crate::Icons::Search),
                     color: Some([1.0; 4].into()),
                     align_to_adjacent_text: true,
                 },
@@ -10616,18 +10612,18 @@ fn adjacent_icons_batch_into_one_draw_whatever_their_glyphs() {
     let format = wgpu::TextureFormat::Rgba8Unorm;
     const SIDE: u32 = 256;
     let glyphs = [
-        nana_ui_core::Icon::About,
-        nana_ui_core::Icon::Add,
-        nana_ui_core::Icon::Appearance,
-        nana_ui_core::Icon::ArrowLeft,
-        nana_ui_core::Icon::ArrowRight,
-        nana_ui_core::Icon::ArrowUp,
-        nana_ui_core::Icon::Bot,
-        nana_ui_core::Icon::ChevronDown,
-        nana_ui_core::Icon::Chart,
-        nana_ui_core::Icons::Close,
-        nana_ui_core::Icon::Eye,
-        nana_ui_core::Icon::Folder,
+        crate::Icons::About,
+        crate::Icons::Add,
+        crate::Icons::Appearance,
+        crate::Icons::ArrowLeft,
+        crate::Icons::ArrowRight,
+        crate::Icons::ArrowUp,
+        crate::Icons::Bot,
+        crate::Icons::ChevronDown,
+        crate::Icons::Chart,
+        crate::Icons::Close,
+        crate::Icons::Eye,
+        crate::Icons::Folder,
     ];
     // `vary` picks each icon's glyph and size, so one builder covers a row of
     // identical icons, a toolbar of distinct glyphs, and one glyph at many
@@ -10706,7 +10702,7 @@ fn adjacent_icons_batch_into_one_draw_whatever_their_glyphs() {
             readback_rgba(&device, &queue, encoder, &texture, SIDE, SIDE),
         )
     };
-    let same = |_: usize| (nana_ui_core::Icons::Close, 16.0);
+    let same = |_: usize| (crate::Icons::Close, 16.0);
     let (one, _) = paint(&icon_row(1, &same));
     assert!(one.draw_calls > 0, "the single-icon scene must draw");
     for (label, vary) in [
@@ -10717,24 +10713,24 @@ fn adjacent_icons_batch_into_one_draw_whatever_their_glyphs() {
         ("distinct glyphs", &|index: usize| {
             (
                 [
-                    nana_ui_core::Icon::About,
-                    nana_ui_core::Icon::Add,
-                    nana_ui_core::Icon::Appearance,
-                    nana_ui_core::Icon::ArrowLeft,
-                    nana_ui_core::Icon::ArrowRight,
-                    nana_ui_core::Icon::ArrowUp,
-                    nana_ui_core::Icon::Bot,
-                    nana_ui_core::Icon::ChevronDown,
-                    nana_ui_core::Icon::Chart,
-                    nana_ui_core::Icons::Close,
-                    nana_ui_core::Icon::Eye,
-                    nana_ui_core::Icon::Folder,
+                    crate::Icons::About,
+                    crate::Icons::Add,
+                    crate::Icons::Appearance,
+                    crate::Icons::ArrowLeft,
+                    crate::Icons::ArrowRight,
+                    crate::Icons::ArrowUp,
+                    crate::Icons::Bot,
+                    crate::Icons::ChevronDown,
+                    crate::Icons::Chart,
+                    crate::Icons::Close,
+                    crate::Icons::Eye,
+                    crate::Icons::Folder,
                 ][index % 12],
                 16.0,
             )
         }),
         ("one glyph at distinct sizes", &|index: usize| {
-            (nana_ui_core::Icons::Close, 8.0 + index as f32)
+            (crate::Icons::Close, 8.0 + index as f32)
         }),
     ] {
         let (many, pixels) = paint(&icon_row(12, vary));
@@ -11662,7 +11658,7 @@ fn alternating_live_targets_keep_prepared_geometry_text_and_bindings() {
                             if index % 2 == 0 {
                                 crate::Icons::Search
                             } else {
-                                nana_ui_core::Icon::Close
+                                crate::Icons::Close
                             },
                         ),
                         color: Some([1.0; 4].into()),

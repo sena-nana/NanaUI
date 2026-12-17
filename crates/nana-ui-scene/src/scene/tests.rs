@@ -7683,10 +7683,7 @@ fn a_toast_paints_its_recipe_mark_and_lift() {
             slot: 1,
         })
         .expect("the tone mark");
-    assert_eq!(
-        primitive_icon(&mark.kind),
-        Some(test_icon_shield_check())
-    );
+    assert_eq!(primitive_icon(&mark.kind), Some(test_icon_shield_check()));
     match &mark.kind {
         ScenePrimitiveKind::Icon {
             color: Some(color), ..
