@@ -11,7 +11,7 @@ use std::io;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
-use std::sync::mpsc::Sender;
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
 use std::time::{Duration, Instant};
 
 use crate::files::{self, Backoff, RotatingLog, Sink};
@@ -465,7 +465,7 @@ fn guarded(output: &mut Output, op: impl FnOnce(&mut Output) -> io::Result<()>) 
     }
 }
 
-pub(crate) fn run(shared: Arc<Shared>) {
+pub(crate) fn run(shared: Arc<Shared>, wake_rx: Receiver<()>) {
     crate::priority::lower_current_thread();
     let config = shared.config.clone();
     let meta = shared.meta.clone();
@@ -498,7 +498,11 @@ pub(crate) fn run(shared: Arc<Shared>) {
     let mut replies: Vec<Sender<()>> = Vec::new();
 
     loop {
-        std::thread::park_timeout(config.poll_interval);
+        match wake_rx.recv_timeout(config.poll_interval) {
+            Ok(()) | Err(RecvTimeoutError::Timeout) => {}
+            Err(RecvTimeoutError::Disconnected) => break,
+        }
+        while wake_rx.try_recv().is_ok() {}
         // Every `Diagnostics` handle is gone: nobody can ask for a shutdown,
         // so do it now rather than poll forever. The two references left are
         // this loop's and the exit guard's (see `Diagnostics::start`).
