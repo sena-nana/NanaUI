@@ -492,6 +492,10 @@ fn format_opt_motion_value(value: Option<MotionValue>) -> String {
             format!("filter(blur={:.2},op={:.2})", filter.0[6], filter.0[5])
         }
         Some(MotionValue::Discrete(tag)) => format!("discrete({tag})"),
+        Some(MotionValue::Clip(clip)) => format!(
+            "clip({:.1},{:.1},{:.1},{:.1})",
+            clip.x, clip.y, clip.width, clip.height
+        ),
         None => String::from("none"),
     }
 }

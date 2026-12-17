@@ -444,15 +444,15 @@ pub(super) fn prepare_primary_descriptor(
     store: Option<SharedStore>,
 ) -> Result<SharedStore, String> {
     let store = match store {
-        Some(store) => nana_ui_core::shared_store(
+        Some(store) => nana_ui_platform::shared_store(
             nana_ui_platform::PersistenceCoordinator::new(store)
                 .map_err(|error| error.to_string())?,
         ),
-        None => nana_ui_core::memory_store(),
+        None => nana_ui_platform::memory_store(),
     };
     restore_window_geometry(
         settings,
-        &nana_ui_core::ViewStateStore::new(store.clone(), settings.restoration_scope.clone()),
+        &nana_ui_platform::ViewStateStore::new(store.clone(), settings.restoration_scope.clone()),
     );
     crate::window_service::validate_descriptor(settings).map_err(|error| error.to_string())?;
     if settings.parent.is_some() {
@@ -648,7 +648,7 @@ pub(super) fn complete_startup<Program: RuntimeProgram>(
     .with_high_contrast(high_contrast)
     .with_reduced_transparency(reduced_transparency)
     .with_text_scale(text_scale)
-    .with_store(nana_ui_core::ProgramStore::share(Arc::clone(&store)));
+    .with_store(nana_ui_platform::ProgramStore::share(Arc::clone(&store)));
     host_startup.ui_ready_begins();
     let (program, startup) = Program::initialize(&context).map_err(|error| error.to_string())?;
     let startup_requests = window_requests;
@@ -792,7 +792,7 @@ pub(super) fn complete_startup<Program: RuntimeProgram>(
         chrome: HashMap::new(),
         bind_after_present: HashSet::new(),
         startup_failure,
-        program_store: nana_ui_core::ProgramStore::share(Arc::clone(&store)),
+        program_store: nana_ui_platform::ProgramStore::share(Arc::clone(&store)),
         store,
         #[cfg(any(target_os = "macos", target_os = "windows"))]
         live_frame_resize: None,

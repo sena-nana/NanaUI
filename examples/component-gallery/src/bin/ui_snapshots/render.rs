@@ -4,7 +4,9 @@ use std::sync::Arc;
 use component_gallery::{
     GalleryContextMenuEvent, GalleryMessage, GallerySection, GalleryState, SurfaceView,
 };
-use nana_ui::runtime::view::{AnyView, IntoView, entity_ref, widget, with_refs};
+use nana_ui::runtime::view::{
+    AnyView, AppShellElExt, AppTitleBarSlotsElExt, IntoView, entity_ref, widget, with_refs,
+};
 use nana_ui::runtime::{
     AppShell, AppTitleBar, AppTitleBarControls, Button as RuntimeButton, Card as RuntimeCard,
     Checkbox as RuntimeCheckbox, CommandPaletteEvent, ControlSize, Dock as RuntimeDock, DockAxis,
@@ -17,8 +19,8 @@ use nana_ui::runtime::{
     TextInput as RuntimeTextInput, TextVerticalAlignment,
 };
 use nana_ui::{
-    ButtonKind, Icon, LogicalPoint, LogicalRect, NanaTextShaper, SettingsTabId, ThemeAppearance,
-    WindowChrome, WorkspaceAction,
+    ButtonKind, Icon, Icons, LogicalPoint, LogicalRect, NanaTextShaper, SettingsTabId,
+    ThemeAppearance, WindowChrome, WorkspaceAction,
 };
 use nana_ui_core::{LayoutStyle, LengthSpec, SemanticColorRole, type_scale};
 use nana_ui_platform::{InputPayload, PointerInput, PointerPhase};
@@ -831,7 +833,7 @@ fn runtime_scene_document(
                 .key("card")
                 .entity_ref(card)
                 .children((
-                    widget(RuntimeIconButton::new(nana_ui::Icon::Add, "Add source"))
+                    widget(RuntimeIconButton::new(nana_ui::Icons::Add, "Add source"))
                         .key("add-source")
                         .entity_ref(add_source),
                     widget(
@@ -1282,7 +1284,7 @@ fn dock_preview_document(
         spec = spec.drop_target(target, zone);
     }
     let dock = document.context_mut().create_component(document_id, spec)?;
-    document.context_mut().assemble_dock(dock)?;
+    nana_ui::runtime::Dock::assemble(document.context_mut(), dock)?;
     document.flush(
         LayoutViewport::new(size.width as f32, size.height as f32),
         &mut NanaTextShaper::default(),
@@ -1402,15 +1404,15 @@ fn title_bar_controls(native: bool) -> AnyView {
     }
     widget(AppTitleBarControls::new(false).native(false))
         .child_slot(
-            widget(window_control(Icon::Minimize, "Minimize")),
+            widget(window_control(Icons::Minimize, "Minimize")),
             AppTitleBarControls::minimize,
         )
         .child_slot(
-            widget(window_control(Icon::Maximize, "Maximize")),
+            widget(window_control(Icons::Maximize, "Maximize")),
             AppTitleBarControls::maximize,
         )
         .child_slot(
-            widget(window_control(Icon::Close, "Close")),
+            widget(window_control(Icons::Close, "Close")),
             AppTitleBarControls::close,
         )
         .into_any()

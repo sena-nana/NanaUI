@@ -46,30 +46,19 @@ impl AppContext {
     }
     pub fn editor_composing(&self, document: DocumentId) -> bool {
         self.focused_text_editor_composing(document)
-            || self.focused_rich_editor(document).is_some_and(|editor| {
-                self.read(editor, |e| e.preedit().is_some())
-                    .unwrap_or(false)
-            })
+            || self
+                .capabilities
+                .get::<super::super::hooks::RichEditorOps>()
+                .is_some_and(|ops| (ops.focused_composing)(self, document))
     }
 
     pub fn text_edit_action_enabled(&self, node: StableNodeId, action: TextEditAction) -> bool {
-        if let Some(editor) = self.view_entity::<crate::RichTextEditor>(node) {
-            return self
-                .read(editor, |e| {
-                    if e.disabled || e.preedit().is_some() {
-                        return false;
-                    }
-                    let selection = e.selection();
-                    match action {
-                        TextEditAction::Undo => e.can_undo(),
-                        TextEditAction::Redo => e.can_redo(),
-                        TextEditAction::Copy => selection.0 != selection.1,
-                        TextEditAction::Cut => !e.read_only && selection.0 != selection.1,
-                        TextEditAction::Paste => !e.read_only,
-                        TextEditAction::SelectAll => !e.value.text().is_empty(),
-                    }
-                })
-                .unwrap_or(false);
+        if let Some(enabled) = self
+            .capabilities
+            .get::<super::super::hooks::RichEditorOps>()
+            .and_then(|ops| (ops.edit_action_enabled)(self, node, action))
+        {
+            return enabled;
         }
         let Some(state) = self.world().text_input(node) else {
             return false;

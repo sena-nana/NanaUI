@@ -7,9 +7,10 @@
 
 use std::sync::Arc;
 
+use crate::Icons;
 use nana_ui_core::{
-    AlignSpec, ControlSize, Icon, JustifySpec, LengthSpec, MotionRole, OverflowSpec,
-    PaintTransform, RadiusTier, SemanticColorRole, SpacingStep, TextWeight, TypeRole,
+    AlignSpec, ControlSize, JustifySpec, LengthSpec, MotionRole, OverflowSpec, PaintTransform,
+    RadiusTier, SemanticColorRole, SpacingStep, TextWeight, TypeRole,
 };
 
 use super::controls::StyledComponent;
@@ -410,7 +411,7 @@ impl IntoView for DisclosureToggle {
             nana_ui_core::MotionTokens::DEFAULT.duration(MotionRole::SidebarCollapse);
         let open_chevron = Arc::clone(&open);
         let chevron = widget(
-            IconGlyph::new(Icon::ChevronRight)
+            IconGlyph::new(Icons::ChevronRight)
                 .size_role(TypeRole::Meta)
                 .role(SemanticColorRole::Muted)
                 .decorative(),

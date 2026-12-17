@@ -20,13 +20,6 @@ pub(crate) fn status_tone_role(tone: nana_ui_core::StatusTone) -> SemanticColorR
     nana_ui_core::StatusRecipe::DEFAULT.role(tone)
 }
 
-#[cfg(feature = "rich-text")]
-pub(crate) fn authored_paint(
-    paint: Option<nana_ui_core::PaintColor>,
-) -> Option<nana_ui_core::PaintColor> {
-    paint.filter(|paint| !paint.is_theme_dynamic())
-}
-
 use crate::StableNodeId;
 pub use crate::code_editor::{
     LineLabel, TEXT_BRACKET_UNMATCHED_DEPTH, TEXT_COMPLETION_MAX_CONTENT_WIDTH,
@@ -966,30 +959,6 @@ impl NodeStyle {
             border: Some(field.disabled_border),
             ..SemanticPaint::default()
         };
-    }
-
-    /// Paint the frame of a field whose focus belongs to the parts inside
-    /// it: the frame cannot be focused or disabled itself, so it wears those
-    /// states of the [`FieldChrome`](nana_ui_core::FieldChrome) as its
-    /// resting paint.
-    pub(crate) fn apply_field_frame(
-        &mut self,
-        field: &nana_ui_core::FieldChrome,
-        disabled: bool,
-        focus_within: bool,
-        invalid: bool,
-    ) {
-        if disabled {
-            self.set_background(Some(field.disabled_background));
-            self.set_border(Some(field.disabled_border));
-            self.interaction.base.background_mix = None;
-        } else if focus_within {
-            self.set_border(Some(field.focus_border));
-            self.interaction.base.background_mix = Some(field.focus_background_mix);
-        }
-        if invalid {
-            self.set_border(Some(field.invalid_border));
-        }
     }
 }
 

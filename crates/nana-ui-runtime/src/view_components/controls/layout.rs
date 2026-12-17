@@ -4,8 +4,8 @@ use std::sync::Arc;
 use super::super::ComponentView;
 use super::super::component_view::{
     TextFieldProjection, apply_input_recipe, compact_icon_style, control_layout,
-    format_range_value, project_common, project_text_field, range_field_style, replace_padding_xy,
-    shared_label, text_area_footer_extent, text_field_style, tool_box, with_unit,
+    format_range_value, project_common, project_text_field, replace_padding_xy, shared_label,
+    text_area_footer_extent, text_field_style, tool_box, with_unit,
 };
 use super::super::events::*;
 use crate::layout_edits::{LayoutEdit, LengthBits, StackPreset, edit_layout};
@@ -27,7 +27,8 @@ pub struct List {
     pub multiselectable: bool,
     /// Columns per row when this list lays out a grid (`EachVirtual::grid`);
     /// 1 for a plain list.
-    pub(crate) grid_columns: usize,
+    #[doc(hidden)]
+    pub grid_columns: usize,
     pub style: NodeStyle,
 }
 
@@ -65,14 +66,6 @@ impl Default for List {
 
 impl ComponentView for List {
     const TYPE_ID: Option<&'static str> = Some(crate::component_descriptors::LIST.type_id);
-
-    const BEHAVIOR: crate::TypeBehavior<Self> = crate::TypeBehavior {
-        capabilities: Some(|caps| {
-            caps.add_collection_nav(&crate::list_selection::LIST_COLLECTION_NAV);
-            caps.add_press_listener(crate::AppContext::list_pointer_press);
-        }),
-        ..crate::TypeBehavior::NONE
-    };
 
     fn share_layouts(
         &mut self,
@@ -647,6 +640,7 @@ impl Stack {
         self
     }
 
+    #[cfg(test)]
     pub(crate) fn is_structural(&self) -> bool {
         self.structural
     }

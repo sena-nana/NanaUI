@@ -15,10 +15,11 @@ use nana_ui_core::{
 };
 use nana_ui_runtime::{
     AnimatableProperty, AnimationId, AnimationSpec, DocumentId, Easing, Entity, LayoutViewport,
-    MotionTo, MotionValue, MutationQueue, NanaTextEngineShaper, NodeKind, NodeStyle, RichTextView,
-    StableNodeId, TextShaper,
+    MotionTo, MotionValue, MutationQueue, NanaTextEngineShaper, NodeKind, NodeStyle, StableNodeId,
+    TextShaper,
 };
 use nana_ui_scene::ScenePrimitiveKind;
+use nana_ui_widgets::RichTextView;
 
 fn engine() -> SharedTextEngine {
     let mut policy = FallbackPolicy::empty();
@@ -95,10 +96,7 @@ fn a_reveal_costs_no_text_work_and_asks_for_frames_only_until_it_ends() {
     let before = runtime.context().world().last_text_work_counters();
     let reveal =
         RevealSchedule::uniform(Duration::from_secs(2), 3, 0.1).intro(GlyphIntro::fade(0.1));
-    runtime
-        .context_mut()
-        .set_rich_presentation(view, Vec::new(), Some(reveal))
-        .unwrap();
+    RichTextView::set_presentation(runtime.context_mut(), view, Vec::new(), Some(reveal)).unwrap();
     at(&mut runtime, &mut shaper, Duration::from_secs(2));
     let work = runtime.context().world().last_text_work_counters();
     if work != before {
@@ -134,9 +132,7 @@ fn the_frame_that_ends_a_reveal_is_painted_again() {
         let mut shaper = NanaTextEngineShaper::new(engine());
         settle(&mut runtime, &mut shaper);
         let reveal = RevealSchedule::uniform(Duration::from_secs(2), 3, 0.1).intro(intro);
-        runtime
-            .context_mut()
-            .set_rich_presentation(view, Vec::new(), Some(reveal))
+        RichTextView::set_presentation(runtime.context_mut(), view, Vec::new(), Some(reveal))
             .unwrap();
         at(&mut runtime, &mut shaper, Duration::from_secs(2));
         // The last glyph is due at 2.2 s: here it is still hidden, or has
@@ -180,10 +176,13 @@ fn a_looping_effect_keeps_presenting_and_clearing_it_stops() {
     let (mut runtime, view) = document(value);
     let mut shaper = NanaTextEngineShaper::new(engine());
     settle(&mut runtime, &mut shaper);
-    runtime
-        .context_mut()
-        .set_rich_presentation(view, vec![GlyphEffect::wave(3.0)], None)
-        .unwrap();
+    RichTextView::set_presentation(
+        runtime.context_mut(),
+        view,
+        vec![GlyphEffect::wave(3.0)],
+        None,
+    )
+    .unwrap();
     at(&mut runtime, &mut shaper, Duration::from_secs(100));
     assert!(runtime.compositor_needs_tick());
     let effects = runtime
@@ -203,7 +202,7 @@ fn a_looping_effect_keeps_presenting_and_clearing_it_stops() {
         u16::MAX,
         "only the span plays it"
     );
-    runtime.context_mut().clear_rich_presentation(view).unwrap();
+    RichTextView::clear_presentation(runtime.context_mut(), view).unwrap();
     at(&mut runtime, &mut shaper, Duration::from_secs(101));
     assert!(!runtime.compositor_needs_tick());
 }
@@ -218,10 +217,7 @@ fn an_inline_sticker_reveals_with_its_place_in_the_text() {
     let mut shaper = NanaTextEngineShaper::new(engine());
     settle(&mut runtime, &mut shaper);
     let reveal = RevealSchedule::uniform(Duration::from_secs(5), 3, 0.5);
-    runtime
-        .context_mut()
-        .set_rich_presentation(view, Vec::new(), Some(reveal))
-        .unwrap();
+    RichTextView::set_presentation(runtime.context_mut(), view, Vec::new(), Some(reveal)).unwrap();
     let sticker_opacity = |runtime: &RuntimeDocument| {
         runtime
             .scene()
@@ -257,10 +253,7 @@ fn a_sticker_keeps_its_turn_in_a_reveal_while_its_container_fades() {
     let mut shaper = NanaTextEngineShaper::new(engine());
     settle(&mut runtime, &mut shaper);
     let reveal = RevealSchedule::uniform(Duration::from_secs(5), 3, 0.5);
-    runtime
-        .context_mut()
-        .set_rich_presentation(view, Vec::new(), Some(reveal))
-        .unwrap();
+    RichTextView::set_presentation(runtime.context_mut(), view, Vec::new(), Some(reveal)).unwrap();
     let sticker_opacity = |runtime: &RuntimeDocument| {
         runtime
             .scene()
@@ -416,10 +409,7 @@ fn sticker_crest_shift(writing_mode: WritingModeSpec) -> [f32; 2] {
     // No stagger, one beat a second: rest on the whole second, crest a
     // quarter past.
     let wave = GlyphEffect::wave(4.0).stagger(0.0).frequency(1.0);
-    runtime
-        .context_mut()
-        .set_rich_presentation(view, vec![wave], None)
-        .unwrap();
+    RichTextView::set_presentation(runtime.context_mut(), view, vec![wave], None).unwrap();
     at(&mut runtime, &mut shaper, Duration::from_secs(100));
     assert_eq!(
         presented(&runtime).expect("presented").writing_mode,

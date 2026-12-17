@@ -379,8 +379,6 @@ const_props! {
     Option<[f32; 4]> => Option<nana_ui_core::style_model::PaintColor>, |v| v.map(nana_ui_core::style_model::PaintColor::srgb);
     [f32; 4] => Option<[f32; 4]>, |v| Some(v);
     Option<[f32; 4]> => Option<[f32; 4]>, |v| v;
-    Arc<[crate::RangeTick]> => Arc<[crate::RangeTick]>, |v| v;
-    Vec<crate::RangeTick> => Arc<[crate::RangeTick]>, |v| Arc::from(v);
     nana_ui_core::FlexDirection => Option<nana_ui_core::FlexDirection>, |v| Some(v);
     Option<nana_ui_core::FlexDirection> => Option<nana_ui_core::FlexDirection>, |v| v;
     nana_ui_core::LengthSpec => Option<nana_ui_core::LengthSpec>, |v| Some(v);
@@ -397,15 +395,10 @@ const_props! {
     Option<nana_ui_core::Icon> => Option<nana_ui_core::Icon>, |v| v;
     nana_ui_core::StatusTone => nana_ui_core::StatusTone, |v| v;
     nana_ui_core::ValidationIntent => nana_ui_core::ValidationIntent, |v| v;
-    crate::HintPlacement => Option<crate::HintPlacement>, |v| Some(v);
-    Option<crate::HintPlacement> => Option<crate::HintPlacement>, |v| v;
     crate::LayoutBox => crate::LayoutBox, |v| v;
     (f32, f32) => (f32, f32), |v| v;
     nana_ui_core::ButtonKind => nana_ui_core::ButtonKind, |v| v;
     crate::ListItemRole => crate::ListItemRole, |v| v;
-    crate::RangeSpanOrientation => crate::RangeSpanOrientation, |v| v;
-    crate::CollapsibleHeaderChrome => crate::CollapsibleHeaderChrome, |v| v;
-    crate::DisclosurePlacement => crate::DisclosurePlacement, |v| v;
     nana_ui_core::ControlSize => nana_ui_core::ControlSize, |v| v;
     Option<f64> => Option<f64>, |v| v;
     f64 => Option<f64>, |v| Some(v);

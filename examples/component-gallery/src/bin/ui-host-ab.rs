@@ -4,13 +4,16 @@
 //! Left/Right or 1-9 select a component, T toggles theme.
 
 use nana_ui::RuntimeDocument;
-use nana_ui::runtime::view::{El, IntoView, entity_ref, widget};
+use nana_ui::runtime::view::{
+    AppShellElExt, El, IntoView, SettingsPageElExt, SplitPaneElExt, WorkspaceElExt, entity_ref,
+    widget,
+};
 use nana_ui::runtime::{
     AppShell, AppTitleBar, CalendarHeatmap as RuntimeCalendarHeatmap,
     CalendarHeatmapDatum as RuntimeCalendarHeatmapDatum, Dock, DockAxis, DockNode, DockPanel,
     DocumentId, FrameworkError, GraphCanvas as RuntimeGraphCanvas, PaneChrome, PaneChromeAction,
-    PaneChromeActionKind, PaneTree, PaneTreeNode, SettingsPage, SplitPane, Text as RuntimeText,
-    Workspace,
+    PaneChromeActionKind, PaneTree, PaneTreeNode, SettingsPage, SplitPane, SplitPaneModel,
+    Text as RuntimeText, Workspace, WorkspaceModel,
 };
 use nana_ui::{
     GraphEdge, GraphEndpoint, GraphModel, GraphNode, GraphPoint, GraphPort, GraphPortKind,
@@ -18,7 +21,6 @@ use nana_ui::{
     RuntimeProgramContext, RuntimeProgramUpdate, RuntimeRedraw, SettingsModel, SettingsState,
     SettingsTab, SplitAxis, ThemeAppearance, WindowDescriptor, run_runtime,
 };
-use nana_ui_core::{SplitPaneModel, WorkspaceModel};
 use nana_ui_platform::host::WindowCommand;
 use nana_ui_platform::{InputPayload, WindowId};
 

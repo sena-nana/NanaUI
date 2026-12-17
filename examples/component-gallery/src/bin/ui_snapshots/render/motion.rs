@@ -91,12 +91,12 @@ pub(super) fn generate(
                 cx.update_component(menu, |menu, _| menu.open = true)?;
                 cx.update_component(switch, |switch, _| switch.checked = true)?;
                 cx.set_pointer_hover_at(doc, 1, Some(button.stable_id()), Duration::ZERO)?;
-                cx.activate_sidebar_section(section)?;
+                SidebarSection::activate(cx, section)?;
             } else if ms == 260 {
                 cx.update_component(menu, |menu, _| menu.open = false)?;
                 cx.update_component(switch, |switch, _| switch.checked = false)?;
                 cx.set_pointer_hover_at(doc, 1, None, Duration::from_millis(ms))?;
-                cx.activate_sidebar_section(section)?;
+                SidebarSection::activate(cx, section)?;
             } else if ms == 520 {
                 cx.activate_overlay(host, dialog)?;
             } else if ms == 660 {

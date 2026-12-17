@@ -1,6 +1,7 @@
 use super::*;
 use crate::NanaTextShaper;
 use crate::RuntimeDocument;
+use crate::icons::Icons;
 use nana_ui_runtime::{AccessibilityLive, LayoutViewport};
 
 const MAIN: WindowId = WindowId::PRIMARY;
@@ -82,7 +83,7 @@ impl Window {
 }
 
 fn running() -> Notice<&'static str> {
-    Notice::running("正在处理…", ToastProgress::Indeterminate, Icon::Add)
+    Notice::running("正在处理…", ToastProgress::Indeterminate, Icons::Add)
 }
 
 fn center() -> Center {

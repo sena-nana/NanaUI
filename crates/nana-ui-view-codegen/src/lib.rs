@@ -409,6 +409,11 @@ pub fn expand_checked_at(
         warnings: std::cell::RefCell::new(analysis_warnings),
     };
     let tokens = generator.nodes(nodes)?;
+    let tokens = quote!({
+        #[allow(unused_imports)]
+        use #krate::view::__ext::*;
+        #tokens
+    });
     Ok((tokens, generator.warnings.into_inner()))
 }
 
@@ -2330,11 +2335,11 @@ mod tests {
         assert_eq!(
             named,
             [
-                ("Slider", "label"),
                 ("TextInput", "label"),
                 ("TextArea", "label"),
-                ("NumberInput", "label"),
                 ("Progress", "label"),
+                ("Slider", "label"),
+                ("NumberInput", "label"),
             ]
         );
     }

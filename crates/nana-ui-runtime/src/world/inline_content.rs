@@ -1028,7 +1028,7 @@ impl crate::AppContext {
 
 /// Plain controls stay on their existing fast path; only styled/mixed content
 /// or a transition out of it needs reconciliation.
-pub(crate) fn project_control_content(
+pub fn project_control_content(
     id: StableNodeId,
     world: &UiWorld,
     label: &str,

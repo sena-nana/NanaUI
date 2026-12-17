@@ -250,12 +250,14 @@ impl UiWorld {
                 self.mark(id, DirtyMask::RENDER);
             }
         }
-        if previous.painter != style.painter {
-            // The hit index entry holds the painter (Issue #217).
-            self.mark(id, DirtyMask::INPUT);
-            if style.painter.is_none() && !self.invalidation.painter_overrides.contains_key(&id) {
-                self.invalidation.paint_recordings.get_mut().remove(&id);
-            }
+        if previous.painter != style.painter
+            && !self.invalidation.painter_overrides.contains_key(&id)
+        {
+            let previous_outline = previous
+                .painter
+                .as_ref()
+                .is_some_and(|painter| painter.painter().hit_painted_outline());
+            self.sync_painter_change(id, previous_outline);
         }
         if inherited_paint_changed {
             self.mark_subtree(id, DirtyMask::STYLE | DirtyMask::RENDER);

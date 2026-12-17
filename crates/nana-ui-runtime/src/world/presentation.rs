@@ -1,7 +1,18 @@
 //! Logical vs presentation query. Overlay storage is Motion IR; UiWorld style
 //! remains the logical authority.
 
+use std::sync::OnceLock;
+
 use super::*;
+
+static RICH_TEXT_SELECTION_BOUNDS: OnceLock<fn(&UiWorld, StableNodeId) -> Option<LayoutBox>> =
+    OnceLock::new();
+
+pub(crate) fn register_rich_text_selection_bounds(
+    f: fn(&UiWorld, StableNodeId) -> Option<LayoutBox>,
+) {
+    let _ = RICH_TEXT_SELECTION_BOUNDS.set(f);
+}
 use crate::PresentationPlayback;
 use nana_ui_core::{
     DisplaySpec, LengthSpec, PaintTransform, ParentPerspective,
@@ -728,32 +739,12 @@ impl UiWorld {
     ///
     /// For anchoring a floating toolbar to a selection. Ask after the update
     /// that changed the selection returns, and again after a scroll moves it.
+    /// Text selection bounding box in input-space for `id` (dispatched through
+    /// [`RichTextMeasureOps`] registered by `nana-ui-widgets`).
     pub fn text_selection_bounds(&self, id: StableNodeId) -> Option<LayoutBox> {
-        #[cfg(not(feature = "rich-text"))]
-        {
-            let _ = id;
-            None
-        }
-        #[cfg(feature = "rich-text")]
-        {
-            let selection = if let Some(layout) = self.native_markdown_layout(id) {
-                layout.selection
-            } else {
-                let layout = self.selectable_rich_text_paint_layout(id)?;
-                layout.selection
-            };
-            let enclosing = selection.into_iter().reduce(|a, b| {
-                let left = a.x.min(b.x);
-                let top = a.y.min(b.y);
-                LayoutBox {
-                    x: left,
-                    y: top,
-                    width: (a.x + a.width).max(b.x + b.width) - left,
-                    height: (a.y + a.height).max(b.y + b.height) - top,
-                }
-            })?;
-            self.project_input_bounds(id, enclosing)
-        }
+        RICH_TEXT_SELECTION_BOUNDS
+            .get()
+            .and_then(|resolve| resolve(self, id))
     }
 
     /// Focus geometry follows compositor presentation, not the logical rest

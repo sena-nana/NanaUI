@@ -1,5 +1,6 @@
+use nana_ui::icons::Icons;
 use nana_ui::{NanaTextShaper, runtime::*};
-use nana_ui_core::{Icon, SemanticPalette, ThemeAppearance, UI_METRICS};
+use nana_ui_core::{SemanticPalette, ThemeAppearance, UI_METRICS};
 
 struct Composer {
     cx: AppContext,
@@ -14,7 +15,7 @@ impl Composer {
         let mut cx = AppContext::new();
         let document = DocumentId::new(1).unwrap();
         let action = cx
-            .create_detached_component(document, IconButton::new(Icon::Close, "Send"))
+            .create_detached_component(document, IconButton::new(Icons::Close, "Send"))
             .unwrap();
         let area = cx
             .create_component(

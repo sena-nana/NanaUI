@@ -7,7 +7,7 @@ use nana_ui::runtime::{
     Workspace,
 };
 use nana_ui::{
-    ButtonKind, HeadlessInput, Icon, InputRouteOutcome, LogicalPoint, ThemeAppearance,
+    ButtonKind, HeadlessInput, Icons, InputRouteOutcome, LogicalPoint, ThemeAppearance,
     TitleBarDragTracker,
 };
 use nana_ui_platform::{
@@ -142,7 +142,7 @@ pub(super) fn labeled_text(
 }
 
 pub(super) fn sidebar_toggle_button(collapsed: bool) -> IconButton {
-    IconButton::new(Icon::Sidebar, "切换侧栏")
+    IconButton::new(Icons::Sidebar, "切换侧栏")
         .size(ControlSize::Small)
         .selected(collapsed)
         .kind(if collapsed {
@@ -154,9 +154,9 @@ pub(super) fn sidebar_toggle_button(collapsed: bool) -> IconButton {
 
 pub(super) fn theme_toggle_button(theme: ThemeAppearance) -> IconButton {
     let icon = match theme {
-        ThemeAppearance::Dark => Icon::Appearance,
-        ThemeAppearance::Light => Icon::Moon,
-        ThemeAppearance::Custom => Icon::Appearance,
+        ThemeAppearance::Dark => Icons::Appearance,
+        ThemeAppearance::Light => Icons::Moon,
+        ThemeAppearance::Custom => Icons::Appearance,
     };
     IconButton::new(icon, "切换主题")
         .size(ControlSize::Small)
@@ -164,7 +164,7 @@ pub(super) fn theme_toggle_button(theme: ThemeAppearance) -> IconButton {
 }
 
 pub(super) fn search_command_button() -> IconButton {
-    IconButton::new(Icon::Search, "搜索命令")
+    IconButton::new(Icons::Search, "搜索命令")
         .size(ControlSize::Small)
         .kind(ButtonKind::Text)
 }

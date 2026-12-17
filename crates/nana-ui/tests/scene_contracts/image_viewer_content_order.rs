@@ -1,9 +1,7 @@
 use nana_ui::RuntimeDocument;
-use nana_ui_runtime::{
-    DocumentId, ImageViewer, ImageViewerContent, ImageViewerOffset, LayoutViewport,
-    MeasureTextShaper,
-};
+use nana_ui_runtime::{DocumentId, LayoutViewport, MeasureTextShaper};
 use nana_ui_scene::ScenePrimitiveKind;
+use nana_ui_widgets::{ImageViewer, ImageViewerContent, ImageViewerOffset};
 
 #[test]
 fn image_viewer_texture_is_above_backdrop_and_below_controls_with_stage_clipping() {
@@ -18,7 +16,7 @@ fn image_viewer_texture_is_above_backdrop_and_below_controls_with_stage_clipping
                 .metadata("PNG"),
         )
         .unwrap();
-    runtime.context_mut().assemble_image_viewer(viewer).unwrap();
+    ImageViewer::assemble(runtime.context_mut(), viewer).unwrap();
     let viewport = LayoutViewport::new(800.0, 600.0);
     runtime.flush(viewport, &mut MeasureTextShaper).unwrap();
     for zoom in [1.0, 2.0] {
@@ -211,7 +209,7 @@ fn the_viewer_scrim_shows_near_black_over_the_page_in_both_themes() {
             .context_mut()
             .create_component(document, ImageViewer::new(ImageViewerContent::None))
             .unwrap();
-        runtime.context_mut().assemble_image_viewer(viewer).unwrap();
+        ImageViewer::assemble(runtime.context_mut(), viewer).unwrap();
         runtime
             .flush(LayoutViewport::new(800.0, 600.0), &mut MeasureTextShaper)
             .unwrap();

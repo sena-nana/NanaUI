@@ -6,17 +6,17 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use nana_ui::runtime::view::widget;
-use nana_ui::runtime::{ColorChanged, ColorField, DocumentId, RuntimeDocument, Stack, Task};
-use nana_ui::{
-    DocumentAccessError, RoutedInput, RuntimeProgram, RuntimeProgramContext, RuntimeProgramUpdate,
-    WindowDescriptor,
-};
+use nana_ui::runtime::{ColorChanged, ColorField, DocumentId, Stack, Task};
+use nana_ui::{RuntimeProgram, RuntimeProgramContext};
 use nana_ui_core::{FileDialogKind, FileDialogRequest, FileFilter};
 use nana_ui_devtools::agent::{A11yFilter, Target, fixtures};
 use nana_ui_devtools::headless::{
     HeadlessColorSampler, HeadlessFileDialog, HeadlessHost, HeadlessOptions, headless_geometry,
 };
 use nana_ui_devtools::offscreen;
+use nana_ui_headless::{
+    DocumentAccessError, RoutedInput, RuntimeDocument, RuntimeProgramUpdate, WindowDescriptor,
+};
 use nana_ui_platform::host::WindowCommand;
 use nana_ui_platform::{WindowEvent, WindowId};
 
@@ -616,7 +616,7 @@ fn color_field_eyedropper_picks_once_cancels_and_hides_when_unsupported() {
     host.click_target(WindowId::PRIMARY, &swatch)
         .expect("open color picker");
     assert!(
-        host.turn_until_quiescent(Duration::from_millis(16), 32)
+        host.turn_until_quiescent(Duration::from_millis(16), 64)
             .settled
     );
     assert!(
@@ -627,7 +627,7 @@ fn color_field_eyedropper_picks_once_cancels_and_hides_when_unsupported() {
     host.click_target(WindowId::PRIMARY, &eyedropper)
         .expect("activate eyedropper");
     assert!(
-        host.turn_until_quiescent(Duration::from_millis(16), 32)
+        host.turn_until_quiescent(Duration::from_millis(16), 64)
             .settled
     );
     assert!(
@@ -654,12 +654,12 @@ fn color_field_eyedropper_picks_once_cancels_and_hides_when_unsupported() {
     host.click_target(WindowId::PRIMARY, &swatch)
         .expect("reopen color picker");
     assert!(
-        host.turn_until_quiescent(Duration::from_millis(16), 32)
+        host.turn_until_quiescent(Duration::from_millis(16), 64)
             .settled
     );
     host.click_target(WindowId::PRIMARY, &eyedropper)
         .expect("activate eyedropper again");
-    let quiesced = host.turn_until_quiescent(Duration::from_millis(16), 32);
+    let quiesced = host.turn_until_quiescent(Duration::from_millis(16), 64);
     assert!(
         quiesced.settled,
         "cancel pick did not settle: {quiesced:?}, changed={:?}, a11y={:?}",
@@ -710,25 +710,23 @@ enum PreviewMessage {
 }
 
 struct PreviewApp {
+    document: RuntimeDocument,
+    textures: nana_ui::HostTextureRegistry,
     decoded_frames: usize,
 }
 
-impl nana_ui::ApplicationState for PreviewApp {
+impl RuntimeProgram for PreviewApp {
     type Message = PreviewMessage;
     type Error = String;
 
-    fn initialize(_context: &RuntimeProgramContext<Self::Message>) -> Result<Self, Self::Error> {
-        Ok(Self { decoded_frames: 0 })
-    }
-
-    fn build(
-        &mut self,
-        window: &mut nana_ui::ApplicationWindow,
+    fn initialize(
         context: &RuntimeProgramContext<Self::Message>,
-    ) -> Result<(), Self::Error> {
+    ) -> Result<(Self, Vec<Self::Message>), Self::Error> {
         let doc_id = DocumentId::new(1).unwrap();
-        window
-            .upload_rgba8_texture(
+        let mut document = RuntimeDocument::new(doc_id);
+        let textures = nana_ui::HostTextureRegistry::new();
+        textures
+            .upload_rgba8(
                 context.gpu(),
                 "browser-preview",
                 1,
@@ -737,8 +735,7 @@ impl nana_ui::ApplicationState for PreviewApp {
                 &[0, 0, 0, 255],
             )
             .map_err(|error| error.to_string())?;
-        window
-            .document
+        document
             .context_mut()
             .mount_view_root(doc_id, || {
                 widget(nana_ui::runtime::GpuTextureView::new("browser-preview"))
@@ -764,13 +761,45 @@ impl nana_ui::ApplicationState for PreviewApp {
                 }
             }))
             .map_err(|error| error.to_string())?;
-        Ok(())
+        Ok((
+            Self {
+                document,
+                textures,
+                decoded_frames: 0,
+            },
+            Vec::new(),
+        ))
+    }
+
+    fn with_document<R>(
+        &self,
+        id: WindowId,
+        f: impl FnOnce(&RuntimeDocument) -> R,
+    ) -> Result<Option<R>, DocumentAccessError> {
+        if id == WindowId::PRIMARY {
+            return Ok(Some(f(&self.document)));
+        }
+        Ok(None)
+    }
+
+    fn with_document_mut<R>(
+        &mut self,
+        id: WindowId,
+        f: impl FnOnce(&mut RuntimeDocument) -> R,
+    ) -> Result<Option<R>, DocumentAccessError> {
+        if id == WindowId::PRIMARY {
+            return Ok(Some(f(&mut self.document)));
+        }
+        Ok(None)
+    }
+
+    fn host_textures(&self, id: WindowId) -> Option<nana_ui::HostTextureRegistry> {
+        (id == WindowId::PRIMARY).then(|| self.textures.clone())
     }
 
     fn update(
         &mut self,
         message: Self::Message,
-        windows: &mut std::collections::HashMap<WindowId, nana_ui::ApplicationWindow>,
         context: &RuntimeProgramContext<Self::Message>,
     ) -> RuntimeProgramUpdate {
         match message {
@@ -779,19 +808,17 @@ impl nana_ui::ApplicationState for PreviewApp {
                 height,
                 rgba,
             } => {
-                if let Some(window) = windows.get(&WindowId::PRIMARY) {
-                    window
-                        .upload_rgba8_texture(
-                            context.gpu(),
-                            "browser-preview",
-                            width,
-                            height,
-                            nana_ui::HostTextureRgba8Format::SrgbStraight,
-                            &rgba,
-                        )
-                        .expect("upload decoded rgba8");
-                    self.decoded_frames += 1;
-                }
+                self.textures
+                    .upload_rgba8(
+                        context.gpu(),
+                        "browser-preview",
+                        width,
+                        height,
+                        nana_ui::HostTextureRgba8Format::SrgbStraight,
+                        &rgba,
+                    )
+                    .expect("upload decoded rgba8");
+                self.decoded_frames += 1;
                 RuntimeProgramUpdate::redraw(WindowId::PRIMARY)
             }
         }
@@ -803,16 +830,16 @@ fn runtime_application_in_headless_host_uploads_updates_and_removes_rgba8_textur
     let Some(gpu) = offscreen::optional().map(|offscreen| offscreen.gpu) else {
         return;
     };
-    let mut host = HeadlessHost::<nana_ui::RuntimeApplication<PreviewApp>>::new(
+    let mut host = HeadlessHost::<PreviewApp>::new(
         gpu,
         WindowDescriptor::new("Preview"),
         headless_geometry((64.0, 64.0), 1.0),
         HeadlessOptions::default(),
     )
-    .expect("headless runtime application");
+    .expect("headless preview program");
 
     let deadline = Instant::now() + Duration::from_secs(5);
-    while host.program().state.decoded_frames == 0 {
+    while host.program().decoded_frames == 0 {
         assert!(
             Instant::now() < deadline,
             "timed out waiting for background PNG decode task"

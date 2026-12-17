@@ -723,7 +723,7 @@ impl WidgetVisualHandle {
         self.0.layout_theme_invalidation_mask()
     }
 
-    pub(crate) fn measure_replaced_content(
+    pub fn measure_replaced_content(
         &self,
         id: StableNodeId,
         world: &UiWorld,
@@ -1068,7 +1068,7 @@ impl PartialEq for WidgetVisualHandle {
 }
 
 /// Projects a [`ComponentTextRegion`] into a standard single-line widget text op.
-pub(crate) fn widget_text_region(
+pub fn widget_text_region(
     region: &ComponentTextRegion,
     horizontal_alignment: TextHorizontalAlignment,
     ellipsis: bool,
@@ -1095,16 +1095,7 @@ pub(crate) fn widget_text_region(
 }
 
 /// Tight bounding box enclosing all rectangles in `rects`, or an empty zero box.
-#[cfg_attr(
-    not(any(
-        feature = "calendar",
-        feature = "controls",
-        feature = "graph-canvas",
-        feature = "rich-text",
-    )),
-    allow(dead_code)
-)]
-pub(crate) fn union_layout_rects(rects: &[LayoutBox]) -> LayoutBox {
+pub fn union_layout_rects(rects: &[LayoutBox]) -> LayoutBox {
     let mut iter = rects.iter().copied();
     let Some(first) = iter.next() else {
         return LayoutBox {
@@ -1129,7 +1120,7 @@ pub(crate) fn union_layout_rects(rects: &[LayoutBox]) -> LayoutBox {
 }
 
 /// Validates theme focus-ring stroke width and offset against finite non-negative bounds.
-pub(crate) fn focus_ring_stroke(ring: nana_ui_core::FocusRingMetrics) -> (f32, f32) {
+pub fn focus_ring_stroke(ring: nana_ui_core::FocusRingMetrics) -> (f32, f32) {
     let valid = |value: f32, fallback: f32| {
         if value.is_finite() && value >= 0.0 {
             value
@@ -1144,7 +1135,7 @@ pub(crate) fn focus_ring_stroke(ring: nana_ui_core::FocusRingMetrics) -> (f32, f
 }
 
 /// Emits the three concentric contrast-ring strokes starting at `first_slot`.
-pub(crate) fn push_contrast_ring_quads(
+pub fn push_contrast_ring_quads(
     out: &mut WidgetPaintOutput,
     first_slot: u64,
     rect: LayoutBox,
@@ -1178,7 +1169,7 @@ pub(crate) fn push_contrast_ring_quads(
 /// Emits a component image slot's round backdrop circle (`backdrop_slot`) and,
 /// when non-empty, its cover-fit picture (`picture_slot`), transforming each
 /// emitted [`WidgetTaggedOp`] (for example with `.with_floating_overlay()`).
-pub(crate) fn push_component_image(
+pub fn push_component_image(
     out: &mut WidgetPaintOutput,
     backdrop_slot: u64,
     picture_slot: u64,

@@ -381,62 +381,6 @@ impl AppContext {
         )
     }
 
-    pub fn activate_command_palette_at(
-        &mut self,
-        entity: Entity<CommandPalette>,
-        x: f32,
-        y: f32,
-    ) -> Result<bool, FrameworkError> {
-        let Some(crate::CommandPaletteLayout {
-            surface,
-            input_box,
-            rows,
-            ..
-        }) = self.world.command_palette_layout(entity.id)
-        else {
-            return Ok(false);
-        };
-        self.update_component(entity, |palette, cx| {
-            if let Some(event) = crate::command_palette::activate_command_palette_at(
-                palette, surface, input_box, &rows, x, y,
-            ) {
-                cx.emit(event);
-                true
-            } else {
-                false
-            }
-        })
-    }
-
-    pub fn navigate_focused_command_palette(
-        &mut self,
-        document: DocumentId,
-        navigation: ActionPickerNavigation,
-    ) -> Result<bool, FrameworkError> {
-        let Some(target) = self.world().focused(document) else {
-            return Ok(false);
-        };
-        if !self
-            .store
-            .views
-            .get(&target)
-            .is_some_and(|view| view.is::<CommandPalette>())
-        {
-            return Ok(false);
-        }
-        self.update_component(
-            Entity::<CommandPalette>::from_stable_id(target),
-            |palette, cx| {
-                if let Some(event) = palette.navigate(navigation) {
-                    cx.emit(event);
-                    true
-                } else {
-                    false
-                }
-            },
-        )
-    }
-
     /// Activation at a window point, as [`Self::activate_select_at`].
     pub fn activate_dropdown_at(
         &mut self,
@@ -461,65 +405,6 @@ impl AppContext {
             } else {
                 false
             }
-        })
-    }
-
-    pub fn activate_tree_at(
-        &mut self,
-        entity: Entity<TreeView>,
-        x: f32,
-        y: f32,
-    ) -> Result<bool, FrameworkError> {
-        let Some((_, row)) = self.world.tree_view_row_at(entity.id, x, y) else {
-            return Ok(false);
-        };
-        if row
-            .disclosure
-            .is_some_and(|disclosure| disclosure.contains(x, y))
-        {
-            let id = Arc::clone(&row.id);
-            return self.update_component(entity, |tree, cx| {
-                crate::tree_view::apply_tree_event(tree, cx, crate::TreeViewEvent::Toggle(id))
-            });
-        }
-        if row.disabled {
-            return Ok(false);
-        }
-        let id = Arc::clone(&row.id);
-        self.update_component(entity, |tree, cx| {
-            crate::tree_view::request_tree_selection(
-                tree,
-                cx,
-                &id,
-                nana_ui_core::SelectionGesture::Press(nana_ui_core::SelectionModifiers::NONE),
-            );
-            true
-        })
-    }
-
-    pub fn navigate_focused_tree(
-        &mut self,
-        document: DocumentId,
-        navigation: crate::TreeNavigation,
-    ) -> Result<bool, FrameworkError> {
-        let Some(target) = self.world().focused(document) else {
-            return Ok(false);
-        };
-        if !self
-            .store
-            .views
-            .get(&target)
-            .is_some_and(|view| view.is::<TreeView>())
-        {
-            return Ok(false);
-        }
-        self.update_component(Entity::<TreeView>::from_stable_id(target), |tree, cx| {
-            crate::tree_view::navigate_tree(
-                tree,
-                cx,
-                navigation,
-                nana_ui_core::SelectionModifiers::NONE,
-            )
         })
     }
 
@@ -627,8 +512,9 @@ impl AppContext {
             // Reorder-list row bodies are hit-tested at the list shell (row
             // surfaces are pointer-transparent), so a secondary press there
             // never reaches a row handler; resolve the row on the list itself.
-            #[cfg(feature = "controls")]
-            if self.emit_reorder_row_secondary(id, press.x, press.y)? {
+            if let Some(secondary) = self.behavior(id).and_then(|b| b.secondary_press_at)
+                && secondary(self, id, press.x, press.y)?
+            {
                 return Ok(Some(id));
             }
             current = self.world.parent_id(id);

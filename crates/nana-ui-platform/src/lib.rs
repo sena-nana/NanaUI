@@ -14,15 +14,26 @@ pub use background_worker::{
 mod clipboard;
 mod fetch;
 mod locale;
+mod material;
 mod notification;
 pub use nana_path as path;
 mod paths;
 mod persist;
 mod persistence_worker;
 mod popup;
+pub use material::{
+    FallbackColor, MaterialEffect, MaterialFallback, MaterialOutcome, MaterialStatus,
+};
 pub use persistence_worker::{PersistenceCoordinator, PersistenceWork};
 pub use popup::{
     PopupAnchor, PopupAnchorRect, PopupDismissReason, PopupLightDismiss, PopupPlacement,
+};
+mod splash;
+pub use splash::{
+    LogoInfo, MAX_LOGO_DECODED_BYTES, MAX_LOGO_EDGE, MAX_LOGO_ENCODED_BYTES, SplashAnimation,
+    SplashAnimationOutcome, SplashBackground, SplashFailure, SplashLogo, SplashLogoError,
+    SplashLogoSource, SplashOutcome, SplashPackageError, SplashSkip, SplashSpec,
+    SplashStaticReason, SplashWork,
 };
 mod window;
 mod window_shadow;
@@ -58,8 +69,11 @@ pub use paths::{
     PathsError, RuntimeLayout,
 };
 pub use persist::{
-    FileStore, PersistedWindowGeometry, app_data_dir, persist_live_window_geometry,
-    restore_window_geometry,
+    APP_STORAGE_PREFIX, AppSettings, AppearanceSettingsStoreExt, FileStore, FlushStats, KvBackend,
+    LocalStorageAdapter, MemoryStore, PersistedWindowGeometry, ProgramStore, RestorationKey,
+    RestorationPath, RestorationScopeId, SETTINGS_PREFIX, SharedStore, StoreError,
+    VIEW_STATE_PREFIX, ViewStateEnvelope, ViewStateSchemaVersion, ViewStateStore, app_data_dir,
+    memory_store, persist_live_window_geometry, restore_window_geometry, shared_store,
 };
 pub use window::{
     CONTENT_ZOOM_RANGE, DisplayBounds, DisplayId, DisplayInfo, FullscreenMode, FullscreenRequest,

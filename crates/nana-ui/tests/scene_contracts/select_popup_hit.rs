@@ -1,10 +1,10 @@
 use nana_ui::RuntimeDocument;
 use nana_ui_core::ControlSize;
 use nana_ui_runtime::{
-    Button, DocumentId, Entity, LayoutViewport, Select, SelectChanged, SelectOption, SettingsRow,
-    Stack,
+    Button, DocumentId, Entity, LayoutViewport, Select, SelectChanged, SelectOption, Stack,
 };
 use nana_ui_scene::{PrimitiveId, ScenePrimitive, SceneRect};
+use nana_ui_shell::SettingsRow;
 use std::sync::{Arc, Mutex};
 
 fn flush(document: &mut RuntimeDocument) {

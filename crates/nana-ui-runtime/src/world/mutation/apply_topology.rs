@@ -555,6 +555,9 @@ impl UiWorld {
                 }
             }
             UiMutation::SetPainter { id, painter } => {
+                let previous_outline = self
+                    .node_painter(*id)
+                    .is_some_and(|p| p.painter().hit_painted_outline());
                 let changed = match painter {
                     Some(painter) => self
                         .invalidation
@@ -563,11 +566,9 @@ impl UiWorld {
                         .is_none_or(|previous| previous != **painter),
                     None => self.invalidation.painter_overrides.remove(id).is_some(),
                 };
-                if changed && self.node_painter(*id).is_none() {
-                    self.invalidation.paint_recordings.get_mut().remove(id);
-                }
                 if changed {
-                    self.mark(*id, DirtyMask::RENDER | DirtyMask::INPUT);
+                    self.mark(*id, DirtyMask::RENDER);
+                    self.sync_painter_change(*id, previous_outline);
                     self.recompute_node_theme_deps(*id);
                 }
             }

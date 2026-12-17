@@ -3,6 +3,7 @@
 
 use std::sync::Arc;
 
+use nana_ui::icons::Icons;
 use nana_ui::scene::{
     AffineTransform, PrimitiveId, RenderOperation, ScenePrimitiveKind, SceneRect, SceneTextSpan,
     UiScene,
@@ -1194,7 +1195,7 @@ fn occurrence_whitespace_and_wrap_guides_paint_in_dedicated_slots() {
         panic!("expected tab arrow icon batch");
     };
     assert_eq!(arrow_bounds.len(), 1);
-    assert_eq!(*icon, Icon::ArrowRight);
+    assert_eq!(*icon, Icons::ArrowRight);
     assert_eq!(*color, Some(faint.into()));
     // wrap guide 批次：两条全高竖线。
     let ScenePrimitiveKind::QuadBatch {
@@ -1840,7 +1841,7 @@ fn tab_arrows_paint_as_one_batch_and_survive_beyond_the_slot_cap() {
         panic!("expected tab arrow icon batch");
     };
     assert_eq!(arrows.len(), TABS);
-    assert_eq!(*icon, Icon::ArrowRight);
+    assert_eq!(*icon, Icons::ArrowRight);
     assert_eq!(*color, Some([0.5, 0.5, 0.5, 1.0].into()));
     for (index, arrow) in arrows.iter().enumerate() {
         let expected_cell_x = 10.0 + (index % 40) as f32 * 10.0;
@@ -2882,8 +2883,8 @@ fn new_component_geometry_paints_owned_quads_and_skips_generic_text() {
     markdown.text = Some(TextContent {
         value: "hello".into(),
     });
-    let layout = nana_ui_runtime::NativeMarkdownLayout {
-        drawing: nana_ui_runtime::NativeMarkdown::from_source("hello").drawing(markdown.layout),
+    let layout = nana_ui_widgets::NativeMarkdownLayout {
+        drawing: nana_ui_widgets::NativeMarkdown::from_source("hello").drawing(markdown.layout),
         text: ComponentTextRegion {
             bounds: LayoutBox {
                 x: 0.0,
@@ -3503,8 +3504,7 @@ fn composer_trailing_action_icon_survives_editor_clip_in_the_bottom_footer() {
     let action = cx
         .create_detached_component(
             document,
-            IconButton::new(nana_ui_core::Icon::Close, "Send")
-                .size(nana_ui_core::ControlSize::Small),
+            IconButton::new(nana_ui::Icons::Close, "Send").size(nana_ui_core::ControlSize::Small),
         )
         .unwrap();
     let area = cx
@@ -4322,7 +4322,7 @@ fn a_menu_trigger_paints_the_corners_its_style_resolved_to() {
             open: false,
             kind: MenuSurfaceKind::Popover,
             trigger: None,
-            trigger_icon: Some(nana_ui_core::Icon::Add),
+            trigger_icon: Some(nana_ui::Icons::Add),
             trigger_trailing_icon: None,
             gap: 0.0,
             overlay: None,
@@ -4416,7 +4416,7 @@ fn menu_surface_paints_row_icon_and_iconless_labels() {
                 hint: None,
                 disabled: false,
                 checked: false,
-                icon: Some(nana_ui_core::Icon::Add),
+                icon: Some(nana_ui::Icons::Add),
                 image: None,
                 accessible_name: None,
                 mark: MenuItemMark::Command,
@@ -4478,7 +4478,7 @@ fn menu_surface_paints_row_icon_and_iconless_labels() {
                 background: None,
                 image: None,
                 icon: Some((
-                    nana_ui_core::Icon::Add,
+                    nana_ui::Icons::Add,
                     LayoutBox {
                         x: 20.0,
                         y: 22.0,
@@ -4550,7 +4550,7 @@ fn menu_surface_paints_row_icon_and_iconless_labels() {
                 .unwrap()
                 .kind
         ),
-        Some(nana_ui_core::Icon::Add)
+        Some(nana_ui::Icons::Add)
     );
     assert!(matches!(
         scene
@@ -4582,8 +4582,8 @@ fn menu_surface_paints_row_icon_and_iconless_labels() {
     );
 }
 
-fn default_range_geometry(bounds: LayoutBox, track_girth: f32) -> nana_ui_runtime::RangeGeometry {
-    nana_ui_runtime::RangeGeometry {
+fn default_range_geometry(bounds: LayoutBox, track_girth: f32) -> nana_ui_widgets::RangeGeometry {
+    nana_ui_widgets::RangeGeometry {
         caution: None,
         label: None,
         value: nana_ui_scene_ir::ComponentTextRegion {
@@ -4612,8 +4612,8 @@ fn default_range_geometry(bounds: LayoutBox, track_girth: f32) -> nana_ui_runtim
 
 fn apply_range_paint(
     node: &mut ExtractedNode,
-    visual: &nana_ui_runtime::RangeVisual,
-    geometry: &nana_ui_runtime::RangeGeometry,
+    visual: &nana_ui_widgets::RangeVisual,
+    geometry: &nana_ui_widgets::RangeGeometry,
     focus_color: [f32; 4],
 ) {
     node.widget_paint = Some(Arc::new(visual.paint_with_geometry(
@@ -4693,7 +4693,7 @@ fn standard_control_visuals_expand_without_backend_tag_matching() {
     style_mut(&mut checkbox).border_color = Some([0.1, 0.2, 0.3, 1.0]);
 
     let mut slider = node(2, None, &[]);
-    let slider_visual = nana_ui_runtime::RangeVisual {
+    let slider_visual = nana_ui_widgets::RangeVisual {
         caution: None,
         label: None,
         value: Arc::from("25"),
@@ -4760,7 +4760,7 @@ fn a_rail_range_draws_its_girth_and_shows_the_thumb_only_with_visible_focus() {
         width: 200.0,
         height: 16.0,
     };
-    let visual = nana_ui_runtime::RangeVisual {
+    let visual = nana_ui_widgets::RangeVisual {
         caution: None,
         label: None,
         value: Arc::from(""),
@@ -4779,7 +4779,7 @@ fn a_rail_range_draws_its_girth_and_shows_the_thumb_only_with_visible_focus() {
         bounds: None,
         reset: false,
     };
-    let geometry = nana_ui_runtime::RangeGeometry {
+    let geometry = nana_ui_widgets::RangeGeometry {
         track: range.layout,
         track_girth: 2.0,
         ..default_range_geometry(range.layout, 2.0)
@@ -4823,7 +4823,7 @@ fn a_ranges_caution_zone_repaints_the_rail_and_the_fill_past_where_it_begins() {
             width: 200.0,
             height: 16.0,
         };
-        let visual = nana_ui_runtime::RangeVisual {
+        let visual = nana_ui_widgets::RangeVisual {
             caution: Some(0.25),
             label: None,
             value: Arc::from(""),
@@ -4842,7 +4842,7 @@ fn a_ranges_caution_zone_repaints_the_rail_and_the_fill_past_where_it_begins() {
             bounds: None,
             reset: false,
         };
-        let geometry = nana_ui_runtime::RangeGeometry {
+        let geometry = nana_ui_widgets::RangeGeometry {
             caution: Some(RangeCaution {
                 from: 0.25,
                 color: [0.9, 0.7, 0.1, 1.0],
@@ -4942,7 +4942,7 @@ fn a_gradient_range_paints_its_stops_and_rings_the_value() {
         width: 200.0,
         height: 24.0,
     };
-    let visual = nana_ui_runtime::RangeVisual {
+    let visual = nana_ui_widgets::RangeVisual {
         caution: None,
         label: None,
         value: Arc::from(""),
@@ -4961,7 +4961,7 @@ fn a_gradient_range_paints_its_stops_and_rings_the_value() {
         bounds: None,
         reset: false,
     };
-    let geometry = nana_ui_runtime::RangeGeometry {
+    let geometry = nana_ui_widgets::RangeGeometry {
         track: LayoutBox {
             x: 8.0,
             y: 4.0,
@@ -5082,7 +5082,7 @@ fn a_picture_xy_pad_strokes_its_frame_over_the_paint_and_rings_the_value() {
     }
     style_mut(&mut pad).background = Some([1.0, 0.0, 0.0, 1.0]);
     style_mut(&mut pad).border_color = Some([0.4, 0.4, 0.4, 1.0]);
-    let layout = nana_ui_runtime::XYPadLayout {
+    let layout = nana_ui_widgets::XYPadLayout {
         pad: pad_box,
         thumb: LayoutBox {
             x: 93.0,
@@ -5098,7 +5098,7 @@ fn a_picture_xy_pad_strokes_its_frame_over_the_paint_and_rings_the_value() {
         border_width: 1.0,
         thumb_color: [0.2, 0.5, 0.9, 1.0],
         axis_color: [0.4, 0.4, 0.4, 1.0],
-        domain: nana_ui_runtime::XYPadDomain::Rect,
+        domain: nana_ui_widgets::XYPadDomain::Rect,
         backdrop_paint: None,
         markers: Vec::new(),
     };
@@ -5153,7 +5153,7 @@ fn an_icon_trigger_paints_a_centered_glyph_instead_of_label_text() {
         open: false,
         kind: MenuSurfaceKind::ActionMenu,
         trigger: None,
-        trigger_icon: Some(nana_ui_core::Icon::Add),
+        trigger_icon: Some(nana_ui::Icons::Add),
         trigger_trailing_icon: None,
         gap: 0.0,
         overlay: None,
@@ -5175,7 +5175,7 @@ fn an_icon_trigger_paints_a_centered_glyph_instead_of_label_text() {
         }),
         trigger: None,
         trigger_icon: Some((
-            nana_ui_core::Icon::Add,
+            nana_ui::Icons::Add,
             LayoutBox {
                 x: 7.5,
                 y: 7.5,
@@ -5232,7 +5232,7 @@ fn an_icon_trigger_paints_a_centered_glyph_instead_of_label_text() {
             height: 13.0,
         }
     );
-    assert_eq!(primitive_icon(&glyph.kind), Some(nana_ui_core::Icon::Add));
+    assert_eq!(primitive_icon(&glyph.kind), Some(nana_ui::Icons::Add));
 }
 
 #[test]
@@ -5240,7 +5240,7 @@ fn a_focused_range_adds_a_thumb_focus_ring_and_keeps_the_rail_untouched() {
     let range = |focused: bool| {
         let mut range = node(1, None, &[]);
         range.focused = focused;
-        let visual = nana_ui_runtime::RangeVisual {
+        let visual = nana_ui_widgets::RangeVisual {
             caution: None,
             label: None,
             value: Arc::from("50"),
@@ -5329,7 +5329,7 @@ fn a_focused_range_adds_a_thumb_focus_ring_and_keeps_the_rail_untouched() {
 #[test]
 fn a_range_marker_paints_on_the_track_under_the_thumb() {
     let mut range = node(1, None, &[]);
-    let visual = nana_ui_runtime::RangeVisual {
+    let visual = nana_ui_widgets::RangeVisual {
         caution: None,
         label: None,
         value: Arc::from("50"),
@@ -5394,7 +5394,7 @@ fn migrated_components_consume_runtime_subregion_geometry() {
                 width: 16.0,
                 height: 16.0,
             },
-            glyph: nana_ui_scene_ir::WidgetGlyph::Icon(nana_ui_core::Icon::Search),
+            glyph: nana_ui_scene_ir::WidgetGlyph::Icon(nana_ui::Icons::Search),
             color: Some([0.1, 0.6, 0.9, 1.0].into()),
             align_to_adjacent_text: true,
         }),
@@ -5517,7 +5517,7 @@ fn migrated_components_consume_runtime_subregion_geometry() {
     switch.focused = true;
 
     let mut range = node(3, None, &[]);
-    let range_visual = nana_ui_runtime::RangeVisual {
+    let range_visual = nana_ui_widgets::RangeVisual {
         caution: None,
         label: Some(Arc::from("Opacity")),
         value: Arc::from("25"),
@@ -5536,7 +5536,7 @@ fn migrated_components_consume_runtime_subregion_geometry() {
         bounds: None,
         reset: false,
     };
-    let range_geometry = nana_ui_runtime::RangeGeometry {
+    let range_geometry = nana_ui_widgets::RangeGeometry {
         caution: None,
         label: Some(ComponentTextRegion {
             bounds: LayoutBox {
@@ -5701,7 +5701,7 @@ fn migrated_components_consume_runtime_subregion_geometry() {
             height: 16.0,
         }
     );
-    assert_eq!(primitive_icon(&icon.kind), Some(nana_ui_core::Icon::Search));
+    assert_eq!(primitive_icon(&icon.kind), Some(nana_ui::Icons::Search));
     match &icon.kind {
         ScenePrimitiveKind::Icon {
             color: Some(color), ..
@@ -6003,7 +6003,7 @@ fn command_palette_title_and_query_sort_above_surface_quads() {
         font_size: size,
         font_weight: weight,
     };
-    let layout = nana_ui_runtime::CommandPaletteLayout {
+    let layout = nana_ui_widgets::CommandPaletteLayout {
         scrim: LayoutBox {
             x: 0.0,
             y: 0.0,
@@ -6105,7 +6105,7 @@ fn graph_canvas_high_slots_stay_in_paint_order_across_incremental_updates() {
     let chrome_radii = nana_ui_core::ChromeRadii::default();
     let paint = |edges: Vec<(Vec<[f32; 2]>, [f32; 4])>| {
         Arc::new(
-            nana_ui_runtime::GraphCanvasLayout {
+            nana_ui_widgets::GraphCanvasLayout {
                 nodes: Vec::new(),
                 separators: Vec::new(),
                 ports: Vec::new(),
@@ -6193,7 +6193,7 @@ fn large_graph_primitive_families_do_not_overwrite_each_other() {
     canvas.layout = bounds;
     let paint = |count| {
         Arc::new(
-            nana_ui_runtime::GraphCanvasLayout {
+            nana_ui_widgets::GraphCanvasLayout {
                 nodes: vec![(bounds, text.clone(), [0.2; 4], Some([1.0; 4])); count],
                 separators: vec![bounds],
                 ports: vec![(bounds, [0.3; 4], [1.0; 4], 1.0); count],

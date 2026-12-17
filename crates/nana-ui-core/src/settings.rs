@@ -5,7 +5,10 @@ use std::sync::Arc;
 use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::icon::Icon;
-use crate::persist::{AppSettings, StoreError};
+pub use crate::material::{
+    BackdropTarget, DEFAULT_BACKDROP_OPACITY, MAX_BACKDROP_OPACITY, MIN_BACKDROP_OPACITY,
+    clamp_backdrop_opacity,
+};
 use crate::theme::{ThemeAppearance, ThemeId, ThemeMetrics, UI_METRICS};
 /// Persisted theme selection owned by an application settings store.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -80,24 +83,6 @@ impl WindowMaterialMode {
     }
 }
 
-/// Which shell region should reveal the translucent material.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
-#[serde(rename_all = "snake_case")]
-pub enum BackdropTarget {
-    #[default]
-    Sidebar,
-    Main,
-}
-
-impl BackdropTarget {
-    pub fn label(self, strings: &crate::FrameworkStrings) -> &str {
-        match self {
-            Self::Sidebar => &strings.material_region_sidebar,
-            Self::Main => &strings.material_region_main,
-        }
-    }
-}
-
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct AppearanceSettings {
     radius_xs: f32,
@@ -114,13 +99,13 @@ pub struct AppearanceSettings {
 impl AppearanceSettings {
     pub const MIN_STANDARD_RADIUS: u8 = 8;
     pub const MAX_STANDARD_RADIUS: u8 = 28;
-    pub const MIN_BACKDROP_OPACITY: f32 = 0.28;
-    pub const MAX_BACKDROP_OPACITY: f32 = 0.92;
+    pub const MIN_BACKDROP_OPACITY: f32 = crate::material::MIN_BACKDROP_OPACITY;
+    pub const MAX_BACKDROP_OPACITY: f32 = crate::material::MAX_BACKDROP_OPACITY;
     /// Default cover opacity when native material is active.
     ///
     /// Matches Lilia's `--lilia-backdrop-opacity` (0.64). Do not silent-regress to older UI mix factors
     /// such as 0.78 (hover blending in widgets, not Appearance).
-    pub const DEFAULT_BACKDROP_OPACITY: f32 = 0.64;
+    pub const DEFAULT_BACKDROP_OPACITY: f32 = crate::material::DEFAULT_BACKDROP_OPACITY;
     /// Theme restored by [`AppearanceEvent::Reset`], matching Lilia
     /// `resetAppearanceDefaults` (`setTheme("light")`).
     ///
@@ -243,11 +228,7 @@ impl AppearanceSettings {
     }
 
     pub const fn clamp_backdrop_opacity(opacity: f32) -> f32 {
-        if opacity.is_finite() {
-            opacity.clamp(Self::MIN_BACKDROP_OPACITY, Self::MAX_BACKDROP_OPACITY)
-        } else {
-            Self::DEFAULT_BACKDROP_OPACITY
-        }
+        crate::material::clamp_backdrop_opacity(opacity)
     }
 
     pub fn set_backdrop_opacity(&mut self, opacity: f32) -> bool {
@@ -283,29 +264,6 @@ impl AppearanceSettings {
     pub fn restore_json(&mut self, value: &str) -> Result<(), serde_json::Error> {
         *self = serde_json::from_str(value)?;
         Ok(())
-    }
-
-    /// Write this appearance into the application settings namespace.
-    pub fn save_to_store(&self, store: &AppSettings, key: &str) -> Result<(), StoreError> {
-        let json = self
-            .to_json()
-            .map_err(|error| StoreError::new(error.to_string()))?;
-        store.set(key, json)
-    }
-
-    /// Restore from the application settings namespace. Returns `false` when absent.
-    pub fn restore_from_store(
-        &mut self,
-        store: &AppSettings,
-        key: &str,
-    ) -> Result<bool, StoreError> {
-        let Some(restored) =
-            store.restore_appearance(key, |raw| serde_json::from_str::<Self>(raw).ok())?
-        else {
-            return Ok(false);
-        };
-        *self = restored;
-        Ok(true)
     }
 
     pub fn to_json_with_theme_id(&self, theme_id: &ThemeId) -> Result<String, serde_json::Error> {
@@ -983,30 +941,5 @@ mod tests {
         assert_eq!(restored.radius_xs(), 4.0);
         assert_eq!(restored.radius_sm(), 8.0);
         assert_eq!(restored.radius_lg(), 16.0);
-    }
-
-    #[test]
-    fn appearance_settings_roundtrip_through_store() {
-        let store = crate::AppSettings::new(crate::memory_store());
-        let original = AppearanceSettings::default();
-        original
-            .save_to_store(&store, "gallery")
-            .expect("appearance saves");
-        let mut restored = AppearanceSettings::new(4.0);
-        assert!(
-            restored
-                .restore_from_store(&store, "gallery")
-                .expect("appearance restores")
-        );
-        assert_eq!(
-            restored.to_json().unwrap(),
-            original.to_json().unwrap(),
-            "store roundtrip must preserve appearance JSON"
-        );
-        assert!(
-            !restored
-                .restore_from_store(&store, "missing")
-                .expect("missing key")
-        );
     }
 }

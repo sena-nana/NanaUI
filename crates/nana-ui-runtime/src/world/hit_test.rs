@@ -22,7 +22,7 @@ use index::*;
 use query::*;
 use space::*;
 
-pub(crate) use build::overlay_connector_box;
+pub use build::overlay_connector_box;
 pub(super) use candidates::HitScratch;
 pub(super) use clip::HitPathClip;
 #[cfg(test)]

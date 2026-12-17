@@ -330,7 +330,7 @@ fn build() -> Page {
             .context_mut()
             .create_detached_component(
                 document,
-                nana_ui_runtime::NativeMarkdown::from_source(
+                nana_ui_widgets::NativeMarkdown::from_source(
                     "# Title\n\nSome *body* text.\n\n```mermaid\ngraph LR\n  A --> B\n```\n",
                 ),
             )

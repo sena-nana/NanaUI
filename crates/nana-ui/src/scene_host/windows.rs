@@ -987,7 +987,7 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
         if settings.anchor.is_some() {
             popup::normalize_popup(&mut settings);
         }
-        let restoration = nana_ui_core::ViewStateStore::new(
+        let restoration = nana_ui_platform::ViewStateStore::new(
             self.store.clone(),
             settings.restoration_scope.clone(),
         );
@@ -1954,7 +1954,7 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
             .is_some_and(|mode| mode.fullscreen.is_some());
         let minimized = host.surface.window().is_minimized() == Some(true);
         let _ = persist_live_window_geometry(
-            &nana_ui_core::ViewStateStore::new(
+            &nana_ui_platform::ViewStateStore::new(
                 self.store.clone(),
                 host.settings.restoration_scope.clone(),
             ),
@@ -2771,9 +2771,11 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
     pub(super) fn sync_title_bar_maximized(&mut self, id: WindowId, maximized: bool) {
         self.program.write_document(id, |document| {
             let document_id = document.document();
-            document
-                .context_mut()
-                .sync_title_bars_maximized(document_id, maximized);
+            nana_ui_shell::AppTitleBar::sync_maximized(
+                document.context_mut(),
+                document_id,
+                maximized,
+            );
         });
     }
 }

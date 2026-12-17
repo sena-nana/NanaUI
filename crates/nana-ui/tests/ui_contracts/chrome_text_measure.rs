@@ -202,9 +202,7 @@ fn command_palette_shortcut_is_as_wide_as_its_measured_text() {
         .unwrap();
     let mut shaper = NanaTextShaper::default();
     frame(&mut cx, doc, &mut shaper);
-    let rows = cx
-        .world()
-        .command_palette_layout(palette.stable_id())
+    let rows = CommandPalette::layout(cx.world(), palette.stable_id())
         .expect("command palette geometry")
         .rows;
     let shortcut = rows[0].shortcut.as_ref().expect("shortcut region");
@@ -237,10 +235,7 @@ fn chart_labels_take_their_measured_widths() {
         .unwrap();
     let mut shaper = NanaTextShaper::default();
     frame(&mut cx, doc, &mut shaper);
-    let layout = cx
-        .world()
-        .chart_layout(chart.stable_id())
-        .expect("chart geometry");
+    let layout = Chart::layout(cx.world(), chart.stable_id()).expect("chart geometry");
     for name in ["Revenue", "成本", "一月", "February"] {
         let label = layout
             .texts
@@ -279,9 +274,7 @@ fn calendar_axis_labels_take_their_measured_widths() {
         .unwrap();
     let mut shaper = NanaTextShaper::default();
     frame(&mut cx, doc, &mut shaper);
-    let labels = cx
-        .world()
-        .calendar_heatmap_layout(heatmap.stable_id())
+    let labels = CalendarHeatmap::layout(cx.world(), heatmap.stable_id())
         .expect("calendar geometry")
         .labels;
     assert!(!labels.is_empty());

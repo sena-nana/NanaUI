@@ -7,10 +7,11 @@ use std::sync::Arc;
 use nana_ui::RuntimeDocument;
 use nana_ui_runtime::view::{entity_ref, widget, with_refs};
 use nana_ui_runtime::{
-    ComponentView, DocumentId, LayoutViewport, ReorderItem, ReorderList, SidebarRow,
-    SidebarRowState, SidebarSection, StableNodeId, TextContent, TextMetrics, TextShaper,
+    ComponentView, DocumentId, LayoutViewport, StableNodeId, TextContent, TextMetrics, TextShaper,
 };
 use nana_ui_scene::ScenePrimitiveKind;
+use nana_ui_shell::{SidebarRow, SidebarRowState, SidebarSection};
+use nana_ui_widgets::{ReorderItem, ReorderList, ReorderListVisual};
 
 struct TestShaper;
 
@@ -264,7 +265,7 @@ fn declared_live_rows_never_project_self_painted_rows() {
     let visual = runtime
         .context()
         .world()
-        .widget_visual_as::<nana_ui_runtime::ReorderListVisual>(list.stable_id())
+        .widget_visual_as::<ReorderListVisual>(list.stable_id())
         .expect("reorder list visual");
     assert!(
         visual.rows.is_empty(),

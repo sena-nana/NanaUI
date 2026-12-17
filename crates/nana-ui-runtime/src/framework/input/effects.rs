@@ -178,7 +178,9 @@ impl AppContext {
             .world
             .pointer_layout_position(node, x, y)
             .unwrap_or((x, y));
-        self.on_number_stepper(node, x, y)
+        self.capabilities
+            .get::<crate::framework::hooks::NumericStepOps>()
+            .is_some_and(|ops| (ops.on_stepper)(self, node, x, y))
     }
 
     /// Send the text-input state if it changed, or unconditionally when
@@ -292,7 +294,7 @@ impl AppContext {
     }
 }
 
-pub(crate) fn logical_rect(bounds: LayoutBox) -> LogicalRect {
+pub fn logical_rect(bounds: LayoutBox) -> LogicalRect {
     LogicalRect::new(bounds.x, bounds.y, bounds.width, bounds.height)
 }
 
@@ -326,11 +328,7 @@ fn cursor_icon_for(spec: &CursorSpec) -> CursorIcon {
 /// around it (unused space on one side goes to the other); only a selection
 /// longer than the budget is cut, around its cursor. The window never splits
 /// a character: [`nana_text::editable::ime::surrounding_window`].
-pub(crate) fn surrounding_window(
-    text: &str,
-    cursor: usize,
-    anchor: usize,
-) -> Option<SurroundingText> {
+pub fn surrounding_window(text: &str, cursor: usize, anchor: usize) -> Option<SurroundingText> {
     const MAX: usize = SurroundingText::MAX_BYTES;
     if !text.is_char_boundary(cursor) || !text.is_char_boundary(anchor) {
         return None;
@@ -399,46 +397,6 @@ mod tests {
         );
         context
             .update_component(area, |area, _cx| area.disabled = true)
-            .unwrap();
-        assert_eq!(context.text_input_context(document()), None);
-    }
-
-    #[cfg(feature = "terminal")]
-    #[test]
-    fn a_terminal_anchors_the_ime_at_its_grid_cursor() {
-        let mut context = AppContext::new();
-        let mut screen = crate::TerminalScreen::blank(10, 4);
-        screen.cursor = Some(crate::TerminalCursor {
-            position: crate::TerminalPosition { row: 2, column: 3 },
-            shape: crate::TerminalCursorShape::Bar,
-            visible: true,
-        });
-        let terminal = context
-            .create_component(document(), crate::TerminalView::new(screen))
-            .unwrap();
-        let mut layout = crate::MutationQueue::new();
-        layout.write_layout(
-            terminal.stable_id(),
-            crate::LayoutBox {
-                x: 10.0,
-                y: 20.0,
-                width: 80.0,
-                height: 72.0,
-            },
-        );
-        context.commit_mutations(layout).unwrap();
-        context
-            .focus_node(document(), terminal.stable_id())
-            .unwrap();
-        let state = context.text_input_context(document()).unwrap();
-        assert_eq!(state.purpose, TextInputPurpose::Terminal);
-        assert_eq!(
-            state.cursor_area,
-            Some(LogicalRect::new(34.0, 56.0, 8.0, 18.0))
-        );
-        assert_eq!(state.surrounding, None);
-        context
-            .update_component(terminal, |view, _| view.read_only = true)
             .unwrap();
         assert_eq!(context.text_input_context(document()), None);
     }

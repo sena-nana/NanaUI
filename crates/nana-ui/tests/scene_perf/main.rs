@@ -145,3 +145,5 @@ mod first_layout_working_memory;
 #[cfg(feature = "benchmark")]
 mod inline_cost;
 mod session_churn;
+#[cfg(feature = "view-macro")]
+mod view_stack;

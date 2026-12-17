@@ -12,17 +12,19 @@ use std::sync::{Arc, Mutex};
 use nana_text::font::{FaceDescriptor, FallbackPolicy, FontSystem, GenericFamily, font_blob};
 use nana_text::{NativeTextEngine, SharedTextEngine};
 use nana_ui::RuntimeDocument;
+use nana_ui::icons::Icons;
 use nana_ui_core::{
-    ColorOverrides, Icon, LengthSpec, PaintColor, SemanticColor, SemanticColorRole, StatusTone,
+    ColorOverrides, LengthSpec, PaintColor, SemanticColor, SemanticColorRole, StatusTone,
     ValidationIntent,
 };
 use nana_ui_runtime::{
     ActionMenuItem, Button, Card, Checkbox, ComponentView, DocumentId, EmptyState, FormField,
     IconGlyph, LabeledValue, LayoutViewport, LevelMeter, ListItem, MutationQueue,
-    NanaTextEngineShaper, PathText, Progress, RangeField, SegmentedOption, Select, SelectOption,
-    Skeleton, Spinner, StableNodeId, Stack, StatusBadge, Switch, TextInput, ValidationMessage,
+    NanaTextEngineShaper, PathText, Progress, SegmentedOption, Select, SelectOption, Skeleton,
+    Spinner, StableNodeId, Stack, StatusBadge, Switch, TextInput, ValidationMessage,
 };
 use nana_ui_scene::ScenePrimitiveKind;
+use nana_ui_widgets::RangeField;
 
 fn engine() -> SharedTextEngine {
     let mut policy = FallbackPolicy::empty();
@@ -339,7 +341,7 @@ fn a_button_keeps_its_label_glyph_spinner_and_surface_in_the_authored_space() {
         &["0 quad fill=background border=border", "2 text color"],
     );
     assert_slots(
-        Button::new("Save").icon(Icon::Add).loading(true),
+        Button::new("Save").icon(Icons::Add).loading(true),
         false,
         &[
             "0 quad fill=background border=border",
@@ -348,12 +350,12 @@ fn a_button_keeps_its_label_glyph_spinner_and_surface_in_the_authored_space() {
         ],
     );
     assert_slots(
-        IconGlyph::new(Icon::Add),
+        IconGlyph::new(Icons::Add),
         false,
         &["0 quad fill=background border=border", "3 icon color"],
     );
     assert_slots(
-        SegmentedOption::new("One").icon(Icon::Add),
+        SegmentedOption::new("One").icon(Icons::Add),
         false,
         &[
             "0 quad fill=background border=border",
@@ -516,7 +518,7 @@ fn rows_and_fields_keep_their_own_text_and_choose_their_secondary_text() {
     assert_slots(
         ActionMenuItem::new("Copy")
             .hint("C")
-            .leading(Icon::Add)
+            .leading(Icons::Add)
             .check(true),
         false,
         &[
@@ -562,7 +564,7 @@ fn feedback_components_choose_every_colour_but_their_root_surface() {
         &["0 quad fill=background border=border", "2 text srgb"],
     );
     assert_slots(
-        EmptyState::new("Nothing").icon(Icon::Add),
+        EmptyState::new("Nothing").icon(Icons::Add),
         false,
         &[
             "0 quad fill=background border=border",
@@ -617,7 +619,7 @@ fn a_component_colour_is_not_taken_for_the_authored_one_it_equals_in_srgb() {
         };
     }
     one_hue!(
-        Button::new("Save").icon(Icon::Add).loading(true),
+        Button::new("Save").icon(Icons::Add).loading(true),
         false,
         [
             "0 quad fill=background border=border",
@@ -695,7 +697,7 @@ fn a_component_colour_is_not_taken_for_the_authored_one_it_equals_in_srgb() {
     one_hue!(
         ActionMenuItem::new("Copy")
             .hint("C")
-            .leading(Icon::Add)
+            .leading(Icons::Add)
             .check(true),
         false,
         [
@@ -730,7 +732,7 @@ fn a_component_colour_is_not_taken_for_the_authored_one_it_equals_in_srgb() {
         ["0 quad fill=background border=border", "2 text srgb"]
     );
     one_hue!(
-        EmptyState::new("Nothing").icon(Icon::Add),
+        EmptyState::new("Nothing").icon(Icons::Add),
         false,
         [
             "0 quad fill=background border=border",

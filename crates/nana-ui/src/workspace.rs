@@ -7,7 +7,7 @@ use crate::geometry::WorkspaceGeometry;
 use crate::layout::RegionPlacement;
 use crate::layout::{RegionId, WorkspaceLayout};
 
-pub use nana_ui_core::{WorkspaceModel, WorkspaceMutation};
+pub use nana_ui_shell::{WorkspaceModel, WorkspaceMutation};
 
 #[cfg(test)]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -76,7 +76,7 @@ pub enum WorkspaceAction {
 /// (via [`Self::model`]) and `WorkspaceMutation`.
 #[derive(Debug, Clone)]
 pub struct WorkspaceController {
-    model: nana_ui_core::WorkspaceModel,
+    model: nana_ui_shell::WorkspaceModel,
     clock_origin: Instant,
 }
 
@@ -93,12 +93,12 @@ impl WorkspaceController {
 
     pub fn with_layout(layout: WorkspaceLayout) -> Self {
         Self {
-            model: nana_ui_core::WorkspaceModel::with_layout(layout),
+            model: nana_ui_shell::WorkspaceModel::with_layout(layout),
             clock_origin: Instant::now(),
         }
     }
 
-    pub fn model(&self) -> &nana_ui_core::WorkspaceModel {
+    pub fn model(&self) -> &nana_ui_shell::WorkspaceModel {
         &self.model
     }
 
@@ -128,7 +128,7 @@ impl WorkspaceController {
 
     /// Replace the live model. Used by hosts that keep a parallel controller
     /// while product input mutates `DesktopShell.model`.
-    pub fn adopt_model(&mut self, model: nana_ui_core::WorkspaceModel) {
+    pub fn adopt_model(&mut self, model: nana_ui_shell::WorkspaceModel) {
         self.model = model;
     }
 

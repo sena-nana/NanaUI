@@ -2,10 +2,11 @@ use std::sync::Arc;
 
 use nana_ui::runtime::internal::{TEXT_LINE_LABELS_NS, widget_collection_slot};
 use nana_ui::runtime::view::{
-    IntoView, button, column, icon_button, list_item, node_ref, search_input, signal, text, widget,
+    IntoView, SidebarRowSlotsElExt, button, column, icon_button, list_item, node_ref, search_input,
+    signal, text, widget,
 };
 use nana_ui::runtime::{
-    DocumentId, Icon, LengthSpec, RowToolsRest, RuntimeDocument, SidebarRow, Stack, TextArea,
+    DocumentId, Icons, LengthSpec, RowToolsRest, RuntimeDocument, SidebarRow, Stack, TextArea,
 };
 use nana_ui_core::{HAIRLINE, SemanticColorRole};
 use nana_ui_devtools::agent::RuntimeAgentSession;
@@ -256,7 +257,7 @@ fn list_item_leading_text_and_sidebar_row_yield_tools_render_cleanly() {
                     list_item("src/main.rs").leading(text("M")),
                     widget(SidebarRow::new("Shader").tools_rest(RowToolsRest::Yield))
                         .node_ref(row_ref)
-                        .tools(icon_button(Icon::Close, "Pin").node_ref(tool_ref)),
+                        .tools(icon_button(Icons::Close, "Pin").node_ref(tool_ref)),
                 ))
         })
         .unwrap();

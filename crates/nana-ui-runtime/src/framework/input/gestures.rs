@@ -25,7 +25,7 @@ use crate::{
 /// How far a mouse or pen press travels before it is a drag, in logical px.
 /// A finger uses the touch scrolling slop, so a scroller under it still gets
 /// the gesture first.
-pub(crate) const DRAG_SLOP: f32 = nana_ui_core::space::XS;
+pub const DRAG_SLOP: f32 = nana_ui_core::space::XS;
 
 /// How far a press of `pointer_type` travels before it is a drag: a finger
 /// wobbles more than a mouse, so touch gets the scroll slop.

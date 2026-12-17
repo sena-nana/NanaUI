@@ -30,7 +30,6 @@ impl UiWorld {
                 self.parent_triggered_overlay(id)
                     .map(|_| crate::popover::MENU_OVERLAY_Z_INDEX)
             });
-        #[cfg(feature = "controls")]
         let z = z.or_else(|| self.reorder_preview_z_index(id));
         z.unwrap_or(0)
     }
@@ -1402,7 +1401,7 @@ impl UiWorld {
 
 /// The same box to the bit: a menu's surface kept only when where it lands
 /// is exactly what a cold extraction gives.
-pub(crate) fn same_box(a: LayoutBox, b: LayoutBox) -> bool {
+pub fn same_box(a: LayoutBox, b: LayoutBox) -> bool {
     a.x.to_bits() == b.x.to_bits()
         && a.y.to_bits() == b.y.to_bits()
         && a.width.to_bits() == b.width.to_bits()

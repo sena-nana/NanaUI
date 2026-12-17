@@ -199,13 +199,13 @@ impl crate::TextInputVisual {
             for (slot, icon, box_rect, color) in [
                 (
                     8,
-                    nana_ui_core::Icon::ChevronUp,
+                    crate::Icons::ChevronUp,
                     steppers.increment,
                     steppers.increment_color,
                 ),
                 (
                     9,
-                    nana_ui_core::Icon::ChevronDown,
+                    crate::Icons::ChevronDown,
                     steppers.decrement,
                     steppers.decrement_color,
                 ),
@@ -473,7 +473,7 @@ impl crate::TextInputVisual {
                 WidgetPaintOp::IconBatch {
                     bounds: rects_bounds(&close_rects),
                     rects: close_rects,
-                    icon: nana_ui_core::Icon::Close,
+                    icon: crate::Icons::Close,
                     color: Some(chip_fg),
                 },
             )));
@@ -599,7 +599,7 @@ impl crate::TextInputVisual {
                     WidgetPaintOp::IconBatch {
                         bounds: rects_bounds(&arrows),
                         rects: arrows,
-                        icon: nana_ui_core::Icon::ArrowRight,
+                        icon: crate::Icons::ArrowRight,
                         color: Some(geometry.whitespace_color.into()),
                     },
                 )));

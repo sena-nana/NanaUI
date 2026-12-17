@@ -166,7 +166,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     .name("120 × 72 intrinsic texture")
                     .metadata("Native size • zoom and pan"),
             )?;
-            document.context_mut().assemble_image_viewer(viewer)?;
+            ImageViewer::assemble(document.context_mut(), viewer)?;
             let mut session = RuntimeAgentSession::new_scaled(document, width, height, scale)?;
             capture(
                 &mut gpu,
@@ -216,7 +216,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             layout.width = Some(LengthSpec::FitContent);
             layout.max_width = Some(LengthSpec::Percent(100.0));
             let markdown = cx.create_detached_component(id, markdown)?;
-            cx.assemble_markdown(markdown)?;
+            NativeMarkdown::assemble(cx, markdown)?;
             cx.append_child(bubble, markdown)?;
             let action = cx.create_detached_component(id, Button::new("复制"))?;
             cx.append_child(bubble, action)?;

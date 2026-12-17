@@ -142,9 +142,9 @@ impl AppContext {
     /// The destination's previous child becomes inactive but remains retained.
     /// Both hosts must belong to the same document. Emits OverlayChanged on
     /// each host; no OverlayClosing is emitted because the panel stays open.
-    pub fn transfer_panel(
+    pub(crate) fn transfer_overlay_panel<P: View>(
         &mut self,
-        panel: Entity<crate::Panel>,
+        panel: Entity<P>,
         source: Entity<OverlayHost>,
         destination: Entity<OverlayHost>,
     ) -> Result<bool, FrameworkError> {
@@ -568,11 +568,10 @@ impl AppContext {
         let preserve_focus = next.active.is_some_and(|root| {
             passive(root)
                 || self
-                    .store
-                    .views
-                    .get(&root)
-                    .and_then(|view| view.downcast_ref::<crate::Panel>())
-                    .is_some_and(|panel| !panel.focus_on_open)
+                    .behavior(root)
+                    .and_then(|b| b.overlay)
+                    .and_then(|o| o.focus_on_open)
+                    .is_some_and(|focus_on_open| !focus_on_open(self, root))
         }) || (next.active.is_none()
             && leaving.is_some_and(|root| {
                 passive(root) && !focused.is_some_and(|id| self.overlay_descendant(root, id))

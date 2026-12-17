@@ -455,7 +455,7 @@ mod tests {
 
     fn sample() -> Tabs {
         Tabs::new("preview").label("Editor").options([
-            TabOption::new("code", "Code").icon(nana_ui_core::Icon::File),
+            TabOption::new("code", "Code").icon(crate::Icons::File),
             TabOption::new("preview", "Preview").closable(true),
             TabOption::new("split", "Split").disabled(true),
             TabOption::new("pinned", "Pinned").draggable(false),
@@ -726,7 +726,7 @@ mod tests {
         assert!(!context.read(code, SegmentedOption::disabled_value).unwrap());
         assert_eq!(
             context.read(code, |option| option.icon).unwrap(),
-            Some(nana_ui_core::Icon::File)
+            Some(crate::Icons::File)
         );
         assert!(context.read(preview, SegmentedOption::selected).unwrap());
         assert!(
@@ -753,7 +753,7 @@ mod tests {
         else {
             panic!("code option visual");
         };
-        assert_eq!(*icon, Some(nana_ui_core::Icon::File));
+        assert_eq!(*icon, Some(crate::Icons::File));
         assert!(matches!(
             context
                 .world()

@@ -39,11 +39,11 @@ use std::rc::Rc;
 
 use hashbrown::{HashMap, HashSet};
 
+use super::NodeBindings;
 use super::node::IntoView;
 use super::prop::{FieldWrite, IntoProp, PropSource, Writable};
 use super::reactive::{self, Readable, ScopeKey, Signal, SignalKey};
 use super::structural::{Each, each};
-use super::{EachVirtual, NodeBindings, each_virtual};
 
 const ROOT: u64 = 0;
 
@@ -1337,22 +1337,6 @@ where
         V: IntoView,
     {
         each(self, Item::id as fn(&Item<P, K, T>) -> u64, row)
-    }
-
-    /// [`Self::each`] over rows `row_height` tall, built only while in view.
-    #[track_caller]
-    #[allow(clippy::type_complexity)]
-    pub fn each_virtual<RF, V>(
-        self,
-        row_height: f32,
-        row: RF,
-    ) -> EachVirtual<Item<P, K, T>, u64, Self, fn(&Item<P, K, T>) -> u64, RF>
-    where
-        K: Send,
-        RF: Fn(Item<P, K, T>) -> V + Send + 'static,
-        V: IntoView,
-    {
-        each_virtual(self, Item::id as fn(&Item<P, K, T>) -> u64, row_height, row)
     }
 }
 

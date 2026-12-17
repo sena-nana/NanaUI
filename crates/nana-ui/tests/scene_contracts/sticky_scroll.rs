@@ -493,12 +493,12 @@ fn issue200_logical_insets_follow_inherited_rtl_and_vertical_writing() {
 
 #[test]
 fn scrolled_frozen_virtual_table_aligns_scene_bounds_and_paint_order() {
-    use nana_ui_core::{TableColumn, VirtualTableLayout};
     use nana_ui_runtime::{
         AppContext, LayoutViewport, ScrollAxes, ScrollView, Table, TableCell, TableRow,
-        VirtualTableItems,
     };
     use nana_ui_scene::RenderOperation;
+    use nana_ui_widgets::virtualize_retained::VirtualTableItems;
+    use nana_ui_widgets::{TableColumn, VirtualTable, VirtualTableLayout};
 
     let mut cx = AppContext::new();
     let doc = document();
@@ -527,7 +527,8 @@ fn scrolled_frozen_virtual_table_aligns_scene_bounds_and_paint_order() {
         cx.resolve_styles(&work.style).unwrap();
         cx.layout_document(doc, LayoutViewport::new(240.0, 120.0))
             .unwrap();
-        cx.sync_virtual_table_retained_in(
+        VirtualTable::sync_retained_in(
+            cx,
             scroll,
             table,
             &mut items,

@@ -1,94 +1,75 @@
-//! Backend-neutral application contract for the Nana Scene host.
-//!
-//! Applications own [`RuntimeDocument`] values and drive [`run_runtime`].
-//! [`run_runtime`] is the product host entry and delegates to
-//! [`crate::run_runtime_with`].
+//! Backend-neutral GPU-enabled application contract extending `nana-ui-headless`.
 
-use nana_ui_core::sort::CompactSort as _;
+use std::any::Any;
 use std::fmt;
 use std::sync::Arc;
-use std::sync::mpsc::TrySendError;
 use std::time::Instant;
 
-use crate::{DocumentAccessError, RuntimeDocument};
-use nana_ui_core::{CompiledTheme, SharedStore, builtin_theme_arc, memory_store};
+use nana_ui_core::{CompiledTheme, builtin_theme_arc};
+use nana_ui_headless::program::WindowContextTag;
+use nana_ui_headless::tasks::TaskPool;
+#[cfg(feature = "hosted")]
+use nana_ui_platform::InputClaim;
 use nana_ui_platform::host::WindowCommand;
 use nana_ui_platform::{
-    CanonicalInputEvent, InputClaim, SystemAppearance, WindowEvent, WindowGeometry, WindowId,
+    CanonicalInputEvent, MaterialEffect, MaterialOutcome, SharedStore, SystemAppearance,
+    WindowEvent, WindowGeometry, WindowId,
 };
 use nana_ui_runtime::{
     AccessibilityActionRequest, AccessibilityUpdate, AnimationFrame, FrameworkError, InputProbe,
-    StableNodeId, Task,
+    Task,
 };
 
 use crate::{
-    GpuContext, HostTextureRegistry, MaterialOutcome, SceneGpuRendererRegistry, ThemeAppearance,
+    DocumentAccessError, GpuContext, HostTextureRegistry, RuntimeDocument,
+    SceneGpuRendererRegistry, ThemeAppearance,
 };
 
-pub use nana_ui_platform::WindowDescriptor;
+pub use nana_ui_headless::program::{
+    FrameDemand, HeadlessProgramContext, HostFailure, RoutedInput, RuntimeProgramUpdate,
+    RuntimeRedraw, RuntimeTaskError, WindowDescriptor,
+};
 
-/// Host services that are safe to retain or invoke from application code.
-/// Native window identities intentionally do not cross this boundary.
-pub struct RuntimeProgramContext<Message: Send + 'static> {
-    window_id: WindowId,
-    /// Bound to the window generation live when the context was built, so a
-    /// retained context never controls a later window with the same identity.
-    window: Option<crate::WindowHandle>,
-    window_tag: Option<Arc<str>>,
-    geometry: WindowGeometry,
-    gpu: GpuContext,
-    /// What this window presents, the target it reaches the screen through, and
-    /// why either of them differs from what was asked for. One value, so a
-    /// program cannot read a material and an alpha mode that disagree.
-    presentation: crate::ResolvedWindowPresentation,
-    composition_work: crate::CompositionWork,
-    presentation_work: crate::PresentationWork,
-    shadow_work: nana_ui_platform::WindowShadowWork,
-    dispatch: Arc<dyn Fn(Message) + Send + Sync>,
-    tasks: crate::scene_host::TaskPool<Message>,
-    system_appearance: Option<SystemAppearance>,
-    reduced_motion: bool,
-    high_contrast: bool,
-    reduced_transparency: bool,
-    text_scale: Option<f32>,
-    content_zoom: f32,
-    store: SharedStore,
-    startup: crate::StartupHandle,
-    gpu_adapters: Arc<crate::GpuAdapterSelection>,
+#[cfg(feature = "hosted")]
+#[derive(Clone, Default)]
+struct DesktopContextData {
     notifications: Option<nana_window::NotificationHost>,
     #[cfg(target_os = "windows")]
     wgpu_instance: Option<wgpu::Instance>,
 }
 
-// Cloning host handles never clones a message. A derived implementation would
-// unnecessarily require Message: Clone, preventing move-only application input.
+/// Host services that are safe to retain or invoke from application code.
+pub struct RuntimeProgramContext<Message: Send + 'static> {
+    base: HeadlessProgramContext<Message>,
+    window: Option<crate::WindowHandle>,
+    gpu: GpuContext,
+    presentation: crate::ResolvedWindowPresentation,
+    composition_work: crate::CompositionWork,
+    presentation_work: crate::PresentationWork,
+    shadow_work: nana_ui_platform::WindowShadowWork,
+    gpu_adapters: Arc<crate::GpuAdapterSelection>,
+    desktop: Option<Arc<dyn Any + Send + Sync>>,
+}
+
 impl<Message: Send + 'static> Clone for RuntimeProgramContext<Message> {
     fn clone(&self) -> Self {
         Self {
-            window_id: self.window_id,
+            base: self.base.clone(),
             window: self.window.clone(),
-            window_tag: self.window_tag.clone(),
-            geometry: self.geometry,
             gpu: self.gpu.clone(),
             presentation: self.presentation,
             composition_work: self.composition_work,
             presentation_work: self.presentation_work,
             shadow_work: self.shadow_work,
-            dispatch: Arc::clone(&self.dispatch),
-            tasks: self.tasks.clone(),
-            system_appearance: self.system_appearance,
-            reduced_motion: self.reduced_motion,
-            high_contrast: self.high_contrast,
-            reduced_transparency: self.reduced_transparency,
-            text_scale: self.text_scale,
-            content_zoom: self.content_zoom,
-            store: Arc::clone(&self.store),
-            startup: self.startup.clone(),
             gpu_adapters: Arc::clone(&self.gpu_adapters),
-            notifications: self.notifications.clone(),
-            #[cfg(target_os = "windows")]
-            wgpu_instance: self.wgpu_instance.clone(),
+            desktop: self.desktop.clone(),
         }
+    }
+}
+
+impl<Message: Send + 'static> WindowContextTag for RuntimeProgramContext<Message> {
+    fn window_tag(&self) -> Option<&str> {
+        self.window_tag()
     }
 }
 
@@ -104,70 +85,91 @@ impl<Message: Send + 'static> RuntimeProgramContext<Message> {
         presentation: crate::ResolvedWindowPresentation,
         composition_work: crate::CompositionWork,
         dispatch: Arc<dyn Fn(Message) + Send + Sync>,
-        tasks: crate::scene_host::TaskPool<Message>,
+        tasks: TaskPool<Message>,
         system_appearance: Option<SystemAppearance>,
         startup: crate::StartupHandle,
     ) -> Self {
-        Self {
+        let base = HeadlessProgramContext::new(
             window_id,
-            window: None,
-            window_tag: None,
             geometry,
+            presentation.summary(),
+            dispatch,
+            tasks,
+            system_appearance,
+            startup,
+        );
+        Self {
+            base,
+            window: None,
             gpu,
             presentation,
             composition_work,
             presentation_work: crate::PresentationWork::default(),
             shadow_work: nana_ui_platform::WindowShadowWork::default(),
-            dispatch,
-            tasks,
-            system_appearance,
-            reduced_motion: false,
-            high_contrast: false,
-            reduced_transparency: false,
-            text_scale: None,
-            content_zoom: 1.0,
-            store: memory_store(),
-            startup,
             gpu_adapters: Arc::default(),
-            notifications: None,
-            #[cfg(target_os = "windows")]
-            wgpu_instance: None,
+            desktop: None,
         }
     }
 
-    #[cfg(target_os = "windows")]
+    pub(crate) fn from_headless(base: &HeadlessProgramContext<Message>, gpu: &GpuContext) -> Self {
+        let window = base.has_window().then(|| {
+            crate::WindowService::from_headless(base.windows().clone()).handle(base.window_id())
+        });
+        Self {
+            base: base.clone(),
+            window,
+            gpu: gpu.clone(),
+            presentation: crate::ResolvedWindowPresentation::closed(),
+            composition_work: crate::CompositionWork::default(),
+            presentation_work: crate::PresentationWork::default(),
+            shadow_work: nana_ui_platform::WindowShadowWork::default(),
+            gpu_adapters: Arc::default(),
+            desktop: None,
+        }
+    }
+
+    #[cfg(all(feature = "hosted", target_os = "windows"))]
     pub(crate) fn with_windows_surface_instance(mut self, instance: wgpu::Instance) -> Self {
-        self.wgpu_instance = Some(instance);
+        let mut data = self.desktop_data().cloned().unwrap_or_default();
+        data.wgpu_instance = Some(instance);
+        self.desktop = Some(Arc::new(data));
         self
     }
 
+    #[cfg(feature = "hosted")]
+    fn desktop_data(&self) -> Option<&DesktopContextData> {
+        self.desktop
+            .as_ref()
+            .and_then(|any| any.downcast_ref::<DesktopContextData>())
+    }
+
     pub(crate) fn with_reduced_motion(mut self, reduced: bool) -> Self {
-        self.reduced_motion = reduced;
+        self.base = self.base.with_reduced_motion(reduced);
         self
     }
 
     pub(crate) fn with_high_contrast(mut self, high_contrast: bool) -> Self {
-        self.high_contrast = high_contrast;
+        self.base = self.base.with_high_contrast(high_contrast);
         self
     }
 
     pub(crate) fn with_reduced_transparency(mut self, reduced: bool) -> Self {
-        self.reduced_transparency = reduced;
+        self.base = self.base.with_reduced_transparency(reduced);
         self
     }
 
     pub(crate) fn with_text_scale(mut self, scale: Option<f32>) -> Self {
-        self.text_scale = scale;
+        self.base = self.base.with_text_scale(scale);
         self
     }
 
     pub(crate) fn with_content_zoom(mut self, zoom: f32) -> Self {
-        self.content_zoom = zoom;
+        self.base = self.base.with_content_zoom(zoom);
         self
     }
 
     pub(crate) fn with_store(mut self, store: SharedStore) -> Self {
-        self.store = store;
+        self.base = self.base.with_store(store);
         self
     }
 
@@ -177,26 +179,32 @@ impl<Message: Send + 'static> RuntimeProgramContext<Message> {
     }
 
     pub(crate) fn with_windows(mut self, windows: &crate::WindowService) -> Self {
-        self.window = Some(windows.handle(self.window_id));
+        self.base = self.base.with_windows(windows);
+        self.window = Some(windows.handle(self.base.window_id()));
         self
     }
 
+    #[cfg(feature = "hosted")]
     pub(crate) fn with_notifications(
         mut self,
         notifications: &nana_window::NotificationHost,
     ) -> Self {
-        self.notifications = Some(notifications.clone());
+        let mut data = self.desktop_data().cloned().unwrap_or_default();
+        data.notifications = Some(notifications.clone());
+        self.desktop = Some(Arc::new(data));
         self
     }
 
     /// Host-owned desktop notification service, when running under the Scene
     /// host (`NotificationHost`). `None` in headless test harnesses.
+    #[cfg(feature = "hosted")]
     pub fn notifications(&self) -> Option<&nana_window::NotificationHost> {
-        self.notifications.as_ref()
+        self.desktop_data()
+            .and_then(|data| data.notifications.as_ref())
     }
 
     pub(crate) fn with_window_tag(mut self, tag: Option<Arc<str>>) -> Self {
-        self.window_tag = tag;
+        self.base = self.base.with_window_tag(tag);
         self
     }
 
@@ -225,79 +233,49 @@ impl<Message: Send + 'static> RuntimeProgramContext<Message> {
     }
 
     pub const fn window_id(&self) -> WindowId {
-        self.window_id
+        self.base.window_id()
     }
 
     /// Currently focused / key window of the host application, if any.
     pub fn focused_window(&self) -> Option<WindowId> {
-        self.window
-            .as_ref()
-            .and_then(|handle| handle.service().focused_window())
+        self.base.focused_window()
     }
 
     /// Whether this window is currently the focused / key window.
     pub fn is_window_focused(&self) -> bool {
-        self.window
-            .as_ref()
-            .is_some_and(crate::WindowHandle::is_focused)
+        self.base.is_window_focused()
     }
 
-    /// [`WindowDescriptor::tag`](crate::WindowDescriptor::tag) of this window,
-    /// available from `initialize_window` / `ApplicationState::build` on.
-    /// `None` once the window has closed.
     pub fn window_tag(&self) -> Option<&str> {
-        self.window_tag.as_deref()
+        self.base.window_tag()
     }
 
-    /// The system asks to reduce motion. `false` when the platform does not
-    /// report it; changes arrive as `WindowEvent::ReducedMotionChanged`.
     pub const fn reduced_motion(&self) -> bool {
-        self.reduced_motion
+        self.base.reduced_motion()
     }
 
-    /// The system high-contrast flag. `false` when the platform does not
-    /// report it; changes arrive as `WindowEvent::HighContrastChanged`.
     pub const fn high_contrast(&self) -> bool {
-        self.high_contrast
+        self.base.high_contrast()
     }
 
-    /// The system asks to reduce transparency (macOS "Reduce transparency").
-    /// `false` when the platform does not report it; changes arrive as
-    /// `WindowEvent::ReducedTransparencyChanged`. NanaUI does not change
-    /// materials for it: the application picks opaque surfaces.
     pub const fn reduced_transparency(&self) -> bool {
-        self.reduced_transparency
+        self.base.reduced_transparency()
     }
 
-    /// The system text-size factor (`1.0` is the default size): Windows
-    /// "Text size". `None` where the platform has no system text size
-    /// (macOS, Linux), which means `1.0`. Changes arrive as
-    /// `WindowEvent::TextScaleChanged`. NanaUI does not apply it; an
-    /// application that follows it hands it to `WindowHandle::set_content_zoom`
-    /// (or its own text styles).
     pub const fn text_scale(&self) -> Option<f32> {
-        self.text_scale
+        self.base.text_scale()
     }
 
-    /// The window's geometry: its surface, desktop position and size in the
-    /// display's logical units, unaffected by content zoom. Window sizes,
-    /// bounds and persistence use it.
     pub const fn geometry(&self) -> WindowGeometry {
-        self.geometry
+        self.base.geometry()
     }
 
-    /// The window's content zoom (`1.0` is none), set with
-    /// `WindowHandle::set_content_zoom` / `WindowCommand::SetContentZoom`.
     pub const fn content_zoom(&self) -> f32 {
-        self.content_zoom
+        self.base.content_zoom()
     }
 
-    /// What the window's content lives in: [`Self::geometry`] under
-    /// [`Self::content_zoom`] ([`WindowGeometry::content`]). Scene and layout
-    /// coordinates — native content regions, GPU view boxes — map to the
-    /// surface with its `scale_factor`.
     pub fn content_geometry(&self) -> WindowGeometry {
-        self.geometry.content(self.content_zoom)
+        self.base.content_geometry()
     }
 
     pub fn gpu(&self) -> &GpuContext {
@@ -306,81 +284,51 @@ impl<Message: Send + 'static> RuntimeProgramContext<Message> {
 
     /// Creates a DirectComposition DXGI swapchain surface bound to `visual`
     /// using the host's shared WGPU instance and GPU context.
-    ///
-    /// Available on hosted Windows windows backed by `WindowSurfaceTarget::Composition`.
-    #[cfg(target_os = "windows")]
+    #[cfg(all(feature = "hosted", target_os = "windows"))]
     pub fn create_windows_native_surface(
         &self,
         visual: &crate::WindowsNativeVisual,
     ) -> Result<crate::WindowsNativeSurface, String> {
-        let Some(instance) = self.wgpu_instance.as_ref() else {
+        let Some(instance) = self.desktop_data().and_then(|d| d.wgpu_instance.as_ref()) else {
             return Err("native composition surface requires a hosted GPU instance".into());
         };
         crate::WindowsNativeSurface::create(instance, self.gpu.clone(), visual)
     }
 
-    /// The adapters that could present the primary window when [`Self::gpu`]
-    /// was created, and which one it runs on. Empty for a host that did not
-    /// choose its device (headless and staged tests).
     pub fn gpu_adapters(&self) -> &crate::GpuAdapterSelection {
         &self.gpu_adapters
     }
 
-    /// What this window is actually presenting, with the fallback reason when
-    /// the request could not be met.
     pub const fn material(&self) -> MaterialOutcome {
         self.presentation.effective()
     }
 
-    /// What mirroring this window's scene into the platform compositor has
-    /// cost so far. A settled window's counters stop moving, however many GPU
-    /// frames it goes on presenting.
     pub const fn composition_work(&self) -> crate::CompositionWork {
         self.composition_work
     }
 
-    /// Last host-observed GPU and output work counts recorded for this window.
     pub const fn presentation_work(&self) -> crate::PresentationWork {
         self.presentation_work
     }
 
-    /// What this window's desktop shadow has done so far (#215): companion
-    /// resources created, shapes followed, rasterizations, moves and resizes.
-    /// A settled window's counters stop moving, and a move raises only
-    /// `companion_moves`. What was applied is [`Self::presentation`]'s
-    /// [`shadow`](crate::ResolvedWindowPresentation::shadow).
     pub const fn shadow_work(&self) -> nana_ui_platform::WindowShadowWork {
         self.shadow_work
     }
 
-    /// The whole resolved presentation: requested and effective material, the
-    /// surface alpha mode, the presentation target and any fallback from the
-    /// target that was asked for.
     pub const fn presentation(&self) -> crate::ResolvedWindowPresentation {
         self.presentation
     }
 
-    /// The operating system's light/dark preference when this context was
-    /// built, or `None` on platforms that do not report one. Follow later
-    /// changes through [`WindowEvent::AppearanceChanged`]; do not shell out to
-    /// `defaults` or the registry.
-    ///
-    /// [`WindowEvent::AppearanceChanged`]: nana_ui_platform::WindowEvent::AppearanceChanged
     pub const fn system_appearance(&self) -> Option<SystemAppearance> {
-        self.system_appearance
+        self.base.system_appearance()
     }
 
-    /// This host's startup: its phase, what became of the Early Splash, the
-    /// ticket a takeover request needs, and when each milestone happened.
-    /// Readable from any thread at any time.
     pub fn startup(&self) -> &crate::StartupHandle {
-        &self.startup
+        self.base.startup()
     }
 
-    /// Process-level persistence. Default is memory-only; hosts inject a
-    /// file-backed store through [`StartupOptions::store`](crate::StartupOptions::store).
     pub fn store(&self) -> &SharedStore {
-        &self.store
+        self.base.store()
     }
 
     pub const fn surface_alpha_mode(&self) -> crate::SurfaceAlphaMode {
@@ -388,181 +336,16 @@ impl<Message: Send + 'static> RuntimeProgramContext<Message> {
     }
 
     pub fn dispatch(&self, message: Message) {
-        (self.dispatch)(message);
+        self.base.dispatch(message);
     }
 
-    /// Run a Nana Runtime task on host-owned execution infrastructure and
-    /// route its completion back through the native event loop.
-    ///
-    /// A task that panics delivers no message: the host records
-    /// `host.task_panicked` and its workers keep serving the queue. A caller
-    /// that waits for the result should catch the failure inside the task and
-    /// return a failure message instead.
     pub fn run_task(&self, task: Task<Message>) -> Result<(), RuntimeTaskError> {
-        self.tasks.try_send(task).map_err(|error| match error {
-            TrySendError::Full(_) => RuntimeTaskError::QueueFull,
-            TrySendError::Disconnected(_) => RuntimeTaskError::HostStopped,
-        })
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum RuntimeTaskError {
-    QueueFull,
-    HostStopped,
-}
-
-impl fmt::Display for RuntimeTaskError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str(match self {
-            Self::QueueFull => "runtime host task queue is full",
-            Self::HostStopped => "runtime host task executor has stopped",
-        })
-    }
-}
-
-impl std::error::Error for RuntimeTaskError {}
-
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub enum RuntimeRedraw {
-    #[default]
-    None,
-    Window(WindowId),
-    Windows(Vec<WindowId>),
-    All,
-}
-
-impl RuntimeRedraw {
-    pub fn for_windows(windows: impl IntoIterator<Item = WindowId>) -> Self {
-        let mut windows: Vec<_> = windows.into_iter().collect();
-        windows.compact_sort_by_key(|id| id.0);
-        windows.dedup();
-        match windows.as_slice() {
-            [] => Self::None,
-            [id] => Self::Window(*id),
-            _ => Self::Windows(windows),
-        }
-    }
-
-    /// Every window either set asks to redraw: `All` absorbs the other side,
-    /// `None` adds nothing, and window lists are joined without duplicates.
-    #[must_use]
-    pub fn merge(self, other: Self) -> Self {
-        match (self, other) {
-            (Self::All, _) | (_, Self::All) => Self::All,
-            (Self::None, redraw) | (redraw, Self::None) => redraw,
-            (left, right) => {
-                let into_windows = |redraw| match redraw {
-                    Self::Window(id) => vec![id],
-                    Self::Windows(ids) => ids,
-                    _ => Vec::new(),
-                };
-                Self::for_windows(into_windows(left).into_iter().chain(into_windows(right)))
-            }
-        }
-    }
-}
-
-#[derive(Debug, Clone, Default, PartialEq)]
-pub struct RuntimeProgramUpdate {
-    pub redraw: RuntimeRedraw,
-    pub window_commands: Vec<WindowCommand>,
-    pub exit: bool,
-}
-
-impl RuntimeProgramUpdate {
-    pub const fn redraw(id: WindowId) -> Self {
-        Self {
-            redraw: RuntimeRedraw::Window(id),
-            window_commands: Vec::new(),
-            exit: false,
-        }
-    }
-
-    pub const fn redraw_all() -> Self {
-        Self {
-            redraw: RuntimeRedraw::All,
-            window_commands: Vec::new(),
-            exit: false,
-        }
-    }
-
-    pub const fn exit() -> Self {
-        Self {
-            redraw: RuntimeRedraw::None,
-            window_commands: Vec::new(),
-            exit: true,
-        }
-    }
-
-    /// Both updates as one: their redraws joined ([`RuntimeRedraw::merge`]),
-    /// `other`'s window commands after this one's, and an exit if either asks.
-    #[must_use]
-    pub fn merge(mut self, other: Self) -> Self {
-        self.exit |= other.exit;
-        self.window_commands.extend(other.window_commands);
-        self.redraw = self.redraw.merge(other.redraw);
-        self
-    }
-}
-
-/// A degraded outcome the Scene host recovered from by dropping the failed
-/// callback's effect or skipping one frame. Reported through
-/// [`RuntimeProgram::host_failure`] so programs decide how to surface the
-/// failure instead of the host panicking inside the platform event loop.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum HostFailure {
-    DocumentAccess { window: WindowId, error: String },
-    AccessibilityAction { window: WindowId, error: String },
-    ImeDispatch { window: WindowId, error: String },
-    AnimationFrame { window: WindowId, error: String },
-    InputDispatch { window: WindowId, error: String },
-    InputHandler { window: WindowId, error: String },
-    MissingDocument { window: WindowId },
-    FrameDidNotSettle { window: WindowId, error: String },
-    ResourceProduction { window: WindowId, error: String },
-    UnpaintableScene { window: WindowId, error: String },
-    SurfaceRecovery { window: WindowId, error: String },
-}
-
-impl HostFailure {
-    pub fn window(&self) -> WindowId {
-        match self {
-            Self::DocumentAccess { window, .. }
-            | Self::AccessibilityAction { window, .. }
-            | Self::ImeDispatch { window, .. }
-            | Self::AnimationFrame { window, .. }
-            | Self::InputDispatch { window, .. }
-            | Self::InputHandler { window, .. }
-            | Self::MissingDocument { window }
-            | Self::FrameDidNotSettle { window, .. }
-            | Self::ResourceProduction { window, .. }
-            | Self::UnpaintableScene { window, .. }
-            | Self::SurfaceRecovery { window, .. } => *window,
-        }
-    }
-
-    pub fn error(&self) -> Option<&str> {
-        match self {
-            Self::DocumentAccess { error, .. }
-            | Self::AccessibilityAction { error, .. }
-            | Self::ImeDispatch { error, .. }
-            | Self::AnimationFrame { error, .. }
-            | Self::InputDispatch { error, .. }
-            | Self::InputHandler { error, .. }
-            | Self::FrameDidNotSettle { error, .. }
-            | Self::ResourceProduction { error, .. }
-            | Self::UnpaintableScene { error, .. }
-            | Self::SurfaceRecovery { error, .. } => Some(error),
-            Self::MissingDocument { .. } => None,
-        }
+        self.base.run_task(task)
     }
 }
 
 /// How every host path reports a failure: record it in diagnostics, then
-/// hand it to the program. Implemented for every [`RuntimeProgram`]; hosts
-/// call this instead of [`RuntimeProgram::host_failure`], so no path can
-/// forget the recording.
+/// hand it to the program.
 pub trait ReportHostFailure {
     fn report_host_failure(&mut self, failure: HostFailure);
 }
@@ -574,118 +357,20 @@ impl<P: RuntimeProgram> ReportHostFailure for P {
     }
 }
 
-impl HostFailure {
-    /// Stable numeric code of the variant, written to diagnostics logs.
-    /// Append-only.
-    pub fn code(&self) -> u64 {
-        match self {
-            Self::DocumentAccess { .. } => 1,
-            Self::AccessibilityAction { .. } => 2,
-            Self::ImeDispatch { .. } => 3,
-            Self::AnimationFrame { .. } => 4,
-            Self::InputDispatch { .. } => 5,
-            Self::InputHandler { .. } => 6,
-            Self::MissingDocument { .. } => 7,
-            Self::FrameDidNotSettle { .. } => 8,
-            Self::ResourceProduction { .. } => 9,
-            Self::UnpaintableScene { .. } => 10,
-            Self::SurfaceRecovery { .. } => 11,
-        }
-    }
-
-    /// Count this failure and, at most once per second per variant, record
-    /// it as a fault: a failure that recurs every frame (a frame that never
-    /// settles, a broken input handler) would otherwise flood the log.
-    fn record_diagnostics(&self) {
-        use nana_diagnostics::{Throttle, fault, framework::host};
-        static THROTTLES: [Throttle; 11] = [const { Throttle::new() }; 11];
-        if !nana_diagnostics::enabled(host::FAILURE.severity) {
-            return;
-        }
-        nana_diagnostics::metric!(host::FAILURES);
-        let throttle = &THROTTLES[self.code() as usize - 1];
-        if !throttle.allow(std::time::Duration::from_secs(1)) {
-            return;
-        }
-        let message = match self.error() {
-            Some(error) => format!("{self}: {error}"),
-            None => self.to_string(),
-        };
-        fault!(host::FAILURE, window = self.window().0, kind = self.code(); "{message}");
-    }
-}
-
-impl fmt::Display for HostFailure {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(formatter, "host failure on window {}", self.window().0)?;
-        match self {
-            Self::SurfaceRecovery { .. } => formatter.write_str(": surface recovery pending"),
-            Self::DocumentAccess { .. } => formatter.write_str(": document access failed"),
-            Self::AccessibilityAction { .. } => {
-                formatter.write_str(": accessibility action failed")
-            }
-            Self::ImeDispatch { .. } => formatter.write_str(": IME dispatch failed"),
-            Self::AnimationFrame { .. } => formatter.write_str(": animation handler failed"),
-            Self::InputDispatch { .. } => formatter.write_str(": input dispatch failed"),
-            Self::InputHandler { .. } => formatter.write_str(": input handler failed"),
-            Self::MissingDocument { .. } => formatter.write_str(": no document for window"),
-            Self::FrameDidNotSettle { .. } => formatter.write_str(": frame did not settle"),
-            Self::ResourceProduction { .. } => formatter.write_str(": resource production failed"),
-            Self::UnpaintableScene { .. } => formatter.write_str(": unpaintable UiScene"),
-        }
-    }
-}
-
 /// Canonical retained application contract for the Nana Scene host.
-///
-/// `Message` is for host-level work (windows, GPU, persistence). Control
-/// interaction should update Runtime views through `on` / `observe`.
 pub trait RuntimeProgram: Sized + 'static {
     type Message: Send + 'static;
     type Error: fmt::Display;
 
-    /// What this process needs from its GPU backend.
-    ///
-    /// Process-wide, because the backend, adapter and device are: every window
-    /// shares one of each. Defaults to
-    /// [`GpuBackendPolicy::CompositionCapable`], which enables the Windows
-    /// DirectComposition visual path by preferring DX12 (with automatic fallback
-    /// if no DX12 adapter exists). Programs that want unconstrained backend
-    /// selection without composition can return [`GpuBackendPolicy::Plain`].
-    ///
-    /// [`GpuBackendPolicy::CompositionCapable`]: crate::GpuBackendPolicy::CompositionCapable
-    /// [`GpuBackendPolicy::Plain`]: crate::GpuBackendPolicy::Plain
     fn gpu_backend_policy() -> crate::GpuBackendPolicy {
         crate::GpuBackendPolicy::default()
     }
 
-    /// Material used while the primary window is created and an Early Splash
-    /// may already be visible. Client-transparent applications should return
-    /// `Transparent` so the first native frame matches their real surface.
-    fn startup_window_material_mode() -> crate::MaterialEffect {
-        crate::MaterialEffect::Solid
+    fn startup_window_material_mode() -> MaterialEffect {
+        MaterialEffect::Solid
     }
 
-    /// Mirrors this frame's native-content regions into the window's
-    /// DirectComposition tree.
-    ///
-    /// Called only when the regions differ from the ones this window was last
-    /// given, so a program that maps them onto visuals one-to-one does no work
-    /// on a frame whose native geometry did not move — however many GPU frames
-    /// the UI presents in between.
-    ///
-    /// That also means this is *not* the only place a backend may touch its
-    /// visuals. A backend with its own reason to change one — an engine frame
-    /// arrived, the application hid a layer — mutates the
-    /// [`WindowsNativeVisual`](crate::WindowsNativeVisual) it already holds,
-    /// whenever it likes. Staging is what marks the tree dirty, so the next
-    /// frame's commit publishes it; waiting for this callback would wait for a
-    /// geometry change that may never come.
-    ///
-    /// The tree handed in stages changes; it cannot commit them. The Scene
-    /// host publishes the transaction once per frame, so the backend and the
-    /// host never submit the same tree.
-    #[cfg(target_os = "windows")]
+    #[cfg(all(feature = "hosted", target_os = "windows"))]
     fn native_content_frame(
         &mut self,
         _id: WindowId,
@@ -700,12 +385,12 @@ pub trait RuntimeProgram: Sized + 'static {
         }
     }
 
-    /// Native web content is anchored to BrowserView nodes; application chrome stays in Runtime.
-    /// Omit a request to release its native child. Revisions must increase for every command.
+    #[cfg(feature = "hosted")]
     fn native_browser_requests(&self, _id: WindowId) -> Vec<crate::NativeBrowserRequest> {
         Vec::new()
     }
 
+    #[cfg(feature = "hosted")]
     fn native_browser_event(
         &mut self,
         _id: WindowId,
@@ -715,13 +400,12 @@ pub trait RuntimeProgram: Sized + 'static {
         RuntimeProgramUpdate::default()
     }
 
-    /// Headless web pages the host keeps alive, keyed by id. Omit a request to
-    /// release its engine. Unlike [`Self::native_browser_requests`] these are
-    /// not tied to a window or node; frames go to each request's sink.
+    #[cfg(feature = "hosted")]
     fn web_surface_requests(&self) -> Vec<crate::WebSurfaceRequest> {
         Vec::new()
     }
 
+    #[cfg(feature = "hosted")]
     fn web_surface_event(
         &mut self,
         _event: crate::WebSurfaceNotice,
@@ -730,8 +414,7 @@ pub trait RuntimeProgram: Sized + 'static {
         RuntimeProgramUpdate::default()
     }
 
-    /// Native desktop notification interaction or dismissal emitted by
-    /// [`nana_window::NotificationHost`].
+    #[cfg(feature = "hosted")]
     fn notification_event(
         &mut self,
         _event: nana_ui_platform::NotificationEvent,
@@ -740,29 +423,14 @@ pub trait RuntimeProgram: Sized + 'static {
         RuntimeProgramUpdate::default()
     }
 
-    /// Called once the host can mount, lay out, dispatch and draw an ordinary
-    /// document — the `UiReady` point of a two-phase startup (Issue #225).
-    /// Business state does not have to exist before this; build what the
-    /// first screen needs, start the rest with [`RuntimeProgramContext::run_task`]
-    /// and return. With an Early Splash up, returned messages are delivered
-    /// through the ordinary message queue after this returns, in batches that
-    /// let the event loop turn; without one they are applied before the window
-    /// is first shown, as before.
     fn initialize(
         context: &RuntimeProgramContext<Self::Message>,
     ) -> Result<(Self, Vec<Self::Message>), Self::Error>;
 
-    /// Whether the primary document built in [`Self::initialize`] may replace
-    /// the Early Splash as soon as it has a frame, or the splash stays until
-    /// [`crate::StartupHandle::take_over`]. Read once, right after
-    /// `initialize` returns. Without a splash it changes nothing.
     fn startup_takeover(&self) -> crate::StartupTakeover {
         crate::StartupTakeover::Immediate
     }
 
-    /// The startup moved to a later phase (takeover requested or withdrawn,
-    /// handed off). Also readable at any time from
-    /// [`RuntimeProgramContext::startup`].
     fn startup_changed(
         &mut self,
         _status: &crate::StartupStatus,
@@ -771,88 +439,52 @@ pub trait RuntimeProgram: Sized + 'static {
         RuntimeProgramUpdate::default()
     }
 
-    /// Borrow one document for a synchronous operation. References cannot escape
-    /// the callback; release the scope before invoking application code.
     fn with_document<R>(
         &self,
         id: WindowId,
         f: impl FnOnce(&RuntimeDocument) -> R,
     ) -> Result<Option<R>, DocumentAccessError>;
+
     fn with_document_mut<R>(
         &mut self,
         id: WindowId,
         f: impl FnOnce(&mut RuntimeDocument) -> R,
     ) -> Result<Option<R>, DocumentAccessError>;
 
-    /// Apply a host-level message, on the frame after it was dispatched.
-    ///
-    /// `dispatch_program` coalesces to the latest message of each type;
-    /// `dispatch_program_all` delivers every one in dispatch order. Keep this
-    /// cheap; fill content in [`Self::bind_window`] after present.
     fn update(
         &mut self,
         message: Self::Message,
         context: &RuntimeProgramContext<Self::Message>,
     ) -> RuntimeProgramUpdate;
 
-    /// Resolve the application's registry-selected theme for this host.
-    /// The default is the built-in dark preset.
     fn theme(&self) -> Arc<CompiledTheme> {
         builtin_theme_arc(ThemeAppearance::Dark)
     }
 
-    /// Optional per-window theme override (Issue #104).
-    ///
-    /// Returning `Some(theme)` scopes `id`'s document and window material to
-    /// `theme`. Returning `None` lets auxiliary windows (`WindowDescriptor::parent`)
-    /// inherit their owner window's theme and primary windows fall back to
-    /// [`Self::theme`].
     fn theme_for(&self, _id: WindowId) -> Option<Arc<CompiledTheme>> {
         None
     }
 
-    /// The system material behind window `id`. The host asks per window, on
-    /// creation, on appearance changes and on Surface recovery, so a main
-    /// window and a transparent tool window can differ.
-    fn window_material_mode_for(&self, _id: WindowId) -> crate::MaterialEffect {
-        crate::MaterialEffect::Solid
+    fn window_material_mode_for(&self, _id: WindowId) -> MaterialEffect {
+        MaterialEffect::Solid
     }
 
-    /// The colour window `id`'s opaque surface clears to, and the colour a
-    /// system material falls back to when the platform cannot honour it.
-    ///
-    /// `None` takes the installed theme's `background`, which is what a window
-    /// whose content *is* the page wants. A host whose window is a frame around
-    /// content of its own — a stage, a canvas, a video surface — answers with
-    /// its own colour instead, and that colour does not move when the theme
-    /// does. This is the window surface, which the host owns; it is not a
-    /// semantic role, and nothing inside the document reads it.
     fn window_background_for(&self, _id: WindowId) -> Option<nana_ui_core::SemanticColor> {
         None
     }
 
-    /// Window `id`'s backdrop opacity; does not change foreground content alpha.
     fn appearance_backdrop_opacity_for(&self, _id: WindowId) -> f32 {
         nana_ui_core::AppearanceSettings::DEFAULT_BACKDROP_OPACITY
     }
 
-    /// Product default: attach an existing sampleable texture to the tree.
-    ///
-    /// Pair with [`crate::GpuTextureView`] on the same slot, then update the
-    /// view in [`Self::prepare_window_frame`].
     fn host_textures(&self, _id: WindowId) -> Option<HostTextureRegistry> {
         None
     }
 
-    /// Advanced: explicitly register renderers for nodes drawn in the UI pass.
-    /// No demo renderer is installed implicitly.
     fn scene_gpu_renderers(&self, _id: WindowId) -> Option<SceneGpuRendererRegistry> {
         None
     }
 
-    /// Advanced: graph-scheduled offscreen on the HostTexture path.
-    /// Same Device/Queue and host encoder; preparation precedes Scene sampling
-    /// within the target's single submission.
     fn scene_resource_producers(
         &self,
         _id: WindowId,
@@ -860,23 +492,10 @@ pub trait RuntimeProgram: Sized + 'static {
         None
     }
 
-    /// Policy-gated egress for this window's `http(s)` `url(...)` images.
-    /// `None` refuses every remote image.
-    ///
-    /// Called every frame. Return a clone of a host the application keeps, not
-    /// one built per call: a new `Arc` is a new egress, so its images would be
-    /// requested again and the window repainted on every frame.
     fn resource_fetch_host(&self, _id: WindowId) -> Option<nana_ui_platform::SharedFetchHost> {
         None
     }
 
-    /// Acquire application-owned frame resources immediately before the host
-    /// flushes and paints this window. Also runs when [`Self::frame_demand`] is
-    /// due while the window is occluded, minimised, or has 0-size
-    /// geometry (even if visible): that hidden tick does not flush, acquire a
-    /// Surface, or call
-    /// [`Self::window_frame_presented`]. Keep this method cheap; do not retire
-    /// textures the last presented UI frame still samples.
     fn prepare_window_frame(
         &mut self,
         _id: WindowId,
@@ -884,9 +503,6 @@ pub trait RuntimeProgram: Sized + 'static {
     ) {
     }
 
-    /// Release resources retired by [`Self::prepare_window_frame`] only after
-    /// the host has submitted and presented this window's frame. Hidden GPU
-    /// ticks do not call this.
     fn window_frame_presented(
         &mut self,
         _id: WindowId,
@@ -895,17 +511,10 @@ pub trait RuntimeProgram: Sized + 'static {
         RuntimeProgramUpdate::default()
     }
 
-    /// Opt in to numeric, per-owner output observations for this window.
-    /// Disabled by default; enabling may allocate the retained diagnostic
-    /// owners once. Query callbacks do not publish per-frame log events.
     fn output_trace_enabled(&self, _id: WindowId) -> bool {
         false
     }
 
-    /// Latest cumulative work for one presentation producer or consumer.
-    /// Called on the host thread when tracing is enabled. Keep it cheap:
-    /// copy the snapshot and publish diagnostics only on an explicit request,
-    /// never invoke `capture_diagnostics` from this frame callback.
     fn window_output_trace(
         &mut self,
         _id: WindowId,
@@ -914,23 +523,12 @@ pub trait RuntimeProgram: Sized + 'static {
     ) {
     }
 
-    /// Configure this window's retained output (a Spout sender, a recorder).
-    /// Compatible pixel contracts share one render. Read every frame; `None`
-    /// (the default) stops an output that was running.
-    ///
-    /// The host paints the window's own scene into the output inside the
-    /// frame it records for the window, so nothing is laid out twice and an
-    /// unchanged window produces no output frame. With
-    /// [`crate::WindowOutputConfig::while_hidden`] a hidden, minimised or
-    /// occluded window keeps its output ticking at
-    /// [`crate::WindowOutputConfig::max_fps`] (30 by default).
+    #[cfg(feature = "hosted")]
     fn window_output(&self, _id: WindowId) -> Option<crate::WindowOutputConfig> {
         None
     }
 
-    /// A new output frame of window `id`, right after the host submitted it.
-    /// Record GPU work that reads [`crate::WindowOutputFrame::texture`] here,
-    /// or take its native token; see [`crate::WindowOutputFrame`].
+    #[cfg(feature = "hosted")]
     fn window_output_frame(
         &mut self,
         _id: WindowId,
@@ -939,8 +537,7 @@ pub trait RuntimeProgram: Sized + 'static {
     ) {
     }
 
-    /// The output of window `id` changed state (started, resized, lost or
-    /// regained native export, failed, stopped). Reported once per change.
+    #[cfg(feature = "hosted")]
     fn window_output_status(
         &mut self,
         _id: WindowId,
@@ -949,7 +546,6 @@ pub trait RuntimeProgram: Sized + 'static {
     ) {
     }
 
-    /// Fill content after the host presented a frame that applied [`Self::update`].
     fn bind_window(
         &mut self,
         _id: WindowId,
@@ -960,39 +556,17 @@ pub trait RuntimeProgram: Sized + 'static {
 
     fn rebuild_gpu(&mut self, _context: &RuntimeProgramContext<Self::Message>) {}
 
-    /// Report a [`HostFailure`] the host has already recovered from: the
-    /// failed callback's effect was dropped or the frame was skipped, and the
-    /// event loop keeps running. Override to log, surface UI feedback, or
-    /// exit; the default ignores the report.
     fn host_failure(&mut self, _failure: HostFailure) {}
 
-    /// The capture phase: see an event before any control does and claim it
-    /// for the application, as a DOM listener capturing at the window root
-    /// would. Only key presses and releases, pointer presses of any button
-    /// and wheel deltas are offered; [`InputProbe`] carries the event and
-    /// what it would reach.
-    ///
-    /// [`InputClaim::Claim`] keeps the event from every control: nothing is
-    /// pressed, activated, focused, dismissed, scrolled or typed, and no
-    /// context menu opens. A claimed pointer press still moves the pointer
-    /// there (hover and cursor follow), and its button's release and cancel
-    /// are claimed without asking. The event, claimed or not, then reaches
-    /// [`Self::input_event`], whose `disposition.claimed` says which. The
-    /// default passes everything.
     fn claim_input(
         &mut self,
         _id: WindowId,
         _probe: InputProbe<'_>,
         _context: &RuntimeProgramContext<Self::Message>,
-    ) -> InputClaim {
-        InputClaim::Pass
+    ) -> nana_ui_platform::InputClaim {
+        nana_ui_platform::InputClaim::Pass
     }
 
-    /// Receive raw input after Runtime dispatch, the event's capture phase
-    /// ([`Self::claim_input`]) included. Everything the host learned while
-    /// dispatching the event travels in [`RoutedInput`], so a program never
-    /// has to pick between overloads and silently lose the hit target or
-    /// the disposition.
     fn input_event(
         &mut self,
         _id: WindowId,
@@ -1002,8 +576,6 @@ pub trait RuntimeProgram: Sized + 'static {
         Ok(RuntimeProgramUpdate::default())
     }
 
-    /// Build the window document before the native window is published.
-    /// Returning an error rolls the entire creation back; Ready is never sent.
     fn initialize_window(
         &mut self,
         id: WindowId,
@@ -1018,13 +590,8 @@ pub trait RuntimeProgram: Sized + 'static {
         .map_err(|error| error.to_string())
     }
 
-    /// Roll back application state after an unsuccessful window creation.
     fn discard_window(&mut self, _id: WindowId) {}
 
-    /// The host never closes a window on its own. `CloseRequested`, from the
-    /// system or the title-bar close button, closes the window only when the
-    /// program answers with [`WindowCommand::Close`] or an exit; the default
-    /// answers at once, and a program that must save first answers later.
     fn window_event(
         &mut self,
         event: WindowEvent,
@@ -1039,41 +606,18 @@ pub trait RuntimeProgram: Sized + 'static {
         }
     }
 
-    /// Presentation cadence is independent of application task wakeups.
     fn frame_demand(&self, _id: WindowId) -> FrameDemand {
         FrameDemand::OnDemand
     }
 
-    /// Whether `id` is kept presenting continuously by an external producer
-    /// (such as a background thread pushing frames through
-    /// [`crate::FrameExchange`] and [`crate::FrameBinding`]) while
-    /// [`Self::frame_demand`] stays [`FrameDemand::OnDemand`].
-    ///
-    /// Returning `true` lets the host apply its continuous-presentation
-    /// swapchain latency policy (for example DXGI maximum frame latency 2 on
-    /// DX12; see `docs/reference/gpu.md` §6) without starting a second
-    /// periodic timer in the event loop or running hidden GPU ticks. Keep this
-    /// steady for windows hosting a live viewport so transient pauses do not
-    /// reconfigure the swapchain.
     fn continuous_presentation(&self, _id: WindowId) -> bool {
         false
     }
 
-    /// The fastest cadence the host keeps presenting `id` at. Both the
-    /// program's own [`FrameDemand::Continuous`] and the cadence the framework
-    /// adds for presentation it animates on the GPU — compositor layers,
-    /// per-glyph reveals and effects, chart transitions — are held to it.
-    /// Those animations sample absolute time, so a lower rate shows fewer
-    /// frames of them, never slower ones. `None`, the default, leaves the
-    /// cadence as asked. One-shot [`FrameDemand::At`] deadlines, input and
-    /// explicit redraws are served when due either way, and the display's
-    /// refresh still bounds every rate.
     fn max_frame_rate(&self, _id: WindowId) -> Option<std::num::NonZeroU32> {
         None
     }
 
-    /// Application-owned wake deadline for sampled state, external runtimes,
-    /// retry backoff or other work that must not depend on UI redraw cadence.
     fn next_wakeup(&self) -> Option<Instant> {
         None
     }
@@ -1086,7 +630,6 @@ pub trait RuntimeProgram: Sized + 'static {
         RuntimeProgramUpdate::default()
     }
 
-    /// Align hosted program CSS animation sampling with the Scene host epoch.
     fn sync_animation_clock(&mut self, _epoch: Instant) {}
 
     fn animation_frame(
@@ -1098,9 +641,6 @@ pub trait RuntimeProgram: Sized + 'static {
         Ok(RuntimeProgramUpdate::default())
     }
 
-    /// Drain accessibility work already applied to the retained world.
-    /// Used when `RuntimeDocument::flush` is empty because a consumer flushed
-    /// systems earlier in the same frame.
     fn take_accessibility_update(&mut self, _id: WindowId) -> Option<AccessibilityUpdate> {
         None
     }
@@ -1153,6 +693,7 @@ pub(crate) trait HostDocumentAccess: RuntimeProgram {
             }
         }
     }
+
     fn write_document<R>(
         &mut self,
         id: WindowId,
@@ -1170,53 +711,18 @@ pub(crate) trait HostDocumentAccess: RuntimeProgram {
         }
     }
 }
+
 impl<T: RuntimeProgram> HostDocumentAccess for T {}
 
-/// Run `Program` on the Nana Scene host with default
-/// [`StartupOptions`](crate::StartupOptions): no splash, automatic adapter,
-/// in-memory store.
+/// Run `Program` on the Nana Scene host with default [`StartupOptions`].
+#[cfg(feature = "hosted")]
 pub fn run_runtime<Program: RuntimeProgram>(
     settings: WindowDescriptor,
 ) -> Result<(), crate::HostedRunError> {
     crate::run_runtime_with::<Program>(settings, crate::StartupOptions::default())
 }
 
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn redraw_merge_joins_windows_and_lets_all_absorb() {
-        use super::RuntimeRedraw;
-        use nana_ui_platform::WindowId;
-        let (a, b) = (WindowId(1), WindowId(2));
-        assert_eq!(
-            RuntimeRedraw::None.merge(RuntimeRedraw::Window(a)),
-            RuntimeRedraw::Window(a)
-        );
-        assert_eq!(
-            RuntimeRedraw::Window(a).merge(RuntimeRedraw::Window(a)),
-            RuntimeRedraw::Window(a)
-        );
-        assert_eq!(
-            RuntimeRedraw::Window(b).merge(RuntimeRedraw::Windows(vec![a, b])),
-            RuntimeRedraw::Windows(vec![a, b])
-        );
-        assert_eq!(
-            RuntimeRedraw::Window(a).merge(RuntimeRedraw::All),
-            RuntimeRedraw::All
-        );
-    }
-
-    #[test]
-    fn context_clone_accepts_move_only_messages() {
-        fn requires_clone<T: Clone>() {}
-        requires_clone::<super::RuntimeProgramContext<std::sync::mpsc::Receiver<()>>>();
-    }
-}
-
-/// Run the capture phase for `event` before it routes into `id`'s document:
-/// offer it to [`RuntimeProgram::claim_input`] when the router offers it at
-/// all. Every host routes through this, so a claim means the same on a
-/// native window, a headless runtime and a devtools host.
+#[cfg(feature = "hosted")]
 pub(crate) fn capture_input<P: RuntimeProgram>(
     program: &mut P,
     id: WindowId,
@@ -1232,52 +738,19 @@ pub(crate) fn capture_input<P: RuntimeProgram>(
     program.claim_input(id, probe, context)
 }
 
-/// One input event together with everything routing learned about it.
-#[derive(Debug, Clone, Copy)]
-pub struct RoutedInput<'a> {
-    /// The event as the window's input source delivered it. A key press and
-    /// the text it typed arrive as two events.
-    pub event: &'a CanonicalInputEvent,
-    /// For pointer and wheel events: the node holding the pointer's capture,
-    /// else the topmost node under the pointer that the event could reach.
-    /// For a file drag: the drop target it is over or landed on.
-    pub pointer_hit: Option<StableNodeId>,
-    /// Whether a control consumed the event's default action. The hook still
-    /// runs for consumed events so applications can drain pending input; gate
-    /// application shortcuts with `disposition.prevent_default` to avoid
-    /// handling the same Escape twice. `disposition.claimed` marks an event
-    /// the program claimed in [`RuntimeProgram::claim_input`] (or the release
-    /// or cancel of a press it claimed); such an event is also consumed.
-    pub disposition: nana_ui_platform::InputDisposition,
-}
-
 /// Per-target demand; ordinary controls need no periodic clock.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub enum FrameDemand {
-    #[default]
-    OnDemand,
-    At(Instant),
-    Continuous(std::num::NonZeroU32),
-}
-
+#[cfg_attr(not(feature = "hosted"), allow(dead_code))]
 #[derive(Default)]
 pub(crate) struct FrameSchedule {
     demand: FrameDemand,
     deadline: Option<Instant>,
-    /// When the host first asked the platform for the paint that serves the
-    /// due frame, until a redraw serves or defers it.
     requested: Option<Instant>,
-    /// A frame that flushed but found every frame slot in flight
-    /// ([`Self::retry`]). The flush consumed the document's dirty work, so
-    /// nothing else asks for it again: it is kept apart from `deadline`, which
-    /// a change of demand replaces, and holds until a frame is served.
     owed: Option<Instant>,
-    /// Last completed present time, used to enforce `min_present_interval`.
     last_presented_at: Option<Instant>,
-    /// Earliest deadline for a deferred `request_redraw` throttled by `min_present_interval`.
     redraw_pending_at: Option<Instant>,
 }
 
+#[cfg_attr(not(feature = "hosted"), allow(dead_code))]
 impl FrameSchedule {
     pub(crate) fn due(&self, demand: FrameDemand, now: Instant) -> bool {
         earliest(self.armed_deadline(demand, now), self.owed)
@@ -1307,9 +780,6 @@ impl FrameSchedule {
         earliest(self.deadline, self.owed)
     }
 
-    /// The frame could not be served for a reason other than frame slots (a
-    /// hidden window, a lost device): fall back to what the window asks for.
-    /// Whatever made it unservable asks for a frame again once it clears.
     pub(crate) fn defer(&mut self, demand: FrameDemand, now: Instant) -> Option<Instant> {
         self.requested = None;
         self.owed = None;
@@ -1327,18 +797,12 @@ impl FrameSchedule {
         self.deadline
     }
 
-    /// [`Self::defer`] for a frame that could not start (every frame slot in
-    /// flight): even an on-demand window tries again shortly, since nothing
-    /// else will ask once the slots free. The retry is owed whatever the
-    /// window asks for next, and only a served frame settles it.
     pub(crate) fn retry(&mut self, demand: FrameDemand, now: Instant) -> Option<Instant> {
         let deferred = self.defer(demand, now);
         self.owed = Some(now + PRESENT_RETRY);
         earliest(deferred, self.owed)
     }
 
-    /// Continuous consumes the served tick. At/OnDemand keep a still-due
-    /// deadline; an owed retry is settled.
     pub(crate) fn advance_served(&mut self, demand: FrameDemand, now: Instant) -> Option<Instant> {
         self.requested = None;
         self.owed = None;
@@ -1348,20 +812,11 @@ impl FrameSchedule {
         }
     }
 
-    /// Records that the due frame was requested from the platform and returns
-    /// the instant by which a redraw should have served it.
-    ///
-    /// A due frame is normally served by the paint the request posts. Nothing
-    /// else wakes the loop for it: its deadline is already in the past, so a
-    /// paint the platform withholds would leave the window waiting on an
-    /// unrelated event. The returned instant is what the loop waits for
-    /// instead, and a request still outstanding then is the host's to serve.
     pub(crate) fn note_requested(&mut self, demand: FrameDemand, now: Instant) -> Instant {
         let requested = *self.requested.get_or_insert(now);
         requested + unserved_frame_grace(demand)
     }
 
-    /// Starts the grace period over for a request made again.
     pub(crate) fn renew_request(&mut self, now: Instant) {
         self.requested = Some(now);
     }
@@ -1375,8 +830,6 @@ impl FrameSchedule {
             .map(|requested| requested + unserved_frame_grace(demand))
     }
 
-    /// Record that a frame just finished presenting, clearing any pending
-    /// redraw/watchdog state so the next `min_present_interval` runs from `now`.
     pub(crate) fn note_presented(&mut self, now: Instant) {
         self.last_presented_at = Some(now);
         self.redraw_pending_at = None;
@@ -1399,9 +852,6 @@ impl FrameSchedule {
         (now < earliest).then_some(earliest)
     }
 
-    /// Gate a redraw request against `min_interval`. Returns `Some(deadline)`
-    /// if the request was deferred (recording `redraw_pending_at` without
-    /// arming `requested`), or `None` once the caller may issue the OS redraw.
     pub(crate) fn request_redraw(
         &mut self,
         min_interval: Option<std::time::Duration>,
@@ -1415,7 +865,6 @@ impl FrameSchedule {
         None
     }
 
-    /// Consume a deferred redraw whose `min_present_interval` has elapsed.
     pub(crate) fn take_due_deferred_redraw(
         &mut self,
         min_interval: Option<std::time::Duration>,
@@ -1464,6 +913,7 @@ impl FrameSchedule {
     }
 }
 
+#[cfg_attr(not(feature = "hosted"), allow(dead_code))]
 fn earliest(left: Option<Instant>, right: Option<Instant>) -> Option<Instant> {
     match (left, right) {
         (Some(left), Some(right)) => Some(left.min(right)),
@@ -1473,8 +923,7 @@ fn earliest(left: Option<Instant>, right: Option<Instant>) -> Option<Instant> {
 
 const PRESENT_RETRY: std::time::Duration = std::time::Duration::from_millis(16);
 
-/// How long a requested frame may wait for its paint: one period of a
-/// continuous cadence, so a withheld paint costs no frame, else the retry.
+#[cfg_attr(not(feature = "hosted"), allow(dead_code))]
 fn unserved_frame_grace(demand: FrameDemand) -> std::time::Duration {
     match demand {
         FrameDemand::Continuous(fps) => continuous_period(fps),
@@ -1482,14 +931,13 @@ fn unserved_frame_grace(demand: FrameDemand) -> std::time::Duration {
     }
 }
 
+#[cfg_attr(not(feature = "hosted"), allow(dead_code))]
 fn continuous_period(fps: std::num::NonZeroU32) -> std::time::Duration {
     std::time::Duration::from_secs_f64(1.0 / f64::from(fps.get()))
         .max(std::time::Duration::from_nanos(1))
 }
 
-/// Keep the 1/fps phase. A late frame shortens the next wait instead of
-/// pushing `now + period`, so present-to-present stays on the cadence.
-/// Missed ticks are skipped so a hitch does not burst catch-up frames.
+#[cfg_attr(not(feature = "hosted"), allow(dead_code))]
 fn next_continuous_deadline(
     hit: Instant,
     now: Instant,
@@ -1502,8 +950,7 @@ fn next_continuous_deadline(
     Some(next)
 }
 
-/// The first period boundary after `now`, and how many whole periods
-/// between `hit` and it went by without a frame.
+#[cfg_attr(not(feature = "hosted"), allow(dead_code))]
 fn continuous_deadline_after(
     hit: Instant,
     now: Instant,
@@ -1519,6 +966,15 @@ fn continuous_deadline_after(
 }
 
 #[cfg(test)]
+mod tests {
+    #[test]
+    fn context_clone_accepts_move_only_messages() {
+        fn requires_clone<T: Clone>() {}
+        requires_clone::<super::RuntimeProgramContext<std::sync::mpsc::Receiver<()>>>();
+    }
+}
+
+#[cfg(test)]
 mod frame_schedule_tests {
     use super::*;
     use std::time::Duration;
@@ -1531,12 +987,10 @@ mod frame_schedule_tests {
     fn missed_continuous_periods_are_counted() {
         let t0 = Instant::now();
         let period = Duration::from_millis(10);
-        // On time: served before the next boundary.
         assert_eq!(
             continuous_deadline_after(t0, t0 + Duration::from_millis(3), period),
             Some((t0 + period, 0))
         );
-        // Served 35 ms late: the 10, 20 and 30 ms boundaries all passed.
         assert_eq!(
             continuous_deadline_after(t0, t0 + Duration::from_millis(35), period),
             Some((t0 + Duration::from_millis(40), 3))
@@ -1619,9 +1073,6 @@ mod frame_schedule_tests {
 
     #[test]
     fn a_retried_frame_survives_a_change_of_demand() {
-        // A click's press transition keeps the window continuous; the frame
-        // that flushed the click finds no slot, and the transition settles
-        // before the retry is due. The click must still be presented.
         let t0 = Instant::now();
         let mut schedule = FrameSchedule::default();
         schedule.retry(fps(120), t0).expect("retry");
@@ -1657,10 +1108,8 @@ mod frame_schedule_tests {
             watchdog,
             start + continuous_period(std::num::NonZeroU32::new(30).unwrap())
         );
-        // Asking again does not push the grace period out.
         let later = start + std::time::Duration::from_millis(5);
         assert_eq!(schedule.note_requested(demand, later), watchdog);
-        // Serving the frame clears the request; the next one starts fresh.
         schedule.advance_served(demand, later);
         let next = schedule.note_requested(demand, later);
         assert!(next > watchdog);
@@ -1721,7 +1170,6 @@ mod frame_schedule_tests {
             Some(t0 + Duration::from_millis(7))
         );
 
-        // Window moved from 144Hz to 60Hz after fast deadline passed, before slow deadline.
         let at_10ms = t0 + Duration::from_millis(10);
         assert_eq!(
             schedule.request_redraw(slow_interval, at_10ms),

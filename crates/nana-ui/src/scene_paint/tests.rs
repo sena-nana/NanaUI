@@ -640,7 +640,7 @@ fn graph_canvas_stroke_node(
         nana_ui_core::LayoutStyle::default(),
         Some(background),
     );
-    let layout = nana_ui_runtime::GraphCanvasLayout {
+    let layout = nana_ui_widgets::GraphCanvasLayout {
         nodes: Vec::new(),
         separators: Vec::new(),
         ports: Vec::new(),
@@ -3522,15 +3522,13 @@ mod chart_gpu {
         let mut context = AppContext::new();
         let document = DocumentId::new(1).unwrap();
         let chart = context
-            .create_component(document, nana_ui_runtime::Chart::new(option))
+            .create_component(document, nana_ui_widgets::Chart::new(option))
             .unwrap();
         let mut layout = MutationQueue::new();
         write_box(&mut layout, chart.stable_id(), at[0], at[1], SIZE, SIZE);
         context.commit_mutations(layout).unwrap();
         let scene = commit_scene(&mut context);
-        let layout = context
-            .world()
-            .chart_layout(chart.stable_id())
+        let layout = nana_ui_widgets::Chart::layout(context.world(), chart.stable_id())
             .expect("chart geometry");
         let (device, queue) = test_device();
         let mut painter = SceneWgpuPainter::for_test(wgpu::TextureFormat::Rgba8Unorm);
@@ -3901,7 +3899,7 @@ mod chart_gpu {
         let mut context = AppContext::new();
         let document = DocumentId::new(1).unwrap();
         let chart = context
-            .create_component(document, nana_ui_runtime::Chart::new(stream(0)))
+            .create_component(document, nana_ui_widgets::Chart::new(stream(0)))
             .unwrap();
         let mut boxes = MutationQueue::new();
         write_box(&mut boxes, chart.stable_id(), 0.0, 0.0, 64.0, 64.0);
@@ -3936,15 +3934,13 @@ mod chart_gpu {
         let mut context = AppContext::new();
         let document = DocumentId::new(1).unwrap();
         let chart = context
-            .create_component(document, nana_ui_runtime::Chart::new(option))
+            .create_component(document, nana_ui_widgets::Chart::new(option))
             .unwrap();
         let mut boxes = MutationQueue::new();
         write_box(&mut boxes, chart.stable_id(), 0.0, 0.0, SIZE, SIZE);
         context.commit_mutations(boxes).unwrap();
         let mut scene = commit_scene(&mut context);
-        let layout = context
-            .world()
-            .chart_layout(chart.stable_id())
+        let layout = nana_ui_widgets::Chart::layout(context.world(), chart.stable_id())
             .expect("chart geometry");
         let motion = layout.marks.transition.expect("entry motion");
         let bar = layout
@@ -3992,7 +3988,7 @@ mod chart_gpu {
         let mut context = AppContext::new();
         let document = DocumentId::new(1).unwrap();
         let chart = context
-            .create_component(document, nana_ui_runtime::Chart::new(option))
+            .create_component(document, nana_ui_widgets::Chart::new(option))
             .unwrap();
         let mut layout = MutationQueue::new();
         write_box(&mut layout, chart.stable_id(), 0.0, 0.0, 64.0, 64.0);
@@ -4016,7 +4012,7 @@ mod chart_gpu {
     ) -> (
         AppContext,
         DocumentId,
-        nana_ui_runtime::Entity<nana_ui_runtime::Chart>,
+        nana_ui_runtime::Entity<nana_ui_widgets::Chart>,
         Arc<ChartLayout>,
     ) {
         let mut context = AppContext::new();
@@ -4026,7 +4022,7 @@ mod chart_gpu {
         lay.width = Some(LengthSpec::Px(SIZE));
         lay.height = Some(LengthSpec::Px(SIZE));
         let chart = context
-            .create_component(document, nana_ui_runtime::Chart::new(option).style(style))
+            .create_component(document, nana_ui_widgets::Chart::new(option).style(style))
             .unwrap();
         context
             .layout_document(document, nana_ui_runtime::LayoutViewport::new(SIZE, SIZE))
@@ -4037,9 +4033,7 @@ mod chart_gpu {
         context
             .shape_text(&work.text, &mut crate::NanaTextShaper::default())
             .unwrap();
-        let layout = context
-            .world()
-            .chart_layout(chart.stable_id())
+        let layout = nana_ui_widgets::Chart::layout(context.world(), chart.stable_id())
             .expect("chart geometry");
         (context, document, chart, layout)
     }
@@ -10184,7 +10178,7 @@ fn quad_color_batch_uploads_only_changed_instances() {
 #[test]
 fn icon_batch_reuses_atlas_and_vertex_uploads() {
     use crate::gpu_work::GpuWorkSink;
-    use nana_ui_core::Icon;
+    use crate::Icons;
 
     let (device, queue) = test_device();
     let pipeline = super::icon::IconPipeline::new(&device, wgpu::TextureFormat::Rgba8Unorm);
@@ -10201,7 +10195,7 @@ fn icon_batch_reuses_atlas_and_vertex_uploads() {
                 super::clip::IDENTITY_AFFINE,
                 [0.0, 0.0],
                 1.0,
-                Icon::Close,
+                Icons::Close,
                 nana_ui_core::PaintColor::srgb([0.2, 0.4, 0.8, 1.0]),
                 1.0,
                 super::clip::FragmentClip::PASS,
@@ -10245,7 +10239,7 @@ fn an_icon_a_transform_scales_is_rasterized_at_the_size_it_is_seen() {
                         height: size,
                     },
                     glyph: nana_ui_runtime::scene_contract::WidgetGlyph::Icon(
-                        nana_ui_core::Icon::Search,
+                        crate::Icons::Search,
                     ),
                     color: Some([1.0; 4].into()),
                     align_to_adjacent_text: true,
@@ -10311,7 +10305,7 @@ fn an_icon_squeezed_along_one_axis_keeps_its_ink_at_any_sub_pixel_phase() {
                         height: 32.0,
                     },
                     glyph: nana_ui_runtime::scene_contract::WidgetGlyph::Icon(
-                        nana_ui_core::Icon::Search,
+                        crate::Icons::Search,
                     ),
                     color: Some([1.0; 4].into()),
                     align_to_adjacent_text: true,
@@ -10631,7 +10625,7 @@ fn adjacent_icons_batch_into_one_draw_whatever_their_glyphs() {
         nana_ui_core::Icon::Bot,
         nana_ui_core::Icon::ChevronDown,
         nana_ui_core::Icon::Chart,
-        nana_ui_core::Icon::Close,
+        nana_ui_core::Icons::Close,
         nana_ui_core::Icon::Eye,
         nana_ui_core::Icon::Folder,
     ];
@@ -10712,7 +10706,7 @@ fn adjacent_icons_batch_into_one_draw_whatever_their_glyphs() {
             readback_rgba(&device, &queue, encoder, &texture, SIDE, SIDE),
         )
     };
-    let same = |_: usize| (nana_ui_core::Icon::Close, 16.0);
+    let same = |_: usize| (nana_ui_core::Icons::Close, 16.0);
     let (one, _) = paint(&icon_row(1, &same));
     assert!(one.draw_calls > 0, "the single-icon scene must draw");
     for (label, vary) in [
@@ -10732,7 +10726,7 @@ fn adjacent_icons_batch_into_one_draw_whatever_their_glyphs() {
                     nana_ui_core::Icon::Bot,
                     nana_ui_core::Icon::ChevronDown,
                     nana_ui_core::Icon::Chart,
-                    nana_ui_core::Icon::Close,
+                    nana_ui_core::Icons::Close,
                     nana_ui_core::Icon::Eye,
                     nana_ui_core::Icon::Folder,
                 ][index % 12],
@@ -10740,7 +10734,7 @@ fn adjacent_icons_batch_into_one_draw_whatever_their_glyphs() {
             )
         }),
         ("one glyph at distinct sizes", &|index: usize| {
-            (nana_ui_core::Icon::Close, 8.0 + index as f32)
+            (nana_ui_core::Icons::Close, 8.0 + index as f32)
         }),
     ] {
         let (many, pixels) = paint(&icon_row(12, vary));
@@ -11666,7 +11660,7 @@ fn alternating_live_targets_keep_prepared_geometry_text_and_bindings() {
                         },
                         glyph: nana_ui_runtime::scene_contract::WidgetGlyph::Icon(
                             if index % 2 == 0 {
-                                nana_ui_core::Icon::Search
+                                crate::Icons::Search
                             } else {
                                 nana_ui_core::Icon::Close
                             },
@@ -17617,7 +17611,7 @@ fn gpu_motion_text_icon_path_and_host_texture_evaluate_on_gpu() {
                 width: 16.0,
                 height: 16.0,
             },
-            glyph: WidgetGlyph::Icon(nana_ui_core::Icon::Search),
+            glyph: WidgetGlyph::Icon(crate::Icons::Search),
             color: Some([1.0, 1.0, 1.0, 1.0].into()),
             align_to_adjacent_text: true,
         }),

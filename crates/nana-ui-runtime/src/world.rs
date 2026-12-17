@@ -5,11 +5,11 @@ mod child_numbering;
 pub(crate) mod child_order;
 mod clip_chain;
 mod extraction;
-pub(crate) use extraction::same_box;
+pub use extraction::same_box;
 mod focus_nav;
 mod focus_scope;
 mod geometry;
-pub(crate) use geometry::{PROGRESS_GIRTH, range_value_thumb_height};
+pub use geometry::{PROGRESS_GIRTH, range_value_thumb_height};
 use nana_ui_core::sort::CompactSort as _;
 mod hit_test;
 pub(crate) use hit_test::overlay_connector_box;
@@ -22,16 +22,17 @@ mod motion;
 mod mutation;
 mod overlay_index;
 pub(crate) mod page_origins;
-mod presentation;
+pub(crate) mod presentation;
 pub use i18n::{LocaleGenerations, LocaleScope};
-#[cfg(feature = "controls")]
 mod reorder_motion;
-#[cfg(feature = "controls")]
-pub(crate) use reorder_motion::reorder_list_paints_same;
+pub use reorder_motion::{REORDER_PREVIEW_Z_INDEX, ReorderMotionDrag};
 mod replaced;
 mod responsive;
-pub(crate) use block_reads::BlockExtentReads;
+pub use block_reads::BlockExtentReads;
 pub use replaced::{ReplacedMetadata, ReplacedResource};
+pub use text::{
+    EditorFrame, TextDisplaySpan, TextDisplaySpanKind, TextDisplayView, normalize_text_inlays,
+};
 pub(crate) mod content_parts;
 pub(crate) mod inline_content;
 mod scroll_bounds;
@@ -40,12 +41,10 @@ mod style;
 mod style_pairs;
 mod subsystems;
 mod text;
-pub(crate) use text::normalize_text_inlays;
 mod theme_inspect;
 mod theme_scope;
 use hit_test::*;
 use subsystems::*;
-pub(crate) use text::TextDisplayView;
 use text::*;
 pub use theme_inspect::{
     LastThemeInvalidation, ThemeDependencySummary, ThemeInteractionState, ThemeInvalidationTrigger,
@@ -68,9 +67,6 @@ use nana_ui_core::{
     PositionSpec, SemanticColorRole, SemanticPalette, StyleModelRef, ThemeAppearance,
     ThemeWorkCounters,
 };
-
-#[cfg(all(test, feature = "graph-canvas"))]
-use nana_ui_core::{GraphPoint, cubic_point};
 
 use crate::{
     AccessibilityDelta, AccessibilityLive, AccessibilityNode, AccessibilityRole,
@@ -818,7 +814,6 @@ impl UiWorld {
         }
     }
 
-    #[cfg_attr(not(any(feature = "diagram", feature = "rich-text")), allow(dead_code))]
     pub(crate) fn with_world_vec_cache<T: Send + 'static, R>(
         &self,
         f: impl FnOnce(&mut Vec<T>) -> R,
@@ -834,7 +829,6 @@ impl UiWorld {
         f(vec)
     }
 
-    #[cfg_attr(not(feature = "controls"), allow(dead_code))]
     pub(in crate::world) fn motion_attachment<T: 'static>(&self) -> Option<&T> {
         self.motion
             .attachments
@@ -842,7 +836,6 @@ impl UiWorld {
             .and_then(|att| att.as_any().downcast_ref::<T>())
     }
 
-    #[cfg_attr(not(feature = "controls"), allow(dead_code))]
     pub(in crate::world) fn motion_attachment_mut<
         T: subsystems::MotionAttachment + Default + 'static,
     >(
@@ -4151,8 +4144,7 @@ impl UiWorld {
     /// Spans the presenter `presenter` gives `source` as `language`, or
     /// `None` when no such presenter is registered or it colors nothing.
     /// Fenced code in [`crate::NativeMarkdown`] paints through this.
-    #[cfg(feature = "rich-text")]
-    pub(crate) fn code_presentation(
+    pub fn code_presentation(
         &self,
         presenter: &str,
         language: &str,
@@ -5428,13 +5420,6 @@ impl UiWorld {
             return None;
         }
         self.record(id).resolved_layout.border_radius
-    }
-
-    /// Border width carried by `id`'s resolved layout, or `0.0` when absent.
-    pub(crate) fn resolved_border_width(&self, id: StableNodeId) -> f32 {
-        self.nodes
-            .get(id)
-            .map_or(0.0, |record| record.resolved_layout.resolved_border_width())
     }
 
     /// Resolved border edges carried by `id`'s resolved layout.
@@ -7640,21 +7625,21 @@ fn add_pending_counts(counters: &mut WorkCounters, mut pending: WorkCounters) {
 /// What a virtual list's pass cost (Issue #262). Counted into the next
 /// drain: the frame that lays the pass's commits out.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub(crate) struct VirtualRowCounts {
+pub struct VirtualRowCounts {
     /// Row extents that moved in the row index.
-    pub(crate) metric_updates: usize,
+    pub metric_updates: usize,
     /// Row index entries written since the list last placed its rows.
-    pub(crate) prefix_index_updates: usize,
+    pub prefix_index_updates: usize,
     /// Mounted rows the list took a new height from.
-    pub(crate) rows_remeasured: usize,
+    pub rows_remeasured: usize,
     /// Mounted rows whose placement the list patched.
-    pub(crate) rows_repositioned: usize,
+    pub rows_repositioned: usize,
     /// Logical rows looked up, by index or by key.
-    pub(crate) logical_rows_scanned: usize,
+    pub logical_rows_scanned: usize,
     /// Moves of the list's total height.
-    pub(crate) scroll_extent_updates: usize,
+    pub scroll_extent_updates: usize,
     /// Rows created for the window.
-    pub(crate) rows_materialized: usize,
+    pub rows_materialized: usize,
 }
 
 /// A typography scale text can be set at: a positive finite number.

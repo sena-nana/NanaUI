@@ -167,8 +167,8 @@ fn accessibility_dump_carries_tree_row_toggles() {
                     selection
                 })
                 .columns([
-                    TreeToggleColumn::new(nana_ui_core::Icon::Eye, "显示"),
-                    TreeToggleColumn::new(nana_ui_core::Icon::ShieldCheck, "锁定"),
+                    TreeToggleColumn::new(nana_ui::Icons::Eye, "显示"),
+                    TreeToggleColumn::new(nana_ui::Icons::ShieldCheck, "锁定"),
                 ])
                 .label("大纲"),
             )

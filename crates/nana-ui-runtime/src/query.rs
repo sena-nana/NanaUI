@@ -1,6 +1,6 @@
 //! Case-insensitive substring match for menu and palette queries.
 
-pub(crate) fn query_matches(text: &str, query: &str) -> bool {
+pub fn query_matches(text: &str, query: &str) -> bool {
     let query = query.trim();
     if query.is_empty() {
         return true;

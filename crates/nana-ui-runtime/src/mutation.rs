@@ -7,6 +7,36 @@ use crate::{
 use nana_ui_core::ThemeAppearance;
 use std::{sync::Arc, time::Duration};
 
+/// Type-erased IDE/LSP overlay command carried inside [`UiMutation::UpdateTextEditorOverlay`].
+pub trait TextEditorOverlayCmd: std::any::Any + std::fmt::Debug + Send + Sync {
+    fn as_any(&self) -> &dyn std::any::Any;
+    fn clone_box(&self) -> Box<dyn TextEditorOverlayCmd>;
+    fn dyn_eq(&self, other: &dyn std::any::Any) -> bool;
+    fn apply(&self, world: &mut crate::UiWorld, id: StableNodeId);
+}
+
+/// Cloneable, comparable wrapper around `Box<dyn TextEditorOverlayCmd>`.
+#[derive(Debug)]
+pub struct ErasedEditorOverlayCmd(pub Box<dyn TextEditorOverlayCmd>);
+
+impl ErasedEditorOverlayCmd {
+    pub fn new<T: TextEditorOverlayCmd>(cmd: T) -> Self {
+        Self(Box::new(cmd))
+    }
+}
+
+impl Clone for ErasedEditorOverlayCmd {
+    fn clone(&self) -> Self {
+        Self(self.0.clone_box())
+    }
+}
+
+impl PartialEq for ErasedEditorOverlayCmd {
+    fn eq(&self, other: &Self) -> bool {
+        self.0.dyn_eq(other.0.as_any())
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct SharedElementClaim {
     pub key: nana_ui_core::SharedElementKey,
@@ -338,10 +368,10 @@ pub enum UiMutation {
         id: StableNodeId,
         request: Option<Box<HighlightRequest>>,
     },
-    /// Apply a code-editor IDE/LSP overlay command via [`crate::code_editor::TextEditorOverlay`].
+    /// Apply a code-editor IDE/LSP overlay command via [`TextEditorOverlayCmd`].
     UpdateTextEditorOverlay {
         id: StableNodeId,
-        cmd: Box<crate::code_editor::CodeEditorOverlayCmd>,
+        cmd: ErasedEditorOverlayCmd,
     },
 }
 
@@ -366,7 +396,7 @@ pub(crate) struct LayoutPlacement {
 /// Bitmask summarizing which mutation categories a [`MutationQueue`] batch
 /// contains, allowing validation and commit passes to skip unrelated phases in O(1).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub(crate) struct BatchCapabilities(u16);
+pub struct BatchCapabilities(u16);
 
 impl BatchCapabilities {
     pub const EMPTY: Self = Self(0);
@@ -469,7 +499,7 @@ impl BatchCapabilities {
 }
 
 /// Frame-local command boundary for reconcilers and adapters.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub struct MutationQueue {
     mutations: Vec<UiMutation>,
     capabilities: BatchCapabilities,
@@ -497,6 +527,30 @@ impl MutationQueue {
 
     pub(crate) fn capabilities(&self) -> BatchCapabilities {
         self.capabilities
+    }
+
+    pub fn update_text_editor_overlay(&mut self, id: StableNodeId, cmd: impl TextEditorOverlayCmd) {
+        self.record(
+            BatchCapabilities::EDITOR,
+            UiMutation::UpdateTextEditorOverlay {
+                id,
+                cmd: ErasedEditorOverlayCmd::new(cmd),
+            },
+        );
+    }
+
+    pub fn update_text_editor_overlay_boxed(
+        &mut self,
+        id: StableNodeId,
+        cmd: Box<dyn TextEditorOverlayCmd>,
+    ) {
+        self.record(
+            BatchCapabilities::EDITOR,
+            UiMutation::UpdateTextEditorOverlay {
+                id,
+                cmd: ErasedEditorOverlayCmd(cmd),
+            },
+        );
     }
 
     pub fn create(&mut self, id: StableNodeId, document: DocumentId, kind: NodeKind) {

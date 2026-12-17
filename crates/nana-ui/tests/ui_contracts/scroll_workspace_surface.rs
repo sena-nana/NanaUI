@@ -1,11 +1,10 @@
 use nana_ui::runtime::scene_contract::ScrollbarBars;
 use nana_ui::{HeadlessInput, runtime::*};
-use nana_ui_core::{
-    RadiusTier, RegionId, RegionRole, RegionState, WorkspaceLayout, WorkspaceModel,
-};
+use nana_ui_core::RadiusTier;
 use nana_ui_platform::{
     InputModifiers, InputPayload, PointerId, PointerInput, PointerPhase, PointerType,
 };
+use nana_ui_shell::{RegionId, RegionRole, RegionState, WorkspaceLayout, WorkspaceModel};
 fn pointer(phase: PointerPhase, x: f32, y: f32) -> InputPayload {
     InputPayload::Pointer(PointerInput {
         phase,
@@ -68,7 +67,7 @@ fn borrowed_workspace_scrollport_preserves_region_surface_through_hover_and_drag
             ),
         )
         .unwrap();
-    cx.assemble_workspace(workspace).unwrap();
+    Workspace::assemble(&mut cx, workspace).unwrap();
     cx.layout_document(doc, LayoutViewport::new(500.0, 400.0))
         .unwrap();
     cx.rebuild_hit_test(doc);

@@ -1647,11 +1647,11 @@ impl AppContext {
             .store
             .views
             .get(&node)
-            .and_then(|view| crate::view::inspect_control(&**view))
+            .and_then(|view| crate::view::inspect_control_with(&self.capabilities, &**view))
             .or_else(|| {
                 self.world
                     .elided_view(node)
-                    .and_then(|view| crate::view::inspect_control(&*view))
+                    .and_then(|view| crate::view::inspect_control_with(&self.capabilities, &*view))
             })
             .map_or((None, Vec::new()), |(tag, fields)| (Some(tag), fields));
         Some(crate::view::Inspection {

@@ -12,7 +12,7 @@ use nana_ui::runtime::{
 };
 use nana_ui::window_chrome::{WindowChromeAction, WindowChromeEvent, WindowChromeState};
 use nana_ui::{
-    AppearanceSettings, BackdropTarget, Icon, MaterialOutcome, RegionId, SettingsTabId,
+    AppearanceSettings, BackdropTarget, Icons, MaterialOutcome, RegionId, SettingsTabId,
     SplitPaneAction, ThemeAppearance, WindowMaterialMode, WorkspaceAction,
 };
 use nana_ui_platform::host::WindowCommand;
@@ -178,15 +178,15 @@ fn context_menu_maps_leaf_suffixes_and_keeps_item_icons() {
     let items = crate::runtime_overlays::gallery_runtime_context_item_icons(state.context_items());
     assert!(
         items.iter().any(|(value, _label, icon)| {
-            value == "project/duplicate" && *icon == Some(Icon::Add)
+            value == "project/duplicate" && *icon == Some(Icons::Add)
         }),
-        "copy leaf must keep Icon::Add: {items:?}"
+        "copy leaf must keep Icons::Add: {items:?}"
     );
     assert!(
         items
             .iter()
-            .any(|(value, _label, icon)| value == "project/rename" && *icon == Some(Icon::File)),
-        "rename leaf must keep Icon::File: {items:?}"
+            .any(|(value, _label, icon)| value == "project/rename" && *icon == Some(Icons::File)),
+        "rename leaf must keep Icons::File: {items:?}"
     );
     assert!(
         items

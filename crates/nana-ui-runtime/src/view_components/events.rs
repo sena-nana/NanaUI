@@ -390,3 +390,12 @@ pub struct UserScroll {
     /// Within two logical pixels of the vertical end in the current layout.
     pub at_end: bool,
 }
+
+/// A press on a list item or a selection key while focus is inside a
+/// selection-active [`crate::List`] asked for the selection to change.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ListSelectionRequested {
+    pub item: StableNodeId,
+    pub gesture: nana_ui_core::SelectionGesture,
+    pub step: Option<nana_ui_core::SelectionStep>,
+}

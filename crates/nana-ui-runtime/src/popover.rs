@@ -1,5 +1,6 @@
 use std::sync::Arc;
 
+use crate::Icons;
 #[cfg(test)]
 use nana_ui_core::UI_METRICS;
 use nana_ui_core::{
@@ -20,16 +21,16 @@ use crate::{
     WidgetText, WidgetVisual, widget_collection_slot,
 };
 
-pub(crate) const POPOVER_WIDTH: f32 = 240.0;
+pub const POPOVER_WIDTH: f32 = 240.0;
 const POPOVER_PADDING: f32 = nana_ui_core::space::LG;
 const POPOVER_GAP: f32 = nana_ui_core::space::SM;
-pub(crate) const ACTION_MENU_WIDTH: f32 = 200.0;
+pub const ACTION_MENU_WIDTH: f32 = 200.0;
 const ACTION_MENU_GAP: f32 = nana_ui_core::space::XS;
-pub(crate) const MENU_MIN_WIDTH: f32 = 120.0;
+pub const MENU_MIN_WIDTH: f32 = 120.0;
 #[cfg(test)]
 const ACTION_MENU_PADDING: f32 = nana_ui_core::space::XS;
 /// Indentation per tree level, shared by `TreeView` and sidebar tree rows.
-pub(crate) const TREE_DEPTH_STEP: f32 = nana_ui_core::space::XL;
+pub const TREE_DEPTH_STEP: f32 = nana_ui_core::space::XL;
 /// The `z-index` an open Popover, ActionMenu or HoverCard stacks at: its
 /// content is viewport-fixed at this level in the root stacking context, and
 /// its surface paints and takes the pointer there too, above the page.
@@ -39,7 +40,7 @@ pub use nana_ui_scene_ir::{MENU_OVERLAY_Z_INDEX, TOP_LAYER_Z_INDEX};
 #[cfg(test)]
 pub(crate) const TRIGGER_HEIGHT: f32 = UI_METRICS.compact_control_height;
 /// Icon triggers draw the standard control glyph size, centered in the chrome.
-pub(crate) const TRIGGER_ICON_SIZE: f32 = UI_BASE_TEXT_SIZE;
+pub const TRIGGER_ICON_SIZE: f32 = UI_BASE_TEXT_SIZE;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PopoverToggled {
@@ -66,7 +67,7 @@ pub struct Popover {
     pub accessible_name: Arc<str>,
     /// Leading glyph before the trigger label (centered when unlabelled).
     pub trigger_icon: Option<Icon>,
-    /// Trailing glyph after [`Self::trigger`] on a labelled trigger (for example `Icon::ChevronDown`).
+    /// Trailing glyph after [`Self::trigger`] on a labelled trigger (for example `Icons::ChevronDown`).
     pub trigger_trailing_icon: Option<Icon>,
     /// A child that draws the trigger. It stays shown while the surface is
     /// closed and is not one of the surface's items; it is display only (the
@@ -291,7 +292,7 @@ impl Popover {
     }
 
     /// Picker trigger: optional leading icon, `label`, and a trailing
-    /// `Icon::ChevronDown` in a compact button painted as `kind`.
+    /// `Icons::ChevronDown` in a compact button painted as `kind`.
     pub fn trigger_picker(
         mut self,
         leading_icon: Option<Icon>,
@@ -300,7 +301,7 @@ impl Popover {
     ) -> Self {
         self.trigger = label.into();
         self.trigger_icon = leading_icon;
-        self.trigger_trailing_icon = Some(Icon::ChevronDown);
+        self.trigger_trailing_icon = Some(Icons::ChevronDown);
         self.trigger_kind = Some(kind);
         self.trigger_labelled = true;
         self.compact_trigger = true;
@@ -595,7 +596,7 @@ impl ActionMenu {
     }
 
     /// Compact picker trigger: optional leading icon, `label`, and trailing
-    /// `Icon::ChevronDown`, painted as [`nana_ui_core::ButtonKind::Menu`]
+    /// `Icons::ChevronDown`, painted as [`nana_ui_core::ButtonKind::Menu`]
     /// by default (use [`Self::trigger_kind`] to override).
     pub fn picker_trigger(
         mut self,
@@ -719,14 +720,14 @@ impl crate::ComponentView for ActionMenu {
 /// How a trigger stands in as a heading's tool: its button kind and whether
 /// it shows its label beside its glyph.
 #[derive(Debug, Clone, Copy, Default)]
-pub(crate) struct TriggerTool {
-    pub(crate) kind: Option<nana_ui_core::ButtonKind>,
-    pub(crate) labelled: bool,
-    pub(crate) trailing_icon: Option<Icon>,
+pub struct TriggerTool {
+    pub kind: Option<nana_ui_core::ButtonKind>,
+    pub labelled: bool,
+    pub trailing_icon: Option<Icon>,
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn project_menu_surface(
+pub fn project_menu_surface(
     id: StableNodeId,
     world: &UiWorld,
     mutations: &mut MutationQueue,
@@ -925,7 +926,7 @@ pub(crate) fn project_menu_surface(
 /// above the page, in viewport coordinates: its items' box and padding.
 /// `None` while closed, and for a menu with no trigger, whose surface is its
 /// own in-flow box.
-pub(crate) fn hanging_surface(world: &UiWorld, id: StableNodeId) -> Option<LayoutBox> {
+pub fn hanging_surface(world: &UiWorld, id: StableNodeId) -> Option<LayoutBox> {
     let MenuSurfaceVisual {
         open: true,
         overlay: Some(overlay),
@@ -940,7 +941,7 @@ pub(crate) fn hanging_surface(world: &UiWorld, id: StableNodeId) -> Option<Layou
     (has_trigger && surface.width > 0.0 && surface.height > 0.0).then_some(surface)
 }
 
-pub(crate) fn overlay_surface_from_items(
+pub fn overlay_surface_from_items(
     world: &UiWorld,
     id: StableNodeId,
     overlay: Option<&TriggeredMenuOverlay>,
@@ -1043,7 +1044,7 @@ fn triggered_menu_style(
 /// (`Button`), so a standalone menu button and an in-place action-menu trigger
 /// read as one control; hover and press colours resolve through the usual
 /// interaction overlay.
-pub(crate) fn trigger_button_style() -> NodeStyle {
+pub fn trigger_button_style() -> NodeStyle {
     let mut style = NodeStyle {
         layout: Arc::new(nana_ui_core::LayoutStyle {
             // Keep the trigger content-sized in a stretching column without
@@ -1076,7 +1077,7 @@ pub(crate) fn trigger_button_style() -> NodeStyle {
 
 /// A trigger drawn by a child shares the text trigger's chrome and lays the
 /// child out inside it, centred on the cross axis.
-pub(crate) fn trigger_content_style() -> NodeStyle {
+pub fn trigger_content_style() -> NodeStyle {
     let mut style = trigger_button_style();
     let layout = Arc::make_mut(&mut style.layout);
     layout.direction = Some(FlexDirection::Row);
@@ -1096,7 +1097,7 @@ fn fitted_content_style(mut style: NodeStyle) -> NodeStyle {
 
 /// Icon triggers share the text trigger's chrome but take a square min box, so
 /// the glyph centers geometrically instead of riding text metrics.
-pub(crate) fn trigger_icon_button_style() -> NodeStyle {
+pub fn trigger_icon_button_style() -> NodeStyle {
     let mut style = trigger_button_style();
     style.set_square(Some(nana_ui_core::SquareSize::Control(
         nana_ui_core::ControlSize::Small,
@@ -1119,7 +1120,7 @@ fn bare_trigger_style(mut style: NodeStyle, open: bool) -> NodeStyle {
     style
 }
 
-pub(crate) fn menu_surface_style(width: f32, padding: f32) -> NodeStyle {
+pub fn menu_surface_style(width: f32, padding: f32) -> NodeStyle {
     menu_surface_style_in(
         width,
         padding,
@@ -1127,7 +1128,7 @@ pub(crate) fn menu_surface_style(width: f32, padding: f32) -> NodeStyle {
     )
 }
 
-pub(crate) fn menu_surface_style_in(
+pub fn menu_surface_style_in(
     width: f32,
     padding: f32,
     compiled: &nana_ui_core::CompiledTheme,
@@ -1166,10 +1167,7 @@ pub(crate) fn menu_surface_style_in(
     .with_radius(Some(menu.surface_radius))
 }
 
-pub(crate) fn apply_menu_surface_recipe(
-    style: &mut NodeStyle,
-    theme: &nana_ui_core::CompiledTheme,
-) {
+pub fn apply_menu_surface_recipe(style: &mut NodeStyle, theme: &nana_ui_core::CompiledTheme) {
     let menu = theme.recipes().menu();
     style.set_background(Some(menu.surface_background));
     style.set_border(Some(menu.surface_border));
@@ -1184,7 +1182,7 @@ pub(crate) fn apply_menu_surface_recipe(
     layout.padding_bottom = Some(LengthSpec::Px(pad));
 }
 
-pub(crate) fn project_anchored_menu(
+pub fn project_anchored_menu(
     id: StableNodeId,
     world: &UiWorld,
     mutations: &mut MutationQueue,
@@ -1247,7 +1245,7 @@ pub struct MenuSurfaceVisual {
     pub trigger: Option<Arc<str>>,
     /// Leading glyph before the trigger label (centered when unlabelled).
     pub trigger_icon: Option<Icon>,
-    /// Trailing glyph after [`Self::trigger`] on a labelled trigger (for example `Icon::ChevronDown`).
+    /// Trailing glyph after [`Self::trigger`] on a labelled trigger (for example `Icons::ChevronDown`).
     pub trigger_trailing_icon: Option<Icon>,
     /// Host-texture trigger (hover-card avatar). Painted by the node's own
     /// custom render slot; the label never becomes a text region.
@@ -2012,7 +2010,7 @@ impl MenuSurfaceVisual {
 /// its `TextContent` lane, the glyph in its `LeadingContent` square
 /// (`UiWorld::solve_content_parts_at`). Neither is placed here.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn menu_surface_geometry(
+pub fn menu_surface_geometry(
     bounds: LayoutBox,
     trigger: Option<&Arc<str>>,
     trigger_icon: Option<Icon>,
@@ -2235,7 +2233,6 @@ pub fn resolve_popover_origin(
 /// tooltip stands beside and above the pointer this way.
 ///
 /// Each axis is [`resolve_anchored_surface`] with the point as its anchor.
-#[cfg(feature = "charts")]
 pub fn resolve_corner_surface(
     point: (f32, f32),
     width: f32,
@@ -2377,16 +2374,16 @@ mod tests {
                 let menu = entity_ref::<ActionMenu>();
                 with_refs(
                     (
-                        widget(IconButton::new(Icon::Add, "Add").compact(true)).entity_ref(button),
+                        widget(IconButton::new(Icons::Add, "Add").compact(true)).entity_ref(button),
                         widget(
                             Popover::new()
-                                .trigger_icon(Icon::Add, "Options")
+                                .trigger_icon(Icons::Add, "Options")
                                 .compact_trigger(true),
                         )
                         .entity_ref(popover),
                         widget(
                             ActionMenu::new()
-                                .trigger_icon(Icon::Add, "More")
+                                .trigger_icon(Icons::Add, "More")
                                 .compact_trigger(true)
                                 .bare_trigger(true),
                         )
@@ -2474,7 +2471,7 @@ mod tests {
                                     .entity_ref(text),
                                 widget(
                                     Popover::new()
-                                        .trigger_icon(Icon::Add, "Icon")
+                                        .trigger_icon(Icons::Add, "Icon")
                                         .bare_trigger(bare),
                                 )
                                 .entity_ref(icon),
@@ -2627,7 +2624,7 @@ mod tests {
         let menu = context
             .create_component(
                 document(),
-                ActionMenu::new().trigger_icon(crate::Icon::Settings, "播放设置"),
+                ActionMenu::new().trigger_icon(crate::Icons::Settings, "播放设置"),
             )
             .unwrap();
         let item = context
@@ -2884,7 +2881,7 @@ mod tests {
             .create_component(
                 document(),
                 Popover::new()
-                    .trigger_icon(Icon::Add, "更多")
+                    .trigger_icon(Icons::Add, "更多")
                     .bare_trigger(true),
             )
             .unwrap();
@@ -2934,7 +2931,7 @@ mod tests {
                 kind: MenuSurfaceKind::Popover,
                 open: false,
                 trigger: None,
-                trigger_icon: Some(Icon::Add),
+                trigger_icon: Some(Icons::Add),
                 trigger_trailing_icon: None,
                 trigger_image: None,
                 gap: 0.0,
@@ -2990,7 +2987,7 @@ mod tests {
         let menu = context
             .create_component(
                 document(),
-                ActionMenu::new().trigger_icon(Icon::Add, "添加"),
+                ActionMenu::new().trigger_icon(Icons::Add, "添加"),
             )
             .unwrap();
         let id = menu.stable_id();
@@ -3000,7 +2997,7 @@ mod tests {
                 trigger: Some(trigger),
                 trigger_icon: Some(icon),
                 ..
-            }) if trigger.as_ref() == "添加" && *icon == Icon::Add
+            }) if trigger.as_ref() == "添加" && *icon == Icons::Add
         ));
         // The label stays the accessible name only; the icon trigger measures
         // no text and its hit target is the square trigger box.
@@ -3040,7 +3037,7 @@ mod tests {
                 kind: MenuSurfaceKind::ActionMenu,
                 open: false,
                 trigger: None,
-                trigger_icon: Some(Icon::Add),
+                trigger_icon: Some(Icons::Add),
                 trigger_trailing_icon: None,
                 trigger_image: None,
                 gap: 0.0,
@@ -3062,7 +3059,7 @@ mod tests {
             .expect("expected menu surface geometry");
         assert!(trigger.is_none(), "icon trigger carries no text region");
         let (icon, icon_bounds) = trigger_icon.expect("trigger glyph box");
-        assert_eq!(icon, Icon::Add);
+        assert_eq!(icon, Icons::Add);
         let chrome = trigger_surface.expect("trigger chrome").bounds;
         assert_eq!(
             icon_bounds.x + icon_bounds.width / 2.0,
@@ -3106,7 +3103,7 @@ mod tests {
                     kind: MenuSurfaceKind::ActionMenu,
                     open: false,
                     trigger: None,
-                    trigger_icon: Some(Icon::Add),
+                    trigger_icon: Some(Icons::Add),
                     trigger_trailing_icon: None,
                     trigger_image: None,
                     gap: 0.0,
@@ -4247,7 +4244,7 @@ mod tests {
         let with_icon = context
             .create_detached_component(
                 document(),
-                ActionMenu::new().picker_trigger(Some(Icon::Search), "Claude Sonnet"),
+                ActionMenu::new().picker_trigger(Some(Icons::Search), "Claude Sonnet"),
             )
             .unwrap();
         let without_icon = context
@@ -4270,7 +4267,7 @@ mod tests {
         let (_, lead_a) = geom_a.trigger_icon.expect("leading icon");
         let label_a = geom_a.trigger.expect("label");
         let (trail_icon_a, trail_a) = geom_a.trigger_trailing_icon.expect("trailing icon");
-        assert_eq!(trail_icon_a, Icon::ChevronDown);
+        assert_eq!(trail_icon_a, Icons::ChevronDown);
         assert!(lead_a.x >= trig_a.x);
         assert!(lead_a.x + lead_a.width < label_a.bounds.x);
         assert!(label_a.bounds.x + label_a.bounds.width < trail_a.x);

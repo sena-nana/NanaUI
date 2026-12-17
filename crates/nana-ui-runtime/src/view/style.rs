@@ -2122,7 +2122,7 @@ impl<C: StyledComponent + ComponentView, K> El<C, K> {
 /// container of a structural view (`each`, `when`, `dynamic`,
 /// `each_virtual`), kept until the view builds its container.
 #[derive(Default)]
-pub(crate) struct ContainerStyle(Vec<ContainerStyleOp>);
+pub struct ContainerStyle(Vec<ContainerStyleOp>);
 
 enum ContainerStyleOp {
     Class(Class, &'static Location<'static>),
@@ -2133,12 +2133,12 @@ enum ContainerStyleOp {
 
 impl ContainerStyle {
     /// Whether no style operations were attached to the control-flow node.
-    pub(crate) fn is_empty(&self) -> bool {
+    pub fn is_empty(&self) -> bool {
         self.0.is_empty()
     }
 
     /// `element` with these styles, in the order they were given.
-    pub(crate) fn apply<C: StyledComponent + ComponentView>(self, element: El<C>) -> El<C> {
+    pub fn apply<C: StyledComponent + ComponentView>(self, element: El<C>) -> El<C> {
         self.0.into_iter().fold(element, |element, op| match op {
             ContainerStyleOp::Class(class, at) => element.class_at(class, at),
             ContainerStyleOp::ClassWhen(class, condition, at) => {
@@ -2153,7 +2153,9 @@ impl ContainerStyle {
 /// `.class`, `.class_when`, `.css` and `.visible` on a structural view: they
 /// style the container its rows or branches are built in, as they style an
 /// element.
-macro_rules! container_styles {
+#[macro_export]
+#[doc(hidden)]
+macro_rules! __nana_container_styles {
     ($([$($generics:tt)*] $view:ty),* $(,)?) => {$(
         impl<$($generics)*> $view {
             /// Give the container the rows or branches are built in `class`
@@ -2213,7 +2215,7 @@ macro_rules! container_styles {
         }
     )*};
 }
-pub(crate) use container_styles;
+pub(crate) use __nana_container_styles as container_styles;
 
 impl ContainerStyle {
     /// Take out the `.visible` conditions, for a view whose container has a
@@ -2230,11 +2232,13 @@ impl ContainerStyle {
         visible
     }
 
-    pub(crate) fn push_class(&mut self, class: Class, at: &'static Location<'static>) {
+    #[doc(hidden)]
+    pub fn push_class(&mut self, class: Class, at: &'static Location<'static>) {
         self.0.push(ContainerStyleOp::Class(class, at));
     }
 
-    pub(crate) fn push_class_when(
+    #[doc(hidden)]
+    pub fn push_class_when(
         &mut self,
         class: Class,
         condition: PropSource<bool>,
@@ -2244,15 +2248,13 @@ impl ContainerStyle {
             .push(ContainerStyleOp::ClassWhen(class, condition, at));
     }
 
-    pub(crate) fn push_css(&mut self, style: InlineStyle, at: &'static Location<'static>) {
+    #[doc(hidden)]
+    pub fn push_css(&mut self, style: InlineStyle, at: &'static Location<'static>) {
         self.0.push(ContainerStyleOp::Css(style, at));
     }
 
-    pub(crate) fn push_visible(
-        &mut self,
-        visible: PropSource<bool>,
-        at: &'static Location<'static>,
-    ) {
+    #[doc(hidden)]
+    pub fn push_visible(&mut self, visible: PropSource<bool>, at: &'static Location<'static>) {
         self.0.push(ContainerStyleOp::Visible(visible, at));
     }
 }

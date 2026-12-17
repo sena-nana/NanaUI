@@ -228,7 +228,7 @@ impl HostedGpuSurface {
     }
 
     pub(crate) fn present_mode(&self) -> crate::SurfacePresentMode {
-        crate::SurfacePresentMode::from_wgpu(self.configuration.present_mode)
+        crate::window_service::surface_present_mode_from_wgpu(self.configuration.present_mode)
     }
 
     pub(crate) fn surface_info(
@@ -244,8 +244,10 @@ impl HostedGpuSurface {
             extent: [config.width, config.height],
             format: __framework::format_from_wgpu(config.format),
             color_space: self.profile.scene_profile().color_space,
-            present_mode: crate::SurfacePresentMode::from_wgpu(config.present_mode),
-            alpha_mode: crate::SurfaceAlphaMode::from_wgpu(config.alpha_mode),
+            present_mode: crate::window_service::surface_present_mode_from_wgpu(
+                config.present_mode,
+            ),
+            alpha_mode: crate::presentation::surface_alpha_mode_from_wgpu(config.alpha_mode),
             desired_maximum_frame_latency: config.desired_maximum_frame_latency,
             device_generation: generation,
             display,
@@ -358,7 +360,7 @@ impl HostedGpuSurface {
 
     /// Alpha composition mode selected from the native surface capabilities.
     pub const fn alpha_mode(&self) -> crate::SurfaceAlphaMode {
-        crate::SurfaceAlphaMode::from_wgpu(self.configuration.alpha_mode)
+        crate::presentation::surface_alpha_mode_from_wgpu(self.configuration.alpha_mode)
     }
 
     pub(crate) const fn wgpu_alpha_mode(&self) -> wgpu::CompositeAlphaMode {

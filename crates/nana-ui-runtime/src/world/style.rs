@@ -1218,6 +1218,41 @@ impl UiWorld {
         );
     }
 
+    /// Synchronizes hit-test state after a node's active [`NodePainter`]
+    /// changed via restyle or `SetPainter`.
+    ///
+    /// Outline-hit painters (`hit_painted_outline() == true`) require
+    /// rebuilding cached paint recordings inside the hit index, so they dirty
+    /// `DirtyMask::INPUT`. Visual-only painters leave hit geometry untouched and
+    /// refresh `HitEntry::painter` in place without bumping `region_epoch` or
+    /// triggering native window input region rebuilds.
+    pub(super) fn sync_painter_change(&mut self, id: StableNodeId, previous_outline: bool) {
+        let next = self.node_painter(id).cloned();
+        if next.is_none() {
+            self.invalidation.paint_recordings.get_mut().remove(&id);
+        }
+        let next_outline = next
+            .as_ref()
+            .is_some_and(|painter| painter.painter().hit_painted_outline());
+        if previous_outline || next_outline {
+            // The hit index entry holds the outline recording (Issue #217).
+            self.mark(id, DirtyMask::INPUT);
+        } else {
+            let document = self.record(id).document;
+            let replacement = next.map(|painter| {
+                Arc::new(super::PainterHit {
+                    painter,
+                    recording: None,
+                })
+            });
+            if let Some(index) = self.hit_index.hit_test_index.get_mut(&document)
+                && let Some(hit) = index.entries.get_mut(&id)
+            {
+                hit.entry.painter = replacement;
+            }
+        }
+    }
+
     pub(super) fn mark_interaction_style(&mut self, id: StableNodeId) {
         self.mark(id, DirtyMask::STATE);
         let record = self.record(id);
@@ -1788,19 +1823,8 @@ impl UiWorld {
         if let Some(visual) = self.nodes.widget_visual(id) {
             mask = mask.union(visual.theme_dependency_mask());
         }
-        #[cfg(feature = "charts")]
-        if self
-            .nodes
-            .custom_render(id)
-            .is_some_and(|c| c.is_inline_payload::<nana_ui_charts::ChartGpuPayload>())
-        {
-            mask = mask.union(
-                ThemeDependencyMask::CHART
-                    .union(ThemeDependencyMask::PALETTE)
-                    .union(ThemeDependencyMask::ACCENT)
-                    .union(ThemeDependencyMask::TYPOGRAPHY_LAYOUT)
-                    .union(ThemeDependencyMask::TYPOGRAPHY_SHAPE),
-            );
+        if let Some(custom) = self.nodes.custom_render(id) {
+            mask = mask.union(custom.theme_dependency());
         }
         if record.style.painter.is_some()
             || (!self.invalidation.painter_overrides.is_empty()
@@ -1832,16 +1856,10 @@ impl UiWorld {
         if self.node_painter(id).is_some() {
             return true;
         }
-        #[cfg(feature = "charts")]
-        if theme_change.intersects(
-            nana_ui_core::ThemeDependencyMask::CHART
-                .union(nana_ui_core::ThemeDependencyMask::PALETTE)
-                .union(nana_ui_core::ThemeDependencyMask::ACCENT)
-                .union(nana_ui_core::ThemeDependencyMask::TYPOGRAPHY_ANY),
-        ) && self
+        if self
             .nodes
             .custom_render(id)
-            .is_some_and(|c| c.is_inline_payload::<nana_ui_charts::ChartGpuPayload>())
+            .is_some_and(|c| theme_change.intersects(c.theme_dependency()))
         {
             return true;
         }

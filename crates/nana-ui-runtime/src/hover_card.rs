@@ -9,6 +9,8 @@
 
 use std::sync::Arc;
 
+#[cfg(test)]
+use crate::Icons;
 use nana_ui_core::{
     ContentFit, Icon, LengthSpec, OverflowSpec, PopoverAlignment, PopoverPlacement,
     SemanticColorRole,
@@ -452,59 +454,6 @@ mod tests {
         target
     }
 
-    fn desktop_shell_account_hover_card() -> (
-        AppContext,
-        crate::Entity<HoverCard>,
-        crate::Entity<crate::Button>,
-        crate::Entity<crate::Stack>,
-    ) {
-        let mut context = AppContext::new();
-        let card = context
-            .create_detached_component(
-                document(),
-                HoverCard::new()
-                    .trigger_icon(Icon::Add, "账号")
-                    .trigger_size(28.0)
-                    .placement(PopoverPlacement::Bottom)
-                    .alignment(PopoverAlignment::End)
-                    .open_delay(0)
-                    .close_delay(120),
-            )
-            .unwrap();
-        let button = context
-            .create_detached_component(document(), crate::Button::new("退出登录"))
-            .unwrap();
-        context.append_child(card, button).unwrap();
-        let trailing = context
-            .create_detached_component(
-                document(),
-                crate::Stack::row(4.0).with_layout(|layout| {
-                    layout.height = Some(LengthSpec::Fill);
-                    layout.align_items = nana_ui_core::AlignSpec::Center;
-                }),
-            )
-            .unwrap();
-        context.append_child(trailing, card).unwrap();
-        let body = context
-            .create_detached_component(document(), crate::Stack::fill_column(0.0).hittable())
-            .unwrap();
-        let shell = context
-            .create_component(
-                document(),
-                crate::DesktopShell::new()
-                    .title("LiliaBilibili")
-                    .title_trailing(trailing.stable_id())
-                    .title_window_controls(false)
-                    .primary(body.stable_id()),
-            )
-            .unwrap();
-        context.assemble_desktop_shell(shell).unwrap();
-        context
-            .layout_document(document(), LayoutViewport::new(800.0, 600.0))
-            .unwrap();
-        (context, card, button, body)
-    }
-
     fn shell_with_titlebar_hover_card() -> (
         AppContext,
         crate::Entity<HoverCard>,
@@ -529,7 +478,7 @@ mod tests {
             .create_component(
                 document(),
                 HoverCard::new()
-                    .trigger_icon(Icon::Add, "账号")
+                    .trigger_icon(Icons::Add, "账号")
                     .trigger_size(28.0)
                     .placement(PopoverPlacement::Bottom)
                     .alignment(PopoverAlignment::End)
@@ -692,10 +641,9 @@ mod tests {
         }
     }
 
-    /// DesktopShell trailing HoverCard: the gap is outside the subtree.
     #[test]
     fn pointer_path_from_titlebar_trigger_across_the_gap_keeps_the_card_open() {
-        let (mut context, card, button, body) = desktop_shell_account_hover_card();
+        let (mut context, card, button, body) = shell_with_titlebar_hover_card();
         assert_gap_path_keeps_open(&mut context, card, button, PopoverPlacement::Bottom);
         let button_id = button.stable_id();
         let content = context.world().canonical_layout_box(button_id).unwrap();
@@ -733,7 +681,7 @@ mod tests {
             .create_component(
                 document(),
                 HoverCard::new()
-                    .trigger_icon(Icon::Add, "账号")
+                    .trigger_icon(Icons::Add, "账号")
                     .trigger_size(28.0)
                     .placement(PopoverPlacement::Top)
                     .open_delay(0)
@@ -771,7 +719,7 @@ mod tests {
             .create_component(
                 document(),
                 HoverCard::new()
-                    .trigger_icon(Icon::Add, "账号")
+                    .trigger_icon(Icons::Add, "账号")
                     .trigger_size(28.0)
                     .placement(PopoverPlacement::Bottom)
                     .open_delay(0)
@@ -898,7 +846,7 @@ mod tests {
             .create_component(
                 document(),
                 HoverCard::new()
-                    .trigger_icon(Icon::Add, "账号")
+                    .trigger_icon(Icons::Add, "账号")
                     .trigger_size(28.0)
                     .placement(PopoverPlacement::Bottom)
                     .alignment(PopoverAlignment::Start)
@@ -971,7 +919,7 @@ mod tests {
             .create_component(
                 document(),
                 HoverCard::new()
-                    .trigger_icon(Icon::Add, "账号")
+                    .trigger_icon(Icons::Add, "账号")
                     .trigger_size(28.0)
                     .placement(PopoverPlacement::Bottom)
                     .alignment(PopoverAlignment::Start)
@@ -1175,7 +1123,7 @@ mod tests {
             .create_component(
                 document(),
                 HoverCard::new()
-                    .trigger_icon(Icon::Add, "账号")
+                    .trigger_icon(Icons::Add, "账号")
                     .trigger_size(28.0),
             )
             .unwrap();

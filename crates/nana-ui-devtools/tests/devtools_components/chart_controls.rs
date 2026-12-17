@@ -132,11 +132,7 @@ fn charts_render_and_hover_in_both_themes() {
             .world()
             .layout_box(trend.stable_id())
             .unwrap();
-        let plot = session
-            .document()
-            .context()
-            .world()
-            .chart_layout(trend.stable_id())
+        let plot = Chart::layout(session.document().context().world(), trend.stable_id())
             .expect("chart geometry")
             .plot
             .unwrap();
@@ -236,10 +232,7 @@ fn a_translucent_ring_has_no_join_cracks_or_overdraw() {
         let (size, pixels) = session.screenshot_rgba().unwrap();
         let cx = session.document().context();
         let bounds = cx.world().layout_box(chart.stable_id()).unwrap();
-        let layout = cx
-            .world()
-            .chart_layout(chart.stable_id())
-            .expect("chart geometry");
+        let layout = Chart::layout(cx.world(), chart.stable_id()).expect("chart geometry");
         let slice_at = |x: f32, y: f32| {
             layout.hit.items.iter().position(|item| match item.region {
                 ItemRegion::Sector {

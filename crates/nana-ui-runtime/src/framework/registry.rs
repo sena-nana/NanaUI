@@ -153,7 +153,7 @@ impl AppContext {
     }
 
     /// Install the view of a node a composite created itself.
-    pub(super) fn install_view<C: ComponentView>(&mut self, id: StableNodeId, view: C) {
+    pub(crate) fn install_view<C: ComponentView>(&mut self, id: StableNodeId, view: C) {
         self.register_view_type::<C>();
         if let Some(elision) = C::BEHAVIOR.inline_elision {
             let flags = (elision.flags)(&view);
@@ -205,7 +205,7 @@ impl AppContext {
             .or_insert(view.update);
     }
 
-    pub(super) fn allocate_id(&mut self) -> StableNodeId {
+    pub(crate) fn allocate_id(&mut self) -> StableNodeId {
         loop {
             let id = StableNodeId::new(self.store.next_id).expect("allocator never emits zero");
             self.store.next_id = self

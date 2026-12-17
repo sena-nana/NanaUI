@@ -135,7 +135,7 @@ pub fn toast_timeout_animation(
 
 /// A one-shot timer on `id`'s `kind` timeline that samples once, at its end:
 /// a zero `timeout` wakes the next frame.
-pub(crate) fn component_timer(
+pub fn component_timer(
     kind: u64,
     id: StableNodeId,
     start: Duration,
@@ -173,20 +173,6 @@ pub fn loading_animation(id: StableNodeId, start: Duration) -> Option<AnimationS
             paused_at: None,
         }),
     )
-}
-
-/// Layout-class workspace collapse/expand scheduler. Extent values stay on
-/// [`nana_ui_core::WorkspaceModel`]; this track is the deadline authority.
-pub fn workspace_animation(id: StableNodeId, start: Duration) -> Option<AnimationSpec> {
-    let animation = component_animation_id(component_animation_kinds::WORKSPACE, id)?;
-    Some(AnimationSpec::new(
-        animation,
-        id,
-        start,
-        nana_ui_core::WORKSPACE_REGION_TRANSITION_DURATION,
-        Duration::from_millis(16),
-        Easing::EaseInOutCubic,
-    ))
 }
 
 /// Compositor invert hold: visual First, layout already Last.
@@ -850,18 +836,6 @@ mod tests {
                     AnimationFillMode::None,
                 ))
                 .is_valid()
-        );
-    }
-
-    #[test]
-    fn runtime_sidebar_and_workspace_motion_share_ir_duration() {
-        assert_eq!(
-            crate::SidebarSectionState::animation_duration(),
-            nana_ui_core::motion::SIDEBAR_COLLAPSE
-        );
-        assert_eq!(
-            nana_ui_core::WORKSPACE_REGION_TRANSITION_DURATION,
-            nana_ui_core::motion::SIDEBAR_COLLAPSE
         );
     }
 

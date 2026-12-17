@@ -5,7 +5,7 @@
 
 use nana_ui_platform::host::WindowCommand;
 use nana_ui_platform::{WindowDescriptor, WindowId, WindowRole};
-use nana_ui_runtime::{DockFloatingSurface, DockWorkspaceEvent, dock_surface_window_key};
+use nana_ui_shell::{DockFloatingSurface, DockWorkspaceEvent, dock_surface_window_key};
 
 use crate::runtime_host::{RuntimeProgramUpdate, RuntimeRedraw};
 
@@ -98,7 +98,7 @@ fn floating_window_settings(title: &str, surface: &DockFloatingSurface) -> Windo
 mod tests {
     use std::sync::Arc;
 
-    use nana_ui_runtime::DockNode;
+    use nana_ui_shell::DockNode;
 
     use super::*;
 

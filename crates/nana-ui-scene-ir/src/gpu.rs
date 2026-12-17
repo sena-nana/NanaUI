@@ -5,7 +5,7 @@ use std::fmt;
 use std::sync::Arc;
 use std::time::Duration;
 
-use nana_ui_core::{ContentFit, ImageSampling, LogicalRect};
+use nana_ui_core::{ContentFit, ImageSampling, LogicalRect, ThemeDependencyMask};
 
 /// Scene renderer key for `GpuView` custom passes.
 pub const GPU_VIEW_RENDERER: &str = "gpu-view";
@@ -302,6 +302,7 @@ pub struct InlineGpuNode {
     pub payload: Arc<dyn InlineGpuPayload>,
     pub ink_bounds: Option<LogicalRect>,
     pub transition_until: Option<Duration>,
+    pub theme_dependency: ThemeDependencyMask,
 }
 
 impl InlineGpuNode {
@@ -313,6 +314,7 @@ impl InlineGpuNode {
             payload: Arc::new(payload),
             ink_bounds: None,
             transition_until: None,
+            theme_dependency: ThemeDependencyMask::NONE,
         }
     }
 
@@ -323,6 +325,11 @@ impl InlineGpuNode {
 
     pub const fn with_transition_until(mut self, transition_until: Option<Duration>) -> Self {
         self.transition_until = transition_until;
+        self
+    }
+
+    pub const fn with_theme_dependency(mut self, theme_dependency: ThemeDependencyMask) -> Self {
+        self.theme_dependency = theme_dependency;
         self
     }
 
@@ -341,6 +348,7 @@ impl fmt::Debug for InlineGpuNode {
             .field("payload", &self.payload)
             .field("ink_bounds", &self.ink_bounds)
             .field("transition_until", &self.transition_until)
+            .field("theme_dependency", &self.theme_dependency)
             .finish()
     }
 }
@@ -349,6 +357,7 @@ impl PartialEq for InlineGpuNode {
     fn eq(&self, other: &Self) -> bool {
         self.ink_bounds == other.ink_bounds
             && self.transition_until == other.transition_until
+            && self.theme_dependency == other.theme_dependency
             && (Arc::ptr_eq(&self.payload, &other.payload)
                 || self.payload.dyn_eq(other.payload.as_any()))
     }
@@ -440,6 +449,13 @@ impl SceneGpuNode {
         match self {
             Self::InlineGpu(node) => node.transition_until,
             Self::HostTexture(_) | Self::CustomPass(_) => None,
+        }
+    }
+
+    pub fn theme_dependency(&self) -> ThemeDependencyMask {
+        match self {
+            Self::InlineGpu(node) => node.theme_dependency,
+            Self::HostTexture(_) | Self::CustomPass(_) => ThemeDependencyMask::NONE,
         }
     }
 

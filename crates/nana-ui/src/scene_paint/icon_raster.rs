@@ -11,6 +11,7 @@
 //! from: every shape is an unfilled outline two grid units wide with round
 //! caps and joins, bar a rectangle or a path that asks to be filled.
 
+use crate::Icons;
 use nana_text::raster::{PathPaint, PathStep, path_coverage};
 use nana_ui_core::{Icon, IconPathCommand, IconShape};
 
@@ -381,55 +382,55 @@ mod tests {
 
     /// The built-in catalog.
     const CATALOG: &[Icon] = &[
-        Icon::About,
-        Icon::Add,
-        Icon::Appearance,
-        Icon::ArrowLeft,
-        Icon::ArrowRight,
-        Icon::ArrowUp,
-        Icon::Bot,
-        Icon::ChevronDown,
-        Icon::ChevronRight,
-        Icon::ChevronUp,
-        Icon::Chart,
-        Icon::Close,
-        Icon::Eye,
-        Icon::File,
-        Icon::Folder,
-        Icon::GitBranch,
-        Icon::Maximize,
-        Icon::MessageSquarePlus,
-        Icon::Minimize,
-        Icon::Moon,
-        Icon::More,
-        Icon::Nodes,
-        Icon::Paperclip,
-        Icon::Restore,
-        Icon::Search,
-        Icon::ColorPicker,
-        Icon::Settings,
-        Icon::ShieldCheck,
-        Icon::Sidebar,
-        Icon::Sparkles,
-        Icon::Workspace,
-        Icon::Activity,
-        Icon::Atom,
-        Icon::Blend,
-        Icon::Bug,
-        Icon::Clapperboard,
-        Icon::Cpu,
-        Icon::Gamepad2,
-        Icon::MonitorPlay,
-        Icon::Package,
-        Icon::Palette,
-        Icon::Puzzle,
-        Icon::Sun,
-        Icon::Webcam,
-        Icon::Wind,
-        Icon::Reset,
-        Icon::HelpCircle,
-        Icon::AlertTriangle,
-        Icon::CircleX,
+        Icons::About,
+        Icons::Add,
+        Icons::Appearance,
+        Icons::ArrowLeft,
+        Icons::ArrowRight,
+        Icons::ArrowUp,
+        Icons::Bot,
+        Icons::ChevronDown,
+        Icons::ChevronRight,
+        Icons::ChevronUp,
+        Icons::Chart,
+        Icons::Close,
+        Icons::Eye,
+        Icons::File,
+        Icons::Folder,
+        Icons::GitBranch,
+        Icons::Maximize,
+        Icons::MessageSquarePlus,
+        Icons::Minimize,
+        Icons::Moon,
+        Icons::More,
+        Icons::Nodes,
+        Icons::Paperclip,
+        Icons::Restore,
+        Icons::Search,
+        Icons::ColorPicker,
+        Icons::Settings,
+        Icons::ShieldCheck,
+        Icons::Sidebar,
+        Icons::Sparkles,
+        Icons::Workspace,
+        Icons::Activity,
+        Icons::Atom,
+        Icons::Blend,
+        Icons::Bug,
+        Icons::Clapperboard,
+        Icons::Cpu,
+        Icons::Gamepad2,
+        Icons::MonitorPlay,
+        Icons::Package,
+        Icons::Palette,
+        Icons::Puzzle,
+        Icons::Sun,
+        Icons::Webcam,
+        Icons::Wind,
+        Icons::Reset,
+        Icons::HelpCircle,
+        Icons::AlertTriangle,
+        Icons::CircleX,
     ];
 
     /// The SVG rasterizer the atlas used before, as the reference.
@@ -579,8 +580,8 @@ mod tests {
     /// past each tip there as it does past any other corner.
     #[test]
     fn a_cusp_is_capped_like_any_other_corner() {
-        let ours = white_mask(Icon::Sparkles, 48).expect("sparkles has shapes");
-        assert_eq!(ink(&ours, 48), ink(&through_svg(Icon::Sparkles, 48), 48));
+        let ours = white_mask(Icons::Sparkles, 48).expect("sparkles has shapes");
+        assert_eq!(ink(&ours, 48), ink(&through_svg(Icons::Sparkles, 48), 48));
     }
 
     #[test]

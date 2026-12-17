@@ -3,15 +3,16 @@
 //! none, and Escape reaches what is under it.
 
 use super::*;
+use crate::Icons;
 use crate::view::{StyledComponent, button, entity_ref, row, widget, with_refs};
 use crate::{
     Entity, IconButton, LayoutBox, LayoutViewport, LengthSpec, MeasureTextShaper, Popover, Stack,
 };
-use nana_ui_core::{Icon, TooltipConfig, TooltipPlacement};
+use nana_ui_core::{TooltipConfig, TooltipPlacement};
 
 /// An icon button whose tip shows `delay_ms` after the pointer arrives.
 fn tipped(label: &str, placement: TooltipPlacement, delay_ms: u64) -> IconButton {
-    IconButton::new(Icon::About, label).tooltip(
+    IconButton::new(Icons::About, label).tooltip(
         format!("{label}: a tip wide enough to need room"),
         TooltipConfig {
             placement,

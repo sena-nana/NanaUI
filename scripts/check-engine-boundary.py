@@ -334,6 +334,14 @@ GPU_CONTRACT_EXEMPT_FILES = {"wgpu_interop.rs", "__framework.rs", "test_gpu.rs",
 # examples and tests are consumers like any other. nana-gpu owns it.
 GPU_FRAMEWORK_PACKAGES = {"nana-frame-exchange", "nana-ui", "nana-ui-devtools"}
 GPU_FRAMEWORK_OWNER = "nana-gpu"
+# Sibling crates extracted from `nana-ui-runtime` may use `nana_ui_runtime::__framework`.
+RUNTIME_FRAMEWORK_PACKAGES = {
+    "nana-ui-code-editor",
+    "nana-ui-headless",
+    "nana-ui-shell",
+    "nana-ui-widgets",
+}
+RUNTIME_FRAMEWORK_OWNER = "nana-ui-runtime"
 
 
 _ITEM_KEYWORD = re.compile(
@@ -497,6 +505,21 @@ def check_gpu_contract_sources(crate_root: Path) -> list[str]:
     return failures
 
 
+def _uses_gpu_framework(text: str, package_name: str, parts: tuple[str, ...]) -> bool:
+    if (
+        re.search(r"\bnana_gpu\b[^;]*\b__framework\b", text)
+        or re.search(r"\buse\s+nana_gpu\s*(?:as\b|::\*)", text)
+        or re.search(r"\bextern\s+crate\s+nana_gpu\s+as\b", text)
+    ):
+        return True
+    sanitized = text
+    if package_name in RUNTIME_FRAMEWORK_PACKAGES and parts[0] == "src":
+        sanitized = re.sub(r"\bnana_ui_runtime\s*::\s*__framework\b", "", sanitized)
+    elif package_name == RUNTIME_FRAMEWORK_OWNER and parts == ("src", "lib.rs"):
+        sanitized = re.sub(r"\bpub\s+mod\s+__framework\s*;", "", sanitized)
+    return re.search(r"\b__framework\b", sanitized) is not None
+
+
 def check_gpu_framework_users(package: dict) -> list[str]:
     """Only the framework crates' own sources reach WGPU through
     `nana_gpu::__framework`."""
@@ -510,7 +533,7 @@ def check_gpu_framework_users(package: dict) -> list[str]:
         if "target" in parts or (framework and parts[0] == "src"):
             continue
         text = strip_rust_comments(source.read_text(encoding="utf-8"))
-        if re.search(r"\b__framework\b", text):
+        if _uses_gpu_framework(text, package["name"], parts):
             where = source.relative_to(ROOT) if source.is_relative_to(ROOT) else source
             failures.append(
                 f"{where} uses nana_gpu::__framework; outside the framework use wgpu-interop"

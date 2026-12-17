@@ -15,8 +15,8 @@
 
 use super::{El, EntityRef, IntoView};
 use crate::{
-    ActionMenu, ConfirmDialog, Dialog, Drawer, FormField, MediaTransportBar, ModalInitialFocus,
-    ModalSurface, Popover, SearchDropdown,
+    ActionMenu, ConfirmDialog, Dialog, Drawer, FormField, ModalInitialFocus, ModalSurface, Popover,
+    SearchDropdown,
 };
 
 macro_rules! modal_focus {
@@ -179,28 +179,6 @@ impl<K> El<FormField, K> {
     /// The field's control, under its label and over its message.
     pub fn control(self, view: impl IntoView) -> Self {
         self.child_slot(view, FormField::control_child)
-    }
-}
-
-impl<K> El<MediaTransportBar, K> {
-    /// Controls after play: next, skip.
-    pub fn leading(self, view: impl IntoView) -> Self {
-        self.slot(view, MediaTransportBar::leading_content)
-    }
-
-    /// Controls before volume: speed, quality, subtitles.
-    pub fn trailing(self, view: impl IntoView) -> Self {
-        self.slot(view, MediaTransportBar::trailing_content)
-    }
-
-    /// The second row under the seek bar; it collapses while empty.
-    pub fn secondary(self, view: impl IntoView) -> Self {
-        self.slot(view, MediaTransportBar::secondary_content)
-    }
-
-    /// The items of the settings menu: theatre, a window of its own, stop.
-    pub fn settings(self, view: impl IntoView) -> Self {
-        self.slot(view, MediaTransportBar::settings_content)
     }
 }
 

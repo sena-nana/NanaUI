@@ -1,5 +1,8 @@
 //! Snapshot workspace; no product state is stored here.
 use super::*;
+use nana_ui::runtime::view::{
+    AppShellElExt, DesktopShellElExt, PaneChromeElExt, SidebarFrameElExt, WorkspaceElExt,
+};
 
 pub(super) fn mount_runtime_sidebar_section(
     document: &mut RuntimeDocument,
@@ -260,9 +263,9 @@ pub(super) fn snapshot_settings_model() -> &'static SettingsModel {
         SettingsModel::new(
             "appearance",
             [
-                SettingsTab::new("appearance", "外观").icon(Icon::Appearance),
+                SettingsTab::new("appearance", "外观").icon(Icons::Appearance),
                 SettingsTab::new("about", "关于")
-                    .icon(Icon::About)
+                    .icon(Icons::About)
                     .full_page(true),
             ],
         )
@@ -419,7 +422,7 @@ pub(super) fn mount_runtime_sidebar_frame(
                 RuntimeSidebarFrame::body,
             )
             .footer(widget(RuntimeSidebarFooter::new()).children(widget(
-                RuntimeSidebarFooterButton::new("设置", Icon::Settings).selected(true),
+                RuntimeSidebarFooterButton::new("设置", Icons::Settings).selected(true),
             )))
     })?)
 }

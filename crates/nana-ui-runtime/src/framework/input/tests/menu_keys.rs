@@ -6,8 +6,8 @@ use std::sync::{Arc, Mutex};
 use super::*;
 use crate::view::{column, entity_ref, list_item, row, signal, when, widget, with_refs};
 use crate::{
-    Entity, LayoutViewport, ListItem, ListItemRole, NumberInput, RovingEdge, RovingFocusEdge,
-    RovingFocusGroup, SecondaryPress, Stack, View,
+    Entity, LayoutViewport, ListItem, ListItemRole, RovingEdge, RovingFocusEdge, RovingFocusGroup,
+    SecondaryPress, Stack, TextInput, View,
 };
 
 struct Fixture {
@@ -198,8 +198,8 @@ fn a_key_the_focused_control_takes_raises_no_menu() {
     let mut f = Fixture::new();
     let field =
         f.cx.mount_view(f.root, || {
-            let field = entity_ref::<NumberInput>();
-            let view = widget(NumberInput::new(1.0)).entity_ref(field);
+            let field = entity_ref::<TextInput>();
+            let view = widget(TextInput::new("1.0")).entity_ref(field);
             with_refs(view, field)
         })
         .unwrap()
@@ -416,32 +416,6 @@ fn nested_groups_keep_their_own_items() {
     assert_eq!(f.focused(), Some(b2.stable_id()));
     assert_eq!(inner_edges.lock().unwrap().len(), 1);
     assert!(outer_edges.lock().unwrap().is_empty());
-}
-
-#[test]
-fn a_field_in_a_group_keeps_its_own_arrows() {
-    let mut f = Fixture::new();
-    let (_, (field, after)) =
-        f.cx.mount_view(f.root, || {
-            let field = entity_ref::<NumberInput>();
-            let after = entity_ref::<ListItem>();
-            let view = column()
-                .roving_focus(RovingFocusGroup::vertical())
-                .children((
-                    widget(NumberInput::new(1.0)).entity_ref(field),
-                    list_item("下一项").entity_ref(after),
-                ));
-            with_refs(view, (field, after))
-        })
-        .unwrap();
-    f.layout();
-    f.focus(field.stable_id());
-    assert!(f.key("ArrowDown"));
-    assert_eq!(f.focused(), Some(field.stable_id()), "the field stepped");
-    // From the next item the group walks back into the field.
-    f.focus(after.stable_id());
-    assert!(f.key("ArrowUp"));
-    assert_eq!(f.focused(), Some(field.stable_id()));
 }
 
 #[test]

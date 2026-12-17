@@ -965,112 +965,6 @@ impl AppContext {
         Ok(owned_current)
     }
 
-    /// Build the boxes a [`crate::PaneTree`] needs, and put the host's content
-    /// inside them.
-    ///
-    /// The tree owns these nodes, which is the whole point: a number written
-    /// onto a node the host also owns is overwritten by that node's own
-    /// projection in the same pass, and that is why the split ratio never did
-    /// anything. Keyed by the tree's own split / pane ids so a reshape reuses
-    /// the boxes it still wants and despawns the rest.
-    fn sync_pane_tree(&mut self, id: StableNodeId) -> Result<(), FrameworkError> {
-        let root = self.read(Entity::<crate::PaneTree>::from_stable_id(id), |tree| {
-            tree.root.clone()
-        })?;
-        let document = self
-            .world
-            .node(id)
-            .ok_or(FrameworkError::MissingView(id))?
-            .document;
-        let plan = root.slot_plan();
-
-        let mut owned = self
-            .component_lifecycle
-            .table_mut::<super::NodeSideMap<super::PaneTreeSlots>>()
-            .remove(&id)
-            .map(|slots| slots.0)
-            .unwrap_or_default();
-        let mut slots: HashMap<Arc<str>, StableNodeId> = HashMap::new();
-        let mut mutations = MutationQueue::new();
-        let mut created: Vec<(StableNodeId, crate::PaneSlot)> = Vec::new();
-
-        for entry in &plan {
-            let slot = match owned.remove(&entry.key) {
-                Some(existing) if self.world.node(existing).is_some() => existing,
-                _ => {
-                    let slot = self.allocate_id();
-                    let view = crate::PaneSlot::new(entry.style.clone());
-                    mutations.create(slot, document, view.node_kind());
-                    created.push((slot, view));
-                    slot
-                }
-            };
-            slots.insert(Arc::clone(&entry.key), slot);
-        }
-        // Whatever the new shape no longer names. Content the host owns is
-        // re-parented below before this runs, so despawning a box never takes
-        // a host node with it.
-        let stale = owned.into_values().collect::<Vec<_>>();
-
-        // Only what differs. This runs on every reprojection of every pane
-        // tree, and an unconditional `insert` per box would dirty an idle
-        // frame — `idle_project_does_not_dirty` is what says so.
-        for entry in &plan {
-            let slot = slots[&entry.key];
-            let parent = match &entry.parent {
-                Some(parent) => slots[parent],
-                None => id,
-            };
-            if self.world.parent_id(slot) != Some(parent) {
-                mutations.insert(parent, slot, None);
-            }
-            // In the same commit as the box itself, so a tree is laid out
-            // correctly on the frame it appears rather than one frame later.
-            // The view below carries the same value, so its own projection
-            // agrees and changes nothing.
-            if self.world.node_style(slot) != Some(&entry.style) {
-                mutations.set_style(slot, entry.style.clone());
-            }
-            if let Some(content) = entry.content.filter(|c| self.world.node(*c).is_some())
-                && self.world.parent_id(content) != Some(slot)
-            {
-                mutations.insert(slot, content, None);
-            }
-        }
-        for slot in stale {
-            mutations.despawn_subtree(slot);
-        }
-        if mutations.is_empty() {
-            self.component_lifecycle
-                .table_mut::<super::NodeSideMap<super::PaneTreeSlots>>()
-                .insert(id, super::PaneTreeSlots(slots));
-            return Ok(());
-        }
-        self.world.commit(mutations)?;
-        for (slot, view) in created {
-            self.install_view(slot, view);
-        }
-        for entry in &plan {
-            let slot = slots[&entry.key];
-            let style = entry.style.clone();
-            if self.read(Entity::<crate::PaneSlot>::from_stable_id(slot), |pane| {
-                pane.style == style
-            })? {
-                continue;
-            }
-            self.update_component(
-                Entity::<crate::PaneSlot>::from_stable_id(slot),
-                |pane, _| {
-                    pane.style = style;
-                },
-            )?;
-        }
-        self.component_lifecycle
-            .table_mut::<super::NodeSideMap<super::PaneTreeSlots>>()
-            .insert(id, super::PaneTreeSlots(slots));
-        Ok(())
-    }
-
     pub(super) fn sync_component_lifecycle(
         &mut self,
         id: StableNodeId,
@@ -1171,21 +1065,8 @@ impl AppContext {
             (None, None) => {}
         }
 
-        let has_timeout = self
-            .store
-            .views
-            .get(&id)
-            .and_then(|view| view.downcast_ref::<crate::Toast>())
-            .is_some_and(|toast| toast.timeout.is_some());
-        if has_timeout {
-            self.start_toast_timer(id)?;
-        } else if self
-            .component_lifecycle
-            .table_mut::<super::NodeSideMap<super::ToastTimer>>()
-            .remove(&id)
-            .is_some()
-        {
-            self.stop_toast_timer(id)?;
+        if let Some(ops) = self.capabilities.get::<hooks::ToastOps>().copied() {
+            (ops.sync_node_timer)(self, id)?;
         }
 
         let desired_loading = self
@@ -1257,16 +1138,12 @@ impl AppContext {
             .table_mut::<super::NodeSideMap<super::ToastTimer>>()
             .remove(&id)
             .is_some()
+            && let Some(ops) = self.capabilities.get::<hooks::ToastOps>().copied()
         {
-            let _ = self.stop_toast_timer(id);
+            let _ = (ops.stop_timer)(self, id);
         }
         let mut single = HashSet::with_capacity(1);
         single.insert(id);
-        if let Some(table) = self.component_lifecycle.side_tables.get_mut(&TypeId::of::<
-            super::PointerNodeTable<super::RichTextPressTag>,
-        >()) {
-            table.forget_nodes(&single);
-        }
         if let Some(table) = self.component_lifecycle.side_tables.get_mut(&TypeId::of::<
             super::PointerNodeTable<super::text_area_resize::TextAreaResizeTag>,
         >()) {
@@ -1289,167 +1166,6 @@ impl AppContext {
         changed
     }
 
-    /// Arms a mounted toast's dismiss timer, once per mount.
-    fn start_toast_timer(&mut self, id: StableNodeId) -> Result<(), FrameworkError> {
-        let timeout = self
-            .store
-            .views
-            .get(&id)
-            .and_then(|view| view.downcast_ref::<crate::Toast>())
-            .and_then(|toast| toast.timeout);
-        let Some(timeout) = timeout else {
-            return Ok(());
-        };
-        if !self.world.is_mounted(id)
-            || self
-                .component_lifecycle
-                .table::<super::NodeSideMap<super::ToastTimer>>()
-                .is_some_and(|timers| timers.contains_key(&id))
-        {
-            return Ok(());
-        }
-        self.arm_toast_timer(id, timeout)
-    }
-
-    /// Wake the next frame for `target`'s attention flash, which runs from
-    /// that frame: the clock here may be from long before, when nothing has
-    /// moved for a while. See [`Self::advance_settings_row_flash`].
-    pub(crate) fn arm_attention(&mut self, target: StableNodeId) -> Result<(), FrameworkError> {
-        let Some(spec) = crate::animation::component_timer(
-            crate::component_animation_kinds::ATTENTION,
-            target,
-            self.component_lifecycle.now,
-            Duration::ZERO,
-        ) else {
-            return Ok(());
-        };
-        let mut mutations = MutationQueue::new();
-        mutations.start_animation(spec);
-        self.world.commit(mutations)?;
-        Ok(())
-    }
-
-    /// Wake the next frame and count `remaining` from it.
-    fn arm_toast_timer(
-        &mut self,
-        id: StableNodeId,
-        remaining: Duration,
-    ) -> Result<(), FrameworkError> {
-        if let Some(spec) =
-            crate::toast_timeout_animation(id, self.component_lifecycle.now, Duration::ZERO)
-        {
-            let mut mutations = MutationQueue::new();
-            mutations.start_animation(spec);
-            self.world.commit(mutations)?;
-            self.component_lifecycle
-                .table_mut::<super::NodeSideMap<super::ToastTimer>>()
-                .insert(id, super::ToastTimer::Arming { remaining });
-        }
-        Ok(())
-    }
-
-    /// A toast timeline finished at `now`: an armed timer starts counting,
-    /// a counting one has run out. Returns whether the toast expired.
-    pub(crate) fn advance_toast_timer(
-        &mut self,
-        id: StableNodeId,
-        now: Duration,
-    ) -> Result<bool, FrameworkError> {
-        let state = self
-            .component_lifecycle
-            .table::<super::NodeSideMap<super::ToastTimer>>()
-            .and_then(|timers| timers.get(&id))
-            .copied();
-        match state {
-            Some(super::ToastTimer::Arming { remaining }) => {
-                if let Some(spec) = crate::toast_timeout_animation(id, now, remaining) {
-                    let mut mutations = MutationQueue::new();
-                    mutations.start_animation(spec);
-                    self.world.commit(mutations)?;
-                    self.component_lifecycle
-                        .table_mut::<super::NodeSideMap<super::ToastTimer>>()
-                        .insert(
-                            id,
-                            super::ToastTimer::Counting {
-                                started: now,
-                                remaining,
-                            },
-                        );
-                }
-                Ok(false)
-            }
-            Some(super::ToastTimer::Counting { .. }) => {
-                self.component_lifecycle
-                    .table_mut::<super::NodeSideMap<super::ToastTimer>>()
-                    .insert(id, super::ToastTimer::Expired);
-                Ok(true)
-            }
-            Some(super::ToastTimer::Paused { .. } | super::ToastTimer::Expired) | None => Ok(false),
-        }
-    }
-
-    /// Hold a toast's dismiss timer, keeping the time it has left. Nothing to
-    /// hold for a toast without a running timer.
-    pub(crate) fn pause_toast_timer(&mut self, id: StableNodeId) -> Result<(), FrameworkError> {
-        let state = self
-            .component_lifecycle
-            .table::<super::NodeSideMap<super::ToastTimer>>()
-            .and_then(|timers| timers.get(&id))
-            .copied();
-        let remaining = match state {
-            Some(super::ToastTimer::Arming { remaining }) => remaining,
-            Some(super::ToastTimer::Counting { started, remaining }) => {
-                remaining.saturating_sub(self.component_lifecycle.now.saturating_sub(started))
-            }
-            Some(super::ToastTimer::Paused { .. } | super::ToastTimer::Expired) | None => {
-                return Ok(());
-            }
-        };
-        self.stop_toast_timer(id)?;
-        self.component_lifecycle
-            .table_mut::<super::NodeSideMap<super::ToastTimer>>()
-            .insert(id, super::ToastTimer::Paused { remaining });
-        Ok(())
-    }
-
-    /// Let a held dismiss timer count on with the time it had left, from the
-    /// next frame. Nothing for one that is not held, or a toast off screen.
-    pub(crate) fn resume_toast_timer(&mut self, id: StableNodeId) -> Result<(), FrameworkError> {
-        let Some(super::ToastTimer::Paused { remaining }) = self
-            .component_lifecycle
-            .table::<super::NodeSideMap<super::ToastTimer>>()
-            .and_then(|timers| timers.get(&id))
-            .copied()
-        else {
-            return Ok(());
-        };
-        if !self.world.is_mounted(id) {
-            return Ok(());
-        }
-        self.arm_toast_timer(id, remaining)
-    }
-
-    /// Run or hold `id`'s dismiss timer as the toast's place says: a toast in
-    /// a stack counts while the stack shows it and nothing holds the stack
-    /// (a pointer over any of its toasts, focus inside it); an assembled
-    /// toast elsewhere holds it while a pointer is over it or focus is
-    /// inside it.
-    pub(crate) fn sync_toast_timer(&mut self, id: StableNodeId) -> Result<(), FrameworkError> {
-        if self.toast_timer_runs(id) {
-            self.resume_toast_timer(id)
-        } else {
-            self.pause_toast_timer(id)
-        }
-    }
-
-    fn toast_timer_runs(&self, id: StableNodeId) -> bool {
-        if let Some((stack, slot)) = self.toast_stack_place(id) {
-            return slot == crate::toast_stack::Slot::Shown
-                && !(self.pointer_within(stack) || self.focus_inside(stack));
-        }
-        !(self.pointer_within(id) || self.focus_inside(id))
-    }
-
     /// Whether a pointer of `root`'s document is over it or a node inside it.
     pub(crate) fn pointer_within(&self, root: StableNodeId) -> bool {
         let Some(document) = self.world.document_of(root) else {
@@ -1470,22 +1186,13 @@ impl AppContext {
             .is_some_and(|focused| self.world.is_descendant_or_self(focused, root))
     }
 
-    fn stop_toast_timer(&mut self, id: StableNodeId) -> Result<(), FrameworkError> {
-        if let Some(spec) = crate::toast_timeout_animation(id, Duration::ZERO, Duration::ZERO)
-            && self.world.animation_is_active(spec.id)
-        {
-            let mut mutations = MutationQueue::new();
-            mutations.stop_animation(spec.id);
-            self.world.commit(mutations)?;
-        }
-        Ok(())
-    }
-
     pub(super) fn resume_component_lifecycle(
         &mut self,
         id: StableNodeId,
     ) -> Result<(), FrameworkError> {
-        self.start_toast_timer(id)?;
+        if let Some(ops) = self.capabilities.get::<hooks::ToastOps>().copied() {
+            (ops.start_timer)(self, id)?;
+        }
         if self.world.is_mounted(id)
             && self.component_lifecycle.loading.contains_key(&id)
             && let Some(spec) = crate::loading_animation(id, self.component_lifecycle.now)
@@ -1643,6 +1350,20 @@ impl AppContext {
             self.open_tooltip(target)?;
         }
         Ok(())
+    }
+
+    pub(super) fn tooltip_target_for_overlay(
+        &self,
+        host: StableNodeId,
+        overlay: StableNodeId,
+    ) -> Option<StableNodeId> {
+        self.component_lifecycle
+            .tooltips()?
+            .tooltips
+            .iter()
+            .find_map(|(&target, lifecycle)| {
+                (lifecycle.host == host || lifecycle.overlay == overlay).then_some(target)
+            })
     }
 
     pub(super) fn leave_tooltip(&mut self, target: StableNodeId) -> Result<(), FrameworkError> {
@@ -1905,7 +1626,7 @@ impl AppContext {
                 .is_some_and(|editor| !self.overlay_descendant(root, editor))
     }
 
-    fn sync_hover_card_focus(&mut self, id: StableNodeId) {
+    pub(crate) fn sync_hover_card_focus(&mut self, id: StableNodeId) {
         let Some(card) = self
             .store
             .views
@@ -2398,12 +2119,10 @@ impl AppContext {
         for (target, overlay) in targets {
             self.position_tooltip(target, overlay)?;
         }
-        #[cfg(feature = "charts")]
-        self.position_chart_tooltips(document)?;
         Ok(())
     }
 
-    pub(super) fn pointer_location_on(&self, target: StableNodeId) -> Option<(f32, f32)> {
+    pub(crate) fn pointer_location_on(&self, target: StableNodeId) -> Option<(f32, f32)> {
         let document = self.world.document_of(target)?;
         self.component_lifecycle.pointer_positions.iter().find_map(
             |(&(owner, pointer_id), &position)| {
@@ -2574,13 +2293,13 @@ fn tooltip_anchor_style() -> crate::NodeStyle {
 
 /// The per-type upkeep [`crate::ComponentView::lifecycle`] names, as free
 /// functions so each type links only its own.
-pub(crate) mod lifecycle_hooks {
+pub mod lifecycle_hooks {
     use super::*;
 
     /// A scrollport told to follow its end goes there when told, not only
     /// when its content next grows: a "back to latest" control writes
     /// `follow_end` and the offset follows.
-    pub(crate) fn scroll_view(
+    pub fn scroll_view(
         context: &mut AppContext,
         entity: Entity<crate::ScrollView>,
     ) -> Result<(), FrameworkError> {
@@ -2600,61 +2319,6 @@ pub(crate) mod lifecycle_hooks {
         };
         if !at_end {
             context.apply_scroll_retention(entity)?;
-        }
-        Ok(())
-    }
-
-    #[cfg(feature = "terminal")]
-    pub(crate) fn terminal(
-        context: &mut AppContext,
-        entity: Entity<crate::TerminalView>,
-    ) -> Result<(), FrameworkError> {
-        context.refresh_terminal_view(entity)?;
-        if let Some(bounds) = context.world.component_layout_box(entity.stable_id()) {
-            context.resize_terminal_view(entity, bounds.width, bounds.height)?;
-        }
-        Ok(())
-    }
-
-    pub(crate) fn pane_tree(
-        context: &mut AppContext,
-        entity: Entity<crate::PaneTree>,
-    ) -> Result<(), FrameworkError> {
-        context.sync_pane_tree(entity.stable_id())
-    }
-
-    /// Start or stop the workspace transition animation to match the model.
-    pub(crate) fn workspace(
-        context: &mut AppContext,
-        entity: Entity<Workspace>,
-    ) -> Result<(), FrameworkError> {
-        let id = entity.stable_id();
-        let origin = context
-            .store
-            .views
-            .get(&id)
-            .and_then(|view| view.downcast_ref::<Workspace>())
-            .and_then(|workspace| workspace.model.transition_origin());
-        if let Some(origin) = origin {
-            if context.world.is_mounted(id)
-                && let Some(spec) = crate::workspace_animation(id, origin)
-            {
-                let restart = context
-                    .world
-                    .animation_timing_start(spec.id)
-                    .is_none_or(|start| start != origin);
-                if restart {
-                    let mut mutations = MutationQueue::new();
-                    mutations.start_animation(spec);
-                    context.world.commit(mutations)?;
-                }
-            }
-        } else if let Some(spec) = crate::workspace_animation(id, Duration::ZERO)
-            && context.world.animation_is_active(spec.id)
-        {
-            let mut mutations = MutationQueue::new();
-            mutations.stop_animation(spec.id);
-            context.world.commit(mutations)?;
         }
         Ok(())
     }

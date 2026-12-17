@@ -285,48 +285,54 @@ fn replacing_a_missing_track_is_rejected() {
 
 mod media_time {
     use super::*;
-    use crate::{ComponentView, MediaPacing, MediaTimeMapping, UiMutation, Video};
+    use crate::{
+        ComponentView, GpuTextureView, MediaPacing, MediaTimeMapping, NodeStyle, UiMutation,
+    };
 
     fn secs(seconds: f64) -> Duration {
         Duration::from_secs_f64(seconds)
     }
 
-    fn project(world: &UiWorld, id: StableNodeId, video: &Video) -> MutationQueue {
+    fn project(
+        world: &UiWorld,
+        id: StableNodeId,
+        view: &GpuTextureView,
+        mapping: Option<MediaTimeMapping>,
+    ) -> MutationQueue {
         let mut queue = MutationQueue::new();
-        video.project(id, world, &mut queue);
+        let updated = view.clone().media_time(mapping);
+        updated.project(id, world, &mut queue);
         queue
     }
 
-    /// A document (node 1) holding a video (node 2) on slot `video:2`.
-    fn media_world(mapping: Option<MediaTimeMapping>) -> (UiWorld, Video) {
+    /// A document (node 1) holding a time-sampled host texture (node 2) on slot `video:2`.
+    fn media_world(mapping: Option<MediaTimeMapping>) -> (UiWorld, GpuTextureView) {
         let mut world = UiWorld::new();
-        let video = Video::new("video:2").media_time(mapping);
+        let view = GpuTextureView::new("video:2").media_time(mapping);
         let mut queue = MutationQueue::new();
         queue.create(node(1), document(1), NodeKind::Document);
-        queue.create(node(2), document(1), video.node_kind());
+        queue.create(node(2), document(1), view.node_kind());
         queue.insert(node(1), node(2), None);
-        video.project(node(2), &world, &mut queue);
+        view.project(node(2), &world, &mut queue);
         world.commit(queue).unwrap();
-        (world, video)
+        (world, view)
     }
 
     #[test]
     fn reversing_and_changing_speed_rewrite_only_the_mapping() {
         let mapping = MediaTimeMapping::new(Duration::ZERO, 0.0);
-        let (mut world, video) = media_world(Some(mapping));
+        let (mut world, view) = media_world(Some(mapping));
         world.sync_presentation_clock(secs(2.0));
         assert_eq!(world.media_time(node(2)), Some(2.0));
         let custom = world.custom_render(node(2)).cloned();
 
         for rate in [-1.0, 2.5, 0.0] {
             let now = world.animation_now();
-            let retimed = video.clone().media_time(Some(
-                world
-                    .media_time_mapping(node(2))
-                    .unwrap()
-                    .retimed(now, rate),
-            ));
-            let queue = project(&world, node(2), &retimed);
+            let next_mapping = world
+                .media_time_mapping(node(2))
+                .unwrap()
+                .retimed(now, rate);
+            let queue = project(&world, node(2), &view, Some(next_mapping));
             assert!(
                 queue
                     .as_slice()
@@ -351,7 +357,8 @@ mod media_time {
 
     #[test]
     fn requests_cover_visible_time_sampled_slots_only() {
-        let (mut world, video) = media_world(Some(MediaTimeMapping::new(secs(1.0), 4.0)));
+        let mapping = Some(MediaTimeMapping::new(secs(1.0), 4.0));
+        let (mut world, view) = media_world(mapping);
         world.sync_presentation_clock(secs(1.5));
         let requests = world.media_sample_requests(Some(document(1)));
         assert_eq!(requests.len(), 1);
@@ -363,19 +370,20 @@ mod media_time {
         assert_eq!(request.pacing, MediaPacing::Realtime);
         assert!(world.media_sample_requests(Some(document(2))).is_empty());
 
-        // A detached video samples nothing.
+        // A detached node samples nothing.
         let mut queue = MutationQueue::new();
-        let detached = video.clone();
-        queue.create(node(3), document(1), detached.node_kind());
-        detached.project(node(3), &world, &mut queue);
+        queue.create(node(3), document(1), view.node_kind());
+        view.project(node(3), &world, &mut queue);
+        queue.set_media_time(node(3), mapping);
         world.commit(queue).unwrap();
         assert_eq!(world.media_sample_requests(None).len(), 1);
 
-        // A hidden video samples nothing.
-        let mut hidden = video.clone();
-        Arc::make_mut(&mut hidden.style.layout).paint.visibility =
+        // A hidden node samples nothing.
+        let mut style = NodeStyle::default();
+        Arc::make_mut(&mut style.layout).paint.visibility =
             Some(nana_ui_core::VisibilitySpec::Hidden);
-        let queue = project(&world, node(2), &hidden);
+        let hidden = view.clone().style(style);
+        let queue = project(&world, node(2), &hidden, mapping);
         world.commit(queue).unwrap();
         assert!(world.media_sample_requests(None).is_empty());
         assert_eq!(world.next_presentation_wakeup(), None);

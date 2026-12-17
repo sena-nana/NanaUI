@@ -26,11 +26,13 @@ default = []
 benchmark = [
     "nana-ui-core/bundled-font-regular",
     "nana-ui-runtime/benchmark",
+    "nana-ui-headless/benchmark",
+    "nana-ui-code-editor/benchmark",
 ]
-layout-verify = ["nana-ui-runtime/layout-verify"]
+layout-verify = ["nana-ui-runtime/layout-verify", "nana-ui-headless/layout-verify"]
 wgpu-backends = ["wgpu?/dx12", "wgpu?/gles", "wgpu?/metal", "wgpu?/vulkan"]
 http-fetch = ["nana-ui-platform/fetch"]
-qr-code = ["nana-ui-runtime/qr-code"]
+qr-code = ["nana-ui-widgets/qr-code"]
 image-codecs-extra = ["dep:image", "image?/jpeg", "image?/gif", "image?/webp"]
 full = [
     "bundled-fonts",
@@ -47,18 +49,18 @@ full = [
 ]
 # Locale-aware CLDR number/date/plural formatting. PlainFormatter remains
 # available when a host opts out of default features.
-icu = ["nana-ui-runtime/icu"]
+icu = ["nana-ui-runtime/icu", "nana-ui-headless/icu"]
 # Regular-expression transforms in snippets (`${1/(.*)/${1:/upcase}/}`).
 # Without it snippets still expand and link their placeholders; a transform
 # leaves its value unchanged, and the engine (about 0.7 MiB) is not linked.
-snippet-transforms = ["nana-ui-runtime/snippet-transforms"]
+snippet-transforms = ["nana-ui-code-editor/snippet-transforms"]
 # SVG images: `url()` textures and `Image` sources that are SVG documents,
 # and a host icon wrapped with an SVG and no shapes. Icons are drawn from
 # their own geometry and do not need it. Without it an SVG image fails to
 # decode like any unreadable file, and `usvg`, `resvg` and `tiny-skia`
 # (about 0.8 MiB) are not linked. Implies `gpu`.
 svg = ["gpu", "dep:nana-svg-raster", "dep:image", "nana-text/svg"]
-bundled-fonts = ["nana-ui-core/bundled-fonts"]
+bundled-fonts = ["nana-ui-core/bundled-fonts", "nana-ui-headless/bundled-fonts"]
 # Compatibility flags must gate real code: every entry here either maps to a
 # `cfg(feature = …)` component module or pulls a runtime feature. No-op aliases
 # were removed — enable `components` / `full` instead.
@@ -66,7 +68,6 @@ components = [
     "area-layout",
     "calendar",
     "charts",
-    "controls",
     "diagram",
     "diff-view",
     "dock",
@@ -75,41 +76,41 @@ components = [
     "paint-script",
     "property-grid",
     "qr-code",
+    "reorder-list",
     "rich-text",
     "terminal",
     "timeline",
 ]
 # `AreaLayout` / `AreaLayoutModel`.
-area-layout = ["nana-ui-runtime/area-layout"]
-calendar = ["nana-ui-runtime/calendar"]
-charts = ["dep:nana-ui-charts", "nana-ui-runtime/charts"]
-controls = ["nana-ui-runtime/controls"]
+area-layout = ["nana-ui-shell/area-layout"]
+calendar = ["nana-ui-widgets/calendar"]
+charts = ["dep:nana-ui-charts", "nana-ui-widgets/charts"]
+controls = ["reorder-list"]
+reorder-list = ["nana-ui-widgets/reorder-list"]
 # `DiagramView` and the typed diagram models (`nana_ui::runtime::diagram`).
-diagram = ["nana-ui-runtime/diagram"]
+diagram = ["nana-ui-widgets/diagram"]
 # `DiffView`.
-diff-view = ["nana-ui-runtime/diff-view"]
+diff-view = ["nana-ui-widgets/diff-view"]
 # `Dock` / `DockPanel` / `DockWorkspace`, and their host adapters:
 # `nana_ui::dock::DockController` and `runtime_dock_window_update`.
-dock = ["nana-ui-runtime/dock"]
+dock = ["nana-ui-shell/dock"]
 # `PaintScript`.
-paint-script = ["nana-ui-runtime/paint-script"]
+paint-script = ["nana-ui-widgets/paint-script"]
 # `PropertyGrid`.
-property-grid = ["nana-ui-runtime/property-grid"]
+property-grid = ["nana-ui-widgets/property-grid"]
 # `TerminalView`.
-terminal = ["nana-ui-runtime/terminal"]
+terminal = ["nana-ui-widgets/terminal"]
 # `TimelineEditor`.
-timeline = ["nana-ui-runtime/timeline"]
-syntax-highlighting = [
-    "nana-ui-runtime/syntax-highlighting",
-]
+timeline = ["nana-ui-widgets/timeline"]
+syntax-highlighting = ["nana-ui-code-editor/syntax-highlighting"]
 reactive-trace = ["nana-ui-runtime/reactive-trace"]
 view-macro = ["nana-ui-runtime/view-macro"]
 # AccessKit TreeUpdate projection for hosts that own their platform adapter
 # wiring (e.g. Android via `accesskit_android`). Desktop `hosted` implies it.
-accesskit-tree = ["dep:accesskit"]
-graph-canvas = ["nana-ui-runtime/graph-canvas"]
-image-viewer = ["nana-ui-runtime/image-viewer"]
-rich-text = ["diagram", "nana-ui-runtime/rich-text"]
+accesskit-tree = ["dep:accesskit", "dep:nana-ui-accesskit"]
+graph-canvas = ["nana-ui-widgets/graph-canvas"]
+image-viewer = ["nana-ui-widgets/image-viewer"]
+rich-text = ["diagram", "nana-ui-widgets/rich-text"]
 # Full generated Tabler catalog as typed `Icon` constants. Off by default:
 # the built-in catalog covers shell chrome only, and products that need
 # product glyphs (user, keyboard, message, play …) should not have to
@@ -172,6 +173,11 @@ nana-diagnostics.workspace = true
 nana-package = { workspace = true, optional = true }
 nana-icons-tabler = { workspace = true, optional = true }
 nana-ui-runtime.workspace = true
+nana-ui-headless.workspace = true
+nana-ui-widgets.workspace = true
+nana-ui-shell.workspace = true
+nana-ui-code-editor.workspace = true
+nana-ui-accesskit = { workspace = true, optional = true }
 # Issue #96: IME surrounding-text rules come from the editable text path.
 nana-text.workspace = true
 nana-ui-scene.workspace = true
@@ -315,11 +321,11 @@ required-features = ["hosted", "bundled-fonts"]
 
 [[example]]
 name = "auxiliary-window-probe"
-required-features = ["hosted", "bundled-fonts", "controls"]
+required-features = ["hosted", "bundled-fonts", "reorder-list"]
 
 [[example]]
 name = "anchored-popup-probe"
-required-features = ["hosted", "bundled-fonts", "controls"]
+required-features = ["hosted", "bundled-fonts", "reorder-list"]
 test = false
 
 [[example]]
@@ -400,7 +406,13 @@ required-features = ["benchmark"]
 [[bin]]
 name = "nana-card-update-benchmark"
 path = "src/bin/nana-card-update-benchmark.rs"
-required-features = ["benchmark", "controls"]
+required-features = ["benchmark", "reorder-list"]
+test = false
+
+[[bin]]
+name = "nana-framework-benchmark"
+path = "src/bin/nana-framework-benchmark.rs"
+required-features = ["benchmark", "dock"]
 test = false
 
 [[bin]]

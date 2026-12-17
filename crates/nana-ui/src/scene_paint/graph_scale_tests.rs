@@ -20,7 +20,7 @@ fn graph_canvas_large_families_survive_gpu_updates_and_shrink() {
         let mut node = graph_canvas_stroke_node(1, Vec::new(), [0.0, 0.0, 1.0, 1.0]);
         node.layout.width = 96.0;
         node.layout.height = 1200.0;
-        let mut layout = nana_ui_runtime::GraphCanvasLayout {
+        let mut layout = nana_ui_widgets::GraphCanvasLayout {
             nodes: Vec::new(),
             separators: Vec::new(),
             ports: Vec::new(),

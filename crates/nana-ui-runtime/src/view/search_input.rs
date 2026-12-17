@@ -4,9 +4,10 @@
 use std::borrow::Cow;
 use std::sync::{Arc, Mutex};
 
+use crate::Icons;
 use nana_ui_core::{
-    AlignSpec, ControlHeight, ControlSize, Icon, LengthSpec, RadiusTier, SemanticColorRole,
-    SpacingStep, TypeRole,
+    AlignSpec, ControlHeight, ControlSize, LengthSpec, RadiusTier, SemanticColorRole, SpacingStep,
+    TypeRole,
 };
 
 use super::controls::icon_button;
@@ -193,7 +194,7 @@ impl IntoView for SearchInput {
         let change_cb = on_change.clone();
         let clear_cb = on_change.clone();
 
-        let mut leading_icon = IconGlyph::new(Icon::Search)
+        let mut leading_icon = IconGlyph::new(Icons::Search)
             .size_role(TypeRole::Meta)
             .role(SemanticColorRole::Muted)
             .decorative();
@@ -273,7 +274,7 @@ impl IntoView for SearchInput {
             move || {
                 let clear_cb = clear_cb.clone();
                 let clear_lbl = Arc::clone(&clear_label);
-                let button = icon_button(Icon::Close, move || clear_lbl.lock().unwrap().get())
+                let button = icon_button(Icons::Close, move || clear_lbl.lock().unwrap().get())
                     .compact(true)
                     .on_activate(move || {
                         query.set(String::new());

@@ -895,25 +895,28 @@ impl AppContext {
                 }
             }
         }
-        merge(self.auto_overlay_deadline());
+        merge(
+            self.capabilities
+                .get::<super::hooks::AutoOverlayOps>()
+                .and_then(|ops| (ops.deadline)(self)),
+        );
         merge(self.scrollbar_hold_deadline());
-        merge(self.menu_aim_deadline());
+        merge(
+            self.capabilities
+                .get::<super::hooks::MenuBarOps>()
+                .and_then(|ops| (ops.menu_aim_deadline)(self)),
+        );
         merge(self.wheel_scroll_deadline());
         merge(self.menu_wheel_glide_deadline());
         merge(self.touch_scroll_deadline());
         merge(self.caret_blink_deadline());
-        merge(self.rich_drag_deadline());
+        merge(
+            self.capabilities
+                .get::<super::hooks::RichEditorOps>()
+                .and_then(|ops| (ops.drag_deadline)(self)),
+        );
         merge(self.plain_drag_deadline());
         earliest
-    }
-
-    /// Whether a split handle hover probe may run now for this document;
-    /// records the probe when true. Split-pane pointermove handling gates the
-    /// probe to one per frame interval because a probe outside every handle
-    /// slop walks the whole document.
-    pub(crate) fn begin_split_hover_probe(&mut self, document: DocumentId, now: Duration) -> bool {
-        self.component_lifecycle
-            .begin_split_hover_probe(document, now)
     }
 
     pub fn advance_animations(&mut self, now: Duration) -> AnimationFrame {

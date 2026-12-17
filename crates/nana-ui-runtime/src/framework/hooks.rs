@@ -29,22 +29,21 @@ pub type NearHit =
 /// Drag lifecycle callbacks registered on `InputState::active_drags` when a
 /// pointer down begins (or arms) a drag, allowing `O(1)` Move/Up/Cancel dispatch.
 #[derive(Clone, Copy)]
-pub(crate) struct ActiveDragOps {
-    pub(crate) pre_gesture: bool,
-    pub(crate) cancel_on_touch_scroll: bool,
-    pub(crate) update:
-        fn(&mut AppContext, DocumentId, StableNodeId, u64, f32, f32, Duration) -> Handled,
-    pub(crate) end:
+pub struct ActiveDragOps {
+    pub pre_gesture: bool,
+    pub cancel_on_touch_scroll: bool,
+    pub update: fn(&mut AppContext, DocumentId, StableNodeId, u64, f32, f32, Duration) -> Handled,
+    pub end:
         fn(&mut AppContext, DocumentId, StableNodeId, u64, f32, f32, Duration, bool) -> Handled,
 }
 
 /// One in-flight or armed pointer drag.
 #[derive(Clone, Copy)]
-pub(crate) struct ActiveDrag {
-    pub(crate) document: DocumentId,
-    pub(crate) pointer_id: u64,
-    pub(crate) node: StableNodeId,
-    pub(crate) ops: &'static ActiveDragOps,
+pub struct ActiveDrag {
+    pub document: DocumentId,
+    pub pointer_id: u64,
+    pub node: StableNodeId,
+    pub ops: &'static ActiveDragOps,
 }
 
 impl std::fmt::Debug for ActiveDrag {
@@ -269,6 +268,11 @@ pub struct TypeBehavior<C: View> {
     pub slot_projector: Option<fn(&AppContext, StableNodeId, &C, &UiWorld, &mut MutationQueue)>,
     /// Inline compact storage for layout-wrapper views elided out of `AppContext::views`.
     pub inline_elision: Option<InlineElisionOps<C>>,
+    /// Whether this node currently holds an open popup/overlay/picker that locks
+    /// auto-hidden overlays open (`overlay_visibility.rs`).
+    pub is_overlay_open: Option<fn(&C) -> bool>,
+    /// Secondary press fallback inside a node whose child surfaces are pointer-transparent.
+    pub secondary_press_at: Option<fn(&mut AppContext, StableNodeId, f32, f32) -> Handled>,
 }
 
 impl<C: View> TypeBehavior<C> {
@@ -294,6 +298,8 @@ impl<C: View> TypeBehavior<C> {
         park: None,
         slot_projector: None,
         inline_elision: None,
+        is_overlay_open: None,
+        secondary_press_at: None,
     };
 }
 
@@ -319,6 +325,8 @@ pub(crate) struct ErasedBehavior {
     pub(crate) loading: Option<fn(&AppContext, StableNodeId) -> Option<super::LoadingComponent>>,
     pub(crate) park: Option<fn(&mut AppContext, StableNodeId) -> bool>,
     pub(crate) inline_elision: Option<ErasedInlineElision>,
+    pub(crate) is_overlay_open: Option<fn(&AppContext, StableNodeId) -> bool>,
+    pub(crate) secondary_press_at: Option<fn(&mut AppContext, StableNodeId, f32, f32) -> Handled>,
 }
 
 impl ErasedBehavior {
@@ -400,6 +408,16 @@ impl ErasedBehavior {
                 },
                 eq: |a, b| a.downcast_ref::<C>() == b.downcast_ref::<C>(),
             }),
+            is_overlay_open: behavior.is_overlay_open.map(|_| {
+                (|cx: &AppContext, node| {
+                    cx.store
+                        .views
+                        .get(&node)
+                        .and_then(|view| view.downcast_ref::<C>())
+                        .is_some_and(C::BEHAVIOR.is_overlay_open.unwrap())
+                }) as _
+            }),
+            secondary_press_at: behavior.secondary_press_at,
         }
     }
 }
@@ -431,10 +449,7 @@ impl AppContext {
     pub(crate) fn press_within_ancestors(&mut self, press: &Press) -> Handled {
         let mut current = Some(press.target);
         while let Some(id) = current {
-            if let Some(hook) = self
-                .behavior(id)
-                .and_then(|behavior| behavior.pointer_ops)
-                .and_then(|ops| ops.press_within)
+            if let Some(hook) = self.pointer_ops_of(id).and_then(|ops| ops.press_within)
                 && hook(self, press, id)?
             {
                 return Ok(true);
@@ -444,13 +459,14 @@ impl AppContext {
         Ok(false)
     }
 
-    /// The node's pointer hooks: its type's, or an extension's.
+    /// The node's pointer hooks: its type's, a registered capability hook, or an extension's.
     pub(crate) fn pointer_hooks(&self, id: StableNodeId) -> Option<&'static dyn ErasedPointer> {
         let type_id = self.view_type_id(id)?;
         self.store
             .behaviors
             .get(&type_id)
             .and_then(|behavior| behavior.pointer)
+            .or_else(|| self.capabilities.pointer_hooks_for(type_id))
             .or_else(|| self.store.pointer_extensions.get(&type_id).copied())
     }
 
@@ -675,7 +691,6 @@ pub struct Press {
     /// The node that was hit.
     pub target: StableNodeId,
     pub pointer_id: u64,
-    #[cfg_attr(not(feature = "graph-canvas"), allow(dead_code))]
     pub button: i16,
     pub x: f32,
     pub y: f32,
@@ -726,15 +741,18 @@ pub struct PointerOps {
     pub wheel_post_overlay:
         Option<fn(&mut AppContext, DocumentId, StableNodeId, f32, f32, f32, bool) -> Handled>,
     pub is_value_range: bool,
+    pub cancel_capture:
+        Option<fn(&AppContext, StableNodeId, &mut MutationQueue) -> Option<Box<dyn Any + Send>>>,
     pub end_value_drag: Option<fn(&mut AppContext, StableNodeId, u64, bool) -> Handled>,
     pub is_segmented_option: bool,
     pub segmented_option_tab_stop: Option<fn(&AppContext, StableNodeId) -> bool>,
     pub focus_segmented_option: Option<fn(&mut AppContext, DocumentId, StableNodeId) -> Handled>,
+    pub is_scrollable_editor: bool,
     pub apply_scroll: Option<fn(&mut AppContext, StableNodeId, ScrollOffset) -> Handled>,
     pub note_scroll:
         Option<fn(&mut AppContext, StableNodeId, ScrollOffset) -> Result<(), FrameworkError>>,
     pub hold_scrollbars: Option<fn(&mut AppContext, StableNodeId) -> Result<(), FrameworkError>>,
-    pub(crate) minimap_navigate: Option<
+    pub minimap_navigate: Option<
         fn(
             &mut AppContext,
             StableNodeId,
@@ -760,10 +778,12 @@ impl PointerOps {
         wheel_pre_overlay: None,
         wheel_post_overlay: None,
         is_value_range: false,
+        cancel_capture: None,
         end_value_drag: None,
         is_segmented_option: false,
         segmented_option_tab_stop: None,
         focus_segmented_option: None,
+        is_scrollable_editor: false,
         apply_scroll: None,
         note_scroll: None,
         hold_scrollbars: None,
@@ -821,6 +841,11 @@ pub struct OverlayBehavior {
     pub note_tooltip: Option<fn(&mut AppContext, StableNodeId, bool) -> Result<(), FrameworkError>>,
     pub open_hover_card: Option<fn(&mut AppContext, StableNodeId) -> Handled>,
     pub close_hover_card: Option<fn(&mut AppContext, StableNodeId) -> Handled>,
+    /// Whether this overlay panel claims focus when opened (default `true` for modals,
+    /// `None` for non-panel overlays).
+    pub focus_on_open: Option<fn(&AppContext, StableNodeId) -> bool>,
+    /// Whether Escape dismisses this overlay panel.
+    pub close_on_escape: Option<fn(&AppContext, StableNodeId) -> bool>,
     /// The node is a modal surface: what may close it, and its actions.
     pub modal: Option<&'static ModalOps>,
 }
@@ -887,6 +912,8 @@ impl OverlayBehavior {
         note_tooltip: None,
         open_hover_card: None,
         close_hover_card: None,
+        focus_on_open: None,
+        close_on_escape: None,
         modal: None,
     };
 }
@@ -1075,7 +1102,7 @@ pub struct InlineEditKeyHook(pub fn(&mut AppContext, DocumentId, bool) -> Handle
 pub struct CollectionNavOps {
     pub rank: u8,
     pub fallback_on_plain_navigation: bool,
-    pub navigate: Option<fn(&mut AppContext, DocumentId, crate::TableNavigation, usize) -> Handled>,
+    pub navigate: Option<fn(&mut AppContext, DocumentId, &str, bool, usize) -> Handled>,
     pub selection_key:
         Option<fn(&mut AppContext, DocumentId, &str, nana_ui_core::SelectionModifiers) -> Handled>,
 }
@@ -1135,7 +1162,142 @@ pub struct WindowChromeSync(pub fn(&mut AppContext, DocumentId, bool));
 pub struct NumericStepOps {
     pub step: fn(&mut AppContext, DocumentId, i32) -> Handled,
     pub submit: fn(&mut AppContext, DocumentId) -> Handled,
+    pub on_stepper: fn(&AppContext, StableNodeId, f32, f32) -> bool,
 }
+
+/// Menu-bar keyboard/aim singleton capability registered by `nana-ui-shell` (`MenuBar`).
+#[derive(Clone, Copy)]
+pub struct MenuBarOps {
+    pub menu_aim_deadline: fn(&AppContext) -> Option<Duration>,
+    pub is_menu_bar_node: fn(&AppContext, StableNodeId) -> bool,
+    pub cancel_alt: fn(&mut AppContext),
+}
+
+/// Code-editor / IDE-LSP interaction singleton capability registered by `nana-ui-code-editor`.
+#[derive(Clone, Copy)]
+pub struct CodeEditorOps {
+    pub update_diagnostic_hover_hit: fn(
+        &mut AppContext,
+        DocumentId,
+        f32,
+        f32,
+        Option<StableNodeId>,
+    ) -> Result<(), FrameworkError>,
+    pub preserves_hover_card_editor_focus: fn(&AppContext, StableNodeId) -> bool,
+    pub cancel_focused_selection_drag: fn(&mut AppContext, DocumentId) -> bool,
+    pub cancel_focused_snippet: fn(&mut AppContext, DocumentId) -> Result<bool, FrameworkError>,
+    pub focused_signature_showing: fn(&AppContext, DocumentId) -> bool,
+    pub dismiss_focused_completion: fn(&mut AppContext, DocumentId) -> Result<bool, FrameworkError>,
+    pub collapse_focused_selections:
+        fn(&mut AppContext, DocumentId) -> Result<bool, FrameworkError>,
+    pub advance_focused_snippet:
+        fn(&mut AppContext, DocumentId, bool) -> Result<bool, FrameworkError>,
+    pub focused_completion_active: fn(&AppContext, DocumentId) -> bool,
+    pub move_focused_completion:
+        fn(&mut AppContext, DocumentId, bool) -> Result<(), FrameworkError>,
+    pub accept_focused_completion:
+        fn(&mut AppContext, DocumentId, Option<usize>) -> Result<bool, FrameworkError>,
+    pub toggle_comment: fn(&mut AppContext, DocumentId) -> Result<bool, FrameworkError>,
+    pub indent: fn(&mut AppContext, DocumentId, bool) -> Result<bool, FrameworkError>,
+    pub code_edit_typed: fn(&mut AppContext, DocumentId, char) -> Result<bool, FrameworkError>,
+    pub sync_hover_card_focus: fn(&mut AppContext, StableNodeId),
+    pub scroll_text_overlay_at: fn(&mut AppContext, DocumentId, f32, f32, isize) -> Handled,
+    pub set_node_text_fold: fn(&mut AppContext, StableNodeId, crate::TextCodeFold, bool) -> Handled,
+    pub unfold_text_folds_containing:
+        fn(&mut AppContext, StableNodeId, &[usize]) -> Result<(), FrameworkError>,
+    pub add_focused_text_cursor:
+        fn(&mut AppContext, DocumentId, bool, Option<&mut dyn crate::TextShaper>) -> Handled,
+    pub duplicate_focused_text_lines: fn(&mut AppContext, DocumentId) -> Handled,
+    pub move_focused_text_lines:
+        fn(&mut AppContext, DocumentId, crate::TextLineDirection) -> Handled,
+    pub select_focused_text_occurrence: fn(&mut AppContext, DocumentId, bool) -> Handled,
+    pub delete_focused_text_lines: fn(&mut AppContext, DocumentId) -> Handled,
+    pub join_focused_text_lines: fn(&mut AppContext, DocumentId) -> Handled,
+    pub transform_focused_text_case: fn(&mut AppContext, DocumentId, bool) -> Handled,
+    pub prepare_snippet_edit: fn(&UiWorld, StableNodeId) -> Option<Box<dyn Any + Send>>,
+    pub apply_snippet_edit: fn(
+        Box<dyn Any + Send>,
+        &str,
+        &str,
+        crate::TextSelection,
+    ) -> Option<(
+        String,
+        crate::TextSelection,
+        Box<dyn crate::mutation::TextEditorOverlayCmd>,
+    )>,
+}
+
+/// Rich-text editor singleton capability registered by `nana-ui-code-editor`.
+#[derive(Clone, Copy)]
+pub struct RichEditorOps {
+    pub focused_composing: fn(&AppContext, DocumentId) -> bool,
+    pub edit_action_enabled:
+        fn(&AppContext, StableNodeId, super::input::TextEditAction) -> Option<bool>,
+    pub drag_deadline: fn(&AppContext) -> Option<Duration>,
+}
+
+/// Rich-text measurement & selection singleton capability registered by `nana-ui-widgets`.
+#[derive(Clone, Copy)]
+pub struct RichTextMeasureOps {
+    pub text_selection_bounds: fn(&UiWorld, StableNodeId) -> Option<crate::LayoutBox>,
+    pub focused_selected_text: fn(&AppContext, StableNodeId) -> Option<String>,
+}
+
+/// Auto-hide overlay driver capability registered by `nana-ui-widgets` (`MediaTransportBar`).
+#[derive(Clone, Copy)]
+pub struct AutoOverlayOps {
+    pub has_active: fn(&AppContext) -> bool,
+    pub deadline: fn(&AppContext) -> Option<Duration>,
+    pub route: fn(&mut AppContext, DocumentId, super::auto_overlay::OverlayActivity),
+}
+
+/// Color picker eyedropper driver capability registered by `nana-ui-widgets` (`ColorField`).
+#[derive(Clone, Copy)]
+pub struct ColorPickerOps {
+    pub event_type: TypeId,
+    pub is_active: fn(&AppContext, StableNodeId) -> bool,
+    pub on_eyedropper_changed: fn(&mut AppContext, bool),
+    pub complete_color_pick: fn(&mut AppContext, StableNodeId, Option<[f32; 3]>) -> bool,
+}
+
+/// Toast dismiss-timer and stack membership capability registered by `nana-ui-widgets` (`Toast`, `ToastStack`).
+#[derive(Clone, Copy)]
+pub struct ToastOps {
+    pub sync_node_timer: fn(&mut AppContext, StableNodeId) -> Result<(), FrameworkError>,
+    pub stop_timer: fn(&mut AppContext, StableNodeId) -> Result<(), FrameworkError>,
+    pub start_timer: fn(&mut AppContext, StableNodeId) -> Result<(), FrameworkError>,
+    pub in_toast_stack: fn(&AppContext, StableNodeId) -> bool,
+}
+
+#[derive(Clone, Copy)]
+pub struct NoteRichEditorScrollHook(
+    pub fn(&mut AppContext, StableNodeId, ScrollOffset) -> Result<(), FrameworkError>,
+);
+
+/// Touch-scroll cancellation hook for selectable rich-text pointer drags.
+#[derive(Clone, Copy)]
+pub struct TouchTextDragOps {
+    pub has_drag: fn(&AppContext, DocumentId, u64, StableNodeId) -> bool,
+    pub end_drag: fn(&mut AppContext, DocumentId, u64, f32, f32, bool) -> Handled,
+}
+
+#[derive(Default)]
+struct PointerHookExtensions(hashbrown::HashMap<TypeId, &'static dyn ErasedPointer>);
+
+#[derive(Default)]
+struct PointerOpsExtensions(hashbrown::HashMap<TypeId, &'static PointerOps>);
+
+/// Control inspector hook for extracted widget/shell crates.
+#[derive(Clone, Copy)]
+pub struct InspectControlHook(
+    pub fn(&dyn Any) -> Option<(&'static str, Vec<(&'static str, String)>)>,
+);
+
+/// Control field editor hook for extracted widget/shell crates.
+#[derive(Clone, Copy)]
+pub struct EditControlHook(
+    pub fn(&mut AppContext, StableNodeId, &str, &str) -> Option<Result<(), String>>,
+);
 
 pub type HoverMoveFn =
     fn(&mut AppContext, DocumentId, Option<StableNodeId>, f32, f32, Duration) -> Handled;
@@ -1355,5 +1517,91 @@ impl CapabilityRegistry {
 
     pub fn add_value_control_a11y(&mut self, ops: &'static ValueControlA11yOps) {
         self.push_unique(ops, |a, b| std::ptr::eq(*a, *b));
+    }
+
+    pub fn set_code_editor_ops(&mut self, ops: &'static CodeEditorOps) {
+        self.set(ops);
+    }
+
+    pub fn set_rich_editor_ops(&mut self, ops: &'static RichEditorOps) {
+        self.set(ops);
+    }
+
+    pub fn set_rich_text_measure_ops(&mut self, ops: &'static RichTextMeasureOps) {
+        crate::world::presentation::register_rich_text_selection_bounds(ops.text_selection_bounds);
+        self.set(ops);
+    }
+
+    pub fn set_auto_overlay_ops(&mut self, ops: &'static AutoOverlayOps) {
+        self.set(ops);
+    }
+
+    pub fn set_color_picker_ops(&mut self, ops: ColorPickerOps) {
+        self.set(ops);
+    }
+
+    pub fn set_toast_ops(&mut self, ops: ToastOps) {
+        self.set(ops);
+    }
+
+    pub fn set_note_rich_editor_scroll(
+        &mut self,
+        f: fn(&mut AppContext, StableNodeId, ScrollOffset) -> Result<(), FrameworkError>,
+    ) {
+        self.set(NoteRichEditorScrollHook(f));
+    }
+
+    pub fn set_touch_text_drag_ops(&mut self, ops: TouchTextDragOps) {
+        self.set(ops);
+    }
+
+    pub fn set_menu_bar_ops(&mut self, ops: &'static MenuBarOps) {
+        self.set(ops);
+    }
+
+    pub fn add_pointer_hooks<C: View>(&mut self, hooks: &'static NodePointerHooks<C>) {
+        if let Some(table) = self
+            .singletons
+            .get_mut(&TypeId::of::<PointerHookExtensions>())
+            .and_then(|b| b.downcast_mut::<PointerHookExtensions>())
+        {
+            table.0.insert(TypeId::of::<C>(), hooks);
+        } else {
+            let mut table = PointerHookExtensions::default();
+            table.0.insert(TypeId::of::<C>(), hooks);
+            self.set(table);
+        }
+    }
+
+    pub(crate) fn pointer_hooks_for(&self, type_id: TypeId) -> Option<&'static dyn ErasedPointer> {
+        self.get::<PointerHookExtensions>()
+            .and_then(|table| table.0.get(&type_id).copied())
+    }
+
+    pub fn add_pointer_ops<C: View>(&mut self, ops: &'static PointerOps) {
+        if let Some(table) = self
+            .singletons
+            .get_mut(&TypeId::of::<PointerOpsExtensions>())
+            .and_then(|b| b.downcast_mut::<PointerOpsExtensions>())
+        {
+            table.0.insert(TypeId::of::<C>(), ops);
+        } else {
+            let mut table = PointerOpsExtensions::default();
+            table.0.insert(TypeId::of::<C>(), ops);
+            self.set(table);
+        }
+    }
+
+    pub(crate) fn pointer_ops_for(&self, type_id: TypeId) -> Option<&'static PointerOps> {
+        self.get::<PointerOpsExtensions>()
+            .and_then(|table| table.0.get(&type_id).copied())
+    }
+
+    pub fn add_inspect_control(&mut self, hook: InspectControlHook) {
+        self.push_unique(hook, |a, b| a.0 as usize == b.0 as usize);
+    }
+
+    pub fn add_edit_control(&mut self, hook: EditControlHook) {
+        self.push_unique(hook, |a, b| a.0 as usize == b.0 as usize);
     }
 }

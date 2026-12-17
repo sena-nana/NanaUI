@@ -32,7 +32,7 @@ pub(super) fn control_layout() -> Arc<nana_ui_core::LayoutStyle> {
 }
 
 /// Shared page-spacing target (24px by default) for heading icon tools.
-pub(crate) fn compact_icon_style(mut style: NodeStyle) -> NodeStyle {
+pub fn compact_icon_style(mut style: NodeStyle) -> NodeStyle {
     use nana_ui_core::LengthSpec::Px;
     style.set_square(None);
     style.set_control_height(None);
@@ -59,7 +59,7 @@ pub(crate) fn compact_icon_style(mut style: NodeStyle) -> NodeStyle {
 /// A heading's labelled tool box: as tall as [`compact_icon_style`]'s square
 /// (the theme's page-spacing target, 24px by default), sized across by its
 /// content, with no block padding. The inline inset stays the caller's.
-pub(crate) fn tool_box(mut style: NodeStyle) -> NodeStyle {
+pub fn tool_box(mut style: NodeStyle) -> NodeStyle {
     use nana_ui_core::LengthSpec::Px;
     style.set_square(None);
     style.set_control_height(None);
@@ -80,7 +80,7 @@ pub(crate) fn tool_box(mut style: NodeStyle) -> NodeStyle {
     style
 }
 
-pub(crate) fn format_range_value(value: f64, step: f64) -> Arc<str> {
+pub fn format_range_value(value: f64, step: f64) -> Arc<str> {
     let decimals = (0_i32..=6)
         .find(|decimals| {
             let scale = 10_f64.powi(*decimals);
@@ -92,43 +92,13 @@ pub(crate) fn format_range_value(value: f64, step: f64) -> Arc<str> {
 
 /// `value` followed by `unit`: a word (`秒`, `px`) after a space, a sign
 /// (`%`, `°`) right after the number.
-pub(crate) fn with_unit(value: Arc<str>, unit: Option<&str>) -> Arc<str> {
+pub fn with_unit(value: Arc<str>, unit: Option<&str>) -> Arc<str> {
     match unit.filter(|unit| !unit.is_empty()) {
         Some(unit) if unit.chars().next().is_some_and(char::is_alphanumeric) => {
             Arc::from(format!("{value} {unit}"))
         }
         Some(unit) => Arc::from(format!("{value}{unit}")),
         None => value,
-    }
-}
-
-pub(super) fn range_field_style() -> NodeStyle {
-    let mut layout = nana_ui_core::LayoutStyle::default();
-    layout
-        .theme
-        .control_typography(nana_ui_core::ControlSize::Medium);
-    crate::theme_intent::weight(&mut layout, nana_ui_core::TextWeight::Medium);
-    NodeStyle {
-        layout: Arc::new(layout),
-        interaction: crate::InteractionStyle {
-            base: SemanticPaint {
-                background: Some(nana_ui_core::SemanticColorRole::Accent),
-                border: Some(nana_ui_core::SemanticColorRole::BorderStrong),
-                ..SemanticPaint::default()
-            },
-            hovered: SemanticPaint {
-                background: Some(nana_ui_core::SemanticColorRole::AccentStrong),
-                ..SemanticPaint::default()
-            },
-            disabled: SemanticPaint {
-                background: Some(nana_ui_core::SemanticColorRole::Faint),
-                border: Some(nana_ui_core::SemanticColorRole::Border),
-                ..SemanticPaint::default()
-            },
-            ..crate::InteractionStyle::default()
-        }
-        .into(),
-        ..NodeStyle::default()
     }
 }
 
@@ -185,7 +155,7 @@ pub(super) fn text_field_style(multiline: bool) -> NodeStyle {
 
 /// The footer is independent of the text row budget. Its action uses the
 /// theme's small-control extent; a count-only footer needs one caption row.
-pub(crate) fn text_area_footer_extent(
+pub fn text_area_footer_extent(
     counter: bool,
     action: bool,
     metrics: nana_ui_core::ThemeMetrics,
@@ -247,9 +217,6 @@ pub(super) struct TextFieldProjection<'a> {
     pub(super) multiline: bool,
     pub(super) style: &'a NodeStyle,
     pub(super) highlight: Option<&'a HighlightRequest>,
-    /// The number a spinner field steps from (its parsed draft, else its
-    /// committed value; see `NumberInput::step_base`) and its rules.
-    pub(super) numeric: Option<(f64, nana_ui_core::NumberFieldSpec)>,
     /// Read after the value: a number field's unit, which is drawn in the
     /// field but is not part of its text.
     pub(super) description: Option<Arc<str>>,
@@ -299,10 +266,6 @@ pub(super) fn project_text_field(
             invalid: field.invalid,
             multiline: field.multiline,
             editable: field.editable,
-            numeric_minimum: field.numeric.and_then(|(_, spec)| spec.minimum),
-            numeric_maximum: field.numeric.and_then(|(_, spec)| spec.maximum),
-            numeric_step: field.numeric.map(|(_, spec)| spec.effective_step()),
-            numeric_value: field.numeric.map(|(value, _)| value),
             description: field.description,
             ..AccessibilityState::default()
         },
@@ -508,7 +471,7 @@ pub(super) fn replace_padding_xy(layout: &mut nana_ui_core::LayoutStyle, x: f32,
     layout.padding_bottom = layout.padding_top;
 }
 
-pub(crate) fn project_common(
+pub fn project_common(
     id: StableNodeId,
     world: &UiWorld,
     mutations: &mut MutationQueue,

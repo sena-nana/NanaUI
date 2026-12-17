@@ -246,10 +246,7 @@ fn switch_thumb_and_range_rail_paint_their_resolved_theme_geometry() {
     }
     let RangeGeometry {
         track, track_girth, ..
-    } = cx
-        .world()
-        .range_geometry(range.stable_id())
-        .expect("range geometry");
+    } = RangeField::geometry(cx.world(), range.stable_id()).expect("range geometry");
     assert_eq!(track_girth, 8.0);
     assert_eq!(
         primitive(&scene, range.stable_id(), 3).bounds.height,
@@ -263,10 +260,7 @@ fn switch_thumb_and_range_rail_paint_their_resolved_theme_geometry() {
     assert_eq!(*border_width, 3.0);
     let RangeGeometry {
         track, track_girth, ..
-    } = cx
-        .world()
-        .range_geometry(rail.stable_id())
-        .expect("rail-only geometry");
+    } = RangeField::geometry(cx.world(), rail.stable_id()).expect("rail-only geometry");
     assert_eq!(track_girth, 2.0);
     assert_eq!(primitive(&scene, rail.stable_id(), 3).bounds.height, 2.0);
     assert_eq!(

@@ -70,7 +70,7 @@ fn diff_view_hunk_only_reject_label_renders_unified_and_split() {
                 )
                 .unwrap();
             cx.append_child(root, diff).unwrap();
-            assert!(cx.assemble_diff_view(diff).unwrap());
+            assert!(DiffView::assemble(cx, diff).unwrap());
         }
 
         let mut session = RuntimeAgentSession::new(doc, 520, 260).unwrap();

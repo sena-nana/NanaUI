@@ -33,8 +33,6 @@ pub enum TextFindScope {
 }
 
 mod caret;
-mod code_intel;
-mod find;
 #[cfg(test)]
 mod tests;
 
@@ -46,7 +44,7 @@ pub struct FocusedTextEditor {
     pub accepts_input: bool,
     pub accepts_selection: bool,
     pub code_editing: Option<CodeEditing>,
-    pub(crate) kind: TextEditorKind,
+    pub kind: TextEditorKind,
 }
 
 impl FocusedTextEditor {
@@ -112,14 +110,14 @@ pub(super) struct PlainEditorHooks {
 }
 
 /// The editing tables of the editor type `C`.
-pub(crate) struct Editable<C>(std::marker::PhantomData<C>);
+pub struct Editable<C>(std::marker::PhantomData<C>);
 
 impl<C: EditableText> Editable<C> {
     /// A composite's search field.
-    pub(crate) const HOOKS: EditableHooks = Self::with_plain(None);
+    pub const HOOKS: EditableHooks = Self::with_plain(None);
 
     /// A plain editor (`C::PLAIN` names which).
-    pub(crate) const EDITOR_HOOKS: EditableHooks = Self::with_plain(Some(&Self::PLAIN));
+    pub const EDITOR_HOOKS: EditableHooks = Self::with_plain(Some(&Self::PLAIN));
 
     const PLAIN: PlainEditorHooks = PlainEditorHooks {
         kind: C::PLAIN.expect("a plain editor names its kind"),
@@ -173,7 +171,7 @@ impl<C: EditableText> Editable<C> {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum TextEditorKind {
+pub enum TextEditorKind {
     Area,
     Field,
     /// A [`crate::NumberInput`]'s draft. Edits change the draft only; the
@@ -188,7 +186,7 @@ pub(crate) enum TextEditorKind {
 /// 落点指示线；释放时 `active` 执行移动/复制（单次拼接修订，一步撤销），
 /// `pending` 回落为普通点击落 caret。
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) struct TextSelectionDrag {
+pub struct TextSelectionDrag {
     pub pointer_id: u64,
     pub node: StableNodeId,
     pub kind: TextEditorKind,
@@ -208,9 +206,9 @@ pub(crate) struct TextSelectionDrag {
 pub(crate) const TEXT_SELECTION_DRAG_THRESHOLD: f32 = super::input::DRAG_SLOP;
 
 /// One committed value edit: the next value and where the caret lands.
-pub(super) struct EditorEdit {
-    value: String,
-    selection: TextSelection,
+pub struct EditorEdit {
+    pub value: String,
+    pub selection: TextSelection,
 }
 
 impl From<(String, usize)> for EditorEdit {
@@ -252,7 +250,7 @@ impl AppContext {
     }
 
     /// The focused plain editor's node, composition or not.
-    pub(super) fn focused_plain_editor_node(&self, document: DocumentId) -> Option<StableNodeId> {
+    pub(crate) fn focused_plain_editor_node(&self, document: DocumentId) -> Option<StableNodeId> {
         self.focused_plain_editor_kind(document)
             .map(|(node, _)| node)
     }
@@ -304,7 +302,7 @@ impl AppContext {
         .ok()
     }
 
-    pub(super) fn editor_text_atoms(
+    pub(crate) fn editor_text_atoms(
         &self,
         node: StableNodeId,
         kind: TextEditorKind,
@@ -325,7 +323,7 @@ impl AppContext {
     /// view's when there is one, the committed text otherwise — as the shared,
     /// stamped values the presentation pass laid out, so the host answers a
     /// probe without comparing the text it already holds geometry for.
-    pub(super) fn editor_probe_text(
+    pub(crate) fn editor_probe_text(
         &self,
         node: StableNodeId,
         fold_view: Option<&crate::world::TextDisplayView>,
@@ -340,7 +338,7 @@ impl AppContext {
         }
     }
 
-    pub(super) fn editor_state(
+    pub(crate) fn editor_state(
         &self,
         node: StableNodeId,
     ) -> Result<TextInputState, FrameworkError> {
@@ -455,14 +453,20 @@ impl AppContext {
         )
     }
 
-    pub(super) fn write_editor_selection(
+    pub(crate) fn write_editor_selection(
         &mut self,
         node: StableNodeId,
         selection: TextSelection,
     ) -> Result<bool, FrameworkError> {
         // 光标落在折叠隐藏区间内 → 该折叠自动展开（reveal 语义；查找导航
         // 跳转也经由此路径展开）。
-        self.unfold_text_folds_containing(node, &[selection.focus])?;
+        if let Some(ops) = self
+            .capabilities
+            .get::<crate::framework::hooks::CodeEditorOps>()
+            .copied()
+        {
+            (ops.unfold_text_folds_containing)(self, node, &[selection.focus])?;
+        }
         let changed = self.update_editor_state(node, |state| {
             if state.selection == selection {
                 return false;
@@ -482,7 +486,7 @@ impl AppContext {
     /// Write the complete selection set (primary plus additional cursors),
     /// restoring the invariants in place — cursors that moved onto the same
     /// offset fuse here. Selection-only move: no change event is emitted.
-    pub(super) fn write_editor_selections(
+    pub(crate) fn write_editor_selections(
         &mut self,
         node: StableNodeId,
         selection: TextSelection,
@@ -494,7 +498,13 @@ impl AppContext {
         let focuses: Vec<usize> = std::iter::once(selection.focus)
             .chain(additional.iter().map(|selection| selection.focus))
             .collect();
-        self.unfold_text_folds_containing(node, &focuses)?;
+        if let Some(ops) = self
+            .capabilities
+            .get::<crate::framework::hooks::CodeEditorOps>()
+            .copied()
+        {
+            (ops.unfold_text_folds_containing)(self, node, &focuses)?;
+        }
         let changed = self.update_editor_state(node, |state| {
             if state.selection == selection && state.additional_selections == additional {
                 return false;
@@ -513,7 +523,7 @@ impl AppContext {
 
     /// Apply a committed value edit and emit the editor's change event.
     /// `Ok(false)` means the edit declined or changed nothing.
-    pub(super) fn edit_editor(
+    pub(crate) fn edit_editor(
         &mut self,
         node: StableNodeId,
         origin: crate::TextEditOrigin,
@@ -539,7 +549,7 @@ impl AppContext {
     /// [`apply_cursor_edits`] splices everything into one output string, and
     /// the selection set is rebuilt and normalized — one intermediate String,
     /// never one per cursor.
-    pub(super) fn edit_editor_multi(
+    pub(crate) fn edit_editor_multi(
         &mut self,
         node: StableNodeId,
         origin: crate::TextEditOrigin,
@@ -602,7 +612,7 @@ impl AppContext {
     /// Commit a value edit together with the rebuilt selection set. The set
     /// is normalized here so overlapping or touching cursors fuse in the
     /// same pass that emits the change event.
-    pub(super) fn commit_editor_value(
+    pub(crate) fn commit_editor_value(
         &mut self,
         node: StableNodeId,
         value: crate::TextValue,
@@ -610,12 +620,17 @@ impl AppContext {
         additional: Vec<TextSelection>,
         origin: crate::TextEditOrigin,
     ) -> Result<bool, FrameworkError> {
-        let linked = self.world.text_snippet_session(node).and_then(|session| {
-            let old = self.editor_state(node).ok()?;
-            session.linked_edit(&old.value, &value, selection)
-        });
-        let (value, selection, linked_session) = if let Some((value, selection, session)) = linked {
-            (value.into(), selection, Some(session))
+        let linked = self
+            .capabilities
+            .get::<&'static crate::framework::CodeEditorOps>()
+            .copied()
+            .and_then(|ops| {
+                let prepared = (ops.prepare_snippet_edit)(&self.world, node)?;
+                let old = self.editor_state(node).ok()?;
+                (ops.apply_snippet_edit)(prepared, &old.value, &value, selection)
+            });
+        let (value, selection, overlay_cmd) = if let Some((value, selection, cmd)) = linked {
+            (value.into(), selection, Some(cmd))
         } else {
             (value, selection, None)
         };
@@ -626,9 +641,9 @@ impl AppContext {
         };
         next.normalize_selections();
         let changed = self.replace_editor_state(node, origin, next)?;
-        if changed && let Some(session) = linked_session {
+        if changed && let Some(cmd) = overlay_cmd {
             let mut mutations = MutationQueue::new();
-            mutations.set_text_input_snippet(node, Some(session));
+            mutations.update_text_editor_overlay_boxed(node, cmd);
             self.world.commit(mutations)?;
         }
         Ok(changed)
@@ -636,26 +651,26 @@ impl AppContext {
 }
 
 #[derive(Default)]
-pub(super) struct TextEditSession {
+pub(crate) struct TextEditSession {
     /// Live text drag-selection: pointer id, node, and the anchor offset.
-    pub(super) text_pointer_drag: Option<(u64, StableNodeId, usize)>,
+    pub(crate) text_pointer_drag: Option<(u64, StableNodeId, usize)>,
     /// Document-level `user-select` drag: pointer, document, node, anchor.
-    pub(super) document_select_drag: Option<(u64, DocumentId, StableNodeId, usize)>,
+    pub(crate) document_select_drag: Option<(u64, DocumentId, StableNodeId, usize)>,
     /// Live minimap navigation drag: pointer id, node, and editor kind.
-    pub(super) text_minimap_drag: Option<(u64, StableNodeId, TextEditorKind)>,
+    pub(crate) text_minimap_drag: Option<(u64, StableNodeId, TextEditorKind)>,
     /// 拖拽移动选中文本的状态机（多行编辑器、单选区、非 IME；按下落在
     /// 主选区内部时进入，超过阈值激活，释放执行移动/复制或回落为点击）。
-    pub(super) text_selection_drag: Option<crate::framework::text_edit::TextSelectionDrag>,
+    pub(crate) text_selection_drag: Option<crate::framework::text_edit::TextSelectionDrag>,
     /// Last press inside a text editor for double/triple click counting.
-    pub(super) text_pointer_click: Option<super::TextPointerClick>,
+    pub(crate) text_pointer_click: Option<super::TextPointerClick>,
     /// The editor a press is focusing, for that press only: it hits the
     /// text as drawn before the focus moved.
-    pub(super) unfocused_press: Option<StableNodeId>,
+    pub(crate) unfocused_press: Option<StableNodeId>,
     /// Horizontal goal column retained across chained vertical moves.
-    pub(super) caret_goal_x: Option<(StableNodeId, f32)>,
+    pub(crate) caret_goal_x: Option<(StableNodeId, f32)>,
     /// Expand/shrink selection record: prior selection sets per node, valid
     /// only while the editor's value is unchanged (any edit clears it).
-    pub(super) selection_expansions: Option<(
+    pub(crate) selection_expansions: Option<(
         StableNodeId,
         Vec<(crate::TextSelection, Vec<crate::TextSelection>)>,
         String,

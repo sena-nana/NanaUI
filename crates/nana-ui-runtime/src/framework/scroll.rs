@@ -646,7 +646,11 @@ impl AppContext {
             .store
             .views
             .get(&id)
-            .is_some_and(|view| view.is::<TextArea>() || view.is::<crate::RichTextEditor>());
+            .is_some_and(|view| view.is::<TextArea>())
+            || self
+                .behavior(id)
+                .and_then(|b| b.pointer_ops)
+                .is_some_and(|p| p.is_scrollable_editor);
         let (x, y) = if editor {
             // An editor scrolls once it has shaped a value to scroll over.
             if self.world.text_scroll_metrics(id).is_none() {
@@ -714,21 +718,9 @@ impl AppContext {
         })
     }
 
-    /// A rich text editor keeps the offset it was scrolled to.
-    pub(crate) fn note_rich_editor_scroll(
-        &mut self,
-        id: StableNodeId,
-        applied: ScrollOffset,
-    ) -> Result<(), FrameworkError> {
-        self.update_component(
-            Entity::<crate::RichTextEditor>::from_stable_id(id),
-            |area, _| area.scroll_offset = applied,
-        )
-    }
-
     /// An explicit position, a pixel wheel or a grabbed bar ends any line
     /// wheel glide and touch fling on `id`.
-    pub(super) fn stop_scroll_motion(&mut self, id: StableNodeId) {
+    pub(crate) fn stop_scroll_motion(&mut self, id: StableNodeId) {
         self.component_lifecycle.wheel_scrolls.remove(&id);
         self.stop_touch_fling(id);
     }

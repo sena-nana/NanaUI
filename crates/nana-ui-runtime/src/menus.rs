@@ -1,5 +1,6 @@
 use std::sync::Arc;
 
+use crate::Icons;
 use nana_ui_core::{
     AnchoredMenuPlacement, ControlSize, Icon, LengthSpec, LineHeightSpec, PositionSpec,
     SemanticColorRole, SemanticPalette, ThemeMetrics, icon_y_on_text_glyph_center,
@@ -1050,11 +1051,11 @@ pub struct ActionMenuItemVisual {
 
 impl crate::ActionMenu {
     /// Configure a labelled dropdown trigger with a built-in chevron
-    /// (`Icon::ChevronDown`).
+    /// (`Icons::ChevronDown`).
     pub fn dropdown_trigger(mut self, label: impl Into<Arc<str>>) -> Self {
         self.popover =
             self.popover
-                .trigger_tool(Icon::ChevronDown, label, nana_ui_core::ButtonKind::Menu);
+                .trigger_tool(Icons::ChevronDown, label, nana_ui_core::ButtonKind::Menu);
         self.popover.compact_trigger = false;
         self
     }
@@ -1983,7 +1984,7 @@ mod tests {
                 ActionMenuItem::new("Delete")
                     .hint("⌫")
                     .danger(true)
-                    .leading(Icon::Close),
+                    .leading(Icons::Close),
             )
             .unwrap();
         let id = item.stable_id();
@@ -2154,7 +2155,7 @@ mod tests {
             .create_component(
                 document(),
                 ContextMenu::new(8.0, 12.0).items([
-                    ContextMenuItem::new("add", "Add").icon(Icon::Add),
+                    ContextMenuItem::new("add", "Add").icon(Icons::Add),
                     ContextMenuItem::new("rename", "Rename"),
                 ]),
             )
@@ -2165,7 +2166,7 @@ mod tests {
         {
             Some(visual) => {
                 assert_eq!(visual.rows.len(), 2);
-                assert_eq!(visual.rows[0].icon, Some(Icon::Add));
+                assert_eq!(visual.rows[0].icon, Some(Icons::Add));
                 assert_eq!(visual.rows[1].icon, None);
             }
             other => panic!("context menu visual: {other:?}"),
@@ -2552,7 +2553,7 @@ mod tests {
                 hint: None,
                 disabled: false,
                 checked: false,
-                icon: Some(Icon::Add),
+                icon: Some(Icons::Add),
                 image: None,
                 accessible_name: None,
                 mark: crate::MenuItemMark::Command,
@@ -2589,7 +2590,7 @@ mod tests {
         let Some((kind, icon_box, _)) = options[0].icon else {
             panic!("expected Add icon geometry");
         };
-        assert_eq!(kind, Icon::Add);
+        assert_eq!(kind, Icons::Add);
         assert!(icon_box.width > 0.0 && icon_box.height > 0.0);
         assert!(options[0].label.bounds.x >= icon_box.x + icon_box.width);
         assert!(options[0].label.bounds.width > 0.0);
@@ -2848,10 +2849,10 @@ mod tests {
     fn action_menu_item_picture_takes_the_icon_lane_a_line_box_across() {
         let (context, items) = laid_out_items(vec![
             ActionMenuItem::new("Alice")
-                .leading(Icon::Add)
+                .leading(Icons::Add)
                 .leading_image("thumb.alice"),
             ActionMenuItem::new("Nobody").leading_image(""),
-            ActionMenuItem::new("Add").leading(Icon::Add),
+            ActionMenuItem::new("Add").leading(Icons::Add),
             ActionMenuItem::new("Plain"),
         ]);
         let theme = context.world().theme();
@@ -2894,7 +2895,7 @@ mod tests {
         // Rows without a picture lay out as before.
         let (icon, image, icon_label) = parts(2);
         let (icon, icon_box, _) = icon.expect("icon");
-        assert_eq!(icon, Icon::Add);
+        assert_eq!(icon, Icons::Add);
         assert_eq!(image, None);
         assert_eq!(icon_box.x, items[2].1.x + padding);
         assert_eq!(
@@ -2939,7 +2940,7 @@ mod tests {
                 document(),
                 ContextMenu::new(8.0, 12.0).items([
                     ContextMenuItem::new("alice", "Alice").image("thumb.alice"),
-                    ContextMenuItem::new("add", "Add").icon(Icon::Add),
+                    ContextMenuItem::new("add", "Add").icon(Icons::Add),
                 ]),
             )
             .unwrap();
@@ -2973,9 +2974,9 @@ mod tests {
             mark: crate::MenuItemMark::Command,
         };
         let rows = [
-            row("Alice", Some(Icon::Add), Some("thumb.alice")),
+            row("Alice", Some(Icons::Add), Some("thumb.alice")),
             row("Nobody", None, Some("")),
-            row("Add", Some(Icon::Add), None),
+            row("Add", Some(Icons::Add), None),
             row("Plain", None, None),
         ];
         let bounds = LayoutBox {
@@ -3118,7 +3119,7 @@ mod tests {
         // ActionMenu::dropdown_trigger configures a labelled chevron trigger.
         let menu = crate::ActionMenu::new().dropdown_trigger("Devices");
         assert_eq!(menu.popover.trigger.as_ref(), "Devices");
-        assert_eq!(menu.popover.trigger_icon, Some(Icon::ChevronDown));
+        assert_eq!(menu.popover.trigger_icon, Some(Icons::ChevronDown));
         assert!(menu.popover.trigger_labelled);
     }
 }

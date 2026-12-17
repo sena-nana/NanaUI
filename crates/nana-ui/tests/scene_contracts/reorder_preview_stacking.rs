@@ -7,9 +7,9 @@ use nana_ui::RuntimeDocument;
 use nana_ui_core::LengthSpec;
 use nana_ui_runtime::view::{button, entity_ref, widget, with_refs};
 use nana_ui_runtime::{
-    DocumentId, LayoutViewport, MeasureTextShaper, Popover, ReorderItem, ReorderList, StableNodeId,
-    Stack,
+    DocumentId, LayoutViewport, MeasureTextShaper, Popover, StableNodeId, Stack,
 };
+use nana_ui_widgets::{ReorderItem, ReorderList};
 
 const SURFACE_SLOT: u64 = 0xFFFF_FFE0 << 32;
 
@@ -71,15 +71,9 @@ fn a_dragged_rows_preview_paints_over_its_neighbours_and_under_an_open_menu() {
     let below = runtime.context().world().layout_box(b).unwrap();
     let (x, y) = (start.x + 20.0, start.y + 20.0);
     let context = runtime.context_mut();
-    assert!(
-        context
-            .begin_reorder_list_pointer(id, 1, list.stable_id(), x, y)
-            .unwrap()
-    );
+    assert!(ReorderList::begin_pointer(context, id, 1, list.stable_id(), x, y).unwrap());
     // Over the lower half of `b`: `a` hangs over it and `b` makes room.
-    context
-        .update_reorder_list_pointer(id, 1, x, below.y + 30.0)
-        .unwrap();
+    ReorderList::update_pointer(context, id, 1, x, below.y + 30.0).unwrap();
     runtime.flush(viewport(), &mut MeasureTextShaper).unwrap();
 
     let order: Vec<(StableNodeId, u64)> = runtime

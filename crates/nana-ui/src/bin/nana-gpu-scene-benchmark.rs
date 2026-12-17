@@ -19,7 +19,7 @@ use nana_ui::runtime::{
 };
 use nana_ui::{
     ButtonKind, GpuContext, GpuStageTimings, GpuWorkObservation, HostTexture, HostTextureAlphaMode,
-    HostTextureRegistry, Icon, NanaTextShaper, SceneGpuRendererRegistry, ScenePaintViewport,
+    HostTextureRegistry, Icons, NanaTextShaper, SceneGpuRendererRegistry, ScenePaintViewport,
     SceneWgpuPainter, default_scene_gpu_renderers,
 };
 use nana_ui_core::{PaintTransform, TransformOrigin};
@@ -959,7 +959,7 @@ struct DocumentHandles {
 enum PathNode {
     Canvas(Entity<List>),
     #[cfg(feature = "rich-text")]
-    Mermaid(Entity<nana_ui_runtime::NativeMarkdown>),
+    Mermaid(Entity<nana_ui::runtime::NativeMarkdown>),
 }
 
 /// Change what `animation` names about the vector content, for this frame.
@@ -1148,7 +1148,7 @@ fn ui_document(params: &ScenarioParams) -> Result<(RuntimeDocument, DocumentHand
                 "icon" => {
                     let child = document
                         .context_mut()
-                        .create_component(document_id, IconGlyph::new(Icon::File))
+                        .create_component(document_id, IconGlyph::new(Icons::File))
                         .expect("icon");
                     document
                         .context_mut()

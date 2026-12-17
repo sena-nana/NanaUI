@@ -2,7 +2,8 @@
 //! recipe, from `Popover::trigger_style` through the Runtime to the scene.
 
 use nana_ui::RuntimeDocument;
-use nana_ui_core::{Icon, LengthSpec};
+use nana_ui::icons::Icons;
+use nana_ui_core::LengthSpec;
 use nana_ui_runtime::{DocumentId, LayoutViewport, MeasureTextShaper, NodeStyle, Popover, Stack};
 use nana_ui_scene::{PrimitiveId, ScenePrimitiveKind};
 
@@ -14,7 +15,7 @@ fn trigger_corners(style: Option<NodeStyle>) -> [f32; 4] {
         .context_mut()
         .create_component(id, Stack::column(0.0))
         .unwrap();
-    let mut popover = Popover::new().trigger_icon(Icon::Add, "More");
+    let mut popover = Popover::new().trigger_icon(Icons::Add, "More");
     if let Some(style) = style {
         popover = popover.trigger_style(style);
     }

@@ -263,7 +263,6 @@ impl Default for WorldMotion {
     }
 }
 
-#[cfg_attr(not(any(feature = "diagram", feature = "rich-text")), allow(dead_code))]
 pub(crate) trait WorldCache: Send {
     fn clear(&mut self);
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any;
@@ -279,7 +278,6 @@ impl<T: Send + 'static> WorldCache for Vec<T> {
     }
 }
 
-#[cfg_attr(not(feature = "controls"), allow(dead_code))]
 pub(in crate::world) trait MotionAttachment: Send {
     fn forget_node(&mut self, id: StableNodeId);
     fn is_empty(&self) -> bool;

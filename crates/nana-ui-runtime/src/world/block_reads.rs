@@ -38,7 +38,7 @@ pub(crate) enum BlockExtentRole {
 /// Packed into 4 bytes: bit `0` is `local`, bits `1..=2` hold [`BlockExtentRole`],
 /// and bits `3..32` hold the saturating `reading_children` count.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub(crate) struct BlockExtentReads(u32);
+pub struct BlockExtentReads(u32);
 
 const _: () = assert!(std::mem::size_of::<BlockExtentReads>() == 4);
 

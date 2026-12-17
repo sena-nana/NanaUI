@@ -7,12 +7,10 @@ use std::sync::{Arc, Mutex};
 use nana_text::NativeTextEngine;
 use nana_text::font::{FaceDescriptor, FallbackPolicy, FontSystem, GenericFamily, font_blob};
 use nana_ui::RuntimeDocument;
+use nana_ui_code_editor::{RichEditCommand, RichTextEditor, RichTextEditorEvent};
 use nana_ui_input::{CompositionInput, InputPayload, PointerPhase};
-use nana_ui_runtime::scene_contract::rich_editor_caret_box;
-use nana_ui_runtime::{
-    DocumentId, Entity, HeadlessInput, LayoutViewport, NanaTextEngineShaper, RichEditCommand,
-    RichTextEditor, RichTextEditorEvent,
-};
+use nana_ui_runtime::{DocumentId, Entity, HeadlessInput, LayoutViewport, NanaTextEngineShaper};
+use nana_ui_scene_ir::rich_editor_caret_box;
 
 /// A real text layout, so displayed and committed bytes really differ.
 struct Fixture {
@@ -70,10 +68,12 @@ impl Fixture {
     }
 
     fn preedit(&mut self, range: std::ops::Range<usize>, text: &str) {
-        self.runtime
-            .context_mut()
-            .rich_edit(self.editor, RichEditCommand::Select(range))
-            .unwrap();
+        RichTextEditor::edit(
+            self.runtime.context_mut(),
+            self.editor,
+            RichEditCommand::Select(range),
+        )
+        .unwrap();
         for composition in [
             CompositionInput::Start,
             CompositionInput::Update {
@@ -133,10 +133,7 @@ fn empty_preedit_click_cancels_composition_and_allows_typing_and_undo() {
             .unwrap(),
         "继续"
     );
-    f.runtime
-        .context_mut()
-        .rich_edit(f.editor, RichEditCommand::Undo)
-        .unwrap();
+    RichTextEditor::edit(f.runtime.context_mut(), f.editor, RichEditCommand::Undo).unwrap();
     assert_eq!(f.selection(), (0, 0));
     assert_eq!(
         f.runtime

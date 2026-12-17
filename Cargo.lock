@@ -2210,6 +2210,7 @@ dependencies = [
  "nana-mobile-host",
  "nana-mobile-probe",
  "nana-ui",
+ "nana-ui-accesskit",
  "nana-ui-core",
  "nana-ui-platform",
  "nana-wgpu",
@@ -2442,13 +2443,18 @@ dependencies = [
  "nana-package",
  "nana-svg-raster",
  "nana-text",
+ "nana-ui-accesskit",
  "nana-ui-charts",
+ "nana-ui-code-editor",
  "nana-ui-core",
+ "nana-ui-headless",
  "nana-ui-input",
  "nana-ui-platform",
  "nana-ui-runtime",
  "nana-ui-scene",
  "nana-ui-scene-ir",
+ "nana-ui-shell",
+ "nana-ui-widgets",
  "nana-wgpu",
  "nana-window",
  "png",
@@ -2462,11 +2468,38 @@ dependencies = [
 ]
 
 [[package]]
+name = "nana-ui-accesskit"
+version = "0.1.0-alpha.1"
+dependencies = [
+ "accesskit",
+ "nana-ui-core",
+ "nana-ui-runtime",
+]
+
+[[package]]
 name = "nana-ui-charts"
 version = "0.1.0-alpha.1"
 dependencies = [
  "bytemuck",
  "nana-ui-core",
+]
+
+[[package]]
+name = "nana-ui-code-editor"
+version = "0.1.0-alpha.1"
+dependencies = [
+ "fancy-regex 0.16.2",
+ "nana-diagnostics",
+ "nana-text",
+ "nana-ui-core",
+ "nana-ui-input",
+ "nana-ui-runtime",
+ "nana-ui-scene-ir",
+ "serde",
+ "serde_json",
+ "two-face",
+ "unicode-segmentation",
+ "unicode-width",
 ]
 
 [[package]]
@@ -2509,6 +2542,7 @@ dependencies = [
  "nana-gpu",
  "nana-ui",
  "nana-ui-core",
+ "nana-ui-headless",
  "nana-ui-platform",
  "nana-ui-scene",
  "nana-wgpu",
@@ -2525,6 +2559,21 @@ dependencies = [
  "nana-ui-core",
  "unicode-linebreak",
  "unicode-segmentation",
+]
+
+[[package]]
+name = "nana-ui-headless"
+version = "0.1.0-alpha.1"
+dependencies = [
+ "nana-diagnostics",
+ "nana-text",
+ "nana-ui-core",
+ "nana-ui-input",
+ "nana-ui-platform",
+ "nana-ui-runtime",
+ "nana-ui-scene",
+ "nana-ui-scene-ir",
+ "pollster",
 ]
 
 [[package]]
@@ -2556,7 +2605,6 @@ dependencies = [
 name = "nana-ui-runtime"
 version = "0.1.0-alpha.1"
 dependencies = [
- "fancy-regex 0.16.2",
  "fixed_decimal",
  "foldhash",
  "hashbrown 0.17.1",
@@ -2571,22 +2619,13 @@ dependencies = [
  "libc",
  "nana-diagnostics",
  "nana-text",
- "nana-ui-charts",
  "nana-ui-core",
- "nana-ui-diagram",
  "nana-ui-input",
  "nana-ui-scene-ir",
  "nana-ui-view-macros",
  "nana-ui-view-schema",
- "pulldown-cmark",
- "qrcode",
- "ratex-layout",
- "ratex-parser",
- "ratex-svg",
- "ratex-types",
  "serde",
  "serde_json",
- "two-face",
  "unicode-segmentation",
  "unicode-width",
  "writeable",
@@ -2629,6 +2668,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "nana-ui-shell"
+version = "0.1.0-alpha.1"
+dependencies = [
+ "nana-diagnostics",
+ "nana-ui-core",
+ "nana-ui-input",
+ "nana-ui-platform",
+ "nana-ui-runtime",
+ "nana-ui-scene-ir",
+ "nana-ui-view-schema",
+ "nana-ui-widgets",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "nana-ui-view-codegen"
 version = "0.1.0-alpha.1"
 dependencies = [
@@ -2668,6 +2723,34 @@ dependencies = [
  "nana-ui-platform",
  "nana-wgpu",
  "pollster",
+]
+
+[[package]]
+name = "nana-ui-widgets"
+version = "0.1.0-alpha.1"
+dependencies = [
+ "hashbrown 0.17.1",
+ "nana-diagnostics",
+ "nana-text",
+ "nana-ui-charts",
+ "nana-ui-code-editor",
+ "nana-ui-core",
+ "nana-ui-diagram",
+ "nana-ui-input",
+ "nana-ui-platform",
+ "nana-ui-runtime",
+ "nana-ui-scene-ir",
+ "nana-ui-view-schema",
+ "pulldown-cmark",
+ "qrcode",
+ "ratex-layout",
+ "ratex-parser",
+ "ratex-svg",
+ "ratex-types",
+ "serde",
+ "serde_json",
+ "unicode-segmentation",
+ "unicode-width",
 ]
 
 [[package]]
@@ -6091,3 +6174,35 @@ dependencies = [
  "syn 3.0.7",
  "winnow",
 ]
+
+[[patch.unused]]
+name = "live2d"
+version = "0.1.0"
+
+[[patch.unused]]
+name = "live2d-asset-model"
+version = "0.1.0"
+
+[[patch.unused]]
+name = "live2d-asset-tools"
+version = "0.1.0"
+
+[[patch.unused]]
+name = "live2d-core"
+version = "0.1.0"
+
+[[patch.unused]]
+name = "live2d-probe"
+version = "0.1.0"
+
+[[patch.unused]]
+name = "live2d-render"
+version = "0.1.0"
+
+[[patch.unused]]
+name = "live2d-runtime"
+version = "0.1.0"
+
+[[patch.unused]]
+name = "live2d-test-support"
+version = "0.1.0"

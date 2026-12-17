@@ -751,7 +751,7 @@ fn what_a_fixed_box_holds_is_culled_where_a_cold_scene_culls_it_through_moves() 
 /// their records on the page and extracted again under every move, too.
 #[test]
 fn moved_controls_that_read_little_of_the_page_keep_what_they_built() {
-    use nana_ui_core::Icon;
+    use nana_ui::icons::Icons;
     use nana_ui_runtime::{Popover, Select, SelectOption};
     let document_id = DocumentId::new(1).unwrap();
     let mut runtime = document();
@@ -806,7 +806,7 @@ fn moved_controls_that_read_little_of_the_page_keep_what_they_built() {
     queue.set_widget_visual(
         icon,
         Some(nana_ui_runtime::IconVisual {
-            icon: Icon::Add,
+            icon: Icons::Add,
             size: 12.0,
             tooltip: None,
         }),
@@ -817,7 +817,7 @@ fn moved_controls_that_read_little_of_the_page_keep_what_they_built() {
             .context_mut()
             .create_detached_component(
                 document_id,
-                nana_ui_runtime::NativeMarkdown::from_source(
+                nana_ui_widgets::NativeMarkdown::from_source(
                     "# Title\n\nSome *body* text.\n\n```mermaid\ngraph LR\n  A --> B\n```\n",
                 ),
             )
@@ -2262,7 +2262,7 @@ fn a_row_given_a_glyph_over_what_it_holds_paints_like_a_cold_scene() {
         queue.set_widget_visual(
             row_id(0),
             over.then_some(IconVisual {
-                icon: nana_ui_core::Icon::Close,
+                icon: nana_ui::Icons::Close,
                 size: 12.0,
                 tooltip: None,
             }),

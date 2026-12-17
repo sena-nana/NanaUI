@@ -13,6 +13,16 @@ use nana_ui_core::FrameStage;
 pub use nana_ui_core::GpuWorkObservation;
 use nana_ui_runtime::FrameProfiler;
 
+/// What mirroring a window's scene into the platform compositor has cost since
+/// the host started.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct CompositionWork {
+    pub native_content: crate::NativeContentWork,
+    pub commits: usize,
+    pub tree_mutations: usize,
+    pub native_chrome_writes: usize,
+}
+
 pub(crate) type TransientBufferRegistry = Arc<Mutex<Vec<(TransientResourceKey, wgpu::Buffer)>>>;
 
 /// What a sink needs from the frame it records into.

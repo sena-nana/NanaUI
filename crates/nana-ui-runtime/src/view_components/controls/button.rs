@@ -4,8 +4,8 @@ use std::sync::Arc;
 use super::super::ComponentView;
 use super::super::component_view::{
     TextFieldProjection, apply_input_recipe, compact_icon_style, control_layout,
-    format_range_value, project_common, project_text_field, range_field_style, shared_label,
-    text_area_footer_extent, text_field_style, tool_box, with_unit,
+    format_range_value, project_common, project_text_field, shared_label, text_area_footer_extent,
+    text_field_style, tool_box, with_unit,
 };
 use super::super::events::*;
 use crate::layout_edits::{LayoutEdit, LengthBits, StackPreset, edit_layout};
@@ -1001,7 +1001,8 @@ pub struct IconButton {
     /// [`IconButton::icon_size`].
     pub icon_size: Option<f32>,
     pub tooltip: Option<IconButtonTooltip>,
-    pub(crate) tooltip_open: bool,
+    #[doc(hidden)]
+    pub tooltip_open: bool,
     /// Take every colour from [`Self::style`] as written instead of from
     /// [`Self::kind`], the disabled look included. Off by default; see
     /// [`IconButton::colors_from_style`].

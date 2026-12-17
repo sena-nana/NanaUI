@@ -2,6 +2,11 @@
 members = [
     "crates/nana-ui-core",
     "crates/nana-ui-runtime",
+    "crates/nana-ui-accesskit",
+    "crates/nana-ui-headless",
+    "crates/nana-ui-code-editor",
+    "crates/nana-ui-widgets",
+    "crates/nana-ui-shell",
     "crates/nana-ui-view-schema",
     "crates/nana-ui-view-codegen",
     "crates/nana-ui-css",
@@ -63,6 +68,11 @@ nana-icons-tabler = { version = "0.1.0-alpha.1", path = "crates/nana-icons-table
 # Facades forward optional runtime capabilities explicitly. Inheriting these
 # defaults would otherwise defeat an application's `default-features = false`.
 nana-ui-runtime = { version = "0.1.0-alpha.1", path = "crates/nana-ui-runtime", default-features = false }
+nana-ui-accesskit = { version = "0.1.0-alpha.1", path = "crates/nana-ui-accesskit" }
+nana-ui-headless = { version = "0.1.0-alpha.1", path = "crates/nana-ui-headless", default-features = false }
+nana-ui-code-editor = { version = "0.1.0-alpha.1", path = "crates/nana-ui-code-editor", default-features = false }
+nana-ui-widgets = { version = "0.1.0-alpha.1", path = "crates/nana-ui-widgets", default-features = false }
+nana-ui-shell = { version = "0.1.0-alpha.1", path = "crates/nana-ui-shell", default-features = false }
 nana-ui-scene-ir = { version = "0.1.0-alpha.1", path = "crates/nana-ui-scene-ir" }
 nana-ui-scene = { version = "0.1.0-alpha.1", path = "crates/nana-ui-scene", default-features = false }
 nana-ui-charts = { version = "0.1.0-alpha.1", path = "crates/nana-ui-charts" }

@@ -289,12 +289,7 @@ impl NanaTextEngineShaper {
 /// Rich-text geometry places graphemes one by one; asking the engine for a
 /// whole run at once is what keeps kerning, ligatures and joining forms the
 /// ones the painter draws when it shapes the same run.
-#[cfg(any(feature = "rich-text", feature = "diagram"))]
-pub(crate) fn grapheme_advances(
-    engine: &SharedTextEngine,
-    text: &str,
-    style: &ComputedStyle,
-) -> Vec<f32> {
+pub fn grapheme_advances(engine: &SharedTextEngine, text: &str, style: &ComputedStyle) -> Vec<f32> {
     use unicode_segmentation::UnicodeSegmentation as _;
     let constraints = TextShapeConstraints::default();
     let layout = nana_text::lock_text_engine(engine).layout(
@@ -327,8 +322,7 @@ pub(crate) fn grapheme_advances(
 /// Where the first line of `text`, laid out unwrapped in `style`, puts its
 /// alphabetic baseline below the layout's top: what a painter drawing the
 /// run top-aligned in a box puts below the box's top edge.
-#[cfg(feature = "rich-text")]
-pub(crate) fn first_line_baseline(
+pub fn first_line_baseline(
     engine: &SharedTextEngine,
     text: &str,
     style: &ComputedStyle,
@@ -348,7 +342,6 @@ pub(crate) fn first_line_baseline(
         .filter(|value| value.is_finite())
 }
 
-#[cfg(any(feature = "rich-text", feature = "diagram"))]
 fn finite_or_zero(value: f32) -> f32 {
     if value.is_finite() && value > 0.0 {
         value

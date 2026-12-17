@@ -13,8 +13,9 @@ use nana_ui_core::motion::{AnimatableProperty, Easing, MotionTo, MotionValue};
 use nana_ui_runtime::{
     AnimationId, AnimationSpec, ComponentView, DisplaySpec, ExplicitRect, LengthSpec, MediaPacing,
     MediaSampleRequest, MediaTimeMapping, MutationQueue, NodeKind, NodeStyle, PresentationPlayback,
-    StableNodeId, UiWorld, Video,
+    StableNodeId, UiWorld,
 };
+use nana_ui_widgets::Video;
 use std::sync::Arc;
 
 const LAYER: ExplicitRect = ExplicitRect {

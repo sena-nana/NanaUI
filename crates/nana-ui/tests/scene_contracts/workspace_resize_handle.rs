@@ -6,9 +6,11 @@ use std::sync::Arc;
 use nana_ui::RuntimeDocument;
 use nana_ui_core::{OverflowSpec, SemanticColorRole};
 use nana_ui_runtime::{
-    ComputedStyle, DesktopShell, DocumentId, LayoutViewport, MutationQueue, NodeKind, SidebarFrame,
-    StableNodeId, Text, TextContent, TextMetrics, TextShapeConstraints, TextShaper,
+    ComputedStyle, DocumentId, LayoutViewport, MutationQueue, NodeKind, StableNodeId, Text,
+    TextContent, TextMetrics, TextShapeConstraints, TextShaper,
 };
+use nana_ui_shell::view::DesktopShellElExt as _;
+use nana_ui_shell::{DesktopShell, SidebarFrame, Workspace};
 
 struct NoText;
 
@@ -176,10 +178,16 @@ fn resize_handle_paints_thin_centered_indicator_only_when_highlighted() {
     let pointer_x = idle_bounds.x + idle_bounds.width * 0.5;
     let pointer_y = idle_bounds.y + 16.0;
     assert!(
-        runtime
-            .context_mut()
-            .begin_workspace_resize(document, 1, handle, pointer_x, pointer_y, Duration::ZERO)
-            .unwrap()
+        Workspace::begin_resize(
+            runtime.context_mut(),
+            document,
+            1,
+            handle,
+            pointer_x,
+            pointer_y,
+            Duration::ZERO,
+        )
+        .unwrap()
     );
     flush(&mut runtime);
 
@@ -218,12 +226,7 @@ fn resize_handle_paints_thin_centered_indicator_only_when_highlighted() {
     }
 
     // Released: indicator disappears again.
-    assert!(
-        runtime
-            .context_mut()
-            .end_workspace_resize(document, 1, Duration::ZERO)
-            .unwrap()
-    );
+    assert!(Workspace::end_resize(runtime.context_mut(), document, 1, Duration::ZERO).unwrap());
     flush(&mut runtime);
     assert_eq!(
         runtime

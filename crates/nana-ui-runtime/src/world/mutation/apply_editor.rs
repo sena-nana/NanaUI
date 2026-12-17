@@ -183,7 +183,7 @@ impl UiWorld {
                 self.mark(*id, DirtyMask::TEXT | DirtyMask::RENDER);
             }
             UiMutation::UpdateTextEditorOverlay { id, cmd } => {
-                self.apply_code_editor_overlay(*id, cmd);
+                cmd.0.apply(self, *id);
             }
             _ => return false,
         }

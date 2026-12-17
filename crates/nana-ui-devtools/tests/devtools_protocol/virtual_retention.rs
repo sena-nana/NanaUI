@@ -1,8 +1,9 @@
+use nana_ui::runtime::virtualize_retained::VirtualListItems;
 use nana_ui::runtime::{
     DocumentId, List, MutationQueue, NodeStyle, RuntimeDocument, ScrollAxes, ScrollOffset,
-    ScrollView, TextInput, VirtualListItems, VirtualListLayout,
+    ScrollView, TextInput, VirtualList, VirtualListLayout, VirtualViewport,
 };
-use nana_ui_core::{LayoutStyle, LengthSpec, VirtualViewport};
+use nana_ui_core::{LayoutStyle, LengthSpec};
 use nana_ui_devtools::agent::RuntimeAgentSession;
 use nana_ui_devtools::offscreen;
 use std::sync::Arc;
@@ -34,7 +35,8 @@ fn rust_virtual_list_retains_editor_and_matches_scroll_hit_geometry() {
     cx.commit_mutations(mutations).unwrap();
     let layout = VirtualListLayout::new(std::iter::repeat_n(32.0, 1_000_000));
     let mut items = VirtualListItems::<usize, TextInput>::default();
-    cx.materialize_virtual_list_retained_in(
+    VirtualList::materialize_retained_in(
+        cx,
         list,
         &mut items,
         &layout,
@@ -51,7 +53,8 @@ fn rust_virtual_list_retains_editor_and_matches_scroll_hit_geometry() {
     let cx = session.document_mut().context_mut();
     cx.focus_node(id, editor.stable_id()).unwrap();
     cx.set_ime_preedit(id, "拼".into(), None).unwrap();
-    cx.materialize_virtual_list_retained_in(
+    VirtualList::materialize_retained_in(
+        cx,
         list,
         &mut items,
         &layout,
@@ -125,7 +128,8 @@ fn rust_virtual_list_retains_editor_and_matches_scroll_hit_geometry() {
         Some(visible.stable_id())
     );
     let cx = session.document_mut().context_mut();
-    cx.materialize_virtual_list_retained_in(
+    VirtualList::materialize_retained_in(
+        cx,
         list,
         &mut items,
         &layout,
@@ -165,7 +169,10 @@ fn rust_virtual_table_frozen_regions_match_real_clicks() {
     if !offscreen::pixels_available() {
         return;
     }
-    use nana_ui::runtime::{Table, TableCell, TableRow, VirtualTableItems, VirtualTableLayout};
+    use nana_ui::runtime::virtualize_retained::VirtualTableItems;
+    use nana_ui::runtime::{
+        Table, TableCell, TableColumn, TableRow, VirtualTable, VirtualTableLayout,
+    };
     let id = DocumentId::new(1).unwrap();
     let mut document = RuntimeDocument::new(id);
     let cx = document.context_mut();
@@ -188,13 +195,14 @@ fn rust_virtual_table_frozen_regions_match_real_clicks() {
     cx.commit_mutations(mutations).unwrap();
     let layout = VirtualTableLayout::new(
         std::iter::repeat_n(32.0, 1000000),
-        (0..10000).map(|column| nana_ui_core::TableColumn::new(column.to_string(), 80.0)),
+        (0..10000).map(|column| TableColumn::new(column.to_string(), 80.0)),
     );
     let mut items = VirtualTableItems::<usize, usize>::default();
     let fill = |cx: &mut nana_ui::runtime::AppContext,
                 items: &mut VirtualTableItems<usize, usize>,
                 offset| {
-        cx.materialize_virtual_table_retained_in(
+        VirtualTable::materialize_retained_in(
+            cx,
             table,
             items,
             &layout,
@@ -336,22 +344,20 @@ fn rust_virtual_list_sync_rematerializes_only_when_the_range_changes() {
     session.flush().unwrap();
     let sync = |session: &mut RuntimeAgentSession,
                 items: &mut VirtualListItems<usize, TextInput>| {
-        session
-            .document_mut()
-            .context_mut()
-            .sync_virtual_list_retained_in(
-                scroll,
-                list,
-                items,
-                &layout,
-                0.0,
-                0,
-                &[],
-                |index| index,
-                |key| Some(*key),
-                |index, _| TextInput::new(format!("Draft {index}")),
-            )
-            .unwrap()
+        VirtualList::sync_retained_in(
+            session.document_mut().context_mut(),
+            scroll,
+            list,
+            items,
+            &layout,
+            0.0,
+            0,
+            &[],
+            |index| index,
+            |key| Some(*key),
+            |index, _| TextInput::new(format!("Draft {index}")),
+        )
+        .unwrap()
     };
 
     sync(&mut session, &mut items);

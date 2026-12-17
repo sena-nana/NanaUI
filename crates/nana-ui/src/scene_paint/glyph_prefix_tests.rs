@@ -6,8 +6,9 @@ use std::time::Duration;
 use crate::RuntimeDocument;
 use nana_ui_core::{GlyphEffect, LayoutStyle, LengthSpec, RichSpanStyle, RichText};
 use nana_ui_runtime::{
-    DocumentId, LayoutViewport, MutationQueue, NodeKind, NodeStyle, RichTextView, StableNodeId,
+    DocumentId, LayoutViewport, MutationQueue, NodeKind, NodeStyle, StableNodeId,
 };
+use nana_ui_widgets::RichTextView;
 
 use super::tests::{readback_rgba, test_copy_target, test_device};
 use super::*;
@@ -62,10 +63,13 @@ impl Waving {
             queue.set_style(after, block(60.0, 20.0, [0.9, 0.6, 0.1, 1.0]));
         }
         runtime.context_mut().commit_mutations(queue).unwrap();
-        runtime
-            .context_mut()
-            .set_rich_presentation(view, vec![GlyphEffect::wave(8.0)], None)
-            .unwrap();
+        RichTextView::set_presentation(
+            runtime.context_mut(),
+            view,
+            vec![GlyphEffect::wave(8.0)],
+            None,
+        )
+        .unwrap();
         let mut waving = Self {
             runtime,
             shaper: crate::NanaTextShaper::default(),
@@ -267,11 +271,7 @@ fn the_kept_prefix_is_released_once_the_glyphs_stop() {
             _ => None,
         })
         .expect("the presented text");
-    waving
-        .runtime
-        .context_mut()
-        .clear_rich_presentation(view)
-        .unwrap();
+    RichTextView::clear_presentation(waving.runtime.context_mut(), view).unwrap();
     for millis in [100_200u64, 100_300] {
         let scene = waving.at(Duration::from_millis(millis));
         assert!(!scene.glyph_presentation_live());
@@ -310,11 +310,13 @@ fn the_frame_that_ends_a_reveal_shows_it_finished() {
             })
             .expect("the presented text");
         let reveal = RevealSchedule::uniform(Duration::from_secs(200), 9, 0.1).intro(intro);
-        waving
-            .runtime
-            .context_mut()
-            .set_rich_presentation(view, Vec::new(), Some(reveal))
-            .unwrap();
+        RichTextView::set_presentation(
+            waving.runtime.context_mut(),
+            view,
+            Vec::new(),
+            Some(reveal),
+        )
+        .unwrap();
         let mut painter = SceneWgpuPainter::for_test(format);
         let mut last = Vec::new();
         for millis in [200_000, before] {

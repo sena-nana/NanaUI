@@ -12,32 +12,22 @@ pub use super::prop::{InteractiveIdle, NonEmpty, NonEmptyString, WhileIdle};
 use super::reactive::{Signal, on_mount, signal};
 use super::style::InlineOverride;
 use crate::{
-    AccessibilityRole, ActionMenu, ActionMenuItem, BreadcrumbEvent, BreadcrumbItem, ColorChanged,
-    ColorField, ColorSubmitted, DialogCloseRequested, DialogToggled, GpuViewMode, GpuViewPalette,
-    HintPlacement, HoverCard, IconButtonTooltip, InlineContent, ListItemRole,
-    ListSelectionRequested, MediaTimeMapping, MediaTransportDensity, MediaTransportEvent,
-    MediaTransportIcons, MediaTransportPlacement, MenuItemMark, ModalInitialFocus, NodePainter,
-    OverlayChanged, OverlayClosing, PanelEdge, PanelResized, RangeMarker, RangeTick,
-    RowToolsPresence, RowToolsRest, ScrollAxes, ScrollChanged, ScrubChanged, ScrubDragging,
-    ScrubField, ScrubInput, SegmentedControl, SelectionOrientation, SidebarRowState,
-    SidebarRowTone, SizeField, SizeFieldChanged, SizeFieldSubmitted, SizePreset, TabsEvent,
-    TextSelection, ThumbnailState, ToolGroupMode, TreeNode, TreeSelection, TreeSelectionRequested,
-    TreeView,
+    AccessibilityRole, ActionMenu, ActionMenuItem, DialogCloseRequested, DialogToggled,
+    GpuViewMode, GpuViewPalette, HoverCard, IconButtonTooltip, InlineContent, ListItemRole,
+    MediaTimeMapping, MenuItemMark, ModalInitialFocus, NodePainter, OverlayChanged, OverlayClosing,
+    RowToolsPresence, RowToolsRest, ScrollAxes, ScrollChanged, SegmentedControl,
+    SelectionOrientation, TabsEvent, ThumbnailState, ToolGroupMode,
 };
 use crate::{
-    Activate, AppContext, Avatar, Button, Card, Checkbox, Chip, CurveChanged, CurveField,
-    CurveInput, Divider, EmptyState, Entity, GpuTextureView, IconButton, ListItem, NodeStyle,
-    NumberChanged, NumberInput, NumberSubmitted, Progress, RangeChanged, RangeField, RangeInput,
-    RangeSpanChanged, RangeSpanEntered, RangeSpanField, RangeSpanInput, RangeSpanOrientation,
-    RangeSpanThumb, ScrollView, Select, SelectChanged, SelectOption, SelectToggled, Spinner,
-    StableNodeId, Stack, StatusBadge, StatusDot, Switch, Text, TextArea, TextChanged, TextInput,
-    TextSubmitted, TextureSlotName, Thumbnail, ThumbnailPick, ToggleChanged,
+    Activate, AppContext, Avatar, Button, Card, Checkbox, Divider, EmptyState, Entity,
+    GpuTextureView, IconButton, ListItem, ListSelectionRequested, NodeStyle, PathText, Progress,
+    ScrollView, Select, SelectChanged, SelectOption, SelectToggled, Spinner, StableNodeId, Stack,
+    StatusBadge, StatusDot, Switch, Text, TextArea, TextChanged, TextInput, TextSubmitted,
+    TextureSlotName, Thumbnail, ThumbnailPick, ToggleChanged,
 };
 use crate::{
-    AppTitleBar, Breadcrumb, Dialog, Drawer, FormField, GpuView, IconGlyph, InteractiveCard,
-    LabeledValue, LevelMeter, List, MediaTransportBar, OverlayHost, Panel, PathText, SettingsCard,
-    SettingsGroup, SidebarRow, Skeleton, StatusBar, Tabs, ToolGroup, Toolbar, Tooltip,
-    ValidationMessage, Video,
+    Dialog, Drawer, FormField, GpuView, IconGlyph, InteractiveCard, LabeledValue, LevelMeter, List,
+    OverlayHost, Skeleton, StatusBar, Tabs, ToolGroup, Toolbar, Tooltip, ValidationMessage,
 };
 use nana_ui_core::{
     ButtonKind, CardKind, ContentFit, ControlSize, DialogClosePolicy, DialogSize, DrawerSide,
@@ -887,16 +877,7 @@ macro_rules! controls {
     };
 }
 
-/// `value` inside `minimum..=maximum`; a non-finite value is the minimum.
-fn clamp_to_range(minimum: f64, maximum: f64, value: f64) -> f64 {
-    if value.is_finite() {
-        value.clamp(minimum, maximum.max(minimum))
-    } else {
-        minimum
-    }
-}
-
-nana_ui_view_schema::for_each_control!(controls);
+nana_ui_view_schema::for_each_runtime_core_control!(controls);
 
 /// Vertical stack: `column().gap(8).with(|c| { c.add(…); })`, or
 /// `.children((a, b))` for a fixed few.
@@ -1002,28 +983,6 @@ pub fn button(label: impl IntoProp<String>) -> El<Button> {
     widget(Button::new("")).label(label)
 }
 
-/// A range slider between `minimum` and `maximum`.
-#[track_caller]
-pub fn slider(minimum: f64, maximum: f64, step: f64) -> El<RangeField> {
-    widget(RangeField::new(minimum, minimum, maximum, step))
-}
-
-/// A two-thumb range between `minimum` and `maximum`, starting at the whole
-/// range; bind `.low(…)` / `.high(…)` or `.model(…)` with `(low, high)`.
-#[track_caller]
-pub fn range_span(minimum: f64, maximum: f64, step: f64) -> El<RangeSpanField> {
-    widget(RangeSpanField::new(
-        minimum, maximum, minimum, maximum, step,
-    ))
-}
-
-/// A curve over the unit square whose points move up and down, on a grid
-/// of `step`; bind `.values(…)` or `.model(…)`, one height per point.
-#[track_caller]
-pub fn curve(step: f64) -> El<CurveField> {
-    widget(CurveField::new(Vec::new(), step))
-}
-
 #[track_caller]
 pub fn text_input() -> El<TextInput> {
     widget(TextInput::new(""))
@@ -1043,11 +1002,6 @@ pub fn switch(label: impl IntoProp<String>) -> El<Switch> {
 #[track_caller]
 pub fn text_area() -> El<TextArea> {
     widget(TextArea::new(""))
-}
-
-#[track_caller]
-pub fn number_input() -> El<NumberInput> {
-    widget(NumberInput::new(0.0))
 }
 
 /// A single-value field; give it `.options(…)`.
@@ -1104,11 +1058,6 @@ pub fn icon_button(icon: Icon, label: impl IntoProp<Arc<str>>) -> El<IconButton>
     widget(IconButton::new(icon, "")).label(label)
 }
 
-#[track_caller]
-pub fn chip(label: impl IntoProp<Arc<str>>) -> El<Chip> {
-    widget(Chip::new("")).label(label)
-}
-
 /// Short status text in its tone; bind `.tone(..)`.
 #[track_caller]
 pub fn status_badge(label: impl IntoProp<Arc<str>>) -> El<StatusBadge> {
@@ -1137,30 +1086,6 @@ pub fn labeled_value(label: impl IntoProp<Arc<str>>) -> El<LabeledValue> {
 #[track_caller]
 pub fn tabs() -> El<Tabs> {
     widget(Tabs::new(""))
-}
-
-/// A tree of rows; bind `.nodes(..)`.
-#[track_caller]
-pub fn tree_view() -> El<TreeView> {
-    widget(TreeView::new(Vec::new()))
-}
-
-/// A width × height field with a preset menu; bind `.value(..)`.
-#[track_caller]
-pub fn size_field() -> El<SizeField> {
-    widget(SizeField::new([0.0, 0.0]))
-}
-
-/// A colour well with its picker; bind `.value(..)`.
-#[track_caller]
-pub fn color_field() -> El<ColorField> {
-    widget(ColorField::new([0.0, 0.0, 0.0, 1.0]))
-}
-
-/// A dense drag-to-scrub number field; bind `.value(..)`, `.continuous(..)`, or `.model(..)`.
-#[track_caller]
-pub fn scrub_field(value: f64) -> El<ScrubField> {
-    widget(ScrubField::new(value))
 }
 
 /// A menu behind a text trigger. Its items are its children, fixed ones
@@ -1263,11 +1188,6 @@ pub(crate) fn tooltip(label: impl IntoProp<Arc<str>>) -> El<Tooltip> {
 }
 
 #[track_caller]
-pub(crate) fn panel(label: impl IntoProp<Arc<str>>) -> El<Panel> {
-    widget(Panel::new("")).label(label)
-}
-
-#[track_caller]
 pub(crate) fn list() -> El<List> {
     widget(List::new())
 }
@@ -1288,23 +1208,8 @@ pub(crate) fn interactive_card() -> El<InteractiveCard> {
 }
 
 #[track_caller]
-pub(crate) fn settings_card(title: impl IntoProp<Arc<str>>) -> El<SettingsCard> {
-    widget(SettingsCard::new("")).title(title)
-}
-
-#[track_caller]
-pub(crate) fn settings_group() -> El<SettingsGroup> {
-    widget(SettingsGroup::new())
-}
-
-#[track_caller]
 pub(crate) fn form_field(label: impl IntoProp<Arc<str>>) -> El<FormField> {
     widget(FormField::new("")).label(label)
-}
-
-#[track_caller]
-pub(crate) fn breadcrumb() -> El<Breadcrumb> {
-    widget(Breadcrumb::new())
 }
 
 #[track_caller]
@@ -1315,21 +1220,6 @@ pub(crate) fn status_bar() -> El<StatusBar> {
 #[track_caller]
 pub(crate) fn gpu_view(slot_id: u64) -> El<GpuView> {
     widget(GpuView::new(slot_id))
-}
-
-#[track_caller]
-pub(crate) fn video() -> El<Video> {
-    widget(Video::new(""))
-}
-
-#[track_caller]
-pub(crate) fn sidebar_row(label: impl IntoProp<Arc<str>>) -> El<SidebarRow> {
-    widget(SidebarRow::new("")).label(label)
-}
-
-#[track_caller]
-pub(crate) fn media_transport_bar() -> El<MediaTransportBar> {
-    widget(MediaTransportBar::new())
 }
 
 #[track_caller]
@@ -1345,11 +1235,6 @@ pub(crate) fn drawer(title: impl IntoProp<Arc<str>>) -> El<Drawer> {
 #[track_caller]
 pub(crate) fn level_meter() -> El<LevelMeter> {
     widget(LevelMeter::new(0.0))
-}
-
-#[track_caller]
-pub(crate) fn app_title_bar(title: impl IntoProp<Arc<str>>) -> El<AppTitleBar> {
-    widget(AppTitleBar::new("")).title(title)
 }
 
 #[track_caller]
@@ -1404,10 +1289,9 @@ pub mod fields {
         use super::super::super::prop::IntoProp;
         use super::super::El;
         use crate::{
-            AppTitleBar, Breadcrumb, Card, Dialog, Drawer, FormField, GpuView, InteractiveCard,
-            LengthSpec, LevelMeter, List, MediaTransportBar, OverlayHost, Panel, ScrollView,
-            SettingsCard, SettingsGroup, SidebarRow, Skeleton, StatusBar, ToolGroup, Toolbar,
-            Tooltip, ValidationMessage, Video,
+            Card, Dialog, Drawer, FormField, GpuView, InteractiveCard, LengthSpec, LevelMeter,
+            List, OverlayHost, ScrollView, Skeleton, StatusBar, ToolGroup, Toolbar, Tooltip,
+            ValidationMessage,
         };
         use std::sync::Arc;
 
@@ -1432,10 +1316,6 @@ pub mod fields {
             super::super::tooltip(label)
         }
         #[track_caller]
-        pub fn panel(label: impl IntoProp<Arc<str>>) -> El<Panel> {
-            super::super::panel(label)
-        }
-        #[track_caller]
         pub fn list() -> El<List> {
             super::super::list()
         }
@@ -1452,20 +1332,8 @@ pub mod fields {
             super::super::interactive_card()
         }
         #[track_caller]
-        pub fn settings_card(title: impl IntoProp<Arc<str>>) -> El<SettingsCard> {
-            super::super::settings_card(title)
-        }
-        #[track_caller]
-        pub fn settings_group() -> El<SettingsGroup> {
-            super::super::settings_group()
-        }
-        #[track_caller]
         pub fn form_field(label: impl IntoProp<Arc<str>>) -> El<FormField> {
             super::super::form_field(label)
-        }
-        #[track_caller]
-        pub fn breadcrumb() -> El<Breadcrumb> {
-            super::super::breadcrumb()
         }
         #[track_caller]
         pub fn status_bar() -> El<StatusBar> {
@@ -1474,18 +1342,6 @@ pub mod fields {
         #[track_caller]
         pub fn gpu_view(slot_id: u64) -> El<GpuView> {
             super::super::gpu_view(slot_id)
-        }
-        #[track_caller]
-        pub fn video() -> El<Video> {
-            super::super::video()
-        }
-        #[track_caller]
-        pub fn sidebar_row(label: impl IntoProp<Arc<str>>) -> El<SidebarRow> {
-            super::super::sidebar_row(label)
-        }
-        #[track_caller]
-        pub fn media_transport_bar() -> El<MediaTransportBar> {
-            super::super::media_transport_bar()
         }
         #[track_caller]
         pub fn dialog(title: impl IntoProp<Arc<str>>) -> El<Dialog> {
@@ -1498,10 +1354,6 @@ pub mod fields {
         #[track_caller]
         pub fn level_meter() -> El<LevelMeter> {
             super::super::level_meter()
-        }
-        #[track_caller]
-        pub fn app_title_bar(title: impl IntoProp<Arc<str>>) -> El<AppTitleBar> {
-            super::super::app_title_bar(title)
         }
         #[track_caller]
         pub fn overlay_host() -> El<OverlayHost> {
@@ -1529,23 +1381,6 @@ pub mod fields {
     pub mod segmented_control {
         /// Accessible label for a segmented control.
         pub struct label;
-    }
-
-    /// [`crate::ScrubField`] fields.
-    #[allow(non_camel_case_types)]
-    pub mod scrub_field {
-        /// Numeric value of a scrub field.
-        pub struct value;
-        /// Continuous (unquantized) commit and fine-drag mode.
-        pub struct continuous;
-        /// Mixed multi-selection state.
-        pub struct mixed;
-        /// Prefix label text.
-        pub struct label;
-        /// Suffix unit text.
-        pub struct unit;
-        /// Disabled state.
-        pub struct disabled;
     }
 
     /// [`crate::HoverCard`] fields.
@@ -1604,199 +1439,6 @@ pub mod fields {
         pub struct open;
         /// Where the floating menu surface mounts visually.
         pub struct overlay_mount;
-    }
-
-    /// [`crate::ReorderList`] fields (the `controls` feature).
-    #[cfg(feature = "controls")]
-    #[allow(non_camel_case_types)]
-    pub mod reorder_list {
-        /// `ReorderList` field `label`.
-        pub struct label;
-        /// `ReorderList` field `items`.
-        pub struct items;
-        /// `ReorderList` field `drop_zone`.
-        pub struct drop_zone;
-        /// `ReorderList` field `transfer_group`.
-        pub struct transfer_group;
-        /// `ReorderList` field `accepts_root`.
-        pub struct accepts_root;
-        /// `ReorderList` field `reorder`.
-        pub struct reorder;
-    }
-}
-
-impl InteractiveIdle for RangeField {
-    fn is_idle(&self) -> bool {
-        self.dragging.is_none() && !self.editing
-    }
-}
-
-impl InteractiveIdle for RangeSpanField {
-    fn is_idle(&self) -> bool {
-        self.dragging.is_none()
-    }
-}
-
-impl InteractiveIdle for CurveField {
-    fn is_idle(&self) -> bool {
-        self.dragging.is_none()
-    }
-}
-
-impl InteractiveIdle for ColorField {
-    fn is_idle(&self) -> bool {
-        !self.opened
-    }
-}
-
-impl InteractiveIdle for NumberInput {
-    fn is_idle(&self) -> bool {
-        self.state.value == self.formatted_value()
-    }
-}
-
-impl InteractiveIdle for ScrubField {
-    fn is_idle(&self) -> bool {
-        self.drag.is_none() && !self.editing
-    }
-}
-
-impl StyledComponent for ScrubField {
-    fn node_style(&self) -> &NodeStyle {
-        &self.style
-    }
-
-    fn node_style_mut(&mut self) -> &mut NodeStyle {
-        &mut self.style
-    }
-}
-
-impl FieldWrite<ScrubField, f64> for fields::scrub_field::value {
-    const FIELD: &'static str = "ScrubField.value";
-
-    fn write(target: &mut ScrubField, value: f64) {
-        if target.drag.is_none() && !target.editing {
-            target.value = target.normalize(value);
-        }
-    }
-
-    fn differs(target: &ScrubField, value: &f64) -> bool {
-        target.drag.is_none() && !target.editing && target.value != target.normalize(*value)
-    }
-}
-
-impl FieldWrite<ScrubField, bool> for fields::scrub_field::continuous {
-    const FIELD: &'static str = "ScrubField.continuous";
-
-    fn write(target: &mut ScrubField, value: bool) {
-        if target.continuous != value {
-            target.continuous = value;
-            if target.drag.is_none() && !target.editing {
-                target.value = target.normalize(target.value);
-            }
-        }
-    }
-
-    fn differs(target: &ScrubField, value: &bool) -> bool {
-        target.continuous != *value
-    }
-}
-
-impl FieldWrite<ScrubField, bool> for fields::scrub_field::mixed {
-    const FIELD: &'static str = "ScrubField.mixed";
-
-    fn write(target: &mut ScrubField, value: bool) {
-        target.mixed = value;
-    }
-
-    fn differs(target: &ScrubField, value: &bool) -> bool {
-        target.mixed != *value
-    }
-}
-
-impl FieldWrite<ScrubField, Option<Arc<str>>> for fields::scrub_field::label {
-    const FIELD: &'static str = "ScrubField.label";
-
-    fn write(target: &mut ScrubField, value: Option<Arc<str>>) {
-        target.label = value;
-    }
-
-    fn differs(target: &ScrubField, value: &Option<Arc<str>>) -> bool {
-        target.label != *value
-    }
-}
-
-impl FieldWrite<ScrubField, Option<Arc<str>>> for fields::scrub_field::unit {
-    const FIELD: &'static str = "ScrubField.unit";
-
-    fn write(target: &mut ScrubField, value: Option<Arc<str>>) {
-        target.unit = value;
-    }
-
-    fn differs(target: &ScrubField, value: &Option<Arc<str>>) -> bool {
-        target.unit != *value
-    }
-}
-
-impl FieldWrite<ScrubField, bool> for fields::scrub_field::disabled {
-    const FIELD: &'static str = "ScrubField.disabled";
-
-    fn write(target: &mut ScrubField, value: bool) {
-        target.disabled = value;
-    }
-
-    fn differs(target: &ScrubField, value: &bool) -> bool {
-        target.disabled != *value
-    }
-}
-
-impl<K> El<ScrubField, K> {
-    #[track_caller]
-    pub fn value(self, value: impl IntoProp<f64>) -> Self {
-        self.prop::<f64, fields::scrub_field::value>(value)
-    }
-
-    #[track_caller]
-    pub fn continuous(self, value: impl IntoProp<bool>) -> Self {
-        self.prop::<bool, fields::scrub_field::continuous>(value)
-    }
-
-    #[track_caller]
-    pub fn mixed(self, value: impl IntoProp<bool>) -> Self {
-        self.prop::<bool, fields::scrub_field::mixed>(value)
-    }
-
-    #[track_caller]
-    pub fn label(self, value: impl IntoProp<Option<Arc<str>>>) -> Self {
-        self.prop::<Option<Arc<str>>, fields::scrub_field::label>(value)
-    }
-
-    #[track_caller]
-    pub fn unit(self, value: impl IntoProp<Option<Arc<str>>>) -> Self {
-        self.prop::<Option<Arc<str>>, fields::scrub_field::unit>(value)
-    }
-
-    #[track_caller]
-    pub fn disabled(self, value: impl IntoProp<bool>) -> Self {
-        self.prop::<bool, fields::scrub_field::disabled>(value)
-    }
-
-    #[track_caller]
-    pub fn model(self, value: impl Writable<f64>) -> Self {
-        self.value(value)
-            .on(move |event: &ScrubChanged| value.write_back(event.value))
-    }
-
-    pub fn on_input(self, handler: impl FnMut(&ScrubInput) + Send + 'static) -> Self {
-        self.on(handler)
-    }
-
-    pub fn on_change(self, handler: impl FnMut(&ScrubChanged) + Send + 'static) -> Self {
-        self.on(handler)
-    }
-
-    pub fn on_dragging(self, handler: impl FnMut(&ScrubDragging) + Send + 'static) -> Self {
-        self.on(handler)
     }
 }
 
@@ -2082,115 +1724,6 @@ impl<K> El<crate::Popover, K> {
     }
 }
 
-#[cfg(feature = "controls")]
-impl FieldWrite<crate::ReorderList, Option<Arc<str>>> for fields::reorder_list::label {
-    const FIELD: &'static str = "ReorderList.label";
-
-    fn write(target: &mut crate::ReorderList, label: Option<Arc<str>>) {
-        if target.label != label {
-            target.label = label;
-        }
-    }
-
-    fn differs(target: &crate::ReorderList, label: &Option<Arc<str>>) -> bool {
-        target.label != *label
-    }
-}
-
-#[cfg(feature = "controls")]
-impl<K> El<crate::ReorderList, K> {
-    #[track_caller]
-    pub fn label(self, value: impl IntoProp<Option<Arc<str>>>) -> Self {
-        self.prop::<Option<Arc<str>>, fields::reorder_list::label>(value)
-    }
-}
-
-#[cfg(feature = "controls")]
-impl FieldWrite<crate::ReorderList, Vec<crate::ReorderItem>> for fields::reorder_list::items {
-    const FIELD: &'static str = "ReorderList.items";
-
-    fn write(target: &mut crate::ReorderList, items: Vec<crate::ReorderItem>) {
-        if target.items != items {
-            target.items = items;
-        }
-    }
-
-    fn differs(target: &crate::ReorderList, items: &Vec<crate::ReorderItem>) -> bool {
-        target.items != *items
-    }
-}
-
-#[cfg(feature = "controls")]
-impl FieldWrite<crate::ReorderList, Option<StableNodeId>> for fields::reorder_list::drop_zone {
-    const FIELD: &'static str = "ReorderList.drop_zone";
-
-    fn write(target: &mut crate::ReorderList, zone: Option<StableNodeId>) {
-        if target.drop_zone != zone {
-            target.drop_zone = zone;
-        }
-    }
-
-    fn differs(target: &crate::ReorderList, zone: &Option<StableNodeId>) -> bool {
-        target.drop_zone != *zone
-    }
-}
-
-#[cfg(feature = "controls")]
-impl FieldWrite<crate::ReorderList, Option<Arc<str>>> for fields::reorder_list::transfer_group {
-    const FIELD: &'static str = "ReorderList.transfer_group";
-
-    fn write(target: &mut crate::ReorderList, group: Option<Arc<str>>) {
-        if target.transfer_group != group {
-            target.transfer_group = group;
-        }
-    }
-
-    fn differs(target: &crate::ReorderList, group: &Option<Arc<str>>) -> bool {
-        target.transfer_group != *group
-    }
-}
-
-#[cfg(feature = "controls")]
-impl FieldWrite<crate::ReorderList, crate::ReorderAccepts> for fields::reorder_list::accepts_root {
-    const FIELD: &'static str = "ReorderList.accepts_root";
-
-    fn write(target: &mut crate::ReorderList, accepts: crate::ReorderAccepts) {
-        if target.accepts_root != accepts {
-            target.accepts_root = accepts;
-        }
-    }
-
-    fn differs(target: &crate::ReorderList, accepts: &crate::ReorderAccepts) -> bool {
-        target.accepts_root != *accepts
-    }
-}
-
-#[cfg(feature = "controls")]
-impl FieldWrite<crate::ReorderList, bool> for fields::reorder_list::reorder {
-    const FIELD: &'static str = "ReorderList.reorder";
-
-    fn write(target: &mut crate::ReorderList, reorder: bool) {
-        if target.reorder != reorder {
-            target.reorder = reorder;
-        }
-    }
-
-    fn differs(target: &crate::ReorderList, reorder: &bool) -> bool {
-        target.reorder != *reorder
-    }
-}
-
-#[cfg(feature = "controls")]
-impl StyledComponent for crate::ReorderList {
-    fn node_style(&self) -> &NodeStyle {
-        &self.style
-    }
-
-    fn node_style_mut(&mut self) -> &mut NodeStyle {
-        &mut self.style
-    }
-}
-
 /// An empty message is no message: `EmptyState.message` from text, `None`
 /// while the text is empty.
 impl FieldWrite<EmptyState, String> for generated::empty_state::message {
@@ -2302,7 +1835,7 @@ where
 }
 
 /// A field value written as text by devtools and parsed back.
-trait FieldText: Sized {
+pub trait FieldText: Sized {
     fn parse(text: &str) -> Result<Self, String>;
 }
 
@@ -2544,28 +2077,19 @@ extended_const_props! {
     Option<ScrollbarVisibility> => Option<ScrollbarVisibility>, |v| v;
     ScrollbarVisibility => Option<ScrollbarVisibility>, |v| Some(v);
     TooltipConfig => TooltipConfig, |v| v;
-    PanelEdge => PanelEdge, |v| v;
     Option<(f32, f32)> => Option<(f32, f32)>, |v| v;
     (f32, f32) => Option<(f32, f32)>, |v| Some(v);
     SelectionOrientation => SelectionOrientation, |v| v;
     ToolGroupMode => ToolGroupMode, |v| v;
-    Vec<BreadcrumbItem> => Vec<BreadcrumbItem>, |v| v;
     GpuViewMode => GpuViewMode, |v| v;
     GpuViewPalette => GpuViewPalette, |v| v;
     Option<MediaTimeMapping> => Option<MediaTimeMapping>, |v| v;
     MediaTimeMapping => Option<MediaTimeMapping>, |v| Some(v);
     u16 => u16, |v| v;
-    SidebarRowState => SidebarRowState, |v| v;
-    SidebarRowTone => SidebarRowTone, |v| v;
     Option<bool> => Option<bool>, |v| v;
     bool => Option<bool>, |v| Some(v);
     RowToolsRest => RowToolsRest, |v| v;
     RowToolsPresence => RowToolsPresence, |v| v;
-    Arc<[RangeMarker]> => Arc<[RangeMarker]>, |v| v;
-    Vec<RangeMarker> => Arc<[RangeMarker]>, |v| Arc::from(v);
-    MediaTransportDensity => MediaTransportDensity, |v| v;
-    MediaTransportPlacement => MediaTransportPlacement, |v| v;
-    MediaTransportIcons => MediaTransportIcons, |v| v;
     DialogSize => DialogSize, |v| v;
     DialogClosePolicy => DialogClosePolicy, |v| v;
     ModalInitialFocus => ModalInitialFocus, |v| v;
@@ -2591,40 +2115,25 @@ edited_in_code!(
     ButtonKind,
     ListItemRole,
     MenuItemMark,
-    RangeSpanOrientation,
-    Arc<[RangeTick]>,
     [f32; 4],
-    [f64; 2],
-    Vec<SizePreset>,
-    Vec<TreeNode<Arc<str>>>,
-    TreeSelection,
     CardKind,
     Option<AccessibilityRole>,
     ScrollAxes,
     Option<ScrollbarVisibility>,
     TooltipConfig,
-    PanelEdge,
     SelectionOrientation,
     ToolGroupMode,
-    Vec<BreadcrumbItem>,
     GpuViewMode,
     GpuViewPalette,
     Option<MediaTimeMapping>,
-    SidebarRowState,
-    SidebarRowTone,
     RowToolsRest,
     RowToolsPresence,
-    Arc<[RangeMarker]>,
-    MediaTransportDensity,
-    MediaTransportPlacement,
-    MediaTransportIcons,
     DialogSize,
     DialogClosePolicy,
     ModalInitialFocus,
     Option<NodePainter>,
     DrawerSide,
     ValidationIntent,
-    Option<HintPlacement>,
     ControlSize,
     ContentFit
 );
@@ -2637,9 +2146,7 @@ impl FieldText for Vec<SelectOption> {
 
 /// Every bindable field of a built-in control, as text: the control table's
 /// tag and `(field, value)` pairs, `None` for anything else.
-pub(crate) fn inspect_control(
-    view: &dyn Any,
-) -> Option<(&'static str, Vec<(&'static str, String)>)> {
+pub fn inspect_control(view: &dyn Any) -> Option<(&'static str, Vec<(&'static str, String)>)> {
     macro_rules! inspectors {
         ($(
             $tag:ident => $function:ident ($($argument:ident: $kind:ident),*) $([$($flag:ident),*])? for $component:ident {
@@ -2679,13 +2186,28 @@ pub(crate) fn inspect_control(
         (@read tab $control:ident, $field:ident) => { &$control.selected };
         (@read resource $control:ident, $field:ident) => { &$control.resource };
     }
-    nana_ui_view_schema::for_each_control!(inspectors);
+    nana_ui_view_schema::for_each_runtime_core_control!(inspectors);
+    None
+}
+
+pub fn inspect_control_with(
+    caps: &crate::framework::CapabilityRegistry,
+    view: &dyn Any,
+) -> Option<(&'static str, Vec<(&'static str, String)>)> {
+    if let Some(res) = inspect_control(view) {
+        return Some(res);
+    }
+    for hook in caps.handlers::<crate::framework::InspectControlHook>() {
+        if let Some(res) = (hook.0)(view) {
+            return Some(res);
+        }
+    }
     None
 }
 
 /// Write `field` of the built-in control at `node` from `text`, as its
 /// binding would. `None` when the node is not a built-in control.
-pub(crate) fn edit_control(
+pub fn edit_control(
     cx: &mut AppContext,
     node: StableNodeId,
     field: &str,
@@ -2717,43 +2239,19 @@ pub(crate) fn edit_control(
             }
         )*};
     }
-    nana_ui_view_schema::for_each_control!(editors);
+    nana_ui_view_schema::for_each_runtime_core_control!(editors);
+    let mut index = 0;
+    while let Some(hook) = cx
+        .capabilities
+        .handler_at::<crate::framework::EditControlHook>(index)
+    {
+        index += 1;
+        if let Some(res) = (hook.0)(cx, node, field, text) {
+            return Some(res);
+        }
+    }
     None
 }
-
-macro_rules! item_slots {
-    ($($component:ty),*) => {$(
-        /// A list row's slots, as its own children: give them in the order
-        /// leading, content, trailing.
-        impl<K> El<$component, K> {
-            /// Before the label (an icon, a check).
-            pub fn leading(self, view: impl super::IntoView) -> Self {
-                self.child_slot(view, |mut item: $component, id| {
-                    item.slots.leading = Some(id);
-                    item
-                })
-            }
-
-            /// In place of the label.
-            pub fn content(self, view: impl super::IntoView) -> Self {
-                self.child_slot(view, |mut item: $component, id| {
-                    item.slots.content = Some(id);
-                    item
-                })
-            }
-
-            /// After the label (a count, a shortcut, a control).
-            pub fn trailing(self, view: impl super::IntoView) -> Self {
-                self.child_slot(view, |mut item: $component, id| {
-                    item.slots.trailing = Some(id);
-                    item
-                })
-            }
-        }
-    )*};
-}
-
-item_slots!(crate::SidebarRow);
 
 impl<K> El<ListItem, K> {
     /// Before the label (an icon, a check). On a first-line row it sits in
@@ -2806,14 +2304,6 @@ impl<K> El<ListItem, K> {
     }
 }
 
-impl<K> El<crate::SidebarRow, K> {
-    /// Row tools after the label, shown in place of the trailing slot while
-    /// the pointer is on the row or keyboard focus is inside it.
-    pub fn tools(self, view: impl super::IntoView) -> Self {
-        self.child_slot(view, crate::SidebarRow::tools)
-    }
-}
-
 impl<K> El<TextArea, K> {
     /// A real action inside the field's bottom trailing corner.
     pub fn trailing_action(self, view: impl IntoView) -> Self {
@@ -2826,7 +2316,7 @@ mod tests {
     use super::*;
     use crate::i18n::{FluentCatalog, Locale, LocalizedText};
     use crate::view::node_ref;
-    use crate::{DocumentId, LayoutViewport, RangeDragState, TextSubmitted};
+    use crate::{DocumentId, LayoutViewport, TextSubmitted};
     use nana_ui_core::{ElevationRole, PaintTransform};
 
     #[test]
@@ -2873,66 +2363,6 @@ mod tests {
             stack.node_style().layout.max_width,
             Some(LengthSpec::Px(320.0))
         );
-    }
-
-    #[test]
-    fn interactive_value_bindings_skip_writes_during_live_interaction_and_quantize() {
-        // RangeField: quantize on idle, skip while dragging or inline-editing.
-        let mut range = RangeField::new(0.0, 0.0, 1.0, 0.25);
-        fields::slider::value::write(&mut range, 0.26);
-        assert_eq!(range.value, 0.25);
-        range.dragging = Some(RangeDragState::new(1, 0.25));
-        assert!(!range.is_idle());
-        assert!(!fields::slider::value::differs(&range, &0.75));
-        fields::slider::value::write(&mut range, 0.75);
-        assert_eq!(range.value, 0.25);
-
-        // ColorField: skip while HSV picker popover is open.
-        let mut color = ColorField::new([0.1, 0.2, 0.3, 1.0]);
-        color.opened = true;
-        assert!(!color.is_idle());
-        assert!(!fields::color_field::value::differs(
-            &color,
-            &[0.9, 0.8, 0.7, 1.0]
-        ));
-        fields::color_field::value::write(&mut color, [0.9, 0.8, 0.7, 1.0]);
-        assert_eq!(color.value, [0.1, 0.2, 0.3, 1.0]);
-
-        // NumberInput: an uncommitted draft stays on screen while the
-        // committed number follows the application; cancelling the draft
-        // shows the application's latest value.
-        let mut number = NumberInput::new(10.0);
-        number.state.replace_value("12.".to_owned());
-        assert!(!number.is_idle());
-        assert!(fields::number_input::value::differs(&number, &50.0));
-        fields::number_input::value::write(&mut number, 50.0);
-        assert_eq!(number.state.value, "12.");
-        assert_eq!(number.value(), 50.0);
-        assert!(number.revert_draft());
-        assert_eq!(number.state.value, number.formatted_value());
-        assert_eq!(number.value(), 50.0);
-
-        // CurveField: skip while dragging.
-        let mut curve = CurveField::new(vec![0.0, 0.5, 1.0], 0.05);
-        curve.dragging = Some(crate::CurveDragState {
-            pointer_id: 1,
-            point: 1,
-            grab_offset: 0.0,
-            initial: vec![0.0, 0.5, 1.0],
-        });
-        assert!(!curve.is_idle());
-        fields::curve::values::write(&mut curve, vec![0.0, 0.9, 1.0]);
-        assert_eq!(curve.values, vec![0.0, 0.5, 1.0]);
-
-        // Generic WhileIdle<W> and NonEmpty<W>.
-        let mut idle_range = RangeField::new(0.0, 0.0, 1.0, 0.1);
-        NonEmpty::<fields::slider::unit>::write(&mut idle_range, Arc::from(""));
-        assert_eq!(idle_range.unit, None);
-        NonEmpty::<fields::slider::unit>::write(&mut idle_range, Arc::from("%"));
-        assert_eq!(idle_range.unit.as_deref(), Some("%"));
-        idle_range.editing = true;
-        WhileIdle::<fields::slider::disabled>::write(&mut idle_range, true);
-        assert!(!idle_range.disabled);
     }
 
     #[test]
@@ -3027,31 +2457,6 @@ mod tests {
         assert!(cx.submit_focused_text_input(doc).unwrap());
         assert_eq!(*seen_doc.lock().unwrap(), Some(doc));
         assert_eq!(cx.world().focused(doc), None);
-    }
-
-    #[test]
-    fn scrub_field_view_builder_supports_continuous_binding() {
-        let mut cx = AppContext::new();
-        let doc = DocumentId::new(1).unwrap();
-        let scrub_ref = node_ref();
-        let is_continuous = signal(true);
-        cx.mount_view_root(doc, move || {
-            widget(crate::ScrubField::continuous(1.2345).precision(1))
-                .continuous(move || is_continuous.get())
-                .node_ref(scrub_ref)
-        })
-        .unwrap();
-        cx.flush_reactive().unwrap();
-        let id = scrub_ref.get_untracked().unwrap();
-        let entity = Entity::<crate::ScrubField>::from_stable_id(id);
-        assert_eq!(
-            cx.read(entity, |f| (f.continuous, f.value)).unwrap(),
-            (true, 1.2345)
-        );
-
-        is_continuous.set(false);
-        cx.flush_reactive().unwrap();
-        assert!(!cx.read(entity, |f| f.continuous).unwrap());
     }
 
     #[test]

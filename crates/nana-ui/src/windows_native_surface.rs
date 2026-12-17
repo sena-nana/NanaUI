@@ -413,7 +413,7 @@ impl WindowsNativeSurface {
                 "composition native surface does not support format {wgpu_format:?}"
             ));
         }
-        let requested_mode = present_mode.to_wgpu();
+        let requested_mode = crate::window_service::surface_present_mode_to_wgpu(present_mode);
         let resolved_mode = if state
             .backend
             .capabilities

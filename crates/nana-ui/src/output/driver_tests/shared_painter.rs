@@ -9,7 +9,7 @@ use crate::{
     output::{ExternalFramePlan, ExternalPrepare, ExternalSurface, ExternalSurfaceConfig},
 };
 use nana_gpu::{__framework as raw, GpuContext};
-use nana_ui_runtime::{Icon, IconGlyph, LayoutViewport, List};
+use nana_ui_runtime::{IconGlyph, Icons, LayoutViewport, List};
 
 fn text_scene(label: &str) -> UiScene {
     let id = DocumentId::new(1).unwrap();
@@ -36,7 +36,7 @@ fn icon_scene(label: &str) -> UiScene {
     let text = context.create_component(id, Text::new(label)).unwrap();
     context.append_child(root, text).unwrap();
     let icon = context
-        .create_component(id, IconGlyph::new(Icon::File))
+        .create_component(id, IconGlyph::new(Icons::File))
         .unwrap();
     context.append_child(root, icon).unwrap();
     document

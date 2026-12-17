@@ -46,14 +46,14 @@ use std::time::{Duration, Instant};
 
 use crate::presentation::{ResolvedWindowPresentation, WindowSurfaceTarget};
 use crate::winit_input::WinitInputAdapter;
-use nana_ui_core::{AppearanceSettings, RESIZE_HANDLE_SIZE, SharedStore, TITLE_BAR_HEIGHT};
+use nana_ui_core::{AppearanceSettings, RESIZE_HANDLE_SIZE, TITLE_BAR_HEIGHT};
 use nana_ui_platform::host::WindowCommand;
 use nana_ui_platform::{
     DisplayBounds, FileDragInput, FullscreenRequest, InputPayload, MousePassthroughMode,
-    PointerInput, PointerPhase, PointerType, WindowEvent, WindowGeometry, WindowIcon, WindowId,
-    WindowLevel, WindowModeState, WindowResizeEdge, WindowRole, clamp_position_to_displays,
-    clear_registered_application_icon, persist_live_window_geometry, register_application_icon,
-    restore_window_geometry, window_resize_edge,
+    PointerInput, PointerPhase, PointerType, SharedStore, WindowEvent, WindowGeometry, WindowIcon,
+    WindowId, WindowLevel, WindowModeState, WindowResizeEdge, WindowRole,
+    clamp_position_to_displays, clear_registered_application_icon, persist_live_window_geometry,
+    register_application_icon, restore_window_geometry, window_resize_edge,
 };
 use nana_ui_runtime::{AccessibilityUpdate, Entity, FrameworkError, LayoutViewport, StableNodeId};
 #[cfg(target_os = "macos")]
@@ -128,15 +128,7 @@ pub fn run_runtime_with<Program: RuntimeProgram>(
     }
 }
 
-/// What mirroring a window's scene into the platform compositor has cost since
-/// the host started.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct CompositionWork {
-    pub native_content: crate::NativeContentWork,
-    pub commits: usize,
-    pub tree_mutations: usize,
-    pub native_chrome_writes: usize,
-}
+pub use crate::gpu_work::CompositionWork;
 
 struct WindowContext {
     surface_retry: Option<Instant>,
@@ -216,7 +208,7 @@ struct WindowManager<Program: RuntimeProgram> {
     host_work: Arc<schedule::HostWorkWake>,
     host_work_deadline: Option<Instant>,
     windows: crate::WindowService,
-    window_requests: Option<Receiver<crate::window_service::Request>>,
+    window_requests: Option<crate::window_service::WindowRequestReceiver>,
     next_window_id: u64,
     browsers: HashMap<(WindowId, String), browser::HostedBrowser>,
     web_surfaces: HashMap<String, web_surface::HostedWebSurface>,

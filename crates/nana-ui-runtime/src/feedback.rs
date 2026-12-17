@@ -2,6 +2,8 @@ use std::any::Any;
 use std::sync::Arc;
 use std::time::Duration;
 
+#[cfg(test)]
+use crate::Icons;
 use crate::widget_visual::widget_text_region;
 use crate::{
     AccessibilityRole, AccessibilityState, AlignSpec, AnimationDirection, AnimationFillMode,
@@ -3095,7 +3097,7 @@ mod tests {
                 document(),
                 EmptyState::new("没有可显示的项目👩‍💻请稍后再试")
                     .message("较长的说明文字会根据最终内容宽度自动换行🙂")
-                    .icon(Icon::Folder),
+                    .icon(Icons::Folder),
             )
             .unwrap();
         context
@@ -3283,7 +3285,7 @@ mod tests {
             .create_component(
                 document(),
                 EmptyState::new("标题")
-                    .icon(Icon::Folder)
+                    .icon(Icons::Folder)
                     .message("包含 emoji 🎉 的窄宽消息"),
             )
             .unwrap();
@@ -3474,7 +3476,7 @@ mod tests {
             .create_component(
                 document(),
                 EmptyState::new("No projects")
-                    .icon(Icon::Folder)
+                    .icon(Icons::Folder)
                     .message("Create the first project"),
             )
             .unwrap();
@@ -3508,7 +3510,7 @@ mod tests {
         else {
             panic!("empty state visual");
         };
-        assert_eq!(icon, Some(Icon::Folder));
+        assert_eq!(icon, Some(Icons::Folder));
         assert_eq!(message.as_deref(), Some("Create the first project"));
         assert!(
             context
@@ -3595,7 +3597,7 @@ mod tests {
         let Some((kind, _, _)) = icon else {
             panic!("empty state icon");
         };
-        assert_eq!(kind, Icon::Folder);
+        assert_eq!(kind, Icons::Folder);
         assert_eq!(title.font_size, 13.0);
         assert_eq!(message.unwrap().font_size, 12.0);
         assert!(action.is_none());

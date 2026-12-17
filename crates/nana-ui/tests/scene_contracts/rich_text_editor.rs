@@ -8,15 +8,17 @@ use std::sync::{Arc, Mutex};
 use nana_text::font::{FaceDescriptor, FallbackPolicy, FontSystem, GenericFamily, font_blob};
 use nana_text::{NativeTextEngine, SharedTextEngine};
 use nana_ui::RuntimeDocument;
+use nana_ui_code_editor::{RichEditCommand, RichTextEditor};
 use nana_ui_core::{
     FlexDirection, LayoutStyle, LengthSpec, PaintColor, RichObject, RichSpanStyle, RichText,
 };
 use nana_ui_input::{CompositionInput, InputModifiers, KeyInput, KeyState, PointerPhase};
 use nana_ui_runtime::{
     DocumentId, Entity, HeadlessInput, LayoutViewport, MutationQueue, NanaTextEngineShaper,
-    NodeKind, NodeStyle, RichEditCommand, RichTextEditor, RichTextView, StableNodeId, TextShaper,
+    NodeKind, NodeStyle, StableNodeId, TextShaper,
 };
 use nana_ui_scene::ScenePrimitiveKind;
+use nana_ui_widgets::RichTextView;
 
 const WIDTH: f32 = 180.0;
 
@@ -198,14 +200,11 @@ fn typing_ime_and_undo_reach_the_document_through_the_input_route() {
     let mut input = HeadlessInput::bind(runtime.context_mut(), document_id());
     focus(&mut runtime, &mut input, editor);
     assert_eq!(
-        runtime.context().focused_rich_editor(document_id()),
+        RichTextEditor::focused(runtime.context(), document_id()),
         Some(editor),
         "a click focuses the editor"
     );
-    runtime
-        .context_mut()
-        .rich_edit(editor, RichEditCommand::Select(2..2))
-        .unwrap();
+    RichTextEditor::edit(runtime.context_mut(), editor, RichEditCommand::Select(2..2)).unwrap();
     input
         .press(
             runtime.context_mut(),
@@ -278,19 +277,18 @@ fn a_rich_copy_pastes_back_with_its_styling() {
     settle(&mut runtime, &mut shaper);
     let mut input = HeadlessInput::bind(runtime.context_mut(), document_id());
     focus(&mut runtime, &mut input, editor);
-    runtime
-        .context_mut()
-        .rich_edit(editor, RichEditCommand::Select(0..5))
-        .unwrap();
+    RichTextEditor::edit(runtime.context_mut(), editor, RichEditCommand::Select(0..5)).unwrap();
     input
         .press(runtime.context_mut(), key("c", primary()), None, None)
         .unwrap();
     assert_eq!(input.services().clipboard(), Some("hello"));
     let end = "hello world".len();
-    runtime
-        .context_mut()
-        .rich_edit(editor, RichEditCommand::Select(end..end))
-        .unwrap();
+    RichTextEditor::edit(
+        runtime.context_mut(),
+        editor,
+        RichEditCommand::Select(end..end),
+    )
+    .unwrap();
     input
         .press(runtime.context_mut(), key("v", primary()), None, None)
         .unwrap();
@@ -306,10 +304,7 @@ fn the_caret_and_selection_are_drawn_from_the_editors_own_layout() {
     settle(&mut runtime, &mut shaper);
     let mut input = HeadlessInput::bind(runtime.context_mut(), document_id());
     focus(&mut runtime, &mut input, editor);
-    runtime
-        .context_mut()
-        .rich_edit(editor, RichEditCommand::Select(0..6))
-        .unwrap();
+    RichTextEditor::edit(runtime.context_mut(), editor, RichEditCommand::Select(0..6)).unwrap();
     settle(&mut runtime, &mut shaper);
     let quads: Vec<_> = runtime
         .scene()
@@ -487,18 +482,19 @@ fn toolbar_attributes_restyle_the_selection_without_reflowing_a_colour() {
     settle(&mut runtime, &mut shaper);
     let before = lines(&runtime, editor.stable_id());
     let red = PaintColor::srgb([1.0, 0.0, 0.0, 1.0]);
-    runtime
-        .context_mut()
-        .rich_edit(editor, RichEditCommand::Select(8..11))
-        .unwrap();
+    RichTextEditor::edit(
+        runtime.context_mut(),
+        editor,
+        RichEditCommand::Select(8..11),
+    )
+    .unwrap();
     assert!(
-        runtime
-            .context_mut()
-            .rich_edit(
-                editor,
-                RichEditCommand::SetAttrs(RichSpanStyle::new().color(red))
-            )
-            .unwrap()
+        RichTextEditor::edit(
+            runtime.context_mut(),
+            editor,
+            RichEditCommand::SetAttrs(RichSpanStyle::new().color(red)),
+        )
+        .unwrap()
     );
     runtime.flush(viewport(), &mut shaper).unwrap();
     let work = runtime.context().world().last_text_work_counters();
@@ -532,10 +528,7 @@ fn arrows_move_and_extend_by_character_and_line_edges() {
             .read(editor, RichTextEditor::selection)
             .unwrap()
     };
-    runtime
-        .context_mut()
-        .rich_edit(editor, RichEditCommand::Select(0..0))
-        .unwrap();
+    RichTextEditor::edit(runtime.context_mut(), editor, RichEditCommand::Select(0..0)).unwrap();
     input
         .press(
             runtime.context_mut(),
@@ -580,15 +573,19 @@ fn a_ruby_set_from_the_editor_lays_out_as_the_display_lays_it_out() {
     let mut shaper = NanaTextEngineShaper::new(engine());
     settle(&mut runtime, &mut shaper);
     let flat = lines(&runtime, editor.stable_id());
-    runtime
-        .context_mut()
-        .rich_edit(editor, RichEditCommand::Select(15..21))
-        .unwrap();
+    RichTextEditor::edit(
+        runtime.context_mut(),
+        editor,
+        RichEditCommand::Select(15..21),
+    )
+    .unwrap();
     assert!(
-        runtime
-            .context_mut()
-            .rich_edit(editor, RichEditCommand::SetRuby(Some("fēicháng".into())))
-            .unwrap()
+        RichTextEditor::edit(
+            runtime.context_mut(),
+            editor,
+            RichEditCommand::SetRuby(Some("fēicháng".into())),
+        )
+        .unwrap()
     );
     let annotated = editor_value(&runtime, editor);
     assert_eq!(annotated.rubies().len(), 1);
@@ -616,18 +613,15 @@ fn a_ruby_set_from_the_editor_lays_out_as_the_display_lays_it_out() {
         "the editor and the display agree with the annotation in"
     );
     assert!(
-        runtime
-            .context_mut()
-            .rich_edit(editor, RichEditCommand::SetRuby(None))
-            .unwrap()
+        RichTextEditor::edit(
+            runtime.context_mut(),
+            editor,
+            RichEditCommand::SetRuby(None)
+        )
+        .unwrap()
     );
     assert!(editor_value(&runtime, editor).rubies().is_empty());
-    assert!(
-        runtime
-            .context_mut()
-            .rich_edit(editor, RichEditCommand::Undo)
-            .unwrap()
-    );
+    assert!(RichTextEditor::edit(runtime.context_mut(), editor, RichEditCommand::Undo).unwrap());
     assert_eq!(
         editor_value(&runtime, editor).rubies().len(),
         1,
@@ -682,10 +676,12 @@ fn span_backgrounds_paint_under_the_editors_selection_in_both_nodes() {
     settle(&mut runtime, &mut shaper);
     let mut input = HeadlessInput::bind(runtime.context_mut(), document_id());
     focus(&mut runtime, &mut input, editor);
-    runtime
-        .context_mut()
-        .rich_edit(editor, RichEditCommand::Select(0..10))
-        .unwrap();
+    RichTextEditor::edit(
+        runtime.context_mut(),
+        editor,
+        RichEditCommand::Select(0..10),
+    )
+    .unwrap();
     settle(&mut runtime, &mut shaper);
     assert_eq!(
         lines(&runtime, view),
@@ -787,10 +783,7 @@ fn rich_text_editor_preserves_oklch_paint_color_for_selection_and_caret() {
     );
 
     // Range selection emits a selection quad with `wide_selection`.
-    runtime
-        .context_mut()
-        .rich_edit(editor, RichEditCommand::Select(0..5))
-        .unwrap();
+    RichTextEditor::edit(runtime.context_mut(), editor, RichEditCommand::Select(0..5)).unwrap();
     settle(&mut runtime, &mut shaper);
     assert!(
         runtime.scene().primitives().any(|primitive| {

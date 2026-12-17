@@ -1,9 +1,8 @@
 use nana_ui_core::LogicalPoint;
 use nana_ui_platform::host::WindowCommand;
 use nana_ui_platform::{InputPayload, PointerInput, PointerPhase, WindowId};
-use nana_ui_runtime::{
-    AccessibilityRole, AppContext, AppTitleBar, AppTitleBarControls, DocumentId, Entity, NodeKind,
-};
+use nana_ui_runtime::{AccessibilityRole, AppContext, DocumentId, Entity, NodeKind};
+use nana_ui_shell::{AppTitleBar, AppTitleBarControls};
 
 pub use nana_ui_core::{WindowChrome, WindowChromeAction, WindowControlMode};
 
@@ -791,18 +790,20 @@ mod tests {
     fn title_bar_document() -> (
         nana_ui_runtime::AppContext,
         nana_ui_runtime::DocumentId,
-        nana_ui_runtime::Entity<nana_ui_runtime::AppTitleBar>,
+        nana_ui_runtime::Entity<nana_ui_shell::AppTitleBar>,
         nana_ui_runtime::Entity<nana_ui_runtime::IconButton>,
     ) {
-        use nana_ui_core::{ControlSize, Icon};
-        use nana_ui_runtime::{AppContext, AppTitleBar, DocumentId, IconButton, LayoutViewport};
+        use crate::Icons;
+        use nana_ui_core::ControlSize;
+        use nana_ui_runtime::{AppContext, DocumentId, IconButton, LayoutViewport};
+        use nana_ui_shell::AppTitleBar;
 
         let document = DocumentId::new(1).unwrap();
         let mut context = AppContext::new();
         let button = context
             .create_component(
                 document,
-                IconButton::new(Icon::Sidebar, "toggle").size(ControlSize::Small),
+                IconButton::new(Icons::Sidebar, "toggle").size(ControlSize::Small),
             )
             .unwrap();
         let bar = context
@@ -842,7 +843,7 @@ mod tests {
                 bar.trailing = Some(text.stable_id());
             })
             .unwrap();
-        context.assemble_app_title_bar(bar).unwrap();
+        nana_ui_shell::AppTitleBar::assemble(&mut context, bar).unwrap();
         context
             .layout_document(document, nana_ui_runtime::LayoutViewport::new(800.0, 400.0))
             .unwrap();
@@ -882,7 +883,7 @@ mod tests {
                 bar.show_window_controls = true;
             })
             .unwrap();
-        context.assemble_app_title_bar(bar).unwrap();
+        nana_ui_shell::AppTitleBar::assemble(&mut context, bar).unwrap();
         context
             .layout_document(document, nana_ui_runtime::LayoutViewport::new(800.0, 400.0))
             .unwrap();
@@ -916,7 +917,8 @@ mod tests {
     #[cfg(feature = "hosted")]
     #[test]
     fn a_native_controls_placeholder_marks_the_spot_wherever_it_is_mounted() {
-        use nana_ui_runtime::{AppContext, AppTitleBarControls, DocumentId, LayoutViewport};
+        use nana_ui_runtime::{AppContext, DocumentId, LayoutViewport};
+        use nana_ui_shell::AppTitleBarControls;
 
         let document = DocumentId::new(7).unwrap();
         let mut context = AppContext::new();
@@ -1054,7 +1056,8 @@ mod tests {
     #[test]
     fn text_input_inside_title_bar_keeps_press_drag_for_selection() {
         use super::{TitleBarDragTracker, apply_title_bar_pointer, title_bar_drag_hit};
-        use nana_ui_runtime::{AppContext, AppTitleBar, DocumentId, LayoutViewport, TextInput};
+        use nana_ui_runtime::{AppContext, DocumentId, LayoutViewport, TextInput};
+        use nana_ui_shell::AppTitleBar;
 
         let document = DocumentId::new(1).unwrap();
         let mut context = AppContext::new();
@@ -1064,7 +1067,7 @@ mod tests {
         let bar = context
             .create_component(document, AppTitleBar::new("Nana").center(input.stable_id()))
             .unwrap();
-        assert!(context.assemble_app_title_bar(bar).unwrap());
+        assert!(AppTitleBar::assemble(&mut context, bar).unwrap());
         context
             .layout_document(document, LayoutViewport::new(800.0, 400.0))
             .unwrap();
@@ -1133,14 +1136,15 @@ mod tests {
     #[test]
     fn window_control_pointer_emits_chrome_action_and_skips_drag() {
         use super::{TitleBarDragTracker, apply_title_bar_pointer, title_bar_drag_hit};
-        use nana_ui_runtime::{AppContext, AppTitleBar, DocumentId, LayoutViewport};
+        use nana_ui_runtime::{AppContext, DocumentId, LayoutViewport};
+        use nana_ui_shell::AppTitleBar;
 
         let document = DocumentId::new(1).unwrap();
         let mut context = AppContext::new();
         let bar = context
             .create_component(document, AppTitleBar::new("Nana"))
             .unwrap();
-        assert!(context.assemble_app_title_bar(bar).unwrap());
+        assert!(AppTitleBar::assemble(&mut context, bar).unwrap());
         context
             .layout_document(document, LayoutViewport::new(800.0, 400.0))
             .unwrap();
@@ -1218,14 +1222,15 @@ mod tests {
     fn inset_close_button_owns_its_bounds_but_not_the_frame_corner() {
         use super::{title_bar_drag_hit, title_bar_hits_window_control};
         use nana_ui_core::{TITLE_BAR_HEIGHT, WINDOW_CONTROL_PADDING, WINDOW_CONTROL_WIDTH};
-        use nana_ui_runtime::{AppContext, AppTitleBar, DocumentId, LayoutViewport};
+        use nana_ui_runtime::{AppContext, DocumentId, LayoutViewport};
+        use nana_ui_shell::AppTitleBar;
 
         let document = DocumentId::new(1).unwrap();
         let mut context = AppContext::new();
         let bar = context
             .create_component(document, AppTitleBar::new("Nana"))
             .unwrap();
-        assert!(context.assemble_app_title_bar(bar).unwrap());
+        assert!(AppTitleBar::assemble(&mut context, bar).unwrap());
         context
             .layout_document(document, LayoutViewport::new(800.0, 400.0))
             .unwrap();
@@ -1288,7 +1293,7 @@ mod tests {
                 bar.trailing = Some(menu.stable_id());
             })
             .unwrap();
-        context.assemble_app_title_bar(bar).unwrap();
+        nana_ui_shell::AppTitleBar::assemble(&mut context, bar).unwrap();
         context
             .layout_document(document, nana_ui_runtime::LayoutViewport::new(800.0, 400.0))
             .unwrap();
@@ -1319,7 +1324,8 @@ mod tests {
     fn outer_drag_margin_allows_safe_zone_drag_around_inset_title_bar() {
         use super::{TitleBarDragTracker, WindowChromeEvent};
         use nana_ui_core::{LayoutStyle, LengthSpec, PositionSpec};
-        use nana_ui_runtime::{AppContext, AppTitleBar, DocumentId, LayoutViewport, NodeStyle};
+        use nana_ui_runtime::{AppContext, DocumentId, LayoutViewport, NodeStyle};
+        use nana_ui_shell::AppTitleBar;
 
         let document = DocumentId::new(19).unwrap();
         let mut context = AppContext::new();

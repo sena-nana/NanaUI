@@ -113,7 +113,7 @@ fn chip_keeps_its_focus_actions_and_natural_label_when_theme_metrics_change() {
         .create_detached_component(doc, Chip::new("可选主题标签").dismissible(true))
         .unwrap();
     cx.append_child(root, chip).unwrap();
-    cx.assemble_chip(chip).unwrap();
+    Chip::assemble(&mut cx, chip).unwrap();
     let activations = Arc::new(AtomicUsize::new(0));
     let recorded = Arc::clone(&activations);
     cx.on(chip, move |_, _: &Activate, _| {

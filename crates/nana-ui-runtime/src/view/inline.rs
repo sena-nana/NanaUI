@@ -57,14 +57,13 @@ macro_rules! impl_inline_target {
 impl_inline_target!(
     crate::Text,
     crate::Button,
-    crate::Chip,
     crate::ListItem,
     crate::ActionMenuItem,
 );
 
 /// Sequence of text pieces, styled spans, and atomic inline children shared
 /// between `<Inline>` and inline-content controls (`<Button>`, `<Text>`,
-/// `<Chip>`, `<ListItem>`, `<ActionMenuItem>`).
+/// `<ListItem>`, `<ActionMenuItem>`).
 pub struct InlinePieces {
     pieces: Vec<Piece>,
 }

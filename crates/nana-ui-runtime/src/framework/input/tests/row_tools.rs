@@ -2,15 +2,12 @@
 //! so Tab reaches them whether they yield or reserve their width at rest.
 
 use super::*;
+use crate::Icons;
 use crate::view::{
     AnyView, EntityRef, IntoView, button, column, entity_ref, icon_button, list_item, widget,
     with_refs,
 };
-use crate::{
-    Button, Entity, IconButton, LayoutViewport, ListItem, RowToolsRest, SidebarRow, SidebarRowIcon,
-    Text,
-};
-use nana_ui_core::Icon;
+use crate::{Button, Entity, IconButton, LayoutViewport, ListItem, RowToolsRest};
 
 struct Fixture {
     cx: AppContext,
@@ -119,7 +116,7 @@ impl Fixture {
 }
 
 fn pin(tool: EntityRef<IconButton>) -> impl IntoView {
-    icon_button(Icon::Close, "固定").entity_ref(tool)
+    icon_button(Icons::Close, "固定").entity_ref(tool)
 }
 
 #[test]
@@ -189,84 +186,4 @@ fn reserved_list_item_tools_keep_their_place_and_stay_in_tab_order() {
     f.cx.update_component(row, |item, _| item.keep_tools = true)
         .unwrap();
     assert_eq!(f.opacity(), None, "kept tools show at rest");
-}
-
-#[test]
-fn sidebar_row_tools_follow_focus_so_tab_reaches_them() {
-    let mut f = Fixture::new(|tool| {
-        widget(SidebarRow::new("着色器"))
-            .tools(pin(tool))
-            .into_any()
-    });
-    assert!(f.hidden());
-    assert_eq!(
-        f.cx.world().text(f.row),
-        Some("着色器"),
-        "yielded row tools at rest must not erase SidebarRow label"
-    );
-    assert_eq!(f.tab(), Some(f.before));
-    assert_eq!(f.tab(), Some(f.row));
-    assert!(!f.hidden());
-    assert_eq!(f.trailing(), Some(f.tool));
-    assert_eq!(f.cx.world().text(f.row), Some("着色器"));
-    assert_eq!(f.tab(), Some(f.tool));
-    assert_eq!(f.tab(), Some(f.after));
-    assert!(f.hidden());
-    assert_eq!(f.cx.world().text(f.row), Some("着色器"));
-}
-
-#[test]
-fn sidebar_row_tools_replace_trailing_slot_on_focus_and_hover() {
-    let mut f = Fixture::new(|tool| {
-        widget(SidebarRow::new("会话标题"))
-            .leading(widget(SidebarRowIcon::new(Icon::File)))
-            .trailing(widget(Text::new("5d")))
-            .tools(pin(tool))
-            .into_any()
-    });
-    let trailing_id =
-        f.cx.world()
-            .node(f.row)
-            .unwrap()
-            .children
-            .iter()
-            .copied()
-            .find(|&id| f.cx.world().text(id) == Some("5d"))
-            .expect("trailing text node");
-    let trailing_hidden = |f: &Fixture| f.cx.world().node_style(trailing_id).unwrap().layout.hidden;
-
-    assert!(f.hidden());
-    assert!(!trailing_hidden(&f));
-    assert_eq!(f.cx.world().text(f.row), Some("会话标题"));
-    assert_eq!(f.trailing(), Some(trailing_id));
-
-    assert_eq!(f.tab(), Some(f.before));
-    assert_eq!(f.tab(), Some(f.row));
-    assert!(!f.hidden());
-    assert!(trailing_hidden(&f));
-    assert_eq!(f.cx.world().text(f.row), Some("会话标题"));
-    assert_eq!(f.trailing(), Some(f.tool));
-
-    assert_eq!(f.tab(), Some(f.tool));
-    assert!(!f.hidden());
-    assert!(trailing_hidden(&f));
-    assert_eq!(f.cx.world().text(f.row), Some("会话标题"));
-
-    assert_eq!(f.tab(), Some(f.after));
-    assert!(f.hidden());
-    assert!(!trailing_hidden(&f));
-    assert_eq!(f.cx.world().text(f.row), Some("会话标题"));
-    assert_eq!(f.trailing(), Some(trailing_id));
-
-    f.hover(Some(f.row));
-    assert!(!f.hidden());
-    assert!(trailing_hidden(&f));
-    assert_eq!(f.cx.world().text(f.row), Some("会话标题"));
-    assert_eq!(f.trailing(), Some(f.tool));
-
-    f.hover(None);
-    assert!(f.hidden());
-    assert!(!trailing_hidden(&f));
-    assert_eq!(f.cx.world().text(f.row), Some("会话标题"));
-    assert_eq!(f.trailing(), Some(trailing_id));
 }

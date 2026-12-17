@@ -7,8 +7,8 @@ use nana_ui_core::DialogCloseTrigger;
 use super::hooks::{OverlayDismissPolicy, OverlayScopeDismissOps, ResizeHandleOps};
 use super::{AppContext, Entity, FrameworkError};
 use crate::{
-    ComponentView, DocumentId, IconButton, ModalInitialFocus, MutationQueue, RangeField,
-    ScrollOffset, StableNodeId,
+    ComponentView, DocumentId, IconButton, ModalInitialFocus, MutationQueue, ScrollOffset,
+    StableNodeId,
 };
 #[cfg(test)]
 use crate::{ConfirmDialog, Dialog, Drawer};
@@ -120,14 +120,11 @@ impl AppContext {
                 })
     }
 
-    /// Whether `node` is in a [`crate::ToastStack`] that holds toasts.
+    /// Whether `node` is in a toast stack that holds toasts.
     pub(crate) fn in_toast_stack(&self, node: StableNodeId) -> bool {
-        let stacks = self.toast_stacks();
-        if stacks.is_empty() {
-            return false;
-        }
-        std::iter::successors(Some(node), |&id| self.world.parent_id(id))
-            .any(|id| stacks.contains_key(&id))
+        self.capabilities
+            .get::<super::hooks::ToastOps>()
+            .is_some_and(|ops| (ops.in_toast_stack)(self, node))
     }
 
     /// Whether a press on `node` leaves focus where it is: a toast above an
@@ -360,11 +357,10 @@ impl AppContext {
                     }
                     RuntimeOverlayKind::Panel => {
                         if !self
-                            .store
-                            .views
-                            .get(&overlay.root)
-                            .and_then(|view| view.downcast_ref::<crate::Panel>())
-                            .is_some_and(|panel| panel.close_on_escape)
+                            .behavior(overlay.root)
+                            .and_then(|b| b.overlay)
+                            .and_then(|o| o.close_on_escape)
+                            .is_some_and(|close| close(self, overlay.root))
                         {
                             return Ok(false);
                         }
@@ -374,19 +370,32 @@ impl AppContext {
                         self.dismiss_overlay(Entity::from_stable_id(overlay.host))?;
                     }
                     RuntimeOverlayKind::Tooltip => {
-                        let pinned = self
-                            .component_lifecycle
-                            .tooltips_mut()
-                            .tooltips
-                            .get_mut(&overlay.host)
-                            .is_some_and(|lifecycle| std::mem::take(&mut lifecycle.pinned));
-                        self.leave_tooltip(overlay.host)?;
+                        let target = self.tooltip_target_for_overlay(overlay.host, overlay.root);
+                        let pinned = target.is_some_and(|target| {
+                            self.component_lifecycle
+                                .tooltips_mut()
+                                .tooltips
+                                .get_mut(&target)
+                                .is_some_and(|lifecycle| std::mem::take(&mut lifecycle.pinned))
+                        });
+                        if let Some(target) = target {
+                            self.leave_tooltip(target)?;
+                        }
                         if self
                             .world
                             .overlay_host(overlay.host)
                             .is_some_and(|state| state.active == Some(overlay.root))
                         {
-                            self.dismiss_overlay(Entity::from_stable_id(overlay.host))?;
+                            if self.view_is::<crate::OverlayHost>(overlay.host) {
+                                self.dismiss_overlay(Entity::from_stable_id(overlay.host))?;
+                            } else {
+                                let mut mutations = MutationQueue::new();
+                                mutations.set_overlay_host(
+                                    overlay.host,
+                                    crate::OverlayHostState::default(),
+                                );
+                                self.commit_mutations(mutations)?;
+                            }
                         }
                         // A pinned tip was opened by a press and Escape is how
                         // it closes. One that only followed the pointer is not
@@ -541,28 +550,15 @@ impl AppContext {
             closed_tooltips.push((target, button));
         }
         let captures = self.world.pointer_captures(document);
-        let mut cancelled_ranges = Vec::new();
+        let mut cancelled_views: Vec<(StableNodeId, Box<dyn std::any::Any + Send>)> = Vec::new();
         for (_, target) in &captures {
-            if self
+            if let Some(cancel) = self
                 .behavior(*target)
                 .and_then(|b| b.pointer_ops)
-                .is_some_and(|p| p.is_value_range)
+                .and_then(|p| p.cancel_capture)
+                && let Some(view) = cancel(self, *target, &mut mutations)
             {
-                let Some(mut range) = self
-                    .store
-                    .views
-                    .get(target)
-                    .and_then(|view| view.downcast_ref::<RangeField>())
-                    .cloned()
-                else {
-                    continue;
-                };
-                if let Some(dragging) = range.dragging {
-                    range.value = dragging.initial_value;
-                }
-                range.dragging = None;
-                range.project(*target, &self.world, &mut mutations);
-                cancelled_ranges.push((*target, range));
+                cancelled_views.push((*target, view));
             }
         }
         for (pointer_id, target) in captures {
@@ -591,8 +587,8 @@ impl AppContext {
                 lifecycle.pinned = false;
             }
         }
-        for (target, range) in cancelled_ranges {
-            self.store.views.insert(target, Box::new(range));
+        for (target, view) in cancelled_views {
+            self.store.views.insert(target, view);
         }
         self.world.clear_pointer_interactions(document);
     }
@@ -973,8 +969,7 @@ mod tests {
     use super::*;
     use crate::framework::{NodeSideMap, OverlayActivationToken};
     use crate::{
-        ActionMenu, ActionMenuItem, Button, LayoutBox, MountState, NodeKind, OverlayHost, Toast,
-        ToastTone, Tooltip,
+        ActionMenu, ActionMenuItem, Button, LayoutBox, MountState, NodeKind, OverlayHost, Tooltip,
     };
     use std::sync::{
         Arc,
@@ -1800,116 +1795,6 @@ mod tests {
         context.dismiss_overlay(host).unwrap();
 
         assert_eq!(context.world.focused(document), None);
-    }
-
-    #[test]
-    /// A toast never owns focus: it must not move focus when it shows or hides,
-    /// and a control hidden while it shows cannot keep it from hiding again.
-    fn a_toast_leaves_focus_alone_and_still_hides_after_its_origin_disappears() {
-        let mut context = AppContext::new();
-        let document = DocumentId::new(1).unwrap();
-        let origin = context
-            .create_component(document, Button::new("Import"))
-            .unwrap();
-        let other = context
-            .create_component(document, Button::new("Other"))
-            .unwrap();
-        let host = context
-            .create_component(document, OverlayHost::new())
-            .unwrap();
-        let toast = context
-            .create_component(document, Toast::new("Working", ToastTone::Info))
-            .unwrap();
-        context.append_child(host, toast).unwrap();
-        context.focus_node(document, origin.stable_id()).unwrap();
-        assert!(context.activate_overlay(host, toast).unwrap());
-        assert_eq!(context.world.focused(document), Some(origin.stable_id()));
-
-        context
-            .update_component(origin, |button, _cx| {
-                Arc::make_mut(&mut button.style.layout).hidden = true;
-            })
-            .unwrap();
-        context.focus_node(document, other.stable_id()).unwrap();
-
-        assert!(context.dismiss_overlay(host).unwrap());
-        assert_eq!(
-            context
-                .world()
-                .overlay_host(host.stable_id())
-                .unwrap()
-                .active,
-            None
-        );
-        assert_eq!(context.world.focused(document), Some(other.stable_id()));
-
-        assert!(context.activate_overlay(host, toast).unwrap());
-        assert!(context.dismiss_overlay(host).unwrap());
-        assert_eq!(context.world.focused(document), Some(other.stable_id()));
-    }
-
-    #[test]
-    /// A host fills its whole region, so it may only take the pointer while a
-    /// modal overlay is up. A toast has to leave the workspace usable.
-    fn only_a_modal_overlay_makes_the_host_take_the_pointer() {
-        let mut context = AppContext::new();
-        let document = DocumentId::new(1).unwrap();
-        let host = context
-            .create_component(document, OverlayHost::new())
-            .unwrap();
-        let toast = context
-            .create_component(document, Toast::new("Save failed", ToastTone::Danger))
-            .unwrap();
-        let menu = context
-            .create_component(document, ActionMenu::new().open(true))
-            .unwrap();
-        context.append_child(host, toast).unwrap();
-        context.append_child(host, menu).unwrap();
-
-        let pointer_events = |context: &AppContext| {
-            context
-                .world()
-                .interaction(host.stable_id())
-                .unwrap()
-                .pointer_events
-        };
-
-        assert!(!pointer_events(&context));
-        assert!(context.activate_overlay(host, toast).unwrap());
-        assert!(!pointer_events(&context));
-        assert!(context.activate_overlay(host, menu).unwrap());
-        assert!(pointer_events(&context));
-        assert!(context.dismiss_overlay(host).unwrap());
-        assert!(!pointer_events(&context));
-    }
-
-    #[test]
-    /// Escape belongs to whatever the toast floats over, not to the toast.
-    fn a_toast_does_not_swallow_escape() {
-        let mut context = AppContext::new();
-        let document = DocumentId::new(1).unwrap();
-        let host = context
-            .create_component(document, OverlayHost::new())
-            .unwrap();
-        let toast = context
-            .create_component(document, Toast::new("Save failed", ToastTone::Danger))
-            .unwrap();
-        context.append_child(host, toast).unwrap();
-        context.activate_overlay(host, toast).unwrap();
-
-        assert!(
-            !context
-                .route_overlay_key(document, OverlayKey::Escape)
-                .unwrap()
-        );
-        assert_eq!(
-            context
-                .world()
-                .overlay_host(host.stable_id())
-                .unwrap()
-                .active,
-            Some(toast.stable_id())
-        );
     }
 
     #[test]

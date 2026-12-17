@@ -698,7 +698,7 @@ mod tests {
             .min_search_items(4)
             .options([
                 SearchDropdownOption::new("cam", "Camera")
-                    .icon(nana_ui_core::Icon::Search)
+                    .icon(crate::Icons::Search)
                     .keywords("webcam capture"),
                 SearchDropdownOption::new("locked", "Locked").disabled(true),
             ]);
@@ -714,6 +714,6 @@ mod tests {
         assert!(dropdown.search_enabled());
         assert_eq!(dropdown.visible_indices(), vec![0]);
         let data = dropdown.option_data();
-        assert_eq!(data[0].icon, Some(nana_ui_core::Icon::Search));
+        assert_eq!(data[0].icon, Some(crate::Icons::Search));
     }
 }

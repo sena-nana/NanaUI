@@ -5,7 +5,7 @@ use super::*;
 mod text_input;
 
 /// Block extent of a progress bar.
-pub(crate) const PROGRESS_GIRTH: f32 = nana_ui_core::space::SM;
+pub const PROGRESS_GIRTH: f32 = nana_ui_core::space::SM;
 
 impl UiWorld {
     /// An open menu's room in its field's own coordinates: the room the
@@ -146,7 +146,7 @@ impl UiWorld {
 
 /// A value thumb's height: the control's text line with a small step of
 /// room above and below it, a little under the control itself.
-pub(crate) fn range_value_thumb_height(
+pub fn range_value_thumb_height(
     size: nana_ui_core::ControlSize,
     typography: nana_ui_core::TypographyTokens,
     spacing: nana_ui_core::SpacingTokens,

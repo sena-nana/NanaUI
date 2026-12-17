@@ -1145,9 +1145,7 @@ mod tests {
         atomic::{AtomicU32, Ordering},
     };
 
-    use nana_ui_core::{
-        LengthSpec, RegionId, RegionRole, RegionState, WorkspaceLayout, WorkspaceModel,
-    };
+    use nana_ui_core::LengthSpec;
     use nana_ui_input::{
         CompositionInput, InputModifiers, InputPayload, KeyInput, KeyState, LogicalKey, PointerId,
         PointerInput, PointerPhase, WheelInput, WheelUnit,
@@ -1155,9 +1153,7 @@ mod tests {
 
     use super::*;
     use crate::view::{column, entity_ref, signal, with_refs};
-    use crate::{
-        DesktopShell, HeadlessInput, LayoutViewport, ScrollAxes, ScrollOffset, ScrollView, Stack,
-    };
+    use crate::{HeadlessInput, LayoutViewport, ScrollAxes, ScrollOffset, ScrollView, Stack};
 
     fn document() -> DocumentId {
         DocumentId::new(1).unwrap()
@@ -1647,107 +1643,6 @@ mod tests {
             } if (u - 0.5).abs() < 1e-5 && (v - 0.25).abs() < 1e-5 && (delta_y + 40.0).abs() < 1e-4
         ));
         assert!(matches!(recorded[3], HostSurfaceEvent::Wheel { .. }));
-    }
-
-    #[test]
-    fn host_surface_in_desktop_shell_inspector_focuses_scrolls_and_types() {
-        let mut cx = AppContext::new();
-        let events: Arc<Mutex<Vec<HostSurfaceEvent>>> = Arc::new(Mutex::new(Vec::new()));
-        let log = Arc::clone(&events);
-
-        let layout = WorkspaceLayout::new([
-            RegionState::new(RegionId::Primary, RegionRole::Primary).fill_priority(1),
-            RegionState::new(RegionId::Inspector, RegionRole::Inspector).size(320.0),
-        ])
-        .expect("inspector workspace layout");
-        let model = WorkspaceModel::with_layout(layout);
-        let (_, surface) = cx
-            .mount_view_root(document(), move || {
-                let surface_ref = entity_ref::<HostSurface>();
-                let shell = widget(DesktopShell::from_model(model.clone()).title("Workspace"))
-                    .primary(widget(Stack::column(0.0)))
-                    .inspector(
-                        column()
-                            .width(LengthSpec::Fill)
-                            .height(LengthSpec::Fill)
-                            .children(
-                                host_surface("inspector-preview")
-                                    .width(LengthSpec::Fill)
-                                    .height(LengthSpec::Fill)
-                                    .on_event(move |event| log.lock().unwrap().push(event.clone()))
-                                    .entity_ref(surface_ref),
-                            ),
-                    );
-                with_refs(shell, surface_ref)
-            })
-            .unwrap();
-        cx.flush_reactive().unwrap();
-        cx.layout_document(document(), LayoutViewport::new(1200.0, 800.0))
-            .unwrap();
-        cx.world_mut().rebuild_hit_test(document());
-
-        let bounds = cx
-            .world()
-            .component_layout_box(surface.stable_id())
-            .expect("inspector HostSurface laid out");
-        assert!(bounds.width > 0.0 && bounds.height > 0.0);
-
-        let cx_x = bounds.x + bounds.width * 0.5;
-        let cx_y = bounds.y + bounds.height * 0.5;
-        assert_eq!(
-            cx.world().hit_test(document(), cx_x, cx_y),
-            Some(surface.stable_id()),
-            "bounds={bounds:?}, candidates={:?}, interaction={:?}, mounted={}",
-            cx.world().hit_test_candidates(document(), cx_x, cx_y),
-            cx.world().interaction(surface.stable_id()),
-            cx.world().is_mounted(surface.stable_id()),
-        );
-        let mut input = HeadlessInput::bind(&mut cx, document());
-        input
-            .pointer(&mut cx, PointerPhase::Down, cx_x, cx_y)
-            .unwrap();
-        assert_eq!(cx.world().focused(document()), Some(surface.stable_id()));
-        input
-            .pointer(&mut cx, PointerPhase::Up, cx_x, cx_y)
-            .unwrap();
-        input
-            .route(
-                &mut cx,
-                InputPayload::Wheel(WheelInput {
-                    pointer_id: PointerId(1),
-                    x: cx_x,
-                    y: cx_y,
-                    delta_x: 0.0,
-                    delta_y: -24.0,
-                    unit: WheelUnit::Pixels,
-                    modifiers: InputModifiers::empty(),
-                }),
-            )
-            .unwrap();
-        input
-            .press(
-                &mut cx,
-                key("KeyX", "x", KeyState::Pressed),
-                Some("x"),
-                None,
-            )
-            .unwrap();
-
-        let recorded = events.lock().unwrap().clone();
-        assert!(matches!(
-            recorded.as_slice(),
-            [
-                HostSurfaceEvent::PointerDown { uv: Some([u, v]), .. },
-                HostSurfaceEvent::PointerUp { uv: Some(_), .. },
-                HostSurfaceEvent::Wheel { delta_y, .. },
-                HostSurfaceEvent::KeyDown { key: LogicalKey(k), .. },
-                HostSurfaceEvent::TextInput { text },
-            ] if (*u - 0.5).abs() < 1e-4
-                && (*v - 0.5).abs() < 1e-4
-                && (*delta_y + 24.0).abs() < 1e-4
-                && k == "x"
-                && text == "x"
-        ));
     }
 
     #[test]

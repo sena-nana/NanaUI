@@ -1290,9 +1290,9 @@ impl Point {
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
-pub(crate) struct Size {
-    pub(crate) width: f32,
-    pub(crate) height: f32,
+pub struct Size {
+    pub width: f32,
+    pub height: f32,
 }
 
 /// All non-content inputs that can change a used measurement.  The containing

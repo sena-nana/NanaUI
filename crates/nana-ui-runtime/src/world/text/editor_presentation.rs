@@ -6,6 +6,7 @@ use crate::components::{
     TextDiagnosticHit, TextDiagnosticLabel, TextDiagnosticMark, TextDiagnosticSeverity,
     TextDiagnosticSpan,
 };
+use crate::editor_overlay::{TextCompletionViewState, TextFoldViewState, TextHoverViewState};
 use crate::world::*;
 
 pub(in crate::world) fn text_input_placeholder_color(
@@ -29,7 +30,7 @@ pub(in crate::world) const TEXT_FOLD_MARK_PREFIX: &str = " …";
 /// 一个显示视图片段的形态：折叠替换（隐藏值区间并显示摘要）或纯插入
 /// （inlay，值域空区间 + 锚点处插入装饰文本）。
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) enum TextDisplaySpanKind {
+pub enum TextDisplaySpanKind {
     /// 折叠替换：隐藏 `[value_start, value_end)` 并显示 ` …N` 摘要。
     Fold {
         fold: crate::TextCodeFold,
@@ -42,7 +43,7 @@ pub(crate) enum TextDisplaySpanKind {
 
 /// 显示视图的一个映射片段。
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) struct TextDisplaySpan {
+pub struct TextDisplaySpan {
     /// 值空间区间 `[value_start, value_end)`；插入型为空区间（锚点）。
     pub value_start: usize,
     pub value_end: usize,
@@ -64,7 +65,7 @@ pub(crate) struct TextDisplaySpan {
 /// extraction, caret motion — rather than rebuilt by each. `value` carries a
 /// stamp, so a host that laid it out recognises it without comparing.
 #[derive(Debug, Clone)]
-pub(crate) struct TextDisplayView {
+pub struct TextDisplayView {
     pub value: crate::TextValue,
     pub spans: Arc<[TextDisplaySpan]>,
 }
@@ -176,10 +177,7 @@ impl TextDisplaySpan {
 /// [`crate::MutationQueue::set_text_input_fold_collapsed`] 的规范化风格，不做
 /// 整体拒绝）——inlay 是宿主随语义快照防抖重喂的视图装饰，钳除让
 /// 部分陈旧的喂入不至于拖垮整批。
-pub(crate) fn normalize_text_inlays(
-    value: &str,
-    inlays: &[crate::TextInlay],
-) -> Vec<crate::TextInlay> {
+pub fn normalize_text_inlays(value: &str, inlays: &[crate::TextInlay]) -> Vec<crate::TextInlay> {
     let mut normalized: Vec<crate::TextInlay> = inlays
         .iter()
         .filter(|inlay| {
@@ -2133,7 +2131,7 @@ pub(in crate::world) fn anchored_overlay_panel(
 /// [`crate::components::TEXT_COMPLETION_VISIBLE_ROWS`] 行（带文档行的
 /// 候选占两行高）。
 pub(in crate::world) fn completion_popup_geometry(
-    state: &crate::code_editor::TextCompletionViewState,
+    state: &TextCompletionViewState,
     metrics: &crate::components::TextCompletionPopupMetrics,
     anchor: OverlayAnchor,
     viewport: LayoutBox,
@@ -2277,7 +2275,7 @@ pub(in crate::world) fn completion_popup_geometry(
 /// 视口与上限的较小值；正文超出 [`crate::components::TEXT_HOVER_MAX_BODY_ROWS`] 行
 /// 时滚轮滚动（切片由框架命令写回的滚动位置决定）。
 pub(in crate::world) fn hover_popup_geometry(
-    state: &crate::code_editor::TextHoverViewState,
+    state: &TextHoverViewState,
     anchor: OverlayAnchor,
     viewport: LayoutBox,
     font_size: f32,
@@ -3021,7 +3019,7 @@ impl UiWorld {
             if next != entry.collapsed {
                 self.nodes.set_text_fold_view(
                     id,
-                    Some(crate::code_editor::TextFoldViewState {
+                    Some(TextFoldViewState {
                         offered: entry.offered,
                         collapsed: next,
                     }),
@@ -3078,7 +3076,7 @@ impl UiWorld {
         };
         self.nodes.set_text_fold_view(
             id,
-            Some(crate::code_editor::TextFoldViewState {
+            Some(TextFoldViewState {
                 offered,
                 collapsed: next,
             }),
@@ -3245,10 +3243,7 @@ impl UiWorld {
 
 impl UiWorld {
     /// hover 浮窗状态快照。
-    pub(crate) fn text_hover_view(
-        &self,
-        id: StableNodeId,
-    ) -> Option<crate::code_editor::TextHoverViewState> {
+    pub(crate) fn text_hover_view(&self, id: StableNodeId) -> Option<TextHoverViewState> {
         self.nodes.text_hover_view(id).cloned()
     }
 }
@@ -3267,10 +3262,7 @@ impl UiWorld {
 
 impl UiWorld {
     /// 补全弹层会话快照（供框架命令读取-修改-写回与几何层读取）。
-    pub(crate) fn text_completion_view(
-        &self,
-        id: StableNodeId,
-    ) -> Option<crate::code_editor::TextCompletionViewState> {
+    pub(crate) fn text_completion_view(&self, id: StableNodeId) -> Option<TextCompletionViewState> {
         self.nodes.text_completion_view(id).cloned()
     }
 }
@@ -3287,10 +3279,7 @@ impl UiWorld {
 
 impl UiWorld {
     /// 折叠视图状态快照（供框架命令读取-修改-写回）。
-    pub(crate) fn text_fold_view_state(
-        &self,
-        id: StableNodeId,
-    ) -> Option<crate::code_editor::TextFoldViewState> {
+    pub(crate) fn text_fold_view_state(&self, id: StableNodeId) -> Option<TextFoldViewState> {
         self.nodes.text_fold_view(id).cloned()
     }
 }
@@ -3418,7 +3407,7 @@ impl UiWorld {
         let mut offset = self.clamp_scroll_offset(id, requested);
         if self.text_viewport_pin(id) != Some(requested)
             && let Some(byte) = marks.caret
-            && let Some((x, y, height)) = crate::rich_text_editor::caret_box(layout, byte)
+            && let Some((x, y, height)) = nana_ui_scene_ir::rich_editor_caret_box(layout, byte)
         {
             if x < offset.x {
                 offset.x = x;
@@ -3601,20 +3590,20 @@ impl UiWorld {
 /// against the inline-start edge: the left, or the right of an RTL field, or
 /// the bottom of a vertical RTL one (a negative inline scroll).
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) struct EditorFrame {
-    pub(crate) content: LayoutBox,
-    pub(crate) writing: nana_ui_core::WritingContext,
+pub struct EditorFrame {
+    pub content: LayoutBox,
+    pub writing: nana_ui_core::WritingContext,
     /// The line box across the line: a caret's length, and a single-line
     /// field's thickness.
-    pub(crate) line: f32,
-    pub(crate) inline_scroll: f32,
-    pub(crate) block_scroll: f32,
+    pub line: f32,
+    pub inline_scroll: f32,
+    pub block_scroll: f32,
 }
 
 impl EditorFrame {
     /// The scroll as a physical offset, the inverse of how `editor_frame`
     /// reads the recorded one: the block scroll of `vertical-rl` runs left.
-    pub(crate) fn scroll_offset(&self) -> ScrollOffset {
+    pub fn scroll_offset(&self) -> ScrollOffset {
         if !self.writing.is_vertical() {
             return ScrollOffset {
                 x: self.inline_scroll,
@@ -3648,7 +3637,7 @@ impl EditorFrame {
     }
 
     /// A page point in text space. The inverse of [`Self::field_rect`].
-    pub(crate) fn text_point(&self, x: f32, y: f32) -> (f32, f32) {
+    pub fn text_point(&self, x: f32, y: f32) -> (f32, f32) {
         let (inline, block) = self.writing.page_point_to_line(
             x - self.content.x,
             y - self.content.y,
@@ -3667,12 +3656,7 @@ impl EditorFrame {
     /// as long as the line: the painter's own `start` alignment has no slack
     /// to move the glyphs off the carets, and where the line sits in the field
     /// is the frame's scroll.
-    pub(crate) fn text_bounds(
-        &self,
-        inline_extent: f32,
-        block_extent: f32,
-        multiline: bool,
-    ) -> LayoutBox {
+    pub fn text_bounds(&self, inline_extent: f32, block_extent: f32, multiline: bool) -> LayoutBox {
         let (content_inline, content_block) = self.content_extents();
         self.field_rect(LayoutBox {
             x: 0.0,
@@ -3693,7 +3677,7 @@ impl EditorFrame {
     /// The scroll along the page's x axis — the inline scroll of horizontal
     /// text, the block scroll of vertical text — and where
     /// [`Self::text_bounds`] starts without it.
-    pub(crate) fn scroll_x(
+    pub fn scroll_x(
         &self,
         inline_extent: f32,
         block_extent: f32,

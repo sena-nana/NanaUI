@@ -48,15 +48,17 @@ offscreen = [
 # pointer/keyboard/scroll.
 runtime-agent = [
     "offscreen",
+    "dep:nana-ui-headless",
     "dep:nana-ui-platform",
     "dep:serde",
     "dep:serde_json",
 ]
 # A whole RuntimeProgram offscreen: its hooks driven by the framework's
 # headless host, its windows painted and read back.
-headless-host = ["runtime-agent", "nana-ui/hosted"]
+headless-host = ["runtime-agent", "nana-ui/gpu", "dep:nana-ui-headless"]
 # Declarative batch capture recorder + lossless straight-alpha WebP encoding.
 capture = ["runtime-agent", "image/webp"]
+components = ["nana-ui?/components"]
 # Live inspection overlay draw data for a development host window: box
 # model under the pointer, relayout highlights, bindings. Runtime only, no
 # GPU; the host paints the data. Off, it costs product frames nothing.
@@ -68,6 +70,7 @@ reactive-trace = ["nana-ui?/reactive-trace"]
 
 [dependencies]
 nana-ui-core.workspace = true
+nana-ui-headless = { workspace = true, optional = true }
 nana-ui-platform = { workspace = true, optional = true }
 nana-ui = { workspace = true, optional = true }
 nana-ui-scene = { workspace = true, optional = true }
@@ -95,4 +98,9 @@ required-features = ["runtime-agent", "nana-ui/components"]
 [[test]]
 name = "devtools_components"
 path = "tests/devtools_components/main.rs"
+required-features = ["runtime-agent", "nana-ui/components"]
+
+[[test]]
+name = "devtools_pixels"
+path = "tests/devtools_pixels/main.rs"
 required-features = ["runtime-agent", "nana-ui/components"]

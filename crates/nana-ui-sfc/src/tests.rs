@@ -1007,7 +1007,7 @@ fn builtin_inline_controls_and_icon_normalize_and_keep_plain_fast_path() {
         "ControlsPage.vue",
         r#"<script setup lang="rust">
 let label = signal(String::from("Save"));
-let icon = signal(nana_ui_core::Icon::Add);
+let icon = signal(nana_ui::Icons::Add);
 </script>
 <template>
   <Column>

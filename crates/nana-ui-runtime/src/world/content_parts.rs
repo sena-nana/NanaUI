@@ -155,18 +155,6 @@ impl UiWorld {
             .unwrap_or(0.0)
     }
 
-    /// Between a range's label and its track, and its track and readout:
-    /// the spacing ladder's step for the control size.
-    #[cfg(test)]
-    pub(crate) fn range_gap(&self, size: nana_ui_core::ControlSize) -> f32 {
-        let spacing = self.invalidation.theme.spacing();
-        match size {
-            nana_ui_core::ControlSize::Small => spacing.sm,
-            nana_ui_core::ControlSize::Medium => spacing.md,
-            nana_ui_core::ControlSize::Large => spacing.lg,
-        }
-    }
-
     pub(crate) fn range_gap_for(&self, id: StableNodeId, size: nana_ui_core::ControlSize) -> f32 {
         let spacing = self.node_theme(id).spacing();
         match size {

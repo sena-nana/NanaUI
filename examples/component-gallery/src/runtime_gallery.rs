@@ -1,7 +1,10 @@
 use std::fmt;
 use std::sync::{Arc, Mutex};
 
-use nana_ui::runtime::view::{EntityRef, IntoView, detached, entity_ref, widget, with_refs};
+use nana_ui::runtime::view::{
+    AppShellElExt, DesktopShellElExt, EntityRef, IntoView, PaneChromeElExt, SidebarFrameElExt,
+    detached, entity_ref, widget, with_refs,
+};
 use nana_ui::runtime::{
     Activate, AppShell, AppTitleBar, Avatar, Button, CalendarHeatmap, CalendarHeatmapDatum,
     CalendarHeatmapEvent, Card, Chart, ChartEvent, Checkbox, Chip, ControlSize, DesktopShell,
@@ -21,7 +24,7 @@ use nana_ui::runtime::{
     WorkspaceModel, XYPad, XYPadEvent,
 };
 use nana_ui::theme::{SpacingStep, ThemeToken, space, type_scale};
-use nana_ui::{ButtonKind, CardKind, Icon, NanaTextShaper, RegionId, WorkspaceAction};
+use nana_ui::{ButtonKind, CardKind, Icon, Icons, NanaTextShaper, RegionId, WorkspaceAction};
 use nana_ui_platform::InputPayload;
 
 use super::runtime_host::{
@@ -65,13 +68,13 @@ const SECTION_COUNT: usize = 7;
 /// The sidebar's pages in stable route/entity order. The sidebar projects
 /// these rows into task-oriented groups without changing their identities.
 const SECTIONS: [(GallerySection, Icon); SECTION_COUNT] = [
-    (GallerySection::Controls, Icon::Sparkles),
-    (GallerySection::Surfaces, Icon::Folder),
-    (GallerySection::Feedback, Icon::MessageSquarePlus),
-    (GallerySection::Data, Icon::Chart),
-    (GallerySection::RichText, Icon::File),
-    (GallerySection::Graph, Icon::Nodes),
-    (GallerySection::Workspace, Icon::Workspace),
+    (GallerySection::Controls, Icons::Sparkles),
+    (GallerySection::Surfaces, Icons::Folder),
+    (GallerySection::Feedback, Icons::MessageSquarePlus),
+    (GallerySection::Data, Icons::Chart),
+    (GallerySection::RichText, Icons::File),
+    (GallerySection::Graph, Icons::Nodes),
+    (GallerySection::Workspace, Icons::Workspace),
 ];
 /// Rows of the list card: label, trailing detail, disabled.
 const LIST_ITEMS: [(&str, &str, bool); 6] = [
@@ -360,7 +363,7 @@ impl GalleryRuntime {
             (leading.get().expect(built), center.get().expect(built));
         let (title_trailing, context_label) =
             (trailing.get().expect(built), label.get().expect(built));
-        context.assemble_dock(workspace.dock)?;
+        nana_ui::runtime::Dock::assemble(context, workspace.dock)?;
 
         bind_event(
             context,
@@ -494,7 +497,7 @@ impl GalleryRuntime {
             });
         }
         let _ = context.update_component(self.settings_footer, |button, _| {
-            *button = SidebarFooterButton::new("设置", Icon::Settings);
+            *button = SidebarFooterButton::new("设置", Icons::Settings);
         });
         sync_controls(context, &self.controls, state);
         sync_surfaces(context, &self.surfaces, state);
@@ -503,7 +506,7 @@ impl GalleryRuntime {
         let _ = context.update_component(self.rich_text, |markdown, _| {
             *markdown = state.markdown.clone();
         });
-        let _ = context.assemble_markdown(self.rich_text);
+        let _ = NativeMarkdown::assemble(context, self.rich_text);
         let _ = context.update_component(self.link_status, |label, _| {
             *label = link_status_text(state);
         });
@@ -548,8 +551,8 @@ impl GalleryRuntime {
             shell.primary = Some(primary);
             shell.inspector = Some(self.inspector.slot.stable_id());
         });
-        let _ = context.assemble_dock(self.workspace.dock);
-        let _ = context.assemble_desktop_shell(self.shell);
+        let _ = nana_ui::runtime::Dock::assemble(context, self.workspace.dock);
+        let _ = DesktopShell::assemble(context, self.shell);
         apply_workspace_corners(
             context,
             self.shell,
@@ -883,7 +886,7 @@ impl GalleryRuntime {
             .document_order(document)
             .into_iter()
             .find_map(|id| {
-                if !context.is_dock_handle(id) {
+                if !nana_ui::runtime::Dock::is_handle(context, id) {
                     return None;
                 }
                 let bounds = context.world().layout_box(id)?;
@@ -1165,7 +1168,7 @@ impl DockWindowRuntime {
         let _ = context.update_component(self.dock, |dock, _| {
             *dock = runtime_dock_from_node(state, &surface.root, &contents);
         });
-        let _ = context.assemble_dock(self.dock);
+        let _ = nana_ui::runtime::Dock::assemble(context, self.dock);
         if let Err(error) = self.document.flush(
             LayoutViewport::new(surface.width.max(1.0), surface.height.max(1.0)),
             &mut self.text,
@@ -1341,7 +1344,7 @@ fn mount_sidebar(
                 .children(workspace),
             ))
             .footer(widget(SidebarFooter::new()).children(
-                widget(SidebarFooterButton::new("设置", Icon::Settings)).entity_ref(settings),
+                widget(SidebarFooterButton::new("设置", Icons::Settings)).entity_ref(settings),
             ))
     })?;
     let (frame, rows, settings) = refs.get().expect("the sidebar view ran");
@@ -1402,7 +1405,7 @@ fn mount_controls(
                     widget(loading_button(state))
                         .entity_ref(loading)
                         .on(queue(pending, |_: &Activate| GalleryMessage::ToggleLoading)),
-                    widget(IconButton::new(Icon::Add, "添加").size(ControlSize::Small))
+                    widget(IconButton::new(Icons::Add, "添加").size(ControlSize::Small))
                         .entity_ref(add)
                         .on(queue(pending, |_: &Activate| GalleryMessage::PrimaryAction)),
                 )),
@@ -1881,7 +1884,7 @@ fn mount_surfaces(
             GalleryMessage::PaneChrome(PaneChromeActionKind::SplitHorizontal)
         }));
         let close_view = widget(
-            IconButton::new(Icon::Close, "关闭 Item")
+            IconButton::new(Icons::Close, "关闭 Item")
                 .size(ControlSize::Small)
                 .kind(ButtonKind::Text),
         )
@@ -1934,7 +1937,7 @@ fn mount_surfaces(
             )
             .action(
                 PaneChromeAction::new(PaneChromeActionKind::CloseItem, "关闭 Item")
-                    .icon(Icon::Close),
+                    .icon(Icons::Close),
                 close_view,
             )
             .body(pane_tree_view);
@@ -1987,7 +1990,7 @@ fn mount_surfaces(
     context.update_component(pane, |chrome, _| {
         chrome.actions = pane_actions(state, pane_split.stable_id(), pane_close.stable_id());
     })?;
-    context.assemble_pane_chrome(pane)?;
+    PaneChrome::assemble(context, pane)?;
     Ok(SurfacesTree {
         root,
         tabs,
@@ -2355,7 +2358,7 @@ fn mount_rich_text(
     })?;
     let (root, drop, markdown, [link_status, drop_hint], editor, (terminal, diff)) = refs;
     context.set_drop_target(drop, DropAccepts::files())?;
-    context.refresh_terminal_view(terminal)?;
+    TerminalView::refresh(context, terminal)?;
     Ok((
         root,
         markdown,
@@ -2974,7 +2977,7 @@ fn sync_surfaces(
             tree.pane_close.stable_id(),
         );
     });
-    let _ = context.assemble_pane_chrome(tree.pane);
+    let _ = PaneChrome::assemble(context, tree.pane);
     let _ = context.update_component(tree.labeled, |value, _| {
         *value = selected_card_value(state);
     });
@@ -3650,12 +3653,12 @@ fn gallery_tree(state: &GalleryState) -> TreeView {
             "src",
             state.tree_expanded,
             [
-                TreeNode::leaf(Arc::<str>::from("src/lib.rs"), "lib.rs").icon(Icon::File),
-                TreeNode::leaf(Arc::<str>::from("src/main.rs"), "main.rs").icon(Icon::File),
+                TreeNode::leaf(Arc::<str>::from("src/lib.rs"), "lib.rs").icon(Icons::File),
+                TreeNode::leaf(Arc::<str>::from("src/main.rs"), "main.rs").icon(Icons::File),
             ],
         )
-        .icon(Icon::Folder),
-        TreeNode::leaf(Arc::<str>::from("README.md"), "README.md").icon(Icon::File),
+        .icon(Icons::Folder),
+        TreeNode::leaf(Arc::<str>::from("README.md"), "README.md").icon(Icons::File),
     ])
     .selection({
         let mut selection = SelectionState::single();
@@ -3748,7 +3751,7 @@ fn pane_actions_for(
     if item_open {
         actions.push(
             PaneChromeAction::new(PaneChromeActionKind::CloseItem, "关闭 Item")
-                .icon(Icon::Close)
+                .icon(Icons::Close)
                 .target(close),
         );
     }

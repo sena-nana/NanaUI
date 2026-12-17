@@ -1,11 +1,10 @@
 use nana_ui::RuntimeDocument;
-use nana_ui_runtime::{
-    DocumentId, HighlightRequest, LayoutViewport, MeasureTextShaper, NativeMarkdown,
-};
+use nana_ui_runtime::{DocumentId, HighlightRequest, LayoutViewport, MeasureTextShaper};
 use nana_ui_scene::{
     __WIDGET_VECTOR_BLOCK, __WIDGET_VECTOR_PAINT, PathMesh, PrimitiveId, ScenePrimitive,
     ScenePrimitiveKind, SceneTextSpan,
 };
+use nana_ui_widgets::NativeMarkdown;
 use std::sync::Arc;
 
 fn flush(runtime: &mut RuntimeDocument) {
@@ -74,7 +73,7 @@ fn markdown_fences_keep_host_presenter_identity_without_duplicate_scene_text() {
         .context_mut()
         .create_component(document, view)
         .unwrap();
-    runtime.context_mut().assemble_markdown(markdown).unwrap();
+    NativeMarkdown::assemble(runtime.context_mut(), markdown).unwrap();
     let children = runtime
         .context()
         .world()
@@ -96,7 +95,7 @@ fn markdown_fences_keep_host_presenter_identity_without_duplicate_scene_text() {
             "flowchart TD\nA-->B"
         ))
     );
-    runtime.context_mut().assemble_markdown(markdown).unwrap();
+    NativeMarkdown::assemble(runtime.context_mut(), markdown).unwrap();
     assert_eq!(
         runtime
             .context()
@@ -342,7 +341,8 @@ impl nana_ui_runtime::TextShaper for SelectableRichTextLineShaper {
 /// as byte ranges in the installed palette's colors.
 #[test]
 fn selectable_rich_text_paints_span_roles_on_its_text_primitive() {
-    use nana_ui_runtime::{RichSpan, SelectableRichText, SemanticColorRole};
+    use nana_ui_runtime::SemanticColorRole;
+    use nana_ui_widgets::{RichSpan, SelectableRichText};
     let document = DocumentId::new(1).unwrap();
     let mut runtime = RuntimeDocument::new(document);
     let text = runtime
@@ -396,7 +396,7 @@ fn selectable_rich_text_paints_span_roles_on_its_text_primitive() {
 
 #[test]
 fn selectable_rich_text_selection_uses_selection_background_paint_color() {
-    use nana_ui_runtime::{RichSpan, SelectableRichText};
+    use nana_ui_widgets::{RichSpan, SelectableRichText};
     let document = DocumentId::new(1).unwrap();
     let mut runtime = RuntimeDocument::new(document);
     let wide_selection = nana_ui_core::PaintColor::Oklch {

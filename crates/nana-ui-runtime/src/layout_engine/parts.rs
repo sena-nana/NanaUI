@@ -5,7 +5,7 @@ use super::*;
 use crate::{LayoutPart, LayoutPartKind};
 
 #[derive(Clone, Copy)]
-pub(crate) struct FlexPart {
+pub struct FlexPart {
     pub kind: LayoutPartKind,
     pub preferred: Size,
     pub grow: f32,
@@ -39,7 +39,7 @@ pub type ContentParts = [Option<LayoutPart>; CONTENT_PART_SLOTS];
 pub const NO_CONTENT_PARTS: ContentParts = [None; CONTENT_PART_SLOTS];
 
 /// `parts` in the first slots, the rest empty.
-pub(crate) fn content_parts<const N: usize>(parts: [Option<LayoutPart>; N]) -> ContentParts {
+pub fn content_parts<const N: usize>(parts: [Option<LayoutPart>; N]) -> ContentParts {
     const { assert!(N <= CONTENT_PART_SLOTS) };
     std::array::from_fn(|index| parts.get(index).copied().flatten())
 }
@@ -67,7 +67,7 @@ pub struct LeadingParts {
 
 impl LeadingParts {
     /// What the band takes from the content box, across and down.
-    pub(crate) fn inset(&self) -> Size {
+    pub fn inset(&self) -> Size {
         let extent = self.extent.max(0.0);
         match self.axis {
             FlexDirection::Column => Size::new(0.0, extent),
@@ -77,7 +77,7 @@ impl LeadingParts {
 
     /// How far the children's box starts from the content box's origin,
     /// across and down: past the band, unless the band is at the end.
-    pub(crate) fn offset(&self) -> Size {
+    pub fn offset(&self) -> Size {
         if self.end {
             Size::default()
         } else {
@@ -86,7 +86,7 @@ impl LeadingParts {
     }
 
     /// The least the content box spans beside the band, across and down.
-    pub(crate) fn floor(&self) -> Size {
+    pub fn floor(&self) -> Size {
         let breadth = self.breadth.max(0.0);
         match self.axis {
             FlexDirection::Column => Size::new(breadth, 0.0),
@@ -95,7 +95,7 @@ impl LeadingParts {
     }
 }
 
-pub(crate) fn flex_parts<const N: usize>(
+pub fn flex_parts<const N: usize>(
     bounds: LayoutBox,
     direction: FlexDirection,
     justify: JustifySpec,
@@ -237,7 +237,7 @@ pub(crate) fn fit_glyphs(inputs: &mut [Option<FlexPart>; 3], available: Size) {
     }
 }
 
-pub(crate) fn part_bounds(parts: &ContentParts, kind: LayoutPartKind) -> Option<LayoutBox> {
+pub fn part_bounds(parts: &ContentParts, kind: LayoutPartKind) -> Option<LayoutBox> {
     parts
         .iter()
         .flatten()

@@ -1,5 +1,5 @@
 use nana_ui::runtime::{
-    ActionMenuItem, Button, Chip, DocumentId, FormField, Icon, InlineContent, LengthSpec,
+    ActionMenuItem, Button, Chip, DocumentId, FormField, Icons, InlineContent, LengthSpec,
     RuntimeDocument, Select, SelectOption, Stack, TextInput,
 };
 use nana_ui_core::{PaintColor, RichSpanStyle};
@@ -31,8 +31,8 @@ fn issue205_migrated_components_paint_from_retained_parts() {
         .create_detached_component(
             id,
             Button::new("Save document")
-                .icon(Icon::Add)
-                .trailing_icon(Icon::ChevronDown),
+                .icon(Icons::Add)
+                .trailing_icon(Icons::ChevronDown),
         )
         .unwrap();
     let chip = cx.create_detached_component(id, Chip::new("Beta")).unwrap();
@@ -40,7 +40,7 @@ fn issue205_migrated_components_paint_from_retained_parts() {
         .create_detached_component(
             id,
             ActionMenuItem::new("Open document")
-                .leading(Icon::Add)
+                .leading(Icons::Add)
                 .hint("Ctrl+O"),
         )
         .unwrap();

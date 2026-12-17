@@ -118,8 +118,8 @@ component_catalog! {
     SWITCH => { id: "switch", name: "Switch", family: Control, feature: None, compiled: true, capabilities: [Render, Pointer, Keyboard, Focus, Accessibility, Animation] },
     TEXTAREA => { id: "textarea", name: "Textarea", family: Control, feature: None, compiled: true, capabilities: [Render, Pointer, Keyboard, Focus, Ime, Accessibility] },
     HOSTED_TEXTAREA => { id: "hosted-textarea", name: "HostedTextarea", family: Control, feature: None, compiled: true, capabilities: [Render, Pointer, Keyboard, Focus, Ime, Accessibility] },
-    TERMINAL => { id: "terminal", name: "TerminalView", family: Data, feature: Some("terminal"), compiled: nana_ui_runtime::component_descriptors::TERMINAL.compiled, capabilities: [Render, Pointer, Keyboard, Focus, Ime, Accessibility] },
-    DIFF_VIEW => { id: "diff", name: "DiffView", family: Data, feature: Some("diff-view"), compiled: nana_ui_runtime::component_descriptors::DIFF.compiled, capabilities: [Render, Pointer, Accessibility] },
+    TERMINAL => { id: "terminal", name: "TerminalView", family: Data, feature: Some("terminal"), compiled: nana_ui_widgets::component_descriptors::TERMINAL.compiled, capabilities: [Render, Pointer, Keyboard, Focus, Ime, Accessibility] },
+    DIFF_VIEW => { id: "diff", name: "DiffView", family: Data, feature: Some("diff-view"), compiled: nana_ui_widgets::component_descriptors::DIFF.compiled, capabilities: [Render, Pointer, Accessibility] },
     PAINT_SCRIPT => { id: "paint-script", name: "PaintScript", family: Primitive, feature: Some("paint-script"), compiled: cfg!(feature = "paint-script"), capabilities: [Render] },
     RANGE_FIELD => { id: "range-field", name: "RangeField", family: Control, feature: None, compiled: true, capabilities: [Render, Pointer, Keyboard, Focus, Accessibility] },
     SCRUB_FIELD => { id: "scrub-field", name: "ScrubField", family: Control, feature: None, compiled: true, capabilities: [Render, Pointer, Keyboard, Focus, Ime, Accessibility] },
@@ -130,9 +130,9 @@ component_catalog! {
     SELECT => { id: "select", name: "Select", family: Control, feature: None, compiled: true, capabilities: [Render, Pointer, Keyboard, Focus, Accessibility, Overlay] },
     SEGMENTED_CONTROL => { id: "segmented-control", name: "SegmentedControl", family: Control, feature: None, compiled: true, capabilities: [Render, Pointer, Keyboard, Focus, Accessibility] },
     TABS => { id: "tabs", name: "Tabs", family: Navigation, feature: None, compiled: true, capabilities: [Render, Pointer, Keyboard, Focus, Accessibility] },
-    REORDER_LIST => { id: "reorder-list", name: "ReorderList", family: Navigation, feature: Some("controls"), compiled: nana_ui_runtime::component_descriptors::REORDER_LIST.compiled, capabilities: [Render, Pointer, Keyboard, Focus, Accessibility] },
-    CALENDAR_HEATMAP => { id: "calendar-heatmap", name: "CalendarHeatmap", family: Data, feature: Some("calendar"), compiled: nana_ui_runtime::component_descriptors::CALENDAR_HEATMAP.compiled, capabilities: [Render, Pointer, Keyboard, Focus, Accessibility] },
-    CHART => { id: "chart", name: "Chart", family: Data, feature: Some("charts"), compiled: nana_ui_runtime::component_descriptors::CHART.compiled, capabilities: [Render, Accessibility, Pointer, Animation, Overlay] },
+    REORDER_LIST => { id: "reorder-list", name: "ReorderList", family: Navigation, feature: Some("reorder-list"), compiled: nana_ui_widgets::component_descriptors::REORDER_LIST.compiled, capabilities: [Render, Pointer, Keyboard, Focus, Accessibility] },
+    CALENDAR_HEATMAP => { id: "calendar-heatmap", name: "CalendarHeatmap", family: Data, feature: Some("calendar"), compiled: nana_ui_widgets::component_descriptors::CALENDAR_HEATMAP.compiled, capabilities: [Render, Pointer, Keyboard, Focus, Accessibility] },
+    CHART => { id: "chart", name: "Chart", family: Data, feature: Some("charts"), compiled: nana_ui_widgets::component_descriptors::CHART.compiled, capabilities: [Render, Accessibility, Pointer, Animation, Overlay] },
     PROGRESS => { id: "progress", name: "Progress", family: Feedback, feature: None, compiled: true, capabilities: [Render, Pointer, Keyboard, Focus, Accessibility] },
     SPINNER => { id: "spinner", name: "Spinner", family: Feedback, feature: None, compiled: true, capabilities: [Render, Animation, Accessibility] },
     SKELETON => { id: "skeleton", name: "Skeleton", family: Feedback, feature: None, compiled: true, capabilities: [Render, Animation] },
@@ -162,13 +162,13 @@ component_catalog! {
     SIDEBAR_FOOTER => { id: "sidebar-footer", name: "SidebarFooter", family: Navigation, feature: None, compiled: true, capabilities: [Render, Pointer, Keyboard, Focus, Accessibility] },
     KEY_CAPTURE_LAYER => { id: "key-capture-layer", name: "KeyCaptureLayer", family: Control, feature: None, compiled: true, capabilities: [Keyboard, Focus, Accessibility] },
     KEYMAP_LAYER => { id: "keymap-layer", name: "KeymapLayer", family: Control, feature: None, compiled: true, capabilities: [Keyboard, Focus] },
-    NATIVE_MARKDOWN => { id: "native-markdown", name: "NativeMarkdown", family: Data, feature: Some("rich-text"), compiled: nana_ui_runtime::component_descriptors::NATIVE_MARKDOWN.compiled, capabilities: [Render, Pointer, Keyboard, Focus, Accessibility] },
-    SELECTABLE_RICH_TEXT => { id: "selectable-rich-text", name: "SelectableRichText", family: Data, feature: Some("rich-text"), compiled: nana_ui_runtime::component_descriptors::NATIVE_MARKDOWN.compiled, capabilities: [Render, Pointer, Keyboard, Focus, Accessibility] },
-    DIAGRAM_VIEW => { id: "diagram-view", name: "DiagramView", family: Data, feature: Some("diagram"), compiled: nana_ui_runtime::component_descriptors::DIAGRAM_VIEW.compiled, capabilities: [Render, Accessibility] },
+    NATIVE_MARKDOWN => { id: "native-markdown", name: "NativeMarkdown", family: Data, feature: Some("rich-text"), compiled: nana_ui_widgets::component_descriptors::NATIVE_MARKDOWN.compiled, capabilities: [Render, Pointer, Keyboard, Focus, Accessibility] },
+    SELECTABLE_RICH_TEXT => { id: "selectable-rich-text", name: "SelectableRichText", family: Data, feature: Some("rich-text"), compiled: nana_ui_widgets::component_descriptors::NATIVE_MARKDOWN.compiled, capabilities: [Render, Pointer, Keyboard, Focus, Accessibility] },
+    DIAGRAM_VIEW => { id: "diagram-view", name: "DiagramView", family: Data, feature: Some("diagram"), compiled: nana_ui_widgets::component_descriptors::DIAGRAM_VIEW.compiled, capabilities: [Render, Accessibility] },
     QR_CODE => { id: "qr-code", name: "QrCodeCanvas", family: Data, feature: None, compiled: true, capabilities: [Render, Accessibility] },
-    GRAPH_CANVAS => { id: "graph-canvas", name: "GraphCanvas", family: Data, feature: Some("graph-canvas"), compiled: nana_ui_runtime::component_descriptors::GRAPH_CANVAS.compiled, capabilities: [Render, Pointer, Keyboard, Focus, Accessibility, Gpu] },
-    GRAPH_MINIMAP => { id: "graph-minimap", name: "GraphMinimap", family: Data, feature: Some("graph-canvas"), compiled: nana_ui_runtime::component_descriptors::GRAPH_CANVAS.compiled, capabilities: [Render, Pointer, Accessibility] },
-    IMAGE_VIEWER => { id: "image-viewer", name: "ImageViewer", family: Media, feature: Some("image-viewer"), compiled: nana_ui_runtime::component_descriptors::IMAGE_VIEWER.compiled, capabilities: [Render, Pointer, Keyboard, Focus, Accessibility] },
+    GRAPH_CANVAS => { id: "graph-canvas", name: "GraphCanvas", family: Data, feature: Some("graph-canvas"), compiled: nana_ui_widgets::component_descriptors::GRAPH_CANVAS.compiled, capabilities: [Render, Pointer, Keyboard, Focus, Accessibility, Gpu] },
+    GRAPH_MINIMAP => { id: "graph-minimap", name: "GraphMinimap", family: Data, feature: Some("graph-canvas"), compiled: nana_ui_widgets::component_descriptors::GRAPH_CANVAS.compiled, capabilities: [Render, Pointer, Accessibility] },
+    IMAGE_VIEWER => { id: "image-viewer", name: "ImageViewer", family: Media, feature: Some("image-viewer"), compiled: nana_ui_widgets::component_descriptors::IMAGE_VIEWER.compiled, capabilities: [Render, Pointer, Keyboard, Focus, Accessibility] },
     XY_PAD => { id: "xy-pad", name: "XYPad", family: Control, feature: None, compiled: true, capabilities: [Render, Pointer, Keyboard, Focus, Accessibility] },
     FORM_FIELD => { id: "form-field", name: "FormField", family: Control, feature: None, compiled: true, capabilities: [Render, Accessibility] },
     DYNAMIC_FORM => { id: "dynamic-form", name: "DynamicForm", family: Control, feature: None, compiled: true, capabilities: [Render, Pointer, Keyboard, Focus, Ime, Accessibility] },
@@ -179,9 +179,9 @@ component_catalog! {
     THUMBNAIL => { id: "thumbnail", name: "Thumbnail", family: Primitive, feature: None, compiled: true, capabilities: [Render, Gpu, Animation, Accessibility] },
     CHIP => { id: "chip", name: "Chip", family: Control, feature: None, compiled: true, capabilities: [Render, Pointer, Keyboard, Focus, Accessibility] },
     AVATAR => { id: "avatar", name: "Avatar", family: Primitive, feature: None, compiled: true, capabilities: [Render, Gpu, Accessibility] },
-    DOCK_PANEL => { id: "dock-panel", name: "DockPanel", family: Workspace, feature: Some("dock"), compiled: nana_ui_runtime::component_descriptors::DOCK.compiled, capabilities: [Render, Pointer, Keyboard, Focus, Accessibility, Persistence] },
+    DOCK_PANEL => { id: "dock-panel", name: "DockPanel", family: Workspace, feature: Some("dock"), compiled: nana_ui_shell::component_descriptors::DOCK.compiled, capabilities: [Render, Pointer, Keyboard, Focus, Accessibility, Persistence] },
     WORKSPACE => { id: "workspace", name: "Workspace", family: Workspace, feature: None, compiled: true, capabilities: [Render, Pointer, Keyboard, Focus, Accessibility, Animation, Persistence] },
-    DOCK => { id: "dock", name: "Dock", family: Workspace, feature: Some("dock"), compiled: nana_ui_runtime::component_descriptors::DOCK.compiled, capabilities: [Render, Pointer, Keyboard, Focus, Accessibility, Animation, Persistence] },
+    DOCK => { id: "dock", name: "Dock", family: Workspace, feature: Some("dock"), compiled: nana_ui_shell::component_descriptors::DOCK.compiled, capabilities: [Render, Pointer, Keyboard, Focus, Accessibility, Animation, Persistence] },
     SPLIT_PANE => { id: "split-pane", name: "SplitPane", family: Workspace, feature: None, compiled: true, capabilities: [Render, Pointer, Keyboard, Focus, Accessibility, Persistence] },
     PANE_CHROME => { id: "pane-chrome", name: "PaneChrome", family: Workspace, feature: None, compiled: true, capabilities: [Render, Pointer, Keyboard, Focus, Accessibility] },
     PANE_TREE => { id: "pane-tree", name: "PaneTree", family: Workspace, feature: None, compiled: true, capabilities: [Render, Pointer, Keyboard, Focus, Accessibility, Persistence] },
@@ -359,20 +359,20 @@ mod tests {
     #[cfg(all(
         feature = "calendar",
         feature = "charts",
-        feature = "controls",
+        feature = "reorder-list",
         feature = "rich-text",
         feature = "image-viewer"
     ))]
     #[test]
     fn candidate_cutover_public_exports_include_new_runtime_leaves() {
-        let _: nana_ui_runtime::CalendarHeatmap = crate::runtime::CalendarHeatmap::new([]);
-        let _: nana_ui_runtime::Chart =
-            crate::runtime::Chart::new(nana_ui_runtime::chart::ChartOption::new());
-        let _: nana_ui_runtime::ReorderList = crate::runtime::ReorderList::new([]);
-        let _: nana_ui_runtime::NativeMarkdown = crate::runtime::NativeMarkdown::new();
-        let _: nana_ui_runtime::SelectableRichText = crate::runtime::SelectableRichText::new([]);
-        let _: nana_ui_runtime::ImageViewer =
-            crate::runtime::ImageViewer::new(nana_ui_runtime::ImageViewerContent::None);
+        let _: nana_ui_widgets::CalendarHeatmap = crate::runtime::CalendarHeatmap::new([]);
+        let _: nana_ui_widgets::Chart =
+            crate::runtime::Chart::new(nana_ui_widgets::chart::ChartOption::new());
+        let _: nana_ui_widgets::ReorderList = crate::runtime::ReorderList::new([]);
+        let _: nana_ui_widgets::NativeMarkdown = crate::runtime::NativeMarkdown::new();
+        let _: nana_ui_widgets::SelectableRichText = crate::runtime::SelectableRichText::new([]);
+        let _: nana_ui_widgets::ImageViewer =
+            crate::runtime::ImageViewer::new(nana_ui_widgets::ImageViewerContent::None);
     }
 
     #[cfg(feature = "diagram")]
@@ -380,7 +380,7 @@ mod tests {
     fn diagram_view_public_export_takes_typed_models() {
         use crate::runtime::diagram::typed::{Direction, StateDiagram, StateNode};
         let model = StateDiagram::new(Direction::LR).state(StateNode::new("idle"));
-        let _: nana_ui_runtime::DiagramView = crate::runtime::DiagramView::state(model)
+        let _: nana_ui_widgets::DiagramView = crate::runtime::DiagramView::state(model)
             .expect("one state builds")
             .emphasis(crate::runtime::diagram::Emphasis::new().node("idle"));
     }
@@ -388,10 +388,10 @@ mod tests {
     #[cfg(all(feature = "graph-canvas", feature = "gpu"))]
     #[test]
     fn graph_and_gpu_public_exports_are_runtime_components() {
-        let _: nana_ui_runtime::GraphCanvas =
-            crate::runtime::GraphCanvas::new("main", nana_ui_core::GraphModel::empty());
-        let _: nana_ui_runtime::GraphMinimap =
-            crate::runtime::GraphMinimap::new(nana_ui_core::GraphModel::empty());
+        let _: nana_ui_widgets::GraphCanvas =
+            crate::runtime::GraphCanvas::new("main", nana_ui_widgets::GraphModel::empty());
+        let _: nana_ui_widgets::GraphMinimap =
+            crate::runtime::GraphMinimap::new(nana_ui_widgets::GraphModel::empty());
         let _: nana_ui_runtime::GpuView = crate::runtime::GpuView::new(1);
         let _: nana_ui_runtime::GpuTextureView = crate::runtime::GpuTextureView::new("slot");
         let _: nana_ui_runtime::Thumbnail = crate::runtime::Thumbnail::empty();
@@ -432,12 +432,13 @@ mod tests {
         let _: nana_ui_runtime::ConfirmDialog =
             crate::runtime::ConfirmDialog::new("Delete", "This cannot be undone.");
         let _: nana_ui_runtime::Drawer = crate::runtime::Drawer::new("Inspector");
-        let _: nana_ui_runtime::Toast =
-            crate::runtime::Toast::new("Saved", nana_ui_runtime::ToastTone::Info);
-        let _: nana_ui_runtime::ToastStack = crate::runtime::ToastStack::new();
-        let _: nana_ui_runtime::XYPad =
+        let _: nana_ui_widgets::Toast =
+            crate::runtime::Toast::new("Saved", nana_ui_core::ToastTone::Info);
+        let _: nana_ui_widgets::ToastStack = crate::runtime::ToastStack::new();
+        let _: nana_ui_widgets::XYPad =
             crate::runtime::XYPad::new(nana_ui_core::XYPadValue::new(0.5, 0.5));
-        let _: nana_ui_runtime::QrCode = crate::runtime::QrCode::from_modules(vec![false], 1, 64.0)
+        #[cfg(feature = "qr-code")]
+        let _: nana_ui_widgets::QrCode = crate::runtime::QrCode::from_modules(vec![false], 1, 64.0)
             .expect("single module encodes");
         let _: nana_ui_runtime::Select = crate::runtime::Select::new(Some("code"));
         let _: nana_ui_runtime::Popover = crate::runtime::Popover::new();
@@ -449,42 +450,42 @@ mod tests {
         let _: nana_ui_runtime::OverlayHost = crate::runtime::OverlayHost::new();
         let _: nana_ui_runtime::Dropdown = crate::runtime::Dropdown::single(Some("code"));
         let _: nana_ui_runtime::SearchDropdown = crate::runtime::SearchDropdown::new(None::<&str>);
-        let _: nana_ui_runtime::CommandPalette =
+        let _: nana_ui_widgets::CommandPalette =
             crate::runtime::CommandPalette::new("命令面板", []);
-        let _: nana_ui_runtime::TreeView = crate::runtime::TreeView::new([]);
+        let _: nana_ui_widgets::TreeView = crate::runtime::TreeView::new([]);
 
-        let _: nana_ui_runtime::SidebarRow = crate::runtime::SidebarRow::new("工作区");
-        let _: nana_ui_runtime::SettingsRow = crate::runtime::SettingsRow::new("主题");
-        let _: nana_ui_runtime::SettingsCard = crate::runtime::SettingsCard::new("外观");
-        let _: nana_ui_runtime::SidebarFrame = crate::runtime::SidebarFrame::new();
-        let _: nana_ui_runtime::SidebarSection = crate::runtime::SidebarSection::new("资源");
-        let _: nana_ui_runtime::SidebarFooter = crate::runtime::SidebarFooter::new();
-        let _: nana_ui_runtime::AppearanceSection = crate::runtime::AppearanceSection::new(
+        let _: nana_ui_shell::SidebarRow = crate::runtime::SidebarRow::new("工作区");
+        let _: nana_ui_shell::SettingsRow = crate::runtime::SettingsRow::new("主题");
+        let _: nana_ui_shell::SettingsCard = crate::runtime::SettingsCard::new("外观");
+        let _: nana_ui_shell::SidebarFrame = crate::runtime::SidebarFrame::new();
+        let _: nana_ui_shell::SidebarSection = crate::runtime::SidebarSection::new("资源");
+        let _: nana_ui_shell::SidebarFooter = crate::runtime::SidebarFooter::new();
+        let _: nana_ui_shell::AppearanceSection = crate::runtime::AppearanceSection::new(
             nana_ui_core::ThemeAppearance::Dark,
-            nana_ui_core::AppearanceSettings::default(),
+            nana_ui_shell::AppearanceSettings::default(),
         );
-        let _: nana_ui_runtime::AboutSection =
-            crate::runtime::AboutSection::new(nana_ui_runtime::AboutMetadata::new("NanaUI", "0"));
-        let _: nana_ui_runtime::SettingsCollapsibleCard =
+        let _: nana_ui_shell::AboutSection =
+            crate::runtime::AboutSection::new(nana_ui_shell::AboutMetadata::new("NanaUI", "0"));
+        let _: nana_ui_shell::SettingsCollapsibleCard =
             crate::runtime::SettingsCollapsibleCard::new(true);
 
-        let _: nana_ui_runtime::Workspace = crate::runtime::Workspace::new();
+        let _: nana_ui_shell::Workspace = crate::runtime::Workspace::new();
         #[cfg(feature = "dock")]
         {
-            let _: nana_ui_runtime::Dock =
-                crate::runtime::Dock::new(nana_ui_runtime::DockNode::item("main", None));
-            let _: nana_ui_runtime::DockPanel = crate::runtime::DockPanel::new();
+            let _: nana_ui_shell::Dock =
+                crate::runtime::Dock::new(nana_ui_shell::DockNode::item("main", None));
+            let _: nana_ui_shell::DockPanel = crate::runtime::DockPanel::new();
         }
         let _: fn(
-            &nana_ui_core::SplitPaneModel,
+            &nana_ui_shell::SplitPaneModel,
             nana_ui_runtime::StableNodeId,
             nana_ui_runtime::StableNodeId,
-        ) -> nana_ui_runtime::SplitPane = crate::runtime::SplitPane::from_model;
-        let _: nana_ui_runtime::PaneChrome = crate::runtime::PaneChrome::new();
-        let _: nana_ui_runtime::PaneTree =
-            crate::runtime::PaneTree::new(nana_ui_runtime::PaneTreeNode::leaf("editor"));
-        let _: nana_ui_runtime::AppShell = crate::runtime::AppShell::new();
-        let _: nana_ui_runtime::AppTitleBar = crate::runtime::AppTitleBar::new("NanaUI");
+        ) -> nana_ui_shell::SplitPane = crate::runtime::SplitPane::from_model;
+        let _: nana_ui_shell::PaneChrome = crate::runtime::PaneChrome::new();
+        let _: nana_ui_shell::PaneTree =
+            crate::runtime::PaneTree::new(nana_ui_shell::PaneTreeNode::leaf("editor"));
+        let _: nana_ui_shell::AppShell = crate::runtime::AppShell::new();
+        let _: nana_ui_shell::AppTitleBar = crate::runtime::AppTitleBar::new("NanaUI");
     }
 
     #[test]

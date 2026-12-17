@@ -24,7 +24,7 @@ use crate::{LayoutFrame, NodeKind};
 /// The classification ([module docs](self)). A set of bits; each derived
 /// question below names the consumers it answers for.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-pub(crate) struct NodeSpace(u16);
+pub struct NodeSpace(u16);
 
 impl NodeSpace {
     // Where layout measures its box from.

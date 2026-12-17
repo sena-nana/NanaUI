@@ -11,20 +11,21 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use nana_gpu::{GpuContext, GpuTextureDescriptor, GpuTextureUsages};
+pub use nana_ui::headless::HeadlessRuntime;
 use nana_ui::runtime::{AccessibilityAction, AccessibilityActionRequest, StableNodeId};
 use nana_ui::{
     HostTextureBinding, HostTextureRegistry, HostTextureRgba8Format, RuntimeProgram,
-    ScenePaintViewport, SceneWgpuPainter, TextureSlotName, WindowDescriptor,
-    commit_image_natural_sizes,
+    ScenePaintViewport, SceneWgpuPainter, TextureSlotName, commit_image_natural_sizes,
 };
+use nana_ui_headless::WindowDescriptor;
 use nana_ui_platform::{
     InputModifiers, InputPayload, KeyInput, KeyState, LogicalKey, PhysicalKey, PointerInput,
     PointerPhase, WindowGeometry, WindowId,
 };
 
-pub use nana_ui::headless::{
+pub use nana_ui_headless::headless::{
     HeadlessColorSampler, HeadlessFileDialog, HeadlessOptions, HeadlessQuiesce, HeadlessReport,
-    HeadlessRuntime, HeadlessTurn, HeadlessWindow, headless_geometry,
+    HeadlessTurn, HeadlessWindow, headless_geometry,
 };
 
 use crate::agent::pixels::{pixel_diff, pixel_stats};

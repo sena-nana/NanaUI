@@ -2,6 +2,8 @@ use std::fmt;
 use std::sync::{Arc, Mutex};
 
 #[cfg(test)]
+use nana_ui::Icon;
+#[cfg(test)]
 use nana_ui::runtime::StableNodeId;
 use nana_ui::runtime::view::{IntoView, detached, entity_ref, widget, with_refs};
 use nana_ui::runtime::{
@@ -11,7 +13,7 @@ use nana_ui::runtime::{
     FrameworkError, IconButton, ImageViewer, ImageViewerContent, ImageViewerEvent, LayoutBox,
     MountedView, OverlayChanged, OverlayHost, RuntimeDocument, SemanticColorRole, Text,
 };
-use nana_ui::{ButtonKind, Icon, LogicalPoint};
+use nana_ui::{ButtonKind, Icons, LogicalPoint};
 use nana_ui_platform::{InputPayload, PointerInput, PointerPhase};
 
 use super::runtime_host::{
@@ -129,7 +131,7 @@ impl GalleryOverlaysRuntime {
                         detached(widget(dialog_body_text()).entity_ref(body)),
                         detached(
                             widget(
-                                IconButton::new(Icon::Close, "关闭")
+                                IconButton::new(Icons::Close, "关闭")
                                     .size(ControlSize::Small)
                                     .kind(ButtonKind::Text),
                             )
@@ -240,7 +242,7 @@ impl GalleryOverlaysRuntime {
         let _ = context.update_component(shell, |shell, _| {
             shell.overlays = vec![overlay_id];
         });
-        context.assemble_desktop_shell(shell)?;
+        DesktopShell::assemble(context, shell)?;
         if let Some(overlay) = palette {
             context.activate_overlay(host, overlay)?;
         } else if let Some(overlay) = dialog {
@@ -287,7 +289,7 @@ impl GalleryOverlaysRuntime {
         let _ = context.update_component(self.shell, |shell, _| {
             shell.overlays.clear();
         });
-        let _ = context.assemble_desktop_shell(self.shell);
+        let _ = DesktopShell::assemble(context, self.shell);
         let _ = self.view.unmount(context);
     }
 
@@ -346,6 +348,7 @@ impl GalleryOverlaysRuntime {
             return;
         };
         let context = document.context_mut();
+        let mut viewer = ImageViewer::bind(context, viewer);
         match *event {
             InputPayload::Pointer(PointerInput {
                 phase: PointerPhase::Down,
@@ -354,7 +357,7 @@ impl GalleryOverlaysRuntime {
                 y,
                 ..
             }) => {
-                let _ = context.image_viewer_pointer_down(viewer, pointer_id.0, x, y);
+                let _ = viewer.pointer_down(pointer_id.0, x, y);
             }
             InputPayload::Pointer(PointerInput {
                 phase: PointerPhase::Move,
@@ -363,17 +366,17 @@ impl GalleryOverlaysRuntime {
                 y,
                 ..
             }) => {
-                let _ = context.image_viewer_pointer_move(viewer, pointer_id.0, x, y);
+                let _ = viewer.pointer_move(pointer_id.0, x, y);
             }
             InputPayload::Pointer(PointerInput {
                 phase: PointerPhase::Up | PointerPhase::Cancel,
                 pointer_id,
                 ..
             }) => {
-                let _ = context.image_viewer_pointer_up(viewer, pointer_id.0);
+                let _ = viewer.pointer_up(pointer_id.0);
             }
             InputPayload::Wheel(wheel) => {
-                let _ = context.image_viewer_wheel(viewer, wheel.x, wheel.y, wheel.delta_y);
+                let _ = viewer.wheel(wheel.x, wheel.y, wheel.delta_y);
             }
             _ => {}
         }

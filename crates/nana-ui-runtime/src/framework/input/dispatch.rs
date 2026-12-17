@@ -5,7 +5,6 @@
 
 use std::time::Duration;
 
-use nana_ui_core::TableNavigation;
 use nana_ui_input::{
     CompositionInput, HostServices, InputDisposition, InputModifiers, KeyInput, PointerInput,
     PointerPhase, PointerType, WheelInput, WheelUnit,
@@ -202,7 +201,13 @@ impl AppContext {
                 (lane_ops.hot_sync)(self, document, *pointer_id, lane_hit)?;
             }
         }
-        self.update_text_diagnostic_hover_hit(document, *x, *y, target)?;
+        if let Some(ops) = self
+            .capabilities
+            .get::<crate::framework::hooks::CodeEditorOps>()
+            .copied()
+        {
+            (ops.update_diagnostic_hover_hit)(self, document, *x, *y, target)?;
+        }
         if *phase == PointerPhase::Move {
             self.emit_pointer_moved(target, *x, *y)?;
         }
@@ -460,7 +465,10 @@ impl AppContext {
                     && !hit.is_some_and(|id| {
                         self.preserves_hover_card_editor_focus(id)
                             || self.press_keeps_modal_focus(document, id)
-                            || self.is_menu_bar_node(id)
+                            || self
+                                .capabilities
+                                .get::<crate::framework::hooks::MenuBarOps>()
+                                .is_some_and(|ops| (ops.is_menu_bar_node)(self, id))
                     })
                 {
                     if let Some(focus) = focus_target {
@@ -781,7 +789,16 @@ impl AppContext {
         } else {
             0
         };
-        if overlay_rows != 0 && self.scroll_text_overlay_at(document, *x, *y, overlay_rows)? {
+        if overlay_rows != 0
+            && self
+                .capabilities
+                .get::<crate::framework::hooks::CodeEditorOps>()
+                .copied()
+                .is_some_and(|ops| {
+                    (ops.scroll_text_overlay_at)(self, document, *x, *y, overlay_rows)
+                        .unwrap_or(false)
+                })
+        {
             return Ok(CONSUMED);
         }
         let scrolled = if overlay.prevent_default {
@@ -848,7 +865,7 @@ impl AppContext {
             && !modifiers.control
             && !modifiers.meta
             && (self.cancel_internal_drag_on_escape(document)?
-                || self.cancel_number_scrub_on_escape(document)?
+                || self.cancel_focused_text_selection_drag(document)
                 || self.dispatch_pre_barrier_escape(document)?)
         {
             return Ok(CONSUMED);
@@ -905,11 +922,15 @@ impl AppContext {
             // 效，repeat 不消费）。
             if matches!(overlay_key, Some(OverlayKey::Escape))
                 && !repeat
-                && (self.cancel_focused_text_selection_drag(document)
-                    || self.cancel_focused_text_snippet(document)?
-                    || self.focused_text_signature_showing(document)
-                    || self.dismiss_focused_text_completion(document)?
-                    || self.collapse_focused_text_selections(document)?)
+                && let Some(ops) = self
+                    .capabilities
+                    .get::<crate::framework::hooks::CodeEditorOps>()
+                    .copied()
+                && ((ops.cancel_focused_selection_drag)(self, document)
+                    || (ops.cancel_focused_snippet)(self, document)?
+                    || (ops.focused_signature_showing)(self, document)
+                    || (ops.dismiss_focused_completion)(self, document)?
+                    || (ops.collapse_focused_selections)(self, document)?)
             {
                 return Ok(CONSUMED);
             }
@@ -1071,20 +1092,17 @@ impl AppContext {
             if self.focused_control_key(document, key, primary)? {
                 return Ok(CONSUMED);
             }
-            let navigation = match (key, primary) {
-                ("ArrowUp", false) => Some(TableNavigation::PreviousRow),
-                ("ArrowDown", false) => Some(TableNavigation::NextRow),
-                ("ArrowLeft", false) => Some(TableNavigation::PreviousColumn),
-                ("ArrowRight", false) => Some(TableNavigation::NextColumn),
-                ("Home", false) => Some(TableNavigation::RowStart),
-                ("End", false) => Some(TableNavigation::RowEnd),
-                ("Home", true) => Some(TableNavigation::FirstRow),
-                ("End", true) => Some(TableNavigation::LastRow),
-                ("PageUp", false) => Some(TableNavigation::PageUp),
-                ("PageDown", false) => Some(TableNavigation::PageDown),
-                _ => None,
-            };
-            if let Some(navigation) = navigation {
+            if matches!(
+                (key, primary),
+                ("ArrowUp", false)
+                    | ("ArrowDown", false)
+                    | ("ArrowLeft", false)
+                    | ("ArrowRight", false)
+                    | ("Home", false | true)
+                    | ("End", false | true)
+                    | ("PageUp", false)
+                    | ("PageDown", false)
+            ) {
                 let mut nav_handled = false;
                 let mut i = 0;
                 while let Some(ops) = self
@@ -1093,7 +1111,7 @@ impl AppContext {
                 {
                     i += 1;
                     if let Some(nav) = ops.navigate
-                        && nav(self, document, navigation, TABLE_PAGE_ROWS)?
+                        && nav(self, document, key, primary, TABLE_PAGE_ROWS)?
                     {
                         nav_handled = true;
                         break;
@@ -1566,12 +1584,18 @@ impl AppContext {
         // Up/Down walk its column and Left/Right cross columns, with every
         // modifier below carried along by translating the key itself.
         let key = self.focused_text_line_space_key(document, key);
+        let code_ops = self
+            .capabilities
+            .get::<crate::framework::hooks::CodeEditorOps>()
+            .copied();
         if key == "Tab"
             && focused.multiline
             && !modifiers.control
             && !modifiers.meta
             && !modifiers.alt
-            && self.advance_focused_text_snippet(document, modifiers.shift)?
+            && code_ops.is_some_and(|ops| {
+                (ops.advance_focused_snippet)(self, document, modifiers.shift).unwrap_or(false)
+            })
         {
             return Ok(true);
         } // 补全弹层激活时，无修饰的 Up/Down/Enter/Tab 由弹层消费：Up/Down
@@ -1583,12 +1607,13 @@ impl AppContext {
             && !modifiers.alt
             && !modifiers.shift
             && matches!(key, "ArrowUp" | "ArrowDown" | "Enter" | "Tab")
-            && self.focused_text_completion_active(document)
+            && code_ops.is_some_and(|ops| (ops.focused_completion_active)(self, document))
         {
+            let ops = code_ops.expect("checked above");
             if matches!(key, "ArrowUp" | "ArrowDown") {
-                self.move_focused_text_completion(document, key == "ArrowDown")?;
+                (ops.move_focused_completion)(self, document, key == "ArrowDown")?;
             } else {
-                self.accept_focused_text_completion(document, None)?;
+                (ops.accept_focused_completion)(self, document, None)?;
             }
             // 弹层激活期间整键消费（边界上导航无可做也不移动选区）。
             return Ok(true);
@@ -1604,11 +1629,14 @@ impl AppContext {
             && focused.multiline
             && matches!(key, "ArrowUp" | "ArrowDown")
         {
-            self.add_focused_text_cursor(
-                document,
-                key == "ArrowUp",
-                reborrow_text_shaper(&mut shaper),
-            )?;
+            if let Some(ops) = code_ops {
+                (ops.add_focused_text_cursor)(
+                    self,
+                    document,
+                    key == "ArrowUp",
+                    reborrow_text_shaper(&mut shaper),
+                )?;
+            }
             return Ok(true);
         }
         // Alt+Up/Down moves the caret's line block; Alt+Shift+Up/Down
@@ -1625,10 +1653,12 @@ impl AppContext {
             } else {
                 TextLineDirection::Down
             };
-            if modifiers.shift {
-                self.duplicate_focused_text_lines(document)?;
-            } else {
-                self.move_focused_text_lines(document, direction)?;
+            if let Some(ops) = code_ops {
+                if modifiers.shift {
+                    (ops.duplicate_focused_text_lines)(self, document)?;
+                } else {
+                    (ops.move_focused_text_lines)(self, document, direction)?;
+                }
             }
             return Ok(true);
         }
@@ -1654,23 +1684,31 @@ impl AppContext {
             // call `select_focused_text_occurrence(document, true)` for the
             // reverse direction.
             if key.eq_ignore_ascii_case("d") && focused.multiline && !modifiers.shift {
-                return self.select_focused_text_occurrence(document, false);
+                return code_ops.map_or(Ok(false), |ops| {
+                    (ops.select_focused_text_occurrence)(self, document, false)
+                });
             }
             // Comment toggle is the only code-editing modified key.
             if key == "/" && focused.code_editing.is_some() {
-                return self.code_edit_toggle_comment(document);
+                return code_ops.map_or(Ok(false), |ops| (ops.toggle_comment)(self, document));
             }
             // Cmd/Ctrl+Shift+K deletes the caret line.
             if modifiers.shift && key.eq_ignore_ascii_case("k") {
-                return self.delete_focused_text_lines(document);
+                return code_ops.map_or(Ok(false), |ops| {
+                    (ops.delete_focused_text_lines)(self, document)
+                });
             }
             // Ctrl/Cmd+J joins the touched selection lines.
             if !modifiers.shift && key.eq_ignore_ascii_case("j") {
-                return self.join_focused_text_lines(document);
+                return code_ops.map_or(Ok(false), |ops| {
+                    (ops.join_focused_text_lines)(self, document)
+                });
             }
             // Ctrl/Cmd+Shift+U uppercases, Ctrl/Cmd+U lowercases.
             if key.eq_ignore_ascii_case("u") {
-                return self.transform_focused_text_case(document, modifiers.shift);
+                return code_ops.map_or(Ok(false), |ops| {
+                    (ops.transform_focused_text_case)(self, document, modifiers.shift)
+                });
             }
             return Ok(false);
         }
@@ -1694,11 +1732,16 @@ impl AppContext {
         if key == "Tab" && !meta {
             // snippet 会话内 Tab 跳位优先于缩进；无会话时 `Ok(false)`，
             // 代码编辑器的缩进行为接手。
-            if focused.multiline && self.advance_focused_text_snippet(document, modifiers.shift)? {
+            if focused.multiline
+                && let Some(ops) = code_ops
+                && (ops.advance_focused_snippet)(self, document, modifiers.shift)?
+            {
                 return Ok(true);
             }
             if focused.code_editing.is_some() {
-                return self.code_edit_indent(document, modifiers.shift);
+                return code_ops.map_or(Ok(false), |ops| {
+                    (ops.indent)(self, document, modifiers.shift)
+                });
             }
             return Ok(false);
         }
@@ -1708,7 +1751,8 @@ impl AppContext {
         let mut typed = text.chars();
         if let (Some(single), None) = (typed.next(), typed.next())
             && focused.code_editing.is_some()
-            && self.code_edit_typed(document, single)?
+            && let Some(ops) = code_ops
+            && (ops.code_edit_typed)(self, document, single)?
         {
             return Ok(true);
         }

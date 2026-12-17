@@ -48,7 +48,7 @@ pub(crate) fn intern_empty_children(children: &mut Arc<Vec<StableNodeId>>) {
 }
 
 #[derive(Clone)]
-pub(crate) struct Hierarchy {
+pub struct Hierarchy {
     pub parent: Option<StableNodeId>,
     pub children: Arc<Vec<StableNodeId>>,
     /// This node's index in its parent's `children`, counted from the
@@ -78,7 +78,7 @@ impl Default for Hierarchy {
 /// non-inherited local box paint so descendants inside painted containers can
 /// share it directly via `Arc::clone`.
 #[derive(Clone)]
-pub(crate) struct ResolvedStyle(
+pub struct ResolvedStyle(
     pub Arc<ComputedStyle>,
     pub u32,
     pub u32,
@@ -108,7 +108,7 @@ pub(crate) fn interned_default_style() -> Arc<ComputedStyle> {
 /// Compact inline state of a container's far-start axes (`Option<[bool; 2]>`).
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 #[repr(u8)]
-pub(crate) enum LayoutFarStart {
+pub enum LayoutFarStart {
     #[default]
     Unset = 0,
     FalseFalse = 1,
@@ -200,7 +200,7 @@ impl NodePresenceBits {
     }
 }
 
-pub(crate) struct NodeRecord {
+pub struct NodeRecord {
     pub document: DocumentId,
     pub kind: Arc<NodeKind>,
     pub hierarchy: Hierarchy,
@@ -245,7 +245,10 @@ pub(crate) struct NodeRecord {
     /// `0` = unset, `1` = `PaddingSpec::default()`, `2..=254` = distinct table slot, `255` = sparse map.
     pub layout_padding_slot: u8,
     /// Inline accessibility preset:
-    /// `0` = default, `1` = plain `Text`, `2` = decorative `Text`, `3` = sparse map.
+    /// `0` = default, `1` = plain `Text`, `2` = decorative `Text`, `3` = sparse map,
+    /// `4` = plain `Button` (label = node text),
+    /// `5` = plain unselected `ListItem` (label = node text),
+    /// `6` = plain selected `ListItem` (label = node text).
     pub a11y_preset: u8,
     /// 1-based interned slot into `NodeStore::elided_view_types`, or `0` when stored in `AppContext::views`.
     pub elided_view_slot: u8,
@@ -525,7 +528,7 @@ fn compact_matches_ext(compact: &PublishedLayoutMeta, ext: &PublishedLayoutExt) 
 
 /// Single authoritative per-node layout geometry record.
 #[derive(Debug, Clone, Default)]
-pub(crate) struct NodeGeometry {
+pub struct NodeGeometry {
     pub(crate) local: LayoutBox,
     frame: PackedLayoutFrame,
     pub(crate) published: Option<PublishedLayoutMeta>,
@@ -577,6 +580,44 @@ pub(crate) fn shared_accessibility(state: &AccessibilityState) -> Arc<Accessibil
     } else {
         Arc::new(state.clone())
     }
+}
+
+fn preset_control_accessibility(preset: u8, label: Arc<str>) -> AccessibilityState {
+    match preset {
+        4 => AccessibilityState {
+            role: crate::AccessibilityRole::Button,
+            label: Some(label),
+            ..AccessibilityState::default()
+        },
+        5 => AccessibilityState {
+            role: crate::AccessibilityRole::ListItem,
+            label: Some(label),
+            selected: Some(false),
+            ..AccessibilityState::default()
+        },
+        6 => AccessibilityState {
+            role: crate::AccessibilityRole::ListItem,
+            label: Some(label),
+            selected: Some(true),
+            ..AccessibilityState::default()
+        },
+        _ => AccessibilityState::default(),
+    }
+}
+
+fn matching_control_preset(state: &AccessibilityState, node_text: &str) -> Option<u8> {
+    let label = state.label.as_ref()?;
+    if label.as_ref() != node_text {
+        return None;
+    }
+    let preset = match (state.role, state.selected) {
+        (crate::AccessibilityRole::Button, None) => 4,
+        (crate::AccessibilityRole::ListItem, Some(false)) => 5,
+        (crate::AccessibilityRole::ListItem, Some(true)) => 6,
+        _ => return None,
+    };
+    let candidate = preset_control_accessibility(preset, Arc::clone(label));
+    (*state == candidate).then_some(preset)
 }
 
 impl NodeRecord {
@@ -703,7 +744,7 @@ struct RenderRoomEpoch(u32);
 /// One text editor, stored once: the session is the only copy of its
 /// committed text, its selections and its IME composition (Issue #182).
 #[derive(Debug)]
-pub(crate) struct EditorRecord {
+pub struct EditorRecord {
     pub session: nana_text::EditSession,
     /// An IME attached with nothing composed: the preedit a platform reports
     /// as empty between keystrokes, or when composition just ended and the
@@ -721,7 +762,7 @@ pub(crate) struct EditorRecord {
 /// from. The keys are stamps and revisions, not dirty bits: a stale entry
 /// cannot survive a change it did not see.
 #[derive(Debug, Default)]
-pub(crate) struct EditorDisplayMemo {
+pub struct EditorDisplayMemo {
     /// The fold / inlay display view.
     pub view: Option<(DisplayViewKey, Option<crate::world::TextDisplayView>)>,
     /// The committed text with the preedit spliced in, stamped.
@@ -730,7 +771,7 @@ pub(crate) struct EditorDisplayMemo {
 
 /// What a fold / inlay view is a function of.
 #[derive(Debug, Clone)]
-pub(crate) struct DisplayViewKey {
+pub struct DisplayViewKey {
     pub text: nana_text::TextStamp,
     pub collapsed: Vec<crate::TextCodeFold>,
     /// The inlay set, by identity: a new feed is a new `Arc`. Held, not
@@ -1166,7 +1207,7 @@ impl NodeTable {
 }
 
 #[derive(Default)]
-pub(crate) struct NodeStore {
+pub struct NodeStore {
     nodes: NodeTable,
     /// Single authoritative per-node geometry (`local`, `frame`, and optional published layout).
     pub(crate) geometry: DenseNodeMap<NodeGeometry>,
@@ -1714,7 +1755,7 @@ impl NodeStore {
         !self.widget_visuals.is_empty()
     }
 
-    pub(crate) fn attachment<T: 'static>(&self, id: StableNodeId) -> Option<&T> {
+    pub fn attachment<T: 'static>(&self, id: StableNodeId) -> Option<&T> {
         let list = self.attachments.get(&id)?;
         let type_id = std::any::TypeId::of::<T>();
         list.iter()
@@ -1722,7 +1763,7 @@ impl NodeStore {
             .and_then(|(_, val)| val.downcast_ref::<T>())
     }
 
-    pub(crate) fn attachment_mut<T: 'static>(&mut self, id: StableNodeId) -> Option<&mut T> {
+    pub fn attachment_mut<T: 'static>(&mut self, id: StableNodeId) -> Option<&mut T> {
         let list = self.attachments.get_mut(&id)?;
         let type_id = std::any::TypeId::of::<T>();
         list.iter_mut()
@@ -1730,9 +1771,7 @@ impl NodeStore {
             .and_then(|(_, val)| val.downcast_mut::<T>())
     }
 
-    pub(crate) fn attachments_of<T: 'static>(
-        &self,
-    ) -> impl Iterator<Item = (StableNodeId, &T)> + '_ {
+    pub fn attachments_of<T: 'static>(&self) -> impl Iterator<Item = (StableNodeId, &T)> + '_ {
         let type_id = std::any::TypeId::of::<T>();
         self.attachments.iter().filter_map(move |(&id, list)| {
             list.iter()
@@ -1742,11 +1781,7 @@ impl NodeStore {
         })
     }
 
-    pub(crate) fn set_attachment<T: Send + Sync + 'static>(
-        &mut self,
-        id: StableNodeId,
-        value: Option<T>,
-    ) {
+    pub fn set_attachment<T: Send + Sync + 'static>(&mut self, id: StableNodeId, value: Option<T>) {
         let type_id = std::any::TypeId::of::<T>();
         match value {
             Some(value) => {
@@ -1782,6 +1817,27 @@ impl NodeStore {
     }
 
     pub(crate) fn set_text_content(&mut self, id: StableNodeId, text: TextContent) {
+        let materialize = if let Some(record) = self.nodes.get(id)
+            && record.a11y_preset >= 4
+        {
+            let current = self.text_content(id);
+            (current.value.as_str() != text.value.as_str())
+                .then(|| (record.a11y_preset, current.value.to_shared_str()))
+        } else {
+            None
+        };
+        if let Some((preset, old_label)) = materialize {
+            self.accessibilities.insert(
+                id,
+                Arc::new(preset_control_accessibility(preset, old_label)),
+            );
+            if let Some(record) = self.nodes.get_mut(id) {
+                record.a11y_preset = 3;
+                record
+                    .attachments
+                    .set(NodePresenceBits::ACCESSIBILITY, true);
+            }
+        }
         let non_empty = !text.value.is_empty();
         let present = non_empty || text.value.stamp().is_some();
         if let Some(record) = self.nodes.get_mut(id) {
@@ -2080,6 +2136,10 @@ impl NodeStore {
                 0 => Cow::Borrowed(DEFAULT_ACCESSIBILITY.as_ref()),
                 1 => Cow::Borrowed(TEXT_ACCESSIBILITY.as_ref()),
                 2 => Cow::Borrowed(DECORATIVE_TEXT_ACCESSIBILITY.as_ref()),
+                preset @ 4..=6 => Cow::Owned(preset_control_accessibility(
+                    preset,
+                    self.text_content(id).value.to_shared_str(),
+                )),
                 _ => Cow::Borrowed(
                     self.accessibilities
                         .get(&id)
@@ -2107,6 +2167,10 @@ impl NodeStore {
             0 => *expected == **DEFAULT_ACCESSIBILITY,
             1 => *expected == **TEXT_ACCESSIBILITY,
             2 => *expected == **DECORATIVE_TEXT_ACCESSIBILITY,
+            preset @ 4..=6 => {
+                matching_control_preset(expected, self.text_content(id).value.as_str())
+                    == Some(preset)
+            }
             _ => {
                 *expected
                     == **self
@@ -2121,6 +2185,7 @@ impl NodeStore {
         let record = self.nodes.get(id)?;
         match record.a11y_preset {
             0..=2 => None,
+            4..=6 => Some(self.text_content(id).value.to_shared_str()),
             _ => self
                 .accessibilities
                 .get(&id)
@@ -2135,6 +2200,11 @@ impl NodeStore {
             1
         } else if *state == **DECORATIVE_TEXT_ACCESSIBILITY {
             2
+        } else if self.nodes.get(id).is_some_and(|record| record.has_text)
+            && let Some(control_preset) =
+                matching_control_preset(state, self.text_content(id).value.as_str())
+        {
+            control_preset
         } else {
             3
         };
@@ -2289,19 +2359,19 @@ impl NodeStore {
         self.editor(id)?.ime()
     }
 
-    pub(crate) fn editor(&self, id: StableNodeId) -> Option<&EditorRecord> {
+    pub fn editor(&self, id: StableNodeId) -> Option<&EditorRecord> {
         self.editor_states
             .get(&id)
             .and_then(|state| state.editor.as_ref())
     }
 
-    pub(crate) fn editor_mut(&mut self, id: StableNodeId) -> Option<&mut EditorRecord> {
+    pub fn editor_mut(&mut self, id: StableNodeId) -> Option<&mut EditorRecord> {
         self.editor_states
             .get_mut(&id)
             .and_then(|state| state.editor.as_mut())
     }
 
-    pub(crate) fn set_editor(&mut self, id: StableNodeId, editor: Option<EditorRecord>) {
+    pub fn set_editor(&mut self, id: StableNodeId, editor: Option<EditorRecord>) {
         match editor {
             Some(editor) => {
                 let inserted = {

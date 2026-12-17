@@ -1,6 +1,7 @@
 //! Icon geometry, its painted primitive and the neighboring text share live tokens.
+use nana_ui::icons::Icons;
 use nana_ui::{HeadlessInput, NanaTextShaper, runtime::*};
-use nana_ui_core::{ControlSize, Icon, ThemeDefinition};
+use nana_ui_core::{ControlSize, ThemeDefinition};
 use nana_ui_platform::{InputModifiers, InputPayload, KeyInput, KeyState};
 use nana_ui_scene::{ScenePrimitiveKind, UiScene};
 use std::sync::{
@@ -50,8 +51,8 @@ fn mounted_glyph_and_button_icons_follow_size_roles_without_losing_focus_or_nume
                 doc,
                 Button::new("保存")
                     .size(size)
-                    .icon(Icon::File)
-                    .trailing_icon(Icon::ChevronDown),
+                    .icon(Icons::File)
+                    .trailing_icon(Icons::ChevronDown),
             )
             .unwrap();
         let overridden = cx
@@ -59,25 +60,27 @@ fn mounted_glyph_and_button_icons_follow_size_roles_without_losing_focus_or_nume
                 doc,
                 Button::new("保存")
                     .size(size)
-                    .icon(Icon::File)
+                    .icon(Icons::File)
                     .icon_size(9.0)
                     .icon_gap(6.0),
             )
             .unwrap();
         let action = cx
-            .create_detached_component(doc, IconButton::new(Icon::File, "保存").size(size))
+            .create_detached_component(doc, IconButton::new(Icons::File, "保存").size(size))
             .unwrap();
         let compact = cx
             .create_detached_component(
                 doc,
-                IconButton::new(Icon::File, "工具").size(size).compact(true),
+                IconButton::new(Icons::File, "工具")
+                    .size(size)
+                    .compact(true),
             )
             .unwrap();
         let glyph = cx
-            .create_detached_component(doc, IconGlyph::new(Icon::File))
+            .create_detached_component(doc, IconGlyph::new(Icons::File))
             .unwrap();
         let literal = cx
-            .create_detached_component(doc, IconGlyph::new(Icon::File).size(20.0))
+            .create_detached_component(doc, IconGlyph::new(Icons::File).size(20.0))
             .unwrap();
         cx.append_child(root, plain).unwrap();
         cx.append_child(root, button).unwrap();
@@ -199,7 +202,10 @@ fn glyph_role_and_expression_keep_painted_and_layout_extents_identical() {
         .create_component(doc, Stack::column(8.0).align(AlignSpec::Start))
         .unwrap();
     let role = cx
-        .create_detached_component(doc, IconGlyph::new(Icon::File).size_role(TypeRole::Display))
+        .create_detached_component(
+            doc,
+            IconGlyph::new(Icons::File).size_role(TypeRole::Display),
+        )
         .unwrap();
     let expression = ThemeExpr::token(ThemeToken::Type(TypeRole::Title))
         .scaled(1.25)
@@ -207,13 +213,13 @@ fn glyph_role_and_expression_keep_painted_and_layout_extents_identical() {
     let derived = cx
         .create_detached_component(
             doc,
-            IconGlyph::new(Icon::File).size_theme(expression.clone()),
+            IconGlyph::new(Icons::File).size_theme(expression.clone()),
         )
         .unwrap();
     let literal = cx
         .create_detached_component(
             doc,
-            IconGlyph::new(Icon::File)
+            IconGlyph::new(Icons::File)
                 .size_theme(expression.clone())
                 .size(17.0),
         )

@@ -1,0 +1,32 @@
+[package]
+name = "nana-ui-headless"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Backend-neutral document, program driver, and headless host for NanaUI"
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+keywords = ["gui", "ui", "headless", "runtime", "nanaui"]
+categories = ["gui"]
+
+[features]
+default = []
+icu = ["nana-ui-runtime/icu"]
+bundled-fonts = ["nana-ui-core/bundled-fonts"]
+benchmark = ["nana-ui-runtime/benchmark"]
+layout-verify = ["nana-ui-runtime/layout-verify"]
+
+[dependencies]
+nana-diagnostics.workspace = true
+nana-text.workspace = true
+nana-ui-core.workspace = true
+nana-ui-input.workspace = true
+nana-ui-platform.workspace = true
+nana-ui-runtime.workspace = true
+nana-ui-scene.workspace = true
+nana-ui-scene-ir.workspace = true
+pollster.workspace = true
+
+[dev-dependencies]
+nana-ui-core = { workspace = true, features = ["bundled-font-regular", "test-support"] }

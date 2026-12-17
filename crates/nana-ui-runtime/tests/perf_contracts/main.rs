@@ -59,7 +59,6 @@ unsafe impl GlobalAlloc for CountingAllocator {
 #[global_allocator]
 static GLOBAL: CountingAllocator = CountingAllocator;
 
-mod data_table_alloc;
 mod focus_navigation;
 mod i18n_alloc;
 mod input_alloc;
@@ -68,5 +67,3 @@ mod node_memory;
 mod reactive_view_alloc;
 mod smooth_scroll_cost;
 mod tree_size_cost;
-#[cfg(feature = "view-macro")]
-mod view_stack;

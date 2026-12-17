@@ -295,7 +295,7 @@ fn what_a_box_holds_stacks_inside_it_once_it_is_a_modal_frame_and_not_after() {
 fn popover(trigger: bool, open: bool) -> Popover {
     let popover = Popover::new().open(open);
     if trigger {
-        popover.trigger_icon(nana_ui_core::Icon::Add, "More")
+        popover.trigger_icon(nana_ui::Icons::Add, "More")
     } else {
         popover
     }
@@ -316,7 +316,7 @@ fn assert_a_trigger_given_or_taken_paints_like_cold(had_trigger: bool, open: boo
     let document = DocumentId::new(1).unwrap();
     let viewport = LayoutViewport::new(320.0, 240.0);
     let mut runtime = RuntimeDocument::new(document);
-    let labelled = |name: &str| Popover::new().trigger_icon(nana_ui_core::Icon::Add, name);
+    let labelled = |name: &str| Popover::new().trigger_icon(nana_ui::Icons::Add, name);
     let context = runtime.context_mut();
     let root = context
         .create_component(document, Stack::column(0.0))

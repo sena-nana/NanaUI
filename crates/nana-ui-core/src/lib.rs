@@ -23,10 +23,7 @@ pub mod fonts;
 pub mod frame_stage;
 pub mod framework_strings;
 pub mod geometry;
-pub mod graph;
 pub mod icon;
-mod icon_data;
-pub mod layout;
 pub mod layout_frontier;
 mod layout_overlay;
 mod layout_schema;
@@ -36,16 +33,15 @@ pub mod material;
 pub mod media_query;
 pub mod style_patch;
 pub use material::{
-    MATERIAL_ABI, MaterialInstance, MaterialProgram, MaterialRef, MaterialTexture,
-    PresentationMask, PresentationMaskSample, PresentationMaskSpace,
+    DEFAULT_BACKDROP_OPACITY, MATERIAL_ABI, MAX_BACKDROP_OPACITY, MIN_BACKDROP_OPACITY,
+    MaterialInstance, MaterialProgram, MaterialRef, MaterialTexture, PresentationMask,
+    PresentationMaskSample, PresentationMaskSpace, clamp_backdrop_opacity,
 };
 pub mod menu;
 pub mod menu_bar;
 pub mod motion;
-pub mod number_field;
 pub mod overlay;
 pub mod packaged;
-pub mod persist;
 pub mod rich_text;
 pub mod scheme_pair;
 pub mod scrollbar;
@@ -55,18 +51,13 @@ pub mod semantics;
 pub mod settings;
 pub mod shared;
 pub mod sort;
-pub mod split_pane;
 pub mod style_model;
 pub mod tab_drag;
 pub mod theme;
 pub mod tree;
 pub mod typography;
 pub mod url_jail;
-pub mod virtual_list;
-pub mod virtual_table;
-pub mod virtual_tree;
 pub mod work;
-pub mod workspace_model;
 pub mod writing;
 
 pub use action::{
@@ -121,23 +112,10 @@ pub use frame_stage::FrameStage;
 pub use framework_strings::FrameworkStrings;
 pub use geometry::{
     ContentFit, ImageSampling, LogicalPoint, LogicalRect, PhysicalRect, RESIZE_HANDLE_SIZE,
-    RegionRect, TITLE_BAR_HEIGHT, WINDOW_CONTROL_GAP, WINDOW_CONTROL_PADDING, WINDOW_CONTROL_WIDTH,
-    WorkspaceGeometry, custom_window_controls_width,
-};
-pub use graph::{
-    GRAPH_EDGE_HIT_TOLERANCE, GRAPH_MAX_ZOOM, GRAPH_MIN_ZOOM, GRAPH_NODE_TITLE_HEIGHT,
-    GRAPH_PORT_HIT_RADIUS, GRAPH_PORT_INSET, GRAPH_PORT_PITCH, GraphCanvasId, GraphEdge,
-    GraphEdgeGeometry, GraphEdgeId, GraphEdgeMarker, GraphEdgeRouting, GraphEdgeStroke,
-    GraphEndpoint, GraphModel, GraphModelError, GraphNode, GraphNodeId, GraphPoint, GraphPort,
-    GraphPortId, GraphPortKind, GraphPortSide, GraphRect, GraphSelection, GraphSize, GraphTarget,
-    GraphTargetDescriptor, GraphTargetId, GraphTargetKind, GraphViewport, cubic_point,
-    graph_node_fitted_height, port_tangent,
+    TITLE_BAR_HEIGHT, WINDOW_CONTROL_GAP, WINDOW_CONTROL_PADDING, WINDOW_CONTROL_WIDTH,
+    custom_window_controls_width,
 };
 pub use icon::{Icon, IconData, IconGeometry, IconPathCommand, IconShape};
-pub use layout::{
-    NarrowBehavior, RegionId, RegionPlacement, RegionRole, RegionScope, RegionState,
-    WorkspaceLayout, WorkspaceLayoutError,
-};
 pub use layout_frontier::{
     InvalidationKind, InvalidationReason, LayoutDependencyFootprint, LayoutInvalidation,
     LayoutInvalidationSource, LayoutMetricDelta,
@@ -172,17 +150,10 @@ pub use motion::{
     evaluate_glyph_chain_in, evaluate_progress, evaluate_track, evaluate_track_at,
     invert_flip_translate, retarget_track, track_completion_deadline,
 };
-pub use number_field::NumberFieldSpec;
 pub use overlay::{ExclusiveOverlay, OverlayMount};
 pub use packaged::{
     PACKAGED_URL_PREFIX, PackagedReadError, PackagedResourceSource, install_packaged_source,
     is_packaged_url, packaged_logical_path, packaged_source_installed, packaged_url, read_packaged,
-};
-pub use persist::{
-    APP_STORAGE_PREFIX, AppSettings, FlushStats, KvBackend, LocalStorageAdapter, MemoryStore,
-    ProgramStore, RestorationKey, RestorationPath, RestorationScopeId, SETTINGS_PREFIX,
-    SharedStore, StoreError, VIEW_STATE_PREFIX, ViewStateEnvelope, ViewStateSchemaVersion,
-    ViewStateStore, memory_store, shared_store,
 };
 pub use rich_text::{
     AttributedRanges, MAX_TEXT_SHADOWS, OBJECT_REPLACEMENT, RichEmphasisStyle, RichLabelStyle,
@@ -210,7 +181,6 @@ pub use settings::{
     AppearanceEvent, AppearancePreference, AppearanceSettings, BackdropTarget, SettingsError,
     SettingsModel, SettingsState, SettingsTab, SettingsTabId, ThemePreference, WindowMaterialMode,
 };
-pub use split_pane::{SplitAxis, SplitPaneModel, SplitPaneMutation};
 pub use style_model::{
     ColorOverrides, PaintColor, PaintColorSlots, SemanticColor, SemanticColorMix,
     SemanticColorRole, SemanticPalette, StyleModelRef, ThemeColorPairRef, intern_theme_color_pair,
@@ -269,21 +239,8 @@ pub use url_jail::{
     percent_decode_bytes, read_bytes_within_jail, read_file_within_jail, resolve_filesystem_href,
     stylesheet_base_from_href,
 };
-pub use virtual_list::{
-    VirtualAlignment, VirtualFrozenWindow, VirtualListLayout, VirtualListMaterialization,
-    VirtualListMaterializationError, VirtualListMaterializer, VirtualListMount, VirtualListWindow,
-    VirtualScrollAnchor, VirtualViewport,
-};
-pub use virtual_table::{
-    SortDirection, TableColumn, TableCursor, TableNavigation, TableSort, VirtualTableFrozenWindow,
-    VirtualTableLayout, VirtualTableMaterialization, VirtualTableMaterializer, VirtualTableWindow,
-};
-pub use virtual_tree::{VirtualTreeLayout, VirtualTreeRow, VirtualTreeWindow};
 pub use work::{
     DynamicLayoutCounters, GpuWorkObservation, I18nCounters, OutputWorkObservation,
     ThemeWorkCounters, WorkCounters,
-};
-pub use workspace_model::{
-    WORKSPACE_REGION_TRANSITION_DURATION, WorkspaceModel, WorkspaceMutation,
 };
 pub use writing::{PhysicalEdge, UsedBaselineKind, WritingContext};

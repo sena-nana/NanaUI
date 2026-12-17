@@ -714,7 +714,7 @@ fn a_right_arrow_crosses_a_collapsed_fold_summary_on_the_geometry_path() {
     let document = DocumentId::new(DOCUMENT).unwrap();
     let mut runtime = RuntimeDocument::new(document);
     let value = "fn a() {\n    x();\n    y();\n}\nfn b() {}";
-    let fold = nana_ui_runtime::TextCodeFold::new(7, 28);
+    let fold = nana_ui_code_editor::TextCodeFold::new(7, 28);
     let area = runtime
         .context_mut()
         .mount_view_root(document, || {
@@ -726,7 +726,7 @@ fn a_right_arrow_crosses_a_collapsed_fold_summary_on_the_geometry_path() {
     let node = area.stable_id();
     let mut shaper = NanaTextEngineShaper::new(engine());
     let mut queue = nana_ui_runtime::MutationQueue::new();
-    queue.set_text_input_fold_collapsed(node, Arc::from([fold]));
+    nana_ui_code_editor::CodeEditor::set_fold_collapsed(&mut queue, node, Arc::from([fold]));
     runtime.context_mut().commit_mutations(queue).unwrap();
     assert!(runtime.context_mut().focus_node(document, node).unwrap());
     for _ in 0..4 {
@@ -735,10 +735,7 @@ fn a_right_arrow_crosses_a_collapsed_fold_summary_on_the_geometry_path() {
 
     // The end of the fold's first line (value 8; the summary ` …3` occupies
     // display 8..13).
-    runtime
-        .context_mut()
-        .select_focused_text_range(document, 8, 8)
-        .unwrap();
+    nana_ui_code_editor::CodeEditor::select_range(runtime.context_mut(), document, 8, 8).unwrap();
     runtime.flush(viewport(), &mut shaper).unwrap();
     let focus = |runtime: &RuntimeDocument| {
         runtime

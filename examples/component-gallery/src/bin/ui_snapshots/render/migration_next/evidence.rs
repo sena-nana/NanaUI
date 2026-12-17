@@ -752,7 +752,7 @@ pub(super) fn write_evidence(
             node.children.iter().any(|child| {
                 world
                     .widget_visual_as::<nana_ui::runtime::IconVisual>(*child)
-                    .is_some_and(|visual| visual.icon == Icon::Close)
+                    .is_some_and(|visual| visual.icon == Icons::Close)
             })
         });
     let action_state = (fixture.component == Component::TextInput && fixture.state == "invalid")

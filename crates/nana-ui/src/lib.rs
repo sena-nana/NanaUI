@@ -39,7 +39,7 @@ mod font_face_ingest;
 #[cfg(feature = "gpu")]
 mod frame_binding;
 pub mod geometry;
-#[cfg(feature = "hosted")]
+#[cfg(feature = "gpu")]
 mod gpu_adapter;
 #[cfg(feature = "gpu")]
 mod gpu_raw;
@@ -51,9 +51,9 @@ pub mod gpu_view;
 mod gpu_work;
 #[cfg(feature = "graph-canvas")]
 pub mod graph;
-#[cfg(feature = "hosted")]
+#[cfg(feature = "gpu")]
 mod host_diagnostics;
-#[cfg(feature = "hosted")]
+#[cfg(feature = "gpu")]
 pub use gpu_adapter::{
     GpuAdapterChoice, GpuAdapterId, GpuAdapterInfo, GpuAdapterSelection, GpuPowerPreference,
 };
@@ -124,17 +124,19 @@ pub use surface_profile::resolve_surface_profile;
 pub use surface_profile::{
     ResolvedSurfaceProfile, SurfaceProfileFallback, surface_profile_changed,
 };
-#[cfg(feature = "hosted")]
+#[cfg(feature = "gpu")]
 mod presentation;
 #[cfg(feature = "hosted")]
+pub use presentation::NativeChromePolicy;
+#[cfg(feature = "gpu")]
 pub use presentation::{
-    GpuBackendPolicy, NativeChromePolicy, ResolvedWindowPresentation, SurfaceAlphaMode,
-    SurfaceTargetFallback, WindowSurfaceTarget,
+    GpuBackendPolicy, ResolvedWindowPresentation, SurfaceAlphaMode, SurfaceTargetFallback,
+    WindowSurfaceTarget,
 };
 mod runtime_animation;
 #[cfg(all(feature = "hosted", feature = "dock"))]
 mod runtime_dock;
-#[cfg(feature = "hosted")]
+#[cfg(feature = "gpu")]
 mod runtime_host;
 #[cfg(feature = "gpu")]
 mod scene_gpu;
@@ -145,18 +147,18 @@ mod window_registry;
 #[cfg(feature = "gpu")]
 pub use native_content::{NativeContentRegion, NativeContentWork, native_content_regions};
 /// A host with no native window, for offscreen acceptance of a whole program.
-#[cfg(feature = "hosted")]
+#[cfg(feature = "gpu")]
 pub mod headless;
 #[cfg(feature = "hosted")]
 mod scene_host;
 /// Two-phase startup (Issue #225): Early Splash, `UiReady`, takeover.
-#[cfg(feature = "hosted")]
+#[cfg(feature = "gpu")]
 pub mod startup;
 #[cfg(feature = "hosted")]
 mod winit_input;
-#[cfg(feature = "hosted")]
-pub use scene_host::CompositionWork;
-#[cfg(feature = "hosted")]
+#[cfg(feature = "gpu")]
+pub use gpu_work::CompositionWork;
+#[cfg(feature = "gpu")]
 pub use startup::{
     SplashAnimation, SplashAnimationOutcome, SplashBackground, SplashFailure, SplashLogo,
     SplashLogoSource, SplashOutcome, SplashPackageError, SplashSkip, SplashSpec, StartupError,
@@ -202,6 +204,9 @@ pub mod workspace;
 mod test_gpu;
 
 pub mod runtime;
+pub use crate::__runtime_text as text;
+#[cfg(feature = "view-macro")]
+pub use crate::{__runtime_css as css, __runtime_stylesheet as stylesheet, __runtime_view as view};
 pub use runtime_document::{RuntimeDocument, RuntimeFrameUpdate};
 
 /// Retained render scene types and [`RuntimeDocument`] host driver.
@@ -211,6 +216,15 @@ pub mod scene {
     pub use nana_ui_scene::*;
 }
 
+pub use self::nana_text::{
+    HostFontError, HostFontRegistration, HostFontScope, HostFontStyle, NanaTextShaper,
+    ResolvedFontFace, alias_host_font_face_local, register_host_font_bytes,
+    register_host_font_face, register_host_font_face_source, register_host_font_face_styled,
+    register_host_font_file, register_host_font_source, register_host_font_source_file,
+    resolve_font_faces, set_sans_serif_family, shaped_face_families, unregister_host_font,
+};
+#[cfg(feature = "bundled-fonts")]
+pub use self::text_engine::use_hermetic_fonts;
 #[cfg(feature = "accesskit-tree")]
 pub use accessibility_tree::AccessTreeProjector;
 pub use command::{ActionPickerSelection, ActionPickerState, action_picker_from_key_name};
@@ -253,7 +267,7 @@ pub use hosted_context::{
     HostedGpuContext, HostedGpuError, HostedGpuShared, HostedGpuSurface, HostedRunError,
     HostedSurfaceMode,
 };
-pub use icons::Icon;
+pub use icons::{Icon, Icons};
 pub use layout::{
     NarrowBehavior, RegionId, RegionPlacement, RegionRole, RegionScope, RegionState,
     WorkspaceLayout, WorkspaceLayoutError,
@@ -293,15 +307,6 @@ pub use nana_gpu::{WgpuInterop, wgpu};
 /// [`IconData`]. The linker drops every constant the product never names.
 #[cfg(feature = "icons-tabler")]
 pub use nana_icons_tabler as icons_tabler;
-#[cfg(feature = "bundled-fonts")]
-pub use nana_text::use_hermetic_fonts;
-pub use nana_text::{
-    HostFontError, HostFontRegistration, HostFontScope, HostFontStyle, NanaTextShaper,
-    ResolvedFontFace, alias_host_font_face_local, register_host_font_bytes,
-    register_host_font_face, register_host_font_face_source, register_host_font_face_styled,
-    register_host_font_file, register_host_font_source, register_host_font_source_file,
-    resolve_font_faces, set_sans_serif_family, shaped_face_families, unregister_host_font,
-};
 pub use nana_ui_core::{ButtonKind, CardKind};
 #[cfg(all(feature = "gpu", feature = "http-fetch"))]
 pub use nana_ui_platform::NativeFetchHost;
@@ -384,9 +389,11 @@ pub use runtime_animation::RuntimeAnimationClock;
 #[cfg(all(feature = "hosted", feature = "dock"))]
 pub use runtime_dock::{dock_workspace_window_id, runtime_dock_window_update};
 #[cfg(feature = "hosted")]
+pub use runtime_host::run_runtime;
+#[cfg(feature = "gpu")]
 pub use runtime_host::{
     FrameDemand, HostFailure, ReportHostFailure, RoutedInput, RuntimeProgram,
-    RuntimeProgramContext, RuntimeProgramUpdate, RuntimeRedraw, RuntimeTaskError, run_runtime,
+    RuntimeProgramContext, RuntimeProgramUpdate, RuntimeRedraw, RuntimeTaskError,
 };
 #[cfg(feature = "gpu")]
 pub use scene_gpu::{
@@ -441,23 +448,24 @@ pub use workspace::{WorkspaceAction, WorkspaceController};
 pub use document_access::DocumentAccessError;
 
 pub use nana_ui_core::{
-    AppSettings, CustomCursorError, CustomCursorSpec, CustomCursorVariant, CustomCursorVector,
-    FileDialogError, FileDialogKind, FileDialogRequest, FileDialogResult, FileFilter, KvBackend,
-    LocalStorageAdapter, MemoryStore, RestorationKey, RestorationPath, RestorationScopeId,
-    SharedStore, StoreError, SystemCursor, ViewStateSchemaVersion, ViewStateStore, memory_store,
-    shared_store,
+    CustomCursorError, CustomCursorSpec, CustomCursorVariant, CustomCursorVector, FileDialogError,
+    FileDialogKind, FileDialogRequest, FileDialogResult, FileFilter, SystemCursor,
 };
 pub use nana_ui_platform::{
-    ApplicationIdentity, ApplicationLocation, ApplicationPaths, FileStore, PathsError,
-    PersistedWindowGeometry, PersistenceCoordinator, PersistenceWork, RuntimeLayout, app_data_dir,
-    persist_live_window_geometry, restore_window_geometry,
+    APP_STORAGE_PREFIX, AppSettings, AppearanceSettingsStoreExt, ApplicationIdentity,
+    ApplicationLocation, ApplicationPaths, FileStore, FlushStats, KvBackend, LocalStorageAdapter,
+    MemoryStore, PathsError, PersistedWindowGeometry, PersistenceCoordinator, PersistenceWork,
+    ProgramStore, RestorationKey, RestorationPath, RestorationScopeId, RuntimeLayout,
+    SETTINGS_PREFIX, SharedStore, StoreError, VIEW_STATE_PREFIX, ViewStateEnvelope,
+    ViewStateSchemaVersion, ViewStateStore, app_data_dir, memory_store,
+    persist_live_window_geometry, restore_window_geometry, shared_store,
 };
 
-#[cfg(feature = "hosted")]
+#[cfg(feature = "gpu")]
 mod window_service;
 #[cfg(feature = "hosted")]
 mod window_shadow;
-#[cfg(feature = "hosted")]
+#[cfg(feature = "gpu")]
 pub use window_service::{
     SurfacePresentMode, WindowCapture, WindowCursor, WindowDescriptor, WindowEffects, WindowError,
     WindowHandle, WindowInteraction, WindowLevel, WindowRequest, WindowService, WindowSurfaceInfo,

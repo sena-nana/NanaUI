@@ -194,7 +194,7 @@ pub struct PaintState {
 }
 
 /// Host text services invoked during custom paint recording.
-pub(crate) trait PaintTextHost {
+pub trait PaintTextHost {
     fn measure_text(&self, text: &PaintText, size: f32, max_width: Option<f32>)
     -> PaintTextMetrics;
     fn text_path(
@@ -207,7 +207,7 @@ pub(crate) trait PaintTextHost {
 }
 
 /// Fallback text host when no `UiWorld` / `nana-text` engine is attached.
-pub(crate) struct EmPaintTextHost;
+pub struct EmPaintTextHost;
 
 impl PaintTextHost for EmPaintTextHost {
     fn measure_text(
@@ -622,7 +622,7 @@ impl<'a> PaintContext<'a> {
 
     /// The installed effect tokens: the media scrim a built-in painter lays
     /// under chrome over media.
-    pub(crate) fn effects(&self) -> nana_ui_core::EffectTokens {
+    pub fn effects(&self) -> nana_ui_core::EffectTokens {
         self.theme.effects()
     }
 
@@ -1213,7 +1213,7 @@ pub fn record_modal_surface_paint(
 }
 
 /// 录一次：先背景阶段，再前景阶段。
-pub(crate) fn record(
+pub fn record(
     painter: &dyn Painter,
     theme: &CompiledTheme,
     size: [f32; 2],

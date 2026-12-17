@@ -80,7 +80,7 @@ fn card_scene(theme: nana_ui_core::ThemeAppearance) -> (UiScene, StableNodeId) {
         .create_component(
             document,
             RuntimeButton::new("Card content")
-                .icon(nana_ui_core::Icon::Close)
+                .icon(crate::Icons::Close)
                 .kind(ButtonKind::Selected),
         )
         .unwrap();

@@ -14,7 +14,7 @@ pub(super) fn create_segmented_fixture(
             ("Preview", None, true),
         ],
         "medium-icon" => &[
-            ("Code", Some(Icon::File), false),
+            ("Code", Some(Icons::File), false),
             ("Split", None, true),
             ("Preview", None, false),
         ],

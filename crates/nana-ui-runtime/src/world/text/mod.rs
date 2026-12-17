@@ -5,7 +5,9 @@ mod plain;
 mod shaper;
 
 pub(in crate::world) use editor_presentation::*;
-pub(crate) use editor_presentation::{TextDisplayView, normalize_text_inlays};
+pub use editor_presentation::{
+    EditorFrame, TextDisplaySpan, TextDisplaySpanKind, TextDisplayView, normalize_text_inlays,
+};
 pub(in crate::world) use plain::*;
 pub(in crate::world) use shaper::*;
 

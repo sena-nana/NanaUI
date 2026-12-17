@@ -33,7 +33,7 @@ RUNTIME_BIN = {
     "key": "runtime",
 }
 FRAMEWORK_BIN = {
-    "package": "nana-ui-runtime",
+    "package": "nana-ui",
     "binary": "nana-framework-benchmark",
     # Its DockWorkspace workload needs the `dock` component family.
     "features": "benchmark,dock",

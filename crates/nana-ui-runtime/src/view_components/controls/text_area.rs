@@ -4,8 +4,8 @@ use std::sync::Arc;
 use super::super::ComponentView;
 use super::super::component_view::{
     TextFieldProjection, apply_input_recipe, compact_icon_style, control_layout,
-    format_range_value, project_common, project_text_field, range_field_style, shared_label,
-    text_area_footer_extent, text_field_style, tool_box, with_unit,
+    format_range_value, project_common, project_text_field, shared_label, text_area_footer_extent,
+    text_field_style, tool_box, with_unit,
 };
 use super::super::events::*;
 use crate::layout_edits::{LayoutEdit, LengthBits, StackPreset, edit_layout};
@@ -874,7 +874,12 @@ impl ComponentView for TextArea {
                 None => offered_completions.is_empty(),
             };
             if !fed_unchanged {
-                mutations.set_text_input_completions(id, Arc::clone(offered_completions));
+                mutations.update_text_editor_overlay(
+                    id,
+                    crate::editor_overlay::TextAreaOverlaySyncCmd::SetCompletions {
+                        items: Arc::clone(offered_completions),
+                    },
+                );
             }
         }
         // hover 浮窗喂入：内容未变时不下发变更。
@@ -885,7 +890,12 @@ impl ComponentView for TextArea {
                 _ => false,
             };
             if !fed_unchanged {
-                mutations.set_text_input_hover(id, self.hover.clone());
+                mutations.update_text_editor_overlay(
+                    id,
+                    crate::editor_overlay::TextAreaOverlaySyncCmd::SetHover {
+                        hover: self.hover.clone().map(Box::new),
+                    },
+                );
             }
         }
         // 签名帮助喂入：内容未变时不下发变更。
@@ -896,7 +906,12 @@ impl ComponentView for TextArea {
                 _ => false,
             };
             if !fed_unchanged {
-                mutations.set_text_input_signature(id, self.signature.clone());
+                mutations.update_text_editor_overlay(
+                    id,
+                    crate::editor_overlay::TextAreaOverlaySyncCmd::SetSignature {
+                        help: self.signature.clone().map(Box::new),
+                    },
+                );
             }
         }
         // 行内提示喂入：列表未变（指针或内容相等）且空列表无条目时不下发
@@ -907,7 +922,12 @@ impl ComponentView for TextArea {
                 None => self.inlays.is_empty(),
             };
             if !fed_unchanged {
-                mutations.set_text_input_inlays(id, Arc::clone(&self.inlays));
+                mutations.update_text_editor_overlay(
+                    id,
+                    crate::editor_overlay::TextAreaOverlaySyncCmd::SetInlays {
+                        inlays: Arc::clone(&self.inlays),
+                    },
+                );
             }
         }
         let effective_style = self.effective_style(id, world);
@@ -925,7 +945,6 @@ impl ComponentView for TextArea {
                 multiline: true,
                 style: &effective_style,
                 highlight: self.highlight.as_ref(),
-                numeric: None,
                 description: self.accessible_description.clone(),
             },
         );

@@ -603,7 +603,8 @@ fn a_reveal_that_ends_leaves_the_projection_tables_whole() {
     use nana_text::NativeTextEngine;
     use nana_text::font::{FaceDescriptor, FallbackPolicy, FontSystem, GenericFamily, font_blob};
     use nana_ui_core::{GlyphIntro, RevealSchedule, RichText};
-    use nana_ui_runtime::{NanaTextEngineShaper, RichTextView};
+    use nana_ui_runtime::NanaTextEngineShaper;
+    use nana_ui_widgets::RichTextView;
 
     for read_the_end in [true, false] {
         let mut policy = FallbackPolicy::empty();
@@ -648,9 +649,7 @@ fn a_reveal_that_ends_leaves_the_projection_tables_whole() {
         }
         let reveal =
             RevealSchedule::uniform(Duration::from_secs(2), 3, 0.1).intro(GlyphIntro::fade(0.1));
-        runtime
-            .context_mut()
-            .set_rich_presentation(view, Vec::new(), Some(reveal))
+        RichTextView::set_presentation(runtime.context_mut(), view, Vec::new(), Some(reveal))
             .unwrap();
         runtime.sync_presentation_clock(Duration::from_secs(2));
         runtime.flush(viewport, &mut shaper).unwrap();

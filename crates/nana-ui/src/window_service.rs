@@ -1,52 +1,44 @@
-//! Thread-safe window requests. Native objects remain on the host thread.
-use nana_ui_platform::host::WindowCommand;
+//! Thread-safe window requests extending `nana_ui_headless::window_service`
+//! with GPU surface and native-handle host queries.
+
+use std::ops::Deref;
+use std::sync::{Arc, mpsc};
+
 use nana_ui_platform::{
-    DisplayInfo, FullscreenRequest, InputRegionOutcome, InputRegionSnapshot, MousePassthroughMode,
-    WindowFocusTracker, WindowId, WindowInteractionCapabilities, WindowResizeEdge,
-};
-use std::{
-    future::Future,
-    pin::Pin,
-    sync::{Arc, Condvar, Mutex, mpsc},
-    task::{Context, Poll, Waker},
-    thread::ThreadId,
+    DisplayInfo, InputRegionOutcome, InputRegionSnapshot, MaterialEffect, MaterialOutcome,
+    WindowId, WindowInteractionCapabilities,
 };
 
-pub use nana_ui_platform::{WindowDescriptor, WindowLevel, WindowSurfacePreference};
+#[cfg(feature = "hosted")]
+pub(crate) use nana_ui_headless::window_service::{
+    Control, validate_descriptor, validate_popup_anchor, validate_size,
+};
+pub use nana_ui_headless::window_service::{
+    HostRequest, Reply, Request as HeadlessRequest, SurfacePresentMode, WindowCapture,
+    WindowCursor, WindowDescriptor, WindowEffects, WindowError, WindowInteraction, WindowLevel,
+    WindowRequest, WindowSurfacePreference, pair_for_host,
+};
 
-/// The mode configured on a window surface, not a measured display cadence.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SurfacePresentMode {
-    AutoVsync,
-    AutoNoVsync,
-    Fifo,
-    FifoRelaxed,
-    Immediate,
-    Mailbox,
+pub(crate) fn surface_present_mode_from_wgpu(mode: wgpu::PresentMode) -> SurfacePresentMode {
+    match mode {
+        wgpu::PresentMode::AutoVsync => SurfacePresentMode::AutoVsync,
+        wgpu::PresentMode::AutoNoVsync => SurfacePresentMode::AutoNoVsync,
+        wgpu::PresentMode::Fifo => SurfacePresentMode::Fifo,
+        wgpu::PresentMode::FifoRelaxed => SurfacePresentMode::FifoRelaxed,
+        wgpu::PresentMode::Immediate => SurfacePresentMode::Immediate,
+        wgpu::PresentMode::Mailbox => SurfacePresentMode::Mailbox,
+    }
 }
 
-impl SurfacePresentMode {
-    pub(crate) fn from_wgpu(mode: wgpu::PresentMode) -> Self {
-        match mode {
-            wgpu::PresentMode::AutoVsync => Self::AutoVsync,
-            wgpu::PresentMode::AutoNoVsync => Self::AutoNoVsync,
-            wgpu::PresentMode::Fifo => Self::Fifo,
-            wgpu::PresentMode::FifoRelaxed => Self::FifoRelaxed,
-            wgpu::PresentMode::Immediate => Self::Immediate,
-            wgpu::PresentMode::Mailbox => Self::Mailbox,
-        }
-    }
-
-    #[cfg(target_os = "windows")]
-    pub(crate) fn to_wgpu(self) -> wgpu::PresentMode {
-        match self {
-            Self::AutoVsync => wgpu::PresentMode::AutoVsync,
-            Self::AutoNoVsync => wgpu::PresentMode::AutoNoVsync,
-            Self::Fifo => wgpu::PresentMode::Fifo,
-            Self::FifoRelaxed => wgpu::PresentMode::FifoRelaxed,
-            Self::Immediate => wgpu::PresentMode::Immediate,
-            Self::Mailbox => wgpu::PresentMode::Mailbox,
-        }
+#[cfg(target_os = "windows")]
+pub(crate) fn surface_present_mode_to_wgpu(mode: SurfacePresentMode) -> wgpu::PresentMode {
+    match mode {
+        SurfacePresentMode::AutoVsync => wgpu::PresentMode::AutoVsync,
+        SurfacePresentMode::AutoNoVsync => wgpu::PresentMode::AutoNoVsync,
+        SurfacePresentMode::Fifo => wgpu::PresentMode::Fifo,
+        SurfacePresentMode::FifoRelaxed => wgpu::PresentMode::FifoRelaxed,
+        SurfacePresentMode::Immediate => wgpu::PresentMode::Immediate,
+        SurfacePresentMode::Mailbox => wgpu::PresentMode::Mailbox,
     }
 }
 
@@ -66,169 +58,27 @@ pub struct WindowSurfaceInfo {
     pub display: Option<DisplayInfo>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum WindowError {
-    HostStopped,
-    /// The host has not yet processed its bounded request backlog.
-    QueueFull,
-    WindowClosed,
-    InvalidParameter(String),
-    Unsupported(String),
-    InitializationFailed(String),
-    OperationFailed(String),
-    HostThreadWait,
-}
-impl std::fmt::Display for WindowError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{self:?}")
-    }
-}
-impl std::error::Error for WindowError {}
-
-struct Completion<T> {
-    value: Option<Result<T, WindowError>>,
-    waker: Option<Waker>,
-}
-struct Shared<T> {
-    state: Mutex<Completion<T>>,
-    ready: Condvar,
-}
-/// A request may be awaited anywhere, or waited on from a worker thread.
-#[must_use = "observe the result to detect rejected window operations"]
-pub struct WindowRequest<T> {
-    shared: Arc<Shared<T>>,
-    host_thread: ThreadId,
-}
-pub(crate) struct Reply<T>(Arc<Shared<T>>, bool);
-impl<T> Reply<T> {
-    pub(crate) fn finish(mut self, value: Result<T, WindowError>) {
-        self.1 = true;
-        let waker = {
-            let mut state = self.0.state.lock().unwrap();
-            state.value = Some(value);
-            state.waker.take()
-        };
-        self.0.ready.notify_all();
-        if let Some(waker) = waker {
-            waker.wake();
-        }
-    }
-}
-impl<T> Drop for Reply<T> {
-    fn drop(&mut self) {
-        if self.1 {
-            return;
-        }
-        let waker = {
-            let mut state = self.0.state.lock().unwrap();
-            if state.value.is_none() {
-                state.value = Some(Err(WindowError::HostStopped));
-            }
-            state.waker.take()
-        };
-        self.0.ready.notify_all();
-        if let Some(waker) = waker {
-            waker.wake();
-        }
-    }
-}
-impl<T> WindowRequest<T> {
-    fn pair(host_thread: ThreadId) -> (Self, Reply<T>) {
-        let shared = Arc::new(Shared {
-            state: Mutex::new(Completion {
-                value: None,
-                waker: None,
-            }),
-            ready: Condvar::new(),
-        });
-        (
-            Self {
-                shared: shared.clone(),
-                host_thread,
-            },
-            Reply(shared, false),
-        )
-    }
-    pub fn wait(self) -> Result<T, WindowError> {
-        if std::thread::current().id() == self.host_thread {
-            return Err(WindowError::HostThreadWait);
-        }
-        let mut state = self.shared.state.lock().unwrap();
-        loop {
-            if let Some(value) = state.value.take() {
-                return value;
-            }
-            state = self.shared.ready.wait(state).unwrap();
-        }
-    }
-    pub fn try_take(&mut self) -> Option<Result<T, WindowError>> {
-        self.shared.state.lock().unwrap().value.take()
-    }
-}
-impl<T> Future for WindowRequest<T> {
-    type Output = Result<T, WindowError>;
-    fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
-        let mut state = self.shared.state.lock().unwrap();
-        if let Some(value) = state.value.take() {
-            Poll::Ready(value)
-        } else {
-            state.waker = Some(cx.waker().clone());
-            Poll::Pending
-        }
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum WindowCursor {
-    /// Restore Runtime/CSS cursor selection.
-    Automatic,
-    Default,
-    Pointer,
-    Text,
-    Move,
-    Grab,
-    Grabbing,
-    NotAllowed,
-    Crosshair,
-    Help,
-    Wait,
-    Progress,
-    ZoomIn,
-    ZoomOut,
-    /// Hide the system cursor. Does not load a custom image.
-    None,
-    /// Custom raster or vector cursor with explicit hotspot and system fallback.
-    Custom(nana_ui_core::CustomCursorSpec),
-}
-
-#[expect(
-    clippy::large_enum_variant,
-    reason = "boxing `Command` touches every platform host's match arms"
-)]
-pub(crate) enum Control {
-    Command(WindowCommand),
-    Visible(bool),
-    Size((f64, f64)),
-    MinSize(Option<(f64, f64)>),
-    MaxSize(Option<(f64, f64)>),
-    Resizable(bool),
-    Level(WindowLevel),
-    Cursor(WindowCursor),
-    CursorVisible(bool),
-    ContentProtected(bool),
-    Redraw,
-    Resize(WindowResizeEdge),
-}
+#[cfg(feature = "hosted")]
 pub(crate) type NativeCallback =
     Box<dyn for<'a> FnOnce(Result<raw_window_handle::WindowHandle<'a>, WindowError>) + Send>;
 
+pub(crate) enum HostWindowRequest {
+    SurfaceInfo(WindowId, u64, Reply<WindowSurfaceInfo>),
+    #[cfg(feature = "hosted")]
+    Native(WindowId, u64, NativeCallback),
+}
+
+pub(crate) struct CreateReply(Reply<nana_ui_headless::WindowHandle>, WindowService);
+
+impl CreateReply {
+    pub(crate) fn finish(self, value: Result<WindowHandle, WindowError>) {
+        self.0.finish(value.map(|handle| handle.inner));
+    }
+}
+
+#[cfg_attr(not(feature = "hosted"), allow(dead_code))]
 pub(crate) enum Request {
-    Material(
-        WindowId,
-        u64,
-        crate::MaterialEffect,
-        Reply<crate::MaterialOutcome>,
-    ),
+    Material(WindowId, u64, MaterialEffect, Reply<MaterialOutcome>),
     InteractionCapabilities(WindowId, u64, Reply<WindowInteractionCapabilities>),
     InteractionOutcome(WindowId, u64, Reply<InputRegionOutcome>),
     InteractionSnapshot(WindowId, u64, Reply<InputRegionSnapshot>),
@@ -236,716 +86,235 @@ pub(crate) enum Request {
     SurfaceInfo(WindowId, u64, Reply<WindowSurfaceInfo>),
     PointerPosition(WindowId, u64, Reply<Option<(f32, f32)>>),
     ScreenToContentPoint(WindowId, u64, [f32; 2], Reply<Option<[f32; 2]>>),
-    // Boxed, like `Control` below: each is several hundred bytes, and the
-    // queue reserves room for a thousand of whichever request is largest
-    // (400 KiB before, for a queue that rarely holds two).
-    Create(Box<WindowDescriptor>, Reply<WindowHandle>),
-    Control(WindowId, u64, Box<Control>, Reply<()>),
+    Create(Box<WindowDescriptor>, CreateReply),
+    Control(
+        WindowId,
+        u64,
+        Box<nana_ui_headless::window_service::Control>,
+        Reply<()>,
+    ),
+    #[cfg(feature = "hosted")]
     Native(WindowId, u64, NativeCallback),
 }
-impl Request {
-    fn reject(self, error: WindowError) {
-        match self {
-            Self::Material(_, _, _, reply) => reply.finish(Err(error)),
-            Self::InteractionCapabilities(_, _, reply) => reply.finish(Err(error)),
-            Self::InteractionOutcome(_, _, reply) => reply.finish(Err(error)),
-            Self::InteractionSnapshot(_, _, reply) => reply.finish(Err(error)),
-            Self::Displays(reply) => reply.finish(Err(error)),
-            Self::SurfaceInfo(_, _, reply) => reply.finish(Err(error)),
-            Self::PointerPosition(_, _, reply) => reply.finish(Err(error)),
-            Self::ScreenToContentPoint(_, _, _, reply) => reply.finish(Err(error)),
-            Self::Create(_, reply) => reply.finish(Err(error)),
-            Self::Control(_, _, _, reply) => reply.finish(Err(error)),
-            Self::Native(_, _, callback) => {
-                callback(Err(error));
+
+pub(crate) struct WindowRequestReceiver {
+    receiver: mpsc::Receiver<HeadlessRequest>,
+    service: WindowService,
+}
+
+impl WindowRequestReceiver {
+    pub(crate) fn try_recv(&self) -> Result<Request, mpsc::TryRecvError> {
+        loop {
+            let req = self.receiver.try_recv()?;
+            if let Some(converted) = self.convert_request(req) {
+                return Ok(converted);
             }
         }
     }
-}
-#[derive(Clone)]
-pub struct WindowService {
-    sender: mpsc::SyncSender<Request>,
-    wake: Arc<dyn Fn() + Send + Sync>,
-    host_thread: ThreadId,
-    identities: Arc<Mutex<(u64, std::collections::HashMap<WindowId, u64>)>>,
-    focus: Arc<Mutex<WindowFocusTracker<WindowId>>>,
-}
-impl WindowService {
-    pub(crate) fn channel(wake: Arc<dyn Fn() + Send + Sync>) -> (Self, mpsc::Receiver<Request>) {
-        let (sender, receiver) = mpsc::sync_channel(1024);
-        (
-            Self {
-                sender,
-                wake,
-                host_thread: std::thread::current().id(),
-                identities: Arc::new(Mutex::new((0, std::collections::HashMap::new()))),
-                focus: Arc::new(Mutex::new(WindowFocusTracker::new())),
-            },
-            receiver,
-        )
-    }
-    fn submit(&self, request: Request) {
-        match self.sender.try_send(request) {
-            Ok(()) => (self.wake)(),
-            Err(mpsc::TrySendError::Full(request)) => request.reject(WindowError::QueueFull),
-            Err(mpsc::TrySendError::Disconnected(request)) => {
-                request.reject(WindowError::HostStopped)
-            }
-        }
-    }
-    pub fn create_window(&self, descriptor: WindowDescriptor) -> WindowRequest<WindowHandle> {
-        let (request, reply) = WindowRequest::pair(self.host_thread);
-        if let Err(error) = validate_descriptor(&descriptor) {
-            reply.finish(Err(error));
-            return request;
-        }
-        self.submit(Request::Create(Box::new(descriptor), reply));
-        request
-    }
-    /// Displays connected now, enumerated on the window thread.
-    pub fn displays(&self) -> WindowRequest<Vec<DisplayInfo>> {
-        let (request, reply) = WindowRequest::pair(self.host_thread);
-        self.submit(Request::Displays(reply));
-        request
-    }
-    /// Map a global logical screen point (the coordinate space of
-    /// [`PointerInput::screen_x`](nana_ui_platform::PointerInput::screen_x))
-    /// into `id`'s content logical coordinates, accounting for display scale,
-    /// platform origin rules, client surface offset, and content zoom. Returns
-    /// `Ok(None)` when the point lies outside `id`'s content area.
-    pub fn screen_to_content_point(
+
+    #[cfg(test)]
+    pub(crate) fn recv_timeout(
         &self,
-        id: WindowId,
-        screen_position: [f32; 2],
-    ) -> WindowRequest<Option<[f32; 2]>> {
-        let (request, reply) = WindowRequest::pair(self.host_thread);
-        let Some(generation) = self.identities.lock().unwrap().1.get(&id).copied() else {
-            reply.finish(Err(WindowError::WindowClosed));
-            return request;
-        };
-        self.submit(Request::ScreenToContentPoint(
-            id,
-            generation,
-            screen_position,
-            reply,
-        ));
-        request
+        timeout: std::time::Duration,
+    ) -> Result<Request, mpsc::RecvTimeoutError> {
+        loop {
+            let req = self.receiver.recv_timeout(timeout)?;
+            if let Some(converted) = self.convert_request(req) {
+                return Ok(converted);
+            }
+        }
     }
-    pub(crate) fn register(&self, id: WindowId) {
-        let mut identities = self.identities.lock().unwrap();
-        identities.0 = identities
-            .0
-            .checked_add(1)
-            .expect("window generations exhausted");
-        let generation = identities.0;
-        identities.1.insert(id, generation);
+
+    fn convert_request(&self, req: HeadlessRequest) -> Option<Request> {
+        match req {
+            HeadlessRequest::Material(id, generation, effect, reply) => {
+                Some(Request::Material(id, generation, effect, reply))
+            }
+            HeadlessRequest::InteractionCapabilities(id, generation, reply) => {
+                Some(Request::InteractionCapabilities(id, generation, reply))
+            }
+            HeadlessRequest::InteractionOutcome(id, generation, reply) => {
+                Some(Request::InteractionOutcome(id, generation, reply))
+            }
+            HeadlessRequest::InteractionSnapshot(id, generation, reply) => {
+                Some(Request::InteractionSnapshot(id, generation, reply))
+            }
+            HeadlessRequest::Displays(reply) => Some(Request::Displays(reply)),
+            HeadlessRequest::PointerPosition(id, generation, reply) => {
+                Some(Request::PointerPosition(id, generation, reply))
+            }
+            HeadlessRequest::ScreenToContentPoint(id, generation, pos, reply) => {
+                Some(Request::ScreenToContentPoint(id, generation, pos, reply))
+            }
+            HeadlessRequest::Create(desc, reply) => Some(Request::Create(
+                desc,
+                CreateReply(reply, self.service.clone()),
+            )),
+            HeadlessRequest::Control(id, generation, control, reply) => {
+                Some(Request::Control(id, generation, control, reply))
+            }
+            HeadlessRequest::Host(host) => {
+                let payload = host.into_payload()?;
+                let Ok(host_req) = payload.downcast::<HostWindowRequest>() else {
+                    return None;
+                };
+                match *host_req {
+                    HostWindowRequest::SurfaceInfo(id, generation, reply) => {
+                        Some(Request::SurfaceInfo(id, generation, reply))
+                    }
+                    #[cfg(feature = "hosted")]
+                    HostWindowRequest::Native(id, generation, callback) => {
+                        Some(Request::Native(id, generation, callback))
+                    }
+                }
+            }
+        }
     }
-    pub(crate) fn unregister(&self, id: WindowId) {
-        self.identities.lock().unwrap().1.remove(&id);
-        self.focus.lock().unwrap().remove_window(&id);
+}
+
+pub(crate) fn handle_headless_host_request(
+    host: HostRequest,
+    service: &nana_ui_headless::WindowService,
+) {
+    let Some(payload) = host.into_payload() else {
+        return;
+    };
+    let Ok(host_req) = payload.downcast::<HostWindowRequest>() else {
+        return;
+    };
+    match *host_req {
+        HostWindowRequest::SurfaceInfo(id, generation, reply) => {
+            let error = if service.is_current(id, generation) {
+                WindowError::Unsupported("a headless window has no native surface".into())
+            } else {
+                WindowError::WindowClosed
+            };
+            reply.finish(Err(error));
+        }
+        #[cfg(feature = "hosted")]
+        HostWindowRequest::Native(_, _, callback) => {
+            callback(Err(WindowError::Unsupported(
+                "a headless window has no native handle".into(),
+            )));
+        }
     }
-    pub(crate) fn set_window_focused(&self, id: WindowId, focused: bool) {
-        self.focus.lock().unwrap().set_window_focused(id, focused);
+}
+
+#[derive(Clone)]
+pub struct WindowService(nana_ui_headless::WindowService);
+
+impl Deref for WindowService {
+    type Target = nana_ui_headless::WindowService;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
     }
-    /// Currently focused / key window hosted by this service, if any.
-    pub fn focused_window(&self) -> Option<WindowId> {
-        self.focus.lock().unwrap().focused_window().copied()
+}
+
+impl WindowService {
+    pub(crate) fn from_headless(inner: nana_ui_headless::WindowService) -> Self {
+        Self(inner)
     }
-    /// Whether `id` is currently the focused / key window.
-    pub fn is_window_focused(&self, id: WindowId) -> bool {
-        self.focus.lock().unwrap().is_window_focused(&id)
+
+    pub(crate) fn channel(wake: Arc<dyn Fn() + Send + Sync>) -> (Self, WindowRequestReceiver) {
+        let (inner, receiver) = nana_ui_headless::WindowService::channel(wake);
+        let service = Self(inner);
+        (service.clone(), WindowRequestReceiver { receiver, service })
     }
-    /// Whether any window hosted by this service currently has focus.
-    pub fn has_focused_window(&self) -> bool {
-        self.focus.lock().unwrap().is_application_foreground()
+
+    pub fn create_window(&self, descriptor: WindowDescriptor) -> WindowRequest<WindowHandle> {
+        let service = self.clone();
+        self.0
+            .create_window(descriptor)
+            .map(move |inner| WindowHandle { inner, service })
     }
-    pub(crate) fn is_current(&self, id: WindowId, generation: u64) -> bool {
-        self.identities.lock().unwrap().1.get(&id) == Some(&generation)
-    }
+
     pub(crate) fn handle(&self, id: WindowId) -> WindowHandle {
-        let generation = self
-            .identities
-            .lock()
-            .unwrap()
-            .1
-            .get(&id)
-            .copied()
-            .unwrap_or(0);
         WindowHandle {
-            id,
-            generation,
+            inner: self.0.handle(id),
             service: self.clone(),
         }
     }
 }
+
 #[derive(Clone)]
 pub struct WindowHandle {
-    id: WindowId,
-    generation: u64,
+    inner: nana_ui_headless::WindowHandle,
     service: WindowService,
 }
+
+impl Deref for WindowHandle {
+    type Target = nana_ui_headless::WindowHandle;
+
+    fn deref(&self) -> &Self::Target {
+        &self.inner
+    }
+}
+
 impl WindowHandle {
     /// Query the current surface configuration on the host thread. Call after
     /// the first presentation when comparing measured frames. A closed/reused
     /// window identity or a pending surface recovery returns an error.
     pub fn surface_info(&self) -> WindowRequest<WindowSurfaceInfo> {
-        let (request, reply) = WindowRequest::pair(self.service.host_thread);
-        self.service
-            .submit(Request::SurfaceInfo(self.id, self.generation, reply));
-        request
-    }
-
-    /// Where the pointer is over this window, in its logical client pixels;
-    /// `None` while it is elsewhere or the platform cannot say (Wayland). It
-    /// is sampled from the system, not from this window's events, so it also
-    /// answers while mouse passthrough hands every event to what lies behind:
-    /// a click-through window can still follow the pointer over itself.
-    /// Another window on top is not accounted for.
-    pub fn pointer_position(&self) -> WindowRequest<Option<(f32, f32)>> {
-        let (request, reply) = WindowRequest::pair(self.service.host_thread);
-        self.service
-            .submit(Request::PointerPosition(self.id, self.generation, reply));
-        request
-    }
-
-    /// Map a global logical screen point into this window's content logical
-    /// coordinates; see [`WindowService::screen_to_content_point`].
-    pub fn screen_to_content_point(
-        &self,
-        screen_position: [f32; 2],
-    ) -> WindowRequest<Option<[f32; 2]>> {
-        let (request, reply) = WindowRequest::pair(self.service.host_thread);
-        self.service.submit(Request::ScreenToContentPoint(
-            self.id,
-            self.generation,
-            screen_position,
-            reply,
-        ));
+        let (request, reply) = pair_for_host(self.service.0.host_thread());
+        self.service.0.submit_host(
+            Box::new(HostWindowRequest::SurfaceInfo(
+                self.inner.id(),
+                self.inner.generation(),
+                reply,
+            )),
+            |payload, error| {
+                if let Ok(req) = payload.downcast::<HostWindowRequest>()
+                    && let HostWindowRequest::SurfaceInfo(_, _, reply) = *req
+                {
+                    reply.finish(Err(error));
+                }
+            },
+        );
         request
     }
 
     /// Runs on the window thread. The borrowed native handle is valid only
     /// during the callback; do not retain raw pointers or use them after return.
+    #[cfg(feature = "hosted")]
     pub fn with_native_handle<R: Send + 'static>(
         &self,
         callback: impl for<'a> FnOnce(raw_window_handle::WindowHandle<'a>) -> R + Send + 'static,
     ) -> WindowRequest<R> {
-        let (request, reply) = WindowRequest::pair(self.service.host_thread);
-        let native = Box::new(
+        let (request, reply) = pair_for_host(self.service.0.host_thread());
+        let native: NativeCallback = Box::new(
             move |handle: Result<raw_window_handle::WindowHandle<'_>, WindowError>| {
                 reply.finish(handle.map(callback))
             },
         );
-        self.service
-            .submit(Request::Native(self.id, self.generation, native));
+        self.service.0.submit_host(
+            Box::new(HostWindowRequest::Native(
+                self.inner.id(),
+                self.inner.generation(),
+                native,
+            )),
+            |payload, error| {
+                if let Ok(req) = payload.downcast::<HostWindowRequest>()
+                    && let HostWindowRequest::Native(_, _, callback) = *req
+                {
+                    callback(Err(error));
+                }
+            },
+        );
         request
     }
 
-    pub fn capture(&self) -> WindowCapture {
-        WindowCapture(self.clone())
-    }
-    pub fn effects(&self) -> WindowEffects {
-        WindowEffects(self.clone())
-    }
-    pub fn interaction(&self) -> WindowInteraction {
-        WindowInteraction(self.clone())
-    }
-    pub fn set_icon(&self, icon: Option<nana_ui_platform::WindowIcon>) -> WindowRequest<()> {
-        self.control(Control::Command(WindowCommand::SetIcon {
-            id: self.id,
-            icon,
-        }))
-    }
-    pub fn set_menu_bar(&self, bar: Option<nana_ui_core::MenuBar>) -> WindowRequest<()> {
-        self.control(Control::Command(WindowCommand::SetMenuBar {
-            id: self.id,
-            bar,
-        }))
-    }
-    pub fn open_file_dialog(&self, request: nana_ui_core::FileDialogRequest) -> WindowRequest<()> {
-        self.control(Control::Command(WindowCommand::OpenFileDialog {
-            id: self.id,
-            request,
-        }))
-    }
-    pub fn focus(&self) -> WindowRequest<()> {
-        self.control(Control::Command(WindowCommand::Focus(self.id)))
-    }
-    pub fn set_minimized(&self, minimized: bool) -> WindowRequest<()> {
-        self.control(Control::Command(WindowCommand::SetMinimized {
-            id: self.id,
-            minimized,
-        }))
-    }
-    pub fn set_maximized(&self, maximized: bool) -> WindowRequest<()> {
-        self.control(Control::Command(WindowCommand::SetMaximized {
-            id: self.id,
-            maximized,
-        }))
-    }
-    pub fn id(&self) -> WindowId {
-        self.id
-    }
-    /// Whether this window is currently the host's focused / key window.
-    pub fn is_focused(&self) -> bool {
-        self.service.is_window_focused(self.id)
-    }
-    fn control(&self, control: Control) -> WindowRequest<()> {
-        let (request, reply) = WindowRequest::pair(self.service.host_thread);
-        self.service.submit(Request::Control(
-            self.id,
-            self.generation,
-            Box::new(control),
-            reply,
-        ));
-        request
-    }
-    pub fn set_title(&self, title: impl Into<String>) -> WindowRequest<()> {
-        self.control(Control::Command(WindowCommand::SetTitle {
-            id: self.id,
-            title: title.into(),
-        }))
-    }
-    pub fn set_visible(&self, visible: bool) -> WindowRequest<()> {
-        self.control(Control::Visible(visible))
-    }
-    pub fn set_size(&self, size: (f64, f64)) -> WindowRequest<()> {
-        self.control(Control::Size(size))
-    }
-    pub fn set_min_size(&self, size: Option<(f64, f64)>) -> WindowRequest<()> {
-        self.control(Control::MinSize(size))
-    }
-    pub fn set_max_size(&self, size: Option<(f64, f64)>) -> WindowRequest<()> {
-        self.control(Control::MaxSize(size))
-    }
-    /// Change both client size limits at once (`None` removes one); a
-    /// windowed window outside them is resized into them. See
-    /// `WindowCommand::SetSizeLimits`.
-    pub fn set_size_limits(
-        &self,
-        minimum: Option<(f64, f64)>,
-        maximum: Option<(f64, f64)>,
-    ) -> WindowRequest<()> {
-        self.control(Control::Command(WindowCommand::SetSizeLimits {
-            id: self.id,
-            minimum,
-            maximum,
-        }))
-    }
-    /// Set or clear the minimum client size in content logical units. When
-    /// `Some`, the host automatically scales it by the active content zoom
-    /// whenever [`Self::set_content_zoom`] changes; see
-    /// `WindowDescriptor::min_content_size`.
-    pub fn set_min_content_size(&self, minimum: Option<(f64, f64)>) -> WindowRequest<()> {
-        self.control(Control::Command(WindowCommand::SetMinContentSize {
-            id: self.id,
-            minimum,
-        }))
-    }
-    /// Re-anchor this popup window, or release it with `None`; see
-    /// `WindowDescriptor::popup`. The host places it at once and reports the
-    /// outcome as `WindowEvent::PopupPlaced`. To change the size an anchored
-    /// popup asks for, call [`Self::set_size`]: the host caps it to the work
-    /// area and places the window again.
-    pub fn set_popup_anchor(
-        &self,
-        anchor: Option<nana_ui_platform::PopupAnchor>,
-    ) -> WindowRequest<()> {
-        self.control(Control::Command(WindowCommand::SetPopupAnchor {
-            id: self.id,
-            anchor,
-        }))
-    }
-    pub fn set_position(&self, position: (f32, f32)) -> WindowRequest<()> {
-        self.control(Control::Command(WindowCommand::Move {
-            id: self.id,
-            position,
-        }))
-    }
-    /// Lock the client area to `ratio` (width over height), or release it
-    /// with `None`; see `WindowDescriptor::content_aspect_ratio`.
-    pub fn set_content_aspect_ratio(&self, ratio: Option<f32>) -> WindowRequest<()> {
-        self.control(Control::Command(WindowCommand::SetContentAspectRatio {
-            id: self.id,
-            ratio,
-        }))
-    }
-    /// Zoom everything this window's UI draws by `zoom` (1.0 is none) on top
-    /// of the display scale: fixed widths, borders, icons, text and hit
-    /// testing together. The window keeps its size and is not recreated;
-    /// see `WindowCommand::SetContentZoom`.
-    pub fn set_content_zoom(&self, zoom: f32) -> WindowRequest<()> {
-        self.control(Control::Command(WindowCommand::SetContentZoom {
-            id: self.id,
-            zoom,
-        }))
-    }
-    pub fn set_resizable(&self, resizable: bool) -> WindowRequest<()> {
-        self.control(Control::Resizable(resizable))
-    }
-    /// `None` leaves fullscreen. A display that is not connected fails with
-    /// `InvalidParameter` and leaves the window unchanged; the effective mode
-    /// arrives as `WindowEvent::ModeChanged`.
-    pub fn set_fullscreen(&self, fullscreen: Option<FullscreenRequest>) -> WindowRequest<()> {
-        self.control(Control::Command(WindowCommand::SetFullscreen {
-            id: self.id,
-            fullscreen,
-        }))
-    }
-    pub fn set_window_level(&self, level: WindowLevel) -> WindowRequest<()> {
-        self.control(Control::Level(level))
-    }
-    /// Show or hide the taskbar entry. Platforms without a per-window entry
-    /// fail with `Unsupported`; the effective state also arrives as
-    /// `WindowEvent::SkipTaskbarChanged`.
-    pub fn set_skip_taskbar(&self, skip_taskbar: bool) -> WindowRequest<()> {
-        self.control(Control::Command(WindowCommand::SetSkipTaskbar {
-            id: self.id,
-            skip_taskbar,
-        }))
-    }
-    pub fn set_cursor(&self, cursor: WindowCursor) -> WindowRequest<()> {
-        self.control(Control::Cursor(cursor))
-    }
-    pub fn set_cursor_visible(&self, visible: bool) -> WindowRequest<()> {
-        self.control(Control::CursorVisible(visible))
-    }
-    pub fn request_redraw(&self) -> WindowRequest<()> {
-        self.control(Control::Redraw)
-    }
-    /// Starts a native drag from the press being handled; the host then ends the
-    /// gesture with a pointer `Cancel`. macOS requires a left-button press event.
-    pub fn begin_drag(&self) -> WindowRequest<()> {
-        self.control(Control::Command(WindowCommand::Drag(self.id)))
-    }
-    pub fn begin_resize(&self, edge: WindowResizeEdge) -> WindowRequest<()> {
-        self.control(Control::Resize(edge))
-    }
-    pub fn set_mouse_passthrough(&self, enabled: bool) -> WindowRequest<()> {
-        self.control(Control::Command(WindowCommand::SetMousePassthrough {
-            id: self.id,
-            enabled,
-        }))
-    }
-    /// Host-owned Forward passthrough: sample the global pointer and recover
-    /// hit-testing over opaque or interactive content. Widgets never see HWND.
-    pub fn set_mouse_passthrough_forward(&self, enabled: bool) -> WindowRequest<()> {
-        self.control(Control::Command(
-            WindowCommand::SetMousePassthroughForward {
-                id: self.id,
-                enabled,
-            },
-        ))
-    }
-    pub fn set_mouse_passthrough_mode(&self, mode: MousePassthroughMode) -> WindowRequest<()> {
-        match mode {
-            MousePassthroughMode::Off => self.set_mouse_passthrough(false),
-            MousePassthroughMode::Passthrough => self.set_mouse_passthrough(true),
-            MousePassthroughMode::Forward => self.set_mouse_passthrough_forward(true),
-        }
-    }
     pub(crate) fn service(&self) -> &WindowService {
         &self.service
-    }
-    pub fn close(&self) -> WindowRequest<()> {
-        self.control(Control::Command(WindowCommand::Close(self.id)))
-    }
-}
-pub(crate) fn validate_descriptor(descriptor: &WindowDescriptor) -> Result<(), WindowError> {
-    validate_size(descriptor.initial_size)?;
-    validate_size(descriptor.minimum_size)?;
-    if let Some(min_content) = descriptor.min_content_size {
-        validate_size(min_content)?;
-    }
-    if let Some(key) = descriptor.persist_key.as_deref() {
-        nana_ui_core::RestorationKey::new(key).map_err(|error| {
-            WindowError::InvalidParameter(format!("persist_key is invalid: {error}"))
-        })?;
-    }
-    if descriptor
-        .initial_position
-        .is_some_and(|(x, y)| !x.is_finite() || !y.is_finite())
-    {
-        return Err(WindowError::InvalidParameter(
-            "position must be finite".into(),
-        ));
-    }
-    if descriptor.content_aspect_ratio.is_some()
-        && nana_ui_platform::valid_aspect_ratio(descriptor.content_aspect_ratio).is_none()
-    {
-        return Err(WindowError::InvalidParameter(
-            "content aspect ratio must be finite and positive".into(),
-        ));
-    }
-    if descriptor.modal && descriptor.parent.is_none() {
-        return Err(WindowError::InvalidParameter(
-            "modal window requires a parent".into(),
-        ));
-    }
-    if descriptor.role == nana_ui_platform::WindowRole::Underlay
-        && (descriptor.parent.is_none() || descriptor.modal)
-    {
-        return Err(WindowError::InvalidParameter(
-            "an underlay window requires a parent and cannot be modal".into(),
-        ));
-    }
-    if let Some(anchor) = &descriptor.anchor {
-        validate_popup_anchor(anchor, descriptor.parent.is_some())?;
-        if descriptor.role == nana_ui_platform::WindowRole::Underlay {
-            return Err(WindowError::InvalidParameter(
-                "an underlay window cannot be an anchored popup".into(),
-            ));
-        }
-    }
-    Ok(())
-}
-
-pub(crate) fn validate_popup_anchor(
-    anchor: &nana_ui_platform::PopupAnchor,
-    has_owner: bool,
-) -> Result<(), WindowError> {
-    if anchor.needs_owner() && !has_owner {
-        return Err(WindowError::InvalidParameter(
-            "a popup anchored to its owner requires a parent".into(),
-        ));
-    }
-    let finite = match anchor.rect {
-        nana_ui_platform::PopupAnchorRect::Owner => true,
-        nana_ui_platform::PopupAnchorRect::OwnerContent {
-            x,
-            y,
-            width,
-            height,
-        } => [x, y, width, height].iter().all(|value| value.is_finite()),
-        nana_ui_platform::PopupAnchorRect::Screen(rect) => {
-            [rect.position.0, rect.position.1, rect.size.0, rect.size.1]
-                .iter()
-                .all(|value| value.is_finite())
-        }
-    };
-    if !finite || !anchor.gap.is_finite() || !anchor.margin.is_finite() {
-        return Err(WindowError::InvalidParameter(
-            "popup anchor geometry must be finite".into(),
-        ));
-    }
-    Ok(())
-}
-
-pub(crate) fn validate_size(size: (f64, f64)) -> Result<(), WindowError> {
-    if !size.0.is_finite() || !size.1.is_finite() || size.0 <= 0.0 || size.1 <= 0.0 {
-        Err(WindowError::InvalidParameter(
-            "size must be finite and positive".into(),
-        ))
-    } else {
-        Ok(())
-    }
-}
-
-/// Platform appearance controls. Results describe the effect actually applied.
-#[derive(Clone)]
-pub struct WindowEffects(WindowHandle);
-impl WindowEffects {
-    pub fn set_material(
-        &self,
-        effect: crate::MaterialEffect,
-    ) -> WindowRequest<crate::MaterialOutcome> {
-        let (request, reply) = WindowRequest::pair(self.0.service.host_thread);
-        self.0.service.submit(Request::Material(
-            self.0.id,
-            self.0.generation,
-            effect,
-            reply,
-        ));
-        request
-    }
-    pub fn set_mouse_passthrough(&self, enabled: bool) -> WindowRequest<()> {
-        self.0.set_mouse_passthrough(enabled)
-    }
-    pub fn set_mouse_passthrough_forward(&self, enabled: bool) -> WindowRequest<()> {
-        self.0.set_mouse_passthrough_forward(enabled)
-    }
-    pub fn set_mouse_passthrough_mode(&self, mode: MousePassthroughMode) -> WindowRequest<()> {
-        self.0.set_mouse_passthrough_mode(mode)
-    }
-}
-
-/// Window input-region, hit-test, passthrough, drag, and resize controls (#159).
-#[derive(Clone)]
-pub struct WindowInteraction(WindowHandle);
-impl WindowInteraction {
-    /// Query the active platform interaction capabilities on the host thread.
-    pub fn capabilities(&self) -> WindowRequest<WindowInteractionCapabilities> {
-        let (request, reply) = WindowRequest::pair(self.0.service.host_thread);
-        self.0.service.submit(Request::InteractionCapabilities(
-            self.0.id,
-            self.0.generation,
-            reply,
-        ));
-        request
-    }
-
-    /// Query the latest applied native input-region outcome for this window.
-    pub fn outcome(&self) -> WindowRequest<InputRegionOutcome> {
-        let (request, reply) = WindowRequest::pair(self.0.service.host_thread);
-        self.0.service.submit(Request::InteractionOutcome(
-            self.0.id,
-            self.0.generation,
-            reply,
-        ));
-        request
-    }
-
-    /// Query the latest authoritative [`InputRegionSnapshot`] for this window.
-    pub fn snapshot(&self) -> WindowRequest<InputRegionSnapshot> {
-        let (request, reply) = WindowRequest::pair(self.0.service.host_thread);
-        self.0.service.submit(Request::InteractionSnapshot(
-            self.0.id,
-            self.0.generation,
-            reply,
-        ));
-        request
-    }
-
-    pub fn set_mouse_passthrough(&self, enabled: bool) -> WindowRequest<()> {
-        self.0.set_mouse_passthrough(enabled)
-    }
-    pub fn set_mouse_passthrough_forward(&self, enabled: bool) -> WindowRequest<()> {
-        self.0.set_mouse_passthrough_forward(enabled)
-    }
-    pub fn set_mouse_passthrough_mode(&self, mode: MousePassthroughMode) -> WindowRequest<()> {
-        self.0.set_mouse_passthrough_mode(mode)
-    }
-    pub fn begin_drag(&self) -> WindowRequest<()> {
-        self.0.begin_drag()
-    }
-    pub fn begin_resize(&self, edge: WindowResizeEdge) -> WindowRequest<()> {
-        self.0.begin_resize(edge)
-    }
-}
-
-/// Native capture policy requests. Operating-system protection is best effort;
-/// it does not guarantee exclusion from every capture mechanism.
-#[derive(Clone)]
-pub struct WindowCapture(WindowHandle);
-impl WindowCapture {
-    /// Requests native content protection on macOS/Windows. Other backends
-    /// return Unsupported rather than silently claiming protection.
-    pub fn set_protected(&self, protected: bool) -> WindowRequest<()> {
-        self.0.control(Control::ContentProtected(protected))
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
     #[test]
-    fn malformed_creation_is_rejected_before_queueing_or_waking_the_host() {
-        let (service, rx) =
-            WindowService::channel(Arc::new(|| panic!("invalid request woke host")));
-        for descriptor in [
-            WindowDescriptor {
-                modal: true,
-                ..Default::default()
-            },
-            WindowDescriptor {
-                initial_size: (f64::NAN, 1.0),
-                ..Default::default()
-            },
-            WindowDescriptor {
-                minimum_size: (0.0, 1.0),
-                ..Default::default()
-            },
-            WindowDescriptor {
-                initial_position: Some((f64::INFINITY, 0.0)),
-                ..Default::default()
-            },
-            WindowDescriptor {
-                persist_key: Some(String::new()),
-                ..Default::default()
-            },
-            WindowDescriptor {
-                role: nana_ui_platform::WindowRole::Underlay,
-                ..Default::default()
-            },
-            WindowDescriptor {
-                role: nana_ui_platform::WindowRole::Underlay,
-                parent: Some(WindowId::PRIMARY),
-                modal: true,
-                ..Default::default()
-            },
-            WindowDescriptor {
-                content_aspect_ratio: Some(f32::NAN),
-                ..Default::default()
-            },
-            WindowDescriptor {
-                persist_key: Some("main\0window".into()),
-                ..Default::default()
-            },
-        ] {
-            assert!(matches!(
-                service.create_window(descriptor).try_take(),
-                Some(Err(WindowError::InvalidParameter(_)))
-            ));
-        }
-        assert!(matches!(rx.try_recv(), Err(mpsc::TryRecvError::Empty)));
-    }
-    #[test]
-    fn an_anchored_popup_needs_an_owner_to_hang_from_and_finite_geometry() {
-        use nana_ui_platform::{DisplayBounds, PopupAnchor};
-        let (service, rx) =
-            WindowService::channel(Arc::new(|| panic!("invalid request woke host")));
-        let anchored = |anchor, parent| WindowDescriptor {
-            anchor: Some(anchor),
-            parent,
-            ..Default::default()
-        };
-        for descriptor in [
-            anchored(PopupAnchor::owner(), None),
-            anchored(PopupAnchor::owner_content(0.0, 0.0, 10.0, 10.0), None),
-            anchored(
-                PopupAnchor::owner_content(f32::NAN, 0.0, 10.0, 10.0),
-                Some(WindowId::PRIMARY),
-            ),
-            anchored(
-                PopupAnchor::owner().gap(f64::INFINITY),
-                Some(WindowId::PRIMARY),
-            ),
-            anchored(
-                PopupAnchor::screen(DisplayBounds {
-                    position: (f64::NAN, 0.0),
-                    size: (10.0, 10.0),
-                }),
-                None,
-            ),
-            WindowDescriptor {
-                role: nana_ui_platform::WindowRole::Underlay,
-                ..anchored(PopupAnchor::owner(), Some(WindowId::PRIMARY))
-            },
-        ] {
-            assert!(matches!(
-                service.create_window(descriptor).try_take(),
-                Some(Err(WindowError::InvalidParameter(_)))
-            ));
-        }
-        assert!(matches!(rx.try_recv(), Err(mpsc::TryRecvError::Empty)));
-        // A screen anchor follows no window, so it needs no owner.
-        let screen = PopupAnchor::screen(DisplayBounds {
-            position: (10.0, 10.0),
-            size: (20.0, 20.0),
-        });
-        assert!(validate_descriptor(&anchored(screen, None)).is_ok());
-        assert!(
-            validate_descriptor(&WindowDescriptor::popup(
-                "popup",
-                WindowId::PRIMARY,
-                PopupAnchor::owner(),
-                (320.0, 200.0),
-            ))
-            .is_ok()
-        );
-    }
-    #[test]
-    fn saturated_queue_rejects_without_blocking_and_recovers_after_draining() {
+    fn saturated_queue_rejects_host_queries_without_blocking() {
         let (service, rx) = WindowService::channel(Arc::new(|| {}));
         let handle = service.handle(WindowId(7));
         let mut pending = Vec::new();
@@ -964,13 +333,7 @@ mod tests {
                 .try_take(),
             Some(Err(WindowError::QueueFull))
         ));
-        assert_eq!(
-            handle
-                .effects()
-                .set_material(crate::MaterialEffect::Solid)
-                .try_take(),
-            Some(Err(WindowError::QueueFull))
-        );
+        #[cfg(feature = "hosted")]
         assert_eq!(
             handle
                 .with_native_handle(|_| panic!("rejected native callback must not run"))
@@ -982,137 +345,6 @@ mod tests {
         };
         reply.finish(Ok(()));
         assert_eq!(pending[0].try_take(), Some(Ok(())));
-        let mut accepted = handle.request_redraw();
-        assert!(accepted.try_take().is_none());
-        drop(rx);
-        assert_eq!(accepted.try_take(), Some(Err(WindowError::HostStopped)));
-    }
-    #[test]
-    fn worker_control_is_queued_and_completed_by_host() {
-        let (service, rx) = WindowService::channel(Arc::new(|| {}));
-        let handle = service.handle(WindowId(7));
-        let worker = std::thread::spawn(move || handle.set_title("worker").wait());
-        let Request::Control(id, _, control, reply) =
-            rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap()
-        else {
-            panic!("unexpected request")
-        };
-        let Control::Command(WindowCommand::SetTitle { title, .. }) = *control else {
-            panic!("unexpected control")
-        };
-        assert_eq!(id, WindowId(7));
-        assert_eq!(title, "worker");
-        reply.finish(Ok(()));
-        assert_eq!(worker.join().unwrap(), Ok(()));
-    }
-    #[test]
-    fn displays_and_targeted_fullscreen_are_answered_by_the_host() {
-        let (service, rx) = WindowService::channel(Arc::new(|| {}));
-        let target = FullscreenRequest {
-            display: Some(nana_ui_platform::DisplayId(9)),
-            ..Default::default()
-        };
-        let mut fullscreen = service.handle(WindowId(2)).set_fullscreen(Some(target));
-        let Request::Control(_, _, control, reply) = rx.try_recv().unwrap() else {
-            panic!("unexpected request")
-        };
-        let Control::Command(WindowCommand::SetFullscreen {
-            fullscreen: Some(queued),
-            ..
-        }) = *control
-        else {
-            panic!("unexpected control")
-        };
-        assert_eq!(queued, target);
-        reply.finish(Err(WindowError::InvalidParameter(
-            "display is not connected".into(),
-        )));
-        assert!(matches!(
-            fullscreen.try_take(),
-            Some(Err(WindowError::InvalidParameter(_)))
-        ));
-        let mut displays = service.displays();
-        let Request::Displays(reply) = rx.try_recv().unwrap() else {
-            panic!("unexpected request")
-        };
-        reply.finish(Ok(Vec::new()));
-        assert_eq!(displays.try_take(), Some(Ok(Vec::new())));
-        drop(rx);
-        assert_eq!(
-            service.displays().try_take(),
-            Some(Err(WindowError::HostStopped))
-        );
-    }
-    #[test]
-    fn stopping_host_resolves_pending_and_future_requests() {
-        let (service, rx) = WindowService::channel(Arc::new(|| {}));
-        let mut pending = service.handle(WindowId(1)).close();
-        drop(rx);
-        assert_eq!(pending.try_take(), Some(Err(WindowError::HostStopped)));
-        let mut later = service.handle(WindowId(1)).close();
-        assert_eq!(later.try_take(), Some(Err(WindowError::HostStopped)));
-    }
-    #[test]
-    fn reopening_backend_identity_does_not_revive_old_handles() {
-        let (service, _rx) = WindowService::channel(Arc::new(|| {}));
-        let id = WindowId(3);
-        service.register(id);
-        let old = service.handle(id);
-        service.unregister(id);
-        service.register(id);
-        let new = service.handle(id);
-        assert!(!service.is_current(id, old.generation));
-        assert!(service.is_current(id, new.generation));
-    }
-    #[test]
-    fn future_is_woken_on_host_shutdown() {
-        use std::sync::atomic::{AtomicBool, Ordering};
-        struct Wake(AtomicBool);
-        impl std::task::Wake for Wake {
-            fn wake(self: Arc<Self>) {
-                self.0.store(true, Ordering::SeqCst);
-            }
-        }
-        let wake = Arc::new(Wake(AtomicBool::new(false)));
-        let waker = Waker::from(wake.clone());
-        let mut context = Context::from_waker(&waker);
-        let (service, rx) = WindowService::channel(Arc::new(|| {}));
-        let mut request = service.handle(WindowId(3)).close();
-        assert!(Pin::new(&mut request).poll(&mut context).is_pending());
-        drop(rx);
-        assert!(wake.0.load(Ordering::SeqCst));
-        assert_eq!(
-            Pin::new(&mut request).poll(&mut context),
-            Poll::Ready(Err(WindowError::HostStopped))
-        );
-    }
-    #[test]
-    fn host_thread_cannot_deadlock_waiting_for_itself() {
-        let (service, _rx) = WindowService::channel(Arc::new(|| {}));
-        assert_eq!(
-            service.handle(WindowId(1)).close().wait(),
-            Err(WindowError::HostThreadWait)
-        );
-    }
-
-    #[test]
-    fn pointer_queries_are_generation_bound_and_fail_when_the_host_stops() {
-        let (service, rx) = WindowService::channel(Arc::new(|| {}));
-        let id = WindowId(18);
-        service.register(id);
-        let handle = service.handle(id);
-        let mut answered = handle.pointer_position();
-        let Request::PointerPosition(queried, generation, reply) = rx.try_recv().unwrap() else {
-            panic!("pointer query expected");
-        };
-        assert_eq!(queried, id);
-        assert!(service.is_current(id, generation));
-        reply.finish(Ok(Some((12.0, 34.0))));
-        assert_eq!(answered.try_take(), Some(Ok(Some((12.0, 34.0)))));
-
-        let mut dropped = handle.pointer_position();
-        drop(rx);
-        assert_eq!(dropped.try_take(), Some(Err(WindowError::HostStopped)));
     }
 
     #[test]
@@ -1154,52 +386,7 @@ mod tests {
             (wgpu::PresentMode::Immediate, SurfacePresentMode::Immediate),
             (wgpu::PresentMode::Mailbox, SurfacePresentMode::Mailbox),
         ] {
-            assert_eq!(SurfacePresentMode::from_wgpu(raw), expected);
+            assert_eq!(surface_present_mode_from_wgpu(raw), expected);
         }
-    }
-
-    #[test]
-    fn screen_to_content_point_and_min_content_size_queue_and_validate() {
-        let (service, rx) = WindowService::channel(Arc::new(|| {}));
-        let id = WindowId(21);
-        assert_eq!(
-            service
-                .screen_to_content_point(id, [100.0, 200.0])
-                .try_take(),
-            Some(Err(WindowError::WindowClosed))
-        );
-        assert!(matches!(
-            service
-                .create_window(WindowDescriptor::new("Bad").min_content_size(0.0, 200.0))
-                .try_take(),
-            Some(Err(WindowError::InvalidParameter(_)))
-        ));
-        service.register(id);
-        let mut query = service.screen_to_content_point(id, [320.0, 240.0]);
-        let Request::ScreenToContentPoint(queried, generation, pos, reply) = rx.try_recv().unwrap()
-        else {
-            panic!("screen-to-content query expected");
-        };
-        assert_eq!(queried, id);
-        assert!(service.is_current(id, generation));
-        assert_eq!(pos, [320.0, 240.0]);
-        reply.finish(Ok(Some([80.0, 40.0])));
-        assert_eq!(query.try_take(), Some(Ok(Some([80.0, 40.0]))));
-
-        let handle = service.handle(id);
-        let mut req = handle.set_min_content_size(Some((420.0, 320.0)));
-        let Request::Control(target, _, control, reply) = rx.try_recv().unwrap() else {
-            panic!("control expected");
-        };
-        assert_eq!(target, id);
-        assert!(matches!(
-            *control,
-            Control::Command(WindowCommand::SetMinContentSize {
-                id: WindowId(21),
-                minimum: Some((420.0, 320.0)),
-            })
-        ));
-        reply.finish(Ok(()));
-        assert_eq!(req.try_take(), Some(Ok(())));
     }
 }

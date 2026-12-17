@@ -177,13 +177,6 @@ impl AppContext {
             .insert(key);
     }
 
-    pub(super) fn has_event_listeners<E: 'static>(&self, source: StableNodeId) -> bool {
-        self.lifecycle
-            .event_handlers
-            .get(&(source, TypeId::of::<E>()))
-            .is_some_and(|handlers| !handlers.is_empty())
-    }
-
     pub fn on<V, E>(
         &mut self,
         entity: Entity<V>,
@@ -643,7 +636,11 @@ impl AppContext {
         let mut touched: Vec<super::TouchedObserver> = Vec::new();
         let mut delivered = 0;
         while let Some((emitter, event_type, event)) = events.pop_front() {
-            if event_type == TypeId::of::<crate::ColorPickRequested>() {
+            if self
+                .capabilities
+                .get::<hooks::ColorPickerOps>()
+                .is_some_and(|ops| event_type == ops.event_type)
+            {
                 self.request_color_pick(emitter);
             }
             delivered += 1;

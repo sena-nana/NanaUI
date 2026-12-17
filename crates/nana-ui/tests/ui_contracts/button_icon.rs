@@ -1,5 +1,6 @@
+use nana_ui::icons::Icons;
 use nana_ui::{HeadlessInput, NanaTextShaper, runtime::*};
-use nana_ui_core::{Icon, LengthSpec};
+use nana_ui_core::LengthSpec;
 use nana_ui_platform::{InputModifiers, InputPayload, KeyInput, KeyState};
 use std::sync::{
     Arc,
@@ -31,7 +32,7 @@ fn button_leading_icon_measures_real_text_and_centers_the_group() {
         .create_detached_component(
             doc,
             Button::new("保存记忆")
-                .icon(Icon::File)
+                .icon(Icons::File)
                 .icon_size(15.0)
                 .icon_gap(6.0),
         )
@@ -68,7 +69,7 @@ fn button_leading_icon_measures_real_text_and_centers_the_group() {
             .content_part_box(icon.stable_id(), LayoutPartKind::TextContent)
             .expect("label part");
         let style = cx.world().computed_style(icon.stable_id()).unwrap();
-        assert_eq!(visual.icon, Some(Icon::File));
+        assert_eq!(visual.icon, Some(Icons::File));
         assert_eq!(style.font_size, 18.0);
         assert_eq!(style.font_weight, Some(700));
         assert_eq!(rect.width, 15.0);
@@ -101,7 +102,7 @@ fn button_trailing_icon_follows_the_label_inside_one_centred_group() {
         .create_detached_component(
             doc,
             Button::new("舞台 1")
-                .icon(Icon::File)
+                .icon(Icons::File)
                 .icon_size(15.0)
                 .icon_gap(6.0),
         )
@@ -110,8 +111,8 @@ fn button_trailing_icon_follows_the_label_inside_one_centred_group() {
         .create_detached_component(
             doc,
             Button::new("舞台 1")
-                .icon(Icon::File)
-                .trailing_icon(Icon::ChevronDown)
+                .icon(Icons::File)
+                .trailing_icon(Icons::ChevronDown)
                 .icon_size(15.0)
                 .icon_gap(6.0),
         )
@@ -135,7 +136,7 @@ fn button_trailing_icon_follows_the_label_inside_one_centred_group() {
             .world()
             .widget_visual_as::<ButtonVisual>(both.stable_id())
             .expect("both visual");
-        assert_eq!(visual.trailing_icon, Some(Icon::ChevronDown));
+        assert_eq!(visual.trailing_icon, Some(Icons::ChevronDown));
         let lead = cx
             .world()
             .content_part_box(both.stable_id(), LayoutPartKind::LeadingContent)
@@ -167,7 +168,7 @@ fn button_loading_replaces_icon_and_preserves_normal_activation_gates() {
         .create_component(
             doc,
             Button::new("创建")
-                .icon(Icon::Add)
+                .icon(Icons::Add)
                 .icon_size(14.0)
                 .icon_gap(6.0),
         )

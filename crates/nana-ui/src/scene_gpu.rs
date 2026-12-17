@@ -225,6 +225,7 @@ pub struct SceneGpuPassContext<'a> {
 
 /// One node of a contiguous, document-ordered run handed to
 /// [`SceneGpuRenderer::draw_batch_in_pass`].
+#[derive(Clone, Copy)]
 pub struct SceneGpuBatchNode<'a> {
     pub node: &'a SceneGpuNode,
     /// Destination rect in physical pixels, inside the current dest or group

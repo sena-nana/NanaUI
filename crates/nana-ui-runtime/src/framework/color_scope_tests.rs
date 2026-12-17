@@ -772,102 +772,6 @@ fn document_themes_isolate_roots_and_survive_root_theme_changes() {
     );
 }
 
-#[cfg(feature = "charts")]
-#[test]
-fn scoped_chart_and_chart_tooltip_reflect_theme_scope_tokens() {
-    use nana_ui_charts::hit::{TooltipContent, TooltipRow};
-    use nana_ui_charts::{Axis, ChartOption, LineSeries};
-    use nana_ui_core::{ThemePatch, TypographyPatch};
-
-    let mut context = AppContext::new();
-    let document = DocumentId::new(1).unwrap();
-
-    let mut chart_style = crate::NodeStyle::default();
-    let layout_mut = Arc::make_mut(&mut chart_style.layout);
-    layout_mut.width = Some(LengthSpec::Px(260.0));
-    layout_mut.height = Some(LengthSpec::Px(160.0));
-
-    let option = ChartOption::new()
-        .x_axis(Axis::category(["Mon", "Tue"]))
-        .y_axis(Axis::value())
-        .series(LineSeries::new("v", [1.0, 3.0]));
-
-    let scope = context
-        .create_component(
-            document,
-            patched_stack(
-                ThemePatch::default()
-                    .with_color(SemanticColorRole::Text, ORANGE)
-                    .with_color(SemanticColorRole::Muted, ORANGE)
-                    .with_typography_patch(TypographyPatch {
-                        regular: Some(500),
-                        medium: Some(650),
-                        ..Default::default()
-                    }),
-            ),
-        )
-        .unwrap();
-
-    let scoped_chart = context
-        .create_component(
-            document,
-            crate::Chart::new(option.clone()).style(chart_style.clone()),
-        )
-        .unwrap();
-    let root_chart = context
-        .create_component(document, crate::Chart::new(option).style(chart_style))
-        .unwrap();
-
-    let tip_content = Arc::new(TooltipContent {
-        title: "Sample".into(),
-        rows: vec![TooltipRow {
-            color: Some([0.2, 0.6, 0.9, 1.0]),
-            name: "Series".into(),
-            value: "3.0".into(),
-        }],
-    });
-    let scoped_tip = context
-        .create_component(document, crate::ChartTooltip::new(tip_content.clone()))
-        .unwrap();
-    let root_tip = context
-        .create_component(document, crate::ChartTooltip::new(tip_content))
-        .unwrap();
-
-    context.append_child(scope, scoped_chart).unwrap();
-    context.append_child(scope, scoped_tip).unwrap();
-
-    layout(&mut context, document);
-
-    let first_text_color_and_weight = |id: StableNodeId| {
-        let extracted = context.world().extract_nodes(&[id]);
-        let paint = extracted[0].widget_paint.as_deref().unwrap();
-        paint
-            .ops
-            .iter()
-            .find_map(|tagged| match &tagged.op {
-                crate::WidgetPaintOp::Text(t) => Some((t.color, t.font_weight)),
-                _ => None,
-            })
-            .expect("expected text paint op")
-    };
-
-    let (scoped_chart_color, _) = first_text_color_and_weight(scoped_chart.stable_id());
-    let (root_chart_color, _) = first_text_color_and_weight(root_chart.stable_id());
-    assert_eq!(
-        scoped_chart_color,
-        Some(ORANGE.as_rgba_array().into()),
-        "scoped chart axis text reads ThemeScope's overridden Text role"
-    );
-    assert_ne!(scoped_chart_color, root_chart_color);
-
-    let (scoped_tip_color, scoped_tip_weight) = first_text_color_and_weight(scoped_tip.stable_id());
-    let (root_tip_color, root_tip_weight) = first_text_color_and_weight(root_tip.stable_id());
-    assert_eq!(scoped_tip_color, Some(ORANGE.as_rgba_array().into()));
-    assert_eq!(scoped_tip_weight, Some(650));
-    assert_ne!(scoped_tip_color, root_tip_color);
-    assert_ne!(scoped_tip_weight, root_tip_weight);
-}
-
 #[test]
 fn input_recipe_overrides_reach_text_input_and_text_area() {
     use nana_ui_core::{InputRecipe, ThemePatch};
@@ -1127,7 +1031,7 @@ fn tabs_recipe_overrides_reach_tabs_and_segmented_options() {
         .create_component(
             document,
             crate::Tabs::new("a").options([
-                crate::TabOption::new("a", "One").icon(nana_ui_core::Icon::File),
+                crate::TabOption::new("a", "One").icon(crate::Icons::File),
                 crate::TabOption::new("b", "Two"),
             ]),
         )
@@ -1136,7 +1040,7 @@ fn tabs_recipe_overrides_reach_tabs_and_segmented_options() {
         .create_component(
             document,
             crate::Tabs::new("a").options([
-                crate::TabOption::new("a", "One").icon(nana_ui_core::Icon::File),
+                crate::TabOption::new("a", "One").icon(crate::Icons::File),
                 crate::TabOption::new("b", "Two"),
             ]),
         )
@@ -1184,110 +1088,7 @@ fn tabs_recipe_overrides_reach_tabs_and_segmented_options() {
 }
 
 #[test]
-fn tree_view_recipe_overrides_reach_rows_toggles_and_drop_mark() {
-    use nana_ui_core::{ThemePatch, TreeViewRecipe};
-
-    let mut context = AppContext::new();
-    let document = DocumentId::new(1).unwrap();
-
-    let custom_tree = TreeViewRecipe {
-        selected_background: SemanticColorRole::AccentSoft,
-        foreground: SemanticColorRole::Warning,
-        icon: SemanticColorRole::Success,
-        toggle_on: SemanticColorRole::Danger,
-        selected_weight: 700,
-        drop_indicator: SemanticColorRole::Warning,
-        drop_line_width: 5.0,
-        drop_outline_width: 3.0,
-        ..TreeViewRecipe::DEFAULT
-    };
-
-    let make_tree = || {
-        let mut tree = crate::TreeView::new([
-            nana_ui_core::TreeNode::leaf(Arc::from("n1"), "Selected")
-                .icon(nana_ui_core::Icon::File)
-                .toggles([true]),
-            nana_ui_core::TreeNode::leaf(Arc::from("n2"), "Target"),
-        ])
-        .selection({
-            let mut selection = nana_ui_core::SelectionState::single();
-            selection.select_only(Arc::from("n1"));
-            selection
-        })
-        .columns([crate::TreeToggleColumn::new(
-            nana_ui_core::Icon::Eye,
-            "Mark",
-        )]);
-        tree.drop = Some(crate::TreeDropIntent {
-            target: Arc::from("n2"),
-            position: crate::TreeDropPosition::Inside,
-        });
-        tree
-    };
-
-    let scope = context
-        .create_component(
-            document,
-            patched_stack(ThemePatch::default().with_recipe(custom_tree)),
-        )
-        .unwrap();
-    let scoped_tree = context.create_component(document, make_tree()).unwrap();
-    let root_tree = context.create_component(document, make_tree()).unwrap();
-    context.append_child(scope, scoped_tree).unwrap();
-    layout(&mut context, document);
-
-    let scoped_layout = context
-        .world()
-        .tree_view_layout(scoped_tree.stable_id())
-        .unwrap();
-    let root_layout = context
-        .world()
-        .tree_view_layout(root_tree.stable_id())
-        .unwrap();
-
-    assert_eq!(
-        scoped_layout.rows[0].background,
-        Some(theme(&context, SemanticColorRole::AccentSoft))
-    );
-    assert_eq!(
-        scoped_layout.rows[0].label.color,
-        Some(theme(&context, SemanticColorRole::Warning).into())
-    );
-    assert_eq!(scoped_layout.rows[0].label.font_weight, Some(700));
-    assert_eq!(
-        scoped_layout.rows[0].icon.unwrap().2,
-        theme(&context, SemanticColorRole::Success)
-    );
-    assert_eq!(
-        scoped_layout.rows[0].toggles[0].2,
-        theme(&context, SemanticColorRole::Danger)
-    );
-    assert_ne!(
-        scoped_layout.rows[0].background,
-        root_layout.rows[0].background
-    );
-
-    let extracted = context.world().extract_nodes(&[scoped_tree.stable_id()]);
-    let drop_quad = extracted[0]
-        .widget_paint
-        .as_deref()
-        .unwrap()
-        .ops
-        .iter()
-        .find_map(|tagged| match &tagged.op {
-            crate::WidgetPaintOp::Quad(q) if q.border.is_some() => Some(q),
-            _ => None,
-        })
-        .expect("drop outline quad");
-    assert_eq!(
-        drop_quad.border,
-        (Some((theme(&context, SemanticColorRole::Warning), 3.0)))
-            .map(|(color, width)| (color.into(), width))
-    );
-}
-
-#[test]
-fn menu_recipe_overrides_reach_menus_and_menu_bar() {
+fn menu_recipe_overrides_reach_menus() {
     use nana_ui_core::{ElevationRole, MenuRecipe, SpacingStep, TextWeight, ThemePatch};
 
     let mut context = AppContext::new();
@@ -1337,16 +1138,6 @@ fn menu_recipe_overrides_reach_menus_and_menu_bar() {
         .unwrap();
     context.append_child(scope, ctx_menu).unwrap();
 
-    let bar = crate::AppMenuBar::new(nana_ui_core::MenuBar::new([nana_ui_core::Menu::new(
-        "File",
-        [nana_ui_core::MenuEntry::item(1, "New").checked(true)],
-    )]));
-    let menu_bar = context.create_component(document, bar).unwrap();
-    context.append_child(scope, menu_bar).unwrap();
-
-    layout(&mut context, document);
-    assert!(context.toggle_menu_bar_keyboard(menu_bar).unwrap());
-    assert!(context.menu_bar_key(menu_bar, "ArrowDown").unwrap());
     layout(&mut context, document);
 
     let spacing = context.world().theme().spacing();
@@ -1391,32 +1182,6 @@ fn menu_recipe_overrides_reach_menus_and_menu_bar() {
         )
     );
     assert!((ctx_geom.options[0].bounds.x - ctx_geom.surface.x - spacing.lg).abs() < 0.01);
-
-    let parts = context
-        .assembled_slot::<crate::app_menu_bar::MenuBarParts>(menu_bar.stable_id())
-        .cloned()
-        .unwrap();
-    let title_style = context.world().layout_style(parts.titles[0].0).unwrap();
-    assert_eq!(
-        title_style.padding_left,
-        Some(LengthSpec::Px(spacing.resolve(SpacingStep::Xl)))
-    );
-    let panel_style = context.world().layout_style(parts.panels[0].panel).unwrap();
-    let bar_shadow = context
-        .world()
-        .theme()
-        .effects()
-        .shadow(ElevationRole::Surface);
-    assert_eq!(panel_style.paint.box_shadows.len(), 1);
-    assert_eq!(
-        panel_style.paint.box_shadows[0].blur_radius,
-        bar_shadow.blur_radius
-    );
-    let mark_id = parts.panels[0].rows[0].texts.unwrap()[0];
-    assert_eq!(
-        context.world().layout_style(mark_id).unwrap().width,
-        Some(LengthSpec::Px(24.0))
-    );
 }
 
 #[test]
@@ -1879,13 +1644,13 @@ fn live_opacity_tokens_disabled_updates_icon_button_and_property_grid() {
     let root_btn = context
         .create_component(
             doc,
-            crate::IconButton::new(nana_ui_core::Icon::Add, "Root").disabled(true),
+            crate::IconButton::new(crate::Icons::Add, "Root").disabled(true),
         )
         .unwrap();
     let scoped_btn = context
         .create_component(
             doc,
-            crate::IconButton::new(nana_ui_core::Icon::Add, "Scoped").disabled(true),
+            crate::IconButton::new(crate::Icons::Add, "Scoped").disabled(true),
         )
         .unwrap();
 
@@ -1893,75 +1658,7 @@ fn live_opacity_tokens_disabled_updates_icon_button_and_property_grid() {
     context.append_child(root, scope).unwrap();
     context.append_child(scope, scoped_btn).unwrap();
 
-    #[cfg(feature = "property-grid")]
-    let (root_grid, scoped_grid) = {
-        let sections = || {
-            vec![crate::PropertySection::new(
-                "s",
-                "Section",
-                [
-                    crate::PropertyRow::new("x", "X"),
-                    crate::PropertyRow::new("y", "Y").disabled(Some("locked")),
-                ],
-            )]
-        };
-        context
-            .mount_view(root.stable_id(), move || {
-                crate::view::widget(crate::PropertyGrid::new(sections())).children((
-                    crate::view::widget(crate::ScrubField::new(1.0)).key("x"),
-                    crate::view::widget(crate::ScrubField::new(2.0)).key("y"),
-                ))
-            })
-            .unwrap();
-        let root_grid = Entity::<crate::PropertyGrid>::from_stable_id(
-            context
-                .world()
-                .node(root.stable_id())
-                .unwrap()
-                .children
-                .last()
-                .copied()
-                .unwrap(),
-        );
-
-        context
-            .mount_view(scope.stable_id(), move || {
-                crate::view::widget(crate::PropertyGrid::new(sections())).children((
-                    crate::view::widget(crate::ScrubField::new(1.0)).key("x"),
-                    crate::view::widget(crate::ScrubField::new(2.0)).key("y"),
-                ))
-            })
-            .unwrap();
-        let scoped_grid = Entity::<crate::PropertyGrid>::from_stable_id(
-            context
-                .world()
-                .node(scope.stable_id())
-                .unwrap()
-                .children
-                .last()
-                .copied()
-                .unwrap(),
-        );
-        (root_grid, scoped_grid)
-    };
-
     layout(&mut context, doc);
-
-    #[cfg(feature = "property-grid")]
-    let (root_disabled_slot, scoped_disabled_slot) = (
-        context
-            .assembled_slot::<crate::property_grid::GridParts>(root_grid.stable_id())
-            .unwrap()
-            .sections[0]
-            .rows[1]
-            .slot,
-        context
-            .assembled_slot::<crate::property_grid::GridParts>(scoped_grid.stable_id())
-            .unwrap()
-            .sections[0]
-            .rows[1]
-            .slot,
-    );
 
     assert_eq!(
         context
@@ -1971,28 +1668,10 @@ fn live_opacity_tokens_disabled_updates_icon_button_and_property_grid() {
             .opacity,
         Some(0.5)
     );
-    #[cfg(feature = "property-grid")]
-    assert_eq!(
-        context
-            .world()
-            .layout_style(root_disabled_slot)
-            .unwrap()
-            .opacity,
-        Some(0.5)
-    );
     assert_eq!(
         context
             .world()
             .layout_style(scoped_btn.stable_id())
-            .unwrap()
-            .opacity,
-        Some(0.25)
-    );
-    #[cfg(feature = "property-grid")]
-    assert_eq!(
-        context
-            .world()
-            .layout_style(scoped_disabled_slot)
             .unwrap()
             .opacity,
         Some(0.25)
@@ -2020,15 +1699,6 @@ fn live_opacity_tokens_disabled_updates_icon_button_and_property_grid() {
             .opacity,
         Some(0.35)
     );
-    #[cfg(feature = "property-grid")]
-    assert_eq!(
-        context
-            .world()
-            .layout_style(root_disabled_slot)
-            .unwrap()
-            .opacity,
-        Some(0.35)
-    );
     assert_eq!(
         context
             .world()
@@ -2037,17 +1707,8 @@ fn live_opacity_tokens_disabled_updates_icon_button_and_property_grid() {
             .opacity,
         Some(0.25)
     );
-    #[cfg(feature = "property-grid")]
-    assert_eq!(
-        context
-            .world()
-            .layout_style(scoped_disabled_slot)
-            .unwrap()
-            .opacity,
-        Some(0.25)
-    );
 
-    // Live `ThemeScope` patch update also reprojects disabled `IconButton` & `PropertyGrid`.
+    // Live `ThemeScope` patch update also reprojects disabled `IconButton`.
     let mut update_scope = MutationQueue::new();
     update_scope.set_style(
         scope.stable_id(),
@@ -2072,19 +1733,10 @@ fn live_opacity_tokens_disabled_updates_icon_button_and_property_grid() {
             .opacity,
         Some(0.15)
     );
-    #[cfg(feature = "property-grid")]
-    assert_eq!(
-        context
-            .world()
-            .layout_style(scoped_disabled_slot)
-            .unwrap()
-            .opacity,
-        Some(0.15)
-    );
 }
 
 #[test]
-fn live_motion_tokens_drive_sidebar_and_menu_surface_animations() {
+fn live_motion_tokens_drive_menu_surface_animations() {
     use nana_ui_core::{Easing, MotionPatch, ThemeAppearance, ThemePatch, builtin_theme_arc};
 
     let mut context = AppContext::new();
@@ -2107,39 +1759,9 @@ fn live_motion_tokens_drive_sidebar_and_menu_surface_animations() {
     );
     context.set_theme_tokens(custom_motion).unwrap();
 
-    let section = context
-        .create_component(
-            doc,
-            crate::SidebarSection::new("Files")
-                .collapsible(true)
-                .expanded(true),
-        )
-        .unwrap();
-    layout(&mut context, doc);
-
-    // 1. Sidebar toggle uses overridden `sidebar_collapse_ms` (400ms > 260ms default) and `Linear`.
-    assert!(context.activate_sidebar_section(section).unwrap());
-    let sidebar_anim = crate::component_animation_id(
-        crate::component_animation_kinds::SIDEBAR,
-        section.stable_id(),
-    )
-    .expect("sidebar animation id");
-    assert!(context.world().animation_is_active(sidebar_anim));
-
-    let _ = context.advance_animations(std::time::Duration::from_millis(270));
-    assert!(
-        context.world().animation_is_active(sidebar_anim),
-        "400ms sidebar animation must still run after default 260ms elapsed"
-    );
-    let linear_progress = context.read(section, |s| s.animation_progress).unwrap();
-    assert!(
-        (linear_progress - (1.0 - 270.0 / 400.0)).abs() < 0.02,
-        "expected linear collapse progress near 0.325, got {linear_progress}"
-    );
     let _ = context.advance_animations(std::time::Duration::from_millis(410));
-    assert!(!context.world().animation_is_active(sidebar_anim));
 
-    // 2. Menu open created at `t = 410ms` uses overridden `menu_opacity_ms` (320ms) and `menu_pop_ms` (360ms).
+    // Menu open created at `t = 410ms` uses overridden `menu_opacity_ms` (320ms) and `menu_pop_ms` (360ms).
     let host = context
         .create_component(doc, crate::OverlayHost::new())
         .unwrap();

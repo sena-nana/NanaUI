@@ -4,8 +4,8 @@ use std::sync::Arc;
 use super::super::ComponentView;
 use super::super::component_view::{
     TextFieldProjection, apply_input_recipe, compact_icon_style, control_layout,
-    format_range_value, project_common, project_text_field, range_field_style, shared_label,
-    text_area_footer_extent, text_field_style, tool_box, with_unit,
+    format_range_value, project_common, project_text_field, shared_label, text_area_footer_extent,
+    text_field_style, tool_box, with_unit,
 };
 use super::super::events::*;
 use crate::layout_edits::{LayoutEdit, LengthBits, StackPreset, edit_layout};
@@ -90,7 +90,8 @@ pub struct ListItem {
     pub tools_presence: RowToolsPresence,
     /// Extra hidden tools child owned by a wrapper (e.g. `SidebarRow`) so a
     /// yielded tools node is not mistaken for a custom body child.
-    pub(crate) ignored_trailing_tool: Option<StableNodeId>,
+    #[doc(hidden)]
+    pub ignored_trailing_tool: Option<StableNodeId>,
     /// Shown after the pointer rests on the row (not on its slots), like an
     /// [`IconButton`]'s. A [`Self::read_only`] row with one still takes the
     /// pointer for it, without a hover look, focus or activation; a disabled
@@ -1133,7 +1134,7 @@ fn assemble_list_item(
 }
 
 /// The key a row hears the pointer and keyboard focus under for its tools.
-pub(crate) const ROW_TOOLS_LISTENER: &str = "nana::row-tools";
+pub const ROW_TOOLS_LISTENER: &str = "nana::row-tools";
 
 /// [`ListItem`]'s upkeep: a row whose trailing slot holds tools hears the
 /// pointer and keyboard focus inside it, and shows the tools while either
@@ -1182,7 +1183,6 @@ impl ComponentView for ListItem {
         tooltip: Some(|item| item.shown_tooltip().cloned()),
         lifecycle: Some(reveal_list_item_tools),
         activation: Some(crate::AppContext::activate_list_item),
-        pointer: Some(&crate::list_selection::LIST_ITEM_POINTER),
         slot_assembler: Some(assemble_list_item),
         assembler: Some(assemble_list_item),
         slot_projector: Some(Self::project_with_slots),

@@ -5,9 +5,51 @@ use nana_ui_core::{
 };
 
 use crate::{
-    AccessibilityRole, AccessibilityState, ComponentView, InteractionState, MutationQueue,
-    NodeKind, NodeStyle, StableNodeId, UiWorld, view_components::project_common,
+    AccessibilityRole, AccessibilityState, ComponentView, InteractionState, LayoutBox,
+    MutationQueue, NodeKind, NodeStyle, StableNodeId, UiWorld, view_components::project_common,
 };
+
+/// Logical pixels reserved by the application for window chrome and tools.
+/// Shared by every surface the application pins into that reserved space.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct PanelInsets {
+    pub top: f32,
+    pub right: f32,
+    pub bottom: f32,
+    pub left: f32,
+}
+
+impl PanelInsets {
+    /// Clamp reserved chrome into `viewport` in start/end order, including when
+    /// chrome consumes the entire viewport. Non-finite values read as zero.
+    #[doc(hidden)]
+    pub fn clamp_into(self, viewport: LayoutBox) -> Self {
+        let vw = positive(viewport.width);
+        let vh = positive(viewport.height);
+        let left = positive(self.left).min(vw);
+        let top = positive(self.top).min(vh);
+        Self {
+            top,
+            right: positive(self.right).min(vw - left),
+            bottom: positive(self.bottom).min(vh - top),
+            left,
+        }
+    }
+}
+
+#[doc(hidden)]
+pub fn positive(value: f32) -> f32 {
+    if value.is_finite() {
+        value.max(0.0)
+    } else {
+        0.0
+    }
+}
+
+#[doc(hidden)]
+pub fn origin(value: f32) -> f32 {
+    if value.is_finite() { value } else { 0.0 }
+}
 
 /// Open visual contract attached to a modal frame (`Dialog`, `ConfirmDialog`, `Drawer`).
 #[derive(Debug, Clone, PartialEq)]
@@ -1693,7 +1735,7 @@ pub(crate) fn project_modal(
     );
 }
 
-pub(crate) fn modal_root_style() -> NodeStyle {
+pub fn modal_root_style() -> NodeStyle {
     NodeStyle {
         layout: Arc::new(LayoutStyle {
             position: PositionSpec::Fixed,
@@ -1711,7 +1753,7 @@ pub(crate) fn modal_root_style() -> NodeStyle {
 }
 
 pub(crate) const DRAWER_WIDTH: f32 = 360.0;
-pub(crate) const MODAL_PAD_X: f32 = nana_ui_core::space::XXXL;
+pub const MODAL_PAD_X: f32 = nana_ui_core::space::XXXL;
 #[cfg(test)]
 pub(crate) const MODAL_ACTION_HEIGHT: f32 = ControlSize::Medium.height_in(nana_ui_core::UI_METRICS);
 
@@ -2028,7 +2070,7 @@ pub(crate) fn drawer_width(viewport_width: f32) -> f32 {
 /// card stays inside it.
 ///
 /// [`DialogRecipe`]: nana_ui_core::DialogRecipe
-pub(crate) fn modal_surface_bounds(
+pub fn modal_surface_bounds(
     bounds: crate::LayoutBox,
     kind: ModalSurfaceKind,
     intrinsic_height: Option<f32>,
@@ -2830,7 +2872,7 @@ mod tests {
         let close = cx
             .create_detached_component(
                 document,
-                crate::IconButton::new(nana_ui_core::Icon::Close, "Close"),
+                crate::IconButton::new(crate::Icons::Close, "Close"),
             )
             .unwrap();
         cx.set_modal_slots(
@@ -2931,7 +2973,7 @@ mod tests {
         let close = cx
             .create_detached_component(
                 document,
-                crate::IconButton::new(nana_ui_core::Icon::Close, "Close"),
+                crate::IconButton::new(crate::Icons::Close, "Close"),
             )
             .unwrap()
             .stable_id();
@@ -4045,7 +4087,7 @@ mod tests {
             let close = has_close.then(|| {
                 cx.create_detached_component(
                     document,
-                    crate::IconButton::new(nana_ui_core::Icon::Close, "Close"),
+                    crate::IconButton::new(crate::Icons::Close, "Close"),
                 )
                 .unwrap()
             });

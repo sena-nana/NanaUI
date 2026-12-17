@@ -1,9 +1,7 @@
 //! Retained navigation chrome resolves its layout and painted glyphs from one live theme.
+use nana_ui::icons::Icons;
 use nana_ui::{HeadlessInput, NanaTextShaper, runtime::*};
-use nana_ui_core::{
-    ControlSize, Icon, LineHeightSpec, SettingsModel, SettingsState, SettingsTab, SettingsTabId,
-    ThemeDefinition,
-};
+use nana_ui_core::{ControlSize, LineHeightSpec, ThemeDefinition};
 use nana_ui_platform::{InputModifiers, InputPayload, KeyInput, KeyState};
 use nana_ui_scene::{ScenePrimitiveKind, UiScene};
 use std::sync::{
@@ -74,12 +72,12 @@ fn mounted_shell_and_menu_glyphs_keep_geometry_focus_and_actions_through_theme_c
             .create_component(doc, Stack::column(8.0).align(AlignSpec::Start))
             .unwrap();
         let leading = cx
-            .create_detached_component(doc, SidebarRowIcon::new(Icon::File))
+            .create_detached_component(doc, SidebarRowIcon::new(Icons::File))
             .unwrap();
         let footer = cx
             .create_detached_component(
                 doc,
-                SidebarFooterButton::new("设置", Icon::Settings).size(size),
+                SidebarFooterButton::new("设置", Icons::Settings).size(size),
             )
             .unwrap();
         let section = cx
@@ -88,14 +86,14 @@ fn mounted_shell_and_menu_glyphs_keep_geometry_focus_and_actions_through_theme_c
         let menu = cx
             .create_detached_component(
                 doc,
-                ActionMenuItem::new("打开").leading(Icon::File).size(size),
+                ActionMenuItem::new("打开").leading(Icons::File).size(size),
             )
             .unwrap();
         cx.append_child(root, leading).unwrap();
         cx.append_child(root, footer).unwrap();
         cx.append_child(root, section).unwrap();
         cx.append_child(root, menu).unwrap();
-        cx.assemble_sidebar_section(section).unwrap();
+        SidebarSection::assemble(&mut cx, section).unwrap();
         let disclosure = cx.read(section, |s| s.disclosure).unwrap().unwrap();
         let children = cx.world().node(root.stable_id()).unwrap().children;
         let calls = Arc::new(AtomicUsize::new(0));
@@ -159,7 +157,7 @@ fn mounted_settings_slots_follow_meta_line_and_hairline_without_replacing_naviga
         .unwrap();
     let model = SettingsModel::new(
         "appearance",
-        [SettingsTab::new("appearance", "外观").icon(Icon::Settings)],
+        [SettingsTab::new("appearance", "外观").icon(Icons::Settings)],
     )
     .unwrap();
     let sidebar = cx
@@ -176,7 +174,7 @@ fn mounted_settings_slots_follow_meta_line_and_hairline_without_replacing_naviga
         .unwrap();
     cx.append_child(root, host).unwrap();
     cx.append_child(host, sidebar).unwrap();
-    cx.assemble_settings_sidebar(sidebar).unwrap();
+    SettingsSidebar::assemble(&mut cx, sidebar).unwrap();
     let assembly = cx.read(sidebar, |s| s.assembly.clone()).unwrap().unwrap();
     let tab = SettingsTabId::from("appearance");
     let nav_row = assembly.tab_rows[&tab];
@@ -188,7 +186,7 @@ fn mounted_settings_slots_follow_meta_line_and_hairline_without_replacing_naviga
         )
         .unwrap();
     cx.append_child(root, row).unwrap();
-    cx.assemble_settings_row(row).unwrap();
+    SettingsRow::assemble(&mut cx, row).unwrap();
     let hint = cx.read(row, |r| r.hint_slot).unwrap().unwrap();
     let summary = cx
         .create_detached_component(doc, Text::new("高级选项"))
@@ -205,7 +203,7 @@ fn mounted_settings_slots_follow_meta_line_and_hairline_without_replacing_naviga
         )
         .unwrap();
     cx.append_child(root, card).unwrap();
-    cx.assemble_settings_collapsible_card(card).unwrap();
+    SettingsCollapsibleCard::assemble(&mut cx, card).unwrap();
     let card_children = cx.world().node(card.stable_id()).unwrap().children;
     let divider = card_children[1];
     let disclosure = *cx

@@ -4,7 +4,7 @@
 use super::*;
 
 /// Empty strip between trigger and overlay surface on the axis that separates them.
-pub(crate) fn overlay_connector_box(trigger: LayoutBox, surface: LayoutBox) -> Option<LayoutBox> {
+pub fn overlay_connector_box(trigger: LayoutBox, surface: LayoutBox) -> Option<LayoutBox> {
     const MIN: f32 = 0.5;
     let x = trigger.x.min(surface.x);
     let y = trigger.y.min(surface.y);

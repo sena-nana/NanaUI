@@ -26,8 +26,9 @@ use nana_ui_core::{Icon, ToastTone};
 use nana_ui_platform::WindowId;
 use nana_ui_runtime::{
     AppContext, DocumentId, Entity, FrameworkError, LayoutBox, PanelInsets, PopoverAlignment,
-    StableNodeId, Stack, Toast, ToastAction, ToastDismissed, ToastProgress, ToastStack,
+    StableNodeId, Stack,
 };
+use nana_ui_widgets::{Toast, ToastAction, ToastDismissed, ToastProgress, ToastStack};
 
 /// Where a notice comes from: a window, or the application as a whole.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -642,9 +643,11 @@ impl<K: PartialEq + Clone, A: Clone> NoticeCenter<K, A> {
     {
         // What reached the screen was said: the same words where it lands next
         // stay quiet.
-        let shown = cx.shown_toasts(host.stack);
+        let shown = ToastStack::shown(cx, host.stack);
         for projection in &host.projected {
-            if shown.contains(&projection.toast)
+            if shown
+                .iter()
+                .any(|e| e.stable_id() == projection.toast.stable_id())
                 && let Some(entry) = self
                     .entries
                     .iter_mut()
@@ -672,7 +675,7 @@ impl<K: PartialEq + Clone, A: Clone> NoticeCenter<K, A> {
                         toast.style.layout_mut().hidden = true;
                     });
                 }
-                let _ = cx.remove_toast(host.stack, projection.toast);
+                let _ = ToastStack::remove(cx, host.stack, projection.toast);
                 changed = true;
             }
             keep
@@ -696,7 +699,7 @@ impl<K: PartialEq + Clone, A: Clone> NoticeCenter<K, A> {
                         toast.quiet = quiet;
                     });
                     if entry.notice.reads_otherwise(&projection.notice) {
-                        let _ = cx.pulse_toast(host.stack, projection.toast);
+                        let _ = ToastStack::pulse(cx, host.stack, projection.toast);
                     }
                     projection.notice = entry.notice.clone();
                     changed = true;
@@ -710,7 +713,8 @@ impl<K: PartialEq + Clone, A: Clone> NoticeCenter<K, A> {
                 .announced
                 .as_ref()
                 .is_some_and(|spoken| *spoken == entry.notice.announcement());
-            let Ok(toast) = cx.push_toast(host.stack, entry.notice.toast().quiet(quiet)) else {
+            let Ok(toast) = ToastStack::push(cx, host.stack, entry.notice.toast().quiet(quiet))
+            else {
                 continue;
             };
             let events = Arc::clone(&self.events);

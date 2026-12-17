@@ -1,5 +1,19 @@
 use super::*;
 
+static TEST_SEARCH_SHAPES: &[nana_ui_core::IconShape] = &[nana_ui_core::IconShape::Circle {
+    center: [10.0, 10.0],
+    radius: 6.0,
+}];
+static TEST_SEARCH_DATA: nana_ui_core::IconData = nana_ui_core::IconData {
+    name: "search",
+    shapes: TEST_SEARCH_SHAPES,
+    svg: "<svg/>",
+};
+
+fn test_search_icon() -> Icon {
+    Icon::from_data(&TEST_SEARCH_DATA)
+}
+
 /// What an unmasked node builds.
 fn build_ops(ops: &[PaintOp]) -> Vec<BuiltOp> {
     build_masked(ops, false)
@@ -91,7 +105,7 @@ fn custom_authoring_icon_keeps_explicit_paint_color() {
             width: 16.0,
             height: 16.0,
         },
-        icon: Icon::Search,
+        icon: test_search_icon(),
         paint: ResolvedPaint::Authoring(color),
     }]);
     let [

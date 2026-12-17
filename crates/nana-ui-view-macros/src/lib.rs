@@ -792,7 +792,7 @@ mod tests {
             "attributes in the order written, a bare one is true: {expanded}"
         );
         assert!(
-            expanded.contains(".children(") && expanded.ends_with(".__build()"),
+            expanded.contains(".children(") && expanded.ends_with(".__build()}"),
             "children are the `children` property: {expanded}"
         );
         for (source, token) in [

@@ -127,13 +127,19 @@ impl ComponentRegistry {
     /// using the exact same dynamic lookup tables as registered extensions.
     pub(crate) fn with_builtins() -> Self {
         let mut registry = Self::default();
-        for descriptor in BUILTIN_COMPONENTS
-            .iter()
-            .filter(|descriptor| descriptor.compiled)
-        {
-            let _ = registry.register_static_tags(descriptor.type_id, descriptor.tags);
-        }
+        registry.register_descriptors(BUILTIN_COMPONENTS);
         registry
+    }
+
+    /// Registers metadata descriptors for built-in or extracted component crates so
+    /// tag-based resolution (`resolve_component_tag`) includes them.
+    pub fn register_descriptors(
+        &mut self,
+        descriptors: &[crate::component_descriptors::ComponentDescriptor],
+    ) {
+        for descriptor in descriptors.iter().filter(|descriptor| descriptor.compiled) {
+            let _ = self.register_static_tags(descriptor.type_id, descriptor.tags);
+        }
     }
 
     /// Every registered component type (compiled built-ins plus extensions), in

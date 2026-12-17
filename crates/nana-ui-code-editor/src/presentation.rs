@@ -1,0 +1,716 @@
+//! Syntax highlighting presenter and incremental syntect cache.
+//!
+//! Core presentation intent ([`HighlightRequest`]), derived spans
+//! ([`TextPresentation`]), and [`TextPresenter`] registry live in
+//! `nana-ui-runtime`. This module provides the built-in syntect highlighter
+//! ([`SyntectHighlighter`] / [`HighlightPresentation`]) behind the
+//! `syntax-highlighting` feature.
+
+#[cfg(feature = "syntax-highlighting")]
+use nana_ui_core::SemanticColorRole;
+#[cfg(feature = "syntax-highlighting")]
+use nana_ui_core::sort::CompactSort as _;
+
+pub use nana_ui_runtime::{
+    HIGHLIGHT_PRESENTER, HighlightRequest, TextPresentation, TextPresenter, TextPresenterFn,
+    TextSpan,
+};
+
+#[cfg(feature = "syntax-highlighting")]
+pub(crate) fn sanitize_spans(text: &str, spans: Vec<TextSpan>) -> Vec<TextSpan> {
+    let mut cleaned = spans
+        .into_iter()
+        .filter(|span| {
+            span.start < span.end
+                && span.end <= text.len()
+                && text.is_char_boundary(span.start)
+                && text.is_char_boundary(span.end)
+        })
+        .collect::<Vec<_>>();
+    cleaned.compact_sort_by_key(|span| (span.start, span.end));
+    let mut merged: Vec<TextSpan> = Vec::new();
+    let mut cursor = 0usize;
+    for mut span in cleaned {
+        if span.start < cursor {
+            span.start = cursor;
+        }
+        if span.start >= span.end {
+            continue;
+        }
+        if let Some(last) = merged.last_mut()
+            && last.end == span.start
+            && last.color == span.color
+        {
+            last.end = span.end;
+            cursor = span.end;
+            continue;
+        }
+        cursor = span.end;
+        merged.push(span);
+    }
+    if merged.len() == 1
+        && merged[0].color == SemanticColorRole::Text
+        && merged[0].start == 0
+        && merged[0].end == text.len()
+    {
+        return Vec::new();
+    }
+    merged
+}
+
+/// First registered presenter: syntect scope names mapped onto theme roles.
+#[cfg(feature = "syntax-highlighting")]
+#[derive(Debug, Default)]
+pub struct SyntectHighlighter;
+
+#[cfg(feature = "syntax-highlighting")]
+impl TextPresenter for SyntectHighlighter {
+    fn name(&self) -> &'static str {
+        HIGHLIGHT_PRESENTER
+    }
+
+    fn present(&self, text: &str, request: &HighlightRequest) -> Vec<TextSpan> {
+        syntect_present(text, request.language.as_ref())
+    }
+}
+
+/// Installs [`SyntectHighlighter`] as the `"highlight"` presenter.
+#[cfg(feature = "syntax-highlighting")]
+pub struct HighlightPresentation;
+
+#[cfg(feature = "syntax-highlighting")]
+impl nana_ui_runtime::UiExtension for HighlightPresentation {
+    fn name(&self) -> &'static str {
+        "nana.highlight"
+    }
+
+    fn install(
+        &self,
+        registrar: &mut nana_ui_runtime::ExtensionRegistrar,
+    ) -> Result<(), nana_ui_runtime::FrameworkError> {
+        registrar.register_presenter(Box::new(CachedSyntectHighlighter::default()))
+    }
+}
+
+#[cfg(feature = "syntax-highlighting")]
+#[derive(Default)]
+struct CachedSyntectHighlighter {
+    cache: std::cell::RefCell<Vec<SyntaxDocument>>,
+}
+
+#[cfg(feature = "syntax-highlighting")]
+#[derive(Clone)]
+struct SyntaxLine {
+    text: String,
+    spans: Vec<TextSpan>,
+    parse: two_face::re_exports::syntect::parsing::ParseState,
+    stack: two_face::re_exports::syntect::parsing::ScopeStack,
+}
+
+#[cfg(feature = "syntax-highlighting")]
+struct SyntaxDocument {
+    language: String,
+    lines: Vec<SyntaxLine>,
+    bytes: usize,
+}
+
+#[cfg(feature = "syntax-highlighting")]
+impl TextPresenter for CachedSyntectHighlighter {
+    fn name(&self) -> &'static str {
+        HIGHLIGHT_PRESENTER
+    }
+
+    fn present(&self, text: &str, request: &HighlightRequest) -> Vec<TextSpan> {
+        self.present_incremental(text, &request.language).0
+    }
+}
+
+#[cfg(feature = "syntax-highlighting")]
+impl CachedSyntectHighlighter {
+    fn present_incremental(&self, text: &str, language: &str) -> (Vec<TextSpan>, usize) {
+        use two_face::re_exports::syntect::parsing::{ParseState, ScopeStack};
+        // Keep a small document working set. Large one-off previews still receive
+        // complete highlighting without retaining their parse snapshots.
+        const MAX_DOC_TEXT_BYTES: usize = 1024 * 1024;
+        const MAX_BYTES: usize = 4 * 1024 * 1024;
+        const MAX_LINES: usize = 16_384;
+        let syntax = syntax_for(language);
+        if syntax.name == "Plain Text" {
+            return (Vec::new(), 0);
+        }
+        let lines: Vec<_> = text.split_inclusive('\n').collect();
+        if text.len() > MAX_DOC_TEXT_BYTES || lines.len() > MAX_LINES / 2 {
+            return (syntect_present(text, language), lines.len());
+        }
+        let mut cache = self.cache.borrow_mut();
+        let candidate = cache
+            .iter()
+            .enumerate()
+            .filter(|(_, document)| document.language == language)
+            .max_by_key(|(_, document)| {
+                document
+                    .lines
+                    .iter()
+                    .zip(&lines)
+                    .take_while(|(old, new)| old.text == **new)
+                    .count()
+            })
+            .map(|(index, _)| index);
+        let old = candidate.map(|index| cache.remove(index));
+        let old_lines = old
+            .as_ref()
+            .map(|document| document.lines.as_slice())
+            .unwrap_or(&[]);
+        let prefix = old_lines
+            .iter()
+            .zip(&lines)
+            .take_while(|(old, new)| old.text == **new)
+            .count();
+        let suffix = old_lines[prefix..]
+            .iter()
+            .rev()
+            .zip(lines[prefix..].iter().rev())
+            .take_while(|(old, new)| old.text == **new)
+            .count();
+        let mut result = old_lines[..prefix].to_vec();
+        let (mut parse, mut stack) = result
+            .last()
+            .map(|line| (line.parse.clone(), line.stack.clone()))
+            .unwrap_or_else(|| (ParseState::new(syntax), ScopeStack::new()));
+        let mut parsed = 0;
+        let mut index = prefix;
+        while index < lines.len() {
+            if index >= lines.len() - suffix {
+                let old_index = old_lines.len() - (lines.len() - index);
+                let old_start = if old_index == 0 {
+                    (ParseState::new(syntax), ScopeStack::new())
+                } else {
+                    (
+                        old_lines[old_index - 1].parse.clone(),
+                        old_lines[old_index - 1].stack.clone(),
+                    )
+                };
+                if parse == old_start.0 && stack == old_start.1 {
+                    result.extend_from_slice(&old_lines[old_index..]);
+                    break;
+                }
+            }
+            let line = lines[index];
+            let operations = parse.parse_line(line, syntax_set()).unwrap_or_default();
+            let mut spans = Vec::new();
+            let mut last = 0;
+            for (offset, operation) in operations {
+                if offset > last {
+                    push_scope_span(&mut spans, 0, last, offset, &stack);
+                }
+                let _ = stack.apply(&operation);
+                last = offset;
+            }
+            if last < line.len() {
+                push_scope_span(&mut spans, 0, last, line.len(), &stack);
+            }
+            result.push(SyntaxLine {
+                text: line.to_owned(),
+                spans,
+                parse: parse.clone(),
+                stack: stack.clone(),
+            });
+            parsed += 1;
+            index += 1;
+        }
+        let mut offset = 0;
+        let mut spans = Vec::new();
+        for line in &result {
+            spans.extend(line.spans.iter().map(|span| TextSpan {
+                start: offset + span.start,
+                end: offset + span.end,
+                color: span.color,
+            }));
+            offset += line.text.len();
+        }
+        let retained_bytes = language.len()
+            + result.capacity() * std::mem::size_of::<SyntaxLine>()
+            + result
+                .iter()
+                .map(|line| {
+                    line.text.capacity() + line.spans.capacity() * std::mem::size_of::<TextSpan>()
+                })
+                .sum::<usize>();
+        cache.push(SyntaxDocument {
+            language: language.to_owned(),
+            lines: result,
+            bytes: retained_bytes,
+        });
+        while cache.len() > 4
+            || cache.iter().map(|document| document.bytes).sum::<usize>() > MAX_BYTES
+            || cache
+                .iter()
+                .map(|document| document.lines.len())
+                .sum::<usize>()
+                > MAX_LINES
+        {
+            cache.remove(0);
+        }
+        (sanitize_spans(text, spans), parsed)
+    }
+}
+
+#[cfg(feature = "syntax-highlighting")]
+fn syntax_set() -> &'static two_face::re_exports::syntect::parsing::SyntaxSet {
+    static SYNTAXES: std::sync::LazyLock<two_face::re_exports::syntect::parsing::SyntaxSet> =
+        std::sync::LazyLock::new(two_face::syntax::extra_newlines);
+    &SYNTAXES
+}
+
+#[cfg(feature = "syntax-highlighting")]
+fn syntax_for(language: &str) -> &'static two_face::re_exports::syntect::parsing::SyntaxReference {
+    let syntaxes = syntax_set();
+    syntaxes
+        .find_syntax_by_token(language)
+        .or_else(|| syntaxes.find_syntax_by_extension(language))
+        .or_else(|| syntaxes.find_syntax_by_name(language))
+        .unwrap_or_else(|| syntaxes.find_syntax_plain_text())
+}
+
+#[cfg(feature = "syntax-highlighting")]
+fn syntect_present(text: &str, language: &str) -> Vec<TextSpan> {
+    use two_face::re_exports::syntect::parsing::{ParseState, ScopeStack};
+    let syntax = syntax_for(language);
+    if syntax.name == "Plain Text" {
+        return Vec::new();
+    }
+
+    let mut parse = ParseState::new(syntax);
+    let mut stack = ScopeStack::new();
+    let mut spans = Vec::new();
+    let mut offset = 0usize;
+    for line in text.split_inclusive('\n') {
+        let ops = parse.parse_line(line, syntax_set()).unwrap_or_default();
+        let mut last = 0usize;
+        for (index, op) in ops {
+            if index > last {
+                push_scope_span(&mut spans, offset, last, index, &stack);
+            }
+            let _ = stack.apply(&op);
+            last = index;
+        }
+        if last < line.len() {
+            push_scope_span(&mut spans, offset, last, line.len(), &stack);
+        }
+        offset += line.len();
+    }
+    sanitize_spans(text, spans)
+}
+
+#[cfg(feature = "syntax-highlighting")]
+fn push_scope_span(
+    spans: &mut Vec<TextSpan>,
+    base: usize,
+    start: usize,
+    end: usize,
+    stack: &two_face::re_exports::syntect::parsing::ScopeStack,
+) {
+    if start >= end {
+        return;
+    }
+    let color = role_for_stack(stack);
+    if color == SemanticColorRole::Text {
+        return;
+    }
+    spans.push(TextSpan {
+        start: base + start,
+        end: base + end,
+        color,
+    });
+}
+
+#[cfg(feature = "syntax-highlighting")]
+fn role_for_stack(stack: &two_face::re_exports::syntect::parsing::ScopeStack) -> SemanticColorRole {
+    for scope in stack.as_slice().iter().rev() {
+        let name = scope.build_string();
+        if name.contains("invalid") {
+            return SemanticColorRole::Danger;
+        }
+        if name.contains("comment") {
+            return SemanticColorRole::Muted;
+        }
+        if name.contains("string") {
+            return SemanticColorRole::Success;
+        }
+        if name.contains("constant.numeric")
+            || name.contains("constant.character")
+            || name.contains("constant.language")
+        {
+            return SemanticColorRole::Warning;
+        }
+        if name.contains("storage") || name.contains("keyword.declaration") {
+            return SemanticColorRole::AccentStrong;
+        }
+        if name.contains("keyword") {
+            return SemanticColorRole::Accent;
+        }
+        if name.contains("entity.name.function") {
+            return SemanticColorRole::Accent;
+        }
+        if name.contains("entity.name.type")
+            || name.contains("support.type")
+            || name.contains("entity.name.class")
+        {
+            return SemanticColorRole::AccentOnSoft;
+        }
+        if name.contains("punctuation") {
+            return SemanticColorRole::Faint;
+        }
+    }
+    SemanticColorRole::Text
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use nana_ui_core::SemanticColorRole;
+    use nana_ui_runtime::{
+        ComputedStyle, DocumentId, ImeComposition, InteractionState, MutationQueue, NodeKind,
+        StableNodeId, TextContent, TextInputState, TextMetrics, TextShapeConstraints, TextShaper,
+        UiWorld,
+    };
+    use std::sync::Arc;
+
+    struct KeywordPresenter;
+
+    impl TextPresenter for KeywordPresenter {
+        fn name(&self) -> &'static str {
+            HIGHLIGHT_PRESENTER
+        }
+
+        fn present(&self, text: &str, _request: &HighlightRequest) -> Vec<TextSpan> {
+            text.match_indices("fn")
+                .map(|(start, token)| TextSpan {
+                    start,
+                    end: start + token.len(),
+                    color: SemanticColorRole::Accent,
+                })
+                .collect()
+        }
+    }
+
+    struct ZeroShaper;
+
+    impl TextShaper for ZeroShaper {
+        fn shape(
+            &mut self,
+            _id: StableNodeId,
+            _text: &TextContent,
+            style: &ComputedStyle,
+            _constraints: TextShapeConstraints,
+        ) -> TextMetrics {
+            TextMetrics {
+                width: style.font_size,
+                height: style.font_size,
+                ascent: None,
+            }
+        }
+    }
+
+    fn id(value: u64) -> StableNodeId {
+        StableNodeId::new(value).unwrap()
+    }
+
+    fn document() -> DocumentId {
+        DocumentId::new(1).unwrap()
+    }
+
+    fn span(start: usize, end: usize, color: SemanticColorRole) -> TextSpan {
+        TextSpan { start, end, color }
+    }
+
+    #[cfg(feature = "syntax-highlighting")]
+    #[test]
+    fn sanitize_drops_invalid_and_merges_adjacent_roles() {
+        let spans = sanitize_spans(
+            "fn main",
+            vec![
+                span(0, 2, SemanticColorRole::Accent),
+                span(2, 3, SemanticColorRole::Accent),
+                span(4, 99, SemanticColorRole::Danger),
+                span(3, 2, SemanticColorRole::Muted),
+            ],
+        );
+        assert_eq!(spans, vec![span(0, 3, SemanticColorRole::Accent)]);
+    }
+
+    #[test]
+    fn registered_presenter_colors_committed_text() {
+        let mut world = UiWorld::new();
+        world
+            .register_presenter(Box::new(KeywordPresenter))
+            .unwrap();
+        let mut queue = MutationQueue::new();
+        queue.create(id(1), document(), NodeKind::Text);
+        queue.set_text(
+            id(1),
+            TextContent {
+                value: "fn main".into(),
+            },
+        );
+        queue.set_highlight_request(id(1), Some(HighlightRequest::highlight("rs")));
+        world.commit(queue).unwrap();
+        let work = world.take_system_work();
+        assert!(work.text.contains(&id(1)));
+        world.resolve_presentations(&work.text).unwrap();
+        let presentation = world.text_presentation(id(1)).unwrap();
+        assert_eq!(
+            presentation.spans,
+            vec![span(0, 2, SemanticColorRole::Accent)]
+        );
+        let extracted = world.extract_nodes(&[id(1)]);
+        assert_eq!(extracted[0].text_spans.len(), 1);
+        assert_eq!(extracted[0].text_spans[0].start, 0);
+        assert_eq!(extracted[0].text_spans[0].end, 2);
+    }
+
+    #[test]
+    fn missing_presenter_leaves_solid_text() {
+        let mut world = UiWorld::new();
+        let mut queue = MutationQueue::new();
+        queue.create(id(1), document(), NodeKind::Text);
+        queue.set_text(
+            id(1),
+            TextContent {
+                value: "fn main".into(),
+            },
+        );
+        queue.set_highlight_request(id(1), Some(HighlightRequest::highlight("rs")));
+        world.commit(queue).unwrap();
+        world.resolve_presentations(&[id(1)]).unwrap();
+        assert!(world.text_presentation(id(1)).unwrap().spans.is_empty());
+        assert!(world.extract_nodes(&[id(1)])[0].text_spans.is_empty());
+    }
+
+    #[test]
+    fn text_edit_rebuilds_spans_and_shape_text_runs_presenters() {
+        let mut world = UiWorld::new();
+        world
+            .register_presenter(Box::new(KeywordPresenter))
+            .unwrap();
+        let mut queue = MutationQueue::new();
+        queue.create(id(1), document(), NodeKind::Text);
+        queue.set_text(
+            id(1),
+            TextContent {
+                value: "let x".into(),
+            },
+        );
+        queue.set_highlight_request(id(1), Some(HighlightRequest::highlight("rs")));
+        world.commit(queue).unwrap();
+        world.shape_text(&[id(1)], &mut ZeroShaper).unwrap();
+        assert!(world.text_presentation(id(1)).unwrap().spans.is_empty());
+
+        let mut queue = MutationQueue::new();
+        queue.set_text(
+            id(1),
+            TextContent {
+                value: "fn x".into(),
+            },
+        );
+        world.commit(queue).unwrap();
+        let work = world.take_system_work();
+        world.shape_text(&work.text, &mut ZeroShaper).unwrap();
+        assert_eq!(world.text_presentation(id(1)).unwrap().spans.len(), 1);
+    }
+
+    #[test]
+    fn theme_change_recolors_extracted_spans_without_rerunning() {
+        let mut world = UiWorld::new();
+        world
+            .register_presenter(Box::new(KeywordPresenter))
+            .unwrap();
+        let mut queue = MutationQueue::new();
+        queue.create(id(1), document(), NodeKind::Text);
+        queue.set_text(id(1), TextContent { value: "fn".into() });
+        queue.set_highlight_request(id(1), Some(HighlightRequest::highlight("rs")));
+        world.commit(queue).unwrap();
+        world.resolve_presentations(&[id(1)]).unwrap();
+        let source = world.text_presentation(id(1)).unwrap().source;
+        let dark = world.extract_nodes(&[id(1)])[0].text_spans[0].color;
+
+        let mut queue = MutationQueue::new();
+        queue.set_preset_theme(nana_ui_core::ThemeAppearance::Light);
+        world.commit(queue).unwrap();
+        let light = world.extract_nodes(&[id(1)])[0].text_spans[0].color;
+        assert_ne!(dark, light);
+        assert_eq!(world.text_presentation(id(1)).unwrap().source, source);
+    }
+
+    #[test]
+    fn ime_preedit_suppresses_extracted_spans() {
+        let mut world = UiWorld::new();
+        world
+            .register_presenter(Box::new(KeywordPresenter))
+            .unwrap();
+        let mut queue = MutationQueue::new();
+        queue.create(
+            id(1),
+            document(),
+            NodeKind::Element {
+                tag: "input".into(),
+            },
+        );
+        queue.set_interaction(
+            id(1),
+            InteractionState {
+                pointer_events: true,
+                focusable: true,
+            },
+        );
+        queue.set_text_input(id(1), Some(TextInputState::new("fn main")));
+        queue.set_highlight_request(id(1), Some(HighlightRequest::highlight("rs")));
+        queue.request_focus(document(), Some(id(1)));
+        queue.set_ime(
+            id(1),
+            Some(ImeComposition {
+                text: "x".into(),
+                selection: None,
+            }),
+        );
+        world.commit(queue).unwrap();
+        world.resolve_presentations(&[id(1)]).unwrap();
+        assert_eq!(world.text_presentation(id(1)).unwrap().spans.len(), 1);
+        assert!(world.extract_nodes(&[id(1)])[0].text_spans.is_empty());
+    }
+
+    #[test]
+    fn late_presenter_registration_dirties_matching_nodes() {
+        let mut world = UiWorld::new();
+        let mut queue = MutationQueue::new();
+        queue.create(id(1), document(), NodeKind::Text);
+        queue.set_text(id(1), TextContent { value: "fn".into() });
+        queue.set_highlight_request(id(1), Some(HighlightRequest::highlight("rs")));
+        world.commit(queue).unwrap();
+        let _ = world.take_system_work();
+        world
+            .register_presenter(Box::new(KeywordPresenter))
+            .unwrap();
+        let work = world.take_system_work();
+        assert!(work.text.contains(&id(1)));
+        world.resolve_presentations(&work.text).unwrap();
+        assert_eq!(world.text_presentation(id(1)).unwrap().spans.len(), 1);
+    }
+
+    #[cfg(feature = "syntax-highlighting")]
+    #[test]
+    fn syntect_maps_rust_keywords_to_accent() {
+        let spans = SyntectHighlighter.present("fn main() {}", &HighlightRequest::highlight("rs"));
+        assert!(
+            spans.iter().any(|span| {
+                matches!(
+                    span.color,
+                    SemanticColorRole::Accent | SemanticColorRole::AccentStrong
+                ) && &"fn main() {}"[span.start..span.end] == "fn"
+            }),
+            "expected rust `fn` to map to Accent or AccentStrong, got {spans:?}"
+        );
+    }
+
+    #[test]
+    fn overlay_wins_over_base_and_revocation_falls_back_to_syntect() {
+        let mut world = UiWorld::new();
+        world
+            .register_presenter(Box::new(KeywordPresenter))
+            .unwrap();
+        let mut queue = MutationQueue::new();
+        queue.create(id(1), document(), NodeKind::Text);
+        queue.set_text(
+            id(1),
+            TextContent {
+                value: "fn main".into(),
+            },
+        );
+        queue.set_highlight_request(
+            id(1),
+            Some(HighlightRequest::highlight("rs").with_overlay(Arc::from([
+                span(0, 7, SemanticColorRole::Danger),
+                span(9, 99, SemanticColorRole::Success),
+            ]))),
+        );
+        world.commit(queue).unwrap();
+        let work = world.take_system_work();
+        world.resolve_presentations(&work.text).unwrap();
+        assert_eq!(
+            world.text_presentation(id(1)).unwrap().spans,
+            vec![span(0, 7, SemanticColorRole::Danger)]
+        );
+
+        let mut queue = MutationQueue::new();
+        queue.set_highlight_request(id(1), Some(HighlightRequest::highlight("rs")));
+        world.commit(queue).unwrap();
+        let work = world.take_system_work();
+        world.resolve_presentations(&work.text).unwrap();
+        assert_eq!(
+            world.text_presentation(id(1)).unwrap().spans,
+            vec![span(0, 2, SemanticColorRole::Accent)]
+        );
+    }
+}
+
+#[cfg(all(test, feature = "syntax-highlighting"))]
+mod incremental_syntax_tests {
+    use super::*;
+
+    #[test]
+    fn incremental_highlighting_matches_fresh_parse_after_edits_and_undo() {
+        let presenter = CachedSyntectHighlighter::default();
+        let original = "fn main() {\n    let α = 1;\n    /* first\n       second */\n    let text = \"hello\";\n}\n";
+        let variants = [
+            original.to_owned(),
+            original.replace("α = 1", "α = 12"),
+            format!("// inserted\n{original}"),
+            original.replace("/* first", "// first"),
+            original.replace("second */", "second"),
+            original.replace("\n", "\r\n"),
+            original.replace("    let α = 1;\n", ""),
+            original.to_owned(),
+        ];
+        for value in variants {
+            let (actual, _) = presenter.present_incremental(&value, "rs");
+            assert_eq!(actual, syntect_present(&value, "rs"), "{value}");
+        }
+        for language in ["wgsl", "js", "rs", "plain-unknown"] {
+            let (actual, _) = presenter.present_incremental(original, language);
+            assert_eq!(actual, syntect_present(original, language));
+        }
+    }
+
+    #[test]
+    fn end_edit_reuses_prefix_and_middle_edit_reuses_converged_suffix() {
+        let presenter = CachedSyntectHighlighter::default();
+        let source = (0..750)
+            .map(|index| format!("fn sample_{index}() {{ let color = 0.5; }}\n"))
+            .collect::<String>();
+        let (_, initial) = presenter.present_incremental(&source, "rs");
+        assert_eq!(initial, 750);
+        let edited = format!("{source}// input");
+        let (actual, parsed) = presenter.present_incremental(&edited, "rs");
+        assert_eq!(actual, syntect_present(&edited, "rs"));
+        assert_eq!(parsed, 1);
+        let middle = edited.replacen("sample_375", "renamed_375", 1);
+        let (actual, parsed) = presenter.present_incremental(&middle, "rs");
+        assert_eq!(actual, syntect_present(&middle, "rs"));
+        assert_eq!(parsed, 1);
+    }
+
+    #[test]
+    fn syntax_cache_charges_retained_line_and_span_allocations() {
+        let presenter = CachedSyntectHighlighter::default();
+        let source = "fn main() { let a = 1 + 2 + 3; }\n".repeat(32);
+        let _ = presenter.present_incremental(&source, "rs");
+        let cache = presenter.cache.borrow();
+        assert_eq!(cache.len(), 1);
+        assert!(
+            cache[0].bytes > source.len() * 2,
+            "retained syntax document bytes ({}) must charge SyntaxLine + TextSpan capacities, not raw text.len() ({})",
+            cache[0].bytes,
+            source.len()
+        );
+    }
+}

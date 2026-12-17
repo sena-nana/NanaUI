@@ -10,7 +10,7 @@ use super::{
     retained_buffer::RetainedBuffer,
     util::{BufferKind, CapacityPolicy, IdleDecay, Realloc, Resize, ShadowUniform, Slack},
 };
-use crate::{PhysicalRect, icons::Icon};
+use crate::{Icons, PhysicalRect, icons::Icon};
 
 /// Per-glyph raster edge cap. A glyph is rasterized at twice its dest size,
 /// so this also caps the biggest cell the shared atlas has to place.
@@ -1261,7 +1261,7 @@ mod tests {
 
     #[test]
     fn icon_geometry_rasterizes_coverage() {
-        let rgba = rasterize_icon(Icon::Search, 28).expect("search icon");
+        let rgba = rasterize_icon(Icons::Search, 28).expect("search icon");
         assert_eq!(rgba.len(), 28 * 28 * 4);
         let coverage = rgba.chunks(4).filter(|pixel| pixel[3] > 16).count();
         assert!(
@@ -1293,7 +1293,7 @@ mod tests {
                 clip::IDENTITY_AFFINE,
                 [0.0; 2],
                 1.0,
-                Icon::Search,
+                Icons::Search,
                 color,
                 0.5,
                 FragmentClip::PASS,
@@ -1352,7 +1352,7 @@ mod tests {
                         clip::IDENTITY_AFFINE,
                         [0.0; 2],
                         1.0,
-                        Icon::Close,
+                        Icons::Close,
                         nana_ui_core::PaintColor::srgb([0.2, 0.4, blue, 1.0]),
                         1.0,
                         FragmentClip::PASS,
@@ -1425,7 +1425,7 @@ mod tests {
                     clip::IDENTITY_AFFINE,
                     [0.0; 2],
                     1.0,
-                    Icon::Close,
+                    Icons::Close,
                     nana_ui_core::PaintColor::srgb([0.2, 0.4, 0.8, 1.0]),
                     1.0,
                     FragmentClip::PASS,
@@ -1455,7 +1455,7 @@ mod tests {
         let mut target = pipeline.new_target(&device);
         const PX: u32 = 64;
         let rgba = vec![255u8; (PX * PX * 4) as usize];
-        let glyph = Icon::Close;
+        let glyph = Icons::Close;
         let key = |icon: usize| AtlasKey { icon, px: PX };
 
         IconPipeline::begin_frame(&mut target, [64; 2]);
@@ -1505,7 +1505,7 @@ mod tests {
         let mut target = pipeline.new_target(&device);
         const PX: u32 = 128;
         let rgba = vec![255u8; (PX * PX * 4) as usize];
-        let glyph = Icon::Close;
+        let glyph = Icons::Close;
         let key = |icon: usize| AtlasKey { icon, px: PX };
 
         IconPipeline::begin_frame(&mut target, [64; 2]);
@@ -1531,7 +1531,7 @@ mod tests {
     #[test]
     fn symmetric_icons_are_centered_in_the_atlas() {
         let px = 48;
-        for icon in [Icon::Add, Icon::Settings, Icon::Close] {
+        for icon in [Icons::Add, Icons::Settings, Icons::Close] {
             let rgba = rasterize_icon(icon, px).expect("icon");
             let (min_x, min_y, max_x, max_y) = ink_bbox(&rgba, px);
             let cx = (min_x + max_x) as f32 / 2.0;
@@ -1555,7 +1555,7 @@ mod tests {
         let mut target = pipeline.new_target(&device);
         const PX: u32 = 128;
         let rgba = vec![255u8; (PX * PX * 4) as usize];
-        let glyph = Icon::Close;
+        let glyph = Icons::Close;
         let key = |icon: usize| AtlasKey { icon, px: PX };
 
         IconPipeline::begin_frame(&mut target, [64; 2]);
@@ -1581,7 +1581,7 @@ mod tests {
                     clip::IDENTITY_AFFINE,
                     [0.0; 2],
                     1.0,
-                    Icon::Search,
+                    Icons::Search,
                     nana_ui_core::PaintColor::srgb([1.0; 4]),
                     1.0,
                     FragmentClip::PASS,

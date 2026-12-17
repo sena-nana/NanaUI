@@ -405,7 +405,7 @@ fn focus_modal_text_input_ime_and_menu_bar_priority_gate_keymap() {
         )
         .unwrap();
     cx.append_child(root, bar).unwrap();
-    cx.assemble_app_menu_bar(bar).unwrap();
+    AppMenuBar::assemble(&mut cx, bar).unwrap();
 
     let dialog = cx
         .create_detached_component(doc, Dialog::new("确认"))

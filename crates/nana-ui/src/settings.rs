@@ -4,8 +4,11 @@
 
 pub use nana_ui_core::AppearanceEvent;
 pub use nana_ui_core::settings::{
-    AppearancePreference, AppearanceSettings, BackdropTarget, SettingsError, SettingsModel,
-    SettingsState, SettingsTab, SettingsTabId, WindowMaterialMode,
+    AppearancePreference, AppearanceSettings, BackdropTarget, WindowMaterialMode,
+};
+pub use nana_ui_platform::AppearanceSettingsStoreExt;
+pub use nana_ui_shell::settings_model::{
+    SettingsError, SettingsModel, SettingsState, SettingsTab, SettingsTabId,
 };
 #[cfg(feature = "hosted")]
 use nana_window::{MaterialEffect, PlatformMaterialSupport, hosted_platform_material_support};

@@ -8,6 +8,52 @@ use nana_ui_scene_ir::{
 
 use super::*;
 
+static TEST_SCENE_ICON_SHAPES: &[nana_ui_core::IconShape] = &[nana_ui_core::IconShape::Circle {
+    center: [10.0, 10.0],
+    radius: 6.0,
+}];
+static TEST_SEARCH_ICON_DATA: nana_ui_core::IconData = nana_ui_core::IconData {
+    name: "search",
+    shapes: TEST_SCENE_ICON_SHAPES,
+    svg: "<svg/>",
+};
+static TEST_FOLDER_ICON_DATA: nana_ui_core::IconData = nana_ui_core::IconData {
+    name: "folder",
+    shapes: TEST_SCENE_ICON_SHAPES,
+    svg: "<svg/>",
+};
+static TEST_SETTINGS_ICON_DATA: nana_ui_core::IconData = nana_ui_core::IconData {
+    name: "settings",
+    shapes: TEST_SCENE_ICON_SHAPES,
+    svg: "<svg/>",
+};
+static TEST_WORKSPACE_ICON_DATA: nana_ui_core::IconData = nana_ui_core::IconData {
+    name: "workspace",
+    shapes: TEST_SCENE_ICON_SHAPES,
+    svg: "<svg/>",
+};
+static TEST_SHIELD_ICON_DATA: nana_ui_core::IconData = nana_ui_core::IconData {
+    name: "shield-check",
+    shapes: TEST_SCENE_ICON_SHAPES,
+    svg: "<svg/>",
+};
+
+fn test_icon_search() -> nana_ui_core::Icon {
+    nana_ui_core::Icon::from_data(&TEST_SEARCH_ICON_DATA)
+}
+fn test_icon_folder() -> nana_ui_core::Icon {
+    nana_ui_core::Icon::from_data(&TEST_FOLDER_ICON_DATA)
+}
+fn test_icon_settings() -> nana_ui_core::Icon {
+    nana_ui_core::Icon::from_data(&TEST_SETTINGS_ICON_DATA)
+}
+fn test_icon_workspace() -> nana_ui_core::Icon {
+    nana_ui_core::Icon::from_data(&TEST_WORKSPACE_ICON_DATA)
+}
+fn test_icon_shield_check() -> nana_ui_core::Icon {
+    nana_ui_core::Icon::from_data(&TEST_SHIELD_ICON_DATA)
+}
+
 fn id(value: u64) -> StableNodeId {
     StableNodeId::new(value).unwrap()
 }
@@ -673,7 +719,7 @@ fn selection_option_emits_surface_text_icon_and_focus_slots() {
                 width: 14.0,
                 height: 14.0,
             },
-            glyph: nana_ui_scene_ir::WidgetGlyph::Icon(nana_ui_core::Icon::Search),
+            glyph: nana_ui_scene_ir::WidgetGlyph::Icon(test_icon_search()),
             color: Some([0.8, 0.8, 0.8, 1.0].into()),
             align_to_adjacent_text: false,
         }),
@@ -737,7 +783,7 @@ fn selection_option_emits_surface_text_icon_and_focus_slots() {
                 .unwrap()
                 .kind
         ),
-        Some(nana_ui_core::Icon::Search)
+        Some(test_icon_search())
     );
 }
 
@@ -2474,7 +2520,7 @@ fn feedback_geometry_emits_semantic_quad_text_and_icon_primitives() {
                     width: 22.0,
                     height: 22.0,
                 },
-                glyph: nana_ui_scene_ir::WidgetGlyph::Icon(nana_ui_core::Icon::Folder),
+                glyph: nana_ui_scene_ir::WidgetGlyph::Icon(test_icon_folder()),
                 color: Some([0.5, 0.5, 0.5, 1.0].into()),
                 align_to_adjacent_text: false,
             }),
@@ -2590,7 +2636,7 @@ fn feedback_geometry_emits_semantic_quad_text_and_icon_primitives() {
                 .unwrap()
                 .kind
         ),
-        Some(nana_ui_core::Icon::Folder)
+        Some(test_icon_folder())
     );
     assert!(matches!(
         scene
@@ -2823,7 +2869,7 @@ fn action_menu_item_label_and_hint_text_primitives_enable_ellipsis() {
                 width: 16.0,
                 height: 16.0,
             },
-            glyph: nana_ui_scene_ir::WidgetGlyph::Icon(nana_ui_core::Icon::Folder),
+            glyph: nana_ui_scene_ir::WidgetGlyph::Icon(test_icon_folder()),
             color: Some([0.8, 0.8, 0.8, 1.0].into()),
             align_to_adjacent_text: false,
         }),
@@ -3032,7 +3078,7 @@ fn empty_state_separates_intrinsic_clip_from_focused_action_root_clip() {
                     width: 22.0,
                     height: 22.0,
                 },
-                glyph: nana_ui_scene_ir::WidgetGlyph::Icon(nana_ui_core::Icon::Folder),
+                glyph: nana_ui_scene_ir::WidgetGlyph::Icon(test_icon_folder()),
                 color: Some([0.5, 0.5, 0.5, 1.0].into()),
                 align_to_adjacent_text: false,
             }),
@@ -3532,7 +3578,7 @@ fn focused_icon_does_not_paint_an_external_ring() {
                 width: 16.0,
                 height: 16.0,
             },
-            glyph: nana_ui_scene_ir::WidgetGlyph::Icon(nana_ui_core::Icon::Settings),
+            glyph: nana_ui_scene_ir::WidgetGlyph::Icon(test_icon_settings()),
             color: None,
             align_to_adjacent_text: true,
         }),
@@ -3723,7 +3769,7 @@ fn compact_leading_icon_centers_on_the_parent_text_line() {
                 width: 12.0,
                 height: 12.0,
             },
-            glyph: nana_ui_scene_ir::WidgetGlyph::Icon(nana_ui_core::Icon::Workspace),
+            glyph: nana_ui_scene_ir::WidgetGlyph::Icon(test_icon_workspace()),
             color: None,
             align_to_adjacent_text: true,
         }),
@@ -5146,7 +5192,7 @@ fn icon_visual_skips_vector_children() {
                 width: 16.0,
                 height: 16.0,
             },
-            glyph: nana_ui_scene_ir::WidgetGlyph::Icon(nana_ui_core::Icon::Search),
+            glyph: nana_ui_scene_ir::WidgetGlyph::Icon(test_icon_search()),
             color: None,
             align_to_adjacent_text: true,
         }),
@@ -5174,7 +5220,7 @@ fn icon_visual_skips_vector_children() {
                 && matches!(
                     primitive.kind,
                     ScenePrimitiveKind::Icon { icon, .. }
-                        if icon == nana_ui_core::Icon::Search
+                        if icon == test_icon_search()
                 )
         }),
         "icon root still paints the atlas glyph"
@@ -5201,7 +5247,7 @@ fn an_icon_visual_still_paints_the_surface_it_only_hosts() {
                 width: 16.0,
                 height: 16.0,
             },
-            glyph: nana_ui_scene_ir::WidgetGlyph::Icon(nana_ui_core::Icon::Search),
+            glyph: nana_ui_scene_ir::WidgetGlyph::Icon(test_icon_search()),
             color: None,
             align_to_adjacent_text: true,
         }),
@@ -7630,7 +7676,7 @@ fn a_toast_paints_its_recipe_mark_and_lift() {
     };
 
     let mut scene = UiScene::new();
-    scene.apply_delta([toast(Some(nana_ui_core::Icon::ShieldCheck), true)], []);
+    scene.apply_delta([toast(Some(test_icon_shield_check()), true)], []);
     let mark = scene
         .primitive(PrimitiveId {
             node: id(1),
@@ -7639,7 +7685,7 @@ fn a_toast_paints_its_recipe_mark_and_lift() {
         .expect("the tone mark");
     assert_eq!(
         primitive_icon(&mark.kind),
-        Some(nana_ui_core::Icon::ShieldCheck)
+        Some(test_icon_shield_check())
     );
     match &mark.kind {
         ScenePrimitiveKind::Icon {
@@ -8559,7 +8605,7 @@ fn a_widget_slot_paints_the_colour_its_painter_gave_it() {
         WidgetPaintOp::IconBatch {
             bounds: rect,
             rects: Arc::from([rect]),
-            icon: nana_ui_core::Icon::Search,
+            icon: test_icon_search(),
             color: Some(wide),
         },
     );
