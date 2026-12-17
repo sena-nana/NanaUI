@@ -725,6 +725,74 @@ pub(super) fn draw_custom_run(
     if capacity <= 1 {
         return 0;
     }
+    const INLINE_CAP: usize = 16;
+    if capacity <= INLINE_CAP {
+        let DrawCommand::Custom {
+            node: first_node,
+            renderer: first_renderer,
+            bounds: first_bounds,
+            clip: first_clip,
+        } = &commands[start]
+        else {
+            return 0;
+        };
+        if !Arc::ptr_eq(renderer, first_renderer)
+            || first_node.custom.dedicated_pass
+            || first_bounds.width == 0
+            || first_bounds.height == 0
+        {
+            return 0;
+        }
+        let first_item = SceneGpuBatchNode {
+            node: first_node,
+            bounds: *first_bounds,
+            clip: *first_clip,
+        };
+        let mut buf = [first_item; INLINE_CAP];
+        let mut len = 1usize;
+        for command in &commands[start + 1..] {
+            if len == capacity {
+                break;
+            }
+            let DrawCommand::Custom {
+                node,
+                renderer: candidate,
+                bounds,
+                clip,
+            } = command
+            else {
+                break;
+            };
+            if !Arc::ptr_eq(renderer, candidate)
+                || node.custom.dedicated_pass
+                || bounds.width == 0
+                || bounds.height == 0
+            {
+                break;
+            }
+            buf[len] = SceneGpuBatchNode {
+                node,
+                bounds: *bounds,
+                clip: *clip,
+            };
+            len += 1;
+        }
+        if len < 2 {
+            return 0;
+        }
+        let encoded = renderer.draw_batch_in_pass(
+            &buf[..len],
+            pass,
+            SceneGpuBatchPassContext {
+                gpu,
+                target_format: format,
+                presentation,
+                dest_size: pass.dest_size(),
+                gpu_work: Some(gpu_work),
+            },
+        );
+        return encoded.min(len);
+    }
     let mut run: Vec<SceneGpuBatchNode<'_>> = Vec::new();
     for command in &commands[start..] {
         let DrawCommand::Custom {

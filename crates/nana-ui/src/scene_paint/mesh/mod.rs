@@ -119,6 +119,7 @@ struct Uniforms {
     _pad: [f32; 2],
 }
 
+#[derive(Clone, Copy)]
 pub(super) struct MeshRange {
     pub first_instance: u32,
     pub instance_count: u32,
@@ -136,5 +137,5 @@ pub(super) use arena::{PathBuffers, PathRange};
 pub(super) use gradient::GpuGradient;
 #[cfg(test)]
 pub(super) use pipeline::bind_pattern_for_test;
-pub(super) use pipeline::{MeshPipeline, MeshPipelineTarget};
+pub(in crate::scene_paint) use pipeline::{MeshBucketSpan, MeshPipeline, MeshPipelineTarget};
 pub(super) use stroke::{MeshInstance, StrokeStyle};

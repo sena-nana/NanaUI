@@ -425,6 +425,7 @@ pub(super) fn build_ops(ops: &[PaintOp], masked: bool, reuse: &mut MeshReuse) ->
                         border_color_space: None,
                         shadow: None,
                         shadow_solid: false,
+                        subpixel_position: path.as_circle().is_some(),
                         transform: t,
                     });
                     continue;
@@ -446,6 +447,7 @@ pub(super) fn build_ops(ops: &[PaintOp], masked: bool, reuse: &mut MeshReuse) ->
                     && clip.is_none()
                     && let Some(color) = paint_srgb(paint)
                     && let Some((rect, radii)) = quad_shape(path)
+                    && stroke.width < rect.width.min(rect.height) - 1e-4
                     && let Some(outer) = stroke_quad_radii(radii, stroke)
                 {
                     let half = stroke.width * 0.5;
@@ -458,6 +460,7 @@ pub(super) fn build_ops(ops: &[PaintOp], masked: bool, reuse: &mut MeshReuse) ->
                         border_color_space: paint_authoring_color(paint, alpha),
                         shadow: None,
                         shadow_solid: false,
+                        subpixel_position: path.as_circle().is_some(),
                         transform: t,
                     });
                     continue;
@@ -469,7 +472,7 @@ pub(super) fn build_ops(ops: &[PaintOp], masked: bool, reuse: &mut MeshReuse) ->
                 if !masked
                     && stroke.width.is_finite()
                     && stroke.width > 0.0
-                    && screen_width <= 1.5
+                    && screen_width <= 2.5
                     && stroke.cap != LineCap::Square
                     && dash_pattern(&stroke.dash).is_none()
                     && matches!(paint, ResolvedPaint::Solid(_) | ResolvedPaint::Authoring(_))
@@ -489,7 +492,9 @@ pub(super) fn build_ops(ops: &[PaintOp], masked: bool, reuse: &mut MeshReuse) ->
                         if closed && pts.len() >= 2 && pts.first() != pts.last() {
                             pts.push(pts[0]);
                         }
-                        if pts.len() >= 2 {
+                        if pts.len() >= 2
+                            && capsule_stroke_preserves_joins(&pts, closed, stroke, screen_width)
+                        {
                             built.push(BuiltOp::Stroke {
                                 points: pts
                                     .into_iter()
@@ -501,8 +506,11 @@ pub(super) fn build_ops(ops: &[PaintOp], masked: bool, reuse: &mut MeshReuse) ->
                                 clips: clips_for_op,
                                 transform: t,
                             });
+                            continue;
                         }
-                        continue;
+                        if pts.len() < 2 {
+                            continue;
+                        }
                     }
                 }
                 reuse.begin(KEY_STROKE, t, clip);
@@ -533,6 +541,7 @@ pub(super) fn build_ops(ops: &[PaintOp], masked: bool, reuse: &mut MeshReuse) ->
                             border_color_space: None,
                             shadow: Some(quad_shadow),
                             shadow_solid: true,
+                            subpixel_position: path.as_circle().is_some(),
                             transform: t,
                         });
                     }
@@ -580,6 +589,7 @@ pub(super) fn build_ops(ops: &[PaintOp], masked: bool, reuse: &mut MeshReuse) ->
                             border_color_space,
                             shadow: None,
                             shadow_solid: false,
+                            subpixel_position: false,
                             transform: t,
                         });
                         continue;
@@ -596,6 +606,7 @@ pub(super) fn build_ops(ops: &[PaintOp], masked: bool, reuse: &mut MeshReuse) ->
                             border_color_space,
                             shadow: (quad_shadow.color.to_srgb()[3] > 0.0).then_some(quad_shadow),
                             shadow_solid: false,
+                            subpixel_position: false,
                             transform: t,
                         });
                         continue;
@@ -1976,4 +1987,60 @@ pub(super) fn ring_reach(
         }
     }
     reach
+}
+
+/// Returns whether flattened segments `(pts, closed)` can lower to GPU capsule
+/// segments without distorting corners relative to CPU stroke tessellation.
+fn capsule_stroke_preserves_joins(
+    pts: &[[f64; 2]],
+    closed: bool,
+    stroke: &StrokeStyle,
+    screen_width: f32,
+) -> bool {
+    if screen_width <= 1.5
+        || (!closed && pts.len() <= 2)
+        || (stroke.cap == LineCap::Round && stroke.join == LineJoin::Round)
+    {
+        return true;
+    }
+    // For 1.5 < screen_width <= 2.5px, accept smooth curves whose per-vertex
+    // bend deviation stays within 0.15 screen px; sharp miter/bevel/butt corners
+    // fall back to `stroke_shapes` for exact join geometry.
+    const MAX_JOIN_ERROR_PX: f32 = 0.15;
+    let radius = screen_width * 0.5;
+    let min_cos_half_sq = (radius / (radius + MAX_JOIN_ERROR_PX)).powi(2);
+    let min_dot = f64::from(2.0 * min_cos_half_sq - 1.0);
+    let segs = pts.len().saturating_sub(1);
+    let dir = |a: [f64; 2], b: [f64; 2]| -> Option<[f64; 2]> {
+        let dx = b[0] - a[0];
+        let dy = b[1] - a[1];
+        let len_sq = dx * dx + dy * dy;
+        (len_sq > 1e-12).then(|| {
+            let inv = len_sq.sqrt().recip();
+            [dx * inv, dy * inv]
+        })
+    };
+    let mut first_dir: Option<[f64; 2]> = None;
+    let mut prev_dir: Option<[f64; 2]> = None;
+    for i in 0..segs {
+        let Some(next) = dir(pts[i], pts[i + 1]) else {
+            continue;
+        };
+        if first_dir.is_none() {
+            first_dir = Some(next);
+        }
+        if let Some(prev) = prev_dir
+            && prev[0] * next[0] + prev[1] * next[1] < min_dot
+        {
+            return false;
+        }
+        prev_dir = Some(next);
+    }
+    if closed
+        && let (Some(last), Some(first)) = (prev_dir, first_dir)
+        && last[0] * first[0] + last[1] * first[1] < min_dot
+    {
+        return false;
+    }
+    true
 }

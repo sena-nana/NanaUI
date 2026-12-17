@@ -120,6 +120,7 @@ pub(super) enum BuiltOp {
         border_color_space: Option<nana_ui_core::PaintColor>,
         shadow: Option<ComponentElevation>,
         shadow_solid: bool,
+        subpixel_position: bool,
         transform: Affine,
     },
     Stroke {
@@ -586,6 +587,7 @@ impl UiScene {
                         border_color_space,
                         shadow,
                         shadow_solid,
+                        subpixel_position,
                         transform: local_transform,
                     } => (
                         offset_rect(*rect, origin),
@@ -597,9 +599,10 @@ impl UiScene {
                             border_width: border.map_or(0.0, |(_, width)| width),
                             corner_radius: *radii,
                             shadow: *shadow,
-                            surface: if *shadow_solid {
+                            surface: if *shadow_solid || *subpixel_position {
                                 Box::new(QuadSurfacePaint {
-                                    shadow_solid: true,
+                                    shadow_solid: *shadow_solid,
+                                    subpixel_position: *subpixel_position,
                                     ..QuadSurfacePaint::default()
                                 })
                             } else {
@@ -1067,6 +1070,7 @@ pub(super) fn run_quads(built: Vec<BuiltOp>) -> Vec<BuiltOp> {
                 fill_color_space: None,
                 border: None,
                 shadow: None,
+                subpixel_position: false,
                 transform,
                 ..
             } => Some((*rect, *fill, *radii, *transform)),

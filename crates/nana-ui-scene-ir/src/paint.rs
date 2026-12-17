@@ -606,6 +606,7 @@ pub struct PaintPath {
     start: Option<[f32; 2]>,
     current: Option<[f32; 2]>,
     shape_hint: Option<(LayoutBox, [f32; 4])>,
+    circle_hint: bool,
 }
 
 impl PaintPath {
@@ -631,6 +632,18 @@ impl PaintPath {
 
     pub fn shape_hint(&self) -> Option<(LayoutBox, [f32; 4])> {
         self.shape_hint
+    }
+
+    pub fn as_circle(&self) -> Option<(LayoutBox, f32)> {
+        self.circle_hint
+            .then_some(self.shape_hint)
+            .flatten()
+            .map(|(rect, radii)| (rect, radii[0]))
+    }
+
+    fn clear_shape_hint(&mut self) {
+        self.shape_hint = None;
+        self.circle_hint = false;
     }
 
     pub fn is_empty(&self) -> bool {
@@ -754,11 +767,12 @@ impl PaintPath {
             start: self.start.map(map),
             current: self.current.map(map),
             shape_hint: None,
+            circle_hint: false,
         }
     }
 
     pub fn move_to(&mut self, x: f32, y: f32) -> &mut Self {
-        self.shape_hint = None;
+        self.clear_shape_hint();
         self.verbs.push(PathVerb::MoveTo([x, y]));
         self.start = Some([x, y]);
         self.current = Some([x, y]);
@@ -769,7 +783,7 @@ impl PaintPath {
         if self.current.is_none() {
             return self.move_to(x, y);
         }
-        self.shape_hint = None;
+        self.clear_shape_hint();
         self.verbs.push(PathVerb::LineTo([x, y]));
         self.current = Some([x, y]);
         self
@@ -779,7 +793,7 @@ impl PaintPath {
         if self.current.is_none() {
             self.move_to(cx, cy);
         }
-        self.shape_hint = None;
+        self.clear_shape_hint();
         self.verbs.push(PathVerb::QuadTo([cx, cy], [x, y]));
         self.current = Some([x, y]);
         self
@@ -801,7 +815,7 @@ impl PaintPath {
         if self.current.is_none() {
             self.move_to(c1[0], c1[1]);
         }
-        self.shape_hint = None;
+        self.clear_shape_hint();
         self.verbs.push(PathVerb::CubicTo(c1, c2, to));
         self.current = Some(to);
         self
@@ -809,7 +823,7 @@ impl PaintPath {
 
     pub fn close(&mut self) -> &mut Self {
         if self.current.is_some() {
-            self.shape_hint = None;
+            self.clear_shape_hint();
             self.verbs.push(PathVerb::Close);
             self.current = self.start;
         }
@@ -941,6 +955,7 @@ impl PaintPath {
     }
 
     pub fn ellipse(&mut self, rect: LayoutBox) -> &mut Self {
+        let alone = self.verbs.is_empty();
         let (rx, ry) = (rect.width * 0.5, rect.height * 0.5);
         let (cx, cy) = (rect.x + rx, rect.y + ry);
         let k = 0.552_284_8;
@@ -965,7 +980,33 @@ impl PaintPath {
                 [cx + rx, cy - ry * k],
                 [cx + rx, cy],
             )
-            .close()
+            .close();
+        if alone
+            && rx.is_finite()
+            && ry.is_finite()
+            && rx > 0.0
+            && ry > 0.0
+            && (rx - ry).abs() <= 1e-4 * rx.max(ry).max(1.0)
+        {
+            let (circle_rect, r) = if rx == ry {
+                (rect, rx)
+            } else {
+                let r = 0.5 * (rx + ry);
+                let side = r * 2.0;
+                (
+                    LayoutBox {
+                        x: cx - r,
+                        y: cy - r,
+                        width: side,
+                        height: side,
+                    },
+                    r,
+                )
+            };
+            self.shape_hint = Some((circle_rect, [r; 4]));
+            self.circle_hint = true;
+        }
+        self
     }
 
     pub fn as_rounded_rect_corners(&self) -> Option<(LayoutBox, [f32; 4])> {
@@ -2243,4 +2284,65 @@ fn rounded_rect_contains(rect: LayoutBox, radii: [f32; 4], q: [f32; 2]) -> bool 
         }
     }
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ellipse_sets_circle_shape_hint_within_epsilon_and_skips_non_circles() {
+        let mut circle = PaintPath::new();
+        let circle_box = LayoutBox {
+            x: 10.3,
+            y: 10.6,
+            width: 19.0,
+            height: 19.0,
+        };
+        circle.ellipse(circle_box);
+        assert_eq!(circle.shape_hint(), Some((circle_box, [9.5; 4])));
+        assert_eq!(circle.as_rounded_rect(), Some((circle_box, 9.5)));
+        assert_eq!(circle.as_circle(), Some((circle_box, 9.5)));
+
+        let mut near_circle = PaintPath::new();
+        near_circle.ellipse(LayoutBox {
+            x: 2.0,
+            y: 4.0,
+            width: 20.0,
+            height: 20.000_05,
+        });
+        let (hint_rect, hint_radii) = near_circle.shape_hint().expect("near-circle hint");
+        assert!((hint_rect.width - hint_rect.height).abs() < 1e-6);
+        assert!((hint_radii[0] - hint_rect.width * 0.5).abs() < 1e-6);
+        assert!(near_circle.as_circle().is_some());
+
+        let mut ellipse = PaintPath::new();
+        ellipse.ellipse(LayoutBox {
+            x: 0.0,
+            y: 0.0,
+            width: 30.0,
+            height: 20.0,
+        });
+        assert_eq!(ellipse.shape_hint(), None);
+        assert_eq!(ellipse.as_circle(), None);
+
+        let mut zero = PaintPath::new();
+        zero.ellipse(LayoutBox {
+            x: 0.0,
+            y: 0.0,
+            width: 0.0,
+            height: 0.0,
+        });
+        assert_eq!(zero.shape_hint(), None);
+
+        let mut compound = PaintPath::new();
+        compound.ellipse(circle_box).rect(circle_box);
+        assert_eq!(compound.shape_hint(), None);
+        assert_eq!(compound.as_circle(), None);
+
+        let mut appended = PaintPath::new();
+        appended.ellipse(circle_box).move_to(0.0, 0.0);
+        assert_eq!(appended.shape_hint(), None);
+        assert_eq!(appended.as_circle(), None);
+    }
 }

@@ -437,6 +437,7 @@ impl HostTextureLayer {
     }
 }
 
+#[derive(Clone)]
 pub(super) struct PreparedHostTexture {
     key: TextureKey,
     pub(super) slot_name: nana_ui_runtime::TextureSlotName,
@@ -739,7 +740,7 @@ impl GpuTexturePipeline {
         let uniform_bytes: &[u8; LAYER_UNIFORM_SIZE] = bytemuck::cast_ref(&layer_uniform_value);
         let mask_view = mask_url
             .as_deref()
-            .and_then(|url| url_cache.get(url))
+            .and_then(|url| url_cache.get_retained(url))
             .and_then(Option::as_ref)
             .map(|cached| &cached.view)
             .unwrap_or(&self.mask_fallback);

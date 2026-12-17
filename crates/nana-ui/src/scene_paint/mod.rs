@@ -142,6 +142,7 @@ mod batching;
 mod core;
 mod encode;
 mod presentation;
+mod span_cache;
 
 use backdrop::BackdropPipeline;
 use batch_traits::BatchTraits;

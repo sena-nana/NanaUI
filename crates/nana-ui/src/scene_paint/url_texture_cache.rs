@@ -471,6 +471,14 @@ pub(crate) struct UrlTextureCounters {
     pub(crate) pending: u64,
 }
 
+/// Per-bucket URL texture touch/resample record captured during build so
+/// incremental frames preserve LRU `used` stamps and merged `Resample` demand.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct RetainedUrlUse {
+    key: Arc<str>,
+    extent: Option<[u32; 2]>,
+}
+
 /// Retains the current working set plus a bounded LRU of inactive textures.
 /// HTTP work is limited to four concurrent requests per painter.
 ///
@@ -507,6 +515,7 @@ pub(crate) struct UrlTextureCache {
     reported_fetch_unavailable: HashSet<String>,
     /// Device generation whose `wgpu::TextureView` handles live in `entries`.
     device_generation: Option<u64>,
+    bucket_capture: Option<Vec<RetainedUrlUse>>,
 }
 
 impl UrlTextureCache {
@@ -694,6 +703,61 @@ impl UrlTextureCache {
                 &entry.texture
             })
     }
+
+    /// Look up `key`, stamping `used` and recording it in any active bucket capture.
+    pub(crate) fn get_retained(&mut self, key: &str) -> Option<&Option<CachedUrlTexture>> {
+        self.record_bucket_use(key, None);
+        let partition = self.partition(key);
+        let frame = self.frame;
+        self.buckets.get(&partition)?.entries.get(key).map(|entry| {
+            entry.used.set(frame);
+            &entry.texture
+        })
+    }
+
+    pub(crate) fn begin_bucket_capture(&mut self) {
+        self.bucket_capture = Some(Vec::new());
+    }
+
+    pub(crate) fn end_bucket_capture(&mut self) -> Vec<RetainedUrlUse> {
+        self.bucket_capture.take().unwrap_or_default()
+    }
+
+    pub(crate) fn replay_bucket_uses(&mut self, uses: &[RetainedUrlUse]) {
+        let frame = self.frame;
+        for use_entry in uses {
+            let egress = self.partition(&use_entry.key);
+            if let Some(bucket) = self.buckets.get(&egress) {
+                if let Some(entry) = bucket.entries.get(use_entry.key.as_ref()) {
+                    entry.used.set(frame);
+                } else if let Some(pending) = bucket.pending.get(use_entry.key.as_ref()) {
+                    pending.used.set(frame);
+                }
+            }
+            if let Some(extent) = use_entry.extent {
+                self.note(&use_entry.key, extent);
+            }
+        }
+    }
+
+    fn record_bucket_use(&mut self, key: &str, extent: Option<[u32; 2]>) {
+        let Some(cap) = &mut self.bucket_capture else {
+            return;
+        };
+        if let Some(existing) = cap.iter_mut().find(|u| u.key.as_ref() == key) {
+            if let Some(ext) = extent {
+                existing.extent = Some(match existing.extent {
+                    Some(cur) => [cur[0].max(ext[0]), cur[1].max(ext[1])],
+                    None => ext,
+                });
+            }
+            return;
+        }
+        cap.push(RetainedUrlUse {
+            key: Arc::from(key),
+            extent,
+        });
+    }
     pub(crate) fn contains_key(&self, key: &str) -> bool {
         self.get(key).is_some()
     }
@@ -800,14 +864,26 @@ impl UrlTextureCache {
                 }
                 entry.used.set(frame);
                 let natural = entry.natural;
-                entry.texture.as_ref()?;
-                if sampling == ImageSampling::Resample && !matches!(demand, Demand::Waiting) {
-                    self.note(&key, demand.resolve(natural));
+                let has_texture = entry.texture.is_some();
+                let resample_extent = if has_texture
+                    && sampling == ImageSampling::Resample
+                    && !matches!(demand, Demand::Waiting)
+                {
+                    let extent = demand.resolve(natural);
+                    self.note(&key, extent);
+                    Some(extent)
+                } else {
+                    None
+                };
+                self.record_bucket_use(key.as_ref(), resample_extent);
+                if !has_texture {
+                    return None;
                 }
                 return Some(natural);
             }
             if let Some(pending) = bucket.pending.get(key.as_ref()) {
                 pending.used.set(frame);
+                self.record_bucket_use(key.as_ref(), None);
                 return None;
             }
         }
@@ -854,6 +930,7 @@ impl UrlTextureCache {
                     }
                 });
             if spawned.is_ok() {
+                self.record_bucket_use(key.as_ref(), None);
                 self.bucket_mut(egress).pending.insert(
                     key.into_owned(),
                     Pending {
@@ -886,18 +963,23 @@ impl UrlTextureCache {
         let source = Source::Url(url.to_owned());
         let mut entry = Entry::new(Some(texture), natural, frame);
         entry.source = Some(source.clone());
-        match sampling {
+        let resample_extent = match sampling {
             ImageSampling::Resample => {
-                if !matches!(demand, Demand::Waiting) {
-                    self.note(&key, demand.resolve(natural));
-                }
+                let ext = (!matches!(demand, Demand::Waiting)).then(|| {
+                    let extent = demand.resolve(natural);
+                    self.note(&key, extent);
+                    extent
+                });
                 self.unfitted.push(key.to_string());
+                ext
             }
             ImageSampling::Mipmap => {
                 entry.job = self.submit(egress, &key, source, goal, natural);
+                None
             }
-            ImageSampling::Nearest => {}
-        }
+            ImageSampling::Nearest => None,
+        };
+        self.record_bucket_use(key.as_ref(), resample_extent);
         self.bucket_mut(egress)
             .entries
             .insert(key.into_owned(), entry);

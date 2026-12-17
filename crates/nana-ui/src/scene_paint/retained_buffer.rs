@@ -437,6 +437,145 @@ impl<T: Pod> RotatedBuffer<T> {
     }
 }
 
+/// Sub-range allocation owned by a cached bucket inside a [`RetainedBuffer`]'s
+/// `pending` array.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct BufferSpan {
+    pub(super) start: u32,
+    pub(super) len: u32,
+    pub(super) cap: u32,
+}
+
+impl BufferSpan {
+    pub(super) const fn contiguous(start: u32, len: u32) -> Self {
+        Self {
+            start,
+            len,
+            cap: len,
+        }
+    }
+
+    pub(super) const fn range(self) -> std::ops::Range<u32> {
+        self.start..self.start + self.len
+    }
+
+    pub(super) const fn is_empty(self) -> bool {
+        self.len == 0
+    }
+}
+
+/// Free-list sub-range allocator backing incremental per-bucket writes into a
+/// contiguous `Vec<T>` without shifting neighboring static spans.
+#[derive(Default)]
+pub(super) struct SpanArena {
+    free: Vec<(u32, u32)>,
+    dead_slots: u32,
+}
+
+impl SpanArena {
+    pub(super) fn reset(&mut self) {
+        self.free.clear();
+        self.dead_slots = 0;
+    }
+
+    pub(super) fn release(&mut self, span: BufferSpan) {
+        if span.cap == 0 {
+            return;
+        }
+        self.dead_slots = self.dead_slots.saturating_add(span.cap);
+        self.free.push((span.start, span.cap));
+        if self.free.len() > 1 {
+            self.free.sort_unstable_by_key(|&(start, _)| start);
+            let mut write = 0usize;
+            for read in 1..self.free.len() {
+                let (s, c) = self.free[read];
+                let prev = &mut self.free[write];
+                if prev.0.saturating_add(prev.1) == s {
+                    prev.1 = prev.1.saturating_add(c);
+                } else {
+                    write += 1;
+                    self.free[write] = (s, c);
+                }
+            }
+            self.free.truncate(write + 1);
+        }
+    }
+
+    /// Commit `items` into `buf`, overwriting `prev` in place whenever its
+    /// capacity suffices, or reallocating from free ranges / tail without moving
+    /// unrelated spans.
+    pub(super) fn commit<T: Clone>(
+        &mut self,
+        buf: &mut Vec<T>,
+        fill: T,
+        prev: BufferSpan,
+        items: &[T],
+    ) -> BufferSpan {
+        let len = items.len() as u32;
+        if len == 0 {
+            self.release(prev);
+            return BufferSpan::default();
+        }
+        if len <= prev.cap {
+            let start = prev.start as usize;
+            buf[start..start + items.len()].clone_from_slice(items);
+            if len < prev.cap {
+                buf[start + items.len()..start + prev.cap as usize].fill(fill);
+            }
+            return BufferSpan {
+                start: prev.start,
+                len,
+                cap: prev.cap,
+            };
+        }
+        self.release(prev);
+        if let Some(pos) = self.free.iter().position(|&(_, cap)| cap >= len) {
+            let (start, cap) = self.free[pos];
+            // Split large free blocks when slack exceeds 2x requested size so a
+            // small update does not consume a giant retired range.
+            if cap >= len.saturating_mul(2) {
+                self.free[pos] = (start + len, cap - len);
+                self.dead_slots = self.dead_slots.saturating_sub(len);
+                let idx = start as usize;
+                buf[idx..idx + items.len()].clone_from_slice(items);
+                return BufferSpan {
+                    start,
+                    len,
+                    cap: len,
+                };
+            }
+            self.free.remove(pos);
+            self.dead_slots = self.dead_slots.saturating_sub(cap);
+            let idx = start as usize;
+            buf[idx..idx + items.len()].clone_from_slice(items);
+            if cap > len {
+                buf[idx + items.len()..idx + cap as usize].fill(fill);
+            }
+            return BufferSpan { start, len, cap };
+        }
+        let start = buf.len() as u32;
+        let cap = if prev.cap == 0 {
+            len
+        } else {
+            len.next_power_of_two()
+        };
+        buf.extend_from_slice(items);
+        if cap > len {
+            buf.resize(start as usize + cap as usize, fill);
+        }
+        BufferSpan { start, len, cap }
+    }
+
+    pub(super) const fn needs_compact(&self, total_len: usize) -> bool {
+        self.dead_slots > 256 && (self.dead_slots as usize).saturating_mul(3) > total_len
+    }
+
+    #[cfg(test)]
+    pub(super) const fn dead_slots(&self) -> u32 {
+        self.dead_slots
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::ops::Range;
@@ -1127,5 +1266,44 @@ mod tests {
         assert_eq!(send(&mut buffer), vec![0..10 * ROW]);
         rotate_to(&mut buffer, numbered(0..10));
         assert_eq!(send(&mut buffer), Vec::<Range<usize>>::new());
+    }
+
+    #[test]
+    fn span_arena_overwrites_in_place_and_coalesces_freed_ranges() {
+        let mut buf: Vec<u32> = vec![10, 11, 12, 20, 21, 22, 30, 31];
+        let mut arena = SpanArena::default();
+        let s0 = BufferSpan::contiguous(0, 3);
+        let s1 = BufferSpan::contiguous(3, 3);
+        let s2 = BufferSpan::contiguous(6, 2);
+
+        // In-place shrink clears trailing slots to `fill`.
+        let s1 = arena.commit(&mut buf, 0, s1, &[99, 100]);
+        assert_eq!(
+            s1,
+            BufferSpan {
+                start: 3,
+                len: 2,
+                cap: 3
+            }
+        );
+        assert_eq!(&buf[0..3], &[10, 11, 12]);
+        assert_eq!(&buf[3..6], &[99, 100, 0]);
+        assert_eq!(&buf[6..8], &[30, 31]);
+
+        // Growing past cap frees old slot to tail and keeps neighbors intact.
+        let s1 = arena.commit(&mut buf, 0, s1, &[1, 2, 3, 4]);
+        assert_eq!(s1.start, 8);
+        assert_eq!(s1.len, 4);
+        assert_eq!(&buf[0..3], &[10, 11, 12]);
+        assert_eq!(&buf[6..8], &[30, 31]);
+        assert_eq!(&buf[8..12], &[1, 2, 3, 4]);
+        assert_eq!(arena.dead_slots(), 3);
+
+        // Adjacent freed slots coalesce so a larger request reuses them.
+        arena.release(s0);
+        arena.release(s2);
+        let reused = arena.commit(&mut buf, 0, BufferSpan::default(), &[7, 7, 7, 7, 7]);
+        assert_eq!(reused.start, 0);
+        assert_eq!(reused.len, 5);
     }
 }

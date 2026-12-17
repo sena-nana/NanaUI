@@ -190,6 +190,7 @@ pub(super) fn quad_surface_from_style(
         content_nine_slice: None,
         content_nine_slice_fill: false,
         shadow_solid: false,
+        subpixel_position: false,
     }
 }
 

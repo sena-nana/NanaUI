@@ -19,7 +19,7 @@ use std::{
     sync::Arc,
 };
 
-use nana_ui_core::BackgroundImage;
+use nana_ui_core::{BackgroundImage, ImageSampling};
 use nana_ui_runtime::{
     AppContext, FrameworkError, MutationQueue, ReplacedMetadata, ReplacedResource,
 };
@@ -66,6 +66,15 @@ pub fn commit_image_natural_sizes(
     Ok(true)
 }
 
+/// Per-bucket content-image observation captured during build for incremental replay.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct RetainedNaturalQuad {
+    id: PrimitiveId,
+    url: Arc<str>,
+    sampling: ImageSampling,
+    waiting: bool,
+}
+
 /// One target's notes: for each quad its last fresh prepare drew with a
 /// content image of known size, that image and size, and whether the host
 /// took them.
@@ -75,6 +84,7 @@ pub(crate) struct NaturalSizes {
     pass: u64,
     /// Entries of `seen` the host has not taken.
     untaken: usize,
+    bucket_capture: Option<Vec<RetainedNaturalQuad>>,
 }
 
 struct Seen {
@@ -90,6 +100,22 @@ impl NaturalSizes {
         self.pass = self.pass.wrapping_add(1);
     }
 
+    pub(super) fn begin_bucket_capture(&mut self) {
+        self.bucket_capture = Some(Vec::new());
+    }
+
+    pub(super) fn end_bucket_capture(&mut self) -> Vec<RetainedNaturalQuad> {
+        self.bucket_capture.take().unwrap_or_default()
+    }
+
+    pub(super) fn replay_bucket(&mut self, cache: &UrlTextureCache, quads: &[RetainedNaturalQuad]) {
+        for q in quads {
+            if let Some(size) = cache.natural_size(&q.url, q.sampling) {
+                self.note(q.id, &q.url, size, q.waiting);
+            }
+        }
+    }
+
     /// Quad `id` is drawn into `bounds`: note the natural size of the content
     /// image it shows, once that is known.
     pub(super) fn note_quad(
@@ -99,10 +125,19 @@ impl NaturalSizes {
         bounds: super::clip::LogicalRect,
         surface: &QuadSurfacePaint,
     ) {
-        if let Some(BackgroundImage::Url { url, sampling, .. }) = surface.content_image.as_ref()
-            && let Some(size) = cache.natural_size(url, *sampling)
-        {
-            self.note(id, url, size, bounds.width <= 0.0 || bounds.height <= 0.0);
+        if let Some(BackgroundImage::Url { url, sampling, .. }) = surface.content_image.as_ref() {
+            let waiting = bounds.width <= 0.0 || bounds.height <= 0.0;
+            if let Some(cap) = &mut self.bucket_capture {
+                cap.push(RetainedNaturalQuad {
+                    id,
+                    url: Arc::from(url.as_str()),
+                    sampling: *sampling,
+                    waiting,
+                });
+            }
+            if let Some(size) = cache.natural_size(url, *sampling) {
+                self.note(id, url, size, waiting);
+            }
         }
     }
 

@@ -158,59 +158,63 @@ pub(super) fn push_solid_instance(
     let paint_index = if is_plain {
         0
     } else {
-        intern_paint(target.paint.pending_mut(), &mut target.paint_intern, paint)
+        target.intern_paint_slot(paint)
     };
-    target.pending_urls.push(paint_url);
-    target.instances.push(SolidInstance {
-        color: pack_color(background, opacity),
-        position,
-        size,
-        border_color: border_top,
-        border_radius: corner_radius,
-        border_widths,
-        shadow_color: if let Some(shadow) = shadow {
-            let alpha_scale = shadow_peak(size, &shadow);
-            pack_color(Some(shadow.color), alpha_scale * opacity)
-        } else {
-            [0.0; 4]
+    target.push_instance_row(
+        paint_url,
+        SolidInstance {
+            color: pack_color(background, opacity),
+            position,
+            size,
+            border_color: border_top,
+            border_radius: corner_radius,
+            border_widths,
+            shadow_color: if let Some(shadow) = shadow {
+                let alpha_scale = shadow_peak(size, &shadow);
+                pack_color(Some(shadow.color), alpha_scale * opacity)
+            } else {
+                [0.0; 4]
+            },
+            shadow_offset: [
+                shadow.map(|shadow| shadow.offset_x).unwrap_or(0.0),
+                shadow.map(|shadow| shadow.offset_y).unwrap_or(0.0),
+            ],
+            shadow_blur_radius: shadow.map(|shadow| shadow.blur_radius).unwrap_or(0.0),
+            // An inset spread shrinks the shape instead of growing it.
+            shadow_spread_radius: shadow.map_or(0.0, |shadow| {
+                match paint.flags & PAINT_SHADOW_INSET {
+                    0 => shadow.spread_radius,
+                    _ => -shadow.spread_radius,
+                }
+            }) + paint.outline_width.max(0.0),
+            motion_origin,
+            snap_paint: [
+                (snap & 0xffff)
+                    | ((target.bounds_motion_id & 0x7fff) << 16)
+                    | (u32::from((paint.flags & PAINT_SHADOW_INSET) != 0) << 31),
+                paint_index,
+            ],
+            affine_abcd: [
+                instance_affine[0],
+                instance_affine[1],
+                instance_affine[2],
+                instance_affine[3],
+            ],
+            affine_ef: [
+                instance_affine[4],
+                instance_affine[5],
+                instance_persp[0],
+                instance_persp[1],
+            ],
+            clip_rect: fragment_clip.rect,
+            clip_inv_abcd: fragment_clip.inv_abcd,
+            clip_inv_ef: [
+                fragment_clip.inv_ef[0],
+                fragment_clip.inv_ef[1],
+                fragment_clip.corner_radius,
+            ],
         },
-        shadow_offset: [
-            shadow.map(|shadow| shadow.offset_x).unwrap_or(0.0),
-            shadow.map(|shadow| shadow.offset_y).unwrap_or(0.0),
-        ],
-        shadow_blur_radius: shadow.map(|shadow| shadow.blur_radius).unwrap_or(0.0),
-        // An inset spread shrinks the shape instead of growing it.
-        shadow_spread_radius: shadow.map_or(0.0, |shadow| match paint.flags & PAINT_SHADOW_INSET {
-            0 => shadow.spread_radius,
-            _ => -shadow.spread_radius,
-        }) + paint.outline_width.max(0.0),
-        motion_origin,
-        snap_paint: [
-            (snap & 0xffff)
-                | ((target.bounds_motion_id & 0x7fff) << 16)
-                | (u32::from((paint.flags & PAINT_SHADOW_INSET) != 0) << 31),
-            paint_index,
-        ],
-        affine_abcd: [
-            instance_affine[0],
-            instance_affine[1],
-            instance_affine[2],
-            instance_affine[3],
-        ],
-        affine_ef: [
-            instance_affine[4],
-            instance_affine[5],
-            instance_persp[0],
-            instance_persp[1],
-        ],
-        clip_rect: fragment_clip.rect,
-        clip_inv_abcd: fragment_clip.inv_abcd,
-        clip_inv_ef: [
-            fragment_clip.inv_ef[0],
-            fragment_clip.inv_ef[1],
-            fragment_clip.corner_radius,
-        ],
-    });
+    );
 }
 
 /// One slot's colour in the instance ABI: linear scRGB, straight alpha times

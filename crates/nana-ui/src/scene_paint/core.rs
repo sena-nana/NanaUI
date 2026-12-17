@@ -457,7 +457,7 @@ impl PreparedBatch {
     }
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct TextureBindingKey {
     pub(super) slot: nana_ui_runtime::TextureSlotName,
     pub(super) width: u32,

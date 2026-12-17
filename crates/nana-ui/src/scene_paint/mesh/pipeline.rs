@@ -6,9 +6,29 @@ use super::arena::{GpuPathInstance, GpuPathVertex};
 use super::gradient::NO_GRADIENT;
 use super::stroke::{
     CLIP_CAPACITY, CLIPS, INSTANCE_CAPACITY, INSTANCES, apply_affine_to_instances,
-    emit_stroke_instances, intern_clip, push_segment, stamp_fragment_clip,
+    emit_stroke_instances, intern_clip, push_segment, stamp_clip_index, stamp_fragment_clip,
     stamp_motion_to_instances,
 };
+use crate::scene_paint::retained_buffer::{BufferSpan, SpanArena};
+
+const STAGE_CLIP_BIT: u32 = 1 << 31;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(in crate::scene_paint) struct MeshBucketSpan {
+    pub(in crate::scene_paint) instances: BufferSpan,
+    pub(in crate::scene_paint) clips: BufferSpan,
+    pub(in crate::scene_paint) path_instances: BufferSpan,
+    pub(in crate::scene_paint) path_gradients: BufferSpan,
+}
+
+#[derive(Default)]
+pub(super) struct MeshStage {
+    pub(super) active: bool,
+    pub(super) instances: Vec<MeshInstance>,
+    pub(super) clips: Vec<GpuClip>,
+    pub(super) clip_intern: HashMap<ClipInternKey, u32>,
+    pub(super) patterns: Vec<String>,
+}
 use super::*;
 
 pub(in crate::scene_paint) struct MeshPipeline {
@@ -305,6 +325,11 @@ impl MeshPipeline {
             clip_intern: HashMap::new(),
             pattern_bind_groups: HashMap::new(),
             pending_patterns: std::collections::HashSet::new(),
+            inst_arena: SpanArena::default(),
+            clip_arena: SpanArena::default(),
+            static_clip_end: 0,
+            patterns_dirty: true,
+            stage: MeshStage::default(),
             corner_exponent: 2.0,
             motion_ids: [0, 0],
             motion_origin: [0.0, 0.0],
@@ -502,6 +527,88 @@ impl MeshPipeline {
         target.instances.upload(queue, gpu_work);
         target.clips.upload(queue, gpu_work);
         if let Some(work) = gpu_work {
+            work.record_batch_rebuild();
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(in crate::scene_paint) fn upload_incremental(
+        &self,
+        target: &mut MeshPipelineTarget,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        url_cache: &scene_paint::url_texture_cache::UrlTextureCache,
+        physical_size: [u32; 2],
+        scale_factor: f32,
+        gpu_work: Option<&crate::gpu_work::GpuWorkSink>,
+    ) {
+        let viewport_scale = if scale_factor.is_finite() && scale_factor > 0.0 {
+            scale_factor
+        } else {
+            1.0
+        };
+        let uniforms = Uniforms {
+            transform: orthographic_scaled(physical_size[0], physical_size[1], viewport_scale),
+            viewport_scale,
+            corner_exponent: target.corner_exponent,
+            _pad: [0.0; 2],
+        };
+        let uniform_bytes: &[u8; std::mem::size_of::<Uniforms>()] = bytemuck::bytes_of(&uniforms)
+            .try_into()
+            .expect("Uniforms byte size");
+        target
+            .uniforms
+            .write_if_changed(queue, gpu_work, uniform_bytes);
+        let (mut rebind, paths_dirty) = target.paths.upload_incremental(device, queue, gpu_work);
+        if target.patterns_dirty {
+            for key in &target.pending_patterns {
+                if target.pattern_bind_groups.contains_key(key) {
+                    continue;
+                }
+                let view = url_cache
+                    .get(key)
+                    .and_then(|c| c.as_ref())
+                    .map(|c| &c.view)
+                    .unwrap_or(&self.pattern_fallback_view);
+                let sampler = if scene_paint::url_texture_cache::is_nearest_key(key) {
+                    &self.pattern_sampler_nearest
+                } else {
+                    &self.pattern_sampler_linear
+                };
+                target.pattern_bind_groups.insert(
+                    key.clone(),
+                    create_pattern_bind_group(device, &self.pattern_layout, view, sampler),
+                );
+            }
+            target.patterns_dirty = false;
+        }
+        let (instances, clips) = (target.instances.len(), target.clips.len());
+        target
+            .instances
+            .resize(device, gpu_work, instances, Resize::GrowOnly);
+        rebind |= target
+            .clips
+            .resize(device, gpu_work, clips, Resize::GrowOnly);
+        if rebind {
+            target.bind_group = mesh_bind_group(
+                device,
+                &self.bind_layout,
+                target.uniforms.buffer(),
+                target.clips.buffer(),
+                target.paths.gradients.buffer(),
+            );
+        }
+        let inst_dirty = target.instances.pending() != target.instances.uploaded();
+        let clips_dirty = !target.clips.is_current();
+        if inst_dirty {
+            target.instances.upload(queue, gpu_work);
+        }
+        if clips_dirty {
+            target.clips.upload(queue, gpu_work);
+        }
+        if (inst_dirty || clips_dirty || paths_dirty || rebind)
+            && let Some(work) = gpu_work
+        {
             work.record_batch_rebuild();
         }
     }
@@ -825,6 +932,11 @@ pub(in crate::scene_paint) struct MeshPipelineTarget {
     pub(super) clip_intern: HashMap<ClipInternKey, u32>,
     pub(super) pattern_bind_groups: HashMap<String, wgpu::BindGroup>,
     pub(super) pending_patterns: std::collections::HashSet<String>,
+    pub(super) inst_arena: SpanArena,
+    pub(super) clip_arena: SpanArena,
+    pub(super) static_clip_end: u32,
+    pub(super) patterns_dirty: bool,
+    pub(super) stage: MeshStage,
     /// The scene's corner curve exponent, set each frame before upload.
     pub(super) corner_exponent: f32,
     pub(super) motion_ids: [u32; 2],
@@ -852,9 +964,191 @@ impl MeshPipelineTarget {
         self.clips.begin_frame();
         self.clip_intern.clear();
         self.pending_patterns.clear();
+        self.inst_arena.reset();
+        self.clip_arena.reset();
+        self.static_clip_end = 0;
+        self.patterns_dirty = true;
+        self.stage.active = false;
+        self.stage.instances.clear();
+        self.stage.clips.clear();
+        self.stage.clip_intern.clear();
+        self.stage.patterns.clear();
         self.motion_ids = [0, 0];
         self.motion_origin = [0.0, 0.0];
         self.paths.begin_frame();
+    }
+
+    pub(in crate::scene_paint) fn begin_incremental_frame(&mut self) {
+        self.motion_ids = [0, 0];
+        self.motion_origin = [0.0, 0.0];
+        self.paths.begin_incremental_frame();
+    }
+
+    pub(in crate::scene_paint) fn finish_cold_build(&mut self) {
+        self.inst_arena.reset();
+        self.clip_arena.reset();
+        self.static_clip_end = self.clips.len() as u32;
+        self.patterns_dirty = true;
+        self.paths.finish_cold_build();
+    }
+
+    pub(in crate::scene_paint) fn begin_stage(&mut self) {
+        self.stage.active = true;
+        self.stage.instances.clear();
+        self.stage.clips.clear();
+        self.stage.clip_intern.clear();
+        self.stage.patterns.clear();
+        self.paths.begin_stage();
+    }
+
+    pub(in crate::scene_paint) fn commit_stage(&mut self, prev: MeshBucketSpan) -> MeshBucketSpan {
+        self.stage.active = false;
+        let clip_span = self.clip_arena.commit(
+            self.clips.pending_mut(),
+            GpuClip::zeroed(),
+            prev.clips,
+            &self.stage.clips,
+        );
+        for inst in &mut self.stage.instances {
+            if inst.clip_index != u32::MAX && (inst.clip_index & STAGE_CLIP_BIT) != 0 {
+                inst.clip_index = clip_span.start + (inst.clip_index & !STAGE_CLIP_BIT);
+            }
+        }
+        let inst_span = self.inst_arena.commit(
+            self.instances.pending_mut(),
+            MeshInstance::zeroed(),
+            prev.instances,
+            &self.stage.instances,
+        );
+        let (path_instances, path_gradients) =
+            self.paths
+                .commit_stage(prev.path_instances, prev.path_gradients, clip_span);
+        if !self.stage.patterns.is_empty() {
+            for key in self.stage.patterns.drain(..) {
+                self.pending_patterns.insert(key);
+            }
+            self.patterns_dirty = true;
+        }
+        self.stage.instances.clear();
+        self.stage.clips.clear();
+        self.stage.clip_intern.clear();
+        MeshBucketSpan {
+            instances: inst_span,
+            clips: clip_span,
+            path_instances,
+            path_gradients,
+        }
+    }
+
+    pub(in crate::scene_paint) fn release_bucket(&mut self, span: MeshBucketSpan) {
+        self.inst_arena.release(span.instances);
+        self.clip_arena.release(span.clips);
+        self.paths
+            .release_bucket(span.path_instances, span.path_gradients);
+    }
+
+    pub(in crate::scene_paint) fn needs_compact(&self) -> bool {
+        self.inst_arena.needs_compact(self.instances.len())
+            || self.clip_arena.needs_compact(self.clips.len())
+            || self.paths.needs_compact()
+    }
+
+    pub(in crate::scene_paint) fn pending_len(&self) -> u32 {
+        self.current_instance_len() as u32
+    }
+
+    pub(in crate::scene_paint) fn path_instance_len(&self) -> u32 {
+        if self.paths.stage.active {
+            self.paths.stage.instances.len() as u32
+        } else {
+            self.paths.instances.len() as u32
+        }
+    }
+
+    pub(in crate::scene_paint) fn mark_bucket_boundary(&mut self) {
+        self.paths.mark_bucket_boundary();
+    }
+
+    fn current_instance_len(&self) -> usize {
+        if self.stage.active {
+            self.stage.instances.len()
+        } else {
+            self.instances.len()
+        }
+    }
+
+    fn active_instances_mut(&mut self) -> &mut Vec<MeshInstance> {
+        if self.stage.active {
+            &mut self.stage.instances
+        } else {
+            self.instances.pending_mut()
+        }
+    }
+
+    fn intern_clip_slot(&mut self, clip: FragmentClip) -> u32 {
+        if self.stage.active {
+            let gpu_clip = GpuClip::from_fragment(clip);
+            let bits = bytemuck::cast::<GpuClip, super::ClipInternKey>(gpu_clip);
+            if let Some(&idx) = self.clip_intern.get(&bits)
+                && idx < self.static_clip_end
+            {
+                return idx;
+            }
+            if let Some(&local) = self.stage.clip_intern.get(&bits) {
+                return STAGE_CLIP_BIT | local;
+            }
+            let local = self.stage.clips.len() as u32;
+            self.stage.clips.push(gpu_clip);
+            self.stage.clip_intern.insert(bits, local);
+            STAGE_CLIP_BIT | local
+        } else {
+            intern_clip(self.clips.pending_mut(), &mut self.clip_intern, clip)
+        }
+    }
+
+    fn finish_stroke_range(
+        &mut self,
+        start: u32,
+        affine: [f32; 6],
+        fragment_clip: FragmentClip,
+    ) -> Option<MeshRange> {
+        if self.stage.active {
+            let clip_index = self.intern_clip_slot(fragment_clip);
+            let instances = &mut self.stage.instances;
+            apply_affine_to_instances(instances, start as usize, affine);
+            stamp_clip_index(instances, start as usize, clip_index);
+            stamp_motion_to_instances(
+                instances,
+                start as usize,
+                self.motion_ids,
+                self.motion_origin,
+            );
+            let instance_count = instances.len() as u32 - start;
+            (instance_count > 0).then_some(MeshRange {
+                first_instance: start,
+                instance_count,
+            })
+        } else {
+            apply_affine_to_instances(self.instances.pending_mut(), start as usize, affine);
+            stamp_fragment_clip(
+                self.instances.pending_mut(),
+                self.clips.pending_mut(),
+                &mut self.clip_intern,
+                start as usize,
+                fragment_clip,
+            );
+            stamp_motion_to_instances(
+                self.instances.pending_mut(),
+                start as usize,
+                self.motion_ids,
+                self.motion_origin,
+            );
+            let instance_count = self.instances.len() as u32 - start;
+            (instance_count > 0).then_some(MeshRange {
+                first_instance: start,
+                instance_count,
+            })
+        }
     }
 
     pub(in crate::scene_paint) fn invalidate_image_bindings(&mut self) {
@@ -911,30 +1205,21 @@ impl MeshPipelineTarget {
                 resolved_pattern.sampling,
             )
             .into_owned();
-            self.pending_patterns.insert(key.clone());
+            if self.stage.active {
+                self.stage.patterns.push(key.clone());
+            } else {
+                self.pending_patterns.insert(key.clone());
+            }
             pattern_key = Some(key);
             self.paths
-                .gradients
-                .push(GpuGradient::from_pattern(resolved_pattern, tex_w, tex_h))
+                .push_gradient(GpuGradient::from_pattern(resolved_pattern, tex_w, tex_h))
         } else {
             match mesh.gradient.as_ref() {
                 None => NO_GRADIENT,
-                Some(resolved) => {
-                    let paths = &mut self.paths;
-                    *paths
-                        .gradient_intern
-                        .entry(Arc::as_ptr(resolved) as usize)
-                        .or_insert_with(|| {
-                            paths.gradients.push(GpuGradient::from_resolved(resolved))
-                        })
-                }
+                Some(resolved) => self.paths.intern_resolved_gradient(resolved),
             }
         };
-        let clip_index = intern_clip(
-            self.clips.pending_mut(),
-            &mut self.clip_intern,
-            fragment_clip,
-        );
+        let clip_index = self.intern_clip_slot(fragment_clip);
         let [a, b, c, d, e, f] = affine;
         // The mask is evaluated where each fragment lands, AA fringe
         // included. Its own entry each time: its map depends on where the
@@ -942,7 +1227,7 @@ impl MeshPipelineTarget {
         let mask = node_mask
             .zip(scene_paint::clip::invert_affine(affine))
             .and_then(|(mask, to_layout)| GpuGradient::from_node_mask(mask, to_layout, origin))
-            .map_or(NO_GRADIENT, |gradient| self.paths.gradients.push(gradient));
+            .map_or(NO_GRADIENT, |gradient| self.paths.push_gradient(gradient));
         #[cfg(test)]
         if let Some(kept) = self.paths.cpu_transformed.as_mut() {
             // How every frame drew paths before they were retained: each
@@ -1021,7 +1306,7 @@ impl MeshPipelineTarget {
         if points.len() < 2 || style.width <= 0.0 {
             return None;
         }
-        let start = self.instances.len() as u32;
+        let start = self.current_instance_len() as u32;
         let packed_color = pack_linear(with_opacity(color, opacity));
         let packed_colors: Vec<[f32; 4]> = if style.colors.len() == points.len() {
             style
@@ -1033,7 +1318,7 @@ impl MeshPipelineTarget {
             Vec::new()
         };
         emit_stroke_instances(
-            self.instances.pending_mut(),
+            self.active_instances_mut(),
             points,
             StrokeStyle {
                 colors: &packed_colors,
@@ -1042,25 +1327,7 @@ impl MeshPipelineTarget {
             packed_color,
             path_length,
         );
-        apply_affine_to_instances(self.instances.pending_mut(), start as usize, affine);
-        stamp_fragment_clip(
-            self.instances.pending_mut(),
-            self.clips.pending_mut(),
-            &mut self.clip_intern,
-            start as usize,
-            fragment_clip,
-        );
-        stamp_motion_to_instances(
-            self.instances.pending_mut(),
-            start as usize,
-            self.motion_ids,
-            self.motion_origin,
-        );
-        let instance_count = self.instances.len() as u32 - start;
-        (instance_count > 0).then_some(MeshRange {
-            first_instance: start,
-            instance_count,
-        })
+        self.finish_stroke_range(start, affine, fragment_clip)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1083,7 +1350,7 @@ impl MeshPipelineTarget {
             bounds.x + bounds.width / 2.0,
             bounds.y + bounds.height / 2.0,
         ];
-        let start = self.instances.len() as u32;
+        let start = self.current_instance_len() as u32;
         let radius = 2.2 * scale * 0.5;
         for index in 0..8_u8 {
             let angle = f32::from(index) * std::f32::consts::FRAC_PI_4;
@@ -1100,7 +1367,7 @@ impl MeshPipelineTarget {
             let mut packed = color;
             packed[3] *= alpha;
             push_segment(
-                self.instances.pending_mut(),
+                self.active_instances_mut(),
                 from,
                 to,
                 radius,
@@ -1110,24 +1377,6 @@ impl MeshPipelineTarget {
                 packed,
             );
         }
-        apply_affine_to_instances(self.instances.pending_mut(), start as usize, affine);
-        stamp_fragment_clip(
-            self.instances.pending_mut(),
-            self.clips.pending_mut(),
-            &mut self.clip_intern,
-            start as usize,
-            fragment_clip,
-        );
-        stamp_motion_to_instances(
-            self.instances.pending_mut(),
-            start as usize,
-            self.motion_ids,
-            self.motion_origin,
-        );
-        let instance_count = self.instances.len() as u32 - start;
-        (instance_count > 0).then_some(MeshRange {
-            first_instance: start,
-            instance_count,
-        })
+        self.finish_stroke_range(start, affine, fragment_clip)
     }
 }

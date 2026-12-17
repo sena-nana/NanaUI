@@ -1,6 +1,8 @@
 //! Retained GPU path vertex/index/instance arena (PathBuffers).
 
-use super::gradient::INITIAL_GRADIENTS;
+use nana_ui_runtime::ResolvedGradient;
+
+use super::gradient::{INITIAL_GRADIENTS, NO_GRADIENT};
 use super::*;
 
 /// One custom-paint path vertex (Issue #217), retained on the GPU as the
@@ -99,6 +101,7 @@ const PATH_ARENA_BUDGET: usize = 64 << 20;
 /// Dead vertices the arena carries before it is compacted, whatever it holds.
 const PATH_COMPACT_MIN_VERTICES: u32 = 16 * 1024;
 
+#[derive(Clone, Debug)]
 pub(in crate::scene_paint) struct PathRange {
     pub first_index: u32,
     pub index_count: u32,
@@ -148,6 +151,16 @@ pub(super) struct PathSlot {
 /// unchanged geometry takes over the one its predecessor left.
 /// Separate from the stroke instances, but drawn with the same globals and
 /// clip palette.
+pub(super) const STAGE_GRAD_BIT: u32 = 1 << 31;
+
+#[derive(Default)]
+pub(super) struct PathStage {
+    pub(super) active: bool,
+    pub(super) instances: Vec<GpuPathInstance>,
+    pub(super) gradients: Vec<GpuGradient>,
+    pub(super) gradient_intern: HashMap<usize, u32>,
+}
+
 pub(in crate::scene_paint) struct PathBuffers {
     /// The gradient table. Keeps the shrink window it shares with
     /// `instances`.
@@ -175,6 +188,11 @@ pub(in crate::scene_paint) struct PathBuffers {
     /// Every slot must be written again: the arena was compacted or replaced.
     pub(super) rewrite: bool,
     pub(super) instances: RetainedBuffer<GpuPathInstance>,
+    pub(super) bucket_inst_start: usize,
+    pub(super) inst_arena: crate::scene_paint::retained_buffer::SpanArena,
+    pub(super) grad_arena: crate::scene_paint::retained_buffer::SpanArena,
+    pub(super) static_grad_end: u32,
+    pub(super) stage: PathStage,
     pub(super) arena_shrink: IdleDecay,
     pub(super) scratch_vertices: Vec<GpuPathVertex>,
     pub(super) scratch_indices: Vec<u32>,
@@ -214,6 +232,11 @@ impl PathBuffers {
                 PATH_INSTANCE_CAPACITY,
                 Realloc::Recorded,
             ),
+            bucket_inst_start: 0,
+            inst_arena: crate::scene_paint::retained_buffer::SpanArena::default(),
+            grad_arena: crate::scene_paint::retained_buffer::SpanArena::default(),
+            static_grad_end: 0,
+            stage: PathStage::default(),
             arena_shrink: IdleDecay::default(),
             scratch_vertices: Vec::new(),
             scratch_indices: Vec::new(),
@@ -236,20 +259,15 @@ impl PathBuffers {
             + self.live_indices as usize * std::mem::size_of::<u32>()
     }
 
-    /// Start a frame: drop the meshes the scene let go of, the ranges no
-    /// held mesh names unless the last frame drew them, those no frame drew
-    /// for [`PATH_RETAIN_FRAMES`], and over [`PATH_ARENA_BUDGET`] every one
-    /// the last frame did not draw; compact the arena once it is mostly dead.
-    /// Draw ranges are handed out after this, so they stay valid.
-    pub(in crate::scene_paint) fn begin_frame(&mut self) {
-        #[cfg(test)]
-        if let Some(kept) = self.cpu_transformed.as_mut() {
-            kept.clear();
-        }
-        self.gradients.begin_frame();
-        self.gradient_intern.clear();
-        self.instances.begin_frame();
-        self.frame += 1;
+    fn should_compact(&self) -> bool {
+        let dead_vertices = self.vertex_end.saturating_sub(self.live_vertices);
+        let dead_indices = self.index_end.saturating_sub(self.live_indices);
+        (self.live_vertices == 0 && self.vertex_end > 0)
+            || dead_vertices > self.live_vertices.max(PATH_COMPACT_MIN_VERTICES)
+            || dead_indices > self.live_indices.max(3 * PATH_COMPACT_MIN_VERTICES)
+    }
+
+    fn sweep_slots(&mut self, refresh_held_frame: bool, allow_compact: bool) {
         let frame = self.frame;
         let over_budget = self.live_bytes() > PATH_ARENA_BUDGET;
         let slots = &self.slots;
@@ -266,6 +284,9 @@ impl PathBuffers {
         for entry in self.resident.values() {
             if let Some(slot) = self.slots.get_mut(&entry.slot) {
                 slot.held = true;
+                if refresh_held_frame {
+                    slot.frame = frame;
+                }
                 // Hold a mesh the scene holds, not one it let go of.
                 if Arc::strong_count(&slot.mesh) == 1
                     && let Some(mesh) = entry.mesh.upgrade()
@@ -298,14 +319,34 @@ impl PathBuffers {
             .retain(|_, entry| slots.contains_key(&entry.slot));
         self.live_vertices = live_vertices;
         self.live_indices = live_indices;
-        let dead_vertices = self.vertex_end - live_vertices;
-        let dead_indices = self.index_end - live_indices;
-        if (live_vertices == 0 && self.vertex_end > 0)
-            || dead_vertices > live_vertices.max(PATH_COMPACT_MIN_VERTICES)
-            || dead_indices > live_indices.max(3 * PATH_COMPACT_MIN_VERTICES)
-        {
+        if allow_compact && self.should_compact() {
             self.compact();
         }
+    }
+
+    /// Start a frame: drop the meshes the scene let go of, the ranges no
+    /// held mesh names unless the last frame drew them, those no frame drew
+    /// for [`PATH_RETAIN_FRAMES`], and over [`PATH_ARENA_BUDGET`] every one
+    /// the last frame did not draw; compact the arena once it is mostly dead.
+    /// Draw ranges are handed out after this, so they stay valid.
+    pub(in crate::scene_paint) fn begin_frame(&mut self) {
+        #[cfg(test)]
+        if let Some(kept) = self.cpu_transformed.as_mut() {
+            kept.clear();
+        }
+        self.gradients.begin_frame();
+        self.gradient_intern.clear();
+        self.instances.begin_frame();
+        self.bucket_inst_start = 0;
+        self.inst_arena.reset();
+        self.grad_arena.reset();
+        self.static_grad_end = 0;
+        self.stage.active = false;
+        self.stage.instances.clear();
+        self.stage.gradients.clear();
+        self.stage.gradient_intern.clear();
+        self.frame += 1;
+        self.sweep_slots(false, true);
     }
 
     /// Pack the live slots at the start of the arena, in the order they
@@ -409,12 +450,166 @@ impl PathBuffers {
     /// Queue `instance`, sharing the last one when it is the same draw state:
     /// the meshes of one node then draw as one.
     pub(in crate::scene_paint) fn instance(&mut self, instance: GpuPathInstance) -> u32 {
-        if let Some(last) = self.instances.pending().last()
+        if self.stage.active {
+            if let Some(last) = self.stage.instances.last()
+                && last.same(&instance)
+            {
+                return self.stage.instances.len() as u32 - 1;
+            }
+            let idx = self.stage.instances.len() as u32;
+            self.stage.instances.push(instance);
+            return idx;
+        }
+        if self.instances.len() > self.bucket_inst_start
+            && let Some(last) = self.instances.pending().last()
             && last.same(&instance)
         {
             return self.instances.len() as u32 - 1;
         }
         self.instances.push(instance)
+    }
+
+    pub(super) fn mark_bucket_boundary(&mut self) {
+        self.bucket_inst_start = self.instances.len();
+    }
+
+    pub(super) fn begin_incremental_frame(&mut self) {
+        #[cfg(test)]
+        if let Some(kept) = self.cpu_transformed.as_mut() {
+            kept.clear();
+        }
+        self.frame += 1;
+        // Sweep dead mesh handles and expired unheld slots without compacting,
+        // because surviving static `CachedBucket`s still reference their `first_index`.
+        self.sweep_slots(true, false);
+    }
+
+    pub(super) fn finish_cold_build(&mut self) {
+        self.inst_arena.reset();
+        self.grad_arena.reset();
+        self.static_grad_end = self.gradients.len() as u32;
+    }
+
+    pub(super) fn begin_stage(&mut self) {
+        self.stage.active = true;
+        self.stage.instances.clear();
+        self.stage.gradients.clear();
+        self.stage.gradient_intern.clear();
+    }
+
+    pub(super) fn push_gradient(&mut self, gradient: GpuGradient) -> u32 {
+        if self.stage.active {
+            let idx = self.stage.gradients.len() as u32;
+            self.stage.gradients.push(gradient);
+            STAGE_GRAD_BIT | idx
+        } else {
+            self.gradients.push(gradient)
+        }
+    }
+
+    pub(super) fn intern_resolved_gradient(&mut self, resolved: &Arc<ResolvedGradient>) -> u32 {
+        let key = Arc::as_ptr(resolved) as usize;
+        if self.stage.active {
+            if let Some(&idx) = self.gradient_intern.get(&key)
+                && idx < self.static_grad_end
+            {
+                return idx;
+            }
+            if let Some(&local_idx) = self.stage.gradient_intern.get(&key) {
+                return STAGE_GRAD_BIT | local_idx;
+            }
+            let local_idx = self.stage.gradients.len() as u32;
+            self.stage
+                .gradients
+                .push(GpuGradient::from_resolved(resolved));
+            self.stage.gradient_intern.insert(key, local_idx);
+            STAGE_GRAD_BIT | local_idx
+        } else {
+            let gradients = &mut self.gradients;
+            *self
+                .gradient_intern
+                .entry(key)
+                .or_insert_with(|| gradients.push(GpuGradient::from_resolved(resolved)))
+        }
+    }
+
+    pub(super) fn commit_stage(
+        &mut self,
+        prev_inst: crate::scene_paint::retained_buffer::BufferSpan,
+        prev_grad: crate::scene_paint::retained_buffer::BufferSpan,
+        clip_span: crate::scene_paint::retained_buffer::BufferSpan,
+    ) -> (
+        crate::scene_paint::retained_buffer::BufferSpan,
+        crate::scene_paint::retained_buffer::BufferSpan,
+    ) {
+        self.stage.active = false;
+        let grad_span = self.grad_arena.commit(
+            self.gradients.pending_mut(),
+            GpuGradient::zeroed(),
+            prev_grad,
+            &self.stage.gradients,
+        );
+        for inst in &mut self.stage.instances {
+            if inst.clip_index != u32::MAX && (inst.clip_index & (1 << 31)) != 0 {
+                inst.clip_index = clip_span.start + (inst.clip_index & !(1 << 31));
+            }
+            if inst.gradient != NO_GRADIENT && (inst.gradient & STAGE_GRAD_BIT) != 0 {
+                inst.gradient = grad_span.start + (inst.gradient & !STAGE_GRAD_BIT);
+            }
+            if inst.mask != NO_GRADIENT && (inst.mask & STAGE_GRAD_BIT) != 0 {
+                inst.mask = grad_span.start + (inst.mask & !STAGE_GRAD_BIT);
+            }
+        }
+        let inst_span = self.inst_arena.commit(
+            self.instances.pending_mut(),
+            GpuPathInstance::zeroed(),
+            prev_inst,
+            &self.stage.instances,
+        );
+        self.stage.instances.clear();
+        self.stage.gradients.clear();
+        self.stage.gradient_intern.clear();
+        (inst_span, grad_span)
+    }
+
+    pub(super) fn release_bucket(
+        &mut self,
+        inst: crate::scene_paint::retained_buffer::BufferSpan,
+        grad: crate::scene_paint::retained_buffer::BufferSpan,
+    ) {
+        self.inst_arena.release(inst);
+        self.grad_arena.release(grad);
+    }
+
+    pub(super) fn needs_compact(&self) -> bool {
+        self.inst_arena.needs_compact(self.instances.len())
+            || self.grad_arena.needs_compact(self.gradients.len())
+            || self.should_compact()
+    }
+
+    pub(in crate::scene_paint) fn upload_incremental(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        gpu_work: Option<&crate::gpu_work::GpuWorkSink>,
+    ) -> (bool, bool) {
+        let (gradients, instances) = (self.gradients.len(), self.instances.len());
+        let rebind = self
+            .gradients
+            .resize(device, gpu_work, gradients, Resize::GrowOnly);
+        let grads_dirty = self.gradients.pending() != self.gradients.uploaded();
+        if grads_dirty {
+            self.gradients.upload(queue, gpu_work);
+        }
+        self.instances
+            .resize(device, gpu_work, instances, Resize::GrowOnly);
+        let insts_dirty = self.instances.pending() != self.instances.uploaded();
+        if insts_dirty {
+            self.instances.upload(queue, gpu_work);
+        }
+        let had_unwritten = !self.unwritten.is_empty() || self.rewrite;
+        self.upload_arena(device, queue, gpu_work);
+        (rebind, grads_dirty || insts_dirty || had_unwritten)
     }
 
     /// Returns whether the gradient buffer was replaced, which invalidates

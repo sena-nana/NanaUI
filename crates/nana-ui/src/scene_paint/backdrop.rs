@@ -786,6 +786,16 @@ impl BackdropPipeline {
         !target.pending.is_empty()
     }
 
+    pub(super) fn push_prepared(
+        target: &mut BackdropPipelineTarget,
+        mut request: BackdropRequest,
+    ) -> u32 {
+        let index = target.pending.len() as u32;
+        request.uniform_slot = index;
+        target.pending.push(request);
+        index
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub(super) fn push(
         target: &mut BackdropPipelineTarget,
@@ -1258,6 +1268,10 @@ pub(super) struct BackdropPipelineTarget {
 }
 
 impl BackdropPipelineTarget {
+    pub(super) fn pending_request(&self, index: u32) -> Option<&BackdropRequest> {
+        self.pending.get(index as usize)
+    }
+
     fn invalidate_scratch_bindings(&mut self) {
         self.blur_h_bind = None;
         self.blur_v_bind = None;

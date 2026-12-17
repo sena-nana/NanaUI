@@ -500,6 +500,42 @@ pub(super) fn quad_painted_bounds(
     painted_bounds(local, outset, affine, persp, scale, scissor)
 }
 
+/// Extend an open icon batch when the new run shares its atlas, scissor and
+/// vertex adjacency.
+pub(super) fn push_icon_run(
+    commands: &mut Vec<DrawCommand>,
+    batching: &mut Batching,
+    icons: &icon::IconPipelineTarget,
+    first: usize,
+    count: usize,
+    scissor: PhysicalRect,
+    painted: PhysicalRect,
+) {
+    if count == 0 {
+        return;
+    }
+    if icon::IconPipeline::slots_are_contiguous_vertices(icons, first, count)
+        && let Some(target) = batching.target(commands, painted, |command| {
+            matches!(command, DrawCommand::Icon { first: prev_first, count: prev_count, scissor: open }
+                if *open == scissor
+                    && *prev_first + *prev_count == first
+                    && icon::IconPipeline::can_extend_run(icons, *prev_first, *prev_count, first))
+        })
+    {
+        let DrawCommand::Icon { count: open_count, .. } = &mut commands[target] else {
+            unreachable!("an icon batch names an icon command")
+        };
+        *open_count += count;
+        return;
+    }
+    batching.open(commands.len(), painted);
+    commands.push(DrawCommand::Icon {
+        first,
+        count,
+        scissor,
+    });
+}
+
 /// Extend an open icon batch when the new slot shares its atlas, scissor and
 /// vertex adjacency.
 pub(super) fn push_icon(
@@ -510,23 +546,15 @@ pub(super) fn push_icon(
     scissor: PhysicalRect,
     painted: PhysicalRect,
 ) {
-    let slot = prepared.index;
-    if let Some(target) = batching.target(commands, painted, |command| {
-        matches!(command, DrawCommand::Icon { first, count, scissor: open }
-            if *open == scissor && icon::IconPipeline::can_extend_run(icons, *first, *count, slot))
-    }) {
-        let DrawCommand::Icon { count, .. } = &mut commands[target] else {
-            unreachable!("an icon batch names an icon command")
-        };
-        *count += 1;
-        return;
-    }
-    batching.open(commands.len(), painted);
-    commands.push(DrawCommand::Icon {
-        first: slot,
-        count: 1,
+    push_icon_run(
+        commands,
+        batching,
+        icons,
+        prepared.index,
+        1,
         scissor,
-    });
+        painted,
+    );
 }
 
 /// Fold a prepared text into an open text run.
@@ -559,6 +587,68 @@ pub(super) fn push_text_run(
     commands.push(DrawCommand::Text { prepared, scissor });
 }
 
+/// Replay a cached text run when [`text::TextPipeline`] was not rebuilt this
+/// frame: folded continuation runs extend the head's painted bounds cleanly if
+/// their chain head is still an open mergeable command; returning `true` when
+/// an intervening draw split a previously-folded run so the caller rebuilds
+/// un-folded text commands instead of dropping the folded tail's segments.
+pub(super) fn push_cached_text_head(
+    commands: &mut Vec<DrawCommand>,
+    batching: &mut Batching,
+    text: &text::TextPipelineTarget,
+    prepared: PreparedText,
+    scissor: PhysicalRect,
+    painted: PhysicalRect,
+) -> bool {
+    if let Some(head_idx) = text::TextPipeline::folded_head(text, prepared.index) {
+        if batching
+            .target(commands, painted, |command| {
+                matches!(
+                    command,
+                    DrawCommand::Text {
+                        prepared: prev,
+                        scissor: open,
+                    } if prev.index == head_idx && *open == scissor
+                )
+            })
+            .is_some()
+        {
+            return false;
+        }
+        return true;
+    }
+    batching.open(commands.len(), painted);
+    commands.push(DrawCommand::Text { prepared, scissor });
+    false
+}
+
+pub(super) fn push_quad_range(
+    commands: &mut Vec<DrawCommand>,
+    batching: &mut Batching,
+    add_range: std::ops::Range<u32>,
+    scissor: PhysicalRect,
+    painted: PhysicalRect,
+) {
+    if add_range.is_empty() {
+        return;
+    }
+    if let Some(target) = batching.target(commands, painted, |command| {
+        matches!(command, DrawCommand::Quads { range, scissor: open }
+            if *open == scissor && range.end == add_range.start)
+    }) {
+        let DrawCommand::Quads { range, .. } = &mut commands[target] else {
+            unreachable!("a quad batch names a quad command")
+        };
+        range.end = add_range.end;
+        return;
+    }
+    batching.open(commands.len(), painted);
+    commands.push(DrawCommand::Quads {
+        range: add_range,
+        scissor,
+    });
+}
+
 pub(super) fn push_quad(
     commands: &mut Vec<DrawCommand>,
     batching: &mut Batching,
@@ -566,21 +656,7 @@ pub(super) fn push_quad(
     scissor: PhysicalRect,
     painted: PhysicalRect,
 ) {
-    if let Some(target) = batching.target(commands, painted, |command| {
-        matches!(command, DrawCommand::Quads { range, scissor: open }
-            if *open == scissor && range.end == index)
-    }) {
-        let DrawCommand::Quads { range, .. } = &mut commands[target] else {
-            unreachable!("a quad batch names a quad command")
-        };
-        range.end = index + 1;
-        return;
-    }
-    batching.open(commands.len(), painted);
-    commands.push(DrawCommand::Quads {
-        range: index..index + 1,
-        scissor,
-    });
+    push_quad_range(commands, batching, index..index + 1, scissor, painted);
 }
 
 pub(super) fn push_mesh_draw(

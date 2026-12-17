@@ -38,6 +38,10 @@ pub struct QuadSurfacePaint {
     pub content_nine_slice_fill: bool,
     /// When set, outer shadows fill the solid box interior instead of hollowing CSS box-shadow style.
     pub shadow_solid: bool,
+    /// Preserve fractional layout coordinates in `QuadPipeline` instead of
+    /// snapping axis-aligned edges onto the integer device grid (used for
+    /// analytical circles lowered from vector paths).
+    pub subpixel_position: bool,
 }
 
 impl QuadSurfacePaint {
@@ -68,8 +72,10 @@ impl QuadSurfacePaint {
             content_nine_slice: _,
             content_nine_slice_fill: _,
             shadow_solid: _,
+            subpixel_position,
         } = self;
         presentation_masks.is_empty()
+            && !*subpixel_position
             && background_material.is_none()
             && border_material.is_none()
             && background_image.is_none()

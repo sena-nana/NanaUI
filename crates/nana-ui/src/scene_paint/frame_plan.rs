@@ -17,6 +17,7 @@
 //! dest already shows, the one kept from when it was painted.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use nana_gpu::__framework;
@@ -33,19 +34,19 @@ use super::damage;
 use super::dest::{DestPassCounts, DestTarget, GroupSlot};
 use super::frame_key::{FrameKey, ResourceVersion};
 use super::host_texture::GpuTexturePipeline;
-use super::icon;
 use super::mesh::StrokeStyle;
 use super::surface_cursor::{SurfaceCursor, SurfaceKind, next_lineage};
 use super::text;
 use super::validate::{ResolvedCustomNodes, ScenePaintError};
 use super::{
-    AlphaEncoding, BLACK, BatchView, DrawCommand, EncodeOrdered, OpaqueCoverQuad, PainterCore,
-    PrefixUse, PreparedBatch, ScenePaintOptions, ScenePaintViewport, ScenePresentationColorSpace,
-    ScenePresentationParameters, TargetResources, clear_color_is_extended, clip_dests_cutting,
-    clip_dests_into, custom_paint_bounds, encode_ordered, explicit_text_color, group_extents_into,
-    mesh_affine, pack_paint_color, painted_bounds, placed_points, polyline_bounds, push_icon,
-    push_mesh_draw, push_path_draw, push_quad, push_text_run, quad_painted_bounds,
-    quad_paints_nothing, rect_meets_target, sync_opacity_groups, wrap_drawn_with_clip_dests,
+    AlphaEncoding, BLACK, BatchView, DrawCommand, EncodeOrdered, EncodeScratch, OpaqueCoverQuad,
+    PainterCore, PrefixUse, PreparedBatch, ScenePaintOptions, ScenePaintViewport,
+    ScenePresentationColorSpace, ScenePresentationParameters, TargetResources,
+    clear_color_is_extended, clip_dests_cutting, clip_dests_into, custom_paint_bounds,
+    encode_ordered, explicit_text_color, mesh_affine, pack_paint_color, painted_bounds,
+    placed_points, polyline_bounds, push_icon, push_mesh_draw, push_path_draw, push_quad,
+    push_text_run, quad_painted_bounds, quad_paints_nothing, rect_meets_target,
+    sync_opacity_groups, wrap_drawn_with_clip_dests,
 };
 use crate::gpu_view::{contains_physical, intersect_physical};
 use crate::gpu_work::{GpuStageTimings, GpuWorkSink};
@@ -81,6 +82,7 @@ pub(super) struct DestHeld {
 /// Per-target cached batch, what the dest holds, and streaming-frame streak.
 pub(super) struct TargetFrameCache {
     pub(super) prepared_batch: Option<PreparedBatch>,
+    pub(super) span_cache: Option<Box<super::span_cache::BucketedBatchCache>>,
     pub(super) dest: Option<DestHeld>,
     pub(super) last_encoded_key: Option<FrameKey>,
     pub(super) changing_frame_streak: u8,
@@ -94,6 +96,7 @@ impl Default for TargetFrameCache {
     fn default() -> Self {
         Self {
             prepared_batch: None,
+            span_cache: None,
             dest: None,
             last_encoded_key: None,
             changing_frame_streak: 0,
@@ -117,6 +120,7 @@ impl TargetFrameCache {
     pub(super) fn invalidate_all(&mut self) {
         self.invalidate_pixels();
         self.prepared_batch = None;
+        self.span_cache = None;
     }
 }
 
@@ -439,468 +443,482 @@ pub(super) fn prepare_or_reuse_batch(
         });
     }
 
-    let scratch = &mut core.encode_scratch;
-    let scale = frame.scale;
-    let dest_physical = frame.dest_physical;
+    let mut cache = target_res.cache.span_cache.take().unwrap_or_default();
+    let result = super::span_cache::prepare_incremental_or_cold(
+        &mut cache,
+        core,
+        target_res,
+        scene,
+        encoder,
+        frame,
+        resolved,
+        host_textures,
+        gpu_renderers,
+        gpu_work,
+    );
+    target_res.cache.span_cache = Some(cache);
+    result
+}
+
+pub(super) struct EmitLoopState {
+    pub(super) group_depth: usize,
+    pub(super) group_slots: u32,
+    pub(super) skipped_layer: Option<(nana_ui_runtime::StableNodeId, usize)>,
+    pub(super) allow_opaque_cover: bool,
+    pub(super) extra_layer_depth: usize,
+    pub(super) skip_text: bool,
+}
+
+pub(super) struct EmittedOpMeta {
+    pub(super) prefix_pops: usize,
+    pub(super) opacity_groups: Arc<[nana_ui_scene::OpacityGroup]>,
+    pub(super) host_slot: Option<Arc<str>>,
+    pub(super) skipped_text: bool,
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn emit_single_operation(
+    operation: &nana_ui_scene::RenderOperation,
+    core: &mut PainterCore,
+    target_res: &mut TargetResources,
+    scene: &UiScene,
+    frame: &FrameParams,
+    host_textures: Option<&HostTextureRegistry>,
+    gpu_renderers: Option<&SceneGpuRendererRegistry>,
+    gpu_work: &GpuWorkSink,
+    scratch: &mut EncodeScratch,
+    state: &mut EmitLoopState,
+) -> Result<Option<EmittedOpMeta>, ScenePaintError> {
+    emit_operation_core::<false>(
+        operation,
+        core,
+        target_res,
+        scene,
+        frame,
+        host_textures,
+        gpu_renderers,
+        gpu_work,
+        scratch,
+        state,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn emit_operations_direct(
+    operations: &[nana_ui_scene::RenderOperation],
+    core: &mut PainterCore,
+    target_res: &mut TargetResources,
+    scene: &UiScene,
+    frame: &FrameParams,
+    host_textures: Option<&HostTextureRegistry>,
+    gpu_renderers: Option<&SceneGpuRendererRegistry>,
+    gpu_work: &GpuWorkSink,
+) -> Result<(), ScenePaintError> {
     let origin = frame.origin;
-    let viewport_clip = frame.viewport_clip;
-    let corner_exponent = frame.corner_exponent;
-    let viewport = frame.viewport;
-    let clear = frame.clear;
-
-    let batch_started = Instant::now();
-    core.url_cache.begin_frame();
-    target_res.natural_sizes.begin_pass();
-    target_res.quads.begin_frame(scale);
-    target_res.painted_demand.begin();
-    target_res.meshes.begin_frame();
-    icon::IconPipeline::begin_frame(&mut target_res.icons, dest_physical);
-    core.text.begin_frame(&mut target_res.text, dest_physical);
-    if let Some(target) = target_res.backdrop.as_mut() {
-        BackdropPipeline::begin_frame(target);
-    }
-    core.inline_gpu.begin_frame(&mut target_res.inline_gpu);
-    target_res.quads.set_corner_exponent(corner_exponent);
-    target_res.meshes.set_corner_exponent(corner_exponent);
-    target_res.text.set_corner_exponent(corner_exponent);
-    core.host_textures.set_corner_exponent(corner_exponent);
-
+    let scale = frame.scale;
+    let mut scratch = std::mem::take(&mut core.encode_scratch);
     scratch.begin_build();
-    let mut group_depth = 0usize;
-    let mut group_slots = 0u32;
-    // A clipped painter layer wholly outside the target, skipped
-    // with everything in it: its node and how deep in it we are.
-    // Culling cannot drop the pair itself, as its contents are
-    // bounded by the layer's clip, not by their own bounds.
-    let mut skipped_layer: Option<(nana_ui_runtime::StableNodeId, usize)> = None;
-    let whole_dest = PhysicalRect {
-        x: 0,
-        y: 0,
-        width: dest_physical[0],
-        height: dest_physical[1],
+    let mut state = EmitLoopState {
+        group_depth: 0,
+        group_slots: 0,
+        skipped_layer: None,
+        allow_opaque_cover: true,
+        extra_layer_depth: 0,
+        skip_text: false,
     };
-    // Scissors/text clips round to physical pixels. Include their
-    // possible edge coverage even at fractional origins/low DPI.
-    let edge_padding = 1.0 / scale;
-    let operations = scene
-        .visible_operations(nana_ui_scene::SceneRect {
-            x: viewport.scene_origin[0] - edge_padding,
-            y: viewport.scene_origin[1] - edge_padding,
-            width: viewport.logical_size[0] + edge_padding * 2.0,
-            height: viewport.logical_size[1] + edge_padding * 2.0,
-        })
-        .map_err(|error| ScenePaintError::InvalidFramePlan(error.to_string()))?;
-    for operation in operations.iter() {
-        let id = match operation {
-            RenderOperation::Draw(id) | RenderOperation::InvokeCustom(id) => *id,
-        };
-        let Some(primitive) = scene.draw_primitive(id) else {
-            continue;
-        };
-        if let Some((node, depth)) = &mut skipped_layer {
-            if *node == primitive.node {
-                match primitive.kind {
-                    ScenePrimitiveKind::LayerBegin { .. } => *depth += 1,
-                    ScenePrimitiveKind::LayerEnd { .. } => {
-                        *depth -= 1;
-                        if *depth == 0 {
-                            skipped_layer = None;
-                        }
-                    }
-                    _ => {}
-                }
-                continue;
-            }
-            skipped_layer = None;
+    let mut result = Ok(());
+    for operation in operations {
+        if let Err(err) = emit_operation_core::<true>(
+            operation,
+            core,
+            target_res,
+            scene,
+            frame,
+            host_textures,
+            gpu_renderers,
+            gpu_work,
+            &mut scratch,
+            &mut state,
+        ) {
+            result = Err(err);
+            break;
         }
-        let encode = scene.compositor_primitive_encode(
-            primitive.primitive,
-            primitive.transform,
-            primitive.paint_opacity,
-        );
-        let opacity = encode.opacity;
-        let encode_transform = encode.transform;
-        target_res
-            .quads
-            .set_motion(encode.motion_ids, encode.transform_origin);
-        target_res.quads.set_bounds_motion(encode.bounds_motion_id);
-        target_res
-            .meshes
-            .set_motion(encode.motion_ids, encode.transform_origin);
-        core.text
-            .set_motion(encode.motion_ids, encode.transform_origin);
-        // A layer never outlives the node that opened it.
-        if scratch
-            .painter_layers
-            .last()
-            .is_some_and(|node| *node != primitive.node)
-        {
+    }
+    if result.is_ok() {
+        if !scratch.painter_layers.is_empty() {
             scratch.batching.close_all();
             while scratch.painter_layers.pop().is_some() {
-                group_depth = group_depth.saturating_sub(1);
+                state.group_depth = state.group_depth.saturating_sub(1);
                 scratch.commands.push(DrawCommand::PopGroup);
             }
         }
         if sync_opacity_groups(
             &mut scratch.commands,
             &mut scratch.group_stack,
-            &mut group_depth,
-            &mut group_slots,
+            &mut state.group_depth,
+            &mut state.group_slots,
             &mut scratch.max_group_depth,
             &mut scratch.group_slots,
-            &scene.primitive_opacity_groups(primitive.primitive),
+            &[],
             scene,
             origin,
             scale,
         ) {
             scratch.batching.close_all();
         }
-        target_res.quads.set_filtering_groups(
-            scratch
-                .group_stack
-                .iter()
-                .filter(|group| !group.filter.is_identity() || group.filter_motion_id != 0)
-                .count(),
-        );
-        // Both ends of a painter layer reach here whatever they
-        // cover, so no culling below can leave one open.
-        match &primitive.kind {
-            ScenePrimitiveKind::LayerBegin {
-                opacity: layer_opacity,
-                blend,
-                clip: layer_clip,
-                mask,
-            } => {
-                let layer_clip = layer_clip.map(|rect| primitive.place(rect));
-                if let Some(rect) = layer_clip
-                    && !encode_transform.is_projective()
-                    && !rect_meets_target(
-                        rect,
-                        clip::paint_affine(encode_transform.0, origin),
-                        scale,
-                        dest_physical,
-                    )
-                {
-                    skipped_layer = Some((primitive.node, 1));
-                    continue;
-                }
-                scratch.batching.close_all();
-                let frag = layer_clip
-                    .map(|rect| {
-                        clip::local_rect_clip(rect, encode_transform, origin)
-                            .for_physical_pixels(scale)
-                    })
-                    .unwrap_or(FragmentClip::PASS);
-                let layer = group_depth;
-                let slot = group_slots;
-                group_slots = group_slots.saturating_add(1);
-                group_depth = group_depth.saturating_add(1);
-                scratch.max_group_depth = scratch.max_group_depth.max(group_depth);
-                let blend_index = match mask {
-                    None => blend.gpu_index(),
-                    Some(nana_ui_core::MaskKind::Alpha) => {
-                        nana_ui_core::MixBlendMode::DestinationIn.gpu_index()
-                    }
-                    Some(nana_ui_core::MaskKind::Luminance) => super::dest::LUMINANCE_MASK_BLEND,
-                };
-                let mut group_slot =
-                    GroupSlot::dest(*layer_opacity, [1.0, 1.0, 1.0], 0.0, 0.0, blend_index, frag);
-                group_slot.clip_scale = if scale.is_finite() && scale > 0.0 {
-                    scale
-                } else {
-                    1.0
-                };
-                scratch.group_slots.push(group_slot);
-                scratch
-                    .commands
-                    .push(DrawCommand::PushGroup { layer, slot });
-                scratch.painter_layers.push(primitive.node);
-                continue;
-            }
-            ScenePrimitiveKind::LayerEnd { mask } => {
-                scratch.batching.close_all();
-                if scratch.painter_layers.pop().is_none() {
-                    continue;
-                }
-                if let Some(mask) = mask {
-                    let (affine, persp) =
-                        paint_transform(encode_transform.0, encode_transform.1, origin);
-                    if let Some(range) = target_res.meshes.push_path(
-                        &mask.mesh,
-                        [
-                            primitive.origin[0] + mask.origin[0],
-                            primitive.origin[1] + mask.origin[1],
-                        ],
-                        mesh_affine(affine, persp),
-                        1.0,
-                        FragmentClip::PASS,
-                        mask.node_mask.as_ref(),
-                        (mask.mode == nana_ui_scene::LayerMaskMode::Tint).then_some((
-                            &core.device,
-                            &core.queue,
-                            &mut core.url_cache,
-                            Some(gpu_work),
-                        )),
-                    ) {
-                        scratch.commands.push(DrawCommand::PathMask {
-                            range,
-                            scissor: whole_dest,
-                            mode: mask.mode,
-                        });
+    }
+    core.encode_scratch = scratch;
+    result
+}
+
+#[allow(clippy::too_many_arguments)]
+fn emit_operation_core<const DIRECT: bool>(
+    operation: &nana_ui_scene::RenderOperation,
+    core: &mut PainterCore,
+    target_res: &mut TargetResources,
+    scene: &UiScene,
+    frame: &FrameParams,
+    host_textures: Option<&HostTextureRegistry>,
+    gpu_renderers: Option<&SceneGpuRendererRegistry>,
+    gpu_work: &GpuWorkSink,
+    scratch: &mut EncodeScratch,
+    state: &mut EmitLoopState,
+) -> Result<Option<EmittedOpMeta>, ScenePaintError> {
+    let viewport = frame.viewport;
+    let scale = frame.scale;
+    let dest_physical = frame.dest_physical;
+    let origin = frame.origin;
+    let viewport_clip = frame.viewport_clip;
+    let corner_exponent = frame.corner_exponent;
+    let clear = frame.clear;
+    let allow_opaque_cover = state.allow_opaque_cover;
+    let whole_dest = PhysicalRect {
+        x: 0,
+        y: 0,
+        width: dest_physical[0],
+        height: dest_physical[1],
+    };
+
+    if !DIRECT {
+        scratch.commands.clear();
+        scratch.batching.clear();
+        scratch.group_slots.clear();
+        scratch.opaque_cover_quad = None;
+        scratch.max_group_depth = 0;
+    }
+
+    let id = match *operation {
+        RenderOperation::Draw(id) | RenderOperation::InvokeCustom(id) => id,
+    };
+    let Some(primitive) = scene.draw_primitive(id) else {
+        return Ok(None);
+    };
+    if let Some((node, depth)) = &mut state.skipped_layer {
+        if *node == primitive.node {
+            match primitive.kind {
+                ScenePrimitiveKind::LayerBegin { .. } => *depth += 1,
+                ScenePrimitiveKind::LayerEnd { .. } => {
+                    *depth -= 1;
+                    if *depth == 0 {
+                        state.skipped_layer = None;
                     }
                 }
-                group_depth = group_depth.saturating_sub(1);
-                scratch.commands.push(DrawCommand::PopGroup);
-                continue;
+                _ => {}
             }
-            _ => {}
+            return Ok(None);
         }
-        let Some(clip) = intersect_clips(viewport_clip, &primitive.clips, origin) else {
-            continue;
-        };
-        let Some(scissor) = physical_scissor(clip, scale, dest_physical) else {
-            continue;
-        };
-        let clips = match &primitive.kind {
-            ScenePrimitiveKind::Quad { surface, .. } => match &surface.polygon_clip {
-                Some(own) => clip::without_own_polygon(
-                    &primitive.clips,
-                    primitive.placed_bounds(),
-                    primitive.transform,
-                    own,
-                ),
-                None => &primitive.clips[..],
-            },
-            _ => &primitive.clips[..],
-        };
-        let frag_clip = clip::fragment_clip(clips, origin);
-        // Quads, icons and host textures test no polygon or ellipse:
-        // an innermost one dest-wraps them with its rectangle
-        // (`clip_dests_for`), which must not ramp in their own shader
-        // as well, or an edge the two share would fade twice.
-        let vertex_clip = if frag_clip.polygon_count > 0 {
-            FragmentClip::PASS
-        } else {
-            frag_clip
-        };
-        let (affine, persp) = paint_transform(encode_transform.0, encode_transform.1, origin);
-        // The geometry is in its node's coordinates: put it where the
-        // node stands first, one add per coordinate, as a box laid out
-        // there is. Only then does the transform -- and the grid it
-        // snaps a translation to -- apply, so a box that moved paints
-        // what one laid out where it now stands does.
-        let bounds = local_rect(primitive.placed_bounds());
-        // Wrapping drains and re-inserts this primitive's commands
-        // behind a `PushGroup`, so no batch may span the edit.
-        clip_dests_into(&primitive.kind, clips, origin, &mut scratch.clip_dests);
-        if !scratch.clip_dests.is_empty() {
+        state.skipped_layer = None;
+    }
+    let encode = scene.compositor_primitive_encode(
+        primitive.primitive,
+        primitive.transform,
+        primitive.paint_opacity,
+    );
+    let opacity = encode.opacity;
+    let encode_transform = encode.transform;
+    target_res
+        .quads
+        .set_motion(encode.motion_ids, encode.transform_origin);
+    target_res.quads.set_bounds_motion(encode.bounds_motion_id);
+    target_res
+        .meshes
+        .set_motion(encode.motion_ids, encode.transform_origin);
+    core.text
+        .set_motion(encode.motion_ids, encode.transform_origin);
+
+    // A layer never outlives the node that opened it.
+    let mut prefix_pops = 0usize;
+    if scratch
+        .painter_layers
+        .last()
+        .is_some_and(|node| *node != primitive.node)
+    {
+        if DIRECT {
             scratch.batching.close_all();
-        }
-        let command_start = scratch.commands.len();
-        let painted_start = scratch.batching.painted.len();
-        match &primitive.kind {
-            ScenePrimitiveKind::Quad {
-                background,
-                border_color,
-                border_width,
-                corner_radius,
-                shadow,
-                surface,
-            } if quad_paints_nothing(
-                *background,
-                *border_color,
-                *border_width,
-                shadow.as_ref(),
-                surface,
-            ) =>
-            {
-                // A box with no fill, edge, shadow or image draws no
-                // pixel. Shading it anyway costs its whole area: a
-                // window-sized rounded container on every frame.
-                target_res
-                    .natural_sizes
-                    .note_quad(&core.url_cache, id, bounds, surface);
+            while scratch.painter_layers.pop().is_some() {
+                state.group_depth = state.group_depth.saturating_sub(1);
+                scratch.commands.push(DrawCommand::PopGroup);
             }
-            ScenePrimitiveKind::Quad {
-                background,
-                border_color,
-                border_width,
-                corner_radius,
-                shadow,
-                surface,
-            } => {
-                let (quad_bounds, quad_radii) = if let Some(cb) = encode.clip_bounds {
-                    (
-                        LogicalRect {
-                            x: bounds.x + cb.x,
-                            y: bounds.y + cb.y,
-                            width: cb.width.max(0.0),
-                            height: cb.height.max(0.0),
-                        },
-                        cb.radii.map(|r| r.max(0.0)),
-                    )
-                } else {
-                    (bounds, *corner_radius)
-                };
-                let painted = if encode.bounds_motion_id != 0 {
-                    scissor
-                } else {
-                    quad_painted_bounds(
-                        quad_bounds,
-                        shadow.as_ref(),
-                        surface,
-                        affine,
-                        persp,
-                        scale,
-                        scissor,
-                        dest_physical,
-                    )
-                };
-                if let Some(index) = core.quads.push_with_work(
-                    &mut target_res.quads,
-                    &core.device,
-                    &core.queue,
-                    &mut core.url_cache,
-                    quad_bounds,
-                    clip,
-                    vertex_clip,
-                    affine,
-                    persp,
+        } else {
+            while scratch.painter_layers.pop().is_some() {
+                prefix_pops += 1;
+            }
+        }
+    }
+
+    let opacity_groups = scene.primitive_opacity_groups(primitive.primitive);
+    let opacity_depth = opacity_groups
+        .iter()
+        .filter(|group| !group.is_identity())
+        .count();
+    target_res.quads.set_filtering_groups(
+        opacity_groups
+            .iter()
+            .filter(|group| {
+                !group.is_identity() && (!group.filter.is_identity() || group.filter_motion_id != 0)
+            })
+            .count(),
+    );
+    let host_slot = match &primitive.kind {
+        ScenePrimitiveKind::HostTexture { texture, .. } => Some(Arc::clone(&texture.slot)),
+        _ => None,
+    };
+
+    if DIRECT
+        && sync_opacity_groups(
+            &mut scratch.commands,
+            &mut scratch.group_stack,
+            &mut state.group_depth,
+            &mut state.group_slots,
+            &mut scratch.max_group_depth,
+            &mut scratch.group_slots,
+            &opacity_groups,
+            scene,
+            origin,
+            scale,
+        )
+    {
+        scratch.batching.close_all();
+    }
+
+    let mut group_depth = if DIRECT {
+        state.group_depth
+    } else {
+        opacity_depth + scratch.painter_layers.len() + state.extra_layer_depth
+    };
+    let mut group_slots = if DIRECT { state.group_slots } else { 0u32 };
+    let mut skipped_layer = state.skipped_layer;
+    let skipped_text = state.skip_text && matches!(primitive.kind, ScenePrimitiveKind::Text { .. });
+    if !skipped_text {
+        for _once in [()] {
+            // Both ends of a painter layer reach here whatever they
+            // cover, so no culling below can leave one open.
+            match &primitive.kind {
+                ScenePrimitiveKind::LayerBegin {
+                    opacity: layer_opacity,
+                    blend,
+                    clip: layer_clip,
+                    mask,
+                } => {
+                    let layer_clip = layer_clip.map(|rect| primitive.place(rect));
+                    if let Some(rect) = layer_clip
+                        && !encode_transform.is_projective()
+                        && !rect_meets_target(
+                            rect,
+                            clip::paint_affine(encode_transform.0, origin),
+                            scale,
+                            dest_physical,
+                        )
+                    {
+                        skipped_layer = Some((primitive.node, 1));
+                        continue;
+                    }
+                    scratch.batching.close_all();
+                    let frag = layer_clip
+                        .map(|rect| {
+                            clip::local_rect_clip(rect, encode_transform, origin)
+                                .for_physical_pixels(scale)
+                        })
+                        .unwrap_or(FragmentClip::PASS);
+                    let layer = group_depth;
+                    let slot = group_slots;
+                    group_slots = group_slots.saturating_add(1);
+                    group_depth = group_depth.saturating_add(1);
+                    scratch.max_group_depth = scratch.max_group_depth.max(group_depth);
+                    let blend_index = match mask {
+                        None => blend.gpu_index(),
+                        Some(nana_ui_core::MaskKind::Alpha) => {
+                            nana_ui_core::MixBlendMode::DestinationIn.gpu_index()
+                        }
+                        Some(nana_ui_core::MaskKind::Luminance) => {
+                            super::dest::LUMINANCE_MASK_BLEND
+                        }
+                    };
+                    let mut group_slot = GroupSlot::dest(
+                        *layer_opacity,
+                        [1.0, 1.0, 1.0],
+                        0.0,
+                        0.0,
+                        blend_index,
+                        frag,
+                    );
+                    group_slot.clip_scale = if scale.is_finite() && scale > 0.0 {
+                        scale
+                    } else {
+                        1.0
+                    };
+                    scratch.group_slots.push(group_slot);
+                    scratch
+                        .commands
+                        .push(DrawCommand::PushGroup { layer, slot });
+                    scratch.painter_layers.push(primitive.node);
+                    continue;
+                }
+                ScenePrimitiveKind::LayerEnd { mask } => {
+                    scratch.batching.close_all();
+                    if scratch.painter_layers.pop().is_none() {
+                        continue;
+                    }
+                    if let Some(mask) = mask {
+                        let (affine, persp) =
+                            paint_transform(encode_transform.0, encode_transform.1, origin);
+                        if let Some(range) = target_res.meshes.push_path(
+                            &mask.mesh,
+                            [
+                                primitive.origin[0] + mask.origin[0],
+                                primitive.origin[1] + mask.origin[1],
+                            ],
+                            mesh_affine(affine, persp),
+                            1.0,
+                            FragmentClip::PASS,
+                            mask.node_mask.as_ref(),
+                            (mask.mode == nana_ui_scene::LayerMaskMode::Tint).then_some((
+                                &core.device,
+                                &core.queue,
+                                &mut core.url_cache,
+                                Some(gpu_work),
+                            )),
+                        ) {
+                            scratch.commands.push(DrawCommand::PathMask {
+                                range,
+                                scissor: whole_dest,
+                                mode: mask.mode,
+                            });
+                        }
+                    }
+                    group_depth = group_depth.saturating_sub(1);
+                    scratch.commands.push(DrawCommand::PopGroup);
+                    continue;
+                }
+                _ => {}
+            }
+            let Some(clip) = intersect_clips(viewport_clip, &primitive.clips, origin) else {
+                continue;
+            };
+            let Some(scissor) = physical_scissor(clip, scale, dest_physical) else {
+                continue;
+            };
+            let clips = match &primitive.kind {
+                ScenePrimitiveKind::Quad { surface, .. } => match &surface.polygon_clip {
+                    Some(own) => clip::without_own_polygon(
+                        &primitive.clips,
+                        primitive.placed_bounds(),
+                        primitive.transform,
+                        own,
+                    ),
+                    None => &primitive.clips[..],
+                },
+                _ => &primitive.clips[..],
+            };
+            let frag_clip = clip::fragment_clip(clips, origin);
+            // Quads, icons and host textures test no polygon or ellipse:
+            // an innermost one dest-wraps them with its rectangle
+            // (`clip_dests_for`), which must not ramp in their own shader
+            // as well, or an edge the two share would fade twice.
+            let vertex_clip = if frag_clip.polygon_count > 0 {
+                FragmentClip::PASS
+            } else {
+                frag_clip
+            };
+            let (affine, persp) = paint_transform(encode_transform.0, encode_transform.1, origin);
+            // The geometry is in its node's coordinates: put it where the
+            // node stands first, one add per coordinate, as a box laid out
+            // there is. Only then does the transform -- and the grid it
+            // snaps a translation to -- apply, so a box that moved paints
+            // what one laid out where it now stands does.
+            let bounds = local_rect(primitive.placed_bounds());
+            // Wrapping drains and re-inserts this primitive's commands
+            // behind a `PushGroup`, so no batch may span the edit.
+            clip_dests_into(&primitive.kind, clips, origin, &mut scratch.clip_dests);
+            if !scratch.clip_dests.is_empty() {
+                scratch.batching.close_all();
+            }
+            let command_start = scratch.commands.len();
+            let painted_start = scratch.batching.painted.len();
+            match &primitive.kind {
+                ScenePrimitiveKind::Quad {
+                    background,
+                    border_color,
+                    border_width,
+                    corner_radius,
+                    shadow,
+                    surface,
+                } if quad_paints_nothing(
                     *background,
                     *border_color,
                     *border_width,
-                    quad_radii,
-                    *shadow,
-                    opacity,
+                    shadow.as_ref(),
                     surface,
-                    Some(gpu_work),
-                ) {
-                    // The blurred backdrop is part of the surface's
-                    // paint and takes its opacity, as CSS's does: a
-                    // fully transparent surface shows none of it.
-                    if let Some(filter) = surface
-                        .backdrop_filter
-                        .filter(|f| f.is_active() && opacity > 0.0)
-                    {
-                        let world_bounds = transformed_aabb_projective(bounds, affine, persp);
-                        let phys = physical_bounds(world_bounds, scale, scissor);
-                        let radii = corner_radius.map(|r| r * scale);
-                        let backdrop_target = ensure_backdrop(
-                            &mut core.backdrop,
-                            &mut target_res.backdrop,
-                            &core.gpu,
-                            &core.device,
-                            core.format,
-                        )?;
-                        let bidx = BackdropPipeline::push(
-                            backdrop_target,
-                            target_res.quads.last_surface_paint_index(),
-                            [
-                                phys.x as f32,
-                                phys.y as f32,
-                                phys.width as f32,
-                                phys.height as f32,
-                            ],
-                            radii,
-                            filter,
-                            opacity,
-                            frag_clip.for_physical_pixels(scale),
-                            scale,
-                            dest_physical,
-                            bounds,
-                            affine,
-                        );
-                        scratch.batching.close_all();
-                        scratch.commands.push(DrawCommand::Backdrop { index: bidx });
-                    }
-                    let first_root_quad = group_depth == 0
-                        && scratch.commands.is_empty()
-                        && scratch.clip_dests.is_empty()
-                        && vertex_clip == FragmentClip::PASS
-                        && frag_clip == FragmentClip::PASS
-                        && encode.motion_ids == (0, 0)
-                        && encode.bounds_motion_id == 0
-                        && encode.clip_bounds.is_none()
-                        && clip::is_translation_projective(affine, persp);
-                    for quad_index in index..target_res.quads.pending_len() {
-                        push_quad(
-                            &mut scratch.commands,
-                            &mut scratch.batching,
-                            quad_index,
-                            scissor,
-                            painted,
-                        );
-                    }
-                    if first_root_quad
-                        && target_res.quads.pending_len() == index + 1
-                        && scratch.commands.len() == 1
-                        && let Some(bg) = primitive.kind.opaque_solid_cover_color(opacity)
-                    {
-                        let linear = pack_paint_color(bg);
-                        if linear[3] >= 1.0 && linear[..3].iter().all(|c| c.is_finite()) {
-                            let pos_x = clip::on_grid(bounds.x, affine[4], scale);
-                            let pos_y = clip::on_grid(bounds.y, affine[5], scale);
-                            let max_w = dest_physical[0] as f32;
-                            let max_h = dest_physical[1] as f32;
-                            // Conservative interior coverage: every pixel center inside
-                            // `quad_rect` must have `fill_alpha == 1.0` in `quad_solid.wgsl`
-                            // (no fractional-edge AA blending over `clear_color`).
-                            let px0 = (pos_x * scale - 1e-4).ceil().clamp(0.0, max_w) as u32;
-                            let py0 = (pos_y * scale - 1e-4).ceil().clamp(0.0, max_h) as u32;
-                            let px1 = ((pos_x + bounds.width) * scale + 1e-4)
-                                .floor()
-                                .clamp(0.0, max_w) as u32;
-                            let py1 = ((pos_y + bounds.height) * scale + 1e-4)
-                                .floor()
-                                .clamp(0.0, max_h) as u32;
-                            let quad_rect = PhysicalRect {
-                                x: px0,
-                                y: py0,
-                                width: px1.saturating_sub(px0),
-                                height: py1.saturating_sub(py0),
-                            };
-                            let covered_rect = intersect_physical(quad_rect, scissor);
-                            if covered_rect.width > 0 && covered_rect.height > 0 {
-                                scratch.opaque_cover_quad = Some(OpaqueCoverQuad {
-                                    covered_rect,
-                                    linear_color: [linear[0], linear[1], linear[2], 1.0],
-                                    quad_index: index,
-                                });
-                            }
-                        }
-                    }
+                ) =>
+                {
+                    // A box with no fill, edge, shadow or image draws no
+                    // pixel. Shading it anyway costs its whole area: a
+                    // window-sized rounded container on every frame.
+                    target_res
+                        .natural_sizes
+                        .note_quad(&core.url_cache, id, bounds, surface);
                 }
-                target_res
-                    .natural_sizes
-                    .note_quad(&core.url_cache, id, bounds, surface);
-            }
-            ScenePrimitiveKind::QuadBatch {
-                bounds: batch,
-                background,
-                border_color,
-                border_width,
-                corner_radius,
-                shadow,
-                surface,
-            } => {
-                for item in batch {
-                    let item_bounds = local_rect(primitive.place(*item));
-                    let painted = quad_painted_bounds(
-                        item_bounds,
-                        shadow.as_ref(),
-                        surface,
-                        affine,
-                        persp,
-                        scale,
-                        scissor,
-                        dest_physical,
-                    );
+                ScenePrimitiveKind::Quad {
+                    background,
+                    border_color,
+                    border_width,
+                    corner_radius,
+                    shadow,
+                    surface,
+                } => {
+                    let (quad_bounds, quad_radii) = if let Some(cb) = encode.clip_bounds {
+                        (
+                            LogicalRect {
+                                x: bounds.x + cb.x,
+                                y: bounds.y + cb.y,
+                                width: cb.width.max(0.0),
+                                height: cb.height.max(0.0),
+                            },
+                            cb.radii.map(|r| r.max(0.0)),
+                        )
+                    } else {
+                        (bounds, *corner_radius)
+                    };
+                    let painted = if encode.bounds_motion_id != 0 {
+                        scissor
+                    } else {
+                        quad_painted_bounds(
+                            quad_bounds,
+                            shadow.as_ref(),
+                            surface,
+                            affine,
+                            persp,
+                            scale,
+                            scissor,
+                            dest_physical,
+                        )
+                    };
                     if let Some(index) = core.quads.push_with_work(
                         &mut target_res.quads,
                         &core.device,
                         &core.queue,
                         &mut core.url_cache,
-                        item_bounds,
+                        quad_bounds,
                         clip,
                         vertex_clip,
                         affine,
@@ -908,18 +926,20 @@ pub(super) fn prepare_or_reuse_batch(
                         *background,
                         *border_color,
                         *border_width,
-                        *corner_radius,
+                        quad_radii,
                         *shadow,
                         opacity,
                         surface,
                         Some(gpu_work),
                     ) {
+                        // The blurred backdrop is part of the surface's
+                        // paint and takes its opacity, as CSS's does: a
+                        // fully transparent surface shows none of it.
                         if let Some(filter) = surface
                             .backdrop_filter
                             .filter(|f| f.is_active() && opacity > 0.0)
                         {
-                            let world_bounds =
-                                transformed_aabb_projective(item_bounds, affine, persp);
+                            let world_bounds = transformed_aabb_projective(bounds, affine, persp);
                             let phys = physical_bounds(world_bounds, scale, scissor);
                             let radii = corner_radius.map(|r| r * scale);
                             let backdrop_target = ensure_backdrop(
@@ -944,12 +964,22 @@ pub(super) fn prepare_or_reuse_batch(
                                 frag_clip.for_physical_pixels(scale),
                                 scale,
                                 dest_physical,
-                                item_bounds,
+                                bounds,
                                 affine,
                             );
                             scratch.batching.close_all();
                             scratch.commands.push(DrawCommand::Backdrop { index: bidx });
                         }
+                        let first_root_quad = allow_opaque_cover
+                            && group_depth == 0
+                            && scratch.commands.is_empty()
+                            && scratch.clip_dests.is_empty()
+                            && vertex_clip == FragmentClip::PASS
+                            && frag_clip == FragmentClip::PASS
+                            && encode.motion_ids == (0, 0)
+                            && encode.bounds_motion_id == 0
+                            && encode.clip_bounds.is_none()
+                            && clip::is_translation_projective(affine, persp);
                         for quad_index in index..target_res.quads.pending_len() {
                             push_quad(
                                 &mut scratch.commands,
@@ -959,26 +989,156 @@ pub(super) fn prepare_or_reuse_batch(
                                 painted,
                             );
                         }
+                        if first_root_quad
+                            && target_res.quads.pending_len() == index + 1
+                            && scratch.commands.len() == 1
+                            && let Some(bg) = primitive.kind.opaque_solid_cover_color(opacity)
+                        {
+                            let linear = pack_paint_color(bg);
+                            if linear[3] >= 1.0 && linear[..3].iter().all(|c| c.is_finite()) {
+                                let pos_x = clip::on_grid(bounds.x, affine[4], scale);
+                                let pos_y = clip::on_grid(bounds.y, affine[5], scale);
+                                let max_w = dest_physical[0] as f32;
+                                let max_h = dest_physical[1] as f32;
+                                // Conservative interior coverage: every pixel center inside
+                                // `quad_rect` must have `fill_alpha == 1.0` in `quad_solid.wgsl`
+                                // (no fractional-edge AA blending over `clear_color`).
+                                let px0 = (pos_x * scale - 1e-4).ceil().clamp(0.0, max_w) as u32;
+                                let py0 = (pos_y * scale - 1e-4).ceil().clamp(0.0, max_h) as u32;
+                                let px1 = ((pos_x + bounds.width) * scale + 1e-4)
+                                    .floor()
+                                    .clamp(0.0, max_w)
+                                    as u32;
+                                let py1 = ((pos_y + bounds.height) * scale + 1e-4)
+                                    .floor()
+                                    .clamp(0.0, max_h)
+                                    as u32;
+                                let quad_rect = PhysicalRect {
+                                    x: px0,
+                                    y: py0,
+                                    width: px1.saturating_sub(px0),
+                                    height: py1.saturating_sub(py0),
+                                };
+                                let covered_rect = intersect_physical(quad_rect, scissor);
+                                if covered_rect.width > 0 && covered_rect.height > 0 {
+                                    scratch.opaque_cover_quad = Some(OpaqueCoverQuad {
+                                        covered_rect,
+                                        linear_color: [linear[0], linear[1], linear[2], 1.0],
+                                        quad_index: index,
+                                    });
+                                }
+                            }
+                        }
+                    }
+                    target_res
+                        .natural_sizes
+                        .note_quad(&core.url_cache, id, bounds, surface);
+                }
+                ScenePrimitiveKind::QuadBatch {
+                    bounds: batch,
+                    background,
+                    border_color,
+                    border_width,
+                    corner_radius,
+                    shadow,
+                    surface,
+                } => {
+                    for item in batch {
+                        let item_bounds = local_rect(primitive.place(*item));
+                        let painted = quad_painted_bounds(
+                            item_bounds,
+                            shadow.as_ref(),
+                            surface,
+                            affine,
+                            persp,
+                            scale,
+                            scissor,
+                            dest_physical,
+                        );
+                        if let Some(index) = core.quads.push_with_work(
+                            &mut target_res.quads,
+                            &core.device,
+                            &core.queue,
+                            &mut core.url_cache,
+                            item_bounds,
+                            clip,
+                            vertex_clip,
+                            affine,
+                            persp,
+                            *background,
+                            *border_color,
+                            *border_width,
+                            *corner_radius,
+                            *shadow,
+                            opacity,
+                            surface,
+                            Some(gpu_work),
+                        ) {
+                            if let Some(filter) = surface
+                                .backdrop_filter
+                                .filter(|f| f.is_active() && opacity > 0.0)
+                            {
+                                let world_bounds =
+                                    transformed_aabb_projective(item_bounds, affine, persp);
+                                let phys = physical_bounds(world_bounds, scale, scissor);
+                                let radii = corner_radius.map(|r| r * scale);
+                                let backdrop_target = ensure_backdrop(
+                                    &mut core.backdrop,
+                                    &mut target_res.backdrop,
+                                    &core.gpu,
+                                    &core.device,
+                                    core.format,
+                                )?;
+                                let bidx = BackdropPipeline::push(
+                                    backdrop_target,
+                                    target_res.quads.last_surface_paint_index(),
+                                    [
+                                        phys.x as f32,
+                                        phys.y as f32,
+                                        phys.width as f32,
+                                        phys.height as f32,
+                                    ],
+                                    radii,
+                                    filter,
+                                    opacity,
+                                    frag_clip.for_physical_pixels(scale),
+                                    scale,
+                                    dest_physical,
+                                    item_bounds,
+                                    affine,
+                                );
+                                scratch.batching.close_all();
+                                scratch.commands.push(DrawCommand::Backdrop { index: bidx });
+                            }
+                            for quad_index in index..target_res.quads.pending_len() {
+                                push_quad(
+                                    &mut scratch.commands,
+                                    &mut scratch.batching,
+                                    quad_index,
+                                    scissor,
+                                    painted,
+                                );
+                            }
+                        }
                     }
                 }
-            }
-            ScenePrimitiveKind::Text {
-                content,
-                color,
-                vertical_alignment,
-                spans,
-                layout,
-                fallback,
-                rich,
-                presentation,
-            } => {
-                let node = primitive.node.get();
-                let slot = id.slot;
-                let mut pass = 0u32;
-                let opaque_backdrop = group_depth == 0;
-                core.text.set_effects(rich.as_ref());
-                core.text.set_glyph_presentation(presentation.as_ref());
-                let mut push_text =
+                ScenePrimitiveKind::Text {
+                    content,
+                    color,
+                    vertical_alignment,
+                    spans,
+                    layout,
+                    fallback,
+                    rich,
+                    presentation,
+                } => {
+                    let node = primitive.node.get();
+                    let slot = id.slot;
+                    let mut pass = 0u32;
+                    let opaque_backdrop = group_depth == 0;
+                    core.text.set_effects(rich.as_ref());
+                    core.text.set_glyph_presentation(presentation.as_ref());
+                    let mut push_text =
                     |commands: &mut Vec<DrawCommand>,
                      batching: &mut super::Batching,
                      extra_offset: [f32; 2],
@@ -1025,113 +1185,81 @@ pub(super) fn prepare_or_reuse_batch(
                             );
                         }
                     };
-                push_text(
-                    &mut scratch.commands,
-                    &mut scratch.batching,
-                    [0.0, 0.0],
-                    None,
-                    explicit_text_color(*color).map(pack_paint_color),
-                    explicit_text_color(*color),
-                );
-            }
-            ScenePrimitiveKind::QuadColorBatch {
-                bounds: batch,
-                colors,
-                border_color,
-                border_width,
-                corner_radius,
-            } => {
-                let no_shadow: Option<nana_ui_runtime::scene_contract::ComponentElevation> = None;
-                let default_surface = nana_ui_scene::QuadSurfacePaint::default();
-                for (item, color) in batch.iter().zip(colors.iter()) {
-                    let item_bounds = local_rect(primitive.place(*item));
-                    let painted = quad_painted_bounds(
-                        item_bounds,
+                    push_text(
+                        &mut scratch.commands,
+                        &mut scratch.batching,
+                        [0.0, 0.0],
                         None,
-                        &default_surface,
-                        affine,
-                        persp,
-                        scale,
-                        scissor,
-                        dest_physical,
+                        explicit_text_color(*color).map(pack_paint_color),
+                        explicit_text_color(*color),
                     );
-                    if let Some(index) = core.quads.push_with_work(
-                        &mut target_res.quads,
-                        &core.device,
-                        &core.queue,
-                        &mut core.url_cache,
-                        item_bounds,
-                        clip,
-                        vertex_clip,
-                        affine,
-                        persp,
-                        Some(nana_ui_core::PaintColor::srgb(*color)),
-                        *border_color,
-                        *border_width,
-                        *corner_radius,
-                        no_shadow,
-                        opacity,
-                        &default_surface,
-                        Some(gpu_work),
-                    ) {
-                        for quad_index in index..target_res.quads.pending_len() {
-                            push_quad(
-                                &mut scratch.commands,
-                                &mut scratch.batching,
-                                quad_index,
-                                scissor,
-                                painted,
-                            );
+                }
+                ScenePrimitiveKind::QuadColorBatch {
+                    bounds: batch,
+                    colors,
+                    border_color,
+                    border_width,
+                    corner_radius,
+                } => {
+                    let no_shadow: Option<nana_ui_runtime::scene_contract::ComponentElevation> =
+                        None;
+                    let default_surface = nana_ui_scene::QuadSurfacePaint::default();
+                    for (item, color) in batch.iter().zip(colors.iter()) {
+                        let item_bounds = local_rect(primitive.place(*item));
+                        let painted = quad_painted_bounds(
+                            item_bounds,
+                            None,
+                            &default_surface,
+                            affine,
+                            persp,
+                            scale,
+                            scissor,
+                            dest_physical,
+                        );
+                        if let Some(index) = core.quads.push_with_work(
+                            &mut target_res.quads,
+                            &core.device,
+                            &core.queue,
+                            &mut core.url_cache,
+                            item_bounds,
+                            clip,
+                            vertex_clip,
+                            affine,
+                            persp,
+                            Some(nana_ui_core::PaintColor::srgb(*color)),
+                            *border_color,
+                            *border_width,
+                            *corner_radius,
+                            no_shadow,
+                            opacity,
+                            &default_surface,
+                            Some(gpu_work),
+                        ) {
+                            for quad_index in index..target_res.quads.pending_len() {
+                                push_quad(
+                                    &mut scratch.commands,
+                                    &mut scratch.batching,
+                                    quad_index,
+                                    scissor,
+                                    painted,
+                                );
+                            }
                         }
                     }
                 }
-            }
-            ScenePrimitiveKind::Icon { icon, color } => {
-                if let Some(prepared) = core.icons.prepare_with_work(
-                    &mut target_res.icons,
-                    &core.device,
-                    &core.queue,
-                    bounds,
-                    affine,
-                    persp,
-                    encode.motion_ids,
-                    encode.transform_origin,
-                    scale,
-                    *icon,
-                    color.unwrap_or(BLACK),
-                    opacity,
-                    vertex_clip,
-                    Some(gpu_work),
-                ) {
-                    push_icon(
-                        &mut scratch.commands,
-                        &mut scratch.batching,
-                        &target_res.icons,
-                        prepared,
-                        scissor,
-                        painted_bounds(bounds, 0.0, affine, persp, scale, scissor),
-                    );
-                }
-            }
-            ScenePrimitiveKind::IconBatch {
-                bounds: batch,
-                icon,
-                color,
-            } => {
-                for item in batch {
-                    let item_bounds = local_rect(primitive.place(*item));
+                ScenePrimitiveKind::Icon { icon, color } => {
                     if let Some(prepared) = core.icons.prepare_with_work(
                         &mut target_res.icons,
                         &core.device,
                         &core.queue,
-                        item_bounds,
+                        bounds,
                         affine,
                         persp,
                         encode.motion_ids,
                         encode.transform_origin,
                         scale,
                         *icon,
-                        color.unwrap_or(nana_ui_core::PaintColor::srgb([0.0, 0.0, 0.0, 1.0])),
+                        color.unwrap_or(BLACK),
                         opacity,
                         vertex_clip,
                         Some(gpu_work),
@@ -1142,378 +1270,341 @@ pub(super) fn prepare_or_reuse_batch(
                             &target_res.icons,
                             prepared,
                             scissor,
-                            painted_bounds(item_bounds, 0.0, affine, persp, scale, scissor),
+                            painted_bounds(bounds, 0.0, affine, persp, scale, scissor),
                         );
                     }
                 }
-            }
-            ScenePrimitiveKind::Spinner { phase, color } => {
-                if let Some(range) = target_res.meshes.push_spinner(
-                    bounds,
-                    mesh_affine(affine, persp),
-                    *phase,
-                    color.unwrap_or(BLACK),
-                    opacity,
-                    frag_clip,
-                ) {
-                    push_mesh_draw(
-                        &mut scratch.commands,
-                        &mut scratch.batching,
-                        range,
-                        scissor,
-                        painted_bounds(
-                            bounds,
-                            0.0,
-                            mesh_affine(affine, persp),
-                            [0.0, 0.0],
+                ScenePrimitiveKind::IconBatch {
+                    bounds: batch,
+                    icon,
+                    color,
+                } => {
+                    for item in batch {
+                        let item_bounds = local_rect(primitive.place(*item));
+                        if let Some(prepared) = core.icons.prepare_with_work(
+                            &mut target_res.icons,
+                            &core.device,
+                            &core.queue,
+                            item_bounds,
+                            affine,
+                            persp,
+                            encode.motion_ids,
+                            encode.transform_origin,
                             scale,
-                            scissor,
-                        ),
-                    );
+                            *icon,
+                            color.unwrap_or(nana_ui_core::PaintColor::srgb([0.0, 0.0, 0.0, 1.0])),
+                            opacity,
+                            vertex_clip,
+                            Some(gpu_work),
+                        ) {
+                            push_icon(
+                                &mut scratch.commands,
+                                &mut scratch.batching,
+                                &target_res.icons,
+                                prepared,
+                                scissor,
+                                painted_bounds(item_bounds, 0.0, affine, persp, scale, scissor),
+                            );
+                        }
+                    }
                 }
-            }
-            ScenePrimitiveKind::Stroke {
-                points,
-                width,
-                color,
-                widths,
-                cap,
-                pattern,
-            } => {
-                let (dash, dash_offset, colors, path_length) = match pattern.as_deref() {
-                    Some(pattern) => (
-                        pattern.dash.as_slice(),
-                        pattern.dash_offset,
-                        pattern.colors.as_slice(),
-                        pattern.path_length,
-                    ),
-                    None => ([].as_slice(), 0.0, [].as_slice(), 0.0),
-                };
-                let points = placed_points(&mut core.placed_points, points, primitive.origin);
-                if let Some(range) = target_res.meshes.push_stroke_with_path_length(
+                ScenePrimitiveKind::Spinner { phase, color } => {
+                    if let Some(range) = target_res.meshes.push_spinner(
+                        bounds,
+                        mesh_affine(affine, persp),
+                        *phase,
+                        color.unwrap_or(BLACK),
+                        opacity,
+                        frag_clip,
+                    ) {
+                        push_mesh_draw(
+                            &mut scratch.commands,
+                            &mut scratch.batching,
+                            range,
+                            scissor,
+                            painted_bounds(
+                                bounds,
+                                0.0,
+                                mesh_affine(affine, persp),
+                                [0.0, 0.0],
+                                scale,
+                                scissor,
+                            ),
+                        );
+                    }
+                }
+                ScenePrimitiveKind::Stroke {
                     points,
-                    StrokeStyle {
-                        width: *width,
-                        widths,
-                        cap: *cap,
-                        dash,
-                        dash_offset,
-                        colors,
-                    },
-                    mesh_affine(affine, persp),
-                    // A stroke is packed from sRGB like its per-point
-                    // colours, which keeps values outside `[0, 1]` unclamped
-                    // on the way to linear; an authoring-space colour is
-                    // projected onto sRGB first.
-                    color.to_srgb(),
-                    opacity,
-                    frag_clip,
-                    path_length,
-                ) {
-                    let reach = widths.iter().copied().fold(*width, f32::max).max(0.0) + 1.0;
-                    push_mesh_draw(
-                        &mut scratch.commands,
-                        &mut scratch.batching,
-                        range,
-                        scissor,
-                        painted_bounds(
-                            polyline_bounds(points).unwrap_or(bounds),
-                            reach,
-                            mesh_affine(affine, persp),
-                            [0.0, 0.0],
-                            scale,
-                            scissor,
+                    width,
+                    color,
+                    widths,
+                    cap,
+                    pattern,
+                } => {
+                    let (dash, dash_offset, colors, path_length) = match pattern.as_deref() {
+                        Some(pattern) => (
+                            pattern.dash.as_slice(),
+                            pattern.dash_offset,
+                            pattern.colors.as_slice(),
+                            pattern.path_length,
                         ),
-                    );
+                        None => ([].as_slice(), 0.0, [].as_slice(), 0.0),
+                    };
+                    let points = placed_points(&mut core.placed_points, points, primitive.origin);
+                    if let Some(range) = target_res.meshes.push_stroke_with_path_length(
+                        points,
+                        StrokeStyle {
+                            width: *width,
+                            widths,
+                            cap: *cap,
+                            dash,
+                            dash_offset,
+                            colors,
+                        },
+                        mesh_affine(affine, persp),
+                        // A stroke is packed from sRGB like its per-point
+                        // colours, which keeps values outside `[0, 1]` unclamped
+                        // on the way to linear; an authoring-space colour is
+                        // projected onto sRGB first.
+                        color.to_srgb(),
+                        opacity,
+                        frag_clip,
+                        path_length,
+                    ) {
+                        let reach = widths.iter().copied().fold(*width, f32::max).max(0.0) + 1.0;
+                        push_mesh_draw(
+                            &mut scratch.commands,
+                            &mut scratch.batching,
+                            range,
+                            scissor,
+                            painted_bounds(
+                                polyline_bounds(points).unwrap_or(bounds),
+                                reach,
+                                mesh_affine(affine, persp),
+                                [0.0, 0.0],
+                                scale,
+                                scissor,
+                            ),
+                        );
+                    }
                 }
-            }
-            ScenePrimitiveKind::LayerBegin { .. } | ScenePrimitiveKind::LayerEnd { .. } => {
-                unreachable!("painter layers are handled before culling")
-            }
-            ScenePrimitiveKind::Path {
-                mesh,
-                origin,
-                node_mask,
-            } => {
-                let path_affine = mesh_affine(affine, persp);
-                if let Some(range) = target_res.meshes.push_path(
+                ScenePrimitiveKind::LayerBegin { .. } | ScenePrimitiveKind::LayerEnd { .. } => {
+                    unreachable!("painter layers are handled before culling")
+                }
+                ScenePrimitiveKind::Path {
                     mesh,
-                    [
-                        primitive.origin[0] + origin[0],
-                        primitive.origin[1] + origin[1],
-                    ],
-                    path_affine,
-                    opacity,
-                    frag_clip,
-                    node_mask.as_ref(),
-                    Some((
+                    origin,
+                    node_mask,
+                } => {
+                    let path_affine = mesh_affine(affine, persp);
+                    if let Some(range) = target_res.meshes.push_path(
+                        mesh,
+                        [
+                            primitive.origin[0] + origin[0],
+                            primitive.origin[1] + origin[1],
+                        ],
+                        path_affine,
+                        opacity,
+                        frag_clip,
+                        node_mask.as_ref(),
+                        Some((
+                            &core.device,
+                            &core.queue,
+                            &mut core.url_cache,
+                            Some(gpu_work),
+                        )),
+                    ) {
+                        let drawn = transformed_aabb_projective(bounds, path_affine, [0.0, 0.0]);
+                        let fringe = 5.0 / scale;
+                        push_path_draw(
+                            &mut scratch.commands,
+                            &mut scratch.batching,
+                            range,
+                            scissor,
+                            physical_bounds(
+                                LogicalRect::from_xywh(
+                                    drawn.x - fringe,
+                                    drawn.y - fringe,
+                                    drawn.width + fringe * 2.0,
+                                    drawn.height + fringe * 2.0,
+                                ),
+                                scale,
+                                scissor,
+                            ),
+                        );
+                    }
+                }
+                ScenePrimitiveKind::HostTexture {
+                    texture,
+                    mask,
+                    corner_radius,
+                } => {
+                    let Some(binding) =
+                        host_textures.and_then(|registry| registry.get(texture.slot.as_ref()))
+                    else {
+                        continue;
+                    };
+                    let dest = nana_ui_core::LogicalRect::new(
+                        bounds.x,
+                        bounds.y,
+                        bounds.width,
+                        bounds.height,
+                    )
+                    .fitted(
+                        binding.width as f32,
+                        binding.height as f32,
+                        texture.fit,
+                    );
+                    scratch.batching.close_all();
+                    let clear_premul = if viewport.clear {
+                        [
+                            clear.r as f32,
+                            clear.g as f32,
+                            clear.b as f32,
+                            clear.a as f32,
+                        ]
+                    } else {
+                        [0.0; 4]
+                    };
+                    let prepared = core.host_textures.prepare(
+                        &mut target_res.host_textures,
                         &core.device,
                         &core.queue,
                         &mut core.url_cache,
-                        Some(gpu_work),
-                    )),
-                ) {
-                    let drawn = transformed_aabb_projective(bounds, path_affine, [0.0, 0.0]);
-                    let fringe = 5.0 / scale;
-                    push_path_draw(
-                        &mut scratch.commands,
-                        &mut scratch.batching,
-                        range,
+                        binding,
+                        primitive.id.node.get(),
+                        primitive.id.slot,
+                        LogicalRect::from_xywh(dest.x, dest.y, dest.width, dest.height),
+                        affine,
+                        persp,
+                        encode.motion_ids,
+                        encode.transform_origin,
                         scissor,
-                        physical_bounds(
-                            LogicalRect::from_xywh(
-                                drawn.x - fringe,
-                                drawn.y - fringe,
-                                drawn.width + fringe * 2.0,
-                                drawn.height + fringe * 2.0,
-                            ),
-                            scale,
-                            scissor,
-                        ),
-                    );
-                }
-            }
-            ScenePrimitiveKind::HostTexture {
-                texture,
-                mask,
-                corner_radius,
-            } => {
-                let Some(binding) =
-                    host_textures.and_then(|registry| registry.get(texture.slot.as_ref()))
-                else {
-                    continue;
-                };
-                let dest =
-                    nana_ui_core::LogicalRect::new(bounds.x, bounds.y, bounds.width, bounds.height)
-                        .fitted(binding.width as f32, binding.height as f32, texture.fit);
-                scratch.batching.close_all();
-                let clear_premul = if viewport.clear {
-                    [
-                        clear.r as f32,
-                        clear.g as f32,
-                        clear.b as f32,
-                        clear.a as f32,
-                    ]
-                } else {
-                    [0.0; 4]
-                };
-                let prepared = core.host_textures.prepare(
-                    &mut target_res.host_textures,
-                    &core.device,
-                    &core.queue,
-                    &mut core.url_cache,
-                    binding,
-                    primitive.id.node.get(),
-                    primitive.id.slot,
-                    LogicalRect::from_xywh(dest.x, dest.y, dest.width, dest.height),
-                    affine,
-                    persp,
-                    encode.motion_ids,
-                    encode.transform_origin,
-                    scissor,
-                    opacity,
-                    *corner_radius,
-                    bounds,
-                    vertex_clip,
-                    dest_physical,
-                    scale,
-                    mask.clone(),
-                    Some(gpu_work),
-                    texture.checkerboard,
-                    texture.zoom,
-                    texture.sampling,
-                    clear_premul,
-                );
-                target_res
-                    .painted_demand
-                    .note(&texture.slot, prepared.painted);
-                scratch.commands.push(DrawCommand::HostTexture(prepared));
-            }
-            ScenePrimitiveKind::InlineGpu { node } => {
-                let type_id = node.payload_type_id();
-                let chart_affine = mesh_affine(affine, persp);
-                if let Some(prepared) = core.inline_gpu.prepare(
-                    type_id,
-                    &mut target_res.inline_gpu,
-                    super::inline_gpu::InlineGpuPrepareArgs {
-                        device: &core.device,
-                        queue: &core.queue,
-                        format: core.format,
-                        motion_layout: core.quads.motion_layout(),
-                        gpu_policy: Some(core.gpu.policy()),
-                        id: primitive.id,
-                        payload: &*node.payload,
-                        bounds,
-                        origin: primitive.origin,
-                        affine: chart_affine,
                         opacity,
-                        frag_clip,
-                        corner_exponent,
+                        *corner_radius,
+                        bounds,
+                        vertex_clip,
                         dest_physical,
                         scale,
-                        scissor,
-                        gpu_work,
-                    },
-                )? {
-                    for draw in 0..prepared.draws {
-                        scratch
-                            .batching
-                            .open(scratch.commands.len(), prepared.painted);
-                        scratch.commands.push(DrawCommand::InlineGpu {
-                            type_id,
-                            slot: prepared.slot,
-                            draw,
+                        mask.clone(),
+                        Some(gpu_work),
+                        texture.checkerboard,
+                        texture.zoom,
+                        texture.sampling,
+                        clear_premul,
+                    );
+                    target_res
+                        .painted_demand
+                        .note(&texture.slot, prepared.painted);
+                    scratch.commands.push(DrawCommand::HostTexture(prepared));
+                }
+                ScenePrimitiveKind::InlineGpu { node } => {
+                    let type_id = node.payload_type_id();
+                    let chart_affine = mesh_affine(affine, persp);
+                    if let Some(prepared) = core.inline_gpu.prepare(
+                        type_id,
+                        &mut target_res.inline_gpu,
+                        super::inline_gpu::InlineGpuPrepareArgs {
+                            device: &core.device,
+                            queue: &core.queue,
+                            format: core.format,
+                            motion_layout: core.quads.motion_layout(),
+                            gpu_policy: Some(core.gpu.policy()),
+                            id: primitive.id,
+                            payload: &*node.payload,
+                            bounds,
+                            origin: primitive.origin,
+                            affine: chart_affine,
+                            opacity,
+                            frag_clip,
+                            corner_exponent,
+                            dest_physical,
+                            scale,
                             scissor,
-                        });
+                            gpu_work,
+                        },
+                    )? {
+                        for draw in 0..prepared.draws {
+                            scratch
+                                .batching
+                                .open(scratch.commands.len(), prepared.painted);
+                            scratch.commands.push(DrawCommand::InlineGpu {
+                                type_id,
+                                slot: prepared.slot,
+                                draw,
+                                scissor,
+                            });
+                        }
                     }
                 }
+                ScenePrimitiveKind::Custom { node: custom, .. } => {
+                    let Some(renderer) = gpu_renderers
+                        .and_then(|registry| registry.get(custom.renderer_id.as_ref()))
+                    else {
+                        continue;
+                    };
+                    let node = SceneGpuNode {
+                        id: primitive.id,
+                        custom: custom.clone(),
+                        opacity,
+                    };
+                    let custom_bounds = custom_paint_bounds(bounds, affine, persp, scale);
+                    renderer.prepare(
+                        &node,
+                        SceneGpuPrepareContext {
+                            gpu: &core.gpu,
+                            target_format: __framework::format_from_wgpu(core.format),
+                            presentation: core.presentation,
+                            bounds: custom_bounds.to_core(),
+                            scale_factor: scale,
+                            dest_size: dest_physical,
+                            gpu_work: Some(gpu_work),
+                        },
+                    );
+                    scratch.batching.close_all();
+                    scratch.commands.push(DrawCommand::Custom {
+                        node,
+                        renderer,
+                        bounds: physical_bounds(custom_bounds, scale, scissor),
+                        clip: scissor,
+                    });
+                }
             }
-            ScenePrimitiveKind::Custom { node: custom, .. } => {
-                let Some(renderer) =
-                    gpu_renderers.and_then(|registry| registry.get(custom.renderer_id.as_ref()))
-                else {
-                    continue;
-                };
-                let node = SceneGpuNode {
-                    id: primitive.id,
-                    custom: custom.clone(),
-                    opacity,
-                };
-                let custom_bounds = custom_paint_bounds(bounds, affine, persp, scale);
-                renderer.prepare(
-                    &node,
-                    SceneGpuPrepareContext {
-                        gpu: &core.gpu,
-                        target_format: __framework::format_from_wgpu(core.format),
-                        presentation: core.presentation,
-                        bounds: custom_bounds.to_core(),
-                        scale_factor: scale,
-                        dest_size: dest_physical,
-                        gpu_work: Some(gpu_work),
-                    },
-                );
-                scratch.batching.close_all();
-                scratch.commands.push(DrawCommand::Custom {
-                    node,
-                    renderer,
-                    bounds: physical_bounds(custom_bounds, scale, scissor),
-                    clip: scissor,
-                });
-            }
-        }
-        clip_dests_cutting(
-            &mut scratch.clip_dests,
-            &scratch.commands[command_start..],
-            &scratch.batching.painted[painted_start..],
-            scale,
-        );
-        if !scratch.clip_dests.is_empty()
-            && wrap_drawn_with_clip_dests(
-                &mut scratch.commands,
-                command_start,
-                &mut group_depth,
-                &mut group_slots,
-                &mut scratch.max_group_depth,
-                &mut scratch.group_slots,
-                &scratch.clip_dests,
-                &mut scratch.drained_commands,
+            clip_dests_cutting(
+                &mut scratch.clip_dests,
+                &scratch.commands[command_start..],
+                &scratch.batching.painted[painted_start..],
                 scale,
-            )
-        {
-            scratch.batching.close_all();
+            );
+            if !scratch.clip_dests.is_empty()
+                && wrap_drawn_with_clip_dests(
+                    &mut scratch.commands,
+                    command_start,
+                    &mut group_depth,
+                    &mut group_slots,
+                    &mut scratch.max_group_depth,
+                    &mut scratch.group_slots,
+                    &scratch.clip_dests,
+                    &mut scratch.drained_commands,
+                    scale,
+                )
+            {
+                scratch.batching.close_all();
+            }
         }
     }
-    if !scratch.painter_layers.is_empty() {
-        scratch.batching.close_all();
-        while scratch.painter_layers.pop().is_some() {
-            group_depth = group_depth.saturating_sub(1);
-            scratch.commands.push(DrawCommand::PopGroup);
-        }
+    state.skipped_layer = skipped_layer;
+    state.group_depth = group_depth;
+    state.group_slots = group_slots;
+    if DIRECT {
+        return Ok(None);
     }
-    if sync_opacity_groups(
-        &mut scratch.commands,
-        &mut scratch.group_stack,
-        &mut group_depth,
-        &mut group_slots,
-        &mut scratch.max_group_depth,
-        &mut scratch.group_slots,
-        &[],
-        scene,
-        origin,
-        scale,
-    ) {
-        scratch.batching.close_all();
-    }
-    // From here to the text upload below nothing may return an error: the
-    // run rows this stages are written only by that upload, and a frame
-    // leaving in between would lose them.
-    core.text.flush_runs(&mut target_res.text);
-    core.inline_gpu.finish_frame(&mut target_res.inline_gpu);
-    target_res.painted_demand.commit(host_textures);
-    core.url_cache.commit_demand(target_res.painted_demand.id());
-    target_res.natural_sizes.end_pass();
-    let batch_duration = batch_started.elapsed();
-
-    let upload_started = Instant::now();
-    core.quads.upload(
-        &mut target_res.quads,
-        &core.device,
-        &core.queue,
-        &core.url_cache,
-        dest_physical,
-        scale,
-        Some(gpu_work),
-    );
-    core.meshes.upload(
-        &mut target_res.meshes,
-        &core.device,
-        &core.queue,
-        &core.url_cache,
-        dest_physical,
-        scale,
-        Some(gpu_work),
-    );
-    core.icons.upload(
-        &mut target_res.icons,
-        &core.device,
-        &core.queue,
-        corner_exponent,
-        Some(gpu_work),
-    );
-    core.text.upload_with(
-        &mut target_res.text,
-        &core.device,
-        &core.queue,
-        encoder,
-        Some(gpu_work),
-    );
-    if let Some(target) = target_res.backdrop.as_mut() {
-        BackdropPipeline::upload(
-            target,
-            &core.device,
-            &core.queue,
-            dest_physical,
-            corner_exponent,
-            Some(gpu_work),
-        );
-    }
-    let upload_duration = upload_started.elapsed();
-    group_extents_into(
-        &scratch.commands,
-        &scratch.batching.painted,
-        &scratch.group_slots,
-        &mut scratch.group_extents,
-        &mut scratch.group_extent_stack,
-    );
-    scratch
-        .traits
-        .derive(&scratch.commands, &scratch.group_slots);
-
-    Ok(PreparedFrameBatch {
-        reused: false,
-        batch_duration,
-        upload_duration,
-    })
+    Ok(Some(EmittedOpMeta {
+        prefix_pops,
+        opacity_groups,
+        host_slot,
+        skipped_text,
+    }))
 }
 
 /// A scene re-presented this many frames running, as compositor motion does

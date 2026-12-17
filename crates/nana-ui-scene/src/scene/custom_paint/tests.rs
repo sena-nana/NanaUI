@@ -276,15 +276,15 @@ fn a_solid_rounded_rectangle_fills_and_strokes_as_a_quad() {
     assert_eq!(*round_radii, [7.0, 7.0, 1.0, 1.0]);
 
     // What a quad border cannot draw stays a path: a dash, a bevelled
-    // square corner, a gradient, anything not a rectangle.
+    // square corner, a gradient, a non-circular ellipse.
     let mut dashed = StrokeStyle::new(2.0).dash(vec![4.0, 2.0], 0.0);
     dashed.join = LineJoin::Miter;
-    let mut circle = PaintPath::new();
-    circle.ellipse(LayoutBox {
+    let mut ellipse = PaintPath::new();
+    ellipse.ellipse(LayoutBox {
         x: 0.0,
         y: 0.0,
         width: 10.0,
-        height: 10.0,
+        height: 6.0,
     });
     let built = build_ops(&[
         PaintOp::StrokePath {
@@ -298,7 +298,7 @@ fn a_solid_rounded_rectangle_fills_and_strokes_as_a_quad() {
             paint: solid.clone(),
         },
         PaintOp::FillPath {
-            path: Arc::new(circle),
+            path: Arc::new(ellipse),
             paint: solid,
         },
     ]);
@@ -433,14 +433,36 @@ fn a_shape_thinner_than_its_blur_casts_a_faint_shadow_without_overlap() {
         assert!(hits <= 1, "r={r}: {hits} triangles overlap");
         assert!(coverage * alpha < 0.4, "r={r}: {}", coverage * alpha);
     }
-    // A disc well wider than its blur keeps its full strength.
-    let mut disc = PaintPath::new();
-    disc.ellipse(circle(50.0));
+    // A non-circular ellipse well wider than its blur keeps its full strength via mesh shadow,
+    // and an equal-radius disc lowers to an analytical solid shadow quad with full strength.
+    let mut wide_ellipse = PaintPath::new();
+    wide_ellipse.ellipse(LayoutBox {
+        x: 0.0,
+        y: 0.0,
+        width: 60.0,
+        height: 50.0,
+    });
     let built = build_ops(&[PaintOp::Shadow {
-        path: Arc::new(disc),
+        path: Arc::new(wide_ellipse),
         shadow,
     }]);
     assert!(only_mesh(&built).vertices[0].color[3] > 0.99);
+
+    let mut disc = PaintPath::new();
+    disc.ellipse(circle(50.0));
+    let built_disc = build_ops(&[PaintOp::Shadow {
+        path: Arc::new(disc),
+        shadow,
+    }]);
+    assert!(matches!(
+        &built_disc[..],
+        [BuiltOp::Quad {
+            shadow_solid: true,
+            subpixel_position: true,
+            shadow: Some(s),
+            ..
+        }] if s.color.to_srgb()[3] > 0.99
+    ));
 }
 
 #[test]
@@ -654,6 +676,17 @@ fn circle(cx: f32, cy: f32, r: f32) -> PaintPath {
     path
 }
 
+fn ellipse_path(cx: f32, cy: f32, rx: f32, ry: f32) -> PaintPath {
+    let mut path = PaintPath::new();
+    path.ellipse(LayoutBox {
+        x: cx - rx,
+        y: cy - ry,
+        width: rx * 2.0,
+        height: ry * 2.0,
+    });
+    path
+}
+
 fn kinds(built: &[BuiltOp]) -> Vec<&'static str> {
     built
         .iter()
@@ -764,8 +797,11 @@ fn a_clip_the_gpu_cannot_express_masks_text_in_a_layer() {
         unreachable!()
     };
     assert_eq!(clips.len(), 1);
-    // A circle is not: the text is drawn in a layer cut down to it.
-    let masked = clipped(circle(20.0, 20.0, 15.0));
+    // A circle is also exact on the GPU: no layer.
+    let exact_circle = clipped(circle(20.0, 20.0, 15.0));
+    assert_eq!(kinds(&exact_circle), ["text", "default"]);
+    // A non-circular ellipse is not: the text is drawn in a layer cut down to it.
+    let masked = clipped(ellipse_path(20.0, 20.0, 15.0, 10.0));
     assert_eq!(
         kinds(&masked),
         [
@@ -794,8 +830,8 @@ fn a_clip_the_gpu_cannot_express_masks_text_in_a_layer() {
         unreachable!()
     };
     // The erase covers the corner of the area and leaves the centre.
-    // Sample off the x == y diagonal where a corner-to-circle bridge edge lies.
-    assert_eq!(coverage_at(erase, [5.3, 4.7]).1, 1);
+    // Sample off the x == y diagonal where a corner-to-ellipse bridge edge lies.
+    assert_eq!(coverage_at(erase, [5.3, 9.7]).1, 1);
     assert_eq!(coverage_at(erase, [20.3, 20.7]).1, 0);
 }
 
@@ -1045,16 +1081,16 @@ fn canvas(color: [f32; 4], moved: f32, clip_r: f32) -> Vec<PaintOp> {
     let solid = ResolvedPaint::Solid(color);
     vec![
         PaintOp::FillPath {
-            path: Arc::new(circle(20.0, 20.0, 12.0)),
+            path: Arc::new(ellipse_path(20.0, 20.0, 12.0, 8.0)),
             paint: solid.clone(),
         },
         PaintOp::StrokePath {
-            path: Arc::new(circle(60.0 + moved, 20.0, 12.0)),
+            path: Arc::new(ellipse_path(60.0 + moved, 20.0, 12.0, 8.0)),
             paint: solid.clone(),
             stroke: StrokeStyle::new(3.0),
         },
         PaintOp::Shadow {
-            path: Arc::new(circle(20.0, 60.0, 10.0)),
+            path: Arc::new(ellipse_path(20.0, 60.0, 10.0, 6.0)),
             shadow: ComponentElevation {
                 color: nana_ui_core::PaintColor::srgb([0.0, 0.0, 0.0, 0.4]),
                 offset_x: 0.0,
@@ -1065,7 +1101,7 @@ fn canvas(color: [f32; 4], moved: f32, clip_r: f32) -> Vec<PaintOp> {
             },
         },
         PaintOp::PushClip {
-            path: Arc::new(circle(60.0, 60.0, clip_r)),
+            path: Arc::new(ellipse_path(60.0, 60.0, clip_r, clip_r * 0.7)),
         },
         PaintOp::FillPath {
             path: Arc::new(rect_path(40.0, 40.0, 30.0, 30.0)),
@@ -2015,4 +2051,160 @@ fn thousand_analytic_shadows_and_thin_strokes_build_without_meshes() {
         elapsed.as_secs_f64() < 1.0,
         "1000 analytic shadows + thin strokes built too slowly: {elapsed:?}"
     );
+}
+
+#[test]
+fn circle_lowers_fill_stroke_shadow_and_clip_to_analytical_quads() {
+    let red = ResolvedPaint::Solid([1.0, 0.2, 0.1, 1.0]);
+    let disc = Arc::new(circle(20.3, 19.6, 9.5));
+
+    let fill_built = build_ops(&[PaintOp::FillPath {
+        path: Arc::clone(&disc),
+        paint: red.clone(),
+    }]);
+    assert!(matches!(
+        &fill_built[..],
+        [BuiltOp::Quad {
+            rect,
+            radii,
+            fill: Some(_),
+            border: None,
+            subpixel_position: true,
+            ..
+        }] if (rect.x - 10.8).abs() < 1e-4
+            && (rect.y - 10.1).abs() < 1e-4
+            && (rect.width - 19.0).abs() < 1e-4
+            && (radii[0] - 9.5).abs() < 1e-4
+    ));
+
+    let stroke_built = build_ops(&[PaintOp::StrokePath {
+        path: Arc::clone(&disc),
+        paint: red.clone(),
+        stroke: StrokeStyle::new(2.0),
+    }]);
+    assert!(matches!(
+        &stroke_built[..],
+        [BuiltOp::Quad {
+            rect,
+            radii,
+            fill: None,
+            border: Some((_, 2.0)),
+            subpixel_position: true,
+            ..
+        }] if (rect.width - 21.0).abs() < 1e-4 && (radii[0] - 10.5).abs() < 1e-4
+    ));
+
+    // Self-overlapping thick stroke (width >= diameter) stays on mesh path to avoid center pinhole.
+    let self_overlap_stroke = build_ops(&[PaintOp::StrokePath {
+        path: Arc::clone(&disc),
+        paint: red.clone(),
+        stroke: StrokeStyle::new(19.0),
+    }]);
+    assert!(matches!(&self_overlap_stroke[..], [BuiltOp::Mesh(_)]));
+
+    // Non-uniform transform keeps the circle on analytical Quad with transform preserved.
+    let skew_scale = [2.0, 0.0, 0.0, 1.0, 10.0, 5.0];
+    let transformed = build_ops(&[
+        PaintOp::SetTransform(skew_scale),
+        PaintOp::FillPath {
+            path: Arc::clone(&disc),
+            paint: red.clone(),
+        },
+    ]);
+    assert!(matches!(
+        &transformed[..],
+        [BuiltOp::Quad {
+            subpixel_position: true,
+            transform,
+            ..
+        }] if *transform == skew_scale
+    ));
+
+    // Circle clip maps cleanly to GPU Rounded clip without masked layer allocation.
+    let clipped = build_ops(&[
+        PaintOp::PushClip {
+            path: Arc::clone(&disc),
+        },
+        text_op(ResolvedPaint::Solid([1.0, 0.2, 0.1, 1.0])),
+        PaintOp::DrawDefault,
+        PaintOp::PopClip,
+    ]);
+    assert_eq!(kinds(&clipped), ["text", "default"]);
+    let BuiltOp::Text { clips, .. } = &clipped[0] else {
+        unreachable!()
+    };
+    assert_eq!(clips.len(), 1);
+}
+
+#[test]
+fn thin_stroke_capsule_threshold_covers_1_65px_and_2px_curves_and_keeps_sharp_miters() {
+    let ink = ResolvedPaint::Solid([0.1, 0.1, 0.1, 1.0]);
+    let mut brow = PaintPath::new();
+    brow.move_to(0.0, 0.0)
+        .cubic_to(16.0, 12.0, 32.0, 12.0, 48.0, 2.0);
+
+    for width in [1.65_f32, 2.0, 2.5] {
+        let mut style = StrokeStyle::new(width);
+        style.cap = LineCap::Round;
+        style.join = LineJoin::Miter;
+        let built = build_ops(&[PaintOp::StrokePath {
+            path: Arc::new(brow.clone()),
+            stroke: style,
+            paint: ink.clone(),
+        }]);
+        assert!(
+            matches!(&built[..], [BuiltOp::Stroke { width: w, .. }] if (*w - width).abs() < 1e-4),
+            "expected smooth {width}px curve to lower to BuiltOp::Stroke, got {built:?}"
+        );
+    }
+
+    // Single straight 2.0px line with Butt cap has zero interior joins -> GPU capsule.
+    let mut line = PaintPath::new();
+    line.move_to(0.0, 0.0).line_to(40.0, 0.0);
+    let straight = build_ops(&[PaintOp::StrokePath {
+        path: Arc::new(line),
+        stroke: StrokeStyle::new(2.0),
+        paint: ink.clone(),
+    }]);
+    assert!(matches!(&straight[..], [BuiltOp::Stroke { .. }]));
+
+    // Sharp 90-degree corner at 2.0px preserves Miter/Bevel corners via mesh tessellation,
+    // while Round+Round lowers directly to GPU round capsules.
+    let mut corner = PaintPath::new();
+    corner
+        .move_to(0.0, 0.0)
+        .line_to(20.0, 0.0)
+        .line_to(20.0, 20.0);
+    let mut miter = StrokeStyle::new(2.0);
+    miter.join = LineJoin::Miter;
+    let sharp_miter = build_ops(&[PaintOp::StrokePath {
+        path: Arc::new(corner.clone()),
+        stroke: miter,
+        paint: ink.clone(),
+    }]);
+    assert!(matches!(&sharp_miter[..], [BuiltOp::Mesh(_)]));
+
+    let mut round = StrokeStyle::new(2.0);
+    round.cap = LineCap::Round;
+    round.join = LineJoin::Round;
+    let sharp_round = build_ops(&[PaintOp::StrokePath {
+        path: Arc::new(corner),
+        stroke: round,
+        paint: ink.clone(),
+    }]);
+    assert!(matches!(
+        &sharp_round[..],
+        [BuiltOp::Stroke {
+            cap: StrokeCap::Round,
+            ..
+        }]
+    ));
+
+    // Above 2.5px falls back to stroke mesh tessellation.
+    let above = build_ops(&[PaintOp::StrokePath {
+        path: Arc::new(brow),
+        stroke: StrokeStyle::new(2.6),
+        paint: ink,
+    }]);
+    assert!(matches!(&above[..], [BuiltOp::Mesh(_)]));
 }

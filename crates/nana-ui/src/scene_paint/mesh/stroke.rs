@@ -568,8 +568,16 @@ pub(in crate::scene_paint) fn stamp_fragment_clip(
         return;
     }
     let index = intern_clip(clips, intern, clip);
-    for instance in &mut instances[start..] {
-        instance.clip_index = index;
+    stamp_clip_index(instances, start, index);
+}
+
+pub(in crate::scene_paint) fn stamp_clip_index(
+    instances: &mut [MeshInstance],
+    start: usize,
+    clip_index: u32,
+) {
+    for instance in instances.get_mut(start..).into_iter().flatten() {
+        instance.clip_index = clip_index;
     }
 }
 

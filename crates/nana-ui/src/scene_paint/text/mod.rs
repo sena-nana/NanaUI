@@ -200,6 +200,8 @@ struct TextRun {
     last: u32,
     /// Set once this run belongs to an earlier run's command.
     folded: bool,
+    /// Chain head run index when `folded` is true.
+    head: u32,
     /// Filled by [`TextPipeline::flush_runs`] for the chain head.
     segments: Range<u32>,
     /// Device pixels the run paints; the chain head's covers the chain.
@@ -208,10 +210,36 @@ struct TextRun {
 
 const NO_RUN: u32 = u32::MAX;
 
+#[derive(Clone, Copy)]
 pub(super) struct PreparedText {
     pub index: usize,
     /// Local-space rectangle the glyphs can cover, `bounds` overflow included.
     pub ink: LogicalRect,
+}
+
+#[derive(Clone, Debug)]
+pub(super) struct CachedTextRun {
+    entry_key: EntryKey,
+    entry: u32,
+    revision: u64,
+    origin: [f32; 2],
+    color: [f32; 4],
+    opacity: f32,
+    flags: u32,
+    raster: f32,
+    scale_bits: u32,
+    font_generation: u64,
+    mode: GlyphRenderMode,
+    translation: bool,
+    measured: [f32; 2],
+    motion_opacity_id: u32,
+    affine: [f32; 6],
+    persp: [f32; 2],
+    fragment_clip: clip::FragmentClip,
+    scale: f32,
+    motion_transform_id: u32,
+    motion_origin: [f32; 2],
+    ink: LogicalRect,
 }
 
 /// Per-target text state: the arena this target's glyphs are drawn from, the
@@ -285,6 +313,7 @@ pub(super) struct TextPipelineTarget {
     frame_gpu_allocations: usize,
     /// Everything but the entry lifecycle, which the store counts itself.
     counters: TargetCounters,
+    last_cached_run: Option<CachedTextRun>,
     /// What this target's instance and index buffers hold, rebuilt from the
     /// writes the frame sent them. See [`TextPipeline::audit_draw_order`].
     #[cfg(test)]
@@ -357,6 +386,7 @@ impl TextPipelineTarget {
             corner_exponent: 2.0,
             frame_gpu_allocations: 0,
             counters: TargetCounters::default(),
+            last_cached_run: None,
             #[cfg(test)]
             shadow: GpuShadow::default(),
         }
@@ -421,14 +451,15 @@ impl TextPipelineTarget {
         std::mem::take(&mut self.frame_gpu_allocations)
     }
 
-    /// Fold the run just opened by `next` into `previous`, so both draw as one
-    /// command.
+    /// Fold the run `next` into `previous`, so both draw as one command.
     pub(super) fn can_merge_runs(&self, previous: &PreparedText, next: &PreparedText) -> bool {
-        // `next` must be the run just opened, so folding it away is an append.
-        next.index + 1 == self.live_runs
+        next.index < self.live_runs
             && previous.index < next.index
             && previous.index >= self.flushed
             && self.runs.get(previous.index).is_some_and(|run| !run.folded)
+            && self.runs.get(next.index).is_some_and(|run| {
+                !run.folded && run.next == NO_RUN && run.last as usize == next.index
+            })
     }
 
     pub(super) fn merge_runs(&mut self, previous: &PreparedText, next: &PreparedText) {
@@ -437,6 +468,7 @@ impl TextPipelineTarget {
         self.runs[tail as usize].next = next.index as u32;
         self.runs[previous.index].last = next.index as u32;
         self.runs[next.index].folded = true;
+        self.runs[next.index].head = previous.index as u32;
         self.runs[previous.index].pixels += self.runs[next.index].pixels;
     }
 
@@ -824,6 +856,7 @@ impl TextPipeline {
         target.gpu.fx.push(0);
         target.presentation_index.clear();
         target.last_presentation = None;
+        target.last_cached_run = None;
         target.writes.clear();
         target.staging.clear();
         target.index_writes.clear();
@@ -941,6 +974,105 @@ impl TextPipeline {
         }
     }
 
+    pub(super) fn font_generation_changed(&self) -> bool {
+        crate::text_engine::engine_font_generation() != self.font_generation
+    }
+
+    pub(super) fn folded_head(target: &TextPipelineTarget, index: usize) -> Option<usize> {
+        target
+            .runs
+            .get(index)
+            .filter(|run| run.folded)
+            .map(|run| run.head as usize)
+    }
+
+    pub(super) fn order_settle_due(target: &TextPipelineTarget) -> bool {
+        target.order_settle_due()
+    }
+
+    pub(super) fn note_reused_frame_target(target: &mut TextPipelineTarget) {
+        target.note_reused_frame();
+    }
+
+    pub(super) fn take_cached_run(&self, target: &mut TextPipelineTarget) -> Option<CachedTextRun> {
+        target.last_cached_run.take()
+    }
+
+    pub(super) fn replay_cached(
+        &mut self,
+        target: &mut TextPipelineTarget,
+        cached: &CachedTextRun,
+        opaque_backdrop: bool,
+    ) -> Option<PreparedText> {
+        if cached.font_generation != self.font_generation {
+            return None;
+        }
+        let expected_mode = if cached.translation && opaque_backdrop {
+            target.subpixel
+        } else {
+            GlyphRenderMode::Mask
+        };
+        if expected_mode != cached.mode {
+            return None;
+        }
+        if target.entries.lookup(cached.entry_key) != Some(cached.entry) {
+            return None;
+        }
+        let placement_epoch = self.atlas.placement_epoch();
+        let frame = target.frame;
+        {
+            let entry = target.entries.get_mut(cached.entry)?;
+            if entry.damaged
+                || entry.revision != cached.revision
+                || entry.font_generation != cached.font_generation
+                || entry.scale_bits != cached.scale_bits
+                || entry.measured != cached.measured
+                || entry.atlas_epoch != placement_epoch
+                || entry.mode != cached.mode
+            {
+                return None;
+            }
+            entry.last_used = frame;
+        }
+        target.entries.note_reuse();
+        target.counters.nodes_considered += 1;
+        target.counters.nodes_skipped += 1;
+        let presentation = Self::presentation_index(
+            target,
+            cached.affine,
+            cached.persp,
+            cached.fragment_clip,
+            cached.scale,
+            cached.motion_transform_id,
+            cached.motion_origin,
+        );
+        let index = alloc_run_slot(target);
+        let run = &mut target.runs[index];
+        run.entry = cached.entry;
+        run.presentation = RunPresentation {
+            origin: cached.origin,
+            color: cached.color,
+            opacity: cached.opacity,
+            flags: cached.flags,
+            presentation,
+            raster: cached.raster,
+            fx: 0,
+            transitions: [0; 2],
+            motion_opacity_id: cached.motion_opacity_id,
+        };
+        run.next = NO_RUN;
+        run.last = index as u32;
+        run.folded = false;
+        run.head = index as u32;
+        run.segments = 0..0;
+        run.pixels = 0;
+        target.live_runs += 1;
+        Some(PreparedText {
+            index,
+            ink: cached.ink,
+        })
+    }
+
     pub(super) fn prepare(
         &mut self,
         target: &mut TextPipelineTarget,
@@ -970,6 +1102,7 @@ impl TextPipeline {
         let paint_color_override = self.paint_color_override.take();
         let effects = self.effects.take();
         let glyph_presentation = self.glyph_presentation.take();
+        target.last_cached_run = None;
         if content.is_empty() || bounds.width <= 0.0 || bounds.height <= 0.0 {
             return None;
         }
@@ -1255,28 +1388,7 @@ impl TextPipeline {
         } else {
             GlyphRenderMode::Mask
         };
-        let index = target.live_runs;
-        if index == target.runs.len() {
-            target.runs.push(TextRun {
-                entry: 0,
-                presentation: RunPresentation {
-                    origin: [0.0; 2],
-                    color: [0.0; 4],
-                    opacity: 1.0,
-                    flags: 0,
-                    presentation: 0,
-                    raster: 1.0,
-                    fx: 0,
-                    transitions: [0; 2],
-                    motion_opacity_id: 0,
-                },
-                next: NO_RUN,
-                last: index as u32,
-                folded: false,
-                segments: 0..0,
-                pixels: 0,
-            });
-        }
+        let index = alloc_run_slot(target);
         let epoch = self.placement_epoch();
         let reusable = retained
             .map(|(id, _, _)| id)
@@ -1410,8 +1522,38 @@ impl TextPipeline {
         run.next = NO_RUN;
         run.last = index as u32;
         run.folded = false;
+        run.head = index as u32;
         run.segments = 0..0;
+        let run_pres = run.presentation;
         target.live_runs += 1;
+        target.last_cached_run =
+            if fx == 0 && glyph_presentation.is_none() && revision != UNTRACKED_REVISION {
+                Some(CachedTextRun {
+                    entry_key,
+                    entry,
+                    revision,
+                    origin: whole,
+                    color: run_pres.color,
+                    opacity: run_pres.opacity,
+                    flags,
+                    raster,
+                    scale_bits: raster.to_bits(),
+                    font_generation: self.font_generation,
+                    mode,
+                    translation,
+                    measured: [measured_width, laid_out_height],
+                    motion_opacity_id: self.motion_ids[1],
+                    affine,
+                    persp,
+                    fragment_clip,
+                    scale,
+                    motion_transform_id: self.motion_ids[0],
+                    motion_origin: self.motion_origin,
+                    ink,
+                })
+            } else {
+                None
+            };
         Some(PreparedText { index, ink })
     }
 
@@ -2709,6 +2851,33 @@ fn stage_write(writes: &mut Vec<ArenaWrite>, staged: usize, offset: u32, len: u3
         offset,
         staged: staged..staged + len,
     });
+}
+
+fn alloc_run_slot(target: &mut TextPipelineTarget) -> usize {
+    let index = target.live_runs;
+    if index == target.runs.len() {
+        target.runs.push(TextRun {
+            entry: 0,
+            presentation: RunPresentation {
+                origin: [0.0; 2],
+                color: [0.0; 4],
+                opacity: 1.0,
+                flags: 0,
+                presentation: 0,
+                raster: 1.0,
+                fx: 0,
+                transitions: [0; 2],
+                motion_opacity_id: 0,
+            },
+            next: NO_RUN,
+            last: index as u32,
+            folded: false,
+            head: index as u32,
+            segments: 0..0,
+            pixels: 0,
+        });
+    }
+    index
 }
 
 impl RunPresentation {

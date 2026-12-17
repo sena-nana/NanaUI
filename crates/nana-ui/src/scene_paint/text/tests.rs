@@ -1959,6 +1959,7 @@ fn hand_built_run(pipeline: &mut TextPipeline, handles: &[atlas::GlyphAtlasEntry
             next: NO_RUN,
             last: index as u32,
             folded: false,
+            head: index as u32,
             segments: 0..0,
             pixels: 0,
         });
@@ -1967,6 +1968,7 @@ fn hand_built_run(pipeline: &mut TextPipeline, handles: &[atlas::GlyphAtlasEntry
     pipeline.target.runs[index].next = NO_RUN;
     pipeline.target.runs[index].last = index as u32;
     pipeline.target.runs[index].folded = false;
+    pipeline.target.runs[index].head = index as u32;
     pipeline.target.live_runs += 1;
     index
 }

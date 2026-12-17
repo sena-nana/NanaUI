@@ -411,9 +411,10 @@ fn text_shape_cache_hits_on_repaint_with_identical_pixels() {
     );
     assert_eq!(hits_after_first, 0);
 
-    // A clone carries the same text under a fresh scene instance, so the
-    // frame is rebatched and the shaping cache is the only thing that can
-    // save the work.
+    // A clone carries the same text under a fresh scene instance; reset only the
+    // higher-level bucket cache so the frame rebatches through `core.text` and
+    // exercises the shaping cache.
+    painter.default_target_mut().cache.span_cache = None;
     let second = paint_once(&mut painter, &scene.clone());
     let (hits_after_second, misses_after_second, _) = painter.text_shape_cache_stats();
     assert_eq!(
@@ -5696,12 +5697,11 @@ fn affine_text_allocates_no_gpu_resources_across_repaints_with_identical_pixels(
         "and upload them to the atlas"
     );
 
-    // Clones carry the same label under a fresh scene instance, so every frame
-    // is rebatched and the shared caches are what have to absorb it. A rotated
-    // label used to allocate a texture, a bind group and a vertex buffer per
-    // distinct transform; now it re-rasterizes nothing, re-uploads nothing and
-    // allocates nothing.
+    // Clones carry the same label under a fresh scene instance; reset the
+    // higher-level bucket cache each iteration so `core.text` actually
+    // rebatches and demonstrates entry reuse beneath `span_cache`.
     for _ in 0..4 {
+        painter.default_target_mut().cache.span_cache = None;
         let repaint = paint_once(&mut painter, &scene.clone());
         assert_eq!(
             first, repaint,
@@ -13325,10 +13325,10 @@ fn retained_path_shapes(cx: &mut nana_ui_runtime::PaintContext<'_>) {
     cx.fill_path(&triangle, [0.2, 0.9, 0.4, 0.6]);
     let mut line = nana_ui_runtime::PaintPath::new();
     line.move_to(8.0, 20.3).line_to(56.0, 31.7);
-    // Over 1.5 px, so the stroke is a mesh too rather than an analytic capsule.
+    // Over 2.5 px, so the stroke is a mesh too rather than an analytic capsule.
     cx.stroke_path(
         &line,
-        nana_ui_runtime::StrokeStyle::new(2.0),
+        nana_ui_runtime::StrokeStyle::new(3.0),
         [1.0, 0.8, 0.1, 1.0],
     );
     cx.translate(44.0, 44.0);
@@ -22185,4 +22185,836 @@ fn a_change_of_presentation_parameters_is_written_whole_and_starts_a_new_line() 
         assert_eq!(back.damage, None, "direct={direct}");
         assert_eq!(pixels, stage.reference(), "direct={direct}");
     }
+}
+
+#[test]
+fn analytical_sdf_circle_preserves_subpixel_center_thick_stroke_clip_and_rotation() {
+    use nana_ui_runtime::{LayoutBox, PaintPath, StrokeStyle};
+
+    let pixels = paint_one_painter(
+        PaintFn(|cx: &mut nana_ui_runtime::PaintContext<'_>| {
+            // Subpixel-positioned fractional circles side by side: shifting left edge from
+            // 35.25 to 35.75 must reduce x=35 coverage rather than snapping to integer grid.
+            let mut left_frac = PaintPath::new();
+            left_frac.ellipse(LayoutBox {
+                x: 4.3,
+                y: 4.6,
+                width: 20.0,
+                height: 20.0,
+            });
+            cx.fill_path(&left_frac, [1.0, 0.0, 0.0, 1.0]);
+
+            let mut shift_a = PaintPath::new();
+            shift_a.ellipse(LayoutBox {
+                x: 35.25,
+                y: 4.0,
+                width: 20.0,
+                height: 20.0,
+            });
+            cx.fill_path(&shift_a, [1.0, 0.0, 0.0, 1.0]);
+
+            let mut shift_b = PaintPath::new();
+            shift_b.ellipse(LayoutBox {
+                x: 35.75,
+                y: 34.0,
+                width: 20.0,
+                height: 20.0,
+            });
+            cx.fill_path(&shift_b, [1.0, 0.0, 0.0, 1.0]);
+
+            // Thick circle stroke whose width >= 2 * r must fill the center solidly.
+            let mut ring = PaintPath::new();
+            ring.ellipse(LayoutBox {
+                x: 74.0,
+                y: 4.0,
+                width: 12.0,
+                height: 12.0,
+            });
+            cx.stroke_path(&ring, StrokeStyle::new(20.0), [1.0, 0.0, 0.0, 1.0]);
+
+            // Rounded clip derived from equal-radii PaintPath::ellipse.
+            let mut clip = PaintPath::new();
+            clip.ellipse(LayoutBox {
+                x: 4.0,
+                y: 34.0,
+                width: 24.0,
+                height: 24.0,
+            });
+            cx.push_clip(&clip);
+            let mut rect = PaintPath::new();
+            rect.rect(LayoutBox {
+                x: 4.0,
+                y: 34.0,
+                width: 24.0,
+                height: 24.0,
+            });
+            cx.fill_path(&rect, [0.0, 1.0, 0.0, 1.0]);
+            cx.pop_clip();
+
+            // Rotated circle under affine transform.
+            cx.save();
+            cx.translate(76.0, 48.0);
+            cx.rotate(0.6);
+            let mut disc = PaintPath::new();
+            disc.ellipse(LayoutBox {
+                x: -10.0,
+                y: -10.0,
+                width: 20.0,
+                height: 20.0,
+            });
+            cx.fill_path(&disc, [0.0, 0.0, 1.0, 1.0]);
+            cx.restore();
+        }),
+        100,
+        70,
+    );
+    let at = |x, y| pixel(&pixels, 100, x, y);
+    assert!(
+        is_red_slot(at(14, 14)),
+        "fractional circle center: {:?}",
+        at(14, 14)
+    );
+    assert!(
+        at(5, 5)[0] < 40,
+        "corner outside fractional circle: {:?}",
+        at(5, 5)
+    );
+    assert!(
+        at(35, 14)[0] > at(35, 44)[0],
+        "subpixel edge coverage must respond to 0.5px shift: {} vs {}",
+        at(35, 14)[0],
+        at(35, 44)[0]
+    );
+    assert!(
+        is_red_slot(at(80, 10)),
+        "thick stroke center must be filled: {:?}",
+        at(80, 10)
+    );
+    assert!(
+        is_green_slot(at(16, 46)),
+        "circle clip center: {:?}",
+        at(16, 46)
+    );
+    assert_eq!(
+        at(5, 35)[1],
+        0,
+        "circle clip corner stays empty: {:?}",
+        at(5, 35)
+    );
+    assert!(
+        is_blue_slot(at(76, 48)),
+        "rotated circle center: {:?}",
+        at(76, 48)
+    );
+    assert_eq!(
+        at(66, 38)[2],
+        0,
+        "rotated circle bbox corner stays empty: {:?}",
+        at(66, 38)
+    );
+}
+
+#[test]
+fn thin_stroke_gpu_capsule_threshold_renders_smooth_curves_and_preserves_sharp_miter_joins() {
+    use nana_ui_runtime::{LineCap, LineJoin, PaintPath, StrokeStyle};
+
+    let pixels = paint_one_painter(
+        PaintFn(|cx: &mut nana_ui_runtime::PaintContext<'_>| {
+            // 1.65px round brow curve lowered to GPU capsules.
+            let mut brow = PaintPath::new();
+            brow.move_to(8.0, 24.0).quad_to(28.0, 10.0, 48.0, 24.0);
+            cx.stroke_path(
+                &brow,
+                StrokeStyle::new(1.65)
+                    .cap(LineCap::Round)
+                    .join(LineJoin::Round),
+                [1.0, 0.0, 0.0, 1.0],
+            );
+
+            // 2.0px line lowered to GPU capsule.
+            let mut line = PaintPath::new();
+            line.move_to(8.0, 40.0).line_to(48.0, 40.0);
+            cx.stroke_path(
+                &line,
+                StrokeStyle::new(2.0)
+                    .cap(LineCap::Round)
+                    .join(LineJoin::Round),
+                [1.0, 0.0, 0.0, 1.0],
+            );
+
+            // 2.5px smooth curve right at the threshold.
+            let mut thick_brow = PaintPath::new();
+            thick_brow
+                .move_to(8.0, 56.0)
+                .quad_to(28.0, 48.0, 48.0, 56.0);
+            cx.stroke_path(
+                &thick_brow,
+                StrokeStyle::new(2.5)
+                    .cap(LineCap::Round)
+                    .join(LineJoin::Round),
+                [1.0, 0.0, 0.0, 1.0],
+            );
+
+            // 2.0px sharp 90-deg miter join keeps mesh tessellation for miter corner accuracy.
+            let mut corner = PaintPath::new();
+            corner
+                .move_to(60.0, 16.0)
+                .line_to(82.0, 16.0)
+                .line_to(82.0, 38.0);
+            cx.stroke_path(
+                &corner,
+                StrokeStyle::new(2.0)
+                    .cap(LineCap::Butt)
+                    .join(LineJoin::Miter),
+                [0.0, 1.0, 0.0, 1.0],
+            );
+        }),
+        96,
+        72,
+    );
+    let at = |x, y| pixel(&pixels, 96, x, y);
+    assert!(
+        at(28, 17)[0] > 140,
+        "1.65px brow curve midpoint must ink: {:?}",
+        at(28, 17)
+    );
+    assert_eq!(
+        at(28, 10)[0],
+        0,
+        "above 1.65px brow curve stays clear: {:?}",
+        at(28, 10)
+    );
+    assert!(
+        is_red_slot(at(28, 40)),
+        "2.0px GPU capsule line must ink: {:?}",
+        at(28, 40)
+    );
+    assert_eq!(
+        at(28, 35)[0],
+        0,
+        "off 2.0px line stays clear: {:?}",
+        at(28, 35)
+    );
+    assert!(
+        is_red_slot(at(28, 52)),
+        "2.5px curve midpoint must ink: {:?}",
+        at(28, 52)
+    );
+    assert!(
+        at(82, 16)[1] > 140,
+        "2.0px sharp miter corner must ink: {:?}",
+        at(82, 16)
+    );
+}
+
+#[test]
+fn incremental_bucketed_cache_reuses_static_spans_and_matches_cold_pixels() {
+    let page_node = |mut node: ExtractedNode| {
+        node.local_layout = node.layout;
+        node
+    };
+    let (device, queue) = test_device();
+    let format = wgpu::TextureFormat::Rgba8Unorm;
+    let mut inc_painter = SceneWgpuPainter::for_test(format);
+
+    let mut nodes = Vec::new();
+    let mut child_ids = Vec::new();
+    for i in 0..150u64 {
+        let id = 2 + i;
+        let col = (i % 15) as f32;
+        let row = (i / 15) as f32;
+        let mut q = page_node(colored_quad_node(
+            id,
+            4.0 + col * 14.0,
+            4.0 + row * 12.0,
+            10.0,
+            10.0,
+            [0.2, 0.4 + (i % 5) as f32 * 0.1, 0.7, 1.0],
+        ));
+        q.parent = Some(StableNodeId::new(1).unwrap());
+        child_ids.push(q.id);
+        nodes.push(q);
+    }
+    for i in 0..6u64 {
+        let id = 152 + i;
+        let mut icon = page_node(colored_quad_node(
+            id,
+            4.0 + i as f32 * 24.0,
+            140.0,
+            16.0,
+            16.0,
+            [0.0; 4],
+        ));
+        icon.parent = Some(StableNodeId::new(1).unwrap());
+        let mut paint = nana_ui_runtime::scene_contract::WidgetPaintOutput {
+            role: nana_ui_runtime::scene_contract::VisualRole::REPLACES_FLOW_CONTENT,
+            ..nana_ui_runtime::scene_contract::WidgetPaintOutput::with_node_text()
+        };
+        paint.push(
+            3,
+            nana_ui_runtime::scene_contract::WidgetPaintOp::Icon(
+                nana_ui_runtime::scene_contract::WidgetIcon {
+                    bounds: LayoutBox {
+                        x: 0.0,
+                        y: 0.0,
+                        width: 16.0,
+                        height: 16.0,
+                    },
+                    glyph: nana_ui_runtime::scene_contract::WidgetGlyph::Icon(crate::Icons::Search),
+                    color: Some([0.9, 0.9, 0.2, 1.0].into()),
+                    align_to_adjacent_text: true,
+                },
+            ),
+        );
+        icon.widget_paint = Some(Arc::new(paint));
+        child_ids.push(icon.id);
+        nodes.push(icon);
+    }
+    for i in 0..4u64 {
+        let id = 158 + i;
+        let mut txt = page_node(overflowing_text_child(
+            id,
+            1,
+            4.0 + i as f32 * 60.0,
+            168.0,
+            56.0,
+            20.0,
+            [1.0; 4],
+        ));
+        txt.text = Some(TextContent {
+            value: format!("S{i}").into(),
+        });
+        txt.style = Arc::new(ComputedStyle::with(|s| {
+            s.color = Some([1.0; 4]);
+            s.font_size = 13.0;
+        }));
+        child_ids.push(txt.id);
+        nodes.push(txt);
+    }
+
+    let dyn_quad_id = 162u64;
+    let mut dyn_quad = page_node(colored_quad_node(
+        dyn_quad_id,
+        8.0,
+        200.0,
+        40.0,
+        20.0,
+        [0.9, 0.2, 0.2, 1.0],
+    ));
+    dyn_quad.parent = Some(StableNodeId::new(1).unwrap());
+    child_ids.push(dyn_quad.id);
+    nodes.push(dyn_quad);
+
+    let dyn_text_id = 163u64;
+    let mut dyn_text = page_node(overflowing_text_child(
+        dyn_text_id,
+        1,
+        80.0,
+        200.0,
+        120.0,
+        24.0,
+        [1.0; 4],
+    ));
+    dyn_text.text = Some(TextContent {
+        value: "live: 1".into(),
+    });
+    dyn_text.style = Arc::new(ComputedStyle::with(|s| {
+        s.color = Some([1.0; 4]);
+        s.font_size = 14.0;
+    }));
+    child_ids.push(dyn_text.id);
+    nodes.push(dyn_text);
+
+    let mut root = page_node(colored_quad_node(
+        1,
+        0.0,
+        0.0,
+        256.0,
+        256.0,
+        [0.05, 0.06, 0.08, 1.0],
+    ));
+    root.children = Arc::new(child_ids.clone());
+    let mut all_nodes = Vec::with_capacity(nodes.len() + 1);
+    all_nodes.push(root.clone());
+    all_nodes.extend(nodes);
+
+    let mut scene = UiScene::new();
+    scene.apply_delta(all_nodes, []);
+
+    let cold_ref = |s: &UiScene| {
+        let mut p = SceneWgpuPainter::for_test(format);
+        paint_scene_rgba(&device, &queue, &mut p, s, [256.0, 256.0], [256, 256], 1.0)
+    };
+
+    let f1 = paint_scene_rgba(
+        &device,
+        &queue,
+        &mut inc_painter,
+        &scene,
+        [256.0, 256.0],
+        [256, 256],
+        1.0,
+    );
+    let cold_work = inc_painter.last_gpu_work().expect("cold frame gpu work");
+    assert_eq!(f1, cold_ref(&scene));
+    assert!(
+        inc_painter
+            .default_target()
+            .unwrap()
+            .cache
+            .span_cache
+            .is_some()
+    );
+
+    // Mutate only the single dynamic quad widget across iterations: static spans and text are reused.
+    let mut dyn_quad_v2 = page_node(colored_quad_node(
+        dyn_quad_id,
+        8.0,
+        200.0,
+        64.0,
+        20.0,
+        [0.2, 0.9, 0.3, 1.0],
+    ));
+    dyn_quad_v2.parent = Some(root.id);
+    scene.apply_delta([dyn_quad_v2], []);
+
+    let f2 = paint_scene_rgba(
+        &device,
+        &queue,
+        &mut inc_painter,
+        &scene,
+        [256.0, 256.0],
+        [256, 256],
+        1.0,
+    );
+    let quad_inc_work = inc_painter.last_gpu_work().expect("inc quad frame work");
+    assert_eq!(f2, cold_ref(&scene));
+    assert!(
+        quad_inc_work.gpu_upload_bytes < cold_work.gpu_upload_bytes / 4,
+        "1-quad mutation must avoid re-uploading full window: cold={} inc={}",
+        cold_work.gpu_upload_bytes,
+        quad_inc_work.gpu_upload_bytes
+    );
+
+    // Mutate only the dynamic text widget: static quad/icon spans remain untouched.
+    let mut dyn_text_v2 = page_node(overflowing_text_child(
+        dyn_text_id,
+        1,
+        80.0,
+        200.0,
+        120.0,
+        24.0,
+        [1.0; 4],
+    ));
+    dyn_text_v2.text = Some(TextContent {
+        value: "live: 2".into(),
+    });
+    dyn_text_v2.style = Arc::new(ComputedStyle::with(|s| {
+        s.color = Some([0.4, 0.95, 1.0, 1.0]);
+        s.font_size = 14.0;
+    }));
+    scene.apply_delta([dyn_text_v2], []);
+
+    let f3 = paint_scene_rgba(
+        &device,
+        &queue,
+        &mut inc_painter,
+        &scene,
+        [256.0, 256.0],
+        [256, 256],
+        1.0,
+    );
+    let text_inc_work = inc_painter.last_gpu_work().expect("inc text frame work");
+    assert_eq!(f3, cold_ref(&scene));
+    assert!(
+        text_inc_work.gpu_upload_bytes < cold_work.gpu_upload_bytes / 2,
+        "1-text mutation must avoid re-uploading static geometry/atlas: cold={} inc={}",
+        cold_work.gpu_upload_bytes,
+        text_inc_work.gpu_upload_bytes
+    );
+
+    // Delete dynamic quad 162 and insert replacement 164: free-list reuse preserves pixel parity.
+    let mut new_quad = page_node(colored_quad_node(
+        164,
+        16.0,
+        224.0,
+        48.0,
+        18.0,
+        [0.95, 0.6, 0.1, 1.0],
+    ));
+    new_quad.parent = Some(root.id);
+    child_ids.retain(|id| id.get() != dyn_quad_id);
+    child_ids.push(new_quad.id);
+    root.children = Arc::new(child_ids);
+    scene.apply_delta([root, new_quad], [StableNodeId::new(dyn_quad_id).unwrap()]);
+
+    let f4 = paint_scene_rgba(
+        &device,
+        &queue,
+        &mut inc_painter,
+        &scene,
+        [256.0, 256.0],
+        [256, 256],
+        1.0,
+    );
+    assert_eq!(f4, cold_ref(&scene));
+}
+
+#[test]
+fn scene_gpu_renderer_stable_prep_none_content_reuses_prepared_batch_and_runs_draw_batch_in_pass() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    #[derive(Debug, Default)]
+    struct BatchCountRenderer {
+        prepare_calls: AtomicUsize,
+        draw_calls: AtomicUsize,
+        batch_draw_calls: AtomicUsize,
+    }
+
+    impl crate::SceneGpuRenderer for BatchCountRenderer {
+        fn preparation_version(&self, _node: &CustomPassNode) -> Option<u64> {
+            Some(7)
+        }
+
+        fn content_version(&self, _node: &CustomPassNode) -> Option<u64> {
+            None
+        }
+
+        fn batch_capacity(&self) -> usize {
+            4
+        }
+
+        fn prepare(&self, _node: &crate::SceneGpuNode, _context: SceneGpuPrepareContext<'_>) {
+            self.prepare_calls.fetch_add(1, Ordering::Relaxed);
+        }
+
+        fn render(&self, _node: &crate::SceneGpuNode, _context: crate::SceneGpuRenderContext<'_>) {}
+
+        fn draw_in_pass(
+            &self,
+            _node: &crate::SceneGpuNode,
+            _pass: &mut crate::ScenePass<'_, '_>,
+            _context: crate::SceneGpuPassContext<'_>,
+        ) -> bool {
+            self.draw_calls.fetch_add(1, Ordering::Relaxed);
+            true
+        }
+
+        fn draw_batch_in_pass(
+            &self,
+            nodes: &[crate::SceneGpuBatchNode<'_>],
+            _pass: &mut crate::ScenePass<'_, '_>,
+            _context: crate::SceneGpuBatchPassContext<'_>,
+        ) -> usize {
+            self.batch_draw_calls.fetch_add(1, Ordering::Relaxed);
+            nodes.len()
+        }
+    }
+
+    let (device, queue) = test_device();
+    let format = wgpu::TextureFormat::Rgba8Unorm;
+    let renderer = Arc::new(BatchCountRenderer::default());
+    let mut registry = crate::SceneGpuRendererRegistry::new();
+    registry.insert("batch-counter", renderer.clone());
+
+    let c1 = custom_render_child(2, 1, 8.0, 8.0, 32.0, 32.0, "batch-counter");
+    let c2 = custom_render_child(3, 1, 48.0, 8.0, 32.0, 32.0, "batch-counter");
+    let mut root = colored_quad_node(1, 0.0, 0.0, 96.0, 64.0, [0.0, 0.0, 0.0, 1.0]);
+    root.children = Arc::new(vec![c1.id, c2.id]);
+
+    let mut scene = UiScene::new();
+    scene.apply_delta([root, c1, c2], []);
+
+    let mut painter = SceneWgpuPainter::for_test(format);
+    let target = test_target(&device, format, 96, 64);
+    let viewport = ScenePaintViewport {
+        logical_size: [96.0, 64.0],
+        physical_size: [96, 64],
+        scale_factor: 1.0,
+        scene_origin: [0.0, 0.0],
+        target_origin: [0.0, 0.0],
+        clear_color: [0.0, 0.0, 0.0, 1.0],
+        clear: true,
+    };
+
+    for frame in 1..=3usize {
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("scene gpu stable prep none content"),
+        });
+        painter
+            .paint_encoder(
+                &scene,
+                &mut encoder,
+                &target,
+                viewport,
+                None,
+                Some(&registry),
+            )
+            .unwrap();
+        queue.submit([encoder.finish()]);
+        let work = painter.last_gpu_work().expect("gpu work");
+        if frame == 1 {
+            assert!(work.batch_rebuilds > 0);
+        } else {
+            assert_eq!(
+                work.batch_rebuilds, 0,
+                "frame {frame} must reuse prepared_batch when preparation_version is stable and content_version is None"
+            );
+        }
+        assert_eq!(renderer.prepare_calls.load(Ordering::Relaxed), 2);
+        assert_eq!(renderer.draw_calls.load(Ordering::Relaxed), 0);
+        assert_eq!(renderer.batch_draw_calls.load(Ordering::Relaxed), frame);
+    }
+}
+
+#[test]
+fn incremental_bucketed_cache_rebuilds_text_when_non_text_overlaps_folded_tail() {
+    let page_node = |mut node: ExtractedNode| {
+        node.local_layout = node.layout;
+        node
+    };
+    let (device, queue) = test_device();
+    let format = wgpu::TextureFormat::Rgba8Unorm;
+    let mut inc_painter = SceneWgpuPainter::for_test(format);
+
+    let mut text_a = page_node(overflowing_text_child(2, 1, 8.0, 8.0, 80.0, 24.0, [1.0; 4]));
+    text_a.text = Some(TextContent {
+        value: "AAA".into(),
+    });
+    text_a.style = Arc::new(ComputedStyle::with(|s| {
+        s.color = Some([1.0; 4]);
+        s.font_size = 16.0;
+    }));
+
+    let mut quad_q = page_node(colored_quad_node(
+        3,
+        140.0,
+        8.0,
+        40.0,
+        24.0,
+        [0.1, 0.2, 0.9, 1.0],
+    ));
+    quad_q.parent = Some(StableNodeId::new(1).unwrap());
+
+    let mut text_b = page_node(overflowing_text_child(
+        4, 1, 8.0, 48.0, 80.0, 24.0, [1.0; 4],
+    ));
+    text_b.text = Some(TextContent {
+        value: "BBB".into(),
+    });
+    text_b.style = Arc::new(ComputedStyle::with(|s| {
+        s.color = Some([1.0; 4]);
+        s.font_size = 16.0;
+    }));
+
+    let mut root = page_node(colored_quad_node(
+        1,
+        0.0,
+        0.0,
+        200.0,
+        96.0,
+        [0.05, 0.05, 0.08, 1.0],
+    ));
+    root.children = Arc::new(vec![text_a.id, quad_q.id, text_b.id]);
+
+    let mut scene = UiScene::new();
+    scene.apply_delta([root, text_a, quad_q, text_b], []);
+
+    let cold_ref = |s: &UiScene| {
+        let mut p = SceneWgpuPainter::for_test(format);
+        paint_scene_rgba(&device, &queue, &mut p, s, [200.0, 96.0], [200, 96], 1.0)
+    };
+
+    let f1 = paint_scene_rgba(
+        &device,
+        &queue,
+        &mut inc_painter,
+        &scene,
+        [200.0, 96.0],
+        [200, 96],
+        1.0,
+    );
+    assert_eq!(f1, cold_ref(&scene));
+
+    // Move disjoint Quad Q to overlap Text B without editing Text A or Text B:
+    // Text B was folded into Text A in frame 1 and must now unfold in front of Q.
+    let mut quad_q_v2 = page_node(colored_quad_node(
+        3,
+        0.0,
+        44.0,
+        96.0,
+        32.0,
+        [0.1, 0.2, 0.9, 1.0],
+    ));
+    quad_q_v2.parent = Some(StableNodeId::new(1).unwrap());
+    scene.apply_delta([quad_q_v2], []);
+
+    let f2 = paint_scene_rgba(
+        &device,
+        &queue,
+        &mut inc_painter,
+        &scene,
+        [200.0, 96.0],
+        [200, 96],
+        1.0,
+    );
+    assert_eq!(f2, cold_ref(&scene));
+}
+
+#[test]
+fn incremental_bucketed_cache_keeps_static_url_textures_alive_across_incremental_trim() {
+    let page_node = |mut node: ExtractedNode| {
+        node.local_layout = node.layout;
+        node
+    };
+    let (device, queue) = test_device();
+    let format = wgpu::TextureFormat::Rgba8Unorm;
+    let mut inc_painter = SceneWgpuPainter::for_test(format);
+    let url = green_image_url();
+
+    let surface = nana_ui_scene::QuadSurfacePaint {
+        content_image: Some(nana_ui_core::BackgroundImage::url_with_fit(
+            url.clone(),
+            nana_ui_core::BackgroundImageFit::Stretch,
+        )),
+        ..Default::default()
+    };
+    let mut img_node = page_node(paint_surface_quad_node(
+        2, 8.0, 8.0, 32.0, 32.0, [0.0; 4], surface,
+    ));
+    img_node.parent = Some(StableNodeId::new(1).unwrap());
+
+    let mut dyn_quad = page_node(colored_quad_node(
+        3,
+        64.0,
+        8.0,
+        32.0,
+        32.0,
+        [0.9, 0.1, 0.1, 1.0],
+    ));
+    dyn_quad.parent = Some(StableNodeId::new(1).unwrap());
+
+    let mut child_ids = vec![img_node.id, dyn_quad.id];
+    let mut root = page_node(colored_quad_node(
+        1,
+        0.0,
+        0.0,
+        128.0,
+        64.0,
+        [0.05, 0.05, 0.08, 1.0],
+    ));
+    root.children = Arc::new(child_ids.clone());
+
+    let mut scene = UiScene::new();
+    scene.apply_delta([root.clone(), img_node, dyn_quad], []);
+
+    let cold_ref = |s: &UiScene| {
+        let mut p = SceneWgpuPainter::for_test(format);
+        paint_scene_rgba(&device, &queue, &mut p, s, [128.0, 64.0], [128, 64], 1.0)
+    };
+
+    let f1 = paint_scene_rgba(
+        &device,
+        &queue,
+        &mut inc_painter,
+        &scene,
+        [128.0, 64.0],
+        [128, 64],
+        1.0,
+    );
+    assert_eq!(f1, cold_ref(&scene));
+    assert!(inc_painter.core.url_cache.contains_retained(&url));
+
+    // Mutate only the sibling dynamic quad while `try_incremental` triggers `trim` + `finish_frame`.
+    let mut dyn_quad_v2 = page_node(colored_quad_node(
+        3,
+        64.0,
+        8.0,
+        48.0,
+        32.0,
+        [0.1, 0.2, 0.9, 1.0],
+    ));
+    dyn_quad_v2.parent = Some(root.id);
+    scene.apply_delta([dyn_quad_v2], []);
+
+    let f2 = paint_scene_rgba(
+        &device,
+        &queue,
+        &mut inc_painter,
+        &scene,
+        [128.0, 64.0],
+        [128, 64],
+        1.0,
+    );
+    assert_eq!(f2, cold_ref(&scene));
+    assert!(is_green_slot(pixel(&f2, 128, 24, 24)));
+    assert!(inc_painter.core.url_cache.contains_retained(&url));
+
+    // Delete the image quad: incremental pass commits updated demand & prunes NaturalSizes cleanly.
+    let mut dyn_quad_v3 = page_node(colored_quad_node(
+        3,
+        64.0,
+        8.0,
+        48.0,
+        32.0,
+        [0.8, 0.7, 0.1, 1.0],
+    ));
+    dyn_quad_v3.parent = Some(root.id);
+    child_ids.retain(|id| id.get() != 2);
+    root.children = Arc::new(child_ids);
+    scene.apply_delta([root, dyn_quad_v3], [StableNodeId::new(2).unwrap()]);
+
+    let f3 = paint_scene_rgba(
+        &device,
+        &queue,
+        &mut inc_painter,
+        &scene,
+        [128.0, 64.0],
+        [128, 64],
+        1.0,
+    );
+    assert_eq!(f3, cold_ref(&scene));
+}
+
+#[test]
+fn incremental_bucketed_cache_invalidates_root_when_clear_color_changes() {
+    let (device, queue) = test_device();
+    let format = wgpu::TextureFormat::Rgba8Unorm;
+    let mut painter = SceneWgpuPainter::for_test(format);
+
+    let mut scene = UiScene::new();
+    scene.apply_delta(
+        [colored_quad_node(
+            1,
+            32.0,
+            0.0,
+            32.0,
+            64.0,
+            [0.2, 0.8, 0.2, 1.0],
+        )],
+        [],
+    );
+
+    let paint_with_clear = |p: &mut SceneWgpuPainter, clear_color: [f32; 4]| {
+        let viewport = ScenePaintViewport {
+            logical_size: [64.0, 64.0],
+            physical_size: [64, 64],
+            scale_factor: 1.0,
+            scene_origin: [0.0, 0.0],
+            target_origin: [0.0, 0.0],
+            clear_color,
+            clear: true,
+        };
+        let (texture, view) = test_copy_target(&device, format, 64, 64);
+        let mut encoder = device.create_command_encoder(&Default::default());
+        p.paint_encoder(&scene, &mut encoder, &view, viewport, None, None)
+            .unwrap();
+        readback_rgba(&device, &queue, encoder, &texture, 64, 64)
+    };
+
+    let red_bg = paint_with_clear(&mut painter, [1.0, 0.0, 0.0, 1.0]);
+    assert!(is_red_slot(pixel(&red_bg, 64, 8, 8)));
+
+    let blue_bg = paint_with_clear(&mut painter, [0.0, 0.0, 1.0, 1.0]);
+    assert!(is_blue_slot(pixel(&blue_bg, 64, 8, 8)));
 }

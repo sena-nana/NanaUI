@@ -11,13 +11,14 @@ use nana_ui_core::{
 use nana_ui_runtime::scene_contract::ComponentElevation;
 use nana_ui_scene::QuadSurfacePaint;
 
+use self::solid::intern_paint;
 use super::{
     clip::LogicalRect,
     color::{
         orthographic, pack_css_stop_arrays, pack_paint_color, sample_css_gradient_stops,
         stops_interpolate_in_srgb,
     },
-    retained_buffer::RetainedBuffer,
+    retained_buffer::{BufferSpan, RetainedBuffer, SpanArena},
     url_texture_cache::{Demand, LayerDemand, UrlTextureCache, cache_key},
     util::{BufferKind, CapacityPolicy, Realloc, Resize, ShadowUniform, Slack},
 };
@@ -100,6 +101,32 @@ pub(super) fn quad_layout_key() -> u64 {
     ])
     .expect("quad table")
     .layout_key()
+}
+
+const STAGE_PAINT_BIT: u32 = 1 << 31;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(in crate::scene_paint) struct QuadBucketSpan {
+    pub(super) instances: BufferSpan,
+    pub(super) paint: BufferSpan,
+}
+
+#[derive(Default)]
+pub(super) struct QuadStage {
+    pub(super) active: bool,
+    pub(super) instances: Vec<SolidInstance>,
+    pub(super) urls: Vec<Option<String>>,
+    pub(super) materials: Vec<(u64, u64, bool)>,
+    pub(super) paints: Vec<QuadPaintData>,
+    pub(super) paint_intern: HashMap<PaintInternKey, u32>,
+}
+
+pub(in crate::scene_paint) fn remap_stage_paint(paint_index: u32, span: QuadBucketSpan) -> u32 {
+    if (paint_index & STAGE_PAINT_BIT) != 0 {
+        span.paint.start + (paint_index & !STAGE_PAINT_BIT)
+    } else {
+        paint_index
+    }
 }
 
 #[repr(C)]
@@ -315,6 +342,11 @@ impl QuadPipeline {
             pending_urls: Vec::new(),
             pending_materials: Vec::new(),
             last_surface_paint_index: 0,
+            instance_arena: SpanArena::default(),
+            paint_arena: SpanArena::default(),
+            static_paint_end: 1,
+            stage: QuadStage::default(),
+            urls_dirty: true,
             motion_ids: (0, 0),
             bounds_motion_id: 0,
             motion_origin: [0.0, 0.0],
@@ -435,6 +467,7 @@ impl QuadPipeline {
             let _ = clip;
         }
         let translation = super::clip::is_translation_projective(affine, persp)
+            && !surface.subpixel_position
             && target.motion_ids.0 == 0
             && target.bounds_motion_id == 0;
         let (position, instance_affine, instance_persp, pixel_snap) = if translation {
@@ -452,7 +485,7 @@ impl QuadPipeline {
         };
         let snap =
             super::motion::pack_motion_snap(pixel_snap, target.motion_ids.0, target.motion_ids.1);
-        let index = target.instances.len() as u32;
+        let index = target.current_instance_len() as u32;
         let shadows = collect_shadows(shadow, surface);
         let split_shadows = shadows.len() > 1 || shadows.iter().any(|layer| layer.inset);
         let outsets = shadows
@@ -527,7 +560,7 @@ impl QuadPipeline {
                 );
             }
         }
-        let material_index = target.instances.len();
+        let material_index = target.current_instance_len();
         let masked = !surface.presentation_masks.is_empty();
         let first = surface
             .presentation_masks
@@ -808,15 +841,7 @@ impl QuadPipeline {
                 );
             }
         }
-        target
-            .pending_materials
-            .resize(target.instances.len(), (0, 0, false));
-        target.last_surface_paint_index = target.paint_index_of(material_index as u32);
-        if masked {
-            target.pending_materials[material_index..].fill(pair);
-        } else if let Some(slot) = target.pending_materials.get_mut(material_index) {
-            *slot = pair;
-        }
+        target.record_material(material_index, pair, masked);
         Some(index)
     }
 
@@ -865,6 +890,54 @@ impl QuadPipeline {
         target.paint.upload(queue, gpu_work);
         self.rebuild_url_bind_groups(target, device, url_cache);
         if let Some(work) = gpu_work {
+            work.record_batch_rebuild();
+        }
+    }
+
+    /// Upload only dirty incremental quad/paint sub-ranges without shrinking or invalidating
+    /// retained static spans.
+    #[allow(clippy::too_many_arguments)]
+    pub(in crate::scene_paint) fn upload_incremental(
+        &self,
+        target: &mut QuadPipelineTarget,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        url_cache: &UrlTextureCache,
+        physical_size: [u32; 2],
+        scale_factor: f32,
+        gpu_work: Option<&crate::gpu_work::GpuWorkSink>,
+    ) {
+        let uniforms = Uniforms {
+            transform: orthographic(physical_size[0], physical_size[1]),
+            scale: scale_factor,
+            corner_exponent: target.corner_exponent,
+            _padding: [0.0; 2],
+        };
+        let uniform_bytes: &[u8; std::mem::size_of::<Uniforms>()] = bytemuck::bytes_of(&uniforms)
+            .try_into()
+            .expect("Uniforms byte size");
+        target
+            .uniforms
+            .write_if_changed(queue, gpu_work, uniform_bytes);
+        if !target.instances.is_empty() {
+            let (instances, paint) = (target.instances.len(), target.paint.len());
+            target.resize_buffers(device, instances, paint, Resize::GrowOnly, gpu_work);
+        }
+        let inst_dirty = !target.instances.is_current();
+        let paint_dirty = !target.paint.is_current();
+        if inst_dirty {
+            target.instances.upload(queue, gpu_work);
+        }
+        if paint_dirty {
+            target.paint.upload(queue, gpu_work);
+        }
+        if target.urls_dirty || target.bound_paint != target.paint.generation() {
+            self.rebuild_url_bind_groups(target, device, url_cache);
+            target.urls_dirty = false;
+        }
+        if (inst_dirty || paint_dirty)
+            && let Some(work) = gpu_work
+        {
             work.record_batch_rebuild();
         }
     }
@@ -983,6 +1056,11 @@ pub(in crate::scene_paint) struct QuadPipelineTarget {
     pub(super) pending_urls: Vec<Option<String>>,
     pub(super) pending_materials: Vec<(u64, u64, bool)>,
     pub(super) last_surface_paint_index: u32,
+    pub(super) instance_arena: SpanArena,
+    pub(super) paint_arena: SpanArena,
+    pub(super) static_paint_end: u32,
+    pub(super) stage: QuadStage,
+    pub(super) urls_dirty: bool,
     pub(super) motion_ids: (u32, u32),
     pub(super) bounds_motion_id: u32,
     pub(super) motion_origin: [f32; 2],
@@ -1012,10 +1090,202 @@ impl QuadPipelineTarget {
         self.pending_urls.clear();
         self.pending_materials.clear();
         self.last_surface_paint_index = 0;
+        self.instance_arena.reset();
+        self.paint_arena.reset();
+        self.static_paint_end = 1;
+        self.stage.active = false;
+        self.stage.instances.clear();
+        self.stage.urls.clear();
+        self.stage.materials.clear();
+        self.stage.paints.clear();
+        self.stage.paint_intern.clear();
+        self.urls_dirty = true;
         self.motion_ids = (0, 0);
         self.bounds_motion_id = 0;
         self.motion_origin = [0.0, 0.0];
         self.filter_room = true;
+    }
+
+    pub(in crate::scene_paint) fn finish_cold_build(&mut self) {
+        self.instance_arena.reset();
+        self.paint_arena.reset();
+        self.static_paint_end = self.paint.len() as u32;
+        self.urls_dirty = true;
+    }
+
+    pub(in crate::scene_paint) fn begin_stage(&mut self) {
+        self.stage.active = true;
+        self.stage.instances.clear();
+        self.stage.urls.clear();
+        self.stage.materials.clear();
+        self.stage.paints.clear();
+        self.stage.paint_intern.clear();
+        self.last_surface_paint_index = 0;
+    }
+
+    pub(in crate::scene_paint) fn commit_stage(&mut self, prev: QuadBucketSpan) -> QuadBucketSpan {
+        self.stage.active = false;
+        let paint_span = self.paint_arena.commit(
+            self.paint.pending_mut(),
+            QuadPaintData::zeroed(),
+            prev.paint,
+            &self.stage.paints,
+        );
+        for inst in &mut self.stage.instances {
+            if (inst.snap_paint[1] & STAGE_PAINT_BIT) != 0 {
+                inst.snap_paint[1] = paint_span.start + (inst.snap_paint[1] & !STAGE_PAINT_BIT);
+            }
+        }
+        let had_prev_urls = prev.instances.range().any(|idx| {
+            self.pending_urls
+                .get(idx as usize)
+                .is_some_and(Option::is_some)
+        });
+        let has_new_urls = self.stage.urls.iter().any(Option::is_some);
+        if had_prev_urls || has_new_urls {
+            self.urls_dirty = true;
+        }
+        let inst_span = self.instance_arena.commit(
+            self.instances.pending_mut(),
+            SolidInstance::zeroed(),
+            prev.instances,
+            &self.stage.instances,
+        );
+        let new_len = self.instances.len();
+        if self.pending_urls.len() < new_len {
+            self.pending_urls.resize(new_len, None);
+            self.pending_materials.resize(new_len, (0, 0, false));
+        }
+        let start = inst_span.start as usize;
+        let end = start + inst_span.cap as usize;
+        if !prev.instances.is_empty()
+            && (prev.instances.start != inst_span.start || inst_span.is_empty())
+        {
+            for idx in prev.instances.range() {
+                if let Some(slot) = self.pending_urls.get_mut(idx as usize) {
+                    *slot = None;
+                }
+                if let Some(slot) = self.pending_materials.get_mut(idx as usize) {
+                    *slot = (0, 0, false);
+                }
+            }
+        }
+        let copy_len = self.stage.urls.len();
+        for (dst, src) in self.pending_urls[start..start + copy_len]
+            .iter_mut()
+            .zip(self.stage.urls.drain(..))
+        {
+            *dst = src;
+        }
+        self.pending_urls[start + copy_len..end].fill(None);
+        self.pending_materials[start..start + copy_len].copy_from_slice(&self.stage.materials);
+        self.pending_materials[start + copy_len..end].fill((0, 0, false));
+        self.stage.instances.clear();
+        self.stage.materials.clear();
+        self.stage.paints.clear();
+        self.stage.paint_intern.clear();
+        self.last_surface_paint_index = remap_stage_paint(
+            self.last_surface_paint_index,
+            QuadBucketSpan {
+                instances: inst_span,
+                paint: paint_span,
+            },
+        );
+        QuadBucketSpan {
+            instances: inst_span,
+            paint: paint_span,
+        }
+    }
+
+    pub(in crate::scene_paint) fn release_bucket(&mut self, span: QuadBucketSpan) {
+        if !span.instances.is_empty() {
+            for idx in span.instances.range() {
+                if let Some(slot) = self.pending_urls.get_mut(idx as usize)
+                    && slot.take().is_some()
+                {
+                    self.urls_dirty = true;
+                }
+                if let Some(slot) = self.pending_materials.get_mut(idx as usize) {
+                    *slot = (0, 0, false);
+                }
+            }
+            self.instance_arena.release(span.instances);
+        }
+        self.paint_arena.release(span.paint);
+    }
+
+    pub(in crate::scene_paint) fn needs_compact(&self) -> bool {
+        self.instance_arena.needs_compact(self.instances.len())
+            || self.paint_arena.needs_compact(self.paint.len())
+    }
+
+    pub(super) fn current_instance_len(&self) -> usize {
+        if self.stage.active {
+            self.stage.instances.len()
+        } else {
+            self.instances.len()
+        }
+    }
+
+    pub(super) fn intern_paint_slot(&mut self, paint: QuadPaintData) -> u32 {
+        if self.stage.active {
+            let bits = bytemuck::cast::<QuadPaintData, PaintInternKey>(paint);
+            if let Some(&idx) = self.paint_intern.get(&bits)
+                && idx < self.static_paint_end
+            {
+                return idx;
+            }
+            if let Some(&local_idx) = self.stage.paint_intern.get(&bits) {
+                return STAGE_PAINT_BIT | local_idx;
+            }
+            let local_idx = self.stage.paints.len() as u32;
+            self.stage.paints.push(paint);
+            self.stage.paint_intern.insert(bits, local_idx);
+            STAGE_PAINT_BIT | local_idx
+        } else {
+            intern_paint(self.paint.pending_mut(), &mut self.paint_intern, paint)
+        }
+    }
+
+    pub(super) fn push_instance_row(&mut self, url: Option<String>, instance: SolidInstance) {
+        if self.stage.active {
+            self.stage.urls.push(url);
+            self.stage.instances.push(instance);
+        } else {
+            self.pending_urls.push(url);
+            self.instances.push(instance);
+        }
+    }
+
+    pub(super) fn record_material(
+        &mut self,
+        material_index: usize,
+        pair: (u64, u64, bool),
+        masked: bool,
+    ) {
+        if self.stage.active {
+            let len = self.stage.instances.len();
+            self.stage.materials.resize(len, (0, 0, false));
+            self.last_surface_paint_index = self
+                .stage
+                .instances
+                .get(material_index)
+                .map_or(0, |instance| instance.snap_paint[1]);
+            if masked {
+                self.stage.materials[material_index..].fill(pair);
+            } else if let Some(slot) = self.stage.materials.get_mut(material_index) {
+                *slot = pair;
+            }
+        } else {
+            self.pending_materials
+                .resize(self.instances.len(), (0, 0, false));
+            self.last_surface_paint_index = self.paint_index_of(material_index as u32);
+            if masked {
+                self.pending_materials[material_index..].fill(pair);
+            } else if let Some(slot) = self.pending_materials.get_mut(material_index) {
+                *slot = pair;
+            }
+        }
     }
 
     /// GPU motion ids `(transform, opacity)` and the transform overlay pivot
@@ -1047,6 +1317,7 @@ impl QuadPipelineTarget {
     /// with them.
     pub(in crate::scene_paint) fn invalidate_image_bindings(&mut self) {
         self.url_bind_groups.clear();
+        self.urls_dirty = true;
     }
 
     /// The bind groups held for images by name.
@@ -1056,7 +1327,7 @@ impl QuadPipelineTarget {
     }
 
     pub(in crate::scene_paint) fn pending_len(&self) -> u32 {
-        self.instances.len() as u32
+        self.current_instance_len() as u32
     }
 
     pub(in crate::scene_paint) fn paint_index_of(&self, quad_index: u32) -> u32 {
