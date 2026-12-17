@@ -331,6 +331,9 @@ impl AppContext {
                 }
                 revealed = id;
             }
+            if self.world.hangs_from_viewport(id, None) {
+                break;
+            }
             current = parent;
         }
         Ok(())
@@ -527,9 +530,48 @@ impl AppContext {
             if self.scroll_node_by(id, delta)? {
                 return Ok(Some(id));
             }
+            if self.world.hangs_from_viewport(id, None) {
+                break;
+            }
             current = next;
         }
         Ok(None)
+    }
+
+    pub(crate) fn triggered_menu_wheel_context(
+        &self,
+        hit: Option<StableNodeId>,
+        x: f32,
+        y: f32,
+    ) -> (Option<StableNodeId>, bool) {
+        let Some(hit_id) = hit else {
+            return (None, false);
+        };
+        let menu_overflows = |menu_id| {
+            self.menu_scroll_port(menu_id)
+                .and_then(|port| self.world.scroll_metrics(port))
+                .is_some_and(|m| m.max_offset().x > 0.0 || m.max_offset().y > 0.0)
+        };
+        let mut cur = Some(hit_id);
+        while let Some(id) = cur {
+            if let Some(menu_id) = self.world.parent_triggered_overlay_id(id) {
+                return (Some(hit_id), menu_overflows(menu_id));
+            }
+            if id == hit_id && self.world.hangs_from_viewport(id, Some((x, y))) {
+                return (
+                    self.menu_scroll_port(id).or(Some(hit_id)),
+                    menu_overflows(id),
+                );
+            }
+            if self.world.hangs_from_viewport(id, None) {
+                if self.menu_scroll_port(id).is_some() {
+                    return (Some(hit_id), menu_overflows(id));
+                }
+                break;
+            }
+            cur = self.world.parent_id(id);
+        }
+        (Some(hit_id), false)
     }
 
     /// Send the wheel turns over `node` that nothing inside it takes to

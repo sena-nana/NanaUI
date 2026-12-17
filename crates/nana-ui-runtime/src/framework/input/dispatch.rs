@@ -818,8 +818,11 @@ impl AppContext {
         {
             wheel(self, document, target, *x, *y, dy, *line_delta)?
         } else {
-            self.wheel_scroll_from(document, overlay.target, delta, *line_delta, false)?
+            let (wheel_hit, isolated_menu) =
+                self.triggered_menu_wheel_context(overlay.target, *x, *y);
+            self.wheel_scroll_from(document, wheel_hit, delta, *line_delta, false)?
                 .is_some()
+                || isolated_menu
         };
         let handled = overlay.prevent_default || scrolled;
         Ok(InputDisposition {

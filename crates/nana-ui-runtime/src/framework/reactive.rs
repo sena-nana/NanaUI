@@ -634,7 +634,11 @@ impl AppContext {
     pub fn flush_reactive(&mut self) -> Result<(), FrameworkError> {
         self.sync_interactive_style_states();
         rx::advance_epoch();
-        if self.reactive.flushing || !rx::has_pending(self.reactive.tag) {
+        if self.reactive.flushing {
+            return Ok(());
+        }
+        if !rx::has_pending(self.reactive.tag) {
+            self.lifecycle.pending_keep_open_menu_scroll_reset = None;
             return Ok(());
         }
         self.reactive.flushing = true;
@@ -642,6 +646,7 @@ impl AppContext {
         let outcome = self.flush_reactive_rounds();
         self.reactive.flushing = false;
         let outcome = outcome.and(self.run_post_flush_hooks());
+        self.lifecycle.pending_keep_open_menu_scroll_reset = None;
         nana_diagnostics::metric!(nana_diagnostics::framework::runtime::REACTIVE_FLUSHES);
         nana_diagnostics::metric!(
             nana_diagnostics::framework::runtime::REACTIVE_FLUSH_NS,

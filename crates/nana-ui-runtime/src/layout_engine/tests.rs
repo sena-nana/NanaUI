@@ -8194,6 +8194,7 @@ fn pass_container_plans_patch_overrides_prior_rebuild() {
         cross_independent: true,
         main_dependent: false,
         overlay: Vec::new(),
+        scrollbar_reserve_budget: None,
     };
     retained.insert(
         container,

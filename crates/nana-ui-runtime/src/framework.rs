@@ -42,6 +42,7 @@ mod scroll;
 mod select_menu;
 mod smooth_scroll;
 mod touch_scroll;
+pub(crate) use self::select_menu::CONTEXT_MENU_POINTER;
 pub(crate) use select_menu::{
     DROPDOWN_MENU_POINTER, SEARCH_DROPDOWN_MENU_POINTER, SELECT_MENU_POINTER,
 };
@@ -346,6 +347,7 @@ impl EditableText for ContextMenu {
         if !self.state.replace_selection(text) {
             return false;
         }
+        self.scroll = crate::SelectMenuScroll::default();
         self.apply_anchor();
         true
     }
@@ -368,6 +370,7 @@ impl EditableText for ContextMenu {
         {
             return false;
         }
+        self.scroll = crate::SelectMenuScroll::default();
         self.apply_anchor();
         true
     }
@@ -1427,6 +1430,8 @@ struct LifecycleHub {
     wheel_scroll_lines_override: Option<[f32; 2]>,
     /// `ColorField` nodes waiting for the host to launch a native screen color sampler.
     color_pick_requests: Vec<StableNodeId>,
+    /// Open menu whose `keep_open` command just activated and may switch submenu items.
+    pending_keep_open_menu_scroll_reset: Option<StableNodeId>,
 }
 
 /// Owns typed view state while [`UiWorld`] remains the retained UI authority.
@@ -3297,35 +3302,49 @@ impl AppContext {
         entity: Entity<ActionMenuItem>,
     ) -> Result<bool, FrameworkError> {
         let keep_open = self.read(entity, |item| item.keep_open)?;
+        let previous_pending = self.lifecycle.pending_keep_open_menu_scroll_reset;
+        if keep_open {
+            self.lifecycle.pending_keep_open_menu_scroll_reset = self.owning_menu_id(entity.id);
+        }
         let activated = self.activate_component(entity, |item| item.disabled)?;
-        if activated && !keep_open {
+        if !activated {
+            self.lifecycle.pending_keep_open_menu_scroll_reset = previous_pending;
+        } else if !keep_open {
             self.close_owning_menu(entity.id)?;
         }
         Ok(activated)
     }
 
+    fn owning_menu_id(&self, item: StableNodeId) -> Option<StableNodeId> {
+        let mut current = self.world.parent_id(item);
+        while let Some(id) = current {
+            if self.view_entity::<ActionMenu>(id).is_some()
+                || self.view_entity::<Popover>(id).is_some()
+                || self.view_entity::<crate::AnchoredActionMenu>(id).is_some()
+            {
+                return Some(id);
+            }
+            current = self.world.parent_id(id);
+        }
+        None
+    }
+
     /// Picking a command dismisses the menu that offered it, so the caller does
     /// not have to mirror the open state just to close it again.
     fn close_owning_menu(&mut self, item: StableNodeId) -> Result<(), FrameworkError> {
-        let mut current = self.world.parent_id(item);
-        while let Some(id) = current {
-            if let Some(entity) = self.view_entity::<ActionMenu>(id) {
-                if self.read(entity, |menu| menu.popover.open)? {
-                    self.toggle_action_menu(entity)?;
-                }
-                return Ok(());
+        let Some(id) = self.owning_menu_id(item) else {
+            return Ok(());
+        };
+        if let Some(entity) = self.view_entity::<ActionMenu>(id) {
+            if self.read(entity, |menu| menu.popover.open)? {
+                self.toggle_action_menu(entity)?;
             }
-            if let Some(entity) = self.view_entity::<Popover>(id) {
-                if self.read(entity, |popover| popover.open)? {
-                    self.toggle_popover(entity)?;
-                }
-                return Ok(());
+        } else if let Some(entity) = self.view_entity::<Popover>(id) {
+            if self.read(entity, |popover| popover.open)? {
+                self.toggle_popover(entity)?;
             }
-            if let Some(entity) = self.view_entity::<crate::AnchoredActionMenu>(id) {
-                self.dismiss_anchored_menu(entity)?;
-                return Ok(());
-            }
-            current = self.world.parent_id(id);
+        } else if let Some(entity) = self.view_entity::<crate::AnchoredActionMenu>(id) {
+            self.dismiss_anchored_menu(entity)?;
         }
         Ok(())
     }
@@ -4761,6 +4780,13 @@ impl AppContext {
         self.forget_drag_nodes(removed);
         self.remove_event_handlers_for(removed);
         self.component_lifecycle.forget_nodes(removed);
+        if self
+            .lifecycle
+            .pending_keep_open_menu_scroll_reset
+            .is_some_and(|menu| removed.contains(&menu))
+        {
+            self.lifecycle.pending_keep_open_menu_scroll_reset = None;
+        }
         for id in removed {
             self.component_lifecycle.wheel_scrolls.remove(id);
             self.stop_touch_fling(*id);

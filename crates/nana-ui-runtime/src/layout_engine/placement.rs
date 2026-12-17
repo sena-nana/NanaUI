@@ -841,6 +841,7 @@ fn replay_child_list_edit(
         cross_independent: plan.cross_independent && !reads_cross,
         main_dependent: plan.main_dependent,
         overlay: plan.overlay.clone(),
+        scrollbar_reserve_budget: plan.scrollbar_reserve_budget,
     }))
 }
 
@@ -2020,26 +2021,15 @@ fn place_node_body<'a>(
         }
     }
 
-    let ChildrenLayout {
-        descend,
-        positioned,
-        plan_entries,
-        gap,
-        plan_sequential,
-        cross_independent,
-        main_dependent,
-        direction,
-        main_reversed,
-        cross_reversed,
-        recorded_grid,
-        #[cfg(feature = "benchmark")]
-        mut child_phase,
-    } = lay_out_children(
+    let reserve_budget = nodes.world.vertical_scrollbar_reserve(id, style);
+    let effective_reserve = (reserve_budget - padding.right).max(0.0);
+    let mut layout_content = content;
+    let mut children = lay_out_children(
         id,
         style_arc.arc(),
         child_ids,
         content_origin,
-        content,
+        layout_content,
         writing,
         fonts,
         child_font_px,
@@ -2051,6 +2041,46 @@ fn place_node_body<'a>(
         output,
         scope,
     )?;
+    if effective_reserve > 0.0 && children.content_bottom > size.height {
+        let reserved_width = (content.width - effective_reserve).max(0.0);
+        if (reserved_width - layout_content.width).abs() > 0.01 {
+            nodes.scratch.give_descend(children.descend);
+            layout_content.width = reserved_width;
+            children = lay_out_children(
+                id,
+                style_arc.arc(),
+                child_ids,
+                content_origin,
+                layout_content,
+                writing,
+                fonts,
+                child_font_px,
+                viewport,
+                false,
+                inherited,
+                nodes,
+                intrinsic,
+                output,
+                scope,
+            )?;
+        }
+    }
+    let ChildrenLayout {
+        descend,
+        positioned,
+        plan_entries,
+        gap,
+        content_bottom: _,
+        plan_sequential,
+        cross_independent,
+        main_dependent,
+        direction,
+        main_reversed,
+        cross_reversed,
+        recorded_grid,
+        #[cfg(feature = "benchmark")]
+        mut child_phase,
+    } = children;
     place_descendants(
         descend,
         viewport,
@@ -2082,19 +2112,20 @@ fn place_node_body<'a>(
                 viewport,
                 style: style_arc.to_arc(),
                 children: Arc::clone(child_ids),
-                content,
+                content: layout_content,
                 child_font_px,
-                child_available: content,
+                child_available: layout_content,
                 main_direction: direction,
                 writing,
                 main_reversed,
                 cross_reversed,
                 entries,
-                placed_main: main_extent(content, direction),
+                placed_main: main_extent(layout_content, direction),
                 grid: recorded_grid,
                 cross_independent,
                 main_dependent,
                 overlay: Vec::new(),
+                scrollbar_reserve_budget: (reserve_budget > 0.0).then_some(reserve_budget),
             },
         );
     }
@@ -2126,7 +2157,7 @@ fn place_node_body<'a>(
         if let Some(entry) = place_positioned_child(
             child,
             content_origin,
-            content,
+            layout_content,
             viewport,
             child_font_px,
             writing,
@@ -2312,6 +2343,11 @@ fn place_edited_child_list(
     let Some(plan) = scope.retained.container_plans.get(&id) else {
         return Ok(None);
     };
+    if plan.scrollbar_reserve_budget.is_some()
+        || nodes.world.vertical_scrollbar_reserve(id, style_arc) > 0.0
+    {
+        return Ok(None);
+    }
     if !(plan.sequential
         && !Arc::ptr_eq(&plan.children, child_ids)
         && plan.can_reuse_flow(
@@ -2416,7 +2452,16 @@ fn place_from_plan(
     let far_edge_moved = plan.sequential
         && plan.main_reversed
         && main_extent(content, plan.main_direction).to_bits() != plan.placed_main.to_bits();
+    let reserve_budget = nodes.world.vertical_scrollbar_reserve(id, style_arc);
+    let current_reserve_budget = (reserve_budget > 0.0).then_some(reserve_budget);
     let check = check_plan_children(plan, viewport, nodes, intrinsic, scope)?;
+    if (plan.scrollbar_reserve_budget.is_some() || current_reserve_budget.is_some())
+        && (!matches!(check, PlanCheck::Unchanged)
+            || plan.size != size
+            || plan.scrollbar_reserve_budget != current_reserve_budget)
+    {
+        return Ok(None);
+    }
     let check = match check {
         PlanCheck::Unchanged if far_edge_moved => PlanCheck::ChangedFrom(plan.child_count()),
         check => check,
@@ -2544,6 +2589,7 @@ struct ChildrenLayout {
     positioned: Vec<StableNodeId>,
     plan_entries: Option<Vec<PlannedChild>>,
     gap: f32,
+    content_bottom: f32,
     plan_sequential: bool,
     cross_independent: bool,
     main_dependent: bool,
@@ -2735,6 +2781,7 @@ fn lay_out_children(
     }
 
     let mut recorded_grid = None;
+    let mut content_bottom = 0.0_f32;
     if grid_2d {
         let mut grid = layout_grid_2d(
             style,
@@ -2771,6 +2818,20 @@ fn lay_out_children(
             plan_entries.as_mut(),
             &mut descend,
         )?;
+        content_bottom = plan_entries.as_deref().map_or_else(
+            || {
+                descend
+                    .iter()
+                    .map(|child| child.origin.y + child.size.height)
+                    .fold(0.0_f32, f32::max)
+            },
+            |entries| {
+                entries
+                    .iter()
+                    .map(|entry| entry.origin.y + entry.size.height)
+                    .fold(0.0_f32, f32::max)
+            },
+        );
     } else {
         let arranged = arrange_flow(
             id,
@@ -2798,6 +2859,10 @@ fn lay_out_children(
         let line_count = arranged.lines.len();
         let mut items = arranged.children;
         let lines = arranged.lines;
+        for item in &items {
+            content_bottom =
+                content_bottom.max(content_origin.y + item.offset.y + item.size.height);
+        }
         for item in items.drain(..) {
             let child = item.child;
             let child_style = item.style.as_ref();
@@ -2883,6 +2948,7 @@ fn lay_out_children(
         positioned,
         plan_entries,
         gap,
+        content_bottom,
         plan_sequential,
         cross_independent,
         main_dependent,
@@ -3874,7 +3940,23 @@ pub(super) fn place_positioned_child(
         // Anchor positioning: hung from its anchor, at the size it measured,
         // by the one resolver every anchored surface shares.
         Some(anchor) => {
-            let surface = anchored_surface(anchor, child_size, viewport);
+            let mut surface = anchored_surface(anchor, child_size, viewport);
+            if anchor.cap {
+                if auto_height && surface.width < child_size.width {
+                    child_size = intrinsic_size_out_of_flow(
+                        child,
+                        Size::new(surface.width, 0.0),
+                        viewport,
+                        child_font_px,
+                        nodes,
+                        intrinsic,
+                        scope,
+                    )?;
+                    surface = anchored_surface(anchor, child_size, viewport);
+                }
+                child_size.width = surface.width;
+                child_size.height = surface.height;
+            }
             Point {
                 x: surface.x - base_origin.x,
                 y: surface.y - base_origin.y,
@@ -4239,7 +4321,11 @@ fn anchored_surface(
         anchor.placement,
         anchor.alignment,
         anchor.gap,
-        crate::popover::AnchorOverflow::Shift,
+        if anchor.cap {
+            crate::popover::AnchorOverflow::Cap
+        } else {
+            crate::popover::AnchorOverflow::Shift
+        },
     )
 }
 
@@ -4637,6 +4723,145 @@ fn place_triggered_menu_items(
 ) -> Result<(), UiWorldError> {
     let inner_width = (overlay.width - overlay.padding * 2.0).max(0.0);
     let available = Size::new(inner_width, viewport.height);
+    let raw_inset = if overlay.viewport_inset.is_finite() {
+        overlay.viewport_inset.max(0.0)
+    } else {
+        0.0
+    };
+    let inset = raw_inset.min((viewport.width.min(viewport.height) * 0.5).max(0.0));
+    let viewport_box = LayoutBox {
+        x: inset,
+        y: inset,
+        width: (viewport.width - 2.0 * inset).max(0.0),
+        height: (viewport.height - 2.0 * inset).max(0.0),
+    };
+    // The items are viewport-fixed, so they hang off where the trigger shows:
+    // its box through the scroll offsets and transforms above it, not the
+    // unscrolled layout box. Not through its own transform: the trigger's
+    // open animation would otherwise leave the surface where its first
+    // frame put it.
+    let trigger = nodes
+        .world
+        .project_placement_bounds(id, trigger)
+        .unwrap_or(trigger);
+
+    if items.len() == 1
+        && nodes
+            .style_ref(items[0])
+            .is_some_and(|style| style.overflow_y.scrolls())
+    {
+        let scroll_port = items[0];
+        let has_box_child = nodes.world.node(scroll_port).is_some_and(|node| {
+            node.children.iter().any(|&child| {
+                nodes
+                    .style_ref(child)
+                    .is_some_and(|style| !style.omits_box())
+            })
+        });
+        let intrinsic_size = intrinsic_size_scoped(
+            scroll_port,
+            available,
+            None,
+            viewport,
+            parent_font_px,
+            nodes,
+            intrinsic,
+            scope,
+        )?;
+        let (child_origin, child_size) = if intrinsic_size.height <= 0.0 && !has_box_child {
+            (
+                Point {
+                    x: trigger.x,
+                    y: trigger.y,
+                },
+                Size::new(0.0, 0.0),
+            )
+        } else {
+            let natural_surface_height = overlay.padding * 2.0 + intrinsic_size.height;
+            let mut surface = crate::popover::resolve_anchored_surface(
+                trigger,
+                overlay.width,
+                natural_surface_height,
+                viewport_box,
+                overlay.placement,
+                overlay.alignment,
+                overlay.gap,
+                crate::popover::AnchorOverflow::Cap,
+            );
+            let capped_inner_width = (surface.width - overlay.padding * 2.0).max(0.0);
+            if (capped_inner_width - inner_width).abs() > 0.5 && capped_inner_width > 0.0 {
+                let remeasured = intrinsic_size_scoped(
+                    scroll_port,
+                    Size::new(capped_inner_width, viewport.height),
+                    None,
+                    viewport,
+                    parent_font_px,
+                    nodes,
+                    intrinsic,
+                    scope,
+                )?;
+                if remeasured.height > 0.0 {
+                    surface = crate::popover::resolve_anchored_surface(
+                        trigger,
+                        overlay.width,
+                        overlay.padding * 2.0 + remeasured.height,
+                        viewport_box,
+                        overlay.placement,
+                        overlay.alignment,
+                        overlay.gap,
+                        crate::popover::AnchorOverflow::Cap,
+                    );
+                }
+            }
+            (
+                Point {
+                    x: surface.x + overlay.padding,
+                    y: surface.y + overlay.padding,
+                },
+                Size::new(
+                    (surface.width - overlay.padding * 2.0).max(0.0),
+                    (surface.height - overlay.padding * 2.0).max(0.0),
+                ),
+            )
+        };
+        let Some(child_style) = nodes.style_ref(scroll_port) else {
+            return Ok(());
+        };
+        let child_style = child_style.as_ref();
+        let child_fonts = fonts_of(child_style, parent_font_px);
+        let has_box = !child_style.omits_box();
+        if pass_frame(scroll_port, nodes, scope) != crate::LayoutFrame::Page
+            || !subtree_unchanged(
+                scroll_port,
+                child_origin,
+                child_size,
+                child_size,
+                child_style,
+                child_fonts,
+                nodes.world.containing_writing(scroll_port),
+                scope,
+            )
+        {
+            place_node_scoped(
+                scroll_port,
+                child_origin,
+                child_size,
+                child_size,
+                viewport,
+                parent_font_px,
+                None,
+                nodes,
+                intrinsic,
+                output,
+                scope,
+            )?;
+        }
+        if has_box {
+            nodes.frames.insert(scroll_port, crate::LayoutFrame::Page);
+        }
+        return Ok(());
+    }
+
     let mut item_sizes = Vec::with_capacity(items.len());
     let mut content_height = 0.0;
     // Gaps fall between items that take room: an empty group of items (a
@@ -4664,28 +4889,7 @@ fn place_triggered_menu_items(
         item_sizes.push(size);
     }
     let surface_height = overlay.padding * 2.0 + content_height;
-    let raw_inset = if overlay.viewport_inset.is_finite() {
-        overlay.viewport_inset.max(0.0)
-    } else {
-        0.0
-    };
-    let inset = raw_inset.min((viewport.width.min(viewport.height) * 0.5).max(0.0));
-    let viewport_box = LayoutBox {
-        x: inset,
-        y: inset,
-        width: (viewport.width - 2.0 * inset).max(0.0),
-        height: (viewport.height - 2.0 * inset).max(0.0),
-    };
-    // The items are viewport-fixed, so they hang off where the trigger shows:
-    // its box through the scroll offsets and transforms above it, not the
-    // unscrolled layout box. Not through its own transform: the trigger's
-    // open animation would otherwise leave the surface where its first
-    // frame put it.
-    let trigger = nodes
-        .world
-        .project_placement_bounds(id, trigger)
-        .unwrap_or(trigger);
-    let (origin_x, origin_y) = crate::popover::resolve_popover_origin(
+    let surface = crate::popover::resolve_anchored_surface(
         trigger,
         overlay.width,
         surface_height,
@@ -4693,9 +4897,10 @@ fn place_triggered_menu_items(
         overlay.placement,
         overlay.alignment,
         overlay.gap,
+        crate::popover::AnchorOverflow::Cap,
     );
-    let mut cursor_y = origin_y + overlay.padding;
-    let item_x = origin_x + overlay.padding;
+    let mut cursor_y = surface.y + overlay.padding;
+    let item_x = surface.x + overlay.padding;
     for (child, child_size) in items.iter().copied().zip(item_sizes) {
         let Some(child_style) = nodes.style_ref(child) else {
             continue;

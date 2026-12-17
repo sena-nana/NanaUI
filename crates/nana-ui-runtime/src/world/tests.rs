@@ -7837,6 +7837,7 @@ pub(super) fn open_menu_overlay_visual() -> crate::MenuSurfaceVisual {
         query: None,
         rows: Arc::from([]),
         highlighted: None,
+        scroll: crate::SelectMenuScroll::default(),
     }
 }
 

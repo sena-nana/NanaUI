@@ -1360,28 +1360,12 @@ impl crate::WidgetVisual for SelectVisual {
                 }
             }
             if let Some(bar) = menu.scrollbar.as_ref() {
-                if let Some(background) = bar.track_background {
-                    out.push_tagged(clip_op(crate::WidgetTaggedOp::new(
-                        crate::widget_collection_slot(crate::SELECT_MENU_SCROLLBAR, 0),
-                        crate::WidgetPaintOp::Quad(crate::WidgetQuad {
-                            rect: bar.track,
-                            fill: Some(background.into()),
-                            border: bar.track_border.map(|c| (c.into(), bar.border_width)),
-                            corner_radius: [bar.track_radius; 4],
-                            ..Default::default()
-                        }),
-                    )));
-                }
-                out.push_tagged(clip_op(crate::WidgetTaggedOp::new(
-                    crate::widget_collection_slot(crate::SELECT_MENU_SCROLLBAR, 1),
-                    crate::WidgetPaintOp::Quad(crate::WidgetQuad {
-                        rect: bar.thumb,
-                        fill: Some(bar.thumb_background.into()),
-                        border: bar.thumb_border.map(|c| (c.into(), bar.border_width)),
-                        corner_radius: [bar.thumb_radius; 4],
-                        ..Default::default()
-                    }),
-                )));
+                crate::select::push_menu_scrollbar_ops(
+                    &mut out,
+                    crate::SELECT_MENU_SCROLLBAR,
+                    bar,
+                    clip_op,
+                );
             }
         }
         out
@@ -1556,7 +1540,7 @@ fn select_menu_geometry(
         height: (surface.height - MENU_BORDER * 2.0).max(0.0),
     };
     let max_scroll = (natural_height - height).max(0.0);
-    let scroll = menu_offset(
+    let scroll = menu_scroll_offset(
         menu_scroll.offset,
         highlighted,
         item_height,
@@ -1848,7 +1832,37 @@ pub(crate) fn select_option_at(menu: &SelectMenuGeometry, x: f32, y: f32) -> Opt
 /// can scroll. Before anything has scrolled them (`None`) the highlighted
 /// row, the chosen one as the menu opens, sits in the middle where the list
 /// allows.
-fn menu_offset(
+pub(crate) fn push_menu_scrollbar_ops(
+    out: &mut crate::WidgetPaintOutput,
+    collection: u32,
+    bar: &crate::ScrollbarBar,
+    mut wrap: impl FnMut(crate::WidgetTaggedOp) -> crate::WidgetTaggedOp,
+) {
+    if let Some(background) = bar.track_background {
+        out.push_tagged(wrap(crate::WidgetTaggedOp::new(
+            crate::widget_collection_slot(collection, 0),
+            crate::WidgetPaintOp::Quad(crate::WidgetQuad {
+                rect: bar.track,
+                fill: Some(background.into()),
+                border: bar.track_border.map(|c| (c.into(), bar.border_width)),
+                corner_radius: [bar.track_radius; 4],
+                ..Default::default()
+            }),
+        )));
+    }
+    out.push_tagged(wrap(crate::WidgetTaggedOp::new(
+        crate::widget_collection_slot(collection, 1),
+        crate::WidgetPaintOp::Quad(crate::WidgetQuad {
+            rect: bar.thumb,
+            fill: Some(bar.thumb_background.into()),
+            border: bar.thumb_border.map(|c| (c.into(), bar.border_width)),
+            corner_radius: [bar.thumb_radius; 4],
+            ..Default::default()
+        }),
+    )));
+}
+
+pub(crate) fn menu_scroll_offset(
     offset: Option<f32>,
     highlighted: Option<usize>,
     item_height: f32,
@@ -1872,6 +1886,23 @@ fn menu_offset(
     }
 }
 
+pub(crate) fn reveal_row_bounds_offset(
+    bounds: LayoutBox,
+    top: f32,
+    bottom: f32,
+    scroll: f32,
+    max_scroll: f32,
+) -> f32 {
+    let offset = if bounds.y < top {
+        scroll - (top - bounds.y)
+    } else if bounds.y + bounds.height > bottom {
+        scroll + (bounds.y + bounds.height - bottom)
+    } else {
+        scroll
+    };
+    offset.clamp(0.0, max_scroll)
+}
+
 /// The offset that shows `row` of an open menu whole, inside the surface's
 /// padding, moving the rows as little as it can from where they are.
 pub(crate) fn menu_offset_revealing(menu: &SelectMenuGeometry, row: usize) -> Option<f32> {
@@ -1879,14 +1910,13 @@ pub(crate) fn menu_offset_revealing(menu: &SelectMenuGeometry, row: usize) -> Op
     let menu_pad = (bounds.x - menu.surface.x).max(0.0);
     let top = menu.surface.y + menu_pad;
     let bottom = menu.surface.y + menu.surface.height - menu_pad;
-    let offset = if bounds.y < top {
-        menu.scroll - (top - bounds.y)
-    } else if bounds.y + bounds.height > bottom {
-        menu.scroll + (bounds.y + bounds.height - bottom)
-    } else {
-        menu.scroll
-    };
-    Some(offset.clamp(0.0, menu.max_scroll))
+    Some(reveal_row_bounds_offset(
+        bounds,
+        top,
+        bottom,
+        menu.scroll,
+        menu.max_scroll,
+    ))
 }
 
 /// After the keyboard moves the highlight to `row`, scroll the menu, as
@@ -1909,7 +1939,7 @@ pub(crate) fn reveal_menu_row(
 /// its bar shows for as long as the rows overflow, unless the theme hides
 /// scrollbars; a resident policy adds the resting track. The thumb is at its
 /// active thickness while the lane is hot or the thumb is dragged.
-fn menu_scrollbar(
+pub(crate) fn menu_scrollbar(
     rows_viewport: LayoutBox,
     content: f32,
     viewport: f32,

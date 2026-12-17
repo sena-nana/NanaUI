@@ -267,6 +267,8 @@ impl ComponentView for HoverCard {
                 Vec::new()
             });
         }),
+        assembler: Some(AppContext::assemble_triggered_menu_scroll::<Self>),
+        slot_assembler: Some(AppContext::assemble_triggered_menu_scroll::<Self>),
         activation: Some(crate::AppContext::activate_hover_card),
         activate_at: Some(crate::AppContext::activate_hover_card_at),
         overlay: Some(&HOVER_CARD_OVERLAY),
@@ -332,6 +334,7 @@ impl ComponentView for HoverCard {
             query: None,
             rows: Arc::from([]),
             highlighted: None,
+            scroll: crate::SelectMenuScroll::default(),
         };
         if world.widget_visual_as::<MenuSurfaceVisual>(id) != Some(&visual) {
             mutations.set_widget_visual(id, Some(visual));
@@ -998,7 +1001,8 @@ mod tests {
             .world()
             .canonical_layout_box(button.stable_id())
             .unwrap();
-        let style = context.world().layout_style(button.stable_id()).unwrap();
+        let scroll_port = context.menu_scroll_port(card_id).unwrap();
+        let style = context.world().layout_style(scroll_port).unwrap();
         assert_eq!(style.position, nana_ui_core::PositionSpec::Fixed);
         assert!(
             button_box.x >= trigger_box.x + trigger_box.width,
@@ -1161,5 +1165,53 @@ mod tests {
     fn trigger_texture_node_carries_no_revision() {
         let card = HoverCard::new().trigger_image("user.avatar", "账户");
         assert!(card.custom_render().expect("ready slot").is_host_texture());
+    }
+
+    #[test]
+    fn overflowing_hover_card_caps_height_scrolls_and_resets_on_reopen() {
+        let mut context = AppContext::new();
+        let card = context
+            .create_component(
+                document(),
+                HoverCard::new()
+                    .trigger("Details")
+                    .width(220.0)
+                    .open_delay(0),
+            )
+            .unwrap();
+        for index in 0..18 {
+            let button = context
+                .create_component(document(), crate::Button::new(format!("Item {index}")))
+                .unwrap();
+            context.append_child(card, button).unwrap();
+        }
+        let viewport = LayoutViewport::new(640.0, 260.0);
+        context.layout_document(document(), viewport).unwrap();
+        hover_at(&mut context, document(), Some(card.stable_id()), 0);
+        tick(&mut context, 50);
+        assert!(context.read(card, |c| c.open).unwrap());
+        context.layout_document(document(), viewport).unwrap();
+        context.rebuild_hit_test(document());
+
+        let surface = crate::popover::hanging_surface(context.world(), card.stable_id()).unwrap();
+        assert!(
+            surface.y + surface.height <= viewport.height + 0.01,
+            "hover card must clamp inside viewport: {surface:?}"
+        );
+        let scroll_port = context.menu_scroll_port(card.stable_id()).unwrap();
+        let metrics = context.world().scroll_metrics(scroll_port).unwrap();
+        assert!(metrics.max_offset().y > 0.0, "{metrics:?}");
+
+        context
+            .scroll_to(
+                crate::Entity::<crate::ScrollView>::from_stable_id(scroll_port),
+                crate::ScrollOffset { x: 0.0, y: 60.0 },
+            )
+            .unwrap();
+        assert!(context.world().scroll_offset(scroll_port).unwrap().y > 0.0);
+
+        context.close_hover_card(card.stable_id()).unwrap();
+        assert!(!context.read(card, |c| c.open).unwrap());
+        assert_eq!(context.world().scroll_offset(scroll_port).unwrap().y, 0.0);
     }
 }

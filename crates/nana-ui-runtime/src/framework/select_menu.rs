@@ -6,8 +6,8 @@
 //! field's activation ([`AppContext::activate_select_at`] and its siblings).
 use super::*;
 use crate::{
-    Dropdown, ListboxState, NodePointer, NodePointerHooks, NodeWheel, SearchDropdown, Select,
-    SelectMenuDrag, SelectMenuGeometry, SelectMenuScroll,
+    ContextMenu, Dropdown, LayoutBox, NodePointer, NodePointerHooks, NodeWheel, SearchDropdown,
+    Select, SelectMenuDrag, SelectMenuGeometry, SelectMenuScroll,
 };
 
 type HandledResult = Result<bool, FrameworkError>;
@@ -34,66 +34,152 @@ pub(super) struct MenuWheelGlide {
     sample: fn(&mut AppContext, StableNodeId, Duration) -> HandledResult,
 }
 
-/// A field that opens a Select menu: the state these hooks drive.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct MenuPointerSurface {
+    pub surface: LayoutBox,
+    pub scroll: f32,
+    pub max_scroll: f32,
+    pub scrollbar: Option<crate::ScrollbarBar>,
+}
+
+/// A field or pointer menu whose scrollable list these hooks drive.
 pub(crate) trait MenuField: ComponentView {
-    fn inactive(&self) -> bool;
-    fn menu(&self) -> &ListboxState;
-    fn menu_mut(&mut self) -> &mut ListboxState;
-    fn menu_open(&self) -> bool {
-        self.menu().opened && !MenuField::inactive(self)
-    }
-    fn menu_scroll(&self) -> SelectMenuScroll {
-        self.menu().scroll
-    }
-    fn menu_scroll_mut(&mut self) -> &mut SelectMenuScroll {
-        &mut self.menu_mut().scroll
-    }
+    fn menu_open(&self) -> bool;
+    fn menu_scroll(&self) -> SelectMenuScroll;
+    fn menu_scroll_mut(&mut self) -> &mut SelectMenuScroll;
     /// The menu row the highlight is on.
-    fn highlighted_row(&self) -> Option<usize> {
-        self.menu().highlighted
-    }
+    fn highlighted_row(&self) -> Option<usize>;
     /// Put the highlight on menu row `row`, an enabled one.
-    fn highlight_row(&mut self, row: usize) {
-        self.menu_mut().highlighted = Some(row);
+    fn highlight_row(&mut self, row: usize);
+    fn on_pointer_left(&mut self) -> bool {
+        false
     }
+    fn pointer_surface(cx: &AppContext, id: StableNodeId) -> Option<MenuPointerSurface>;
+    fn option_at(cx: &AppContext, id: StableNodeId, x: f32, y: f32) -> Option<usize>;
+}
+
+fn select_pointer_surface(cx: &AppContext, id: StableNodeId) -> Option<MenuPointerSurface> {
+    cx.open_select_menu(id).map(|menu| MenuPointerSurface {
+        surface: menu.surface,
+        scroll: menu.scroll,
+        max_scroll: menu.max_scroll,
+        scrollbar: menu.scrollbar,
+    })
+}
+
+fn select_row_at(cx: &AppContext, id: StableNodeId, x: f32, y: f32) -> Option<usize> {
+    cx.open_select_menu(id)
+        .and_then(|menu| crate::select::select_option_at(&menu, x, y))
 }
 
 macro_rules! menu_field_state {
-    () => {
-        fn inactive(&self) -> bool {
-            Self::inactive(self)
+    ($($extra:tt)*) => {
+        fn menu_open(&self) -> bool {
+            self.menu.opened && !Self::inactive(self)
         }
-        fn menu(&self) -> &ListboxState {
-            &self.menu
+        fn menu_scroll(&self) -> SelectMenuScroll {
+            self.menu.scroll
         }
-        fn menu_mut(&mut self) -> &mut ListboxState {
-            &mut self.menu
+        fn menu_scroll_mut(&mut self) -> &mut SelectMenuScroll {
+            &mut self.menu.scroll
         }
+        fn pointer_surface(cx: &AppContext, id: StableNodeId) -> Option<MenuPointerSurface> {
+            select_pointer_surface(cx, id)
+        }
+        fn option_at(cx: &AppContext, id: StableNodeId, x: f32, y: f32) -> Option<usize> {
+            select_row_at(cx, id, x, y)
+        }
+        $($extra)*
     };
 }
 
 impl MenuField for Select {
-    menu_field_state!();
+    menu_field_state!(
+        fn highlighted_row(&self) -> Option<usize> {
+            self.menu.highlighted
+        }
+        fn highlight_row(&mut self, row: usize) {
+            self.menu.highlighted = Some(row);
+        }
+    );
 }
 
 impl MenuField for Dropdown {
-    menu_field_state!();
+    menu_field_state!(
+        fn highlighted_row(&self) -> Option<usize> {
+            self.menu.highlighted
+        }
+        fn highlight_row(&mut self, row: usize) {
+            self.menu.highlighted = Some(row);
+        }
+    );
 }
 
 impl MenuField for SearchDropdown {
-    menu_field_state!();
+    menu_field_state!(
+        fn highlighted_row(&self) -> Option<usize> {
+            self.highlighted_visible()
+        }
+
+        /// The menu lists only the options the query matches.
+        fn highlight_row(&mut self, row: usize) {
+            if let Some(index) = self.visible_indices().get(row) {
+                self.menu.highlighted = Some(*index);
+            }
+        }
+    );
+}
+
+impl MenuField for ContextMenu {
+    fn menu_open(&self) -> bool {
+        self.open
+    }
+
+    fn menu_scroll(&self) -> SelectMenuScroll {
+        self.scroll
+    }
+
+    fn menu_scroll_mut(&mut self) -> &mut SelectMenuScroll {
+        &mut self.scroll
+    }
 
     fn highlighted_row(&self) -> Option<usize> {
-        self.highlighted_visible()
+        self.highlighted
     }
 
-    /// The menu lists only the options the query matches.
     fn highlight_row(&mut self, row: usize) {
-        if let Some(index) = self.visible_indices().get(row) {
-            self.menu.highlighted = Some(*index);
-        }
+        self.highlighted = Some(row);
+    }
+
+    fn on_pointer_left(&mut self) -> bool {
+        self.highlighted.take().is_some()
+    }
+
+    fn pointer_surface(cx: &AppContext, id: StableNodeId) -> Option<MenuPointerSurface> {
+        cx.world
+            .menu_surface_geometry(id)
+            .map(|menu| MenuPointerSurface {
+                surface: menu.surface,
+                scroll: menu.scroll,
+                max_scroll: menu.max_scroll,
+                scrollbar: menu.scrollbar,
+            })
+    }
+
+    fn option_at(cx: &AppContext, id: StableNodeId, x: f32, y: f32) -> Option<usize> {
+        cx.world
+            .menu_surface_geometry(id)
+            .and_then(|menu| crate::menus::context_menu_option_at(&menu, x, y))
     }
 }
+
+pub(crate) const CONTEXT_MENU_POINTER: NodePointerHooks<ContextMenu> = NodePointerHooks {
+    moved: menu_moved::<ContextMenu>,
+    left: menu_left::<ContextMenu>,
+    pressed: menu_pressed::<ContextMenu>,
+    released: menu_released::<ContextMenu>,
+    wheel: menu_wheel::<ContextMenu>,
+};
 
 pub(crate) const SELECT_MENU_POINTER: NodePointerHooks<Select> = NodePointerHooks {
     moved: menu_moved::<Select>,
@@ -221,13 +307,15 @@ fn open_menu<C: MenuField>(
     field: Entity<C>,
     x: f32,
     y: f32,
-) -> Result<Option<(SelectMenuGeometry, f32, f32)>, FrameworkError> {
+) -> Result<Option<(MenuPointerSurface, f32, f32)>, FrameworkError> {
     if !cx.read(field, C::menu_open)? {
         return Ok(None);
     }
     let id = field.stable_id();
-    let (Some(menu), Some(origin)) = (cx.open_select_menu(id), cx.world.component_layout_box(id))
-    else {
+    let (Some(menu), Some(origin)) = (
+        C::pointer_surface(cx, id),
+        cx.world.component_layout_box(id),
+    ) else {
         return Ok(None);
     };
     Ok(Some((menu, origin.x + x, origin.y + y)))
@@ -273,7 +361,7 @@ fn menu_moved<C: MenuField>(
     let hot = menu.scrollbar.is_some_and(|bar| bar.contains(x, y));
     let highlighted = cx.read(field, C::highlighted_row)?;
     let Some(row) =
-        crate::select::select_option_at(&menu, x, y).filter(|row| highlighted != Some(*row))
+        C::option_at(cx, field.stable_id(), x, y).filter(|row| highlighted != Some(*row))
     else {
         return update_scroll(cx, field, |scroll| scroll.hot = hot);
     };
@@ -292,11 +380,19 @@ fn menu_moved<C: MenuField>(
 /// drag still held here never saw its release: the press was cancelled, and
 /// the rows go back to where it started.
 fn menu_left<C: MenuField>(cx: &mut AppContext, field: Entity<C>) -> Result<(), FrameworkError> {
-    update_scroll(cx, field, |scroll| {
-        if let Some(drag) = scroll.drag.take() {
-            scroll.offset = Some(drag.from);
+    let _ = cx.update_component(field, |field, _| {
+        let mut changed = field.on_pointer_left();
+        let current = field.menu_scroll();
+        let mut next = current;
+        if let Some(drag) = next.drag.take() {
+            next.offset = Some(drag.from);
         }
-        scroll.hot = false;
+        next.hot = false;
+        if next != current {
+            *field.menu_scroll_mut() = next;
+            changed = true;
+        }
+        changed
     })?;
     Ok(())
 }
@@ -385,7 +481,7 @@ fn menu_wheel<C: MenuField>(
     // the notch's time before sending it on.
     let now = cx.world.presentation_host_now();
     sample_glide::<C>(cx, id, now)?;
-    let Some(menu) = cx.open_select_menu(id) else {
+    let Some(menu) = C::pointer_surface(cx, id) else {
         return Ok(true);
     };
     let current = menu.scroll;
@@ -446,7 +542,11 @@ fn sample_glide<C: MenuField>(
     let live = cx.world.is_mounted(id)
         && cx.store.views.get(&id).is_some_and(|view| view.is::<C>())
         && cx.read(field, C::menu_open)?;
-    let menu = if live { cx.open_select_menu(id) } else { None };
+    let menu = if live {
+        C::pointer_surface(cx, id)
+    } else {
+        None
+    };
     let scroll = if live {
         Some(cx.read(field, C::menu_scroll)?)
     } else {

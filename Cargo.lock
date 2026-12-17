@@ -6174,35 +6174,3 @@ dependencies = [
  "syn 3.0.7",
  "winnow",
 ]
-
-[[patch.unused]]
-name = "live2d"
-version = "0.1.0"
-
-[[patch.unused]]
-name = "live2d-asset-model"
-version = "0.1.0"
-
-[[patch.unused]]
-name = "live2d-asset-tools"
-version = "0.1.0"
-
-[[patch.unused]]
-name = "live2d-core"
-version = "0.1.0"
-
-[[patch.unused]]
-name = "live2d-probe"
-version = "0.1.0"
-
-[[patch.unused]]
-name = "live2d-render"
-version = "0.1.0"
-
-[[patch.unused]]
-name = "live2d-runtime"
-version = "0.1.0"
-
-[[patch.unused]]
-name = "live2d-test-support"
-version = "0.1.0"

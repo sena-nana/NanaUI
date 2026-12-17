@@ -48,6 +48,9 @@ pub struct ScrollView {
     /// Map vertical-only wheel deltas (`delta_x == 0, delta_y != 0`) to
     /// horizontal scrolling when `axes == ScrollAxes::Horizontal`.
     pub wheel_cross_axis: bool,
+    /// Reserve trailing inline space inside the scrollport for the vertical
+    /// scrollbar lane only while content overflows vertically.
+    pub clear_scrollbar_lane: bool,
     pub style: NodeStyle,
 }
 
@@ -93,6 +96,7 @@ impl ScrollView {
             held: false,
             dragging: None,
             wheel_cross_axis: false,
+            clear_scrollbar_lane: false,
             style: NodeStyle::default(),
         }
     }
@@ -220,6 +224,16 @@ impl ScrollView {
         self
     }
 
+    /// Reserve trailing inline space inside the scrollport for the vertical
+    /// scrollbar lane only when its content overflows vertically, keeping
+    /// non-scrolling content at full width while preventing fill rows from
+    /// sitting underneath the bar. Ignored when [`Self::gutter`] or
+    /// [`Self::gutter_theme`] already moves the bar into an outer margin.
+    pub fn clear_scrollbar_lane(mut self) -> Self {
+        self.clear_scrollbar_lane = true;
+        self
+    }
+
     /// Choose overlay auto-hide, resident, or no bars at all for this view,
     /// whatever the theme's policy says.
     pub fn scrollbars(mut self, visibility: nana_ui_core::ScrollbarVisibility) -> Self {
@@ -319,6 +333,7 @@ pub struct ScrollbarVisual {
     pub dragging: Option<nana_ui_core::ScrollbarAxis>,
     pub presence: f32,
     pub expand: [f32; 2],
+    pub clear_scrollbar_lane: bool,
 }
 
 impl ScrollbarVisual {
@@ -528,10 +543,33 @@ impl crate::WidgetVisual for ScrollbarVisual {
         Some(crate::WidgetVisualHandle::new(next))
     }
 
+    fn content_layout_changed(&self, prev: Option<&dyn std::any::Any>) -> bool {
+        let Some(old) = prev.and_then(|any| any.downcast_ref::<Self>()) else {
+            return true;
+        };
+        (self.axes, self.visibility, self.clear_scrollbar_lane)
+            != (old.axes, old.visibility, old.clear_scrollbar_lane)
+    }
+
     fn paint(&self, ctx: &crate::WidgetPaintCtx<'_>) -> crate::WidgetPaintOutput {
         // A scroll container's own text stays its node's: the bars only
-        // paint over it.
+        // paint over it. When `border_radius` is present solely to round its
+        // overflow clip (`apply_menu_scroll_radius`), omit any phantom `slot: 0`
+        // surface quad unless the container actually paints a background,
+        // border, shadow, or advanced paint.
         let mut out = crate::WidgetPaintOutput::with_node_text();
+        let layout = ctx.source_style.layout.as_ref();
+        let paints_root_surface = ctx.style.background.is_some()
+            || ctx.style.border_color.is_some()
+            || !ctx.source_style.interaction.is_shared_default()
+            || layout.paint_colors.background.is_some()
+            || layout.resolved_border_width() > 0.0
+            || layout.paints_any_border()
+            || !layout.paint.box_shadows.is_empty()
+            || layout.paint.has_advanced_paint();
+        if !paints_root_surface {
+            out.root_paint = crate::RootSurfacePaint::None;
+        }
         if let Some(bars) = self.bars_in(
             ctx.id,
             ctx.world,
@@ -616,6 +654,7 @@ impl ScrollView {
             } else {
                 expand
             },
+            clear_scrollbar_lane: self.clear_scrollbar_lane,
         };
         if stored.as_ref() != Some(&visual) {
             mutations.set_widget_visual(id, Some(visual));

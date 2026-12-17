@@ -65,7 +65,7 @@ Popover::new().trigger_icon(Icon::Add, "More").trigger_style(round)
 
 `.alignment` takes a `PopoverAlignment`.
 
-When the preferred side does not fit and the opposite side does, it flips to the opposite side and is then pulled into the viewport.
+When the preferred side does not fit and the opposite side does, it flips to the opposite side and is then pulled into the viewport. If neither side can fit the full panel, layout chooses the roomier side and caps the panel to the available viewport while wrapping body content in a framework-managed vertical scroll area (wheel events do not leak to background scroll views; reopening or replacing a level resets scroll to the top).
 
 After it opens, scrolling the page leaves the popup where it was until the next layout.
 
