@@ -3,19 +3,11 @@
 use std::sync::{Arc, OnceLock};
 use std::time::Instant;
 
-use nana_ui::runtime::view::{
-    Mount, Signal, entity_ref, provide, signal, use_context, widget, with_refs,
-};
-use nana_ui::runtime::{
-    AccessibilityAction, AccessibilityActionRequest, AccessibilityDelta, AccessibilityUpdate,
-    AppContext, DocumentId, Entity, FrameworkError, LayoutViewport, List, RuntimeDocument,
-    ScrollPhysics, TextSelection,
-};
-use nana_ui::{AccessibilityNode, NanaTextShaper, RuntimeAnimationClock};
 use nana_ui_core::{
     CompiledTheme, FlexDirection, LengthSpec, LogicalRect, SemanticColorRole, TOUCH_METRICS,
     ThemeAppearance, ThemeDefinition,
 };
+use nana_ui_headless::{NanaTextShaper, RuntimeAnimationClock, RuntimeDocument};
 use nana_ui_platform::{
     CanonicalInputEvent, CommittedText, CompositionInput, CursorIcon, DataTransfer, DeviceId,
     EndpointGeneration, HostServiceError, HostServices, InputModifiers, InputPayload,
@@ -23,6 +15,14 @@ use nana_ui_platform::{
     PointerType, SharedClipboardHost, TextInputContext, read_shared_clipboard,
     read_shared_clipboard_transfer, shared_clipboard_change_count, write_shared_clipboard,
     write_shared_clipboard_transfer,
+};
+use nana_ui_runtime::view::{
+    Mount, Signal, entity_ref, provide, signal, use_context, widget, with_refs,
+};
+use nana_ui_runtime::{
+    AccessibilityAction, AccessibilityActionRequest, AccessibilityDelta, AccessibilityNode,
+    AccessibilityUpdate, AppContext, DocumentId, Entity, FrameworkError, InputRouteError,
+    LayoutViewport, List, ScrollPhysics, TextSelection,
 };
 
 use crate::schedule::FrameDemand;
@@ -421,7 +421,7 @@ impl MobileRuntime {
     /// new to present; on `false` the shell skips painting.
     pub fn prepare_frame(&mut self, now: Instant) -> Result<bool, FrameworkError> {
         let mut changed = std::mem::take(&mut self.needs_present);
-        if nana_ui::runtime::view::poll_tasks() > 0 {
+        if nana_ui_runtime::view::poll_tasks() > 0 {
             changed = true;
         }
         let context = self.document.context();
@@ -751,7 +751,7 @@ impl MobileRuntime {
         context.set_media_viewport(width, height);
         let pending_fonts = context.take_pending_font_faces();
         if !pending_fonts.is_empty() {
-            let _ = nana_ui::ingest_font_face_rules(&pending_fonts);
+            let _ = nana_ui_renderer::ingest_font_face_rules(&pending_fonts);
         }
         let update = self
             .document
@@ -821,7 +821,7 @@ impl MobileRuntime {
             Some(&mut self.shaper),
         ) {
             Ok(_) => Ok(sequence),
-            Err(nana_ui::InputRouteError::Dispatch(error)) => Err(error),
+            Err(InputRouteError::Dispatch(error)) => Err(error),
             // One source, bound once, stamped in order: a rejection is a host
             // bug, reported as invalid input.
             Err(_) => Err(FrameworkError::InvalidInput),
@@ -920,11 +920,11 @@ mod tests;
 mod accessibility_tests {
     use std::sync::{Arc, Mutex};
 
-    use nana_ui::runtime::view::{entity_ref, widget, with_refs};
-    use nana_ui::runtime::{Button, List};
     use nana_ui_platform::{
         SharedClipboardHost, TextInputContext, UnsupportedClipboard, shared_clipboard,
     };
+    use nana_ui_runtime::view::{entity_ref, widget, with_refs};
+    use nana_ui_runtime::{Activate, Button, List};
 
     use super::*;
     use crate::viewport::SafeArea;
@@ -961,7 +961,7 @@ mod accessibility_tests {
                 with_refs(
                     widget(List::new()).key("page").children(
                         widget(Button::new("Tap")).key("btn").entity_ref(button).on(
-                            move |_: &nana_ui::runtime::Activate| {
+                            move |_: &Activate| {
                                 *clicks_cb.lock().unwrap() += 1;
                             },
                         ),

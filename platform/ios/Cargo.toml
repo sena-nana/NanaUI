@@ -18,9 +18,6 @@ doctest = false
 nana-mobile-host = { path = "../mobile-core" }
 nana-ui-core.workspace = true
 nana-ui-platform.workspace = true
-nana-ui = { path = "../../crates/nana-ui", default-features = false, features = [
-    "gpu",
-    "wgpu-interop",
-    "wgpu-backends",
-] }
+nana-ui-runtime.workspace = true
+nana-ui-renderer = { workspace = true, features = ["wgpu-interop", "wgpu-backends"] }
 wgpu.workspace = true

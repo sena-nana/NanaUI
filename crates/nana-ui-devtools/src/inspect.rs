@@ -23,11 +23,11 @@
 use std::fmt::Write as _;
 use std::time::Duration;
 
-use nana_ui::runtime::{
+use nana_ui_core::{FontSizeContext, PaddingSpec};
+use nana_ui_runtime::{
     AnimatableProperty, AnimationClass, AppContext, DocumentId, LayoutBox, MotionEvaluatorBackend,
     MotionHandle, MotionInspectorEntry, MotionValue, StableNodeId,
 };
-use nana_ui_core::{FontSizeContext, PaddingSpec};
 
 /// Most relayout rectangles one frame draws; a full relayout of a large
 /// document is summarised past this.
@@ -553,9 +553,9 @@ mod tests {
     use std::alloc::{GlobalAlloc, Layout, System};
     use std::cell::Cell;
 
-    use nana_ui::runtime::view::widget;
-    use nana_ui::runtime::{LayoutViewport, MeasureTextShaper, Stack};
     use nana_ui_core::LengthSpec;
+    use nana_ui_runtime::view::widget;
+    use nana_ui_runtime::{LayoutViewport, MeasureTextShaper, Stack};
 
     thread_local! {
         static COUNTING: Cell<bool> = const { Cell::new(false) };
@@ -715,8 +715,8 @@ mod tests {
 
     #[test]
     fn flush_preserves_relayout_scope_for_inspect_overlay() {
-        use nana_ui::runtime::RuntimeDocument;
-        use nana_ui::runtime::view::signal;
+        use nana_ui_headless::RuntimeDocument;
+        use nana_ui_runtime::view::signal;
 
         let width_signal = std::cell::Cell::new(None);
         let document_id = DocumentId::new(1).unwrap();
@@ -797,8 +797,8 @@ mod tests {
     #[cfg(feature = "reactive-trace")]
     #[test]
     fn reactive_trace_reports_signal_writes_in_overlay() {
-        use nana_ui::runtime::RuntimeDocument;
-        use nana_ui::runtime::view::signal;
+        use nana_ui_headless::RuntimeDocument;
+        use nana_ui_runtime::view::signal;
 
         let width_signal = std::cell::Cell::new(None);
         let document_id = DocumentId::new(1).unwrap();
@@ -849,7 +849,7 @@ mod tests {
 
     #[test]
     fn motion_inspector_renders_gpu_vs_cpu_handles_and_next_deadline() {
-        use nana_ui::runtime::{
+        use nana_ui_runtime::{
             AnimationId, AnimationPlayback, AnimationSpec, Easing, MotionTo, MutationQueue,
         };
 

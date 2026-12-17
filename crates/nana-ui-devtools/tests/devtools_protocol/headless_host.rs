@@ -5,9 +5,6 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
-use nana_ui::runtime::view::widget;
-use nana_ui::runtime::{ColorChanged, ColorField, DocumentId, Stack, Task};
-use nana_ui::{RuntimeProgram, RuntimeProgramContext};
 use nana_ui_core::{FileDialogKind, FileDialogRequest, FileFilter};
 use nana_ui_devtools::agent::{A11yFilter, Target, fixtures};
 use nana_ui_devtools::headless::{
@@ -19,6 +16,12 @@ use nana_ui_headless::{
 };
 use nana_ui_platform::host::WindowCommand;
 use nana_ui_platform::{WindowEvent, WindowId};
+use nana_ui_renderer::{
+    HostTextureRegistry, HostTextureRgba8Format, RuntimeProgram, RuntimeProgramContext,
+};
+use nana_ui_runtime::view::widget;
+use nana_ui_runtime::{DocumentId, FrameworkError, GpuTextureView, Stack, Task};
+use nana_ui_widgets::{ColorChanged, ColorField};
 
 enum Message {
     OpenAux,
@@ -204,7 +207,7 @@ impl RuntimeProgram for Probe {
         _id: WindowId,
         _input: RoutedInput<'_>,
         _context: &RuntimeProgramContext<Message>,
-    ) -> Result<RuntimeProgramUpdate, nana_ui::runtime::FrameworkError> {
+    ) -> Result<RuntimeProgramUpdate, FrameworkError> {
         self.seen.inputs += 1;
         Ok(RuntimeProgramUpdate::default())
     }
@@ -711,7 +714,7 @@ enum PreviewMessage {
 
 struct PreviewApp {
     document: RuntimeDocument,
-    textures: nana_ui::HostTextureRegistry,
+    textures: HostTextureRegistry,
     decoded_frames: usize,
 }
 
@@ -724,22 +727,20 @@ impl RuntimeProgram for PreviewApp {
     ) -> Result<(Self, Vec<Self::Message>), Self::Error> {
         let doc_id = DocumentId::new(1).unwrap();
         let mut document = RuntimeDocument::new(doc_id);
-        let textures = nana_ui::HostTextureRegistry::new();
+        let textures = HostTextureRegistry::new();
         textures
             .upload_rgba8(
                 context.gpu(),
                 "browser-preview",
                 1,
                 1,
-                nana_ui::HostTextureRgba8Format::SrgbOpaque,
+                HostTextureRgba8Format::SrgbOpaque,
                 &[0, 0, 0, 255],
             )
             .map_err(|error| error.to_string())?;
         document
             .context_mut()
-            .mount_view_root(doc_id, || {
-                widget(nana_ui::runtime::GpuTextureView::new("browser-preview"))
-            })
+            .mount_view_root(doc_id, || widget(GpuTextureView::new("browser-preview")))
             .map_err(|error| error.to_string())?;
 
         // Simulate background PNG decoding (no UI-thread base64) via run_task.
@@ -793,7 +794,7 @@ impl RuntimeProgram for PreviewApp {
         Ok(None)
     }
 
-    fn host_textures(&self, id: WindowId) -> Option<nana_ui::HostTextureRegistry> {
+    fn host_textures(&self, id: WindowId) -> Option<HostTextureRegistry> {
         (id == WindowId::PRIMARY).then(|| self.textures.clone())
     }
 
@@ -814,7 +815,7 @@ impl RuntimeProgram for PreviewApp {
                         "browser-preview",
                         width,
                         height,
-                        nana_ui::HostTextureRgba8Format::SrgbStraight,
+                        HostTextureRgba8Format::SrgbStraight,
                         &rgba,
                     )
                     .expect("upload decoded rgba8");
@@ -864,7 +865,7 @@ fn runtime_application_in_headless_host_uploads_updates_and_removes_rgba8_textur
             "browser-preview",
             4,
             4,
-            nana_ui::HostTextureRgba8Format::SrgbStraight,
+            HostTextureRgba8Format::SrgbStraight,
             &[255, 40, 200, 255].repeat(16),
         )
         .expect("headless host texture update");

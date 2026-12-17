@@ -42,7 +42,7 @@ pub use session::{
 
 use std::collections::BTreeMap;
 
-use nana_ui::runtime::{
+use nana_ui_runtime::{
     AccessibilityNode, AccessibilityRole, SelectionOrientation, StableNodeId,
     TextAffinity as Affinity, TextSelection,
 };
@@ -169,7 +169,7 @@ fn is_false(value: &bool) -> bool {
 /// (a popped-out card, for example) share this so the role names and omitted
 /// defaults stay one implementation.
 pub fn accessibility_dump(
-    document: &nana_ui::runtime::RuntimeDocument,
+    document: &nana_ui_headless::RuntimeDocument,
 ) -> Vec<AccessibilityDumpNode> {
     let context = document.context();
     let nodes = context

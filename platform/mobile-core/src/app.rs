@@ -5,7 +5,7 @@ use std::any::Any;
 use std::fmt;
 use std::sync::Arc;
 
-use nana_ui::runtime::FrameworkError;
+use nana_ui_runtime::FrameworkError;
 
 use crate::render::MobileRenderer;
 use crate::runtime::{MobileRuntime, TouchPhase};

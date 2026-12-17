@@ -30,10 +30,10 @@ benchmark = [
     "nana-ui-code-editor/benchmark",
 ]
 layout-verify = ["nana-ui-runtime/layout-verify", "nana-ui-headless/layout-verify"]
-wgpu-backends = ["wgpu?/dx12", "wgpu?/gles", "wgpu?/metal", "wgpu?/vulkan"]
-http-fetch = ["nana-ui-platform/fetch"]
+wgpu-backends = ["nana-ui-renderer?/wgpu-backends", "nana-ui-host-desktop?/wgpu-backends"]
+http-fetch = ["nana-ui-platform/fetch", "nana-ui-renderer?/http-fetch", "nana-ui-host-desktop?/http-fetch"]
 qr-code = ["nana-ui-widgets/qr-code"]
-image-codecs-extra = ["dep:image", "image?/jpeg", "image?/gif", "image?/webp"]
+image-codecs-extra = ["nana-ui-renderer?/image-codecs-extra", "nana-ui-host-desktop?/image-codecs-extra"]
 full = [
     "bundled-fonts",
     "components",
@@ -49,7 +49,7 @@ full = [
 ]
 # Locale-aware CLDR number/date/plural formatting. PlainFormatter remains
 # available when a host opts out of default features.
-icu = ["nana-ui-runtime/icu", "nana-ui-headless/icu"]
+icu = ["nana-ui-runtime/icu", "nana-ui-headless/icu", "nana-ui-renderer?/icu", "nana-ui-host-desktop?/icu"]
 # Regular-expression transforms in snippets (`${1/(.*)/${1:/upcase}/}`).
 # Without it snippets still expand and link their placeholders; a transform
 # leaves its value unchanged, and the engine (about 0.7 MiB) is not linked.
@@ -59,8 +59,13 @@ snippet-transforms = ["nana-ui-code-editor/snippet-transforms"]
 # their own geometry and do not need it. Without it an SVG image fails to
 # decode like any unreadable file, and `usvg`, `resvg` and `tiny-skia`
 # (about 0.8 MiB) are not linked. Implies `gpu`.
-svg = ["gpu", "dep:nana-svg-raster", "dep:image", "nana-text/svg"]
-bundled-fonts = ["nana-ui-core/bundled-fonts", "nana-ui-headless/bundled-fonts"]
+svg = ["gpu", "nana-ui-renderer/svg", "nana-ui-host-desktop?/svg", "nana-text/svg"]
+bundled-fonts = [
+    "nana-ui-core/bundled-fonts",
+    "nana-ui-headless/bundled-fonts",
+    "nana-ui-renderer?/bundled-fonts",
+    "nana-ui-host-desktop?/bundled-fonts",
+]
 # Compatibility flags must gate real code: every entry here either maps to a
 # `cfg(feature = …)` component module or pulls a runtime feature. No-op aliases
 # were removed — enable `components` / `full` instead.
@@ -84,7 +89,7 @@ components = [
 # `AreaLayout` / `AreaLayoutModel`.
 area-layout = ["nana-ui-shell/area-layout"]
 calendar = ["nana-ui-widgets/calendar"]
-charts = ["dep:nana-ui-charts", "nana-ui-widgets/charts"]
+charts = ["dep:nana-ui-charts", "nana-ui-widgets/charts", "nana-ui-renderer?/charts", "nana-ui-host-desktop?/charts"]
 controls = ["reorder-list"]
 reorder-list = ["nana-ui-widgets/reorder-list"]
 # `DiagramView` and the typed diagram models (`nana_ui::runtime::diagram`).
@@ -93,7 +98,7 @@ diagram = ["nana-ui-widgets/diagram"]
 diff-view = ["nana-ui-widgets/diff-view"]
 # `Dock` / `DockPanel` / `DockWorkspace`, and their host adapters:
 # `nana_ui::dock::DockController` and `runtime_dock_window_update`.
-dock = ["nana-ui-shell/dock"]
+dock = ["nana-ui-shell/dock", "nana-ui-host-desktop?/dock"]
 # `PaintScript`.
 paint-script = ["nana-ui-widgets/paint-script"]
 # `PropertyGrid`.
@@ -107,10 +112,10 @@ reactive-trace = ["nana-ui-runtime/reactive-trace"]
 view-macro = ["nana-ui-runtime/view-macro"]
 # AccessKit TreeUpdate projection for hosts that own their platform adapter
 # wiring (e.g. Android via `accesskit_android`). Desktop `hosted` implies it.
-accesskit-tree = ["dep:accesskit", "dep:nana-ui-accesskit"]
+accesskit-tree = ["dep:nana-ui-accesskit"]
 graph-canvas = ["nana-ui-widgets/graph-canvas"]
 image-viewer = ["nana-ui-widgets/image-viewer"]
-rich-text = ["diagram", "nana-ui-widgets/rich-text"]
+rich-text = ["diagram", "nana-ui-widgets/rich-text", "nana-ui-renderer?/rich-text"]
 # Full generated Tabler catalog as typed `Icon` constants. Off by default:
 # the built-in catalog covers shell chrome only, and products that need
 # product glyphs (user, keyboard, message, play …) should not have to
@@ -119,53 +124,61 @@ icons-tabler = ["dep:nana-icons-tabler"]
 # Issue #226: mount the package's `.nrpack` resource packs, read its package
 # manifest, and answer `NANA_PACKAGE_VALIDATE` self-checks. Opt-in: embedded
 # hosts that do their own packaging never link `nana-package`.
-packaged-resources = ["dep:nana-package"]
-gpu = ["dep:flate2", "dep:bytemuck", "dep:nana-frame-exchange", "dep:nana-gpu", "dep:base64", "dep:etagere", "dep:png", "dep:pollster", "nana-text/raster", "dep:wgpu"]
+packaged-resources = [
+    "dep:nana-package",
+    "dep:nana-ui-renderer",
+    "nana-ui-renderer/packaged-resources",
+    "nana-ui-host-desktop?/packaged-resources",
+]
+gpu = [
+    "dep:bytemuck",
+    "dep:nana-frame-exchange",
+    "dep:nana-gpu",
+    "dep:nana-ui-renderer",
+    "dep:pollster",
+    "dep:wgpu",
+    "nana-text/raster",
+]
 # Runtime WGSL shader parsing for custom user `MaterialProgram` hooks and probes.
 # Built-in shaders ship as precompiled, entry-point-cut MSL on Apple (`stages.msl.zz`)
 # and compacted `naga::Module` IR elsewhere; keeping this off omits WGSL front-end/back-end
 # parsing from production binaries and falls back cleanly when a runtime WGSL material is set.
-runtime-wgsl = ["gpu", "dep:naga", "wgpu?/wgsl", "wgpu?/naga-ir", "naga?/wgsl-in", "naga?/wgsl-out", "naga?/deserialize"]
+runtime-wgsl = ["gpu", "nana-ui-renderer/runtime-wgsl", "nana-ui-host-desktop?/runtime-wgsl"]
 # Explicit escape hatch to the WGPU objects behind the GPU contract
 # (`GpuContext::wgpu()`, `FrameContext::wgpu_encoder()`, `nana_ui::wgpu`, …).
 # Hosts that bring their own device and renderers that record their own
 # pipelines need it; ordinary HostTexture / FrameExchange use does not.
-wgpu-interop = ["gpu", "nana-gpu/wgpu-interop", "nana-frame-exchange/wgpu-interop"]
+wgpu-interop = [
+    "gpu",
+    "nana-gpu/wgpu-interop",
+    "nana-frame-exchange/wgpu-interop",
+    "nana-ui-renderer/wgpu-interop",
+    "nana-ui-host-desktop?/wgpu-interop",
+]
 # Window outputs can also be exported as DX12 shared textures and a shared
 # fence another D3D device opens by handle (`WindowOutputExport::Native`).
 # Windows only; compiles the DX12 backend in.
-native-export = ["gpu", "nana-gpu/native-export"]
+native-export = [
+    "gpu",
+    "nana-gpu/native-export",
+    "nana-ui-renderer/native-export",
+    "nana-ui-host-desktop?/native-export",
+]
 # The application always registers its own icon (`register_application_icon`
 # or `WindowDescriptor::icon`), so the default Nana mark (a 256 px PNG, ~45 KB) is
 # not linked. A window with no icon then keeps the platform's own. Only the
 # application binary turns this on; libraries never do.
-no-default-app-icon = []
+no-default-app-icon = ["nana-ui-host-desktop?/no-default-app-icon"]
 hosted = [
     "gpu",
     "accesskit-tree",
-    "dep:accesskit_macos",
-    "dep:accesskit_unix",
-    "dep:accesskit_windows",
-    "dep:png",
-    "dep:nana-app-icon",
+    "dep:nana-ui-host-desktop",
     "dep:nana-window",
-    "dep:raw-window-handle",
-    "dep:winit",
 ]
 
 [dependencies]
-naga = { workspace = true, optional = true }
-flate2 = { workspace = true, optional = true }
-accesskit = { workspace = true, optional = true }
 bytemuck = { workspace = true, optional = true }
-base64 = { workspace = true, optional = true }
-# Rectangle packing for the native glyph atlas (#97). NanaUI owns the atlas
-# policy and lifetime; the shelf packer itself is not worth rewriting.
-etagere = { version = "0.3", optional = true }
-image = { workspace = true, optional = true }
-png = { workspace = true, optional = true }
 pollster = { workspace = true, optional = true }
-nana-svg-raster = { workspace = true, optional = true, features = ["system-fonts"] }
 nana-frame-exchange = { workspace = true, optional = true }
 nana-gpu = { workspace = true, optional = true }
 nana-ui-core.workspace = true
@@ -178,6 +191,8 @@ nana-ui-widgets.workspace = true
 nana-ui-shell.workspace = true
 nana-ui-code-editor.workspace = true
 nana-ui-accesskit = { workspace = true, optional = true }
+nana-ui-renderer = { workspace = true, optional = true }
+nana-ui-host-desktop = { workspace = true, optional = true }
 # Issue #96: IME surrounding-text rules come from the editable text path.
 nana-text.workspace = true
 nana-ui-scene.workspace = true
@@ -186,35 +201,21 @@ nana-ui-charts = { workspace = true, optional = true }
 nana-ui-input.workspace = true
 nana-ui-platform.workspace = true
 nana-window = { workspace = true, optional = true }
-raw-window-handle = { workspace = true, optional = true }
-nana-app-icon = { workspace = true, optional = true, features = ["runtime"] }
-unicode-segmentation.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 wgpu = { workspace = true, optional = true }
-winit = { workspace = true, optional = true }
-
-[target.'cfg(target_os = "macos")'.dependencies]
-accesskit_macos = { workspace = true, optional = true }
-
-[target.'cfg(target_vendor = "apple")'.dependencies]
-wgpu = { workspace = true, optional = true, features = ["metal"] }
-
-[target.'cfg(not(target_vendor = "apple"))'.dependencies]
-wgpu = { workspace = true, optional = true, features = ["naga-ir"] }
-
-[target.'cfg(all(unix, not(target_vendor = "apple")))'.dependencies]
-wgpu = { workspace = true, optional = true, features = ["vulkan"] }
 
 [dev-dependencies]
+accesskit.workspace = true
+base64.workspace = true
 nana-ui-core = { workspace = true, features = ["bundled-font-regular"] }
 nana-ui-scene = { workspace = true, features = ["test-counters"] }
 image.workspace = true
 nana-ui-platform = { workspace = true, features = ["fetch"] }
 pollster = { workspace = true }
+raw-window-handle.workspace = true
 wgpu = { workspace = true, features = ["wgsl", "naga-ir"] }
-naga = { workspace = true, features = ["wgsl-in", "wgsl-out", "deserialize", "serialize"] }
-flate2.workspace = true
+winit.workspace = true
 log = { version = "0.4", features = ["std"] }
 
 # `window-output-probe` reads its native output on a D3D11 device;
@@ -239,14 +240,6 @@ windows = { workspace = true, features = [
     "Win32_Graphics_Direct3D_Dxc",
     "Win32_Graphics_Direct3D12",
 ] }
-
-# AT-SPI over D-Bus. Not on OHOS, whose `target_os` is also `linux`.
-[target.'cfg(any(all(target_os = "linux", not(target_env = "ohos")), target_os = "dragonfly", target_os = "freebsd", target_os = "netbsd", target_os = "openbsd"))'.dependencies]
-accesskit_unix = { workspace = true, optional = true }
-
-[target.'cfg(target_os = "windows")'.dependencies]
-accesskit_windows = { workspace = true, optional = true }
-wgpu = { workspace = true, optional = true, features = ["dx12"] }
 
 [[example]]
 name = "surface-resize-probe"

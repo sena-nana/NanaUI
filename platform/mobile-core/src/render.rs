@@ -1,14 +1,16 @@
 //! The one Device/Queue a mobile host keeps, and the surface it presents to.
 
 use wgpu::{
-    Adapter, CompositeAlphaMode, CurrentSurfaceTexture, Instance, PresentMode, Surface,
-    SurfaceConfiguration, SurfaceTargetUnsafe, TextureFormat, TextureUsages,
+    CurrentSurfaceTexture, Instance, Surface, SurfaceConfiguration, SurfaceTargetUnsafe,
+    TextureFormat,
 };
 
-use nana_ui::{
-    AlphaEncoding, GpuContext, GpuRenderTarget, HostTextureRegistry, ResolvedSurfaceProfile,
-    ScenePaintOptions, ScenePaintViewport, ScenePresentationParameters, SceneWgpuPainter,
-    SurfacePresentationPolicy, resolve_surface_profile,
+use nana_gpu::{GpuContext, GpuRenderTarget};
+use nana_ui_platform::SurfacePresentationPolicy;
+use nana_ui_renderer::{
+    BootstrappedDevice, HostTextureRegistry, PaintRequest, ResolvedSurfaceProfile,
+    ScenePaintOptions, ScenePaintViewport, SceneWgpuPainter, SurfaceBootstrapOptions,
+    bootstrap_surface_config, paint_options_for_surface_profile,
 };
 
 use crate::runtime::MobileRuntime;
@@ -35,7 +37,6 @@ struct AttachedSurface {
 /// surface comes and goes with the native window.
 pub struct MobileRenderer {
     instance: Instance,
-    adapter: Adapter,
     gpu: GpuContext,
     painter: SceneWgpuPainter,
     paint_options: ScenePaintOptions,
@@ -68,39 +69,36 @@ impl MobileRenderer {
         // SAFETY: forwarded from the caller.
         let surface = unsafe { instance.create_surface_unsafe(target) }
             .map_err(|error| format!("create_surface: {error}"))?;
-        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
-            power_preference: wgpu::PowerPreference::HighPerformance,
-            compatible_surface: Some(&surface),
-            force_fallback_adapter: false,
-            apply_limit_buckets: false,
-        }))
-        .map_err(|error| format!("request_adapter: {error}"))?;
-        let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
-            label: Some("nana-mobile-host"),
-            required_features: wgpu::Features::empty(),
+        let bootstrap =
+            SurfaceBootstrapOptions::mobile(options.transparent, options.presentation_policy);
+        let device = pollster::block_on(BootstrappedDevice::request_for_surface(
+            instance.clone(),
+            &surface,
+            backends,
+            wgpu::Features::empty(),
+            &bootstrap,
             // SceneWgpuPainter exceeds downlevel limits (fragment storage
             // buffers, 16 inter-stage variables); ask for what the adapter
             // has, never more.
-            required_limits: adapter.limits(),
-            memory_hints: wgpu::MemoryHints::MemoryUsage,
-            trace: wgpu::Trace::Off,
-            experimental_features: wgpu::ExperimentalFeatures::disabled(),
-        }))
-        .map_err(|error| format!("request_device: {error}"))?;
-        let gpu = GpuContext::from_wgpu(adapter.clone(), device, queue);
-        let (config, profile, hdr_info) =
-            surface_config(&surface, &adapter, physical_size, options)?;
+            true,
+        ))
+        .map_err(|error| error.to_string())?;
+        let (instance, _adapter, gpu, _selection) = device.into_parts();
+        let surface_config = bootstrap_surface_config(&surface, &gpu, physical_size, &bootstrap)
+            .map_err(|error| error.to_string())?;
+        let config = surface_config.configuration;
+        let profile = surface_config.profile;
         surface.configure(gpu.wgpu().device(), &config);
         let format = config.format;
         let painter = SceneWgpuPainter::try_new_with_presentation(&gpu, profile.scene_profile())
             .map_err(|error| format!("painter: {error}"))?;
-        let paint_options = paint_options_for_surface(&config, profile, &hdr_info);
+        let paint_options =
+            paint_options_for_surface_profile(&config, profile, &surface_config.hdr_info);
         Ok(Self {
             painter,
             paint_options,
             profile,
             instance,
-            adapter,
             gpu,
             format,
             options,
@@ -124,8 +122,15 @@ impl MobileRenderer {
         // SAFETY: forwarded from the caller.
         let surface = unsafe { self.instance.create_surface_unsafe(target) }
             .map_err(|error| format!("create_surface: {error}"))?;
-        let (config, profile, hdr_info) =
-            surface_config(&surface, &self.adapter, physical_size, self.options)?;
+        let bootstrap = SurfaceBootstrapOptions::mobile(
+            self.options.transparent,
+            self.options.presentation_policy,
+        );
+        let surface_config =
+            bootstrap_surface_config(&surface, &self.gpu, physical_size, &bootstrap)
+                .map_err(|error| error.to_string())?;
+        let config = surface_config.configuration;
+        let profile = surface_config.profile;
         surface.configure(self.gpu.wgpu().device(), &config);
         if profile.scene_profile() != self.profile.scene_profile() {
             self.painter =
@@ -134,7 +139,8 @@ impl MobileRenderer {
         }
         self.profile = profile;
         self.format = config.format;
-        self.paint_options = paint_options_for_surface(&config, profile, &hdr_info);
+        self.paint_options =
+            paint_options_for_surface_profile(&config, profile, &surface_config.hdr_info);
         self.surface = Some(AttachedSurface { surface, config });
         Ok(())
     }
@@ -217,7 +223,7 @@ impl MobileRenderer {
         let mut recording = self.gpu.begin_frame("nana-mobile frame");
         self.painter
             .paint(
-                nana_ui::PaintRequest::new(
+                PaintRequest::new(
                     runtime.document().scene(),
                     &mut recording,
                     &target,
@@ -232,106 +238,4 @@ impl MobileRenderer {
         self.painted_host_revision = revision;
         Ok(())
     }
-}
-
-fn paint_options_for_surface(
-    config: &SurfaceConfiguration,
-    profile: ResolvedSurfaceProfile,
-    hdr_info: &wgpu::DisplayHdrInfo,
-) -> ScenePaintOptions {
-    let opaque = config.alpha_mode == CompositeAlphaMode::Opaque
-        && matches!(
-            profile.scene_profile().color_space,
-            nana_ui::ScenePresentationColorSpace::Srgb
-        );
-    let alpha = if opaque {
-        AlphaEncoding::Linear
-    } else {
-        AlphaEncoding::Gamma
-    };
-    let default_headroom = if profile.is_hdr() {
-        ScenePresentationParameters::default().headroom()
-    } else {
-        1.0
-    };
-    let headroom = hdr_info
-        .tone_map_headroom()
-        .filter(|value| value.is_finite() && *value >= 1.0)
-        .unwrap_or(default_headroom);
-    let white_nits = hdr_info
-        .luminance
-        .and_then(|luminance| luminance.sdr_white_nits)
-        .filter(|value| value.is_finite() && *value > 0.0)
-        .unwrap_or(80.0);
-    ScenePaintOptions {
-        alpha,
-        text_aa: None,
-        damage: None,
-        presentation: ScenePresentationParameters::new(headroom, white_nits).normalized(),
-    }
-}
-
-fn surface_config(
-    surface: &Surface<'_>,
-    adapter: &Adapter,
-    physical_size: (u32, u32),
-    options: SurfaceOptions,
-) -> Result<
-    (
-        SurfaceConfiguration,
-        ResolvedSurfaceProfile,
-        wgpu::DisplayHdrInfo,
-    ),
-    String,
-> {
-    let caps = surface.get_capabilities(adapter);
-    let profile = resolve_surface_profile(options.presentation_policy, &caps, options.transparent)
-        .ok_or_else(|| "no compatible surface profile".to_string())?;
-    let format = profile.format();
-    let color_space = profile.color_space();
-    let hdr_info = surface.display_hdr_info(adapter);
-    // Metal offers only Opaque and PostMultiplied, and the latter is what
-    // clears `CAMetalLayer.opaque`: Core Animation composites the layer
-    // premultiplied either way. Falling back to Opaque would paint every
-    // transparent pixel black.
-    let wanted: &[CompositeAlphaMode] = if options.transparent {
-        &[
-            CompositeAlphaMode::PreMultiplied,
-            CompositeAlphaMode::PostMultiplied,
-            CompositeAlphaMode::Inherit,
-        ]
-    } else {
-        &[CompositeAlphaMode::Opaque]
-    };
-    let alpha_mode = wanted
-        .iter()
-        .copied()
-        .find(|mode| caps.alpha_modes.contains(mode))
-        .or_else(|| caps.alpha_modes.first().copied())
-        .unwrap_or(CompositeAlphaMode::Auto);
-    // Fifo is vsync-paced and always available; the display link decides
-    // which vsyncs present at all.
-    let present_mode = if caps.present_modes.contains(&PresentMode::Fifo) {
-        PresentMode::Fifo
-    } else {
-        caps.present_modes
-            .first()
-            .copied()
-            .unwrap_or(PresentMode::Fifo)
-    };
-    Ok((
-        SurfaceConfiguration {
-            usage: TextureUsages::RENDER_ATTACHMENT,
-            format,
-            color_space,
-            width: physical_size.0.max(1),
-            height: physical_size.1.max(1),
-            present_mode,
-            desired_maximum_frame_latency: 2,
-            alpha_mode,
-            view_formats: vec![],
-        },
-        profile,
-        hdr_info,
-    ))
 }

@@ -1,12 +1,14 @@
-use nana_ui::runtime::chart::hit::{ANY_SERIES, ItemRegion};
-use nana_ui::runtime::chart::{
+use nana_ui_core::ThemeAppearance;
+use nana_ui_devtools::{agent::RuntimeAgentSession, offscreen};
+use nana_ui_headless::RuntimeDocument;
+use nana_ui_runtime::{DocumentId, LengthSpec, NodeStyle, Stack};
+use nana_ui_widgets::Chart;
+use nana_ui_widgets::chart::hit::{ANY_SERIES, ItemRegion};
+use nana_ui_widgets::chart::{
     Animation, AreaStyle, Axis, BarSeries, ChartColor, ChartOption, GaugeSeries, Legend,
     LineSeries, PieItem, PieLabelPosition, PieSeries, RadarCoord, RadarIndicator, RadarItem,
     RadarSeries,
 };
-use nana_ui::runtime::{Chart, DocumentId, LengthSpec, NodeStyle, RuntimeDocument, Stack};
-use nana_ui_core::ThemeAppearance;
-use nana_ui_devtools::{agent::RuntimeAgentSession, offscreen};
 use std::sync::Arc;
 
 fn sized(width: Option<f32>, height: f32) -> NodeStyle {
@@ -246,7 +248,7 @@ fn a_translucent_ring_has_no_join_cracks_or_overdraw() {
                     start,
                     end,
                     inner,
-                    outer: outer - nana_ui::runtime::chart::hit::EMPHASIS_GROWTH,
+                    outer: outer - nana_ui_widgets::chart::hit::EMPHASIS_GROWTH,
                 }
                 .contains([x - bounds.x, y - bounds.y]),
                 region => region.contains([x - bounds.x, y - bounds.y]),

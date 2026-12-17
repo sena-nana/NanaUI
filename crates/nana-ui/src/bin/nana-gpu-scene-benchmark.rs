@@ -1492,7 +1492,7 @@ impl HostSlotContent {
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("nana-gpu-scene-benchmark slot"),
             source: wgpu::ShaderSource::Wgsl(std::borrow::Cow::Borrowed(include_str!(
-                "../scene_paint/shader/benchmark_slot.wgsl"
+                "../../../nana-ui-renderer/src/scene_paint/shader/benchmark_slot.wgsl"
             ))),
         });
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {

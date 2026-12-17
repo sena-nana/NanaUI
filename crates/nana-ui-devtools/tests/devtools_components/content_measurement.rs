@@ -1,5 +1,7 @@
-use nana_ui::runtime::{Button, DocumentId, LengthSpec, NativeMarkdown, RuntimeDocument, Stack};
 use nana_ui_devtools::agent::RuntimeAgentSession;
+use nana_ui_headless::RuntimeDocument;
+use nana_ui_runtime::{Button, DocumentId, LengthSpec, Stack};
+use nana_ui_widgets::NativeMarkdown;
 use std::sync::Arc;
 
 #[test]

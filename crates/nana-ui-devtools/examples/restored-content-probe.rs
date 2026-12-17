@@ -1,10 +1,15 @@
 //! Reproducible one-tree image, Markdown and resize acceptance.
-use nana_ui::{HostTexture, HostTextureAlphaMode, HostTextureRegistry, runtime::*};
+use nana_gpu::{GpuTextureDescriptor, GpuTextureFormat, GpuTextureRegion, GpuTextureUsages};
+use nana_ui_core::{LengthSpec, SemanticColorRole, ThemeAppearance};
 use nana_ui_devtools::{
     agent::RuntimeAgentSession,
     offscreen::{self, OffscreenSnapshots, Size},
 };
+use nana_ui_headless::RuntimeDocument;
 use nana_ui_platform::PointerPhase;
+use nana_ui_renderer::{HostTexture, HostTextureAlphaMode, HostTextureRegistry};
+use nana_ui_runtime::{Button, DocumentId, Stack, TextArea, TextInputGeometry};
+use nana_ui_widgets::{ImageViewer, ImageViewerContent, NativeMarkdown};
 use std::path::Path;
 
 fn capture(
@@ -50,12 +55,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     std::fs::create_dir_all(output)?;
     let mut gpu = OffscreenSnapshots::new()?;
     let textures = HostTextureRegistry::new();
-    let texture = gpu.gpu.create_texture(&nana_ui::GpuTextureDescriptor {
+    let texture = gpu.gpu.create_texture(&GpuTextureDescriptor {
         label: Some("intrinsic-size fixture"),
         width: 120,
         height: 72,
-        format: nana_ui::GpuTextureFormat::RGBA8_UNORM_SRGB,
-        usage: nana_ui::GpuTextureUsages::SAMPLED | nana_ui::GpuTextureUsages::COPY_DST,
+        format: GpuTextureFormat::RGBA8_UNORM_SRGB,
+        usage: GpuTextureUsages::SAMPLED | GpuTextureUsages::COPY_DST,
     })?;
     let pixels = (0..72)
         .flat_map(|y| {
@@ -69,12 +74,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             })
         })
         .collect::<Vec<_>>();
-    gpu.gpu.write_texture(
-        &texture,
-        nana_ui::GpuTextureRegion::full(120, 72),
-        &pixels,
-        480,
-    )?;
+    gpu.gpu
+        .write_texture(&texture, GpuTextureRegion::full(120, 72), &pixels, 480)?;
     textures.register(
         "fixture",
         HostTexture::new(&texture),
@@ -85,8 +86,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     for viewport in [(760, 680, 1.0), (380, 720, 2.0)] {
         let (width, height, scale) = viewport;
         for (theme_name, theme) in [
-            ("light", nana_ui::ThemeAppearance::Light),
-            ("dark", nana_ui::ThemeAppearance::Dark),
+            ("light", ThemeAppearance::Light),
+            ("dark", ThemeAppearance::Dark),
         ] {
             let name = format!("{theme_name}-{width}x{height}-{scale}x");
             let id = DocumentId::new(91).unwrap();
@@ -117,7 +118,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             )?;
             let world = session.document().context().world();
             let initial = world.layout_box(area.stable_id()).unwrap().height;
-            let nana_ui::runtime::TextInputGeometry {
+            let TextInputGeometry {
                 resize_grip: Some(grip),
                 ..
             } = world.text_input_geometry(area.stable_id()).unwrap()

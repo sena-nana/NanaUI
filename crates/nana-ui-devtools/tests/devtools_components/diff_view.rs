@@ -1,12 +1,11 @@
 use std::sync::Arc;
 
-use nana_ui::runtime::{
-    DiffHunk, DiffLayout, DiffLine, DiffReviewActions, DiffView, DocumentId, LengthSpec,
-    RuntimeDocument, Stack,
-};
 use nana_ui_devtools::agent::RuntimeAgentSession;
 use nana_ui_devtools::offscreen::{self, Size};
+use nana_ui_headless::RuntimeDocument;
+use nana_ui_runtime::{DocumentId, LengthSpec, Stack};
 use nana_ui_scene::ScenePrimitiveKind;
+use nana_ui_widgets::{DiffHunk, DiffLayout, DiffLine, DiffReviewActions, DiffView};
 
 fn export_stage0_png(name: &str, size: Size<u32>, pixels: &[u8]) {
     let Some(dir) = std::env::var_os("NANA_STAGE0_SNAPSHOT_DIR") else {

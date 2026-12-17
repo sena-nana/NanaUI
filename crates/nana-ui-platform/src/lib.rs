@@ -66,7 +66,8 @@ pub use notification::{
 pub use paths::__identity_marker_bytes;
 pub use paths::{
     ApplicationIdentity, ApplicationLocation, ApplicationPaths, PathEnvironment, PathPlatform,
-    PathsError, RuntimeLayout,
+    PathsError, RuntimeLayout, packaged_resources_base, publish_application_paths,
+    published_application_paths,
 };
 pub use persist::{
     APP_STORAGE_PREFIX, AppSettings, AppearanceSettingsStoreExt, FileStore, FlushStats, KvBackend,

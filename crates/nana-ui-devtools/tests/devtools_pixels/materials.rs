@@ -1,11 +1,13 @@
 //! Real retained-tree pixels: the same material contract shades a shape and
 //! glyphs, with native coverage, rich-span overrides and explicit fallback.
-use nana_ui::runtime::view::{IntoView, widget};
-use nana_ui::runtime::{DocumentId, RichTextView, RuntimeDocument, Stack, Text};
 use nana_ui_core::{
     LengthSpec, MaterialProgram, MaterialRef, MaterialTexture, RichSpanStyle, RichText,
 };
 use nana_ui_devtools::agent::{AgentSession, RuntimeAgentSession};
+use nana_ui_headless::RuntimeDocument;
+use nana_ui_runtime::view::{IntoView, widget};
+use nana_ui_runtime::{DocumentId, NodeStyle, Stack, Text};
+use nana_ui_widgets::RichTextView;
 use std::sync::Arc;
 
 const TINT: &str = "struct nm_bg_MaterialInput { color: vec3<f32> } fn color(v:vec3<f32>)->vec3<f32>{return v;} fn material(i: MaterialInput) -> vec4<f32> { let sample=nm_bg_MaterialInput(i.color.rgb); return vec4<f32>(color(material_param(0u).rgb) + sample.color * 0., 1.); }";
@@ -37,7 +39,7 @@ fn render(material: Option<MaterialRef>, border: Option<MaterialRef>, rich: bool
                 l.paint_colors.color = Some(nana_ui_core::PaintColor::srgb([0.1, 0.1, 0.1, 1.]));
                 l.paint.text_material = material.clone();
             };
-            let mut text_style = nana_ui::runtime::NodeStyle::default();
+            let mut text_style = NodeStyle::default();
             style(Arc::make_mut(&mut text_style.layout));
             let label = if rich {
                 let green = MaterialRef::new(MaterialProgram::new(TINT))
@@ -197,10 +199,10 @@ fn material_texture_replacements_change_pixels_without_changing_the_contract() {
 
 #[test]
 fn presentation_masks_preserve_color_and_erase_the_whole_text_target() {
-    use nana_ui::runtime::{MutationQueue, NodeStyle};
     use nana_ui_core::{
         GlyphPresentation, PresentationMask, PresentationMaskSpace, TextTransitions,
     };
+    use nana_ui_runtime::{MutationQueue, NodeStyle};
     use std::time::Duration;
     let id = DocumentId::new(1).unwrap();
     let mask = MaterialRef::new(MaterialProgram::new(

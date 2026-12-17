@@ -15,9 +15,9 @@ use super::protocol::{
 #[cfg(feature = "headless-host")]
 use crate::headless::HeadlessHost;
 #[cfg(feature = "headless-host")]
-use nana_ui::RuntimeProgram;
-#[cfg(feature = "headless-host")]
 use nana_ui_platform::{InputModifiers, InputPayload, KeyState, WheelInput, WheelUnit, WindowId};
+#[cfg(feature = "headless-host")]
+use nana_ui_renderer::RuntimeProgram;
 
 pub enum CaptureFrame {
     PainterRgba { size: Size<u32>, pixels: Vec<u8> },

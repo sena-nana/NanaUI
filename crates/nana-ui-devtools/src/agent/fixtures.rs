@@ -9,12 +9,14 @@
 //! They are not demo code: the protocol tests drive these same fixtures, so
 //! they cannot rot without a test going red.
 
-use nana_ui::runtime::view::widget;
-use nana_ui::runtime::{
-    Activate, Button, Card, Checkbox, Dialog, DocumentId, LengthSpec, List, NodeStyle, RangeField,
-    RuntimeDocument, ScrollAxes, ScrollView, Stack, Switch, Text, TextInput,
-};
 use nana_ui_core::{LayoutStyle, PositionSpec};
+use nana_ui_headless::RuntimeDocument;
+use nana_ui_runtime::view::widget;
+use nana_ui_runtime::{
+    Activate, Button, Card, Checkbox, Dialog, DocumentId, LengthSpec, List, NodeStyle, ScrollAxes,
+    ScrollView, Stack, Switch, Text, TextInput,
+};
+use nana_ui_widgets::RangeField;
 use std::sync::Arc;
 
 pub struct Fixture {

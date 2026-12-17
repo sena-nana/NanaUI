@@ -1,10 +1,12 @@
-use nana_ui::runtime::{
-    ActionMenuItem, Button, Chip, DocumentId, FormField, Icons, InlineContent, LengthSpec,
-    RuntimeDocument, Select, SelectOption, Stack, TextInput,
-};
 use nana_ui_core::{PaintColor, RichSpanStyle};
 use nana_ui_devtools::{agent::RuntimeAgentSession, offscreen};
+use nana_ui_headless::RuntimeDocument;
+use nana_ui_runtime::{
+    ActionMenuItem, Button, DocumentId, FormField, Icons, InlineContent, LengthSpec, Select,
+    SelectOption, Stack, TextInput,
+};
 use nana_ui_scene::{PrimitiveId, ScenePrimitiveKind};
+use nana_ui_widgets::Chip;
 
 #[test]
 fn issue205_migrated_components_paint_from_retained_parts() {
@@ -158,9 +160,9 @@ fn issue205_form_field_and_select_parts_reach_the_real_gpu_scene() {
         .filter(|part| {
             matches!(
                 part.kind,
-                nana_ui::runtime::LayoutPartKind::Label
-                    | nana_ui::runtime::LayoutPartKind::Hint
-                    | nana_ui::runtime::LayoutPartKind::LeadingContent
+                nana_ui_runtime::LayoutPartKind::Label
+                    | nana_ui_runtime::LayoutPartKind::Hint
+                    | nana_ui_runtime::LayoutPartKind::LeadingContent
             )
         })
         .count();
@@ -175,9 +177,9 @@ fn issue205_form_field_and_select_parts_reach_the_real_gpu_scene() {
         .filter(|part| {
             matches!(
                 part.kind,
-                nana_ui::runtime::LayoutPartKind::TextContent
-                    | nana_ui::runtime::LayoutPartKind::Hint
-                    | nana_ui::runtime::LayoutPartKind::TrailingContent
+                nana_ui_runtime::LayoutPartKind::TextContent
+                    | nana_ui_runtime::LayoutPartKind::Hint
+                    | nana_ui_runtime::LayoutPartKind::TrailingContent
             )
         })
         .count();

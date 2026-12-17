@@ -11,7 +11,7 @@
 
 /// Scene host: retained document, render scene, opaque GPU slot keys.
 pub mod host {
-    pub use crate::runtime_document::{RuntimeDocument, RuntimeFrameUpdate};
+    pub use nana_ui_headless::{RuntimeDocument, RuntimeFrameUpdate};
     pub use nana_ui_scene::{SceneChangeMark, SceneChangeStamp, SceneChanges, SceneDelta, UiScene};
     #[cfg(feature = "graph-canvas")]
     pub use nana_ui_scene_ir::GRAPH_CANVAS_RENDERER;
@@ -58,9 +58,9 @@ pub mod internal {
     pub use super::component_descriptors;
     pub use super::view;
     pub use super::{builtin_component, register_builtins};
-    pub use crate::runtime_document::{RuntimeDocument, RuntimeFrameUpdate};
     pub use nana_ui_code_editor::*;
     pub use nana_ui_core::AppearanceEvent;
+    pub use nana_ui_headless::{RuntimeDocument, RuntimeFrameUpdate};
     pub use nana_ui_runtime::ListSelectionRequested;
     pub use nana_ui_runtime::*;
     pub use nana_ui_scene::{SceneChangeMark, SceneChangeStamp, SceneChanges, SceneDelta, UiScene};
@@ -191,9 +191,9 @@ pub mod view {
     pub use crate::__runtime_view as view;
 }
 
-pub use crate::runtime_document::{RuntimeDocument, RuntimeFrameUpdate};
 pub use nana_ui_code_editor::*;
 pub use nana_ui_core::AppearanceEvent;
+pub use nana_ui_headless::{RuntimeDocument, RuntimeFrameUpdate};
 pub use nana_ui_runtime::ListSelectionRequested;
 pub use nana_ui_runtime::*;
 pub use nana_ui_scene::{SceneChangeMark, SceneChangeStamp, SceneChanges, SceneDelta, UiScene};

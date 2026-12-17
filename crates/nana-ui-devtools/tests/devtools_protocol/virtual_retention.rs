@@ -1,11 +1,15 @@
-use nana_ui::runtime::virtualize_retained::VirtualListItems;
-use nana_ui::runtime::{
-    DocumentId, List, MutationQueue, NodeStyle, RuntimeDocument, ScrollAxes, ScrollOffset,
-    ScrollView, TextInput, VirtualList, VirtualListLayout, VirtualViewport,
-};
 use nana_ui_core::{LayoutStyle, LengthSpec};
 use nana_ui_devtools::agent::RuntimeAgentSession;
 use nana_ui_devtools::offscreen;
+use nana_ui_headless::RuntimeDocument;
+use nana_ui_runtime::{
+    AppContext, DocumentId, List, MutationQueue, NodeStyle, ScrollAxes, ScrollOffset, ScrollView,
+    Table, TableCell, TableRow, TextInput,
+};
+use nana_ui_widgets::virtualize_retained::{VirtualListItems, VirtualTableItems};
+use nana_ui_widgets::{
+    TableColumn, VirtualList, VirtualListLayout, VirtualTable, VirtualTableLayout, VirtualViewport,
+};
 use std::sync::Arc;
 
 #[test]
@@ -169,10 +173,6 @@ fn rust_virtual_table_frozen_regions_match_real_clicks() {
     if !offscreen::pixels_available() {
         return;
     }
-    use nana_ui::runtime::virtualize_retained::VirtualTableItems;
-    use nana_ui::runtime::{
-        Table, TableCell, TableColumn, TableRow, VirtualTable, VirtualTableLayout,
-    };
     let id = DocumentId::new(1).unwrap();
     let mut document = RuntimeDocument::new(id);
     let cx = document.context_mut();
@@ -198,9 +198,7 @@ fn rust_virtual_table_frozen_regions_match_real_clicks() {
         (0..10000).map(|column| TableColumn::new(column.to_string(), 80.0)),
     );
     let mut items = VirtualTableItems::<usize, usize>::default();
-    let fill = |cx: &mut nana_ui::runtime::AppContext,
-                items: &mut VirtualTableItems<usize, usize>,
-                offset| {
+    let fill = |cx: &mut AppContext, items: &mut VirtualTableItems<usize, usize>, offset| {
         VirtualTable::materialize_retained_in(
             cx,
             table,

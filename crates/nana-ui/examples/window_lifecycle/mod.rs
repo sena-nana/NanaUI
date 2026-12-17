@@ -2,9 +2,9 @@
 use nana_ui::runtime::view::{IntoView, widget};
 use nana_ui::runtime::{List, Text};
 use nana_ui::{
-    ApplicationState, ApplicationWindow, DisplayId, FullscreenMode, FullscreenRequest,
-    RuntimeProgramContext, RuntimeProgramUpdate, WindowDescriptor, WindowError, WindowHandle,
-    WindowLevel,
+    ApplicationState, ApplicationWindow, DesktopWindowHandleExt, DisplayId, FullscreenMode,
+    FullscreenRequest, RuntimeProgramContext, RuntimeProgramUpdate, WindowDescriptor, WindowError,
+    WindowHandle, WindowLevel,
 };
 use nana_ui_platform::{WindowId, WindowModeState, WindowResizeEdge};
 use std::{

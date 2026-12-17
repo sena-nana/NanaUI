@@ -1,0 +1,114 @@
+[package]
+name = "nana-ui-renderer"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "WGPU scene painter, output pipeline, and GPU program host for NanaUI"
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+keywords = ["gui", "ui", "rendering", "wgpu", "nanaui"]
+categories = ["gui", "rendering"]
+
+[features]
+default = []
+bundled-fonts = ["nana-ui-core/bundled-fonts", "nana-ui-headless/bundled-fonts"]
+charts = ["dep:nana-ui-charts"]
+svg = ["dep:nana-svg-raster", "dep:image", "nana-text/svg"]
+image-codecs-extra = ["dep:image", "image?/jpeg", "image?/gif", "image?/webp"]
+http-fetch = ["nana-ui-platform/fetch"]
+packaged-resources = ["dep:nana-package"]
+runtime-wgsl = [
+    "dep:naga",
+    "wgpu/wgsl",
+    "wgpu/naga-ir",
+    "naga?/wgsl-in",
+    "naga?/wgsl-out",
+    "naga?/deserialize",
+]
+wgpu-interop = ["nana-gpu/wgpu-interop", "nana-frame-exchange/wgpu-interop"]
+native-export = ["nana-gpu/native-export"]
+wgpu-backends = ["wgpu/dx12", "wgpu/gles", "wgpu/metal", "wgpu/vulkan"]
+benchmark = [
+    "nana-ui-core/bundled-font-regular",
+    "nana-ui-runtime/benchmark",
+    "nana-ui-headless/benchmark",
+]
+layout-verify = ["nana-ui-runtime/layout-verify", "nana-ui-headless/layout-verify"]
+icu = ["nana-ui-runtime/icu", "nana-ui-headless/icu"]
+rich-text = []
+
+[dependencies]
+base64.workspace = true
+bytemuck.workspace = true
+etagere = "0.3"
+flate2.workspace = true
+image = { workspace = true, optional = true }
+naga = { workspace = true, optional = true }
+nana-diagnostics.workspace = true
+nana-frame-exchange.workspace = true
+nana-gpu.workspace = true
+nana-package = { workspace = true, optional = true }
+nana-svg-raster = { workspace = true, optional = true, features = ["system-fonts"] }
+nana-text = { workspace = true, features = ["raster"] }
+nana-ui-charts = { workspace = true, optional = true }
+nana-ui-core.workspace = true
+nana-ui-headless.workspace = true
+nana-ui-input.workspace = true
+nana-ui-platform.workspace = true
+nana-ui-runtime.workspace = true
+nana-ui-scene.workspace = true
+nana-ui-scene-ir.workspace = true
+png.workspace = true
+pollster.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+unicode-segmentation.workspace = true
+wgpu.workspace = true
+
+[target.'cfg(target_vendor = "apple")'.dependencies]
+wgpu = { workspace = true, features = ["metal"] }
+
+[target.'cfg(not(target_vendor = "apple"))'.dependencies]
+wgpu = { workspace = true, features = ["naga-ir"] }
+
+[target.'cfg(all(unix, not(target_vendor = "apple")))'.dependencies]
+wgpu = { workspace = true, features = ["vulkan"] }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+wgpu = { workspace = true, features = ["dx12"] }
+
+[dev-dependencies]
+flate2.workspace = true
+image.workspace = true
+log = { version = "0.4", features = ["std"] }
+naga = { workspace = true, features = ["wgsl-in", "wgsl-out", "deserialize", "serialize"] }
+nana-ui-code-editor.workspace = true
+nana-ui-core = { workspace = true, features = ["bundled-font-regular"] }
+nana-ui-platform = { workspace = true, features = ["fetch"] }
+nana-ui-scene = { workspace = true, features = ["test-counters"] }
+nana-ui-shell = { workspace = true, features = ["components"] }
+nana-ui-widgets = { workspace = true, features = ["components"] }
+pollster.workspace = true
+wgpu = { workspace = true, features = ["wgsl", "naga-ir"] }
+
+[target.'cfg(target_os = "windows")'.dev-dependencies]
+windows = { workspace = true, features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_System_Diagnostics_Debug",
+    "Win32_System_Diagnostics_ToolHelp",
+    "Win32_System_Kernel",
+    "Win32_System_Memory",
+    "Win32_System_Performance",
+    "Win32_System_SystemInformation",
+    "Win32_System_Threading",
+    "Win32_UI_WindowsAndMessaging",
+    "Win32_Graphics_Direct3D",
+    "Win32_Graphics_Direct3D11",
+    "Win32_Graphics_Dxgi",
+    "Win32_Graphics_Dxgi_Common",
+    "Win32_System_LibraryLoader",
+    "Win32_Graphics_Direct3D_Dxc",
+    "Win32_Graphics_Direct3D12",
+] }

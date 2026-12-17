@@ -1,11 +1,11 @@
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
-use nana_ui::runtime::view::{entity_ref, widget, with_refs};
-use nana_ui::runtime::{Activate, Button, Entity, TextChanged, TextInput};
 use nana_ui_platform::{
     CompositionInput, SharedClipboardHost, TextInputContext, UnsupportedClipboard, shared_clipboard,
 };
+use nana_ui_runtime::view::{entity_ref, widget, with_refs};
+use nana_ui_runtime::{Activate, Button, Entity, StableNodeId, TextChanged, TextInput};
 
 use super::*;
 use crate::viewport::SafeArea;
@@ -92,7 +92,7 @@ fn fixture() -> Fixture {
 
 impl Fixture {
     /// The centre of `id`'s box in physical px.
-    fn centre(&self, id: nana_ui::runtime::StableNodeId) -> (f32, f32) {
+    fn centre(&self, id: StableNodeId) -> (f32, f32) {
         let layout = self
             .runtime
             .document()
@@ -696,10 +696,10 @@ fn mobile_shell_routes_utilities_and_defaults_safely() {
 
 #[test]
 fn flush_updates_media_viewport_and_recomputes_media_rules() {
-    use nana_ui::runtime::view::{
+    use nana_ui_core::{MediaCondition, MediaFeature, MediaQuery, MediaQueryList};
+    use nana_ui_runtime::view::{
         Class, Sheet, SheetMediaQuery, SheetRule, StylePatch, media_env_signal,
     };
-    use nana_ui_core::{MediaCondition, MediaFeature, MediaQuery, MediaQueryList};
 
     static BASE_PATCH: StylePatch = StylePatch::new(|layout| {
         layout.width = Some(LengthSpec::Px(100.0));
@@ -809,8 +809,8 @@ fn flush_updates_media_viewport_and_recomputes_media_rules() {
 #[test]
 fn flush_drains_and_ingests_pending_font_face_rules() {
     use base64::Engine as _;
-    use nana_ui::runtime::view::{Sheet, SheetRule, StylePatch};
     use nana_ui_core::{FontFaceRule, FontFaceSource};
+    use nana_ui_runtime::view::{Sheet, SheetRule, StylePatch};
 
     fn font_data_url() -> String {
         let bytes = include_bytes!("../../../../crates/nana-text/fonts/nana-test-vf.ttf");
@@ -846,7 +846,7 @@ fn flush_drains_and_ingests_pending_font_face_rules() {
             .is_empty(),
         "mount flush must drain pending @font-face rules"
     );
-    let mounted_families = nana_ui::shaped_face_families("NanaMobileFlushFace", "A");
+    let mounted_families = nana_ui_headless::shaped_face_families("NanaMobileFlushFace", "A");
     assert!(
         mounted_families.iter().any(|f| f == "NanaMobileFlushFace"),
         "flush must ingest sheet @font-face rule into host font system; got {mounted_families:?}"
@@ -870,7 +870,7 @@ fn flush_drains_and_ingests_pending_font_face_rules() {
             .is_empty(),
         "prepare_frame flush must drain late @font-face rules"
     );
-    let late_families = nana_ui::shaped_face_families("NanaMobileLateFlushFace", "A");
+    let late_families = nana_ui_headless::shaped_face_families("NanaMobileLateFlushFace", "A");
     assert!(
         late_families.iter().any(|f| f == "NanaMobileLateFlushFace"),
         "flush must ingest late @font-face rule into host font system; got {late_families:?}"

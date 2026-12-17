@@ -24,11 +24,18 @@ test = false
 [features]
 default = ["gltf"]
 gltf = ["dep:gltf", "dep:image"]
-hosted = ["nana-ui/hosted", "nana-ui/bundled-fonts", "nana-ui/view-macro"]
+hosted = [
+    "dep:nana-ui-host-desktop",
+    "nana-ui-renderer/bundled-fonts",
+    "nana-ui-runtime/view-macro",
+]
 
 [dependencies]
 nana-gpu = { workspace = true, features = ["wgpu-interop"] }
-nana-ui = { workspace = true, features = ["gpu"] }
+nana-ui-core.workspace = true
+nana-ui-runtime.workspace = true
+nana-ui-renderer = { workspace = true, features = ["wgpu-interop"] }
+nana-ui-host-desktop = { workspace = true, optional = true }
 wgpu = { workspace = true, features = ["wgsl"] }
 glam = { workspace = true }
 bytemuck = { workspace = true }
@@ -36,5 +43,6 @@ gltf = { workspace = true, optional = true }
 image = { workspace = true, optional = true }
 
 [dev-dependencies]
+nana-ui-headless.workspace = true
 nana-ui-platform = { workspace = true }
 pollster = { workspace = true }

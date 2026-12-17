@@ -1,8 +1,8 @@
-use nana_ui::runtime::{
-    Button, Card, DocumentId, LabeledValue, LayoutPartKind, LengthSpec, RuntimeDocument, Stack,
-    Text,
-};
 use nana_ui_devtools::{agent::RuntimeAgentSession, offscreen};
+use nana_ui_headless::RuntimeDocument;
+use nana_ui_runtime::{
+    Button, Card, DocumentId, LabeledValue, LayoutBox, LayoutPartKind, LengthSpec, Stack, Text,
+};
 use std::sync::Arc;
 
 #[test]
@@ -64,8 +64,7 @@ fn issue205_value_card_parts_preserve_content_pixels() {
     let (size, initial) = session.screenshot_rgba().unwrap();
     assert_eq!(initial, session.screenshot_rgba().unwrap().1);
     let world = session.document().context().world();
-    let rect =
-        |bounds: nana_ui::runtime::LayoutBox| [bounds.x, bounds.y, bounds.width, bounds.height];
+    let rect = |bounds: LayoutBox| [bounds.x, bounds.y, bounds.width, bounds.height];
     let mut masks = vec![rect(world.layout_box(action_value.stable_id()).unwrap())];
     for card in cards {
         if let Some(spinner) = world.content_part_box(card, LayoutPartKind::Spinner) {
@@ -195,13 +194,13 @@ fn issue205_narrow_card_content_stays_inside_its_parts() {
         let header = result
             .parts
             .iter()
-            .find(|part| part.kind == nana_ui::runtime::LayoutPartKind::Header)
+            .find(|part| part.kind == LayoutPartKind::Header)
             .unwrap()
             .bounds;
         let spinner = result
             .parts
             .iter()
-            .find(|part| part.kind == nana_ui::runtime::LayoutPartKind::Spinner)
+            .find(|part| part.kind == LayoutPartKind::Spinner)
             .unwrap()
             .bounds;
         if header.width <= 0.0 || spinner.width <= 0.0 {

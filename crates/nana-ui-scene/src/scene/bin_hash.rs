@@ -938,6 +938,7 @@ impl BinHash for AnchorSpec {
         self.alignment.bin_hash(h);
         self.gap.bin_hash(h);
         self.room.bin_hash(h);
+        self.cap.bin_hash(h);
     }
 }
 

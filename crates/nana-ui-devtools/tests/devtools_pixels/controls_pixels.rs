@@ -1,17 +1,17 @@
 use std::sync::Arc;
 
-use nana_ui::runtime::internal::{TEXT_LINE_LABELS_NS, widget_collection_slot};
-use nana_ui::runtime::view::{
-    IntoView, SidebarRowSlotsElExt, button, column, icon_button, list_item, node_ref, search_input,
-    signal, text, widget,
-};
-use nana_ui::runtime::{
-    DocumentId, Icons, LengthSpec, RowToolsRest, RuntimeDocument, SidebarRow, Stack, TextArea,
-};
 use nana_ui_core::{HAIRLINE, SemanticColorRole};
 use nana_ui_devtools::agent::RuntimeAgentSession;
 use nana_ui_devtools::offscreen::{self, Size};
+use nana_ui_headless::RuntimeDocument;
+use nana_ui_runtime::scene_contract::{TEXT_LINE_LABELS_NS, widget_collection_slot};
+use nana_ui_runtime::view::{
+    IntoView, button, column, icon_button, list_item, node_ref, search_input, signal, text, widget,
+};
+use nana_ui_runtime::{DocumentId, Icons, LengthSpec, RowToolsRest, Stack, TextArea};
 use nana_ui_scene::{PrimitiveId, ScenePrimitiveKind};
+use nana_ui_shell::SidebarRow;
+use nana_ui_shell::view::SidebarRowSlotsElExt;
 
 fn export_stage0_png(name: &str, size: Size<u32>, pixels: &[u8]) {
     let Some(dir) = std::env::var_os("NANA_STAGE0_SNAPSHOT_DIR") else {

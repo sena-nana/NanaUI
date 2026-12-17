@@ -2,8 +2,10 @@
 //! window. These are deliberately GPU-free, so an adapter-less machine still
 //! exercises the whole structural surface.
 
-use nana_ui::runtime::{Checkbox, DocumentId, RangeField, RuntimeDocument, Switch, TextInput};
 use nana_ui_devtools::agent::{RuntimeAgentSession, fixtures};
+use nana_ui_headless::RuntimeDocument;
+use nana_ui_runtime::{Checkbox, DocumentId, Switch, TextInput};
+use nana_ui_widgets::RangeField;
 
 fn session_with<F>(build: F) -> RuntimeAgentSession
 where
@@ -71,7 +73,8 @@ fn accessibility_dump_carries_state_not_only_labels() {
 /// application applies what the tree asks for.
 #[test]
 fn accessibility_dump_carries_tree_rows() {
-    use nana_ui::runtime::{TreeNode, TreeSelectionRequested, TreeView};
+    use nana_ui_runtime::{SelectionState, TreeNode};
+    use nana_ui_widgets::{TreeSelectionRequested, TreeView};
     let mut session = session_with(|document, id| {
         let tree = document
             .context_mut()
@@ -87,7 +90,7 @@ fn accessibility_dump_carries_tree_rows() {
                     TreeNode::leaf("camera".into(), "相机"),
                 ])
                 .selection({
-                    let mut selection = nana_ui::runtime::SelectionState::single();
+                    let mut selection = SelectionState::single();
                     selection.select_only("camera".into());
                     selection
                 })
@@ -97,7 +100,7 @@ fn accessibility_dump_carries_tree_rows() {
         document
             .context_mut()
             .on(tree, |tree, request: &TreeSelectionRequested, _| {
-                let mut selection = nana_ui::runtime::SelectionState::clone(&tree.selection);
+                let mut selection = SelectionState::clone(&tree.selection);
                 if request.apply_to(&mut selection, &tree.nodes) {
                     tree.selection = selection.into();
                 }
@@ -151,7 +154,8 @@ fn accessibility_dump_carries_tree_rows() {
 /// selection alone.
 #[test]
 fn accessibility_dump_carries_tree_row_toggles() {
-    use nana_ui::runtime::{TreeNode, TreeToggleColumn, TreeView};
+    use nana_ui_runtime::{Icons, SelectionState, TreeNode};
+    use nana_ui_widgets::{TreeToggleColumn, TreeView};
     let mut session = session_with(|document, id| {
         document
             .context_mut()
@@ -162,13 +166,13 @@ fn accessibility_dump_carries_tree_row_toggles() {
                     TreeNode::leaf("camera".into(), "相机").toggles([false, false]),
                 ])
                 .selection({
-                    let mut selection = nana_ui::runtime::SelectionState::single();
+                    let mut selection = SelectionState::single();
                     selection.select_only("model".into());
                     selection
                 })
                 .columns([
-                    TreeToggleColumn::new(nana_ui::Icons::Eye, "显示"),
-                    TreeToggleColumn::new(nana_ui::Icons::ShieldCheck, "锁定"),
+                    TreeToggleColumn::new(Icons::Eye, "显示"),
+                    TreeToggleColumn::new(Icons::ShieldCheck, "锁定"),
                 ])
                 .label("大纲"),
             )
@@ -534,13 +538,14 @@ fn a_click_changes_the_frame_and_the_reply_reports_it() {
 #[cfg(feature = "reactive-trace")]
 #[test]
 fn inspect_names_the_writes_behind_a_node_and_set_field_edits_it() {
-    use nana_ui::runtime::view::{button, signal};
     use nana_ui_devtools::agent::{AgentCommand, AgentSession, Target};
+    use nana_ui_runtime::Stack;
+    use nana_ui_runtime::view::{button, signal};
     let busy = std::cell::Cell::new(None);
     let mut session = session_with(|document, id| {
         let cx = document.context_mut();
         let parent = cx
-            .create_component(id, nana_ui::runtime::Stack::column(0.0))
+            .create_component(id, Stack::column(0.0))
             .unwrap()
             .stable_id();
         cx.mount_view(parent, || {
@@ -602,8 +607,8 @@ fn inspect_names_the_writes_behind_a_node_and_set_field_edits_it() {
 
 #[test]
 fn inspect_prefers_compiler_source_positions_without_changing_the_wire_shape() {
-    use nana_ui::runtime::view::{SourceLocation, ViewSource, button, signal};
     use nana_ui_devtools::agent::{AgentCommand, AgentSession, Target};
+    use nana_ui_runtime::view::{SourceLocation, ViewSource, button, signal};
     static SOURCE: ViewSource = ViewSource {
         element: SourceLocation::new("views/Page.vue", 8, 4),
         fields: &[("loading", SourceLocation::new("views/Page.vue", 9, 12))],
@@ -644,12 +649,13 @@ fn inspect_prefers_compiler_source_positions_without_changing_the_wire_shape() {
 /// how the node takes part in it, and the generations behind it (#197).
 #[test]
 fn inspect_reports_the_layout_context_and_participation() {
-    use nana_ui::runtime::view::button;
     use nana_ui_devtools::agent::{AgentCommand, AgentSession, Target};
+    use nana_ui_runtime::Stack;
+    use nana_ui_runtime::view::button;
     let mut session = session_with(|document, id| {
         let cx = document.context_mut();
         let parent = cx
-            .create_component(id, nana_ui::runtime::Stack::row(0.0))
+            .create_component(id, Stack::row(0.0))
             .unwrap()
             .stable_id();
         cx.mount_view(parent, || button("保存")).unwrap();
@@ -735,9 +741,9 @@ fn removed_js_and_semantic_commands_are_rejected_while_css_reload_reaches_sessio
 
 #[test]
 fn theme_inspect_reports_nested_theme_scopes_color_overrides_and_invalidation() {
-    use nana_ui::runtime::view::{button, theme_scope};
     use nana_ui_core::{ColorOverrides, SemanticColor, SemanticColorRole, ThemePatch};
     use nana_ui_devtools::agent::{AgentCommand, AgentSession, Target, ThemeName};
+    use nana_ui_runtime::view::{button, theme_scope};
 
     let mut session =
         session_with(|document, id| {
@@ -865,11 +871,11 @@ fn theme_inspect_reports_nested_theme_scopes_color_overrides_and_invalidation() 
 
 #[test]
 fn load_theme_package_validates_applies_and_fails_closed_on_bad_fixtures() {
-    use nana_ui::runtime::Button;
     use nana_ui_core::{
         SemanticColor, SemanticColorRole, ThemeDefinition, ThemeId, ThemePackage, ThemePatch,
     };
     use nana_ui_devtools::agent::{AgentCommand, AgentSession, Target};
+    use nana_ui_runtime::Button;
 
     let mut session = session_with(|document, id| {
         document

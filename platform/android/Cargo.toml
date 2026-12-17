@@ -26,13 +26,9 @@ nana-mobile-host = { path = "../mobile-core" }
 nana-mobile-probe = { path = "../mobile-probe", optional = true }
 nana-ui-core.workspace = true
 nana-ui-platform = { workspace = true, features = ["experimental-android"] }
+nana-ui-runtime.workspace = true
 nana-ui-accesskit.workspace = true
-nana-ui = { path = "../../crates/nana-ui", default-features = false, features = [
-    "gpu",
-    # This host owns its surface and device, and records its own chrome.
-    "wgpu-interop",
-    "wgpu-backends",
-] }
+nana-ui-renderer = { workspace = true, features = ["wgpu-interop", "wgpu-backends"] }
 wgpu.workspace = true
 log = "0.4"
 pollster.workspace = true

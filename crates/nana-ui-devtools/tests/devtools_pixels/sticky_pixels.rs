@@ -1,8 +1,8 @@
-use nana_ui::runtime::{
-    DocumentId, LengthSpec, MutationQueue, OverflowSpec, PositionSpec, RuntimeDocument,
-    ScrollOffset, Stack,
-};
 use nana_ui_devtools::{agent::RuntimeAgentSession, offscreen};
+use nana_ui_headless::RuntimeDocument;
+use nana_ui_runtime::{
+    DocumentId, LengthSpec, MutationQueue, OverflowSpec, PositionSpec, ScrollOffset, Stack,
+};
 
 #[test]
 fn issue200_sticky_real_document_pixels_follow_scroll_without_reflow() {

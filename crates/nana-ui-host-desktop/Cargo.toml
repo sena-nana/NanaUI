@@ -1,0 +1,72 @@
+[package]
+name = "nana-ui-host-desktop"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Desktop winit/AccessKit/native-window host for NanaUI"
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+keywords = ["gui", "ui", "desktop", "winit", "nanaui"]
+categories = ["gui"]
+
+[features]
+default = []
+dock = ["nana-ui-shell/dock"]
+bundled-fonts = ["nana-ui-renderer/bundled-fonts"]
+charts = ["nana-ui-renderer/charts"]
+svg = ["nana-ui-renderer/svg"]
+image-codecs-extra = ["nana-ui-renderer/image-codecs-extra"]
+http-fetch = ["nana-ui-renderer/http-fetch"]
+packaged-resources = ["nana-ui-renderer/packaged-resources"]
+runtime-wgsl = ["nana-ui-renderer/runtime-wgsl"]
+wgpu-interop = [
+    "nana-ui-renderer/wgpu-interop",
+    "nana-gpu/wgpu-interop",
+    "nana-frame-exchange/wgpu-interop",
+]
+native-export = ["nana-ui-renderer/native-export", "nana-gpu/native-export"]
+wgpu-backends = ["nana-ui-renderer/wgpu-backends"]
+no-default-app-icon = []
+benchmark = ["nana-ui-renderer/benchmark"]
+icu = ["nana-ui-renderer/icu"]
+layout-verify = ["nana-ui-renderer/layout-verify"]
+
+[dependencies]
+accesskit.workspace = true
+nana-app-icon = { workspace = true, features = ["runtime"] }
+nana-diagnostics.workspace = true
+nana-frame-exchange.workspace = true
+nana-gpu.workspace = true
+nana-text.workspace = true
+nana-ui-accesskit.workspace = true
+nana-ui-core.workspace = true
+nana-ui-headless.workspace = true
+nana-ui-input.workspace = true
+nana-ui-platform.workspace = true
+nana-ui-renderer.workspace = true
+nana-ui-runtime.workspace = true
+nana-ui-scene.workspace = true
+nana-ui-scene-ir.workspace = true
+nana-ui-shell.workspace = true
+nana-window.workspace = true
+png.workspace = true
+raw-window-handle.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+unicode-segmentation.workspace = true
+wgpu.workspace = true
+winit.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+accesskit_macos.workspace = true
+
+[target.'cfg(any(all(target_os = "linux", not(target_env = "ohos")), target_os = "dragonfly", target_os = "freebsd", target_os = "netbsd", target_os = "openbsd"))'.dependencies]
+accesskit_unix.workspace = true
+
+[target.'cfg(target_os = "windows")'.dependencies]
+accesskit_windows.workspace = true
+
+[dev-dependencies]
+nana-ui-core = { workspace = true, features = ["bundled-font-regular", "test-support"] }
+pollster.workspace = true

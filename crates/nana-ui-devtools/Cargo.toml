@@ -32,10 +32,10 @@ test = false
 [features]
 default = []
 offscreen = [
-    "dep:nana-ui",
+    "dep:nana-ui-renderer",
     "dep:nana-ui-scene",
-    "nana-ui/gpu",
-    "nana-ui/bundled-fonts",
+    "dep:nana-ui-scene-ir",
+    "nana-ui-renderer/bundled-fonts",
     # Snapshot readback records its own copies on the snapshot device, through
     # nana_gpu::__framework like the framework's own painter.
     "dep:nana-gpu",
@@ -48,59 +48,74 @@ offscreen = [
 # pointer/keyboard/scroll.
 runtime-agent = [
     "offscreen",
-    "dep:nana-ui-headless",
     "dep:nana-ui-platform",
+    "dep:nana-ui-headless",
+    "dep:nana-ui-accesskit",
+    "dep:nana-ui-widgets",
     "dep:serde",
     "dep:serde_json",
 ]
 # A whole RuntimeProgram offscreen: its hooks driven by the framework's
 # headless host, its windows painted and read back.
-headless-host = ["runtime-agent", "nana-ui/gpu", "dep:nana-ui-headless"]
+headless-host = ["runtime-agent"]
 # Declarative batch capture recorder + lossless straight-alpha WebP encoding.
 capture = ["runtime-agent", "image/webp"]
-components = ["nana-ui?/components"]
+components = [
+    "dep:nana-ui-widgets",
+    "dep:nana-ui-shell",
+    "nana-ui-widgets/components",
+    "nana-ui-shell/components",
+    "nana-ui-renderer?/charts",
+]
 # Live inspection overlay draw data for a development host window: box
 # model under the pointer, relayout highlights, bindings. Runtime only, no
 # GPU; the host paints the data. Off, it costs product frames nothing.
-inspect-overlay = ["dep:nana-ui"]
+inspect-overlay = []
 # Why a node last changed, in `inspect-overlay` and `runtime-agent`'s view
-# inspector. Weakly forwards `nana-ui/reactive-trace` so `inspect-overlay`
+# inspector. Weakly forwards `nana-ui-runtime/reactive-trace` so `inspect-overlay`
 # stays runtime-only without pulling in `runtime-agent` or GPU crates.
-reactive-trace = ["nana-ui?/reactive-trace"]
+reactive-trace = ["nana-ui-runtime/reactive-trace"]
 
 [dependencies]
 nana-ui-core.workspace = true
-nana-ui-headless = { workspace = true, optional = true }
+nana-ui-runtime.workspace = true
+nana-text.workspace = true
 nana-ui-platform = { workspace = true, optional = true }
-nana-ui = { workspace = true, optional = true }
 nana-ui-scene = { workspace = true, optional = true }
+nana-ui-scene-ir = { workspace = true, optional = true }
+nana-ui-accesskit = { workspace = true, optional = true }
+nana-ui-headless = { workspace = true, optional = true }
+nana-ui-renderer = { workspace = true, optional = true }
+nana-ui-widgets = { workspace = true, optional = true }
+nana-ui-shell = { workspace = true, optional = true }
+nana-gpu = { workspace = true, optional = true }
 image = { workspace = true, optional = true }
 png = { workspace = true, optional = true }
 pollster = { workspace = true, optional = true }
 serde = { workspace = true, optional = true }
 serde_json = { workspace = true, optional = true }
 wgpu = { workspace = true, optional = true }
-nana-gpu = { workspace = true, optional = true }
 
 [dev-dependencies]
 nana-ui-platform = { workspace = true, features = ["fetch"] }
-nana-ui = { workspace = true, features = ["runtime-wgsl"] }
-
+nana-ui-renderer = { workspace = true, features = ["runtime-wgsl"] }
+nana-ui-widgets = { workspace = true, features = ["components"] }
+nana-ui-shell = { workspace = true, features = ["components"] }
 
 [[example]]
 name = "restored-content-probe"
-required-features = ["runtime-agent", "nana-ui/components"]
+required-features = ["runtime-agent", "components"]
 
 [[example]]
 name = "diagram-probe"
-required-features = ["runtime-agent", "nana-ui/components"]
+required-features = ["runtime-agent", "components"]
 
 [[test]]
 name = "devtools_components"
 path = "tests/devtools_components/main.rs"
-required-features = ["runtime-agent", "nana-ui/components"]
+required-features = ["runtime-agent", "components"]
 
 [[test]]
 name = "devtools_pixels"
 path = "tests/devtools_pixels/main.rs"
-required-features = ["runtime-agent", "nana-ui/components"]
+required-features = ["runtime-agent", "components"]

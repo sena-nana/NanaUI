@@ -1,0 +1,2130 @@
+//! The renderer's own text pipeline, shader and per-target GPU buffers.
+//!
+//! One program over one atlas bind group. A glyph is always the same 48-byte
+//! instance — four vertices, its origin relative to its run, its rectangle in
+//! the atlas — and everything about *how* that paragraph reaches the screen
+//! lives in two side tables the instances only name:
+//!
+//! - [`TextRunGpu`]: the run's whole-pixel origin, its color, its opacity and
+//!   which presentation it paints under. One per text draw.
+//! - [`TextPresentationGpu`]: the transform and the clip. Deduplicated, because
+//!   a shell's labels nearly all share one identity transform and one clip.
+//!
+//! That split is what makes moving, fading or recoloring text a patch of tens
+//! of bytes instead of a rebuild of every glyph: [`super::entry`] hands the
+//! same instance range back frame after frame and only rewrites a table row.
+//!
+//! The instances themselves are a storage buffer the draw does not walk. What
+//! it walks is the index table: one `u32` per slot, in draw order, naming
+//! where that slot's instance sits. That is what lets a paragraph that grew
+//! out of its block be placed anywhere in the instance buffer without taking
+//! its neighbours' bytes with it — the draw it belongs to follows the table,
+//! and the table is rewritten at four bytes a slot where the instances would
+//! cost forty-eight.
+//!
+//! Upright and transformed text are the same program because the difference
+//! between them is two bits in the run: whether each corner goes through the
+//! homography, and whether the sampler is bilinear. A page a rotated label
+//! faulted in is the page an upright one hits.
+
+use std::ops::Range;
+
+use crate::gpu_work::{GpuWorkSink, ManagedBuffer};
+use bytemuck::{Pod, Zeroable};
+
+use super::atlas::GlyphAtlasManager;
+use super::gamma::TextContrast;
+use crate::scene_paint::clip;
+use crate::scene_paint::color::orthographic;
+use crate::scene_paint::retained_buffer::RotatedBuffer;
+use crate::scene_paint::util::{
+    BufferKind, CapacityPolicy, IdleDecay, Realloc, Resize, ShadowUniform, Slack,
+};
+
+/// Content type carried per glyph. Mirrors [`super::atlas::AtlasPageKind`];
+/// the shader switches on it to pick which page the glyph came from.
+pub(super) const CONTENT_MASK: u32 = 0;
+pub(super) const CONTENT_COLOR: u32 = 1;
+/// The instance carries its own color instead of inheriting the run's. Set for
+/// a rich span, clear for the overwhelming majority of glyphs — which is what
+/// lets a plain label's color change be a four-float write.
+pub(super) const INSTANCE_OWN_COLOR: u32 = 2;
+/// A [`CONTENT_COLOR`] glyph whose texels are subpixel coverage, not color.
+pub(super) const INSTANCE_SUBPIXEL: u32 = 4;
+/// The instance carries a linear authoring color in `linear_color`.
+pub(super) const INSTANCE_LINEAR_COLOR: u32 = 8;
+/// Bits above these four are the run index.
+pub(super) const INSTANCE_RUN_SHIFT: u32 = 4;
+
+/// What an instance is to its paragraph, in the low two bits of `pad[1]`:
+/// the glyph's own fill, a shadow layer, an outline, or a solid quad (an
+/// underline or a strikeout) that samples no atlas at all.
+pub(super) const ROLE_FILL: u32 = 0;
+pub(super) const ROLE_SHADOW: u32 = 1;
+pub(super) const ROLE_STROKE: u32 = 2;
+pub(super) const ROLE_SOLID: u32 = 3;
+const ROLE_MASK: u32 = 3;
+
+/// Bilinear sampling: the quad no longer lands on the texel grid.
+pub(super) const RUN_LINEAR: u32 = 1;
+/// The run carries a clip the scissor cannot express.
+pub(super) const RUN_CLIP: u32 = 2;
+/// More than a translation, so each corner goes through the homography.
+pub(super) const RUN_PROJECT: u32 = 4;
+
+const INITIAL_INSTANCES: usize = 512;
+const INITIAL_RUNS: usize = 64;
+const INITIAL_PRESENTATIONS: usize = 8;
+
+/// The vertex stage and `shade` every text program shares; the colour maths
+/// and the atlas sampling go before them.
+pub(in crate::scene_paint) const TEXT_STAGES: &str = super::super::wgsl::stripped!(
+    r#"
+// One glyph, as `GlyphInstance` lays it out: 48 bytes.
+struct GlyphInstance {
+    origin: vec2<i32>,
+    dim: u32,
+    uv: u32,
+    color: u32,
+    control: u32,
+    pad: vec2<u32>,
+    linear_color: vec4<f32>,
+}
+
+@group(0) @binding(3)
+var<storage, read> text_instances: array<GlyphInstance>;
+
+struct VsIn {
+    @builtin(vertex_index) vertex: u32,
+    // The instance's slot, from the draw-order index table.
+    @location(0) slot: u32,
+}
+
+struct VsOut {
+    @invariant @builtin(position) position: vec4<f32>,
+    @location(0) color: vec4<f32>,
+    @location(1) uv: vec2<f32>,
+    // Screen-linear: the fragment's own paint position.
+    @location(2) @interpolate(linear) world_pos: vec2<f32>,
+    @location(3) @interpolate(flat) content: u32,
+    // `presentation << 3 | flags`. Carried rather than re-read: the vertex
+    // stage already has the run, and these are the same for every fragment of
+    // a paragraph, so reading the row again per fragment would be a dependent
+    // load for a value that cannot vary.
+    @location(4) @interpolate(flat) run_flags: u32,
+    // `color`, sRGB-encoded: what the coverage correction reads, the same
+    // for every fragment of a glyph.
+    @location(5) @interpolate(flat) encoded: vec3<f32>,
+    // The glyph's cell on its page, in normalized coordinates: the taps a
+    // shrunk glyph averages stay in it rather than read a neighbour.
+    @location(6) @interpolate(flat) cell: vec4<f32>,
+    @location(7) material_position: vec2<f32>,
+    @location(8) glyph_uv: vec2<f32>,
+    @location(9) @interpolate(flat) glyph_size: vec2<f32>,
+    @location(10) @interpolate(flat) transition: vec2<u32>,
+    @location(11) text_position: vec2<f32>,
+}
+
+@vertex
+fn vs_main(vertex: VsIn) -> VsOut {
+    // `VACANT_INDEX`: no instance behind this slot. Outside the clip volume at
+    // every corner, so the quad is culled before rasterizing.
+    if vertex.slot == 0xffffffffu {
+        var vacant: VsOut;
+        vacant.position = vec4<f32>(-2.0, -2.0, 0.0, 1.0);
+        return vacant;
+    }
+    let input = text_instances[vertex.slot];
+    let run = text_runs[input.control >> 4u];
+    // The page, then whether a color-page texel is subpixel coverage.
+    let page = input.control & 1u;
+    var content = page;
+    if (input.control & 4u) != 0u {
+        content = CONTENT_SUBPIXEL;
+    }
+    // An underline or strikeout: a solid quad, no texel behind it.
+    let solid = (input.pad.y & 3u) == 3u;
+    if solid {
+        content = CONTENT_SOLID;
+    }
+    let width = input.dim & 0xffffu;
+    let height = (input.dim & 0xffff0000u) >> 16u;
+    let corner = vec2<u32>(vertex.vertex & 1u, (vertex.vertex >> 1u) & 1u);
+    let offset = vec2<u32>(width, height) * corner;
+    var local = vec2<f32>(input.origin + vec2<i32>(offset));
+    let base = vec2<u32>(input.uv & 0xffffu, (input.uv & 0xffff0000u) >> 16u);
+    var texel = vec2<f32>(base + offset);
+    // One motion evaluation for the projected run's position, edge and w.
+    var composed: MotionAffine;
+    if (run.flags & RUN_PROJECT) != 0u {
+        composed = text_composed_presentation(text_presentations[run.presentation]);
+    }
+    if (run.flags & RUN_PROJECT) != 0u && !solid {
+        // Bitmap texels are raster px, so the quad and its atlas coordinates
+        // grow alike.
+        let grown = (vec2<f32>(corner) * 2.0 - 1.0) * text_edge_grow(run, composed, local);
+        local += grown;
+        texel += grown;
+    }
+
+    var color = run.color;
+    if (input.control & 2u) != 0u {
+        if (input.control & 8u) != 0u {
+            color = input.linear_color;
+        } else {
+            color = unpack_srgb(input.color);
+        }
+    }
+    // Per-glyph presentation: moved, scaled about the glyph's own centre,
+    // faded or recoloured on the motion clock. The instance is untouched.
+    let ordinal = input.pad.y >> 2u;
+    if run.fx != 0u && ordinal != 0u {
+        let look = glyph_look(run.fx, ordinal - 1u);
+        if look.alpha <= 0.0 {
+            var hidden: VsOut;
+            hidden.position = vec4<f32>(-2.0, -2.0, 0.0, 1.0);
+            return hidden;
+        }
+        let centre = vec2<f32>(input.origin) + vec2<f32>(f32(width), f32(height)) * 0.5;
+        local = centre + (local - centre) * look.scale + look.offset * run.raster;
+        color.a = color.a * look.alpha;
+        // Only the glyph's own fill takes the rainbow; its shadow and outline
+        // keep their colours.
+        if look.color.w > 0.0 && (input.pad.y & 3u) == 0u {
+            color = vec4<f32>(srgb_to_linear3(look.color.rgb), color.a);
+        }
+    }
+    let motion_opacity = clamp(
+        motion_sample_scalar(motion_evaluate(run.motion_opacity_id), 1.0),
+        0.0,
+        1.0,
+    );
+    color.a = color.a * run.opacity * motion_opacity;
+
+    let world = text_world_position(run, composed, local);
+    let clip_w = text_clip_w(run, composed, local);
+    var out: VsOut;
+    out.position = globals.transform * vec4<f32>(world * clip_w, 0.0, clip_w);
+    out.color = color;
+    out.transition = vec2<u32>(run.fx, ordinal);
+    out.text_position = local / run.raster;
+    out.material_position = vec2<f32>(offset) / run.raster;
+    out.glyph_uv = vec2<f32>(corner);
+    out.glyph_size = vec2<f32>(f32(width), f32(height)) / run.raster;
+    // `atlas_uv` of one texel is the page's texel size.
+    out.uv = texel * atlas_uv(vec2<u32>(1u), page);
+    out.world_pos = world;
+    out.content = content;
+    out.run_flags = (run.presentation << 3u) | (run.flags & 7u);
+    // Coverage correction models an SDR display. Its foreground surrogate
+    // must be finite and bounded, while the actual linear scRGB paint in
+    // `out.color` retains negative and above-white channels for composition.
+    out.encoded = linear_to_srgb3(clamp(color.rgb, vec3<f32>(0.0), vec3<f32>(1.0)));
+    out.cell = vec4<f32>(atlas_uv(base, page), atlas_uv(base + vec2<u32>(width, height), page));
+    return out;
+}
+
+// One device pixel's worth of `page` at `uv`, whose screen derivatives are
+// `dx`/`dy`. A glyph is rasterized for its transform's larger scale, so an
+// anisotropic one is shrunk along the other axis, where one bilinear tap per
+// pixel would skip texels: that axis averages a grid of taps across the
+// pixel's footprint. A tap past the glyph's `cell` reads its transparent
+// gutter, never a neighbour.
+fn footprint_sample(page: texture_2d<f32>, uv: vec2<f32>, dx: vec2<f32>, dy: vec2<f32>, cell: vec4<f32>) -> vec4<f32> {
+    let texels = vec2<f32>(textureDimensions(page));
+    let footprint = vec2(length(dx * texels), length(dy * texels));
+    let taps = clamp(ceil(footprint - 1.0 / 16.0), vec2(1.0), vec2(8.0));
+    let half_texel = 0.5 / texels;
+    var sum = vec4(0.0);
+    for (var i = 0.0; i < taps.x; i += 1.0) {
+        for (var j = 0.0; j < taps.y; j += 1.0) {
+            let offset = ((i + 0.5) / taps.x - 0.5) * dx + ((j + 0.5) / taps.y - 0.5) * dy;
+            let at = clamp(uv + offset, cell.xy - half_texel, cell.zw + half_texel);
+            sum += textureSampleLevel(page, atlas_linear, at, 0.0);
+        }
+    }
+    return sum / (taps.x * taps.y);
+}
+
+// Keep the nearest path as an integer texel load.  Some backends (notably the
+// GLSL translator used by the test adapter) cannot represent one image paired
+// with both a nearest and a filtering sampler.  The interpolated UV already
+// names the texel, so an explicit load has the same clamp-to-edge behaviour
+// without needing a second sampler for each atlas image.
+fn nearest_sample(page: texture_2d<f32>, uv: vec2<f32>) -> vec4<f32> {
+    let dims = vec2<i32>(textureDimensions(page));
+    let max_coord = dims - vec2<i32>(1);
+    let coord = clamp(vec2<i32>(floor(uv * vec2<f32>(dims))), vec2<i32>(0), max_coord);
+    return textureLoad(page, coord, 0);
+}
+
+// What a fragment paints: the color, and the per-channel alpha it paints
+// with. Equal channels for everything but subpixel coverage.
+struct TextShade {
+    color: vec3<f32>,
+    alpha: vec4<f32>,
+}
+
+fn shade(input: VsOut) -> TextShade {
+    // Before any branch: derivatives need every fragment of the quad.
+    let uv_dx = dpdx(input.uv);
+    let uv_dy = dpdy(input.uv);
+    let flags = input.run_flags & 7u;
+    var clip_cover = 1.0;
+    if (flags & RUN_CLIP) != 0u {
+        let presentation = text_presentations[input.run_flags >> 3u];
+        var clip_rect = presentation.clip_rect;
+        var clip_radii = vec4<f32>(presentation.clip_inv_ef.z);
+        if (presentation.clip_motion_id != 0u) {
+            let clip_eval = motion_sample_clip(presentation.clip_motion_id);
+            if (clip_eval.applies != 0u) {
+                let clip_scale = presentation.clip_inv_ef.w;
+                clip_rect = vec4<f32>(
+                    presentation.clip_rect.xy + clip_eval.rect.xy * clip_scale,
+                    max(clip_eval.rect.zw * clip_scale, vec2<f32>(0.0)),
+                );
+                clip_radii = clip_eval.radii * clip_scale;
+            }
+        }
+        clip_cover = fragment_clip_coverage_radii(
+            input.world_pos,
+            clip_rect,
+            presentation.clip_inv_abcd,
+            presentation.clip_inv_ef.xy,
+            clip_radii,
+            presentation.polygon_count,
+            presentation.polygon[0],
+            presentation.polygon[1],
+            presentation.polygon[2],
+            presentation.polygon[3],
+            1.0,
+            globals.corner.x,
+        );
+        if clip_cover <= 0.0 {
+            discard;
+        }
+    }
+    let linear = (flags & RUN_LINEAR) != 0u;
+    var out: TextShade;
+    if input.content == CONTENT_SOLID {
+        out.color = input.color.rgb;
+        out.alpha = vec4<f32>(input.color.a * clip_cover);
+        return out;
+    }
+    if input.content == CONTENT_MASK {
+        var coverage = 0.0;
+        if linear {
+            coverage = footprint_sample(mask_atlas, input.uv, uv_dx, uv_dy, input.cell).x;
+        } else {
+            coverage = nearest_sample(mask_atlas, input.uv).x;
+        }
+        // One coverage against the foreground's luma, as DirectWrite's
+        // grayscale blend does.
+        let fg = input.encoded;
+        let corrected = corrected_coverage(
+            vec3<f32>(coverage),
+            fg,
+            vec3<f32>(dot(fg, vec3<f32>(0.25, 0.5, 0.25))),
+            vec3<f32>(dot(fg, vec3<f32>(0.2126, 0.7152, 0.0722))),
+            globals.contrast.x,
+        ).x;
+        out.color = input.color.rgb;
+        out.alpha = vec4<f32>(input.color.a * corrected * clip_cover);
+        return out;
+    }
+    var sampled = vec4<f32>(0.0);
+    if linear {
+        sampled = footprint_sample(color_atlas, input.uv, uv_dx, uv_dy, input.cell);
+    } else {
+        sampled = nearest_sample(color_atlas, input.uv);
+    }
+    if input.content == CONTENT_SUBPIXEL {
+        // Coverage per subpixel, stored encoded so the page's sRGB decode
+        // hands back the rasterizer's own values.
+        // Each subpixel against its own channel of the foreground, as
+        // ClearType's blend does.
+        let fg = input.encoded;
+        let corrected = corrected_coverage(sampled.rgb, fg, fg, fg, globals.contrast.y);
+        out.color = input.color.rgb;
+        out.alpha = vec4<f32>(corrected, max(corrected.r, max(corrected.g, corrected.b)))
+            * (input.color.a * clip_cover);
+        return out;
+    }
+    // A color bitmap carries its own color; only the run's alpha applies, so a
+    // faded or shadowed emoji fades instead of painting at full strength.
+    out.color = sampled.rgb;
+    out.alpha = vec4<f32>(sampled.a * input.color.a * clip_cover);
+    return out;
+}
+"#
+);
+
+/// The text program: the shared stages, then the entry point for targets
+/// that blend one output or, with `dual_source`, the one for subpixel text.
+#[cfg(any(test, feature = "runtime-wgsl"))]
+pub(in crate::scene_paint) fn text_shader(dual_source: bool) -> String {
+    let (prelude, fragment) = if dual_source {
+        ("enable dual_source_blending;\n", TEXT_FRAGMENT_DUAL_SOURCE)
+    } else {
+        ("", TEXT_FRAGMENT)
+    };
+    [
+        prelude,
+        super::super::wgsl::COLOR,
+        super::super::wgsl::MOTION_G2,
+        super::super::wgsl::TEXT_ATLAS,
+        TEXT_STAGES,
+        fragment,
+    ]
+    .concat()
+}
+
+/// Text shader as a program, whose pipelines load the precompiled stages
+/// when `precompiled` (the device runs them) and they are current.
+fn text_program(dual_source: bool, precompiled: bool) -> super::super::wgsl::Program {
+    let program = if dual_source {
+        super::super::wgsl::program_concat!(
+            "nana-ui.scene.text.shader",
+            [
+                "enable dual_source_blending;\n",
+                super::super::wgsl::COLOR,
+                super::super::wgsl::MOTION_G2,
+                super::super::wgsl::TEXT_ATLAS,
+                TEXT_STAGES,
+                TEXT_FRAGMENT_DUAL_SOURCE,
+            ]
+        )
+    } else {
+        super::super::wgsl::program_concat!(
+            "nana-ui.scene.text.shader",
+            [
+                "",
+                super::super::wgsl::COLOR,
+                super::super::wgsl::MOTION_G2,
+                super::super::wgsl::TEXT_ATLAS,
+                TEXT_STAGES,
+                TEXT_FRAGMENT,
+            ]
+        )
+    };
+    #[cfg(target_os = "windows")]
+    let program = program.precompiled(
+        if dual_source {
+            &super::super::precompiled::TEXT_DUAL_SOURCE
+        } else {
+            &super::super::precompiled::TEXT
+        },
+        precompiled,
+        text_layout_key,
+    );
+    #[cfg(not(target_os = "windows"))]
+    let _ = precompiled;
+    program
+}
+
+/// The program for targets that blend one output. Subpixel glyphs are never
+/// resolved for it; were one drawn, it would paint as grayscale.
+const TEXT_FRAGMENT: &str = super::super::wgsl::stripped!(
+    r#"
+@fragment
+fn fs_main(input: VsOut) -> @location(0) vec4<f32> {
+    let shaded = shade(input);
+    return vec4<f32>(shaded.color, shaded.alpha.a);
+}
+"#
+);
+
+/// The program for subpixel text: the second blend source carries a coverage
+/// per color channel, so the blend unit mixes each subpixel on its own.
+/// Every other glyph gives the same alpha to all four, which is exactly
+/// straight alpha blending.
+const TEXT_FRAGMENT_DUAL_SOURCE: &str = super::super::wgsl::stripped!(
+    r#"
+struct DualOut {
+    @location(0) @blend_src(0) color: vec4<f32>,
+    @location(0) @blend_src(1) alpha: vec4<f32>,
+}
+
+@fragment
+fn fs_main(input: VsOut) -> DualOut {
+    let shaded = shade(input);
+    var out: DualOut;
+    out.color = vec4<f32>(shaded.color, 1.0);
+    out.alpha = shaded.alpha;
+    return out;
+}
+"#
+);
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Pod, Zeroable)]
+struct Globals {
+    transform: [f32; 16],
+    /// [`TextContrast::to_gpu`].
+    contrast: [f32; 8],
+    /// [`MotionClock`]: whole seconds, fraction bits, effect-clock bits.
+    motion: [u32; 4],
+    /// The scene's corner curve exponent in `x`
+    /// ([`nana_ui_core::CornerShape::exponent`]).
+    corner: [f32; 4],
+}
+
+/// The motion clock as the text shader reads it.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(super) struct MotionClock {
+    pub secs: u32,
+    pub fraction: f32,
+    pub effect_clock: f32,
+}
+
+impl MotionClock {
+    pub(super) fn at(now: std::time::Duration) -> Self {
+        let (secs, fraction) = nana_ui_core::motion::glyph::split_seconds(now);
+        Self {
+            secs,
+            fraction,
+            effect_clock: nana_ui_core::motion::glyph::effect_clock(now),
+        }
+    }
+
+    fn words(self) -> [u32; 4] {
+        [
+            self.secs,
+            self.fraction.to_bits(),
+            self.effect_clock.to_bits(),
+            0,
+        ]
+    }
+}
+
+/// One glyph: 48 bytes, against the 60 a vertex-per-corner quad would cost.
+/// This compactness is the whole point of the instanced path, and keeping
+/// presentation out of it is what lets the bytes be retained across frames.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
+pub(super) struct GlyphInstance {
+    /// Quad top-left in physical pixels, relative to the run's origin.
+    origin: [i32; 2],
+    /// `width | height << 16`, in physical pixels.
+    dim: u32,
+    /// Atlas texel `x | y << 16`.
+    uv: u32,
+    /// sRGB `a << 24 | r << 16 | g << 8 | b`, linearized in the shader. Only
+    /// read when [`INSTANCE_OWN_COLOR`] is set.
+    color: u32,
+    /// `content | own-color | subpixel | linear-color | run << 4`.
+    control: u32,
+    /// Explicit linear scRGB color storage. Kept out of legacy instances via
+    /// [`INSTANCE_LINEAR_COLOR`], while preserving extended channels.
+    pad: [u32; 2],
+    pub(super) linear_color: [f32; 4],
+}
+
+/// One text draw's presentation. 48 bytes; see the module docs.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
+pub(super) struct TextRunGpu {
+    pub origin: [f32; 2],
+    pub presentation: u32,
+    pub flags: u32,
+    /// Linear RGB with its own alpha, opacity not yet applied.
+    pub color: [f32; 4],
+    pub opacity: f32,
+    /// Physical px per logical px the instances were resolved at: the device
+    /// scale, times the raster step a scaling transform earned the entry.
+    /// Only a projected run reads it, to take its corners back to logical
+    /// space before the homography.
+    pub raster: f32,
+    /// Word offset of the run's per-glyph presentation in the fx table; zero
+    /// for none.
+    pub fx: u32,
+    pub motion_opacity_id: u32,
+}
+
+/// The transform and clip a run paints under. 176 bytes, deduplicated.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
+pub(super) struct TextPresentationGpu {
+    affine: [f32; 4],
+    project: [f32; 4],
+    clip_rect: [f32; 4],
+    clip_inv_abcd: [f32; 4],
+    clip_inv_ef: [f32; 4],
+    polygon: [[f32; 4]; 4],
+    polygon_count: u32,
+    motion_transform_id: u32,
+    /// The whole-pixel part of a translation, in physical px. A translated
+    /// run's origin is kept relative to it, so a scroll that lands on whole
+    /// pixels rewrites this one shared row instead of every run under it.
+    translate: [f32; 2],
+    motion_origin: [f32; 2],
+    clip_motion_id: u32,
+    _pad_motion: u32,
+}
+
+/// What the precompiled text stages must have been compiled from: the
+/// program for one output or, with `dual_source`, for subpixel text, and the
+/// resource layout key.
+#[cfg(test)]
+pub(in crate::scene_paint) fn precompiled_inputs(dual_source: bool) -> (String, u64) {
+    (text_shader(dual_source), text_layout_key())
+}
+
+fn text_layout_key() -> u64 {
+    let vertex_fragment = &[
+        nana_gpu::ShaderStage::Vertex,
+        nana_gpu::ShaderStage::Fragment,
+    ];
+    let vertex = &[nana_gpu::ShaderStage::Vertex];
+    let globals = nana_gpu::ResourceTable::new(vec![
+        nana_gpu::LogicalBinding::new(
+            0,
+            nana_gpu::LogicalBindingType::UniformBuffer,
+            vertex_fragment,
+        )
+        .min_size(std::mem::size_of::<Globals>() as u64),
+        nana_gpu::LogicalBinding::new(
+            1,
+            nana_gpu::LogicalBindingType::StorageBuffer { read_only: true },
+            vertex_fragment,
+        )
+        .min_size(std::mem::size_of::<TextRunGpu>() as u64),
+        nana_gpu::LogicalBinding::new(
+            2,
+            nana_gpu::LogicalBindingType::StorageBuffer { read_only: true },
+            vertex_fragment,
+        )
+        .min_size(std::mem::size_of::<TextPresentationGpu>() as u64),
+        nana_gpu::LogicalBinding::new(
+            3,
+            nana_gpu::LogicalBindingType::StorageBuffer { read_only: true },
+            vertex,
+        )
+        .min_size(INSTANCE_BYTES),
+        nana_gpu::LogicalBinding::new(
+            4,
+            nana_gpu::LogicalBindingType::StorageBuffer { read_only: true },
+            vertex_fragment,
+        )
+        .min_size(FX_WORD_BYTES),
+    ])
+    .expect("text globals table")
+    .layout_key();
+    let atlas = nana_gpu::ResourceTable::new(vec![
+        nana_gpu::LogicalBinding::new(
+            0,
+            nana_gpu::LogicalBindingType::SampledTexture,
+            vertex_fragment,
+        ),
+        nana_gpu::LogicalBinding::new(
+            1,
+            nana_gpu::LogicalBindingType::SampledTexture,
+            vertex_fragment,
+        ),
+        nana_gpu::LogicalBinding::new(2, nana_gpu::LogicalBindingType::Sampler, vertex_fragment),
+        nana_gpu::LogicalBinding::new(3, nana_gpu::LogicalBindingType::Sampler, vertex_fragment),
+    ])
+    .expect("text atlas table")
+    .layout_key();
+    globals ^ atlas.rotate_left(17) ^ super::super::motion::motion_layout_key().rotate_left(29)
+}
+
+/// One draw: a contiguous span of the index table whose instances sample one
+/// pair of pages.
+///
+/// Spans are split rather than grouped when a page changes, so glyph order
+/// inside a run is document order even across a page boundary.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct DrawSegment {
+    pub mask_page: u32,
+    pub color_page: u32,
+    pub material: u64,
+    pub first: u32,
+    pub count: u32,
+}
+
+/// GPU state that belongs to one render target: the buffers this frame's
+/// glyphs and their presentation land in, and the projection they are placed
+/// against.
+pub(super) struct TextTargetGpu {
+    /// Storage, read through `indices`; its order is the arena's, not the
+    /// draw's.
+    instances: ManagedBuffer,
+    instance_capacity: usize,
+    /// The draw-order index table, bound as the per-instance vertex buffer.
+    indices: ManagedBuffer,
+    index_capacity: usize,
+    /// Where a frame's blocks and ranges wait to be copied into place: a ring,
+    /// so a target painted twice before one submit gives each paint its own
+    /// stretch of it. Only the glyphs: the run and presentation tables are
+    /// still written in place, so such a pair of paints shares the second
+    /// one's positions and colours.
+    staging: ManagedBuffer,
+    staging_capacity: u64,
+    staging_cursor: u64,
+    runs: ManagedBuffer,
+    run_capacity: usize,
+    /// One row per distinct run presentation. A frame's rows are rotated in,
+    /// see [`RotatedBuffer::rotate_frame`]; the three tables' shrink window
+    /// is `table_shrink`.
+    pub(super) presentations: RotatedBuffer<TextPresentationGpu>,
+    /// The per-glyph presentation table, in words, word 0 reserved so an
+    /// offset of zero means none.
+    /// Rotated like `presentations`.
+    pub(super) fx: RotatedBuffer<u32>,
+    motion_seen: Option<MotionClock>,
+    last_globals: Option<Globals>,
+    globals: ShadowUniform<{ std::mem::size_of::<Globals>() }>,
+    globals_bind_group: Option<wgpu::BindGroup>,
+    staging_shrink: IdleDecay,
+    table_shrink: IdleDecay,
+    /// GPU allocations this target could not avoid this frame.
+    allocations: usize,
+}
+
+pub(super) struct TextGpu {
+    materials: std::collections::HashMap<u64, std::sync::Weak<nana_ui_core::MaterialInstance>>,
+    material_bindings:
+        std::collections::HashMap<u64, std::sync::Arc<super::super::material::MaterialBinding>>,
+    material_pipelines: std::collections::HashMap<([u64; 3], bool), Option<wgpu::RenderPipeline>>,
+    combinations: std::collections::HashMap<u64, [u64; 3]>,
+    combination_programs: std::collections::HashMap<u64, [u64; 3]>,
+    bundles: std::collections::HashMap<u64, wgpu::BindGroup>,
+    identity: nana_ui_core::MaterialRef,
+    material_device: std::sync::Arc<super::super::material::MaterialDevice>,
+    /// See [`super::super::SceneWgpuPainter::set_material_waker`].
+    material_waker: Option<super::super::material::MaterialWaker>,
+    pipeline: wgpu::RenderPipeline,
+    /// The dual-source program, compiled on demand or via [`Self::try_prewarm_subpixel`].
+    dual_source: Option<wgpu::RenderPipeline>,
+    layout: wgpu::PipelineLayout,
+    format: wgpu::TextureFormat,
+    globals_layout: wgpu::BindGroupLayout,
+    #[cfg_attr(not(any(test, feature = "runtime-wgsl")), allow(dead_code))]
+    motion_layout: wgpu::BindGroupLayout,
+    /// The platform's text parameters, read once when the painter is made.
+    contrast: TextContrast,
+    policy: Option<nana_gpu::GpuDeviceState>,
+    /// The most glyph slots one target's instance buffer may hold on this
+    /// device. It is bound whole as a storage buffer, so the binding limit
+    /// applies as well as the buffer one — 128 MiB, about 5.6 million slots,
+    /// under WebGPU's defaults.
+    instance_slots: u32,
+    /// The device runs precompiled stages ([`super::super::precompiled`]).
+    precompiled: bool,
+}
+
+impl TextGpu {
+    /// The text program for targets of `format`, sampling atlas pages bound
+    /// through `atlas_layout`. The atlas itself is not part of it, so one
+    /// atlas serves every format.
+    pub(super) fn try_new_with_policy(
+        device: &wgpu::Device,
+        format: wgpu::TextureFormat,
+        atlas_layout: &wgpu::BindGroupLayout,
+        policy: Option<&nana_gpu::GpuDeviceState>,
+        precompiled: bool,
+    ) -> Result<Self, super::super::validate::ScenePaintError> {
+        Self::try_new_inner(device, format, atlas_layout, policy, precompiled)
+    }
+
+    fn try_new_inner(
+        device: &wgpu::Device,
+        format: wgpu::TextureFormat,
+        atlas_layout: &wgpu::BindGroupLayout,
+        policy: Option<&nana_gpu::GpuDeviceState>,
+        precompiled: bool,
+    ) -> Result<Self, super::super::validate::ScenePaintError> {
+        let globals_layout = if let Some(policy) = policy {
+            let vertex_fragment = &[
+                nana_gpu::ShaderStage::Vertex,
+                nana_gpu::ShaderStage::Fragment,
+            ];
+            let vertex = &[nana_gpu::ShaderStage::Vertex];
+            let table = nana_gpu::ResourceTable::new(vec![
+                nana_gpu::LogicalBinding::new(
+                    0,
+                    nana_gpu::LogicalBindingType::UniformBuffer,
+                    vertex_fragment,
+                )
+                .min_size(std::mem::size_of::<Globals>() as u64),
+                nana_gpu::LogicalBinding::new(
+                    1,
+                    nana_gpu::LogicalBindingType::StorageBuffer { read_only: true },
+                    vertex_fragment,
+                )
+                .min_size(std::mem::size_of::<TextRunGpu>() as u64),
+                nana_gpu::LogicalBinding::new(
+                    2,
+                    nana_gpu::LogicalBindingType::StorageBuffer { read_only: true },
+                    vertex_fragment,
+                )
+                .min_size(std::mem::size_of::<TextPresentationGpu>() as u64),
+                nana_gpu::LogicalBinding::new(
+                    3,
+                    nana_gpu::LogicalBindingType::StorageBuffer { read_only: true },
+                    vertex,
+                )
+                .min_size(INSTANCE_BYTES),
+                nana_gpu::LogicalBinding::new(
+                    4,
+                    nana_gpu::LogicalBindingType::StorageBuffer { read_only: true },
+                    vertex_fragment,
+                )
+                .min_size(FX_WORD_BYTES),
+            ])
+            .expect("text globals logical table is valid")
+            .for_generation(policy.generation());
+            let logical =
+                nana_gpu::__framework::logical_layout(device, policy.generation(), &table)
+                    .expect("text globals logical layout matches the device");
+            nana_gpu::__framework::resource_layout(&logical).clone()
+        } else {
+            device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("nana-ui.scene.text.globals"),
+                entries: &[
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 0,
+                        visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+                        ty: wgpu::BindingType::Buffer {
+                            ty: wgpu::BufferBindingType::Uniform,
+                            has_dynamic_offset: false,
+                            min_binding_size: wgpu::BufferSize::new(
+                                std::mem::size_of::<Globals>() as u64
+                            ),
+                        },
+                        count: None,
+                    },
+                    storage_entry(
+                        1,
+                        wgpu::ShaderStages::VERTEX_FRAGMENT,
+                        std::mem::size_of::<TextRunGpu>() as u64,
+                    ),
+                    storage_entry(
+                        2,
+                        wgpu::ShaderStages::VERTEX_FRAGMENT,
+                        std::mem::size_of::<TextPresentationGpu>() as u64,
+                    ),
+                    // Only the vertex stage reads a glyph: every fragment of it
+                    // gets what it needs through the varyings.
+                    storage_entry(3, wgpu::ShaderStages::VERTEX, INSTANCE_BYTES),
+                    storage_entry(4, wgpu::ShaderStages::VERTEX_FRAGMENT, FX_WORD_BYTES),
+                ],
+            })
+        };
+        let motion_layout = super::super::motion::motion_bind_layout_for_policy(device, policy);
+        let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("nana-ui.scene.text.pipeline"),
+            bind_group_layouts: &[
+                Some(&globals_layout),
+                Some(atlas_layout),
+                Some(&motion_layout),
+            ],
+            immediate_size: 0,
+        });
+        let pipeline = try_cached_text_pipeline(
+            policy,
+            device,
+            &layout,
+            format,
+            &text_program(false, precompiled),
+            0x7465_7874_6d61_696e,
+            0,
+            1,
+            wgpu::BlendState::ALPHA_BLENDING,
+        )?;
+        let limits = device.limits();
+        let instance_bytes = limits
+            .max_storage_buffer_binding_size
+            .min(limits.max_buffer_size);
+        Ok(Self {
+            materials: Default::default(),
+            material_bindings: Default::default(),
+            material_pipelines: Default::default(),
+            combinations: Default::default(),
+            combination_programs: Default::default(),
+            bundles: Default::default(),
+            identity: nana_ui_core::MaterialRef::new(nana_ui_core::MaterialProgram::new(
+                "fn material(i:MaterialInput)->vec4<f32>{return i.color;}",
+            )),
+            material_device: super::super::material::MaterialDevice::shared(device, policy),
+            material_waker: None,
+            pipeline,
+            dual_source: None,
+            layout,
+            format,
+            globals_layout,
+            motion_layout,
+            contrast: TextContrast::system(),
+            policy: policy.cloned(),
+            instance_slots: u32::try_from(instance_bytes / INSTANCE_BYTES).unwrap_or(u32::MAX),
+            precompiled,
+        })
+    }
+
+    pub(super) fn register_material(&mut self, material: &nana_ui_core::MaterialRef) {
+        self.materials.insert(material.key(), material.downgrade());
+    }
+    pub(super) fn combination(&mut self, keys: [u64; 3]) -> u64 {
+        if keys == [0; 3] {
+            return 0;
+        }
+        use std::hash::{Hash, Hasher};
+        let mut hash = std::collections::hash_map::DefaultHasher::new();
+        keys.hash(&mut hash);
+        let key = hash.finish();
+        self.combinations.insert(key, keys);
+        key
+    }
+    pub(super) fn has_materials(&self) -> bool {
+        !self.combinations.is_empty()
+    }
+
+    pub(super) fn has_admission_mismatch(&self) -> bool {
+        self.combinations.iter().any(|(key, keys)| {
+            let expected = keys.map(|k| {
+                let m = self
+                    .materials
+                    .get(&k)
+                    .and_then(nana_ui_core::MaterialRef::upgrade)
+                    .unwrap_or_else(|| self.identity.clone());
+                let program = m.program().key();
+                if self.material_device.admit(program) {
+                    program
+                } else {
+                    self.identity.program().key()
+                }
+            });
+            self.combination_programs.get(key) != Some(&expected)
+        })
+    }
+
+    pub(super) fn prepare_materials(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        #[cfg_attr(not(feature = "runtime-wgsl"), allow(unused_variables))]
+        atlas: &GlyphAtlasManager,
+        work: Option<&GpuWorkSink>,
+        dual: bool,
+    ) {
+        let before = self.materials.len();
+        self.materials.retain(|_, v| v.strong_count() > 0);
+        let pruned_materials = self.materials.len() < before;
+        self.combinations
+            .retain(|_, ks| ks.iter().all(|k| *k == 0 || self.materials.contains_key(k)));
+        self.bundles
+            .retain(|k, _| self.combinations.contains_key(k));
+        self.combination_programs
+            .retain(|k, _| self.combinations.contains_key(k));
+        self.materials
+            .insert(self.identity.key(), self.identity.downgrade());
+        let fallback = self
+            .material_bindings
+            .entry(self.identity.key())
+            .or_insert_with(|| {
+                self.material_device
+                    .prepare(device, queue, &self.identity, work)
+                    .expect("identity material")
+            })
+            .clone();
+        let mut active_programs = std::collections::HashSet::new();
+        for (key, keys) in &self.combinations {
+            let materials: [nana_ui_core::MaterialRef; 3] = std::array::from_fn(|i| {
+                self.materials
+                    .get(&keys[i])
+                    .and_then(nana_ui_core::MaterialRef::upgrade)
+                    .unwrap_or_else(|| self.identity.clone())
+            });
+
+            // A program the host refuses paints as the identity material.
+            let mut valid = materials
+                .each_ref()
+                .map(|m| self.material_device.admit(m.program().key()));
+            let bindings = std::array::from_fn(|i| {
+                let m = &materials[i];
+                if !valid[i] {
+                    return fallback.clone();
+                }
+                if let Some(binding) = self.material_bindings.get(&m.key()) {
+                    return binding.clone();
+                }
+                if let Some(binding) = self.material_device.prepare(device, queue, m, work) {
+                    self.material_bindings.insert(m.key(), binding.clone());
+                    binding
+                } else {
+                    valid[i] = false;
+                    fallback.clone()
+                }
+            });
+            let materials = std::array::from_fn::<_, 3, _>(|i| {
+                if valid[i] {
+                    materials[i].clone()
+                } else {
+                    self.identity.clone()
+                }
+            });
+            let programs = materials.each_ref().map(|m| m.program().key());
+            active_programs.insert(programs);
+            // A slot refused or admitted since: its bindings changed too.
+            if self.combination_programs.insert(*key, programs) != Some(programs) {
+                self.bundles.remove(key);
+            }
+            self.bundles
+                .entry(*key)
+                .or_insert_with(|| self.material_device.bundle(device, &bindings));
+            if self.material_pipelines.contains_key(&(programs, dual)) {
+                continue;
+            }
+            let sources = materials
+                .each_ref()
+                .map(|m| std::sync::Arc::clone(m.program()));
+            let key = {
+                use std::hash::{Hash, Hasher};
+                let mut hash = std::collections::hash_map::DefaultHasher::new();
+                programs.hash(&mut hash);
+                hash.finish()
+            };
+            #[cfg(feature = "runtime-wgsl")]
+            let built = {
+                let layouts = [
+                    self.globals_layout.clone(),
+                    atlas.layout().clone(),
+                    self.motion_layout.clone(),
+                    self.material_device.text_layout.clone(),
+                ];
+                let (worker, format, owned) = (device.clone(), self.format, sources.clone());
+                self.material_device.pipeline((if dual{13}else{12},format,1,key,0),&sources.iter().collect::<Vec<_>>(),device,self.material_waker.as_ref(),move || {
+                    let device = worker;
+                    let native=text_shader(dual);
+                    let mut source=native.replace("if duration > 0.0 {", "if duration > 0.0 && text_glyph_fx[fx+12u]==0u {");
+                    for (i,m) in owned.iter().enumerate() {
+                        source.push_str(&super::super::material::program_source_at(m, ["nm_text_","nm_enter_","nm_exit_"][i],3,i as u32*4)?);
+                    }
+                    source=source.replace("out.color = input.color.rgb;", "let nm = nm_text_material(nm_text_MaterialInput(input.material_position,input.glyph_uv,input.glyph_size,input.glyph_uv,vec4<f32>(input.color.rgb,1.),1.,input.text_position,vec2<f32>(1.))); out.color = nm.rgb;")
+                        .replace("input.color.a * corrected * clip_cover", "input.color.a * clamp(nm.a,0.,1.) * corrected * clip_cover")
+                        .replace("* (input.color.a * clip_cover)", "* (input.color.a * clamp(nm.a,0.,1.) * clip_cover)")
+                        .replace("fn shade(input: VsOut)", "fn native_shade(input: VsOut)");
+                    source.push_str(r#"
+fn shade(input:VsOut)->TextShade {
+    var result=native_shade(input);
+    let fx=input.transition.x;
+    if fx != 0u {
+        let progress=text_transition_progress(fx,input.transition.y);
+        let viewport=vec4<f32>(bitcast<f32>(text_glyph_fx[fx+23u]),bitcast<f32>(text_glyph_fx[fx+24u]),bitcast<f32>(text_glyph_fx[fx+25u]),bitcast<f32>(text_glyph_fx[fx+26u]));
+        let point=input.text_position-viewport.xy;
+        var mask=1.;
+        if text_glyph_fx[fx+12u]!=0u {
+            let whole=text_glyph_fx[fx+14u]!=0u;
+            mask*=clamp(nm_enter_material(nm_enter_MaterialInput(select(input.material_position,point,whole),select(input.glyph_uv,point/max(viewport.zw,vec2<f32>(1.)),whole),select(input.glyph_size,viewport.zw,whole),input.glyph_uv,vec4<f32>(input.color.rgb,1.),progress.x,point,viewport.zw)).a,0.,1.);
+        }
+        if text_glyph_fx[fx+13u]!=0u {
+            let whole=text_glyph_fx[fx+15u]!=0u;
+            mask*=clamp(nm_exit_material(nm_exit_MaterialInput(select(input.material_position,point,whole),select(input.glyph_uv,point/max(viewport.zw,vec2<f32>(1.)),whole),select(input.glyph_size,viewport.zw,whole),input.glyph_uv,vec4<f32>(input.color.rgb,1.),progress.y,point,viewport.zw)).a,0.,1.);
+        }
+        result.alpha*=mask;
+    }
+    return result;
+}
+"#);
+                    let [globals, atlas, motion, materials] = &layouts;
+                    let layout=device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {label:Some("text color and transition materials"),bind_group_layouts:&[Some(globals),Some(atlas),Some(motion),Some(materials)],immediate_size:0});
+                    let blend=if dual {let c=wgpu::BlendComponent{src_factor:wgpu::BlendFactor::Src1,dst_factor:wgpu::BlendFactor::OneMinusSrc1,operation:wgpu::BlendOperation::Add};wgpu::BlendState{color:c,alpha:c}}else{wgpu::BlendState::ALPHA_BLENDING};
+                    let program =
+                        super::super::wgsl::Program::material("nana-ui.scene.text.shader", source);
+                    try_build_pipeline(&device,&layout,format,&program,blend).ok()
+                })
+            };
+            #[cfg(not(feature = "runtime-wgsl"))]
+            let built = self.material_device.pipeline(
+                (if dual { 13 } else { 12 }, self.format, 1, key, 0),
+                &sources.iter().collect::<Vec<_>>(),
+                device,
+                self.material_waker.as_ref(),
+                || None,
+            );
+            // Still compiling: the glyphs draw natively until it is ready.
+            if let super::super::material::MaterialPipeline::Ready(pipeline) = built {
+                self.material_pipelines.insert((programs, dual), pipeline);
+            }
+        }
+        self.material_bindings
+            .retain(|k, _| self.materials.contains_key(k));
+        self.material_pipelines
+            .retain(|(programs, _), _| active_programs.contains(programs));
+        if pruned_materials {
+            self.material_device.trim();
+        }
+    }
+
+    pub(super) fn set_material_waker(&mut self, wake: super::super::material::MaterialWaker) {
+        self.material_waker = Some(wake);
+    }
+
+    pub(super) fn instance_slots(&self) -> u32 {
+        self.instance_slots
+    }
+
+    /// Stand in for a device with a smaller binding limit.
+    #[cfg(test)]
+    pub(super) fn set_instance_slots(&mut self, slots: u32) {
+        self.instance_slots = slots;
+    }
+
+    /// Whether subpixel glyphs can be drawn: the device blends two sources.
+    pub(super) fn supports_subpixel(device: &wgpu::Device) -> bool {
+        device
+            .features()
+            .contains(wgpu::Features::DUAL_SOURCE_BLENDING)
+    }
+
+    /// Ensure the dual-source pipeline is compiled if this device supports it.
+    pub(super) fn ensure_subpixel(&mut self, device: &wgpu::Device) {
+        if self.dual_source.is_none() && Self::supports_subpixel(device) {
+            self.dual_source = self.try_dual_source_pipeline(device).ok();
+        }
+    }
+
+    /// Compile the subpixel program before the frame that turns it on. It is
+    /// the text shader again, as slow to compile, and that frame, a window's
+    /// first, would wait for it.
+    pub(super) fn try_prewarm_subpixel(
+        &mut self,
+        device: &wgpu::Device,
+    ) -> Result<(), super::super::validate::ScenePaintError> {
+        if self.dual_source.is_none() && Self::supports_subpixel(device) {
+            self.dual_source = Some(self.try_dual_source_pipeline(device)?);
+        }
+        Ok(())
+    }
+
+    /// Whether the subpixel program was compiled ahead.
+    #[cfg(test)]
+    pub(super) fn subpixel_prewarmed(&self) -> bool {
+        self.dual_source.is_some()
+    }
+
+    fn try_dual_source_pipeline(
+        &self,
+        device: &wgpu::Device,
+    ) -> Result<wgpu::RenderPipeline, super::super::validate::ScenePaintError> {
+        // `src0 * src1 + dst * (1 - src1)`, channel by channel.
+        let per_channel = wgpu::BlendComponent {
+            src_factor: wgpu::BlendFactor::Src1,
+            dst_factor: wgpu::BlendFactor::OneMinusSrc1,
+            operation: wgpu::BlendOperation::Add,
+        };
+        try_cached_text_pipeline(
+            self.policy.as_ref(),
+            device,
+            &self.layout,
+            self.format,
+            &text_program(true, self.precompiled),
+            0x7465_7874_6475_616c,
+            1,
+            3,
+            wgpu::BlendState {
+                color: per_channel,
+                alpha: per_channel,
+            },
+        )
+    }
+
+    #[cfg(test)]
+    pub(super) fn motion_layout(&self) -> &wgpu::BindGroupLayout {
+        &self.motion_layout
+    }
+
+    pub(super) fn new_target(&self, device: &wgpu::Device) -> TextTargetGpu {
+        TextTargetGpu::new(device, &self.globals_layout)
+    }
+
+    /// Write this frame's projection, arena blocks, index ranges and
+    /// presentation tables.
+    ///
+    /// Only what changed: the arena and the index table are written through
+    /// the coalesced ranges [`super::TextPipeline::flush_runs`] staged, and the
+    /// two presentation tables through a block diff against what this target
+    /// already holds. A repaint of unchanged text costs no queue traffic at
+    /// all.
+    pub(super) fn upload(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
+        target: &mut TextTargetGpu,
+        frame: &FrameUpload<'_>,
+        work: Option<&crate::gpu_work::GpuWorkSink>,
+    ) -> TextUploadBytes {
+        let mut rebind = false;
+        let physical_size = frame.physical_size;
+        let globals = Globals {
+            transform: orthographic(physical_size[0], physical_size[1]),
+            contrast: self.contrast.to_gpu(),
+            motion: target.motion_seen.unwrap_or_default().words(),
+            corner: [frame.corner_exponent, 0.0, 0.0, 0.0],
+        };
+        target.last_globals = Some(globals);
+        let global_bytes: &[u8; std::mem::size_of::<Globals>()] = bytemuck::bytes_of(&globals)
+            .try_into()
+            .expect("Globals byte size");
+        target.globals.write_if_changed(queue, work, global_bytes);
+        let mut bytes = TextUploadBytes::default();
+        // Both ways: the arena and the order only change capacity inside a
+        // repack, which writes every block it places, so the replacement
+        // never has to carry bytes over from the buffer it replaces.
+        // Shrinking is what keeps a list that was once ten thousand rows long
+        // from holding that much GPU memory for the rest of the session.
+        //
+        // These two follow capacities the arena and the order chose; the
+        // target decides nothing but whether it already has them.
+        if frame.arena_capacity != 0 && frame.arena_capacity != target.instance_capacity as u32 {
+            target.instance_capacity = frame.arena_capacity as usize;
+            INSTANCES.replace(
+                device,
+                work,
+                &mut target.instances,
+                target.instance_capacity,
+                Realloc::Unrecorded,
+            );
+            target.allocations += 1;
+            rebind = true;
+        }
+        if frame.order_capacity != 0 && frame.order_capacity != target.index_capacity as u32 {
+            target.index_capacity = frame.order_capacity as usize;
+            INDICES.replace(
+                device,
+                work,
+                &mut target.indices,
+                target.index_capacity,
+                Realloc::Unrecorded,
+            );
+            target.allocations += 1;
+        }
+        // Every block and range this frame moved, in one write to a staging
+        // ring and one copy each. A `queue.write_buffer` per write costs a
+        // staging allocation of its own — about fifty thousand instructions on
+        // Metal, far more than the bytes — and a frame that rebuilds a hundred
+        // labels would make a hundred of them.
+        //
+        // Pending queue writes land at the next submit, ahead of its command
+        // buffers and after everything submitted before, so the copies of the
+        // last frame have read their part of the ring by the time this frame's
+        // bytes arrive. The copies are recorded in `encoder`, ahead of the
+        // passes that read the buffers.
+        let instance_bytes: &[u8] = bytemuck::cast_slice(frame.staging);
+        let index_bytes: &[u8] = bytemuck::cast_slice(frame.index_staging);
+        let staged = (instance_bytes.len() + index_bytes.len()) as u64;
+        if staged == 0 {
+            if target
+                .staging_shrink
+                .tick_while(STAGING_CAPACITY.above_floor(target.staging_capacity as usize))
+            {
+                target.replace_staging(device, MIN_STAGING, work);
+            }
+        } else {
+            let wanted = staged.saturating_mul(4);
+            // A frame the ring will not hold says nothing about its size.
+            if target.staging_shrink.tick_while(
+                wanted <= MAX_STAGING
+                    && STAGING_CAPACITY
+                        .oversized(target.staging_capacity as usize, wanted as usize),
+            ) {
+                let fit = STAGING_CAPACITY.fit(wanted as usize) as u64;
+                target.replace_staging(device, fit, work);
+            }
+            // `None` from wgpu is a staging allocation it could not make — a
+            // lost device, or out of memory — already reported through the
+            // device's error sink. The frame then tries buffers of its own.
+            let ring = target.stage(device, work, staged).and_then(|at| {
+                let view = queue.write_buffer_with(
+                    &target.staging,
+                    at,
+                    wgpu::BufferSize::new(staged).expect("nonzero"),
+                )?;
+                Some((at, view))
+            });
+            let [instances, indices] = match ring {
+                Some((at, mut view)) => {
+                    // One call: each has the fixed cost, however few bytes.
+                    view.slice(..instance_bytes.len())
+                        .copy_from_slice(instance_bytes);
+                    view.slice(instance_bytes.len()..)
+                        .copy_from_slice(index_bytes);
+                    [
+                        Some((target.staging.clone(), at)),
+                        Some((target.staging.clone(), at + instance_bytes.len() as u64)),
+                    ]
+                }
+                // A frame too large for the ring — the first one of a long
+                // list, an arena repack — gets buffers of its own, freed once
+                // their copies have run, so the ring never grows to hold it.
+                // One per destination: a frame writes each slot at most once,
+                // so neither is larger than the buffer it fills, which the
+                // device already allowed — the two together can be past
+                // `max_buffer_size`.
+                None => [instance_bytes, index_bytes].map(|part| {
+                    let source = one_off_staging(device, part, &mut bytes.lost)?;
+                    target.allocations += 1;
+                    Some((source, 0))
+                }),
+            };
+            if let Some((source, at)) = instances {
+                bytes.instances += copy_writes(
+                    encoder,
+                    &source,
+                    at,
+                    frame.writes,
+                    INSTANCE_BYTES,
+                    &target.instances,
+                );
+            }
+            if let Some((source, at)) = indices {
+                bytes.indices += copy_writes(
+                    encoder,
+                    &source,
+                    at,
+                    frame.index_writes,
+                    INDEX_BYTES,
+                    &target.indices,
+                );
+            }
+        }
+        // The three tables share one shrink window, counted while any is at
+        // least four times its fit; when it elapses only a table that is
+        // itself that large shrinks. A replaced table holds nothing, grown or
+        // shrunk, so every row of it is owed.
+        let shrink_tables = target.table_shrink.tick_while(
+            RUN_CAPACITY.oversized(target.run_capacity, frame.runs.len())
+                || target.presentations.oversized()
+                || target.fx.oversized(),
+        );
+        let resize = Resize::shrink_oversized_if(shrink_tables);
+        let mut runs_replaced = false;
+        if let Some(capacity) = RUN_CAPACITY.plan(target.run_capacity, frame.runs.len(), resize) {
+            target.replace_runs_buffer(device, capacity, work);
+            runs_replaced = true;
+            rebind = true;
+        }
+        if !frame.runs.is_empty() {
+            let dirty = if runs_replaced {
+                Some(0..frame.runs.len() as u32)
+            } else {
+                frame.run_dirty.clone()
+            };
+            if let Some(dirty) = dirty {
+                let end = (dirty.end as usize).min(frame.runs.len());
+                let start = (dirty.start as usize).min(end);
+                let data: &[u8] = bytemuck::cast_slice(&frame.runs[start..end]);
+                if !data.is_empty() {
+                    let offset = (start * std::mem::size_of::<TextRunGpu>()) as u64;
+                    if let Some(work) = work {
+                        work.write_buffer(queue, &target.runs, offset, data);
+                    } else {
+                        queue.write_buffer(&target.runs, offset, data);
+                    }
+                    bytes.presentation += data.len();
+                }
+            }
+        }
+        // Rows the frame before did not have, or had otherwise; with no row
+        // there is nothing to send.
+        let rows = target.presentations.len();
+        if target.presentations.resize(device, work, rows, resize) {
+            target.allocations += 1;
+            rebind = true;
+        }
+        bytes.presentation += target.presentations.send(queue, work);
+        let words = target.fx.len();
+        if target.fx.resize(device, work, words, resize) {
+            target.allocations += 1;
+            rebind = true;
+        }
+        // The leading zero alone is what a new buffer already holds.
+        if words > 1 {
+            bytes.presentation += target.fx.send(queue, work);
+        } else {
+            target.fx.assume_sent();
+        }
+        if rebind {
+            target.globals_bind_group = Some(target.bind(device, &self.globals_layout));
+        }
+        if let Some(work) = work {
+            // Runs and presentations went through the sink, which counted
+            // them; the ring's copies did not.
+            work.record_upload(bytes.instances + bytes.indices);
+        }
+        bytes
+    }
+
+    /// Write the motion clock the glyph presentation samples, when it moved.
+    pub(super) fn write_motion(
+        &self,
+        queue: &wgpu::Queue,
+        target: &mut TextTargetGpu,
+        clock: MotionClock,
+        work: Option<&crate::gpu_work::GpuWorkSink>,
+    ) {
+        if target.motion_seen == Some(clock) {
+            return;
+        }
+        target.motion_seen = Some(clock);
+        if let Some(mut globals) = target.last_globals {
+            globals.motion = clock.words();
+            target.last_globals = Some(globals);
+            let bytes: &[u8; std::mem::size_of::<Globals>()] = bytemuck::bytes_of(&globals)
+                .try_into()
+                .expect("Globals byte size");
+            target.globals.write_if_changed(queue, work, bytes);
+        }
+    }
+
+    /// Charge the host's material policy for the material programs `segments`
+    /// drew over `pixels` device pixels, each program once.
+    pub(super) fn charge_materials(&self, segments: &[DrawSegment], pixels: u64) {
+        let identity = self.identity.program().key();
+        let mut charged = Vec::new();
+        for segment in segments {
+            let Some(programs) = self.combination_programs.get(&segment.material) else {
+                continue;
+            };
+            for program in programs {
+                if *program != identity && !charged.contains(program) {
+                    charged.push(*program);
+                    self.material_device.charge(*program, pixels);
+                }
+            }
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn draw_segment(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        target: &TextTargetGpu,
+        segment: &DrawSegment,
+        bind_group: &wgpu::BindGroup,
+        motion: &wgpu::BindGroup,
+        dual_source: bool,
+    ) {
+        if segment.count == 0 {
+            return;
+        }
+        let custom = self.combinations.get(&segment.material).and_then(|_keys| {
+            let programs = *self.combination_programs.get(&segment.material)?;
+            Some((
+                self.material_pipelines
+                    .get(&(programs, dual_source))?
+                    .as_ref()?,
+                self.bundles.get(&segment.material)?,
+            ))
+        });
+        if let Some((pipeline, binding)) = custom {
+            pass.set_pipeline(pipeline);
+            pass.set_bind_group(3, binding, &[]);
+        } else {
+            let pipeline = if dual_source {
+                self.dual_source.as_ref().unwrap_or(&self.pipeline)
+            } else {
+                &self.pipeline
+            };
+            pass.set_pipeline(pipeline);
+        }
+        let Some(globals) = target.globals_bind_group.as_ref() else {
+            return;
+        };
+        pass.set_bind_group(0, globals, &[]);
+        pass.set_bind_group(1, bind_group, &[]);
+        pass.set_bind_group(2, motion, &[]);
+        pass.set_vertex_buffer(0, target.indices.slice(..));
+        pass.draw(0..4, segment.first..segment.first + segment.count);
+    }
+}
+
+/// What one frame hands the GPU. Grouped because the arrays travel together
+/// and their previous contents are the only thing that decides whether a byte
+/// moves at all.
+pub(super) struct FrameUpload<'a> {
+    /// The target's size in physical pixels, which the projection is built for.
+    pub physical_size: [u32; 2],
+    /// Instance slots the arena must hold; a different count replaces the
+    /// buffer.
+    pub arena_capacity: u32,
+    pub writes: &'a [ArenaWrite],
+    pub staging: &'a [GlyphInstance],
+    /// Index slots the draw order must hold, likewise.
+    pub order_capacity: u32,
+    pub index_writes: &'a [ArenaWrite],
+    pub index_staging: &'a [u32],
+    pub runs: &'a [TextRunGpu],
+    /// Rows that changed, as one span.
+    pub run_dirty: Option<Range<u32>>,
+    /// The per-glyph presentation table this frame, word 0 reserved.
+    /// The scene's corner curve exponent, for rounded clips.
+    pub corner_exponent: f32,
+}
+
+/// One coalesced run of arena or index slots to write, staged contiguously.
+#[derive(Clone, Debug)]
+pub(super) struct ArenaWrite {
+    pub offset: u32,
+    pub staged: Range<u32>,
+}
+
+/// Bytes written, split the way [`super::TextGlyphCounters`] reports them:
+/// glyph geometry, the draw order over it, and the presentation tables that
+/// only say where it goes.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct TextUploadBytes {
+    pub instances: usize,
+    pub indices: usize,
+    pub presentation: usize,
+    /// The frame's blocks and ranges could not be staged, so the instance and
+    /// index buffers do not hold what the arena and the order say they do.
+    pub lost: bool,
+}
+
+#[allow(clippy::too_many_arguments)]
+fn try_cached_text_pipeline(
+    policy: Option<&nana_gpu::GpuDeviceState>,
+    device: &wgpu::Device,
+    layout: &wgpu::PipelineLayout,
+    format: wgpu::TextureFormat,
+    program: &super::super::wgsl::Program,
+    shader_key: u64,
+    material: u64,
+    blend_key: u64,
+    blend: wgpu::BlendState,
+) -> Result<wgpu::RenderPipeline, super::super::validate::ScenePaintError> {
+    program.try_cached_pipeline(
+        policy,
+        |policy| nana_gpu::PipelineKey {
+            generation: policy.generation(),
+            target_format: nana_gpu::__framework::format_from_wgpu(format),
+            sample_count: 1,
+            shader: shader_key,
+            layout: text_layout_key(),
+            material,
+            primitive: 1,
+            blend: blend_key,
+            depth: 0,
+            vertex_layout: INDEX_BYTES,
+        },
+        device,
+        "vs_main",
+        "fs_main",
+        &[],
+        |vertex, vs_ep, fragment, fs_ep, _| {
+            build_text_pipeline_desc(
+                device, layout, format, blend, vertex, vs_ep, fragment, fs_ep,
+            )
+        },
+    )
+}
+
+#[cfg(feature = "runtime-wgsl")]
+fn try_build_pipeline(
+    device: &wgpu::Device,
+    layout: &wgpu::PipelineLayout,
+    format: wgpu::TextureFormat,
+    program: &super::super::wgsl::Program,
+    blend: wgpu::BlendState,
+) -> Result<wgpu::RenderPipeline, super::super::validate::ScenePaintError> {
+    program.try_pipeline(
+        device,
+        "vs_main",
+        "fs_main",
+        &[],
+        |vertex, vs_ep, fragment, fs_ep, _| {
+            build_text_pipeline_desc(
+                device, layout, format, blend, vertex, vs_ep, fragment, fs_ep,
+            )
+        },
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_text_pipeline_desc(
+    device: &wgpu::Device,
+    layout: &wgpu::PipelineLayout,
+    format: wgpu::TextureFormat,
+    blend: wgpu::BlendState,
+    vertex: &wgpu::ShaderModule,
+    vs_ep: &str,
+    fragment: &wgpu::ShaderModule,
+    fs_ep: &str,
+) -> wgpu::RenderPipeline {
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some("nana-ui.scene.text.pipeline"),
+        layout: Some(layout),
+        vertex: wgpu::VertexState {
+            module: vertex,
+            entry_point: Some(vs_ep),
+            buffers: &[Some(wgpu::VertexBufferLayout {
+                array_stride: INDEX_BYTES,
+                step_mode: wgpu::VertexStepMode::Instance,
+                attributes: &wgpu::vertex_attr_array!(0 => Uint32),
+            })],
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+        },
+        fragment: Some(wgpu::FragmentState {
+            module: fragment,
+            entry_point: Some(fs_ep),
+            targets: &[Some(wgpu::ColorTargetState {
+                format,
+                blend: Some(blend),
+                write_mask: wgpu::ColorWrites::ALL,
+            })],
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+        }),
+        primitive: wgpu::PrimitiveState {
+            topology: wgpu::PrimitiveTopology::TriangleStrip,
+            ..Default::default()
+        },
+        depth_stencil: None,
+        multisample: wgpu::MultisampleState::default(),
+        multiview_mask: None,
+        cache: None,
+    })
+}
+
+const INSTANCE_BYTES: u64 = std::mem::size_of::<GlyphInstance>() as u64;
+const FX_WORD_BYTES: u64 = 4;
+const INITIAL_FX_WORDS: usize = 64;
+const INDEX_BYTES: u64 = std::mem::size_of::<u32>() as u64;
+
+const INSTANCES: BufferKind =
+    BufferKind::storage("nana-ui.scene.text.instances", INSTANCE_BYTES).with_usage(READ_BACK);
+const INDICES: BufferKind =
+    BufferKind::vertex("nana-ui.scene.text.indices", INDEX_BYTES).with_usage(READ_BACK);
+/// The ring is sized in bytes.
+const STAGING: BufferKind = BufferKind::new(
+    "nana-ui.scene.text.staging",
+    wgpu::BufferUsages::COPY_SRC,
+    1,
+)
+.with_usage(wgpu::BufferUsages::COPY_DST);
+const RUNS: BufferKind = BufferKind::storage(
+    "nana-ui.scene.text.runs",
+    std::mem::size_of::<TextRunGpu>() as u64,
+);
+const PRESENTATIONS: BufferKind = BufferKind::storage(
+    "nana-ui.scene.text.presentations",
+    std::mem::size_of::<TextPresentationGpu>() as u64,
+);
+const FX: BufferKind = BufferKind::storage("nana-ui.scene.text.glyph-fx", FX_WORD_BYTES);
+
+const RUN_CAPACITY: CapacityPolicy = CapacityPolicy {
+    floor: INITIAL_RUNS,
+    slack: Slack::AtLeast(4),
+};
+const PRESENTATION_CAPACITY: CapacityPolicy = CapacityPolicy {
+    floor: INITIAL_PRESENTATIONS,
+    slack: Slack::AtLeast(4),
+};
+const FX_CAPACITY: CapacityPolicy = CapacityPolicy {
+    floor: INITIAL_FX_WORDS,
+    slack: Slack::AtLeast(4),
+};
+
+/// Tests read the instance and index buffers back to check the copies that
+/// fill them; nothing else ever reads them on the CPU.
+const READ_BACK: wgpu::BufferUsages = if cfg!(test) {
+    wgpu::BufferUsages::COPY_SRC
+} else {
+    wgpu::BufferUsages::empty()
+};
+
+/// A buffer holding `bytes` to copy from; `None` when there are none, or
+/// when the device would not map one (lost, or out of memory), which also
+/// sets `lost`.
+fn one_off_staging(device: &wgpu::Device, bytes: &[u8], lost: &mut bool) -> Option<wgpu::Buffer> {
+    if bytes.is_empty() {
+        return None;
+    }
+    let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("nana-ui.scene.text.staging.frame"),
+        size: bytes.len() as u64,
+        usage: wgpu::BufferUsages::COPY_SRC,
+        mapped_at_creation: true,
+    });
+    let Ok(mut view) = buffer.slice(..).get_mapped_range_mut() else {
+        *lost = true;
+        return None;
+    };
+    view.copy_from_slice(bytes);
+    drop(view);
+    buffer.unmap();
+    Some(buffer)
+}
+
+/// Copy each staged run from `source`, whose staging starts at `base`, to its
+/// place in `destination`, `stride` bytes a slot. Returns the bytes copied.
+fn copy_writes(
+    encoder: &mut wgpu::CommandEncoder,
+    source: &wgpu::Buffer,
+    base: u64,
+    writes: &[ArenaWrite],
+    stride: u64,
+    destination: &wgpu::Buffer,
+) -> usize {
+    let mut copied = 0;
+    for write in writes {
+        let len = u64::from(write.staged.end - write.staged.start) * stride;
+        encoder.copy_buffer_to_buffer(
+            source,
+            base + u64::from(write.staged.start) * stride,
+            destination,
+            u64::from(write.offset) * stride,
+            len,
+        );
+        copied += len as usize;
+    }
+    copied
+}
+
+/// Bytes a target's staging ring starts at, and the most it grows to.
+const MIN_STAGING: u64 = 64 * 1024;
+const MAX_STAGING: u64 = 1024 * 1024;
+/// Fitted to four frames of staged bytes (see [`TextTargetGpu::stage`]),
+/// never to more than [`MAX_STAGING`]: callers keep larger frames out.
+const STAGING_CAPACITY: CapacityPolicy = CapacityPolicy {
+    floor: MIN_STAGING as usize,
+    slack: Slack::AtLeast(4),
+};
+
+fn storage_entry(
+    binding: u32,
+    visibility: wgpu::ShaderStages,
+    min: u64,
+) -> wgpu::BindGroupLayoutEntry {
+    wgpu::BindGroupLayoutEntry {
+        binding,
+        visibility,
+        ty: wgpu::BindingType::Buffer {
+            ty: wgpu::BufferBindingType::Storage { read_only: true },
+            has_dynamic_offset: false,
+            min_binding_size: wgpu::BufferSize::new(min),
+        },
+        count: None,
+    }
+}
+
+impl TextTargetGpu {
+    /// Room for `len` bytes in the staging ring, and where it starts. The
+    /// ring is kept at least four frames of this size, so the stretch a
+    /// second paint before the same submit takes does not wrap onto the
+    /// first one's. `None` when that would take more than [`MAX_STAGING`]:
+    /// the ring stays sized for the frames a steady shell makes.
+    fn stage(
+        &mut self,
+        device: &wgpu::Device,
+        work: Option<&GpuWorkSink>,
+        len: u64,
+    ) -> Option<u64> {
+        let wanted = len.saturating_mul(4);
+        if wanted > MAX_STAGING {
+            return None;
+        }
+        if let Some(capacity) = STAGING_CAPACITY.plan(
+            self.staging_capacity as usize,
+            wanted as usize,
+            Resize::GrowOnly,
+        ) {
+            self.replace_staging(device, capacity as u64, work);
+        }
+        if self.staging_cursor + len > self.staging_capacity {
+            self.staging_cursor = 0;
+        }
+        let at = self.staging_cursor;
+        self.staging_cursor = at + len;
+        Some(at)
+    }
+
+    /// What the instance and index buffers hold, once the queue is idle.
+    #[cfg(test)]
+    pub(super) fn read_back(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+    ) -> (Vec<GlyphInstance>, Vec<u32>) {
+        let read = |source: &wgpu::Buffer| {
+            let size = source.size();
+            let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("nana-ui.scene.text.read_back"),
+                size,
+                usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("nana-ui.scene.text.read_back"),
+            });
+            encoder.copy_buffer_to_buffer(source, 0, &buffer, 0, size);
+            queue.submit([encoder.finish()]);
+            buffer.slice(..).map_async(wgpu::MapMode::Read, |result| {
+                result.expect("read back");
+            });
+            device
+                .poll(wgpu::PollType::Wait {
+                    submission_index: None,
+                    timeout: Some(std::time::Duration::from_secs(15)),
+                })
+                .expect("the copy completes");
+            buffer
+                .slice(..)
+                .get_mapped_range()
+                .expect("mapped for reading")
+                .to_vec()
+        };
+        (
+            bytemuck::pod_collect_to_vec(&read(&self.instances)),
+            bytemuck::pod_collect_to_vec(&read(&self.indices)),
+        )
+    }
+
+    pub(super) fn take_allocations(&mut self) -> usize {
+        std::mem::take(&mut self.allocations)
+    }
+
+    // None of this target's replacements is recorded on the sink where it
+    // happens: each is one of `allocations`, like the allocations that
+    // replace nothing, and the painter records those once the frame is built.
+    fn replace_staging(
+        &mut self,
+        device: &wgpu::Device,
+        capacity: u64,
+        work: Option<&GpuWorkSink>,
+    ) {
+        self.staging_capacity = capacity;
+        STAGING.replace(
+            device,
+            work,
+            &mut self.staging,
+            capacity as usize,
+            Realloc::Unrecorded,
+        );
+        self.staging_cursor = 0;
+        self.allocations += 1;
+    }
+
+    fn replace_runs_buffer(
+        &mut self,
+        device: &wgpu::Device,
+        capacity: usize,
+        work: Option<&GpuWorkSink>,
+    ) {
+        self.run_capacity = capacity;
+        RUNS.replace(device, work, &mut self.runs, capacity, Realloc::Unrecorded);
+        self.allocations += 1;
+    }
+
+    fn new(device: &wgpu::Device, globals_layout: &wgpu::BindGroupLayout) -> Self {
+        let mut fx = RotatedBuffer::new(device, FX, FX_CAPACITY, Realloc::Unrecorded);
+        fx.push(0);
+        let globals = ShadowUniform::new(device, "nana-ui.scene.text.globals");
+        let mut target = Self {
+            instances: INSTANCES.create(device, INITIAL_INSTANCES),
+            instance_capacity: INITIAL_INSTANCES,
+            indices: INDICES.create(device, INITIAL_INSTANCES),
+            index_capacity: INITIAL_INSTANCES,
+            staging: STAGING.create(device, MIN_STAGING as usize),
+            staging_capacity: MIN_STAGING,
+            staging_cursor: 0,
+            runs: RUNS.create(device, INITIAL_RUNS),
+            run_capacity: INITIAL_RUNS,
+            presentations: RotatedBuffer::new(
+                device,
+                PRESENTATIONS,
+                PRESENTATION_CAPACITY,
+                Realloc::Unrecorded,
+            ),
+            fx,
+            motion_seen: None,
+            last_globals: None,
+            // Replaced below, once the buffers the real layout needs exist.
+            globals_bind_group: None,
+            globals,
+            staging_shrink: IdleDecay::default(),
+            table_shrink: IdleDecay::default(),
+            allocations: 0,
+        };
+        target.globals_bind_group = Some(target.bind(device, globals_layout));
+        target
+    }
+
+    fn bind(
+        &self,
+        device: &wgpu::Device,
+        globals_layout: &wgpu::BindGroupLayout,
+    ) -> wgpu::BindGroup {
+        device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("nana-ui.scene.text.globals.bind"),
+            layout: globals_layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: self.globals.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: self.runs.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: self.presentations.buffer().as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: self.instances.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: self.fx.buffer().as_entire_binding(),
+                },
+            ],
+        })
+    }
+
+    #[cfg(test)]
+    pub(super) fn run_capacity(&self) -> usize {
+        self.run_capacity
+    }
+
+    /// The bind group naming the three tables, as the last upload left it.
+    #[cfg(test)]
+    pub(super) fn globals_bind_group(&self) -> Option<&wgpu::BindGroup> {
+        self.globals_bind_group.as_ref()
+    }
+
+    #[cfg(test)]
+    pub(super) fn table_shrink_elapsed(&self) -> u32 {
+        self.table_shrink.elapsed()
+    }
+
+    #[cfg(test)]
+    pub(super) fn staging_shrink_elapsed(&self) -> u32 {
+        self.staging_shrink.elapsed()
+    }
+}
+
+impl GlyphInstance {
+    pub(super) fn new(
+        origin: [i32; 2],
+        size: [u32; 2],
+        texel: [u32; 2],
+        color: u32,
+        control: u32,
+        linear_color: [f32; 4],
+    ) -> Self {
+        Self {
+            origin,
+            dim: (size[0] & 0xffff) | ((size[1] & 0xffff) << 16),
+            uv: (texel[0] & 0xffff) | ((texel[1] & 0xffff) << 16),
+            color,
+            control,
+            pad: [0; 2],
+            linear_color,
+        }
+    }
+
+    /// Rebind this glyph to `run` without touching the geometry it resolved
+    /// to. What a retained entry does when it is drawn a second time under a
+    /// different presentation.
+    pub(super) fn with_run(self, run: u32) -> Self {
+        Self {
+            control: (self.control & ((1 << INSTANCE_RUN_SHIFT) - 1)) | (run << INSTANCE_RUN_SHIFT),
+            ..self
+        }
+    }
+
+    /// Tag this instance with its [`ROLE_FILL`]..[`ROLE_SOLID`] role.
+    pub(super) fn with_role(self, role: u32) -> Self {
+        Self {
+            pad: [self.pad[0], (self.pad[1] & !ROLE_MASK) | (role & ROLE_MASK)],
+            ..self
+        }
+    }
+
+    /// Name the grapheme this instance draws, for its per-glyph presentation.
+    pub(super) fn with_ordinal(self, ordinal: u32) -> Self {
+        Self {
+            pad: [
+                self.pad[0],
+                (self.pad[1] & ROLE_MASK) | (ordinal.saturating_add(1).min(u32::MAX >> 2) << 2),
+            ],
+            ..self
+        }
+    }
+
+    /// A solid quad — an underline, a strikeout — samples no atlas, so it
+    /// keeps its rectangle when the atlas moves.
+    pub(super) fn is_solid(&self) -> bool {
+        self.pad[1] & ROLE_MASK == ROLE_SOLID && self.dim != 0
+    }
+
+    #[cfg(test)]
+    pub(super) fn role(&self) -> u32 {
+        self.pad[1] & ROLE_MASK
+    }
+
+    /// Re-point this glyph at the rectangle its atlas handle now names.
+    pub(super) fn with_placement(self, origin: [u32; 2], size: [u32; 2]) -> Self {
+        Self {
+            dim: (size[0] & 0xffff) | ((size[1] & 0xffff) << 16),
+            uv: (origin[0] & 0xffff) | ((origin[1] & 0xffff) << 16),
+            ..self
+        }
+    }
+
+    /// Where the instance's quad sits, in the entry's raster px.
+    #[cfg(test)]
+    pub(super) fn screen_origin(&self) -> [i32; 2] {
+        self.origin
+    }
+
+    /// The atlas rectangle this glyph samples, or `None` for a glyph that
+    /// covers nothing.
+    #[cfg(test)]
+    pub(super) fn placement(&self) -> Option<([u32; 2], [u32; 2])> {
+        (self.dim != 0).then_some((
+            [self.uv & 0xffff, self.uv >> 16],
+            [self.dim & 0xffff, self.dim >> 16],
+        ))
+    }
+
+    /// Keep the slot but cover nothing: the placement this glyph named is gone
+    /// and sampling whatever now owns it would draw a different letter.
+    pub(super) fn vacated(self) -> Self {
+        Self { dim: 0, ..self }
+    }
+
+    /// A glyph that covers nothing. Fills the slack a size class leaves after
+    /// an entry's glyphs, which the entry's index range still names, so
+    /// neighbouring entries batch into one draw across it.
+    pub(super) const VACANT: Self = Self {
+        origin: [0, 0],
+        dim: 0,
+        uv: 0,
+        color: 0,
+        control: 0,
+        pad: [0; 2],
+        linear_color: [0.0; 4],
+    };
+}
+
+impl TextRunGpu {
+    /// A row nothing names: a slot whose entry has retired, or one the table
+    /// grew past. Fully transparent, so a stray instance could only draw
+    /// nothing.
+    pub(super) const VACANT: Self = Self {
+        origin: [0.0; 2],
+        presentation: 0,
+        flags: 0,
+        color: [0.0; 4],
+        opacity: 0.0,
+        raster: 1.0,
+        fx: 0,
+        motion_opacity_id: 0,
+    };
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn new(
+        origin: [f32; 2],
+        presentation: u32,
+        flags: u32,
+        color: [f32; 4],
+        opacity: f32,
+        raster: f32,
+        fx: u32,
+        motion_opacity_id: u32,
+    ) -> Self {
+        Self {
+            origin,
+            presentation,
+            flags,
+            color,
+            opacity,
+            raster,
+            fx,
+            motion_opacity_id,
+        }
+    }
+}
+
+impl TextPresentationGpu {
+    pub(super) fn new(
+        affine: [f32; 6],
+        persp: [f32; 2],
+        clip: &clip::FragmentClip,
+        scale: f32,
+        motion_transform_id: u32,
+        motion_origin: [f32; 2],
+    ) -> Self {
+        let polygon = clip::pack_polygon(&clip.polygon, clip.polygon_count);
+        Self {
+            affine: [affine[0], affine[1], affine[2], affine[3]],
+            project: [affine[4], affine[5], persp[0], persp[1]],
+            clip_rect: clip.rect,
+            clip_inv_abcd: clip.inv_abcd,
+            clip_inv_ef: [clip.inv_ef[0], clip.inv_ef[1], clip.corner_radius, scale],
+            polygon,
+            polygon_count: u32::from(clip.polygon_count),
+            motion_transform_id,
+            translate: whole_translation(affine, scale),
+            motion_origin,
+            clip_motion_id: clip.motion_id,
+            _pad_motion: 0,
+        }
+    }
+
+    /// Bit pattern, so two runs that present identically share one row.
+    pub(super) fn to_bits(self) -> [u32; 44] {
+        let mut bits = [0u32; 44];
+        let floats: [f32; 36] = bytemuck::cast([
+            self.affine,
+            self.project,
+            self.clip_rect,
+            self.clip_inv_abcd,
+            self.clip_inv_ef,
+            self.polygon[0],
+            self.polygon[1],
+            self.polygon[2],
+            self.polygon[3],
+        ]);
+        for (slot, value) in bits.iter_mut().zip(floats.iter()) {
+            *slot = value.to_bits();
+        }
+        bits[36] = self.polygon_count;
+        bits[37] = self.motion_transform_id;
+        bits[38] = self.translate[0].to_bits();
+        bits[39] = self.translate[1].to_bits();
+        bits[40] = self.motion_origin[0].to_bits();
+        bits[41] = self.motion_origin[1].to_bits();
+        bits[42] = self.clip_motion_id;
+        bits[43] = self._pad_motion;
+        bits
+    }
+}
+
+/// The whole physical pixels of `affine`'s translation at `scale`.
+///
+/// What a translated run's origin is relative to: the CPU subtracts it when it
+/// writes the run row, the vertex stage adds it back from the presentation
+/// row, and both read this one value, so the two cannot round it apart.
+///
+/// Nearest, not `floor`: the painter snaps a translation to whole device
+/// pixels in logical px, and at 110%, 120%, 175% and other scales
+/// `k / scale * scale` comes back as `k - ulp` for some `k`. Floored, the
+/// whole part would flip between `k - 1` and `k` and a label's phase between
+/// 0.9999999 and 0 — a re-resolve on every frame the float happened to land
+/// low.
+pub(super) fn whole_translation(affine: [f32; 6], scale: f32) -> [f32; 2] {
+    [(affine[4] * scale).round(), (affine[5] * scale).round()]
+}
+
+/// sRGB `a<<24 | r<<16 | g<<8 | b`, the form the instance and the retained
+/// placement both carry.
+pub(super) fn pack_srgb(color: [f32; 4]) -> u32 {
+    let [r, g, b, a] = crate::scene_paint::color::to_rgba8(color);
+    (u32::from(a) << 24) | (u32::from(r) << 16) | (u32::from(g) << 8) | u32::from(b)
+}

@@ -2209,10 +2209,11 @@ dependencies = [
  "log",
  "nana-mobile-host",
  "nana-mobile-probe",
- "nana-ui",
  "nana-ui-accesskit",
  "nana-ui-core",
  "nana-ui-platform",
+ "nana-ui-renderer",
+ "nana-ui-runtime",
  "nana-wgpu",
  "pollster",
  "raw-window-handle",
@@ -2279,9 +2280,10 @@ name = "nana-ios-host"
 version = "0.1.0"
 dependencies = [
  "nana-mobile-host",
- "nana-ui",
  "nana-ui-core",
  "nana-ui-platform",
+ "nana-ui-renderer",
+ "nana-ui-runtime",
  "nana-wgpu",
 ]
 
@@ -2300,9 +2302,12 @@ name = "nana-mobile-host"
 version = "0.1.0"
 dependencies = [
  "base64 0.23.1",
- "nana-ui",
+ "nana-gpu",
  "nana-ui-core",
+ "nana-ui-headless",
  "nana-ui-platform",
+ "nana-ui-renderer",
+ "nana-ui-runtime",
  "nana-wgpu",
  "pollster",
 ]
@@ -2311,10 +2316,13 @@ dependencies = [
 name = "nana-mobile-probe"
 version = "0.1.0"
 dependencies = [
+ "nana-gpu",
  "nana-mobile-host",
- "nana-ui",
  "nana-ui-core",
  "nana-ui-platform",
+ "nana-ui-renderer",
+ "nana-ui-runtime",
+ "nana-ui-widgets",
  "nana-wgpu",
  "pollster",
 ]
@@ -2425,31 +2433,25 @@ name = "nana-ui"
 version = "0.1.0-alpha.1"
 dependencies = [
  "accesskit",
- "accesskit_macos",
- "accesskit_unix",
  "base64 0.23.1",
  "bytemuck",
- "etagere",
- "flate2",
  "image",
  "log",
- "nana-accesskit-windows",
- "nana-app-icon",
  "nana-diagnostics",
  "nana-frame-exchange",
  "nana-gpu",
  "nana-icons-tabler",
- "nana-naga",
  "nana-package",
- "nana-svg-raster",
  "nana-text",
  "nana-ui-accesskit",
  "nana-ui-charts",
  "nana-ui-code-editor",
  "nana-ui-core",
  "nana-ui-headless",
+ "nana-ui-host-desktop",
  "nana-ui-input",
  "nana-ui-platform",
+ "nana-ui-renderer",
  "nana-ui-runtime",
  "nana-ui-scene",
  "nana-ui-scene-ir",
@@ -2457,12 +2459,10 @@ dependencies = [
  "nana-ui-widgets",
  "nana-wgpu",
  "nana-window",
- "png",
  "pollster",
  "raw-window-handle",
  "serde",
  "serde_json",
- "unicode-segmentation",
  "windows",
  "winit",
 ]
@@ -2540,11 +2540,17 @@ version = "0.1.0-alpha.1"
 dependencies = [
  "image",
  "nana-gpu",
- "nana-ui",
+ "nana-text",
+ "nana-ui-accesskit",
  "nana-ui-core",
  "nana-ui-headless",
  "nana-ui-platform",
+ "nana-ui-renderer",
+ "nana-ui-runtime",
  "nana-ui-scene",
+ "nana-ui-scene-ir",
+ "nana-ui-shell",
+ "nana-ui-widgets",
  "nana-wgpu",
  "png",
  "pollster",
@@ -2577,6 +2583,40 @@ dependencies = [
 ]
 
 [[package]]
+name = "nana-ui-host-desktop"
+version = "0.1.0-alpha.1"
+dependencies = [
+ "accesskit",
+ "accesskit_macos",
+ "accesskit_unix",
+ "nana-accesskit-windows",
+ "nana-app-icon",
+ "nana-diagnostics",
+ "nana-frame-exchange",
+ "nana-gpu",
+ "nana-text",
+ "nana-ui-accesskit",
+ "nana-ui-core",
+ "nana-ui-headless",
+ "nana-ui-input",
+ "nana-ui-platform",
+ "nana-ui-renderer",
+ "nana-ui-runtime",
+ "nana-ui-scene",
+ "nana-ui-scene-ir",
+ "nana-ui-shell",
+ "nana-wgpu",
+ "nana-window",
+ "png",
+ "pollster",
+ "raw-window-handle",
+ "serde",
+ "serde_json",
+ "unicode-segmentation",
+ "winit",
+]
+
+[[package]]
 name = "nana-ui-input"
 version = "0.1.0-alpha.1"
 dependencies = [
@@ -2599,6 +2639,43 @@ dependencies = [
  "sys-locale",
  "ureq",
  "url",
+]
+
+[[package]]
+name = "nana-ui-renderer"
+version = "0.1.0-alpha.1"
+dependencies = [
+ "base64 0.23.1",
+ "bytemuck",
+ "etagere",
+ "flate2",
+ "image",
+ "log",
+ "nana-diagnostics",
+ "nana-frame-exchange",
+ "nana-gpu",
+ "nana-naga",
+ "nana-package",
+ "nana-svg-raster",
+ "nana-text",
+ "nana-ui-charts",
+ "nana-ui-code-editor",
+ "nana-ui-core",
+ "nana-ui-headless",
+ "nana-ui-input",
+ "nana-ui-platform",
+ "nana-ui-runtime",
+ "nana-ui-scene",
+ "nana-ui-scene-ir",
+ "nana-ui-shell",
+ "nana-ui-widgets",
+ "nana-wgpu",
+ "png",
+ "pollster",
+ "serde",
+ "serde_json",
+ "unicode-segmentation",
+ "windows",
 ]
 
 [[package]]
@@ -2719,8 +2796,12 @@ dependencies = [
  "gltf",
  "image",
  "nana-gpu",
- "nana-ui",
+ "nana-ui-core",
+ "nana-ui-headless",
+ "nana-ui-host-desktop",
  "nana-ui-platform",
+ "nana-ui-renderer",
+ "nana-ui-runtime",
  "nana-wgpu",
  "pollster",
 ]

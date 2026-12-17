@@ -7,6 +7,8 @@ members = [
     "crates/nana-ui-code-editor",
     "crates/nana-ui-widgets",
     "crates/nana-ui-shell",
+    "crates/nana-ui-renderer",
+    "crates/nana-ui-host-desktop",
     "crates/nana-ui-view-schema",
     "crates/nana-ui-view-codegen",
     "crates/nana-ui-css",
@@ -73,6 +75,8 @@ nana-ui-headless = { version = "0.1.0-alpha.1", path = "crates/nana-ui-headless"
 nana-ui-code-editor = { version = "0.1.0-alpha.1", path = "crates/nana-ui-code-editor", default-features = false }
 nana-ui-widgets = { version = "0.1.0-alpha.1", path = "crates/nana-ui-widgets", default-features = false }
 nana-ui-shell = { version = "0.1.0-alpha.1", path = "crates/nana-ui-shell", default-features = false }
+nana-ui-renderer = { version = "0.1.0-alpha.1", path = "crates/nana-ui-renderer", default-features = false }
+nana-ui-host-desktop = { version = "0.1.0-alpha.1", path = "crates/nana-ui-host-desktop", default-features = false }
 nana-ui-scene-ir = { version = "0.1.0-alpha.1", path = "crates/nana-ui-scene-ir" }
 nana-ui-scene = { version = "0.1.0-alpha.1", path = "crates/nana-ui-scene", default-features = false }
 nana-ui-charts = { version = "0.1.0-alpha.1", path = "crates/nana-ui-charts" }
