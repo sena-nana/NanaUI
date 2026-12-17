@@ -14,7 +14,7 @@ NanaUI 对测试目标数量、调试符号体积、并发隔离与反卡死规�
   - 纯示例、夹具与校验工具 crate（如 `examples/component-gallery`、`examples/reactive-sfc`、`examples/runtime-host-fixture`、`examples/realtime-fixture`、`tools/css-parity`、`third_party/wgpu-fork-tests`）在 `[lib]` 上设置 `doctest = false`。
 - **集成测试数量上限与域分组**：
   - 每个包最多允许 **4** 个集成 `[[test]]` harness（`MAX_TESTS_PER_PACKAGE = 4`），整个 workspace 最多允许 **30** 个集成 `[[test]]` harness（`MAX_TESTS_WORKSPACE = 30`）。
-  - 新增测试用例应并入既有域 harness（如 `nana-ui-runtime` 的 `contracts` / `perf_contracts`、`nana-packager` 的 `packager`），不要按单个 issue 新建集成测试二进制。
+  - 新增测试用例应并入既有域 harness（如 `nana-ui-runtime`、`nana-ui-widgets`、`nana-ui-shell` 的 `contracts`，`nana-ui` 的 `ui_contracts` / `scene_contracts` / `scene_perf` / `ui_gpu`，`nana-packager` 的 `packager`），不要按单个 issue 新建集成测试二进制。纯单元测试放在各 crate 的 `src/` `#[cfg(test)]` 内。
 - **禁止按 issue 编号命名测试文件**：
   - 任何 `tests/` 目录以及 `crates/nana-ui-runtime/src/world/` 下禁止出现 `issue<数字>*.rs` 文件；运行时布局回归按主题组织在 `crates/nana-ui-runtime/src/world/tests/` 下。
 
@@ -52,11 +52,14 @@ NanaUI 对测试目标数量、调试符号体积、并发隔离与反卡死规�
 # 1. 静态门禁：目标数量、命名与反卡死检查
 python3 scripts/check-test-hygiene.py
 
-# 2. 运行普通 CPU crate 测试
+# 2. 运行普通 CPU crate 测试（如 runtime / widgets / shell / headless / accesskit / code-editor）
 cargo test -j 6 -p nana-ui-runtime --lib --locked -- --test-threads=4
+cargo test -j 6 -p nana-ui-widgets -p nana-ui-shell --locked -- --test-threads=4
 
 # 3. 串行运行 GPU / 原生窗口 crate 测试
 cargo test -j 6 -p nana-gpu --locked -- --test-threads=1
+cargo test -j 6 -p nana-ui-renderer --locked -- --test-threads=1
+cargo test -j 6 -p nana-ui-host-desktop --locked -- --test-threads=1
 cargo test -j 6 -p nana-ui --locked -- --test-threads=1
 cargo test -j 6 -p nana-window --locked -- --test-threads=1
 

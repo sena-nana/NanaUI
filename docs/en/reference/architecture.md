@@ -14,28 +14,44 @@ This page is for contributors who develop and maintain the NanaUI framework. It 
 Application / Demo
     │
     ▼
-nana-ui                  Host adapter: run_runtime, control re-exports, SceneWgpuPainter,
-    │                    FrameBinding, off-window output ExternalSurface (gpu feature)
-    ├── nana-gpu         GPU backend contract: GpuContext (device, generation, capabilities, loss state, textures and submission order),
-    │                    FrameContext (single-frame context owning the encoder), GpuTexture.
-    │                    WGPU is the only backend; wgpu-interop is the explicit escape hatch
-    ├── nana-frame-exchange  Cross-thread latest-frame exchange (built on nana-gpu and re-exports the contract types;
-    │                        producer-side render libraries depend only on it, not on nana-ui)
-    ├── nana-ui-runtime  Retained tree authority (UiWorld), built-in controls, layout engine, input routing,
-    │                    Shell, Workspace, Dock, AreaLayout, GPU slot declarations (no WGPU dependency)
-    ├── nana-ui-scene    Draw graph authority (UiScene) and frame graph (FramePlan) (depends on runtime, not on WGPU)
-    ├── nana-ui-charts   Chart model: ChartOption, scales, layout, hit data and GPU mark arrays (depends only on nana-ui-core)
-    ├── nana-ui-diagram  Mermaid diagrams: parsing, layout and a theme-neutral vector display list (depends on nana-ui-core and nana-ui-charts scales)
-    ├── nana-ui-core     Shared foundation contracts: Style Model, theme tokens, WorkspaceModel, Motion IR, geometry
-    ├── nana-ui-platform Platform-neutral window contracts (WindowId, descriptors, events, commands, monitors) and re-exports the input contract
-    └── nana-window      Native window handles, system materials, title bar dragging, client-area chrome, scaling and fullscreen
+nana-ui                  Thin umbrella facade: NanaApplicationBuilder, merged nana_ui::runtime
+    │                    views/controls re-exports, facade view!/css!/stylesheet!, feature wiring
+    ├── nana-ui-host-desktop  Desktop host: winit event loop, WindowManager (shares ProgramDriver),
+    │                         HostedAccessibility (via nana-window + nana-ui-accesskit), chrome/materials
+    ├── nana-ui-renderer      GPU paint & output core: SceneWgpuPainter, SurfaceBootstrap (shared across
+    │                         desktop/mobile/offscreen), output (PresentationDriver, ExternalSurface), RuntimeProgram
+    ├── nana-gpu              GPU backend contract: GpuContext (device, generation, capabilities, loss state,
+    │                         textures and submission order), FrameContext (single-frame encoder), GpuTexture.
+    │                         WGPU is the only backend; wgpu-interop is the explicit escape hatch
+    ├── nana-frame-exchange   Cross-thread latest-frame exchange (built on nana-gpu and re-exports the contract
+    │                         types; producer-side render libraries depend only on it, not on nana-ui)
+    ├── nana-ui-headless      Backend-neutral document & driver: RuntimeDocument, ProgramDriver, HeadlessRuntime,
+    │                         NanaTextShaper, TaskPool, backend-neutral WindowService/WindowRegistry
+    ├── nana-ui-accesskit     Backend-neutral AccessKit tree projection (AccessibilityProjector, AccessTreeProjector)
+    ├── nana-ui-shell         Desktop shell & settings UI (AppShell, DesktopShell, Workspace, Dock, AreaLayout,
+    │                         SplitPane, WorkspaceModel/SettingsModel; may depend on widgets, never the reverse)
+    ├── nana-ui-widgets       Higher-level widgets & data models (Chart, DiagramView, GraphCanvas, ReorderList,
+    │                         ToastStack, virtualizers, and GraphModel/Virtual* models)
+    ├── nana-ui-code-editor   Code editor, syntax highlighting, find/replace bar, snippets, and RichTextEditor
+    ├── nana-ui-runtime       Retained tree authority (UiWorld), core primitives, iterative layout, input routing,
+    │                         focus, IME, accessibility IR, and __framework hooks (zero reverse dep on extracted crates)
+    ├── nana-ui-scene         Draw graph authority (UiScene) and frame graph (FramePlan) (depends only on core &
+    │                         scene-ir; zero dependency on nana-ui-runtime or WGPU)
+    ├── nana-ui-scene-ir      Shared extraction, GPU slot, and widget-visual IR contracts between Runtime and Scene
+    ├── nana-ui-charts        Chart model: ChartOption, scales, layout, hit data and GPU mark arrays (depends only on nana-ui-core)
+    ├── nana-ui-diagram       Mermaid diagrams: parsing, layout and a theme-neutral vector display list (depends on nana-ui-core and nana-ui-charts scales)
+    ├── nana-ui-core          Slimmed foundation contracts: Style Model, theme tokens, geometry, Motion IR
+    ├── nana-ui-platform      Platform-neutral window, clipboard, fetch, unified persist, and material/splash data contracts
+    ├── nana-path             Pure std-only path canonicalization, lexical normalization, and display formatting (zero external deps)
+    └── nana-window           Native window handles, system materials, title bar dragging, client-area chrome, scaling and fullscreen
 
 Text engine (the product's only layout authority)
     nana-text            Text IR, stable generational IDs, font layer (registration/generations/matching/variation axes/coverage fallback),
                          shaping (segmentation/BiDi/HarfRust/ShapeCache), line layout (single-line fast path/UAX #14 line breaking/
                          visual reordering/line box metrics/alignment/ellipsis/LayoutCache) and retained layout handles (TextLayoutStore).
-                         Measuring and painting share the single in-process engine (nana-ui/text_engine.rs):
-                         nana_text.rs (NanaTextShaper) measures, scene_paint/text/ paints.
+                         Measuring and painting share the single in-process engine (nana-ui-headless::text_engine):
+                         nana-ui-headless::nana_text (NanaTextShaper) measures,
+                         nana-ui-renderer::scene_paint::text rasterizes (raster feature) and paints.
                          See [Text engine](text-engine.md)
 
 Icon catalog (optional, built separately, not among workspace members)
@@ -43,15 +59,15 @@ Icon catalog (optional, built separately, not among workspace members)
                          Applications reference constants directly; unreferenced icons are stripped by the linker; not part of the product painting core
 ```
 
-Mainline dependencies flow one way: `nana-ui` depends on `nana-ui-scene` and `nana-ui-runtime`; `nana-ui-scene` depends on `nana-ui-runtime` (without depending on `nana-ui-charts` or WGPU); `nana-ui-runtime` (`charts`), `nana-ui-diagram`, and `nana-ui` (`charts`) depend on `nana-ui-charts`, which is built only on `nana-ui-core`. The `rich-text` control family of `nana-ui-runtime` additionally brings in `nana-ui-diagram`, and Scene sees only the `PaintRecording` it records. `nana-ui` and `nana-frame-exchange` depend on `nana-gpu`. `SceneWgpuPainter` lives in `nana-ui`, is built on the host's `GpuContext`, and paints into the host's `FrameContext` every frame.
+Mainline dependencies flow one way: `nana-ui` is a thin umbrella facade forwarding features to `nana-ui-host-desktop` (`hosted`), `nana-ui-renderer` (`gpu`), `nana-ui-accesskit` (`accesskit-tree`), and `nana-ui-shell` / `nana-ui-widgets` / `nana-ui-code-editor` / `nana-ui-headless` / `nana-ui-runtime`. `nana-ui-scene` depends only on `nana-ui-core` and `nana-ui-scene-ir` (zero dependency on `nana-ui-runtime` or WGPU); `nana-ui-runtime` exposes capability registration through `CapabilityRegistry`, `TypeBehavior`, and `#[doc(hidden)] __framework` with zero reverse dependency on `nana-ui-code-editor`, `nana-ui-widgets`, or `nana-ui-shell`; `nana-ui-shell` may depend on `nana-ui-widgets`, never the reverse; and extracted operations live as associated methods plus short-lived borrowed controllers (`*Bind`) on their owning types with zero widget/shell/code-editor methods or extension traits on `AppContext` or `UiWorld`. `nana-ui-renderer` holds `SceneWgpuPainter`, `SurfaceBootstrap` (unifying WGPU instance, adapter, device, swapchain, and HDR setup across desktop, mobile, and offscreen hosts), and `RuntimeProgram` / `output` contracts with zero `winit` or `nana-window` dependency, while `nana-ui-host-desktop` integrates `winit` and `nana-window` and shares `nana-ui-headless::ProgramDriver` with the headless runtime. `nana-ui-widgets` (`charts`), `nana-ui-diagram`, and `nana-ui-renderer` (`charts`) depend on `nana-ui-charts`, which is built only on `nana-ui-core`; `nana-ui-widgets`'s `rich-text` family brings in `nana-ui-diagram`, and Scene sees only the `PaintRecording` it records. `nana-ui-renderer`, `nana-ui-host-desktop`, `nana-ui`, and `nana-frame-exchange` depend on `nana-gpu`; `SceneWgpuPainter` builds on the host's `GpuContext` and paints into the host's `FrameContext` every frame.
 
 ### Windowless output and boundary guard script
 
-The OS window is not the only semantic root of the output API: Window and the windowless `PresentationDriver` share the real presentation orchestration. Plain Window-only output paints directly into the Surface; `RenderTargetPlanner` caches compatible groupings when consumers or display requirements change, so compatible Window/external consumers share one canonical render and only the final transfer is counted separately; incompatible requirements such as pixel density, text AA, and HDR are grouped explicitly. `ExternalSurface` keeps bounded GPU slots and real submission leases for windowless, nested, and headless consumers: static producers skip rendering and submission, and consumers sample only completed versions. The whole path still has exactly one `UiWorld → UiScene` and a same-device `SceneWgpuPainter`, and the product provides no CPU readback fallback (see [Off-window output](output.md)).
+The OS window is not the only semantic root of the output API: Window and the windowless `PresentationDriver` (in `nana-ui-renderer::output`) share the real presentation orchestration. Plain Window-only output paints directly into the Surface; `RenderTargetPlanner` caches compatible groupings when consumers or display requirements change, so compatible Window/external consumers share one canonical render and only the final transfer is counted separately; incompatible requirements such as pixel density, text AA, and HDR are grouped explicitly. `ExternalSurface` keeps bounded GPU slots and real submission leases for windowless, nested, and headless consumers: static producers skip rendering and submission, and consumers sample only completed versions. The whole path still has exactly one `UiWorld → UiScene` and a same-device `SceneWgpuPainter`, and the product provides no CPU readback fallback (see [Off-window output](output.md)).
 
 `scripts/check-engine-boundary.py` statically guards the following boundaries in CI:
 
-1. **Backend neutrality and `wgpu` signature isolation**: keeps `nana-ui-runtime` and `nana-ui-scene` neutral toward the graphics backend; the public signatures of `nana-gpu`, `nana-frame-exchange`, `nana-ui`, and `nana-ui-devtools` may contain `wgpu::*` only under the `wgpu-interop` feature; `nana_gpu::__framework` is only for use inside those framework crates' own sources (see [Live GPU content](gpu.md#gpu-contracts-and-the-wgpu-escape-hatch)).
+1. **Backend neutrality and `wgpu` signature isolation**: keeps `nana-path`, `nana-ui-core`, `nana-ui-runtime`, `nana-ui-code-editor`, `nana-ui-widgets`, `nana-ui-shell`, `nana-ui-scene`, `nana-ui-scene-ir`, `nana-ui-accesskit`, and `nana-ui-headless` 100% free of `wgpu`, `nana-gpu`, `winit`, `nana-window`, `accesskit_*`, and `nana-ui-css`; the public signatures of `nana-gpu`, `nana-frame-exchange`, `nana-ui-renderer`, `nana-ui`, and `nana-ui-devtools` may contain `wgpu::*` only under the `wgpu-interop` feature; `nana_gpu::__framework` is only for use inside those framework crates' own sources (see [Live GPU content](gpu.md#gpu-contracts-and-the-wgpu-escape-hatch)). It also enforces that `nana-ui-scene` never depends on `nana-ui-runtime`, `nana-ui-runtime` never depends on the extracted widget/shell/editor crates, `nana-ui-widgets` never depends on `nana-ui-shell`, and `cargo tree -p nana-ui-devtools --features headless-host` contains zero `winit` and zero `nana-window`.
 2. **Layout vocabulary allowlist**: `nana-text` imports from `nana-ui-core` only the allowlisted layout and dynamic layout cost vocabulary (variation axes, letter spacing, line breaking, alignment, direction, writing mode, line height, CJK punctuation compression, and `dynamic_layout`).
 3. **Single text engine**: the retained text node revisions, graded dirty maps, and `TextLayout` handles of `nana-ui-runtime` all take `nana-text` as the only authority; `cosmic-text`, `cryoglyph`, and `glyphon` (including renamed forks) have been removed entirely from `Cargo.lock`, and no workspace member may introduce a non-dev dependency edge leading to them.
 
@@ -102,13 +118,13 @@ The compositor steady-state performance gate (with no queries, the `UiWorld`, la
 | Cross-thread frame slot pool (`FrameExchange`) | Producer thread | The window side samples through `FrameInbox` / `FrameBinding`; declared color space metadata travels with the lease, and consumers must not treat PQ/HLG/P3 as sRGB or linear scRGB without conversion |
 | Business state, application configuration, region and pane **content** | Application | The framework holds no business routing or domain data |
 | Optional window / Dock view state restoration | `ViewStateStore` | The application specifies a stable scope / key |
-| Persistence to disk (`PersistenceCoordinator`) | Host background thread merges disk writes | A program gets a `ProgramStore` through `RuntimeProgramContext::store()`: `flush` only requests a write as soon as possible without blocking, and `clear` only clears the application namespace without touching `nana.*` framework keys; on close the host performs a bounded final flush of at most 2 s (a timeout records `persistence.flush_timed_out`) |
-| Retained tree, style, unscrolled layout, hit testing, focus, IME, accessibility | `UiWorld` (`nana-ui-runtime`) | The only UI tree authority |
+| Persistence to disk (`PersistenceCoordinator`) | Host background thread merges disk writes (contracts in `nana-ui-platform::persist`) | A program gets a `ProgramStore` through `RuntimeProgramContext::store()`: `flush` only requests a write as soon as possible without blocking, and `clear` only clears the application namespace without touching `nana.*` framework keys; on close the host performs a bounded final flush of at most 2 s (a timeout records `persistence.flush_timed_out`) |
+| Retained tree, style, unscrolled layout, hit testing, focus, IME, accessibility | `UiWorld` (`nana-ui-runtime`) | The only UI tree authority; AccessKit tree projection lives in `nana-ui-accesskit`, and the desktop native adapter wrapper lives in `nana-ui-host-desktop`'s `HostedAccessibility` |
 | Motion IR (curves, timing, classes, evaluation, `PresentationStore`, `MotionDescriptor` table) | `nana-ui-core::motion` | Built-in control motion, L3 transitions, and CSS motion share one timeline |
-| Draw graph and compositor layers | `UiScene` (`nana-ui-scene`) | `CompositorLayer` holds presentation and `CompositorMotionBinding`; `SceneWgpuPainter` uploads the descriptor storage buffer and time uniform |
-| System materials and native title bar chrome | `nana-window` | Failure returns the actual applied result or an explicit fallback |
-| Workspace region sizes and collapse transitions | `WorkspaceModel` (`nana-ui-core`) | `WorkspaceController` only converts pointer and clock input |
-| Dock tree | Runtime `DockWorkspace` | `nana_ui::dock::*` is only a host adapter |
+| Draw graph and compositor layers | `UiScene` (`nana-ui-scene`) | `CompositorLayer` holds presentation and `CompositorMotionBinding`; `SceneWgpuPainter` (`nana-ui-renderer`) uploads the descriptor storage buffer and time uniform |
+| System materials and native title bar chrome | `nana-window` (with material/splash data contracts in `nana-ui-platform`) | Failure returns the actual applied result or an explicit fallback |
+| Workspace region sizes and collapse transitions | `WorkspaceModel` (`nana-ui-shell`) | `nana_ui::workspace::WorkspaceController` only converts pointer and clock input |
+| Dock tree | `nana-ui-shell` `DockWorkspace` | `nana_ui::dock::*` is only a host adapter |
 
 ## Input entry points and the host content boundary
 
@@ -117,21 +133,21 @@ Rust declarative views (`nana_ui::runtime` builders and `view!`) and the `.vue` 
 - **Single component registration ABI**: built-in and extension controls share the same `ComponentRegistry` and `register_component`. `ComponentSupport` is not an instantiation ABI.
 - **`BrowserView` and `WebSurface` boundaries**:
   - `BrowserView` is an explicit host-native child view exception: the Runtime node still owns layout, accessibility, visibility, and the lifecycle anchor, while the host creates and manages the native `WKWebView` child view (currently macOS only; Windows and Linux return an explicit `Unsupported` and create no placeholder browser). It is not equivalent to `GpuTextureView` and does not appear in Runtime/Scene offscreen screenshots; when it meets a non-rectangular clip, an opacity/filter group, or is occluded by later Runtime content, the host hides it automatically.
-  - A headless `WebSurface` is a host content producer: the page enters no window's view tree, and captured frames leave the framework through the application's sink (the platform implementation is in `nana-window`, supporting macOS `WKWebView` and Windows WebView2; `nana-ui` reconciles instances against requests).
+  - A headless `WebSurface` is a host content producer: the page enters no window's view tree, and captured frames leave the framework through the application's sink (the platform implementation is in `nana-window`, supporting macOS `WKWebView` and Windows WebView2; `nana-ui-host-desktop` reconciles instances against requests).
   - The box model parity tool `tools/css-parity-webview` lives outside the workspace and must never be linked into any product crate.
 
 ## Cargo features and compile boundaries
 
 `nana-ui` sets `default = []` (no features are enabled by default): opening a desktop window requires explicitly enabling `hosted` (which implies `gpu` and pulls only the platform's primary graphics backend); enable `wgpu-backends` if you need all standard cross-platform backends, or enable `full`. It never creates a second host or GPU owner.
 
-Control family features fall into two groups and jointly determine `ComponentSupport::compiled` (for the full table, see [Application API](application-api.md)):
+Control family features are routed by domain crate (`nana-ui-widgets`, `nana-ui-shell`, `nana-ui-renderer`, `nana-ui-host-desktop`) and jointly determine `ComponentSupport::compiled` (for the full table, see [Application API](application-api.md)):
 
-- Shared across `nana-ui-runtime` and `nana-ui-scene`: `calendar`, `charts`, `controls`, `graph-canvas`, `image-viewer`, `rich-text`.
-- `nana-ui-runtime`-only (plus matching facade re-exports): `area-layout`, `diff-view`, `dock` (also gating the host adapters `nana_ui::dock` and `runtime_dock_window_update`), `paint-script` (`PaintPath::from_svg` remains unconditionally available), `property-grid`, `qr-code`, `terminal`, `timeline`.
+- Forwarded to `nana-ui-widgets` (with `charts` and `rich-text` also forwarding to `nana-ui-renderer`): `calendar`, `charts`, `diagram`, `diff-view`, `graph-canvas`, `image-viewer`, `paint-script`, `property-grid`, `qr-code`, `reorder-list` (renamed from `controls`; `controls` remains only as a forwarding alias), `rich-text`, `terminal`, `timeline`.
+- Forwarded to `nana-ui-shell` (and desktop adapters): `area-layout`, `dock` (also forwarding to `nana-ui-host-desktop/dock` and gating `nana_ui::dock` and `runtime_dock_window_update`).
 
-Disabled control families and their dedicated dependencies are not compiled, and `nana_ui::runtime` exports only the controls compiled into the current build; `components` enables all 14 families. `component-gallery` is a separate example crate; its category navigation and demo state are not part of the public API of `nana-ui`.
+Disabled control families and their dedicated dependencies are not compiled, and `nana_ui::runtime` exports only the controls compiled into the current build; `components` enables all optional families above. `component-gallery` is a separate example crate; its category navigation and demo state are not part of the public API of `nana-ui`.
 
-Control families are split by measured compile cost and coupling boundaries at the granularity of capability islands; basic controls get no features of their own. `Workspace`, `SplitPane`, and the Shell are always compiled: `assemble_desktop_shell` creates its own `Workspace`, so splitting it out would split the Shell. `BrowserView` is a 67-line anchor declaration, and a family of its own would gain nothing. `TerminalView`'s input routing (keyboard, pointer, paste, IME) and `TimelineEditor`'s delete-key action are reached only through `StableNodeId`-parameterized routed calls or type-erased capability callbacks; the router does not name the concrete component types, so input dispatch needs no conditional compilation when `terminal` or `timeline` is off.
+Control families are split by measured compile cost and coupling boundaries at the granularity of capability islands; basic controls get no features of their own. `Workspace`, `SplitPane`, and the Shell are always compiled when `nana-ui-shell` is used: `DesktopShell::assemble` creates its own `Workspace`, so splitting it out would split the Shell. `BrowserView` is a 67-line anchor declaration, and a family of its own would gain nothing. `TerminalView`'s input routing (keyboard, pointer, paste, IME) and `TimelineEditor`'s delete-key action are reached only through `StableNodeId`-parameterized routed calls or type-erased `CapabilityRegistry` callbacks; `nana-ui-runtime` does not name the concrete component types, so input dispatch needs no conditional compilation when `terminal` or `timeline` is off.
 
 Measurement 1 (2026-11-25, macOS Apple Silicon, `dev` profile, `CARGO_INCREMENTAL=0`, `sccache` off, dependencies already built; each run touches `crates/nana-ui-runtime/src/lib.rs` and rebuilds only the `nana-ui-runtime` unit; alternating across 3 rounds, reading the minimum):
 

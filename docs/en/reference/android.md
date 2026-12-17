@@ -4,7 +4,7 @@ Android (`platform/android`) is the repository's **experimental ARM64 host path*
 
 The HarmonyOS / OpenHarmony build tier one step below it is [OHOS](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/ohos.md): it only promises that it compiles, and has no host in the repository.
 
-On the Android host the UI also enters `nana-ui-runtime` (`UiWorld`) and `nana-ui-scene` (`UiScene`) and is painted by the same `SceneWgpuPainter`; the window and the Vulkan graphics device are held by the host's Android `Activity` (it does not call the desktop `run_runtime`).
+On the Android host the UI also enters `nana-ui-runtime` (`UiWorld`) and `nana-ui-scene` (`UiScene`), driven by `nana-ui-headless` and painted by `nana-ui-renderer`'s `SceneWgpuPainter` and `SurfaceBootstrap` (depending directly on the layered crates without pulling in the `nana-ui` umbrella or `nana-ui-host-desktop`); the window and the Vulkan graphics device are held by the host's Android `Activity` (it does not call the desktop `run_runtime`).
 
 ## Window content
 
@@ -43,7 +43,7 @@ Compared with the earlier `NativeActivity`, the current Android host is built on
 - **Input method (IME)**: composition updates map to `CompositionInput::Update`, commits to `Commit`, and delete-surrounding context to `DeleteSurrounding`; like touch and key events, the document's input source stamps them with a sequence number and they all go through `AppContext::route_input`, with no second Android text state machine. `EditorInfo` mirrors the `password` and `multiline` flags from the currently focused editor (`PlatformCapabilities::android_mvp().ime = true` only means that channel is connected; it is not the same as full desktop-level acceptance).
 - **System clipboard**: `ClipboardHost` is implemented through JNI calls to the system `ClipboardManager` and wired into the Android branch of `default_shared_clipboard()`; the document's `HostServices` uses that backend through `read_shared_clipboard` / `write_shared_clipboard` (`clipboard = true`).
 - **App data directory**: `app_data_dir` returns the sandbox's `Context.getFilesDir()` directly on Android (ignoring the `app_id` argument); the host opens it with `FileStore::open` and injects it, and the framework never writes to disk on its own.
-- **Accessibility (TalkBack)**: with the `Click`, `Focus`, `SetValue` and `SetSelection` action projections wired in, `Button`, `Switch` and `TextInput` can be activated (`Click` on `TextInput` requests focus so the soft keyboard comes up; scrolling and virtual-list projections are left to a later phase).
+- **Accessibility (TalkBack)**: driven by `nana-ui-accesskit::AccessTreeProjector` with lazy activation gating and incremental deltas (`MobileRuntime::take_accessibility_updates`), incurring zero tree-projection work while TalkBack is inactive; with the `Click`, `Focus`, `SetValue` and `SetSelection` action projections wired in, `Button`, `Switch` and `TextInput` can be activated (`Click` on `TextInput` requests focus so the soft keyboard comes up; scrolling and virtual-list projections are left to a later phase).
 
 ## Cross-compiling and APK packaging
 

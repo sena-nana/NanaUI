@@ -10,7 +10,7 @@ NanaUI 给你画的是桌面窗口。标题栏、图标、系统材质、多窗�
 
 WindowShadow 与 UiScene 的 `DropShadow` 是两条 authority：前者由 Window/Platform 层决定。后者属于 framebuffer 内的视觉效果。输入、拖拽和缩放区域不会被当作阴影形状来源。
 
-谁来画阴影由一处决定（`nana_ui::window_shadow` 的 intent → `nana_window::shadow::WindowShadowState` 应用 → 结果写回 `ResolvedWindowPresentation::shadow()`）：
+谁来画阴影由一处决定（`nana-ui-host-desktop` 的 `window_shadow` intent → `nana_window::shadow::WindowShadowState` 应用 → 结果写回 `ResolvedWindowPresentation::shadow()`）：
 
 | 请求 | 不透明 / 材质窗口 | 透明窗口 |
 | --- | --- | --- |
@@ -38,7 +38,7 @@ WindowShadow 与 UiScene 的 `DropShadow` 是两条 authority：前者由 Window
 
 默认自绘标题栏：左侧内容、中间标题、右侧窗口按钮。空白处拖动窗口。按钮先吃到指针。不会被拖走。
 
-叠加在舞台上的标题栏仍使用 `AppTitleBar`。通过 `leading / center / trailing / controls` 布局槽承载文字和操作。并调用 `assemble_app_title_bar`。`transparent(true)` 仅移除栏背景。保留内容与命中。不需要开启整窗透明。叠在视频上时用 `over_media(true)`：媒体遮罩渐变垫在栏后，标题与窗口按钮用主题的浅色媒体前景，不随浅色主题变暗。`drag_enabled(false)` 禁止栏内空白与文字启动拖窗。并在后续输入时取消已按下但未完成的手势。隐藏或卸载标题栏也会取消。默认分别为 `false`、`true`。全屏保留业务入口时设置 `drag_enabled(false)` 和 `show_window_controls(false)`。不要另外添加顶边坐标拖动逻辑。语义入口支持 `transparent` 和 `drag-enabled`。标题为空且没有 center 内容时不保留中间占位。右侧按内容宽度保留空间。左侧使用剩余宽度并可收缩。有标题或 center 时保持左右对称布局。放不下时按这个次序让位：中间列先挪开（右侧内容比均分宽度宽时。中间列向左让出。宽度不变）。再收窄（内容省略。可收到零）。右侧列（应用的按钮与窗口按钮）永远保有它内容的宽度。所以窗口按钮不会被裁掉。左侧列在中间列之前被挤窄。
+叠加在舞台上的标题栏仍使用 `AppTitleBar`。通过 `leading / center / trailing / controls` 布局槽承载文字和操作。并调用 `AppTitleBar::assemble`。`transparent(true)` 仅移除栏背景。保留内容与命中。不需要开启整窗透明。叠在视频上时用 `over_media(true)`：媒体遮罩渐变垫在栏后，标题与窗口按钮用主题的浅色媒体前景，不随浅色主题变暗。`drag_enabled(false)` 禁止栏内空白与文字启动拖窗。并在后续输入时取消已按下但未完成的手势。隐藏或卸载标题栏也会取消。默认分别为 `false`、`true`。全屏保留业务入口时设置 `drag_enabled(false)` 和 `show_window_controls(false)`。不要另外添加顶边坐标拖动逻辑。语义入口支持 `transparent` 和 `drag-enabled`。标题为空且没有 center 内容时不保留中间占位。右侧按内容宽度保留空间。左侧使用剩余宽度并可收缩。有标题或 center 时保持左右对称布局。放不下时按这个次序让位：中间列先挪开（右侧内容比均分宽度宽时。中间列向左让出。宽度不变）。再收窄（内容省略。可收到零）。右侧列（应用的按钮与窗口按钮）永远保有它内容的宽度。所以窗口按钮不会被裁掉。左侧列在中间列之前被挤窄。
 
 系统窗口按钮是标题栏的 `controls` 组件 `AppTitleBarControls`。布局由组件节点决定。两平台对外一致：
 
@@ -138,7 +138,7 @@ DX12 的 HWND swapchain 硬编码只上报 `Opaque`（`wgpu-hal` `dx12/adapter.r
 
 ### 一份 presentation，一个 chrome 权威
 
-`ResolvedWindowPresentation` 是每扇窗口「在呈现什么」的**唯一**权威。`crates/nana-ui/src/presentation.rs`：
+`ResolvedWindowPresentation` 是每扇窗口「在呈现什么」的**唯一**权威。`crates/nana-ui-renderer/src/presentation.rs`（桌面端由 `crates/nana-ui-host-desktop/src/presentation.rs` 附着 chrome 策略）：
 
 ```text
 requested_material   业务请求。只决定去问平台和 surface 要什么。
@@ -208,7 +208,7 @@ winit 的无边框窗口并不去掉 frame 样式位。`to_window_styles()` 对�
 
 ### DirectComposition 是 retained compositor
 
-DComp tree 不跟着 GPU 帧率提交。三道闸。从便宜到贵（`NativeContentMirror`。`crates/nana-ui/src/native_content.rs`）：
+DComp tree 不跟着 GPU 帧率提交。三道闸。从便宜到贵（`NativeContentMirror`。`crates/nana-ui-renderer/src/native_content.rs`）：
 
 1. scene 的 `change_stamp(SceneChanges::PROJECTION)`（scene 最后一次记下会让投影答案作废的原因的位置：写入过记录，或呈现改了节点继承的变换 / 裁剪）、viewport、`scale_factor` 与 `physical_size` 都没动 → 直接用上一帧的答案。不扫 node。
 2. scene 里没有 native-content 节点 → 根本不跑 `native_content_regions()`。
@@ -269,7 +269,7 @@ Scene Host                       →  唯一负责 transaction Commit
 
 DPI 与多显示器：指针、拖拽与缩放都用逻辑坐标。物理像素只用于 Surface。窗口位置由宿主记录。创建前按当前显示器工作区 clamp（原屏断开则主屏居中）。带 `parent` 的辅助窗（模态与非模态，排除 Underlay）保持在父窗之上，仍是可独立拖动的顶层窗口，不限制在父窗客户区。Windows 在首次显示前由 `AuxiliaryWindow::attach` 写 `GWLP_HWNDPARENT` 绑定父 HWND，随父窗最小化且没有独立任务栏按钮（子类守卫挡住 winit 每次改样式时写回的 `WS_EX_APPWINDOW`）；不交给 winit 的 `with_owner_window`：它把 owned 窗口变成 `WS_POPUP`，丢掉系统标题栏、带上 `WS_EX_NOACTIVATE`，并按父窗客户区换算位置（上游修复见 [winit#4753](https://github.com/rust-windowing/winit/pull/4753)）；macOS 使用 AppKit child-window 关联；Linux X11 使用 `WM_TRANSIENT_FOR`，Wayland 使用 `xdg_toplevel.set_parent`，顺序由窗口管理器／合成器执行。不能用 Windows／X11 的嵌入子窗口替代，也不靠重复聚焦或全局置顶维持顺序。
 
-辅助窗的有效层级由宿主统一派生：父窗置顶时辅助窗也进入置顶层，父窗恢复普通层后重新使用辅助窗自身的请求；`ModeChanged.level` 报告有效层级。创建、隐藏再显示和父窗层级变化均使用实时父窗状态，应用无须复制置顶设置或转发命令。Windows 在原生创建属性中先继承层级，并在窗口样式、阴影与显隐操作后核对实际置顶标志；只有标志与有效请求不符才修正，避免所属窗口组改变后框架缓存仍认为已置顶。原生窗口顺序提交点同时保留已请求的置顶目标，防止隐藏 IME 窗口参与所属窗口组解析后把主窗留在普通层；原生全屏期间层级交由后端管理，不覆盖它的临时层级。主窗口首次隐藏时可独立显示使用准备类辅助窗；需要已显示父窗的关联延后到父窗首帧提交。Wayland 在父窗取消映射时清除关联，因此每次重新显示后首帧提交都会恢复关联；不等待 GPU completion 或阻塞 UI。关联在子窗原生资源之前释放，父窗关闭时仍先关闭其子窗。初始化关联失败沿现有 `OpenFailed`／窗口创建请求错误报告。原生验收入口为 `cargo run -p nana-ui --example auxiliary-window-probe --features hosted,bundled-fonts,controls`：初始隐藏主窗并显示使用准备，stdin 的 `main/top/normal/hide/show/focus/minimize/restore/close/reopen/quit` 驱动真实宿主；JSON 模式与焦点事件须结合目标平台的实际窗口顺序检查。
+辅助窗的有效层级由宿主统一派生：父窗置顶时辅助窗也进入置顶层，父窗恢复普通层后重新使用辅助窗自身的请求；`ModeChanged.level` 报告有效层级。创建、隐藏再显示和父窗层级变化均使用实时父窗状态，应用无须复制置顶设置或转发命令。Windows 在原生创建属性中先继承层级，并在窗口样式、阴影与显隐操作后核对实际置顶标志；只有标志与有效请求不符才修正，避免所属窗口组改变后框架缓存仍认为已置顶。原生窗口顺序提交点同时保留已请求的置顶目标，防止隐藏 IME 窗口参与所属窗口组解析后把主窗留在普通层；原生全屏期间层级交由后端管理，不覆盖它的临时层级。主窗口首次隐藏时可独立显示使用准备类辅助窗；需要已显示父窗的关联延后到父窗首帧提交。Wayland 在父窗取消映射时清除关联，因此每次重新显示后首帧提交都会恢复关联；不等待 GPU completion 或阻塞 UI。关联在子窗原生资源之前释放，父窗关闭时仍先关闭其子窗。初始化关联失败沿现有 `OpenFailed`／窗口创建请求错误报告。原生验收入口为 `cargo run -p nana-ui --example auxiliary-window-probe --features hosted,bundled-fonts,reorder-list`：初始隐藏主窗并显示使用准备，stdin 的 `main/top/normal/hide/show/focus/minimize/restore/close/reopen/quit` 驱动真实宿主；JSON 模式与焦点事件须结合目标平台的实际窗口顺序检查。
 
 贴底窗口（`WindowRole::Underlay`，必须带 `parent`，不能是模态）：一扇具有独立 surface 的原生窗口，始终盖住父窗的客户区、紧贴在父窗正下方（与父窗同一置顶层级），随父窗移动、缩放、全屏、最小化与隐藏，不接收输入也不激活，点击都落在上面的父窗。用途是把一扇看起来的窗口拆成两扇原生窗口：父窗是透明的界面层，贴底窗口画画面；它有自己的标题，录屏软件能单独列出并捕获它，捕获里没有父窗的界面。宿主按父窗填几何，并强制透明、无阴影、不进任务栏、不持久化几何、没有无障碍树（父窗的树才是读屏读的那份）；父窗遮住它时它照常出帧。macOS 保持两扇窗口相互独立，避免 ScreenCaptureKit 的 `includeChildWindows` 将整个原生关联组（包括界面）带入捕获；由主线程 AppKit move / resize 通知同步校正后层，在原生操作内完成跟随，不等应用事件队列或重绘。焦点、应用激活、最小化与还原通知同步显隐和顺序，宿主继续在模式与显隐变化时校正。父窗阴影仍以父窗形状为准，但其原生 companion 改挂在贴底窗口下方；关闭贴底窗口时恢复到父窗下方，保持界面、画面、阴影的顺序。包含子窗的捕获只会额外包含阴影 companion，不会带入界面；关闭 `includeChildWindows` 则仅取画面自身的 surface。Windows 不归父窗 own（own 的窗口在父窗之上），也不是 `WS_EX_TOOLWINDOW`（OBS 的窗口列表会滤掉）：父窗的子类在 `WM_WINDOWPOSCHANGED` 里同一条消息内把它放到父窗之后，最小化或隐藏时用 DWM cloak 藏起，它自己的子类保证 `WS_EX_NOACTIVATE`、`HTTRANSPARENT`，被重排时仍插在父窗之后。其他平台打开失败（`Unsupported`）。真机入口：`nana-ui` 的 `underlay-probe` 示例（`UNDERLAY_PROBE_STEPS=1` 自动移动、缩放、最小化再还原）。
 
@@ -792,7 +792,7 @@ popup.set_popup_anchor(Some(new_anchor)).wait()?;  // 换对齐或锚点
 原生验收入口（自驱动，逐项打印 JSON，失败或超过 30 s 墙钟上限以非零退出；不移动鼠标，Escape 只投递给探针自己的窗口；系统不肯把前台交给探针时，焦点相关的检查记为 `skipped` 而不是通过）：
 
 ```powershell
-cargo run -p nana-ui --example anchored-popup-probe --features hosted,bundled-fonts,controls
+cargo run -p nana-ui --example anchored-popup-probe --features hosted,bundled-fonts,reorder-list
 ```
 
 **验证状态**：2026-12-05 在 Windows 11 专业版 build 26300（RTX 5060 Ti，DX12；三屏，探针在 2560×1080 的主屏上）真机上探针连续两轮 10 项全部通过、无跳过：上方放置、owner 移到屏幕顶部后翻到下方、owner 越出左边缘时夹到 `margin`、5000 宽的请求封顶为 2544、恢复原尺寸、焦点 owner → 弹窗 → owner 不关闭、焦点交给无关窗口后以 `FocusLost` 隐藏、再次显示时回到新位置、未被消费的 Escape 以 `Escape` 隐藏且程序看到 `prevent_default`。跨显示器移动时的工作区选择、`OwnerContent` 与内容缩放只有求解器和坐标换算的单元测试覆盖，没有真窗口实测。macOS、X11、Wayland 这次没有运行。

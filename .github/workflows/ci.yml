@@ -34,6 +34,13 @@ jobs:
         run: python3 scripts/generate-ucd-tables.py --check
       - name: Self-test repository gate scripts
         run: python3 -m unittest discover -s scripts/tests -v
+      - name: Check headless devtools stays free of winit and nana-window
+        shell: bash
+        run: |
+          if cargo tree -p nana-ui-devtools --features headless-host --locked --prefix none | grep -E '^(winit|nana-window)\b'; then
+            echo "nana-ui-devtools --features headless-host must not pull winit or nana-window" >&2
+            exit 1
+          fi
       - name: Check dependency advisories
         if: runner.os == 'Linux'
         uses: EmbarkStudios/cargo-deny-action@v2
@@ -119,6 +126,9 @@ jobs:
           cargo test --workspace --locked \
             --exclude nana-gpu \
             --exclude nana-frame-exchange \
+            --exclude nana-ui-renderer \
+            --exclude nana-ui-host-desktop \
+            --exclude nana-ui-viewport3d \
             --exclude nana-ui \
             --exclude nana-ui-devtools \
             --exclude nana-wgpu-fork-tests \
@@ -131,6 +141,9 @@ jobs:
           cargo test --locked \
             -p nana-gpu \
             -p nana-frame-exchange \
+            -p nana-ui-renderer \
+            -p nana-ui-host-desktop \
+            -p nana-ui-viewport3d \
             -p nana-ui \
             -p nana-ui-devtools \
             -p nana-wgpu-fork-tests \
@@ -146,7 +159,7 @@ jobs:
       # locked wgpu is checked by the default-feature tests on every OS.
       - name: Precompiled DXIL paints what WGSL paints
         if: runner.os == 'Windows'
-        run: cargo test -p nana-ui --lib --features gpu --locked -- --ignored precompiled_quads_paint --test-threads=1
+        run: cargo test -p nana-ui-renderer --lib --locked -- --ignored precompiled_quads_paint --test-threads=1
       # The wgpu fork's own changes (third_party/wgpu-fork-tests). The
       # workspace tests above already run them, but a test without an adapter
       # skips; here a missing DX12 adapter (WARP on the runner) fails instead.
@@ -164,7 +177,7 @@ jobs:
           if [ "${RUNNER_OS:-}" = "Linux" ]; then
             ulimit -c unlimited || true
           fi
-          cargo test -p nana-ui --lib --features gpu --locked output:: -- --test-threads=1
+          cargo test -p nana-ui-renderer --lib --locked output:: -- --test-threads=1
           cargo test -p nana-ui --test ui_gpu --features gpu,wgpu-interop --locked output_trace_owner -- --test-threads=1
           cargo test -p nana-gpu --features wgpu-interop --test gpu_loss_and_export --locked controlled_device_loss -- --test-threads=1
           cargo run -p nana-ui --features gpu --bin nana-output-benchmark --locked -- \
@@ -250,7 +263,7 @@ jobs:
       # every retained layout pass is checked against a full layout.
       - name: Run Scene and RuntimeDocument tests under the layout guard
         if: runner.os == 'Linux'
-        run: cargo test -p nana-ui --lib --features layout-verify runtime_document --locked
+        run: cargo test -p nana-ui-headless --lib --features layout-verify runtime_document --locked
       # The headless Agent surface is gated behind non-default features, so the
       # default-feature run above compiles all of it out. Linux has lavapipe, so
       # the offscreen pixel tests genuinely execute there; elsewhere they skip
@@ -261,7 +274,7 @@ jobs:
           if [ "${RUNNER_OS:-}" = "Linux" ]; then
             ulimit -c unlimited || true
           fi
-          cargo test -p nana-ui-devtools --features runtime-agent,nana-ui/components --locked -- --test-threads=1
+          cargo test -p nana-ui-devtools --features runtime-agent,components --locked -- --test-threads=1
       # Self-verifying real-window hosts: one event loop, shared device, close and
       # re-create. Windows runners have a desktop and the WARP adapter.
       - name: Run multi-window lifecycle hosts
@@ -325,6 +338,12 @@ jobs:
           cargo check -p nana-ui-widgets --lib --features reorder-list --locked
           cargo check -p nana-ui-shell --all-targets --no-default-features --locked
           cargo check -p nana-ui-shell --all-targets --features components --locked
+          cargo check -p nana-ui-renderer --all-targets --no-default-features --locked
+          cargo check -p nana-ui-renderer --all-targets --features bundled-fonts,charts,svg,image-codecs-extra,http-fetch,packaged-resources,runtime-wgsl,wgpu-interop --locked
+          cargo check -p nana-ui-host-desktop --all-targets --no-default-features --locked
+          cargo check -p nana-ui-host-desktop --all-targets --features dock,bundled-fonts,charts,svg,runtime-wgsl,wgpu-interop --locked
+          cargo check -p nana-ui-viewport3d --all-targets --no-default-features --locked
+          cargo check -p nana-ui-viewport3d --all-targets --features hosted --locked
           cargo test -p nana-ui-code-editor --features syntax-highlighting,snippet-transforms --locked
           cargo test -p nana-ui-widgets --features components --locked
           cargo test -p nana-ui-shell --features components --locked
@@ -341,7 +360,7 @@ jobs:
           cargo check -p nana-diagnostics --all-targets --features benchmark --locked
       - name: Check macOS precompiled MSL syntax
         if: runner.os == 'macOS'
-        run: cargo test -p nana-ui --lib --features full --locked precompiled_msl_stages_pass_metal_syntax_check -- --ignored --test-threads=1
+        run: cargo test -p nana-ui-renderer --lib --locked precompiled_msl_stages_pass_metal_syntax_check -- --ignored --test-threads=1
       - name: Paint minimal scene from precompiled shaders without runtime-wgsl
         shell: bash
         env:
@@ -364,7 +383,7 @@ jobs:
       - name: Enforce workspace Clippy
         run: cargo clippy --workspace --all-targets --locked --no-deps -- -D warnings
       - name: Enforce NanaUI and Gallery Clippy
-        run: cargo clippy -p nana-ui -p component-gallery -p nana-diagnostics --all-targets --all-features --locked --no-deps -- -D warnings
+        run: cargo clippy -p nana-ui -p nana-ui-renderer -p nana-ui-host-desktop -p nana-ui-viewport3d -p component-gallery -p nana-diagnostics --all-targets --all-features --locked --no-deps -- -D warnings
       - name: Collect Linux native crash backtraces
         if: failure() && runner.os == 'Linux'
         run: python3 scripts/ci-linux-crash-capture.py collect target/crash-dumps/cores target/crash-dumps/reports --target-dir target/debug

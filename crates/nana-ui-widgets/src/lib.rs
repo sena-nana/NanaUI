@@ -153,9 +153,7 @@ pub mod property_grid;
 #[cfg(feature = "property-grid")]
 pub use property_grid::*;
 
-#[cfg(feature = "qr-code")]
 pub mod qr_code;
-#[cfg(feature = "qr-code")]
 pub use qr_code::*;
 
 #[cfg(feature = "reorder-list")]

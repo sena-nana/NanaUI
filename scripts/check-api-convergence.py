@@ -114,6 +114,65 @@ def legacy_compat_calls(root: Path) -> list[str]:
     return hits
 
 
+EXTRACTED_RUNTIME_CRATES = (
+    "crates/nana-ui-code-editor",
+    "crates/nana-ui-widgets",
+    "crates/nana-ui-shell",
+)
+INHERENT_RUNTIME_IMPL = re.compile(
+    r"\bimpl\b(?:\s*<[^>]*>)?\s+(?:[\w:]+::)*(?:AppContext|UiWorld)\b"
+)
+TRAIT_FOR_RUNTIME_IMPL = re.compile(
+    r"\bimpl\b([^{;]*)\bfor\s+(?:[\w:]+::)*(?:AppContext|UiWorld)\b"
+)
+EXT_TRAIT_FOR_RUNTIME_IMPL = re.compile(
+    r"\bimpl\b[^{;]*\b\w+Ext\b[^{;]*\bfor\s+(?:[\w:]+::)*(?:AppContext|UiWorld)\b"
+)
+
+
+def _strip_rust_comments(text: str) -> str:
+    out: list[str] = []
+    i = 0
+    n = len(text)
+    while i < n:
+        if text.startswith("//", i):
+            end = text.find("\n", i)
+            i = n if end == -1 else end
+        elif text.startswith("/*", i):
+            end = text.find("*/", i + 2)
+            out.append("\n" * (text[i : n if end == -1 else end + 2].count("\n")))
+            i = n if end == -1 else end + 2
+        else:
+            out.append(text[i])
+            i += 1
+    return "".join(out)
+
+
+def runtime_extension_impls(root: Path) -> list[str]:
+    """Forbid inherent AppContext/UiWorld impls in extracted crates and any
+    widget/shell Extension Traits on AppContext/UiWorld across the workspace."""
+    hits: list[str] = []
+    for top in RUST_SCAN_ROOTS:
+        base = root / top
+        if not base.is_dir():
+            continue
+        for path in base.rglob("*.rs"):
+            if not path.is_file() or SKIPPED_PARTS.intersection(path.parts):
+                continue
+            rel = path.relative_to(root).as_posix()
+            stripped = _strip_rust_comments(path.read_text(encoding="utf-8", errors="ignore"))
+            in_extracted = any(rel.startswith(f"{crate}/") for crate in EXTRACTED_RUNTIME_CRATES)
+            in_runtime = rel.startswith("crates/nana-ui-runtime/")
+            for number, line in enumerate(stripped.splitlines(), 1):
+                if in_extracted and INHERENT_RUNTIME_IMPL.search(line):
+                    hits.append(f"{rel}:{number}: forbidden inherent AppContext/UiWorld impl")
+                if not in_runtime and TRAIT_FOR_RUNTIME_IMPL.search(line):
+                    hits.append(f"{rel}:{number}: forbidden extension trait impl on AppContext/UiWorld")
+                elif in_runtime and EXT_TRAIT_FOR_RUNTIME_IMPL.search(line):
+                    hits.append(f"{rel}:{number}: forbidden *Ext trait impl on AppContext/UiWorld")
+    return hits
+
+
 def fail(message: str) -> None:
     print(f"API convergence: {message}", file=sys.stderr)
     raise SystemExit(1)
@@ -131,9 +190,11 @@ def main() -> int:
         ROOT / "crates/nana-ui-runtime/src/framework/hooks.rs"
     ).read_text(encoding="utf-8")
     runtime_document = (
-        ROOT / "crates/nana-ui/src/runtime_document.rs"
+        ROOT / "crates/nana-ui-headless/src/runtime_document.rs"
     ).read_text(encoding="utf-8")
-    application = (ROOT / "crates/nana-ui/src/application.rs").read_text(encoding="utf-8")
+    application = (ROOT / "crates/nana-ui-host-desktop/src/application.rs").read_text(
+        encoding="utf-8"
+    )
     wgpu_interop = (ROOT / "crates/nana-gpu/src/wgpu_interop.rs").read_text(
         encoding="utf-8"
     )
@@ -204,6 +265,13 @@ def main() -> int:
         fail(
             "removed legacy virtual materializers and Subscription::new must stay absent:\n  "
             + "\n  ".join(legacy)
+        )
+
+    ext_impls = runtime_extension_impls(ROOT)
+    if ext_impls:
+        fail(
+            "AppContext/UiWorld must not acquire extracted impls or extension traits:\n  "
+            + "\n  ".join(ext_impls)
         )
 
     print("API convergence: OK")

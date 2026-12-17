@@ -34,7 +34,7 @@ descriptors! {
     RANGE_FIELD => { type_id: "nana.range-field", tags: &["range-field"] },
     TOAST => { type_id: "nana.toast", tags: &["toast"] },
     X_Y_PAD => { type_id: "nana.xy-pad", tags: &["xy-pad"] },
-    QR_CODE => { type_id: "nana.qr-code", tags: &["qr-code"], feature: "qr-code" },
+    QR_CODE => { type_id: "nana.qr-code", tags: &["qr-code"] },
     SIZE_FIELD => { type_id: "nana.size-field", tags: &["size-field"] },
     COLOR_FIELD => { type_id: "nana.color-field", tags: &["color-field"] },
     PATH_FIELD => { type_id: "nana.path-field", tags: &["path-field"] },

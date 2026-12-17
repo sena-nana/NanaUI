@@ -34,7 +34,6 @@ FAMILIES = {
     "area-layout": missing_type("AreaLayout"),
     "calendar": missing_type("CalendarHeatmap"),
     "charts": missing_type("Chart", ("nana-ui-charts",)),
-    "controls": missing_type("ReorderList"),
     "diagram": missing_type("DiagramView", ("nana-ui-diagram",)),
     "diff-view": missing_type("DiffView"),
     # The host adapters (`nana_ui::dock`, `runtime_dock_window_update`) go with it.
@@ -50,6 +49,7 @@ FAMILIES = {
         "E0599",
         ("qrcode",),
     ),
+    "reorder-list": missing_type("ReorderList"),
     "rich-text": missing_type("NativeMarkdown", ("pulldown-cmark", "nana-ui-diagram")),
     "terminal": missing_type("TerminalView"),
     "timeline": missing_type("TimelineEditor"),

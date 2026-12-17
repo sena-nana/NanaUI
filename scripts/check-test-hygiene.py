@@ -50,7 +50,7 @@ ALLOWED_TEST_EXAMPLES = {
     ("nana-ui", "web-output-producer"),
 }
 
-SCAN_ROOTS = ("crates", "examples", "tools", "third_party")
+SCAN_ROOTS = ("crates", "examples", "platform", "tools", "third_party")
 
 
 def load_cargo_metadata(root: Path = ROOT) -> dict:

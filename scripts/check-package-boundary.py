@@ -38,10 +38,16 @@ FORBIDDEN_IN_READER = {
     "aws-lc-sys",
 }
 EMBEDDABLE = {
+    "nana-path",
     "nana-ui-core",
     "nana-ui-charts",
     "nana-ui-diagram",
     "nana-ui-runtime",
+    "nana-ui-accesskit",
+    "nana-ui-headless",
+    "nana-ui-code-editor",
+    "nana-ui-widgets",
+    "nana-ui-shell",
     "nana-ui-scene",
     "nana-ui-scene-ir",
     "nana-text",
